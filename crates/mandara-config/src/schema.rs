@@ -26,6 +26,8 @@ pub mod defaults {
     pub const THEME_TRANSITION_MS: u64 = 450;
     /// Light / dark travels between the shell and the desktop.
     pub const THEME_SYNC_SYSTEM: bool = true;
+    /// The palette is written for apps that draw their own controls.
+    pub const THEME_DESKTOP_COLORS: bool = true;
     /// Bar geometry, logical px: height (slim, ~30 px), gaps to the screen
     /// edge and sides, pill corner radius, the flare joining a panel to the
     /// bar, and panel corner radius.
@@ -43,6 +45,9 @@ pub mod defaults {
     pub const SPRING_STIFFNESS: f32 = 280.0;
     pub const SPRING_DAMPING: f32 = 24.0;
     pub const SPRING_MASS: f32 = 1.0;
+    /// Playback speed of the shipped spring: settles within 2 % in about
+    /// 0.3 s with the same shape (earlier releases played it at 1.0).
+    pub const SPRING_SPEED: f32 = 1.2;
     /// Wallpaper picker: magnification of the focused thumbnail.
     pub const WALLPAPER_PICKER_FOCUS: f32 = 2.6;
     /// Desktop clock position as fractions of the screen.
@@ -155,6 +160,10 @@ pub struct ShellConfig {
     pub desktop: crate::desktop_widgets::DesktopConfig,
 }
 
+/// The weather plugin's id: placed in a bar or the sidebar, it shows the
+/// forecast ([`ShellConfig::shows_weather`]).
+pub const WEATHER_PLUGIN: &str = "weather";
+
 impl ShellConfig {
     /// `true` when the sidebar sits on the right edge (and the session dock
     /// therefore on the left).
@@ -211,13 +220,33 @@ impl ShellConfig {
         if cursor_off {
             c.input.cursor = crate::input::CursorInput::default();
         }
-        if self.compositor.look.gaps_follow_bar {
-            let gap = self.bar().side_gap.max(0.0).round() as u32;
+        if let Some(gap) = self.followed_gap() {
             c.look.gaps_outer = Some(gap);
             c.look.gaps_inner = Some(gap);
         }
         c.disable_builtin_hot_corners |= hot_corners;
         std::borrow::Cow::Owned(c)
+    }
+
+    /// The window gap the primary bar's side spacing sets while
+    /// Compositor → Gaps follow the bar is on (`None` while it is off).
+    pub fn followed_gap(&self) -> Option<u32> {
+        self.compositor
+            .look
+            .gaps_follow_bar
+            .then(|| self.bar().side_gap.max(0.0).round() as u32)
+    }
+
+    /// Whether the weather is shown somewhere (the weather plugin in a bar
+    /// or the sidebar, the depth clock's date line with weather, or a
+    /// desktop widget that shows it): with weather on, that starts the
+    /// forecast requests for your location.
+    pub fn shows_weather(&self) -> bool {
+        let placed = |list: &[String]| list.iter().any(|p| p == WEATHER_PLUGIN);
+        self.bars.in_order().any(|(_, bar)| placed(&bar.left) || placed(&bar.center) || placed(&bar.right))
+            || self.sidebar.tabs.iter().any(|tab| placed(&tab.cards))
+            || (self.wallpaper.desktop_clock && self.wallpaper.show_date && self.wallpaper.show_weather)
+            || self.desktop.widgets.painted().any(|w| w.kind.uses_weather())
     }
 
     /// Whether the opt-in cursor themes plugin is on (its cursor settings
@@ -1103,6 +1132,14 @@ pub struct PluginsConfig {
     /// shell checks every request against this table when it arrives.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub grants: BTreeMap<String, PluginGrant>,
+    /// A mark of each plugin's latest switch-off or removal that only grows
+    /// (its time, in microseconds), kept by [`crate::ConfigStore::update`]
+    /// (`plugin_switches`). Studio compares it to notice a switch-off it
+    /// never saw, such as off and straight back on from the terminal, even
+    /// one made while it switched the same plugin itself. Machine-local,
+    /// like the switches.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub switch_offs: BTreeMap<String, u64>,
 }
 
 /// The person's grants for one third-party plugin.
@@ -1196,11 +1233,18 @@ impl Default for PluginsConfig {
             removed_places: BTreeMap::new(),
             settings: BTreeMap::new(),
             grants: BTreeMap::new(),
+            switch_offs: BTreeMap::new(),
         }
     }
 }
 
 impl PluginsConfig {
+    /// The mark of plugin `id`'s latest switch-off or removal, 0 if none
+    /// (see [`PluginsConfig::switch_offs`]).
+    pub fn switch_offs(&self, id: &str) -> u64 {
+        self.switch_offs.get(id).copied().unwrap_or(0)
+    }
+
     /// Whether the opt-in plugin `id` is switched on: listed as enabled and
     /// neither disabled nor removed. Only meaningful for plugins that ship
     /// switched off (for the rest, ask the plugin registry), and usable
@@ -1303,6 +1347,10 @@ pub struct ThemeConfig {
     /// own light or dark variant), and a change made outside the shell is
     /// followed by the shell.
     pub sync_system: bool,
+    /// Write the palette to `$XDG_RUNTIME_DIR/desktop-colors.toml` for apps
+    /// that draw their own controls (the desktop-colors format, version 1).
+    /// Only the shell writes it; switched off, the file is removed.
+    pub desktop_colors: bool,
 }
 
 impl Default for ThemeConfig {
@@ -1317,6 +1365,7 @@ impl Default for ThemeConfig {
             light_at: "07:00".into(),
             dark_at: "19:00".into(),
             sync_system: defaults::THEME_SYNC_SYSTEM,
+            desktop_colors: defaults::THEME_DESKTOP_COLORS,
         }
     }
 }
@@ -2101,6 +2150,12 @@ pub enum PickerStyle {
     Slices,
     /// Floating cards; the focused one large in the middle.
     Carousel,
+    /// Long wedges fanning out from a hub at the top centre, the focused
+    /// one widest, pointing straight down.
+    Rays,
+    /// Tilted cards along a shallow arc at the bottom under a large
+    /// preview, over the focused wallpaper blurred.
+    Arc,
 }
 
 /// The app launcher overlay.
@@ -2125,6 +2180,10 @@ pub struct LauncherConfig {
     pub hidden: Vec<String>,
     /// Your own name / icon per desktop id.
     pub overrides: BTreeMap<String, crate::workflow::AppOverride>,
+    /// Mandara's everyday words for some apps (`Files`, `File manager` and
+    /// `Folders` find skwir), in English and in Mandara's language. Off:
+    /// apps match only their own names and desktop-entry keywords.
+    pub app_synonyms: bool,
     /// Size, placement and behaviour.
     pub look: crate::workflow::LauncherLook,
     /// How apps are started (wrapper, systemd scopes, terminal).
@@ -2200,6 +2259,7 @@ impl Default for LauncherConfig {
             pinned: Vec::new(),
             hidden: Vec::new(),
             overrides: BTreeMap::new(),
+            app_synonyms: true,
             look: Default::default(),
             launch: Default::default(),
         }
@@ -2498,6 +2558,43 @@ mod units_tests {
             cfg.launch_options().terminal.is_empty(),
             "unset everywhere: $TERMINAL / detection decide"
         );
+    }
+
+    #[test]
+    fn app_synonyms_default_on_and_round_trip() {
+        assert!(ShellConfig::default().launcher.app_synonyms);
+        // Configs written before the setting existed keep the default.
+        let old: ShellConfig = toml::from_str("[launcher]\nmax_results = 6\n").unwrap();
+        assert!(old.launcher.app_synonyms);
+        for on in [false, true] {
+            let mut cfg = ShellConfig::default();
+            cfg.launcher.app_synonyms = on;
+            let text = toml::to_string(&cfg).unwrap();
+            assert!(text.contains(&format!("app_synonyms = {on}")), "{text}");
+            let back: ShellConfig = toml::from_str(&text).unwrap();
+            assert_eq!(back.launcher.app_synonyms, on);
+            assert_eq!(back.launcher, cfg.launcher);
+        }
+        let off: ShellConfig = toml::from_str("[launcher]\napp_synonyms = false\n").unwrap();
+        assert!(!off.launcher.app_synonyms);
+    }
+}
+
+#[cfg(test)]
+mod picker_style_tests {
+    use super::*;
+
+    /// Every picker layout has a stable name in the config file, and an
+    /// existing file without one keeps Slices.
+    #[test]
+    fn picker_styles_load_by_name() {
+        for (name, style) in [("slices", PickerStyle::Slices), ("carousel", PickerStyle::Carousel), ("rays", PickerStyle::Rays), ("arc", PickerStyle::Arc)] {
+            let c: WallpaperConfig = toml::from_str(&format!("picker_style = \"{name}\"")).unwrap();
+            assert_eq!(c.picker_style, style);
+            assert!(toml::to_string(&c).unwrap().contains(&format!("picker_style = \"{name}\"")));
+        }
+        let c: WallpaperConfig = toml::from_str("").unwrap();
+        assert_eq!(c.picker_style, PickerStyle::Slices);
     }
 }
 
@@ -2798,5 +2895,25 @@ mod bar_gap_click_tests {
         cfg.bar_mut().click_through = false;
         cfg.bar_mut().right_click = BarRightClick::DesktopMenu;
         assert!(!cfg.bar_gaps_open_menu());
+    }
+}
+
+#[cfg(test)]
+mod desktop_colors_tests {
+    use super::*;
+
+    /// #397: on by default, also for a config written before the switch
+    /// existed, and an explicit `false` survives a save.
+    #[test]
+    fn desktop_colors_are_on_by_default_and_old_configs_keep_working() {
+        assert!(ShellConfig::default().theme.desktop_colors);
+        let old: ShellConfig = toml::from_str("[theme]\nmode = \"light\"\nsync_system = false\n").unwrap();
+        assert!(old.theme.desktop_colors && !old.theme.sync_system);
+        let none: ShellConfig = toml::from_str("").unwrap();
+        assert!(none.theme.desktop_colors);
+        let off: ShellConfig = toml::from_str("[theme]\ndesktop_colors = false\n").unwrap();
+        assert!(!off.theme.desktop_colors);
+        let saved: ShellConfig = toml::from_str(&toml::to_string(&off).unwrap()).unwrap();
+        assert!(!saved.theme.desktop_colors);
     }
 }

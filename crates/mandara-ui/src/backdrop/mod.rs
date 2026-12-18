@@ -54,7 +54,7 @@ pub mod widgets;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash as _, Hasher as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -234,6 +234,9 @@ enum Msg {
     /// The transition surface of output `.0`'s change `.1` played to its
     /// end, or could not open.
     Overlay(u32, u64, overlay::Reply),
+    /// This wallpaper can be shown now (a video's converted copy is
+    /// ready): load it again without waiting for [`LOAD_RETRY`].
+    Retry(PathBuf),
 }
 
 enum Event {
@@ -257,6 +260,9 @@ enum Event {
     FinishText,
     /// The renderer could not start; the shell falls back to GPUI.
     Failed(String),
+    /// This wallpaper could not be shown (the reason): the shell converts
+    /// a video that needs it, or says why ([`crate::wallpaper_convert`]).
+    LoadFailed(PathBuf, String),
     /// Play a transition on a GPU surface ([`overlay`]).
     Overlay(Box<overlay::Request>),
     /// Output `.0`'s change `.1` was settled without its surface: close it.
@@ -368,6 +374,7 @@ pub fn init_on(layer: CanvasLayer, fallback: impl FnOnce(&mut App) + 'static, cx
                 Event::Overlay(req) => overlay::open(*req, overlay_reply, cx),
                 Event::OverlayCancel(out, serial) => overlay::close(out, Some(serial), cx),
                 Event::OverlaySwapped(out, serial) => overlay::swapped(out, serial, cx),
+                Event::LoadFailed(path, why) => crate::wallpaper_convert::unshowable(path, why, cx),
                 Event::Failed(why) => {
                     tracing::warn!("wallpaper: software renderer unavailable ({why}); using GPUI windows");
                     crate::plugins::diagnostics::set_software_wallpaper(false);
@@ -473,6 +480,18 @@ fn overlay_reply(out: u32, serial: u64, reply: overlay::Reply, cx: &mut App) {
         tracing::warn!("wallpaper transitions: GPU surface failed {} times; staying on the planes", overlay::FAILURES_BEFORE_OFF);
         refresh(cx);
     }
+}
+
+/// Loads `path` again on every output showing it (its video's converted
+/// copy is ready), then rebuilds the scene.
+pub(crate) fn retry(path: &Path, cx: &mut App) {
+    if let Some(driver) = cx.try_global::<GlobalBackdrop>().map(|g| g.0.clone()) {
+        let d = driver.borrow();
+        if d.tx.send(Msg::Retry(path.to_path_buf())).is_ok() {
+            d.waker.wake();
+        }
+    }
+    refresh(cx);
 }
 
 /// Rebuilds the scene and posts it if it changed.
@@ -1319,6 +1338,12 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
                 }
                 Ok(Msg::TextEditing(active)) => r.text_editing = active,
                 Ok(Msg::Overlay(out, serial, reply)) => r.on_overlay(out, serial, reply, &mut host),
+                Ok(Msg::Retry(path)) => {
+                    for out in &mut r.outs {
+                        out.failed = out.failed.take().filter(|(w, _)| w.path != path);
+                    }
+                    r.videos.forget(&path);
+                }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
             }
@@ -1763,11 +1788,19 @@ impl Renderer {
                     Ok(v) => v,
                     Err(err) => {
                         tracing::warn!("wallpaper: {err} (trying again in {} s)", LOAD_RETRY.as_secs());
+                        // Said once, not on every retry (live scenes report
+                        // their own problems).
+                        let first = self.outs[i].failed.as_ref().is_none_or(|(w, _)| w.path != want.path);
+                        if first && !want.live {
+                            let _ = self.events.try_send(Event::LoadFailed(want.path.clone(), err));
+                        }
                         self.outs[i].failed = Some((want, Instant::now()));
                         self.outs[i].play_transition = None;
                         return;
                     }
                 };
+                // Shown: a later failure of the same file is news again.
+                self.outs[i].failed = None;
                 if self.outs[i].geom.is_none_or(|g| g.physical != want.size) {
                     self.outs[i].play_transition = None;
                     return;

@@ -298,7 +298,8 @@ pub(super) struct Presence {
 }
 
 struct PresenceRow {
-    group: AppGroup,
+    /// Shared with the frame's rows: replaced only when the app changes.
+    group: Rc<AppGroup>,
     live: bool,
     readout: Readout,
 }
@@ -306,22 +307,10 @@ struct PresenceRow {
 impl Presence {
     /// This frame's rows with their presence (`0..=1`): live ones in list
     /// order, leaving ones where they were until they have folded away.
-    pub fn frame(&mut self, groups: &[AppGroup], window: &Window) -> Vec<(AppGroup, f32)> {
-        for row in &mut self.rows {
-            row.live = false;
-        }
-        for (i, g) in groups.iter().enumerate() {
-            match self.rows.iter_mut().find(|r| r.group.key == g.key) {
-                Some(row) => {
-                    row.group = g.clone();
-                    row.live = true;
-                }
-                None => {
-                    let at = self.rows.iter().position(|r| groups[i..].iter().skip(1).any(|n| n.key == r.group.key)).unwrap_or(self.rows.len());
-                    self.rows.insert(at, PresenceRow { group: g.clone(), live: true, readout: Readout::new(SpringConfig::critical(PRESENCE_STIFFNESS), 0.0, PRESENCE_SETTLE) });
-                }
-            }
-        }
+    /// A row copies its app's group only when it changed; the rows handed
+    /// out share it (the panel redraws every frame while rows fold).
+    pub fn frame<G: std::borrow::Borrow<AppGroup>>(&mut self, groups: &[G], window: &Window) -> Vec<(Rc<AppGroup>, f32)> {
+        self.sync(groups);
         let mut out = Vec::with_capacity(self.rows.len());
         self.rows.retain_mut(|row| {
             let a = row.readout.show(if row.live { 1.0 } else { 0.0 }, window).clamp(0.0, 1.0);
@@ -332,6 +321,29 @@ impl Presence {
             true
         });
         out
+    }
+
+    /// Marks the rows of `groups` live (in order, new ones inserted before
+    /// the next live row they precede) and the others leaving.
+    fn sync<G: std::borrow::Borrow<AppGroup>>(&mut self, groups: &[G]) {
+        for row in &mut self.rows {
+            row.live = false;
+        }
+        for (i, g) in groups.iter().enumerate() {
+            let g = g.borrow();
+            match self.rows.iter_mut().find(|r| r.group.key == g.key) {
+                Some(row) => {
+                    if *row.group != *g {
+                        row.group = Rc::new(g.clone());
+                    }
+                    row.live = true;
+                }
+                None => {
+                    let at = self.rows.iter().position(|r| groups[i..].iter().skip(1).any(|n| n.borrow().key == r.group.key)).unwrap_or(self.rows.len());
+                    self.rows.insert(at, PresenceRow { group: Rc::new(g.clone()), live: true, readout: Readout::new(SpringConfig::critical(PRESENCE_STIFFNESS), 0.0, PRESENCE_SETTLE) });
+                }
+            }
+        }
     }
 }
 
@@ -572,6 +584,25 @@ pub(super) fn panel_row(g: &AppGroup, rc: &RowCx<'_>, cx: &App) -> AnyElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presence_rows_share_unchanged_groups() {
+        let group = |key: &str, volume: f32| AppGroup { key: key.into(), name: key.to_string().into(), volume, ..AppGroup::default() };
+        let mut presence = Presence::default();
+        let groups = [group("firefox", 0.5), group("mpv", 1.0)];
+        presence.sync(&groups);
+        let first: Vec<Rc<AppGroup>> = presence.rows.iter().map(|r| r.group.clone()).collect();
+        // The same apps again, borrowed: no row copies its group.
+        presence.sync(&[&groups[0], &groups[1]]);
+        assert!(presence.rows.iter().zip(&first).all(|(row, was)| Rc::ptr_eq(&row.group, was)));
+        // A changed app is copied once; the other row keeps its group.
+        presence.sync(&[group("firefox", 0.25), group("mpv", 1.0)]);
+        assert!(!Rc::ptr_eq(&presence.rows[0].group, &first[0]) && presence.rows[0].group.volume == 0.25);
+        assert!(Rc::ptr_eq(&presence.rows[1].group, &first[1]));
+        // A leaving app stays (folding away) until its presence is gone.
+        presence.sync(&[group("mpv", 1.0)]);
+        assert_eq!(presence.rows.iter().map(|r| (r.group.key.as_str(), r.live)).collect::<Vec<_>>(), [("firefox", false), ("mpv", true)]);
+    }
 
     fn stream(index: u32, app: &str, volume: f32) -> Stream {
         Stream { index, app: app.into(), binary: Some(app.to_lowercase()), volume, ..Default::default() }

@@ -457,6 +457,16 @@ fn plugin_line(id: &str) -> String {
         crate::plugins::wallpaper_generator::ID => "studio wallpaper".into(),
         crate::plugins::gpui_universe::ID => "studio gpui-universe".into(),
         crate::plugins::compositor::ID => "studio compositor".into(),
+        crate::plugins::privacy_center::ID => "studio privacy".into(),
+        crate::plugins::window_switcher::ID => "studio window-switcher".into(),
+        crate::plugins::profiles::ID => "studio profiles".into(),
+        crate::plugins::performance::ID => "studio performance".into(),
+        crate::plugins::maintenance::ID => "studio maintenance".into(),
+        crate::plugins::typography::ID => "studio typography".into(),
+        crate::plugins::motion::ID => "studio motion".into(),
+        crate::plugins::app_templates::ID => "studio templates".into(),
+        crate::plugins::date_time::ID => "studio date".into(),
+        crate::plugins::shortcuts::ID => "studio keyboard-shortcuts".into(),
         "quick-settings" => "sidebar open".into(),
         "keyboard-layout" | "workspaces" | "active-window" => format!("studio plugins/{id}"),
         _ => format!("panel open {id}"),
@@ -794,7 +804,11 @@ const PLUGIN_SYNONYMS: &[(&str, &str)] = &[
     (crate::plugins::radio::ID, RADIO_WORDS),
     (crate::plugins::sudoku::ID, GAME_WORDS),
     (crate::plugins::tiles::ID, GAME_WORDS),
+    (crate::plugins::equalizer::ID, EQUALIZER_WORDS),
 ];
+
+/// Words people type for the equalizer.
+const EQUALIZER_WORDS: &str = "eq equaliser bass treble boost tone sound audio presets loudness vocal night headphones speakers";
 
 /// Words people type for a feed reader.
 const FEEDS_WORDS: &str =
@@ -856,8 +870,8 @@ const RADIO_WORDS: &str =
 /// Words people type for a game.
 const GAME_WORDS: &str = "game games puzzle puzzles play number numbers tiles";
 /// Opt-in plugins the launcher offers to switch on when they're off and
-/// searched for (the games: nobody guesses they ship).
-const OFFER_WHEN_OFF: &[&str] = &[crate::plugins::sudoku::ID, crate::plugins::tiles::ID];
+/// searched for (the games and the equalizer: nobody guesses they ship).
+const OFFER_WHEN_OFF: &[&str] = &[crate::plugins::sudoku::ID, crate::plugins::tiles::ID, crate::plugins::equalizer::ID];
 
 fn build_index(cx: &App) -> Vec<Item> {
     let cfg = config(cx).read(cx).snapshot();
@@ -983,6 +997,18 @@ fn build_index_with(
             &format!("settings preferences studio {keywords}"),
             line(&format!("studio plugins/{}/settings", m.id)),
         ));
+        // Its whole Studio pages (`[[studio-pages]]`).
+        // Named with the plugin, like its sidebar row and header in Studio.
+        for (page, icon, title) in crate::plugins::external::studio_pages_of(&m.id) {
+            out.push(entry(
+                tf("{plugin} › {page}", &[("plugin", &m.display_name()), ("page", &title)]),
+                t("Open in Mandara Studio"),
+                icon,
+                tk("Studio"),
+                &format!("settings preferences studio {keywords} {page}"),
+                line(&format!("studio plugin-page/{}/{page}", m.id)),
+            ));
+        }
     }
     for c in registry.commands.all() {
         if c.path.starts_with("debug ") || HIDDEN_COMMANDS.contains(&c.path) {
@@ -1362,6 +1388,7 @@ const OUTPUT_COMMANDS: &[&str] = &[
     "diagnostics memory",
     "diagnostics views",
     "drives list",
+    "equalizer presets",
     "info",
     "language list",
     "media status",
@@ -1559,8 +1586,10 @@ fn notify_failure(command: &str, err: String, cx: &mut App) {
 
 /// Runs a command line through the documented command registry; errors
 /// (and pending failures) surface as notifications, and so do the replies of
-/// read-only commands ([`OUTPUT_COMMANDS`], `… status`).
-fn run_command(words: Vec<String>, cx: &mut App) {
+/// read-only commands ([`OUTPUT_COMMANDS`], `… status`). `gesture`: the
+/// person chose it in the launcher just now, so a plugin command or
+/// launcher result it reaches is their gesture.
+fn run_command(words: Vec<String>, gesture: bool, cx: &mut App) {
     let registry = cx
         .global::<mandara_plugins::PluginRegistry>()
         .commands
@@ -1571,9 +1600,17 @@ fn run_command(words: Vec<String>, cx: &mut App) {
     });
     // Run as from inside the shell even when `launcher run` came over IPC:
     // nothing typed into the launcher is a held-modifier gesture.
-    match crate::dismiss::with_origin(crate::dismiss::Origin::InProcess, cx, |cx| {
-        registry.execute(&words, cx)
-    }) {
+    let run = |cx: &mut App| {
+        crate::dismiss::with_origin(crate::dismiss::Origin::InProcess, cx, |cx| {
+            registry.execute(&words, cx)
+        })
+    };
+    let output = if gesture {
+        crate::plugins::external::as_gesture(|| run(cx))
+    } else {
+        run(cx)
+    };
+    match output {
         Ok(mandara_plugins::Output::Pending(rx)) => {
             cx.spawn(async move |cx| {
                 let result = rx.recv().await;
@@ -1789,8 +1826,10 @@ fn after_launcher_closed(cx: &mut App, f: impl FnOnce(&mut App) + 'static) {
 
 /// Carries out an effect (after the launcher started closing).
 /// `force_launch`: Shift/Ctrl+Enter — always start another instance even when
-/// `running_apps = "focus"`. Desktop actions always launch.
-fn execute(effect: Effect, force_launch: bool, cx: &mut App) {
+/// `running_apps = "focus"`. Desktop actions always launch. `gesture`: the
+/// person chose it (a click or Enter in the launcher), not `launcher run`
+/// over IPC or the agent ([`run_command`]).
+fn execute(effect: Effect, force_launch: bool, gesture: bool, cx: &mut App) {
     match effect {
         Effect::Prompt(_) => {}
         Effect::App(app) => {
@@ -1837,7 +1876,7 @@ fn execute(effect: Effect, force_launch: bool, cx: &mut App) {
                 .any(|w| AFTER_CLOSE.iter().any(|l| starts_with_line(w, l)));
             let run = move |cx: &mut App| {
                 for words in lines {
-                    run_command(words, cx);
+                    run_command(words, gesture, cx);
                 }
             };
             if wait {
@@ -2045,7 +2084,7 @@ fn all_words_prefix(item: &Item, q: &str) -> bool {
     let text = match item {
         Item::Entry(e) if single => format!("{} {}", e.label, e.keywords).to_lowercase(),
         Item::Entry(e) => format!("{} {} {}", e.label, e.keywords, e.detail).to_lowercase(),
-        Item::App(a) if single => format!("{} {}", a.name, a.keywords).to_lowercase(),
+        Item::App(a) if single => format!("{} {} {}", a.name, a.keywords, a.synonyms).to_lowercase(),
         Item::App(a) => a.haystack().to_lowercase(),
         Item::Hit(h) => h.haystack().to_lowercase(),
         Item::Calc { .. } => return false,
@@ -2053,7 +2092,8 @@ fn all_words_prefix(item: &Item, q: &str) -> bool {
     !words.is_empty() && words.iter().all(|w| word_prefix(&text, w))
 }
 
-/// Exact names lead, then names starting with the query, then names with a
+/// Exact names (and an app's exact synonym: `files` finds the Files app)
+/// lead, then names starting with the query, then names or synonyms with a
 /// word starting with it, then entries matching every typed word at a word
 /// start; within a tier settings follow apps, plugins and actions, and raw
 /// commands follow settings (`weather` opens the panel before printing the JSON), and
@@ -2065,15 +2105,19 @@ fn rank(found: Vec<Item>, q: &str) -> Vec<Item> {
 /// [`rank`], with frecency deciding within a tier (before fuzzy order).
 fn rank_with(mut found: Vec<Item>, q: &str, usage: &UsageSnapshot) -> Vec<Item> {
     let q = q.trim().to_lowercase();
-    found.sort_by_key(|i| {
+    found.sort_by_cached_key(|i| {
         let (name, line) = item_names(i);
         let line = (!line.is_empty()).then_some(line);
-        let tier = if name == q || line.as_deref() == Some(q.as_str()) {
+        let tier = if name == q
+            || line.as_deref() == Some(q.as_str())
+            || matches!(i, Item::App(a) if a.synonym_is(&q))
+        {
             0
         } else if name.starts_with(&q) || line.as_deref().is_some_and(|l| l.starts_with(&q)) {
             1
         } else if word_prefix(&name, &q)
             || matches!(i, Item::Entry(e) if word_prefix(&e.keywords, &q))
+            || matches!(i, Item::App(a) if !a.synonyms.is_empty() && word_prefix(&a.synonyms, &q))
         {
             2
         } else if all_words_prefix(i, &q) {
@@ -2444,12 +2488,13 @@ pub fn run_json(args: &[String], cx: &mut App) -> Result<mandara_plugins::Output
                 Effect::Prompt(_) => {}
                 effect => {
                     launcher_ext::record_use(&usage_key(item), &config(cx).read(cx).snapshot());
-                    // As from the launcher: it closes, then the effect runs.
+                    // As from the launcher: it closes, then the effect runs
+                    // (over IPC, so it is no gesture of the person's).
                     let s = shell(cx);
                     if s.read(cx).launcher_open {
                         s.update(cx, |s, cx| s.set_launcher(false, cx));
                     }
-                    execute(effect, false, cx);
+                    execute(effect, false, false, cx);
                 }
             }
         }
@@ -2482,6 +2527,32 @@ pub fn open_launcher_with(text: String, cx: &mut App) -> bool {
         let _ = h.update(cx, |v, _, cx| v.take_seed(seed, cx));
     }
     true
+}
+
+/// What a launcher does with a plugin update.
+#[derive(Debug, PartialEq)]
+enum PluginUpdate {
+    /// Build the index again (plugins were added, reloaded or removed),
+    /// then refilter.
+    Rebuild,
+    /// Refilter: a plugin it asked has new results.
+    Refilter,
+    /// Closing: nothing is rebuilt now (what it holds may be released),
+    /// but the index is built again if it opens once more.
+    Later,
+    Nothing,
+}
+
+/// [`PluginUpdate`] for an update that `rebuilds` the index or `affects`
+/// a plugin the launcher asked, while it is open or `closing`.
+fn plugin_update(rebuilds: bool, affects: bool, closing: bool) -> PluginUpdate {
+    match (closing, rebuilds, affects) {
+        (true, true, _) => PluginUpdate::Later,
+        (true, false, _) => PluginUpdate::Nothing,
+        (false, true, _) => PluginUpdate::Rebuild,
+        (false, false, true) => PluginUpdate::Refilter,
+        (false, false, false) => PluginUpdate::Nothing,
+    }
 }
 
 pub struct LauncherView {
@@ -2565,6 +2636,9 @@ pub struct LauncherView {
     scale: f32,
     /// What it decoded has been freed (it is closing).
     released: bool,
+    /// Re-keys the catalog when the interface language's pack loads;
+    /// dropped with the view.
+    _language: gpui::Subscription,
     /// This launcher retained the GPUI Universe catalog.
     universe_retained: bool,
     /// Thumbnails of image results (`None` while being made).
@@ -2574,6 +2648,9 @@ pub struct LauncherView {
     pictures_observed: bool,
     clock: FrameClock,
     closing: bool,
+    /// Plugins were reloaded while it was closing: the index is built
+    /// again when it opens once more ([`plugin_update`]).
+    index_stale: bool,
     /// Pointer has been inside the drawer (enables leave-to-close).
     entered: bool,
     leave_task: Option<gpui::Task<()>>,
@@ -2661,6 +2738,11 @@ impl LauncherView {
             if !this.closing {
                 this.entered = false;
                 this.leave_task = None;
+                // Plugins reloaded while it closed: what they declare may
+                // have changed, so the index is built again first.
+                if std::mem::take(&mut this.index_stale) {
+                    this.index = build_index(cx);
+                }
                 if let Some(seed) = cx.default_global::<LauncherSeed>().0.take() {
                     this.take_seed(seed, cx);
                 } else if was_closing {
@@ -2762,8 +2844,15 @@ impl LauncherView {
         .detach();
         let plugin_updates = crate::plugins::external::launcher_updates::events(cx);
         cx.subscribe(&plugin_updates, |this, _, change, cx| {
-            if !this.closing && !this.released && change.affects(&this.ctx.plugin_sources) {
-                this.refilter_preserving_selection(cx);
+            let affects = change.affects(&this.ctx.plugin_sources);
+            match plugin_update(change.rebuilds_index(), affects, this.closing || this.released) {
+                PluginUpdate::Rebuild => {
+                    this.index = build_index(cx);
+                    this.refilter_preserving_selection(cx);
+                }
+                PluginUpdate::Refilter => this.refilter_preserving_selection(cx),
+                PluginUpdate::Later => this.index_stale = true,
+                PluginUpdate::Nothing => {}
             }
         })
         .detach();
@@ -2805,6 +2894,16 @@ impl LauncherView {
             }
         })
         .detach();
+        // The chosen language's pack loaded after this catalog was keyed
+        // (in English): read it again for the translated names and synonyms.
+        // The catalog observer above refilters once it arrives.
+        // Kept on the view, not detached: the language rarely changes, so a
+        // detached observer of a closed launcher would never be pruned.
+        let language = cx.observe_global::<crate::state::InterfaceLanguage>(|this, cx| {
+            if !this.released && this.catalog_key.follow_language(mandara_i18n::language()) {
+                AppCatalog::refresh_for_view(cx, this.catalog_key.clone(), launcher_data::read_catalog);
+            }
+        });
         // Removed without its last frame (a crash of the close animation,
         // an output unplugged): still free the icons it decoded.
         cx.on_release(|this: &mut Self, cx| this.forget_decoded(cx))
@@ -2861,11 +2960,13 @@ impl LauncherView {
             icons: IconLedger::default(),
             scale: window.scale_factor(),
             released: false,
+            _language: language,
             universe_retained: false,
             thumbs: Default::default(),
             pictures_observed: false,
             clock: FrameClock::new(),
             closing: false,
+            index_stale: false,
             entered: false,
             leave_task: None,
             first: FirstFrame::new(expected),
@@ -3270,7 +3371,8 @@ impl LauncherView {
             effect => {
                 launcher_ext::record_use(&usage_key(item), &config(cx).read(cx).snapshot());
                 self.close(cx);
-                execute(effect, force_launch, cx);
+                // Enter or a click: the person's own gesture.
+                execute(effect, force_launch, true, cx);
             }
         }
     }
@@ -4689,6 +4791,22 @@ mod tests {
     use super::*;
     use mandara_plugins::PluginRegistry;
 
+    /// A plugin reload while the launcher closes isn't lost: nothing is
+    /// rebuilt then, but the index is built again if it opens once more.
+    #[test]
+    fn a_reload_while_closing_rebuilds_the_index_on_reopening() {
+        assert_eq!(plugin_update(true, false, true), PluginUpdate::Later);
+        assert_eq!(plugin_update(false, true, true), PluginUpdate::Nothing, "a closing launcher never refilters");
+        assert_eq!(plugin_update(true, false, false), PluginUpdate::Rebuild);
+        assert_eq!(plugin_update(false, true, false), PluginUpdate::Refilter);
+        assert_eq!(plugin_update(false, false, false), PluginUpdate::Nothing);
+        // The reopening path builds it again before refiltering.
+        let src = include_str!("overlays.rs");
+        let reopen = &src[src.find("Reopening while the close animation runs revives the surface").unwrap()..];
+        let rebuild = reopen.find("if std::mem::take(&mut this.index_stale)").unwrap();
+        assert!(rebuild < reopen.find("this.take_seed(seed, cx)").unwrap() && rebuild < reopen.find("this.refilter_preserving_selection(cx)").unwrap());
+    }
+
     /// The built-in registry with every plugin switched on.
     fn fixture() -> (PluginRegistry, mandara_config::ShellConfig, Vec<Item>) {
         let mut registry = PluginRegistry::default();
@@ -4843,6 +4961,34 @@ mod tests {
                 .iter()
                 .all(|item| !matches!(item, Item::Entry(e) if e.label.starts_with("Open r/")))
         );
+    }
+
+    #[test]
+    fn the_equalizer_is_offered_when_off_and_opens_when_on() {
+        let (registry, mut cfg, _) = fixture();
+        let id = crate::plugins::equalizer::ID;
+        cfg.plugins.enabled.retain(|p| p != id);
+        let describe_all = |index: &[Item], q: &str| -> Vec<String> {
+            search(q, &[], index)
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Entry(e) => Some(describe(&plan(&Item::Entry(e.clone()), q))),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Off (as shipped): searching for it, or a word for it, offers it.
+        let index = build_index_with(&registry, &cfg);
+        for q in ["equalizer", "bass", "eq"] {
+            assert!(describe_all(&index, q).iter().any(|d| d.contains("plugins enable equalizer")), "{q}");
+        }
+        // On: its panel and its commands, its status shown in place.
+        cfg.plugins.enabled.push(id.to_string());
+        cfg.plugins.disabled.retain(|p| p != id);
+        let index = build_index_with(&registry, &cfg);
+        let found = describe_all(&index, "equalizer");
+        assert!(found.iter().any(|d| d.contains("panel open equalizer")), "{found:?}");
+        assert!(found.iter().any(|d| d.contains("equalizer toggle")), "{found:?}");
     }
 
     #[test]
@@ -5145,6 +5291,16 @@ mod tests {
             plugin_line(crate::plugins::compositor::ID),
             "studio compositor"
         );
+        assert_eq!(plugin_line(crate::plugins::privacy_center::ID), "studio privacy");
+        assert_eq!(plugin_line(crate::plugins::window_switcher::ID), "studio window-switcher");
+        assert_eq!(plugin_line(crate::plugins::profiles::ID), "studio profiles");
+        assert_eq!(plugin_line(crate::plugins::performance::ID), "studio performance");
+        assert_eq!(plugin_line(crate::plugins::maintenance::ID), "studio maintenance");
+        assert_eq!(plugin_line(crate::plugins::typography::ID), "studio typography");
+        assert_eq!(plugin_line(crate::plugins::motion::ID), "studio motion");
+        assert_eq!(plugin_line(crate::plugins::app_templates::ID), "studio templates");
+        assert_eq!(plugin_line(crate::plugins::date_time::ID), "studio date");
+        assert_eq!(plugin_line(crate::plugins::shortcuts::ID), "studio keyboard-shortcuts");
         // Plugins with a panel keep opening it.
         assert_eq!(plugin_line("media"), "panel open media");
     }
@@ -5204,6 +5360,131 @@ mod tests {
         ] {
             assert!(subscribe_address(q).is_none(), "{q}");
         }
+    }
+
+    /// skwir's own desktop entry (v0.9.3), English only.
+    const SKWIR: &str = "[Desktop Entry]\nType=Application\nName=skwir\nGenericName=File Manager\nComment=Browse, find and organize your files\nExec=skwir %f\nIcon=org.skwir.skwir\nStartupWMClass=org.skwir.skwir\nCategories=System;FileTools;FileManager;\nMimeType=inode/directory;\nKeywords=files;folders;browser;tags;search;\n";
+
+    /// skwir, its NoDisplay viewer and apps whose names start like the
+    /// synonyms, as the launcher's catalog lists them in `language`.
+    fn files_apps(language: mandara_i18n::Lang, synonyms: bool) -> Vec<DesktopApp> {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("applications");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (id, text) in [
+            ("org.skwir.skwir", SKWIR),
+            ("org.skwir.skwir.view", "[Desktop Entry]\nType=Application\nName=skwir view\nExec=skwir view %F\nNoDisplay=true\nMimeType=application/octet-stream;\n"),
+            ("org.kde.filelight", "[Desktop Entry]\nType=Application\nName=Filelight\nExec=filelight\nKeywords=disk;usage;\n"),
+            ("org.gnome.FileRoller", "[Desktop Entry]\nType=Application\nName=File Roller\nExec=file-roller\nKeywords=zip;tar;\n"),
+            ("firefox", "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox\nKeywords=web;browser;\n"),
+            ("org.gnome.Calculator", "[Desktop Entry]\nType=Application\nName=Calculator\nExec=gnome-calculator\n"),
+        ] {
+            std::fs::write(dir.join(format!("{id}.desktop")), text).unwrap();
+        }
+        let mut apps = apps::discover_in_for(&[root.path().to_path_buf()], language, None);
+        if synonyms {
+            apps::apply_synonyms(&mut apps, language);
+        }
+        apps
+    }
+
+    fn app_ids(results: &[Item]) -> Vec<String> {
+        results.iter().filter_map(|i| match i { Item::App(a) => Some(a.id.clone()), _ => None }).collect()
+    }
+
+    #[test]
+    fn files_finds_skwir_through_mandaras_synonyms() {
+        let (_, _, index) = fixture();
+        let apps = files_apps(mandara_i18n::Lang::En, true);
+        assert!(apps.iter().all(|a| a.id != "org.skwir.skwir.view"), "the viewer is never listed");
+        let skwir = apps.iter().find(|a| a.id == "org.skwir.skwir").unwrap();
+        assert_eq!(&*skwir.synonyms, "files;file manager;folders");
+        assert!(apps.iter().filter(|a| a.id != "org.skwir.skwir").all(|a| a.synonyms.is_empty()), "only listed apps get words");
+        for q in ["files", "Files", "FILES", "file manager", "File Manager", "folders", "  files  "] {
+            let results = search(q, &apps, &index);
+            assert_eq!(app_ids(&results).first().map(String::as_str), Some("org.skwir.skwir"), "{q}");
+            let at = results.iter().position(|i| matches!(i, Item::App(a) if a.id == "org.skwir.skwir"));
+            assert!(at.is_some_and(|at| at < 3), "{q}: skwir at {at:?}");
+        }
+        // A synonym's prefix finds it after apps whose own names start so.
+        let ids = app_ids(&search("file", &apps, &index));
+        let pos = |id: &str| ids.iter().position(|i| i == id).unwrap_or_else(|| panic!("{id} missing: {ids:?}"));
+        assert!(pos("org.gnome.FileRoller") < pos("org.skwir.skwir") && pos("org.kde.filelight") < pos("org.skwir.skwir"), "{ids:?}");
+        let ids = app_ids(&search("file man", &apps, &index));
+        assert_eq!(ids.first().map(String::as_str), Some("org.skwir.skwir"), "{ids:?}");
+        // Its own name and unrelated apps are untouched.
+        assert_eq!(app_ids(&search("skwir", &apps, &index)).first().map(String::as_str), Some("org.skwir.skwir"));
+        assert_eq!(app_ids(&search("firefox", &apps, &index)).first().map(String::as_str), Some("firefox"));
+    }
+
+    #[test]
+    fn skwir_synonyms_follow_mandaras_language() {
+        let (_, _, index) = fixture();
+        use mandara_i18n::Lang;
+        for (language, words) in [(Lang::De, ["dateien", "dateimanager", "ordner"]), (Lang::Ar, ["الملفات", "مدير الملفات", "المجلدات"])] {
+            let apps = files_apps(language, true);
+            let skwir = apps.iter().find(|a| a.id == "org.skwir.skwir").unwrap();
+            assert!(skwir.synonyms.starts_with("files;file manager;folders;"), "English stays searchable: {}", skwir.synonyms);
+            for q in words.into_iter().chain(["files"]) {
+                assert_eq!(app_ids(&search(q, &apps, &index)).first().map(String::as_str), Some("org.skwir.skwir"), "{language:?} {q}");
+            }
+            // skwir's own keywords are English only: without the synonyms
+            // the translated words find nothing.
+            let off = files_apps(language, false);
+            for q in words {
+                assert!(!app_ids(&search(q, &off, &index)).iter().any(|id| id == "org.skwir.skwir"), "{language:?} {q}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_skwir_installed_search_is_unchanged() {
+        let (_, _, index) = fixture();
+        use mandara_i18n::Lang;
+        for language in [Lang::En, Lang::De, Lang::Ar] {
+            let without = |synonyms: bool| {
+                let mut apps: Vec<DesktopApp> = files_apps(language, false).into_iter().filter(|a| !a.id.starts_with("org.skwir.")).collect();
+                if synonyms {
+                    apps::apply_synonyms(&mut apps, language);
+                }
+                apps
+            };
+            let (on, off) = (without(true), without(false));
+            assert!(on.iter().all(|a| a.synonyms.is_empty()), "{language:?}: no app gets the Files words without skwir");
+            for q in ["files", "Files", "file manager", "folders", "file", "fil", "dateien", "الملفات", "", "  ", "skwir", "firefox"] {
+                let (found_on, found_off) = (search(q, &on, &index), search(q, &off, &index));
+                assert_eq!(app_ids(&found_on), app_ids(&found_off), "{language:?} {q:?}: same apps, same order");
+                assert_eq!(found_on.len(), found_off.len(), "{language:?} {q:?}: same results");
+                assert!(!app_ids(&found_on).iter().any(|id| id.starts_with("org.skwir.")), "{language:?} {q:?}");
+            }
+            // Apps that answer to "file" on their own still do.
+            let ids = app_ids(&search("file", &on, &index));
+            assert!(ids.iter().any(|id| id == "org.gnome.FileRoller") && ids.iter().any(|id| id == "org.kde.filelight"), "{ids:?}");
+        }
+        // No apps at all: the words never panic or invent a result.
+        let mut none: Vec<DesktopApp> = Vec::new();
+        apps::apply_synonyms(&mut none, Lang::En);
+        for q in ["files", "file manager", "folders"] {
+            assert!(app_ids(&search(q, &none, &index)).is_empty(), "{q}");
+        }
+    }
+
+    #[test]
+    fn with_synonyms_off_skwir_keeps_its_own_name_and_keywords() {
+        let (_, _, index) = fixture();
+        let apps = files_apps(mandara_i18n::Lang::En, false);
+        assert!(apps.iter().all(|a| a.synonyms.is_empty()));
+        for q in ["skwir", "files", "folders", "tags"] {
+            assert!(app_ids(&search(q, &apps, &index)).iter().any(|id| id == "org.skwir.skwir"), "{q}");
+        }
+        // The keywords match, but only the synonym made `files` an exact hit:
+        // it ranks like any app with the word in its keywords.
+        let on = files_apps(mandara_i18n::Lang::En, true);
+        let skwir_on = on.iter().find(|a| a.id == "org.skwir.skwir").unwrap();
+        let skwir_off = apps.iter().find(|a| a.id == "org.skwir.skwir").unwrap();
+        assert!(skwir_on.synonym_is("files") && !skwir_off.synonym_is("files"));
+        assert!(!app_ids(&search("file manager", &apps, &index)).iter().any(|id| id == "org.skwir.skwir"), "no keyword says file manager");
+        assert!(app_ids(&search("file manager", &on, &index)).iter().any(|id| id == "org.skwir.skwir"));
     }
 
     #[test]

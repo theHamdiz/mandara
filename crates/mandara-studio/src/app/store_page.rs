@@ -59,14 +59,14 @@ use crate::tokens::*;
 /// plugins get their own group).
 pub(crate) const PLUGIN_CATEGORIES: &[(&str, &[&str])] = &[
     (tk("Bar essentials"), &["workspaces", "active-window", "clock", "language", "keyboard-layout", "main-menu", "session", "quick-settings", "dock"]),
-    (tk("System"), &["network", "bluetooth", "tailscale", "phone-connect", "home-assistant", "compositor", "audio", "tray", "resources", "mini-stats", "processes", "notifications", "clipboard", "drives", "power", "privacy"]),
-    (tk("Maintenance"), &["updates", "services", "containers", "app-installer", "app-permissions", "backups", "uptime", "crashes"]),
+    (tk("System"), &["network", "bluetooth", "tailscale", "phone-connect", "home-assistant", "compositor", "audio", "tray", "resources", "mini-stats", "processes", "performance", "notifications", "clipboard", "drives", "power", "privacy", "privacy-center"]),
+    (tk("Maintenance"), &["maintenance", "updates", "services", "containers", "app-installer", "app-permissions", "backups", "profiles", "uptime", "crashes"]),
     (tk("Developer tools"), &["progress", "ports", "git-repos", "ci", "local-ai", "gpui-universe"]),
-    (tk("Media & capture"), &["media", "radio", "screenshot", "color-picker", "soundscapes", "share"]),
-    (tk("Look & feel"), &["wallpaper", "wallpaper-depth", "wallpaper-generator", "wallhaven", "cursors", "icon-themes", "boot-look"]),
+    (tk("Media & capture"), &["media", "equalizer", "radio", "screenshot", "color-picker", "soundscapes", "share"]),
+    (tk("Look & feel"), &["typography", "motion", "app-templates", "wallpaper", "wallpaper-depth", "wallpaper-generator", "wallhaven", "cursors", "icon-themes", "boot-look"]),
     (tk("Desktop widgets"), &["desktop-clocks", "desktop-monitor", "desktop-decorations", "desktop-visualizers", "desktop-now-playing", "desktop-calendar", "desktop-weather", "desktop-world-clock", "desktop-countdown", "desktop-productivity", "desktop-sky", "desktop-identity", "desktop-fun", "desktop-info"]),
-    (tk("Productivity"), &["todo", "notes", "stash", "translator", "pomodoro", "authenticator", "screen-time", "keybinds", "breaks", "presentation"]),
-    (tk("Everyday info"), &["weather", "feeds", "reddit", "prayer-times", "jannah", "quran", "hadith", "world-clock", "net-speed"]),
+    (tk("Productivity"), &["todo", "notes", "stash", "translator", "pomodoro", "authenticator", "screen-time", "window-switcher", "shortcuts", "keybinds", "breaks", "presentation"]),
+    (tk("Everyday info"), &["date-time", "weather", "feeds", "reddit", "prayer-times", "jannah", "quran", "hadith", "world-clock", "net-speed"]),
     (tk("Games"), &["sudoku", "2048"]),
     (tk("Third-party"), &[]),
 ];
@@ -458,6 +458,7 @@ pub(crate) fn plugin_icon(id: &str) -> &'static str {
         "authenticator" => "shield",
         "color-picker" => "eyedropper",
         "soundscapes" => "waves",
+        "equalizer" => "equalizer",
         "radio" => "radio",
         "dock" => "tiles",
         "app-installer" => "download",
@@ -1801,11 +1802,7 @@ impl StudioView {
                         // no switch.
                         locked.chip(p)
                     } else {
-                        div()
-                            .id(SharedString::from(format!("plugin-{id}")))
-                            .flex_none()
-                            .cursor_pointer()
-                            .child(mandara_ui::plugins::network::switch(enabled, p))
+                        super::keyboard::switch(SharedString::from(format!("plugin-{id}")), m.display_name(), enabled, p)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 let action = if enabled { Action::Disable } else { Action::Enable };

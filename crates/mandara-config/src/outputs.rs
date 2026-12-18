@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::compositor::{Target, included_files, is_generated};
+use crate::compositor::{Target, include_base, included_files, is_generated, lua_root};
 
 /// Default values, in one place.
 pub mod defaults {
@@ -1190,8 +1190,10 @@ pub fn emit_outputs(target: Target, outputs: &[OutputConfig], hyprland_lua: bool
 /// about these: the compositor may prefer the user's line over the drop-in.
 pub fn user_output_rules(target: Target) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    let mut stack = vec![target.user_config()];
+    let root = target.user_config();
+    let mut stack = vec![root.clone()];
     let mut visited: BTreeSet<PathBuf> = BTreeSet::new();
+    let lua = lua_root(target, &root);
     while let Some(file) = stack.pop() {
         if !visited.insert(file.clone()) || is_generated(&file) {
             continue;
@@ -1200,7 +1202,7 @@ pub fn user_output_rules(target: Target) -> BTreeSet<String> {
             continue;
         };
         out.extend(parse_output_rules(target, &text));
-        stack.extend(included_files(target, &file, &text));
+        stack.extend(included_files(target, include_base(lua, &root, &file), &text));
     }
     out
 }

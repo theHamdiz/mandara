@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use mandara_i18n::tk;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
     pub id: String,
@@ -24,6 +26,10 @@ pub struct App {
     pub origin: AppOrigin,
     /// `Categories=`, e.g. `Development;IDE`.
     pub categories: String,
+    /// Mandara's everyday words for the app ([`APP_SYNONYMS`]), lowercase and
+    /// `;`-separated, stored exact-size; empty (no allocation) for most apps
+    /// and while `[launcher] app_synonyms` is off.
+    pub synonyms: Box<str>,
 }
 
 /// A desktop entry action (`New Window`, `New Private Window`).
@@ -81,7 +87,63 @@ impl AppOrigin {
 impl App {
     /// Text the fuzzy matcher scores against.
     pub fn haystack(&self) -> String {
-        format!("{} {} {}", self.name, self.keywords, self.id)
+        if self.synonyms.is_empty() {
+            format!("{} {} {}", self.name, self.keywords, self.id)
+        } else {
+            format!("{} {} {} {}", self.name, self.keywords, self.id, self.synonyms)
+        }
+    }
+
+    /// Whether `query` (lowercase, trimmed) is one of the app's synonyms.
+    pub fn synonym_is(&self, query: &str) -> bool {
+        !self.synonyms.is_empty() && self.synonyms.split(';').any(|word| word == query)
+    }
+}
+
+/// Everyday words Mandara adds to an app's own name and keywords, by desktop
+/// id (the file name without `.desktop`). Each word is an English catalog
+/// key: the app answers to it in English and in Mandara's language, even
+/// where its desktop entry isn't translated. More apps are a new row here.
+pub const APP_SYNONYMS: &[(&str, &[&str])] = &[
+    // skwir, Mandara's Files app.
+    ("org.skwir.skwir", &[tk("Files"), tk("File manager"), tk("Folders")]),
+];
+
+/// The synonym keys for desktop id `id` (empty for most apps).
+pub fn synonyms_for(id: &str) -> &'static [&'static str] {
+    APP_SYNONYMS.iter().find(|(app, _)| *app == id).map_or(&[], |(_, words)| words)
+}
+
+/// `words` in English and in `language`, lowercase and `;`-separated
+/// (a translation equal to its English word is listed once).
+fn synonym_text(words: &[&str], language: mandara_i18n::Lang) -> String {
+    let mut out = String::new();
+    let mut push = |word: &str| {
+        let word = word.trim().to_lowercase();
+        if !word.is_empty() && !out.split(';').any(|known| known == word) {
+            if !out.is_empty() {
+                out.push(';');
+            }
+            out.push_str(&word);
+        }
+    };
+    for word in words {
+        push(word);
+    }
+    for word in words {
+        push(mandara_i18n::lookup(language, word).unwrap_or(word));
+    }
+    out
+}
+
+/// Gives the apps listed in [`APP_SYNONYMS`] their words in English and in
+/// `language`. Only those apps allocate; every other app is left alone.
+pub fn apply_synonyms(apps: &mut [App], language: mandara_i18n::Lang) {
+    for app in apps {
+        let words = synonyms_for(&app.id);
+        if !words.is_empty() {
+            app.synonyms = synonym_text(words, language).into_boxed_str();
+        }
     }
 }
 
@@ -240,6 +302,7 @@ pub(crate) fn discover_in_for(roots: &[PathBuf], language: mandara_i18n::Lang, t
                 actions: parse_desktop_actions(&text),
                 origin: AppOrigin::of(&path, exec),
                 categories: map.get("Categories").cloned().unwrap_or_default(),
+                synonyms: Box::default(),
             });
         }
     }
@@ -681,6 +744,36 @@ mod tests {
         assert_eq!(localized(&map, "Name", "ar").map(String::as_str), Some("ستوديو المندرة"));
         assert_eq!(localized(&map, "Name", "de").map(String::as_str), Some("Mandara Studio"));
         assert_eq!(localized(&map, "Comment", "ar").map(String::as_str), Some("Settings"));
+    }
+
+    #[test]
+    fn synonyms_come_from_the_table_in_english_and_mandaras_language() {
+        use mandara_i18n::Lang;
+        let app = |id: &str| App { id: id.into(), name: id.into(), ..Default::default() };
+        let mut apps = vec![app("org.skwir.skwir"), app("org.skwir.skwir.view"), app("org.gnome.Nautilus")];
+        apply_synonyms(&mut apps, Lang::En);
+        assert_eq!(&*apps[0].synonyms, "files;file manager;folders", "English is listed once");
+        assert!(apps[1].synonyms.is_empty() && apps[2].synonyms.is_empty(), "only the main app, by exact id");
+        assert!(apps[0].synonym_is("file manager") && !apps[0].synonym_is("file") && !apps[2].synonym_is(""));
+        assert!(apps[0].haystack().ends_with(" files;file manager;folders"));
+        assert_eq!(apps[2].haystack(), "org.gnome.Nautilus  org.gnome.Nautilus", "no words, no change");
+        apply_synonyms(&mut apps, Lang::Ru);
+        assert_eq!(&*apps[0].synonyms, "files;file manager;folders;файлы;файловый менеджер;папки");
+        // Every row is unique and has words translated in every language.
+        let mut ids: Vec<&str> = APP_SYNONYMS.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), APP_SYNONYMS.len());
+        for (id, words) in APP_SYNONYMS {
+            assert!(!words.is_empty() && !id.ends_with(".desktop"), "{id}");
+            assert_eq!(synonyms_for(id), *words);
+            for lang in Lang::ALL.into_iter().filter(|l| *l != Lang::En) {
+                for word in *words {
+                    assert!(mandara_i18n::lookup(lang, word).is_some_and(|t| !t.trim().is_empty() && !t.contains(';')), "{lang:?}: {word}");
+                }
+            }
+        }
+        assert!(synonyms_for("org.skwir.skwir.view").is_empty());
     }
 
     #[test]

@@ -26,7 +26,7 @@ use crate::icons::icon;
 use crate::kit::{text, tokens};
 use crate::state::config;
 use mandara_plugins::extension::Access;
-use mandara_plugins::wasm::{EventValue, PluginEvent, RenderContext, SurfaceKind};
+use mandara_plugins::wasm::{Activation, EventValue, PluginEvent, RenderContext, SurfaceKind};
 
 mod brokers;
 mod reload;
@@ -34,6 +34,7 @@ pub(crate) mod launcher_updates;
 pub use reload::Reload as ReloadState;
 pub(crate) use brokers::live;
 pub use brokers::relay::{ShellRelay, command as relay_live_wallpaper};
+pub use brokers::settings::{RelayError as SettingsRelayError, SettingsRelay, command as relay_settings};
 
 pub(crate) type Shared = Rc<RefCell<Option<WasmPlugin>>>;
 
@@ -162,7 +163,7 @@ fn apply_settings(cx: &mut App) {
         let Some(d) = discovered(&id) else { continue };
         let current = settings_for(&d, cx);
         let instance = Rc::as_ptr(&shared) as usize;
-        FOLLOWED.with(|f| f.borrow_mut().insert(id.clone(), (snapshot.clone(), instance)));
+        FOLLOWED.with(|f| f.borrow_mut().insert(id.clone(), (std::sync::Arc::downgrade(&snapshot), instance)));
         let mut pushed = false;
         if let Some(p) = shared.borrow_mut().as_mut()
             && p.settings() != &current
@@ -186,8 +187,9 @@ pub(crate) fn loaded(id: &str) -> Option<Shared> {
     LOADED.with(|l| l.borrow().get(id).cloned())
 }
 
-/// The registered plugin `id`.
-pub(crate) fn discovered(id: &str) -> Option<Discovered> {
+/// The registered plugin `id` (shared: renders and launcher queries look
+/// it up, and its manifest is not copied for that).
+pub(crate) fn discovered(id: &str) -> Option<Rc<Discovered>> {
     DISCOVERED.with(|m| m.borrow().get(id).cloned())
 }
 
@@ -333,27 +335,62 @@ fn after_render(id: &str, plugin: &Shared, cx: &mut App) {
 }
 
 /// Sends `event` to plugin `id`, runs what it queued and re-renders it.
-pub(crate) fn send_event(id: &str, plugin: &Shared, event: &PluginEvent, cx: &mut App) {
+pub(crate) fn send_event(id: &str, plugin: &Shared, event: &PluginEvent, activation: Activation, cx: &mut App) {
     if let Some(p) = plugin.borrow_mut().as_mut() {
-        p.on_event(event);
+        p.on_event(event, activation);
     }
     after_call(id, plugin, cx);
     views_of(id).notify(cx);
 }
 
-/// The event sink for an extension view of plugin `d`.
-pub(crate) fn sink_for(d: &Discovered) -> plugin_view::Sink {
-    let declared = d.clone();
+/// The event sink for an extension view of plugin `id`: its events come
+/// from the view's own input handlers (clicks, keys, typing), the
+/// person's gesture. It holds the id alone: a sink is made on every
+/// render, and copying the plugin's whole manifest into each one cost a
+/// dozen allocations per frame.
+pub(crate) fn sink_for(id: Rc<str>) -> plugin_view::Sink {
     Rc::new(move |event, _window, cx| {
-        let plugin = instance(&declared, cx);
-        send_event(&declared.id, &plugin, &event, cx);
+        let plugin = match loaded(&id) {
+            Some(plugin) => plugin,
+            None => match discovered(&id) {
+                Some(d) => instance(&d, cx),
+                None => return,
+            },
+        };
+        send_event(&id, &plugin, &event, Activation::User, cx);
     })
+}
+
+thread_local! {
+    /// Set while an input handler runs what the person chose (a launcher
+    /// result they clicked or pressed Enter on): plugin commands and
+    /// launcher choices it reaches are their gesture. Nothing else sets
+    /// it: `mandara msg` (shortcuts, hooks, scripts), timers and agents run
+    /// the same commands as automatic.
+    static GESTURE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` as the person's own input (see [`GESTURE`]). Only input
+/// handlers call this.
+pub fn as_gesture<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            GESTURE.set(self.0);
+        }
+    }
+    let _restore = Restore(GESTURE.replace(true));
+    f()
+}
+
+/// Where a plugin command or launcher choice runs from now.
+fn activation() -> Activation {
+    if GESTURE.get() { Activation::User } else { Activation::Automatic }
 }
 
 /// Resolves plugin `id`'s image handles: only ones its live instance
 /// issued and whose origin is still granted.
-pub(crate) fn images_for(id: &str) -> plugin_view::Images {
-    let id = id.to_string();
+pub(crate) fn images_for(id: Rc<str>) -> plugin_view::Images {
     Rc::new(move |handle, _cx| {
         let plugin = loaded(&id)?;
         let guard = plugin.borrow();
@@ -455,6 +492,7 @@ fn release_card(id: &str, cx: &mut App) {
 fn forget(id: &str, cx: &mut App) {
     LOADED.with(|l| l.borrow_mut().remove(id));
     CATALOGS.with(|c| c.borrow_mut().remove(id));
+    plugins_changed();
     LOAD_ERRORS.with(|e| e.borrow_mut().remove(id));
     brokers::forget(id, cx);
     // A removed or rebuilt plugin's live wallpapers end with it.
@@ -519,7 +557,7 @@ fn run_commands(plugin: &str, lines: Vec<String>, cx: &mut App) {
                 tracing::warn!(target: "mandara::plugin", "plugin command `{}` refused: it needs the matching capability granted", r.spec.path);
                 continue;
             }
-            Ok(r) if mandara_plugins::wasm::plugin_may_run(r.spec.path) => {}
+            Ok(r) if mandara_plugins::wasm::plugin_may_run_with(r.spec.path, &r.args.0) => {}
             Ok(r) => {
                 tracing::warn!(target: "mandara::plugin", "plugin command `{}` refused: plugins may only run interface commands", r.spec.path);
                 continue;
@@ -562,10 +600,11 @@ fn stopped(plugin: &Shared, palette: &MandaraPalette) -> AnyElement {
 }
 
 thread_local! {
-    /// The config snapshot (its address) each plugin's settings and grants
-    /// were last read from, with the instance (held, so a new snapshot can
-    /// never reuse the address of the one remembered).
-    static FOLLOWED: RefCell<HashMap<String, (std::sync::Arc<mandara_config::ShellConfig>, usize)>> = RefCell::new(HashMap::new());
+    /// The config snapshot each plugin's settings and grants were last read
+    /// from, with the instance. Weak: it keeps the snapshot's allocation (so
+    /// a new snapshot can never reuse its address) but not the settings,
+    /// which a plugin no longer drawn kept alive after every reload.
+    static FOLLOWED: RefCell<HashMap<String, (std::sync::Weak<mandara_config::ShellConfig>, usize)>> = RefCell::new(HashMap::new());
 }
 
 /// Keeps a loaded plugin's settings and grants in step with the config:
@@ -576,10 +615,10 @@ fn follow_config(declared: &Discovered, plugin: &Shared, cx: &mut App) {
     let snapshot = config(cx).read(cx).snapshot();
     // Keyed by instance too: a reloaded plugin reads the config afresh.
     let instance = Rc::as_ptr(plugin) as usize;
-    let previous = FOLLOWED.with(|f| f.borrow_mut().insert(declared.id.clone(), (snapshot.clone(), instance)));
-    if previous.is_some_and(|(seen, seen_instance)| std::sync::Arc::ptr_eq(&seen, &snapshot) && seen_instance == instance) {
+    if follows(&declared.id, &snapshot, instance) {
         return;
     }
+    FOLLOWED.with(|f| f.borrow_mut().insert(declared.id.clone(), (std::sync::Arc::downgrade(&snapshot), instance)));
     let current = settings_for(declared, cx);
     let access = access_for(declared, cx);
     if let Some(p) = plugin.borrow_mut().as_mut() {
@@ -590,15 +629,43 @@ fn follow_config(declared: &Discovered, plugin: &Shared, cx: &mut App) {
     }
 }
 
+/// Whether plugin `id`'s `instance` last read `snapshot` (a map hit and a
+/// pointer compare: no allocation on a render that changes nothing).
+fn follows(id: &str, snapshot: &std::sync::Arc<mandara_config::ShellConfig>, instance: usize) -> bool {
+    FOLLOWED.with(|f| f.borrow().get(id).is_some_and(|(seen, seen_instance)| std::ptr::eq(seen.as_ptr(), std::sync::Arc::as_ptr(snapshot)) && *seen_instance == instance))
+}
+
 /// A notice drawn where a plugin's view was refused (too large, …).
 fn refused(reason: &str, palette: &MandaraPalette) -> AnyElement {
     tracing::warn!(target: "mandara::plugin", "plugin view refused: {reason}");
     div().text_size(px(text::LABEL)).text_color(palette.urgent_coral.hsla()).child(mandara_i18n::t("plugin view too large")).into_any_element()
 }
 
+/// Asks for the next redraw of the view being drawn after the plugin's
+/// `refresh-ms` (clamped; `0` stays event-driven). Every renderer of a
+/// plugin's view calls it, so a view refreshes wherever it is visible and
+/// stops when it is no longer drawn.
+fn follow_refresh(plugin: &Shared, surface: SurfaceKind, window: &mut gpui::Window, cx: &mut App) {
+    let refresh = plugin.borrow_mut().as_mut().map(|p| p.refresh_ms()).unwrap_or(0);
+    if let Some(every) = plugin_refresh_interval(refresh, cx) {
+        redraw_in(refresh_on(surface, every), window, cx);
+    }
+}
+
+/// How often a view on `surface` redraws for a plugin asking for `every`.
+/// A shell surface is its own small window and redraws alone. Studio draws
+/// a plugin's page or tab inside its one window, and GPUI redraws every
+/// view above a changed one, so each tick there rebuilds the whole Studio
+/// window (sidebar, header, the page around it): Studio refreshes a plugin
+/// at most every [`MIN_REFRESH_MS`], as reduce motion does everywhere.
+fn refresh_on(surface: SurfaceKind, every: Duration) -> Duration {
+    if surface == SurfaceKind::Studio { every.max(Duration::from_millis(MIN_REFRESH_MS)) } else { every }
+}
+
 /// The frame an extension view of `d` draws in.
 fn frame_for(d: &Discovered, context: RenderContext, key: String, cx: &App) -> Frame {
-    Frame { key: key.into(), context, sink: sink_for(d), images: images_for(&d.id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
+    let id: Rc<str> = Rc::from(d.id.as_str());
+    Frame { key: key.into(), context, sink: sink_for(id.clone()), images: images_for(id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
 }
 
 /// Plugin `d`'s view for `context`, drawn; `None` when it has none there.
@@ -629,10 +696,7 @@ fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpu
             // bar item, panel or card draws the fresh instance at once
             // instead of the one it was created with.
             let plugin = instance(&declared, cx);
-            let refresh = plugin.borrow_mut().as_mut().map(|p| p.refresh_ms()).unwrap_or(0);
-            if let Some(every) = plugin_refresh_interval(refresh, cx) {
-                redraw_in(every, window, cx);
-            }
+            follow_refresh(&plugin, which.kind(), window, cx);
             follow_config(&declared, &plugin, cx);
             let bounds = window.viewport_size();
             let context = RenderContext { surface: which.kind(), outlet: String::new(), instance: String::new(), width: f32::from(bounds.width), height: f32::from(bounds.height), numerals: String::new(), calendar: String::new(), language: String::new() };
@@ -708,7 +772,8 @@ fn register_one(r: &mut PluginRegistry, d: Discovered) {
         support: d.support.clone(),
         settings: d.settings.clone(),
     };
-    DISCOVERED.with(|m| m.borrow_mut().insert(d.id.clone(), d.clone()));
+    DISCOVERED.with(|m| m.borrow_mut().insert(d.id.clone(), Rc::new(d.clone())));
+    plugins_changed();
     let widgets = d.widgets.clone();
     let plugin_id = d.id.clone();
     r.register(manifest, move |window, cx, panel_cx| {
@@ -754,7 +819,7 @@ fn register_one(r: &mut PluginRegistry, d: Discovered) {
 thread_local! {
     /// Every registered third-party plugin, by id (the card host finds a
     /// plugin's desktop widget here).
-    static DISCOVERED: RefCell<HashMap<String, Discovered>> = RefCell::new(HashMap::new());
+    static DISCOVERED: RefCell<HashMap<String, Rc<Discovered>>> = RefCell::new(HashMap::new());
 }
 
 /// Inner padding of a plugin's desktop widget card.
@@ -776,10 +841,7 @@ pub fn desktop_card_view(card: &str, placed: String, size: (f32, f32), window: &
             views.track(window);
             plugin_views.track(window);
             let plugin = instance(&d, cx);
-            let refresh = plugin.borrow_mut().as_mut().map(|p| p.refresh_ms()).unwrap_or(0);
-            if let Some(every) = plugin_refresh_interval(refresh, cx) {
-                redraw_in(every, window, cx);
-            }
+            follow_refresh(&plugin, SurfaceKind::Desktop, window, cx);
             follow_config(&d, &plugin, cx);
             // The person's choices for the widget's digits, dates and language.
             let opts: dc::PluginCardOptions = config(cx).read(cx).get().desktop.widgets.get(&placed).and_then(dc::as_card).map(dc::options).unwrap_or_default();
@@ -828,6 +890,126 @@ pub fn studio_tabs(page: &str, cx: &App) -> Vec<(String, String, mandara_plugins
     out
 }
 
+/// One whole Studio page a switched-on plugin adds (`[[studio-pages]]`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StudioPage {
+    /// The plugin's id and its name as shown (hidden characters removed).
+    pub plugin: gpui::SharedString,
+    pub plugin_name: gpui::SharedString,
+    /// The page's id, icon and title (translated when the translation is a
+    /// safe title, else as declared).
+    pub id: gpui::SharedString,
+    pub icon: &'static str,
+    pub title: gpui::SharedString,
+}
+
+/// What the cached page list was made from: the plugins' generation, the
+/// language and which plugins with pages were switched on.
+struct PagesKey {
+    generation: u64,
+    language: mandara_i18n::Lang,
+    enabled: Vec<String>,
+}
+
+thread_local! {
+    /// Bumped whenever a plugin is registered, reloaded or removed.
+    static PLUGINS_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The pages Studio's sidebar lists, made once per change.
+    static STUDIO_PAGES: RefCell<Option<(PagesKey, Rc<[StudioPage]>)>> = const { RefCell::new(None) };
+}
+
+fn plugins_changed() {
+    PLUGINS_GENERATION.with(|g| g.set(g.get().wrapping_add(1)));
+}
+
+/// `page`'s title to show: its translation when that is a safe title,
+/// else the declared one; `None` when either takes a name of Studio's own
+/// pages (in English or the interface language), which hides the page.
+fn page_title(d: &Discovered, page: &mandara_plugins::extension::ManifestStudioPage) -> Option<String> {
+    let title = shown_page_title(&page.title, translated(d, &page.title), |r| mandara_i18n::tr(r).to_string());
+    if title.is_none() {
+        tracing::warn!(target: "mandara::plugin", "plugin `{}`: Studio page `{}` is hidden: its title is the name of one of Studio's own pages", d.id, page.id);
+    }
+    title
+}
+
+/// [`page_title`] for a page declared as `declared`, translated by its
+/// plugin to `translated`, with Studio's names in the interface language
+/// from `interface`.
+fn shown_page_title(declared: &str, translated: String, interface: impl Fn(&str) -> String) -> Option<String> {
+    use mandara_plugins::extension::{check_page_title, reserved_page_title};
+    if reserved_page_title(declared, &interface) || reserved_page_title(&translated, &interface) {
+        return None;
+    }
+    Some(if check_page_title(&translated).is_ok() { translated } else { declared.to_string() })
+}
+
+/// Whether the plugins with Studio pages switched on now (`current`: each
+/// one's id and whether it is on) are the cached list's `enabled`, without
+/// allocating (this runs on every render of Studio's sidebar).
+fn same_enabled<'a>(enabled: &[String], current: impl Iterator<Item = (&'a str, bool)>) -> bool {
+    let mut on = 0;
+    current.into_iter().all(|(id, is_on)| {
+        on += usize::from(is_on);
+        is_on == enabled.iter().any(|e| e == id)
+    }) && on == enabled.len()
+}
+
+/// The whole Studio pages switched-on third-party plugins add
+/// (`[[studio-pages]]`), ordered by plugin then declaration. A page goes
+/// away with its plugin. Made once and shared until a plugin is
+/// registered, reloaded, removed, switched on or off, or the language
+/// changes (a render only compares).
+pub fn studio_pages(cx: &App) -> Rc<[StudioPage]> {
+    let cfg = config(cx).read(cx).get();
+    let registry = cx.global::<PluginRegistry>();
+    let generation = PLUGINS_GENERATION.with(std::cell::Cell::get);
+    let language = mandara_i18n::language();
+    let cached = STUDIO_PAGES.with(|c| {
+        let c = c.borrow();
+        let (key, pages) = c.as_ref()?;
+        let same = key.generation == generation
+            && key.language == language
+            && DISCOVERED.with(|m| same_enabled(&key.enabled, m.borrow().values().filter(|d| !d.studio_pages.is_empty()).map(|d| (d.id.as_str(), registry.is_enabled(&d.id, &cfg.plugins)))));
+        same.then(|| pages.clone())
+    });
+    if let Some(pages) = cached {
+        return pages;
+    }
+    let mut enabled: Vec<String> = Vec::new();
+    let mut pages: Vec<StudioPage> = DISCOVERED.with(|m| {
+        let m = m.borrow();
+        let mut on: Vec<&Discovered> = m.values().filter(|d| !d.studio_pages.is_empty() && registry.is_enabled(&d.id, &cfg.plugins)).map(|d| &**d).collect();
+        on.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut out = Vec::new();
+        for d in on {
+            enabled.push(d.id.clone());
+            let name: String = registry.get(&d.id).map(|f| f.manifest.display_name()).unwrap_or_else(|| d.name.clone()).chars().filter(|c| !mandara_plugins::extension::hidden_char(*c)).collect();
+            let name = gpui::SharedString::from(name);
+            let plugin = gpui::SharedString::from(d.id.clone());
+            for page in &d.studio_pages {
+                let Some(title) = page_title(d, page) else { continue };
+                let icon = crate::icons::ICON_NAMES.iter().copied().find(|i| *i == page.icon).unwrap_or("plug");
+                out.push(StudioPage { plugin: plugin.clone(), plugin_name: name.clone(), id: page.id.clone().into(), icon, title: title.into() });
+            }
+        }
+        out
+    });
+    pages.shrink_to_fit();
+    let pages: Rc<[StudioPage]> = pages.into();
+    STUDIO_PAGES.with(|c| *c.borrow_mut() = Some((PagesKey { generation, language, enabled }, pages.clone())));
+    pages
+}
+
+/// Plugin `id`'s Studio pages as shown (on or off): `(id, icon, title)`.
+pub(crate) fn studio_pages_of(id: &str) -> Vec<(String, &'static str, String)> {
+    DISCOVERED.with(|m| {
+        m.borrow().get(id).map_or_else(Vec::new, |d| {
+            d.studio_pages.iter().filter_map(|page| Some((page.id.clone(), crate::icons::ICON_NAMES.iter().copied().find(|i| *i == page.icon).unwrap_or("plug"), page_title(d, page)?))).collect()
+        })
+    })
+}
+
 /// Draws plugin `plugin`'s Studio tab `tab` (`width` logical px wide):
 /// its extension view for that outlet, or a short note when it has none.
 pub fn studio_tab_view(plugin: &str, tab: &str, width: f32, palette: &MandaraPalette, window: &mut gpui::Window, cx: &mut App) -> AnyElement {
@@ -835,6 +1017,9 @@ pub fn studio_tab_view(plugin: &str, tab: &str, width: f32, palette: &MandaraPal
     views_of(plugin).track(window);
     watch_grants(cx);
     let shared = instance(&d, cx);
+    // Studio's pages and tabs refresh on their own too, at most every
+    // 250 ms ([`refresh_on`]).
+    follow_refresh(&shared, SurfaceKind::Studio, window, cx);
     follow_config(&d, &shared, cx);
     let context = RenderContext { surface: SurfaceKind::Studio, outlet: tab.to_string(), instance: String::new(), width, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() };
     if let Some(el) = draw_extension(&d, &shared, context, format!("plg-{plugin}-studio-{tab}"), palette, window, cx) {
@@ -859,7 +1044,9 @@ const MAX_GLOBAL_PROVIDERS: usize = 2;
 const MAX_COMMAND_WORD: usize = 256;
 
 /// `plugins run <plugin> <command> [args…]`: runs a command plugin.toml's
-/// `[[commands]]` declares (a user gesture for the plugin).
+/// `[[commands]]` declares: the person's gesture only when an input
+/// handler runs it ([`as_gesture`]), never from `mandara msg`, a hook or a
+/// timer.
 pub fn run_command(plugin: &str, words: &[String], cx: &mut App) -> Result<(), String> {
     let d = discovered(plugin).ok_or_else(|| format!("no plugin `{plugin}`"))?;
     let name = words.first().ok_or("a command name is needed")?;
@@ -877,7 +1064,7 @@ pub fn run_command(plugin: &str, words: &[String], cx: &mut App) -> Result<(), S
         return Err(format!("`{plugin}` isn't running"));
     }
     let event = PluginEvent { context: RenderContext { surface: SurfaceKind::Launcher, outlet: String::new(), instance: String::new(), width: 0.0, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() }, node: String::new(), action: name.clone(), value: EventValue::Command(words.to_vec()) };
-    send_event(plugin, &shared, &event, cx);
+    send_event(plugin, &shared, &event, activation(), cx);
     Ok(())
 }
 
@@ -959,7 +1146,7 @@ fn query_provider(p: &PluginProvider, query: &str, limit: usize, cx: &App) -> Ve
             q.push(p.plugin.clone());
         }
     });
-    let images = images_for(&p.plugin);
+    let images = images_for(Rc::from(p.plugin.as_str()));
     // Every result says which plugin it comes from, so none can pass for an
     // app or a Mandara action.
     let from = cx.global::<PluginRegistry>().get(&p.plugin).map(|f| f.manifest.display_name()).unwrap_or_else(|| d.name.clone());
@@ -1004,7 +1191,9 @@ pub fn settle_launcher(cx: &mut App) -> Vec<String> {
     plugins
 }
 
-/// `plugins launch <plugin> <provider> <hit>`: a launcher result was chosen.
+/// `plugins launch <plugin> <provider> <hit>`: a launcher result was
+/// chosen (the person's gesture only when the launcher's input handler
+/// runs it, [`as_gesture`]).
 pub fn launch(plugin: &str, provider: &str, hit: &str, cx: &mut App) -> Result<(), String> {
     let d = discovered(plugin).filter(|d| d.launcher.iter().any(|l| l.id == provider)).ok_or_else(|| format!("no launcher provider {plugin}/{provider}"))?;
     if !cx.global::<PluginRegistry>().is_enabled(plugin, &config(cx).read(cx).get().plugins) {
@@ -1012,7 +1201,7 @@ pub fn launch(plugin: &str, provider: &str, hit: &str, cx: &mut App) -> Result<(
     }
     let shared = instance(&d, cx);
     let event = PluginEvent { context: RenderContext { surface: SurfaceKind::Launcher, outlet: provider.to_string(), instance: String::new(), width: 0.0, height: 0.0, numerals: String::new(), calendar: String::new(), language: String::new() }, node: String::new(), action: String::new(), value: EventValue::Launch(hit.to_string()) };
-    send_event(plugin, &shared, &event, cx);
+    send_event(plugin, &shared, &event, activation(), cx);
     Ok(())
 }
 
@@ -1020,12 +1209,35 @@ fn is_builtin(r: &PluginRegistry, id: &str) -> bool {
     r.get(id).is_some_and(|f| f.manifest.origin == PluginOrigin::Builtin)
 }
 
+thread_local! {
+    /// Plugin folders already reported for having a built-in plugin's id.
+    static DISPLACED: RefCell<std::collections::HashSet<std::path::PathBuf>> = RefCell::new(std::collections::HashSet::new());
+}
+
+/// Whether plugin `d` is skipped because a built-in plugin has its id
+/// (built-ins can't be replaced, even while switched off: their commands,
+/// pages and switches go by that id). Says so in the log once per folder
+/// and run, with the fix; Studio → Plugins → Local → Validate shows it too.
+fn displaced(r: &PluginRegistry, d: &Discovered) -> bool {
+    if !is_builtin(r, &d.id) {
+        return false;
+    }
+    if first_report(&d.dir) {
+        tracing::warn!("plugin `{}` at {} has the id of a built-in plugin, so it isn't loaded, even while the built-in is off: give it another `id` in its plugin.toml", d.id, d.dir.display());
+    }
+    true
+}
+
+/// `true` the first time `dir` is reported this run.
+fn first_report(dir: &std::path::Path) -> bool {
+    DISPLACED.with(|seen| seen.borrow_mut().insert(dir.to_path_buf()))
+}
+
 /// Registers every discovered plugin. Development plugins start enabled;
 /// installed and system ones are opt-in (Studio → Plugins).
 pub fn register(r: &mut PluginRegistry) {
     for (d, print) in scan() {
-        if is_builtin(r, &d.id) {
-            tracing::warn!("plugin `{}` at {} clashes with a built-in id; skipped", d.id, d.dir.display());
+        if displaced(r, &d) {
             continue;
         }
         PRINTS.with(|p| p.borrow_mut().insert(d.id.clone(), print));
@@ -1066,7 +1278,7 @@ fn apply_scan(found: Vec<(Discovered, u64)>, cx: &mut App) -> Vec<String> {
             changes.push(format!("removed {id}"));
         }
         for (d, print) in found {
-            if is_builtin(r, &d.id) {
+            if displaced(r, &d) {
                 continue;
             }
             let known = PRINTS.with(|p| p.borrow().get(&d.id).copied());
@@ -1081,6 +1293,9 @@ fn apply_scan(found: Vec<(Discovered, u64)>, cx: &mut App) -> Vec<String> {
     });
     if !changes.is_empty() {
         tracing::info!("plugins hot-reloaded: {}", changes.join(", "));
+        // An open launcher lists plugins' pages and commands: build its
+        // index again (a page added by the reload shows at once).
+        launcher_updates::declarations(cx);
         cx.refresh_windows();
     }
     changes
@@ -1132,6 +1347,94 @@ pub fn watch(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    /// Only an input handler makes a plugin command or launcher choice the
+    /// person's gesture: anything else runs them as automatic, and the
+    /// scope ends with its handler, even one that fails.
+    #[test]
+    fn only_input_handlers_make_a_gesture() {
+        use mandara_plugins::wasm::Activation;
+        assert_eq!(super::activation(), Activation::Automatic);
+        super::as_gesture(|| {
+            assert_eq!(super::activation(), Activation::User);
+            super::as_gesture(|| ());
+            assert_eq!(super::activation(), Activation::User, "a nested scope keeps it");
+        });
+        assert_eq!(super::activation(), Activation::Automatic);
+        let _ = std::panic::catch_unwind(|| super::as_gesture(|| panic!("a handler that fails")));
+        assert_eq!(super::activation(), Activation::Automatic, "it ends with its handler");
+    }
+
+    /// The launcher's own Enter / click is the one place that runs plugin
+    /// commands as a gesture: `mandara msg plugins run` (shortcuts, hooks,
+    /// scripts), `launcher run` and the agent never do.
+    #[test]
+    fn only_the_launchers_input_runs_a_gesture() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut callers = Vec::new();
+        let mut stack = vec![src.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let code = &text[..text.find("\n#[cfg(test)]\nmod ").unwrap_or(text.len())];
+                    if code.matches("as_gesture(").count() > usize::from(path.ends_with("plugins/external.rs")) {
+                        callers.push(path.strip_prefix(&src).unwrap().display().to_string());
+                    }
+                }
+            }
+        }
+        assert_eq!(callers, ["overlays.rs"]);
+        let overlays = include_str!("../overlays.rs");
+        let overlays = &overlays[..overlays.find("\n#[cfg(test)]\nmod ").unwrap_or(overlays.len())];
+        assert_eq!(overlays.matches("execute(effect, force_launch, true, cx)").count(), 1, "the launcher's Enter / click");
+        assert!(!overlays.contains("execute(effect, false, true"), "`launcher run` over IPC is no gesture");
+        assert!(!include_str!("../overlays/launcher_agent.rs").contains(", true, cx)"), "nor is the agent");
+    }
+
+    /// Every renderer of a plugin's view (bar, panel, sidebar, desktop
+    /// card, Studio page and tab) asks for its `refresh-ms` redraw before
+    /// it draws, so a Studio page refreshes like the shell's surfaces.
+    #[test]
+    fn every_plugin_view_renderer_follows_refresh_ms() {
+        let src = include_str!("external.rs");
+        let call = ["draw_extension", "(&"].concat();
+        let mut renderers = Vec::new();
+        for (at, _) in src.match_indices(&call) {
+            let start = ["\nfn ", "\npub fn ", "\npub(crate) fn "].iter().filter_map(|f| src[..at].rfind(f)).max().unwrap();
+            let name = src[start..].split('(').next().unwrap().trim().to_string();
+            assert!(src[start..at].contains("follow_refresh("), "{name} draws a plugin view without following its refresh-ms");
+            renderers.push(name);
+        }
+        assert!(renderers.iter().any(|n| n.ends_with("studio_tab_view")) && renderers.len() >= 3, "{renderers:?}");
+    }
+
+    /// A plugin page never shows under a name of Studio's, in English or
+    /// translated, and a bad translation falls back to the declared title.
+    #[test]
+    fn plugin_page_titles_never_take_studio_names() {
+        let spanish = |r: &str| if r == "Bars" { "Barras".to_string() } else { r.to_string() };
+        assert_eq!(super::shown_page_title("Sky", "Cielo".into(), spanish).as_deref(), Some("Cielo"));
+        assert_eq!(super::shown_page_title("Sky", "barras".into(), spanish), None, "its translation takes a translated Studio name");
+        assert_eq!(super::shown_page_title("Barras", "Barras".into(), spanish), None);
+        assert_eq!(super::shown_page_title("Sky", "Themes".into(), spanish), None);
+        assert_eq!(super::shown_page_title("Sky", "Ci\u{202e}elo".into(), spanish).as_deref(), Some("Sky"), "a hidden character in a translation falls back");
+    }
+
+    /// The cached Studio page list is reused only while the same plugins
+    /// with pages are switched on.
+    #[test]
+    fn the_studio_page_cache_follows_switching_plugins() {
+        let enabled = vec!["moon".to_string()];
+        assert!(super::same_enabled(&enabled, [("moon", true), ("sun", false)].into_iter()));
+        assert!(!super::same_enabled(&enabled, [("moon", true), ("sun", true)].into_iter()));
+        assert!(!super::same_enabled(&enabled, [("moon", false)].into_iter()));
+        assert!(!super::same_enabled(&enabled, std::iter::empty()), "a removed plugin's pages go");
+        assert!(super::same_enabled(&[], [("sun", false)].into_iter()));
+    }
+
     use mandara_plugins::wasm::{PLUGIN_COMMANDS, plugin_may_run};
 
     #[test]
@@ -1142,6 +1445,40 @@ mod tests {
         assert_eq!(super::clamp_plugin_refresh_ms(10, false), Some(super::REFRESH_MIN_MOTION_MS));
         assert_eq!(super::plugin_refresh_floor(true), super::MIN_REFRESH_MS);
         assert_eq!(super::plugin_refresh_floor(false), super::REFRESH_MIN_MOTION_MS);
+    }
+
+    /// A followed config is remembered weakly: the plugin re-reads a new
+    /// snapshot, and an old one is freed although the plugin isn't drawn.
+    #[test]
+    fn followed_configs_are_not_kept_alive() {
+        let first = std::sync::Arc::new(mandara_config::ShellConfig::default());
+        super::FOLLOWED.with(|f| f.borrow_mut().insert("demo".into(), (std::sync::Arc::downgrade(&first), 7)));
+        assert!(super::follows("demo", &first, 7));
+        assert!(!super::follows("demo", &first, 8), "a reloaded instance reads the config afresh");
+        assert_eq!(std::sync::Arc::strong_count(&first), 1, "no strong reference held");
+        let second = std::sync::Arc::new(mandara_config::ShellConfig::default());
+        assert!(!super::follows("demo", &second, 7), "a new snapshot is read");
+        drop(first);
+        assert!(!super::follows("demo", &second, 7));
+        super::FOLLOWED.with(|f| f.borrow_mut().remove("demo"));
+    }
+
+    /// A plugin's page or tab in Studio redraws the whole Studio window on
+    /// every tick, so Studio refreshes it at most every 250 ms; the shell's
+    /// own small surfaces keep the plugin's rate.
+    #[test]
+    fn studio_refreshes_plugin_views_at_a_bounded_rate() {
+        use std::time::Duration;
+        let fast = Duration::from_millis(super::REFRESH_MIN_MOTION_MS);
+        assert_eq!(super::refresh_on(super::SurfaceKind::Studio, fast), Duration::from_millis(super::MIN_REFRESH_MS));
+        assert_eq!(super::refresh_on(super::SurfaceKind::Studio, Duration::from_secs(2)), Duration::from_secs(2));
+        for shell in [super::SurfaceKind::Bar, super::SurfaceKind::Panel, super::SurfaceKind::Sidebar, super::SurfaceKind::Desktop] {
+            assert_eq!(super::refresh_on(shell, fast), fast);
+        }        // Plugin authors read the same limit in the guide and the contract.
+        let limit = format!("every {} ms", super::MIN_REFRESH_MS);
+        for (doc, text) in [("PLUGINS.md", include_str!("../../../../PLUGINS.md")), ("plugin.wit", mandara_plugins::authoring::WIT)] {
+            assert!(text.contains(&limit), "{doc} must say Studio refreshes plugin views at most {limit}");
+        }
     }
 
     /// `[plugins.settings]` edits are what wake desktop widgets: grants and
@@ -1158,6 +1495,16 @@ mod tests {
         after.plugins.grants.insert("demo".into(), Default::default());
         assert_eq!(before.plugins.settings, after.plugins.settings);
         assert_ne!(before.plugins.grants, after.plugins.grants);
+    }
+
+    /// A plugin a built-in id displaces is reported once per folder, not on
+    /// every hot reload.
+    #[test]
+    fn a_displaced_plugin_is_reported_once_per_folder() {
+        let dir = std::path::Path::new("/nonexistent/plugins/motion");
+        assert!(super::first_report(dir));
+        assert!(!super::first_report(dir), "a hot reload stays quiet");
+        assert!(super::first_report(std::path::Path::new("/nonexistent/plugins/motion-copy")), "another folder is its own report");
     }
 
     /// A snapshot whose every write failed is kept and offered again, until
@@ -1274,5 +1621,138 @@ mod tests {
             }
         }
         assert!(plugin_may_run("media play-pause") && !plugin_may_run("config set"));
+    }
+
+    /// No command a plugin may queue changes a setting except through its
+    /// own granted capability. Finds, in the shell's own sources, every
+    /// allowed command whose handler (or a function it calls in the same
+    /// file, a few levels deep) writes the config, and requires each to be
+    /// gated: by a capability (`theme mode` needs `theme.control`) or by
+    /// refusing the writing action outright (`switcher bind`). A new
+    /// writer fails this test until it is gated and listed here.
+    #[test]
+    fn allowed_commands_change_settings_only_through_their_capability() {
+        use mandara_plugins::extension::{Capability, command_capability};
+        use mandara_plugins::wasm::{PLUGIN_DENIED_ACTIONS, plugin_may_run_with};
+        let sources = rust_sources(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")));
+        let mut writers: Vec<&str> = Vec::new();
+        let mut found: Vec<&str> = Vec::new();
+        for (_, text) in &sources {
+            for (at, _) in text.match_indices("CommandSpec::new") {
+                // `CommandSpec::new(` or `new_output(`, then the path literal.
+                let rest = &text[at + "CommandSpec::new".len()..];
+                let rest = rest.strip_prefix("_output").unwrap_or(rest);
+                let Some(rest) = rest.strip_prefix('(').map(|r| r.trim_start()).and_then(|r| r.strip_prefix('"')) else { continue };
+                let Some(end) = rest.find('"') else { continue };
+                let Some(path) = PLUGIN_COMMANDS.iter().copied().find(|p| *p == &rest[..end]) else { continue };
+                let body = &rest[end..];
+                let body = &body[..registration_end(body)];
+                found.push(path);
+                if writes_config(text, body, 0) && !writers.contains(&path) {
+                    writers.push(path);
+                }
+            }
+        }
+        // Commands registered through a helper (`mutation_command("todo
+        // add", …)`) or in a loop over `(path, …)` tuples: from the path
+        // literal to the end of that registration (the next top-level
+        // `r.command(` or the end of the function), a superset of the handler.
+        for path in PLUGIN_COMMANDS.iter().copied().filter(|p| !found.contains(p)).collect::<Vec<_>>() {
+            for (_, text) in &sources {
+                for (at, _) in text.match_indices(&format!("\"{path}\"")) {
+                    let rest = &text[at..];
+                    let end = [rest.find("\n    r.command("), rest.find("\n}\n")].into_iter().flatten().min().unwrap_or(rest.len());
+                    let body = &rest[..end];
+                    // The path is a helper's argument (`mutation_command("…"`)
+                    // or opens a `(path, …)` tuple a loop below registers.
+                    let before = text[..at].trim_end();
+                    let helper = before.ends_with("_command(");
+                    let tuple = before.ends_with('(') && body.contains("r.command(") && (body.contains("CommandSpec::new") || body.contains("_command("));
+                    if helper || tuple {
+                        found.push(path);
+                        if writes_config(text, body, 0) && !writers.contains(&path) {
+                            writers.push(path);
+                        }
+                    }
+                }
+            }
+        }
+        for path in PLUGIN_COMMANDS {
+            assert!(found.contains(path), "`{path}`'s handler wasn't found in the sources");
+        }
+        writers.sort_unstable();
+        assert_eq!(writers, ["switcher", "theme mode"], "allowed commands that write settings: gate each one (a capability in command_capability, or an entry in PLUGIN_DENIED_ACTIONS) and list it here");
+        assert_eq!(command_capability("theme mode"), Some(Capability::ThemeControl), "`theme mode` changes a setting only with theme.control granted");
+        assert!(PLUGIN_DENIED_ACTIONS.contains(&("switcher", "bind")));
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!plugin_may_run_with("switcher", &args(&["bind"])) && !plugin_may_run_with("switcher", &args(&["BIND"])), "`switcher bind` writes a compositor shortcut");
+        assert!(plugin_may_run_with("switcher", &args(&["next"])));
+        assert!(plugin_may_run_with("theme mode", &args(&["dark"])), "allowed, and still gated by theme.control in run_commands");
+    }
+
+    /// Every `.rs` file under `root`, with its text up to its tests.
+    fn rust_sources(root: &std::path::Path) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    // Tests (this one included) register nothing.
+                    let mut text = std::fs::read_to_string(&path).unwrap();
+                    text.truncate(text.find("\n#[cfg(test)]\nmod ").unwrap_or(text.len()));
+                    out.push((path.display().to_string(), text));
+                }
+            }
+        }
+        out
+    }
+
+    /// Where a handler that starts `body` ends: the next registration, the
+    /// next top-level `r.command(` or the end of the function.
+    fn registration_end(body: &str) -> usize {
+        [body.find("CommandSpec::new"), body.find("\n    r.command("), body.find("\n}\n")].into_iter().flatten().min().unwrap_or(body.len())
+    }
+
+    /// How deep [`writes_config`] follows calls into the same file.
+    const CALL_DEPTH: usize = 3;
+    /// What writing the config looks like in the shell's sources.
+    const CONFIG_WRITES: &[&str] = &["update_config(", "set_pointer(", "write_atomic(", "flush_config("];
+
+    /// Whether `body` writes the config itself or through a function of
+    /// `file` it calls (followed [`CALL_DEPTH`] levels).
+    fn writes_config(file: &str, body: &str, depth: usize) -> bool {
+        if CONFIG_WRITES.iter().any(|w| body.contains(w)) {
+            return true;
+        }
+        if depth >= CALL_DEPTH {
+            return false;
+        }
+        let bytes = body.as_bytes();
+        let mut called: Vec<&str> = Vec::new();
+        let mut start = None;
+        for (i, b) in bytes.iter().enumerate() {
+            let ident = b.is_ascii_alphanumeric() || *b == b'_';
+            match (ident, start) {
+                (true, None) => start = Some(i),
+                (false, Some(s)) => {
+                    if *b == b'(' && !called.contains(&&body[s..i]) {
+                        called.push(&body[s..i]);
+                    }
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+        called.into_iter().any(|name| {
+            let def = format!("fn {name}(");
+            file.match_indices(&def).any(|(at, _)| {
+                let rest = &file[at + def.len()..];
+                let end = rest.find("\nfn ").into_iter().chain(rest.find("\npub fn ")).chain(rest.find("\n    fn ")).chain(rest.find("\n    pub fn ")).chain(rest.find("\npub(crate) fn ")).min().unwrap_or(rest.len());
+                writes_config(file, &rest[..end], depth + 1)
+            })
+        })
     }
 }

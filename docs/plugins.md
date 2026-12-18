@@ -29,7 +29,7 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 </tr>
 </table>
 
-The 90 first-party plugins (52 of them ship switched off, marked *opt-in*):
+The 101 first-party plugins (53 of them ship switched off, marked *opt-in*):
 
 | Plugin | What it does |
 |---|---|
@@ -48,29 +48,38 @@ The 90 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Hadith** | A library of the hadith collections (Bukhari and Muslim, and the Sunan when you want them) with grades, a hadith of the day, search and bookmarks; collections download only once you turn it on *(opt-in)* |
 | **Resources** | CPU, memory and disk usage |
 | **Mini stats** | CPU, memory, network, temperature and battery as compact numbers in the bar *(opt-in)* |
+| **Performance** | Studio → Performance: the shell's live CPU, memory and video memory, Studio's own usage, and frame-time and memory diagnostics while the page is open. Switched off or removed (even with the page open), the page stops sampling and polling at once, drops the history it kept (all but the newest reading, which Home's Shell status keeps showing, and any still on their way, even if you switch it straight back on) and offers the plugin; Restart shell and Quit Mandara stay below the offer, `diagnostics …` keeps answering for bug reports, and Home's Shell status keeps its own sample (switched off while Home shows, Home keeps its CPU trend, but Performance switched back on graphs nothing older than the newest reading, nor one still on its way). It saves nothing, so switching it off loses nothing |
 | **Process hunter** | Find running processes by name or PID and end them | *(opt-in)*
 | **Backups** | Encrypted backup snapshots, native Btrfs snapshots and reviewed storage cleanup ([guide](backups.md)) *(opt-in)* |
+| **Profiles & backups** | Studio → Profiles & Backups: recent changes with Undo, saved profiles, export and import, page resets and the support report, plus `profile list\|save\|apply\|delete`. Switched off or removed, `profile …` is refused, Studio keeps no history of changes and lets go of the copies it held, and the page offers the plugin. Saved profiles stay on disk, “Reset a page” stays below the offer, and `config export\|import\|reset` always work |
 | **App permissions** | Inspect Flatpak access and edit personal sandbox grants with backups and Undo ([guide](app-permissions.md)) *(opt-in)* |
 | **Drives** | Mounted filesystems and removable drives: mount, unlock and safely remove | *(opt-in)*
 | **Containers** | Docker and Podman containers: status, live usage, logs and controls | *(opt-in)*
 | **Services** | systemd units: failed alerts, start, stop, enable and journal | *(opt-in)*
 | **Power** | Power profiles, battery health and charge history |
+| **Maintenance** | Studio → Maintenance: health checks with safe repairs, optional downloads (OCR and depth models, the Qur'an text), cache size and clearing, and backups to restore. Switched off or removed, no new check or storage scan starts (one already running finishes its remaining checks and its cache scan in the background, and Studio throws the results away), Studio drops the last results at once (even if you never reopen the page, and even if the plugin is switched off and straight back on from the terminal) and the page offers the plugin; “Back up now” and “Factory reset” stay below the offer, with the result of the last job (where a backup went, or why it failed), and downloaded models, data and backups stay on disk for the plugins that use them. A repair, download, removal or cache clean-up still running finishes its current step, then stops (a Hadith library download is handed to the Hadith plugin as it starts, and goes on in its panel): a file being written is written whole first (a download's half-done part is thrown away), and nothing after that step runs and no check runs, though a step that finished still tells the plugin using its files (a removed Qur'an download leaves the Qur'an panel too). A backup, restore or factory reset always finishes |
 | **Updates** | Pending package updates from pacman, the AUR, APT, DNF, Zypper and Flatpak | *(opt-in)*
 | **Network** | Wi-Fi and wired connectivity, with a switch per saved VPN |
 | **Bluetooth** | Bluetooth devices |
 | **Audio** | Output/input selection, volume and microphone |
+| **Equalizer** | A ten-band equalizer for everything you hear, run by PipeWire: built-in and your own presets, a preset per output, a response curve and automatic clipping protection ([details](#equalizer)) *(opt-in)* |
 | **Quick settings** | Toggles for the sidebar, and an optional brightness chip for the bar |
 | **Screenshot** | Region, window and screen capture, and screen recording (GPU Screen Recorder, wf-recorder or the built-in AV1 encoder) with pause, sound and recent recordings |
 | **Clipboard** | Clipboard history sorted by kind, with collections |
 | **Main menu** | Right-click empty bar space |
 | **Notifications** | Notification center with history and do-not-disturb |
 | **Privacy** | Shows when apps use your microphone, camera or screen | *(opt-in)*
+| **Privacy center** | Studio → Privacy: Offline mode, what the privacy indicators watch and the apps they never report, and the privacy monitor itself (it watches only while the Privacy plugin above is on too). Switched off or removed, the microphone and camera aren't watched, nor the screen unless Presentation mode is set to follow screen sharing (it keeps watching the screen for itself, so sharing still shows its notice) or Notifications → *Watch for screen sharing* is switched on (off until you turn it on; it keeps watching the screen too, quietly, so do not disturb still starts while an app shares it; *While sharing the screen* alone starts no watch), and the page says which of them still watches and offers the plugin. Screen sharing counts only on the desktop portal's own word (and a session's own creator closing it), so other apps can't fake or end a share, and only shares that start while the watching runs are seen. Studio warns when the running shell is older than Privacy center (its switch wouldn't stop the watching there) and offers to restart it; Offline mode keeps its saved value, so switching it off never lets Mandara go back online |
 | **To-do** | Tasks grouped into lists, for the sidebar and bar | *(opt-in)*
 | **Notes** | Markdown notes in topics, saved as .md files | *(opt-in)*
 | **Pomodoro** | Focus timer with breaks and session tracking | *(opt-in)*
 | **Sudoku** | The number puzzle at four levels, with notes, highlights, hints, undo and a timer, in the bar and on the desktop *(opt-in)* |
 | **2048** | Slide and merge tiles to 2048 on a 3 × 3 to 6 × 6 board, with smooth tiles, best scores and undo, in the bar and on the desktop *(opt-in)* |
+| **Date, time & location** | Studio → Date, Time & Location's clock side: the system time zone and network time (with a fix when they disagree with your location), the clock and date formats, and `time`, `time zone`, `time zones`, `time auto`. The clock is essential, so switching it off or removing it changes nothing you see: the formats and time zone keep applying and the clock still redraws when the system time changes. The system clock card is released the moment it goes off, the format rows wait behind the plugin's offer and the time commands are refused; the 24-hour clock, week start, location, weather and calendar events stay on the page, and the bar clock's *Show seconds* (also on the Bar page) and *Date in the bar* stay with the Clock plugin. The format rows waiting are *Leading zero*, the bar and lock screen time and date formats, *Date language*, *Week numbers*, *Weekend*, *Hijri dates* and *Eastern Arabic numerals*. The Clock plugin's settings list the bar clock's and its calendar's among them (all but the lock screen formats) while Date, time & location is on. Switched off or removed, its own settings offer it back instead of an empty list. Its details list its access: the system time zone and network time through systemd-timedated (each change asks for your password) and, while Weather is on, a time zone lookup for your location at open-meteo.com |
 | **Weather** | Animated current conditions, hourly and 5-day forecast |
+| **Typography** | Studio → Typography: interface, display, Arabic and monospace fonts, size and weight, and System font sync. Fonts are essential, so switching it off or removing it changes nothing you see: the shell keeps drawing with the fonts already chosen and the page shows them under the plugin's offer. Automatic font sync pushes nothing more, and a sync already waiting or under way stops before its next group of targets (Fontconfig with browsers and Flatpak apps, then GTK, Qt and KDE): a group it has started finishes, every Flatpak app's drop-in included, and what it already wrote stays; a restore of fonts it set, for sync switched off or a target deselected, runs to its end once it has started and otherwise waits for the next one; `mandara msg fonts sync` still syncs on demand). The settings wait behind the offer, but the page still offers to authorize a Fontconfig folder owned by root, which `fonts sync` sends you there for. If that folder holds a drop-in at Mandara's file name that Mandara didn't write, the page keeps it and asks you to move or rename it instead of offering to authorize |
+| **Motion** | Studio → Motion: animation presets with a live preview, choreography and per-surface speeds, plus `motion presets` / `motion preset`. Motion is essential, so switching it off or removing it changes nothing you see: every spring and speed already chosen keeps applying. The presets, their preview and the tuning rows wait behind the plugin's offer and the preset commands are refused; Follow system preference, Motion intensity, Reduce motion, the dock's animations and the window animation style and speed always stay reachable |
+| **App templates** | Studio → Templates: Mandara's own app themes (GTK, Qt, terminals, editors…), the template catalog, your own templates and their sources, plus `theme export` and `theme apps …`. Switched off or removed, Mandara writes no more app themes and template setup commands don't run: an update already waiting or under way stops before its next app or template (one already being applied, with its setup command, finishes). The files already written stay, so apps keep their current colours and nothing is restored or deleted. The page offers the plugin and the commands are refused, except `theme apps disable`, which still undoes the template you name (only that one, and writes nothing else, by your latest settings; a template switched back on meanwhile is left applied and reported as not undone). Every applied template that is switched off is also undone when the shell next starts and when setup commands are allowed again, with its undo command when they are |
 | **Wallpaper** | Wallpaper picker and desktop background |
 | **Wallpaper depth** | Draws the wallpaper's subject over the desktop clock and widgets: hand-tuned, or with a small depth model downloaded on demand *(core)* |
 | **Wallhaven** | Search and download wallpapers from wallhaven.cc right in the wallpaper picker *(opt-in)* |
@@ -85,11 +94,13 @@ The 90 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Dock** | A macOS-style dock: pinned, running and recent apps, stacks and the Trash, with magnification and auto-hide *(opt-in)* |
 | **App installer** | Install apps by dropping AppImages, Flatpaks, archives or packages on the dock or Studio | *(opt-in)*
 | **Screen time** | How long you spend in each app, per day, with limits *(opt-in)* |
+| **Window switcher** | Alt+Tab between your windows with live previews, optionally grouped by workspace (`switcher open --grouped` opens that view on its own), and Studio → Window Switcher. Switched off or removed, an open switcher closes, its kept previews are dropped and `switcher …` is refused, so Alt+Tab opens nothing; your Alt+Tab binding and switcher settings stay as they are, and `window …` commands keep working. Screen time shares the page and is unaffected |
 | **Cursor themes** | Install, preview and apply cursor themes, live, with size and hiding options *(opt-in)* |
 | **Icon themes** | Install, preview and apply icon themes, live, from a curated gallery or your own files *(opt-in)* |
 | **Boot look** | Restyle the boot menu (GRUB, Limine, rEFInd) and the boot splash (Plymouth) with popular themes or your own SVG or picture: a plan first, your approval, backups, the tools' own checkers and one-step restore ([Boot look](boot-look.md)) *(opt-in)* |
 | **Sound themes** | Install, preview and apply desktop sound themes for Mandara's own sounds and your apps *(opt-in)* |
 | **Shortcuts cheatsheet** | Every keyboard shortcut, Mandara's and your compositor's, in one searchable sheet (`mandara msg keybinds toggle`) *(opt-in)* |
+| **Keyboard shortcuts** | Studio → Keyboard Shortcuts: Mandara's own shortcuts (press the keys to set one; chords your compositor already uses are flagged) and the Compositor tab that edits your compositor's native shortcuts with a backup and undo. Not the cheatsheet above. Shortcuts must keep working, so switching it off or removing it never touches a binding: Mandara's stay in its compositor drop-in and your compositor's stay in its config (River's live mappings stay applied; its `init` is never changed). Only the editing stops: the page offers the plugin and the shortcut scan, conflict lists and any unsaved edit are released at once (the undo of a saved edit is kept). A **Save** or **Undo** in the Compositor tab still waiting to write when it goes off, from Studio or the terminal (even off and straight back on), stops and writes nothing of its own; one already writing is published completely or rolled back and keeps its undo. If a file can't be put back, the transaction record is kept and the next save or undo puts it back first, even one the switch-off stops, and the error (with the backup) still reaches you as a notification. A save that applied but couldn't remove that record reports the error and offers no undo |
 | **Task progress** | A bar ring that scripts, long builds and AI agents report progress to (`mandara msg progress set build 40%`) *(opt-in)* |
 | **Eye breaks** | Gentle 20-20-20 reminders that count only active time and wait while a fullscreen app has focus *(opt-in)* |
 | **Presentation mode** | One switch for talks and screen sharing: do not disturb, keep awake and hidden desktop widgets, all put back afterwards *(opt-in)* |
@@ -458,6 +469,76 @@ by Adam-synagda, released into the public domain (CC0 1.0) on Wikimedia
 Commons, fetched as Commons' MP3 rendering; the same recording plays at
 Fajr.
 
+## Equalizer
+
+The **Equalizer** plugin (opt-in) shapes everything you hear with ten bands
+(31 Hz to 16 kHz, ±12 dB) and a preamp. It needs only PipeWire: no separate
+effects app.
+
+- **Presets.** Flat, Bass boost, Vocal, Night (softer lows and highs for
+  late listening), Treble boost, Loudness and Laptop speakers are built in.
+  Moving a band on one of them makes it *Custom*; save that as a preset of
+  yours, then rename, delete, import or export it. An output can have its
+  own preset (headphones and speakers rarely want the same curve), so
+  switching outputs switches the curve.
+- **The panel.** On / off, the presets, the response curve of the curve you
+  hear, ten upright band sliders and the preamp. *Automatic preamp* (on by
+  default) lowers the level by the largest boost, so a boost never clips;
+  switch it off to set the preamp yourself. Right-click the bar icon to
+  turn the equalizer on or off.
+- **Studio → Audio & Media → Equalizer** holds the same switches, the
+  per-output presets and your presets (save, rename, delete, import and
+  export). The launcher finds it by name or by words like *bass* and *eq*,
+  and offers to switch the plugin on when it's off.
+- **How it runs.** While it's on, Mandara starts a small `pipewire -c`
+  process with PipeWire's filter-chain module and its built-in biquad
+  filters (a low shelf, eight peaking bands and a high shelf, plus the
+  preamp). It adds an output named *Mandara Equalizer* that plays to your
+  real output, and makes it the default; the volume keys still change the
+  real output. Turning the equalizer off, or quitting the shell, gives the
+  default back, waits a moment for your apps' sound to follow it (so
+  players keep playing), then stops that process. The process can't outlive the shell
+  (it gets SIGTERM when the shell goes), and a leftover from a crash is
+  cleaned up at the next start. Its config lives in
+  `$XDG_RUNTIME_DIR/mandara/`; nothing is written to `~/.config/pipewire`.
+- **Live changes.** Presets and bands apply at once (`pw-cli set-param`),
+  without a gap in the sound; plugging in or switching outputs restarts the
+  process on the new output. If it stops unexpectedly it is restarted after
+  1, 2, 4, 8 and 16 s, then a notification says it gave up; like an
+  unplugged output, a crash may pause what was playing.
+- **When it can't run.** Without the `pipewire` program the equalizer stays
+  off and says so. The filter-chain module and its biquads come with
+  PipeWire on most distributions; where they're split out, `mandara install`
+  adds them (Arch `pipewire-audio`, Alpine `pipewire-filter-graph` and
+  `pipewire-filter-graph-builtin`; `pw-cli` comes from Fedora's
+  `pipewire-utils` and Alpine's `pipewire-tools`).
+- **Resources.** Off (as shipped), nothing runs and nothing is kept. On,
+  the shell keeps one small worker thread, and the audio work happens in
+  the separate PipeWire process.
+
+### Preset files
+
+Exported presets are small TOML files named `<name>.equalizer.toml`
+(at most 16 KiB; unknown keys are refused):
+
+```toml
+# Mandara equalizer preset (docs/plugins.md#equalizer)
+format = "mandara-equalizer-preset"
+version = 1
+name = "Warm speakers"
+preamp_db = -4.0
+bands_hz = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+gains_db = [4.0, 3.0, 1.5, 0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0]
+```
+
+`gains_db` holds ten gains from −12 to 12 dB, `preamp_db` −24 to 6 dB (used
+when automatic preamp is off), and `bands_hz` is optional but must list
+the ten bands above when present. Names are up to 48 characters, can't be
+a built-in preset's name, and an import whose name you already use gets a
+number added. Settings live in `[plugins.settings.equalizer]`
+([configuration](configuration.md)). Commands: `mandara msg equalizer …`
+([commands](commands.md)).
+
 ## Radio
 
 The **Radio** plugin (opt-in) plays internet radio in pure Rust: MP3, AAC
@@ -609,16 +690,36 @@ changes; nothing runs at idle and nothing polls. Measurements are in
   sliders, segmented controls, grouped sections, grids, virtual lists,
   images and charts.
 - **Deeply integrated, on your terms.** Plugins can add tabs to
-  Studio's Themes, Bars, Desktop and Wallpaper pages, offer launcher
-  results and commands (`mandara msg plugins run`, shortcuts, hooks,
-  skills, agents), keep private storage and use timers. Media, wallpapers,
-  folders you choose, windows, workspaces, system load, the clipboard,
-  notifications, on-screen displays, desktop events, other plugins, live
-  wallpapers and a web address are each a permission you switch on in
-  Studio → Plugins → the plugin → Permissions and can switch off at any
-  moment. Reading the clipboard, opening a page, setting a wallpaper,
-  starting a live wallpaper and closing a window only work right after you
-  click or type in the plugin.
+  Studio's Themes, Bars, Desktop and Wallpaper pages, and up to two whole
+  pages of their own (listed under Extend in Studio's sidebar while the
+  plugin is on, marked "Added by …"), offer launcher results and commands
+  (`mandara msg plugins run`, shortcuts, hooks, skills, agents), keep
+  private storage and use timers. Media, wallpapers, folders you choose,
+  windows, workspaces, system load, the clipboard, notifications,
+  on-screen displays, desktop events, other plugins, live wallpapers, a web
+  address, pictures from any public website and chosen appearance settings
+  are each a permission you switch on in Studio → Plugins → the plugin →
+  Permissions and can switch off at any moment. Reading the clipboard,
+  opening a page, setting a wallpaper, starting a live wallpaper, closing a
+  window and changing a setting only work right after you click or type in
+  the plugin, or choose it in the launcher: a plugin command a shortcut, a
+  hook, a script or an agent runs never counts as your click.
+- **Appearance settings, never the rest.** A settings permission (such as
+  "Read and change Bars › Height") lets a theme switcher or a bar tuner
+  change how Mandara looks, live, the way Studio does. It reaches
+  appearance settings only: never apps, commands, files, web addresses,
+  plugins, shortcuts, the compositor or security settings, whatever the
+  plugin asks for. A change touches only the settings it names, never a
+  theme you don't have, and never the fonts your other apps share while
+  Typography → "Apply Mandara fonts to the desktop" is on. Nor can it
+  reach past its own settings: it can't change your windows' gaps while
+  they follow the bar, nor start fetching the weather by showing the
+  desktop clock. The shell commits every change and checks the permission
+  again first, also when Studio is open on its own. Only when no shell is
+  running does Studio save the change itself, and only if the permission
+  is still granted both in Studio and in the saved settings file; if the
+  shell took a change but didn't answer in time, the plugin is told the
+  change may have landed rather than that it failed.
 - **Settings.** A plugin declares its settings in `plugin.toml`, and Studio
   builds its settings modal from them. The older `commands` permission
   lets it use Mandara's interface (open panels, control media and volume,
@@ -690,7 +791,12 @@ for the format and cache behavior.
 It appears in Studio → Plugins within a second, no restart needed.
 Studio → Plugins → **Develop** shows these folders resolved on your system,
 the format and contract of your build, and a **Validate** list explaining
-exactly why a plugin didn't load.
+exactly why a plugin didn't load. A plugin whose `id` is a built-in
+plugin's (such as `clock` or `privacy-center`) never loads, even while
+the built-in is off: Validate lists it from any of these folders and asks
+you to give it another `id` in its `plugin.toml`, and the shell's log says
+so once.
 
 → **[The plugin guide](../PLUGINS.md)**: quick start, the WIT API, views,
-settings, translations and a GitHub Actions release workflow.
+settings, capabilities and their limits, the security model, Studio pages,
+translations and a GitHub Actions release workflow.

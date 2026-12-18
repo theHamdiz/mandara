@@ -19,6 +19,7 @@ pkgbase = mandara-shell-git
 	depends = wayland
 	optdepends = xdg-desktop-portal: open links and follow the system appearance
 	optdepends = pipewire-pulse: sound controls, per-app volume and the visualizer
+	optdepends = pipewire-audio: the equalizer plugin (filter-chain)
 	optdepends = noto-fonts: Arabic and fallback glyphs
 	optdepends = inter-font: the default interface font
 	optdepends = greetd: Mandara Login as your login manager
@@ -29,6 +30,8 @@ pkgbase = mandara-shell-git
 	optdepends = geoclue: location for weather and prayer times
 	optdepends = networkmanager: the Network panel
 	optdepends = sound-theme-freedesktop: shell sounds
+	optdepends = ffmpeg: play MP4 and VP9 video wallpapers (converted to AV1 once)
+	optdepends = skwir: Mandara's Files app
 	provides = mandara-shell=0.1.0
 	provides = mandara
 	conflicts = mandara

@@ -5,6 +5,7 @@
 //! config) goes through the shell's IPC.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mandara_config::compositor::{Target, include_installed, install_include};
 use mandara_config::{ShellConfig, paths};
@@ -133,7 +134,8 @@ fn unmanaged(target: Target, cfg: &ShellConfig) -> Option<String> {
 fn config_in(roots: &Roots) -> ShellConfig {
     std::fs::read_to_string(roots.config_file())
         .ok()
-        .and_then(|text| mandara_config::store::parse_text(&text).ok())
+        .and_then(|text| mandara_config::store::parse_text_contained(&text).ok())
+        .map(|(config, _)| config)
         .unwrap_or_default()
 }
 
@@ -358,13 +360,22 @@ pub fn check_in(roots: &Roots, id: CheckId, installed_fonts: &[String]) -> Healt
                     Health::Warn(t("No config file yet — defaults are in use").into())
                 }
                 Err(e) => Health::Broken(format!("{}: {e}", path.display())),
-                // As the store reads it, so "OK" means the shell loads it.
+                // As the store reads it, so "OK" means the shell reads it
+                // whole. A value it can't read (a typo, or one a newer
+                // version wrote) is still named: the rest of the file reads
+                // (whether the shell can keep its copy is said at start).
                 Ok(text) => match mandara_config::store::parse_text(&text) {
                     Ok(_) => Health::Ok(path.display().to_string()),
-                    Err(e) => Health::Broken(tf(
-                        "Doesn't parse: {error}",
-                        &[("error", &format!("{e:#}"))],
-                    )),
+                    Err(e) => match mandara_config::store::parse_text_contained(&text) {
+                        Ok((_, unread)) if !unread.is_empty() => Health::Warn(tf(
+                            "Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.",
+                            &[("settings", &unread.join(", ")), ("error", &format!("{e:#}"))],
+                        )),
+                        _ => Health::Broken(tf(
+                            "Doesn't parse: {error}",
+                            &[("error", &format!("{e:#}"))],
+                        )),
+                    },
                 },
             }
         }
@@ -501,12 +512,16 @@ fn cmd(words: &[&str]) -> Vec<String> {
 }
 
 /// Applies the fix for `id`. Returns a message and shell commands to run.
+/// Once `stop` is set a repair of several steps (the fonts, one by one)
+/// finishes the step it is on and ends with
+/// [`mandara_services::models::STOPPED`]; the rest are one step each.
 pub fn fix(
     id: CheckId,
     installed_fonts: &[String],
+    stop: &AtomicBool,
     progress: &dyn Fn(u64, u64),
 ) -> Result<(String, Followups), String> {
-    fix_in(&Roots::user(), id, installed_fonts, progress)
+    fix_in(&Roots::user(), id, installed_fonts, stop, progress)
 }
 
 /// [`fix`] against `roots`.
@@ -514,15 +529,17 @@ pub fn fix_in(
     roots: &Roots,
     id: CheckId,
     installed_fonts: &[String],
+    stop: &AtomicBool,
     progress: &dyn Fn(u64, u64),
 ) -> Result<(String, Followups), String> {
     match id {
         CheckId::Config => {
             let backup = backup_in(roots, "before-repair")?;
-            // Keep whatever still parses, value by value; defaults for the rest.
-            let text = std::fs::read_to_string(roots.config_file()).unwrap_or_default();
-            let (cfg, dropped) = mandara_config::profiles::salvage(&text);
-            write_config_in(roots, &cfg)?;
+            // Keep whatever still parses, value by value; defaults for the
+            // rest. Read under the replacement's lock, so a save landing
+            // after the backup (another program's switch-off among them)
+            // is repaired with the rest, not overwritten.
+            let dropped = mandara_config::store::rewrite_file(&roots.config_file(), mandara_config::profiles::salvage).map_err(|e| format!("{e:#}"))?;
             let message = if dropped.is_empty() {
                 tf(
                     "Config rewritten (old copy in {folder})",
@@ -603,7 +620,11 @@ pub fn fix_in(
             let dir = fonts_dir();
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let mut done = 0;
+            let mut installed = 0;
             for f in &missing {
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
                 let bytes = download(f.url, FONT_MAX_BYTES)?;
                 if format!("{:x}", sha2::Sha256::digest(&bytes)) != f.sha256 {
                     return Err(tf(
@@ -620,12 +641,19 @@ pub fn fix_in(
                     FontPackage::NerdTarXz => install_nerd_tar_xz(&bytes, &dir)?,
                 }
                 done += f.size;
+                installed += 1;
                 progress(done, total);
             }
-            let _ = std::process::Command::new("fc-cache")
-                .arg("-f")
-                .arg(&dir)
-                .status();
+            // Fonts already installed stay, and are made known.
+            if installed > 0 {
+                let _ = std::process::Command::new("fc-cache")
+                    .arg("-f")
+                    .arg(&dir)
+                    .status();
+            }
+            if installed < missing.len() {
+                return Err(mandara_services::models::STOPPED.into());
+            }
             Ok((
                 tf(
                     "Installed {fonts} into {folder} — restart the shell to use them",
@@ -764,8 +792,13 @@ fn walkdir_ttf(root: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-fn write_config_in(roots: &Roots, cfg: &mandara_config::ShellConfig) -> Result<(), String> {
-    mandara_config::store::replace_file(&roots.config_file(), cfg).map_err(|e| format!("{e:#}"))
+/// Replaces the config with `cfg`, keeping the live file's plugin
+/// switch-off counts (read under the replacement's lock). They only grow,
+/// one per switch-off on this machine, and Studio reads a change in them
+/// as one: a factory reset (counts back to none) or a restored backup
+/// (whatever counts it had) is no switch-off.
+fn write_config_keeping_switch_offs_in(roots: &Roots, cfg: &mandara_config::ShellConfig) -> Result<(), String> {
+    mandara_config::store::replace_file_keeping_switch_offs(&roots.config_file(), cfg).map_err(|e| format!("{e:#}"))
 }
 
 // ── Backups & factory reset ───────────────────────────────────────────────
@@ -782,6 +815,42 @@ pub fn backup_now(reason: &str) -> Result<PathBuf, String> {
 /// [`backup_now`] against `roots`. Two backups in the same second get
 /// distinct folders.
 pub fn backup_in(roots: &Roots, reason: &str) -> Result<PathBuf, String> {
+    let dest = copy_in(roots, reason)?;
+    prune_in(roots);
+    Ok(dest)
+}
+
+/// A backup for a change that may still be called off (an import that
+/// lands later): nothing older is pruned until [`settle_backup`] says
+/// whether it is kept.
+pub fn backup_pending(reason: &str) -> Result<PathBuf, String> {
+    copy_in(&Roots::user(), reason)
+}
+
+/// Keeps or discards a [`backup_pending`] copy: kept, older backups past
+/// the limit are pruned as for any backup; discarded (the change was
+/// called off), the copy goes and the backups are as they were before it.
+pub fn settle_backup(backup: &Path, kept: bool) {
+    settle_backup_in(&Roots::user(), backup, kept);
+}
+
+/// [`settle_backup`] against `roots`.
+pub fn settle_backup_in(roots: &Roots, backup: &Path, kept: bool) {
+    if kept {
+        prune_in(roots);
+    } else if backup.starts_with(roots.backups())
+        && let Err(error) = std::fs::remove_dir_all(backup)
+    {
+        tracing::warn!("removing unused backup {}: {error}", backup.display());
+    }
+}
+
+fn prune_in(roots: &Roots) {
+    mandara_config::profiles::prune_backups(&roots.backups(), mandara_config::profiles::MAX_BACKUPS);
+}
+
+/// Copies the config folder into a new timestamped backup folder.
+fn copy_in(roots: &Roots, reason: &str) -> Result<PathBuf, String> {
     let stem = format!("{}-{reason}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
     let mut dest = roots.backups().join(&stem);
     let mut n = 1;
@@ -800,10 +869,6 @@ pub fn backup_in(roots: &Roots, reason: &str) -> Result<PathBuf, String> {
     } else {
         std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     }
-    mandara_config::profiles::prune_backups(
-        &roots.backups(),
-        mandara_config::profiles::MAX_BACKUPS,
-    );
     Ok(dest)
 }
 
@@ -836,7 +901,7 @@ pub fn factory_reset() -> Result<(PathBuf, Followups), String> {
 /// [`factory_reset`] against `roots`.
 pub fn factory_reset_in(roots: &Roots) -> Result<(PathBuf, Followups), String> {
     let backup = backup_in(roots, "factory-reset")?;
-    write_config_in(roots, &mandara_config::ShellConfig::default())?;
+    write_config_keeping_switch_offs_in(roots, &mandara_config::ShellConfig::default())?;
     Ok((
         backup,
         vec![
@@ -863,7 +928,7 @@ pub fn restore_in(roots: &Roots, backup: &Path) -> Result<Followups, String> {
         )
     })?;
     backup_in(roots, "before-restore")?;
-    write_config_in(roots, &cfg)?;
+    write_config_keeping_switch_offs_in(roots, &cfg)?;
     Ok(vec![
         cmd(&["config", "reload"]),
         cmd(&["compositor", "sync"]),
@@ -1015,13 +1080,14 @@ mod tests {
         );
         write(
             &roots.config_file(),
-            "[bar]\nheight = 31.0\nlayout = \"sideways\"\n[general]\nclock_24h = false\n",
+            "[bar]\nheight = 31.0\nlayout = \"sideways\"\n[general]\nclock_24h = false\n[plugins.switch_offs]\nmaintenance = 7\n",
         );
-        assert!(matches!(
-            check_in(&roots, CheckId::Config, &[]),
-            Health::Broken(_)
-        ));
-        let (message, followups) = fix_in(&roots, CheckId::Config, &[], &no_progress).unwrap();
+        // The shell loads everything else; the check still names the value.
+        match check_in(&roots, CheckId::Config, &[]) {
+            Health::Warn(message) => assert!(message.contains("bar.layout"), "{message}"),
+            other => panic!("expected a warning naming the value, got {other:?}"),
+        }
+        let (message, followups) = fix_in(&roots, CheckId::Config, &[], &AtomicBool::new(false), &no_progress).unwrap();
         assert!(message.contains("bar.layout"), "{message}");
         assert_eq!(followups, vec![cmd(&["config", "reload"])]);
         assert!(check_in(&roots, CheckId::Config, &[]).is_ok());
@@ -1030,6 +1096,7 @@ mod tests {
         fixed.migrate_legacy();
         assert_eq!(fixed.bar().height, 31.0, "good values survive the repair");
         assert!(!fixed.general.clock_24h);
+        assert_eq!(fixed.plugins.switch_offs("maintenance"), 7, "the file's switch-off marks too");
         // The broken original is kept in a backup.
         let backup = backups_in(&roots).into_iter().next().unwrap();
         assert!(
@@ -1037,6 +1104,12 @@ mod tests {
                 .unwrap()
                 .contains("sideways")
         );
+        // Text that isn't TOML is still broken as a whole.
+        write(&roots.config_file(), "not = [toml");
+        assert!(matches!(
+            check_in(&roots, CheckId::Config, &[]),
+            Health::Broken(_)
+        ));
     }
 
     #[test]
@@ -1046,7 +1119,7 @@ mod tests {
             check_in(&roots, CheckId::PluginDirs, &[]),
             Health::Warn(_)
         ));
-        fix_in(&roots, CheckId::PluginDirs, &[], &no_progress).unwrap();
+        fix_in(&roots, CheckId::PluginDirs, &[], &AtomicBool::new(false), &no_progress).unwrap();
         assert!(check_in(&roots, CheckId::PluginDirs, &[]).is_ok());
         assert!(roots.data.join("plugins").is_dir() && roots.data.join("plugins-dev").is_dir());
         assert!(matches!(
@@ -1055,13 +1128,13 @@ mod tests {
         ));
         write(&roots.themes().join("ghostty"), "x");
         assert!(check_in(&roots, CheckId::AppThemes, &[]).is_ok());
-        let (_, followups) = fix_in(&roots, CheckId::AppThemes, &[], &no_progress).unwrap();
+        let (_, followups) = fix_in(&roots, CheckId::AppThemes, &[], &AtomicBool::new(false), &no_progress).unwrap();
         assert_eq!(
             followups,
             vec![cmd(&["theme", "export"])],
             "the shell re-exports"
         );
-        let (_, followups) = fix_in(&roots, CheckId::CompositorDropIn, &[], &no_progress).unwrap();
+        let (_, followups) = fix_in(&roots, CheckId::CompositorDropIn, &[], &AtomicBool::new(false), &no_progress).unwrap();
         assert_eq!(
             followups,
             vec![cmd(&["compositor", "sync"])],
@@ -1168,6 +1241,62 @@ mod tests {
         let still: mandara_config::ShellConfig =
             toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap();
         assert_eq!(still.bar().height, 29.0);
+    }
+
+    /// A backup made for an import that is then called off goes again and
+    /// prunes nothing: the restore points are as they were. One that is
+    /// kept prunes past the limit like any backup.
+    #[test]
+    fn an_unused_pending_backup_leaves_the_restore_points_as_they_were() {
+        let (_dir, roots) = sandbox();
+        write(&roots.config_file(), "");
+        let limit = mandara_config::profiles::MAX_BACKUPS;
+        for n in 0..limit {
+            std::fs::create_dir_all(roots.backups().join(format!("20260101-0000{n:02}-manual"))).unwrap();
+        }
+        let before = backups_in(&roots);
+        assert_eq!(before.len(), limit);
+        let unused = copy_in(&roots, "before-import").unwrap();
+        assert!(unused.join("config.toml").is_file());
+        settle_backup_in(&roots, &unused, false);
+        assert_eq!(backups_in(&roots), before, "nothing pruned, nothing left over");
+        let kept = copy_in(&roots, "before-import").unwrap();
+        settle_backup_in(&roots, &kept, true);
+        let after = backups_in(&roots);
+        assert_eq!(after.len(), limit);
+        assert_eq!(after[0], kept);
+        assert!(!after.contains(before.last().unwrap()), "the oldest made way");
+        // Only a folder among the backups is ever removed.
+        let elsewhere = roots.config.clone();
+        settle_backup_in(&roots, &elsewhere, false);
+        assert!(elsewhere.is_dir());
+    }
+
+    /// Undoing a factory reset by restoring its backup, or restoring an
+    /// older one, keeps this machine's switch-off counts: Studio reads a
+    /// changed count as a switch-off and would stop a running job.
+    #[test]
+    fn reset_and_restore_keep_the_switch_off_counts() {
+        let (_dir, roots) = sandbox();
+        let read = || -> mandara_config::ShellConfig { toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap() };
+        let mut counted = mandara_config::ShellConfig::default();
+        counted.plugins.switch_offs.insert("maintenance".into(), 2);
+        write(&roots.config_file(), &toml::to_string(&counted).unwrap());
+        let (backup, _) = factory_reset_in(&roots).unwrap();
+        assert_eq!(read(), counted, "defaults, the counts kept");
+        // A backup with more switch-offs than this config (taken before
+        // an older reset zeroed them) and one with none.
+        let mut more = mandara_config::ShellConfig::default();
+        more.bar_mut().height = 29.0;
+        more.plugins.switch_offs.insert("maintenance".into(), 5);
+        more.plugins.switch_offs.insert("performance".into(), 1);
+        write(&roots.backups().join("more").join("config.toml"), &toml::to_string(&more).unwrap());
+        for backup in [roots.backups().join("more"), backup] {
+            restore_in(&roots, &backup).unwrap();
+            assert_eq!(read().plugins.switch_offs, counted.plugins.switch_offs, "{}", backup.display());
+        }
+        restore_in(&roots, &roots.backups().join("more")).unwrap();
+        assert_eq!(read().bar().height, 29.0, "the rest of the backup comes back");
     }
 
     #[test]

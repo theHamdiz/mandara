@@ -876,33 +876,71 @@ const DEPTH_SPLIT_STEP: f64 = 0.05;
 /// Every registered setting, built once (the table is static data).
 pub fn settings() -> &'static [Setting] {
     static ALL: OnceLock<Vec<Setting>> = OnceLock::new();
-    ALL.get_or_init(|| {
-        let mut all = build();
-        all.extend(surface_settings::entries());
-        all.extend(desktop_settings::entries());
-        all.extend(desktop_widgets_settings::entries());
-        all.extend(context_menu_settings::entries());
-        all.extend(motion_settings::entries());
-        all.extend(alert_settings::entries());
-        all.extend(system_settings::entries());
-        all.extend(workflow_settings::entries());
-        all.extend(recorder_settings::entries());
-        all.extend(tuning_settings::entries());
-        all.extend(bar_display_settings::entries());
-        all.extend(grain_settings::entries());
-        all.extend(integration_settings::entries());
-        all.extend(storage_settings::entries());
-        all.extend(local_ai_settings::entries());
-        all.extend(side_bar_settings::entries());
-        all.extend(studio_settings::entries(&all));
-        all
-    })
+    ALL.get_or_init(build_all)
+}
+
+/// The numbers Studio lets the setting at `path` take (`/bar/height` for
+/// every bar): its slider's or number field's range, or its choice's
+/// values. A plugin's `settings:` change stays inside it. Built once from
+/// the table without keeping the table itself (the shell asks this, and
+/// only needs the rules).
+pub fn number_range(path: &str) -> Option<&'static mandara_plugins::settings_scope::NumberRule> {
+    use mandara_plugins::settings_scope::NumberRule;
+    static RULES: OnceLock<std::collections::HashMap<&'static str, NumberRule>> = OnceLock::new();
+    RULES
+        .get_or_init(|| {
+            let listed = build_all().into_iter().filter_map(|s| {
+                let rule = match s.control {
+                    Control::Slider { min, max, .. } | Control::OptionalSlider { min, max, .. } | Control::Number { min, max } => NumberRule::Range(min, max),
+                    // A choice of numbers (text weights): exactly those.
+                    Control::Choice(choices) => NumberRule::OneOf(choices.iter().map(|(v, _)| v.parse::<f64>().ok()).collect::<Option<Box<[f64]>>>()?),
+                    _ => return None,
+                };
+                Some((s.path, rule))
+            });
+            listed.chain(UNLISTED_NUMBERS.iter().map(|(path, min, max)| (*path, NumberRule::Range(*min, *max)))).collect()
+        })
+        .get(path)
+}
+
+/// Numbers Studio sets without a slider (the desktop clock is dragged into
+/// place on the desktop), with the bounds the shell draws them within.
+const UNLISTED_NUMBERS: &[(&str, f64, f64)] = &[("/wallpaper/clock_x", 0.0, 1.0), ("/wallpaper/clock_y", 0.0, 1.0), ("/wallpaper/clock_scale", 0.3, 3.0)];
+
+fn build_all() -> Vec<Setting> {
+    let mut all = build();
+    all.extend(surface_settings::entries());
+    all.extend(desktop_settings::entries());
+    all.extend(desktop_widgets_settings::entries());
+    all.extend(context_menu_settings::entries());
+    all.extend(motion_settings::entries());
+    all.extend(alert_settings::entries());
+    all.extend(system_settings::entries());
+    all.extend(workflow_settings::entries());
+    all.extend(recorder_settings::entries());
+    all.extend(tuning_settings::entries());
+    all.extend(bar_display_settings::entries());
+    all.extend(grain_settings::entries());
+    all.extend(integration_settings::entries());
+    all.extend(storage_settings::entries());
+    all.extend(local_ai_settings::entries());
+    all.extend(side_bar_settings::entries());
+    all.extend(studio_settings::entries(&all));
+    all
 }
 
 /// The settings of one section, in registry order.
 pub fn in_section(section: Section) -> impl Iterator<Item = &'static Setting> {
     settings().iter().filter(move |s| s.section == section)
 }
+
+/// The bar clock's "Date in the bar": what the clock widget shows, like its
+/// "Show seconds", so it never waits behind Date, time & location (the
+/// clock's own settings always offer turning the date off, #260).
+const BAR_SHOW_DATE: &str = "/datetime/bar_show_date";
+
+/// Motion's accessibility switches: they never wait behind the plugin.
+pub const MOTION_ACCESSIBILITY: [&str; 3] = ["/motion/follow_system", "/motion/intensity", "/motion/reduce_motion"];
 
 /// The opt-in plugin a setting belongs to: its rows show only while that
 /// plugin is on (Wallhaven's search options, the cursor settings).
@@ -921,6 +959,25 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
         Some(mandara_ui::plugins::gpui_universe::ID)
     } else if compositor_page_path(path) {
         Some(mandara_ui::plugins::compositor::ID)
+    } else if path.starts_with("/privacy/") {
+        // Offline mode (`/general/offline`) stays reachable while Privacy
+        // center is off: it is a safety switch.
+        Some(mandara_ui::plugins::privacy_center::ID)
+    } else if path.starts_with("/switcher/") {
+        Some(mandara_ui::plugins::window_switcher::ID)
+    } else if path.starts_with("/typography/") {
+        Some(mandara_ui::plugins::typography::ID)
+    } else if path.starts_with("/integrations/") {
+        // The app themes (Compositor borders matched above).
+        Some(mandara_ui::plugins::app_templates::ID)
+    } else if path.starts_with("/datetime/") && path != BAR_SHOW_DATE {
+        // The clock's formats (the 24-hour clock and week start stay with
+        // General, the bar clock's seconds and date with the bar clock;
+        // location, weather and calendar events with theirs).
+        Some(mandara_ui::plugins::date_time::ID)
+    } else if path.starts_with("/motion/") && !MOTION_ACCESSIBILITY.contains(&path) {
+        // The accessibility switches stay reachable while Motion is off.
+        Some(mandara_ui::plugins::motion::ID)
     } else {
         None
     }
@@ -1760,9 +1817,9 @@ fn build() -> Vec<Setting> {
             "/wallpaper/picker_style",
             tk("Layout"),
             tk(
-                "Slices: slanted strips around a big preview (Omarchy-style). Carousel: floating cards",
+                "Slices: slanted strips around a big preview. Carousel: floating cards. Rays: wedges fanning out from the top. Arc: tilted cards along a curve under a big preview",
             ),
-            Choice(const { &[("slices", tk("Slices")), ("carousel", tk("Carousel"))] }),
+            Choice(const { &[("slices", tk("Slices")), ("carousel", tk("Carousel")), ("rays", tk("Rays")), ("arc", tk("Arc"))] }),
         ),
         s(
             Wallpaper,
@@ -2129,6 +2186,16 @@ fn build() -> Vec<Setting> {
             tk("Include marketplace plugins"),
             tk(
                 "Also checks the plugins you installed from the marketplace (Mandara's own plugins update with the shell)",
+            ),
+            Toggle,
+        ),
+        s(
+            About,
+            tk("Updates"),
+            "/apps/skwir",
+            tk("Install and update skwir"),
+            tk(
+                "skwir, Mandara's Files app, comes from its latest release into your home folder and updates with Mandara's other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it. A packaged Mandara, or a skwir your system installed, is left to your package manager",
             ),
             Toggle,
         ),
@@ -4327,7 +4394,7 @@ fn build() -> Vec<Setting> {
             tk("Presentation mode"),
             "/plugins/settings/presentation/auto_screen_share",
             tk("Start when sharing the screen"),
-            tk("Turn on while an app shares your screen, and off again when sharing stops"),
+            tk("Turn on while an app shares your screen, and off again when sharing stops. Applies to shares that start after it's on and the shell is running"),
             Toggle,
             Value::from(false),
         ),
@@ -4525,10 +4592,26 @@ fn build() -> Vec<Setting> {
         s(
             Compositor,
             tk("MangoWM"),
+            "/compositor/mango_overview/gap_inner",
+            tk("Overview card gap"),
+            tk("Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)"),
+            optional(0.0, mandara_config::compositor::MANGO_CLASSIC_OVERVIEW_GAP_STUDIO_MAX as f64, 1.0, " px", mandara_config::compositor::MANGO_CLASSIC_OVERVIEW_GAPS.0 as f64),
+        ),
+        s(
+            Compositor,
+            tk("MangoWM"),
+            "/compositor/mango_overview/gap_outer",
+            tk("Overview edge gap"),
+            tk("Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)"),
+            optional(0.0, mandara_config::compositor::MANGO_CLASSIC_OVERVIEW_GAP_STUDIO_MAX as f64, 1.0, " px", mandara_config::compositor::MANGO_CLASSIC_OVERVIEW_GAPS.1 as f64),
+        ),
+        s(
+            Compositor,
+            tk("MangoWM"),
             "/compositor/mango_overview/gap",
             tk("Workspace overview gap"),
             tk("Gap between workspace preview cards (MangoWM 0.19+; unset keeps MangoWM's value)"),
-            optional(0.0, 1000.0, 1.0, " px", 5.0),
+            optional(0.0, mandara_config::compositor::MANGO_OVERVIEW_GAP_MAX as f64, 1.0, " px", 5.0),
         ),
         s(
             Compositor,
@@ -4672,6 +4755,14 @@ fn build() -> Vec<Setting> {
             Value::from(0.35),
         ),
         // App themes (cross-app sync)
+        s(
+            Templates,
+            tk("App themes"),
+            "/theme/desktop_colors",
+            tk("Desktop colors"),
+            tk("Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off."),
+            Toggle,
+        ),
         s(
             Templates,
             tk("App themes"),
@@ -4966,6 +5057,43 @@ pub fn choice_value(raw: &str) -> Value {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn app_theme_rows_belong_to_app_templates_but_borders_stay_compositor() {
+        use mandara_ui::plugins::app_templates::ID;
+        for path in ["/integrations/ghostty", "/integrations/gtk4", "/integrations/kitty"] {
+            assert_eq!(super::required_plugin(path), Some(ID), "{path}");
+        }
+        assert_eq!(super::required_plugin("/integrations/compositor_borders"), Some(mandara_ui::plugins::compositor::ID));
+    }
+
+    #[test]
+    fn clock_formats_belong_to_date_time_but_shared_rows_stay() {
+        use mandara_ui::plugins::date_time::ID;
+        for path in ["/datetime/bar_time_format", "/datetime/leading_zero_12h"] {
+            assert_eq!(super::required_plugin(path), Some(ID), "{path}");
+        }
+        // Every other date and calendar format waits for the plugin.
+        for s in super::settings().iter().filter(|s| s.path.starts_with("/datetime/") && s.path != super::BAR_SHOW_DATE) {
+            assert_eq!(super::required_plugin(s.path), Some(ID), "{}", s.path);
+        }
+        // The bar clock's seconds and date belong to the bar clock.
+        for path in ["/bar/show_seconds", super::BAR_SHOW_DATE, "/general/clock_24h", "/general/week_start", "/location/name", "/weather/enabled", "/calendar/enabled"] {
+            assert_eq!(super::required_plugin(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn motion_rows_belong_to_the_motion_plugin_but_accessibility_stays() {
+        use mandara_ui::plugins::motion::ID;
+        for path in ["/motion/preset_desktop", "/motion/choreography/entrance", "/motion/surfaces/bar"] {
+            assert_eq!(super::required_plugin(path), Some(ID), "{path}");
+        }
+        for path in super::MOTION_ACCESSIBILITY {
+            assert_eq!(super::required_plugin(path), None, "{path}");
+        }
+        assert_eq!(super::required_plugin("/dock/motion/hover"), None, "the dock's own animations");
+    }
+
+    #[test]
     fn compositor_rows_belong_to_the_compositor_plugin_but_input_stays() {
         use mandara_ui::plugins::compositor::ID;
         for path in [
@@ -4985,6 +5113,7 @@ mod tests {
             assert_eq!(super::required_plugin(path), None, "{path}");
         }
         assert_eq!(super::required_plugin("/compositor/mango_overview/gap"), Some(ID), "only the drop-in carries it");
+        assert_eq!(super::required_plugin("/compositor/mango_overview/gap_inner"), Some(ID), "only the drop-in carries it");
         assert_eq!(
             super::required_plugin("/compositor/input/cursor/hide_on_touch"),
             Some(mandara_config::upgrade::CURSORS_ID)
@@ -5012,7 +5141,7 @@ mod tests {
         for path in ["/compositor/manage", "/compositor/doctor_notify", "/compositor/mango_overview/style", "/compositor/input/cursor/theme", "/compositor/input/cursor/size", "/bar/height"] {
             assert_eq!(compositor_locked(path, &manual, None), None, "{path}");
         }
-        for path in ["/compositor/mango_overview/gap", "/compositor/mango_overview/unfocused_dim_opacity"]
+        for path in ["/compositor/mango_overview/gap", "/compositor/mango_overview/gap_inner", "/compositor/mango_overview/gap_outer", "/compositor/mango_overview/unfocused_dim_opacity"]
             .into_iter()
             .chain(super::COMPOSITOR_CURSOR_OPTIONS)
         {
@@ -5268,5 +5397,53 @@ mod layout {
             std::mem::size_of::<super::Setting>()
         );
         assert_eq!(std::mem::size_of::<super::Section>(), 1);
+    }
+}
+
+#[cfg(test)]
+mod plugin_numbers {
+    use mandara_plugins::settings_scope::{self, NumberRule};
+    use serde_json::Value;
+
+    /// Every number a plugin's `settings:` permission can reach has the
+    /// range Studio offers for it (so a plugin can never set what Studio
+    /// couldn't), and the default sits inside it.
+    #[test]
+    fn every_number_plugins_can_reach_has_studios_range() {
+        let mut leaves = Vec::new();
+        walk(&serde_json::to_value(mandara_config::ShellConfig::default()).unwrap(), String::new(), &mut leaves);
+        let mut missing = Vec::new();
+        let mut reachable = 0;
+        for (pointer, n) in leaves {
+            if settings_scope::unreachable(&pointer).is_some() {
+                continue;
+            }
+            reachable += 1;
+            let path = settings_scope::registry_path(&pointer);
+            match super::number_range(&path) {
+                Some(NumberRule::Range(min, max)) => assert!((min - 1e-6..=max + 1e-6).contains(&n), "{pointer} = {n} is outside {min}..={max}"),
+                Some(NumberRule::OneOf(values)) => assert!(values.contains(&n), "{pointer} = {n} isn't one of {values:?}"),
+                None => missing.push(pointer),
+            }
+        }
+        assert!(reachable > 100, "the walk reaches the allowed numbers ({reachable})");
+        assert!(missing.is_empty(), "numbers plugins can reach without a Studio range: {missing:#?}");
+        let height = super::settings().iter().find(|s| s.path == "/bar/height").and_then(|s| match s.control { super::Control::Slider { min, max, .. } => Some(NumberRule::Range(min, max)), _ => None });
+        assert_eq!(super::number_range("/bar/height"), height.as_ref());
+        assert_eq!(super::number_range("/typography/weight"), Some(&NumberRule::OneOf([300.0, 400.0, 500.0, 600.0].into())));
+        // Through the shell's own check: out of range is refused, inside lands.
+        let mut cfg = mandara_config::ShellConfig::default();
+        assert!(settings_scope::write_with(&mut cfg, "/bar/height", serde_json::json!(10_000.0), &super::number_range).is_err());
+        assert!(settings_scope::write_with(&mut cfg, "/notifications/opacity", serde_json::json!(0.0), &super::number_range).is_err(), "notifications stay visible");
+        settings_scope::write_with(&mut cfg, "/notifications/opacity", serde_json::json!(0.5), &super::number_range).unwrap();
+    }
+
+    fn walk(value: &Value, at: String, out: &mut Vec<(String, f64)>) {
+        match value {
+            Value::Object(map) => map.iter().for_each(|(k, v)| walk(v, format!("{at}/{k}"), out)),
+            Value::Array(list) => list.iter().enumerate().for_each(|(i, v)| walk(v, format!("{at}/{i}"), out)),
+            Value::Number(n) => out.push((at, n.as_f64().unwrap_or(f64::NAN))),
+            _ => {}
+        }
     }
 }

@@ -2,8 +2,10 @@
 //!
 //! 1. Fingerprints the sources, toolchain and build configuration
 //!    ([`fingerprint`](crate::fingerprint)).
-//! 2. Builds `mandara-app` with the fingerprint handed to
-//!    `mandara-version`'s build script, so `mandara --version` reports it.
+//! 2. Builds `mandara-app`, and every companion package
+//!    ([`mandara_version::companions::ALL`], unless `--no-companions`), with
+//!    the fingerprint handed to `mandara-version`'s build script, so
+//!    `mandara --version` reports it.
 //! 3. Hashes every shipped binary (SHA-256), checks the embedded
 //!    fingerprint, and counts the lines of code ([`loc`](crate::loc)).
 //! 4. Writes `<out>/mandara-<version>-<target>[-<variant>].build.toml` and,
@@ -23,8 +25,18 @@ use crate::{Result, flag, opt, root, run, sha256_file, short_target, state};
 
 /// The binary crate that is built.
 const APP_PACKAGE: &str = "mandara-app";
-/// Binaries the release ships, all produced by [`APP_PACKAGE`].
+/// Binaries [`APP_PACKAGE`] ships (the companions' come from their own
+/// packages).
 const SHIPPED_BINARIES: &[&str] = &["mandara"];
+/// Leaves the companions out (`mandara install --from-source` without
+/// `--companion`).
+const NO_COMPANIONS: &str = "--no-companions";
+
+/// Every binary a build ships: the shell's, then each companion's.
+fn shipped(companions: bool) -> Vec<&'static str> {
+    let extra = mandara_version::companions::ALL.iter().filter(|_| companions).map(|c| c.binary);
+    SHIPPED_BINARIES.iter().copied().chain(extra).collect()
+}
 /// Profile built when `--profile` is not given.
 const DEFAULT_PROFILE: &str = "release";
 /// Manifest format version; bump when fields change meaning.
@@ -267,7 +279,11 @@ pub fn build(args: &[String]) -> Result<()> {
 
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(cargo);
+    let companions = !flag(args, NO_COMPANIONS);
     cmd.args(["build", "--locked", "--profile", &profile, "-p", APP_PACKAGE]).env(manifest::FINGERPRINT_ENV, &fp.full);
+    for c in mandara_version::companions::ALL.iter().filter(|_| companions) {
+        cmd.args(["-p", c.package]);
+    }
     if let Some(t) = &explicit_target {
         cmd.args(["--target", t]);
     }
@@ -286,10 +302,10 @@ pub fn build(args: &[String]) -> Result<()> {
         None => target_dir.join(profile_dir(&profile)),
     };
     let mut binaries = Vec::new();
-    for name in SHIPPED_BINARIES {
+    for name in shipped(companions) {
         let path = out_dir.join(name);
         let bytes = std::fs::metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?.len();
-        binaries.push(Binary { name: (*name).to_string(), path: fingerprint::relative(&root, &path), sha256: sha256_file(&path)?, bytes });
+        binaries.push(Binary { name: name.to_string(), path: fingerprint::relative(&root, &path), sha256: sha256_file(&path)?, bytes });
     }
 
     // The binary must report the fingerprint it was built from.
@@ -374,6 +390,15 @@ pub fn build(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_ship_the_shell_then_every_companion() {
+        assert_eq!(shipped(false), ["mandara"]);
+        let all = shipped(true);
+        assert_eq!(all[0], "mandara");
+        assert!(all.contains(&"mandara-agent"));
+        assert_eq!(all.len(), 1 + mandara_version::companions::ALL.len());
+    }
 
     #[test]
     fn thousands_separators() {

@@ -132,6 +132,8 @@ pub fn scan_roots_in(
     {
         return hyprland::scan(&queue, environment);
     }
+    let root = queue.first().cloned().unwrap_or_default();
+    let lua = crate::compositor::lua_root(target, &root);
     queue.reverse();
     let mut total_bytes = 0;
     let mut total_bindings = 0;
@@ -171,7 +173,7 @@ pub fn scan_roots_in(
             );
             let mut children = included_files_bounded_in(
                 target,
-                &file,
+                crate::compositor::include_base(lua, &root, &file),
                 &source,
                 MAX_FILES.saturating_sub(seen.len() + queue.len()),
                 environment,

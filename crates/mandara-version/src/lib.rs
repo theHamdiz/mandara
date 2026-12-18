@@ -14,7 +14,9 @@
 //! from Conventional Commits) and records their new hashes.
 
 pub mod changelog;
+pub mod companions;
 pub mod manifest;
+pub mod wire_path;
 
 /// One component's identity in this build.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

@@ -10,6 +10,24 @@ dark variant of your GTK 3 theme when it is installed, and the dark-theme
 switch already present in your GTK `settings.ini` files. When the desktop's
 preference changes elsewhere, the shell follows. Apps with an appearance
 setting of their own keep it.
+
+All of this belongs to the **App templates** plugin, on by default. Switched
+off or removed in Studio → Plugins, Mandara writes no more app themes and the
+`theme export` and `theme apps …` commands are refused, except `theme apps
+disable`: undoing a template always works, and with the plugin off it runs
+only the undo of the template you name (with its undo command when setup
+commands are allowed as the undo starts), writing no other theme. Every
+applied template that is switched off is undone the same way when the shell
+next starts and when you allow setup commands again, so an undo the shell
+didn't finish, or one left waiting while setup commands were off, is still
+done; templates still switched on are left as they are. An update already waiting when you switch it off is
+dropped, and one under way stops before its next app or template (never
+between one app's files); a template already being applied finishes, with
+its setup command. Built-in app themes switched off (`integrations.*`)
+while the plugin is off keep their files until it is back on; its first
+update then takes them back. The files already
+written stay, so every app keeps its current colours, and your choices are
+kept for when you turn it back on.
 The apps themselves are optional and installed separately; Mandara's installer
 does not install or launch them.
 
@@ -34,6 +52,57 @@ Firefox's export stays under Mandara's cache and leaves `~/.cache/wal` alone.
 Compositor borders use **Studio → Compositor → Integration → Sync border
 colors**, where the backend supports it. They use Mandara's validated generated
 drop-in, keeping your own compositor settings intact.
+
+## Desktop colors for every app
+
+Apps that draw their own controls, such as [skwir](https://github.com/skwir-org/skwir),
+can wear Mandara's palette without a theme file of their own. While the shell
+runs, it writes `$XDG_RUNTIME_DIR/desktop-colors.toml` (normally
+`/run/user/<uid>/desktop-colors.toml`) in the open
+[desktop-colors format](https://github.com/skwir-org/skwir/blob/main/docs/desktop-colors.md),
+version 1. This is on by default: **Studio → Templates → Mandara apps →
+Desktop colors**, `theme.desktop_colors` in the config, or
+`mandara msg theme desktop-colors on|off|toggle`.
+
+- **What it holds.** `version = 1`, `name = "Mandara"` and one table for the
+  look in use, `[dark]` or `[light]`: `background`, `chrome`, `sidebar`,
+  `text`, `text_muted`, `border`, `accent`, `accent_text`, `error`, `warning`,
+  `success`, and `terminal`, the 16 ANSI colors Mandara's terminal themes use.
+  Colors are opaque `#rrggbb`. `selection` is left out, so apps derive it from
+  the accent.
+- **Readable text.** Text on `background` and `accent_text` on `accent`
+  reach 4.5:1. Every built-in theme already does, in both looks; with your
+  own theme, wallpaper colors or the tuning sliders, Mandara moves the text's
+  lightness as little as needed in this file only.
+- **When it changes.** The shell writes the file when it starts, once its
+  theme is ready (a wallpaper's colors are read first, and until then a file
+  from the last session stays as it is), and again when its palette settles
+  after a change: a theme, light or dark, the
+  wallpaper's colors, the tuning sliders. It writes the whole file to a
+  temporary file in the same folder and renames it into place, so apps never
+  read half of it. Each time the shell starts it writes the file afresh,
+  and after that it writes nothing while the colors are unchanged. While
+  Mandara runs, a write or removal that fails (a full disk) is tried again
+  for about a minute, then with the next change. Once it stops, retries
+  end: on quit a failed removal is tried once more after a moment, and
+  `mandara` makes one last attempt after its shell has stopped. The file belongs to the desktop, as
+  the format says, so Mandara replaces one another desktop left in the
+  same session; it only ever removes its own. Light
+  or dark stays in step with the desktop's color-scheme preference through
+  **Themes → Match the desktop**.
+- **When it goes.** Switching it off removes the file, and apps go back to
+  their own colors. So does stopping Mandara: `mandara msg quit`, logging
+  out or `systemctl --user stop mandara.service`, since `mandara` tidies up after the shell
+  it runs (a second `mandara`, refused while one already runs, leaves the
+  running shell's file alone). A `mandara run` you started yourself and
+  then killed leaves the file until the runtime folder is cleared at
+  logout. So does stopping Mandara with a signal before you have logged in
+  again after updating to this version, since the `mandara` that was
+  already running predates the tidy-up. With `XDG_RUNTIME_DIR` unset, nothing is written. Only the shell writes the file; Mandara removes
+  only a file that still starts with its own `version` and `name` lines, and
+  leaves a symbolic link or anything but a plain file at that path alone.
+  When `mandara` tidies up, it removes only the file its shell left: one
+  written after the shell stopped, by Mandara or by another desktop, stays.
 
 ## GTK apps, including Celluloid and Rufin
 
@@ -66,10 +135,15 @@ a browser nor changes an app's theme merely because it appears in the catalog.
 ## More apps and your own templates
 
 **Studio → Templates** opens on the catalog so you can search available
-templates directly. **Review** opens a centered popup that downloads just that
-app and lists the files and commands it uses. Read the list, then use the card's
-switch to apply your palette. **Update template** fetches and applies a newer
-revision directly.
+templates directly. The community and official template catalogs ship inside
+Mandara, compressed: opening the catalog, reviewing a template and installing
+it make no network request and work offline. Every Mandara release carries the
+newest snapshot of both catalogs, so updating Mandara brings new and improved
+templates. **Review** opens a centered popup that unpacks just that app and
+lists the files and commands it uses. Read the list, then use the card's switch
+to apply your palette. **Update template** installs the revision this version
+of Mandara carries; when it differs from the one you approved, the review asks
+again.
 Approved revisions keep working offline. Changing a theme, a Look or light/dark mode uses installed files and works
 offline. Templates use Mandara's palette, so they work with built-in themes,
 wallpaper colours and your own themes without a separate theme for each app.
@@ -77,16 +151,46 @@ wallpaper colours and your own themes without a separate theme for each app.
 The catalog is searched as a whole and shown without pagination. Clickable
 category chips narrow it to one kind of app; search and category combine.
 Each card keeps the template's name, source, category and Update action
-together. Its switch enables or retires the template immediately; **Review**
+together, and every card is the same height: a name or app list too long
+for it ends in an ellipsis. Only the cards on screen are drawn, and leaving the
+page lets go of the catalog. Tab walks through the cards, scrolling each into
+view, and a focused card keeps its focus while the page scrolls away. A card's switch enables or retires the template immediately; **Review**
 is there when you want to inspect the files first. Catalog entries already
 present in **Your templates** are hidden here. The page tabs (the same
 underlined bar as Themes, Desktop and Login & Lock) move between **Mandara
 apps**, the catalog, **Your templates** and **Template sources**, so editing a
 document never hides below the cards. Apps and their helper programs remain separate
 installations. The installer offers Bash for imported scripts; app-specific
-helpers are listed in each package’s instructions. **Template sources** lets
-you edit the HTTPS catalogs in TOML; save with Ctrl+Enter. Nothing in a catalog
-is downloaded or enabled merely by starting the shell.
+helpers are listed in each package’s instructions. **Template sources** lists
+the catalogs in TOML: the two built-in ones (`kind = "builtin"`,
+`index_url = "builtin:community"` or `"builtin:official"`) and any HTTPS catalog
+you add, which is fetched when the catalog opens; save with Ctrl+Enter. In
+the config file itself the built-in catalogs keep the form older versions
+wrote (their old upstream addresses), so a config saved by this version still
+loads in an older one with your catalogs, enabled templates and approvals;
+Mandara reads exactly that form as the built-in catalog and never fetches it.
+A config from an older version that still has those defaults therefore reads
+the built-in catalogs, keeping the templates you enabled, which go on working
+as installed. A catalog you pinned to another commit or gave any address of
+its own keeps downloading from there. Nothing is approved for you: updating
+one from the built-in catalog asks for a fresh review, because its files now
+come from the snapshot. Nothing in a catalog is downloaded or enabled merely
+by starting the shell.
+
+The snapshot, with the commit it was taken from and the licence notices, is in
+[`crates/mandara-services/data/app-templates`](../crates/mandara-services/data/app-templates/SOURCES.toml):
+the official templates are MIT licensed (the licence ships beside them), and
+the community templates come unchanged from their public repository (minus
+screenshots and preview images no template uses). `cargo xtask templates sync`
+refreshes it. Every shell release takes a fresh snapshot in its release commit
+(the snapshot alone never starts a release), leaves out a template that can't
+be bundled (a file too large, too many files, a manifest Mandara refuses) with
+a warning, along with its entry in the official list, and keeps the committed
+snapshot when GitHub can't be reached or the catalog can't be built. A preview
+image too large to bundle that no template uses is simply left out. The
+snapshot is read back with Mandara's own template reader and decompressor
+before it is kept (`--check` reads the committed one the same way), so every
+template the catalog lists installs.
 
 **Run template setup commands** controls the selected templates' setup and
 reload commands. Read each app's instructions before enabling its template.
@@ -177,8 +281,8 @@ colour or replacing unrelated configuration.
 Useful commands:
 
 ```bash
-mandara msg theme apps catalog          # cached discovery; add refresh to fetch again
-mandara msg theme apps enable community:rofi  # download and review; does not activate
+mandara msg theme apps catalog          # the catalogs; add refresh to fetch added sources again
+mandara msg theme apps enable community:rofi  # install and review; does not activate
 # Set APPROVAL_TOKEN to the token returned by the review after reading its file and command list.
 mandara msg theme apps enable community:rofi "$APPROVAL_TOKEN"
 mandara msg theme apps disable community:rofi

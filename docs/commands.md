@@ -21,16 +21,27 @@ mandara update                   # check: "Mandara 0.2.0 is available … smart 
 mandara update apply             # binary patch first, full download as the fallback; restarts the shell
 mandara update apply --full      # skip the patch
 mandara update apply --dry-run   # what would be downloaded
-mandara update rollback          # put the previous binary (mandara.old) back
+mandara update rollback          # put the previous binary (mandara.old) back, companions too
 mandara update check --json      # machine-readable
 mandara update plugins           # marketplace plugins with a newer release
 mandara update plugins apply [ID] [--full] [--dry-run] [--force]   # --force: a release that fails the compliance check
 mandara update plugins rollback ID
+mandara update skwir             # skwir, Mandara's Files app: what's installed and the latest release (--json)
+mandara update skwir apply       # install or update it (checked against SHA256SUMS; --dry-run)
+mandara update skwir remove      # remove Mandara's copy, its desktop entries and icon
 ```
 
 Studio → About → Update now does the same with one button. Either way, only
 releases signed by Mandara's release key are installed: a release whose
-`SHA256SUMS.sig` is missing or wrong is refused.
+`SHA256SUMS.sig` is missing or wrong is refused. Installed
+[companions](command-agent.md#companions) update with the shell.
+
+```bash
+mandara companion list            # companions (agent, wallgen, boot-look) and their state
+mandara companion status agent    # version, path, who manages it (--json)
+mandara companion install agent   # from this version's signed release, beside mandara
+mandara companion remove agent
+```
 
 ## What changed
 
@@ -62,6 +73,7 @@ mandara msg panel open media
 mandara msg panel capture media             # copy a visible docked or floating panel as PNG
 mandara msg theme set mandara-corniche      # theme list, current, next, mode toggle, wallpaper, seeds, export
 mandara msg theme mode toggle
+mandara msg theme desktop-colors off        # on|off|toggle: the palette in $XDG_RUNTIME_DIR/desktop-colors.toml for apps that draw their own controls
 mandara msg look apply corniche-dusk        # built-in or yours; look list; look restore brings back your own setup
 mandara msg studio look list               # Studio's independent window designs
 mandara msg studio look apply cupertino-glass # changes Studio only
@@ -73,7 +85,7 @@ mandara msg look rename corniche-dusk-custom Evening      # look duplicate <id>,
 mandara msg motion preset tide              # motion presets lists them all with how each feels and the one in use (docs/motion.md)
 mandara msg bar position left               # top|bottom|left|right (left/right = the side bar)
 mandara msg bar layout hairline             # edge-frame|glass-pills|island|hairline|micro|notch|next
-mandara msg bar style expressive            # expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar: a style preset's look (your items stay, fitted to it: a rail takes the workspaces off the bar, System monitor adds its meters); none puts back the plain bar and your items
+mandara msg bar style expressive            # expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar|montaza-pier: a style preset's look (your items stay, fitted to it: a rail takes the workspaces off the bar, System monitor adds its meters); none puts back the plain bar and your items
 mandara msg bar hide                        # put the bar away and free its space until bar show (bar toggle flips it; not saved)
 mandara msg bar display resources sparkline # a plugin's bar item: its icon or a live chip (resources: rings|icon|numbers|sparkline|chart; notifications: icon|latest; network: icon|name|signal|both; bluetooth: icon|name|battery); no style shows the current one, no plugin lists all four
 mandara msg bars list                       # every bar: id, name, edge, on/off, item count; the first in order is the primary
@@ -111,6 +123,8 @@ mandara msg wallpaper slideshow transition grow 1500   # desktop|fade|wipe|grow|
 mandara msg wallpaper slideshow option per-display on   # on-start|pause-fullscreen|pause-battery|pause-locked|subfolders|per-display on|off|toggle
 mandara msg wallpaper output DP-1 ~/Pictures/side.jpg   # per-display wallpaper (clear to remove)
 mandara msg wallpaper set ~/Pictures/Wallpapers/tide.webm  # AV1 video wallpapers (.webm, .mkv, .ivf) loop on the desktop
+mandara msg wallpaper set ~/Videos/beach.mp4                # other videos are converted to AV1 once with ffmpeg ("converting": true); an error says why one can't play
+mandara msg wallpaper current                               # path, video, drawing, match_colors, converting ({path, progress} or null)
 mandara msg wallpaper render-preview /tmp/desktop.png 3840x2160@1.5   # the desktop canvas offscreen (same painters as the live one)
 mandara msg depth status                   # depth effect: mode (hand-tuned | model), current mask, model install, last model run
 mandara msg depth download                 # the depth model (27 MB, checksum-verified) for the model mode
@@ -125,7 +139,7 @@ mandara msg config set /integrations/gtk4 true   # theme an app (all off by defa
 mandara msg theme apps catalog              # browse catalogs; add refresh to fetch metadata again
 mandara msg theme apps enable community:rofi # download and review files and commands
 mandara msg theme apps enable community:rofi "$APPROVAL_TOKEN" # set APPROVAL_TOKEN to the token returned by the review
-mandara msg theme apps disable community:rofi # undo its managed changes
+mandara msg theme apps disable community:rofi # undo its managed changes (works with App templates off too)
 mandara msg theme apps import ~/Themes/apps.toml # import new entries switched off
 mandara msg theme apps status               # last export and setup errors
 mandara msg plugins vet ./my-plugin          # the marketplace's compliance check: {"ok":true} or {"ok":false,"class":"broken|malicious|placeholder","reason":…}
@@ -216,6 +230,7 @@ JSON save; a failed write can be retried without dropping the in-memory edits.
 
 ```bash
 mandara msg launcher pin firefox     # unpin|hide|unhide|rename|icon <app>; launcher usage list|reset; launcher emoji <words>
+mandara msg launcher synonyms off    # on|off|toggle: Files, File manager and Folders find skwir ([launcher] app_synonyms)
 mandara msg universe search git      # GPUI Universe matches, each with the link that opens it
 mandara msg universe open GitComet   # open a project by name or by its https link
 mandara msg launcher placement top-left   # center|top-*|bottom-* (left/center/right); no argument reports it; re-places an open launcher live
@@ -232,7 +247,8 @@ mandara msg dock stack add ~/Documents  # stack list|remove <folder|index>
 mandara msg dock stack open Downloads   # open a stack's fan / grid by name, path or index; dock stack close
 mandara msg dock applications open     # the Applications folder's app grid; close|toggle
 mandara msg dock trash               # item count; dock trash empty --yes (deletes for good)
-mandara msg switcher next            # prev|open|commit|cancel|demo|status|bind (Alt+Tab)
+mandara msg switcher next            # prev|open|commit|cancel|demo|status|bind (Alt+Tab); refused while the Window switcher plugin is off
+mandara msg switcher open --grouped  # one section per workspace (also next|prev|demo --grouped); status lists the sections
 mandara msg window list              # window focus|close|minimize|maximize|fullscreen <id>, window active
 mandara msg screentime today         # week, app <id>, reset today|all, track on|off
 mandara msg clipboard pin <id>       # unpin, list, copy, delete, clear [all], record on|off, edit <id>
@@ -257,6 +273,10 @@ mandara msg osd volume                # osd show <title> [--icon x] [--level 0-1
 mandara msg sounds preview screenshot # play <event>, status, themes, enable on|off
 mandara msg audio output next         # audio devices, volume up|down|set, mute, mic mute, streams, stream volume
 mandara msg audio mute-all toggle     # on|off|toggle|status: every output and app; off restores your own mutes
+mandara msg equalizer on              # on|off|toggle|status (opt-in plugin: plugins enable equalizer)
+mandara msg equalizer preset night    # presets (list with gains), band <1-10> <dB>, preamp auto|<dB>, device own|shared
+mandara msg equalizer save Desk       # save the curve you hear; rename <name> --to <new>, delete <name>
+mandara msg equalizer export Desk     # to Downloads, or --to <folder|file>; import <file.equalizer.toml>
 mandara msg privacy status            # who uses the microphone, camera or screen
 mandara msg tray menu "Input Method"  # tray status|activate|secondary|scroll
 mandara msg soundscapes preset corniche-night   # play|pause|toggle|status, volume <layer|master> <0-100>, sleep <min|off>
@@ -337,7 +357,7 @@ These run directly (not through `msg`); see [login-manager.md](login-manager.md)
 
 ```bash
 mandara greeter list                       # the active login screen and every choice (Mandara Login is the default)
-mandara greeter use tuigreet --dry-run     # use <name> [--apply] [--install] [--compositor cage|niri|hyprland]; needs sudo to switch; --install first adds what it lacks (greeter, greetd, cage) with your package manager
+mandara greeter use tuigreet --dry-run     # use <name> [--apply] [--install] [--compositor cage|niri|hyprland]; needs sudo to switch; --install first adds what it lacks (greeter, greetd, cage) with your package manager; `use mandara --apply --refresh-only` only updates an active Mandara Login (no login-manager switch, login compositor config kept)
 sudo mandara greeter restore latest        # undo a switch from its backup (--apply: the display manager too)
 sudo mandara greeter keyring-unlock --apply  # unlock GNOME Keyring / KWallet at a password login (--remove undoes it)
 sudo mandara greeter power-rule --apply     # FreeBSD: the login screen's power buttons through ConsoleKit2, a polkit rule for greetd's user alone (--remove undoes it)
@@ -466,6 +486,9 @@ mandara msg color-picker pick        # replies with the picked color; show|selec
 ## Wallpaper generator
 
 The `wallpaper-generator` plugin (opt-in: `plugins enable wallpaper-generator`).
+Its pictures are made by the `mandara-wallgen` companion
+(`mandara companion install wallgen`); without it these commands say how to
+install it.
 Replies are JSON with paths, sizes in bytes and times in seconds. A
 `generate` that takes longer than about 12 s answers `{"status":
 "running", "id": …}` and keeps going; `wallgen status` has the result.
@@ -489,6 +512,7 @@ mandara msg wallgen schedule on --every 6h --mode variation --keep 30   # off, s
 
 ```bash
 mandara msg apps default set browser firefox   # apps defaults, autostart list|enable|disable|add|remove, preferred
+mandara msg apps skwir off           # on | off | toggle: Mandara installs and updates skwir, its Files app (off keeps an installed copy)
 mandara msg apps installed           # every app with its source (pacman, apt, dnf, flatpak, snap, appimage, nix, mandara, local…)
 mandara msg apps installed --by-mandara  # what the app installer installed, with every file it wrote (registry.toml)
 mandara msg apps install ~/Downloads/Obsidian-1.6.7.AppImage  # [--yes] skip the on-screen card, [--no-path-shim], [--dry-run] print the plan
@@ -516,13 +540,13 @@ mandara msg calendar day 2026-12-25   # one day as JSON: its events, ISO week, d
 mandara msg location locate          # geoclue|ip; location search <city>, geocode, set <lat> <lon> [name]
 mandara msg time                     # time zone, network time, and your location's time zone (suggested_timezone when they differ)
 mandara msg time zone Africa/Cairo   # set the system time zone (asks for your password); time zones [word] lists them
-mandara msg time auto on             # set the clock from internet time servers (on / off / toggle; asks for your password)
+mandara msg time auto on             # set the clock from internet time servers (on / off / toggle; asks for your password; time … needs the Date, time & location plugin)
 mandara msg world-clock add Mecca    # list, remove, search <query>, at <HH:MM>
 mandara msg authenticator code github  # list, copy, add <otpauth://…>, remove <id>, scan, demo on|off
 ```
 
 ```bash
-mandara msg boot status                 # bootloader in use (and how it was found), firmware, splash, files, backups
+mandara msg boot status                 # bootloader in use (and how it was found), firmware, splash, files, backups, recent changes
 mandara msg boot list menu              # boot menu catalog: licence, pinned URL + SHA-256, downloaded
 mandara msg boot install vimix/2k       # download, verify and prepare (nothing on the system changes)
 mandara msg boot import ~/Pictures/logo.svg --spinner ring   # splash, GRUB theme and Limine wallpaper from your image
@@ -531,8 +555,10 @@ mandara msg boot restore                # undo the last apply (--dry-run lists t
 ```
 
 The `boot` commands belong to the opt-in **Boot look** plugin
-(`mandara msg plugins enable boot-look`); the safety model, supported
-bootloaders and restore are in [Boot look](boot-look.md).
+(`mandara msg plugins enable boot-look`) and run in its companion,
+`mandara-boot-look` (`mandara companion install boot-look`; without it they
+say how to install it); the safety model, supported bootloaders and restore
+are in [Boot look](boot-look.md).
 
 The `sound` commands belong to the opt-in **Sound themes** plugin
 (`mandara msg plugins enable sound-themes`); while it is off they answer
@@ -651,7 +677,8 @@ your desktop keyring. [Setup and behaviour](integrations.md).
 
 ## Local command agent
 
-`agent status` reports active inference requests and installed model artifacts.
+`agent status` reports the agent's companion (`mandara-agent`), active
+inference requests and installed model artifacts.
 After installing the models, `agent prepare` builds the semantic command index.
 `agent preview <request>` returns retrieved candidates and a compiled JSON
 preview without running its actions. `agent purge` cancels the shell's active

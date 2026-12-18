@@ -7,7 +7,8 @@ use mandara_ui::icon_theme;
 use super::{Health, Roots};
 
 pub(super) fn check(roots: &Roots) -> Health {
-    let config = std::fs::read_to_string(roots.config_file()).ok().and_then(|text| toml::from_str::<ShellConfig>(&text).ok()).unwrap_or_default();
+    // A value elsewhere in the file this version can't read doesn't hide the theme.
+    let config = std::fs::read_to_string(roots.config_file()).ok().and_then(|text| mandara_config::salvage::salvage(&text, None).ok()).map_or_else(ShellConfig::default, |read| read.config);
     selected(config.appearance.icon_theme.as_deref())
 }
 
@@ -56,7 +57,7 @@ mod tests {
         let text = "[appearance]\nicon_theme = 'mandara-test-missing-theme-7c8946'\n";
         super::super::tests::write(&roots.config_file(), text);
         assert!(matches!(check(&roots), Health::Warn(detail) if detail.contains("mandara-test-missing-theme-7c8946")));
-        assert!(super::super::fix_in(&roots, super::super::CheckId::Icons, &[], &|_, _| {}).is_err());
+        assert!(super::super::fix_in(&roots, super::super::CheckId::Icons, &[], &std::sync::atomic::AtomicBool::new(false), &|_, _| {}).is_err());
         assert_eq!(std::fs::read_to_string(roots.config_file()).unwrap(), text);
     }
 }

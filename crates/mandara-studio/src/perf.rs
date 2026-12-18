@@ -36,6 +36,22 @@ const STAT_THREADS: usize = 17;
 pub struct ShellLink(pub Arc<dyn Fn() -> Option<u32> + Send + Sync>);
 impl Global for ShellLink {}
 
+/// The running shell's `info` reply (over IPC), or `None` when no shell
+/// answers; installed by the app. Called off the UI thread.
+#[derive(Clone)]
+pub struct ShellInfo(pub Arc<dyn Fn() -> Option<serde_json::Value> + Send + Sync>);
+impl Global for ShellInfo {}
+
+/// Which shell process answered `info`: its `instance`, new on every start
+/// (also a restart in place, which keeps the pid), or, from a shell older
+/// than that field, its pid.
+pub(crate) fn shell_identity(info: &serde_json::Value) -> Option<String> {
+    match info.get("instance").and_then(serde_json::Value::as_str) {
+        Some(instance) => Some(format!("instance {instance}")),
+        None => info.get("pid").and_then(serde_json::Value::as_u64).map(|pid| format!("pid {pid}")),
+    }
+}
+
 /// Runs a shell command over IPC (`["restart"]`, `["quit"]`); installed by
 /// the app. Called off the UI thread.
 #[derive(Clone)]
@@ -136,6 +152,18 @@ pub struct PerfMonitor {
     pub cores: usize,
     /// A sampling loop is running.
     polling: bool,
+    /// The running loop's session, bumped by [`PerfMonitor::end_session`]:
+    /// a loop from an older session drops its reading and stops.
+    session: u64,
+    /// Shell readings taken so far: `shell` holds the newest of them.
+    taken: u64,
+    /// The first reading Performance's page may show. Switched off while
+    /// Home keeps the sampler (and its CPU trend) going, Performance starts
+    /// again from the newest reading, as after [`PerfMonitor::end_session`].
+    performance_from: u64,
+    /// How many such cutoffs there were. A reading that started before the
+    /// latest one and lands after it is Home's only.
+    cutoffs: u64,
 }
 
 impl PerfMonitor {
@@ -143,20 +171,104 @@ impl PerfMonitor {
         self.shell.back().copied()
     }
 
-    /// Average shell CPU over the kept history.
+    /// The readings Performance's page graphs: the kept history, from
+    /// the newest reading at its last switch-off on.
+    pub fn performance_history(&self) -> std::collections::vec_deque::Iter<'_, Usage> {
+        let first_kept = self.taken.saturating_sub(self.shell.len() as u64);
+        let skip = self.performance_from.saturating_sub(first_kept).min(self.shell.len() as u64) as usize;
+        self.shell.range(skip..)
+    }
+
+    /// The newest reading Performance's page may show (see
+    /// [`Self::performance_history`]); Home uses [`Self::latest`].
+    pub fn performance_latest(&self) -> Option<Usage> {
+        self.performance_history().next_back().copied()
+    }
+
+    /// Average shell CPU over Performance's history.
     pub fn average_cpu(&self) -> f32 {
-        if self.shell.is_empty() {
+        let history = self.performance_history();
+        let n = history.len();
+        if n == 0 {
             return 0.0;
         }
-        self.shell.iter().map(|u| u.cpu).sum::<f32>() / self.shell.len() as f32
+        history.map(|u| u.cpu).sum::<f32>() / n as f32
     }
 
     pub fn peak_rss(&self) -> f32 {
-        self.shell.iter().map(|u| u.rss_mib).fold(0.0, f32::max)
+        self.performance_history().map(|u| u.rss_mib).fold(0.0, f32::max)
     }
 
     pub fn peak_vram(&self) -> f32 {
-        self.shell.iter().filter_map(|u| u.vram_mib).fold(0.0, f32::max)
+        self.performance_history().filter_map(|u| u.vram_mib).fold(0.0, f32::max)
+    }
+
+    /// Keeps a new shell reading, the oldest going past [`HISTORY`].
+    fn record(&mut self, usage: Usage) {
+        self.shell.push_back(usage);
+        self.taken += 1;
+        while self.shell.len() > HISTORY {
+            self.shell.pop_front();
+        }
+    }
+
+    /// Keeps a shell reading that started when [`Self::cutoffs`] was
+    /// `started`. One still being read at a cutoff goes to Home's trend
+    /// only: Performance, back on, never shows it.
+    fn record_read(&mut self, usage: Usage, started: u64) {
+        self.record(usage);
+        if started != self.cutoffs {
+            self.performance_from = self.taken;
+        }
+    }
+
+    /// The cutoff count a reading starting now is stamped with.
+    fn cutoffs(&self) -> u64 {
+        self.cutoffs
+    }
+
+    /// Performance was switched off or removed while Home keeps sampling:
+    /// Home's CPU trend stays, and Performance, switched back on, shows
+    /// nothing older than the newest reading, nor a reading that was still
+    /// on its way.
+    pub(crate) fn forget_for_performance(&mut self) {
+        // Never backward: a reading already left out stays out.
+        self.performance_from = self.performance_from.max(self.taken.saturating_sub(1));
+        self.cutoffs = self.cutoffs.wrapping_add(1);
+    }
+
+    /// The sampler stopped (nothing on screen shows the figures, or
+    /// Performance was switched off on its page): let go of the history
+    /// and its storage. The newest reading stays, so a page shown again
+    /// doesn't flash "not running" before its first new sample.
+    fn release_history(&mut self) {
+        let newest = self.shell.pop_back();
+        self.shell = newest.into_iter().collect();
+    }
+
+    /// Starts a sampling session; `None` while one already runs.
+    fn begin(&mut self) -> Option<u64> {
+        (!std::mem::replace(&mut self.polling, true)).then_some(self.session)
+    }
+
+    /// Whether `session` is still the running one.
+    fn current(&self, session: u64) -> bool {
+        self.polling && self.session == session
+    }
+
+    /// The Performance plugin was switched off or removed with nothing else
+    /// showing the figures: the running loop's session ends at once, so a
+    /// reading still on its way is dropped (even if the plugin is switched
+    /// straight back on, which starts a new session), and the history goes
+    /// with its storage. The newest reading stays, as when the sampler stops
+    /// ([`Self::release_history`]), so Home's Shell status doesn't flash
+    /// "not running" before its first new sample.
+    pub(crate) fn end_session(&mut self) {
+        self.session = self.session.wrapping_add(1);
+        self.polling = false;
+        self.release_history();
+        self.forget_for_performance();
+        self.studio = Usage::default();
     }
 }
 
@@ -273,9 +385,9 @@ pub fn new(cx: &mut App) -> Entity<PerfMonitor> {
 /// Samples every [`INTERVAL`] (notifying observers) for as long as `active`
 /// says the numbers are on screen; a no-op while a loop already runs.
 pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) -> bool + 'static, cx: &mut App) {
-    if monitor.update(cx, |m, _| std::mem::replace(&mut m.polling, true)) {
+    let Some(session) = monitor.update(cx, |m, _| m.begin()) else {
         return;
-    }
+    };
     let link = cx.try_global::<ShellLink>().cloned();
     let weak = monitor.downgrade();
     cx.spawn(async move |cx| {
@@ -286,12 +398,21 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
         let mut pid: Option<u32> = weak.read_with(cx, |m, _| m.shell_pid).ok().flatten();
         let mut lookups = 0u32;
         loop {
+            // Ended from outside (Performance switched off): a newer
+            // session owns the monitor now, so leave it untouched.
+            if !weak.read_with(cx, |m, _| m.current(session)).unwrap_or(false) {
+                return;
+            }
             if !active(cx) {
-                let _ = weak.update(cx, |m, _| m.polling = false);
+                let _ = weak.update(cx, |m, _| {
+                    m.polling = false;
+                    m.release_history();
+                });
                 return;
             }
             let link = link.clone();
             let known = pid;
+            let started = weak.read_with(cx, |m, _| m.cutoffs()).unwrap_or_default();
             // Re-resolve the pid every few samples (or until found), off the UI thread.
             let refresh = known.is_none() || lookups.is_multiple_of(PID_REFRESH_SAMPLES);
             lookups = lookups.wrapping_add(1);
@@ -309,22 +430,22 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
             pid = next_pid;
             let alive = weak
                 .update(cx, |m, cx| {
+                    // Ended while this sample was read: drop it.
+                    if !m.current(session) {
+                        return false;
+                    }
                     m.shell_pid = pid;
                     match shell_raw {
-                        Some(now) => {
-                            m.shell.push_back(usage(shell_prev, now, hz));
-                            while m.shell.len() > HISTORY {
-                                m.shell.pop_front();
-                            }
-                        }
+                        Some(now) => m.record_read(usage(shell_prev, now, hz), started),
                         None => m.shell.clear(),
                     }
                     if let Some(now) = studio_raw {
                         m.studio = usage(studio_prev, now, hz);
                     }
                     cx.notify();
+                    true
                 })
-                .is_ok();
+                .unwrap_or(false);
             if !alive {
                 return;
             }
@@ -346,6 +467,132 @@ mod tests {
         let status = "Name:\tmandara\nVmRSS:\t  81920 kB\nThreads:\t17\n";
         let raw = parse_stat(stat, status).unwrap();
         assert_eq!(raw, Raw { ticks: 300, rss_kib: 81920, threads: 17, vram_kib: None });
+    }
+
+    #[test]
+    fn stopping_keeps_only_the_newest_reading() {
+        let mut m = PerfMonitor::default();
+        for i in 0..HISTORY {
+            m.shell.push_back(Usage { cpu: i as f32, ..Default::default() });
+        }
+        m.release_history();
+        assert_eq!(m.shell.len(), 1);
+        assert!(m.shell.capacity() < HISTORY, "the history's storage is let go");
+        assert_eq!(m.latest().map(|u| u.cpu), Some((HISTORY - 1) as f32));
+        m.shell.clear();
+        m.release_history();
+        assert!(m.latest().is_none());
+    }
+
+    #[test]
+    fn switching_performance_off_ends_the_sampling_session() {
+        let mut m = PerfMonitor::default();
+        let first = m.begin().expect("a page starts sampling");
+        assert!(m.begin().is_none(), "one loop at a time");
+        for i in 0..HISTORY {
+            m.shell.push_back(Usage { cpu: i as f32, ..Default::default() });
+        }
+        m.studio.cpu = 5.0;
+        m.end_session();
+        assert!(!m.current(first), "a reading still on its way is dropped");
+        assert_eq!(m.shell.len(), 1, "only the newest reading is kept");
+        assert!(m.shell.capacity() < HISTORY, "the history's storage is let go");
+        assert_eq!(m.latest().map(|u| u.cpu), Some((HISTORY - 1) as f32), "Home keeps the newest reading, not \"not running\"");
+        assert_eq!(m.studio, Usage::default());
+        // Switched straight back on: a new session, and the old loop's
+        // session stays over.
+        let second = m.begin().expect("sampling starts again");
+        assert_ne!(first, second);
+        assert!(m.current(second) && !m.current(first));
+    }
+
+    /// Switched off while Home shows: Home's CPU trend stays, and
+    /// Performance, switched back on, graphs nothing from before but the
+    /// newest reading, then the new ones.
+    #[test]
+    fn performance_back_on_shows_no_history_from_before_its_switch_off() {
+        let mut m = PerfMonitor::default();
+        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        for i in 0..HISTORY + 5 {
+            m.record(reading(i));
+        }
+        assert_eq!(m.performance_history().len(), HISTORY);
+        m.forget_for_performance();
+        assert_eq!(m.shell.len(), HISTORY, "Home's CPU trend survives");
+        let newest = reading(HISTORY + 4);
+        assert_eq!(m.performance_history().copied().collect::<Vec<_>>(), [newest], "only the newest reading");
+        assert_eq!(m.peak_rss(), newest.rss_mib);
+        assert_eq!(m.peak_vram(), newest.vram_mib.unwrap_or_default());
+        assert_eq!(m.average_cpu(), newest.cpu);
+        m.record(reading(1));
+        assert_eq!(m.performance_history().len(), 2);
+        assert_eq!(m.peak_rss(), newest.rss_mib, "a new, lower reading doesn't bring the old peaks back");
+        // The sampler stops, then starts again: still nothing older.
+        m.release_history();
+        m.record(reading(2));
+        assert_eq!(m.performance_history().count(), 2);
+        m.shell.clear();
+        assert_eq!(m.performance_history().count(), 0);
+    }
+
+    /// With Home showing, a reading that started before Performance was
+    /// switched off and lands after it joins Home's CPU trend but never
+    /// shows in Performance, even once it is back on.
+    #[test]
+    fn a_reading_in_flight_at_a_switch_off_never_shows_in_performance() {
+        let mut m = PerfMonitor::default();
+        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        for i in 0..5 {
+            m.record_read(reading(i), m.cutoffs());
+        }
+        assert_eq!(m.performance_history().len(), 5, "no cutoff yet: all of them");
+        let in_flight = m.cutoffs();
+        m.forget_for_performance();
+        m.record_read(reading(90), in_flight);
+        assert_eq!(m.latest(), Some(reading(90)), "Home's trend has it");
+        assert_eq!(m.shell.len(), 6);
+        assert_eq!(m.performance_history().count(), 0, "Performance doesn't");
+        assert_eq!((m.peak_rss(), m.peak_vram(), m.average_cpu()), (0.0, 0.0, 0.0));
+        m.record_read(reading(6), m.cutoffs());
+        assert_eq!(m.performance_history().copied().collect::<Vec<_>>(), [reading(6)], "only what was read since");
+        assert_eq!(m.peak_rss(), reading(6).rss_mib);
+    }
+
+    /// A reading left out at one switch-off stays out through the next
+    /// on/off cycle, before any new reading lands.
+    #[test]
+    fn a_reading_left_out_stays_out_after_another_switch_off() {
+        let mut m = PerfMonitor::default();
+        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        for i in 0..5 {
+            m.record_read(reading(i), m.cutoffs());
+        }
+        let in_flight = m.cutoffs();
+        m.forget_for_performance();
+        m.record_read(reading(90), in_flight);
+        m.forget_for_performance();
+        assert_eq!(m.performance_history().count(), 0, "the crossing reading doesn't come back");
+        assert_eq!((m.peak_rss(), m.peak_vram(), m.average_cpu()), (0.0, 0.0, 0.0));
+        m.record_read(reading(6), m.cutoffs());
+        assert_eq!(m.performance_history().copied().collect::<Vec<_>>(), [reading(6)]);
+    }
+
+    /// Performance's figures come from the newest reading it may show, not
+    /// from one only Home's trend has.
+    #[test]
+    fn performance_figures_skip_a_reading_left_out() {
+        let mut m = PerfMonitor::default();
+        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        assert_eq!(m.performance_latest(), None);
+        m.record_read(reading(1), m.cutoffs());
+        assert_eq!(m.performance_latest(), Some(reading(1)));
+        let in_flight = m.cutoffs();
+        m.forget_for_performance();
+        m.record_read(reading(90), in_flight);
+        assert_eq!(m.latest(), Some(reading(90)), "Home shows it");
+        assert_eq!(m.performance_latest(), None, "Performance waits for its own");
+        m.record_read(reading(2), m.cutoffs());
+        assert_eq!(m.performance_latest(), Some(reading(2)));
     }
 
     #[test]

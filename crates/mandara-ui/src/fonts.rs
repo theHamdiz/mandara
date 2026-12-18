@@ -349,6 +349,35 @@ mod tests {
         }
     }
 
+    /// #323: GPUI's line wrapper measures `、` `，` `。` one character at a
+    /// time. They are script `Common` and Inter lacks them; cosmic-text's own
+    /// fallback then tried every face in the database (mapping each file for
+    /// good) until Noto Sans Mongolian. The common fallback now ends with the
+    /// CJK faces, so a CJK face draws them after a handful of files.
+    #[test]
+    fn cjk_punctuation_alone_maps_a_handful_of_font_files() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let installed = system.all_font_names();
+        if !installed.iter().any(|f| f == "Inter") || !installed.iter().any(|f| f.starts_with("Noto Sans CJK")) {
+            eprintln!("Inter or Noto Sans CJK not installed; skipping");
+            return;
+        }
+        let id = system.font_id(&gpui::font("Inter")).expect("font");
+        // The primary face and the Arabic chain load with the first line.
+        system.layout_line("m", px(SAMPLE_PX), &[FontRun { len: 1, font_id: id }]);
+        let before = system.mapped_font_files();
+        for mark in ["、", "，", "。"] {
+            let layout = system.layout_line(mark, px(SAMPLE_PX), &[FontRun { len: mark.len(), font_id: id }]);
+            let run = layout.runs.first().expect("a run");
+            assert!(run.glyphs.iter().all(|g| g.id.0 != 0), "{mark}: .notdef glyph");
+            let (face, _, _) = system.face_summary(run.font_id).expect("face");
+            assert!(face.starts_with("Noto Sans CJK"), "{mark} drawn by {face}");
+        }
+        let mapped = system.mapped_font_files() - before;
+        // cosmic-text's common list (at most nine families) plus one CJK collection.
+        assert!(mapped <= 10, "{mapped} font files mapped for three punctuation marks");
+    }
+
     #[test]
     fn variable_faces_draw_at_the_requested_weight() {
         let Some((_chain_lock, system, _)) = system_with_chain() else { return };

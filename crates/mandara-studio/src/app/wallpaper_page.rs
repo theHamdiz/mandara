@@ -713,7 +713,7 @@ impl StudioView {
         let body = if listing.is_none() {
             div().h(px(DIM_120_PX)).row().items_center().justify_center().child(placeholder("image", p)).into_any_element()
         } else if n == 0 {
-            let text = if query.is_empty() { tf("No wallpapers in {folder} yet: add images or AV1 videos (.webm, .mkv, .ivf), or pick another folder.", &[("folder", &super::apps_page::tilde(&dir))]) } else { tf("Nothing here matches “{query}”.", &[("query", &query)]) };
+            let text = if query.is_empty() { tf("No wallpapers in {folder} yet: add images or videos (AV1 .webm, .mkv and .ivf play directly; .mp4 and .mov are converted with ffmpeg), or pick another folder.", &[("folder", &super::apps_page::tilde(&dir))]) } else { tf("Nothing here matches “{query}”.", &[("query", &query)]) };
             div().rounded(px(RADIUS_20_PX)).bg(p.surface_container.hsla()).p(px(SPACE_18_PX)).text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(text)).into_any_element()
         } else {
             let keys = filtered.clone();
@@ -860,10 +860,23 @@ impl StudioView {
     }
 
     /// Makes `path` the wallpaper (the shell crossfades with the desktop's
-    /// transition).
+    /// transition). A video goes through the shell, which converts one the
+    /// player can't read (the wallpaper changes once it's ready) or says
+    /// why it can't play.
     fn wp_apply(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        update_config(cx, move |c| c.wallpaper.path = Some(path));
-        cx.notify();
+        if !mandara_ui::wallpaper::is_video(&path) {
+            update_config(cx, move |c| c.wallpaper.path = Some(path));
+            cx.notify();
+            return;
+        }
+        form::shell(vec!["wallpaper".into(), "set".into(), path.to_string_lossy().into_owned()], cx, |_, res, cx| {
+            st(cx).note = match res {
+                Ok(v) if v.get("converting").and_then(serde_json::Value::as_bool) == Some(true) => Some((t("Converting this video to AV1 for your wallpaper. It plays once it's ready; your current wallpaper stays until then.").to_string(), false)),
+                Ok(_) => None,
+                Err(e) => Some((e, true)),
+            };
+            cx.notify();
+        });
     }
 
     /// Arrow keys, Home / End and Page Up / Down move through the grid;
@@ -1009,12 +1022,7 @@ impl StudioView {
         };
         let can_back = reply.as_ref().and_then(|v| v["can_go_back"].as_bool()).unwrap_or(false);
         let on = s.enabled;
-        let switch = div()
-            .id("wp-slideshow-switch")
-            .flex_none()
-            .cursor_pointer()
-            .tab_index(0)
-            .child(form::switch(on, p))
+        let switch = super::keyboard::switch("wp-slideshow-switch", t("Slideshow"), on, p)
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| update_config(cx, |c| c.wallpaper.slideshow.enabled = !c.wallpaper.slideshow.enabled)));
         let head = div()
             .row()

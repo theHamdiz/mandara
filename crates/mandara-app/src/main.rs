@@ -16,14 +16,20 @@
 //! * `mandara install` / `mandara uninstall` — install this binary (or a
 //!   downloaded release, or a source build) with its system packages,
 //!   compositor integration and login screen; remove it again.
+//! * `mandara companion [list|status|install|remove]` — the optional
+//!   first-party executables beside `mandara` (`mandara-agent`, the
+//!   on-device AI agent; `mandara-wallgen`, the wallpaper generator;
+//!   `mandara-boot-look`, Boot look), always the same version as the shell.
 
 mod alloc;
 mod changelog_cli;
+mod companion_cli;
 mod config_mirror;
 mod ipc;
 mod plugin_relay;
 mod journal;
 mod logging;
+mod login_refresh;
 mod setup_cli;
 mod supervisor;
 mod surfaces;
@@ -53,9 +59,10 @@ enum Cmd {
     /// Private filesystem helper; accepts only fixed, revalidated storage actions.
     #[command(hide = true)]
     StorageAdmin { args: Vec<String> },
-    /// Private inference worker; never starts the shell or connects to IPC.
+    /// Private: prints Studio's settings catalog (one JSON line) for the
+    /// `mandara-agent` companion, so the shell never builds that registry.
     #[command(hide = true)]
-    AgentWorker,
+    AgentCatalog,
     /// Private panel capture worker; never creates a UI or connects to shell IPC.
     #[command(hide = true)]
     PanelCaptureWorker,
@@ -64,14 +71,6 @@ enum Cmd {
     /// fixed actions (`apply`, `nixos …`, `--protocol`).
     #[command(hide = true)]
     SystemUpdate {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
-    /// Private: the root side of Boot look (boot menu and splash themes),
-    /// started through pkexec with the root-owned admin helper. Accepts
-    /// only `apply <request.json>` and `restore <latest|ID>`.
-    #[command(hide = true)]
-    BootAdmin {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -192,6 +191,11 @@ enum Cmd {
     /// Remove the binary and desktop entry and empty the compositor
     /// drop-ins (your settings are kept).
     Uninstall(mandara_install::UninstallArgs),
+    /// Optional first-party executables beside `mandara`, always the same
+    /// version as the shell: `mandara companion install agent` adds the
+    /// on-device AI agent (`mandara-agent`), `wallgen` the wallpaper
+    /// generator, `boot-look` Boot look; `list`, `status`, `remove`.
+    Companion(companion_cli::CompanionArgs),
     /// Internal: owns a live renderer and cleans up after its controller.
     #[command(hide = true)]
     RendererWorker {
@@ -215,6 +219,9 @@ fn main() -> Result<()> {
 
 fn run() -> Result<()> {
     alloc::init();
+    // Signing out, rebooting or powering off leaves the console in the
+    // login screen's colour (read from /etc/mandara/greeter.toml only then).
+    mandara_services::vt::set_fill_source(mandara_greeter::console::system_fill);
     if mandara_services::app_themes::firefox::launched(std::env::args().skip(1)) {
         return mandara_services::app_themes::firefox::host();
     }
@@ -236,16 +243,19 @@ fn run() -> Result<()> {
     use tracing_subscriber::util::SubscriberInitExt as _;
     let long = Box::leak(mandara_version::long_version().into_boxed_str()) as &'static str;
     let journal = journal::Journal::connect(long);
-    let route = logging::route(logging::stderr_is_vt(), journal.is_some());
+    let route = logging::route(logging::stderr_is_vt(), logging::stderr_is_journal(), journal.is_some());
     logging::subscriber(
         std::io::stderr,
         journal,
         tracing_subscriber::EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| "info,naga=warn,wgpu=warn,wgpu_hal=error,blade=warn".into()),
         route,
+        logging::stderr_colours(),
     )
         .init();
     mandara_plugins::install_panic_hook();
+    // Plugins' `settings:` changes stay inside the numbers Studio offers.
+    mandara_plugins::settings_scope::register_number_ranges(mandara_studio::registry::number_range);
     // A write past RLIMIT_FSIZE (e.g. a large screencopy buffer under a
     // restrictive ulimit) must fail with EFBIG, not kill the shell.
     // SAFETY: setting a signal disposition to SIG_IGN has no preconditions.
@@ -258,15 +268,17 @@ fn run() -> Result<()> {
     let cli = <Cli as clap::FromArgMatches>::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
         Some(Cmd::StorageAdmin { args }) => std::process::exit(mandara_services::backups::filesystem::admin::main(&args)),
-        Some(Cmd::AgentWorker) => {
-            mandara_services::command_agent::worker_main(mandara_studio::agent_settings_catalog)
+        Some(Cmd::AgentCatalog) => {
+            use std::io::Write as _;
+            let mut out = std::io::stdout().lock();
+            serde_json::to_writer(&mut out, &mandara_studio::agent_settings_catalog())?;
+            writeln!(out)?;
+            Ok(out.flush()?)
         }
+        Some(Cmd::Companion(args)) => companion_cli::main(args),
         Some(Cmd::PanelCaptureWorker) => mandara_services::screencopy::panel::worker_main(),
         Some(Cmd::SystemUpdate { args }) => {
             std::process::exit(mandara_services::sysupdate::helper::main(&args))
-        }
-        Some(Cmd::BootAdmin { args }) => {
-            std::process::exit(mandara_services::boot::helper::main(&args))
         }
         Some(Cmd::FontsAdmin { args }) => {
             std::process::exit(mandara_services::font_sync::admin::main(&args))
@@ -360,7 +372,16 @@ fn run() -> Result<()> {
         Some(Cmd::Uninstall(args)) => {
             mandara_install::uninstall(args, &mandara_greeter::install_probe::InstallerProbe).map_err(anyhow::Error::msg)
         }
-        Some(Cmd::Run) => run_shell(),
+        // A shell that cannot be the instance tells its supervisor so.
+        Some(Cmd::Run) => run_shell().inspect_err(|error| {
+            if let Some(code) = supervisor::exit_code_for(error) {
+                tracing::error!("{error:#}");
+                // As `main` returning the error would print it, which
+                // `exit` skips: a text console routes logs to the journal.
+                eprintln!("Error: {error:?}");
+                std::process::exit(code);
+            }
+        }),
         Some(Cmd::RendererWorker { program, args }) => {
             mandara_services::renderer_worker::run(&program, &args)?;
             Ok(())
@@ -499,8 +520,15 @@ fn build_registry() -> PluginRegistry {
 
 fn run_shell() -> Result<()> {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        anyhow::bail!("Mandara Shell requires a Wayland session (WAYLAND_DISPLAY is not set)");
+        return Err(supervisor::NotTheInstance::NoWaylandSession.into());
     }
+    // Creating the GPUI platform reads every font, one at a time, which is
+    // slow right after boot. Readers that start here, detached and before
+    // `application()` caps the CPUs, bring the files into the page cache
+    // while the config, plugins and outputs load, and nothing waits for
+    // them, so a start with the fonts already cached doesn't wait. Studio
+    // doesn't start them: it opens after the shell has read every font.
+    mandara_services::system_fonts::warm();
     // The output query is a Wayland round trip of its own: run it while
     // the config is read and the IPC socket bound. The plugin registry
     // (including third-party discovery) is built here too, before the GPUI
@@ -508,7 +536,9 @@ fn run_shell() -> Result<()> {
     let outputs = std::thread::Builder::new().name("mandara-outputs".into()).spawn(mandara_core::query_outputs).context("spawning the output query")?;
     let store = ConfigStore::open_default().context("opening config")?;
     tracing::info!("config: {} (allocator: {})", store.path().display(), alloc::NAME);
-    let repaired = store.repaired().cloned();
+    // Announced once: a value kept in the file is met on every start, and a
+    // setup check or Studio may have opened the file (and kept its copy) first.
+    let repaired = store.repaired().filter(|repaired| !repaired.announced()).cloned();
     alloc::start_upkeep();
     // A new Studio icon reaches installs the updater only swapped the binary of.
     let _ = std::thread::Builder::new().name("mandara-icon".into()).spawn(|| {
@@ -556,6 +586,8 @@ fn run_shell() -> Result<()> {
             })
             .detach();
         }
+        // Mandara Login still on an older copy: offered once per version.
+        login_refresh::start();
         mandara_ui::hub::init_hub(cx);
         cx.set_global(mandara_ui::overlays::Outputs(outputs.clone()));
         mandara_ui::overlays::init_overlays(cx);
@@ -629,6 +661,10 @@ fn run_shell() -> Result<()> {
                 // foreground task proves the UI thread is running.
                 if ipc::is_watchdog(&args) {
                     let _ = reply.try_send(WireResponse::ok(serde_json::Value::from("alive")));
+                    continue;
+                }
+                if ipc::skip_when_abandoned(&args, &reply) {
+                    tracing::debug!("dropping an IPC request nobody waits for: {}", args.first().map_or("", String::as_str));
                     continue;
                 }
                 let output = cx.update(|cx| {
@@ -750,6 +786,10 @@ fn run_studio(section: Option<String>) -> Result<()> {
 
     let store = ConfigStore::open_default().context("opening config")?;
     let watcher = store.watch(CONFIG_WATCH_DEBOUNCE).context("watching config")?;
+    // Studio hands heavy pages back when you leave them, and some of that
+    // memory is freed after the page's own trim ran: the periodic check
+    // returns it too, as it does for the shell.
+    alloc::start_upkeep();
     let shell_sock = paths::ipc_socket();
     // Whether the shell answers decides who saves the config. Asked off the
     // startup path (a hung shell would otherwise hold the window back for the
@@ -764,10 +804,11 @@ fn run_studio(section: Option<String>) -> Result<()> {
         })?;
     }
 
-    let mirror = config_mirror::Mirror::start(shell_sock.clone(), shell_alive.clone())?;
+    let registry = build_registry();
+    let on_by_default = registry.manifests().filter(|m| m.enabled_by_default).map(|m| m.id.clone()).collect();
+    let mirror = config_mirror::Mirror::start(shell_sock.clone(), shell_alive.clone(), on_by_default)?;
 
     let studio_ui = mandara_studio::ui_state::load();
-    let registry = build_registry();
 
     application().with_assets(MandaraAssets).run(move |cx: &mut App| {
         mandara_core::set_build_info(cx, build_info());
@@ -796,6 +837,10 @@ fn run_studio(section: Option<String>) -> Result<()> {
             let response = ipc::send(&pid_sock, &["info".to_string()]).ok().filter(|r| r.ok);
             pid_alive.store(response.is_some(), Ordering::Relaxed);
             response?.data?.get("pid")?.as_u64().map(|p| p as u32)
+        })));
+        let info_sock = shell_sock.clone();
+        cx.set_global(mandara_studio::ShellInfo(Arc::new(move || {
+            ipc::send(&info_sock, &["info".to_string()]).ok().filter(|r| r.ok)?.data
         })));
 
         let ipc_sock = shell_sock.clone();
@@ -913,15 +958,11 @@ mod tests {
         }
     }
 
-    /// Boot look's root side gets its words untouched too (it accepts only
-    /// its fixed actions itself).
+    /// Boot look's root side moved to its companion
+    /// (`mandara-boot-look admin`): the shell no longer accepts it.
     #[test]
-    fn boot_admin_passes_its_words_through() {
-        for words in [vec!["apply", "/home/u/.cache/mandara/boot/requests/ab.json"], vec!["restore", "latest"], vec!["--evil"]] {
-            let argv = ["mandara", "boot-admin"].into_iter().chain(words.iter().copied());
-            let Some(Cmd::BootAdmin { args }) = Cli::try_parse_from(argv).unwrap().command else { panic!("not boot-admin") };
-            assert_eq!(args, words);
-        }
+    fn boot_admin_is_the_companions_now() {
+        assert!(Cli::try_parse_from(["mandara", "boot-admin", "restore", "latest"]).is_err());
     }
 
     #[test]

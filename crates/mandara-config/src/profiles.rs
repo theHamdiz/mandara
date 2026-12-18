@@ -233,18 +233,54 @@ pub fn snapshot_paths(
     })
 }
 
-/// What a plugin may do is decided by the person at the grant prompt, never
-/// by a file: `next` takes `current`'s grants and its enabled / disabled
-/// lists, whatever a profile or an imported settings file said about them.
-/// (`ConfigStore::update` accepts any grant of a plugin that had none.)
+/// What a plugin may do, and whether it is on, off or removed, is decided
+/// by the person (at the grant prompt, the switch, Remove and Restore),
+/// never by a file: `next` takes `current`'s grants, its enabled / disabled
+/// lists, its switch-off counts and its removed plugins with where each sat,
+/// whatever a profile or an imported settings file said about them. (`ConfigStore::update`
+/// accepts any grant of a plugin that had none.)
+///
+/// A removed plugin stays out of every layout, so `next`'s bar and sidebar
+/// lists drop the ones `current` removed. Where `current` remembers no
+/// place for one, the place `next` gave it is remembered instead, so
+/// restoring puts it back where the applied settings wanted it. A plugin
+/// `next` lists as removed that `current` doesn't goes back to the place
+/// `next` remembers for it, so it never ends up on but nowhere.
 pub fn keep_plugin_authority(next: &mut ShellConfig, current: &ShellConfig) {
-    next.plugins.grants = current.plugins.grants.clone();
-    next.plugins.enabled = current.plugins.enabled.clone();
-    next.plugins.disabled = current.plugins.disabled.clone();
+    let live = &current.plugins;
+    next.plugins.grants = live.grants.clone();
+    next.plugins.enabled = live.enabled.clone();
+    next.plugins.disabled = live.disabled.clone();
+    next.plugins.switch_offs = live.switch_offs.clone();
+    let mut theirs = std::mem::take(&mut next.plugins.removed_places);
+    for id in std::mem::take(&mut next.plugins.removed).iter().filter(|id| !live.is_removed(id)) {
+        if let Some(place) = theirs.remove(id)
+            && next.plugin_places(id).is_empty()
+        {
+            next.put_plugin_places(id, &place);
+        }
+    }
+    let mut places = live.removed_places.clone();
+    for id in &live.removed {
+        let found = next.take_plugin_places(id);
+        if places.contains_key(id) {
+            continue;
+        }
+        let found = if found.is_empty() {
+            theirs.remove(id).unwrap_or_default()
+        } else {
+            found
+        };
+        if !found.is_empty() {
+            places.insert(id.clone(), found);
+        }
+    }
+    next.plugins.removed = live.removed.clone();
+    next.plugins.removed_places = places;
 }
 
 /// `cfg` with `profile` applied. Plugin permissions and which plugins are
-/// switched on stay as they are in `cfg`.
+/// switched on, off or removed stay as they are in `cfg`.
 pub fn apply(cfg: &ShellConfig, profile: &Profile) -> Result<ShellConfig> {
     let mut next: ShellConfig = if profile.paths.is_empty() {
         Value::Table(profile.config.clone())
@@ -642,6 +678,7 @@ const VERSIONED: &[(&str, &str)] = &[
     ("lock", "look_version"),
     ("desktop.widgets", "version"),
     ("dock", "pins_version"),
+    ("motion", "presets_version"),
 ];
 
 /// Writes grain in full so a later import can tell this export from an older
@@ -738,11 +775,24 @@ fn fill_import_grain(table: &mut Table) {
 /// export from an older version is upgraded like a config file.
 ///
 /// The result is the config to switch to from `current`. Plugin permissions
-/// (`plugins.grants`) and which plugins are enabled or disabled are never
-/// taken from the file: a shared export must not hand a plugin capabilities
-/// the person didn't approve. They stay as in `current`; permissions are
-/// given in Studio → Plugins as usual.
+/// (`plugins.grants`) and which plugins are enabled, disabled or removed
+/// are never taken from the file: a shared export must not hand a plugin
+/// capabilities the person didn't approve, or switch one off or on. They
+/// stay as in `current` ([`keep_plugin_authority`]); permissions are given
+/// in Studio → Plugins as usual.
 pub fn import_text(text: &str, current: &ShellConfig) -> Result<ShellConfig> {
+    let mut cfg = parse_import(text)?;
+    keep_plugin_authority(&mut cfg, current);
+    Ok(cfg)
+}
+
+/// The settings an exported file holds, read and upgraded but with the
+/// file's own word on plugins: [`import_text`] without the
+/// [`keep_plugin_authority`] step. Studio reads the file off the UI thread
+/// with this and applies the plugin state once, against the live config,
+/// when the import lands (a plugin restored or moved meanwhile keeps the
+/// place it has then).
+pub fn parse_import(text: &str) -> Result<ShellConfig> {
     let table: Table = toml::from_str(text).context("not a TOML file")?;
     if contains_redacted(&table) {
         bail!(
@@ -756,7 +806,6 @@ pub fn import_text(text: &str, current: &ShellConfig) -> Result<ShellConfig> {
         .context("the file is not a Mandara config")?;
     cfg.migrate_legacy();
     crate::upgrade::upgrade(&mut cfg);
-    keep_plugin_authority(&mut cfg, current);
     Ok(cfg)
 }
 
@@ -765,62 +814,24 @@ pub fn import_text(text: &str, current: &ShellConfig) -> Result<ShellConfig> {
 pub const IMPORT_MAX_BYTES: u64 = 4 << 20;
 
 /// Parses a damaged `config.toml`, keeping every value that still fits:
-/// whole sections first, then a broken section key by key. Returns the
-/// config and the dotted paths that were dropped (defaults used instead).
-/// Text that isn't TOML at all salvages nothing.
+/// each value this version can't read is contained to its own setting,
+/// however deep it sits (see [`crate::salvage`]). Returns the config and
+/// the dotted paths that were dropped (defaults used instead). Text that
+/// isn't TOML at all salvages nothing.
 pub fn salvage(text: &str) -> (ShellConfig, Vec<String>) {
-    if let Ok(cfg) = toml::from_str::<ShellConfig>(text) {
-        return (cfg, Vec::new());
-    }
-    let Ok(found) = toml::from_str::<Table>(text) else {
+    let Ok(salvaged) = crate::salvage::salvage(text, None) else {
         return (ShellConfig::default(), vec![String::from("<file>")]);
     };
-    // Every section has its own defaults, so a trial holds just the section
-    // under test: deserializing it costs that section, not the whole config.
-    let fits = |section: &str, value: &Value| {
-        Value::Table(Table::from_iter([(section.to_string(), value.clone())]))
-            .try_into::<ShellConfig>()
-            .is_ok()
-    };
-    let mut defaults = to_table(&ShellConfig::default()).unwrap_or_default();
-    // A damaged file is an existing config: omitted grain keeps the older look.
-    if let Ok(grain) = Value::try_from(crate::grain::absent_surfaces()) {
-        defaults.insert("grain".into(), grain);
+    let mut cfg = salvaged.config;
+    if salvaged.repairs.is_empty() {
+        return (cfg, Vec::new());
     }
-    if let Some(Value::Table(dock)) = defaults.get_mut("dock")
-        && let Ok(grain) = Value::try_from(crate::grain::absent())
-    {
-        dock.insert("grain".into(), grain);
-    }
-    let mut out = defaults.clone();
-    let mut dropped = Vec::new();
-    for (section, value) in found {
-        if fits(&section, &value) {
-            out.insert(section, value);
-            continue;
-        }
-        // Keep the section's good keys on top of its defaults.
-        let Value::Table(keys) = value else {
-            dropped.push(section);
-            continue;
-        };
-        let mut kept = match defaults.get(&section) {
-            Some(Value::Table(base)) => base.clone(),
-            _ => Table::new(),
-        };
-        for (key, v) in keys {
-            let mut trial = kept.clone();
-            trial.insert(key.clone(), v);
-            if fits(&section, &Value::Table(trial.clone())) {
-                kept = trial;
-            } else {
-                dropped.push(format!("{section}.{key}"));
-            }
-        }
-        out.insert(section, Value::Table(kept));
-    }
-    let mut cfg: ShellConfig = Value::Table(out).try_into().unwrap_or_default();
     cfg.migrate_legacy();
+    let dropped = salvaged
+        .repairs
+        .iter()
+        .map(crate::salvage::Repair::path)
+        .collect();
     (cfg, dropped)
 }
 
@@ -920,6 +931,18 @@ mod tests {
         assert_eq!(apply(&ShellConfig::default(), &p).unwrap(), tweaked());
     }
 
+    /// The shipped spring at 1.0× is your own choice once the presets got
+    /// quicker: a short export says so, and imports back as it was.
+    #[test]
+    fn a_short_export_keeps_motion_you_slowed_down() {
+        let mut cfg = ShellConfig::default();
+        cfg.motion.speed = 1.0;
+        let opts = ExportOptions { changes_only: true, redact: false };
+        let (text, _) = export_text(&cfg, opts).unwrap();
+        assert!(text.contains("presets_version = "), "{text}");
+        assert_eq!(import_text(&text, &ShellConfig::default()).unwrap().motion, cfg.motion);
+    }
+
     #[test]
     fn changes_only_export_imports_back() {
         let (text, sensitive) = export_text(
@@ -996,6 +1019,123 @@ mod tests {
         assert_eq!(applied.plugins.grants, mine.plugins.grants);
         assert!(applied.plugins.enabled.is_empty());
         assert_eq!(applied.bar().height, 28.0);
+    }
+
+    /// Removes built-in `id` the way Studio does: off, out of every layout,
+    /// its places remembered (when `remember`).
+    fn remove(cfg: &mut ShellConfig, id: &str, remember: bool) {
+        let places = cfg.take_plugin_places(id);
+        if remember && !places.is_empty() {
+            cfg.plugins.removed_places.insert(id.into(), places);
+        }
+        cfg.plugins.disabled.push(id.into());
+        cfg.plugins.removed.push(id.into());
+    }
+
+    /// Removing a plugin is the person's call, like switching it off: no
+    /// profile or imported file removes one (Profiles & backups included,
+    /// which would also cost Studio its Undo history) or brings one back.
+    #[test]
+    fn profiles_and_imports_never_remove_or_restore_a_plugin() {
+        let mut shared = tweaked();
+        remove(&mut shared, "profiles", true);
+        remove(&mut shared, "weather", true);
+        let mut mine = ShellConfig::default();
+        assert!(!mine.plugin_places("clock").is_empty(), "fixture: the clock sits on the bar");
+        remove(&mut mine, "clock", true);
+        let (text, _) = export_text(&shared, ExportOptions::default()).unwrap();
+        assert!(text.contains("removed"), "fixture must carry the removals");
+        let full = snapshot(&shared, "Shared", "", ProfileScope::Full, "").unwrap();
+        for next in [apply(&mine, &full).unwrap(), import_text(&text, &mine).unwrap()] {
+            assert_eq!(next.plugins.removed, mine.plugins.removed);
+            assert_eq!(next.plugins.removed_places, mine.plugins.removed_places);
+            assert_eq!(next.plugins.disabled, mine.plugins.disabled);
+            assert!(!next.plugins.is_removed("profiles") && !next.plugins.is_removed("weather"));
+            assert!(next.plugin_places("clock").is_empty(), "a removed plugin stays out of the layout");
+            assert_eq!(next.bar().height, 28.0, "everything else is applied");
+        }
+    }
+
+    /// Settings whose layout shows a plugin you removed keep it removed and
+    /// remember that place for Restore, unless you removed it from a place
+    /// of your own, which is kept.
+    #[test]
+    fn a_removed_plugin_the_settings_place_is_remembered_not_shown() {
+        let shared = tweaked();
+        let wanted = shared.plugin_places("weather");
+        assert!(!wanted.is_empty(), "fixture: the weather sits on the bar");
+        let mut mine = ShellConfig::default();
+        remove(&mut mine, "weather", false);
+        remove(&mut mine, "clock", true);
+        let kept = mine.plugins.removed_places["clock"].clone();
+        let full = snapshot(&shared, "Shared", "", ProfileScope::Full, "").unwrap();
+        let next = apply(&mine, &full).unwrap();
+        assert!(next.plugin_places("weather").is_empty() && next.plugin_places("clock").is_empty());
+        assert_eq!(next.plugins.removed_places["weather"], wanted);
+        assert_eq!(next.plugins.removed_places["clock"], kept);
+    }
+
+    /// A plugin restored and moved while Studio read a file lands where a
+    /// terminal import run then would put it: where the file has it, never
+    /// back in the slot it had when it was removed. Studio applies the
+    /// plugin state once, against the live config, when the import lands.
+    #[test]
+    fn a_pending_import_places_a_plugin_restored_meanwhile_as_the_file_does() {
+        let mut shared = tweaked();
+        shared.take_plugin_places("clock");
+        shared.bar_mut().right.push("clock".into());
+        let from_file = shared.plugin_places("clock");
+        let (text, _) = export_text(&shared, ExportOptions::default()).unwrap();
+        let mut start = ShellConfig::default();
+        let removed_from = start.plugin_places("clock");
+        assert!(!removed_from.is_empty(), "fixture: the clock sits on the bar");
+        assert_ne!(removed_from, from_file);
+        remove(&mut start, "clock", true);
+        // Restored, then moved, while the file was read.
+        let mut live = start.clone();
+        live.plugins.removed.retain(|id| id != "clock");
+        live.plugins.disabled.retain(|id| id != "clock");
+        let place = live.plugins.removed_places.remove("clock").unwrap();
+        live.put_plugin_places("clock", &place);
+        live.take_plugin_places("clock");
+        live.bar_mut().left.push("clock".into());
+        let mut done = parse_import(&text).unwrap();
+        keep_plugin_authority(&mut done, &live);
+        assert_eq!(done, import_text(&text, &live).unwrap(), "as from the terminal");
+        assert!(!done.plugins.is_removed("clock"));
+        assert_eq!(done.plugin_places("clock"), from_file);
+        assert!(!done.plugins.removed_places.contains_key("clock"));
+        assert_eq!(done.bar().height, 28.0);
+        // A file that removed a plugin still in use puts it back where the
+        // file remembers it, never on but nowhere.
+        let mut removing = shared.clone();
+        remove(&mut removing, "clock", true);
+        let (text, _) = export_text(&removing, ExportOptions::default()).unwrap();
+        let done = import_text(&text, &ShellConfig::default()).unwrap();
+        assert!(!done.plugins.is_removed("clock"));
+        assert_eq!(done.plugin_places("clock"), from_file);
+    }
+
+    /// An import that finishes after a plugin was removed keeps the
+    /// removal; one that finishes with nothing changed is left as it was.
+    #[test]
+    fn a_pending_import_keeps_a_removal_made_while_it_ran() {
+        let (text, _) = export_text(&tweaked(), ExportOptions::default()).unwrap();
+        let start = ShellConfig::default();
+        let imported = parse_import(&text).unwrap();
+        let mut unchanged = imported.clone();
+        keep_plugin_authority(&mut unchanged, &start);
+        assert_eq!(unchanged, import_text(&text, &start).unwrap());
+        let mut live = start.clone();
+        remove(&mut live, "profiles", true);
+        remove(&mut live, "clock", true);
+        let mut done = imported;
+        keep_plugin_authority(&mut done, &live);
+        assert_eq!(done.plugins.removed, live.plugins.removed);
+        assert_eq!(done.plugins.removed_places, live.plugins.removed_places);
+        assert_eq!(done.plugins.disabled, live.plugins.disabled);
+        assert!(done.plugin_places("clock").is_empty());
+        assert_eq!(done.bar().height, 28.0);
     }
 
     #[test]
