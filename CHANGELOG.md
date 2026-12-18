@@ -16,7 +16,8 @@ colors, light or dark, and follow every change; and more of Studio's pages
 are now built-in plugins, on by default, that you can switch off in
 Studio → Plugins without losing a setting.
 Searching Files, File manager or Folders in the launcher finds skwir, in
-your language too.
+your language too. Every Look's slower animations now settle in about a
+third of a second.
 
 ### New
 
@@ -311,6 +312,14 @@ your language too.
 
 ### Improved
 
+- **Brisker animations in every Look.** The Default, Smooth, Bouncy, Corniche
+  tide, Felucca drift, Mercury and Raindrop motion presets, and the Looks that
+  use them, now settle in about 0.3 s instead of up to half a second, with the
+  same feel: Smooth still never bounces, Bouncy and Raindrop still swing past
+  and back, and Felucca stays the gentlest. The Swell, Drift, Liquid, Drop and
+  Snap window animations and the dock's minimize answer are quicker too. If
+  you were on one of those presets, it moves to the new pace by itself, once;
+  your own tuning, and the spring in your own Looks, stays as it is.
 - **A smaller Mandara, with the AI agent as an optional companion.** The
   on-device AI Shell Agent now runs in its own program, `mandara-agent`,
   installed beside Mandara only when you want it: open Studio → AI Shell
