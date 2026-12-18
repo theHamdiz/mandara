@@ -1863,7 +1863,12 @@ impl Renderer {
         let clock = chrono::Local::now();
         for out in &mut self.outs {
             let Some(geom) = out.geom else { continue };
-            let Some(slot) = out.slots[out.live_slot()].as_ref() else { continue };
+            // Tone and subject come from the slot when it exists; without
+            // one (no wallpaper set), auto ink falls back to the theme
+            // primary, as the widgets' own planes do. Skipping the output
+            // instead left a due visualizer frame unpainted, so its wake
+            // came round at once, again and again.
+            let slot = out.slots[out.live_slot()].as_ref();
             let aliases: Vec<&str> = out.aliases.iter().map(String::as_str).collect();
             let o = widgets::OutputCx {
                 id: out.id,
@@ -1871,11 +1876,11 @@ impl Renderer {
                 logical: (geom.logical.0 as f32, geom.logical.1 as f32),
                 physical: geom.physical,
                 scale120: geom.scale120,
-                tone: Some(&slot.tone),
+                tone: slot.map(|s| &s.tone),
                 primary: scene.primary,
                 fonts: &scene.fonts,
                 depth: scene.wallpaper.depth_effect && scene.wallpaper.fill == WallpaperFill::Cover,
-                subject: slot.cut.as_deref().map(|c| &c.map),
+                subject: slot.and_then(|s| s.cut.as_deref()).map(|c| &c.map),
                 safe: scene.safe_for(&out.aliases).scaled(geom.scale120 as f32 / mandara_core::shm_canvas::SCALE_DENOMINATOR as f32),
             };
             let started = Instant::now();
