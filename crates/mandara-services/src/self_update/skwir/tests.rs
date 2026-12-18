@@ -414,3 +414,73 @@ fn one_install_at_a_time() {
     drop(held);
     install_archive(&path, &sums, &release("1.0.0"), &l, &quiet).unwrap();
 }
+
+#[test]
+fn interrupted_runs_leave_nothing_behind_for_long() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    let apps = l.dir.parent().unwrap().to_path_buf();
+    let work = [".skwir-download-a1B2c3/skwir-1.0.0-linux-x86_64.tar.gz", ".skwir-staging-x9Y8z7/tree/usr/bin/skwir", ".skwir-removed-Q1w2E3/previous/usr/bin/skwir"];
+    let plant = || {
+        for rel in work {
+            std::fs::create_dir_all(apps.join(rel).parent().unwrap()).unwrap();
+            std::fs::write(apps.join(rel), "partial").unwrap();
+        }
+    };
+    let present = || work.iter().filter(|rel| apps.join(rel.split('/').next().unwrap()).exists()).count();
+    // Not work folders: always kept.
+    let kept = ["other-app/bin/app", ".skwir-staging-note", "notes.skwir-download-1"];
+    for rel in kept {
+        std::fs::create_dir_all(apps.join(rel).parent().unwrap()).unwrap();
+        std::fs::write(apps.join(rel), "mine").unwrap();
+    }
+    let (path, sums) = published(dir.path(), "1.0.0", &release_tarball("1.0.0", ELF));
+
+    // What a killed run left: gone when the next one takes the lock.
+    plant();
+    let live = l.lock().unwrap();
+    assert_eq!(present(), 0, "stale work folders are removed under the lock");
+    // A run in progress: its folders are live, and another run touches none.
+    plant();
+    assert!(install_archive(&path, &sums, &release("1.0.0"), &l, &quiet).is_err());
+    assert!(remove(&l).is_err());
+    assert_eq!(present(), 3, "a live run's folders are left alone");
+    drop(live);
+    // It died: the next install cleans up, and so does a removal.
+    install_archive(&path, &sums, &release("1.0.0"), &l, &quiet).unwrap();
+    assert_eq!(present(), 0);
+    plant();
+    remove(&l).unwrap();
+    assert_eq!(present(), 0);
+    for rel in kept {
+        assert_eq!(std::fs::read_to_string(apps.join(rel)).unwrap(), "mine", "{rel}");
+    }
+}
+
+#[test]
+fn a_copy_is_marked_installed_only_once_it_is_on_disk() {
+    use std::cell::Cell;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("staged");
+    std::fs::create_dir_all(&root).unwrap();
+    let synced = Cell::new(0);
+    seal(
+        &root,
+        "v1.0.0",
+        &|p| {
+            assert_eq!(p, root.as_path());
+            assert!(!root.join(SOURCE_FILE).exists(), "the marker comes after the tree is synced");
+            synced.set(synced.get() + 1);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(synced.get(), 1);
+    assert_eq!(std::fs::read_to_string(root.join(SOURCE_FILE)).unwrap(), format!("{REPO}\nv1.0.0\n"));
+    assert_eq!(Layout { dir: root.clone(), data_home: dir.path().into() }.installed().as_deref(), Some("1.0.0"));
+    // A failed sync never marks the copy.
+    std::fs::remove_file(root.join(SOURCE_FILE)).unwrap();
+    assert!(seal(&root, "v1.0.0", &|_| Err(std::io::Error::other("I/O error"))).is_err());
+    assert!(!root.join(SOURCE_FILE).exists());
+    assert_eq!(Layout { dir: root, data_home: dir.path().into() }.installed(), None);
+}

@@ -48,8 +48,12 @@ pub const BINARY: &str = "usr/bin/skwir";
 /// Where skwir's packages write how a copy came (skwir's ADR-142): the data
 /// folder above `bin`. Removed, so skwir never checks for updates itself.
 pub const CHANNEL_FILES: [&str; 2] = ["usr/share/skwir/channel", "share/skwir/channel"];
-/// Which release the installed folder holds: `skwir-org/skwir`, then the tag.
-const SOURCE_FILE: &str = ".mandara-source";
+/// Which release the installed folder holds: `skwir-org/skwir`, then the
+/// tag. Written last, once the rest of the copy is on disk.
+const SOURCE_FILE: &str = mandara_install::files::SKWIR_SOURCE_FILE;
+/// The work folders beside the install (downloads, staging, a removed copy):
+/// `tempfile` names them `<prefix><random>`.
+const WORK_PREFIXES: [&str; 3] = [".skwir-download-", ".skwir-staging-", ".skwir-removed-"];
 /// skwir's desktop entries (the app, and its file viewer), in the tarball's
 /// `usr/share/applications`.
 pub const DESKTOP_ENTRIES: [&str; 2] = ["org.skwir.skwir.desktop", "org.skwir.skwir.view.desktop"];
@@ -149,6 +153,9 @@ impl Layout {
         let path = dir.join(LOCK_FILE);
         let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).map_err(|_| t("skwir is already being installed or updated").to_string())?;
+        // Holding the lock, no other run owns a work folder: any still here
+        // is what an interrupted one (Ctrl-C, a kill, logging out) left.
+        clean_leftovers(&dir);
         Ok(file)
     }
 }
@@ -390,7 +397,7 @@ pub fn apply(u: &SkwirUpdate, layout: &Layout, progress: &dyn Fn(Progress)) -> R
     // Held from the download to the swap: one install at a time.
     let _lock = layout.lock()?;
     let parent = layout.parent();
-    let work = tempfile::Builder::new().prefix(".skwir-download-").tempdir_in(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    let work = tempfile::Builder::new().prefix(WORK_PREFIXES[0]).tempdir_in(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     progress(Progress::Step(t("Checking the download…").to_string()));
     let sums = fetch::get(&u.release.sums_url, MAX_SUMS_BYTES, &|_| {}).map_err(String::from)?;
     let sums = String::from_utf8_lossy(&sums);
@@ -445,15 +452,68 @@ fn install_locked(archive: &Path, sums: &str, release: &Release, layout: &Layout
     verify_file(archive, sums, &release.archive.file)?;
     progress(Progress::Step(t("Installing skwir…").to_string()));
     let parent = layout.parent();
-    let work = tempfile::Builder::new().prefix(".skwir-staging-").tempdir_in(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    let work = tempfile::Builder::new().prefix(WORK_PREFIXES[1]).tempdir_in(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     let tree = work.path().join("tree");
     unpack(archive, &tree, &LIMITS)?;
     let root = top_folder(&tree)?;
     check_program(&root)?;
     remove_channel(&root)?;
-    fs::write(root.join(SOURCE_FILE), format!("{REPO}\n{}\n", release.tag)).map_err(|e| e.to_string())?;
+    seal(&root, &release.tag, &sync_filesystem)?;
     swap(&root, &layout.dir, work.path())?;
+    sync_dir(&parent);
     install_entries(layout)
+}
+
+/// Removes the work folders interrupted runs left in `dir` (call with the
+/// install lock held). Anything else there is kept.
+fn clean_leftovers(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !WORK_PREFIXES.iter().any(|p| name.starts_with(p) && name.len() > p.len()) || !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        match fs::remove_dir_all(entry.path()) {
+            Ok(()) => tracing::info!("skwir: removed {}, left by an interrupted run", entry.path().display()),
+            Err(e) => tracing::warn!("skwir: removing {}: {e}", entry.path().display()),
+        }
+    }
+}
+
+/// Makes the staged copy at `root` durable, then marks it as the release
+/// `tag`: `sync` puts the extracted files on disk first, and the marker
+/// (synced too) is written last, so a copy cut short by a crash never says
+/// it's installed.
+pub fn seal(root: &Path, tag: &str, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<(), String> {
+    let io = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    sync(root).map_err(|e| io(root, e))?;
+    let marker = root.join(SOURCE_FILE);
+    let mut file = File::create(&marker).map_err(|e| io(&marker, e))?;
+    file.write_all(format!("{REPO}\n{tag}\n").as_bytes()).and_then(|()| file.sync_all()).map_err(|e| io(&marker, e))?;
+    sync_dir(root);
+    Ok(())
+}
+
+/// Flushes the filesystem holding `path` (one `syncfs`, not a call per
+/// file of a 600 MB tree).
+fn sync_filesystem(path: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        rustix::fs::syncfs(File::open(path)?).map_err(std::io::Error::from)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        let _ = path;
+        rustix::fs::sync();
+        Ok(())
+    }
+}
+
+/// Makes renames in `dir` durable.
+fn sync_dir(dir: &Path) {
+    if let Ok(d) = File::open(dir) {
+        let _ = d.sync_all();
+    }
 }
 
 /// What extraction accepts.
@@ -710,7 +770,7 @@ pub fn remove(layout: &Layout) -> Result<(), String> {
     }
     // Renamed aside first, so a half-removed folder is never taken for an
     // install.
-    let work = tempfile::Builder::new().prefix(".skwir-removed-").tempdir_in(layout.parent()).map_err(|e| e.to_string())?;
+    let work = tempfile::Builder::new().prefix(WORK_PREFIXES[2]).tempdir_in(layout.parent()).map_err(|e| e.to_string())?;
     fs::rename(&layout.dir, work.path().join("previous")).map_err(|e| format!("{}: {e}", layout.dir.display()))?;
     forget_check();
     Ok(())

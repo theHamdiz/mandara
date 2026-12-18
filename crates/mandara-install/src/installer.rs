@@ -1674,7 +1674,12 @@ impl<'a> Installer<'a> {
             return;
         }
         if self.run(cmd).is_some_and(|o| o.success) {
-            self.say(Level::Ok, tf("skwir is in {path}", &[("path", &self.paths.skwir().display())]));
+            // It succeeds without installing when Mandara leaves skwir alone
+            // (switched off, another copy, a read-only prefix), and says why.
+            let dir = self.paths.skwir();
+            if dir.join(files::SKWIR_SOURCE_FILE).is_file() {
+                self.say(Level::Ok, tf("skwir is in {path}", &[("path", &dir.display())]));
+            }
         } else {
             self.say(Level::Warn, t("skwir wasn't installed. Install it later from Studio → About, or with `mandara update skwir apply`."));
         }

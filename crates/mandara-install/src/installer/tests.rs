@@ -1098,6 +1098,24 @@ fn skwir_is_installed_by_the_installed_binary_unless_left_out() {
 }
 
 #[test]
+fn a_blocked_skwir_apply_claims_no_install() {
+    // `update skwir apply` exits 0 when Mandara leaves skwir alone (switched
+    // off, another copy, a read-only prefix) and prints why itself.
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    assert!(host.ran().contains(&skwir_apply(&f)));
+    assert!(!host.text().contains("skwir is in"), "{}", host.text());
+    // Installed for real: said.
+    let dir = f.home().join(".local/share/mandara/apps/skwir");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(files::SKWIR_SOURCE_FILE), "skwir-org/skwir\nv1.0.0\n").unwrap();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    assert!(host.text().contains(&format!("skwir is in {}", dir.display())), "{}", host.text());
+}
+
+#[test]
 fn a_skwir_on_path_is_used_and_other_platforms_get_none() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo", "skwir"]);
