@@ -1226,10 +1226,8 @@ impl<'a> Installer<'a> {
         // each holds its own locked) go first.
         let target = built_exe.parent().and_then(Path::parent).unwrap_or(&src);
         // SAFETY: geteuid has no preconditions.
-        sweep_stale_copies(target, unsafe { libc::geteuid() });
-        let copies = TempDir::new_in(target).map_err(|e| format!("{}: {e}", target.display()))?;
+        let (copies, held) = new_copies_folder(target, unsafe { libc::geteuid() })?;
         let tmp = copies.path().to_path_buf();
-        let held = registry::lock_folder(&tmp, Duration::ZERO).map_err(|e| lock_error(&e))?;
         self.build_copies = Some((copies, held));
         let exe = copy_out(&built_exe, &tmp)?;
         let mut companions = Vec::new();
@@ -2337,12 +2335,26 @@ fn freebsd_exe(pid: i32) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
 }
 
+/// A new private copies folder under a build's `target` (0700), locked
+/// for as long as it is held, after the ones interrupted installs left
+/// there are swept ([`sweep_stale_copies`]). Made and locked under a lock
+/// on `target` itself, which every sweep holds: another install's sweep
+/// never sees it before its lock is held.
+fn new_copies_folder(target: &Path, uid: u32) -> Result<(TempDir, registry::FolderLock), String> {
+    let sweeping = registry::lock_folder(target, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
+    sweep_stale_copies(target, uid, &sweeping);
+    let copies = TempDir::new_in(target).map_err(|e| format!("{}: {e}", target.display()))?;
+    let held = registry::lock_folder(copies.path(), Duration::ZERO).map_err(|e| lock_error(&e))?;
+    Ok((copies, held))
+}
+
 /// Removes the private copies folders under a build's `target` that an
 /// install stopped before it could clean up left behind (a few hundred MiB
 /// each): only real folders (never a link, never followed) owned by `uid`
 /// whose lock no running install holds. Best effort: one that can't be
-/// removed stays for the next.
-fn sweep_stale_copies(target: &Path, uid: u32) {
+/// removed stays for the next. Called with `target` locked
+/// ([`new_copies_folder`]).
+fn sweep_stale_copies(target: &Path, uid: u32, _target_locked: &registry::FolderLock) {
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
     let Ok(entries) = std::fs::read_dir(target) else { return };
     for entry in entries.flatten() {
