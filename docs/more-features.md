@@ -97,7 +97,8 @@ The rest of what's built in.
   compositor's own hot corner (MangoWM's hot area, Niri's overview corner)
   is switched off in the drop-in so the two never fight. On MangoWM, Studio
   → Compositor can point Overview at the classic packed-card overview or at
-  MangoWM 0.19+'s workspace overview (all / occupied / scrolling).
+  MangoWM 0.19+'s workspace overview (all / occupied / scrolling), and set
+  the gaps of either and the workspace overview's scrolling and dimming.
 - **Calendar**: the clock panel pairs the time and a page-a-day tile with a
   month you can page through: the arrows, **Today**, the scroll wheel, a
   click on any day, or the keyboard (arrows by day and week, Page Up / Down

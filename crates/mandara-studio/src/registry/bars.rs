@@ -192,4 +192,30 @@ mod tests {
         assert_eq!(BarsTab::Edges.former_keys("Hot corners"), (None, "Sidebar/Hot corners".into()));
         assert_eq!(BarsTab::Bar.former_keys("Layout"), (None, "Bar/Layout".into()));
     }
+
+    /// Studio's Side inset control, written the way Studio writes it (the
+    /// registry, then the store): with Montaza Pier on, a gap you move away
+    /// and back to the pier's own 12 px is yours, and clearing the style
+    /// keeps it. Without an edit, clearing gives the gap the pier found.
+    #[test]
+    fn the_side_inset_set_back_to_the_piers_own_stays_after_the_pier() {
+        use mandara_config::bar_styles::{self, BarStyle};
+        let setting = registry::by_path("/bar/side_gap").expect("the Side inset control");
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap();
+        store.update(|c| c.bar_mut().side_gap = 20.0);
+        store.update(|c| BarStyle::MontazaPier.apply(c));
+        let pier = BarStyle::MontazaPier.side_gap().unwrap();
+        let mut untouched = store.get().clone();
+        bar_styles::clear(&mut untouched);
+        assert_eq!(untouched.bar().side_gap, 20.0, "no edit: the gap the pier found");
+        for gap in [16.0, f64::from(pier)] {
+            let next = registry::set(store.get(), setting, serde_json::Value::from(gap)).unwrap();
+            store.update(|c| *c = next);
+        }
+        assert_eq!(store.get().bar().side_gap, pier);
+        store.update(bar_styles::clear);
+        assert_eq!(store.get().bar().style, None);
+        assert_eq!(store.get().bar().side_gap, pier, "your explicit 12 px stays");
+    }
 }

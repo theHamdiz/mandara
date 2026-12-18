@@ -64,6 +64,13 @@ pub struct Manifest {
     /// packs existed (older clients ignore it).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub locales: BTreeMap<String, LocalePack>,
+    /// The shell's companions for this version (`mandara-agent`, …):
+    /// companion id → target key → its archive and the binary inside it
+    /// (`bin/<binary>`). Installed on demand and updated with the shell.
+    /// Absent in plugin manifests and in releases before companions
+    /// existed; older clients ignore it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub companions: BTreeMap<String, BTreeMap<String, Target>>,
 }
 
 /// One language pack of a release.
@@ -141,6 +148,7 @@ impl Manifest {
             h
         });
         let hashes = hashes.chain(m.locales.values().flat_map(|l| [&l.sha256, &l.pack_sha256]));
+        let hashes = hashes.chain(m.companions.values().flat_map(BTreeMap::values).flat_map(|t| [&t.archive.sha256, &t.binary.sha256]));
         for h in hashes {
             if !is_sha256(h) {
                 return Err(format!("update.json: malformed SHA-256 {h:?}"));
@@ -153,6 +161,11 @@ impl Manifest {
     pub fn patch_for(&self, target: &str, version: &str) -> Option<&Patch> {
         let from = version.trim_start_matches('v');
         self.targets.get(target)?.patches.iter().find(|p| p.from.trim_start_matches('v') == from)
+    }
+
+    /// `companion`'s files for `target`.
+    pub fn companion(&self, companion: &str, target: &str) -> Option<&Target> {
+        self.companions.get(companion)?.get(target)
     }
 
     pub fn to_json(&self) -> String {
@@ -240,7 +253,7 @@ mod tests {
 
     fn manifest() -> Manifest {
         let h = "a".repeat(SHA256_HEX_LEN);
-        let mut m = Manifest { schema: SCHEMA, name: "mandara".into(), version: "0.2.0".into(), targets: BTreeMap::new(), locales: BTreeMap::new() };
+        let mut m = Manifest { schema: SCHEMA, name: "mandara".into(), version: "0.2.0".into(), ..Default::default() };
         m.targets.insert(
             "x86_64-linux-gnu".into(),
             Target {
@@ -298,6 +311,45 @@ mod tests {
         // A plugin manifest (no locales) doesn't write the key at all.
         assert!(!manifest().to_json().contains("locales"));
         m.locales.get_mut("ar").unwrap().pack_sha256 = "short".into();
+        assert!(Manifest::parse(m.to_json().as_bytes()).is_err());
+    }
+
+    /// `update.json` as releases before companions wrote it, and as a
+    /// shell from then reads it: the companions table must not break it.
+    #[derive(Deserialize)]
+    #[expect(dead_code, reason = "only parsed, as an older shell does")]
+    struct BeforeCompanions {
+        schema: u32,
+        name: String,
+        version: String,
+        #[serde(default)]
+        targets: BTreeMap<String, Target>,
+        #[serde(default)]
+        locales: BTreeMap<String, LocalePack>,
+    }
+
+    #[test]
+    fn companions_are_optional_checked_and_invisible_to_older_shells() {
+        let old = r#"{"schema":1,"name":"mandara","version":"0.2.0","targets":{},"locales":{}}"#;
+        assert!(Manifest::parse(old.as_bytes()).unwrap().companions.is_empty());
+        assert!(!manifest().to_json().contains("companions"), "no empty table is written");
+        let h = "c".repeat(SHA256_HEX_LEN);
+        let mut m = manifest();
+        let agent = Target {
+            archive: FileRef { file: "mandara-agent-0.2.0-x86_64-linux-gnu.tar.gz".into(), sha256: h.clone(), size: 7 },
+            binary: Binary { path: "bin/mandara-agent".into(), sha256: h, size: 9 },
+            ..Default::default()
+        };
+        m.companions.entry("agent".into()).or_default().insert("x86_64-linux-gnu".into(), agent.clone());
+        let json = m.to_json();
+        let parsed = Manifest::parse(json.as_bytes()).unwrap();
+        assert_eq!(parsed, m);
+        assert_eq!(parsed.companion("agent", "x86_64-linux-gnu"), Some(&agent));
+        assert!(parsed.companion("agent", "aarch64-linux-gnu").is_none());
+        // An older shell ignores the new table and still finds its target.
+        let older: BeforeCompanions = serde_json::from_str(&json).unwrap();
+        assert!(older.targets.contains_key("x86_64-linux-gnu"));
+        m.companions.get_mut("agent").unwrap().get_mut("x86_64-linux-gnu").unwrap().binary.sha256 = "bad".into();
         assert!(Manifest::parse(m.to_json().as_bytes()).is_err());
     }
 

@@ -708,15 +708,22 @@ pub fn chip(
     tint: Color,
     palette: &MandaraPalette,
 ) -> Div {
+    use crate::components::ChipDesign;
     let design = crate::style::chip_design();
-    let classic = design == crate::components::ChipDesign::Classic;
+    let classic = design == ChipDesign::Classic;
+    let tabs = design == ChipDesign::Tabs;
     div()
         .h(px(CHIP_H_PX))
         .px(px(CHIP_PAD_X_PX))
         .when(classic, |el| {
             el.rounded_full().bg(wash(WASH_SOFT, palette).hsla())
         })
-        .when(!classic, |el| {
+        // Tabs: a label over a hairline.
+        .when(tabs, |el| {
+            el.border_b_1()
+                .border_color(crate::components::chips::tab_line(palette).hsla())
+        })
+        .when(!classic && !tabs, |el| {
             el.rounded(px(crate::components::chips::chip_radius(design, CHIP_H_PX)))
                 .border_1()
                 .border_color(crate::components::chips::outline(palette).hsla())
