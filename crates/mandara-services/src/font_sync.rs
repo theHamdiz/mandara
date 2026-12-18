@@ -480,11 +480,15 @@ impl Disk<'_> {
 }
 
 /// Reads the regular file behind `file` (`len` bytes by its metadata): its
-/// text up to [`MAX_TEXT_FILE_BYTES`], else its SHA-256 streamed in fixed
-/// memory up to [`MAX_DIGEST_BYTES`] (past that, an error).
-fn plain_from(file: std::fs::File, len: u64, label: &Path) -> Result<Plain, String> {
+/// text up to [`MAX_TEXT_FILE_BYTES`], else, when the caller can use one
+/// (`digest`), its SHA-256 streamed in fixed memory up to
+/// [`MAX_DIGEST_BYTES`]. Past that it is an error, given before reading.
+fn plain_from(file: std::fs::File, len: u64, label: &Path, digest: bool) -> Result<Plain, String> {
     use std::io::Read as _;
 
+    if len > MAX_DIGEST_BYTES || (len > MAX_TEXT_FILE_BYTES && !digest) {
+        return Err(format!("{}: file exceeds maximum size", label.display()));
+    }
     if len <= MAX_TEXT_FILE_BYTES {
         let mut text = String::new();
         file.take(MAX_TEXT_FILE_BYTES + 1)
@@ -517,8 +521,9 @@ fn plain_from(file: std::fs::File, len: u64, label: &Path) -> Result<Plain, Stri
 
 /// [`read_regular_text`] for a Fontconfig drop-in, which an older build may
 /// have written larger than the text cap: such a file comes back as its
-/// digest, so restore can still tell it is Mandara's.
-fn read_plain(path: &Path) -> Result<Option<Plain>, String> {
+/// digest, so restore can still tell it is Mandara's. `digest`: whether
+/// such a digest is any use to the caller (when not, too large is an error).
+fn read_plain(path: &Path, digest: bool) -> Result<Option<Plain>, String> {
     use std::os::unix::fs::OpenOptionsExt as _;
 
     match std::fs::symlink_metadata(path) {
@@ -546,7 +551,7 @@ fn read_plain(path: &Path) -> Result<Option<Plain>, String> {
     if !meta.is_file() {
         return Err(format!("{}: not a regular file", path.display()));
     }
-    plain_from(file, meta.len(), path).map(Some)
+    plain_from(file, meta.len(), path, digest).map(Some)
 }
 
 /// The ownership record; `Ok(None)` only when there is none. An unreadable
@@ -779,18 +784,23 @@ fn set_written_in_mem(record: &mut Record, target: &str, value: &str) -> bool {
 /// target either way when the write is interrupted before
 /// [`set_written_in_mem`] records it. An earlier note that `holds` says is
 /// there now (a write that landed but was never recorded) becomes Mandara's
-/// last write first. Returns `true` if the record changed. A note whose
-/// write then fails stays: restore only ever accepts it as Mandara's.
-fn stage_in_mem(record: &mut Record, target: &str, value: &str, holds: impl Fn(&str) -> bool) -> bool {
-    let Some(before) = record.before.iter_mut().find(|b| b.target == target) else { return false };
+/// last write first. Returns `None` if the record is unchanged, otherwise
+/// whether such a landed write became the last one. A note whose write
+/// then fails stays: restore only ever accepts it as Mandara's.
+fn stage_in_mem(record: &mut Record, target: &str, value: &str, holds: impl Fn(&str) -> bool) -> Option<bool> {
+    let before = record.before.iter_mut().find(|b| b.target == target)?;
     if before.written.as_deref() == Some(value) || before.pending_written.as_deref() == Some(value) {
-        return false;
+        return None;
     }
-    if let Some(landed) = before.pending_written.take().filter(|pending| holds(pending)) {
-        before.written = Some(landed);
-    }
+    let promoted = match before.pending_written.take().filter(|pending| holds(pending)) {
+        Some(landed) => {
+            before.written = Some(landed);
+            true
+        }
+        None => false,
+    };
     before.pending_written = Some(value.into());
-    true
+    Some(promoted)
 }
 
 /// Records that `target` now holds `value` from Mandara; persists the
@@ -808,8 +818,14 @@ fn mark_written(env: &ApplyEnv, record: &mut Record, target: &str, value: &str) 
 enum JournalOp {
     Remember { before: Before },
     Written { target: String, written: String },
-    /// `pending` is about to be written to `target` (see [`stage_in_mem`]).
-    Stage { target: String, pending: String },
+    /// `pending` is about to be written to `target` (see [`stage_in_mem`]);
+    /// `landed`, an earlier staged write found there, is Mandara's last.
+    Stage {
+        target: String,
+        pending: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        landed: Option<String>,
+    },
     Forget { target: String },
 }
 
@@ -942,8 +958,11 @@ fn replay_journal_text(record: &mut Record, journal_text: &str) -> bool {
                     b.pending_written = None;
                 }
             }
-            JournalOp::Stage { target, pending } => {
+            JournalOp::Stage { target, pending, landed } => {
                 if let Some(b) = record.before.iter_mut().find(|b| b.target == target) {
+                    if landed.is_some() {
+                        b.written = landed;
+                    }
                     b.pending_written = Some(pending);
                 }
             }
@@ -1023,7 +1042,7 @@ fn apply_ini(env: &ApplyEnv, record: &mut Record, report: &mut Report, w: IniWri
     if needs_write {
         // A new entry, or the value about to land staged as Mandara's
         // (see `stage_in_mem`), is saved before the write.
-        if (!already_recorded || stage_in_mem(record, &target, &w.value, |pending| ini_get(&text, w.section, w.key).as_deref() == Some(pending)))
+        if (!already_recorded || stage_in_mem(record, &target, &w.value, |pending| ini_get(&text, w.section, w.key).as_deref() == Some(pending)).is_some())
             && let Err(err) = checkpoint(env, record)
         {
             if !already_recorded {
@@ -1151,8 +1170,9 @@ fn apply_fontconfig_at(
 
     let already_recorded = record.before.iter().any(|b| b.target == target);
     // A drop-in too large to read whole (an older build's) is replaced only
-    // when the record already keeps its original.
-    let (current, large) = match read_plain(path)? {
+    // when the record already keeps its original; otherwise it is refused
+    // unread.
+    let (current, large) = match read_plain(path, already_recorded)? {
         None => (None, None),
         Some(Plain::Text(text)) => (Some(text), None),
         Some(Plain::Large { sha256 }) if already_recorded => (None, Some(sha256)),
@@ -1221,9 +1241,19 @@ fn apply_fontconfig_at(
 
     // Owned before it lands: a write interrupted before its record update
     // still restores, the old and the new body both recognised as ours.
-    if already_recorded && needs_write && stage_in_mem(record, target, body_digest, |pending| on_disk.is_some_and(|disk| matches_written_fontconfig(Some(pending), disk, None))) {
+    let staged = if already_recorded && needs_write {
+        stage_in_mem(record, target, body_digest, |pending| on_disk.is_some_and(|disk| matches_written_fontconfig(Some(pending), disk, None)))
+    } else {
+        None
+    };
+    if let Some(promoted) = staged {
         let staged = match journal.as_deref_mut() {
-            Some(j) => j.append(JournalOp::Stage { target: target.into(), pending: body_digest.into() }),
+            Some(j) => {
+                // The promotion goes with the stage: replayed without a
+                // checkpoint, the write found landed is still Mandara's.
+                let landed = promoted.then(|| record.before.iter().find(|b| b.target == target).and_then(|b| b.written.clone())).flatten();
+                j.append(JournalOp::Stage { target: target.into(), pending: body_digest.into(), landed })
+            }
             None => checkpoint(env, record),
         };
         staged?;
@@ -1597,7 +1627,7 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
             // put a symlink or a pipe at its own drop-in, and this runs under
             // the record lock every other font job waits on. One too large
             // to read (an older build's) is compared by its digest.
-            let now = match read_plain(&path) {
+            let now = match read_plain(&path, true) {
                 Ok(Some(plain)) => plain,
                 Ok(None) => {
                     pending.remove(idx);
@@ -1756,7 +1786,7 @@ fn pin_ownership(env: &ApplyEnv, before: &mut [Before], old: Option<&Families>, 
         } else if let Some((rel, _, key)) = ini_meta(&entry.target) {
             expected_ini(rel, key, old)
         } else if let Some(path) = fontconfig_target_path(env, &entry.target) {
-            read_plain(&path)
+            read_plain(&path, true)
                 .ok()
                 .flatten()
                 .filter(|disk| matches_written_fontconfig(None, disk.disk(), Some(old)))
@@ -2335,7 +2365,7 @@ pub mod admin {
     /// [`read_file_pinned`] for the Fontconfig drop-in, which may be larger
     /// than the text cap: such a file comes back as its digest
     /// ([`super::read_plain`]).
-    fn read_plain_pinned(parent_fd: &OwnedFd, name: &OsStr, label: &Path, invoker_uid: u32) -> Result<Option<Plain>, String> {
+    fn read_plain_pinned(parent_fd: &OwnedFd, name: &OsStr, label: &Path, invoker_uid: u32, digest: bool) -> Result<Option<Plain>, String> {
         let fd = match fd_at::open_at(parent_fd, name, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
             Ok(fd) => fd,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -2346,7 +2376,7 @@ pub mod admin {
             return Err(format!("{} exists and is not a regular file", label.display()));
         }
         verify_owner(&st, invoker_uid, label)?;
-        plain_from(std::fs::File::from(fd), u64::try_from(st.st_size).unwrap_or(0), label).map(Some)
+        plain_from(std::fs::File::from(fd), u64::try_from(st.st_size).unwrap_or(0), label, digest).map(Some)
     }
 
     fn resolve_pinned_cfg_dir(invoker: &Invoker, requested: Option<&Path>, create: bool) -> Result<Option<(PathBuf, OwnedFd)>, String> {
@@ -2546,8 +2576,11 @@ pub mod admin {
         if u64::try_from(body.len()).unwrap_or(u64::MAX) > MAX_TEXT_FILE_BYTES {
             return Err(format!("{}: the drop-in for these families would exceed the maximum size", dropin_path.display()));
         }
-        let existing = read_plain_pinned(&conf_d_fd, OsStr::new(DROPIN_NAME), &dropin_path, invoker.uid)?;
         let orig_rec = read_pinned_record_in_gen(&gen_fd, &gen_path, invoker.uid)?;
+        // Only a recorded drop-in is compared by digest; any other too large
+        // to read whole is refused unread.
+        let recorded = orig_rec.as_ref().is_some_and(|rec| rec.before.iter().any(|b| b.target == FONTCONFIG_REL));
+        let existing = read_plain_pinned(&conf_d_fd, OsStr::new(DROPIN_NAME), &dropin_path, invoker.uid, recorded)?;
 
         if let Some(existing) = existing.as_ref() {
             if let Some(rec) = orig_rec.as_ref()
@@ -2624,7 +2657,7 @@ pub mod admin {
             return Ok(());
         };
         let dropin_path = conf_d_path.join(DROPIN_NAME);
-        let Some(on_disk) = read_plain_pinned(&conf_d_fd, OsStr::new(DROPIN_NAME), &dropin_path, invoker.uid)? else {
+        let Some(on_disk) = read_plain_pinned(&conf_d_fd, OsStr::new(DROPIN_NAME), &dropin_path, invoker.uid, true)? else {
             if let (Some((gen_path, gen_fd, gen_st)), Some(rec)) = (gen_dir.as_ref(), record.as_mut())
                 && rec.before.iter().any(|b| b.target == FONTCONFIG_REL)
             {
@@ -2939,6 +2972,75 @@ mod tests {
         assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Old 10"));
         assert!(!fc.exists());
         assert!(!active(&env));
+    }
+
+    /// The same cut in a Flatpak app's drop-in, whose record goes by the
+    /// journal: replayed with no checkpoint after it (the process gone),
+    /// the staged write found landed is still Mandara's last, and restore
+    /// takes the drop-in back.
+    #[test]
+    fn a_flatpak_write_cut_short_still_restores_from_the_journal() {
+        use std::os::unix::fs::PermissionsExt as _;
+        // Root writes through a read-only folder, so the cut can't be staged.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let mut env = ApplyEnv::under(&root.path().join("home"));
+        env.flatpak_apps = Some(root.path().join("flatpak"));
+        let target = format!("{FLATPAK_PREFIX}org.test.App");
+        let path = fontconfig_target_path(&env, &target).unwrap();
+        let old = families();
+        let next = Families { ui: "Noto Sans".into(), ..old.clone() };
+        let third = Families { ui: "Cairo".into(), ..old.clone() };
+        let (next_body, third_body) = (fontconfig_body(&next), fontconfig_body(&third));
+        // An apply staged `next`, which landed before it was recorded.
+        write(&path, &next_body).unwrap();
+        let mut record = Record {
+            tx_id: 1,
+            families: Some(old.clone()),
+            before: vec![Before {
+                target: target.clone(),
+                group: "fontconfig".into(),
+                value: None,
+                created: true,
+                written: Some(digest_tag(&fontconfig_body(&old))),
+                pending_written: Some(digest_tag(&next_body)),
+            }],
+        };
+        save_record(&env, &record).unwrap();
+        // The next one stages `third` in the journal; its write fails and
+        // nothing is checkpointed after.
+        let conf_d = path.parent().unwrap();
+        let mode = |m| std::fs::set_permissions(conf_d, std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o500);
+        let mut journal = RecordJournal::open(&env.record, record.tx_id + 1, &record).unwrap();
+        let staged = apply_fontconfig_at(&env, &mut record, &mut Report::default(), Some(&mut journal), &target, &path, &third_body, &digest_tag(&third_body));
+        drop(journal);
+        mode(0o700);
+        assert!(staged.is_err());
+        let replayed = load_with_journal(&env.record).unwrap().unwrap();
+        assert_eq!(replayed.before[0].written, Some(digest_tag(&next_body)), "the landed write is Mandara's");
+        assert_eq!(replayed.before[0].pending_written, Some(digest_tag(&third_body)));
+        let back = restore(&env, &FakeGs::default()).unwrap();
+        assert!(back.kept.is_empty(), "nothing taken for the user's own: {:?}", back.kept);
+        assert!(!path.exists());
+    }
+
+    /// A drop-in too large to read is refused before any of it is read:
+    /// past what a digest covers, or when no digest is any use (here a
+    /// write-only handle shows whether a read was tried).
+    #[test]
+    fn an_oversized_drop_in_is_refused_unread() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("big.conf");
+        let unreadable = || std::fs::OpenOptions::new().create(true).truncate(true).write(true).open(&path).unwrap();
+        let refused = |result: Result<Plain, String>| result.err().is_some_and(|e| e.ends_with("file exceeds maximum size"));
+        assert!(refused(plain_from(unreadable(), MAX_DIGEST_BYTES + 1, &path, true)));
+        assert!(refused(plain_from(unreadable(), MAX_TEXT_FILE_BYTES + 1, &path, false)));
+        // Within both caps, it is read (and here the read fails).
+        assert!(!refused(plain_from(unreadable(), MAX_TEXT_FILE_BYTES + 1, &path, true)));
+        assert!(!refused(plain_from(unreadable(), MAX_TEXT_FILE_BYTES, &path, false)));
     }
 
     /// Typography switched off while an apply gets ready: the groups no
