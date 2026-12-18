@@ -174,7 +174,8 @@ pub struct ThemeEngine {
     /// its result is applied, and only its failure may settle on the
     /// fallback.
     resolve_ticket: u64,
-    /// The source and look of that resolve while it is under way.
+    /// The source and look of that resolve, while it is under way and once
+    /// it has failed: the fallback shown then is not that source's colours.
     requested: Option<(ThemeSource, bool)>,
 }
 
@@ -253,8 +254,10 @@ impl ThemeEngine {
         self.resolve_ticket
     }
 
-    /// Whether the engine shows `source` in the `dark` look, or is resolving
-    /// it now: asking for it again would start nothing new.
+    /// Whether the engine shows `source` in the `dark` look, is resolving it
+    /// now, or failed to resolve it last: asking for it again would start
+    /// nothing new. A source whose resolve was superseded (and so never
+    /// shown) is asked for again.
     pub fn is_heading_for(&self, source: &ThemeSource, dark: bool) -> bool {
         match &self.requested {
             Some((requested, requested_dark)) => requested == source && *requested_dark == dark,
@@ -282,7 +285,7 @@ impl ThemeEngine {
         if ticket != self.resolve_ticket {
             return false;
         }
-        self.requested = None;
+        // `requested` stays: the source that failed, not the one shown.
         if self.resolved {
             return false;
         }
@@ -622,5 +625,30 @@ mod tests {
         assert!(engine.set_source(ThemeSource::Preset { preset: "no-such-preset".into() }, true, t0).is_err());
         assert!(engine.keep_fallback(startup));
         assert!(engine.is_resolved());
+    }
+
+    #[test]
+    fn a_wallpaper_whose_read_was_superseded_by_a_failure_is_read_again() {
+        let t0 = Instant::now();
+        let (a, b) = (wallpaper("a"), wallpaper("b"));
+        // Startup wallpaper A is being read when unreadable B is picked.
+        let mut engine = ThemeEngine::provisional(a.clone(), true, PaletteAdjustments::default());
+        engine.begin_resolve(&a, true);
+        let failing = engine.begin_resolve(&b, true);
+        assert!(engine.keep_fallback(failing), "B failed: the fallback stands");
+        assert_eq!(engine.source(), &a, "the stand-in's source, never shown");
+        assert!(engine.is_heading_for(&b, true), "B again is not read again on every edit");
+        assert!(!engine.is_heading_for(&a, true), "A was never resolved: picking it reads it");
+        let again = engine.begin_resolve(&a, true);
+        assert!(engine.apply_resolved_for(again, colours("montaza-twilight", true), t0));
+        assert!(engine.is_heading_for(&a, true));
+        // A resolved engine that fails to read a new wallpaper keeps its
+        // colours, and going back to its own source is a new request.
+        let preset = ThemeSource::Preset { preset: "montaza-twilight".into() };
+        let mut engine = ThemeEngine::new(preset.clone(), true, PaletteAdjustments::default());
+        let failing = engine.begin_resolve(&b, true);
+        assert!(!engine.keep_fallback(failing));
+        assert!(engine.is_heading_for(&b, true));
+        assert!(!engine.is_heading_for(&preset, true));
     }
 }

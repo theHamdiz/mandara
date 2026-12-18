@@ -160,9 +160,9 @@ their lightness moves, and only in this file. The file is written whole
 (a temporary file in the same folder, synced, then renamed), mode `0600`,
 when the shell starts (once its theme is ready: a wallpaper's colors are read
 first) and when its settled palette changes, and only when its bytes changed;
-a write or removal that fails is tried again for about a minute, then with
-the next change. `false` removes it, as does stopping Mandara (`mandara msg quit`, logout,
-`systemctl --user stop`: `mandara` removes it once the shell it runs has
+while Mandara runs, a write or removal that fails is tried again for about a
+minute, then with the next change (on quit, one more try). `false` removes it, as does stopping Mandara (`mandara msg quit`, logout,
+`systemctl --user stop mandara.service`: `mandara` removes it once the shell it runs has
 stopped); a `mandara run` started by hand and killed by a signal leaves it
 until the runtime folder is cleared at logout. Only a file that still starts
 with Mandara's `version` and `name` lines is removed. Nothing is written when

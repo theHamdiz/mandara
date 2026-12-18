@@ -29,14 +29,21 @@ const RETRY_FIRST: Duration = Duration::from_secs(1);
 /// request is dropped, and the next change of palette or switch asks again.
 const RETRIES: u32 = 6;
 
-/// On quit, a failed removal is tried once more after this: GPUI gives quit
-/// handlers 200 ms in all.
+/// What GPUI gives quit handlers in all.
+const QUIT_BUDGET: Duration = Duration::from_millis(200);
+/// On quit, a failed removal is tried once more after this, when the
+/// budget still leaves as long again for the attempt; otherwise at once.
 const QUIT_RETRY: Duration = Duration::from_millis(50);
 
 /// Whether removal attempt `attempt` (from 0) on quit, which came to
-/// `step`, is tried again, and after how long.
-fn again_on_quit(step: Step, attempt: u32) -> Option<Duration> {
-    (step == Step::Failed && attempt == 0).then_some(QUIT_RETRY)
+/// `step` with `elapsed` of the quit budget spent, is tried again, and
+/// after how long. Only a failure, and only once.
+fn again_on_quit(step: Step, attempt: u32, elapsed: Duration) -> Option<Duration> {
+    if step != Step::Failed || attempt > 0 {
+        return None;
+    }
+    let left = QUIT_BUDGET.saturating_sub(elapsed);
+    Some(if left >= QUIT_RETRY * 2 { QUIT_RETRY } else { Duration::ZERO })
 }
 
 /// What the file should hold: a palette, or (`None`) no file at all.
@@ -235,9 +242,19 @@ pub fn init_desktop_colors(cx: &mut App) {
         let executor = cx.background_executor().clone();
         async move {
             let Some(writer) = writer else { return };
+            let started = std::time::Instant::now();
             let mut attempt = 0;
-            while let Some(delay) = again_on_quit(carry_out(writer.clone(), u64::MAX, Arc::new(None), attempt).await, attempt) {
-                executor.timer(delay).await;
+            loop {
+                let step = carry_out(writer.clone(), u64::MAX, Arc::new(None), attempt).await;
+                let Some(delay) = again_on_quit(step, attempt, started.elapsed()) else {
+                    if step == Step::Failed {
+                        tracing::warn!("desktop colors: the file could not be removed on quit; it stays until the supervisor tidies up or you log out");
+                    }
+                    return;
+                };
+                if !delay.is_zero() {
+                    executor.timer(delay).await;
+                }
                 attempt += 1;
             }
         }
@@ -332,7 +349,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&target).unwrap(), left, "the stand-in is never written");
         engine.apply_resolved(source, true, real.clone(), std::time::Instant::now());
         step(&mut writer, &mut last, &mut generation, &engine);
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), left, "resolved: the same colours, kept in place");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), left, "resolved: the same colours, written afresh");
         assert_eq!(last, Some(Some(theme)));
 
         // A wallpaper that cannot be read: its fallback is written.
@@ -412,13 +429,18 @@ mod tests {
 
     #[test]
     fn a_failed_removal_on_quit_is_tried_once_more_within_the_budget() {
-        assert_eq!(again_on_quit(Step::Failed, 0), Some(QUIT_RETRY));
-        assert_eq!(again_on_quit(Step::Failed, 1), None, "only once");
+        let ms = Duration::from_millis;
+        assert_eq!(again_on_quit(Step::Failed, 0, ms(1)), Some(QUIT_RETRY), "early: after a pause");
+        assert_eq!(again_on_quit(Step::Failed, 0, ms(100)), Some(QUIT_RETRY), "the pause still leaves 50 ms");
+        // A late failure: the second attempt starts at once rather than
+        // waiting past the budget.
+        assert_eq!(again_on_quit(Step::Failed, 0, ms(101)), Some(Duration::ZERO));
+        assert_eq!(again_on_quit(Step::Failed, 0, ms(190)), Some(Duration::ZERO));
+        assert_eq!(again_on_quit(Step::Failed, 0, ms(400)), Some(Duration::ZERO), "past it: one last try");
+        assert_eq!(again_on_quit(Step::Failed, 1, ms(1)), None, "only once");
         for step in [Step::Done, Step::NoRuntimeDir, Step::Superseded, Step::Refused] {
-            assert_eq!(again_on_quit(step, 0), None, "{step:?}");
+            assert_eq!(again_on_quit(step, 0, ms(1)), None, "{step:?}");
         }
-        // Both tries and the wait fit well inside GPUI's quit budget (200 ms).
-        assert!(QUIT_RETRY <= Duration::from_millis(50));
     }
 
     #[test]

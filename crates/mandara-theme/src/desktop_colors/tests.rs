@@ -35,12 +35,26 @@ fn hex(c: Color) -> String {
 const CORNICHE_DARK: &str = include_str!("golden/corniche-dark.toml");
 const CORNICHE_LIGHT: &str = include_str!("golden/corniche-light.toml");
 
+/// Whether `MANDARA_GOLDEN_DUMP` asks for the golden files to be rewritten:
+/// only `1` does; any other value still checks them.
+fn golden_dump(value: Option<std::ffi::OsString>) -> bool {
+    value.is_some_and(|value| value == "1")
+}
+
+#[test]
+fn only_a_golden_dump_of_1_skips_the_check() {
+    assert!(golden_dump(Some("1".into())));
+    for value in [None, Some("0"), Some(""), Some("yes"), Some("11")] {
+        assert!(!golden_dump(value.map(Into::into)), "{value:?}");
+    }
+}
+
 /// `MANDARA_GOLDEN_DUMP=1` rewrites the golden files after a deliberate
 /// change of the format or of the Corniche palette.
 #[test]
 fn golden_output_for_a_dark_and_a_light_preset() {
     let theme = catalog::find("mandara-corniche").unwrap();
-    if std::env::var_os("MANDARA_GOLDEN_DUMP").is_some() {
+    if golden_dump(std::env::var_os("MANDARA_GOLDEN_DUMP")) {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/desktop_colors/golden");
         std::fs::write(dir.join("corniche-dark.toml"), render(&theme.palette(true))).unwrap();
         std::fs::write(dir.join("corniche-light.toml"), render(&theme.palette(false))).unwrap();
@@ -250,28 +264,38 @@ fn the_file_is_private_and_nothing_is_left_beside_it() {
 
 #[test]
 fn readers_never_see_part_of_a_file() {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     let dir = runtime();
     let (dark, light) = (render(&corniche(true)), render(&corniche(false)));
     write_atomic(dir.path(), &dark).unwrap();
     let target = dir.path().join(FILE_NAME);
-    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let reads = std::sync::Arc::new(AtomicU32::new(0));
     let reader = {
-        let (stop, target, dark, light) = (stop.clone(), target.clone(), dark.clone(), light.clone());
+        let (stop, reads, target, dark, light) = (stop.clone(), reads.clone(), target.clone(), dark.clone(), light.clone());
         std::thread::spawn(move || {
-            let mut reads = 0_u32;
-            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+            while !stop.load(Ordering::Relaxed) {
                 let body = std::fs::read_to_string(&target).expect("the file is always in place");
                 assert!(body == dark || body == light, "a reader saw part of a file: {} bytes", body.len());
-                reads += 1;
+                reads.fetch_add(1, Ordering::Relaxed);
             }
-            reads
         })
     };
-    for i in 0..400 {
-        write_atomic(dir.path(), if i % 2 == 0 { &light } else { &dark }).unwrap();
+    // The reader is reading before the rewrites start…
+    while reads.load(Ordering::Relaxed) == 0 {
+        std::thread::yield_now();
     }
-    stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    assert!(reader.join().unwrap() > 0);
+    // …and keeps reading while they run: at least 400 rewrites, and on
+    // until 100 reads have overlapped them.
+    let before = reads.load(Ordering::Relaxed);
+    let mut rewrites = 0_u32;
+    while rewrites < 400 || reads.load(Ordering::Relaxed) < before + 100 {
+        write_atomic(dir.path(), if rewrites.is_multiple_of(2) { &light } else { &dark }).unwrap();
+        rewrites += 1;
+        assert!(rewrites < 1_000_000, "the reader stopped reading");
+    }
+    stop.store(true, Ordering::Relaxed);
+    reader.join().unwrap();
 }
 
 #[test]
@@ -309,13 +333,27 @@ fn unchanged_bytes_are_not_written_again() {
     let inode = std::fs::metadata(&target).unwrap().ino();
     assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Unchanged);
     assert_eq!(std::fs::metadata(&target).unwrap().ino(), inode, "the same file, not a new one");
-    // A restarted shell finds the file it left and leaves it in place.
-    let mut restarted = Publisher::new(Some(dir.path().into()));
-    assert_eq!(restarted.publish(&corniche(true)).unwrap(), Outcome::Unchanged);
-    assert_eq!(std::fs::metadata(&target).unwrap().ino(), inode);
     // A different palette is written.
-    assert_eq!(restarted.publish(&corniche(false)).unwrap(), Outcome::Written);
+    assert_eq!(publisher.publish(&corniche(false)).unwrap(), Outcome::Written);
     assert_ne!(std::fs::metadata(&target).unwrap().ino(), inode);
+}
+
+#[test]
+fn a_new_shell_takes_the_file_over_even_with_the_same_bytes() {
+    let dir = runtime();
+    let target = dir.path().join(FILE_NAME);
+    let mut earlier = Publisher::new(Some(dir.path().into()));
+    assert_eq!(earlier.publish(&corniche(true)).unwrap(), Outcome::Written);
+    let left = stamp(dir.path()).unwrap().unwrap();
+    // The next shell writes its own file: the earlier shell's supervisor,
+    // which removes only the file it saw that shell leave, keeps it.
+    let mut next = Publisher::new(Some(dir.path().into()));
+    assert_eq!(next.publish(&corniche(true)).unwrap(), Outcome::Written);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), render(&corniche(true)));
+    assert_ne!(stamp(dir.path()).unwrap().unwrap(), left);
+    assert_eq!(remove_if_unchanged(dir.path(), left).unwrap(), Outcome::Kept);
+    assert!(target.is_file());
+    assert_eq!(next.publish(&corniche(true)).unwrap(), Outcome::Unchanged, "then only changes are written");
 }
 
 #[test]
@@ -374,23 +412,18 @@ fn a_write_that_failed_after_the_rename_is_not_trusted() {
 }
 
 #[test]
-fn the_same_palette_tried_again_finishes_the_sync_it_missed() {
+fn the_same_palette_tried_again_is_written_and_synced_again() {
     let dir = runtime();
     let mut publisher = Publisher::new(Some(dir.path().into()));
     FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(true));
     assert!(publisher.publish(&corniche(true)).is_err());
     // Tried again, the bytes are in place but the folder was never synced:
-    // the sync runs (and fails here) before they count as written.
+    // they are written and synced again (the sync fails again here).
     FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(true));
-    assert!(publisher.publish(&corniche(true)).is_err(), "the missed sync was tried");
-    assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Unchanged, "synced now; no rewrite");
+    assert!(publisher.publish(&corniche(true)).is_err(), "written again, sync tried");
+    assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Written, "synced now");
     FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(true));
-    assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Unchanged, "done: nothing more to sync");
-    FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(false));
-    // A file left by an earlier run is adopted without a sync.
-    let mut restarted = Publisher::new(Some(dir.path().into()));
-    FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(true));
-    assert_eq!(restarted.publish(&corniche(true)).unwrap(), Outcome::Unchanged);
+    assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Unchanged, "done: nothing more to write");
     FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(false));
 }
 

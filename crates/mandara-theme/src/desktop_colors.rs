@@ -253,25 +253,6 @@ fn regular_file_at(target: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Up to `limit` bytes from the start of the regular file at `target`;
-/// `None` when nothing is there.
-fn read_head(target: &Path, limit: usize) -> std::io::Result<Option<Vec<u8>>> {
-    if !regular_file_at(target)? {
-        return Ok(None);
-    }
-    use std::os::unix::fs::OpenOptionsExt as _;
-    // O_NOFOLLOW: a link swapped in after the check is not read through.
-    let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(target)?;
-    let mut found = Vec::with_capacity(limit);
-    file.take(limit as u64).read_to_end(&mut found)?;
-    Ok(Some(found))
-}
-
-/// Whether the regular file at `target` holds exactly `body`.
-fn holds(target: &Path, body: &str) -> std::io::Result<bool> {
-    Ok(read_head(target, body.len() + 1)?.is_some_and(|found| found == body.as_bytes()))
-}
-
 /// Writes `body` to `dir/`[`FILE_NAME`] whole: a temporary file in `dir`
 /// (mode 0600), synced, renamed over the target, then the folder synced. A
 /// reader sees the old file or the new one, never part of one. A symbolic
@@ -403,23 +384,23 @@ fn remove_where(dir: &Path, left: Option<Stamp>) -> std::io::Result<Outcome> {
 }
 
 /// Keeps the file in step with the palette: renders into a reused buffer
-/// and writes only when the bytes differ from the last write (or, on the
-/// first call, from the file a previous run of the shell left).
+/// and writes only when the bytes differ from its own last write. Its first
+/// write always replaces the file, even one with the same bytes: a new file
+/// is how the supervisor of an earlier shell (which removes only the file
+/// that shell left) sees that a newer shell owns it now.
 #[derive(Debug, Default)]
 pub struct Publisher {
     dir: Option<PathBuf>,
-    /// The bytes last written or found in place; empty when none are.
+    /// The bytes this publisher last wrote, whole and synced; empty when
+    /// none are (nothing yet, or the last write failed).
     written: String,
     scratch: String,
-    /// A write failed, possibly after its rename: the folder may still
-    /// need syncing before bytes found in place count as written.
-    unsynced: bool,
 }
 
 impl Publisher {
     /// Writes into `dir` (`None`: writes nothing).
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Self { dir, written: String::new(), scratch: String::new(), unsynced: false }
+        Self { dir, written: String::new(), scratch: String::new() }
     }
 
     /// Writes into `$XDG_RUNTIME_DIR`.
@@ -430,7 +411,7 @@ impl Publisher {
     /// Renders `p` and writes it when its bytes changed. Blocking: call it
     /// off the UI thread.
     pub fn publish(&mut self, p: &MandaraPalette) -> std::io::Result<Outcome> {
-        let Self { dir, written, scratch, unsynced } = self;
+        let Self { dir, written, scratch } = self;
         let Some(dir) = dir.as_deref() else { return Ok(Outcome::NoRuntimeDir) };
         if !is_folder(dir)? {
             written.clear();
@@ -440,24 +421,13 @@ impl Publisher {
         if scratch == written {
             return Ok(Outcome::Unchanged);
         }
-        if written.is_empty() && holds(&dir.join(FILE_NAME), scratch)? {
-            // Bytes a failed write may have renamed into place: finish it.
-            if *unsynced {
-                sync_folder(dir)?;
-                *unsynced = false;
-            }
-            std::mem::swap(written, scratch);
-            return Ok(Outcome::Unchanged);
-        }
         if let Err(error) = write_atomic(dir, scratch) {
             // The rename may have happened before the error (a folder that
-            // cannot be synced): what is on disk is unknown now, so the next
-            // call reads it again instead of trusting the last write.
+            // cannot be synced): the next call writes and syncs again
+            // instead of trusting the bytes in place.
             written.clear();
-            *unsynced = true;
             return Err(error);
         }
-        *unsynced = false;
         std::mem::swap(written, scratch);
         Ok(Outcome::Written)
     }
@@ -467,7 +437,6 @@ impl Publisher {
     pub fn withdraw(&mut self) -> std::io::Result<Outcome> {
         self.written = String::new();
         self.scratch = String::new();
-        self.unsynced = false;
         match self.dir.as_deref() {
             Some(dir) if is_folder(dir)? => remove(dir),
             _ => Ok(Outcome::NoRuntimeDir),

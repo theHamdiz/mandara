@@ -62,20 +62,25 @@ Desktop colors**, `theme.desktop_colors` in the config, or
   after a change: a theme, light or dark, the
   wallpaper's colors, the tuning sliders. It writes the whole file to a
   temporary file in the same folder and renames it into place, so apps never
-  read half of it, and writes nothing when the colors are unchanged. A
-  write or removal that fails (a full disk) is tried again for about a
-  minute, then with the next change. The file belongs to the desktop, as
+  read half of it. Each time the shell starts it writes the file afresh,
+  and after that it writes nothing while the colors are unchanged. While
+  Mandara runs, a write or removal that fails (a full disk) is tried again
+  for about a minute, then with the next change. Once it stops, retries
+  end: on quit a failed removal is tried once more after a moment, and
+  `mandara` makes one last attempt after its shell has stopped. The file belongs to the desktop, as
   the format says, so Mandara replaces one another desktop left in the
   same session; it only ever removes its own. Light
   or dark stays in step with the desktop's color-scheme preference through
   **Themes → Match the desktop**.
 - **When it goes.** Switching it off removes the file, and apps go back to
   their own colors. So does stopping Mandara: `mandara msg quit`, logging
-  out or `systemctl --user stop`, since `mandara` tidies up after the shell
+  out or `systemctl --user stop mandara.service`, since `mandara` tidies up after the shell
   it runs (a second `mandara`, refused while one already runs, leaves the
   running shell's file alone). A `mandara run` you started yourself and
   then killed leaves the file until the runtime folder is cleared at
-  logout. With `XDG_RUNTIME_DIR` unset, nothing is written. Only the shell writes the file; Mandara removes
+  logout. So does stopping Mandara with a signal before you have logged in
+  again after updating to this version, since the `mandara` that was
+  already running predates the tidy-up. With `XDG_RUNTIME_DIR` unset, nothing is written. Only the shell writes the file; Mandara removes
   only a file that still starts with its own `version` and `name` lines, and
   leaves a symbolic link or anything but a plain file at that path alone.
   When `mandara` tidies up, it removes only the file its shell left: one
