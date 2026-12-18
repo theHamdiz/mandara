@@ -149,6 +149,7 @@ pub fn entries() -> Vec<Setting> {
         s(Launcher, PROVIDERS, "/launcher/providers/universe/prefix", tk("GPUI Universe prefix"), tk("Typed first to search only GPUI projects"), Text { placeholder: "&" }),
         s(Launcher, PROVIDERS, "/launcher/providers/universe/global", tk("GPUI Universe in plain searches"), tk("Mix matching GPUI projects into every search"), Toggle),
         // Launcher: ranking.
+        s(Launcher, RANKING, "/launcher/app_synonyms", tk("Find apps by everyday words"), tk("Files, File manager and Folders find skwir, in English and in Mandara's language. Off: apps match only their own names and keywords"), Toggle),
         s(Launcher, RANKING, "/launcher/usage/track", tk("Remember what you open"), tk("Counted on this computer only (~/.local/state/mandara)"), Toggle),
         s(Launcher, RANKING, "/launcher/usage/sort", tk("Rank by use"), tk("Frequently and recently used results come first"), Toggle),
         s(Launcher, RANKING, "/launcher/usage/half_life_days", tk("Usage fades after"), tk("A launch counts half as much after this many days"), slider(1.0, 90.0, 1.0, " d")),
@@ -264,6 +265,7 @@ pub fn entries() -> Vec<Setting> {
         s(WindowSwitcher, SWITCHER, "/switcher/max_columns", tk("Previews per row"), tk("More windows wrap onto further rows"), slider(2.0, 10.0, 1.0, "")),
         s(WindowSwitcher, SWITCHER, "/switcher/demo", tk("Try it"), tk("Shows the switcher for three seconds without taking the keyboard"), Command { button: tk("Preview"), args: &["switcher", "demo"] }),
         s(WindowSwitcher, SWITCHER_LIST, "/switcher/current_workspace", tk("This workspace only"), tk("Only windows on the focused workspace or tags"), Toggle),
+        s(WindowSwitcher, SWITCHER_LIST, "/switcher/group_by_workspace", tk("Group by workspace"), tk("A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own"), Toggle),
         s(WindowSwitcher, SWITCHER_LIST, "/switcher/all_outputs", tk("All displays"), tk("Off: only windows on the focused display"), Toggle),
         s(WindowSwitcher, SWITCHER_LIST, "/switcher/include_minimized", tk("Minimized windows"), tk("List minimized windows too (switching restores them)"), Toggle),
         s(WindowSwitcher, SWITCHER_LIST, "/switcher/group_by_app", tk("One entry per app"), tk("Only each app's most recent window"), Toggle),

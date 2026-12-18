@@ -5,7 +5,7 @@
 //!   time changes. The last run is persisted
 //!   (`~/.local/state/mandara/wallgen.toml`), so a restart keeps the rhythm,
 //!   and a schedule that missed runs while the machine slept runs once,
-//!   never a burst of catch-up runs ([`mandara_wallgen::next_due`]).
+//!   never a burst of catch-up runs ([`mandara_wallgen_model::next_due`]).
 //! * Turning it on starts the clock: the first run is one interval later
 //!   (Generate runs one now). Right after the shell starts, a due run waits
 //!   [`STARTUP_GRACE`] so it never slows the session coming up.
@@ -72,7 +72,7 @@ pub fn plan(schedule: &WallgenSchedule, active: bool, last: Option<SystemTime>, 
     }
     match last {
         None => Plan::Start,
-        Some(last) => Plan::At(mandara_wallgen::next_due(Some(last), schedule.interval(), now)),
+        Some(last) => Plan::At(mandara_wallgen_model::next_due(Some(last), schedule.interval(), now)),
     }
 }
 

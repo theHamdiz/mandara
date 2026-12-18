@@ -2376,6 +2376,10 @@ impl Interactivity {
 
         if let Some(focus_handle) = self.tracked_focus_handle.as_ref() {
             window.set_focus_handle(focus_handle, cx);
+            // Mandara patch (reveal focus): see `Window::focused_bounds`.
+            if focus_handle.is_focused(window) {
+                window.next_frame.focused_bounds = Some((bounds, window.content_mask().bounds));
+            }
 
             if window.a11y.is_active() {
                 if let Some(global_id) = global_id {

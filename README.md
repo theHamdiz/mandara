@@ -37,7 +37,7 @@
   <a href="docs/desktop.md"><img src="https://img.shields.io/badge/Wayland-native-22D3EE?logo=wayland&logoColor=E9E5FF&labelColor=0B1026" alt="Wayland native"/></a>
   <a href="docs/performance.md"><img src="https://img.shields.io/badge/GPU-GPUI%20%C2%B7%20wgpu%20%C2%B7%20Vulkan-8B5CF6?labelColor=0B1026" alt="GPU rendered"/></a>
   <a href="docs/install.md#compositors"><img src="https://img.shields.io/badge/MangoWM%20%C2%B7%20Niri%20%C2%B7%20Hyprland%20%C2%B7%20Umbriel%20%C2%B7%20Sway%20%C2%B7%20River%20Classic%20%C2%B7%20KWin%20%C2%B7%20Aqueous%20%C2%B7%20labwc%20%C2%B7%20COSMIC%20%C2%B7%20DriftWM-first--class-22D3EE?labelColor=0B1026" alt="MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM"/></a>
-  <a href="docs/plugins.md"><img src="https://img.shields.io/badge/plugins-90%20built--in%20%2B%20WebAssembly-8B5CF6?labelColor=0B1026" alt="90 built-in plugins plus WebAssembly"/></a>
+  <a href="docs/plugins.md"><img src="https://img.shields.io/badge/plugins-101%20built--in%20%2B%20WebAssembly-8B5CF6?labelColor=0B1026" alt="101 built-in plugins plus WebAssembly"/></a>
   <a href="docs/languages.md"><img src="https://img.shields.io/badge/languages-21%20%C2%B7%20RTL%20Arabic%2C%20Persian%2C%20Urdu-22D3EE?labelColor=0B1026" alt="21 languages"/></a>
   <br/>
   <a href="docs/performance.md"><img src="https://img.shields.io/badge/resources-measured-2DD4BF?labelColor=0B1026" alt="Resource measurements and current limits"/></a>
@@ -100,7 +100,7 @@ and tick off tasks where they sit.
 | **Resources** | [Measurements and current limits](docs/performance.md); the 100 MiB startup and operation target remains open |
 | **Settings** | Live in Mandara Studio (`mandara studio`), saved to `~/.config/mandara/config.toml`; [thirteen colour launcher icons](docs/configuration.md#launcher-button-artwork) |
 | **Automation** | JSON replies through `mandara msg`; the full catalog in `mandara commands --json` |
-| **Plugins** | 90 built in, plus third-party Rust plugins in sandboxed WebAssembly |
+| **Plugins** | 101 built in, plus third-party Rust plugins in sandboxed WebAssembly |
 | **Widgets** | Mechanical, word and binary clocks, calendars and weather dials; passive widgets work on lock and login screens too |
 | **Languages** | 21, including right-to-left Arabic, Persian and Urdu |
 | **License** | GPL-3.0-or-later |
@@ -121,12 +121,14 @@ and tick off tasks where they sit.
 4. **Colours that belong together.** Hand-tuned themes or a palette from your
    wallpaper, optionally shared with Ghostty, GTK 3/4, Qt 5/6, Kvantum, Zed,
    kitty, foot, Alacritty, btop, Cava, tmux, Zellij, Spicetify, Helium,
-   Celluloid and Rufin. Light and dark follow your desktop's color-scheme
-   preference both ways. [App setup](docs/app-themes.md)
+   Celluloid and Rufin, and with apps such as skwir that read
+   [desktop colors](docs/app-themes.md#desktop-colors-for-every-app). Light
+   and dark follow your desktop's color-scheme preference both ways.
+   [App setup](docs/app-themes.md)
 5. **Room for your own style.** 20 bar presets, six bar layouts on any edge,
    one-click Looks, per-monitor widgets and a [boot look](docs/boot-look.md)
    for GRUB, Limine, rEFInd and Plymouth.
-6. **Made to extend.** 90 built-in plugins, your own in sandboxed WebAssembly,
+6. **Made to extend.** 101 built-in plugins, your own in sandboxed WebAssembly,
    and documented commands with JSON replies for scripts and AI agents.
    [Automation](docs/agent-ready.md)
 
@@ -234,6 +236,11 @@ Solus**. Pass installer options after the final `sh`, for example
 `--compositor kwin --no-greeter`. If PATH changes, open a new terminal;
 Studio is always in your application menu.
 
+The installer also sets up [skwir](https://github.com/skwir-org/skwir) as
+your Files app, verified against its release checksums, and Studio → About
+keeps it up to date with Mandara. Skip it with `--no-skwir`, or switch it
+off later. [Files app](docs/install.md#files-app-skwir).
+
 **Image-based systems** — Bazzite, Silverblue, Kinoite, Bluefin, Aurora,
 Aeon, Kalpa and Vanilla OS — use the same command. Mandara goes in your home
 folder; missing system packages use one approved `rpm-ostree`,
@@ -292,10 +299,18 @@ Thank you!
 
 ## Local shell commands
 
-Enable **Studio → AI Shell Agent**, download its models, then type
-`!dark mode` in any launcher look. Review the command and press Enter.
+Open **Studio → AI Shell Agent**, turn on **Enable natural language shell
+control** (it is off until you do), install its companion (`mandara-agent`,
+a separate download that keeps the main binary small) and its models, then
+type `!dark mode` in any launcher look. Review the command and press Enter.
 Inference runs offline on your CPU; its worker exits when finished or closed.
-[Setup and model sizes](docs/command-agent.md).
+[Setup and model sizes](docs/command-agent.md) ·
+[Companions](docs/command-agent.md#companions). The wallpaper generator
+(`mandara-wallgen`) and Boot look (`mandara-boot-look`) are companions too,
+installed from their Studio pages. Updating from 0.55 or earlier, where
+they were built in, Mandara installs the ones the features you use need
+when the new version first starts
+([details](docs/install.md#updating-from-055-or-earlier)).
 
 ## License
 

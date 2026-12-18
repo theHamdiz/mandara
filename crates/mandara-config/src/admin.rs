@@ -7,6 +7,13 @@
 //! Studio once, with your approval: root then copies the very process you
 //! are running, by its `/proc` handle, not a path), or the login screen's
 //! own copy.
+//!
+//! The Boot look companion (`mandara-boot-look`) runs its root side the
+//! same way, from its own root-owned copy ([`BOOT_LOOK_EXE`]): the running
+//! companion when a package put it in a root-owned folder, else that copy
+//! when it is byte-for-byte the companion you are running, else one
+//! approval installs the running companion's inode there and runs it
+//! ([`RootCopy`], [`current_copy_exe`], [`setup_and_run_as`]).
 
 use std::ffi::OsString;
 use std::os::unix::fs::MetadataExt as _;
@@ -16,6 +23,29 @@ use std::path::{Path, PathBuf};
 pub const ADMIN_EXE: &str = "/usr/local/lib/mandara/mandara-admin";
 /// The login screen's root-owned copy (`mandara greeter use mandara`).
 pub const GREETER_EXE: &str = "/usr/local/lib/mandara/mandara-greeter";
+/// Boot look's root side: a root-owned copy of the `mandara-boot-look`
+/// companion.
+pub const BOOT_LOOK_EXE: &str = "/usr/local/lib/mandara/mandara-boot-look";
+
+/// A program Mandara runs as root, by the fixed place its root-owned copy
+/// lives. The destination is never chosen by a caller: only these.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum RootCopy {
+    /// Mandara itself ([`ADMIN_EXE`]).
+    Shell,
+    /// The Boot look companion ([`BOOT_LOOK_EXE`]).
+    BootLook,
+}
+
+impl RootCopy {
+    /// Where the root-owned copy lives.
+    pub fn path(self) -> &'static Path {
+        Path::new(match self {
+            RootCopy::Shell => ADMIN_EXE,
+            RootCopy::BootLook => BOOT_LOOK_EXE,
+        })
+    }
+}
 /// Group / other write bits.
 const SHARED_WRITE: u32 = 0o022;
 /// The sticky bit: in such a folder only an entry's owner (or root) can
@@ -60,6 +90,23 @@ fn pick(running: Option<&Path>, trusted: impl Fn(&Path) -> bool) -> Option<PathB
 pub fn current_admin_exe() -> Option<PathBuf> {
     let running = std::env::current_exe().ok()?;
     admin_exe().filter(|exe| *exe == running || same_contents(exe, &running))
+}
+
+/// The root-owned copy of the running program to run as root for `copy`:
+/// the running binary when root already owns it (a package, the Nix
+/// store), else `copy`'s place when root owns it there and it is this very
+/// build. `None`: [`setup_and_run_as`] installs or refreshes it in the same
+/// approval. Reads both binaries: call off the UI thread.
+pub fn current_copy_exe(copy: RootCopy) -> Option<PathBuf> {
+    let running = std::env::current_exe().ok()?;
+    pick_copy(&running, copy.path(), trusted_root_file, same_contents)
+}
+
+fn pick_copy(running: &Path, place: &Path, trusted: impl Fn(&Path) -> bool, same: impl Fn(&Path, &Path) -> bool) -> Option<PathBuf> {
+    if trusted(running) {
+        return Some(running.to_path_buf());
+    }
+    (trusted(place) && same(place, running)).then(|| place.to_path_buf())
 }
 
 /// Byte-for-byte equal files (false when either can't be read).
@@ -127,11 +174,18 @@ fn running_binary() -> std::io::Result<PathBuf> {
 /// copies the running process's own inode (`running_binary`), never a path
 /// that could be swapped after the prompt.
 pub fn setup_and_run(args: impl IntoIterator<Item = OsString>) -> std::io::Result<(OsString, Vec<OsString>)> {
-    Ok(setup_and_run_from(&running_binary()?, args))
+    setup_and_run_as(RootCopy::Shell, args)
 }
 
-fn setup_and_run_from(from: &Path, args: impl IntoIterator<Item = OsString>) -> (OsString, Vec<OsString>) {
-    let argv = ["/bin/sh", "-c", SETUP_AND_RUN_SCRIPT, ADMIN_EXE].into_iter().map(OsString::from).chain([from.as_os_str().to_owned()]).chain(args).collect();
+/// [`setup_and_run`] for `copy`: the running program (Mandara, or the Boot
+/// look companion) is installed at `copy`'s fixed place and run there with
+/// `args`, in one approval.
+pub fn setup_and_run_as(copy: RootCopy, args: impl IntoIterator<Item = OsString>) -> std::io::Result<(OsString, Vec<OsString>)> {
+    Ok(setup_and_run_from(copy, &running_binary()?, args))
+}
+
+fn setup_and_run_from(copy: RootCopy, from: &Path, args: impl IntoIterator<Item = OsString>) -> (OsString, Vec<OsString>) {
+    let argv = ["/bin/sh", "-c", SETUP_AND_RUN_SCRIPT].into_iter().map(OsString::from).chain([copy.path().as_os_str().to_owned(), from.as_os_str().to_owned()]).chain(args).collect();
     ("pkexec".into(), argv)
 }
 
@@ -234,7 +288,7 @@ mod tests {
     #[test]
     fn setup_and_run_is_one_fixed_script() {
         let from = Path::new("/home/u/my $(evil)/mandara");
-        let (prog, args) = setup_and_run_from(from, ["greeter".into(), "apply-config".into(), "--from".into(), "/home/u/a b.toml".into()]);
+        let (prog, args) = setup_and_run_from(RootCopy::Shell, from, ["greeter".into(), "apply-config".into(), "--from".into(), "/home/u/a b.toml".into()]);
         assert_eq!(prog, "pkexec");
         assert_eq!(args[..3], ["/bin/sh", "-c", SETUP_AND_RUN_SCRIPT].map(OsString::from));
         assert_eq!(args[3], ADMIN_EXE, "$0: where the helper goes");
@@ -317,5 +371,47 @@ mod tests {
         assert_eq!(pick(Some(Path::new("/home/u/.local/bin/mandara")), |_| false), None);
         let (_, run) = pkexec(Path::new(ADMIN_EXE), ["greeter".into(), "list".into()]);
         assert_eq!(run, [ADMIN_EXE, "greeter", "list"].map(OsString::from));
+    }
+
+    /// Boot look's root side runs only from a root-owned copy: the running
+    /// companion when root owns it, else its fixed place when root owns it
+    /// and it is this very build; never a copy the user could change, and
+    /// never an older one (that is replaced in the same approval).
+    #[test]
+    fn the_boot_look_copy_is_root_owned_and_this_build() {
+        let place = RootCopy::BootLook.path();
+        assert_eq!(place, Path::new(BOOT_LOOK_EXE));
+        assert_eq!(place.parent(), Path::new(ADMIN_EXE).parent(), "beside the admin helper, in a root-owned folder");
+        let user = Path::new("/home/u/.local/bin/mandara-boot-look");
+        let package = Path::new("/usr/bin/mandara-boot-look");
+        let root_owned = |p: &Path| p == place || p == package;
+        let same = |_: &Path, _: &Path| true;
+        let differs = |_: &Path, _: &Path| false;
+        assert_eq!(pick_copy(package, place, root_owned, differs), Some(package.to_path_buf()), "a package's companion runs as is");
+        assert_eq!(pick_copy(user, place, root_owned, same), Some(place.to_path_buf()), "the root copy of this very build");
+        assert_eq!(pick_copy(user, place, root_owned, differs), None, "an older copy is refreshed first");
+        assert_eq!(pick_copy(user, place, |p: &Path| p == package, same), None, "a copy root doesn't own is never run");
+        // The real check on files the user owns.
+        let dir = tempfile::tempdir().unwrap();
+        let mine = dir.path().join("mandara-boot-look");
+        std::fs::write(&mine, b"x").unwrap();
+        if process_uid() != 0 {
+            assert!(!trusted_root_file(&mine));
+            assert_eq!(pick_copy(&mine, &mine, trusted_root_file, same_contents), None);
+        }
+    }
+
+    /// The same fixed script installs the companion at its own place.
+    #[test]
+    fn setup_and_run_installs_the_boot_look_copy_at_its_place() {
+        let from = Path::new("/proc/42/exe");
+        let (prog, args) = setup_and_run_from(RootCopy::BootLook, from, ["admin".into(), "apply".into(), "/home/u/r q.json".into()]);
+        assert_eq!(prog, "pkexec");
+        assert_eq!(args[..3], ["/bin/sh", "-c", SETUP_AND_RUN_SCRIPT].map(OsString::from));
+        assert_eq!(args[3], BOOT_LOOK_EXE);
+        assert_eq!(args[4], from.as_os_str());
+        assert_eq!(args[5..], ["admin", "apply", "/home/u/r q.json"].map(OsString::from));
+        let (_, run) = pkexec(Path::new(BOOT_LOOK_EXE), ["admin".into(), "restore".into(), "latest".into()]);
+        assert_eq!(run, [BOOT_LOOK_EXE, "admin", "restore", "latest"].map(OsString::from));
     }
 }

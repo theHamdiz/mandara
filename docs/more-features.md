@@ -97,7 +97,8 @@ The rest of what's built in.
   compositor's own hot corner (MangoWM's hot area, Niri's overview corner)
   is switched off in the drop-in so the two never fight. On MangoWM, Studio
   → Compositor can point Overview at the classic packed-card overview or at
-  MangoWM 0.19+'s workspace overview (all / occupied / scrolling).
+  MangoWM 0.19+'s workspace overview (all / occupied / scrolling), and set
+  the gaps of either and the workspace overview's scrolling and dimming.
 - **Calendar**: the clock panel pairs the time and a page-a-day tile with a
   month you can page through: the arrows, **Today**, the scroll wheel, a
   click on any day, or the keyboard (arrows by day and week, Page Up / Down
@@ -134,7 +135,9 @@ The rest of what's built in.
 - **Screenshot studio**: region, window, screen, or **All displays** in
   one image with monitor positions and different scales preserved. In
   **Window** mode, hover over a window and press **Enter**, **Ctrl+C** or
-  **Ctrl+S** to capture, copy or save it. To include several windows on one
+  **Ctrl+S** to capture, copy or save it. Window mode starts with nothing
+  picked, whichever app had focus; only `screenshot window` with editing
+  after starts on the focused window. To include several windows on one
   display, click each one, then press **Enter** or choose Copy or Save.
   Click again to deselect. After clearing the last pick, click a window
   before capturing again. The size badge shows the final image dimensions.
@@ -266,7 +269,8 @@ The rest of what's built in.
   post-hooks run after app theme files are written.
 - **Offline mode** (Studio → Privacy): Mandara makes no network
   requests of its own (weather, lyrics, album art, Wallhaven, marketplace,
-  public IP, update news, downloads).
+  public IP, update news, downloads). App templates need none either: their
+  catalogs ship inside Mandara.
 - **Updates**: pacman (`checkupdates`), the AUR (paru / yay), APT, DNF,
   Zypper, XBPS, apk and Flatpak checked read-only every few hours (3 h by
   default) with a count badge, old → new versions by source and the latest

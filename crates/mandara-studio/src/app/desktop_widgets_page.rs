@@ -726,9 +726,7 @@ impl StudioView {
                     })
                     .when(!enabled || plugin_off, |el| el.opacity(DISABLED_OPACITY))
                     .child(
-                        div()
-                            .id(SharedString::from(format!("dw-on-{}", w.id)))
-                            .child(mandara_ui::plugins::network::switch(enabled, p))
+                        super::keyboard::switch(SharedString::from(format!("dw-on-{}", w.id)), name.clone(), enabled, p)
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 edit(cx, &tog, |w| w.enabled = !w.enabled);
                                 cx.stop_propagation();
@@ -811,8 +809,8 @@ impl StudioView {
         let mut place = place;
         if w.kind.look().is_some() {
             place.push(row(p, t("Rotation"), slider(&id, "rotation", w.place.rotation, (style::ROTATION_DEG.min, style::ROTATION_DEG.max), style::ROTATION_DEG.step, "°", Rc::new(|w, v| w.place.rotation = v), p)));
-            place.push(row(p, t("Mirror left to right"), toggle(&id, "flip-x", w.place.flip_x, Rc::new(|w, v| w.place.flip_x = v), p, cx)));
-            place.push(row(p, t("Mirror top to bottom"), toggle(&id, "flip-y", w.place.flip_y, Rc::new(|w, v| w.place.flip_y = v), p, cx)));
+            place.push(toggle_row(p, t("Mirror left to right"), &id, "flip-x", w.place.flip_x, Rc::new(|w, v| w.place.flip_x = v), cx));
+            place.push(toggle_row(p, t("Mirror top to bottom"), &id, "flip-y", w.place.flip_y, Rc::new(|w, v| w.place.flip_y = v), cx));
         } else {
             place.push(hint(t("Interactive cards stay upright: they can't be turned or mirrored."), p));
         }
@@ -937,7 +935,7 @@ impl StudioView {
                 let a = &c.analog;
                 if c.face == ClockFace::Analog {
                     rows.push(choice_row(t("Dial"), id, "dial", a.dial, &SHAPES, analog_set(|a, v| a.dial = v), p, cx));
-                    rows.push(row(p, t("Filled dial"), toggle(id, "dial-fill", a.dial_fill, analog_set(|a, v| a.dial_fill = v), p, cx)));
+                    rows.push(toggle_row(p, t("Filled dial"), id, "dial-fill", a.dial_fill, analog_set(|a, v| a.dial_fill = v), cx));
                     rows.push(row(p, t("Turn the dial"), slider(id, "dial-turn", a.dial_turn, (style::ROTATION_DEG.min, style::ROTATION_DEG.max), style::ROTATION_DEG.step, "°", analog_set(|a, v| a.dial_turn = v), p)));
                     rows.push(choice_row(t("Hour marks"), id, "marks", a.marks, &DIAL_MARKS, analog_set(|a, v| a.marks = v), p, cx));
                     if c.seconds {
@@ -955,24 +953,24 @@ impl StudioView {
             }
             ClockFace::Shape => {
                 rows.push(choice_row(t("Shape"), id, "fshape", f.shape, &SHAPES, face_set(|f, v| f.shape = v), p, cx));
-                rows.push(row(p, t("Turn every minute"), toggle(id, "spin", f.spin, face_set(|f, v| f.spin = v), p, cx)));
+                rows.push(toggle_row(p, t("Turn every minute"), id, "spin", f.spin, face_set(|f, v| f.spin = v), cx));
             }
             ClockFace::DotMatrix => {
-                rows.push(row(p, t("Square dots"), toggle(id, "sqdots", f.square_dots, face_set(|f, v| f.square_dots = v), p, cx)));
+                rows.push(toggle_row(p, t("Square dots"), id, "sqdots", f.square_dots, face_set(|f, v| f.square_dots = v), cx));
                 rows.push(row(p, t("Unlit dots"), slider(id, "unlit", f.unlit, ranges::UNLIT, 0.01, "", face_set(|f, v| f.unlit = v), p)));
             }
             ClockFace::Stack => rows.push(row(p, t("Line gap"), slider(id, "gap", f.line_gap, ranges::LINE_GAP, 0.01, "", face_set(|f, v| f.line_gap = v), p))),
             ClockFace::Boxes => {
                 rows.push(choice_row(t("Box shape"), id, "bshape", f.box_shape, &SHAPES, face_set(|f, v| f.box_shape = v), p, cx));
-                rows.push(row(p, t("Week strip"), toggle(id, "week", f.week_strip, face_set(|f, v| f.week_strip = v), p, cx)));
+                rows.push(toggle_row(p, t("Week strip"), id, "week", f.week_strip, face_set(|f, v| f.week_strip = v), cx));
             }
             ClockFace::Hud => {
                 rows.push(row(p, t("Slant"), slider(id, "slant", f.slant, ranges::SLANT_DEG, 1.0, "°", face_set(|f, v| f.slant = v), p)));
-                rows.push(row(p, t("Moon"), toggle(id, "moon", f.moon, face_set(|f, v| f.moon = v), p, cx)));
+                rows.push(toggle_row(p, t("Moon"), id, "moon", f.moon, face_set(|f, v| f.moon = v), cx));
             }
-            ClockFace::Orbit => rows.push(row(p, t("Hour numbers"), toggle(id, "labels", f.labels, face_set(|f, v| f.labels = v), p, cx))),
+            ClockFace::Orbit => rows.push(toggle_row(p, t("Hour numbers"), id, "labels", f.labels, face_set(|f, v| f.labels = v), cx)),
             ClockFace::Template => {
-                rows.push(row(p, t("First line beside the rest"), toggle(id, "divider", f.divider, face_set(|f, v| f.divider = v), p, cx)));
+                rows.push(toggle_row(p, t("First line beside the rest"), id, "divider", f.divider, face_set(|f, v| f.divider = v), cx));
                 rows.push(hint(t("Placeholders: {HH} {mm} {ss} {ampm} {time} {weekday} {wd} {day} {month} {mon} {MM} {year} {greeting} {daypart} {hijri}"), p));
                 for (i, l) in c.lines.iter().enumerate() {
                     let field = self.list_field(format!("dw-line-{id}-{i}"), &l.text, tk("Text with placeholders"), Rc::new(edit_field(id, move |w, v| {
@@ -982,8 +980,8 @@ impl StudioView {
                     rows.push(row(p, t("Size"), slider(&format!("{id}-{i}"), "lsize", l.size, LINE_SIZE_PX, 1.0, " px", line_set(i, |l, v| l.size = v), p)));
                     rows.push(choice_row(t("Weight"), &format!("{id}-{i}"), "lweight", l.weight, &LINE_WEIGHTS, line_set(i, |l, v| l.weight = v), p, cx));
                     rows.push(row(p, t("Opacity"), slider(&format!("{id}-{i}"), "lop", l.opacity, ranges::OPACITY, 0.05, "", line_set(i, |l, v| l.opacity = v), p)));
-                    rows.push(row(p, t("Accent colour"), toggle(&format!("{id}-{i}"), "lacc", l.accent, line_set(i, |l, v| l.accent = v), p, cx)));
-                    rows.push(row(p, t("Capitals"), toggle(&format!("{id}-{i}"), "lcaps", l.caps, line_set(i, |l, v| l.caps = v), p, cx)));
+                    rows.push(toggle_row(p, t("Accent colour"), &format!("{id}-{i}"), "lacc", l.accent, line_set(i, |l, v| l.accent = v), cx));
+                    rows.push(toggle_row(p, t("Capitals"), &format!("{id}-{i}"), "lcaps", l.caps, line_set(i, |l, v| l.caps = v), cx));
                 }
                 let wid = id.to_string();
                 let can_add = c.lines.len() < ranges::TEMPLATE_LINES;
@@ -1035,7 +1033,7 @@ impl StudioView {
             _ => {}
         }
         if matches!(c.face, ClockFace::Stack | ClockFace::Shape | ClockFace::DotMatrix | ClockFace::Pixel | ClockFace::Hud) {
-            rows.push(row(p, t("Date"), toggle(id, "date", c.date, clock_set(|c, v| c.date = v), p, cx)));
+            rows.push(toggle_row(p, t("Date"), id, "date", c.date, clock_set(|c, v| c.date = v), cx));
         }
         rows
     }
@@ -1107,7 +1105,7 @@ impl StudioView {
         rows.push(row(p, &tr(header_label), div().w(px(TRACK_W_PX)).child(header).into_any_element()));
         if !look.header.trim().is_empty() && matches!(look.chrome, Chrome::None | Chrome::Tape) {
             rows.push(row(p, t("Header size"), slider(id, "hsize", look.header_size, (style::HEADER_SIZE_PX.min, style::HEADER_SIZE_PX.max), style::HEADER_SIZE_PX.step, " px", look_f32(|l, v| l.header_size = v), p)));
-            rows.push(row(p, t("Rule under the header"), toggle(id, "hrule", look.header_rule, look_set(|l, v| l.header_rule = v), p, cx)));
+            rows.push(toggle_row(p, t("Rule under the header"), id, "hrule", look.header_rule, look_set(|l, v| l.header_rule = v), cx));
         }
         rows
     }
@@ -1125,22 +1123,22 @@ impl StudioView {
                     rows.push(choice_row(t("Style"), &id, "face", c.face, &faces, clock_set(|c, v| c.face = v), p, cx));
                 }
                 if matches!(c.face, ClockFace::Superscript | ClockFace::Analog) {
-                    rows.push(row(p, t("Seconds"), toggle(&id, "seconds", c.seconds, clock_set(|c, v| c.seconds = v), p, cx)));
+                    rows.push(toggle_row(p, t("Seconds"), &id, "seconds", c.seconds, clock_set(|c, v| c.seconds = v), cx));
                 }
                 if c.face == ClockFace::Analog {
-                    rows.push(row(p, t("Hour numbers"), toggle(&id, "dial-numbers", c.dial_numbers, clock_set(|c, v| c.dial_numbers = v), p, cx)));
+                    rows.push(toggle_row(p, t("Hour numbers"), &id, "dial-numbers", c.dial_numbers, clock_set(|c, v| c.dial_numbers = v), cx));
                 }
                 if c.face == ClockFace::Ring {
                     rows.push(choice_row(t("Ring shows"), &id, "ring", c.ring_progress, &[(RingProgress::Hour, tk("The hour")), (RingProgress::Day, tk("The day"))], clock_set(|c, v| c.ring_progress = v), p, cx));
                 }
                 if c.face.depth_style().is_some() || c.face == ClockFace::Analog {
-                    rows.push(row(p, if c.face == ClockFace::Analog { t("Date") } else { t("Date pill") }, toggle(&id, "date", c.date, clock_set(|c, v| c.date = v), p, cx)));
+                    rows.push(toggle_row(p, if c.face == ClockFace::Analog { t("Date") } else { t("Date pill") }, &id, "date", c.date, clock_set(|c, v| c.date = v), cx));
                 }
                 if c.face.depth_style().is_some() {
-                    rows.push(row(p, t("Audio ring"), toggle(&id, "ring-audio", c.audio_ring, clock_set(|c, v| c.audio_ring = v), p, cx)));
+                    rows.push(toggle_row(p, t("Audio ring"), &id, "ring-audio", c.audio_ring, clock_set(|c, v| c.audio_ring = v), cx));
                 }
                 if c.face.depth_style().is_some() || c.face == ClockFace::DayBlock {
-                    rows.push(row(p, t("Weather"), toggle(&id, "weather", c.weather, clock_set(|c, v| c.weather = v), p, cx)));
+                    rows.push(toggle_row(p, t("Weather"), &id, "weather", c.weather, clock_set(|c, v| c.weather = v), cx));
                 }
                 rows.extend(self.face_rows(&id, c, p, cx));
             }
@@ -1148,7 +1146,7 @@ impl StudioView {
                 rows.push(choice_row(t("Period"), &id, "period", pw.period, &PERIODS, progress_set(|w, v| w.period = v), p, cx));
                 rows.push(choice_row(t("Shape"), &id, "pstyle", pw.style, &PROGRESS_STYLES, progress_set(|w, v| w.style = v), p, cx));
                 rows.push(row(p, t("Line width"), slider(&id, "pthick", pw.thickness, ranges::PROGRESS_THICKNESS_PX, 1.0, " px", progress_set(|w, v| w.thickness = v), p)));
-                rows.push(row(p, t("Text under it"), toggle(&id, "plabel", pw.label, progress_set(|w, v| w.label = v), p, cx)));
+                rows.push(toggle_row(p, t("Text under it"), &id, "plabel", pw.label, progress_set(|w, v| w.label = v), cx));
             }
             WidgetKind::Todo(x) => {
                 let list = self.list_field(format!("dw-tlist-{id}"), &x.list, tk("A list's name (empty: every list)"), Rc::new(edit_field(&id, |w, v| {
@@ -1159,10 +1157,10 @@ impl StudioView {
                 rows.push(row(p, t("Width"), slider(&id, "twidth", x.width, kr::WIDTH_PX, 4.0, " px", todo_set(|x, v| x.width = v), p)));
                 rows.push(row(p, t("Text size"), slider(&id, "ttext", x.text_size, kr::TEXT_PX, 1.0, " px", todo_set(|x, v| x.text_size = v), p)));
                 rows.push(choice_row(t("Check box"), &id, "tbox", x.checkbox, &SHAPES, todo_set(|x, v| x.checkbox = v), p, cx));
-                rows.push(row(p, t("Keep ticked tasks"), toggle(&id, "tdone", x.show_done, todo_set(|x, v| x.show_done = v), p, cx)));
-                rows.push(row(p, t("Lined paper"), toggle(&id, "truled", x.ruled, todo_set(|x, v| x.ruled = v), p, cx)));
-                rows.push(row(p, t("Title"), toggle(&id, "ttitle", x.title, todo_set(|x, v| x.title = v), p, cx)));
-                rows.push(row(p, t("“Add a task” row"), toggle(&id, "tadd", x.add_row, todo_set(|x, v| x.add_row = v), p, cx)));
+                rows.push(toggle_row(p, t("Keep ticked tasks"), &id, "tdone", x.show_done, todo_set(|x, v| x.show_done = v), cx));
+                rows.push(toggle_row(p, t("Lined paper"), &id, "truled", x.ruled, todo_set(|x, v| x.ruled = v), cx));
+                rows.push(toggle_row(p, t("Title"), &id, "ttitle", x.title, todo_set(|x, v| x.title = v), cx));
+                rows.push(toggle_row(p, t("“Add a task” row"), &id, "tadd", x.add_row, todo_set(|x, v| x.add_row = v), cx));
             }
             WidgetKind::Note(x) => {
                 let note = self.list_field(format!("dw-note-{id}"), &x.note, tk("A note's title (empty: the latest)"), Rc::new(edit_field(&id, |w, v| {
@@ -1180,12 +1178,12 @@ impl StudioView {
                 rows.push(row(p, t("Rows"), slider(&id, "nrows", x.lines as f32, rng(kr::ROWS), 1.0, "", note_set(|x, v: f32| x.lines = as_count(v)), p)));
                 rows.push(row(p, t("Width"), slider(&id, "nwidth", x.width, kr::WIDTH_PX, 4.0, " px", note_set(|x, v| x.width = v), p)));
                 rows.push(row(p, t("Text size"), slider(&id, "ntext", x.text_size, kr::TEXT_PX, 1.0, " px", note_set(|x, v| x.text_size = v), p)));
-                rows.push(row(p, t("Word count"), toggle(&id, "nwords", x.word_count, note_set(|x, v| x.word_count = v), p, cx)));
+                rows.push(toggle_row(p, t("Word count"), &id, "nwords", x.word_count, note_set(|x, v| x.word_count = v), cx));
             }
             WidgetKind::Pomodoro(x) => {
                 rows.push(choice_row(t("Style"), &id, "pstyle2", x.style, &[(dw::TimerStyle::Ring, tk("Ring")), (dw::TimerStyle::Dots, tk("Dots"))], timer_set(|x, v| x.style = v), p, cx));
                 rows.push(row(p, t("Size"), slider(&id, "psize", x.size, kr::TIMER_SIZE_PX, 4.0, " px", timer_set(|x, v| x.size = v), p)));
-                rows.push(row(p, t("Skip and reset buttons"), toggle(&id, "pctl", x.controls, timer_set(|x, v| x.controls = v), p, cx)));
+                rows.push(toggle_row(p, t("Skip and reset buttons"), &id, "pctl", x.controls, timer_set(|x, v| x.controls = v), cx));
                 rows.push(hint(t("Focus and break lengths are the Pomodoro plugin's settings."), p));
             }
             WidgetKind::Quote(x) => {
@@ -1194,7 +1192,7 @@ impl StudioView {
                     })), cx);
                 rows.push(row(p, t("Quotes"), div().w(px(TRACK_W_PX)).child(quotes).into_any_element()));
                 rows.push(choice_row(t("Changes"), &id, "qevery", x.every, &[(dw::QuoteEvery::Day, tk("Every day")), (dw::QuoteEvery::Hour, tk("Every hour")), (dw::QuoteEvery::Click, tk("On a click"))], quote_set(|x, v| x.every = v), p, cx));
-                rows.push(row(p, t("Quotation mark"), toggle(&id, "qmark", x.mark, quote_set(|x, v| x.mark = v), p, cx)));
+                rows.push(toggle_row(p, t("Quotation mark"), &id, "qmark", x.mark, quote_set(|x, v| x.mark = v), cx));
                 rows.push(row(p, t("Width"), slider(&id, "qwidth", x.width, kr::WIDTH_PX, 4.0, " px", quote_set(|x, v| x.width = v), p)));
                 rows.push(row(p, t("Text size"), slider(&id, "qtext", x.text_size, kr::TEXT_PX, 1.0, " px", quote_set(|x, v| x.text_size = v), p)));
             }
@@ -1209,7 +1207,7 @@ impl StudioView {
                 }
                 match x.layout {
                     dw::MediaLayout::Vinyl => {
-                        rows.push(row(p, t("Turns while playing"), toggle(&id, "mspin", x.spin, media_set(|x, v| x.spin = v), p, cx)));
+                        rows.push(toggle_row(p, t("Turns while playing"), &id, "mspin", x.spin, media_set(|x, v| x.spin = v), cx));
                         rows.push(row(p, t("Grooves"), slider(&id, "mgroove", x.grooves as f32, rng(kr::GROOVES), 1.0, "", media_set(|x, v: f32| x.grooves = as_count(v)), p)));
                     }
                     dw::MediaLayout::Shaped => {
@@ -1227,20 +1225,20 @@ impl StudioView {
                     }
                     dw::MediaLayout::Halftone => {
                         rows.push(row(p, t("Dot pitch"), slider(&id, "mpitch", x.dot_pitch, kr::DOT_PITCH_PX, 0.5, " px", media_set(|x, v| x.dot_pitch = v), p)));
-                        rows.push(row(p, t("One-bit dither"), toggle(&id, "mdither", x.dither, media_set(|x, v| x.dither = v), p, cx)));
+                        rows.push(toggle_row(p, t("One-bit dither"), &id, "mdither", x.dither, media_set(|x, v| x.dither = v), cx));
                     }
                     dw::MediaLayout::Lyrics => rows.push(row(p, t("Lines"), slider(&id, "mlines", x.lines as f32, rng(kr::LYRIC_LINES), 1.0, "", media_set(|x, v: f32| x.lines = as_count(v)), p))),
                     _ => {}
                 }
                 if !matches!(x.layout, dw::MediaLayout::Lyrics | dw::MediaLayout::Halftone) {
-                    rows.push(row(p, t("Buttons"), toggle(&id, "mctl", x.controls, media_set(|x, v| x.controls = v), p, cx)));
+                    rows.push(toggle_row(p, t("Buttons"), &id, "mctl", x.controls, media_set(|x, v| x.controls = v), cx));
                 }
                 rows.push(hint(t("Shows only while a player is loaded."), p));
             }
             WidgetKind::Fetch(x) => {
                 rows.push(choice_row(t("Layout"), &id, "flayout", x.layout, &[(dw::FetchLayout::Terminal, tk("Terminal")), (dw::FetchLayout::Rows, tk("Rows")), (dw::FetchLayout::Grid, tk("Grid"))], fetch_set(|x, v| x.layout = v), p, cx));
-                rows.push(row(p, t("Logo"), toggle(&id, "flogo", x.logo, fetch_set(|x, v| x.logo = v), p, cx)));
-                rows.push(row(p, t("Colour row"), toggle(&id, "fcolors", x.colors, fetch_set(|x, v| x.colors = v), p, cx)));
+                rows.push(toggle_row(p, t("Logo"), &id, "flogo", x.logo, fetch_set(|x, v| x.logo = v), cx));
+                rows.push(toggle_row(p, t("Colour row"), &id, "fcolors", x.colors, fetch_set(|x, v| x.colors = v), cx));
             }
             WidgetKind::ScreenTime(x) => {
                 rows.push(row(p, t("Days"), slider(&id, "sdays", x.days as f32, rng(kr::SCREEN_DAYS), 1.0, "", screen_set(|x, v: f32| x.days = as_count(v)), p)));
@@ -1249,14 +1247,14 @@ impl StudioView {
             }
             WidgetKind::Prayer(x) => {
                 rows.push(choice_row(t("Layout"), &id, "prlayout", x.layout, &[(dw::PrayerLayout::Ring, tk("Ring")), (dw::PrayerLayout::List, tk("List"))], prayer_set(|x, v| x.layout = v), p, cx));
-                rows.push(row(p, t("Names in Arabic"), toggle(&id, "prar", x.arabic_names, prayer_set(|x, v| x.arabic_names = v), p, cx)));
+                rows.push(toggle_row(p, t("Names in Arabic"), &id, "prar", x.arabic_names, prayer_set(|x, v| x.arabic_names = v), cx));
                 rows.push(hint(t("Needs the Prayer times plugin; times follow its settings."), p));
             }
             WidgetKind::Jannah(x) => {
                 rows.push(choice_row(t("Layout"), &id, "jlayout", x.layout, &[(dw::JannahLayout::Verse, tk("Verse under an arch")), (dw::JannahLayout::Quote, tk("Quote card")), (dw::JannahLayout::Step, tk("Today's step"))], jannah_set(|x, v| x.layout = v), p, cx));
                 if x.layout != dw::JannahLayout::Step {
                     if x.layout == dw::JannahLayout::Quote {
-                        rows.push(row(p, t("Quotation mark"), toggle(&id, "jmark", x.mark, jannah_set(|x, v| x.mark = v), p, cx)));
+                        rows.push(toggle_row(p, t("Quotation mark"), &id, "jmark", x.mark, jannah_set(|x, v| x.mark = v), cx));
                     }
                     rows.push(row(p, t("Width"), slider(&id, "jwidth", x.width, kr::WIDTH_PX, 4.0, " px", jannah_set(|x, v| x.width = v), p)));
                     rows.push(row(p, t("Text size"), slider(&id, "jtext", x.text_size, kr::TEXT_PX, 1.0, " px", jannah_set(|x, v| x.text_size = v), p)));
@@ -1289,7 +1287,7 @@ impl StudioView {
                 rows.push(choice_row(t("Layout"), &id, "qlayout", x.layout, &[(dw::QuranLayout::Ayah, tk("Ayah under an arch")), (dw::QuranLayout::Quote, tk("Quote card")), (dw::QuranLayout::Progress, tk("Khatm progress"))], quran_set(|x, v| x.layout = v), p, cx));
                 if x.layout != dw::QuranLayout::Progress {
                     if x.layout == dw::QuranLayout::Quote {
-                        rows.push(row(p, t("Quotation mark"), toggle(&id, "qmark", x.mark, quran_set(|x, v| x.mark = v), p, cx)));
+                        rows.push(toggle_row(p, t("Quotation mark"), &id, "qmark", x.mark, quran_set(|x, v| x.mark = v), cx));
                     }
                     rows.push(row(p, t("Width"), slider(&id, "qwidth", x.width, kr::WIDTH_PX, 4.0, " px", quran_set(|x, v| x.width = v), p)));
                     rows.push(row(p, t("Text size"), slider(&id, "qtext", x.text_size, kr::TEXT_PX, 1.0, " px", quran_set(|x, v| x.text_size = v), p)));
@@ -1305,7 +1303,7 @@ impl StudioView {
                 rows.push(row(p, t("Placeholder"), div().w(px(TRACK_W_PX)).child(f).into_any_element()));
             }
             WidgetKind::Glance(x) => {
-                rows.push(row(p, t("Weather"), toggle(&id, "gweather", x.weather, glance_set(|x, v| x.weather = v), p, cx)));
+                rows.push(toggle_row(p, t("Weather"), &id, "gweather", x.weather, glance_set(|x, v| x.weather = v), cx));
                 rows.push(hint(t("Shows the most pressing of: an event soon, the next prayer, a low battery, unread notifications, what plays."), p));
             }
             WidgetKind::Github(x) => {
@@ -1313,11 +1311,11 @@ impl StudioView {
                         if let WidgetKind::Github(x) = &mut w.kind { x.user = v.trim().to_string() }
                     })), cx);
                 rows.push(row(p, t("User"), div().w(px(TRACK_W_PX)).child(f).into_any_element()));
-                rows.push(row(p, t("Fetch from GitHub"), toggle(&id, "ghonline", x.online, github_set(|x, v| x.online = v), p, cx)));
+                rows.push(toggle_row(p, t("Fetch from GitHub"), &id, "ghonline", x.online, github_set(|x, v| x.online = v), cx));
                 rows.push(hint(t("Asks github.com for your public contribution calendar every few hours, only while the desktop shows. Nothing is sent but the user name."), p));
                 rows.push(row(p, t("Weeks"), slider(&id, "ghweeks", x.weeks as f32, rng(kr::WEEKS), 1.0, "", github_set(|x, v: f32| x.weeks = as_count(v)), p)));
                 rows.push(choice_row(t("Cell shape"), &id, "ghcell", x.cell, &SHAPES, github_set(|x, v| x.cell = v), p, cx));
-                rows.push(row(p, t("Total and streak"), toggle(&id, "ghsum", x.summary, github_set(|x, v| x.summary = v), p, cx)));
+                rows.push(toggle_row(p, t("Total and streak"), &id, "ghsum", x.summary, github_set(|x, v| x.summary = v), cx));
             }
             WidgetKind::Currency(x) => {
                 let base = self.list_field(format!("dw-cbase-{id}"), &x.base, "USD", Rc::new(edit_field(&id, |w, v| {
@@ -1329,11 +1327,11 @@ impl StudioView {
                     })), cx);
                 rows.push(row(p, t("Currencies"), div().w(px(TRACK_W_PX)).child(pairs).into_any_element()));
                 rows.push(row(p, t("Decimals"), slider(&id, "cdec", x.decimals as f32, rng(kr::DECIMALS), 1.0, "", currency_set(|x, v: f32| x.decimals = as_count(v)), p)));
-                rows.push(row(p, t("Fetch rates"), toggle(&id, "conline", x.online, currency_set(|x, v| x.online = v), p, cx)));
+                rows.push(toggle_row(p, t("Fetch rates"), &id, "conline", x.online, currency_set(|x, v| x.online = v), cx));
                 rows.push(hint(t("Asks open.er-api.com (ExchangeRate-API) twice a day, only while the desktop shows. A click fetches again."), p));
             }
             WidgetKind::AiUsage(x) => {
-                rows.push(row(p, t("Read Claude Code's logs"), toggle(&id, "ailogs", x.read_logs, ai_set(|x, v| x.read_logs = v), p, cx)));
+                rows.push(toggle_row(p, t("Read Claude Code's logs"), &id, "ailogs", x.read_logs, ai_set(|x, v| x.read_logs = v), cx));
                 rows.push(hint(t("Counts the tokens in ~/.claude/projects on this computer. Nothing leaves it."), p));
                 rows.push(row(p, t("Days"), slider(&id, "aidays", x.days as f32, rng(kr::AI_DAYS), 1.0, "", ai_set(|x, v: f32| x.days = as_count(v)), p)));
                 rows.push(row(p, t("Weekly budget"), slider(&id, "aibudget", x.budget_millions, kr::AI_BUDGET_M, 5.0, " M", ai_set(|x, v| x.budget_millions = v), p)));
@@ -1341,14 +1339,14 @@ impl StudioView {
             WidgetKind::Games(x) => {
                 rows.push(row(p, t("Games"), slider(&id, "gcount", x.count as f32, rng(kr::GAMES), 1.0, "", games_set(|x, v: f32| x.count = as_count(v)), p)));
                 rows.push(choice_row(t("Cover shape"), &id, "gcover", x.cover, &SHAPES, games_set(|x, v| x.cover = v), p, cx));
-                rows.push(row(p, t("Names"), toggle(&id, "gnames", x.names, games_set(|x, v| x.names = v), p, cx)));
+                rows.push(toggle_row(p, t("Names"), &id, "gnames", x.names, games_set(|x, v| x.names = v), cx));
                 rows.push(hint(t("Your installed Steam games, the most recently played first."), p));
             }
             WidgetKind::Profile(x) => {
                 rows.push(choice_row(t("Picture shape"), &id, "pavatar", x.avatar, &SHAPES, profile_set(|x, v| x.avatar = v), p, cx));
-                rows.push(row(p, t("user@host"), toggle(&id, "plogin", x.login, profile_set(|x, v| x.login = v), p, cx)));
-                rows.push(row(p, t("Uptime"), toggle(&id, "puptime", x.uptime, profile_set(|x, v| x.uptime = v), p, cx)));
-                rows.push(row(p, t("Status"), toggle(&id, "pstatus", x.show_status, profile_set(|x, v| x.show_status = v), p, cx)));
+                rows.push(toggle_row(p, t("user@host"), &id, "plogin", x.login, profile_set(|x, v| x.login = v), cx));
+                rows.push(toggle_row(p, t("Uptime"), &id, "puptime", x.uptime, profile_set(|x, v| x.uptime = v), cx));
+                rows.push(toggle_row(p, t("Status"), &id, "pstatus", x.show_status, profile_set(|x, v| x.show_status = v), cx));
                 if x.show_status {
                     let f = self.list_field(format!("dw-pstatus-{id}"), &x.status, tk("Your status (empty: Online / Do not disturb)"), Rc::new(edit_field(&id, |w, v| {
                             if let WidgetKind::Profile(x) = &mut w.kind { x.status = v }
@@ -1363,14 +1361,14 @@ impl StudioView {
                         if let WidgetKind::Shortcuts(x) = &mut w.kind { x.items = v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect() }
                     })), cx);
                 rows.push(row(p, if x.folders { t("Folders") } else { t("Shortcuts") }, div().w(px(TRACK_W_PX)).child(f).into_any_element()));
-                rows.push(row(p, t("Folders"), toggle(&id, "tfolders", x.folders, tiles_set(|x, v| x.folders = v), p, cx)));
+                rows.push(toggle_row(p, t("Folders"), &id, "tfolders", x.folders, tiles_set(|x, v| x.folders = v), cx));
                 rows.push(choice_row(t("Layout"), &id, "tlayout", x.layout, &[(dw::TileLayout::Grid, tk("Grid")), (dw::TileLayout::List, tk("List"))], tiles_set(|x, v| x.layout = v), p, cx));
                 if x.layout == dw::TileLayout::Grid {
                     rows.push(row(p, t("Columns"), slider(&id, "tcols", x.columns as f32, rng(kr::COLUMNS), 1.0, "", tiles_set(|x, v: f32| x.columns = as_count(v)), p)));
-                    rows.push(row(p, t("Names"), toggle(&id, "tlabels", x.labels, tiles_set(|x, v| x.labels = v), p, cx)));
+                    rows.push(toggle_row(p, t("Names"), &id, "tlabels", x.labels, tiles_set(|x, v| x.labels = v), cx));
                 }
                 rows.push(choice_row(t("Tile shape"), &id, "ttile", x.tile, &SHAPES, tiles_set(|x, v| x.tile = v), p, cx));
-                rows.push(row(p, t("Colourful tiles"), toggle(&id, "tcolor", x.colorful, tiles_set(|x, v| x.colorful = v), p, cx)));
+                rows.push(toggle_row(p, t("Colourful tiles"), &id, "tcolor", x.colorful, tiles_set(|x, v| x.colorful = v), cx));
             }
             WidgetKind::Toggles(x) => {
                 let f = self.list_field(format!("dw-toggles-{id}"), &x.toggles.join(", "), tk("wifi, bluetooth, dnd, night-light, keep-awake, dark, mute"), Rc::new(edit_field(&id, |w, v| {
@@ -1380,10 +1378,10 @@ impl StudioView {
                 rows.push(choice_row(t("Shape when off"), &id, "toff", x.shape_off, &SHAPES, toggles_set(|x, v| x.shape_off = v), p, cx));
                 rows.push(choice_row(t("Shape when on"), &id, "ton", x.shape_on, &SHAPES, toggles_set(|x, v| x.shape_on = v), p, cx));
                 rows.push(row(p, t("Columns"), slider(&id, "tgcols", x.columns as f32, rng(kr::COLUMNS), 1.0, "", toggles_set(|x, v: f32| x.columns = as_count(v)), p)));
-                rows.push(row(p, t("Names"), toggle(&id, "tglabels", x.labels, toggles_set(|x, v| x.labels = v), p, cx)));
+                rows.push(toggle_row(p, t("Names"), &id, "tglabels", x.labels, toggles_set(|x, v| x.labels = v), cx));
             }
             WidgetKind::Sliders(x) => {
-                rows.push(row(p, t("Upright"), toggle(&id, "svert", x.vertical, sliders_set(|x, v| x.vertical = v), p, cx)));
+                rows.push(toggle_row(p, t("Upright"), &id, "svert", x.vertical, sliders_set(|x, v| x.vertical = v), cx));
                 rows.push(row(p, t("Length"), slider(&id, "slen", x.length, kr::SLIDER_LENGTH_PX, 2.0, " px", sliders_set(|x, v| x.length = v), p)));
                 rows.push(row(p, t("Thickness"), slider(&id, "sthick", x.thickness, kr::SLIDER_THICKNESS_PX, 1.0, " px", sliders_set(|x, v| x.thickness = v), p)));
                 for (level, label, control) in [
@@ -1403,14 +1401,14 @@ impl StudioView {
                                 set_level_list(&mut sliders.levels, level, value)
                             }
                         });
-                rows.push(row(p, label, toggle(&id, control, on, set, p, cx)));
+                rows.push(toggle_row(p, label, &id, control, on, set, cx));
                     }
                 }
             }
             WidgetKind::Palette(x) => {
                 rows.push(choice_row(t("Swatch shape"), &id, "pswatch", x.swatch, &SHAPES, palette_set(|x, v| x.swatch = v), p, cx));
                 rows.push(row(p, t("Columns"), slider(&id, "pcols", x.columns as f32, rng(kr::COLUMNS), 1.0, "", palette_set(|x, v: f32| x.columns = as_count(v)), p)));
-                rows.push(row(p, t("Names and codes"), toggle(&id, "plabels", x.labels, palette_set(|x, v| x.labels = v), p, cx)));
+                rows.push(toggle_row(p, t("Names and codes"), &id, "plabels", x.labels, palette_set(|x, v| x.labels = v), cx));
             }
             WidgetKind::Pet(x) => {
                 let f = self.list_field(format!("dw-petname-{id}"), &x.name, tk("Its name (optional)"), Rc::new(edit_field(&id, |w, v| {
@@ -1453,8 +1451,8 @@ impl StudioView {
                         }) };
                 if m.style == MonitorStyle::Gauges {
                     rows.push(row(p, t("Ring width"), slider(&id, "mring", m.ring_width, ranges::RING_WIDTH_PX, 0.5, " px", monitor_set(|m, v| m.ring_width = v), p)));
-                    rows.push(row(p, t("Wavy ring"), toggle(&id, "mwavy", m.wavy, monitor_set(|m, v| m.wavy = v), p, cx)));
-                    rows.push(row(p, t("Dotted ring"), toggle(&id, "mdots", m.dotted, monitor_set(|m, v| m.dotted = v), p, cx)));
+                    rows.push(toggle_row(p, t("Wavy ring"), &id, "mwavy", m.wavy, monitor_set(|m, v| m.wavy = v), cx));
+                    rows.push(toggle_row(p, t("Dotted ring"), &id, "mdots", m.dotted, monitor_set(|m, v| m.dotted = v), cx));
                     rows.push(row(p, t("Ring starts at"), slider(&id, "mstart", m.start_angle, ranges::ANGLE_DEG, 1.0, "°", monitor_set(|m, v| m.start_angle = v), p)));
                 }
                 if m.style == MonitorStyle::Meters {
@@ -1482,16 +1480,16 @@ impl StudioView {
                             if let WidgetKind::Decoration(d) = &mut w.kind { d.text = v.split(" / ").collect::<Vec<_>>().join("\n") }
                         })), cx);
                     rows.push(row(p, t("Text"), div().w(px(DIM_320_PX)).child(text).into_any_element()));
-                    rows.push(row(p, t("Vertical"), toggle(&id, "vertical", d.vertical, Rc::new(|w, v| {
+                    rows.push(toggle_row(p, t("Vertical"), &id, "vertical", d.vertical, Rc::new(|w, v| {
                                 if let WidgetKind::Decoration(d) = &mut w.kind { d.vertical = v }
-                            }), p, cx)));
+                            }), cx));
                     if d.vertical {
                         rows.push(choice_row(t("Sideways text"), &id, "sideways", d.sideways, &SIDEWAYS, Rc::new(|w, v| {
                                 if let WidgetKind::Decoration(d) = &mut w.kind { d.sideways = v }
                             }), p, cx));
-                        rows.push(row(p, t("Upright Latin letters"), toggle(&id, "upright-latin", d.upright_latin, Rc::new(|w, v| {
+                        rows.push(toggle_row(p, t("Upright Latin letters"), &id, "upright-latin", d.upright_latin, Rc::new(|w, v| {
                                     if let WidgetKind::Decoration(d) = &mut w.kind { d.upright_latin = v }
-                                }), p, cx)));
+                                }), cx));
                     }
                     rows.push(row(p, t("Text size"), slider(&id, "size", d.size, ranges::TEXT_SIZE_PX, 1.0, " px", set(|d, v| d.size = v), p)));
                     rows.push(row(p, t("Weight"), slider(&id, "weight", d.weight as f32, (ranges::WEIGHT.0 as f32, ranges::WEIGHT.1 as f32), 100.0, "", set(|d, v| d.weight = v as u16), p)));
@@ -1537,12 +1535,12 @@ impl StudioView {
                     }), p, cx));
                 match ww.layout {
                     WeatherLayout::Hero => {
-                        rows.push(row(p, t("Place name"), toggle(&id, "wplace", ww.location, weather_set(|x, v| x.location = v), p, cx)));
-                        rows.push(row(p, t("Details"), toggle(&id, "wdetails", ww.details, weather_set(|x, v| x.details = v), p, cx)));
+                        rows.push(toggle_row(p, t("Place name"), &id, "wplace", ww.location, weather_set(|x, v| x.location = v), cx));
+                        rows.push(toggle_row(p, t("Details"), &id, "wdetails", ww.details, weather_set(|x, v| x.details = v), cx));
                         rows.push(row(p, t("Days ahead"), slider(&id, "wdays", ww.days as f32, (ranges::WEATHER_DAYS.0 as f32, ranges::WEATHER_DAYS.1 as f32), 1.0, "", weather_set(|x, v: f32| x.days = as_count(v)), p)));
                     }
                     WeatherLayout::Sentence => {
-                        rows.push(row(p, t("Place name"), toggle(&id, "wplace", ww.location, weather_set(|x, v| x.location = v), p, cx)));
+                        rows.push(toggle_row(p, t("Place name"), &id, "wplace", ww.location, weather_set(|x, v| x.location = v), cx));
                         for (i, label) in [tk("Clear"), tk("Partly cloudy"), tk("Cloudy"), tk("Fog"), tk("Drizzle"), tk("Rain"), tk("Snow"), tk("Thunderstorm")].into_iter().enumerate() {
                             let current = ww.sentences.get(i).cloned().unwrap_or_default();
                             let field = self.list_field(format!("dw-wsent-{id}-{i}"), &current, tk("Empty: the built-in sentence"), Rc::new(edit_field(&id, move |w, v| {
@@ -1558,15 +1556,15 @@ impl StudioView {
                     }
                     WeatherLayout::Disc => {
                         rows.push(row(p, t("Size"), slider(&id, "wdisc", ww.disc, kr::DISC_PX, 4.0, " px", weather_set(|x, v| x.disc = v), p)));
-                        rows.push(row(p, t("Dotted ring"), toggle(&id, "wring", ww.dotted_ring, weather_set(|x, v| x.dotted_ring = v), p, cx)));
+                        rows.push(toggle_row(p, t("Dotted ring"), &id, "wring", ww.dotted_ring, weather_set(|x, v| x.dotted_ring = v), cx));
                     }
                     WeatherLayout::Hourly => {
                         rows.push(row(p, t("Hours"), slider(&id, "whours", ww.hours as f32, rng(kr::HOURS), 1.0, "", weather_set(|x, v: f32| x.hours = as_count(v)), p)));
-                        rows.push(row(p, t("Fill under the curve"), toggle(&id, "wfill", ww.fill, weather_set(|x, v| x.fill = v), p, cx)));
+                        rows.push(toggle_row(p, t("Fill under the curve"), &id, "wfill", ww.fill, weather_set(|x, v| x.fill = v), cx));
                     }
                     WeatherLayout::Ribbon => {
                         rows.push(row(p, t("Days ahead"), slider(&id, "wdays", ww.days as f32, (ranges::WEATHER_DAYS.0 as f32, ranges::WEATHER_DAYS.1 as f32), 1.0, "", weather_set(|x, v: f32| x.days = as_count(v)), p)));
-                        rows.push(row(p, t("Place name"), toggle(&id, "wplace", ww.location, weather_set(|x, v| x.location = v), p, cx)));
+                        rows.push(toggle_row(p, t("Place name"), &id, "wplace", ww.location, weather_set(|x, v| x.location = v), cx));
                     }
                     WeatherLayout::Compact | WeatherLayout::Thermometer | WeatherLayout::HumidityRose => {}
                 }
@@ -1578,10 +1576,10 @@ impl StudioView {
                 }
                 match x.layout {
                     dw::DateLayout::Month => {
-                        rows.push(row(p, t("Week numbers"), toggle(&id, "dweeks", x.week_numbers, date_set(|x, v| x.week_numbers = v), p, cx)));
-                        rows.push(row(p, t("Event dots"), toggle(&id, "ddots", x.event_dots, date_set(|x, v| x.event_dots = v), p, cx)));
+                        rows.push(toggle_row(p, t("Week numbers"), &id, "dweeks", x.week_numbers, date_set(|x, v| x.week_numbers = v), cx));
+                        rows.push(toggle_row(p, t("Event dots"), &id, "ddots", x.event_dots, date_set(|x, v| x.event_dots = v), cx));
                     }
-                    dw::DateLayout::Week => rows.push(row(p, t("Event dots"), toggle(&id, "ddots", x.event_dots, date_set(|x, v| x.event_dots = v), p, cx))),
+                    dw::DateLayout::Week => rows.push(toggle_row(p, t("Event dots"), &id, "ddots", x.event_dots, date_set(|x, v| x.event_dots = v), cx)),
                     dw::DateLayout::Agenda => rows.push(row(p, t("Rows"), slider(&id, "drows", x.rows as f32, rng(kr::AGENDA_ROWS), 1.0, "", date_set(|x, v: f32| x.rows = as_count(v)), p))),
                     dw::DateLayout::Tile | dw::DateLayout::Ticket | dw::DateLayout::Perpetual | dw::DateLayout::MoonCalendar => {}
                 }
@@ -1593,14 +1591,14 @@ impl StudioView {
                 match x.layout {
                     dw::SkyLayout::SunArc => {
                         rows.push(row(p, t("Arc height"), slider(&id, "sarc", x.arc_height, kr::ARC_HEIGHT, 0.01, "", sky_set(|x, v| x.arc_height = v), p)));
-                        rows.push(row(p, t("Dashed path"), toggle(&id, "sdash", x.dashed, sky_set(|x, v| x.dashed = v), p, cx)));
-                        rows.push(row(p, t("Hour ticks"), toggle(&id, "sticks", x.ticks, sky_set(|x, v| x.ticks = v), p, cx)));
+                        rows.push(toggle_row(p, t("Dashed path"), &id, "sdash", x.dashed, sky_set(|x, v| x.dashed = v), cx));
+                        rows.push(toggle_row(p, t("Hour ticks"), &id, "sticks", x.ticks, sky_set(|x, v| x.ticks = v), cx));
                     }
-                    dw::SkyLayout::Moon => rows.push(row(p, t("Shaded"), toggle(&id, "sshade", x.shaded, sky_set(|x, v| x.shaded = v), p, cx))),
-                    dw::SkyLayout::Globe => rows.push(row(p, t("Moon"), toggle(&id, "smoon", x.moon, sky_set(|x, v| x.moon = v), p, cx))),
+                    dw::SkyLayout::Moon => rows.push(toggle_row(p, t("Shaded"), &id, "sshade", x.shaded, sky_set(|x, v| x.shaded = v), cx)),
+                    dw::SkyLayout::Globe => rows.push(toggle_row(p, t("Moon"), &id, "smoon", x.moon, sky_set(|x, v| x.moon = v), cx)),
                 }
                 if x.layout != dw::SkyLayout::Globe {
-                    rows.push(row(p, t("Labels"), toggle(&id, "slabels", x.labels, sky_set(|x, v| x.labels = v), p, cx)));
+                    rows.push(toggle_row(p, t("Labels"), &id, "slabels", x.labels, sky_set(|x, v| x.labels = v), cx));
                 }
                 rows.push(hint(t("Uses your location from Studio → Date, time & location. Nothing is fetched from the network."), p));
             }
@@ -1609,12 +1607,12 @@ impl StudioView {
                         if let WidgetKind::WorldClock(x) = &mut w.kind { x.cities = v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect() }
                     })), cx);
                 rows.push(row(p, t("Cities"), div().w(px(DIM_320_PX)).child(cities).into_any_element()));
-                rows.push(row(p, t("Hours ahead or behind"), toggle(&id, "woffsets", wc.offsets, Rc::new(|w, v| {
+                rows.push(toggle_row(p, t("Hours ahead or behind"), &id, "woffsets", wc.offsets, Rc::new(|w, v| {
                             if let WidgetKind::WorldClock(x) = &mut w.kind { x.offsets = v }
-                        }), p, cx)));
-                rows.push(row(p, t("Side by side"), toggle(&id, "wrow", wc.horizontal, Rc::new(|w, v| {
+                        }), cx));
+                rows.push(toggle_row(p, t("Side by side"), &id, "wrow", wc.horizontal, Rc::new(|w, v| {
                             if let WidgetKind::WorldClock(x) = &mut w.kind { x.horizontal = v }
-                        }), p, cx)));
+                        }), cx));
             }
             WidgetKind::Countdown(c) => {
                 let title = self.list_field(format!("dw-ctitle-{id}"), &c.title, tk("What is coming (empty: New Year)"), Rc::new(edit_field(&id, |w, v| {
@@ -1625,12 +1623,12 @@ impl StudioView {
                         if let WidgetKind::Countdown(x) = &mut w.kind { x.date = v.trim().to_string() }
                     })), cx);
                 rows.push(row(p, t("Date"), div().w(px(TRACK_W_PX)).child(date).into_any_element()));
-                rows.push(row(p, t("Show the date"), toggle(&id, "cshow", c.show_date, Rc::new(|w, v| {
+                rows.push(toggle_row(p, t("Show the date"), &id, "cshow", c.show_date, Rc::new(|w, v| {
                             if let WidgetKind::Countdown(x) = &mut w.kind { x.show_date = v }
-                        }), p, cx)));
-                rows.push(row(p, t("Count the days since"), toggle(&id, "cup", c.count_up, Rc::new(|w, v| {
+                        }), cx));
+                rows.push(toggle_row(p, t("Count the days since"), &id, "cup", c.count_up, Rc::new(|w, v| {
                             if let WidgetKind::Countdown(x) = &mut w.kind { x.count_up = v }
-                        }), p, cx)));
+                        }), cx));
             }
             WidgetKind::Card(c) if dc::parse_plugin_card(&c.card).is_some() => {
                 let opts: PluginCardOptions = dc::options(c);
@@ -1939,7 +1937,7 @@ fn text_rows(id: &str, kind: &WidgetKind, l: &TextOptions, p: &MandaraPalette, c
     if kind.has_calendar() {
         rows.push(choice_row(t("Calendar"), id, "calendar", l.calendar, &CALENDARS, locale_set(|l, v| l.calendar = v), p, cx));
         if l.calendar.hijri() {
-            rows.push(row(p, t("Hijri date in Arabic"), toggle(id, "hijri-ar", l.hijri_in_arabic, locale_set(|l, v| l.hijri_in_arabic = v), p, cx)));
+            rows.push(toggle_row(p, t("Hijri date in Arabic"), id, "hijri-ar", l.hijri_in_arabic, locale_set(|l, v| l.hijri_in_arabic = v), cx));
         }
     } else if matches!(kind,WidgetKind::Clock(_)) {
         rows.push(locked_control(t("Calendar"),t("This clock face only shows the time."),p));
@@ -2040,12 +2038,14 @@ fn row(p: &MandaraPalette, label: &str, control: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
-fn toggle(id: &str, what: &str, on: bool, set: Set<bool>, p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
+/// A setting row with a switch, named by the row's `label`.
+fn toggle_row(p: &MandaraPalette, label: &'static str, id: &str, what: &str, on: bool, set: Set<bool>, cx: &mut Context<StudioView>) -> AnyElement {
+    row(p, label, toggle(label, id, what, on, set, p, cx))
+}
+
+fn toggle(label: &'static str, id: &str, what: &str, on: bool, set: Set<bool>, p: &MandaraPalette, cx: &mut Context<StudioView>) -> AnyElement {
     let id = id.to_string();
-    div()
-        .id(SharedString::from(format!("dw-t-{what}-{id}")))
-        .cursor_pointer()
-        .child(mandara_ui::plugins::network::switch(on, p))
+    super::keyboard::switch(SharedString::from(format!("dw-t-{what}-{id}")), label, on, p)
         .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
             let set = set.clone();
             edit(cx, &id, move |w| set(w, !on));

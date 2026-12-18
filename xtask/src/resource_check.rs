@@ -5,7 +5,8 @@
 //! dir, session bus and XDG dirs, and a dead system bus so nothing reaches
 //! the real NetworkManager / logind — lets it settle, then checks resident
 //! memory, anonymous memory, threads, idle CPU and that no OpenGL driver was
-//! loaded on a Vulkan machine. Exit status 1 when over budget.
+//! loaded on a Vulkan machine, and reports idle wakeups. Exit status 1 when
+//! over budget.
 //!
 //! Budgets (override through the environment): `RSS_MAX_KIB`,
 //! `ANON_MAX_KIB`, `THREADS_MAX`, `CPU_MAX_PCT`. `SETTLE_SECS` (default 180)
@@ -196,9 +197,16 @@ fn run(args: &[String]) -> Result<bool> {
     let threads = std::fs::read_dir(format!("/proc/{pid}/task")).map(|d| d.count()).unwrap_or(0);
     let maps = std::fs::read_to_string(format!("/proc/{pid}/maps")).unwrap_or_default();
     let gl = maps.lines().filter(|l| l.contains("libgallium") || l.contains("_dri.so")).count();
+    let w0 = wakeups(pid);
     let t0 = proc::cpu_ticks(pid).unwrap_or(0);
     std::thread::sleep(Duration::from_secs(cpu_secs));
     let t1 = proc::cpu_ticks(pid).unwrap_or(t0);
+    let w1 = wakeups(pid);
+    if !matches!(session.children.last_mut().expect("just pushed").try_wait(), Ok(None)) {
+        println!("shell exited while measuring:");
+        println!("{}", proc::tail(&shell_log, LOG_TAIL));
+        return Ok(false);
+    }
     let hz = rustix::param::clock_ticks_per_second() as f64;
     let cpu = format!("{:.2}", t1.saturating_sub(t0) as f64 * PERCENT / hz / cpu_secs.max(1) as f64);
 
@@ -207,6 +215,7 @@ fn run(args: &[String]) -> Result<bool> {
     ok &= check("anon_kib", &anon, &anon_max);
     ok &= check("threads", &threads.to_string(), &threads_max);
     ok &= check("idle_cpu_pct", &cpu, &cpu_max);
+    println!("     wakeups_per_s {:.1}", w1.saturating_sub(w0) as f64 / cpu_secs.max(1) as f64);
     if maps.contains("libvulkan") && gl > 0 {
         println!("FAIL a Vulkan renderer also loaded the OpenGL driver ({gl} mappings)");
         ok = false;
@@ -238,16 +247,29 @@ fn rollup_kib(rollup: &str, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Prints one budget line; false when `value` is over `max`.
+/// Prints one budget line; false when `value` is over `max` or wasn't read.
 fn check(name: &str, value: &str, max: &str) -> bool {
-    let num = |s: &str| s.parse::<f64>().unwrap_or(0.0);
-    if num(value) > num(max) {
-        println!("FAIL {name} {value} > {max}");
-        false
-    } else {
+    let within = matches!((value.parse::<f64>(), max.parse::<f64>()), (Ok(v), Ok(m)) if v <= m);
+    if within {
         println!("ok   {name} {value} (budget {max})");
-        true
+    } else {
+        println!("FAIL {name} {value:?} (budget {max})");
     }
+    within
+}
+
+/// How often the threads of `pid` have gone to sleep and woken so far.
+fn wakeups(pid: i32) -> u64 {
+    std::fs::read_dir(format!("/proc/{pid}/task"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|t| voluntary_switches(&std::fs::read_to_string(t.path().join("status")).ok()?))
+        .sum()
+}
+
+fn voluntary_switches(status: &str) -> Option<u64> {
+    status.lines().find_map(|l| l.strip_prefix("voluntary_ctxt_switches:"))?.trim().parse().ok()
 }
 
 /// Thread names with trailing digits stripped, counted, most frequent first.
@@ -283,6 +305,13 @@ mod tests {
         assert!(check("idle_cpu_pct", "0.12", "0.5"));
         assert!(!check("threads", "33", "32"));
         assert!(check("threads", "32", "32"));
+        assert!(!check("rss_kib", "", "65536"), "a failed reading isn't within budget");
+    }
+
+    #[test]
+    fn reads_voluntary_switches() {
+        assert_eq!(voluntary_switches("Threads:\t3\nvoluntary_ctxt_switches:\t42\nnonvoluntary_ctxt_switches:\t7\n"), Some(42));
+        assert_eq!(voluntary_switches("nonvoluntary_ctxt_switches:\t7\n"), None);
     }
 
     #[test]
