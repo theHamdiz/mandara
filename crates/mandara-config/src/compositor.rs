@@ -3156,18 +3156,39 @@ pub fn emit(target: Target, cfg: &ManagedConfig) -> Emitted {
 /// a module name `a.b` is the file `a/b.lua` next to the config, and a
 /// module path `./a.d/b` is completed by [`lua_file`]).
 pub(crate) fn include_path(target: Target, line: &str) -> Option<String> {
+    include_load(target, line).map(|(path, _)| path)
+}
+
+/// How Hyprland's Lua config loads an include's file, which decides the
+/// files tried for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Load {
+    /// Exactly the file named: `source =`, `dofile`, and every other
+    /// compositor's includes.
+    File,
+    /// `require` of a path as written (`./a`, `/a`, `~/a` or `a.lua`): the
+    /// path, then with `.lua`, then the path's own `init.lua`.
+    Require,
+    /// `require` of a module name `a.b`, rewritten to `a/b.lua` by
+    /// [`include_load`]: that file, then `a/b/init.lua`.
+    Module,
+}
+
+/// [`include_path`], with how the file is loaded.
+fn include_load(target: Target, line: &str) -> Option<(String, Load)> {
     let line = line.trim();
+    let file = |path: String| (path, Load::File);
     match target {
         Target::Niri => {
             let rest = line.strip_prefix("include")?.trim_start();
             // `include "x"` / `include optional=true "x"`: the last string.
             let end = rest.rfind('"')?;
             let start = rest[..end].rfind('"')?;
-            Some(
+            Some(file(
                 rest[start + 1..end]
                     .replace("\\\\", "\\")
                     .replace("\\\"", "\""),
-            )
+            ))
         }
         Target::Mango | Target::Hyprland
             if target == Target::Mango
@@ -3178,7 +3199,7 @@ pub(crate) fn include_path(target: Target, line: &str) -> Option<String> {
             line.strip_prefix("source_optional")
                 .or_else(|| line.strip_prefix("source"))
                 .and_then(|r| r.trim_start().strip_prefix('='))
-                .map(|p| p.trim().to_string())
+                .map(|p| file(p.trim().to_string()))
         }
         // Umbriel's includes are TOML arrays, read whole-file by
         // [`includes_in`].
@@ -3196,7 +3217,8 @@ pub(crate) fn include_path(target: Target, line: &str) -> Option<String> {
             .strip_prefix("include")
             .filter(|r| r.starts_with(char::is_whitespace))
             .map(|r| r.trim().to_string())
-            .filter(|r| !r.is_empty()),
+            .filter(|r| !r.is_empty())
+            .map(file),
         Target::Hyprland => {
             let (call, at) = ["require", "dofile"]
                 .iter()
@@ -3215,10 +3237,10 @@ pub(crate) fn include_path(target: Target, line: &str) -> Option<String> {
             }
             let lit = &rest[quote + 1..lit_end];
             let explicit = lit.starts_with(['/', '~', '.']) || lit.ends_with(".lua");
-            Some(if call == "require" && !explicit {
-                format!("{}.lua", lit.replace('.', "/"))
-            } else {
-                lit.to_string()
+            Some(match (call, explicit) {
+                ("require", false) => (format!("{}.lua", lit.replace('.', "/")), Load::Module),
+                ("require", true) => (lit.to_string(), Load::Require),
+                _ => file(lit.to_string()),
             })
         }
     }
@@ -3234,11 +3256,11 @@ pub(crate) fn includes_in(target: Target, text: &str) -> Vec<String> {
     }
     include_specs(target, text)
         .into_iter()
-        .map(|(path, _)| path)
+        .map(|(path, _, _)| path)
         .collect()
 }
 
-fn include_specs(target: Target, text: &str) -> Vec<(String, bool)> {
+fn include_specs(target: Target, text: &str) -> Vec<(String, bool, Load)> {
     if target == Target::Niri {
         return kdl::KdlDocument::parse_v1(text)
             .map(|document| {
@@ -3246,7 +3268,7 @@ fn include_specs(target: Target, text: &str) -> Vec<(String, bool)> {
                     .nodes()
                     .iter()
                     .filter_map(niri_include)
-                    .map(|(path, optional)| (path.to_owned(), optional))
+                    .map(|(path, optional)| (path.to_owned(), optional, Load::File))
                     .collect()
             })
             .unwrap_or_default();
@@ -3274,7 +3296,7 @@ fn include_specs(target: Target, text: &str) -> Vec<(String, bool)> {
                     paths
                         .iter()
                         .filter_map(toml::Value::as_str)
-                        .map(|path| (path.to_owned(), optional)),
+                        .map(|path| (path.to_owned(), optional, Load::File)),
                 );
             }
         }
@@ -3286,11 +3308,11 @@ fn include_specs(target: Target, text: &str) -> Vec<(String, bool)> {
             !line.starts_with(['#', '/']) && !line.starts_with("--")
         })
         .filter_map(|line| {
-            include_path(target, line).map(|path| {
+            include_load(target, line).map(|(path, load)| {
                 let optional = target == Target::Mango
                     && line.trim_start().starts_with("source_optional")
                     || target == Target::Hyprland && line.trim_start().starts_with("pcall(");
-                (path, optional)
+                (path, optional, load)
             })
         })
         .collect()
@@ -3312,7 +3334,7 @@ pub(crate) fn niri_include(node: &kdl::KdlNode) -> Option<(&str, bool)> {
 pub fn umbriel_includes(text: &str) -> Vec<String> {
     include_specs(Target::Umbriel, text)
         .into_iter()
-        .map(|(path, _)| expand_env(&path))
+        .map(|(path, _, _)| expand_env(&path))
         .collect()
 }
 
@@ -3357,18 +3379,23 @@ pub(crate) fn resolve_include(base: &Path, raw: &str) -> PathBuf {
     }
 }
 
-/// The file Hyprland's `require` loads for `path`, resolved from `raw`: as
-/// written, then with `.lua` unless it has it, then its `init.lua`.
-fn lua_file(raw: &str, path: &Path) -> Option<PathBuf> {
+/// The file Hyprland loads for the include resolved to `path`, by how it is
+/// loaded: exactly `path`, or, for `require`, as written, then with `.lua`
+/// unless it has it, then its folder's `init.lua`.
+fn lua_file(load: Load, path: &Path) -> Option<PathBuf> {
+    if load == Load::File {
+        return path.is_file().then(|| path.to_path_buf());
+    }
     let mut with_extension = path.as_os_str().to_owned();
     if path.extension().is_none_or(|ext| ext != "lua") {
         with_extension.push(".lua");
     }
-    // A module name `a.b` is already `a/b.lua` here; its folder is `a/b`.
-    let folder = if raw.starts_with(['/', '~', '.']) {
-        path.to_path_buf()
-    } else {
+    // A module name `a.b` is already `a/b.lua` here, and its folder is
+    // `a/b`; a path as written is its own folder, `./x.lua` and `x.lua` too.
+    let folder = if load == Load::Module {
         path.with_extension("")
+    } else {
+        path.to_path_buf()
     };
     [path.to_path_buf(), with_extension.into(), folder.join("init.lua")]
         .into_iter()
@@ -3394,14 +3421,19 @@ pub(crate) fn included_files(target: Target, file: &Path, text: &str) -> Vec<Pat
         return crate::keybinds::mango_includes(file, text, &IncludeEnvironment::default())
             .unwrap_or_default();
     }
+    if target == Target::Hyprland {
+        return include_specs(target, text)
+            .into_iter()
+            .map(|(raw, _, load)| {
+                let path = resolve_include(file, &raw);
+                lua_file(load, &path).unwrap_or(path)
+            })
+            .collect();
+    }
     includes_in(target, text)
         .into_iter()
         .flat_map(|raw| match target {
             Target::Sway => sway_include_files(file, &raw),
-            Target::Hyprland => {
-                let path = resolve_include(file, &raw);
-                vec![lua_file(&raw, &path).unwrap_or(path)]
-            }
             _ => vec![resolve_include(file, &raw)],
         })
         .collect()
@@ -3424,7 +3456,7 @@ pub(crate) fn included_files_bounded_in(
         return Ok(files);
     }
     let mut files = Vec::new();
-    for (raw, optional) in include_specs(target, text) {
+    for (raw, optional, load) in include_specs(target, text) {
         if target == Target::Sway {
             files.extend(sway_include_files_bounded_in(
                 file,
@@ -3439,7 +3471,7 @@ pub(crate) fn included_files_bounded_in(
                 .expand(raw.trim())
                 .and_then(|raw| environment.resolve(file, &raw))
                 .ok()
-                .and_then(|path| lua_file(raw.trim(), &path));
+                .and_then(|path| lua_file(load, &path));
             // One missing file (or a glob) must not stop setup.
             let Some(path) = found else {
                 if !optional {
@@ -6814,6 +6846,35 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         assert_eq!(scan.sources.iter().map(|s| s.bindings.len()).sum::<usize>(), all.len());
         let nested = d.join("config.d/50-g.lua");
         assert!(crate::conflicts::config_files_from(Target::Hyprland, &main).contains(&nested));
+    }
+
+    /// A `require` written as a file (`x.lua`) falls back to that path's own
+    /// `init.lua`; only a module name (`m`) uses its dotted folder. `dofile`
+    /// loads exactly the file it names.
+    #[test]
+    fn hyprland_include_fallbacks_follow_the_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let bind = |key: &str| format!("hl.bind(\"SUPER + {key}\", hl.dsp.exec_cmd(\"kitty\"))\n");
+        for (folder, key) in [("x.lua", "H"), ("x", "X"), ("m", "M")] {
+            std::fs::create_dir_all(d.join(folder)).unwrap();
+            std::fs::write(d.join(folder).join("init.lua"), bind(key)).unwrap();
+        }
+        // `dofile` doesn't add `.lua`: `./keys` is missing, `keys.lua` is not loaded.
+        std::fs::write(d.join("keys.lua"), bind("K")).unwrap();
+        std::fs::write(d.join("exact.lua"), bind("E")).unwrap();
+        let main = d.join("hyprland.lua");
+        std::fs::write(
+            &main,
+            "require(\"x.lua\")\nrequire(\"m\")\npcall(dofile, \"./keys\")\ndofile(\"./exact.lua\")\n",
+        )
+        .unwrap();
+        let chords = existing_chords_checked(Target::Hyprland, &main).unwrap();
+        assert_eq!(chords.into_iter().collect::<Vec<_>>(), ["super+e", "super+h", "super+m"]);
+        let files = crate::conflicts::config_files_from(Target::Hyprland, &main);
+        assert!(files.contains(&d.join("x.lua/init.lua")), "{files:?}");
+        assert!(!files.contains(&d.join("x/init.lua")), "{files:?}");
+        assert!(!files.contains(&d.join("keys.lua")), "{files:?}");
     }
 
     /// What sway 1.12 loaded for each line (`sway --validate --verbose`,
