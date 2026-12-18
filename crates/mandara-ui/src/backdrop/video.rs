@@ -433,6 +433,12 @@ impl Videos {
         }
     }
 
+    /// Starts `path` afresh: its failures are forgotten (its converted
+    /// copy is ready), and it opens again when next shown.
+    pub fn forget(&mut self, path: &Path) {
+        self.clips.remove(path);
+    }
+
     /// The earliest moment any clip needs the renderer again.
     pub fn next_wake(&self, now: Instant) -> Option<Duration> {
         self.clips.values().filter_map(|c| c.wake).min().map(|t| t.saturating_duration_since(now))

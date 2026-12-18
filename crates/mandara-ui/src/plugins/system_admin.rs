@@ -551,6 +551,25 @@ fn register_apps(r: &mut PluginRegistry) {
     );
     r.command(
         CORE,
+        CommandSpec::new("apps skwir", tk("Switch Mandara's own copy of skwir, its Files app, on or off: on, Mandara installs and updates it in your home folder; off, it stops checking (an installed copy stays until you remove it)"), |a, cx| {
+            let current = config(cx).read(cx).get().apps.skwir;
+            let on = match a.get(0) {
+                None => current,
+                Some("on" | "true" | "1") => true,
+                Some("off" | "false" | "0") => false,
+                Some("toggle") => !current,
+                Some(_) => return Err(t("Expected on, off or toggle").to_string()),
+            };
+            if on != current {
+                update_config(cx, move |c| c.apps.skwir = on);
+            }
+            Ok(json!({ "skwir": on, "install": "mandara update skwir apply", "remove": "mandara update skwir remove" }))
+        })
+        .arg(ArgSpec::optional("state", ArgKind::Enum, tk("on / off")).choices(&["on", "off", "toggle"]))
+        .example("apps skwir off"),
+    );
+    r.command(
+        CORE,
         CommandSpec::new("apps preferred", tk("The terminal, file manager and browser Mandara launches"), |_, cx| {
             let a = config(cx).read(cx).get().apps.clone();
             Ok(json!({ "terminal": a.terminal_command(), "file_manager": a.file_manager_command(), "browser": a.browser_command() }))

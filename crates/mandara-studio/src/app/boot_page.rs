@@ -14,25 +14,29 @@
 //!
 //! Applying always opens the plan first (every file and command), then
 //! asks for administrator approval; the root side backs everything up and
-//! checks with the tools' own checkers (`mandara_services::boot`).
-//! Downloads, detection, decoding and applying run off the UI thread;
-//! everything this page holds is dropped when you leave it.
+//! checks with the tools' own checkers. All of that, detection, downloads
+//! and every picture are the `mandara-boot-look` companion's
+//! (`mandara_services::boot::client`), one short-lived process per
+//! request: Studio holds only the pictures it shows, at the size it shows
+//! them, and drops everything when you leave the page. Without the
+//! companion the page offers to install it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, anchored, deferred, div, img, point, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, AppContext as _, ClickEvent, Context, Entity, FontWeight, Global, InteractiveElement, IntoElement, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, anchored, deferred, div, img, point, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::boot::catalog::{self, BootTheme, Variant};
 use mandara_services::boot::detect::{Detection, Firmware, Loader};
-use mandara_services::boot::helper::{Outcome, Record};
-use mandara_services::boot::image::{self, Options, Position, Spinner};
-use mandara_services::boot::plan::{self, Approved, LimineStyle, Plan, Request, SplashChoice, Staged, Step};
+use mandara_services::boot::helper::{OpState, Outcome, Record};
+use mandara_services::boot::image::{Options, Position, Spinner};
+use mandara_services::boot::client;
+use mandara_services::boot::plan::{Approved, LimineStyle, Plan, Request, SplashChoice, Staged, Step};
 use mandara_services::boot::stage::{self, FromImage};
 use mandara_services::boot::theme::Kind;
 use mandara_theme::{Color, MandaraPalette};
@@ -41,7 +45,9 @@ use mandara_ui::icons::icon;
 use mandara_ui::plugins::boot_look::{DEFAULT_SCREEN, ID};
 
 use super::StudioView;
+use super::companion_card::CompanionCard;
 use super::compositor_page::{badge, button, chip, tip};
+use super::page_visit::PageVisit;
 use super::plugin_gate::Gate;
 use super::themes_page::section_head;
 use crate::tokens::*;
@@ -53,6 +59,10 @@ const LOOK_GRID: CardGrid = CardGrid { min_w: 210.0, max_w: 300.0, gap: SPACE_14
 const SCREEN_ASPECT: f32 = 9.0 / 16.0;
 /// Card previews are decoded at this size (device px).
 const PREVIEW_DECODE: (u32, u32) = (640, 360);
+/// Theme pictures drawn at once. Each is a companion of its own that may
+/// decode a picture of up to 256 MiB, so a gallery fills its cards two at
+/// a time rather than starting one process per card.
+const PREVIEW_JOBS: usize = 2;
 /// "Use my image" preview size (device px).
 const IMAGE_PREVIEW: (u32, u32) = (960, 540);
 /// GRUB / Limine menu resolutions offered.
@@ -117,23 +127,140 @@ struct Job {
 
 #[derive(Default)]
 struct ImageFlow {
+    /// The picture in use, once the companion drew it.
     path: Option<PathBuf>,
+    /// The picture being drawn (`true`: you just chose it), used only once
+    /// its newest drawing succeeds; a failure keeps the picture in use.
+    pending: Option<(PathBuf, bool)>,
     opts: Options,
-    /// The checked picture, shared with preview jobs.
-    source: Option<Arc<image::Source>>,
     preview: Option<Arc<RenderImage>>,
     /// Bumped on every change: older preview results are dropped.
     generation: u64,
+    /// Stops the companion drawing the preview in flight once a newer one
+    /// is wanted, or the tab is left.
+    cancel: Option<Arc<AtomicBool>>,
     busy: bool,
     error: Option<String>,
+}
+
+/// What became of a finished drawing of the image.
+enum Drawn {
+    /// It is the preview now: the one it replaced, and the picture to
+    /// remember for next time (one you just chose).
+    Used { old: Option<Arc<RenderImage>>, remember: Option<PathBuf> },
+    /// A newer drawing (or leaving the tab) replaced it: dropped.
+    Stale(Option<Arc<RenderImage>>),
+    /// It failed: the picture in use stays, with the error.
+    Failed,
+}
+
+impl ImageFlow {
+    /// Starts drawing `path` with the current options. A newer drawing
+    /// replaces the one in flight, whose companion stops.
+    fn begin(&mut self, path: PathBuf, picked: bool) -> (u64, Arc<AtomicBool>) {
+        self.generation += 1;
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Some(older) = self.cancel.replace(cancel.clone()) {
+            older.store(true, Ordering::Release);
+        }
+        self.pending = Some((path, picked));
+        (self.generation, cancel)
+    }
+
+    /// Whether another picture than the one in use is being drawn (one you
+    /// just chose): until it is drawn or fails, using "the picture in use"
+    /// would use the wrong one.
+    fn replacing(&self) -> bool {
+        self.pending.as_ref().is_some_and(|(pending, _)| self.path.as_ref() != Some(pending))
+    }
+
+    /// What a change of options draws again: the picture being drawn
+    /// first (still `picked` if you chose it), else the one in use.
+    fn redraw(&self) -> Option<(PathBuf, bool)> {
+        self.pending.clone().or_else(|| self.path.clone().map(|p| (p, false)))
+    }
+
+    /// The drawing started as `generation` finished.
+    fn finish(&mut self, generation: u64, drawn: Result<Arc<RenderImage>, String>) -> Drawn {
+        if self.generation != generation {
+            return Drawn::Stale(drawn.ok());
+        }
+        self.cancel = None;
+        let Some((path, picked)) = self.pending.take() else { return Drawn::Stale(drawn.ok()) };
+        match drawn {
+            Ok(preview) => {
+                self.path = Some(path.clone());
+                self.error = None;
+                Drawn::Used { old: self.preview.replace(preview), remember: picked.then_some(path) }
+            }
+            Err(e) => {
+                self.error = Some(e);
+                Drawn::Failed
+            }
+        }
+    }
+
+    /// Leaving the tab: the drawing in flight stops and nothing it hands
+    /// back lands. Returns the preview to drop.
+    fn release(&mut self) -> Option<Arc<RenderImage>> {
+        self.path = None;
+        self.pending = None;
+        self.generation += 1;
+        if let Some(cancel) = self.cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        self.preview.take()
+    }
 }
 
 enum DialogState {
     Planning,
     Review(Result<Plan, String>),
     Running,
+    /// Studio stopped waiting before it heard how operation `op` ended
+    /// (it still runs as root, or is waiting for approval): looked at
+    /// again until it is known, with what is known so far.
+    Finishing { op: String, message: String },
     Done(Outcome),
     Failed(String, Option<Plan>),
+}
+
+impl DialogState {
+    /// A change is under way: the dialog stays when the tab is left.
+    fn busy(&self) -> bool {
+        matches!(self, DialogState::Running | DialogState::Finishing { .. })
+    }
+}
+
+/// How often a change Studio stopped waiting for is looked at again.
+const FOLLOW_EVERY: Duration = Duration::from_secs(5);
+
+/// What [`follow_operation`] did.
+#[derive(Debug, PartialEq, Eq)]
+enum Followed {
+    /// The dialog no longer follows `op` (closed, or another change).
+    Stop,
+    /// Still under way: look again.
+    Keep,
+    /// Its outcome is known now.
+    Ended,
+}
+
+/// Brings the dialog up to date with what became of operation `op`.
+fn follow_operation(dialog: Option<&mut Dialog>, op: &str, state: OpState) -> Followed {
+    let Some(d) = dialog.filter(|d| matches!(&d.state, DialogState::Finishing { op: o, .. } if o == op)) else { return Followed::Stop };
+    d.state = match state {
+        OpState::Running => {
+            d.state = DialogState::Finishing { op: op.to_string(), message: client::unknown_message(&OpState::Running) };
+            return Followed::Keep;
+        }
+        OpState::Finished(o) if o.ok => DialogState::Done(o),
+        OpState::Finished(o) => DialogState::Failed(o.message, o.plan),
+        // Followed only once it ran: a note that is gone tells as little
+        // as one cut short.
+        OpState::Interrupted | OpState::NotStarted => DialogState::Failed(client::unknown_message(&OpState::Interrupted), None),
+    };
+    Followed::Ended
 }
 
 struct Dialog {
@@ -146,18 +273,33 @@ struct Dialog {
 
 #[derive(Default)]
 struct BootStudio {
+    /// This visit of the tab: replies started in an earlier one (before
+    /// it was left) never land.
+    visit: PageVisit,
     det: Option<Arc<Detection>>,
-    records: Vec<Record>,
+    /// The newest apply Restore undoes (the history itself stays in the
+    /// backup folder).
+    latest: Option<Record>,
     detecting: bool,
+    /// The machine changed while it was being looked at (a change just
+    /// finished): looked at again when that look ends.
+    detect_again: bool,
     sub: Sub,
     /// Staged theme folders `(kind, name)`.
     staged: HashSet<(Kind, String)>,
+    /// Bumped whenever a theme is added to `staged` by hand (a download
+    /// or a picture made): a reading of the stage started before then
+    /// adds to `staged` instead of replacing it.
+    staged_rev: u64,
     picked: HashMap<&'static str, usize>,
     jobs: HashMap<&'static str, Job>,
     errors: HashMap<String, String>,
     previews: HashMap<PreviewKey, Arc<RenderImage>>,
-    /// Pictures being decoded, with the generation each load started in.
+    /// Pictures waiting or being decoded, with the generation each load
+    /// started in.
     loading: HashMap<PreviewKey, u64>,
+    /// The companions drawing them, at most [`PREVIEW_JOBS`].
+    queue: PreviewQueue,
     /// Themes whose picture can't be read (an unreadable `/boot`, no
     /// image): not tried again until their files change or the tab is
     /// opened again.
@@ -169,8 +311,39 @@ struct BootStudio {
     menu_size: usize,
     limine_image: bool,
     dialog: Option<Dialog>,
+    /// The `mandara-boot-look` companion's card, and a fresh look at the
+    /// machine when it changes.
+    companion: Option<Entity<CompanionCard>>,
+    companion_watch: Option<gpui::Subscription>,
+    /// Why the last look at the machine failed (the companion is missing,
+    /// …): tried again when the companion changes.
+    failed: Option<String>,
 }
 impl Global for BootStudio {}
+
+impl BootStudio {
+    /// Whether a visit of the tab is open (it read the machine, is
+    /// reading it, or failed to).
+    fn open(&self) -> bool {
+        self.det.is_some() || self.detecting || self.failed.is_some()
+    }
+
+    /// `name` was just staged: listed at once.
+    fn list_staged(&mut self, kind: Kind, name: String) {
+        self.staged.insert((kind, name));
+        self.staged_rev += 1;
+    }
+
+    /// A reading of the stage, started when `staged_rev` was `rev`,
+    /// lands: what was staged since is kept.
+    fn land_staged(&mut self, read: HashSet<(Kind, String)>, rev: u64) {
+        if rev == self.staged_rev {
+            self.staged = read;
+        } else {
+            self.staged.extend(read);
+        }
+    }
+}
 
 fn st(cx: &mut gpui::App) -> &mut BootStudio {
     cx.default_global::<BootStudio>()
@@ -180,25 +353,51 @@ fn st(cx: &mut gpui::App) -> &mut BootStudio {
 /// Downloads keep going; their results land in the cache.
 pub(super) fn release(cx: &mut gpui::App) {
     let s = st(cx);
+    s.visit = PageVisit::default();
+    s.detecting = false;
+    s.detect_again = false;
     s.det = None;
-    s.records = Vec::new();
+    s.latest = None;
     s.staged = HashSet::new();
     s.loading = HashMap::new();
+    s.queue.cancel(|_| true);
     s.no_preview = HashSet::new();
     s.preview_gen += 1;
     s.errors = HashMap::new();
     let mut images: Vec<Arc<RenderImage>> = s.previews.drain().map(|(_, i)| i).collect();
     s.previews.shrink_to_fit();
-    images.extend(s.image.preview.take());
-    s.image.source = None;
-    s.image.generation += 1;
-    if !matches!(s.dialog.as_ref().map(|d| &d.state), Some(DialogState::Running)) {
+    images.extend(s.image.release());
+    s.failed = None;
+    s.companion = None;
+    s.companion_watch = None;
+    if !s.dialog.as_ref().is_some_and(|d| d.state.busy()) {
         s.dialog = None;
     }
     for i in images {
         cx.drop_image(i, None);
     }
     super::plugin_gate::release(cx);
+}
+
+/// Follows the companion's card once a check or a change finished
+/// (`availability`; `None` while it is still checking or changing, which
+/// changes nothing). Unusable: the page forgets what it read, says why and
+/// offers nothing that needs the companion. Usable again after that (or
+/// after any failed look): the machine is looked at once more.
+fn follow_companion(s: &mut BootStudio, availability: Option<Result<(), String>>) {
+    match availability {
+        None => {}
+        Some(Err(why)) => {
+            s.det = None;
+            s.latest = None;
+            s.failed = Some(why);
+            if !s.dialog.as_ref().is_some_and(|d| d.state.busy()) {
+                s.dialog = None;
+            }
+        }
+        Some(Ok(())) if s.failed.take().is_some() => s.det = None,
+        Some(Ok(())) => {}
+    }
 }
 
 fn rgb(c: Color) -> [u8; 3] {
@@ -282,6 +481,62 @@ fn preview_from(s: &BootStudio, source: PreviewSource, kind: Kind, name: &str) -
     mandara_services::boot::theme::on_system(det, kind, name).then(|| PreviewFrom::Installed(det.clone()))
 }
 
+/// Theme pictures waiting for the companion, and those it is drawing: at
+/// most [`PREVIEW_JOBS`] at once, the next one starting as one finishes.
+#[derive(Default)]
+struct PreviewQueue {
+    waiting: VecDeque<PreviewKey>,
+    running: Vec<Drawing>,
+    last_id: u64,
+}
+
+/// A picture the companion is drawing.
+struct Drawing {
+    id: u64,
+    key: PreviewKey,
+    cancel: Arc<AtomicBool>,
+}
+
+impl PreviewQueue {
+    fn push(&mut self, key: PreviewKey) {
+        self.waiting.push_back(key);
+    }
+
+    /// The next picture to draw (its job id, key and cancel flag) while
+    /// fewer than [`PREVIEW_JOBS`] are drawn. Waiting keys `wanted` no
+    /// longer wants are dropped on the way.
+    fn next(&mut self, wanted: impl Fn(&PreviewKey) -> bool) -> Option<(u64, PreviewKey, Arc<AtomicBool>)> {
+        if self.running.len() >= PREVIEW_JOBS {
+            return None;
+        }
+        while let Some(key) = self.waiting.pop_front() {
+            if !wanted(&key) {
+                continue;
+            }
+            self.last_id += 1;
+            let cancel = Arc::new(AtomicBool::new(false));
+            self.running.push(Drawing { id: self.last_id, key: key.clone(), cancel: cancel.clone() });
+            return Some((self.last_id, key, cancel));
+        }
+        None
+    }
+
+    /// Job `id` ended (drawn, failed or cancelled).
+    fn done(&mut self, id: u64) {
+        self.running.retain(|d| d.id != id);
+    }
+
+    /// Stops the pictures `which` picks: waiting ones are dropped, drawing
+    /// ones have their companion stopped at once. Those still count until
+    /// they ended, so the bound holds while they die.
+    fn cancel(&mut self, which: impl Fn(&PreviewKey) -> bool) {
+        self.waiting.retain(|k| !which(k));
+        for d in self.running.iter().filter(|d| which(&d.key)) {
+            d.cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
 /// Starts loading `key`: the generation to finish it with, `None` when it
 /// is loading already.
 fn begin_load(s: &mut BootStudio, key: &PreviewKey) -> Option<u64> {
@@ -318,66 +573,68 @@ fn forget_previews(s: &mut BootStudio, which: impl Fn(Kind, &str) -> bool) -> Ve
     s.preview_gen += 1;
     s.no_preview.retain(|(_, k, n)| !which(*k, n));
     s.loading.retain(|(_, k, n), _| !which(*k, n));
+    s.queue.cancel(|(_, k, n)| which(*k, n));
     let gone: Vec<PreviewKey> = s.previews.keys().filter(|(_, k, n)| which(*k, n)).cloned().collect();
     gone.into_iter().filter_map(|key| s.previews.remove(&key)).collect()
 }
 
-/// A theme picture decoded to fill a card (in a job).
-fn decode_preview(kind: Kind, dir: PathBuf) -> Option<Arc<RenderImage>> {
-    let pick = mandara_services::boot::theme::preview(kind, &dir)?;
-    let mut reader = ::image::ImageReader::open(&pick.file).ok()?.with_guessed_format().ok()?;
-    let mut limits = ::image::Limits::default();
-    limits.max_alloc = Some(256 << 20);
-    reader.limits(limits);
-    let picture = reader.decode().ok()?.into_rgba8();
-    let src = image::Source::Raster(picture);
+/// A theme's picture, drawn by the companion at the card's size (in a job).
+fn theme_picture(kind: Kind, dir: PathBuf, cancel: &AtomicBool) -> Option<Arc<RenderImage>> {
     let (w, h) = PREVIEW_DECODE;
-    let out = match pick.screen {
-        // A splash element sits on the dark screen it is drawn on.
-        false => {
-            let mut canvas = ::image::RgbaImage::from_pixel(w, h, ::image::Rgba([0, 0, 0, u8::MAX]));
-            let frame = src.fit(w as f32 * 0.6, h as f32 * 0.6);
-            ::image::imageops::overlay(&mut canvas, &frame, (i64::from(w) - i64::from(frame.width())) / 2, (i64::from(h) - i64::from(frame.height())) / 2);
-            canvas
-        }
-        true => src.cover(w, h),
-    };
-    drop(src);
-    Some(mandara_ui::backdrop::widgets::render_image(out))
+    let picture = client::theme_preview(kind, &dir, w, h, Some(cancel)).ok()??;
+    Some(mandara_ui::backdrop::widgets::render_image(picture))
 }
 
 impl StudioView {
     fn boot_detect(&mut self, cx: &mut Context<Self>) {
-        if st(cx).detecting {
+        let s = st(cx);
+        if s.detecting {
+            s.detect_again = true;
             return;
         }
-        st(cx).detecting = true;
-        let reload_image = st(cx).image.source.is_none();
+        s.detecting = true;
+        let visit = s.visit.clone();
+        let reload_image = s.image.path.is_none() && s.image.pending.is_none();
+        let rev = s.staged_rev;
         let task = cx.background_executor().spawn(async move {
-            let det = mandara_services::boot::detect::detect_now();
-            let records = mandara_services::boot::helper::records(&mandara_services::boot::Sys::real());
-            // The picture used last time, ready again.
-            let last = reload_image.then(|| stage::last_image(&stage::Env::current())).flatten().and_then(|p| image::load(&p).ok().map(|src| (p, src)));
-            (det, records, read_staged(), last)
+            let status = client::status();
+            // The picture used last time, offered again.
+            let last = reload_image.then(|| stage::last_image(&stage::Env::current())).flatten();
+            (status, read_staged(), last)
         });
         cx.spawn(async move |this, cx| {
-            let (det, records, staged, last) = task.await;
+            let (status, staged, last) = task.await;
             let _ = this.update(cx, |this, cx| {
                 let s = st(cx);
+                // The tab was left meanwhile: nothing lands, nothing starts.
+                if !s.visit.accepts(&visit) {
+                    return;
+                }
                 s.detecting = false;
+                if std::mem::take(&mut s.detect_again) {
+                    this.boot_detect(cx);
+                    return;
+                }
+                let (det, latest) = match status {
+                    Ok(found) => found,
+                    Err(e) => {
+                        s.failed = Some(e);
+                        cx.notify();
+                        return;
+                    }
+                };
+                s.failed = None;
                 s.det = Some(Arc::new(det));
-                s.records = records;
-                s.staged = staged;
+                s.latest = latest;
+                s.land_staged(staged, rev);
                 for i in forget_previews(st(cx), |_, _| true) {
                     cx.drop_image(i, None);
                 }
-                let s = st(cx);
-                if let Some((path, src)) = last
-                    && s.image.source.is_none()
+                if let Some(path) = last
+                    && st(cx).image.path.is_none()
+                    && st(cx).image.pending.is_none()
                 {
-                    s.image.path = Some(path);
-                    s.image.source = Some(Arc::new(src));
-                    this.boot_image_preview(cx);
+                    this.boot_image_load(path, false, cx);
                 }
                 cx.notify();
             });
@@ -393,22 +650,46 @@ impl StudioView {
         if st(cx).no_preview.contains(&key) {
             return None;
         }
-        let from = preview_from(st(cx), source, kind, name)?;
-        let generation = begin_load(st(cx), &key)?;
-        let name = name.to_string();
-        let task = cx.background_executor().spawn(async move { decode_preview(kind, from.dir(kind, &name)?) });
-        cx.spawn(async move |this, cx| {
-            let image = task.await;
-            let _ = this.update(cx, |_, cx| {
-                // Left the tab or forgotten meanwhile: dropped, never cached.
-                if let Some(stale) = finish_load(st(cx), key, generation, image) {
-                    cx.drop_image(stale, None);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        preview_from(st(cx), source, kind, name)?;
+        begin_load(st(cx), &key)?;
+        st(cx).queue.push(key);
+        Self::boot_preview_pump(cx);
         None
+    }
+
+    /// Starts the next theme pictures while fewer than [`PREVIEW_JOBS`]
+    /// are drawn.
+    fn boot_preview_pump(cx: &mut Context<Self>) {
+        loop {
+            let s = st(cx);
+            let loading = &s.loading;
+            let Some((id, key, cancel)) = s.queue.next(|k| loading.contains_key(k)) else { return };
+            let generation = s.loading.get(&key).copied().unwrap_or_default();
+            let Some(from) = preview_from(s, key.0, key.1, &key.2) else {
+                // Nowhere to read it from any more.
+                s.queue.done(id);
+                s.loading.remove(&key);
+                continue;
+            };
+            let (kind, name) = (key.1, key.2.clone());
+            let task = cx.background_executor().spawn(async move { theme_picture(kind, from.dir(kind, &name)?, &cancel) });
+            cx.spawn(async move |this, cx| {
+                let image = task.await;
+                cx.update(|cx| {
+                    let s = st(cx);
+                    s.queue.done(id);
+                    // Left the tab or forgotten meanwhile: dropped, never cached.
+                    if let Some(stale) = finish_load(s, key, generation, image) {
+                        cx.drop_image(stale, None);
+                    }
+                });
+                let _ = this.update(cx, |_, cx| {
+                    Self::boot_preview_pump(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     fn boot_download(&mut self, theme: &'static BootTheme, variant: &'static Variant, cx: &mut Context<Self>) {
@@ -422,7 +703,8 @@ impl StudioView {
         s.errors.remove(name);
         s.jobs.insert(name, Job { progress: progress.clone(), cancel: cancel.clone() });
         let (watched, finished) = (cancel.clone(), cancel.clone());
-        let task = cx.background_executor().spawn(async move { stage::stage_catalog(theme, variant, &stage::Env::current(), &|f| progress.store((f * PERMILLE) as u32, Ordering::Relaxed), &cancel) });
+        let visit = s.visit.clone();
+        let task = cx.background_executor().spawn(async move { client::stage_catalog(theme.id, variant.id, &|f| progress.store((f * PERMILLE) as u32, Ordering::Relaxed), &cancel) });
         cx.spawn(async move |this, cx| {
             let started = Instant::now();
             loop {
@@ -459,13 +741,30 @@ impl StudioView {
                 if ours {
                     s.jobs.remove(name);
                 }
+                // Left meanwhile: no error lands in a later visit, but a
+                // theme now staged is listed in the one open now (which may
+                // have read the stage before it was there).
+                if !s.visit.accepts(&visit) {
+                    if let Ok(staged) = result {
+                        let kind = theme.kind;
+                        for old in forget_previews(s, |k, n| k == kind && n == staged.name) {
+                            cx.drop_image(old, None);
+                        }
+                        let s = st(cx);
+                        if s.open() {
+                            s.list_staged(kind, staged.name);
+                        }
+                    }
+                    cx.notify();
+                    return;
+                }
                 match result {
                     Ok(staged) => {
                         let kind = theme.kind;
                         for old in forget_previews(s, |k, n| k == kind && n == staged.name) {
                             cx.drop_image(old, None);
                         }
-                        st(cx).staged.insert((kind, staged.name));
+                        st(cx).list_staged(kind, staged.name);
                     }
                     Err(e) if ours => {
                         s.errors.insert(name.to_string(), e);
@@ -482,10 +781,7 @@ impl StudioView {
     /// Opens the plan dialog for `request` (planned off the UI thread).
     fn boot_review(&mut self, title: String, request: Request, cx: &mut Context<Self>) {
         st(cx).dialog = Some(Dialog { title, request: Some(request.clone()), restore: None, state: DialogState::Planning });
-        let task = cx.background_executor().spawn(async move {
-            let det = mandara_services::boot::detect::detect_now();
-            plan::build(&det, &request, None)
-        });
+        let task = cx.background_executor().spawn(async move { client::plan(&request).map(|(_, plan)| plan) });
         cx.spawn(async move |this, cx| {
             let plan = task.await;
             let _ = this.update(cx, |_, cx| {
@@ -509,36 +805,53 @@ impl StudioView {
     /// Runs the reviewed request (or restore) with administrator approval.
     fn boot_run(&mut self, cx: &mut Context<Self>) {
         let Some(d) = st(cx).dialog.as_mut() else { return };
-        let job: Box<dyn FnOnce() -> Result<Outcome, String> + Send> = match (&d.request, &d.restore, &d.state) {
+        let job: Box<dyn FnOnce() -> Result<client::Ran, String> + Send> = match (&d.request, &d.restore, &d.state) {
             (Some(req), _, DialogState::Review(Ok(plan)) | DialogState::Failed(_, Some(plan))) => {
                 let approved = Approved { request: req.clone(), digest: plan.digest() };
-                Box::new(move || {
-                    let env = stage::Env::current();
-                    let path = stage::write_request(&env, &approved)?;
-                    let out = stage::run_admin(&["apply", &path.display().to_string()]);
-                    let _ = std::fs::remove_file(&path);
-                    out
-                })
+                Box::new(move || client::apply(&approved))
             }
             (None, Some(record), _) => {
                 let id = record.id.clone();
-                Box::new(move || stage::run_admin(&["restore", &id]))
+                Box::new(move || client::restore(&id))
             }
             _ => return,
         };
         d.state = DialogState::Running;
-        let task = cx.background_executor().spawn(async move { job() });
+        let task = cx.background_executor().spawn(async move {
+            let ran = job();
+            // Stopped waiting: what became of it so far.
+            let state = match &ran {
+                Ok(client::Ran::Unknown { op }) => Some(client::operation(op)),
+                _ => None,
+            };
+            (ran, state)
+        });
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let (result, state) = task.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(d) = st(cx).dialog.as_mut() {
                     d.state = match result {
-                        Ok(o) if o.ok => DialogState::Done(o),
-                        Ok(o) => DialogState::Failed(o.message, o.plan),
+                        Ok(client::Ran::Finished(o)) if o.ok => DialogState::Done(o),
+                        Ok(client::Ran::Finished(o)) => DialogState::Failed(o.message, o.plan),
+                        Ok(client::Ran::Unknown { op }) => DialogState::Finishing { op, message: String::new() },
                         Err(e) => DialogState::Failed(e, None),
                     };
                 }
-                this.boot_detect(cx);
+                if let Some(state) = state
+                    && let Some(DialogState::Finishing { op, .. }) = st(cx).dialog.as_ref().map(|d| &d.state)
+                {
+                    let op = op.clone();
+                    if follow_operation(st(cx).dialog.as_mut(), &op, state) == Followed::Keep {
+                        this.boot_follow(op, cx);
+                        cx.notify();
+                        return;
+                    }
+                }
+                // Looked at again only by a tab that is open (one opened
+                // later looks for itself).
+                if st(cx).companion.is_some() {
+                    this.boot_detect(cx);
+                }
                 cx.notify();
             });
         })
@@ -546,19 +859,54 @@ impl StudioView {
         cx.notify();
     }
 
+    /// Looks at operation `op` again every [`FOLLOW_EVERY`] (a small file
+    /// read, off the UI thread) while the dialog follows it; once it
+    /// ended, the machine is looked at again.
+    fn boot_follow(&mut self, op: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(FOLLOW_EVERY).await;
+                let state = cx.background_executor().spawn({
+                    let op = op.clone();
+                    async move { client::operation(&op) }
+                }).await;
+                let followed = this.update(cx, |this, cx| {
+                    let followed = follow_operation(st(cx).dialog.as_mut(), &op, state);
+                    if followed == Followed::Ended && st(cx).companion.is_some() {
+                        this.boot_detect(cx);
+                    }
+                    cx.notify();
+                    followed
+                });
+                if !matches!(followed, Ok(Followed::Keep)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Themes → Boot.
     pub(super) fn boot_tab(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
         if !cfg.plugins.opted_in(ID) {
             return self.plugin_gate(ID, &GATE, p, window, cx);
         }
-        if st(cx).det.is_none() {
+        if st(cx).det.is_none() && st(cx).failed.is_none() {
             self.boot_detect(cx);
         }
         let display = mandara_ui::fonts::fonts(cx).display.clone();
         let det = st(cx).det.clone();
         let head = section_head(t("Boot look"), t("The boot menu and the splash before your desktop: themes from their authors or your own image. Every change shows its plan first, is backed up and can be restored."), Vec::new(), display.clone(), p);
+        // The companion's card leads while it needs attention (missing,
+        // outdated, a request failed), and closes the page once settled.
+        let companion = self.boot_companion(cx);
+        let failed = st(cx).failed.clone();
+        let lead = failed.is_some() || !companion.read(cx).settled();
+        let card = div().row().flex_col().gap(px(SPACE_8_PX)).child(companion).children(failed.map(|e| div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(e))));
+        let (first, last) = if lead { (Some(card), None) } else { (None, Some(card)) };
         let Some(det) = det else {
-            return div().row().flex_col().gap(px(SPACE_14_PX)).child(head).child(div().p(px(SPACE_16_PX)).text_size(px(TEXT_13_PX)).text_color(p.on_surface_variant.hsla()).child(t("Looking at how this machine boots…"))).into_any_element();
+            let looking = st(cx).detecting.then(|| div().p(px(SPACE_16_PX)).text_size(px(TEXT_13_PX)).text_color(p.on_surface_variant.hsla()).child(t("Looking at how this machine boots…")));
+            return div().row().flex_col().gap(px(SPACE_14_PX)).child(head).children(first).children(looking).children(last).into_any_element();
         };
         let status = self.boot_status(&det, p, cx);
         let sub = st(cx).sub;
@@ -594,7 +942,25 @@ impl StudioView {
         if dialog.is_some() {
             self.page_dialog = Some(self.page_dialog_scope.clone());
         }
-        div().row().flex_col().gap(px(PAGE_SECTION_GAP_PX)).child(head).child(status).child(tabs).child(image).child(body).children(dialog).into_any_element()
+        div().row().flex_col().gap(px(PAGE_SECTION_GAP_PX)).child(head).children(first).child(status).child(tabs).child(image).child(body).children(last).children(dialog).into_any_element()
+    }
+
+    /// The `mandara-boot-look` companion's card, made on first use; the
+    /// machine is looked at again whenever it changes.
+    fn boot_companion(&mut self, cx: &mut Context<Self>) -> Entity<CompanionCard> {
+        if let Some(card) = st(cx).companion.clone() {
+            return card;
+        }
+        let card = cx.new(|cx| CompanionCard::new(&mandara_services::self_update::companions::BOOT_LOOK, t("Detection, theme downloads, your image and every change to how this machine boots are handled by mandara-boot-look, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.").into(), cx));
+        let watch = cx.observe(&card, |_, card, cx| {
+            let availability = card.read(cx).availability();
+            follow_companion(st(cx), availability);
+            cx.notify();
+        });
+        let s = st(cx);
+        s.companion = Some(card.clone());
+        s.companion_watch = Some(watch);
+        card
     }
 
     /// "Your boot": the bootloader, firmware, splash and Restore.
@@ -629,7 +995,7 @@ impl StudioView {
             }
             None => t("No Plymouth").to_string(),
         };
-        let latest = st(cx).records.iter().find(|r| r.state == mandara_services::boot::helper::State::Applied).cloned();
+        let latest = st(cx).latest.clone();
         let restore = latest.map(|r| {
             let label = tf("Restore before {what}", &[("what", &r.what)]);
             button("boot-restore", "undo", label, false, p).tab_index(0).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.boot_restore_review(r.clone(), cx)))
@@ -991,7 +1357,7 @@ impl StudioView {
         let fit = super::grid::fit(self.page.column_w, LOOK_GRID);
         let with_image = st(cx).limine_image;
         let wallpaper = stage::Env::current().wallpaper();
-        let has_image = st(cx).image.source.is_some() || wallpaper.is_file();
+        let has_image = st(cx).image.path.is_some() || wallpaper.is_file();
         let toggle = chip("boot-limine-image", t("With my image as the wallpaper"), with_image && has_image, p).tab_index(0).when(!has_image, |el| el.opacity(ALPHA_45)).tooltip(tip(if has_image { t("Uses the picture made with Use my image") } else { t("Make one with Use my image first") }, p)).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
             if has_image {
                 let s = st(cx);
@@ -1056,22 +1422,35 @@ impl StudioView {
 
     /// Re-renders the "Use my image" preview off the UI thread.
     fn boot_image_preview(&mut self, cx: &mut Context<Self>) {
+        if let Some((path, picked)) = st(cx).image.redraw() {
+            self.boot_image_load(path, picked, cx);
+        }
+    }
+
+    /// Has the companion draw `path` as the splash; the picture is used
+    /// once it could be drawn (`picked`: you just chose it, so it is also
+    /// remembered for next time).
+    fn boot_image_load(&mut self, path: PathBuf, picked: bool, cx: &mut Context<Self>) {
         let s = st(cx);
-        s.image.generation += 1;
-        let generation = s.image.generation;
-        let Some(src) = s.image.source.clone() else { return };
         let opts = s.image.opts.clone();
-        let task = cx.background_executor().spawn(async move { mandara_ui::backdrop::widgets::render_image(image::preview(&src, &opts, IMAGE_PREVIEW)) });
+        let (w, h) = IMAGE_PREVIEW;
+        let (generation, cancel) = s.image.begin(path.clone(), picked);
+        let task = cx.background_executor().spawn(async move { client::image_preview(&path, &opts, w, h, Some(&cancel)).map(mandara_ui::backdrop::widgets::render_image) });
         cx.spawn(async move |this, cx| {
             let preview = task.await;
             let _ = this.update(cx, |_, cx| {
-                let s = st(cx);
-                if s.image.generation != generation || s.image.source.is_none() {
-                    cx.drop_image(preview, None);
-                    return;
-                }
-                if let Some(old) = s.image.preview.replace(preview) {
-                    cx.drop_image(old, None);
+                match st(cx).image.finish(generation, preview) {
+                    Drawn::Used { old, remember } => {
+                        if let Some(path) = remember {
+                            stage::remember_image(&stage::Env::current(), &path);
+                        }
+                        if let Some(old) = old {
+                            cx.drop_image(old, None);
+                        }
+                    }
+                    // Changed again meanwhile, or the tab was left.
+                    Drawn::Stale(Some(preview)) => cx.drop_image(preview, None),
+                    Drawn::Stale(None) | Drawn::Failed => {}
                 }
                 cx.notify();
             });
@@ -1086,11 +1465,7 @@ impl StudioView {
         let filter = t("Images");
         let task = cx.background_executor().spawn(async move {
             let filters = [mandara_services::file_chooser::Filter { name: filter, mime_types: &["image/svg+xml", "image/png", "image/jpeg", "image/webp"] }];
-            match mandara_services::file_chooser::open_file(title, &filters, dirs::picture_dir()) {
-                Ok(Some(path)) => image::load(&path).map(|src| Some((path, src))),
-                Ok(None) => Ok(None),
-                Err(e) => Err(e),
-            }
+            mandara_services::file_chooser::open_file(title, &filters, dirs::picture_dir())
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -1098,13 +1473,7 @@ impl StudioView {
                 let s = st(cx);
                 s.image.busy = false;
                 match result {
-                    Ok(Some((path, src))) => {
-                        stage::remember_image(&stage::Env::current(), &path);
-                        s.image.path = Some(path);
-                        s.image.source = Some(Arc::new(src));
-                        s.image.error = None;
-                        this.boot_image_preview(cx);
-                    }
+                    Ok(Some(path)) => this.boot_image_load(path, true, cx),
                     Ok(None) => {}
                     Err(e) => s.image.error = Some(e),
                 }
@@ -1117,6 +1486,9 @@ impl StudioView {
     /// Makes the splash / GRUB theme / wallpaper from the image, then opens
     /// the plan for `target`.
     fn boot_use_image(&mut self, target: Kind, det: &Detection, p: &MandaraPalette, cx: &mut Context<Self>) {
+        if st(cx).image.replacing() {
+            return;
+        }
         let Some(path) = st(cx).image.path.clone() else { return };
         let opts = st(cx).image.opts.clone();
         let screen = det.screen.unwrap_or(DEFAULT_SCREEN);
@@ -1124,7 +1496,7 @@ impl StudioView {
         let limine = det.menu_target() == Some(Loader::Limine);
         let palette = p.clone();
         st(cx).image.busy = true;
-        let task = cx.background_executor().spawn(async move { stage::from_image(&path, &opts, screen, menu, &stage::Env::current()) });
+        let task = cx.background_executor().spawn(async move { client::from_image(&path, &opts, screen, menu) });
         cx.spawn(async move |this, cx| {
             let made: Result<FromImage, String> = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -1140,7 +1512,7 @@ impl StudioView {
                             (_, true) => (t("Your image in the Limine menu").to_string(), Request::LimineStyle { style: LimineStyle::from_palette(&palette, Some(made.wallpaper)) }),
                             _ => (t("Your image as the GRUB theme").to_string(), Request::MenuTheme { theme: made.grub, gfxmode: Some(format!("{}x{}", menu.0, menu.1)) }),
                         };
-                        st(cx).staged.insert((Kind::Grub, mandara_services::boot::GRUB_IMAGE_NAME.into()));
+                        st(cx).list_staged(Kind::Grub, mandara_services::boot::GRUB_IMAGE_NAME.into());
                         this.boot_review(title, request, cx);
                     }
                     Err(e) => st(cx).image.error = Some(e),
@@ -1157,7 +1529,7 @@ impl StudioView {
         let fonts = mandara_ui::fonts::fonts(cx);
         let (has, busy, error, opts) = {
             let s = &st(cx).image;
-            (s.source.is_some(), s.busy, s.error.clone(), s.opts.clone())
+            (s.path.is_some(), s.busy, s.error.clone(), s.opts.clone())
         };
         let preview = st(cx).image.preview.clone();
         let split = self.page.column_w >= SPLIT_FROM_PX && !self.stack_rows;
@@ -1240,9 +1612,11 @@ impl StudioView {
             Sub::Splash => det.plymouth.is_some().then_some((t("Use as the splash"), Kind::Plymouth)),
             Sub::Menu => menu_ok.then_some((t("Use in the boot menu"), Kind::Grub)),
         };
+        // Not while a newly chosen picture is still being drawn.
+        let replacing = st(cx).image.replacing();
         let apply = use_here.filter(|_| has).map(|(text, target)| {
-            button("boot-use-image", "check", text, true, p).tab_index(0).when(busy, |el| el.opacity(ALPHA_60)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if !st(cx).image.busy {
+            button("boot-use-image", "check", text, true, p).tab_index(0).when(busy || replacing, |el| el.opacity(ALPHA_60)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                if !st(cx).image.busy && !st(cx).image.replacing() {
                     this.boot_use_image(target, &det_c, &palette, cx);
                 }
             }))
@@ -1321,6 +1695,7 @@ impl StudioView {
             }
             (DialogState::Review(Err(e)), None) => body.push(note(e.clone(), p.urgent_coral)),
             (DialogState::Running, _) => body.push(div().py(px(SPACE_16_PX)).row().items_center().gap(px(SPACE_10_PX)).child(icon("refresh", ICON_16_PX, p.primary)).child(div().text_size(px(TEXT_13_PX)).child(t("Waiting for approval, then applying… Rebuilding an initramfs can take a minute."))).into_any_element()),
+            (DialogState::Finishing { message, .. }, _) => body.push(div().py(px(SPACE_16_PX)).row().items_center().gap(px(SPACE_10_PX)).child(icon("refresh", ICON_16_PX, p.primary)).child(div().text_size(px(TEXT_13_PX)).child(mandara_ui::bidi::paragraph(message.clone()))).into_any_element()),
             (DialogState::Done(o), _) => {
                 body.push(note(o.message.clone(), p.success_emerald));
                 if let Some(id) = &o.backup {
@@ -1338,7 +1713,9 @@ impl StudioView {
         }
         let title = d.title.clone();
         let running = matches!(d.state, DialogState::Running);
-        let done = matches!(d.state, DialogState::Done(_));
+        // A change Studio stopped waiting for can't be approved again;
+        // closing only stops following it here.
+        let done = matches!(d.state, DialogState::Done(_) | DialogState::Finishing { .. });
         let is_restore = d.restore.is_some();
         let close = button("boot-dialog-close", "close", if done { t("Close") } else { t("Cancel") }, false, p).tab_index(0).when(running, |el| el.opacity(ALPHA_45)).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
             if !running {
@@ -1457,8 +1834,8 @@ mod tests {
         assert!(!active(&det, Kind::Grub, "mandara-vimix-2k"));
         det.plymouth = None;
         assert!(!active(&det, Kind::Plymouth, "rings"));
-        assert!(IMAGE_SCALES.iter().all(|(s, _)| (image::SCALE_RANGE.0..=image::SCALE_RANGE.1).contains(s)));
-        assert!(MENU_SIZES.iter().all(|(w, h)| plan::resolution_ok(&format!("{w}x{h}"))));
+        assert!(IMAGE_SCALES.iter().all(|(s, _)| (mandara_services::boot::image::SCALE_RANGE.0..=mandara_services::boot::image::SCALE_RANGE.1).contains(s)));
+        assert!(MENU_SIZES.iter().all(|(w, h)| mandara_services::boot::plan::resolution_ok(&format!("{w}x{h}"))));
     }
 
     /// The splash in effect is previewed from where it is installed when
@@ -1527,6 +1904,202 @@ mod tests {
         // An unrelated load in flight is untouched by a targeted forget.
         assert!(finish_load(&mut s, other.clone(), slow, Some(picture())).is_none());
         assert!(s.previews.contains_key(&other));
+    }
+
+    fn key(name: &str) -> PreviewKey {
+        (PreviewSource::Card, Kind::Plymouth, name.to_string())
+    }
+
+    /// A gallery of uncached cards starts at most two companions; the next
+    /// starts as one ends, and a re-detection or leaving the tab stops the
+    /// running ones (which still count until they ended).
+    #[test]
+    fn the_gallery_draws_at_most_two_pictures_at_once() {
+        let mut q = PreviewQueue::default();
+        for i in 0..10 {
+            q.push(key(&format!("t{i}")));
+        }
+        let all = |_: &PreviewKey| true;
+        let a = q.next(all).unwrap();
+        let b = q.next(all).unwrap();
+        assert!(q.next(all).is_none(), "never more than {PREVIEW_JOBS}");
+        assert_eq!((a.1.2.as_str(), b.1.2.as_str()), ("t0", "t1"), "in the order the cards asked");
+        q.done(a.0);
+        let c = q.next(all).unwrap();
+        assert_eq!(c.1.2, "t2");
+        assert!(q.next(all).is_none());
+        // Cards no longer wanted are skipped, not drawn.
+        q.done(b.0);
+        let d = q.next(|k| k.2 != "t3").unwrap();
+        assert_eq!(d.1.2, "t4");
+        // Forgetting stops the drawing ones at once, drops the waiting
+        // ones, and keeps counting the dying ones until they ended.
+        q.cancel(|_| true);
+        assert!(c.2.load(Ordering::Acquire) && d.2.load(Ordering::Acquire));
+        assert!(q.waiting.is_empty());
+        q.push(key("again"));
+        assert!(q.next(all).is_none(), "the dying ones still hold their slots");
+        q.done(c.0);
+        let e = q.next(all).unwrap();
+        assert!(!e.2.load(Ordering::Acquire), "a fresh flag");
+        assert!(q.running.len() <= PREVIEW_JOBS);
+    }
+
+    /// Forgetting pictures (new detection, a regenerated theme) cancels
+    /// their companions too.
+    #[test]
+    fn forgetting_pictures_stops_their_companions() {
+        let mut s = BootStudio::default();
+        for name in ["a", "b", "c"] {
+            begin_load(&mut s, &key(name)).unwrap();
+            s.queue.push(key(name));
+        }
+        let loading = s.loading.clone();
+        let (_, _, a) = s.queue.next(|k| loading.contains_key(k)).unwrap();
+        let (_, _, b) = s.queue.next(|k| loading.contains_key(k)).unwrap();
+        let _ = forget_previews(&mut s, |_, n| n == "a");
+        assert!(a.load(Ordering::Acquire) && !b.load(Ordering::Acquire));
+        let _ = forget_previews(&mut s, |_, _| true);
+        assert!(b.load(Ordering::Acquire) && s.queue.waiting.is_empty());
+    }
+
+    /// Changing an option while a newly chosen picture is drawn draws that
+    /// picture again (still remembered once used), never the older one; a
+    /// failed drawing keeps the picture in use.
+    #[test]
+    fn option_changes_redraw_the_picture_being_chosen() {
+        let mut flow = ImageFlow::default();
+        // First pick, drawn with the old options; the option changes.
+        let (first, first_cancel) = flow.begin(PathBuf::from("/a.png"), true);
+        assert_eq!(flow.redraw(), Some((PathBuf::from("/a.png"), true)), "the pending pick is drawn again");
+        let (second, _) = flow.begin(PathBuf::from("/a.png"), true);
+        assert!(first_cancel.load(Ordering::Acquire), "the older drawing stops");
+        assert!(matches!(flow.finish(first, Ok(picture())), Drawn::Stale(Some(_))), "the old options' picture never shows");
+        assert!(flow.path.is_none());
+        let Drawn::Used { old: None, remember: Some(remember) } = flow.finish(second, Ok(picture())) else { panic!() };
+        assert_eq!((remember, flow.path.clone()), (PathBuf::from("/a.png"), Some(PathBuf::from("/a.png"))));
+        assert!(!flow.replacing());
+        // A is in use, B is chosen: an option change redraws B, not A, and
+        // A can't be used while B is drawn.
+        let (_, _) = flow.begin(PathBuf::from("/b.png"), true);
+        assert!(flow.replacing(), "Use waits for B");
+        assert_eq!(flow.redraw(), Some((PathBuf::from("/b.png"), true)));
+        let (b, _) = flow.begin(PathBuf::from("/b.png"), true);
+        // B can't be drawn: A stays in use, with the error.
+        assert!(matches!(flow.finish(b, Err("broken".into())), Drawn::Failed));
+        assert_eq!((flow.path.clone(), flow.error.as_deref(), flow.preview.is_some()), (Some(PathBuf::from("/a.png")), Some("broken"), true));
+        assert!(!flow.replacing(), "A can be used again");
+        // Drawn: B is in use, and can be used.
+        let (b, _) = flow.begin(PathBuf::from("/b.png"), true);
+        assert!(flow.replacing());
+        assert!(matches!(flow.finish(b, Ok(picture())), Drawn::Used { .. }));
+        assert_eq!((flow.path.clone(), flow.replacing()), (Some(PathBuf::from("/b.png")), false));
+        // An option change on the picture in use doesn't hold Use back.
+        let (b, _) = flow.begin(PathBuf::from("/b.png"), false);
+        assert!(!flow.replacing());
+        assert!(matches!(flow.finish(b, Ok(picture())), Drawn::Used { .. }));
+        let (_, _) = flow.begin(PathBuf::from("/a.png"), true);
+        let (b, _) = flow.begin(PathBuf::from("/a.png"), true);
+        assert!(matches!(flow.finish(b, Err("broken".into())), Drawn::Failed));
+        // With nothing pending, an option change redraws the picture in use.
+        assert_eq!(flow.redraw(), Some((PathBuf::from("/b.png"), false)));
+        let (late, cancel) = flow.begin(PathBuf::from("/b.png"), false);
+        assert!(flow.release().is_some());
+        assert!(cancel.load(Ordering::Acquire) && flow.redraw().is_none());
+        assert!(matches!(flow.finish(late, Ok(picture())), Drawn::Stale(Some(_))), "nothing lands after leaving");
+    }
+
+    /// A theme staged by a download started in an earlier visit is listed
+    /// in the visit open now, even when that visit read the stage before
+    /// the theme was there; a reading started earlier never drops it.
+    #[test]
+    fn a_theme_staged_after_coming_back_is_listed() {
+        let mut s = BootStudio::default();
+        let set = |names: &[&str]| names.iter().map(|n| (Kind::Grub, n.to_string())).collect::<HashSet<_>>();
+        // Left: nothing is open, so nothing is listed (the next visit reads it).
+        assert!(!s.open());
+        // Back, reading the stage: a download from before lands meanwhile.
+        s.detecting = true;
+        let rev = s.staged_rev;
+        assert!(s.open());
+        s.list_staged(Kind::Grub, "vimix".into());
+        // The reading (from before it was there) adds, never replaces.
+        s.land_staged(set(&["older"]), rev);
+        assert_eq!(s.staged, set(&["older", "vimix"]));
+        // Read after it: the reading is the truth.
+        let rev = s.staged_rev;
+        s.land_staged(set(&["vimix"]), rev);
+        assert_eq!(s.staged, set(&["vimix"]));
+        // Already read: a download landing now is listed at once.
+        s.detecting = false;
+        s.det = Some(Arc::new(Detection::unsupported()));
+        assert!(s.open());
+        s.list_staged(Kind::Grub, "tela".into());
+        assert_eq!(s.staged, set(&["vimix", "tela"]));
+    }
+
+    /// Only a finished check moves the page: removing the companion takes
+    /// away everything that needs it, putting it back looks again once, and
+    /// progress while it installs changes nothing.
+    #[test]
+    fn the_page_follows_the_companion_once_a_check_finished() {
+        let mut s = BootStudio { det: Some(Arc::new(Detection::unsupported())), dialog: Some(Dialog { title: "x".into(), request: None, restore: None, state: DialogState::Planning }), ..Default::default() };
+        follow_companion(&mut s, None);
+        assert!(s.det.is_some() && s.failed.is_none() && s.dialog.is_some(), "a check still running changes nothing");
+        follow_companion(&mut s, Some(Err("missing".into())));
+        assert!(s.det.is_none() && s.dialog.is_none());
+        assert_eq!(s.failed.as_deref(), Some("missing"));
+        // Installing: progress notifications, then ready.
+        follow_companion(&mut s, None);
+        assert_eq!(s.failed.as_deref(), Some("missing"));
+        follow_companion(&mut s, Some(Ok(())));
+        assert!(s.failed.is_none() && s.det.is_none(), "looked at again on the next frame");
+        s.det = Some(Arc::new(Detection::unsupported()));
+        follow_companion(&mut s, Some(Ok(())));
+        assert!(s.det.is_some(), "a usable companion that stays usable doesn't look again");
+        // A change running as root is never dropped from view.
+        s.dialog = Some(Dialog { title: "x".into(), request: None, restore: None, state: DialogState::Running });
+        follow_companion(&mut s, Some(Err("missing".into())));
+        assert!(s.dialog.is_some());
+    }
+
+    /// A change Studio stopped waiting for is followed until its outcome is
+    /// known, and only by the dialog that shows it.
+    #[test]
+    fn a_change_studio_stopped_waiting_for_is_followed_to_its_outcome() {
+        let finishing = |op: &str| Some(Dialog { title: "x".into(), request: None, restore: None, state: DialogState::Finishing { op: op.into(), message: String::new() } });
+        let mut d = finishing("19a2b3c4-01");
+        assert!(d.as_ref().unwrap().state.busy(), "kept when the tab is left");
+        assert_eq!(follow_operation(d.as_mut(), "19a2b3c4-01", OpState::Running), Followed::Keep);
+        let Some(DialogState::Finishing { message, .. }) = d.as_ref().map(|d| &d.state) else { panic!() };
+        assert_eq!(*message, client::unknown_message(&OpState::Running));
+        assert_eq!(follow_operation(d.as_mut(), "another-op-1", OpState::Interrupted), Followed::Stop, "another change's news changes nothing");
+        assert!(matches!(d.as_ref().unwrap().state, DialogState::Finishing { .. }));
+        let done = Outcome { ok: true, backup: Some("20261216-101010-menu".into()), message: "done".into(), plan: None };
+        assert_eq!(follow_operation(d.as_mut(), "19a2b3c4-01", OpState::Finished(done)), Followed::Ended);
+        assert!(matches!(&d.as_ref().unwrap().state, DialogState::Done(o) if o.backup.as_deref() == Some("20261216-101010-menu")));
+        assert_eq!(follow_operation(d.as_mut(), "19a2b3c4-01", OpState::Running), Followed::Stop, "followed no more");
+        let mut cut = finishing("19a2b3c4-02");
+        assert_eq!(follow_operation(cut.as_mut(), "19a2b3c4-02", OpState::Interrupted), Followed::Ended);
+        assert!(matches!(&cut.as_ref().unwrap().state, DialogState::Failed(m, None) if *m == client::unknown_message(&OpState::Interrupted)));
+        let failed = Outcome { ok: false, backup: None, message: "grub-mkconfig failed".into(), plan: None };
+        let mut bad = finishing("19a2b3c4-03");
+        assert_eq!(follow_operation(bad.as_mut(), "19a2b3c4-03", OpState::Finished(failed)), Followed::Ended);
+        assert!(matches!(&bad.as_ref().unwrap().state, DialogState::Failed(m, None) if m == "grub-mkconfig failed"));
+        assert_eq!(follow_operation(None, "19a2b3c4-04", OpState::Running), Followed::Stop, "a closed dialog stops following");
+        let mut gone = finishing("19a2b3c4-05");
+        assert_eq!(follow_operation(gone.as_mut(), "19a2b3c4-05", OpState::NotStarted), Followed::Ended, "a note that vanished isn't waited for");
+    }
+
+    /// Leaving the tab makes every reply from the visit stale.
+    #[test]
+    fn replies_from_an_earlier_visit_are_stale() {
+        let mut s = BootStudio::default();
+        let visit = s.visit.clone();
+        s.detecting = true;
+        assert!(s.visit.accepts(&visit));
+        s.visit = PageVisit::default();
+        assert!(!s.visit.accepts(&visit));
     }
 
     #[test]

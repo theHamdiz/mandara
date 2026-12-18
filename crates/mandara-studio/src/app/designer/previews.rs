@@ -12,7 +12,8 @@ use mandara_ui::bar::layout::{Metrics, compute};
 
 use super::Preset;
 use crate::tokens::{
-    ALPHA_30, ALPHA_75, RADIUS_1_5_PX, RADIUS_3_PX, RADIUS_4_PX, RADIUS_6_PX, SPACE_6_PX,
+    ALPHA_6, ALPHA_30, ALPHA_75, RADIUS_1_5_PX, RADIUS_3_PX, RADIUS_4_PX, RADIUS_6_PX,
+    SPACE_6_PX,
 };
 
 /// A uniform item width makes the preset's arrangement readable in miniature.
@@ -440,6 +441,49 @@ pub(super) fn styled(style: BarStyle, palette: &MandaraPalette) -> Div {
                     dot(MOCK_DOT_PX, accent).absolute().left(px(x)).top(px(y))
                 })
         }
+        BarStyle::MontazaPier => {
+            // A rounded slab clear of the card's edges on a soft shadow,
+            // its items on outlined chips and round outlined buttons.
+            let edge = palette.on_surface.with_alpha(ALPHA_30).hsla();
+            let wash = palette.on_surface.with_alpha(ALPHA_6).hsla();
+            let chip = |w: f32| {
+                div()
+                    .flex_none()
+                    .w(px(w))
+                    .h(px(MOCK_PIER_CHIP_PX))
+                    .rounded_full()
+                    .bg(wash)
+                    .border(px(MOCK_PIER_EDGE_PX))
+                    .border_color(edge)
+            };
+            let buttons = |n: usize| {
+                div()
+                    .flex()
+                    .gap(px(MOCK_SEGMENT_GAP_PX * 2.0))
+                    .children((0..n).map(move |_| chip(MOCK_PIER_CHIP_PX)))
+            };
+            div().size_full().flex().flex_col().child(
+                div()
+                    .h(px(MOCK_PIER_PX))
+                    .mx(px(MOCK_GAP_PX))
+                    .rounded(px(MOCK_PIER_PX / 2.0))
+                    .bg(bar)
+                    .shadow_sm()
+                    .px(px(MOCK_SEGMENT_GAP_PX * 2.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(MOCK_SEGMENT_GAP_PX * 2.0))
+                            .child(chip(MOCK_PIER_CHIP_PX).bg(accent))
+                            .child(chip(MOCK_TILE_W_PX)),
+                    )
+                    .child(chip(MOCK_TILE_W_PX * 1.5))
+                    .child(buttons(MOCK_PIER_BUTTONS)),
+            )
+        }
     }
 }
 
@@ -486,6 +530,12 @@ const MOCK_BEAM_H_PX: f32 = 12.0;
 /// Raml Tram: the top line's height and the stops down the rail.
 const MOCK_TOP_PX: f32 = 9.0;
 const MOCK_STOPS: usize = 3;
+/// Montaza Pier: the floating slab, its outlined chips (and the round
+/// buttons as wide as they are tall), their hairline and how many buttons.
+const MOCK_PIER_PX: f32 = 13.0;
+const MOCK_PIER_CHIP_PX: f32 = 8.0;
+const MOCK_PIER_EDGE_PX: f32 = 0.75;
+const MOCK_PIER_BUTTONS: usize = 3;
 
 #[cfg(test)]
 mod tests {

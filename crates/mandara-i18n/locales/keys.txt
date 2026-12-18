@@ -273,8 +273,11 @@ A reader for RSS, Atom and JSON feeds: one timeline, folders, saved articles, se
 A ring of icons around the pointer, or the classic list
 A round knob on the end of the fill that stretches into a pill while you hold it
 A rounded field with an accent edge while you type
+A rounded slab floating clear of every edge, its items on fine outlined chips
 A rounded surface around its children
 A rounded track with the fill over it
+A rounded-rectangle track and knob, crisp square check boxes
+A row of dots that light up one after another
 A saying that changes every day, or your own
 A second, stronger warning
 A sense of humour is a sense of proportion.
@@ -295,6 +298,7 @@ A single column sits in the middle instead of at the left edge
 A slim bar of items
 A slim bar of plugin icons and pills on the left and right edges; panels pour out sideways. They replace the widget sidebar on their edges
 A slim bar on the left edge; panels open sideways
+A slim rail under a large raised knob that takes the accent when on
 A small pill, or the dock's own glass and grain
 A smoothed spectrum along the screen edge, with a soft glow; only while music plays
 A soft halo under the lines
@@ -302,6 +306,7 @@ A soft shadow under separate side bars
 A soft shadow under the bar
 A soft tick as the brightness moves
 A soft tick as the volume moves
+A soft well sunk into its surface, with an accent ring while you type
 A strip of key hints under the results
 A tab needs a name
 A talent is formed in stillness, a character in the world's torrent.
@@ -333,6 +338,7 @@ A “Mandara” color scheme in ~/.config/wezterm/colors
 A “Mandara” editor theme
 A “mandara” btop theme
 AI Shell Agent
+AI agent companion
 AI rendering of the meaning
 AI usage
 AM
@@ -485,6 +491,7 @@ Add, select, reorder or switch a bar off. The settings below apply to the select
 Added
 Added by the {plugin} plugin
 Added here
+Added the {title} ({version}), which a feature you use needs
 Added {account}
 Added {name}
 Added {n} accounts from the QR code
@@ -518,7 +525,7 @@ Afternoon
 Afternoon greeting
 Agenda events
 Agenda length
-Agent worker activity and installed model files
+Agent companion, worker activity and installed model files
 Ah, make the most of what we yet may spend, before we too into the Dust descend.
 Airy
 Al-Mutanabbi
@@ -590,6 +597,7 @@ Also installed
 Also installs {count} packages
 Also list boot, EFI and other internal system partitions
 Also put the window on tag {n}
+Also remove skwir, the Files app Mandara installed in {path}?
 Also show apps that aren't kept in the dock while they run
 Also show tag {n}
 Also undoes the newer changes above
@@ -637,11 +645,21 @@ An explicit socket grant
 An image is already being prepared
 An include path is too long.
 An install finishing without a notification
+An install stopped halfway is undone first, which may change {path}: a copy of this binary is installed instead
+An install that was stopped halfway couldn't be undone ({error}); nothing else was changed
+An install that was stopped halfway couldn't be undone: something else is at {kept}, where the file {path} replaced was kept, so {path} stays as that install left it and {kept} is left alone
+An install that was stopped halfway couldn't be undone: the file {path} replaced is no longer kept at {kept}, so {path} stays as that install left it
+An install that was stopped halfway was undone first, which changed {path}; run the install again
+An install that was stopped halfway was undone first, which changed {path}; run the install again, adding {flags}
+An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}
 An interactive card — its own settings are with the cards.
 An island per group
+An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and slow, drifting motion.
 An outline that thickens while focused, with the hint floating into it
 An outlined track whose small thumb grows and shows a check when on
 An update is already running
+An update that was stopped halfway couldn't be settled ({error}), so nothing was rolled back
+An update that was stopped halfway couldn't be settled ({error}), so the {title} wasn't installed
 An-Nawawi's Forty
 Analects 1.1
 Analects 13.17
@@ -759,6 +777,7 @@ Apps started when you log in
 Apps that aren't running fade to this
 Apps that crash show up here
 Apps that crashed this week, from systemd-coredump, with reports and a debugger a click away
+Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off.
 Apps that support the system tray appear here
 Apps using the microphone, camera or screen right now
 Apps using your microphone, camera or screen show up here
@@ -783,6 +802,7 @@ Arabic text
 Arabic text recognition
 Arabic with or without diacritics, words of the meaning, or a reference like bukhari 1
 Arabic without diacritics, words of the meaning, or 2:255
+Arc
 Arc gauges for the temperatures and the fan
 Arc height
 Arcade
@@ -1020,6 +1040,7 @@ Blob size
 Blobs
 Block
 Block idle and sleep (logind inhibitor)
+Blocks
 Blue
 Blue Dark
 Blue Light
@@ -1211,6 +1232,7 @@ Can't reach systemd
 Can't read {path}: {error}
 Can't read {reference}: try `bukhari 1` or `muslim 2699a`
 Can't stop now
+Can't use {name} as the wallpaper
 Cancel
 Cancel Mandara's active storage operation or review
 Cancel an install job (rootless installs roll back)
@@ -1375,6 +1397,7 @@ Checking for updates…
 Checking large saved text entries
 Checking packages
 Checking repository…
+Checking the download…
 Checking the files
 Checking the plugin…
 Checking the release signature…
@@ -1433,6 +1456,7 @@ Choose an operation for this filesystem. Each action is reviewed before administ
 Choose another…
 Choose at most 32 source folders, using absolute paths.
 Choose displays
+Choose it again to make it your wallpaper.
 Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
 Choose matching login and lock designs in Studio.
 Choose one ayah to copy as an image
@@ -1615,6 +1639,7 @@ Community plugins
 Compact
 Compact height
 Compact rows
+Companion program
 Compare with {n}
 Comparing generations…
 Compile a local shell command without executing it
@@ -1715,6 +1740,10 @@ Control external monitors
 Control the focus timer
 Controller
 Conversations with Maya Angelou
+Converting this video to AV1 for your wallpaper. It plays once it's ready; your current wallpaper stays until then.
+Converting {name} for your wallpaper
+Converting {name}…
+Converting {name}… {percent}%
 Cookie
 Cooler, quieter, longer
 Copied
@@ -1803,6 +1832,7 @@ Could not read the logs
 Could not read this feed: {error}
 Could not read {path}: {error}. Left it unchanged.
 Could not refresh {feeds}; trying again later
+Could not remove skwir. Remove {path} yourself.
 Could not remove {path}: {error}
 Could not restart into the firmware setup: {error}
 Could not restore the shortcut service: {error}
@@ -2111,6 +2141,7 @@ Desk cat
 Desktop
 Desktop cards & visualizers
 Desktop clocks
+Desktop colors
 Desktop decorations
 Desktop follows
 Desktop fun
@@ -2133,6 +2164,7 @@ Detect automatically
 Detected compositor and drop-in state
 Detected package sources, their checkers and update commands
 Detecting login managers…
+Detection, theme downloads, your image and every change to how this machine boots are handled by mandara-boot-look, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 Develop
 Developer tools
 Development
@@ -2241,6 +2273,7 @@ Doesn't parse: {error}
 Dokkodo
 Don Quixote I.46
 Don Quixote II.10
+Don't install skwir, Mandara's Files app (Studio → About can install it later).
 Done
 Done today
 Done, but {compositor} still reports the problem.
@@ -2293,6 +2326,7 @@ Downloading Mandara…
 Downloading in the Hadith panel
 Downloading languages for the new version…
 Downloading models {percent}%
+Downloading skwir {version} ({size})…
 Downloading the Qur'an
 Downloading the adhan: {error}
 Downloading the adhan… {percent}%
@@ -2307,6 +2341,7 @@ Downloading {language}…
 Downloading {language}… {size}
 Downloading {model} ({file}): {error}
 Downloading {percent}% · Cancel
+Downloading {title} ({size})…
 Downloading {url}: {error}
 Downloading…
 Downloading… {done} of {total} MB
@@ -2552,6 +2587,7 @@ Events
 Events come from Studio → Calendar.
 Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]
 Every
+Every app
 Every app as a large icon in a card in the middle of the screen, with category chips
 Every app icon in the launcher sits on one shape, so they read as a set; Theme's own keeps each icon as drawn. The dock draws freestanding icons.
 Every app with a launcher entry, and where it came from. Uninstalling uses that app's own package manager and always shows what will happen first. Drop an AppImage, Flatpak, archive or package here to install it.
@@ -2732,6 +2768,9 @@ File offset; use next_offset for the next page
 File transfer
 File, e.g. ~/mandara-settings.toml
 Files
+Files app
+Files app (skwir)
+Files app: skipped. Install skwir later from Studio → About.
 Files in a fan
 Files in a stack
 Files in plain searches
@@ -2779,6 +2818,7 @@ Finds lines of text in screenshots (PP-OCRv5 mobile)
 Finds the apps holding a camera open from the process list
 Finds what is near and far in a wallpaper for the depth clock (Depth Anything V2 Small)
 Fine
+Fine lines: underlined fields, tabs, a slim switch and rails
 Fine-tune
 Fine-tune your Studio Look
 Finger count
@@ -3099,6 +3139,7 @@ Gap between sidebar cards
 Gap between the buttons
 Gap between the cells of the task light
 Gap between the dock and the screen edge
+Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)
 Gap between workspace preview cards (MangoWM 0.19+; unset keeps MangoWM's value)
 Gap to the bar
 Gap to windows
@@ -3173,6 +3214,8 @@ Global
 Gloss
 Glossy detailed icons based on Faenza, made for dark themes
 Glossy liquid blobs melting together
+Glossy pills with a rim of light, round toggles and a slim rail
+Glossy pills with a soft sheen and a rim of light along the top
 Glow
 Glowing wave
 Glyph and today's reference
@@ -3419,7 +3462,7 @@ How an icon calls you when its app has an urgent window or a critical notificati
 How app icons are drawn
 How apps, files and commands are found
 How big the hot spot in each corner is
-How cards stand off their panel: tonal, raised on a shadow or outlined
+How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it
 How cards stand off their panel; panels and popups keep Shadows and Panel edges
 How chips and choices between options look
 How dark the bar's shadow is
@@ -3621,7 +3664,6 @@ Imported {name}
 Imported {name} — switch it on above
 Imported · unverified
 Imported — the previous settings are in {folder}
-Not imported — Profiles & backups was switched off
 Importing…
 Improved
 In Mandara
@@ -3665,6 +3707,7 @@ Inner padding
 Input
 Input device
 Ins
+Inset
 Inset the edge frame by the edge gap and side inset, with rounded ends; panels still pour out of it
 Inspecting
 Inspecting…
@@ -3678,22 +3721,27 @@ Install all
 Install an archive…
 Install an icon theme from an archive or a folder on this computer, or from a link. Every theme found in it is checked (a valid index.theme and its icons); scripts in it are never run or kept.
 Install and enable power-profiles-daemon to switch profiles
+Install and update skwir
 Install anyway
 Install apps
 Install apps by dropping AppImages, Flatpaks, archives or packages on the dock or Studio
 Install apps from files (AppImage, Flatpak, .tar.gz/.zip, .deb/.rpm/…): shows the confirmation on screen unless --yes; --dry-run prints the plan
 Install app…
 Install cursor themes from an archive or folder, or from an https:// link (no checksum exists for those: pass --unverified)
+Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or convert it yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm
 Install from link
 Install gnome-keyring or KeePassXC (Secret Service) · {error}
 Install icon themes from an archive or folder, or from an https:// link (no checksum exists for those: pass --unverified)
 Install it from Studio → About.
+Install it in Studio → AI Shell Agent
 Install it into the development folder
 Install its icon
 Install libxkbcommon before checking or changing compositor shortcuts.
 Install location
 Install one from the marketplace with a click, or drop a plugin folder into your plugin folders. It shows up here within a second.
 Install or run any project; its links open in your browser
+Install or update it in Mandara Studio → Themes → Boot, or with {command}.
+Install or update it in Mandara Studio → Wallpaper → Generator, or with {command}.
 Install pacman-contrib to check for updates without touching the system database
 Install the tailscale package, then start tailscaled
 Install the theme
@@ -3714,6 +3762,7 @@ Installed by Mandara
 Installed by Nix — update it with your flake (nixos-rebuild switch, home-manager switch or nix profile upgrade)
 Installed by distribution packages: off until you turn them on, and read-only.
 Installed by your NixOS configuration: remove it from configuration.nix
+Installed by your package manager, together with Mandara
 Installed by your system — update through your package manager
 Installed cursor themes
 Installed folder
@@ -3729,10 +3778,14 @@ Installed {plugin} {version}
 Installed {themes}
 Installed {themes}; skipped {skipped}
 Installed {version}
+Installed · {version}
+Installed · {version} (an update to {shell} is available)
+Installed · {version}: update it to {shell} before using it
 Installed, but not unlocked when you log in
 Installing
 Installing native packages is turned off in the App Installer settings
 Installing needed your password, and it wasn't given.
+Installing skwir…
 Installing system packages is turned off.
 Installing {app}… {pct}%
 Installing {percent}%
@@ -3793,6 +3846,7 @@ It can talk to other apps and services directly
 It can use your SSH or GPG keys
 It can't be stopped now: packages are being installed
 It comes from your daily collections once one is downloaded
+It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts.
 It crashes or runs past its time budget: {error}
 It draws the wallpaper's subject over the desktop clock; switch the depth effect off in Studio → Wallpaper instead
 It fails to start: {error}
@@ -3812,6 +3866,7 @@ It lost its connection to the compositor ({error}). Turn night light off and on 
 It moves only while the desktop shows, a few frames a second.
 It never
 It opens apps and runs Mandara's commands, including the one that turns plugins back on
+It plays as your wallpaper now.
 It plays: {details}
 It poses as Mandara's built-in {plugin} plugin
 It reads Linux's socket tables in /proc/net, which FreeBSD doesn't have; sockstat(1) lists FreeBSD's
@@ -4051,6 +4106,8 @@ Layout designer
 Layout, plugins and the look of every bar
 Lead color
 Leading zero
+Leaf
+Leaf buttons, bouncy toggles, dotted meters and mixed corners
 Lean on Him rather than charms and omens, and walk on without fear.
 Learning & life
 Learning without thought is labour lost; thought without learning is perilous.
@@ -4094,6 +4151,7 @@ Let your life lightly dance on the edges of Time like dew on the tip of a leaf.
 Let your love for the Qur'an grow; that love is itself a way.
 Let your neighbours feel safe from your words and your hands.
 Let your word be true, even when it costs you something.
+Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched
 Lets you choose its style, which windows it lists and how a switch ends
 Lets you choose which devices are watched and which apps are never reported
 Letter spacing
@@ -4228,6 +4286,7 @@ Load a tray item's menu and print its entries with ids
 Load it now with `sudo modprobe i2c-dev`, and at every boot with `echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf`.
 Load more
 Load pictures
+Load pictures from any public website (those sites see which pictures it asks for)
 Load settings from an exported file (the current ones are backed up first)
 Load snapshots with administrator approval
 Load the site's icon
@@ -4337,6 +4396,7 @@ Looking for monitors…
 Looking for repositories…
 Looking for your devices…
 Looking inside {count} files…
+Looking up Mandara {version}…
 Looking…
 Looks
 Looks for new Mandara releases in the background and tells you once per version. Updates install as small binary patches, with the full download as the fallback
@@ -4448,21 +4508,26 @@ Mandara asks for Wi-Fi, VPN and mobile passwords NetworkManager needs (restart t
 Mandara asks for your administrator password, backs up greetd's PAM file and changes only its own marked lines.
 Mandara asks for your keyring password when an app needs a saved secret (gnome-keyring / Secret Service). Skipped while another prompter, such as GNOME Shell, is running
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
+Mandara can't play {name}: {reason}
+Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.
 Mandara can't set this on Sway
 Mandara can't set window animations on this compositor yet
 Mandara can't tell which bootloader starts this machine ({why}), so the menu can't be changed safely. The splash still can.
 Mandara can't uninstall itself from here
 Mandara can't update this distribution itself yet; use its own package manager
 Mandara command, e.g. launcher toggle
+Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again
 Mandara couldn't write where this app goes.
 Mandara fonts
 Mandara handles idle
 Mandara handles notifications
+Mandara hasn't installed skwir
 Mandara host
 Mandara installs native packages only with your system's own package manager: it never converts them or runs them in a container.
 Mandara is free and always will be. If it makes your desktop a little nicer and you'd like to say thanks, you can chip in toward the AI credits and developer time behind it. Completely optional: using it, sharing it and reporting bugs help just as much.
 Mandara is installed.
 Mandara isn't drawing the wallpaper (Fit & effects)
+Mandara isn't installed in your home folder, so it leaves skwir to you
 Mandara isn't running, so its dialog can't open.
 Mandara itself updates from About.
 Mandara lock screen
@@ -4470,6 +4535,7 @@ Mandara looks for plugins in these folders, in this order. Each plugin is a sub-
 Mandara makes no network requests of its own: weather, lyrics, album art, Wallhaven, the plugin marketplace, public IP, update news and downloads stay off
 Mandara manages users through AccountsService (accounts-daemon): {error}
 Mandara paints the desktop background (replaces swww / awww / swaybg)
+Mandara plays AV1 video, so it converts this clip once with ffmpeg. Your wallpaper stays until it's ready.
 Mandara plugins
 Mandara plugins are Rust crates compiled to sandboxed WebAssembly components. Everything below is read from this system and this build of Mandara.
 Mandara presets
@@ -4482,14 +4548,18 @@ Mandara sends River its settings, but your init doesn't start Mandara yet. Add t
 Mandara shows what it is and what will happen before anything is installed.
 Mandara starts the enabled entries at your next login.
 Mandara starts these at login
+Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed.
 Mandara updates
 Mandara uses native Plasma protocols; KWin’s configuration stays unchanged
+Mandara uses the skwir already installed ({path}) and doesn't install a second copy
 Mandara writes for
 Mandara writes these to its own drop-in for {target_name} (never your config) and reloads it. Chords your own config already uses are skipped and marked “taken”. Click a shortcut, then press the keys; Esc cancels.
 Mandara wrote `{key}`, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.
 Mandara {version} has no language packs to download
+Mandara {version} has no published release (a development build?)
 Mandara {version} has no published release to download languages from
 Mandara {version} has no {language} language pack to download
+Mandara {version} has no {title} for {target}
 Mandara {version} is already the latest version
 Mandara {version} is available
 Mandara {version} is the latest version
@@ -4720,6 +4790,7 @@ Monocle
 Monospace
 Monospace font
 Monospace labels, crisp frames and phosphor-green accents.
+Montaza Pier
 Montaza Twilight
 Montaza twilight
 Month
@@ -5042,6 +5113,7 @@ No blur
 No bookmarks yet
 No boot entry chosen
 No boot theme was found in it (a GRUB theme.txt, a Plymouth .plymouth file or a rEFInd theme.conf)
+No box, only a hairline under the text that turns accent as you type
 No boxes: your name and password ride on one hairline across a calm dawn field, over enormous whisper-thin numerals; light or dark
 No calendar “{name}”
 No calendars yet: add one in Studio → Date, time & location
@@ -5067,6 +5139,7 @@ No container matches “{query}”
 No container named “{name}”
 No containers yet
 No contributions found for {user}
+No copy of the {title} from the version being restored was kept, so it stays as it is; run `{command}` afterwards
 No core file to debug
 No crash report for PID {pid}
 No crashes in the last 7 days
@@ -5266,7 +5339,7 @@ No verse or hadith {reference} in Jannah
 No visible volumes
 No volume matching "{query}"
 No wallpaper yet
-No wallpapers in {folder} yet: add images or AV1 videos (.webm, .mkv, .ivf), or pick another folder.
+No wallpapers in {folder} yet: add images or videos (AV1 .webm, .mkv and .ivf play directly; .mp4 and .mov are converted with ffmpeg), or pick another folder.
 No wallpapers to show
 No widgets match “{query}”
 No widgets yet.
@@ -5310,6 +5383,7 @@ Not exported yet — Ghostty, GTK, Qt, Zed and btop follow Mandara once exported
 Not found
 Not found: check the name, and that your token can see it
 Not found: check the name; private repositories need the gh CLI signed in or GITHUB_TOKEN
+Not imported — Profiles & backups was switched off
 Not included yet
 Not installed
 Not mounted · {size}
@@ -5327,6 +5401,7 @@ Not supported on FreeBSD
 Not sure which one
 Not unlocked at login: its PAM module isn't installed (package {package})
 Not warming now
+Not working: {reason}
 Not-running opacity
 Notch
 Notch style only
@@ -5735,6 +5810,8 @@ Overlay
 Override
 Override the unit for wind
 Overview
+Overview card gap
+Overview edge gap
 Ovid
 Own systemd scope per app
 Owned by another user
@@ -5934,6 +6011,7 @@ Picture shape
 Picture-in-picture floats on every workspace
 Picture: {alt}
 Pictures
+Pictures and video loops are made by mandara-wallgen, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 Pictures from a folder, a new one every so often
 Pictures, text and data kept by closed shelves are removed oldest first beyond this; what open shelves hold is never removed without asking
 Pill
@@ -5973,6 +6051,7 @@ Placeholder
 Placeholders: {HH} {mm} {ss} {ampm} {time} {weekday} {wd} {day} {month} {mon} {MM} {year} {greeting} {daypart} {hijri}
 Placement
 Plain
+Plain labels over a hairline; the chosen one gets an accent bar
 Plasma's secure locker controls this screen. Custom lock widgets are available with Mandara's native locker on supported compositors.
 Plate
 Plate corners
@@ -6001,6 +6080,7 @@ Play, pause, skip and seek media
 Playback speed for this surface; zero applies transitions instantly
 Playback speed of the menu; zero opens and closes it at once
 Playback state, levels, preset and sleep timer
+Playful
 Playful springs that swing past and back
 Playful, bright cursors in bold colors
 Playing
@@ -6024,6 +6104,7 @@ Plugin format
 Plugin guide
 Plugin permissions changed. Try again.
 Plugin releases changed. Check for updates again.
+Plugin settings requests as JSON
 Plugin settings: {name}
 Plugin widget
 Plugins
@@ -6245,11 +6326,9 @@ Quiet hours end
 Quiet hours start
 Quiet in do not disturb
 Quiet while a fullscreen app is focused
-Quiet while your screen is shared or recorded: by Mandara's recorder, or through the screen-cast portal while something watches it (Privacy center, Presentation mode or “Watch for screen sharing”). Applies to shares that start after it's on and the shell is running
-Watch for screen sharing
-Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched
 Quiet while media plays
 Quiet while your screen is shared
+Quiet while your screen is shared or recorded: by Mandara's recorder, or through the screen-cast portal while something watches it (Privacy center, Presentation mode or “Watch for screen sharing”). Applies to shares that start after it's on and the shell is running
 Quiet, awake and tidy in one click
 Quit
 Quit Mandara
@@ -6289,6 +6368,7 @@ Rainy study
 Raise the screen brightness (percent step, default 5)
 Raise volume
 Raised
+Raised buttons and knobs over sunken fields and cards
 Raised card
 Raised cards cast no shadow while Shadows is off under Fine-tune
 Raised on a soft shadow
@@ -6309,6 +6389,7 @@ Rates in bytes (MB/s) or bits (Mb/s)
 Rather than love, than money, than fame, give me truth.
 Raw compositor dispatch (MangoWM function, Hyprland dispatcher, Niri or Umbriel action, Sway or River command)
 Ray detail
+Rays
 Re-derive the theme (Material You) from each wallpaper you pick
 Re-export
 Re-read config.toml from disk
@@ -6317,6 +6398,7 @@ Read Claude Code's logs
 Read a selected Btrfs mount with administrator approval
 Read a setting by JSON pointer (whole config when omitted)
 Read an installed app's native sandbox grants
+Read and change {setting}
 Read files inside folders you choose for it
 Read it, build it, fork it
 Read local snapshots
@@ -6569,8 +6651,10 @@ Removed · {size} freed
 Removes {home} and everything in it
 Removing
 Removing reviewed files…
+Removing skwir…
 Removing the selected snapshot…
 Removing turns it off and takes it out of the bar and sidebar. It waits under Removed Mandara plugins until you restore it.
+Removing…
 Rename
 Rename a bar in Studio
 Rename a collection
@@ -6801,6 +6885,7 @@ Run an event's hooks now with MANDARA_TEST=1 and report the results
 Run any script that comes with a theme
 Run anything after some idle time, and something else when you're back. Commands run directly, without a shell — write sh -c '…' for pipes.
 Run anything that comes with a theme
+Run approved plugin settings requests from Studio
 Run checks
 Run event hooks
 Run git fetch in one repository (by folder name or path) and return its new state
@@ -7196,6 +7281,7 @@ Setting types
 Settings
 Settings and data this app may have left in your home folder. Only what you tick moves to the Trash; nothing is deleted, and the app's removal doesn't depend on it.
 Settings in Studio
+Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin.
 Settings:        mandara studio
 Settings: {title}
 Setup
@@ -7468,7 +7554,7 @@ Sleep means
 Sleep timer
 Sleep timer in the bar
 Slices
-Slices: slanted strips around a big preview (Omarchy-style). Carousel: floating cards
+Slices: slanted strips around a big preview. Carousel: floating cards. Rays: wedges fanning out from the top. Arc: tilted cards along a curve under a big preview
 Slide
 Slide and merge the tiles to reach 2048, in the bar and on the desktop
 Slide the bar away; touch its edge to bring it back
@@ -7481,6 +7567,7 @@ Slides out from the right edge: its tabs and cards, how it behaves and how it lo
 Slides out with tabs and cards
 Slideshow
 Slideshow transition
+Slim
 Slow
 Slow and silky, with no bounce
 Slow and steady wins the race.
@@ -7512,6 +7599,7 @@ Soft elevation under panels and popups
 Soft elevation under the dock
 Soft glass panels over a violet mountain dusk, with coloured OS icons
 Soft restart
+Soft touch
 Soft wash
 Softens the background
 Softness
@@ -7552,6 +7640,7 @@ Space above and below each item's content
 Space between a floating bar and its panels
 Space between a panel's edge and its content (unset: none for the edge frame, a little for floating styles)
 Space between a separate side bar and the screen edge, and around the groups at its ends
+Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)
 Space between the items and the bar's long edges; larger turns items into tiles on the bar
 Space between the left bar's items and its long edges (unset: Item size)
 Space between the right bar's items and its long edges (unset: Item size)
@@ -7589,6 +7678,7 @@ Springs, speed and reduced motion
 Square
 Square buttons, round toggles and fine outlines
 Square dots
+Squared
 Squircle
 Stack
 Stacked
@@ -7772,6 +7862,7 @@ Sunan Abu Dawud
 Sunan Ibn Majah
 Sunan an-Nasa'i
 Sunday
+Sunk into the panel, with a soft shade along the top
 Sunrise
 Sunrise in {time}
 Sunset
@@ -7807,6 +7898,7 @@ Swipe distance
 Swipe to dismiss
 Swirl
 Switch
+Switch Mandara's own copy of skwir, its Files app, on or off: on, Mandara installs and updates it in your home folder; off, it stops checking (an installed copy stays until you remove it)
 Switch a bar off without deleting it
 Switch a bar on
 Switch automatically
@@ -8036,6 +8128,10 @@ That widget is not on this tab
 That's Mandara itself — use Studio → Performance → Quit
 That's too long: at most {n} characters
 The 114 surahs: names, meaning, Makki or Madani and ayah counts
+The AI agent companion doesn't match this version of Mandara (protocol {theirs}, expected {ours}). Update it in Studio → AI Shell Agent.
+The AI agent companion is version {ours}, but the running Mandara is {theirs}. Restart Mandara after an update or rollback, or reinstall the agent in Studio → AI Shell Agent.
+The AI agent companion isn't installed
+The AI agent companion isn't installed. Install it in Studio → AI Shell Agent.
 The AI connection closed before the reply finished
 The AI response exceeded its size limit
 The AI server could not complete this reply
@@ -8168,6 +8264,8 @@ The cache location overlaps personal data. Cleanup is unavailable for this locat
 The cards always open in the middle of the screen
 The carousel opened from the bar, the main menu or `mandara msg wallpaper picker toggle`
 The centre
+The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then.
+The change stopped before it finished, so how this machine boots isn't known: look at the Boot tab before trying again.
 The checker rejected the config without saying why.
 The cleanup age is invalid.
 The cleanup folder must belong to you.
@@ -8210,6 +8308,7 @@ The compositor's shortcut checker could not run. No files were changed.
 The connection icon, or a chip with the network's name and / or its Wi-Fi signal
 The connection to the station dropped
 The contract (WIT)
+The conversion was cancelled
 The corner family of cards in panels, the sidebar and Studio; Corner roundness still sets their size
 The corner family of cards; Corner roundness still sets their size
 The cover as a screen of dots
@@ -8281,6 +8380,7 @@ The filesystem tool reported: {details}
 The filesystem tool returned invalid UTF-8 text.
 The filesystem tool returned too much data.
 The fill drawn as a gentle wave, flat when nearly empty or full
+The fill over a hairline rail
 The fill, a small gap, an upright handle, then the rest of the track ending in a dot
 The fill, a small gap, then the track ending in a dot
 The first matching rule decides. Patterns are case-insensitive regular expressions; plain words match anywhere. Also from the command line: `mandara msg notifications rules add silent Spotify`.
@@ -8344,7 +8444,11 @@ The local agent could not compile this command
 The location you add here is public and allows weather requests on this screen. Studio previews do not contact the weather service.
 The lock screen did not confirm that the session is locked
 The lock screen's text
+The login screen is up to date
 The login screen isn't allowed to do this ({error}). See {doc}
+The login screen runs an older copy of Mandara
+The login screen wasn't updated
+The login screen wasn't updated: {reason}
 The main menu is see-through glass with solid cards on it
 The main menu opens from the bar only
 The managed compositor file has changed. Run Config doctor before editing shortcuts.
@@ -8357,6 +8461,7 @@ The meaning {edition} is incomplete
 The menu a right-click on empty desktop opens: a ring of icons around the pointer, or the classic list.
 The menu has its most custom items
 The model returned no text
+The models run in mandara-agent, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 The name is empty
 The name is too long
 The network name is empty
@@ -8430,6 +8535,7 @@ The recording thread crashed
 The release does not contain exactly one executable installer.
 The release has no download for this system
 The release has no plugin archive
+The release has no {file}
 The release has no {suffix} file
 The release mirror must use HTTPS.
 The release signature could not be verified. Nothing was installed.
@@ -8448,6 +8554,7 @@ The running compositor could not be identified safely.
 The running job (progress, time), the last result and the schedule
 The running kernel was replaced
 The running or last system update: phase, progress, recent log lines and summary
+The running shell is older than Studio
 The running shell predates Privacy center
 The running shell predates the Window switcher plugin
 The sages were not ashamed to find themselves convinced; for they knew, being wise, that their knowledge was not infinite.
@@ -8503,6 +8610,9 @@ The sidebar keeps at least one tab
 The sidebar opens on hover here
 The sidebar's tabs and their widgets
 The signed release has no unique checksum for this archive.
+The skwir download has no skwir program, so it wasn't installed
+The skwir download holds an entry Mandara doesn't install ({path}), so it wasn't installed
+The skwir download is larger than Mandara accepts, so it wasn't installed
 The slideshow playlist is empty
 The slideshow's settings, source size, next change and pause
 The snapshot destination already exists.
@@ -8562,6 +8672,7 @@ The update stopped with an error. The log shows what the package manager said.
 The upright line between a slider's fill and its track; None shows the fill alone
 The uptime monitor stopped
 The verse or hadith on screen now and today's step
+The version being restored can't use or manage the {title}, so it stays as it is, unused, until Mandara is updated again
 The visualizer listens through PulseAudio or PipeWire; start one to use it
 The volume beside the speaker icon
 The volume, brightness and mixer sliders in the main menu, panels and the sidebar
@@ -8577,6 +8688,12 @@ The world clock holds up to {n} cities
 The world is like a Mask dancing. If you want to see it well, you do not stand in one place.
 The {corner} corner has no action
 The {language} language pack was downloaded but couldn't be loaded
+The {title} at {path} isn't ready ({problem}); reinstall it with `{command}`
+The {title} at {path} was installed while this install ran; nothing was changed, so run the install again
+The {title} couldn't be added with this update ({error}). Reopen Studio and install it in Studio → {page}, or run `{command}`.
+The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again
+The {title} was removed while this install ran, so it stays removed
+The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `{command}` afterwards
 The × on a popup only hides it; it stays in the history
 Their button and mark turn coral
 Their files stay in {home}
@@ -8594,6 +8711,7 @@ Theme, bar, motion, typography, wallpaper, sidebar and window look
 Theme: {name}
 Themes
 Themes & looks…
+Themes → Boot
 Themes, session actions, plugins, Studio pages, commands and skills
 Then {collection}
 There is already a collection called {name}
@@ -8620,6 +8738,7 @@ Thickness
 Thickness of the glass edge highlight
 Thickness of the hairline and the micro pill
 Thin
+Thin rail
 Things Fall Apart
 Things to avoid
 Think lightly of yourself and deeply of the world.
@@ -8727,6 +8846,7 @@ This post's text is covered
 This recorder can't write that format here
 This recording has no microphone
 This request is too large
+This request is too large for {binary}
 This restarts the computer; repeat as `session reboot-to {target} confirm`
 This server manages model loading and memory use.
 This server sends its stream in a way Mandara can't play yet
@@ -8749,6 +8869,7 @@ This text is too large to send to a phone
 This theme has no sound for that
 This thread is very long; open it on Reddit to read the rest
 This took too long, so Studio stopped waiting for it
+This update couldn't update the {title} ({error}). Reopen Studio and install it again in Studio → {page}, or run `{command}`.
 This update wasn't checked against Mandara's signature; check for updates again
 This username is already in use
 This version ({version}) isn't recommended: {class}: {reason}
@@ -8777,6 +8898,7 @@ Tile shadow
 Tile shape
 Tile size
 Tile surface
+Tiles and steps: square buttons and switches, crisp corners
 Tiles per row in the grid style
 Tiles per side for a new game (a game in play keeps its size)
 Tiles slide and pop (they jump with reduced motion)
@@ -9018,6 +9140,7 @@ Twenty-five to {hour}
 Twilight angles
 Two
 Two fingers
+Two round corners and two small ones, rounding out as you press
 Two-factor codes (TOTP / HOTP) stored in your keyring
 Type ! in the launcher to preview local shell commands
 Type /trigger and your words in the launcher. Actions: url:<address with {query}> opens the browser, mandara:<command> runs a Mandara command (see `mandara commands`), exec:<shell command> runs a program; {query} is replaced by what you typed.
@@ -9201,11 +9324,15 @@ Update
 Update all
 Update cancelled
 Update installed
+Update it from Login & Lock Screens → Login.
 Update it from Studio → Plugins.
+Update it so signing in and out stays smooth. Your password is asked once.
+Update login screen
 Update now
 Update template
 Update the system in Mandara, with progress and Mandara's password dialog (system, AUR and Flatpak, or one)
 Updated 1 package
+Updated the {title} to {version}
 Updated to {version} with a binary patch: {sizes}
 Updated to {version} with the full download: {sizes}
 Updated {count} packages
@@ -9214,6 +9341,7 @@ Updates install as small binary patches against the version you have, checked by
 Updates: Studio → About → Update now
 Updating Flatpak apps
 Updating Mandara…
+Updating the login screen…
 Updating…
 Upload
 Upload in the bar
@@ -9226,6 +9354,7 @@ Urgency
 Urgent
 Usage fades after
 Usage tracking is off
+Usage:
 Use
 Use 8 or more characters; a few words make a strong password
 Use Material You colors from the wallpaper (optionally choosing style and seed)
@@ -9287,6 +9416,7 @@ Uses your GPU
 Uses your location from Studio → Date, time & location. Nothing is fetched from the network.
 Uses your sound theme (Studio → Audio & media → Sounds)
 Using the GITHUB_TOKEN variable
+Using the skwir already installed
 Usual station
 Usually 6500 K (untinted)
 Usually silent
@@ -9318,6 +9448,7 @@ Verses and hadith are shown exactly as in their sources. When in doubt, check a 
 Version
 Version {version}
 Version {version} available
+Version {version} doesn't match this Mandara; update it
 Version {version} is already installed
 Version {version} isn't recommended: {reason}
 Version, updates and what's new
@@ -9411,6 +9542,7 @@ Wallpaper generator
 Wallpaper picker
 Wallpaper picker and desktop background
 Wallpaper scheme
+Wallpaper → Generator
 Wallpapers
 Wallpapers from
 Wallpapers in plain searches
@@ -9431,9 +9563,13 @@ Warn once when the charge drops to this while discharging
 Warn when a mouse, keyboard or headset runs low
 Warning
 Warning before the action
+Warning: the {title}, which a feature you use needs, couldn't be added ({error}); run `{command}`
+Warning: this update couldn't update the {title} ({error}); run `{command}`
+Warning: {note}
 Wash strength
 Wash with care, then pray two rak'ahs with your whole heart.
 Washi tape
+Watch for screen sharing
 Watches the desktop portal's screen-sharing requests on the session bus
 Watches your microphone, camera and screen sharing for the Privacy indicators chip and pill
 Watches your sites and services and tells you when one goes down
@@ -9710,6 +9846,7 @@ Write or paste a template document. Use content for an inline template, or input
 Write rules, binds and colors to ~/.config/mandara/generated
 Write the current display arrangement to the compositor drop-in so it survives restarts
 Write the current palette to Ghostty, GTK, Qt, Zed, Fuzzel and btop theme files
+Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/desktop-colors.toml), or stop and remove the file
 Write the settings to a file (changes = only values that differ from the defaults)
 Writes Mandara.colors and selects it in Plasma (kdeglobals); open apps reload
 Writes a mandara scheme and points qt6ct / qt5ct at it so Qt apps use Mandara colours
@@ -9795,6 +9932,8 @@ Your devices, within reach
 Your distribution's colours and emblem on a dark, rounded menu
 Your dock's apps, or any apps and links, as tiles
 Your feeds
+Your ffmpeg can't read this clip's video: some systems' ffmpeg leaves out H.264 and HEVC. Install the full ffmpeg (on Fedora, RPM Fusion's: sudo dnf swap ffmpeg-free ffmpeg --allowerasing), or convert the clip elsewhere: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm
+Your ffmpeg has no AV1 encoder: install one with SVT-AV1 or libaom, or convert the clip yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm
 Your first favourite
 Your graphics card can't encode this with GPU Screen Recorder
 Your graphics card doesn't report this
@@ -9832,6 +9971,7 @@ Your own icon sets
 Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges and the slider handle stay yours
 Your own plugins while you build them: enabled automatically and reloaded on every change.
 Your package manager couldn't fit this package with what is already installed.
+Your package manager installs and updates skwir, along with Mandara
 Your picture is ~/.face or your account picture.
 Your picture, name, user@host, uptime and a status
 Your pinned and running apps in the bar
@@ -9913,8 +10053,10 @@ an ayah, such as 2:255
 an ayah: 2:255 or al-baqara:255
 an excluded app is focused
 an exported settings file
+an install stopped halfway must be undone first; run the install again
 another architecture
 another image to preview (default: the current wallpaper)
+another install changed {path} meanwhile
 app id, e.g. firefox
 app name
 app name (a regular expression)
@@ -9929,6 +10071,7 @@ backup to {folder}: {error}
 bar id or name
 bar name
 bar style
+binary, companions and desktop entry removed
 boot entry id (see `session boot-entries`) or firmware
 boot entry id, e.g. windows.conf
 built in
@@ -9975,6 +10118,7 @@ coredumpctl isn't installed
 coredumpctl isn't installed, so systemd-coredump isn't collecting crashes
 coredumpctl printed something unexpected: {error}
 could not capture the screen: {error}
+couldn't check v{version}'s {binary}: {error}
 countdown cancelled
 crash in the last 7 days
 crash in the last 7 days · new
@@ -10036,6 +10180,8 @@ expected a port between 1 and 65535
 expected a unit name
 fades out over the last {n} s
 failed
+ffmpeg could not convert it: {reason}
+ffmpeg wrote nothing
 folder name or path of the repository
 folder path, name or index
 folder to write into (made if missing)
@@ -10078,7 +10224,7 @@ icon name or image path
 id must be a number (see `clipboard list`)
 id must be a number (see `window list`)
 image file
-image, or AV1 video (.webm, .mkv, .ivf)
+image or video (AV1 plays directly; MP4, MOV and other codecs are converted once with ffmpeg)
 in Diogenes Laërtius
 in Plato's Cratylus
 in {span}
@@ -10101,9 +10247,18 @@ internal error while reading text (logged)
 invalid value for {setting}: {error}
 isn't a valid regular expression
 issuer or account name
+it couldn't be started ({error})
+it didn't answer
+it didn't answer {flag} within {seconds} s
+it is the {id} companion
+it is version {version} with protocol {protocol}, which this Mandara doesn't speak
+it is version {version}, not {shell}
 item id, title or key
 items
 its [[launcher]] id
+its answer has no id, version and protocol: {got}
+its answer is too long
+its answer isn't JSON ({error})
 its command, then any words for it
 its name (default: the parent's name · Custom)
 job id from apps jobs
@@ -10274,6 +10429,8 @@ post id or address
 power-profiles-daemon is not running
 preset
 primary, secondary, tertiary, success, warning, urgent or hue:<0-359>
+print the companion's id, version and protocol as JSON
+print the version
 process ID
 profile name
 profile to switch to
@@ -10285,6 +10442,7 @@ recorder not initialised
 redact replaces locations, keys and accounts
 refresh installed catalog metadata
 relay · {region}
+release v{version} has no {binary} for {arch} ({libc})
 reloading
 removing
 removing it would remove essential packages
@@ -10312,9 +10470,20 @@ search text, optionally with --index N and --dry-run
 seconds
 seen {span} ago
 send SIGKILL instead of SIGTERM
+serve one request on standard input
 session action
 settings
 short or long (default: the one due, else short)
+skwir can't be started from {path}
+skwir has no release for this system yet
+skwir is already being installed or updated
+skwir is in {path}
+skwir is switched off: Mandara doesn't install, check or update it
+skwir publishes its Linux build for 64-bit Intel and AMD systems with glibc only
+skwir was removed
+skwir wasn't installed. Install it later from Studio → About, or with `mandara update skwir apply`.
+skwir {version} is already installed
+skwir, Mandara's Files app, comes from its latest release into your home folder and updates with Mandara's other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it. A packaged Mandara, or a skwir your system installed, is left to your package manager
 slash command /{trigger}: unknown action {action} (use url:, mandara: or exec:)
 source:app template id
 start at boot or login
@@ -10357,6 +10526,7 @@ task text (rest of the line), optionally starting with #List
 text
 text, plus --icon <name> --level <0-100> --on / --off
 that backup doesn't parse: {error}
+the build made no {binary} — run: (cd {path} && cargo xtask build --no-readme)
 the check crashed
 the compositor did not report a focused window geometry
 the compositor returned an unexpected frame size
@@ -10365,14 +10535,20 @@ the count for clean
 the feed's structure is broken
 the file doesn't match its checksum
 the file to share
+the file was switched, but it couldn't be saved to disk for certain ({error}); if the machine goes down before it is, the previous file may come back (running `sync` saves it now)
+the files were switched, but removing the record of the switch couldn't be saved to disk for certain ({error}); the next install removes the copies kept to undo it (if the machine goes down first, it puts the previous files back instead)
+the files were switched, but the record of the switch couldn't be removed ({error}); the next install or uninstall puts the previous files back first, so run the install again
+the files were switched, but they couldn't be saved to disk for certain ({error}); the next install or uninstall puts the previous files back first, so run the install again
 the installed copy isn't the published {version} build
 the new name
+the new version is in place, but the folder couldn't be saved to disk for certain ({error}), so the update isn't complete: if the machine goes down before it is, the previous version comes back
 the patch couldn't be used ({reason})
 the plugin folder (plugin.toml and plugin.wasm)
 the problem's id from `compositor check`
 the release doesn't publish the new binary's checksum
 the reply
 the result's id
+the root side (through pkexec)
 the text to share
 the whole config as JSON
 theme (catalog id[/variant], a prepared or installed name, or a Mandara theme for limine), then --dry-run, --gfxmode WxH, --wallpaper image|PATH, --branding TEXT
@@ -10461,6 +10637,8 @@ words in Arabic or in your language, or a reference
 words to look for
 words, then optionally --collection <id> and --grade sahih|hasan|daif
 workspace
+would install the {id} companion: {path} (the same version as mandara)
+would undo an install that was stopped halfway
 wpa_supplicant didn't add the network
 wpa_supplicant isn't running, or its control socket isn't open to you (ctrl_interface_group in wpa_supplicant.conf)
 wpa_supplicant refused {ssid}
@@ -10484,8 +10662,21 @@ your default
 {app} was uninstalled; {count} items moved to the Trash
 {app} wasn't installed
 {app} · minimized
+{app}, Mandara's Files app
 {app}: daily limit reached
 {author}, {work}
+{binary} answered with more than expected
+{binary} failed ({status})
+{binary} is installed beside Mandara and ready to use.
+{binary} isn't beside {path}: a real run would stop; build it with `cargo build --release -p {package}`
+{binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source
+{binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source, or first remove the installed one with `{command}`
+{binary} stopped in the middle of its answer
+{binary} took too long and was stopped
+{binary} · local build beside {path}
+{binary} · {file} · SHA-256 verified
+{binary}: Mandara's Boot look engine, started by the shell.
+{binary}: Mandara's wallpaper generator, started by the shell.
 {bytes} / 8192 bytes
 {call} ms per call, {init} ms for init
 {changed} of {count} changed
@@ -10571,6 +10762,7 @@ your default
 {count} s
 {count} selected
 {count} sessions
+{count} settings on the {page} page
 {count} shortcuts
 {count} staged
 {count} stars
@@ -10629,12 +10821,15 @@ your default
 {failed} of {count} failed: {error}
 {feed} and {more} more feeds
 {file} already exists
+{file} describes {other} instead of {version}
 {file} doesn't compile: {error}
 {file} doesn't include {drop_in}
+{file} doesn't match skwir's SHA256SUMS, so it wasn't installed
 {file} doesn't match the signed checksums
 {file} failed verification
 {file} failed verification (sha256 {got})
 {file} has no published checksum; not installing it
+{file} has no {binary}
 {file} is a program, not an app package: move it to ~/.local/bin to use it.
 {file} is in the Trash
 {file} is missing
@@ -10643,13 +10838,16 @@ your default
 {file} isn't a WebAssembly component (build it for wasm32-wasip2)
 {file} isn't a sound file
 {file} isn't an app Mandara can install (AppImage, Flatpak, archive or package)
+{file} isn't listed in skwir's SHA256SUMS, so it wasn't installed
 {file} isn't needed any more
 {file} not found: build the plugin and copy the .wasm here
 {file} sources Mandara's drop-in
 {file}, line {line}
 {first} and {second}
+{flag} failed with exit status {code}
 {flag} needs a number, got {value}
 {flag} needs a value
+{flag} was stopped before it answered
 {folders} missing
 {from}–{to} of {count}
 {gpu}% GPU / {cpu}% CPU
@@ -10705,6 +10903,8 @@ your default
 {name} is back up
 {name} is down
 {name} is idle — start something to see it here
+{name} is ready
+{name} isn't AV1 video, so Mandara can't play it directly. {fix}
 {name} isn't installed — Install & use adds it (package {package})
 {name} now points to another repository ({page}). Mandara doesn't follow moved plugins; install it again from its new home if you trust it.
 {name} won't be able to sign in any more. This can't be undone.
@@ -10776,12 +10976,29 @@ your default
 {package} is part of your system and can't be removed here
 {page} is back to its defaults
 {page} is back to its defaults — Undo is under Recent changes
+{path} (companion: {title})
 {path} already exists, so no command is added
+{path} can't be read
+{path} changed after it was checked (an update finished there), so it wasn't installed; run the install again
+{path} changed while its companions were updating
+{path} couldn't be put back ({error}); the file it replaced is kept at {kept}
+{path} couldn't be removed again ({error})
+{path} didn't say its version, so nothing was installed beside it
+{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)
+{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)
+{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `{command}`
 {path} in the archive doesn't match update.json
 {path} in the archive isn't an executable
 {path} is a custom autostart entry; Mandara left it unchanged
+{path} is a development build: build the companion next to it with `cargo build -p {package}`
 {path} is a development build; rebuild it from source (or pass --force-dev)
+{path} is a folder, so the version being replaced couldn't be kept for a rollback; nothing was changed
+{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed
+{path} is busy: another Mandara update or install is running
+{path} is in place, but its folder couldn't be saved to disk for certain ({error}); installing it again saves it, and until then the machine going down may bring the previous copy back
 {path} is made by Nix (Home Manager or NixOS) and is read-only: add this line to its Nix configuration, rebuild, and run `mandara setup` again: {line}
+{path} is now Mandara {found}, not {current}, the version this update was offered for (another update or install finished first), so nothing was changed; check for updates again
+{path} is now Mandara {found}, not {version}: restart Mandara and Studio, then install again
 {path} is owned by root and your config directory is outside your home folder, so Studio cannot elevate automatically. Adjust permissions there and sync again.
 {path} is owned by root and your config directory is outside your home folder, so Studio cannot restore fontconfig automatically. Adjust permissions there and sync again to finish restoring.
 {path} is owned by root, so automatic font sync cannot write its drop-in there. Approve once to install Mandara's aliases in ~/.config/fontconfig/conf.d without touching your fonts.conf.
@@ -10789,7 +11006,13 @@ your default
 {path} isn't a file
 {path} isn't a file (folders are never shared)
 {path} isn't a folder
+{path} isn't a regular file
+{path} isn't the Mandara that asked for this any more (it was updated meanwhile), so the {title} wasn't removed: restart Mandara and Studio, then try again
+{path} isn't the binary this installer was started from any more, and an install stopped halfway there must be undone first; run the install from the release or build you want installed (`mandara install --latest`, or `target/release/mandara install`)
+{path} isn't writable; re-run `mandara install --companion {id}`
 {path} isn't writable; re-run `mandara install` to update it
+{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again
+{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again
 {path} wasn't made by the wallpaper generator
 {path} wasn't written by Mandara (or was edited manually), so Studio won't overwrite it automatically. Move or rename that file and sync again if you want Mandara to manage fontconfig.
 {path}: {error}
@@ -10816,6 +11039,7 @@ your default
 {plugin} settings
 {plugin} was removed. Restore it in Studio → Plugins or with `mandara msg plugins restore {id}`
 {plugin} {version} is available
+{plugin} › {page}
 {plugin}: turn on in Plugins
 {prayer} in {minutes} min
 {prayer} in {span}
@@ -10834,7 +11058,7 @@ your default
 {running} of {count} running
 {running} running · {finished} finished
 {seconds}s timer
-{settings} fell back to their defaults. Your original file is kept as {file}.
+{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}.
 {setting} must be a number
 {size} MB
 {size} in {secs} s · first byte {ms} ms
@@ -10872,6 +11096,12 @@ your default
 {theme}: {error}
 {time} left
 {time} today
+{title} is installed
+{title} needs its companion
+{title} needs its companion program, {binary}, which isn't installed. Install it in Studio → {page}, or with `mandara companion install {id}`.
+{title} now runs in its own program, {binary}, and installing it didn't work ({error}). Press Install to try again, or install it in Studio → {page} or with `{command}`.
+{title} now runs in its own program, {binary}, which isn't installed: {reason}
+{title} now runs in its own program, {binary}, which your Mandara package didn't install. Install or update Mandara's package with your package manager, then restart Mandara.
 {tool} couldn't add the packages. Add them later with: {command}
 {tool} isn't installed, so Mandara can't add system packages. Add these with your system's own tools: {packages}
 {tool} rejected the result, so nothing was changed: {report}

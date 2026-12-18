@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 mod path;
 mod completion;
@@ -33,6 +34,7 @@ use crate::platform::{self, MIN_RUST, RELEASED_ARCHES};
 use crate::release::{self, ARCHIVE_SUFFIX, MAX_ARCHIVE_BYTES, MAX_JSON_BYTES, SUMS_FILE, SelfCheck};
 use crate::tui;
 use mandara_i18n::{t, tf};
+use mandara_version::companions::{self as registry, Companion, Handshake, LockError, Malformed};
 
 /// How to build greetd on FreeBSD.
 const FREEBSD_GREETD_DOC: &str = "https://github.com/theHamdiz/mandara/blob/main/docs/login-manager.md#freebsd";
@@ -70,6 +72,10 @@ const DELETED_SUFFIX: &str = " (deleted)";
 const FIX_CONFLICT_WORDS: &[&str] = &["retired", "rejected", "restored"];
 /// Mode of a staged binary.
 const MODE_EXECUTABLE: u32 = 0o755;
+/// Longest an installed companion may take to answer its handshake.
+const COMPANION_INFO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Largest handshake answer kept.
+const COMPANION_INFO_BYTES: usize = 4096;
 /// What `mandara_version::source_fingerprint` reports for builds not made
 /// by `cargo xtask build`.
 const DEV_FINGERPRINT: &str = "dev";
@@ -82,15 +88,27 @@ pub const SETUP_CONFLICTS: i32 = 10;
 pub const SETUP_PREREQUISITE: i32 = 12;
 /// A compositor availability probe failed; no configuration error is implied.
 pub const SETUP_AVAILABILITY: i32 = 13;
+/// skwir's only Linux build: x86-64 with glibc.
+const SKWIR_ARCH: &str = "x86_64";
+const SKWIR_LIBC: &str = "gnu";
+/// skwir's program, when your system installed it.
+const SKWIR_PROGRAM: &str = "skwir";
 /// The quiet log level for the setup commands the installer runs.
 const SETUP_LOG: (&str, &str) = ("RUST_LOG", "warn");
+
+/// The exit status of `mandara greeter use mandara --refresh-only` when it
+/// changed nothing because another login screen is chosen: neither done nor
+/// failed.
+pub const LOGIN_REFRESH_SKIPPED: i32 = 79;
 
 /// Mandara Login's state, asked in-process (the greeter crate implements it).
 pub trait LoginProbe {
     /// Mandara Login is the login screen (greetd runs it).
     fn active(&self) -> bool;
-    /// It is active and its installed copy differs from `exe` (an upgrade
-    /// refreshes it).
+    /// It is active and runs something older than `exe`: another build of
+    /// its installed copy, an older greetd command, or no greetd console
+    /// drop-in (an upgrade refreshes all three, so sign-in and sign-out
+    /// never flash the text console).
     fn outdated(&self, exe: &Path) -> bool;
     /// What `greeter use mandara` would change (the dry-run plan);
     /// `after_packages`: greetd and cage get installed first, so their
@@ -117,6 +135,10 @@ pub struct Facts {
     pub x86_64_v3: bool,
     /// The running binary.
     pub exe: PathBuf,
+    /// The running binary's file identity ([`registry::identity`]): on
+    /// Linux the running image itself, which isn't `exe`'s file any more
+    /// when that path was replaced after it started.
+    pub exe_identity: Option<String>,
     /// The running binary is a debug build: never installed for real.
     pub debug_build: bool,
     /// Built by `cargo xtask build` (as every release is); other builds
@@ -157,6 +179,7 @@ impl Facts {
         let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
         let exe = std::env::current_exe().map(|p| PathBuf::from(p.to_string_lossy().trim_end_matches(DELETED_SUFFIX))).unwrap_or_else(|_| PathBuf::from(files::BINARY));
         let exe = std::fs::canonicalize(&exe).unwrap_or(exe);
+        let exe_identity = if cfg!(target_os = "linux") { registry::identity(Path::new("/proc/self/exe")) } else { registry::identity(&exe) };
         let arch = std::env::consts::ARCH.to_string();
         let x86_64_v3 = arch == "x86_64" && platform::cpu_supports_x86_64_v3(&std::fs::read_to_string(root.join("proc/cpuinfo")).unwrap_or_default());
         Facts {
@@ -168,6 +191,7 @@ impl Facts {
             x86_64_v3,
             exe_checkout: files::checkout_of(&exe),
             exe,
+            exe_identity,
             debug_build: cfg!(debug_assertions),
             fingerprinted: mandara_version::source_fingerprint() != DEV_FINGERPRINT,
             cwd: std::env::current_dir().unwrap_or_else(|_| root.clone()),
@@ -211,16 +235,43 @@ struct Stage {
     /// (`share/mandara/locales/<version>/` of a tarball), copied next to it
     /// so a fresh install never has to download them.
     packs: (String, Vec<(Lang, Vec<u8>)>),
+    /// Companions to put beside the shell, each with its staged executable
+    /// (the same version as the shell).
+    companions: Vec<(&'static Companion, PathBuf)>,
+    /// The identity ([`registry::identity`]) of the shell the companions
+    /// were staged for. When `exe` is the installed binary itself (nothing
+    /// to copy), it must still be that file when the companions are written.
+    shell_id: Option<String>,
+    /// The companions come from a build (beside a local binary, or a
+    /// source build), not from a signed release: each must answer as itself
+    /// for the shell's version before anything is replaced.
+    check_companions: bool,
 }
 
 impl Stage {
-    /// The running binary, with the packs beside it when it's an unpacked
-    /// tarball (`<dir>/bin/mandara` and `<dir>/share/mandara/locales/<v>/`).
-    fn embedded(exe: PathBuf) -> Stage {
+    /// The running binary (`facts`), with the packs beside it when it's an
+    /// unpacked tarball (`<dir>/bin/mandara` and
+    /// `<dir>/share/mandara/locales/<v>/`).
+    /// `kept` is the copy of the running binary made before an undo could
+    /// change its path ([`Installer::keep_this`]): installed in its place.
+    fn embedded(facts: &Facts, kept: Option<&Kept>) -> Stage {
         let version = mandara_version::version().to_string();
-        let packs = exe.parent().and_then(Path::parent).map(|top| top.join("share").join(packs::DIR).join(&version)).map(|dir| Lang::ALL.into_iter().filter_map(|l| std::fs::read(dir.join(packs::file_name(l))).ok().map(|b| (l, b))).collect()).unwrap_or_default();
-        Stage { exe, desktop: files::DESKTOP_ENTRY.to_string(), icon: files::ICON_SVG.to_vec(), packs: (version, packs) }
+        let packs = facts.exe.parent().and_then(Path::parent).map(|top| top.join("share").join(packs::DIR).join(&version)).map(|dir| Lang::ALL.into_iter().filter_map(|l| std::fs::read(dir.join(packs::file_name(l))).ok().map(|b| (l, b))).collect()).unwrap_or_default();
+        let (exe, shell_id) = match kept {
+            Some(k) => (k.path.clone(), k.identity.clone()),
+            None => (facts.exe.clone(), facts.exe_identity.clone()),
+        };
+        Stage { exe, desktop: files::DESKTOP_ENTRY.to_string(), icon: files::ICON_SVG.to_vec(), packs: (version, packs), companions: Vec::new(), shell_id, check_companions: false }
     }
+}
+
+/// A copy of the running binary, kept in the installer's temporary folder.
+struct Kept {
+    path: PathBuf,
+    /// Its identity ([`registry::identity`]).
+    identity: Option<String>,
+    /// Copies of the local build's companions beside it, by id.
+    companions: Vec<(&'static str, PathBuf)>,
 }
 
 /// The packs inside a release tarball for `version`.
@@ -243,6 +294,16 @@ pub struct Installer<'a> {
     paths: Paths,
     privilege: Privilege,
     tmp: Option<TempDir>,
+    /// A source build's private copies (shell and companions), in a 0700
+    /// folder under the build's own `target/`: it holds executables, so it
+    /// can run them where a temporary folder may be mounted noexec. Removed
+    /// with the installer; locked by it meanwhile, so the next install from
+    /// that checkout removes only folders an interrupted one left behind
+    /// ([`sweep_stale_copies`]).
+    build_copies: Option<(TempDir, registry::FolderLock)>,
+    /// The running binary, copied before an undo could change its path
+    /// ([`Self::keep_this`]): what "this binary" installs.
+    kept: Option<Kept>,
     /// The package databases were brought up to date in this run (or, in a
     /// dry run, would have been).
     synced: bool,
@@ -252,6 +313,12 @@ pub struct Installer<'a> {
     layer: Layer,
     /// The admin helper and Mandara Login were skipped (said once).
     root_files_skipped: bool,
+    /// Companions this run's undo of an install stopped halfway removed
+    /// (that install brought them; [`Self::undo_locked`]): still wanted,
+    /// as it meant them to be. One you removed is never here: the undo
+    /// leaves a file already gone as it is, and one it put back that you
+    /// remove later isn't counted.
+    undone: Vec<&'static str>,
 }
 
 /// The answers taken on the interactive setup screen, so the steps below
@@ -260,6 +327,7 @@ pub struct Installer<'a> {
 struct SetupChoices {
     autostart: bool,
     greeter: bool,
+    skwir: bool,
 }
 
 /// What a row of the setup screen does.
@@ -268,6 +336,7 @@ enum Choice {
     Compositor,
     Autostart,
     Greeter,
+    Skwir,
     Install,
 }
 
@@ -278,9 +347,12 @@ impl<'a> Installer<'a> {
             "XDG_CONFIG_HOME" => facts.xdg_config.clone(),
             _ => None,
         };
-        let paths = Paths::new(args.prefix.as_deref(), &facts.home, xdg);
+        // A relative `--prefix` is the caller's folder's: the shell's path
+        // must be absolute to be locked and to find its companions.
+        let prefix = args.prefix.as_deref().map(|p| facts.cwd.join(p));
+        let paths = Paths::new(prefix.as_deref(), &facts.home, xdg);
         let privilege = Privilege::detect(facts.is_root, |p| host.has_program(p));
-        Installer { host, probe, facts, args, paths, privilege, tmp: None, synced: false, setup: None, layer: Layer::default(), root_files_skipped: false }
+        Installer { host, probe, facts, args, paths, privilege, tmp: None, build_copies: None, kept: None, synced: false, setup: None, layer: Layer::default(), root_files_skipped: false, undone: Vec::new() }
     }
 
     pub fn paths(&self) -> &Paths {
@@ -423,6 +495,15 @@ impl<'a> Installer<'a> {
             self.say(Level::Info, t("Cancelled — nothing was changed."));
             return Ok(());
         }
+        // An install stopped halfway goes first, so the shell and its
+        // companions match again before anything is decided. The running
+        // binary is what "this binary" installs: that undo may remove or
+        // replace the very file it runs from, so it is copied aside first,
+        // under the same lock.
+        self.undo_interrupted(source == Source::This)?;
+        // The installed shell this install was decided for: an update or
+        // another install that replaces it meanwhile stops this one.
+        let installed = registry::identity(&self.paths.binary());
         let deps = !self.args.no_deps;
         if deps {
             self.deps(source == Source::Build)?;
@@ -455,12 +536,13 @@ impl<'a> Installer<'a> {
         // the new file, not the one the running shell was started from.
         let bin = self.paths.binary();
         let running = self.shell_runs(&bin);
-        self.install_files(&stage)?;
+        self.install_files(&stage, installed.as_deref())?;
         self.compositor();
         self.admin_helper(&bin);
         self.greeter(&bin);
         self.lock_hint();
         self.i2c();
+        self.skwir(&bin);
         self.image_packages();
         if running {
             self.restart(&bin);
@@ -804,24 +886,142 @@ impl<'a> Installer<'a> {
     /// explicitly opts out. Local source builds have no release to check.
     fn verify_self(&mut self) -> Result<Stage, String> {
         self.say(Level::Step, "Checking this binary");
-        let exe = self.facts.exe.clone();
+        let stage = Stage::embedded(&self.facts, self.kept.as_ref());
         let version = mandara_version::version();
         if let Some(checkout) = self.facts.exe_checkout.clone() {
             self.say(Level::Ok, format!("{version} · local build from {} (no published checksum to check)", checkout.display()));
-            return Ok(Stage::embedded(exe));
+            return self.with_companions(stage);
         }
         if !self.facts.fingerprinted {
             self.say(Level::Ok, format!("{version} · local build, e.g. `cargo install` (no published checksum to check)"));
-            return Ok(Stage::embedded(exe));
+            return self.with_companions(stage);
         }
-        let bytes = std::fs::read(&exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+        // What is checked is what gets installed (the kept copy, when there
+        // is one).
+        let bytes = std::fs::read(&stage.exe).map_err(|e| format!("{}: {e}", stage.exe.display()))?;
         match self.self_check(&bytes, version, &platform::compiled_target()) {
             SelfCheck::Verified(what) => self.say(Level::Ok, format!("{version} · SHA-256 verified against {what}")),
             SelfCheck::Mismatch(why) | SelfCheck::Unavailable(why) if self.args.no_verify => self.say(Level::Warn, format!("{why}; installing anyway (--no-verify)")),
             SelfCheck::Mismatch(why) => return Err(format!("this binary doesn't match its release: {why}. Download the release again, or pass --no-verify to install it anyway")),
             SelfCheck::Unavailable(why) => return Err(tf("Could not verify this binary: {reason}. Mandara was not installed. Check your connection and try again.", &[("reason", &why)])),
         }
-        Ok(Stage::embedded(exe))
+        drop(bytes);
+        self.with_companions(stage)
+    }
+
+    /// `stage` with the running binary's companions ([`Self::companions_for_this`]);
+    /// those of a local build must answer for its version before anything
+    /// is replaced.
+    fn with_companions(&mut self, mut stage: Stage) -> Result<Stage, String> {
+        stage.companions = self.companions_for_this()?;
+        stage.check_companions = self.facts.exe_checkout.is_some() || !self.facts.fingerprinted;
+        Ok(stage)
+    }
+
+    /// The companions to install: those asked for (`--companion`), every
+    /// one already installed in the prefix, which is kept at the shell's
+    /// version, and every one an undo in this run removed
+    /// ([`Self::undone`]).
+    fn wanted_companions(&self) -> Vec<&'static Companion> {
+        registry::ALL.iter().copied().filter(|c| self.args.companion.iter().any(|id| id == c.id) || self.undone.contains(&c.id) || self.companion_path(c).is_file()).collect()
+    }
+
+    /// Where the installed shell finds `c`: beside it
+    /// ([`registry::dir_for`]).
+    fn companion_path(&self, c: &Companion) -> PathBuf {
+        self.paths.bin_dir.join(c.binary)
+    }
+
+    /// The command that removes the installed `c`, so the shell installs
+    /// alone: run by the destination shell itself, never whatever `mandara`
+    /// comes first on `PATH` (another prefix's would remove its own). `None`
+    /// when none is installed, when you asked for `c` (building the
+    /// matching one is the repair then), or when the destination shell
+    /// isn't a plain file (a link into another prefix finds its
+    /// companions beside its target).
+    fn removal_command(&self, c: &Companion) -> Option<String> {
+        let shell = self.paths.binary();
+        let plain = shell.symlink_metadata().is_ok_and(|m| m.is_file());
+        let asked = self.args.companion.iter().any(|id| id == c.id);
+        (plain && !asked && self.companion_path(c).is_file()).then(|| format!("{} {} remove {}", registry::shell_word(shell), registry::COMPANION_SUBCOMMAND, c.id))
+    }
+
+    /// Companions for the running binary: a local build's from beside it,
+    /// a published binary's from its own release (signed and checked).
+    fn companions_for_this(&mut self) -> Result<Vec<(&'static Companion, PathBuf)>, String> {
+        let wanted = self.wanted_companions();
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let local = self.facts.exe_checkout.is_some() || !self.facts.fingerprinted;
+        if self.dry() {
+            // Listed by the dry-run summary; only a missing local build is
+            // worth a warning here.
+            let missing: Vec<_> = wanted.into_iter().filter(|c| local && !self.facts.exe.with_file_name(c.binary).is_file()).collect();
+            for c in missing {
+                let line = tf("{binary} isn't beside {path}: a real run would stop; build it with `cargo build --release -p {package}`", &[("binary", &c.binary), ("path", &self.facts.exe.display()), ("package", &c.package)]);
+                self.say(Level::Warn, line);
+            }
+            return Ok(Vec::new());
+        }
+        let version = mandara_version::version().to_string();
+        let mut release: Option<(String, String)> = None;
+        let mut out = Vec::new();
+        for c in wanted {
+            // Beside it, or as it was there before an undo could change it
+            // ([`Self::keep_this`]).
+            let kept = self.kept.as_ref().and_then(|k| k.companions.iter().find(|(id, _)| *id == c.id)).map(|(_, p)| p.clone());
+            let beside = kept.unwrap_or_else(|| self.facts.exe.with_file_name(c.binary));
+            if local {
+                if !beside.is_file() {
+                    let remove = self.removal_command(c);
+                    let args: &[(&str, &dyn std::fmt::Display)] = &[("binary", &c.binary), ("path", &self.facts.exe.display()), ("package", &c.package), ("command", &remove.as_deref().unwrap_or_default())];
+                    return Err(if remove.is_some() {
+                        tf("{binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source, or first remove the installed one with `{command}`", args)
+                    } else {
+                        tf("{binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source", args)
+                    });
+                }
+                let line = tf("{binary} · local build beside {path}", &[("binary", &c.binary), ("path", &self.facts.exe.display())]);
+                self.say(Level::Ok, line);
+                out.push((c, beside));
+                continue;
+            }
+            let (base, sums) = match release.clone() {
+                Some(r) => r,
+                None => {
+                    let base = release::release_base(&self.facts.repo, &version, self.facts.mirror.as_deref());
+                    let sums = self.release_sums(&base, &version).map_err(|e| match e {
+                        SelfCheck::Verified(why) | SelfCheck::Mismatch(why) | SelfCheck::Unavailable(why) => tf("couldn't check v{version}'s {binary}: {error}", &[("binary", &c.binary), ("version", &version), ("error", &why)]),
+                    })?;
+                    release.insert((base, sums)).clone()
+                }
+            };
+            out.push((c, self.fetch_companion(c, &base, &version, &sums)?));
+        }
+        Ok(out)
+    }
+
+    /// `companion` from the release at `base`: its archive for this
+    /// machine, checked against the release's (signature-checked) `sums`,
+    /// and the executable inside it, staged in the temp folder.
+    fn fetch_companion(&mut self, c: &'static Companion, base: &str, version: &str, sums: &str) -> Result<PathBuf, String> {
+        let names: Vec<String> = platform::release_candidates(version, &self.facts.arch, self.facts.libc, self.facts.x86_64_v3)
+            .iter()
+            .filter_map(|stem| stem.strip_prefix(files::BINARY).map(|rest| format!("{}{rest}{ARCHIVE_SUFFIX}", c.binary)))
+            .collect();
+        let found = names.iter().find_map(|file| self.host.fetch(&format!("{base}/{file}"), MAX_ARCHIVE_BYTES).ok().map(|bytes| (file.clone(), bytes)));
+        let Some((file, archive)) = found else {
+            return Err(tf("release v{version} has no {binary} for {arch} ({libc})", &[("version", &version), ("binary", &c.binary), ("arch", &self.facts.arch), ("libc", &self.facts.libc)]));
+        };
+        release::verify_sums(&archive, sums, &file)?;
+        let bin = release::extract(&archive, &c.archive_binary())?.ok_or_else(|| tf("{file} has no {binary}", &[("file", &file), ("binary", &c.archive_binary())]))?;
+        drop(archive);
+        let path = self.tmp()?.join(c.binary);
+        write_executable(&path, &bin)?;
+        let line = tf("{binary} · {file} · SHA-256 verified", &[("binary", &c.binary), ("file", &file)]);
+        self.say(Level::Ok, line);
+        Ok(path)
     }
 
     /// A release's `SHA256SUMS`, its signature checked (releases after
@@ -952,10 +1152,19 @@ impl<'a> Installer<'a> {
         let bin = release::extract(&archive, SHELL_BINARY)?.ok_or_else(|| format!("{file} has no {SHELL_BINARY}"))?;
         let exe = self.tmp()?.join(files::BINARY);
         write_executable(&exe, &bin)?;
+        // Written out: not held while the companions download.
+        drop(bin);
         let desktop = release::extract(&archive, &format!("share/{}/{}", files::APPLICATIONS_DIR, files::DESKTOP_FILE))?.map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_else(|| files::DESKTOP_ENTRY.to_string());
         let icon = release::extract(&archive, &format!("share/{}/{}", files::ICON_DIR, files::ICON_FILE))?.unwrap_or_else(|| files::ICON_SVG.to_vec());
         let packs = archive_packs(&archive, &version)?;
-        Ok(Some(Stage { exe, desktop, icon, packs: (version, packs) }))
+        drop(archive);
+        let mut companions = Vec::new();
+        let wanted = if self.dry() { Vec::new() } else { self.wanted_companions() };
+        for c in wanted {
+            companions.push((c, self.fetch_companion(c, &base, &version, &sums)?));
+        }
+        let shell_id = registry::identity(&exe);
+        Ok(Some(Stage { exe, desktop, icon, packs: (version, packs), companions, shell_id, check_companions: false }))
     }
 
     /// A release build from source (`cargo xtask build`). `None` in a dry run.
@@ -971,7 +1180,8 @@ impl<'a> Installer<'a> {
                 Some(c) => c.display().to_string(),
                 None => format!("{} (clone of {})", self.source_clone_dir().display(), release::clone_url(&self.facts.repo)),
             };
-            self.say(Level::Detail, format!("would build: cargo run --locked -p xtask -- build --no-readme in {from}"));
+            let only = if self.wanted_companions().is_empty() { " --no-companions" } else { "" };
+            self.say(Level::Detail, format!("would build: cargo run --locked -p xtask -- build --no-readme{only} in {from}"));
             return Ok(None);
         }
         match found {
@@ -1004,23 +1214,55 @@ impl<'a> Installer<'a> {
         self.say(Level::Detail, "first build takes a few minutes; later upgrades are incremental");
         // `xtask build`: a release build with the source fingerprint
         // embedded (`mandara --version`); --no-readme leaves README alone.
-        let built = self.run(Cmd::new(&["cargo", "run", "--locked", "--quiet", "-p", "xtask", "--", "build", "--no-readme"]).cwd(&src).env("PATH", path_env)).is_some_and(|o| o.success);
-        let exe = src.join("target/release").join(files::BINARY);
-        if !built || !exe.is_file() {
-            return Err(format!("build failed — run: (cd {} && cargo xtask build --no-readme)", src.display()));
+        // Companions are built only when wanted (`--no-companions` otherwise).
+        let wanted = self.wanted_companions();
+        let mut build = vec!["cargo", "run", "--locked", "--quiet", "-p", "xtask", "--", "build", "--no-readme"];
+        if wanted.is_empty() {
+            build.push("--no-companions");
         }
-        let version = self.run(Cmd::new(&[exe.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).map(|o| o.stdout).unwrap_or_default();
+        let built = self.run(Cmd::new(&build).cwd(&src).env("PATH", path_env)).is_some_and(|o| o.success);
+        let built_exe = src.join("target/release").join(files::BINARY);
+        if !built || !built_exe.is_file() {
+            return Err(format!("build failed — run: (cd {} && cargo xtask build --no-readme)", registry::shell_word(&src)));
+        }
+        // Copied out of the build folder before anything is read from them:
+        // the version, the identity checked and the files installed are
+        // then the same build's, whatever another build writes there
+        // meanwhile. The copies stay on the build's own filesystem, where
+        // programs run (a temporary folder may be mounted noexec).
+        // Folders an interrupted install left there (no other install's:
+        // each holds its own locked) go first.
+        let target = built_exe.parent().and_then(Path::parent).unwrap_or(&src);
+        // SAFETY: geteuid has no preconditions.
+        let (copies, held) = new_copies_folder(target, unsafe { libc::geteuid() })?;
+        let tmp = copies.path().to_path_buf();
+        self.build_copies = Some((copies, held));
+        let exe = copy_out(&built_exe, &tmp)?;
+        let mut companions = Vec::new();
+        for c in wanted {
+            let built = built_exe.with_file_name(c.binary);
+            if !built.is_file() {
+                return Err(tf("the build made no {binary} — run: (cd {path} && cargo xtask build --no-readme)", &[("binary", &c.binary), ("path", &registry::shell_word(&src))]));
+            }
+            companions.push((c, copy_out(&built, &tmp)?));
+        }
+        let version = self.run(Cmd::new(&[exe.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).filter(|o| o.success).map(|o| o.stdout).unwrap_or_default();
+        // `mandara <version> …`: without it the packs and the companions'
+        // handshake would be checked against no version at all.
+        let Some(built_version) = built_version(&version) else {
+            return Err(tf("{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)", &[("path", &built_exe.display()), ("checkout", &registry::shell_word(&src))]));
+        };
         let fingerprint = version.split_whitespace().skip_while(|w| *w != "fingerprint").nth(1).map(|f| format!("fingerprint {f}")).unwrap_or_else(|| "built".into());
         self.say(Level::Ok, format!("target/release/mandara ({fingerprint})"));
         let packaging = src.join("packaging");
         let desktop = std::fs::read_to_string(packaging.join(files::DESKTOP_FILE)).unwrap_or_else(|_| files::DESKTOP_ENTRY.to_string());
         let icon = std::fs::read(packaging.join(files::ICON_FILE)).unwrap_or_else(|_| files::ICON_SVG.to_vec());
         // The packs, compiled from the same sources for the built version.
-        let built_version = version.split_whitespace().nth(1).unwrap_or_default().to_string();
         let catalogs = src.join("crates/mandara-i18n/locales");
         let greeter_catalogs = src.join("crates/mandara-greeter/locales");
         let packs = Lang::ALL.into_iter().filter(|l| *l != Lang::En).map(|l| mandara_i18n::bundle::compile_files(l, &built_version, &catalogs, &greeter_catalogs).map(|bytes| (l, bytes))).collect::<Result<Vec<_>, _>>()?;
-        Ok(Some(Stage { exe, desktop, icon, packs: (built_version, packs) }))
+        let shell_id = registry::identity(&exe);
+        Ok(Some(Stage { exe, desktop, icon, packs: (built_version, packs), companions, shell_id, check_companions: true }))
     }
 
     /// The second word of `<tool> --version`.
@@ -1094,6 +1336,11 @@ impl<'a> Installer<'a> {
         self.say(Level::Step, "Dry run");
         let (bin, desktop, icon) = (self.paths.binary(), self.paths.desktop_entry(), self.paths.icon());
         self.say(Level::Info, format!("would install: {}, {}, {}", bin.display(), desktop.display(), icon.display()));
+        for c in self.wanted_companions() {
+            let dest = self.companion_path(c);
+            let line = tf("would install the {id} companion: {path} (the same version as mandara)", &[("id", &c.id), ("path", &dest.display())]);
+            self.say(Level::Info, line);
+        }
         let mut setup = String::new();
         if let Some(c) = &self.args.compositor {
             setup.push_str(&format!(" --compositor {c}"));
@@ -1106,11 +1353,15 @@ impl<'a> Installer<'a> {
         self.admin_helper(exe);
         self.greeter(exe);
         self.i2c();
+        let bin = self.paths.binary();
+        self.skwir(&bin);
         self.image_packages();
         Ok(())
     }
 
-    fn install_files(&mut self, stage: &Stage) -> Result<(), String> {
+    /// Puts `stage` in place over the installed shell, which must still be
+    /// `installed` (its identity when the install began).
+    fn install_files(&mut self, stage: &Stage, installed: Option<&str>) -> Result<(), String> {
         // Upgrade shipped files only; plugin grants, installed plugins and
         // Studio's saved window size belong to the user.
         self.say(Level::Step, "Installing");
@@ -1119,9 +1370,76 @@ impl<'a> Installer<'a> {
             std::fs::create_dir_all(&d).map_err(|e| err(&d, e))?;
         }
         let bin = self.paths.binary();
-        files::install_binary(&stage.exe, &bin).map_err(|e| err(&bin, e))?;
-        let version = self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).filter(|o| o.success).and_then(|o| o.stdout.lines().next().map(|l| l.split_once(' ').map_or(l, |(_, v)| v).to_string())).unwrap_or_else(|| "installed".into());
+        // The shell and its companions change together, never while an
+        // update or a companion install writes the same folder.
+        let lock = registry::lock_shell(&bin, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
+        // Another install stopped halfway since this one looked: undone
+        // here, under the lock this install writes with. What this install
+        // decided was for the files as they were, so it starts again.
+        if self.undo_locked(&bin)? {
+            // Companions that undo removed (that install brought them) are
+            // asked for again by name: the next run has no undo to tell it.
+            let flags: Vec<String> = self.undone.iter().filter(|id| !self.args.companion.iter().any(|c| c == *id)).map(|id| format!("--companion {id}")).collect();
+            if !flags.is_empty() {
+                return Err(tf("An install that was stopped halfway was undone first, which changed {path}; run the install again, adding {flags}", &[("path", &bin.display()), ("flags", &flags.join(" "))]));
+            }
+            return Err(tf("An install that was stopped halfway was undone first, which changed {path}; run the install again", &[("path", &bin.display())]));
+        }
+        // What to write is decided again under the lock (the rules in
+        // `mandara_version::companions`).
+        let companions = self.companions_under_lock(stage, &bin, installed)?;
+        // All or none: a companion that can't be written leaves the shell
+        // it would have replaced in place.
+        let dests: Vec<PathBuf> = companions.iter().map(|(c, _)| self.companion_path(c)).collect();
+        let pairs: Vec<(&Path, &Path)> = std::iter::once((stage.exe.as_path(), bin.as_path())).chain(companions.iter().zip(&dests).map(|((_, staged), dest)| (*staged, dest.as_path()))).collect();
+        // The shell copied is the very file staged and checked: one its
+        // path names by now (an update where it came from) isn't.
+        let checked = |src: &Path, file: &std::fs::File| match &stage.shell_id {
+            Some(id) if src == stage.exe && registry::identity_of(&file.metadata()?).as_ref() != Some(id) => {
+                Err(std::io::Error::other(tf("{path} changed after it was checked (an update finished there), so it wasn't installed; run the install again", &[("path", &src.display())])))
+            }
+            _ => Ok(()),
+        };
+        // A built companion (beside a local build, or from a source build;
+        // not from the signed release) must answer as itself for this
+        // shell's version before anything is replaced: asked of the very
+        // copy that would be renamed into place (or the installed file, when
+        // it is the companion itself and stays). One that doesn't (an older
+        // build left beside a newer `mandara`) stops the install with the
+        // installed pair untouched.
+        let shell_version = stage.packs.0.clone();
+        let mut verify = |src: &Path, dst: &Path, file: &Path| {
+            let Some(c) = stage.check_companions.then(|| companions.iter().zip(&dests).find(|(_, d)| d.as_path() == dst).map(|((c, _), _)| *c)).flatten() else { return Ok(()) };
+            match self.companion_problem(c, file, &shell_version) {
+                None => Ok(()),
+                // With one installed (kept at the shell's version, so asked
+                // for), removing it is the other way on.
+                Some(problem) => {
+                    let remove = self.removal_command(c);
+                    let args: &[(&str, &dyn std::fmt::Display)] = &[("path", &src.display()), ("title", &mandara_i18n::tr(c.title)), ("version", &shell_version), ("problem", &problem), ("package", &c.package), ("command", &remove.as_deref().unwrap_or_default())];
+                    Err(std::io::Error::other(if remove.is_some() {
+                        tf("{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `{command}`", args)
+                    } else {
+                        tf("{path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)", args)
+                    }))
+                }
+            }
+        };
+        files::install_verified(&pairs, &checked, &mut verify).map_err(|e| install_error(&e))?;
+        // Checked, and reported, before the lock is released: bounded, so a
+        // binary that hangs can't hold the folder's lock.
+        let version = self.run(Cmd::new(&[bin.to_string_lossy().as_ref(), "--version"]).io(Io::Capture).bounded(COMPANION_INFO_TIMEOUT, COMPANION_INFO_BYTES)).filter(|o| o.success).and_then(|o| o.stdout.lines().next().map(|l| l.split_once(' ').map_or(l, |(_, v)| v).to_string())).unwrap_or_else(|| "installed".into());
         self.say(Level::Ok, format!("{} ({version})", bin.display()));
+        // Each companion must answer as itself, for this version, once in
+        // place too.
+        for (c, dest) in companions.iter().map(|(c, _)| *c).zip(dests) {
+            let title = mandara_i18n::tr(c.title);
+            match self.companion_problem(c, &dest, &shell_version) {
+                None => self.say(Level::Ok, tf("{path} (companion: {title})", &[("path", &dest.display()), ("title", &title)])),
+                Some(why) => self.say(Level::Warn, tf("The {title} at {path} isn't ready ({problem}); reinstall it with `{command}`", &[("title", &title), ("path", &dest.display()), ("problem", &why), ("command", &registry::install_command(&bin, c.id))])),
+            }
+        }
+        drop(lock);
         // Language packs: checked (version and language in the header)
         // and written atomically; anything missing downloads on first use.
         let (pack_version, stage_packs) = &stage.packs;
@@ -1149,6 +1467,213 @@ impl<'a> Installer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Undoes an install that was stopped between switching the shell and
+    /// its companions ([`files::undo_interrupted`]), and says which files it
+    /// put back. Whether there is one is decided with the shell locked, and
+    /// so is keeping the running binary for "this binary" installs (`this`,
+    /// [`Self::keep_this`]) before that undo: no install stopped meanwhile
+    /// slips between the two. A dry run only says it would, and locks
+    /// nothing.
+    fn undo_interrupted(&mut self, this: bool) -> Result<(), String> {
+        let bin = self.paths.binary();
+        if self.dry() {
+            if files::interrupted(&bin) {
+                self.say(Level::Detail, t("would undo an install that was stopped halfway"));
+            }
+            return Ok(());
+        }
+        // A folder that isn't there holds no journal (and can't be locked).
+        if !self.paths.bin_dir.is_dir() {
+            return Ok(());
+        }
+        let lock = registry::lock_shell(&bin, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
+        if this && files::interrupted(&bin) {
+            self.keep_this()?;
+        }
+        self.undo_locked(&bin)?;
+        drop(lock);
+        Ok(())
+    }
+
+    /// Copies the running binary into the temporary folder when an
+    /// install stopped halfway is about to be undone in the folder it runs
+    /// from: undoing it may remove that file (a fresh install it was part
+    /// of) or put an older one at its path (an upgrade). The copy is of the
+    /// running binary itself (its identity checked on the open file, which
+    /// is what is copied), and it is what gets checked and installed. When
+    /// the path no longer holds the running binary and there is no other
+    /// way to name it, nothing is changed and you are told to run the
+    /// install from the release or build you want. A local build's
+    /// companions beside it are copied too, as they are now: the undo may
+    /// put older ones back in their place, and the ones that came with
+    /// this binary are what it installs. Call with the shell locked, with
+    /// an install stopped halfway there.
+    fn keep_this(&mut self) -> Result<(), String> {
+        use std::os::unix::fs::PermissionsExt as _;
+        if self.dry() || self.kept.is_some() {
+            return Ok(());
+        }
+        let folder = |p: &Path| p.parent().and_then(|d| std::fs::canonicalize(d).ok());
+        if folder(&self.facts.exe).is_none() || folder(&self.facts.exe) != std::fs::canonicalize(&self.paths.bin_dir).ok() {
+            return Ok(());
+        }
+        let exe = self.facts.exe.clone();
+        let refused = || tf("{path} isn't the binary this installer was started from any more, and an install stopped halfway there must be undone first; run the install from the release or build you want installed (`mandara install --latest`, or `target/release/mandara install`)", &[("path", &exe.display())]);
+        let running = self.facts.exe_identity.clone().ok_or_else(refused)?;
+        // The path, while it is still the running binary; on Linux the
+        // running image itself otherwise; or the copy the stopped install
+        // kept of it (the file it replaced).
+        let mut images = vec![exe.clone()];
+        if cfg!(target_os = "linux") {
+            images.push(PathBuf::from("/proc/self/exe"));
+        }
+        images.extend(files::kept_copies(&self.paths.binary()));
+        let mut source = images.iter().filter_map(|p| files::open_regular(p).ok()).find(|f| f.metadata().ok().as_ref().and_then(registry::identity_of).as_ref() == Some(&running)).ok_or_else(refused)?;
+        let tmp = self.tmp()?;
+        let copy = |source: &mut std::fs::File, path: &Path| {
+            (|| {
+                let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+                std::io::copy(source, &mut out)?;
+                out.set_permissions(std::fs::Permissions::from_mode(MODE_EXECUTABLE))?;
+                out.sync_all()
+            })()
+            .map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let path = tmp.join(files::BINARY);
+        copy(&mut source, &path)?;
+        let mut companions = Vec::new();
+        if self.facts.exe_checkout.is_some() || !self.facts.fingerprinted {
+            for c in registry::ALL {
+                let Ok(mut file) = files::open_regular(&exe.with_file_name(c.binary)) else { continue };
+                let kept = tmp.join(c.binary);
+                copy(&mut file, &kept)?;
+                companions.push((c.id, kept));
+            }
+        }
+        self.say(Level::Detail, tf("An install stopped halfway is undone first, which may change {path}: a copy of this binary is installed instead", &[("path", &exe.display())]));
+        self.kept = Some(Kept { identity: registry::identity(&path), path, companions });
+        Ok(())
+    }
+
+    /// [`Self::undo_interrupted`] for a caller holding the shell's lock
+    /// (never in a dry run); `true` when it changed any file.
+    fn undo_locked(&mut self, bin: &Path) -> Result<bool, String> {
+        if !files::interrupted(bin) {
+            return Ok(false);
+        }
+        let undo = files::undo_interrupted(bin).map_err(|e| tf("An install that was stopped halfway couldn't be undone ({error}); nothing else was changed", &[("error", &e)]))?;
+        // The companions it removed stay wanted (that install brought
+        // them): removed by the undo, not by you.
+        let undone: Vec<&'static str> = registry::ALL
+            .iter()
+            .filter(|c| {
+                let path = self.companion_path(c);
+                undo.restored.contains(&path) && path.symlink_metadata().is_err()
+            })
+            .map(|c| c.id)
+            .collect();
+        for id in undone {
+            if !self.undone.contains(&id) {
+                self.undone.push(id);
+            }
+        }
+        if !undo.restored.is_empty() {
+            let paths: Vec<String> = undo.restored.iter().map(|p| p.display().to_string()).collect();
+            self.say(Level::Warn, tf("An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}", &[("paths", &paths.join(", "))]));
+        }
+        // Not undone: the files stay as that install left them, and why is
+        // said (this install or uninstall goes on from there).
+        for n in &undo.not_restored {
+            let (path, kept) = (n.dst.display(), n.kept.display());
+            self.say(
+                Level::Warn,
+                if n.replaced {
+                    tf("An install that was stopped halfway couldn't be undone: something else is at {kept}, where the file {path} replaced was kept, so {path} stays as that install left it and {kept} is left alone", &[("path", &path), ("kept", &kept)])
+                } else {
+                    tf("An install that was stopped halfway couldn't be undone: the file {path} replaced is no longer kept at {kept}, so {path} stays as that install left it", &[("path", &path), ("kept", &kept)])
+                },
+            );
+        }
+        Ok(!undo.restored.is_empty())
+    }
+
+    /// The companions to write with the shell, decided with the shell's
+    /// locks held (`lock`), each with its staged executable:
+    ///
+    /// - the installed shell must still be `installed`, the one in place
+    ///   when the install began (a slower install never writes an older
+    ///   release over what an update just installed);
+    /// - when the installed shell is kept (the stage is that file itself),
+    ///   it must still be the shell the companions were staged for;
+    /// - a staged companion that was only kept in step (not asked for, nor
+    ///   removed by this run's undo, [`Self::undone`]) and was removed since
+    ///   stays removed;
+    /// - a companion installed since, which wasn't staged, would stay on an
+    ///   older version beside the new shell: nothing is changed.
+    fn companions_under_lock<'s>(&mut self, stage: &'s Stage, bin: &Path, installed: Option<&str>) -> Result<Vec<(&'static Companion, &'s Path)>, String> {
+        let shell_kept = files::same_file(&stage.exe, bin);
+        let now = registry::identity(bin);
+        if now.as_deref() != installed || (shell_kept && now != stage.shell_id) {
+            return Err(tf("{path} was replaced while this install ran (an update or another install finished first); nothing was changed, so run the install again", &[("path", &bin.display())]));
+        }
+        let mut out = Vec::new();
+        for c in registry::ALL.iter().copied() {
+            let path = self.companion_path(c);
+            let present = path.is_file();
+            let asked = self.args.companion.iter().any(|id| id == c.id) || self.undone.contains(&c.id);
+            let title = mandara_i18n::tr(c.title);
+            match stage.companions.iter().find(|(s, _)| s.id == c.id) {
+                Some((_, staged)) if asked || present => out.push((c, staged.as_path())),
+                Some(_) => self.say(Level::Info, tf("The {title} was removed while this install ran, so it stays removed", &[("title", &title)])),
+                None if present && !shell_kept => {
+                    return Err(tf("The {title} at {path} was installed while this install ran; nothing was changed, so run the install again", &[("title", &title), ("path", &path.display())]));
+                }
+                None => {}
+            }
+        }
+        // A shell that is a link into another folder runs from there, and
+        // looks for its companions there: none are written beside a link
+        // the install keeps (the shell staged is that file itself). One the
+        // switch replaces with the new shell is no obstacle: that shell
+        // then runs from this folder and finds them here.
+        if !out.is_empty()
+            && shell_kept
+            && let Some(target) = link_elsewhere(bin)
+        {
+            return Err(tf("{path} is a link to {target}, which looks for its companions beside itself: install with that prefix, or replace the link with Mandara itself; nothing was changed", &[("path", &bin.display()), ("target", &target.display())]));
+        }
+        Ok(out)
+    }
+
+    /// What is wrong with the companion `c` installed at `path`, asked
+    /// with its handshake (bounded), in the user's language; `None` when it
+    /// answers as itself for `shell_version`.
+    fn companion_problem(&mut self, c: &Companion, path: &Path, shell_version: &str) -> Option<String> {
+        let flag = registry::INFO_FLAG;
+        let o = match self.host.run(&Cmd::new(&[path.to_string_lossy().as_ref(), flag]).io(Io::Capture).bounded(COMPANION_INFO_TIMEOUT, COMPANION_INFO_BYTES)) {
+            Ok(o) => o,
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Some(tf("it didn't answer {flag} within {seconds} s", &[("flag", &flag), ("seconds", &COMPANION_INFO_TIMEOUT.as_secs())])),
+            Err(e) => return Some(tf("it couldn't be started ({error})", &[("error", &e)])),
+        };
+        if !o.success {
+            return Some(match o.code {
+                Some(code) => tf("{flag} failed with exit status {code}", &[("flag", &flag), ("code", &code)]),
+                None => tf("{flag} was stopped before it answered", &[("flag", &flag)]),
+            });
+        }
+        if o.truncated {
+            return Some(t("its answer is too long").to_string());
+        }
+        match registry::handshake(c, o.stdout.as_bytes(), shell_version) {
+            Handshake::Ready { current: true, .. } => None,
+            Handshake::Ready { version, current: false } => Some(tf("it is version {version}, not {shell}", &[("version", &version), ("shell", &shell_version)])),
+            Handshake::Incompatible { version, protocol } => Some(tf("it is version {version} with protocol {protocol}, which this Mandara doesn't speak", &[("version", &version), ("protocol", &protocol)])),
+            Handshake::Foreign { id } => Some(tf("it is the {id} companion", &[("id", &id)])),
+            Handshake::Invalid(Malformed::NotJson(error)) => Some(tf("its answer isn't JSON ({error})", &[("error", &error)])),
+            Handshake::Invalid(Malformed::Fields(got)) => Some(tf("its answer has no id, version and protocol: {got}", &[("got", &got)])),
+        }
     }
 
     fn update_path_profiles(&mut self, bin_dir: &Path, marked_only: bool) {
@@ -1181,6 +1706,7 @@ impl<'a> Installer<'a> {
         let mut compositor: Option<String> = self.args.compositor.clone();
         let mut autostart = !self.args.no_autostart;
         let mut greeter = !self.args.no_greeter;
+        let mut skwir = self.skwir_offered();
         loop {
             let (mut rows, mut choices) = (Vec::new(), Vec::new());
             if self.args.compositor.is_none() {
@@ -1194,6 +1720,10 @@ impl<'a> Installer<'a> {
             if !self.args.no_greeter {
                 rows.push(Row::new(t("Login screen"), if greeter { "Mandara Login" } else { t("keep yours") }));
                 choices.push(Choice::Greeter);
+            }
+            if self.skwir_offered() {
+                rows.push(Row::new(t("Files app (skwir)"), yes_no(skwir)));
+                choices.push(Choice::Skwir);
             }
             let install = choices.len();
             rows.push(Row::new(t("Install"), ""));
@@ -1210,6 +1740,7 @@ impl<'a> Installer<'a> {
                 }
                 Choice::Autostart => autostart = !autostart,
                 Choice::Greeter => greeter = !greeter,
+                Choice::Skwir => skwir = !skwir,
                 Choice::Install => break,
             }
         }
@@ -1218,7 +1749,7 @@ impl<'a> Installer<'a> {
         if self.args.compositor.is_none() {
             self.args.compositor = compositor;
         }
-        self.setup = Some(SetupChoices { autostart, greeter });
+        self.setup = Some(SetupChoices { autostart, greeter, skwir });
         Ok(true)
     }
 
@@ -1340,12 +1871,22 @@ impl<'a> Installer<'a> {
         let hint = self.root_hint(&["mandara", "greeter", "use", "mandara", "--apply"]);
         if self.probe.active() {
             if self.probe.outdated(exe) {
-                if self.as_root(use_mandara(&exe_s).io(Io::Quiet)) {
-                    if !self.dry() {
-                        self.say(Level::Ok, "Mandara Login updated");
-                    }
+                // A refresh only: it never switches display managers or
+                // rewrites the login compositor's existing config.
+                let refresh = Cmd::new(&[exe_s.as_str(), "greeter", "use", "mandara", "--apply", "--refresh-only"]);
+                // The command to run by hand refreshes the same way.
+                let hint = self.root_hint(&["mandara", "greeter", "use", "mandara", "--apply", "--refresh-only"]);
+                if self.dry() {
+                    self.as_root(refresh.io(Io::Quiet));
                 } else {
-                    self.say(Level::Warn, format!("could not update Mandara Login; run: {hint}"));
+                    match self.root_output(refresh.io(Io::Quiet)) {
+                        Some(out) if out.success => {
+                            self.say(Level::Ok, "Mandara Login updated");
+                            self.say(Level::Detail, "the console stays blank in the login screen's colour from boot to desktop");
+                        }
+                        Some(out) if out.code == Some(LOGIN_REFRESH_SKIPPED) => self.say(Level::Info, "another login screen was chosen meanwhile; Mandara Login left as it is"),
+                        _ => self.say(Level::Warn, format!("could not update Mandara Login; run: {hint}")),
+                    }
                 }
             } else {
                 self.say(Level::Ok, "Mandara Login is your login screen");
@@ -1604,6 +2145,54 @@ impl<'a> Installer<'a> {
         }
     }
 
+    // ── skwir, the Files app ────────────────────────────────────────────
+
+    /// skwir publishes its Linux build for x86-64 with glibc only, and
+    /// `--no-skwir` leaves it out.
+    fn skwir_offered(&self) -> bool {
+        !self.args.no_skwir && self.skwir_builds()
+    }
+
+    fn skwir_builds(&self) -> bool {
+        self.facts.family != Family::FreeBSD && self.facts.arch == SKWIR_ARCH && self.facts.libc == SKWIR_LIBC
+    }
+
+    /// skwir, Mandara's Files app: the installed binary downloads its
+    /// latest release, checks it against its SHA256SUMS and installs it in
+    /// the data folder (`mandara update skwir apply`, the same code Studio's
+    /// Update now runs). A skwir your system installed is used as it is.
+    /// Never fails the install.
+    fn skwir(&mut self, bin: &Path) {
+        if !self.skwir_builds() {
+            return;
+        }
+        if self.args.no_skwir || self.setup.is_some_and(|s| !s.skwir) {
+            self.say(Level::Detail, t("Files app: skipped. Install skwir later from Studio → About."));
+            return;
+        }
+        self.say(Level::Step, t("Files app"));
+        if self.has(SKWIR_PROGRAM) {
+            self.say(Level::Ok, t("Using the skwir already installed"));
+            return;
+        }
+        let exe = bin.to_string_lossy().into_owned();
+        let cmd = Cmd::new(&[exe.as_str(), "update", "skwir", "apply"]).io(Io::Inherit);
+        if self.dry() {
+            self.say(Level::Detail, format!("would run: {}", cmd.display()));
+            return;
+        }
+        if self.run(cmd).is_some_and(|o| o.success) {
+            // It succeeds without installing when Mandara leaves skwir alone
+            // (switched off, another copy, a read-only prefix), and says why.
+            let dir = self.paths.skwir();
+            if dir.join(files::SKWIR_SOURCE_FILE).is_file() {
+                self.say(Level::Ok, tf("skwir is in {path}", &[("path", &dir.display())]));
+            }
+        } else {
+            self.say(Level::Warn, t("skwir wasn't installed. Install it later from Studio → About, or with `mandara update skwir apply`."));
+        }
+    }
+
     /// Restarts the running shell (one [`Self::shell_runs`] found running
     /// this installation) on the new binary.
     fn restart(&mut self, bin: &Path) {
@@ -1638,7 +2227,8 @@ impl<'a> Installer<'a> {
 
     // ── Uninstall ───────────────────────────────────────────────────────
 
-    /// `mandara uninstall`: the binary, desktop entry and icon go; the
+    /// `mandara uninstall`: the binary, its companions, desktop entry and
+    /// icon go (Mandara's copy of skwir too, when you say so); the
     /// compositor drop-ins are emptied; settings and data stay.
     pub fn uninstall(&mut self) -> Result<(), String> {
         if self.facts.is_root {
@@ -1653,6 +2243,25 @@ impl<'a> Installer<'a> {
             self.say(Level::Warn, format!("Mandara Login stays your login screen (its own copy keeps working); to switch back first run: {hint}"));
         }
         let bin = self.paths.binary();
+        let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
+        // Mandara's copy of skwir is removed only when you say so, asked
+        // before the lock is taken: a question never holds up an update.
+        let skwir = self.paths.skwir();
+        let remove_skwir = skwir.is_dir() && bin.is_file() && self.ask(&tf("Also remove skwir, the Files app Mandara installed in {path}?", &[("path", &skwir.display())]), false);
+        // The shell and its companions go together, never while an update,
+        // a companion install or the installer writes them (the same locks).
+        // A missing folder holds nothing to remove (and can't be locked).
+        let lock = if self.dry() || !self.paths.bin_dir.is_dir() { None } else { Some(registry::lock_shell(&bin, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?) };
+        // An install stopped halfway leaves staged and kept copies beside
+        // the shell: undone under this lock, so they go too.
+        if lock.is_some() {
+            self.undo_locked(&bin)?;
+        } else if self.dry() && files::interrupted(&bin) {
+            self.say(Level::Detail, t("would undo an install that was stopped halfway"));
+        }
+        // Asked to quit only now, with the lock held and a stopped install
+        // undone: an uninstall that can't take the lock leaves the shell
+        // running. A dry run only says it would.
         let quit = if bin.is_file() { Some(bin.to_string_lossy().into_owned()) } else { self.has(files::BINARY).then(|| files::BINARY.to_string()) };
         if let Some(exe) = quit {
             if self.dry() {
@@ -1661,7 +2270,36 @@ impl<'a> Installer<'a> {
                 self.run(Cmd::new(&[exe.as_str(), "msg", "quit"]).io(Io::Quiet));
             }
         }
-        for f in [bin, self.paths.desktop_entry(), self.paths.icon()] {
+        // Companions first, each with its rollback copy: one that can't be
+        // removed stops here, with the shell still in place to run the
+        // uninstall again.
+        for f in companions {
+            if self.dry() {
+                if f.exists() {
+                    self.say(Level::Detail, format!("would remove {}", f.display()));
+                }
+            } else if lock.is_some() {
+                registry::remove_companion(&f).map_err(|e| e.to_string())?;
+            }
+        }
+        // Mandara's copy of skwir (you said so above), by the shell still in
+        // place: skwir has its own lock, not the shell's.
+        if remove_skwir {
+            let cmd = Cmd::new(&[bin.to_string_lossy().as_ref(), "update", "skwir", "remove"]);
+            if self.dry() {
+                self.say(Level::Detail, format!("would run: {}", cmd.display()));
+            } else if self.run(cmd).is_some_and(|o| o.success) {
+                self.say(Level::Ok, t("skwir was removed"));
+            } else {
+                self.say(Level::Warn, tf("Could not remove skwir. Remove {path} yourself.", &[("path", &skwir.display())]));
+            }
+        }
+        // Then the rest, each tried; every failure is reported. The shell
+        // goes only under the lock: with no folder to lock there was none
+        // to remove, and one an install put there since is that install's.
+        let mut failed = Vec::new();
+        let shell = (self.dry() || lock.is_some()).then_some(bin);
+        for f in shell.into_iter().chain([self.paths.desktop_entry(), self.paths.icon()]) {
             if self.dry() {
                 if f.exists() {
                     self.say(Level::Detail, format!("would remove {}", f.display()));
@@ -1669,11 +2307,15 @@ impl<'a> Installer<'a> {
             } else if let Err(e) = std::fs::remove_file(&f)
                 && e.kind() != std::io::ErrorKind::NotFound
             {
-                return Err(format!("{}: {e}", f.display()));
+                failed.push(format!("{}: {e}", f.display()));
             }
         }
+        drop(lock);
+        if !failed.is_empty() {
+            return Err(failed.join("; "));
+        }
         if !self.dry() {
-            self.say(Level::Ok, "binary and desktop entry removed");
+            self.say(Level::Ok, t("binary, companions and desktop entry removed"));
         }
         let startup = self.paths.config_dir.join("autostart").join(files::KWIN_AUTOSTART_FILE);
         match std::fs::read_to_string(&startup) {
@@ -1712,6 +2354,40 @@ impl<'a> Installer<'a> {
     }
 }
 
+/// Where `bin` really is when it is a link to a file in another folder
+/// (`None`: a file, a link within its own folder, or nothing).
+fn link_elsewhere(bin: &Path) -> Option<PathBuf> {
+    if !bin.symlink_metadata().ok()?.file_type().is_symlink() {
+        return None;
+    }
+    let target = std::fs::canonicalize(bin).ok()?;
+    let folder = std::fs::canonicalize(bin.parent()?).ok()?;
+    (target.parent() != Some(folder.as_path())).then_some(target)
+}
+
+/// Why the shell and its companions couldn't be switched: the first error,
+/// then each switched file that couldn't be put back and where the file it
+/// replaced is kept, in the user's language.
+fn install_error(e: &files::InstallError) -> String {
+    let mut out = format!("{}: {}", e.path.display(), e.error);
+    for lost in &e.unrestored {
+        out.push_str("; ");
+        out.push_str(&match &lost.kept {
+            Some(kept) => tf("{path} couldn't be put back ({error}); the file it replaced is kept at {kept}", &[("path", &lost.path.display()), ("error", &lost.error), ("kept", &kept.display())]),
+            None => tf("{path} couldn't be removed again ({error})", &[("path", &lost.path.display()), ("error", &lost.error)]),
+        });
+    }
+    out
+}
+
+/// Why the shell's folders couldn't be locked, in the user's language.
+fn lock_error(e: &LockError) -> String {
+    match e {
+        LockError::Busy(dir) => tf("{path} is busy: another Mandara update or install is running", &[("path", &dir.display())]),
+        LockError::Failed(dir, error) => format!("{}: {error}", dir.display()),
+    }
+}
+
 /// Whether an rc.conf value (`sysrc -n` output) means yes: `YES`, `TRUE`,
 /// `ON` or `1`, any case, as rc.subr's `checkyesno` reads it.
 fn rc_yes(value: &str) -> bool {
@@ -1738,6 +2414,70 @@ fn freebsd_exe(pid: i32) -> Option<PathBuf> {
     }
     buf.truncate(len.saturating_sub(1));
     Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+}
+
+/// A new private copies folder under a build's `target` (0700), locked
+/// for as long as it is held, after the ones interrupted installs left
+/// there are swept ([`sweep_stale_copies`]). Made and locked under a lock
+/// on `target` itself, which every sweep holds: another install's sweep
+/// never sees it before its lock is held.
+fn new_copies_folder(target: &Path, uid: u32) -> Result<(TempDir, registry::FolderLock), String> {
+    let sweeping = registry::lock_folder(target, registry::LOCK_TIMEOUT).map_err(|e| lock_error(&e))?;
+    sweep_stale_copies(target, uid, &sweeping);
+    let copies = TempDir::new_in(target).map_err(|e| format!("{}: {e}", target.display()))?;
+    let held = registry::lock_folder(copies.path(), Duration::ZERO).map_err(|e| lock_error(&e))?;
+    Ok((copies, held))
+}
+
+/// Removes the private copies folders under a build's `target` that an
+/// install stopped before it could clean up left behind (a few hundred MiB
+/// each): only real folders (never a link, never followed) owned by `uid`
+/// whose lock no running install holds. Best effort: one that can't be
+/// removed stays for the next. Called with `target` locked
+/// ([`new_copies_folder`]).
+fn sweep_stale_copies(target: &Path, uid: u32, _target_locked: &registry::FolderLock) {
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+    let Ok(entries) = std::fs::read_dir(target) else { return };
+    for entry in entries.flatten() {
+        if !entry.file_name().as_encoded_bytes().starts_with(crate::host::TEMP_PREFIX.as_bytes()) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(seen) = std::fs::symlink_metadata(&path) else { continue };
+        if !seen.file_type().is_dir() || seen.uid() != uid {
+            continue;
+        }
+        // Opened without following a link, then checked to be the folder
+        // looked at; locked only if no install holds it.
+        let Ok(dir) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(&path) else { continue };
+        let Ok(opened) = dir.metadata() else { continue };
+        if (opened.dev(), opened.ino()) != (seen.dev(), seen.ino()) || dir.try_lock().is_err() {
+            continue;
+        }
+        let still = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir() && (m.dev(), m.ino()) == (seen.dev(), seen.ino()));
+        if still {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
+/// The version in a shell's `--version` answer (`mandara <version> …`),
+/// when it is one (starts with a digit).
+fn built_version(answer: &str) -> Option<String> {
+    let mut words = answer.split_whitespace();
+    (words.next() == Some(files::BINARY)).then(|| words.next()).flatten().filter(|v| v.starts_with(|c: char| c.is_ascii_digit())).map(str::to_string)
+}
+
+/// A copy of the built executable `src` in `dir`, under its own name:
+/// read from the very file opened ([`files::open_regular`]: never waited
+/// on), written executable.
+fn copy_out(src: &Path, dir: &Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let dest = dir.join(src.file_name().unwrap_or_default());
+    let mut from = files::open_regular(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let mut to = std::fs::OpenOptions::new().write(true).create_new(true).mode(MODE_EXECUTABLE).open(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    std::io::copy(&mut from, &mut to).map_err(|e| format!("{}: {e}", dest.display()))?;
+    Ok(dest)
 }
 
 /// Writes `bytes` as an executable file.

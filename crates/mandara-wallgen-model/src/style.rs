@@ -141,7 +141,7 @@ impl Style {
     }
 
     /// A per-style salt so the same seed lays out differently per style.
-    pub(crate) fn salt(self) -> u64 {
+    pub fn salt(self) -> u64 {
         self.id().bytes().fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01B3))
     }
 }

@@ -10,6 +10,13 @@ the `mandara msg boot …` commands. It is an opt-in plugin: until you turn it
 on (on that tab, in Studio → Plugins, or with `mandara msg plugins enable
 boot-look`), Mandara reads and changes nothing about how your machine boots.
 
+Boot look's work runs in its [companion](command-agent.md#companions),
+`mandara-boot-look`, a separate program beside `mandara` that is always the
+same version, so the shell never carries it. Install it on the Boot tab
+(**Boot look companion → Install**) or with
+`mandara companion install boot-look`; packages ship it already. Without it
+the Boot tab and `mandara msg boot …` say how to install it.
+
 Changing boot files carelessly can leave a machine that doesn't start, so
 Boot look is built around one rule: **nothing changes that you didn't see
 first, that isn't backed up, that the tool's own checker didn't accept, or
@@ -62,9 +69,12 @@ edit a file Limine doesn't read.
    "GRUB's menu is hidden on this system". `mandara msg boot apply … --dry-run`
    prints the same plan.
 2. **Your approval, every time.** Applying asks for an administrator
-   password through polkit. Only Mandara's root-owned admin helper runs as
-   root (never your own copy of Mandara), and it accepts just two fixed
-   actions: apply an approved request, and restore a backup. Programs are
+   password through polkit. Only a root-owned copy of the Boot look
+   companion runs as root (never a copy you can change): your package's
+   `/usr/bin/mandara-boot-look`, or `/usr/local/lib/mandara/mandara-boot-look`,
+   which the same approval installs or refreshes when it isn't this exact
+   build. It accepts just two fixed actions (`mandara-boot-look admin apply`
+   an approved request, `… admin restore` a backup). Programs are
    taken only from root-owned system folders and run with a cleared
    environment — never through a shell.
 3. **Detected again with admin rights.** The root side looks at the system
@@ -91,7 +101,29 @@ edit a file Limine doesn't read.
    back byte for byte; files you edited since keep your edits and only
    Mandara's lines are reverted; the theme folder Mandara installed is
    removed; the menu or initramfs is rebuilt the same checked way.
-8. **What it never does.** It never edits the kernel command line (if the
+8. **One change at a time, finished once approved.** A second apply or
+   restore is refused while one still runs. Closing Studio or stopping a
+   request while the approval prompt is still open withdraws it, and
+   nothing changes. Once you approved, the root side runs out of your
+   session's reach and finishes on its own, even if Studio closed
+   meanwhile: it never waits for anyone to read its progress, and writes
+   every file and every theme folder through a scratch copy and a rename
+   (a folder is copied in full beside its place first), so no change is
+   left half-written: a copy that fails leaves what was there as it was.
+   Each change has an id of its own (one already used is refused), and
+   the root side notes under it that it is running and then how it ended
+   (readable by you; the newest 16 are kept, and every change still
+   running). If Mandara stops waiting first (after 30 minutes), a change
+   you hadn't approved yet is withdrawn and nothing changes; one that is
+   still running is reported as still finishing, not as failed: an open
+   Studio keeps showing what is known and its result once it ends,
+   `mandara msg boot apply|restore` say it still runs (or how it ended),
+   and `mandara msg boot status` lists recent changes as `running`,
+   `interrupted` or `finished` with their backup, even when it can't
+   detect the bootloader (as `detection_error`). After Studio closed, the Boot tab shows
+   the setup now in place and offers Restore for the newest apply; the
+   change's own message is only in `boot status`.
+9. **What it never does.** It never edits the kernel command line (if the
    splash needs `splash` there, it tells you), never replaces GRUB, shim,
    the Limine binary or any signed file, never touches boot entries, and
    only ever replaces theme folders it installed itself.
@@ -166,7 +198,7 @@ outside itself, and the renderer is told to load nothing from disk.
 ## Commands
 
 ```bash
-mandara msg boot status                     # the bootloader, firmware, splash, where their files are, and the backups
+mandara msg boot status                     # the bootloader, firmware, splash, where their files are, the backups and recent changes
 mandara msg boot list [menu|splash]         # the catalog (licence, pinned URL and SHA-256, downloaded) and installed splashes
 mandara msg boot install vimix/2k           # download, verify and prepare a theme (nothing on the system changes)
 mandara msg boot import ~/themes/my-grub.tar.gz
