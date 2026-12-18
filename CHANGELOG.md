@@ -9,8 +9,9 @@ About → What's new shows it too.
 Every Look's slower animations now settle in about a third of a second;
 searching Files, File manager or Folders in the launcher finds skwir, in
 your language too; the resource check no longer passes on a reading it
-could not take; a burst of notifications always ends on the newest one; and
-searching in the launcher takes less work.
+could not take; a burst of notifications always ends on the newest one;
+searching in the launcher takes less work; and Mandara wakes the processor
+less often while idle.
 
 ### New
 
@@ -39,6 +40,9 @@ searching in the launcher takes less work.
   your own tuning, and the spring in your own Looks, stays as it is.
 - **Quicker launcher search.** Ranking the results no longer repeats the
   same work for every comparison, which helps with many apps installed.
+- **Fewer wakeups while idle.** Watching Caps Lock, Num Lock and the
+  keyboard backlight for the on-screen displays wakes the processor far
+  less often.
 
 ### Fixed
 
