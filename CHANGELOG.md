@@ -165,6 +165,38 @@ Mandara can't show now says so instead of failing quietly.
   ffmpeg leaves out H.264 and HEVC (Fedora's ffmpeg-free, for one), so
   converting a phone clip failed with ffmpeg's own error. Mandara now says
   to install the full ffmpeg, with the command for RPM Fusion's on Fedora.
+Signing in, signing out, restarting and shutting down stay smooth and
+quiet: no more text console between screens, and updates keep the login
+screen current.
+
+### Fixed
+
+- **Signing in and out no longer flashes the text console.** Between Mandara
+  Login and your desktop, and when you sign out, restart or shut down, the
+  screen now fades to the login screen's own colour instead of showing
+  terminal text or a blinking cursor, on MangoWM, Niri, Hyprland, Umbriel
+  and every other compositor.
+- **Updates now keep the login screen current.** Update now in Studio, like
+  `mandara update apply`, brings Mandara Login up to the new version too
+  (with one password prompt). If that didn't happen, Studio → Login & Lock
+  Screens → Login shows **Update login screen**.
+
+### Under the hood
+
+- The login screen's compositor and your session now log to the journal
+  (`journalctl -t mandara-greeter`, `journalctl -t mandara-session`) instead
+  of being discarded. A journal that is slow to answer when you sign in no
+  longer delays it (that output is dropped instead). Once connected, output
+  goes to the journal like any service's, so a journal that stops reading
+  later can still hold it up.
+- Refreshing the login screen after an update never switches login
+  managers, never undoes a switch made meanwhile, and never replaces your
+  login compositor's settings; `greeter restore latest` still undoes your
+  last switch, not a refresh. To refresh it by hand, run
+  `sudo mandara greeter use mandara --apply --refresh-only`.
+- A login screen restore that waited for another switch to finish stops
+  instead of undoing it, and switching away from Mandara Login reloads
+  systemd once its leftover console setting is removed.
 
 ## 0.53.1 — 2026-12-16
 

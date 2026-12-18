@@ -38,6 +38,8 @@ pub(super) struct Job {
     pub(super) total: u64,
     /// The new binary is in place (only the language packs remain).
     pub(super) installed: bool,
+    /// How bringing Mandara Login to the new version went.
+    pub(super) login: Option<mandara_greeter::refresh::Outcome>,
     pub(super) result: Option<Result<ApplyReport, String>>,
 }
 
@@ -56,6 +58,9 @@ pub struct Updates {
     error: Option<String>,
     job: Option<JobHandle>,
     outcome: Option<Result<ApplyReport, String>>,
+    /// The update installed but the login screen still runs the older copy
+    /// (the password prompt was refused, or there is no admin helper): why.
+    login_failed: Option<String>,
     pub(super) plugins: Vec<plugins::PluginUpdate>,
     pub(super) plugin_jobs: std::collections::HashMap<String, JobHandle>,
     pub(super) plugin_message: Option<(bool, String)>,
@@ -160,6 +165,19 @@ pub(super) fn watch_job(job: JobHandle, cx: &mut Context<StudioView>, done: impl
         }
     })
     .detach();
+}
+
+/// The update's worker: `install` the new binary; only when that worked,
+/// the new version's language `packs`, then Mandara Login's own root-owned
+/// copy (`login`, the same refresh as `mandara update apply`: one password
+/// prompt when Mandara Login is the login screen and runs older code).
+fn install_then_follow(install: impl FnOnce() -> Result<ApplyReport, String>, packs: impl FnOnce(), login: impl FnOnce() -> mandara_greeter::refresh::Outcome) -> (Result<ApplyReport, String>, Option<mandara_greeter::refresh::Outcome>) {
+    let result = install();
+    if result.is_err() {
+        return (result, None);
+    }
+    packs();
+    (result, Some(login()))
 }
 
 /// The login screen's language, when Mandara Login is set up.
@@ -269,25 +287,38 @@ impl StudioView {
         let languages = su::langpacks::languages_in_use(mandara_ui::state::config(cx).read(cx).get(), greeter_language());
         std::thread::spawn(move || {
             let progress = reporter(worker.clone());
-            let result = su::apply(&info, &target, ApplyOptions { full_only, dry_run: false }, &progress);
-            if result.is_ok() {
-                // The binary is in: the card stays full while the packs
-                // (a few hundred KB) come down, saying what it does.
-                let packs_progress = |p: Progress| {
-                    if let Progress::Step(s) = p {
-                        let mut j = lock(&worker);
-                        (j.step, j.done, j.total, j.installed) = (s, 0, 0, true);
+            let (result, login) = install_then_follow(
+                || su::apply(&info, &target, ApplyOptions { full_only, dry_run: false }, &progress),
+                || {
+                    // The binary is in: the card stays full while the packs
+                    // (a few hundred KB) come down, saying what it does.
+                    let packs_progress = |p: Progress| {
+                        if let Progress::Step(s) = p {
+                            let mut j = lock(&worker);
+                            (j.step, j.done, j.total, j.installed) = (s, 0, 0, true);
+                        }
+                    };
+                    let packs = su::langpacks::prepare_update(&info.latest, &languages, &packs_progress);
+                    for (lang, e) in &packs.failed {
+                        tracing::warn!("update: {} language pack for {}: {e}", lang.code(), info.latest);
                     }
-                };
-                let packs = su::langpacks::prepare_update(&info.latest, &languages, &packs_progress);
-                for (lang, e) in &packs.failed {
-                    tracing::warn!("update: {} language pack for {}: {e}", lang.code(), info.latest);
-                }
-            }
-            lock(&worker).result = Some(result);
+                },
+                || {
+                    lock(&worker).step = t("Updating the login screen…").to_string();
+                    mandara_greeter::refresh::refresh(&target, &info.latest, false)
+                },
+            );
+            let mut j = lock(&worker);
+            j.login = login;
+            j.result = Some(result);
         });
+        let login_job = job.clone();
         watch_job(job, cx, move |view, result, cx| {
             view.updates.job = None;
+            view.updates.login_failed = match lock(&login_job).login.take() {
+                Some(mandara_greeter::refresh::Outcome::Failed(why)) => Some(why),
+                _ => None,
+            };
             if result.is_ok() {
                 // The card shows its success first, then the shell restarts.
                 cx.spawn(async move |_, cx| {
@@ -425,6 +456,8 @@ impl StudioView {
             Ok(report) => super::form::note(&describe(report), false, p),
             Err(e) => super::form::note(e, true, p),
         });
+        // Where to finish it: the Login page offers the same refresh again.
+        let login_note = u.login_failed.as_ref().filter(|_| installed).map(|why| super::form::note(&format!("{} ({why}). {}", t("The login screen runs an older copy of Mandara"), t("Update it from Login & Lock Screens → Login.")), true, p));
         let error = u.error.as_ref().map(|e| super::form::note(e, true, p));
         let blocked_note = blocked.map(|why| {
             div()
@@ -468,6 +501,7 @@ impl StudioView {
                     .children(incoming)
                     .children(progress)
                     .children(outcome)
+                    .children(login_note)
                     .children(error)
                     .children(blocked_note)
                     .child(actions)
@@ -487,6 +521,46 @@ pub(super) fn id_for(prefix: &str, id: &str) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn report() -> ApplyReport {
+        ApplyReport { version: "0.53.2".into(), method: Method::Delta, downloaded: 1, full_size: 2, fallback: None, dry_run: false }
+    }
+
+    /// Studio's Update now keeps the login screen current, like the CLI,
+    /// and only once the new binary is in.
+    #[test]
+    fn an_installed_update_refreshes_the_login_screen() {
+        use mandara_greeter::refresh::Outcome;
+        let steps = std::cell::RefCell::new(Vec::new());
+        let (result, login) = install_then_follow(
+            || {
+                steps.borrow_mut().push("install");
+                Ok(report())
+            },
+            || steps.borrow_mut().push("packs"),
+            || {
+                steps.borrow_mut().push("login");
+                Outcome::Failed("Request dismissed".into())
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(login, Some(Outcome::Failed("Request dismissed".into())));
+        assert_eq!(steps.take(), ["install", "packs", "login"]);
+        let (result, login) = install_then_follow(
+            || {
+                steps.borrow_mut().push("install");
+                Err("no space left".into())
+            },
+            || steps.borrow_mut().push("packs"),
+            || {
+                steps.borrow_mut().push("login");
+                Outcome::Refreshed
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(login, None);
+        assert_eq!(steps.take(), ["install"]);
+    }
 
     #[test]
     fn a_successful_retry_replaces_offers_and_clears_the_previous_error() {

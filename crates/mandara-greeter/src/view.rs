@@ -71,6 +71,10 @@ const DEMO_CHROME_GAP: f32 = 12.0;
 const DOUBLE_ESCAPE: Duration = Duration::from_millis(700);
 /// The success state shows this long before the session starts (covers the greetd hand-off).
 const SUCCESS_HOLD: Duration = Duration::from_millis(1000);
+/// The end of [`SUCCESS_HOLD`] fades the whole screen to the console's
+/// colour ([`crate::console`]), so the login screen's last frame is what
+/// the console shows until the desktop draws.
+const EXIT_FADE: Duration = Duration::from_millis(180);
 /// How long a greeter toast stays up (the shell's quick toast at its default).
 const TOAST_FOR: Duration = Duration::from_millis(2600);
 
@@ -221,6 +225,14 @@ fn fallback_session_command(user: Option<&crate::users::User>) -> Vec<String> {
         .filter(|s| s.starts_with('/') && !s.ends_with("/nologin") && !s.ends_with("/false"))
         .unwrap_or(DEFAULT_SHELL);
     vec![shell.to_string(), "-l".to_string()]
+}
+
+/// The exit fade's progress `since` the success state began: 0 until the
+/// last [`EXIT_FADE`] of [`SUCCESS_HOLD`], then smoothly to 1.
+fn exit_fade_at(since: Duration) -> f32 {
+    let start = SUCCESS_HOLD.saturating_sub(EXIT_FADE);
+    let p = (since.saturating_sub(start).as_secs_f32() / EXIT_FADE.as_secs_f32()).clamp(0.0, 1.0);
+    p * p * (3.0 - 2.0 * p)
 }
 
 /// The friendly wrong-password messages.
@@ -454,6 +466,12 @@ pub struct GreeterView {
     /// A power action is waiting for logind's answer (no second one meanwhile).
     power_pending: bool,
     exit: bool,
+    /// The console's colour (read off the UI thread at start), which the
+    /// screen fades to before it exits into a session.
+    console_fill: mandara_services::vt::Rgb,
+    /// The session greetd starts is a text login (no handoff to paint it):
+    /// the console gets its palette and cursor back instead.
+    text_session: bool,
     stats_at: Instant,
     /// Frame pacing (logged by the demo, or with `MANDARA_FRAME_STATS=1`).
     pacing: crate::pacing::Pacing,
@@ -717,6 +735,14 @@ impl GreeterView {
             }
             Err(e) => this.status = Status::Error(tlf("Cannot reach greetd: {error}", &[("error", &e)])),
         }
+        if !demo {
+            let fill = cx.background_executor().spawn(async { crate::console::system_fill() });
+            cx.spawn(async move |this, cx| {
+                let fill = fill.await;
+                let _ = this.update(cx, |this, _| this.console_fill = fill);
+            })
+            .detach();
+        }
         this.focus.focus(window, cx);
         this.autoplay = (demo && autoplay).then_some(0);
         this
@@ -828,6 +854,8 @@ impl GreeterView {
             toast: None,
             power_pending: false,
             exit: false,
+            console_fill: mandara_services::vt::Rgb::BLACK,
+            text_session: false,
             stats_at: Instant::now(),
             pacing: crate::pacing::Pacing::new(),
             pacing_visible: crate::pacing::Pacing::new(),
@@ -1270,6 +1298,7 @@ impl GreeterView {
                 }
                 if let Some(s) = self.sessions.get(self.session_ix) {
                     if let Some(auth) = &self.auth {
+                        self.text_session = false;
                         auth.send(AuthCommand::Start { cmd: s.command(), env: s.env() });
                     }
                 } else {
@@ -1283,6 +1312,7 @@ impl GreeterView {
                         let user = lookup.await;
                         this.update(cx, |this, _| {
                             if let Some(auth) = this.auth.as_ref().filter(|a| a.is_current(attempt)) {
+                                this.text_session = true;
                                 auth.send(AuthCommand::Start { cmd: fallback_session_command(user.as_ref()), env: Vec::new() });
                             }
                         })
@@ -1910,7 +1940,33 @@ impl GreeterView {
     /// nothing springing, fading or rolling, no clip playing. The demo keeps
     /// every frame (its frame statistics measure them).
     fn idle_calm(&self, now: Instant) -> bool {
-        matches!(self.mode, Mode::Live { demo: false }) && !self.awake && !self.preview_moving(now) && !self.background.has_video()
+        // The success hold runs at full frame rate: its fade and the exit
+        // are timed.
+        matches!(self.mode, Mode::Live { demo: false }) && !self.awake && !matches!(self.phase, Phase::Success(_)) && !self.preview_moving(now) && !self.background.has_video()
+    }
+
+    /// How far the screen has faded to the console's colour (0–1): the last
+    /// [`EXIT_FADE`] of the success hold before a real session starts.
+    fn exit_fade(&self, now: Instant) -> f32 {
+        match self.phase {
+            Phase::Success(at) if matches!(self.mode, Mode::Live { demo: false }) => exit_fade_at(now.saturating_duration_since(at)),
+            _ => 0.0,
+        }
+    }
+
+    /// Paints the console right before the login screen exits into the
+    /// session greetd starts next: the login screen's colour without a
+    /// cursor for a desktop (its handoff keeps it), the console's own
+    /// palette and cursor for a text login. Never in the demo.
+    fn hand_console_over(&self) {
+        if !matches!(self.mode, Mode::Live { demo: false }) || !matches!(self.phase, Phase::Success(_)) {
+            return;
+        }
+        if self.text_session {
+            mandara_services::vt::hand_to_text();
+        } else {
+            mandara_services::vt::session_end(self.console_fill, false);
+        }
     }
 
     /// Preview only: whether anything on it is still moving.
@@ -3358,6 +3414,7 @@ impl Render for GreeterView {
             }
         }
         if self.exit {
+            self.hand_console_over();
             window.remove_window();
             cx.quit();
         }
@@ -3638,8 +3695,13 @@ impl Render for GreeterView {
                 ),
             );
         }
-        // Dissolve into the session.
+        // Dissolve into the session, ending on the console's colour.
         let root = root.child(div().absolute().top_0().left_0().size_full().bg(gpui::black().opacity((success * success * 0.9).clamp(0.0, 1.0))));
+        let fade = self.exit_fade(now);
+        let root = root.when(fade > 0.0, |root| {
+            let mandara_services::vt::Rgb { r, g, b } = self.console_fill;
+            root.child(div().absolute().top_0().left_0().size_full().bg(Color::from_rgba8(r, g, b, 255).with_alpha(fade).hsla()))
+        });
         let build = now.elapsed();
         self.pacing.record(now, build);
         if self.entrance_at.is_some() {
@@ -3811,6 +3873,18 @@ mod tests {
             assert_eq!(fallback_session_command(Some(&user(unusable))), ["/bin/sh", "-l"], "{unusable:?}");
         }
         assert_eq!(fallback_session_command(None), ["/bin/sh", "-l"]);
+    }
+
+    #[test]
+    fn the_screen_fades_to_the_console_colour_just_before_it_exits() {
+        assert_eq!(exit_fade_at(Duration::ZERO), 0.0);
+        assert_eq!(exit_fade_at(SUCCESS_HOLD - EXIT_FADE), 0.0);
+        let mid = exit_fade_at(SUCCESS_HOLD - EXIT_FADE / 2);
+        assert!((mid - 0.5).abs() < 1e-3, "{mid}");
+        assert_eq!(exit_fade_at(SUCCESS_HOLD), 1.0);
+        assert_eq!(exit_fade_at(SUCCESS_HOLD * 2), 1.0);
+        // Long enough to see, short enough not to delay the session.
+        assert!((Duration::from_millis(150)..=Duration::from_millis(200)).contains(&EXIT_FADE));
     }
 
     #[test]

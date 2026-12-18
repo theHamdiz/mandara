@@ -48,6 +48,48 @@ pub fn post_with_action_confirmed(app: &str, icon: &str, summary: &str, body: &s
     Posted { accepted, clicked }
 }
 
+/// How a notification with an action ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// Its action was clicked.
+    Clicked,
+    /// It was shown, then closed or dismissed.
+    Dismissed,
+    /// It never reached a notification server (no session bus, no server,
+    /// `Notify` failed): nobody saw it.
+    NotShown,
+}
+
+impl Answer {
+    /// [`post`] fails only before the server took the notification.
+    fn of(result: zbus::Result<bool>) -> Answer {
+        match result {
+            Ok(true) => Answer::Clicked,
+            Ok(false) => Answer::Dismissed,
+            Err(e) => {
+                tracing::debug!("notification: {e}");
+                Answer::NotShown
+            }
+        }
+    }
+}
+
+/// [`post_with_action`] that tells a notification nobody saw apart from
+/// one that was dismissed.
+pub fn ask(app: &str, icon: &str, summary: &str, body: &str, action: &str) -> async_channel::Receiver<Answer> {
+    let (tx, rx) = async_channel::bounded(1);
+    let (app, icon, summary, body, action) = (app.to_string(), icon.to_string(), summary.to_string(), body.to_string(), action.to_string());
+    crate::runtime::spawn("desktop-notify", async move {
+        // `ask` reports a notification nobody saw through its answer.
+        let (accepted, _) = async_channel::bounded(1);
+        let _ = tx.send(Answer::of(post(&app, &icon, &summary, &body, &action, &accepted).await)).await;
+    });
+    rx
+}
+
+/// `Err`: it was never shown (every failure comes before `Notify`
+/// returns). `Ok(clicked)` once it was.
+/// `accepted` hears `true` once the server took it.
 async fn post(app: &str, icon: &str, summary: &str, body: &str, action: &str, accepted: &async_channel::Sender<bool>) -> zbus::Result<bool> {
     let conn = crate::runtime::session().await?;
     let proxy = crate::actor::proxy(&conn, NOTIFICATIONS, NOTIFICATIONS_PATH, NOTIFICATIONS).await?;
@@ -73,5 +115,19 @@ async fn post(app: &str, icon: &str, summary: &str, body: &str, action: &str, ac
             }
             Either::Left((None, _)) | Either::Right((None, _)) => return Ok(false),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only a notification that never reached a server counts as unseen; a
+    /// shown one that was closed is an answer.
+    #[test]
+    fn a_failed_notify_is_told_apart_from_a_dismissal() {
+        assert_eq!(Answer::of(Ok(true)), Answer::Clicked);
+        assert_eq!(Answer::of(Ok(false)), Answer::Dismissed);
+        assert_eq!(Answer::of(Err(zbus::Error::Failure("no notification server".into()))), Answer::NotShown);
     }
 }
