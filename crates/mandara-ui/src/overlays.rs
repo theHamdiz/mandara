@@ -2621,6 +2621,9 @@ pub struct LauncherView {
     scale: f32,
     /// What it decoded has been freed (it is closing).
     released: bool,
+    /// Re-keys the catalog when the interface language's pack loads;
+    /// dropped with the view.
+    _language: gpui::Subscription,
     /// This launcher retained the GPUI Universe catalog.
     universe_retained: bool,
     /// Thumbnails of image results (`None` while being made).
@@ -2879,12 +2882,13 @@ impl LauncherView {
         // The chosen language's pack loaded after this catalog was keyed
         // (in English): read it again for the translated names and synonyms.
         // The catalog observer above refilters once it arrives.
-        cx.observe_global::<crate::state::InterfaceLanguage>(|this, cx| {
+        // Kept on the view, not detached: the language rarely changes, so a
+        // detached observer of a closed launcher would never be pruned.
+        let language = cx.observe_global::<crate::state::InterfaceLanguage>(|this, cx| {
             if !this.released && this.catalog_key.follow_language(mandara_i18n::language()) {
                 AppCatalog::refresh_for_view(cx, this.catalog_key.clone(), launcher_data::read_catalog);
             }
-        })
-        .detach();
+        });
         // Removed without its last frame (a crash of the close animation,
         // an output unplugged): still free the icons it decoded.
         cx.on_release(|this: &mut Self, cx| this.forget_decoded(cx))
@@ -2941,6 +2945,7 @@ impl LauncherView {
             icons: IconLedger::default(),
             scale: window.scale_factor(),
             released: false,
+            _language: language,
             universe_retained: false,
             thumbs: Default::default(),
             pictures_observed: false,
