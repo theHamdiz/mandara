@@ -6,6 +6,10 @@
 #[path = "src/manifest.rs"]
 #[allow(dead_code)]
 mod manifest;
+// `manifest::discover` folds the companions into the shell's closure.
+#[path = "src/companions.rs"]
+#[expect(dead_code, reason = "the build script reads only the registry, not the handshake helpers")]
+mod companions;
 
 use std::path::Path;
 

@@ -125,7 +125,9 @@ pub fn watch(enabled: Arc<AtomicBool>) -> Option<async_channel::Receiver<LedChan
         return None;
     }
     let (tx, rx) = async_channel::bounded(UPDATE_QUEUE);
-    crate::runtime::spawn("keyboard-leds", async move {
+    // A plain thread: on the shared runtime each timer tick wakes its
+    // reactor and both workers about ten times.
+    std::thread::Builder::new().name("mandara-leds".into()).spawn(move || {
         let mut files = Files::open();
         let mut last = files.sample();
         let mut scanned = Instant::now();
@@ -134,25 +136,25 @@ pub fn watch(enabled: Arc<AtomicBool>) -> Option<async_channel::Receiver<LedChan
                 return;
             }
             if !enabled.load(Ordering::Relaxed) {
-                crate::runtime::sleep(IDLE_CHECK).await;
+                std::thread::sleep(IDLE_CHECK);
                 // Don't report what changed while off.
                 last = files.sample();
                 continue;
             }
-            crate::runtime::sleep(SAMPLE).await;
+            std::thread::sleep(SAMPLE);
             if scanned.elapsed() >= RESCAN {
                 scanned = Instant::now();
                 files = Files::open();
             }
             let now = files.sample();
             for change in diff(&last, &now) {
-                if tx.send(change).await.is_err() {
+                if tx.send_blocking(change).is_err() {
                     return;
                 }
             }
             last = now;
         }
-    });
+    }).ok()?;
     Some(rx)
 }
 

@@ -9,6 +9,7 @@
 mod publication;
 pub use publication::{PublishedWriteError, published_stamp};
 
+use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -362,6 +363,7 @@ impl ConfigStore {
                 &mut Arc::make_mut(&mut merged).plugins,
             );
         }
+        crate::plugin_switches::keep_greater(&disk.plugins, &mut merged);
         Ok(merged)
     }
 
@@ -371,6 +373,7 @@ impl ConfigStore {
         let mut next = (*self.current).clone();
         f(&mut next);
         crate::plugin_grants::reconcile(&self.current.plugins, &mut next.plugins);
+        crate::plugin_switches::reconcile(&self.current.plugins, &mut next.plugins);
         crate::bar_styles::settle_side_gap(&self.current, &mut next);
         if next == *self.current {
             return false;
@@ -533,6 +536,7 @@ impl ConfigStore {
                 &mut Arc::make_mut(&mut next).plugins,
             );
         }
+        crate::plugin_switches::keep_greater(&cfg.plugins, &mut next);
         // A gap the file changed under a style that kept its record was set by
         // hand: it is yours now, as it would be set in Studio.
         if crate::bar_styles::side_gap_unsettled(&self.current, &next) {
@@ -581,15 +585,53 @@ pub fn parse_text_contained(text: &str) -> Result<(ShellConfig, Vec<String>)> {
 
 /// Replaces the config file at `path` with `config` as a whole (factory
 /// reset, restoring a backup, repair) even when what is there can't be
-/// loaded. The new text is read back through [`parse_text`] first, then
-/// written under the same directory lock and stale-write check as a save,
-/// so it can't interleave with one.
+/// loaded. Under the same directory lock and stale-write check as a save,
+/// so it can't interleave with one, the new text is read back through
+/// [`parse_text`] and written.
 pub fn replace_file(path: &Path, config: &ShellConfig) -> Result<()> {
-    let contents = format!(
-        "{HEADER}{}",
-        toml::to_string_pretty(config).context("serializing config")?
-    );
-    parse_text(&contents).context("the new config would not load")?;
+    replace_with(path, |_| (Cow::Borrowed(config), ()))
+}
+
+/// [`replace_file`] keeping the plugin switch-off counts of the file it
+/// replaces, read under the same lock: they only grow, one per switch-off
+/// on this machine, and a reader takes a change in them for one, so a
+/// factory reset or a restored backup must neither lower them nor drop a
+/// switch-off another process saves meanwhile (a save between the read and
+/// the write fails the stale-write check).
+pub fn replace_file_keeping_switch_offs(path: &Path, config: &ShellConfig) -> Result<()> {
+    replace_with(path, |target| {
+        let live = fs::read_to_string(target)
+            .ok()
+            .and_then(|text| parse_text(&text).ok())
+            .map(|live| live.plugins.switch_offs)
+            .unwrap_or_default();
+        if live == config.plugins.switch_offs {
+            (Cow::Borrowed(config), ())
+        } else {
+            let mut with = config.clone();
+            with.plugins.switch_offs = live;
+            (Cow::Owned(with), ())
+        }
+    })
+}
+
+/// [`replace_file`] with a config `rewrite` builds from the text the file
+/// holds, read under the same lock (empty when it can't be read), and
+/// what else `rewrite` returns. A repair reads the file it replaces this
+/// way, so a save that lands after an earlier look at the file (another
+/// process's switch-off among them) is repaired with the rest instead of
+/// overwritten, and one landing after this read fails the stale-write
+/// check.
+pub fn rewrite_file<T>(path: &Path, rewrite: impl FnOnce(&str) -> (ShellConfig, T)) -> Result<T> {
+    replace_with(path, |target| {
+        let (config, out) = rewrite(&fs::read_to_string(target).unwrap_or_default());
+        (Cow::Owned(config), out)
+    })
+}
+
+/// Replaces the file at `path` under its lock with the config `make` gives
+/// for the file's real path (read there, under the lock, if it needs to).
+fn replace_with<'a, T>(path: &Path, make: impl FnOnce(&Path) -> (Cow<'a, ShellConfig>, T)) -> Result<T> {
     let target = symlink_target(path);
     let target = target.canonicalize().unwrap_or(target);
     if let Some(parent) = target.parent() {
@@ -597,8 +639,14 @@ pub fn replace_file(path: &Path, config: &ShellConfig) -> Result<()> {
     }
     let lock = mandara_theme::templates::WriteLock::new(&target)?;
     let before = mandara_theme::templates::FileStamp::at(lock.target())?;
+    let (config, out) = make(lock.target());
+    let contents = format!(
+        "{HEADER}{}",
+        toml::to_string_pretty(config.as_ref()).context("serializing config")?
+    );
+    parse_text(&contents).context("the new config would not load")?;
     write_atomic_checked(&lock, before, contents.as_bytes())?;
-    Ok(())
+    Ok(out)
 }
 
 /// `config` written over a file that carries `carried` over: its text of
@@ -2287,6 +2335,112 @@ mod tests {
             store.get().bar().center,
             vec!["clock".to_string(), "media".to_string()]
         );
+    }
+
+    /// Off and back on, marked once.
+    fn cycle(store: &mut ConfigStore, id: &str) {
+        store.update(|c| c.plugins.disabled.push(id.into()));
+        store.update(|c| c.plugins.disabled.retain(|d| d != id));
+    }
+
+    /// Lets the clock move on, so a switch-off made next is marked later.
+    fn tick() {
+        std::thread::sleep(std::time::Duration::from_micros(2));
+    }
+
+    fn mark(store: &ConfigStore) -> u64 {
+        store.get().plugins.switch_offs("maintenance")
+    }
+
+    /// A switch-off marked by another writer survives an unsaved local
+    /// off-and-on, even one made from the same mark: replaying local edits
+    /// onto the newer file never lowers a mark, so the reload sees it grow
+    /// (and Studio lets go of the page).
+    #[test]
+    fn a_stale_local_mark_cannot_hide_a_newer_one_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut other = ConfigStore::open(&path).unwrap();
+        let mut studio = ConfigStore::open(&path).unwrap();
+        assert_eq!(mark(&studio), 0);
+        cycle(&mut studio, "maintenance");
+        let seen = mark(&studio);
+        assert!(seen > 0);
+        assert!(studio.is_dirty());
+        // The other writer, still at mark 0, switches it off and on once.
+        tick();
+        cycle(&mut other, "maintenance");
+        other.flush().unwrap();
+        assert_eq!(studio.reload_from_disk().unwrap(), ReloadOutcome::Changed, "the mark moved");
+        let latest = mark(&studio);
+        assert!(latest > seen, "Studio sees the second switch-off");
+        studio.flush().unwrap();
+        assert_eq!(mark(&ConfigStore::open(&path).unwrap()), latest);
+
+        // A background read finishing after a local off-and-on.
+        let request = studio.reload_request();
+        tick();
+        cycle(&mut studio, "maintenance");
+        let mine = mark(&studio);
+        assert!(mine > latest);
+        tick();
+        cycle(&mut other, "maintenance");
+        other.flush().unwrap();
+        let loaded = request.read().unwrap();
+        assert_eq!(studio.finish_reload(loaded).unwrap(), ReloadOutcome::Changed);
+        assert!(mark(&studio) > mine);
+        assert_eq!(mark(&studio), mark(&other));
+    }
+
+    /// A whole-file replacement keeping the counts takes them from the file
+    /// it replaces, not from the config it was given.
+    #[test]
+    fn a_replacement_keeps_the_switch_off_counts_of_the_file_it_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut other = ConfigStore::open(&path).unwrap();
+        for _ in 0..3 {
+            cycle(&mut other, "maintenance");
+        }
+        other.flush().unwrap();
+        let mut stale = ShellConfig::default();
+        stale.plugins.switch_offs.insert("maintenance".into(), 2);
+        stale.plugins.switch_offs.insert("performance".into(), 1);
+        stale.bar_mut().height = 29.0;
+        replace_file_keeping_switch_offs(&path, &stale).unwrap();
+        let replaced = ConfigStore::open(&path).unwrap();
+        assert_eq!(replaced.get().plugins.switch_offs, other.get().plugins.switch_offs);
+        assert_eq!(replaced.get().bar().height, 29.0, "the rest is replaced");
+        replace_file(&path, &stale).unwrap();
+        assert_eq!(ConfigStore::open(&path).unwrap().get().plugins.switch_offs, stale.plugins.switch_offs, "a plain replacement writes what it is given");
+    }
+
+    /// A rewrite (repair) builds on the file as it is under the lock, not
+    /// on an earlier read: a switch-off saved after that read stays.
+    #[test]
+    fn a_rewrite_builds_on_the_file_it_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut other = ConfigStore::open(&path).unwrap();
+        other.flush().unwrap();
+        let earlier = fs::read_to_string(&path).unwrap();
+        cycle(&mut other, "maintenance");
+        other.flush().unwrap();
+        let read = rewrite_file(&path, |text| {
+            let mut config = parse_text(text).unwrap();
+            config.bar_mut().height = 29.0;
+            (config, text.to_owned())
+        })
+        .unwrap();
+        assert_ne!(read, earlier, "the file as the other writer left it");
+        let rewritten = ConfigStore::open(&path).unwrap();
+        assert_eq!(mark(&rewritten), mark(&other));
+        assert!(mark(&rewritten) > 0);
+        assert_eq!(rewritten.get().bar().height, 29.0);
+        // A file that can't be read gives the rewrite nothing to build on.
+        let missing = dir.path().join("missing/config.toml");
+        assert_eq!(rewrite_file(&missing, |text| (ShellConfig::default(), text.to_owned())).unwrap(), "");
+        assert!(missing.exists());
     }
 
     #[test]

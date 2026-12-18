@@ -4,20 +4,23 @@
 //! restore`, registered with `system_admin`). Opt-in: switched off,
 //! Mandara reads and changes nothing about how the machine boots.
 //!
-//! Every change goes through `mandara_services::boot`: a plan you see
-//! first (`--dry-run`), your approval, backups, the tools' own checkers
-//! and one-step Restore.
+//! Every change goes through the `mandara-boot-look` companion
+//! (`mandara_services::boot::client`): a plan you see first (`--dry-run`),
+//! your approval, backups, the tools' own checkers and one-step Restore.
+//! The shell links none of that engine; without the companion every
+//! command says how to install it.
 
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
 use mandara_i18n::{tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry};
-use mandara_services::boot::detect::{self, Detection, Loader};
+use mandara_services::boot::detect::{Detection, Loader};
 use mandara_services::boot::image::{Options, Position, Spinner};
 use mandara_services::boot::plan::{self, Approved, LimineStyle, Request, SplashChoice, Staged};
 use mandara_services::boot::theme::Kind;
-use mandara_services::boot::{catalog, helper, stage};
+use mandara_services::boot::helper::OpState;
+use mandara_services::boot::{catalog, client, helper, stage};
 use serde_json::{Value, json};
 
 pub const ID: &str = "boot-look";
@@ -190,16 +193,56 @@ fn plan_json(det: &Detection, plan: &plan::Plan) -> Value {
     })
 }
 
+/// An apply or a restore as `boot status` lists it.
+fn operation_json(op: &str, state: &OpState) -> Value {
+    match state {
+        OpState::Finished(o) => json!({ "id": op, "state": state.name(), "ok": o.ok, "backup": o.backup, "message": o.message }),
+        _ => json!({ "id": op, "state": state.name(), "message": client::unknown_message(state) }),
+    }
+}
+
+/// An apply or a restore the shell stopped waiting for, as it stands
+/// now: still running is not a failure and not done (with the id `boot
+/// status` lists it under); one that ended answers like one that didn't
+/// keep anyone waiting (`done` builds the success), and one that failed or
+/// was cut short is an error.
+fn unknown(op: &str, state: OpState, done: impl FnOnce(helper::Outcome) -> Value) -> Result<Value, String> {
+    match state {
+        OpState::Running => {
+            let mut out = operation_json(op, &OpState::Running);
+            out["finished"] = json!(false);
+            out["check"] = json!("mandara msg boot status");
+            Ok(out)
+        }
+        OpState::Finished(o) if o.ok => Ok(done(o)),
+        OpState::Finished(o) => Err(o.message),
+        other => Err(client::unknown_message(&other)),
+    }
+}
+
+/// `boot status`: what was detected, and the backups and changes noted on
+/// this machine. Those are read from their folders, without the companion:
+/// when detection fails (the companion is gone, or broken) they are still
+/// listed, with the failure as `detection_error`.
+fn status_json(detected: Result<Detection, String>, sys: &mandara_services::boot::Sys) -> Value {
+    // The whole history, from the backup folder itself: the companion's
+    // answer stays small however long it grows.
+    let backups: Vec<Value> = helper::records(sys).iter().map(|r| json!({ "id": r.id, "what": r.what, "state": r.state })).collect();
+    // Applies and restores, newest first, so one the shell stopped waiting
+    // for can be looked up by its id.
+    let operations: Vec<Value> = helper::operations(sys).into_iter().map(|(op, state)| operation_json(&op, &state)).collect();
+    match detected {
+        Ok(det) => json!({ "detected": det, "backups": backups, "operations": operations }),
+        Err(e) => json!({ "detected": null, "detection_error": e, "backups": backups, "operations": operations }),
+    }
+}
+
 /// `boot status|list|install|import|apply|restore`.
 pub fn register_commands(r: &mut PluginRegistry) {
     r.command(
         ID,
         CommandSpec::new_output("boot status", tk("Which bootloader and splash this machine uses, where their files are, and the backups Boot look kept"), |_, _| {
-            Ok(job(|| {
-                let det = detect::detect_now();
-                let backups: Vec<Value> = helper::records(&mandara_services::boot::Sys::real()).iter().map(|r| json!({ "id": r.id, "what": r.what, "state": r.state })).collect();
-                Ok(json!({ "detected": det, "backups": backups }))
-            }))
+            Ok(job(|| Ok(status_json(client::status().map(|(det, _)| det), &mandara_services::boot::Sys::real()))))
         }),
     );
     r.command(
@@ -208,7 +251,7 @@ pub fn register_commands(r: &mut PluginRegistry) {
             let only = a.get(0).map(str::to_string);
             Ok(job(move || {
                 let env = stage::Env::current();
-                let det = detect::detect_now();
+                let (det, _) = client::status()?;
                 let kinds: &[Kind] = match only.as_deref() {
                     Some("menu") => &[Kind::Grub, Kind::Refind],
                     Some("splash") => &[Kind::Plymouth],
@@ -233,7 +276,7 @@ pub fn register_commands(r: &mut PluginRegistry) {
             let spec = a.get(0).ok_or("expected a theme id, e.g. vimix/2k (see `boot list`)")?.to_string();
             let (theme, variant) = catalog::resolve(&spec).ok_or_else(|| format!("unknown boot theme {spec:?} (see `boot list`)"))?;
             Ok(job(move || {
-                let s = stage::stage_catalog(theme, variant, &stage::Env::current(), &|_| {}, &AtomicBool::new(false))?;
+                let s = client::stage_catalog(theme.id, variant.id, &|_| {}, &AtomicBool::new(false))?;
                 Ok(json!({ "staged": s.name, "dir": s.dir, "apply": format!("mandara msg boot apply {} {spec}", if theme.kind == Kind::Plymouth { "splash" } else { "menu" }) }))
             }))
         })
@@ -252,12 +295,12 @@ pub fn register_commands(r: &mut PluginRegistry) {
                 let screen = f.get("--screen").map(size).transpose()?.unwrap_or(DEFAULT_SCREEN);
                 let menu = f.get("--menu").map(size).transpose()?.unwrap_or(DEFAULT_SCREEN);
                 return Ok(job(move || {
-                    let made = stage::from_image(std::path::Path::new(&source), &opts, screen, menu, &stage::Env::current())?;
+                    let made = client::from_image(std::path::Path::new(&source), &opts, screen, menu)?;
                     Ok(json!({ "splash": made.splash.name, "grub": made.grub.name, "limine_wallpaper": made.wallpaper, "apply": ["mandara msg boot apply splash mandara-splash", "mandara msg boot apply menu mandara-image", "mandara msg boot apply limine <theme> --wallpaper image"] }))
                 }));
             }
             Ok(job(move || {
-                let got = stage::import(&source, &stage::Env::current(), yes, &AtomicBool::new(false))?;
+                let got = client::import(&source, yes, &AtomicBool::new(false))?;
                 Ok(json!({ "staged": got.staged.name, "for": got.kind, "dir": got.staged.dir }))
             }))
         })
@@ -271,18 +314,17 @@ pub fn register_commands(r: &mut PluginRegistry) {
             let f = flags(&a.rest(1))?;
             Ok(job(move || {
                 let env = stage::Env::current();
-                let det = detect::detect_now();
+                let (det, _) = client::status()?;
                 let req = request(&target, &f, &det, &env, |id| mandara_theme::catalog::find(id).map(|t| t.palette(true)))?;
-                let plan = plan::build(&det, &req, None)?;
+                let (det, plan) = client::plan(&req)?;
                 if f.has("--dry-run") {
                     return Ok(plan_json(&det, &plan));
                 }
-                let approved = Approved { digest: plan.digest(), request: req };
-                let path = stage::write_request(&env, &approved)?;
-                let out = stage::run_admin(&["apply", &path.display().to_string()]);
-                let _ = std::fs::remove_file(&path);
-                let out = out?;
-                if out.ok { Ok(json!({ "applied": true, "backup": out.backup, "message": out.message })) } else { Err(out.message) }
+                match client::apply(&Approved { digest: plan.digest(), request: req })? {
+                    client::Ran::Finished(out) if out.ok => Ok(json!({ "applied": true, "backup": out.backup, "message": out.message })),
+                    client::Ran::Finished(out) => Err(out.message),
+                    client::Ran::Unknown { op } => unknown(&op, client::operation(&op), |out| json!({ "applied": true, "backup": out.backup, "message": out.message })),
+                }
             }))
         })
         .arg(ArgSpec::required("target", ArgKind::Enum, tk("menu, splash or limine")).choices(&["menu", "splash", "limine"]))
@@ -303,8 +345,11 @@ pub fn register_commands(r: &mut PluginRegistry) {
                 if f.has("--dry-run") {
                     return Ok(json!({ "backup": record.id, "what": record.what, "files": record.files.iter().map(|f| &f.path).collect::<Vec<_>>(), "folders_removed": record.dirs.iter().map(|d| &d.path).collect::<Vec<_>>(), "rebuilt": record.regenerate.iter().map(|s| s.detail()).collect::<Vec<_>>() }));
                 }
-                let out = stage::run_admin(&["restore", &record.id])?;
-                if out.ok { Ok(json!({ "restored": out.backup, "message": out.message })) } else { Err(out.message) }
+                match client::restore(&record.id)? {
+                    client::Ran::Finished(out) if out.ok => Ok(json!({ "restored": out.backup, "message": out.message })),
+                    client::Ran::Finished(out) => Err(out.message),
+                    client::Ran::Unknown { op } => unknown(&op, client::operation(&op), |out| json!({ "restored": out.backup, "message": out.message })),
+                }
             }))
         })
         .arg(ArgSpec::optional("backup", ArgKind::String, tk("latest (default) or a backup id from `boot status`, then --dry-run")))
@@ -315,6 +360,60 @@ pub fn register_commands(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `boot status` says how each apply or restore ended, or that it is
+    /// still under way, with the words Studio shows.
+    #[test]
+    fn operations_are_listed_with_what_is_known() {
+        let done = helper::Outcome { ok: true, backup: Some("20261216-101010-menu".into()), message: "done".into(), plan: None };
+        assert_eq!(operation_json("19a2b3c4-01", &OpState::Finished(done)), json!({ "id": "19a2b3c4-01", "state": "finished", "ok": true, "backup": "20261216-101010-menu", "message": "done" }));
+        for state in [OpState::NotStarted, OpState::Running, OpState::Interrupted] {
+            assert_eq!(operation_json("19a2b3c4-02", &state), json!({ "id": "19a2b3c4-02", "state": state.name(), "message": client::unknown_message(&state) }));
+        }
+    }
+
+    /// A change the shell stopped waiting for is an error once it failed
+    /// or was cut short, a success once it worked, and otherwise says it
+    /// still runs (never a success a script would trust).
+    #[test]
+    fn a_change_still_running_is_neither_success_nor_failure() {
+        let done = |o: helper::Outcome| json!({ "applied": true, "backup": o.backup });
+        let running = unknown("19a2b3c4-03", OpState::Running, done).unwrap();
+        assert_eq!((running["finished"].clone(), running["state"].clone()), (json!(false), json!("running")));
+        let ok = helper::Outcome { ok: true, backup: Some("20261216-101010-menu".into()), message: "done".into(), plan: None };
+        assert_eq!(unknown("19a2b3c4-03", OpState::Finished(ok), done).unwrap(), json!({ "applied": true, "backup": "20261216-101010-menu" }));
+        let failed = helper::Outcome { ok: false, backup: None, message: "grub-mkconfig failed".into(), plan: None };
+        assert_eq!(unknown("19a2b3c4-03", OpState::Finished(failed), done).unwrap_err(), "grub-mkconfig failed");
+        assert_eq!(unknown("19a2b3c4-03", OpState::Interrupted, done).unwrap_err(), client::unknown_message(&OpState::Interrupted));
+        assert!(unknown("19a2b3c4-03", OpState::NotStarted, done).is_err());
+    }
+
+    /// The backups and changes noted here are listed whether or not
+    /// detection works (the companion may be gone while a change it
+    /// started still runs).
+    #[test]
+    fn status_lists_backups_and_changes_without_detection() {
+        use mandara_services::boot::{BACKUP_DIR, OPERATIONS_DIR, Sys};
+        let dir = tempfile::tempdir().unwrap();
+        let sys = Sys::under(dir.path());
+        let backup = sys.path(BACKUP_DIR).join("20261216-101010-menu");
+        std::fs::create_dir_all(&backup).unwrap();
+        let record = helper::Record { id: "20261216-101010-menu".into(), created: 1, kind: "menu".into(), what: "GRUB theme".into(), state: helper::State::Applied, files: Vec::new(), dirs: Vec::new(), regenerate: Vec::new() };
+        std::fs::write(backup.join("record.json"), serde_json::to_vec(&record).unwrap()).unwrap();
+        std::fs::create_dir_all(sys.path(OPERATIONS_DIR)).unwrap();
+        let running = helper::Note::Running { pid: std::process::id(), started: 1, boot: helper::boot_id() };
+        std::fs::write(helper::note_path(&sys, "19a2b3c4-04"), serde_json::to_vec(&running).unwrap()).unwrap();
+        let failed = status_json(Err("mandara-boot-look isn't installed".into()), &sys);
+        assert_eq!(failed["detection_error"], json!("mandara-boot-look isn't installed"));
+        assert_eq!(failed["detected"], Value::Null);
+        assert_eq!(failed["backups"], json!([{ "id": "20261216-101010-menu", "what": "GRUB theme", "state": "applied" }]));
+        assert_eq!(failed["operations"], json!([operation_json("19a2b3c4-04", &OpState::Running)]));
+        let det = Detection::unsupported();
+        let found = status_json(Ok(det.clone()), &sys);
+        assert_eq!(found["detected"], serde_json::to_value(&det).unwrap());
+        assert!(found.get("detection_error").is_none());
+        assert_eq!((&found["backups"], &found["operations"]), (&failed["backups"], &failed["operations"]));
+    }
 
     #[test]
     fn flags_split_words_values_and_switches() {

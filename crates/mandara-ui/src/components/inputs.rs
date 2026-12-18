@@ -13,6 +13,10 @@
 //!   text, its hint floats up into the outline as a small label.
 //! - **Pill**: a fully rounded tonal field with an accent ring while
 //!   focused.
+//! - **Underline**: no box at all, only a hairline under the text that
+//!   turns accent and thicker while focused.
+//! - **Inset**: a soft well sunk into its surface (a deeper fill and an
+//!   inner shade along the top), with an accent ring while focused.
 //!
 //! A field inside a search box ([`TextField::embedded`]) draws no box of
 //! its own in these designs: the box draws it around the icon, the text
@@ -47,6 +51,13 @@ const LABEL_PAD_PX: f32 = 4.0;
 const LABEL_INSET_PX: f32 = 8.0;
 /// The pill's focus ring.
 const RING_PX: f32 = 2.0;
+/// The inset well: its corner (before the corner scale), how far its fill
+/// sinks toward the dimmest surface, and its inner shade (alpha on a dark
+/// and a light theme, offset and blur, px).
+const INSET_RADIUS_PX: f32 = 10.0;
+const INSET_SINK: f32 = 0.55;
+const INSET_SHADE_ALPHA: (f32, f32) = (0.45, 0.16);
+const INSET_SHADE_PX: (f32, f32) = (1.5, 4.0);
 /// The floating label's line height, as a multiple of its size.
 const LABEL_LEADING: f32 = 1.4;
 /// A sample field: the text field's single-line height, side padding and
@@ -73,7 +84,18 @@ pub fn look(design: InputDesign, focused: bool, palette: &MandaraPalette) -> Loo
         InputDesign::Filled => Look { fill: Some(palette.surface_container_high.mix(palette.on_surface, FILLED_TINT)), edge: Some((if focused { palette.primary } else { palette.on_surface_variant }, edge_px)) },
         InputDesign::Outlined => Look { fill: None, edge: Some((edge_ink, edge_px)) },
         InputDesign::Pill => Look { fill: Some(palette.surface_container_high), edge: focused.then_some((palette.primary, RING_PX)) },
+        InputDesign::Underline => Look { fill: None, edge: Some((edge_ink, edge_px)) },
+        InputDesign::Inset => Look { fill: Some(super::surfaces::sink(palette.surface_container_high, palette, INSET_SINK)), edge: focused.then_some((palette.primary, RING_PX)) },
     }
+}
+
+/// The inset well's inner shade along its top edge (and its focus ring
+/// outside it, `edge`), as SDF shadows that follow its corners.
+pub fn inset_shadows(edge: Option<(Color, f32)>, palette: &MandaraPalette) -> Vec<BoxShadow> {
+    let alpha = if palette.is_dark { INSET_SHADE_ALPHA.0 } else { INSET_SHADE_ALPHA.1 };
+    let shade = BoxShadow { color: palette.surface_dim.mix(Color::oklch(0.0, 0.0, 0.0), 0.5).with_alpha(alpha).hsla(), offset: point(px(0.0), px(INSET_SHADE_PX.0)), blur_radius: px(INSET_SHADE_PX.1), spread_radius: px(0.0), inset: true };
+    let ring = edge.map(|(ink, t)| BoxShadow { color: ink.hsla(), offset: point(px(0.0), px(0.0)), blur_radius: px(0.0), spread_radius: px(t), inset: false });
+    std::iter::once(shade).chain(ring).collect()
 }
 
 /// Dresses a field's (or search box's) root `el` in a non-classic
@@ -110,6 +132,11 @@ pub fn dress_labelled<E: Styled + ParentElement + FluentBuilder>(el: E, design: 
                 None => el,
             }
         }
+        InputDesign::Underline => {
+            let (ink, t) = l.edge.unwrap_or((palette.outline, EDGE_PX.0));
+            el.child(div().absolute().left_0().right_0().bottom_0().h(px(t)).rounded_full().bg(ink.hsla()))
+        }
+        InputDesign::Inset => el.rounded(px(crate::style::radius(INSET_RADIUS_PX))).shadow(inset_shadows(l.edge, palette)),
     }
 }
 
@@ -200,13 +227,27 @@ mod tests {
     #[test]
     fn focus_thickens_the_edge_in_the_accent() {
         let p = mandara_theme::engine::default_palette(true);
-        for design in [InputDesign::Filled, InputDesign::Outlined] {
+        for design in [InputDesign::Filled, InputDesign::Outlined, InputDesign::Underline] {
             let (rest, focus) = (look(design, false, &p), look(design, true, &p));
             assert!(rest.edge.unwrap().1 < focus.edge.unwrap().1, "{design:?}");
             assert_eq!(focus.edge.unwrap().0, p.primary, "{design:?}");
         }
         assert!(look(InputDesign::Outlined, false, &p).fill.is_none(), "outlined fields are see-through");
-        assert!(look(InputDesign::Pill, false, &p).edge.is_none() && look(InputDesign::Pill, true, &p).edge.is_some(), "the ring shows only while focused");
+        assert!(look(InputDesign::Underline, true, &p).fill.is_none(), "underlined fields draw no box");
+        for design in [InputDesign::Pill, InputDesign::Inset] {
+            assert!(look(design, false, &p).edge.is_none() && look(design, true, &p).edge.is_some(), "{design:?}: the ring shows only while focused");
+        }
+        // The well sits deeper than a classic field, in both themes, and
+        // its shade falls from the top edge inside it.
+        for dark in [false, true] {
+            let p = mandara_theme::engine::default_palette(dark);
+            let well = look(InputDesign::Inset, false, &p).fill.unwrap();
+            assert!(well.lightness() <= p.surface_container_high.lightness() + 1e-4, "dark {dark}");
+            let shades = inset_shadows(None, &p);
+            assert_eq!(shades.len(), 1);
+            assert!(shades[0].inset && shades[0].offset.y > px(0.0));
+            assert_eq!(inset_shadows(Some((p.primary, RING_PX)), &p).len(), 2, "plus the focus ring");
+        }
         // The resting edge stands off the field's container.
         let filled = look(InputDesign::Filled, false, &p);
         assert_ne!(filled.fill, Some(filled.edge.unwrap().0));

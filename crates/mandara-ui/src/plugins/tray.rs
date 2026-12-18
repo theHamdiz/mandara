@@ -462,7 +462,7 @@ fn file_icon(path: PathBuf, side: f32, tint: Color) -> AnyElement {
     if path.to_string_lossy().contains("-symbolic") {
         gpui::svg().external_path(path.to_string_lossy().to_string()).size(px(side)).flex_none().text_color(tint.hsla()).into_any_element()
     } else {
-        div().size(px(side)).flex_none().child(img(path).size_full().object_fit(ObjectFit::Contain)).into_any_element()
+        div().size(px(side)).flex_none().child(img(crate::icon_raster::sized(&path, side)).size_full().object_fit(ObjectFit::Contain)).into_any_element()
     }
 }
 

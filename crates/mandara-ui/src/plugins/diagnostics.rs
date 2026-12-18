@@ -24,6 +24,10 @@ pub const CAPACITY: usize = 240;
 /// A gap longer than this between two renders of one surface means it was
 /// idle, not a slow frame.
 const CONTINUOUS: Duration = Duration::from_millis(100);
+/// Surfaces whose last frame start is remembered before the idle ones are
+/// forgotten: views come and go (each panel, card and plugin view has its
+/// own id), and one idle longer than [`CONTINUOUS`] has no interval to give.
+const LAST_STARTS: usize = 64;
 
 #[derive(Copy, Clone, Debug, Serialize, PartialEq)]
 pub struct Frame {
@@ -75,13 +79,23 @@ impl Drop for FrameGuard {
 
 fn record(key: u64, start: Instant, build: Duration) {
     with_ring(|r| {
-        let interval = r.last_start.insert(key, start).map(|prev| start.saturating_duration_since(prev)).filter(|d| *d <= CONTINUOUS);
+        let interval = interval(&mut r.last_start, key, start);
         r.frames.push_back(Recorded { at: start, build, interval });
         r.total += 1;
         while r.frames.len() > CAPACITY {
             r.frames.pop_front();
         }
     });
+}
+
+/// The time since surface `key`'s previous frame when it was animating;
+/// remembers `start`, forgetting idle surfaces past [`LAST_STARTS`].
+fn interval(last_start: &mut HashMap<u64, Instant>, key: u64, start: Instant) -> Option<Duration> {
+    let interval = last_start.insert(key, start).map(|prev| start.saturating_duration_since(prev)).filter(|d| *d <= CONTINUOUS);
+    if last_start.len() > LAST_STARTS {
+        last_start.retain(|_, at| start.saturating_duration_since(*at) <= CONTINUOUS);
+    }
+    interval
 }
 
 /// Passes of the software desktop renderer (wallpaper and desktop widgets,
@@ -421,6 +435,23 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_surfaces_are_forgotten() {
+        let mut last = HashMap::new();
+        let t0 = Instant::now();
+        assert_eq!(interval(&mut last, 1, t0), None);
+        assert_eq!(interval(&mut last, 1, t0 + Duration::from_millis(7)), Some(Duration::from_millis(7)));
+        // Hundreds of views, each drawn once, long ago.
+        for key in 2..1000 {
+            interval(&mut last, key, t0);
+        }
+        let later = t0 + Duration::from_secs(1);
+        interval(&mut last, 5000, later);
+        assert!(last.len() <= LAST_STARTS, "{} remembered", last.len());
+        // An animating surface still gets its interval.
+        assert_eq!(interval(&mut last, 5000, later + Duration::from_millis(16)), Some(Duration::from_millis(16)));
+    }
 
     #[test]
     fn percentiles_of_sorted_copy() {

@@ -212,7 +212,7 @@ fn blurb(look: &LookDef) -> String {
             "Nothing in the way: one tiny pill that hides until you touch the top edge, hot corners and a word clock.",
         ),
         "antoniadis-garden" => tk(
-            "An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and slow, drifting motion.",
+            "An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and gentle, drifting motion.",
         ),
         _ => look.blurb,
     };

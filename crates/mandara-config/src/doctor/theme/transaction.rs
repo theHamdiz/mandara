@@ -23,6 +23,19 @@ pub trait BatchValidator {
     /// Parse a candidate without executing user configuration code.
     fn validate(&self, path: &Path, body: &str) -> Result<()>;
     fn before(&self) -> LiveCheck;
+    /// Whether the caller still wants the write: the last word before this
+    /// transaction writes, after every wait (the write fences and the
+    /// checker's baseline run) and before the first backup. An error here
+    /// writes nothing of this transaction's own. An earlier interrupted
+    /// transaction's journal was already recovered by then, whatever the
+    /// answer: that puts back files a crash or a failed rollback left half
+    /// published, and must not wait for a new edit to be wanted. Once this
+    /// has passed, the transaction runs to the end: it is published
+    /// completely or rolled back completely; a rollback that can't restore a
+    /// file keeps the journal, so the next transaction finishes it.
+    fn begin(&self) -> Result<()> {
+        Ok(())
+    }
     /// Check the complete config after every file has been published.
     fn after(&self) -> LiveCheck;
     /// A failed native reload is a failure even if the config has fewer diagnostics.
@@ -68,7 +81,9 @@ fn guarded_batch_using(
     // A crash or an incomplete rollback of an earlier transaction can leave
     // half of it published; put that back before building on these files. The
     // caller's `before` snapshots were read earlier, so the stamp checks below
-    // report "changed" and the edit is simply retried.
+    // report "changed" and the edit is simply retried. This runs before the
+    // caller is asked whether it still wants its own write: the repair
+    // doesn't depend on that.
     journal::recover_interrupted(edits[0].lock.path())?;
     let mut original = [None; MAX_FILES];
     let mut written = [None; MAX_FILES];
@@ -101,6 +116,7 @@ fn guarded_batch_using(
         "{}",
         t("The compositor's shortcut checker could not run. No files were changed.")
     );
+    validator.begin()?;
     for (index, edit) in edits.iter().enumerate() {
         edit.lock.check_stamp(original[index]).context(changed())?;
         if finalize.is_some()
@@ -606,5 +622,113 @@ mod tests {
             assert!(!super::super::recover_interrupted(&native).unwrap());
             assert!(!super::super::journal::journal_path(&native).exists());
         }
+    }
+
+    /// A caller that stops wanting the write while the transaction waits
+    /// (here, on the checker's baseline run) changes nothing: no file, no
+    /// backup and no journal. Its `begin` is asked after that wait.
+    #[test]
+    fn a_refused_begin_after_the_baseline_wait_writes_nothing() {
+        struct Stopped<'a>(&'a Cell<bool>);
+        impl BatchValidator for Stopped<'_> {
+            fn validate(&self, _: &Path, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn before(&self) -> LiveCheck {
+                self.0.set(true);
+                Ok(()).into()
+            }
+            fn after(&self) -> LiveCheck {
+                panic!("nothing is published after a refused begin")
+            }
+            fn begin(&self) -> Result<()> {
+                ensure!(!self.0.get(), "stopped while waiting");
+                Ok(())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let native = dir.path().join("native");
+        let generated = dir.path().join("generated");
+        fs::write(&native, "old native").unwrap();
+        fs::write(&generated, "old generated").unwrap();
+        let (first, second) = WriteLock::pair(&native, Some(&generated)).unwrap();
+        let second = second.unwrap();
+        let edits = [
+            FileEdit { lock: &first, before: "old native", after: "new native", intermediate: None },
+            FileEdit { lock: &second, before: "old generated", after: "new generated", intermediate: Some("bridge") },
+        ];
+        let stopped = Cell::new(false);
+        let error = guarded_batch(&edits, &Stopped(&stopped)).unwrap_err();
+        assert!(format!("{error:#}").contains("stopped while waiting"));
+        assert_eq!(fs::read_to_string(&native).unwrap(), "old native");
+        assert_eq!(fs::read_to_string(&generated).unwrap(), "old generated");
+        let mut left: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["generated", "native"], "no backup and no journal");
+    }
+
+    /// A caller that no longer wants to write (Keyboard shortcuts switched
+    /// off) still has an earlier interrupted batch put back first: the
+    /// native file and the generated companion never stay out of step
+    /// waiting for an edit that is wanted. It writes nothing of its own.
+    #[test]
+    fn a_refused_begin_still_puts_back_an_interrupted_batch() {
+        struct Refused;
+        impl BatchValidator for Refused {
+            fn validate(&self, _: &Path, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn before(&self) -> LiveCheck {
+                // The checker's baseline runs; the refusal is the last word.
+                Ok(()).into()
+            }
+            fn after(&self) -> LiveCheck {
+                panic!("a refused caller publishes nothing")
+            }
+            fn begin(&self) -> Result<()> {
+                anyhow::bail!("switched off")
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let native = dir.path().join("native");
+        let generated = dir.path().join("generated");
+        fs::write(&native, "old native").unwrap();
+        fs::write(&generated, "old generated").unwrap();
+        let (first, second) = WriteLock::pair(&native, Some(&generated)).unwrap();
+        let second = second.unwrap();
+        let check = Check { native: &native, generated: &generated, reject: false, live_failure: false, foreign: false, restored: Cell::new(false) };
+        let edits = pair_edits(&first, &second);
+        // The process dies right after the native file is published.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = guarded_batch_using(&edits, &check, None, |lock, stamp, body| {
+                crate::store::write_atomic_checked(lock, stamp, body.as_bytes())?;
+                panic!("killed");
+            });
+        }));
+        let journal = super::super::journal::journal_path(&native);
+        let listing = || {
+            let mut files: Vec<_> = fs::read_dir(dir.path()).unwrap().map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), fs::read(entry.path()).unwrap())
+            }).collect();
+            files.sort();
+            files
+        };
+        assert!(journal.exists());
+        assert_eq!(fs::read_to_string(&native).unwrap(), "new native", "half published");
+        let names = || listing().into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        let mut expected = names();
+        expected.retain(|name| *name != journal.file_name().unwrap());
+        let error = guarded_batch(&edits, &Refused).unwrap_err();
+        assert_eq!(format!("{error:#}"), "switched off");
+        assert!(!journal.exists(), "the interrupted pair is finished");
+        assert_eq!(fs::read_to_string(&native).unwrap(), "old native", "put back, and nothing of the refused edit");
+        assert_eq!(fs::read_to_string(&generated).unwrap(), "old generated");
+        assert_eq!(names(), expected, "no backup or journal of its own");
+        // Still wanted: this edit applies.
+        guarded_batch(&edits, &check).unwrap();
+        assert_eq!(fs::read_to_string(&native).unwrap(), "new native");
+        assert_eq!(fs::read_to_string(&generated).unwrap(), "new generated");
+        assert!(!journal.exists());
     }
 }

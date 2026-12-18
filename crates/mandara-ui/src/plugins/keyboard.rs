@@ -13,6 +13,23 @@ use crate::hub::hub;
 
 pub const ID: &str = "keyboard-layout";
 
+/// Finds `reported`'s xkb name, which its custom label may be keyed by:
+/// the catalog is read and parsed off the UI thread and dropped after.
+fn look_up_label(reported: String, generation: u64, custom: &std::rc::Rc<RefCell<CustomLabel>>, window: &gpui::Window, cx: &mut gpui::App) {
+    let view = window.current_view();
+    let task = cx.background_executor().spawn(async move { mandara_config::input::xkb_catalog().name_for(&reported).map(str::to_owned) });
+    let custom = custom.clone();
+    cx.spawn(async move |cx| {
+        let name = task.await;
+        cx.update(|cx| {
+            if custom.borrow_mut().answer(generation, name) {
+                cx.notify(view);
+            }
+        });
+    })
+    .detach();
+}
+
 /// Layout badge geometry.
 const BADGE_PAD_X_PX: f32 = 6.0;
 const BADGE_H_PX: f32 = 18.0;
@@ -21,25 +38,29 @@ const BADGE_ALPHA: f32 = 0.08;
 const BADGE_TEXT_PX: f32 = 10.5;
 mod label;
 pub use label::short_code;
-use label::LayoutLabel;
+use label::{CustomLabel, LayoutLabel};
 
 pub fn register(r: &mut PluginRegistry) {
     r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Keyboard layout"), mandara_i18n::tk("The active keyboard layout; click to switch"), Some(Zone::Right)), |window, cx, _| {
         // (layout name, its short code), derived once per layout change.
         let code: RefCell<LayoutLabel> = RefCell::default();
+        let custom: std::rc::Rc<RefCell<CustomLabel>> = std::rc::Rc::default();
         let bar = domain_view(Domains::KEYBOARD,
             None,
-            move |palette, _, cx| {
+            move |palette, window, cx| {
                 let layout = hub(cx).read(cx).keyboard_layout.as_str();
                 if layout.is_empty() {
                     return div().into_any_element();
                 }
                 let mut code = code.borrow_mut();
                 // A label set in Studio → Input (EN, ع…) wins over the derived code.
-                let config = crate::state::config(cx);
-                let config = config.read(cx);
-                let custom = config.get().compositor.input.keyboard.label_for_reported(layout);
-                let shown = code.label(layout, custom);
+                let store = crate::state::config(cx).read(cx);
+                let lookup = custom.borrow_mut().resolve(layout, store.get(), || store.snapshot());
+                if let Some(generation) = lookup {
+                    look_up_label(layout.to_owned(), generation, &custom, window, cx);
+                }
+                let layout = hub(cx).read(cx).keyboard_layout.as_str();
+                let shown = code.label(layout, custom.borrow().label());
                 div()
                     .px(px(BADGE_PAD_X_PX))
                     .h(px(BADGE_H_PX))

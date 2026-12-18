@@ -272,42 +272,95 @@ pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f
 
 // ── Thumbnails ──────────────────────────────────────────────────────────
 
+/// Previews decoded at once: each decodes a whole photo before shrinking
+/// it, so a stack of photos must not decode them all together.
+const MAX_THUMB_DECODES: usize = 3;
+
 /// Image previews decoded off the UI thread, downscaled to the size they
 /// are shown at, held only by the popover showing them (gone with it).
 #[derive(Default)]
 pub struct Thumbs {
     images: HashMap<PathBuf, Option<Arc<RenderImage>>>,
+    /// Asked for but not started (first asked, first decoded).
+    waiting: std::collections::VecDeque<(PathBuf, u32)>,
+    in_flight: usize,
+    /// Cleared for good: the popover is going away; nothing decodes or
+    /// lands any more.
+    closed: bool,
 }
 
 impl Thumbs {
     /// The preview of `path` at `side` device px: `Some` once decoded;
-    /// starts the decode on first ask.
+    /// queues the decode on first ask.
     pub fn get<V: 'static>(&mut self, path: &Path, side: u32, slot: fn(&mut V) -> &mut Thumbs, cx: &mut Context<V>) -> Option<Arc<RenderImage>> {
         if let Some(hit) = self.images.get(path) {
             return hit.clone();
         }
-        self.images.insert(path.to_path_buf(), None);
-        let p = path.to_path_buf();
-        let task = cx.background_executor().spawn(async move { decode_thumb(&p, side) });
-        let key = path.to_path_buf();
-        cx.spawn(async move |this, cx| {
-            let img = task.await;
-            let _ = this.update(cx, |v, cx| {
-                if let Some(img) = img {
-                    slot(v).images.insert(key, Some(img));
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        if self.want(path, side) {
+            self.pump(slot, cx);
+        }
         None
     }
 
-    /// Frees every preview (their atlas textures too).
+    /// Records a first ask for `path`; `false` once closed.
+    fn want(&mut self, path: &Path, side: u32) -> bool {
+        if self.closed {
+            return false;
+        }
+        self.images.insert(path.to_path_buf(), None);
+        self.waiting.push_back((path.to_path_buf(), side));
+        true
+    }
+
+    /// The next decode to start, within [`MAX_THUMB_DECODES`].
+    fn next_job(&mut self) -> Option<(PathBuf, u32)> {
+        if self.closed || self.in_flight >= MAX_THUMB_DECODES {
+            return None;
+        }
+        let job = self.waiting.pop_front()?;
+        self.in_flight += 1;
+        Some(job)
+    }
+
+    /// A decode finished; `true` when its preview was kept.
+    fn finished(&mut self, path: PathBuf, image: Option<Arc<RenderImage>>) -> bool {
+        self.in_flight = self.in_flight.saturating_sub(1);
+        match image {
+            Some(image) if !self.closed => {
+                self.images.insert(path, Some(image));
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn pump<V: 'static>(&mut self, slot: fn(&mut V) -> &mut Thumbs, cx: &mut Context<V>) {
+        while let Some((path, side)) = self.next_job() {
+            let p = path.clone();
+            let task = cx.background_executor().spawn(async move { decode_thumb(&p, side) });
+            cx.spawn(async move |this, cx| {
+                let img = task.await;
+                let _ = this.update(cx, |v, cx| {
+                    let thumbs = slot(v);
+                    if thumbs.finished(path, img) {
+                        cx.notify();
+                    }
+                    thumbs.pump(slot, cx);
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// Frees every preview (their atlas textures too) for good: decodes
+    /// still running are dropped when they finish, and none start again.
     pub fn clear(&mut self, window: &mut Window, cx: &mut App) {
+        self.closed = true;
+        self.waiting = std::collections::VecDeque::new();
         for img in self.images.drain().filter_map(|(_, i)| i) {
             cx.drop_image(img, Some(window));
         }
+        self.images.shrink_to_fit();
     }
 }
 
@@ -334,6 +387,28 @@ pub fn outside<V: 'static>(id: &'static str, cx: &mut Context<V>, f: impl Fn(&mu
 mod tests {
     use super::*;
     use mandara_config::workflow::DockPosition;
+
+    #[test]
+    fn previews_decode_a_few_at_a_time_and_none_land_after_clearing() {
+        let mut thumbs = Thumbs::default();
+        for i in 0..5 {
+            assert!(thumbs.want(Path::new(&format!("/p/{i}.png")), 64));
+        }
+        let started: Vec<_> = std::iter::from_fn(|| thumbs.next_job()).collect();
+        assert_eq!(started.len(), MAX_THUMB_DECODES, "bounded");
+        assert_eq!(started[0].0, Path::new("/p/0.png"), "first asked, first decoded");
+        let image = || Some(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(image::RgbaImage::new(1, 1))])));
+        assert!(thumbs.finished(started[0].0.clone(), image()));
+        assert!(thumbs.next_job().is_some(), "a finished decode frees a place");
+        // Closed: a late result is dropped and nothing new starts.
+        thumbs.closed = true;
+        thumbs.waiting.clear();
+        thumbs.images.clear();
+        assert!(!thumbs.finished(started[1].0.clone(), image()));
+        assert!(thumbs.images.is_empty());
+        assert!(!thumbs.want(Path::new("/p/9.png"), 64));
+        assert!(thumbs.next_job().is_none());
+    }
 
     #[test]
     fn cards_sit_beside_their_icon_and_stay_on_screen() {

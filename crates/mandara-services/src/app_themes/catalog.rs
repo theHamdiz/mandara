@@ -3,7 +3,6 @@
 mod files;
 mod apps;
 
-use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -14,14 +13,13 @@ use mandara_config::app_themes::{CatalogKind, CatalogSource};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::manifest::{Manifest, valid_id};
+use super::manifest::{MAX_APPS, Manifest, valid_id};
 
 /// Bound discovery and downloads independently of remote Content-Length.
 const MAX_CATALOG_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_PACKAGE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_FILES: usize = 256;
-const MAX_APPS: usize = 512;
 const REQUEST_TIMEOUT_SECONDS: u64 = 30;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(REQUEST_TIMEOUT_SECONDS);
 const MANIFEST_FILE: &str = "template.toml";
@@ -85,6 +83,17 @@ fn same_source(a: &CatalogSource, b: &CatalogSource) -> bool {
 
 pub trait Transport {
     fn get(&self, url: &str, limit: u64) -> Result<Vec<u8>>;
+    /// Whether the caller gave up. Installing checks it between steps that
+    /// make no request too (the built-in catalogs make none) and once more
+    /// before it publishes a revision.
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+fn running(transport: &impl Transport) -> Result<()> {
+    ensure!(!transport.cancelled(), "catalog request was cancelled");
+    Ok(())
 }
 
 pub struct Http(ureq::Agent);
@@ -139,6 +148,14 @@ pub fn list_with(
 ) -> Result<Vec<Entry>> {
     let directory = source_dir(root, source)?;
     let path = directory.join("catalog.json");
+    if source.kind == CatalogKind::Builtin {
+        // Read from the binary every time (nothing to refresh or cache); a
+        // list fetched by an older version is stale now.
+        let _ = std::fs::remove_file(&path);
+        let mut entries = builtin(source)?;
+        apps::annotate(source, &mut entries);
+        return Ok(entries);
+    }
     if !refresh && let Ok(file) = std::fs::File::open(&path) {
         let mut bytes = Vec::new();
         file.take(MAX_CATALOG_BYTES + 1).read_to_end(&mut bytes)?;
@@ -193,49 +210,67 @@ fn decode(source: &CatalogSource, bytes: &[u8]) -> Result<Vec<Entry>> {
                 })
                 .collect::<Vec<_>>()
         }
-        CatalogKind::Manifest => {
-            let all = Manifest::parse(std::str::from_utf8(bytes)?)?;
-            all.catalog
-                .iter()
-                .map(|(id, meta)| {
-                    let templates = all
-                        .templates
-                        .iter()
-                        .filter(|(key, _)| *key == id || key.starts_with(&format!("{id}_")))
-                        .map(|(id, entry)| (id.clone(), entry.clone()))
-                        .collect();
-                    let selected = Manifest {
-                        config: all.config.clone(),
-                        catalog: BTreeMap::from([(id.clone(), meta.clone())]),
-                        templates,
-                    };
-                    let folder = selected
-                        .templates
-                        .values()
-                        .find_map(|t| {
-                            t.input_path.components().find_map(|c| match c {
-                                std::path::Component::Normal(s) => s.to_str().map(str::to_string),
-                                _ => None,
-                            })
-                        })
-                        .unwrap_or_else(|| id.clone());
-                    Entry {
-                        id: id.clone(),
-                        source: source.id.clone(),
-                        name: meta.name.clone(),
-                        aliases: Vec::new(),
-                        category: meta.category.clone(),
-                        documentation_url: meta.documentation_url.clone(),
-                        files: Vec::new(),
-                        manifest: Some(selected),
-                        folder,
-                    }
-                })
-                .collect::<Vec<_>>()
-        }
+        CatalogKind::Manifest => manifest_entries(source, std::str::from_utf8(bytes)?)?,
+        CatalogKind::Builtin => anyhow::bail!("built-in catalogs are not downloaded"),
     };
     validate_entries(source, &entries)?;
     Ok(entries)
+}
+
+/// The built-in snapshot's catalog for `source`: the official one from its
+/// shared manifest, the community one from its folders.
+fn builtin(source: &CatalogSource) -> Result<Vec<Entry>> {
+    builtin_from(&super::bundle::open()?, source)
+}
+
+fn builtin_from(bundle: &super::bundle::Bundle<'_>, source: &CatalogSource) -> Result<Vec<Entry>> {
+    let catalog = super::bundle::catalog(bundle, source)?;
+    let entries = match super::bundle::document(bundle, catalog)? {
+        Some(document) => {
+            let mut entries = manifest_entries(source, &document)?;
+            // An app whose folder the snapshot left out could be reviewed
+            // but never installed: it isn't listed. Apps sharing a bundled
+            // folder (GTK 3 and 4) all stay.
+            entries.retain(|entry| catalog.package(&entry.folder).is_some());
+            entries
+        }
+        None => catalog
+            .packages
+            .iter()
+            .map(|package| Entry {
+                id: package.folder.into(),
+                source: source.id.clone(),
+                name: if package.name.is_empty() { package.folder } else { package.name }.into(),
+                aliases: Vec::new(),
+                category: package.category.into(),
+                documentation_url: String::new(),
+                files: Vec::new(),
+                manifest: None,
+                folder: package.folder.into(),
+            })
+            .collect(),
+    };
+    validate_entries(source, &entries)?;
+    Ok(entries)
+}
+
+/// One entry per `[catalog.<id>]` of a shared manifest, each with its own
+/// slice of the manifest's templates ([`Manifest::apps`]).
+fn manifest_entries(source: &CatalogSource, text: &str) -> Result<Vec<Entry>> {
+    Ok(Manifest::parse(text)?
+        .apps()
+        .map(|app| Entry {
+            id: app.id,
+            source: source.id.clone(),
+            name: app.metadata.name,
+            aliases: Vec::new(),
+            category: app.metadata.category,
+            documentation_url: app.metadata.documentation_url,
+            files: Vec::new(),
+            manifest: Some(app.manifest),
+            folder: app.folder,
+        })
+        .collect())
 }
 
 fn validate_entries(source: &CatalogSource, entries: &[Entry]) -> Result<()> {
@@ -332,6 +367,18 @@ pub fn install_with(
     root: &Path,
     transport: &impl Transport,
 ) -> Result<Installed> {
+    install_from(super::bundle::open, source, entry, root, transport)
+}
+
+/// [`install_with`], reading built-in templates and the Firefox assets from
+/// the bundle `bundle` opens (only when the install needs it).
+fn install_from<'a>(
+    bundle: impl Fn() -> Result<super::bundle::Bundle<'a>>,
+    source: &CatalogSource,
+    entry: &Entry,
+    root: &Path,
+    transport: &impl Transport,
+) -> Result<Installed> {
     ensure!(
         entry.source == source.id && valid_id(&entry.id) && valid_id(&entry.folder),
         "catalog entry belongs to another source"
@@ -341,46 +388,48 @@ pub fn install_with(
     let scratch = tempfile::Builder::new()
         .prefix("download-")
         .tempdir_in(&directory)?;
-    let mut files = entry.files.clone();
-    if source.kind == CatalogKind::Manifest {
-        files = files::list(source, &entry.folder, transport)?;
-    }
-    validate_files(&files)?;
-    let mut total = 0;
-    let mut hash = Sha256::new();
-    for file in files
-        .iter()
-        .filter(|f| f.kind != "dir" && !f.name.to_ascii_lowercase().contains("screenshot"))
-    {
-        let bytes = transport.get(
-            &source
-                .files_url
-                .replace("{app}", &entry.folder)
-                .replace("{file}", &file.name),
-            MAX_FILE_BYTES,
-        )?;
-        verify(file, &bytes)?;
-        total += bytes.len();
-        ensure!(
-            total <= MAX_PACKAGE_BYTES,
-            "theme package exceeds {MAX_PACKAGE_BYTES} bytes"
-        );
-        hash.update(file.name.as_bytes());
-        hash.update(&bytes);
-        let path = if source.kind == CatalogKind::Manifest {
-            scratch.path().join(&entry.folder).join(&file.name)
+    // Shared-manifest catalogs keep each template in its folder, which the
+    // manifest's input paths name.
+    let mut package = Package {
+        base: if entry.manifest.is_some() {
+            scratch.path().join(&entry.folder)
         } else {
-            scratch.path().join(&file.name)
-        };
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
+            scratch.path().to_path_buf()
+        },
+        total: 0,
+        hash: Sha256::new(),
+    };
+    if source.kind == CatalogKind::Builtin {
+        running(transport)?;
+        let bundle = bundle()?;
+        let catalog = super::bundle::catalog(&bundle, source)?;
+        let folder = catalog
+            .package(&entry.folder)
+            .ok_or_else(|| anyhow::anyhow!("this version of Mandara has no built-in template {}", entry.folder))?;
+        ensure!(folder.file_count() <= MAX_FILES, "theme package has too many files");
+        // Unpacked once, written and dropped: nothing stays in memory.
+        let unpacked = super::bundle::unpack(&bundle, folder)?;
+        for (name, mode, bytes) in unpacked.files().filter(|(name, _, _)| !screenshot(name)) {
+            running(transport)?;
+            ensure!(safe_file(name), "unsafe path in theme package");
+            package.put(name, bytes, Some(u32::from(mode)))?;
         }
-        std::fs::write(&path, bytes)?;
-        if let Ok(mode) = u32::from_str_radix(&file.mode, 8) {
-            std::fs::set_permissions(
-                &path,
-                std::fs::Permissions::from_mode(if mode & 0o111 != 0 { 0o755 } else { 0o644 }),
+    } else {
+        let mut files = entry.files.clone();
+        if source.kind == CatalogKind::Manifest {
+            files = files::list(source, &entry.folder, transport)?;
+        }
+        validate_files(&files)?;
+        for file in files.iter().filter(|f| f.kind != "dir" && !screenshot(&f.name)) {
+            let bytes = transport.get(
+                &source
+                    .files_url
+                    .replace("{app}", &entry.folder)
+                    .replace("{file}", &file.name),
+                MAX_FILE_BYTES,
             )?;
+            verify(file, &bytes)?;
+            package.put(&file.name, &bytes, u32::from_str_radix(&file.mode, 8).ok())?;
         }
     }
     let mut manifest = match &entry.manifest {
@@ -400,38 +449,26 @@ pub fn install_with(
         .values()
         .any(|template| template.post_action == "firefox-theme")
     {
-        // Browser CSS is imported with the selected package, never fetched
-        // by a palette change or a connected extension.
-        let directory = scratch.path().join(".mandara/firefox");
-        std::fs::create_dir_all(&directory)?;
-        for (name, url) in [
-            (
-                "userChrome.css",
-                "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/firefox_theme/css/userChrome.css",
-            ),
-            (
-                "userContent.css",
-                "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/assets/firefox_theme/css/userContent.css",
-            ),
-            (
-                "LICENSE",
-                "https://raw.githubusercontent.com/noctalia-dev/noctalia/main/LICENSE",
-            ),
-        ] {
-            let bytes = transport.get(url, MAX_FILE_BYTES)?;
-            total += bytes.len();
-            ensure!(
-                total <= MAX_PACKAGE_BYTES,
-                "theme package exceeds {MAX_PACKAGE_BYTES} bytes"
-            );
-            hash.update(name.as_bytes());
-            hash.update(&bytes);
-            std::fs::write(directory.join(name), bytes)?;
+        // Browser CSS is installed with the selected package from the copy
+        // built into Mandara, never fetched by a palette change or a
+        // connected extension. The order is the revision's.
+        let assets_bundle = bundle()?;
+        let assets = super::bundle::firefox_assets(&assets_bundle)?;
+        package.base = scratch.path().join(".mandara/firefox");
+        for name in FIREFOX_FILES {
+            let bytes = assets
+                .get(name)
+                .ok_or_else(|| anyhow::anyhow!("the built-in Firefox theme has no {name}"))?;
+            package.put(name, bytes, None)?;
         }
     }
+    let mut hash = package.hash;
     hash.update(serde_json::to_vec(&manifest)?);
     let revision = format!("{:x}", hash.finalize());
     let destination = directory.join(&revision);
+    // The last point a cancelled install leaves no trace: the scratch
+    // folder goes with it, and the installed revision stays as it was.
+    running(transport)?;
     let _guard = lock(&directory)?;
     if !destination.exists() {
         std::fs::rename(scratch.path(), &destination)?;
@@ -447,6 +484,47 @@ pub fn install_with(
         &serde_json::to_vec(&installed)?,
     )?;
     Ok(installed)
+}
+
+/// The browser CSS and licence the Firefox template installs, in the order
+/// they enter its revision.
+const FIREFOX_FILES: [&str; 3] = ["userChrome.css", "userContent.css", "LICENSE"];
+
+/// Screenshots are documentation, never installed.
+fn screenshot(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("screenshot")
+}
+
+/// A package being written to its scratch folder; every file also enters
+/// the revision hash (name, then bytes) and the size limit.
+struct Package {
+    base: PathBuf,
+    total: usize,
+    hash: Sha256,
+}
+
+impl Package {
+    fn put(&mut self, name: &str, bytes: &[u8], mode: Option<u32>) -> Result<()> {
+        self.total += bytes.len();
+        ensure!(
+            self.total <= MAX_PACKAGE_BYTES,
+            "theme package exceeds {MAX_PACKAGE_BYTES} bytes"
+        );
+        self.hash.update(name.as_bytes());
+        self.hash.update(bytes);
+        let path = self.base.join(name);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&path, bytes)?;
+        if let Some(mode) = mode {
+            std::fs::set_permissions(
+                &path,
+                std::fs::Permissions::from_mode(if mode & 0o111 != 0 { 0o755 } else { 0o644 }),
+            )?;
+        }
+        Ok(())
+    }
 }
 
 fn lock(directory: &Path) -> Result<std::fs::File> {
@@ -581,6 +659,220 @@ mod tests {
         );
         let second = install_with(&source(), &apps[0], dir.path(), &fixture).unwrap();
         assert_eq!(second.root, first.root);
+    }
+
+    /// The built-in catalogs never ask the transport for anything.
+    struct Offline;
+    impl Transport for Offline {
+        fn get(&self, url: &str, _: u64) -> Result<Vec<u8>> {
+            panic!("a built-in catalog made a network request: {url}")
+        }
+    }
+
+    fn defaults() -> Vec<CatalogSource> {
+        mandara_config::app_themes::AppThemesConfig::default().sources
+    }
+
+    /// The official manifest of [`snapshot`]: two apps sharing a folder.
+    const OFFICIAL: &str = "[catalog.gtk3]\nname = 'GTK 3'\n[catalog.gtk4]\nname = 'GTK 4'\n\
+        [templates.gtk3]\ninput_path = 'gtk/gtk3.css'\noutput_path = '~/.config/gtk-3.0/mandara.css'\n\
+        [templates.gtk4]\ninput_path = 'gtk/gtk4.css'\noutput_path = '~/.config/gtk-4.0/mandara.css'\n";
+
+    /// A snapshot laid out like the shipped one, with templates of its own.
+    /// Each release refreshes the shipped snapshot from upstream, so tests
+    /// of what a template does never name an upstream template.
+    fn snapshot() -> Vec<u8> {
+        super::super::bundle::tests::build(&[
+            (
+                "community",
+                None,
+                &[
+                    (
+                        "browser",
+                        "Browser",
+                        "browser",
+                        &[
+                            ("colors.json", 0o644, b"{\"bg\": \"{{ colors.surface.default.hex }}\"}\n"),
+                            ("template.toml", 0o644, b"[templates.browser]\ninput_path = 'colors.json'\noutput_path = '~/.cache/browser/colors.json'\npost_action = 'firefox-theme'\n"),
+                        ],
+                    ),
+                    (
+                        "term",
+                        "Term",
+                        "terminal",
+                        &[
+                            ("apply.sh", 0o755, b"#!/bin/sh\n"),
+                            ("colors.conf", 0o644, b"bg = {{ colors.surface.default.hex }}\n"),
+                            ("template.toml", 0o644, b"[templates.term]\ninput_path = 'colors.conf'\noutput_path = '~/.config/term/mandara.conf'\n"),
+                        ],
+                    ),
+                ],
+            ),
+            ("official", Some(OFFICIAL), &[("gtk", "", "", &[("gtk3.css", 0o644, b"a {}\n"), ("gtk4.css", 0o644, b"b {}\n")])]),
+            (
+                super::super::bundle::ASSETS_CATALOG,
+                None,
+                &[(super::super::bundle::FIREFOX_ASSETS, "", "", &[("userChrome.css", 0o644, b"#nav-bar {}\n"), ("userContent.css", 0o644, b"body {}\n"), ("LICENSE", 0o644, b"MIT License\n")])],
+            ),
+        ])
+    }
+
+    fn parsed(bytes: &[u8]) -> super::super::bundle::Bundle<'_> {
+        super::super::bundle::Bundle::parse(bytes).unwrap()
+    }
+
+    /// The listed entry `id` of `source` in `bytes`.
+    fn entry(bytes: &[u8], source: &CatalogSource, id: &str) -> Entry {
+        builtin_from(&parsed(bytes), source).unwrap().into_iter().find(|entry| entry.id == id).unwrap()
+    }
+
+    #[test]
+    fn the_default_catalogs_list_from_the_binary_without_a_request() {
+        let dir = tempfile::tempdir().unwrap();
+        // A list an older version fetched and cached is dropped.
+        std::fs::create_dir_all(dir.path().join("community")).unwrap();
+        std::fs::write(dir.path().join("community/catalog.json"), "{}").unwrap();
+        let sources = defaults();
+        let community = list_with(&sources[0], dir.path(), false, &Offline).unwrap();
+        assert!(!dir.path().join("community/catalog.json").exists());
+        assert!(!community.is_empty() && community.iter().all(|entry| entry.source == "community" && entry.manifest.is_none()));
+        let official = list_with(&sources[1], dir.path(), true, &Offline).unwrap();
+        assert!(!official.is_empty() && official.iter().all(|entry| entry.source == "official" && entry.manifest.is_some()));
+        // What a listed entry holds, on a snapshot of known content.
+        let bytes = snapshot();
+        let term = entry(&bytes, &sources[0], "term");
+        assert_eq!((term.folder.as_str(), term.name.as_str(), term.category.as_str(), term.qualified_id().as_str()), ("term", "Term", "terminal", "community:term"));
+        let gtk = entry(&bytes, &sources[1], "gtk3");
+        assert_eq!((gtk.folder.as_str(), gtk.name.as_str()), ("gtk", "GTK 3"), "official templates live in their manifest's folder");
+        assert!(gtk.manifest.is_some());
+    }
+
+    #[test]
+    fn built_in_templates_install_without_a_request_and_keep_their_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let sources = defaults();
+        let bytes = snapshot();
+        let open = || Ok(parsed(&bytes));
+        let term = entry(&bytes, &sources[0], "term");
+        let installed = install_from(open, &sources[0], &term, dir.path(), &Offline).unwrap();
+        assert!(installed.root.join("template.toml").is_file());
+        let script = installed.root.join("apply.sh");
+        assert_eq!(std::fs::metadata(&script).unwrap().permissions().mode() & 0o777, 0o755, "setup scripts stay executable");
+        assert_eq!(std::fs::metadata(installed.root.join("colors.conf")).unwrap().permissions().mode() & 0o777, 0o644);
+        assert!(!installed.manifest.templates.is_empty());
+        // The same snapshot is the same revision: approvals stay valid.
+        let again = install_from(open, &sources[0], &term, dir.path(), &Offline).unwrap();
+        assert_eq!(again.root, installed.root);
+        let gtk = entry(&bytes, &sources[1], "gtk4");
+        let installed = install_from(open, &sources[1], &gtk, dir.path(), &Offline).unwrap();
+        let input = &installed.manifest.templates.values().next().unwrap().input_path;
+        assert_eq!(input, Path::new("gtk/gtk4.css"));
+        assert!(installed.root.join(input).is_file(), "{} resolves inside the package", input.display());
+    }
+
+    /// The committed snapshot as the shell reads it: every official app its
+    /// manifest names is listed (none was left out), and every community
+    /// template's own manifest parses, so each listed template installs.
+    #[test]
+    fn the_shipped_catalogs_list_only_templates_that_install() {
+        let bundle = super::super::bundle::open().unwrap();
+        let official = bundle.catalog("official").unwrap();
+        let document = super::super::bundle::document(&bundle, official).unwrap().unwrap();
+        let named = Manifest::parse(&document).unwrap().apps().count();
+        let listed = builtin_from(&bundle, &defaults()[1]).unwrap();
+        assert_eq!(listed.len(), named, "every official app has its folder");
+        let community = bundle.catalog("community").unwrap();
+        assert!(community.packages.len() <= MAX_APPS);
+        for package in &community.packages {
+            let unpacked = super::super::bundle::unpack(&bundle, package).unwrap();
+            let manifest = unpacked.get(MANIFEST_FILE).unwrap_or_else(|| panic!("{} has no {MANIFEST_FILE}", package.folder));
+            Manifest::parse(std::str::from_utf8(manifest).unwrap()).unwrap_or_else(|error| panic!("{}: {error:#}", package.folder));
+        }
+    }
+
+    /// A snapshot whose builder left a folder out (too large, too many
+    /// files) must not list the official apps living there: they could be
+    /// reviewed but never installed. Apps sharing a bundled folder stay.
+    #[test]
+    fn official_apps_whose_folder_is_not_bundled_are_not_listed() {
+        let document = "[catalog.gtk3]\nname = 'GTK 3'\n[catalog.gtk4]\nname = 'GTK 4'\n[catalog.term]\nname = 'Term'\n[catalog.gone]\nname = 'Gone'\n\
+            [templates.gtk3]\ninput_path = 'gtk/gtk3.css'\noutput_path = '~/.config/gtk-3.0/mandara.css'\n\
+            [templates.gtk4]\ninput_path = 'gtk/gtk4.css'\noutput_path = '~/.config/gtk-4.0/mandara.css'\n\
+            [templates.term]\ninput_path = 'term/term.conf'\noutput_path = '~/.config/term/mandara.conf'\n\
+            [templates.gone]\ninput_path = 'gone/gone.conf'\noutput_path = '~/.config/gone/mandara.conf'\n";
+        let bytes = super::super::bundle::tests::build(&[(
+            "official",
+            Some(document),
+            &[
+                ("gtk", "", "", &[("gtk3.css", 0o644, b"a {}\n"), ("gtk4.css", 0o644, b"b {}\n")]),
+                ("term", "", "", &[("term.conf", 0o644, b"bg = 1\n")]),
+            ],
+        )]);
+        let bundle = super::super::bundle::Bundle::parse(&bytes).unwrap();
+        let source = CatalogSource::builtin("official", "Official templates", "official");
+        let listed = builtin_from(&bundle, &source).unwrap();
+        assert_eq!(listed.iter().map(|entry| (entry.id.as_str(), entry.folder.as_str())).collect::<Vec<_>>(), [("gtk3", "gtk"), ("gtk4", "gtk"), ("term", "term")]);
+        // Everything listed resolves to a bundled folder.
+        let catalog = bundle.catalog("official").unwrap();
+        assert!(listed.iter().all(|entry| catalog.package(&entry.folder).is_some()));
+    }
+
+    /// Cancels at its `at`-th check (counting from zero); never requests.
+    struct CancelAt {
+        checks: Cell<usize>,
+        at: usize,
+    }
+    impl Transport for CancelAt {
+        fn get(&self, url: &str, _: u64) -> Result<Vec<u8>> {
+            panic!("a built-in catalog made a network request: {url}")
+        }
+        fn cancelled(&self) -> bool {
+            let check = self.checks.get();
+            self.checks.set(check + 1);
+            check >= self.at
+        }
+    }
+
+    /// Installing from the snapshot makes no request, so the cancellation a
+    /// request used to check is checked on its own: before unpacking, per
+    /// file and before the revision is published. A cancelled install
+    /// leaves no revision and no `installed.json` behind.
+    #[test]
+    fn a_cancelled_built_in_install_publishes_nothing() {
+        let sources = defaults();
+        let bytes = snapshot();
+        let open = || Ok(parsed(&bytes));
+        let term = entry(&bytes, &sources[0], "term");
+        let complete = CancelAt { checks: Cell::new(0), at: usize::MAX };
+        let dir = tempfile::tempdir().unwrap();
+        install_from(open, &sources[0], &term, dir.path(), &complete).unwrap();
+        let checks = complete.checks.get();
+        assert!(checks >= 5, "{checks} checks: before unpacking, per file (three), before publishing");
+        for at in 0..checks {
+            let dir = tempfile::tempdir().unwrap();
+            let error = install_from(open, &sources[0], &term, dir.path(), &CancelAt { checks: Cell::new(0), at }).unwrap_err();
+            assert!(error.to_string().contains("cancelled"), "{at}: {error:#}");
+            assert!(installed(dir.path(), "community:term").is_err(), "{at}: nothing was published");
+            let left: Vec<_> = std::fs::read_dir(dir.path().join("community/term")).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+            assert!(left.iter().all(|name| name.len() != 64 && !name.to_string_lossy().starts_with("download-")), "{at}: {left:?}");
+        }
+    }
+
+    #[test]
+    fn the_firefox_template_installs_the_built_in_browser_css() {
+        let dir = tempfile::tempdir().unwrap();
+        let sources = defaults();
+        let bytes = snapshot();
+        let browser = entry(&bytes, &sources[0], "browser");
+        let installed = install_from(|| Ok(parsed(&bytes)), &sources[0], &browser, dir.path(), &Offline).unwrap();
+        assert!(installed.manifest.templates.values().any(|template| template.post_action == "firefox-theme"));
+        for (name, text) in FIREFOX_FILES.into_iter().zip(["#nav-bar {}\n", "body {}\n", "MIT License\n"]) {
+            assert_eq!(std::fs::read_to_string(installed.root.join(".mandara/firefox").join(name)).unwrap(), text, "{name}");
+        }
+        // A template without the action gets no browser files.
+        let term = entry(&bytes, &sources[0], "term");
+        let installed = install_from(|| Ok(parsed(&bytes)), &sources[0], &term, dir.path(), &Offline).unwrap();
+        assert!(!installed.root.join(".mandara").exists());
     }
 
     #[test]
