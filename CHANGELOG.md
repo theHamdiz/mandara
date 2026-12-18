@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.57.0 — 2026-12-18
+
 Every Look's slower animations now settle in about a third of a second;
 searching Files, File manager or Folders in the launcher finds skwir, in
 your language too; the resource check no longer passes on a reading it
