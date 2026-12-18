@@ -11745,6 +11745,15 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "يضبط المنطقة الزمنية للنظام ووقت الشبكة عبر systemd-timedated؛ ويطلب كل تغيير كلمة مرورك"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "يبحث عن المنطقة الزمنية لموقعك في open-meteo.com ما دام الطقس مفعّلًا"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} متوقف: إعداداته تنتظر حتى يُشغَّل من جديد"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "اختصارات لوحة المفاتيح"
+"Edit Mandara's shortcuts and your compositor's own" = "حرّر اختصارات Mandara واختصارات مدير التركيب الخاص بك"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "يتيح لك إضافة اختصارات Mandara وتغييرها بالضغط على المفاتيح، وينبّه إلى التركيبات المستخدمة مسبقًا"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "يعرض اختصارات مدير التركيب الخاصة ويحرّرها بأمان، مع نسخة احتياطية وتراجع"
+"Remove or stop a shortcut you already have when you switch it off" = "يزيل أو يوقف اختصارًا لديك عند إيقافه"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "أُوقف «اختصارات لوحة المفاتيح» قبل كتابة هذا التغيير. لم يتغيّر شيء."
+"A compositor shortcut change failed" = "فشل تغيير اختصار في المُركِّب"
 "Overview card gap" = "فراغ بطاقات النظرة العامة"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "الفراغ بين بطاقات النوافذ في النظرة العامة الكلاسيكية، التي تفتحها أيضًا زاوية MangoWM النشطة (بدون قيمة يُبقي إعداد MangoWM)"
 "Overview edge gap" = "فراغ حواف النظرة العامة"

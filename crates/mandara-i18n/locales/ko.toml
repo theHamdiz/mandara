@@ -11501,6 +11501,15 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "systemd-timedated로 시스템 시간대와 네트워크 시간을 설정하며, 변경할 때마다 비밀번호를 묻습니다"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "날씨가 켜져 있는 동안 open-meteo.com에서 위치의 시간대를 찾습니다"
 "{plugin} is off: its settings wait until it is on again" = "{plugin}이(가) 꺼져 있습니다: 다시 켤 때까지 설정이 대기합니다"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "키보드 단축키"
+"Edit Mandara's shortcuts and your compositor's own" = "Mandara의 단축키와 컴포지터 자체의 단축키를 편집"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "키를 눌러 Mandara 단축키를 추가하고 바꾸며, 이미 쓰인 조합을 표시합니다"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "컴포지터 자체 단축키를 보여 주고 백업과 실행 취소로 안전하게 편집합니다"
+"Remove or stop a shortcut you already have when you switch it off" = "끌 때 이미 있는 단축키를 지우거나 멈추는 일"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "이 변경 사항을 쓰기 전에 키보드 단축키가 꺼졌습니다. 아무것도 바뀌지 않았습니다."
+"A compositor shortcut change failed" = "컴포지터 단축키 변경에 실패했습니다"
 "Overview card gap" = "개요 카드 간격"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "클래식 개요의 창 카드 간격, MangoWM 핫 영역도 이 개요를 엽니다 (비우면 MangoWM 값 유지)"
 "Overview edge gap" = "개요 가장자리 간격"

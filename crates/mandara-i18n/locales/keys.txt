@@ -133,6 +133,7 @@ A clear sky. A good day to be outside.
 A click opens the launcher
 A clock on the desktop
 A collection needs a name
+A compositor shortcut change failed
 A connection named "{name}" already exists
 A connection's IPv4 method, addresses, gateway and DNS
 A container using this much CPU (percent of one core) is highlighted
@@ -2459,6 +2460,7 @@ Edge-frame panels hang from the bar
 Edge-to-edge frame, everything at hand
 Edges & corners
 Edges snap together. Changes apply only when you press Apply, and come back on their own unless you keep them.
+Edit Mandara's shortcuts and your compositor's own
 Edit button on images; {path} is the image, e.g. swappy -f {path}
 Edit desktop
 Edit individual values in your compositor's shortcuts. Save keeps a backup, checks the configuration and applies the change. Computed bindings stay read-only.
@@ -4050,6 +4052,8 @@ Keyboard lights are read from Linux's /sys/class/leds, which FreeBSD doesn't hav
 Keyboard model
 Keyboard only
 Keyboard shortcut
+Keyboard shortcuts
+Keyboard shortcuts was switched off before this change was written. Nothing was changed.
 Keyboard, mouse, touchpad and cursor
 Keycode
 Keypad {key}
@@ -4167,6 +4171,7 @@ Let your love for the Qur'an grow; that love is itself a way.
 Let your neighbours feel safe from your words and your hands.
 Let your word be true, even when it costs you something.
 Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched
+Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken
 Lets you browse and review app templates, write your own and edit their sources
 Lets you choose its style, which windows it lists and how a switch ends
 Lets you choose the clock and date formats for the bar and lock screen
@@ -4275,6 +4280,7 @@ Lists fifty popular open-source icon themes and downloads the ones you pick from
 Lists in order, with open / done counts
 Lists running processes and ends the ones you choose
 Lists ten popular open-source cursor themes and downloads the ones you pick from their authors' GitHub releases, checked against a pinned checksum
+Lists your compositor's own shortcuts and edits them safely, with a backup and undo
 Lists, focuses and closes windows (foreign-toplevel)
 Lists, tiles and cards arrive one after another instead of all at once
 Little Feet
@@ -6651,6 +6657,7 @@ Remove key
 Remove line
 Remove one entry
 Remove one of your stations
+Remove or stop a shortcut you already have when you switch it off
 Remove photo
 Remove snapshot…
 Remove the downloaded text, meanings and cached recitations

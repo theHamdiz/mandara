@@ -11742,6 +11742,15 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Règle le fuseau horaire du système et l'heure réseau via systemd-timedated ; chaque changement demande votre mot de passe"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "Recherche le fuseau horaire de votre lieu sur open-meteo.com tant que Météo est activé"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} est désactivé : ses réglages attendent qu'il soit réactivé"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "Raccourcis clavier"
+"Edit Mandara's shortcuts and your compositor's own" = "Modifiez les raccourcis de Mandara et ceux de votre compositeur"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "Ajoutez et changez les raccourcis de Mandara en appuyant sur les touches ; les combinaisons déjà prises sont signalées"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "Liste les raccourcis de votre compositeur et les modifie en sécurité, avec sauvegarde et annulation"
+"Remove or stop a shortcut you already have when you switch it off" = "Retirer ou désactiver un raccourci existant quand vous le désactivez"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "Raccourcis clavier a été désactivé avant l'écriture de cette modification. Rien n'a été modifié."
+"A compositor shortcut change failed" = "Une modification de raccourci du compositeur a échoué"
 "Overview card gap" = "Écart entre les cartes de l’aperçu"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Écart entre les cartes de fenêtres de l’aperçu classique, que le coin actif de MangoWM ouvre aussi (vide conserve la valeur de MangoWM)"
 "Overview edge gap" = "Marge de l’aperçu"

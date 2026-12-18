@@ -64,6 +64,7 @@ pub mod wallpaper_depth;
 pub mod wallhaven;
 pub mod weather;
 pub mod session;
+pub mod shortcuts;
 pub mod taskbar;
 pub mod window;
 pub mod window_switcher;
@@ -209,6 +210,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     motion::register(registry);
     app_templates::register(registry);
     date_time::register(registry);
+    shortcuts::register(registry);
     profiles::register(registry);
     app_permissions::register(registry);
     backups::register(registry);

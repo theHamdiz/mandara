@@ -79,6 +79,42 @@ pub(crate) fn keep_greater(disk: &PluginsConfig, merged: &mut std::sync::Arc<cra
     }
 }
 
+/// Plugin `id` as a config file holds it right now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnDisk {
+    /// Switched off or removed.
+    pub off: bool,
+    /// Its latest switch-off mark (`plugins.switch_offs`).
+    pub switch_offs: u64,
+}
+
+/// A config file larger than this can't be Mandara's.
+const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Reads plugin `id`'s switch from the config file at `path`, for a writer
+/// that can't ask a shell (one older than the plugin reports nothing, yet
+/// may still have switched it off). Only `[plugins]`'s `disabled`,
+/// `removed` and `switch_offs` are looked at, so a value elsewhere this
+/// version can't read doesn't matter. No file means the defaults: on,
+/// never switched off.
+pub fn on_disk(path: &std::path::Path, id: &str) -> anyhow::Result<OnDisk> {
+    let text = match crate::store::read_to_string_capped(path, MAX_CONFIG_BYTES) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(OnDisk { off: false, switch_offs: 0 }),
+        Err(error) => return Err(error.into()),
+    };
+    let doc: toml::Table = toml::from_str(&text)?;
+    let plugins = doc.get("plugins").and_then(toml::Value::as_table);
+    let listed = |key: &str| plugins.and_then(|p| p.get(key)).and_then(toml::Value::as_array).is_some_and(|list| list.iter().any(|v| v.as_str() == Some(id)));
+    let switch_offs = plugins
+        .and_then(|p| p.get("switch_offs"))
+        .and_then(toml::Value::as_table)
+        .and_then(|marks| marks.get(id))
+        .and_then(toml::Value::as_integer)
+        .map_or(0, |n| u64::try_from(n).unwrap_or(0));
+    Ok(OnDisk { off: listed("disabled") || listed("removed"), switch_offs })
+}
+
 /// Raises `id`'s mark in `after` to at least `mark`.
 fn raise(after: &mut PluginsConfig, id: &str, mark: u64) {
     match after.switch_offs.get_mut(id) {
@@ -136,6 +172,32 @@ mod tests {
         assert_eq!(edit_at(&taken, 400, |p| *p = studio.clone()).switch_offs("maintenance"), 100);
         // A clock behind the last mark still moves it on.
         assert_eq!(cycle_at(&shell, "maintenance", 5).switch_offs("maintenance"), 201);
+    }
+
+    /// What a writer reads when no shell answers for the plugin: the file's
+    /// own switch and mark, whatever else the file holds.
+    #[test]
+    fn the_switch_on_disk_is_read_from_the_plugins_table_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert_eq!(on_disk(&path, "shortcuts").unwrap(), OnDisk { off: false, switch_offs: 0 }, "no file: the defaults");
+        std::fs::write(&path, "[bar]\nheight = \"not a number\"\n[plugins]\ndisabled = [\"weather\"]\n").unwrap();
+        assert_eq!(on_disk(&path, "shortcuts").unwrap(), OnDisk { off: false, switch_offs: 0 });
+        std::fs::write(&path, "[plugins]\ndisabled = [\"shortcuts\"]\n[plugins.switch_offs]\nshortcuts = 3\n").unwrap();
+        assert_eq!(on_disk(&path, "shortcuts").unwrap(), OnDisk { off: true, switch_offs: 3 });
+        std::fs::write(&path, "[plugins]\nremoved = [\"shortcuts\"]\n").unwrap();
+        assert!(on_disk(&path, "shortcuts").unwrap().off, "removed counts as off");
+        // The file the store itself writes reads back the same.
+        std::fs::remove_file(&path).unwrap();
+        let mut store = crate::ConfigStore::open(path.clone()).unwrap();
+        store.update(|c| c.plugins.disabled.push("shortcuts".into()));
+        store.update(|c| c.plugins.disabled.clear());
+        store.flush().unwrap();
+        let mark = store.get().plugins.switch_offs("shortcuts");
+        assert!(mark > 0);
+        assert_eq!(on_disk(&path, "shortcuts").unwrap(), OnDisk { off: false, switch_offs: mark });
+        std::fs::write(&path, "not = [toml").unwrap();
+        assert!(on_disk(&path, "shortcuts").is_err(), "unreadable: no guess");
     }
 
     #[test]

@@ -4,9 +4,12 @@ mod cosmic;
 mod kwin;
 mod native;
 mod permissions;
+mod ticket;
 mod transaction;
 
-use std::path::PathBuf;
+pub use ticket::{Editing, PLUGIN_ID, SWITCHED_OFF, Stops, Ticket};
+
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, ensure};
 use mandara_config::{
@@ -21,6 +24,20 @@ pub struct Preferences {
     pub target: Target,
     pub manage: bool,
     pub keybinds: Vec<Keybind>,
+    /// The Keyboard shortcuts plugin, which a [`Ticket`] checks. A shell
+    /// older than the plugin sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editing: Option<Editing>,
+}
+
+impl Preferences {
+    /// Whether the bindings a save writes are unchanged. The plugin's state
+    /// is left out on purpose: a [`Ticket`] checks it before the write
+    /// begins, and a write already under way finishes as one unit.
+    fn same_bindings(&self, other: &Self) -> bool {
+        let Self { target, manage, keybinds, editing: _ } = self;
+        *target == other.target && *manage == other.manage && *keybinds == other.keybinds
+    }
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -93,15 +110,50 @@ pub fn load() -> Result<Session> {
     })
 }
 
+/// The first file of the transaction a request on `file` runs, where an
+/// interrupted one keeps its journal: COSMIC writes its one custom map (the
+/// session's root), every other compositor the edited file first.
+fn transaction_file<'a>(session: &'a Session, file: &'a Path) -> &'a Path {
+    if session.target == Target::Cosmic { &session.root } else { file }
+}
+
+/// Waits for the shared compositor lock (the plugin may go off during the
+/// wait), loads the session and puts back an earlier
+/// interrupted transaction on `file` (a crash, or a rollback that couldn't
+/// restore a file), then checks Studio's word. The repair runs whether or
+/// not this request still stands, so the native file and Mandara's drop-in
+/// never stay out of step until a wanted edit comes along; it writes nothing
+/// of this request's own. Its failure is reported before a switch-off is.
+fn load_recovered(ticket: &Ticket, file: &Path) -> Result<(std::fs::File, Session)> {
+    let lock = mandara_config::compositor_theme::lock()?;
+    Ok((lock, recovered(ticket, load(), file)?))
+}
+
+/// [`load_recovered`] past the lock, with the session as `load` left it.
+fn recovered(ticket: &Ticket, session: Result<Session>, file: &Path) -> Result<Session> {
+    if let Ok(session) = &session {
+        recover(transaction_file(session, file))?;
+    }
+    ticket.live()?;
+    session
+}
+
+/// Puts back an interrupted transaction whose first file is `file`.
+fn recover(file: &Path) -> Result<()> {
+    mandara_config::doctor::theme::recover_interrupted(file).map(drop)
+}
+
 /// Called on one blocking worker. A caller keeps only one mutation in flight.
 /// The preferences callback reads the live shell after acquiring the shared lock.
+/// `ticket` stops the save if Keyboard shortcuts goes off before it writes
+/// (see [`Ticket`]).
 pub fn save(
     id: &BindingId,
     values: &[String],
+    ticket: &Ticket,
     preferences: &dyn Fn() -> Result<Preferences>,
 ) -> Result<Saved> {
-    let _lock = mandara_config::compositor_theme::lock()?;
-    let session = load()?;
+    let (_lock, session) = load_recovered(ticket, &id.file)?;
     ensure!(
         session.scan.errors.is_empty(),
         "{}",
@@ -114,19 +166,25 @@ pub fn save(
     }
     check_destination(&session, &edit)?;
     let preferences_before = preferences()?;
+    ticket.admit(&preferences_before)?;
     ensure!(
         preferences_before.target == session.target,
         "{}",
         t("The running compositor changed. Refresh the list and try again.")
     );
     let backend = native::Native::new(&session, &edit)?;
+    let live = transaction::Live {
+        initial: &preferences_before,
+        preferences,
+        ticket,
+    };
     if session.target == Target::KWin {
-        return kwin::save(&session, &edit, &preferences_before, preferences, &backend);
+        return kwin::save(&session, &edit, live, &backend);
     }
     if session.target == Target::Cosmic && edit.id.file != session.root {
-        return cosmic::save(&session, &edit, &preferences_before, preferences, &backend);
+        return cosmic::save(&session, &edit, live, &backend);
     }
-    transaction::apply(&session, &edit, &preferences_before, preferences, &backend)?;
+    transaction::apply(&session, &edit, live, &backend)?;
     Ok(Saved {
         undo: edit.undo().map(Undo::Native),
     })
@@ -204,13 +262,20 @@ fn lock_ambiguous_river(target: Target, scan: &mut Scan) {
     }
 }
 
-pub fn undo(edit: &Undo, preferences: &dyn Fn() -> Result<Preferences>) -> Result<Saved> {
+/// Undoes a committed save. Like [`save`], `ticket` stops it if Keyboard
+/// shortcuts goes off before it writes; the token itself is kept by the
+/// caller, so it can be tried again once the plugin is back on.
+pub fn undo(
+    edit: &Undo,
+    ticket: &Ticket,
+    preferences: &dyn Fn() -> Result<Preferences>,
+) -> Result<Saved> {
     match edit {
-        Undo::Native(edit) => save(&edit.id, &edit.values, preferences),
+        Undo::Native(edit) => save(&edit.id, &edit.values, ticket, preferences),
         Undo::Cosmic(edit) => {
-            let _lock = mandara_config::compositor_theme::lock()?;
-            let session = load()?;
+            let (_lock, session) = load_recovered(ticket, &edit.file)?;
             let initial = preferences()?;
+            ticket.admit(&initial)?;
             ensure!(
                 session.target == Target::Cosmic && initial.target == Target::Cosmic,
                 "{}",
@@ -221,7 +286,12 @@ pub fn undo(edit: &Undo, preferences: &dyn Fn() -> Result<Preferences>) -> Resul
                 "{}",
                 t("Resolve the shortcut configuration errors before saving.")
             );
-            cosmic::undo(&session, edit, &initial, preferences, &cosmic::Checker)
+            let live = transaction::Live {
+                initial: &initial,
+                preferences,
+                ticket,
+            };
+            cosmic::undo(&session, edit, live, &cosmic::Checker)
         }
     }
 }
@@ -229,6 +299,44 @@ pub fn undo(edit: &Undo, preferences: &dyn Fn() -> Result<Preferences>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// CodeRabbit #356: a Save or Undo stopped by a switch-off still puts
+    /// back an earlier interrupted transaction first (the native file and
+    /// Mandara's drop-in never stay out of step), then writes nothing of
+    /// its own; the refusal is remembered. A recovery that fails is
+    /// reported, never hidden behind the switch-off.
+    #[test]
+    fn a_stopped_request_still_puts_back_an_interrupted_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let native = dir.path().join("config.conf");
+        let backup = dir.path().join("config.conf.bak");
+        std::fs::write(&native, "bind=SUPER,W,killclient\n").unwrap();
+        std::fs::write(&backup, "bind=SUPER,Q,killclient\n").unwrap();
+        let hash = |body: &str| format!("{:016x}", mandara_theme::templates::fnv1a(body.as_bytes()));
+        let journal = mandara_config::doctor::theme::journal_path(&native);
+        let record = |backup: &Path| format!(
+            "[[files]]\npath = {:?}\nbackup = {:?}\noriginal = {:?}\npublished = [{:?}]\n",
+            native.display().to_string(), backup.display().to_string(), hash("bind=SUPER,Q,killclient\n"), hash("bind=SUPER,W,killclient\n"),
+        );
+        std::fs::write(&journal, record(&backup)).unwrap();
+        let session = || Ok(Session { target: Target::Mango, root: native.clone(), scan: keybinds::scan_from(Target::Mango, &native), primary_mod_is_alt: false, environment: Default::default() });
+        let stops = Stops::default();
+        let ticket = stops.ticket(0);
+        stops.stop();
+        let error = recovered(&ticket, session(), &native).map(drop).unwrap_err();
+        assert_eq!(error.to_string(), t(SWITCHED_OFF).to_string());
+        assert!(ticket.refused());
+        assert_eq!(std::fs::read_to_string(&native).unwrap(), "bind=SUPER,Q,killclient\n", "put back");
+        assert!(!journal.exists(), "finished");
+        // A recovery that can't finish is the error, not the switch-off.
+        std::fs::write(&native, "bind=SUPER,W,killclient\n").unwrap();
+        std::fs::write(&journal, record(&dir.path().join("missing"))).unwrap();
+        let ticket = stops.ticket(0);
+        stops.stop();
+        let error = recovered(&ticket, session(), &native).map(drop).unwrap_err();
+        assert!(format!("{error:#}").contains("missing") && !ticket.refused(), "{error:#}");
+        assert!(journal.exists(), "kept for the next attempt");
+    }
 
     #[test]
     fn river_programs_with_unaccounted_mappings_lock_every_editable_row() {

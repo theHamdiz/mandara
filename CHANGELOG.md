@@ -260,6 +260,20 @@ Studio → Plugins without losing a setting.
   location's time zone online, once: switched off and back on while that
   lookup is on its way, the card waits for its answer instead of asking
   again. Mandara now has 99 built-in plugins. (#335)
+- **Keyboard shortcuts is a plugin.** Studio → Keyboard Shortcuts now
+  belongs to the Keyboard shortcuts plugin, on by default, and Mandara's
+  shortcuts sit in one tidy grouped list. Switching it off never removes
+  or stops a shortcut; only the editing waits for the plugin, and an
+  edit you hadn't saved is let go at once. A compositor shortcut Save
+  or Undo still waiting to write when you switch it off, in Studio or
+  from the terminal, now writes nothing of its own, even if you switch it
+  straight back on or the running shell is older than the plugin; one
+  already writing is published whole or rolled back and can still be
+  undone once the plugin is back on. A change a crash or a failed
+  rollback left half done is still put back first, and a failure after
+  the switch-off still reaches you as a notification. The
+  shortcuts cheatsheet stays its own plugin. Mandara now has 100
+  built-in plugins. (#336)
 
 ### Improved
 
@@ -478,8 +492,8 @@ Studio → Plugins without losing a setting.
   longer offers plugins that have nothing to show in a bar, such as
   Profiles & backups, Privacy center, Window switcher, Boot look, Sound
   themes, GPUI Universe, Performance, Maintenance, Typography, Motion,
-  App templates and Date, time & location. (#329, #330, #331, #332,
-  #333, #334, #335)
+  App templates, Date, time & location and Keyboard shortcuts. (#329,
+  #330, #331, #332, #333, #334, #335, #336)
 
 ### Under the hood
 

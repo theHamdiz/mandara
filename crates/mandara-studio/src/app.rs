@@ -1562,7 +1562,8 @@ impl StudioView {
         for b in binds {
             *counts.entry(b.chord()).or_default() += 1;
         }
-        let mut list = div().row().flex_col().gap(px(SPACE_8_PX));
+        // One grouped inset, a hairline between bindings.
+        let mut list: Vec<AnyElement> = Vec::with_capacity(binds.len());
         for (i, b) in binds.iter().enumerate() {
             let capturing = self.capturing == Some(i);
             let (is_mandara, text) = match &b.action {
@@ -1608,15 +1609,14 @@ impl StudioView {
             } else {
                 b.display().replace('+', " + ")
             };
-            list = list.child(
+            list.push(
                 div()
-                    .p(px(SPACE_10_PX))
-                    .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+                    .px(px(SPACE_12_PX))
+                    .py(px(SPACE_8_PX))
                     .row()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(SPACE_10_PX))
+                    .gap(px(SPACE_12_PX))
                     .child(
                         div()
                             .id(("chord", i))
@@ -1731,9 +1731,11 @@ impl StudioView {
                                     }
                                 });
                             })),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
+        let list = (!list.is_empty()).then(|| grouped::group(list, false, p));
         const QUICK: &[(&str, &str)] = &[
             (tk("Launcher"), "launcher toggle"),
             (tk("Wallpapers"), "wallpaper picker toggle"),
@@ -1841,7 +1843,7 @@ impl StudioView {
                 "Mandara writes these to its own drop-in for {target_name} (never your config) and reloads it. Chords your own config already uses are skipped and marked “taken”. Click a shortcut, then press the keys; Esc cancels.",
                 &[("target_name", &target_name)],
             )))
-            .child(list)
+            .when_some(list, |el, list| el.child(list))
             .child(div().row().flex_col().gap(px(SPACE_8_PX)).child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.primary.hsla()).child(t("Add a shortcut"))).child(quick))
             .into_any_element()
     }
@@ -3104,9 +3106,13 @@ impl Render for StudioView {
         let folds_toolbar = self.fold_toolbar(&p, cx);
         let shell_declined = shell_declined::notice(&p, cx);
         let content_bar = mandara_ui::scrollbar::keyed_state("studio-content");
+        // The Compositor tab fills the window (no page scroll) only while
+        // Keyboard shortcuts is on; off, the page is the plugin's offer and
+        // scrolls like any other.
         let shortcut_workspace = self.query.is_empty()
             && self.section == Section::Shortcuts
-            && self.shortcuts_tab == native_shortcuts::ShortcutsTab::Compositor;
+            && self.shortcuts_tab == native_shortcuts::ShortcutsTab::Compositor
+            && native_shortcuts::shortcuts_on(&cfg, cx);
         let content = div()
             .id("studio-content")
             .flex_1()

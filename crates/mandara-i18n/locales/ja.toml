@@ -11743,6 +11743,15 @@
 "Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "systemd-timedated でシステムのタイムゾーンとネットワーク時刻を設定します。変更のたびにパスワードを求めます"
 "Looks up your location's time zone at open-meteo.com while Weather is on" = "天気がオンの間、open-meteo.com で現在地のタイムゾーンを調べます"
 "{plugin} is off: its settings wait until it is on again" = "{plugin} はオフです。再びオンになるまで設定は待機します"
+
+# ── Keyboard shortcuts plugin ─────────────────────────────────
+"Keyboard shortcuts" = "キーボードショートカット"
+"Edit Mandara's shortcuts and your compositor's own" = "Mandara のショートカットとコンポジター自身のショートカットを編集"
+"Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken" = "キーを押して Mandara のショートカットを追加・変更でき、使用済みの組み合わせを知らせます"
+"Lists your compositor's own shortcuts and edits them safely, with a backup and undo" = "コンポジター自身のショートカットを一覧にし、バックアップと取り消し付きで安全に編集します"
+"Remove or stop a shortcut you already have when you switch it off" = "オフにしたときに既存のショートカットを削除・停止すること"
+"Keyboard shortcuts was switched off before this change was written. Nothing was changed." = "この変更を書き込む前にキーボードショートカットがオフになりました。何も変更されていません。"
+"A compositor shortcut change failed" = "コンポジターのショートカットの変更に失敗しました"
 "Overview card gap" = "概要カードの間隔"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "クラシック概要のウィンドウカードの間隔。MangoWM のホットエリアもこの概要を開きます（未設定は MangoWM の値）"
 "Overview edge gap" = "概要の端の余白"
