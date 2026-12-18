@@ -41,7 +41,9 @@ impl From<bool> for PaddedBool32 {
 pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
-    layer_stack: Vec<DrawOrder>,
+    /// Each active layer's order and (upright) bounds, and whether a turned
+    /// sprite raised its order (Mandara patch 16).
+    layer_stack: Vec<(DrawOrder, Bounds<ScaledPixels>, bool)>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
     pub paths: Vec<Path<ScaledPixels>>,
@@ -93,31 +95,70 @@ impl Scene {
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
         let order = self.primitive_bounds.insert(bounds);
-        self.layer_stack.push(order);
+        self.layer_stack.push((order, bounds, false));
         self.paint_operations
             .push(PaintOperation::StartLayer(bounds));
     }
 
     pub fn pop_layer(&mut self) {
-        self.layer_stack.pop();
+        // Mandara patch 16: a layer a turned sprite raised covers its bounds
+        // at the order it ended at, so what is painted after it over them
+        // goes over all of it (once, here, not at every raise).
+        if let Some((order, bounds, true)) = self.layer_stack.pop() {
+            self.primitive_bounds.insert_with_order(bounds, order);
+        }
         self.paint_operations.push(PaintOperation::EndLayer);
     }
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
-        let clipped_bounds = primitive
-            .bounds()
-            .intersect(&primitive.content_mask().bounds);
+        // Mandara patch 16: a turned image, glyph or icon is culled and
+        // ordered by where it is drawn, not by its upright bounds.
+        let (bounds, turned) = match &primitive {
+            Primitive::PolychromeSprite(sprite) => (sprite.drawn_bounds(), sprite.transformation != TransformationMatrix::unit()),
+            Primitive::MonochromeSprite(sprite) => (turned_hull(sprite.bounds, &sprite.transformation, 0.0), sprite.transformation != TransformationMatrix::unit()),
+            Primitive::SubpixelSprite(sprite) => (turned_hull(sprite.bounds, &sprite.transformation, 0.0), sprite.transformation != TransformationMatrix::unit()),
+            other => (*other.bounds(), false),
+        };
+        let clipped_bounds = bounds.intersect(&primitive.content_mask().bounds);
 
         if clipped_bounds.is_empty() {
             return;
         }
 
-        let order = self
-            .layer_stack
-            .last()
-            .copied()
-            .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
+        let order = match self.layer_stack.last() {
+            Some(&(order, layer, _)) if turned && !covers(&layer, &clipped_bounds) => {
+                // Mandara patch 16: a layer is ordered by its upright bounds;
+                // a turned sprite in it can reach past them, over content
+                // painted before the layer that may even share its order
+                // (and would draw over the sprite: kinds draw in a fixed
+                // order within one). So the sprite is ordered over all that
+                // lies under its footprint, and the layer goes on at that
+                // order: what it paints later (upright or not) keeps its
+                // place over the sprite, as within any layer. The footprint
+                // joins the order tree at that order (one insert, as any
+                // primitive outside a layer costs), and the layer's bounds
+                // do at the order it ends at when it is popped, so a later
+                // primitive over either is ordered over both. Upright
+                // primitives in a layer no sprite turned out of keep the
+                // layer's order and coverage, as upstream.
+                let under = self.primitive_bounds.max_order_under(&clipped_bounds);
+                if under >= order {
+                    let raised = under + 1;
+                    if let Some(top) = self.layer_stack.last_mut() {
+                        top.0 = raised;
+                        top.2 = true;
+                    }
+                    self.primitive_bounds.insert_with_order(clipped_bounds, raised);
+                    raised
+                } else {
+                    self.primitive_bounds.insert_with_order(clipped_bounds, order);
+                    order
+                }
+            }
+            Some(&(order, _, _)) => order,
+            None => self.primitive_bounds.insert(clipped_bounds),
+        };
         match &mut primitive {
             Primitive::Shadow(shadow) => {
                 shadow.order = order;
@@ -803,6 +844,94 @@ pub struct PolychromeSprite {
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
+    /// Mandara patch 16: where the image is drawn, like a monochrome
+    /// sprite's (the unit matrix leaves it in place). `bounds` and the
+    /// rounded corners are the image's own, before the transformation.
+    pub transformation: TransformationMatrix,
+    /// Mandara patch 16: the image is cut along these lines (in the
+    /// transformed frame); the default planes keep all of it.
+    pub clip_planes: [ClipPlane; 2],
+}
+
+/// Mandara patch 16: how far past its edges `gpui_wgpu` draws a turned
+/// image, in device pixels, so the edges fade (its patch 22).
+pub const TURNED_SPRITE_MARGIN: f32 = 1.0;
+
+impl PolychromeSprite {
+    /// Mandara patch 16: the device-pixel box the sprite covers on screen:
+    /// its bounds when upright, else the axis-aligned hull of its turned
+    /// corners, widened by [`TURNED_SPRITE_MARGIN`].
+    pub fn drawn_bounds(&self) -> Bounds<ScaledPixels> {
+        turned_hull(self.bounds, &self.transformation, TURNED_SPRITE_MARGIN)
+    }
+}
+
+/// Whether `outer` contains all of `inner`.
+fn covers(outer: &Bounds<ScaledPixels>, inner: &Bounds<ScaledPixels>) -> bool {
+    inner.left() >= outer.left() && inner.top() >= outer.top() && inner.right() <= outer.right() && inner.bottom() <= outer.bottom()
+}
+
+/// Mandara patch 16: the device-pixel box a sprite with `bounds` covers once
+/// `transformation` places it: `bounds` exactly under the unit matrix, else
+/// the axis-aligned hull of the transformed corners widened by `pad` (the
+/// margin the renderer draws past a turned sprite's edges, if any).
+pub(crate) fn turned_hull(bounds: Bounds<ScaledPixels>, transformation: &TransformationMatrix, pad: f32) -> Bounds<ScaledPixels> {
+    if *transformation == TransformationMatrix::unit() {
+        return bounds;
+    }
+    let m = transformation;
+    let (o, s) = (bounds.origin, bounds.size);
+    let corners = [(o.x.0, o.y.0), (o.x.0 + s.width.0, o.y.0), (o.x.0, o.y.0 + s.height.0), (o.x.0 + s.width.0, o.y.0 + s.height.0)];
+    let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+    for (x, y) in corners {
+        for i in 0..2 {
+            let v = m.rotation_scale[i][0] * x + m.rotation_scale[i][1] * y + m.translation[i];
+            lo[i] = lo[i].min(v);
+            hi[i] = hi[i].max(v);
+        }
+    }
+    Bounds {
+        origin: Point { x: ScaledPixels(lo[0] - pad), y: ScaledPixels(lo[1] - pad) },
+        size: Size { width: ScaledPixels(hi[0] - lo[0] + 2.0 * pad), height: ScaledPixels(hi[1] - lo[1] + 2.0 * pad) },
+    }
+}
+
+/// Mandara patch 16: a straight cut through an image, in device pixels. A
+/// pixel at `p` is kept where `normal · p + offset ≥ 0`, fading over one
+/// pixel across the line. The default keeps every pixel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct ClipPlane {
+    /// The unit normal, pointing to the side that is kept.
+    pub normal: [f32; 2],
+    /// Signed distance of the origin from the line, along `normal`.
+    pub offset: f32,
+    /// Keeps the struct a multiple of 8 bytes for the GPU.
+    pub pad: f32,
+}
+
+impl Default for ClipPlane {
+    fn default() -> Self {
+        Self { normal: [0.0, 0.0], offset: 1.0, pad: 0.0 }
+    }
+}
+
+impl ClipPlane {
+    /// The line through `point` keeping the side `normal` points to (any
+    /// length; a zero normal keeps everything).
+    pub fn through(point: Point<ScaledPixels>, normal: [f32; 2]) -> Self {
+        let length = normal[0].hypot(normal[1]);
+        if !length.is_normal() {
+            return Self::default();
+        }
+        let normal = [normal[0] / length, normal[1] / length];
+        Self { normal, offset: -(normal[0] * point.x.0 + normal[1] * point.y.0), pad: 0.0 }
+    }
+
+    /// Signed distance of `point` from the line (positive on the kept side).
+    pub fn distance(&self, point: Point<ScaledPixels>) -> f32 {
+        self.normal[0] * point.x.0 + self.normal[1] * point.y.0 + self.offset
+    }
 }
 
 impl From<PolychromeSprite> for Primitive {
@@ -1105,6 +1234,270 @@ mod tests {
     use super::*;
     use crate::{AtlasTextureKind, TileId};
 
+    /// Mandara patch 16: a cut keeps the side its normal points to, and a
+    /// sprite geometry turns clockwise around its origin in device pixels.
+    #[test]
+    fn clip_planes_and_sprite_turns() {
+        let p = |x: f32, y: f32| Point { x: ScaledPixels(x), y: ScaledPixels(y) };
+        let plane = ClipPlane::through(p(10.0, 0.0), [3.0, 0.0]);
+        assert_eq!(plane.normal, [1.0, 0.0], "normalised");
+        assert!((plane.distance(p(14.0, 7.0)) - 4.0).abs() < 1e-5 && plane.distance(p(6.0, 0.0)) < 0.0);
+        assert_eq!(ClipPlane::through(p(1.0, 1.0), [0.0, 0.0]), ClipPlane::default(), "a zero normal keeps everything");
+        assert!(ClipPlane::default().distance(p(-1e6, 1e6)) > 0.0);
+
+        let geometry = crate::SpriteGeometry::rotated(crate::Radians(std::f32::consts::FRAC_PI_2), crate::point(crate::px(1.0), crate::px(0.0)));
+        let turned = geometry.transformation(2.0).apply(crate::point(crate::px(4.0), crate::px(0.0)));
+        assert!((turned.x.0 - 2.0).abs() < 1e-5 && (turned.y.0 - 2.0).abs() < 1e-5, "{turned:?}");
+        assert_eq!(crate::SpriteGeometry::default().clip, [None; 2]);
+    }
+
+    /// Mandara patch 16: a turned image is culled and ordered by its turned
+    /// footprint. A 40 × 8 bar turned a quarter around its centre stands
+    /// upright; a quad painted later where only the turned bar reaches is
+    /// drawn over it, and a bar whose upright box is outside the mask but
+    /// whose turn reaches into it is kept.
+    #[test]
+    fn turned_sprites_are_ordered_and_culled_by_their_turned_footprint() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: Point { x: ScaledPixels(x), y: ScaledPixels(y) }, size: Size { width: ScaledPixels(w), height: ScaledPixels(h) } };
+        let tile = transition_sprite().from;
+        let turn = |cx: f32, cy: f32| {
+            TransformationMatrix::unit()
+                .translate(Point { x: ScaledPixels(cx), y: ScaledPixels(cy) })
+                .rotate(Radians(std::f32::consts::FRAC_PI_2))
+                .translate(Point { x: ScaledPixels(-cx), y: ScaledPixels(-cy) })
+        };
+        let sprite = |bounds, mask, transformation| PolychromeSprite {
+            order: 0,
+            pad: 0,
+            tile,
+            grayscale: false.into(),
+            opacity: 1.0,
+            bounds,
+            content_mask: ContentMask::rect(mask),
+            corner_radii: Corners::default(),
+            transformation,
+            clip_planes: Default::default(),
+        };
+        let quad = |bounds| Quad {
+            order: 0,
+            border_style: BorderStyle::default(),
+            bounds,
+            content_mask: ContentMask::rect(rect(0.0, 0.0, 64.0, 64.0)),
+            background: crate::red().into(),
+            border_color: Hsla::default(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        };
+        let screen = rect(0.0, 0.0, 64.0, 64.0);
+        let bar = rect(12.0, 28.0, 40.0, 8.0);
+
+        // The turned bar spans x 28–36, y 12–52 (plus the drawing margin).
+        let hull = sprite(bar, screen, turn(32.0, 32.0)).drawn_bounds();
+        let m = TURNED_SPRITE_MARGIN;
+        assert!((hull.origin.x.0 - (28.0 - m)).abs() < 1e-4 && (hull.origin.y.0 - (12.0 - m)).abs() < 1e-4, "{hull:?}");
+        assert!((hull.size.width.0 - (8.0 + 2.0 * m)).abs() < 1e-4 && (hull.size.height.0 - (40.0 + 2.0 * m)).abs() < 1e-4, "{hull:?}");
+        assert_eq!(sprite(bar, screen, TransformationMatrix::unit()).drawn_bounds(), bar, "upright sprites keep their bounds exactly");
+
+        // A quad over the turned bar's top end, which the upright bar (y
+        // 28–36) does not reach, is drawn after it.
+        let mut scene = Scene::default();
+        scene.insert_primitive(sprite(bar, screen, turn(32.0, 32.0)));
+        scene.insert_primitive(quad(rect(30.0, 14.0, 4.0, 4.0)));
+        scene.finish();
+        let (sprite_order, quad_order) = (scene.polychrome_sprites[0].order, scene.quads[0].order);
+        assert!(quad_order > sprite_order, "the later quad goes over the turned sprite ({quad_order} vs {sprite_order})");
+
+        // Upright, the same quad does not overlap the bar: no new layer.
+        let mut scene = Scene::default();
+        scene.insert_primitive(sprite(bar, screen, TransformationMatrix::unit()));
+        scene.insert_primitive(quad(rect(30.0, 14.0, 4.0, 4.0)));
+        scene.finish();
+        assert_eq!(scene.quads[0].order, scene.polychrome_sprites[0].order, "unchanged for upright sprites");
+
+        // Outside the mask upright (x 12–52, y 0–8 against a mask from y
+        // 10), inside it once turned around (32, 4): kept.
+        let low_mask = rect(0.0, 10.0, 64.0, 54.0);
+        let mut scene = Scene::default();
+        scene.insert_primitive(sprite(rect(12.0, 0.0, 40.0, 8.0), low_mask, TransformationMatrix::unit()));
+        assert!(scene.polychrome_sprites.is_empty(), "upright and outside: culled");
+        scene.insert_primitive(sprite(rect(12.0, 0.0, 40.0, 8.0), low_mask, turn(32.0, 4.0)));
+        assert_eq!(scene.polychrome_sprites.len(), 1, "turned into the mask: kept");
+    }
+
+    /// Mandara patch 16: glyphs and icons turned by a sprite geometry (or an
+    /// SVG's own transformation) are culled and ordered by their turned
+    /// footprint too, with no drawing margin; upright ones keep their
+    /// bounds exactly.
+    #[test]
+    fn turned_glyphs_and_icons_are_culled_and_ordered_by_their_turned_footprint() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: Point { x: ScaledPixels(x), y: ScaledPixels(y) }, size: Size { width: ScaledPixels(w), height: ScaledPixels(h) } };
+        let tile = transition_sprite().from;
+        let turn = |cx: f32, cy: f32| {
+            TransformationMatrix::unit()
+                .translate(Point { x: ScaledPixels(cx), y: ScaledPixels(cy) })
+                .rotate(Radians(std::f32::consts::FRAC_PI_2))
+                .translate(Point { x: ScaledPixels(-cx), y: ScaledPixels(-cy) })
+        };
+        let mono = |bounds, mask, transformation| MonochromeSprite { order: 0, pad: 0, tile, bounds, content_mask: ContentMask::rect(mask), color: Hsla::default(), transformation };
+        let subpixel = |bounds, mask, transformation| SubpixelSprite { order: 0, pad: 0, tile, bounds, content_mask: ContentMask::rect(mask), color: Hsla::default(), transformation };
+        let quad = |bounds| Quad {
+            order: 0,
+            border_style: BorderStyle::default(),
+            bounds,
+            content_mask: ContentMask::rect(rect(0.0, 0.0, 64.0, 64.0)),
+            background: crate::red().into(),
+            border_color: Hsla::default(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        };
+        let screen = rect(0.0, 0.0, 64.0, 64.0);
+        let bar = rect(12.0, 0.0, 40.0, 8.0);
+
+        // Upright, the bar (y 0–8) is outside a mask from y 10; turned a
+        // quarter around (32, 4) it reaches down to y 24: kept, both kinds.
+        let low_mask = rect(0.0, 10.0, 64.0, 54.0);
+        let hull = turned_hull(bar, &turn(32.0, 4.0), 0.0);
+        assert!((hull.origin.x.0 - 28.0).abs() < 1e-4 && (hull.origin.y.0 + 16.0).abs() < 1e-4, "{hull:?}");
+        assert!((hull.size.width.0 - 8.0).abs() < 1e-4 && (hull.size.height.0 - 40.0).abs() < 1e-4, "no margin: {hull:?}");
+        let mut scene = Scene::default();
+        scene.insert_primitive(mono(bar, low_mask, TransformationMatrix::unit()));
+        scene.insert_primitive(subpixel(bar, low_mask, TransformationMatrix::unit()));
+        assert!(scene.monochrome_sprites.is_empty() && scene.subpixel_sprites.is_empty(), "upright and outside: culled");
+        scene.insert_primitive(mono(bar, low_mask, turn(32.0, 4.0)));
+        scene.insert_primitive(subpixel(bar, low_mask, turn(32.0, 4.0)));
+        assert_eq!((scene.monochrome_sprites.len(), scene.subpixel_sprites.len()), (1, 1), "turned into the mask: kept");
+
+        // A quad painted later over the turned bar's lower end (y 14–18),
+        // which the upright bar does not reach, goes over it.
+        let mut scene = Scene::default();
+        scene.insert_primitive(mono(bar, screen, turn(32.0, 4.0)));
+        scene.insert_primitive(quad(rect(30.0, 14.0, 4.0, 4.0)));
+        scene.finish();
+        assert!(scene.quads[0].order > scene.monochrome_sprites[0].order, "the later quad goes over the turned icon");
+
+        // Upright, the same quad does not overlap the bar: no new layer.
+        let mut scene = Scene::default();
+        scene.insert_primitive(mono(bar, screen, TransformationMatrix::unit()));
+        scene.insert_primitive(quad(rect(30.0, 14.0, 4.0, 4.0)));
+        scene.finish();
+        assert_eq!(scene.quads[0].order, scene.monochrome_sprites[0].order, "unchanged for upright icons");
+        assert_eq!(turned_hull(bar, &TransformationMatrix::unit(), 0.0), bar, "upright sprites keep their bounds exactly");
+    }
+
+    /// A layer (a line of text) is ordered by its upright bounds. A glyph
+    /// turned past them still orders later primitives over its footprint;
+    /// upright glyphs leave the layer's coverage as it was.
+    #[test]
+    fn a_layer_covers_its_turned_sprites() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: Point { x: ScaledPixels(x), y: ScaledPixels(y) }, size: Size { width: ScaledPixels(w), height: ScaledPixels(h) } };
+        let tile = transition_sprite().from;
+        let screen = rect(0.0, 0.0, 64.0, 64.0);
+        let turn = TransformationMatrix::unit()
+            .translate(Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) })
+            .rotate(Radians(std::f32::consts::FRAC_PI_2))
+            .translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mono = |transformation| MonochromeSprite { order: 0, pad: 0, tile, bounds: rect(12.0, 28.0, 40.0, 8.0), content_mask: ContentMask::rect(screen), color: Hsla::default(), transformation };
+        let quad = |bounds| Quad {
+            order: 0,
+            border_style: BorderStyle::default(),
+            bounds,
+            content_mask: ContentMask::rect(screen),
+            background: crate::red().into(),
+            border_color: Hsla::default(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        };
+        let paint = |transformation| {
+            let mut scene = Scene::default();
+            // A backdrop under everything: the layer is ordered over it.
+            scene.insert_primitive(quad(screen));
+            scene.push_layer(rect(12.0, 28.0, 40.0, 8.0));
+            scene.insert_primitive(mono(transformation));
+            scene.pop_layer();
+            // Painted later over the turned glyph's top end (y 14–18), which
+            // the upright layer does not reach.
+            scene.insert_primitive(quad(rect(30.0, 14.0, 4.0, 4.0)));
+            scene.finish();
+            scene
+        };
+        let scene = paint(turn);
+        let glyph = scene.monochrome_sprites[0].order;
+        assert!(scene.quads[1].order > glyph, "the later quad goes over the turned glyph: {} vs {glyph}", scene.quads[1].order);
+        let scene = paint(TransformationMatrix::unit());
+        let glyph = scene.monochrome_sprites[0].order;
+        assert!(scene.quads[1].order <= glyph, "upright, the layer's coverage is unchanged: nothing pushes the quad up");
+
+        // Painted before the line, over the turned glyph's bottom end
+        // (y 46–50) only, and ordered over the backdrop and the line's
+        // upright box: the turned glyph still goes over it, and the line's
+        // upright glyphs keep the layer's order.
+        let mut scene = Scene::default();
+        scene.insert_primitive(quad(screen));
+        scene.insert_primitive(quad(rect(30.0, 46.0, 4.0, 4.0)));
+        scene.insert_primitive(quad(rect(30.0, 46.0, 4.0, 4.0)));
+        scene.push_layer(rect(12.0, 28.0, 40.0, 8.0));
+        let layer = scene.layer_stack.last().unwrap().0;
+        scene.insert_primitive(mono(TransformationMatrix::unit()));
+        scene.insert_primitive(mono(turn));
+        scene.pop_layer();
+        scene.finish();
+        let card = scene.quads.iter().map(|q| q.order).max().unwrap();
+        assert!(card > layer, "the card is ordered over the line's upright box");
+        let orders: Vec<_> = scene.monochrome_sprites.iter().map(|s| s.order).collect();
+        assert!(orders.contains(&layer) && orders.iter().any(|&o| o > card), "upright at the layer, turned over the card: {orders:?} (layer {layer}, card {card})");
+    }
+
+    /// A layer and an image painted before it share an order when their
+    /// bounds don't meet; a glyph turned out of the layer onto the image
+    /// still goes over it (images draw after glyphs within one order), and
+    /// what the layer paints after the glyph stays over the glyph.
+    #[test]
+    fn a_turned_sprite_goes_over_earlier_content_sharing_its_order() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: Point { x: ScaledPixels(x), y: ScaledPixels(y) }, size: Size { width: ScaledPixels(w), height: ScaledPixels(h) } };
+        let tile = transition_sprite().from;
+        let screen = rect(0.0, 0.0, 64.0, 64.0);
+        let turn = TransformationMatrix::unit()
+            .translate(Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) })
+            .rotate(Radians(std::f32::consts::FRAC_PI_2))
+            .translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mono = |bounds, transformation| MonochromeSprite { order: 0, pad: 0, tile, bounds, content_mask: ContentMask::rect(screen), color: Hsla::default(), transformation };
+        let image = |bounds| PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(screen), corner_radii: Corners::default(), transformation: TransformationMatrix::unit(), clip_planes: Default::default() };
+        let line = rect(12.0, 28.0, 40.0, 8.0);
+        let mut scene = Scene::default();
+        // The image (y 8–16) is clear of the line (y 28–36): both order 1.
+        scene.insert_primitive(image(rect(28.0, 8.0, 8.0, 8.0)));
+        scene.push_layer(line);
+        let layer = scene.layer_stack.last().unwrap().0;
+        scene.insert_primitive(mono(line, TransformationMatrix::unit()));
+        // Turned a quarter around (32, 32), the glyph runs over the image.
+        scene.insert_primitive(mono(line, turn));
+        // Painted later in the line, over the turned glyph: an upright
+        // glyph and an image.
+        scene.insert_primitive(mono(rect(30.0, 30.0, 4.0, 4.0), TransformationMatrix::unit()));
+        scene.insert_primitive(image(rect(30.0, 30.0, 4.0, 4.0)));
+        scene.pop_layer();
+        // Painted after the line over its upright part only (clear of the
+        // turned glyph): over all of the line, at the order it ended at.
+        scene.insert_primitive(mono(rect(14.0, 29.0, 2.0, 2.0), TransformationMatrix::unit()));
+        scene.finish();
+        let after = scene.monochrome_sprites[3].order;
+        assert!(after > scene.polychrome_sprites[1].order, "after the line, over its upright part: {after}");
+        let earlier = scene.polychrome_sprites[0].order;
+        assert_eq!(earlier, layer, "the image and the layer share an order");
+        let [upright, turned, later] = [0, 1, 2].map(|i| scene.monochrome_sprites[i].order);
+        assert_eq!(upright, layer, "a glyph painted before any turn keeps the layer's order");
+        assert!(turned > earlier, "the turned glyph goes over the earlier image");
+        assert!(later >= turned && scene.polychrome_sprites[1].order >= turned, "what the line paints later stays over it");
+        // Draw order: image, upright glyph, then the turned glyph with what
+        // followed it, the later image last.
+        let kinds: Vec<_> = scene.batches().map(|batch| match batch {
+            PrimitiveBatch::MonochromeSprites { range, .. } => ("mono", range.len()),
+            PrimitiveBatch::PolychromeSprites { range, .. } => ("poly", range.len()),
+            _ => ("other", 0),
+        }).collect();
+        assert_eq!(kinds, [("mono", 1), ("poly", 1), ("mono", 2), ("poly", 1), ("mono", 1)], "{kinds:?}");
+    }
+
     fn transition_sprite() -> TransitionSprite {
         let tile = AtlasTile {
             texture_id: AtlasTextureId {
@@ -1126,7 +1519,7 @@ mod tests {
             order: 0,
             pad: 0,
             bounds,
-            content_mask: ContentMask { bounds },
+            content_mask: ContentMask { bounds, corner_radii: Default::default() },
             from: tile,
             to: tile,
             aux: tile,

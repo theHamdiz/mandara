@@ -54,8 +54,8 @@ pub fn set_default_font_fallbacks(families: Vec<String>) {
     }
 }
 
-// ── Mandara patch 23: CJK faces in the common fallback ─────────────────
-// See `MANDARA-PATCHES.md` § 23.
+// ── Mandara patch 24: CJK faces in the common fallback ─────────────────
+// See `MANDARA-PATCHES.md` § 24.
 
 /// CJK families tried after cosmic-text's common fallbacks, after the one
 /// that matches the locale. They draw the CJK punctuation and full-width
@@ -200,7 +200,7 @@ struct CosmicTextSystemState {
     /// Caches the `FontId`s associated with a specific family to avoid iterating the font database
     /// for every font face in a family.
     font_ids_by_family_cache: HashMap<FontKey, SmallVec<[FontId; 4]>>,
-    /// Mandara patch 22: every face of a family by its requested name, in
+    /// Mandara patch 23: every face of a family by its requested name, in
     /// database order, so a primary font loads only the face it matches.
     family_faces_cache: HashMap<SharedString, SmallVec<[cosmic_text::fontdb::ID; 8]>>,
     system_font_fallback: String,
@@ -295,7 +295,7 @@ impl CosmicTextSystem {
         Some((family, weight, substitutions))
     }
 
-    /// Mandara patch 23: how many font files this text system has mapped
+    /// Mandara patch 24: how many font files this text system has mapped
     /// (each file once, however many of its faces are in use).
     pub fn mapped_font_files(&self) -> usize {
         let state = self.0.read();
@@ -399,7 +399,7 @@ impl PlatformTextSystem for CosmicTextSystem {
 
     fn font_id(&self, font: &Font) -> Result<FontId> {
         let mut state = self.0.write();
-        // Mandara patch 22: only the face that matches is loaded.
+        // Mandara patch 23: only the face that matches is loaded.
         let best = state.load_primary_face(font)?;
 
         // Mandara patch 6: a variable face serves every weight on its axis.
@@ -546,7 +546,7 @@ impl CosmicTextSystemState {
         Ok(())
     }
 
-    /// Mandara patch 22: the face of `font.family` that best matches its
+    /// Mandara patch 23: the face of `font.family` that best matches its
     /// weight and style among those that can be primary, loaded alone. The
     /// family's other faces (every other weight, slant and width) are
     /// neither parsed nor mapped until a request matches them: loading them
@@ -607,7 +607,7 @@ impl CosmicTextSystemState {
         anyhow::bail!("requested font family contains no font matching the other parameters")
     }
 
-    /// Mandara patch 22: the database ids of `family`'s faces (after the
+    /// Mandara patch 23: the database ids of `family`'s faces (after the
     /// system font name is resolved), in database order; one database pass
     /// per family.
     fn family_faces(&mut self, family: &SharedString) -> SmallVec<[cosmic_text::fontdb::ID; 8]> {
@@ -662,7 +662,7 @@ impl CosmicTextSystemState {
 
     /// Mandara patch: loads faces eligible for primary text measurements.
     /// Rechecks primary acceptance even for a cached script fallback.
-    /// Patch 22: only a font's own fallback families still load whole.
+    /// Patch 23: only a font's own fallback families still load whole.
     #[profiling::function]
     fn load_family(
         &mut self,
@@ -1518,7 +1518,7 @@ fn clip_font_runs(font_runs: &[FontRun], range: Range<usize>) -> SmallVec<[FontR
     clipped
 }
 
-// Mandara patch 22: candidates are database faces, matched before any is loaded.
+// Mandara patch 23: candidates are database faces, matched before any is loaded.
 #[cfg(feature = "font-kit")]
 fn find_best_match(
     font: &Font,
@@ -1932,7 +1932,7 @@ mod tests {
         Ok(())
     }
 
-    // Mandara patch 22.
+    // Mandara patch 23.
     #[test]
     fn a_primary_font_loads_only_the_faces_it_matches() -> Result<()> {
         let system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");

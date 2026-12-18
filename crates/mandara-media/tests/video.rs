@@ -98,6 +98,76 @@ fn player_loops_with_monotonic_timestamps() {
     assert!(last.unwrap() >= Duration::from_millis(700));
 }
 
+/// A WebM header with one video track of `codec` (sizes fit one byte).
+fn webm_with_codec(codec: &str) -> Vec<u8> {
+    fn el(id: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut v = id.to_vec();
+        v.push(0x80 | u8::try_from(body.len()).unwrap());
+        v.extend_from_slice(body);
+        v
+    }
+    let entry = [el(&[0xD7], &[1]), el(&[0x83], &[1]), el(&[0x86], codec.as_bytes())].concat();
+    let mut file = el(&[0x1A, 0x45, 0xDF, 0xA3], &el(&[0x42, 0x82], b"webm"));
+    file.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+    file.extend(el(&[0x16, 0x54, 0xAE, 0x6B], &el(&[0xAE], &entry)));
+    file.extend(el(&[0x1F, 0x43, 0xB6, 0x75], &el(&[0xE7], &[0])));
+    file
+}
+
+/// MP4s, and WebMs of another codec, play from their converted AV1 copy
+/// once it exists; until then they say they need converting (not that
+/// they are damaged), and a damaged file says so.
+#[test]
+fn videos_play_from_their_converted_copy() {
+    use mandara_media::convert::{converted_in, probe_in};
+    use mandara_media::{Probe, is_native_video, is_video};
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    let mp4 = dir.path().join("beach.mp4");
+    std::fs::write(&mp4, b"\0\0\0\x18ftypmp42 not decoded here").unwrap();
+    assert!(is_video(&mp4) && !is_native_video(&mp4));
+    let e = Demuxer::open_in(&mp4, Some(&cache)).err().expect("not converted yet");
+    assert_eq!(e.kind(), std::io::ErrorKind::Unsupported, "{e}");
+    assert!(matches!(probe_in(&mp4, Some(&cache)), Probe::NeedsConversion(_)));
+    assert!(matches!(probe_in(&mp4, None), Probe::NeedsConversion(_)));
+    // The converted copy appears: the MP4's path opens it.
+    let copy = converted_in(&mp4, &cache).unwrap();
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::copy(clip(dir.path(), "made.webm", true, 3), &copy).unwrap();
+    let d = Demuxer::open_in(&mp4, Some(&cache)).unwrap();
+    assert_eq!((d.info().width, d.info().height), (160, 96));
+    assert!(matches!(probe_in(&mp4, Some(&cache)), Probe::Playable(_)));
+    // Playing it marks the copy as recently used.
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::options().append(true).open(&copy).unwrap().set_modified(old).unwrap();
+    mandara_media::convert::touch_in(&mp4, &cache);
+    assert!(std::fs::metadata(&copy).unwrap().modified().unwrap() > old + Duration::from_secs(1800));
+    // A copy cut short (a crash while it was written) is removed, so the
+    // clip is converted again instead of refused for good.
+    std::fs::write(&copy, &std::fs::read(&copy).unwrap()[..20]).unwrap();
+    assert!(matches!(probe_in(&mp4, Some(&cache)), Probe::NeedsConversion(_)));
+    assert!(!copy.exists(), "the damaged copy is gone");
+    // The same for a VP9 WebM's copy.
+    let vp9 = dir.path().join("sea.webm");
+    std::fs::write(&vp9, webm_with_codec("V_VP9")).unwrap();
+    assert!(matches!(probe_in(&vp9, Some(&cache)), Probe::NeedsConversion(_)));
+    let vp9_copy = converted_in(&vp9, &cache).unwrap();
+    std::fs::write(&vp9_copy, b"\x1a\x45\xdf\xa3 cut").unwrap();
+    assert!(matches!(probe_in(&vp9, Some(&cache)), Probe::NeedsConversion(_)));
+    assert!(!vp9_copy.exists());
+    // An edited source needs converting again.
+    std::fs::write(&mp4, b"\0\0\0\x18ftypmp42 edited, longer").unwrap();
+    assert!(matches!(probe_in(&mp4, Some(&cache)), Probe::NeedsConversion(_)));
+    // Damaged and missing files are not "needs converting".
+    let bad = dir.path().join("bad.webm");
+    std::fs::write(&bad, b"definitely not a video").unwrap();
+    assert!(matches!(probe_in(&bad, Some(&cache)), Probe::Unreadable(_)));
+    assert!(matches!(probe_in(&dir.path().join("gone.mp4"), Some(&cache)), Probe::Unreadable(_)));
+    // A native AV1 clip plays as it is.
+    let av1 = clip(dir.path(), "tide.ivf", false, 2);
+    assert!(matches!(probe_in(&av1, Some(&cache)), Probe::Playable(_)));
+}
+
 #[test]
 fn broken_files_report_errors() {
     let dir = tempfile::tempdir().unwrap();

@@ -7,14 +7,14 @@ use crate::profiler;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
-    Capslock, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
+    Capslock, ClipPlane, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
     DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity,
     EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs,
     Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
     Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
     MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
+    PolychromeSprite, Priority, Radians, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
     RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
     StrikethroughStyle, Style, SubpixelSprite, SubscriberSet, Subscription, SystemWindowTab,
@@ -1270,6 +1270,8 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    /// Mandara patch 16: set by [`Window::with_sprite_geometry`].
+    pub(crate) sprite_geometry: Option<SpriteGeometry>,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
@@ -2186,6 +2188,7 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
+            sprite_geometry: None,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -2263,6 +2266,47 @@ impl Window {
 pub struct DispatchEventResult {
     pub propagate: bool,
     pub default_prevented: bool,
+}
+
+/// Mandara patch 16: how [`Window::with_sprite_geometry`] places the images,
+/// glyphs and icons painted inside it.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct SpriteGeometry {
+    /// Clockwise turn around `origin`.
+    pub rotation: Radians,
+    /// The point the sprites turn around, in window coordinates.
+    pub origin: Point<Pixels>,
+    /// Images only: each is kept on the side of these lines that their
+    /// normal points to (after the turn).
+    pub clip: [Option<HalfPlane>; 2],
+}
+
+impl SpriteGeometry {
+    /// A clockwise turn of `rotation` around `origin`.
+    pub fn rotated(rotation: Radians, origin: Point<Pixels>) -> Self {
+        Self { rotation, origin, clip: [None; 2] }
+    }
+
+    /// Images cut to the side of both lines their normals point to.
+    pub fn clipped(a: HalfPlane, b: HalfPlane) -> Self {
+        Self { clip: [Some(a), Some(b)], ..Self::default() }
+    }
+
+    /// The turn in device pixels at `scale_factor`.
+    pub fn transformation(&self, scale_factor: f32) -> TransformationMatrix {
+        let origin = self.origin.scale(scale_factor);
+        TransformationMatrix::unit().translate(origin).rotate(self.rotation).translate(point(ScaledPixels(-origin.x.0), ScaledPixels(-origin.y.0)))
+    }
+}
+
+/// Mandara patch 16: one cut of a [`SpriteGeometry`]: the line through
+/// `point` (window coordinates), keeping the side `normal` points to.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct HalfPlane {
+    /// A point on the line.
+    pub point: Point<Pixels>,
+    /// Points to the side that is kept (any length).
+    pub normal: Point<f32>,
 }
 
 /// Indicates which region of the window is visible. Content falling outside of this mask will not be
@@ -4449,6 +4493,59 @@ impl Window {
         result
     }
 
+    /// Mandara patch 16: paints `f` with its images, glyphs and icons turned
+    /// and cut as `geometry` says (quads, shadows, borders and paths are not
+    /// affected). The innermost call wins; nothing is composed.
+    ///
+    /// This method should only be called as part of the paint phase of element drawing.
+    pub fn with_sprite_geometry<R>(&mut self, geometry: SpriteGeometry, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.invalidator.debug_assert_paint();
+        let previous = self.sprite_geometry.replace(geometry);
+        let result = f(self);
+        self.sprite_geometry = previous;
+        result
+    }
+
+    /// Mandara patch 16: the current [`SpriteGeometry`]'s turn in device
+    /// pixels (the unit matrix outside one).
+    fn sprite_transformation(&self) -> TransformationMatrix {
+        match self.sprite_geometry {
+            Some(geometry) if geometry.rotation.0 != 0.0 => geometry.transformation(self.scale_factor()),
+            _ => TransformationMatrix::unit(),
+        }
+    }
+
+    /// Mandara patch 16: whether the current [`SpriteGeometry`] turns the
+    /// glyphs, icons and images painted in it.
+    pub fn turns_sprites(&self) -> bool {
+        self.sprite_geometry.is_some_and(|geometry| geometry.rotation.0 != 0.0)
+    }
+
+    /// Mandara patch 16: where a glyph, icon or image painted in `bounds`
+    /// (window coordinates) lands under the current [`SpriteGeometry`]'s
+    /// turn: the axis-aligned hull of its turned corners, or `bounds`
+    /// itself when nothing turns (no work then). Culling a sprite against
+    /// the content mask before it is painted must test this, not `bounds`:
+    /// text turned into the mask from outside it is drawn.
+    pub fn sprite_footprint(&self, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+        match self.sprite_geometry {
+            Some(geometry) if geometry.rotation.0 != 0.0 => {
+                let hull = crate::scene::turned_hull(bounds.scale(1.0), &geometry.transformation(1.0), 0.0);
+                Bounds { origin: point(px(hull.origin.x.0), px(hull.origin.y.0)), size: size(px(hull.size.width.0), px(hull.size.height.0)) }
+            }
+            _ => bounds,
+        }
+    }
+
+    /// Mandara patch 16: the current [`SpriteGeometry`]'s cuts in device pixels.
+    fn sprite_clip_planes(&self) -> [ClipPlane; 2] {
+        let Some(geometry) = self.sprite_geometry else {
+            return [ClipPlane::default(); 2];
+        };
+        let scale = self.scale_factor();
+        geometry.clip.map(|plane| plane.map(|plane| ClipPlane::through(plane.point.scale(scale), [plane.normal.x, plane.normal.y])).unwrap_or_default())
+    }
+
     /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
     /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
     /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
@@ -5107,7 +5204,8 @@ impl Window {
                     content_mask,
                     color: color.opacity(element_opacity),
                     tile,
-                    transformation: TransformationMatrix::unit(),
+                    // Mandara patch 16.
+                    transformation: self.sprite_transformation(),
                 });
             } else {
                 self.next_frame.scene.insert_primitive(MonochromeSprite {
@@ -5117,7 +5215,8 @@ impl Window {
                     content_mask,
                     color: color.opacity(element_opacity),
                     tile,
-                    transformation: TransformationMatrix::unit(),
+                    // Mandara patch 16.
+                    transformation: self.sprite_transformation(),
                 });
             }
         }
@@ -5125,6 +5224,10 @@ impl Window {
     }
 
     fn should_use_subpixel_rendering(&self, font_id: FontId, font_size: Pixels) -> bool {
+        // Mandara patch 16: turned glyphs would fringe; they are drawn in grayscale.
+        if self.sprite_geometry.is_some_and(|geometry| geometry.rotation.0 != 0.0) {
+            return false;
+        }
         if self.platform_window.background_appearance() != WindowBackgroundAppearance::Opaque {
             return false;
         }
@@ -5200,6 +5303,9 @@ impl Window {
                 content_mask,
                 tile,
                 opacity,
+                // Mandara patch 16.
+                transformation: self.sprite_transformation(),
+                clip_planes: self.sprite_clip_planes(),
             });
         }
         Ok(())
@@ -5264,7 +5370,8 @@ impl Window {
             content_mask,
             color: color.opacity(element_opacity),
             tile,
-            transformation,
+            // Mandara patch 16: the element's own turn, then the window's.
+            transformation: self.sprite_transformation().compose(transformation),
         });
 
         Ok(())
@@ -5372,6 +5479,9 @@ impl Window {
             corner_radii,
             tile: sub_tile,
             opacity,
+            // Mandara patch 16.
+            transformation: self.sprite_transformation(),
+            clip_planes: self.sprite_clip_planes(),
         });
         Ok(())
     }

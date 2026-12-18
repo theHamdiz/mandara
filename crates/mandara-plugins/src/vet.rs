@@ -116,13 +116,15 @@ pub fn vet(dir: &Path, reserved_ids: &[&str], repo: Option<&str>) -> Result<(), 
     behaved(&mut plugin)?;
     let theme = probe_palette();
     let mut shows_something = false;
-    // Every surface, desktop widget and Studio tab, then every launcher
+    // Every surface, desktop widget, Studio tab and Studio page, then every launcher
     // provider once.
     let widgets = crate::split_widgets(m.widgets.clone()).0;
     let surfaces = [SurfaceKind::Bar, SurfaceKind::Panel, SurfaceKind::Sidebar].map(|surface| (surface, String::new(), PROBE_W_PX, PROBE_H_PX));
     let desktop = widgets.iter().map(|w| (SurfaceKind::Desktop, w.id.clone(), w.width, w.height));
-    let studio = crate::extension::split_studio_tabs(m.studio_tabs.clone()).0.into_iter().map(|tab| (SurfaceKind::Studio, tab.id, PROBE_STUDIO_W_PX, 0.0));
-    for (surface, outlet, width, height) in surfaces.into_iter().chain(desktop).chain(studio) {
+    let tabs = crate::extension::split_studio_tabs(m.studio_tabs.clone()).0;
+    let pages = crate::extension::split_studio_pages(m.studio_pages.clone(), &tabs).0.into_iter().map(|page| (SurfaceKind::Studio, page.id, PROBE_STUDIO_W_PX, 0.0));
+    let studio = tabs.into_iter().map(|tab| (SurfaceKind::Studio, tab.id, PROBE_STUDIO_W_PX, 0.0));
+    for (surface, outlet, width, height) in surfaces.into_iter().chain(desktop).chain(studio).chain(pages) {
         let desktop_text = surface == SurfaceKind::Desktop;
         let text = |s: &str| if desktop_text { s.to_string() } else { String::new() };
         let context = RenderContext { surface, outlet, instance: String::new(), width, height, numerals: text("auto"), calendar: text("gregorian"), language: String::new() };
@@ -143,7 +145,7 @@ pub fn vet(dir: &Path, reserved_ids: &[&str], repo: Option<&str>) -> Result<(), 
     Ok(())
 }
 
-/// The size extension views are probed at (a panel), and a Studio tab's width.
+/// The size extension views are probed at (a panel), and a Studio tab's or page's width.
 const PROBE_W_PX: f32 = 360.0;
 const PROBE_H_PX: f32 = 380.0;
 const PROBE_STUDIO_W_PX: f32 = 720.0;

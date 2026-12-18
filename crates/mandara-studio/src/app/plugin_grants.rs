@@ -7,6 +7,9 @@
 //!   it at once: the shell checks every request against
 //!   `[plugins.grants.<id>]` when it arrives and closes what relied on it.
 //!   Folders for `files.folders` are chosen with the desktop's own picker.
+//!   A `settings:<pointer>` permission is named by Studio's own label for
+//!   that setting where it has one (its raw path otherwise), with a line on
+//!   what such a permission can never reach.
 //! * **Links:** "Source code" and "Report an issue" open the plugin's
 //!   repository and tracker (from plugin.toml's `repository` / `support`,
 //!   its GitHub homepage, or the marketplace repository it came from).
@@ -28,6 +31,25 @@ use super::StudioView;
 use super::plugin_modal::action;
 use crate::tokens::*;
 
+/// Human words for the settings at `pointer` (`/bar/height` → "Bars ›
+/// Height"): Studio's own label for exactly that setting, how many of a
+/// page's settings sit under it, or the raw path.
+fn setting_label(pointer: &str) -> String {
+    let all = crate::registry::settings();
+    if let Some(s) = all.iter().find(|s| s.path == pointer) {
+        return format!("{} › {}", s.section.label(), tr(s.label));
+    }
+    let prefix = format!("{pointer}/");
+    let mut under = all.iter().filter(|s| s.path.starts_with(&prefix) && mandara_plugins::settings_scope::unreachable(s.path).is_none());
+    let Some(first) = under.next() else { return pointer.to_string() };
+    let (count, one_page) = under.fold((1usize, true), |(n, same), s| (n + 1, same && s.section == first.section));
+    if one_page {
+        tf("{count} settings on the {page} page", &[("count", &count), ("page", &first.section.label())])
+    } else {
+        pointer.to_string()
+    }
+}
+
 pub(super) fn needs_permissions(m: &PluginManifest, cfg: &ShellConfig) -> bool {
     let granted = cfg.plugins.granted(&m.id);
     extension::split_capabilities(&m.permissions).0.iter().any(|c| c.needs_grant() && !granted.iter().any(|g| Capability::parse(g).is_ok_and(|g| g == *c)))
@@ -48,9 +70,10 @@ impl StudioView {
         for c in asks {
             let name = c.to_string();
             let on = granted.contains(&name);
-            let what: SharedString = match c.target() {
-                Some((key, value)) => tf(c.describe(), &[(key, &value)]).into(),
-                None => tr(c.describe()).into(),
+            let what: SharedString = match (&c, c.target()) {
+                (Capability::Settings(pointer), _) => tf(c.describe(), &[("setting", &setting_label(pointer))]).into(),
+                (_, Some((key, value))) => tf(c.describe(), &[(key, &value)]).into(),
+                (_, None) => tr(c.describe()).into(),
             };
             let (id, cap) = (m.id.clone(), name.clone());
             let (key_id, key_cap) = (id.clone(), cap.clone());
@@ -95,10 +118,17 @@ impl StudioView {
                 list = list.child(self.granted_folders(m, cfg.plugins.granted_folders(&m.id), p, cx));
             }
         }
+        // What a settings permission can never reach, once for all of them.
+        if m.permissions.iter().any(|p| p.starts_with("settings:")) {
+            list = list.child(
+                div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla())
+                    .child(mandara_ui::bidi::paragraph(t("Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin."))),
+            );
+        }
         // Grants add up: what it may read, it could send where it connects.
         let has = |c: &Capability| granted.iter().any(|g| Capability::parse(g).is_ok_and(|g| g == *c));
         let reads = [Capability::MediaRead, Capability::ClipboardRead, Capability::WindowsRead, Capability::Folders, Capability::FilesRead, Capability::WallpaperRead, Capability::SystemRead, Capability::LauncherGlobal];
-        let online = granted.iter().any(|g| matches!(Capability::parse(g), Ok(Capability::Net(_))));
+        let online = granted.iter().any(|g| matches!(Capability::parse(g), Ok(Capability::Net(_) | Capability::NetImages)));
         if online && reads.iter().any(has) {
             list = list.child(
                 div()
@@ -139,6 +169,17 @@ impl StudioView {
 #[cfg(test)]
 mod permission_tests {
     use super::*;
+
+    #[test]
+    fn settings_permissions_are_named_in_studio_words() {
+        assert!(setting_label("/bar/height").contains(" › "), "{}", setting_label("/bar/height"));
+        assert!(setting_label("/style").contains("settings on the"), "{}", setting_label("/style"));
+        assert_eq!(setting_label("/no/such/setting"), "/no/such/setting");
+        let mut manifest = PluginManifest::builtin("tuner", "Tuner", "", None);
+        manifest.permissions = vec!["settings:/style".into(), "net.images".into()];
+        let config = ShellConfig::default();
+        assert!(needs_permissions(&manifest, &config), "settings and public pictures need the person's yes");
+    }
 
     #[test]
     fn installation_prompts_only_for_missing_grants_and_upgrade_keeps_existing_choices() {
