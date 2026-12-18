@@ -43,7 +43,8 @@ intensity, reduce motion), the [dock's animations](#dock) and the [window
 animation](#windows) style and speed. A shell still running from before
 Motion was a plugin (Studio updated, the shell not yet restarted) keeps
 answering the preset commands; Studio → Motion says so and offers
-**Restart shell**.
+**Restart shell**. It restarts only that shell: if another shell has
+taken its place meanwhile, Studio asks that one instead.
 
 The live preview slides a dot and brings in a row of tiles with your current
 spring and choreography, or with the preset under the pointer. **Replay**

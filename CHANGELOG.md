@@ -166,7 +166,9 @@ can switch off in Studio → Plugins without losing a setting.
   switches, the dock's animations and the window animation style and
   speed stay right on the page. A shell still running from before the
   update keeps answering the preset commands, and the page says so,
-  with Restart shell. Mandara now has 97 built-in plugins. (#333)
+  with Restart shell, which restarts only that shell: one that took its
+  place meanwhile is asked again instead. Mandara now has 97 built-in
+  plugins. (#333)
 
 
 ### Improved
