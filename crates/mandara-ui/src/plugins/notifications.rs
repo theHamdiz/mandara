@@ -168,10 +168,14 @@ pub fn send(cx: &mut App, command: NotificationCommand) {
 }
 
 /// Runs an action of the shell's own notifications (posted with
-/// `PostActions`): the shell is their app, so it answers them itself.
-fn shell_action(key: &str, cx: &mut App) {
+/// `PostActions`): the shell is their app, so it answers them itself. An
+/// Install action is answered only on notification `id` when the shell
+/// posted it ([`crate::companion_restore::install`]).
+fn shell_action(id: u32, key: &str, cx: &mut App) {
     if key == super::adhan::STOP_ACTION {
         super::adhan::stop(cx);
+    } else {
+        crate::companion_restore::install(id, key, cx);
     }
 }
 
@@ -475,7 +479,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                 .child(label.clone())
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    shell_action(&key, cx);
+                    shell_action(id, &key, cx);
                     send(cx, NotificationCommand::Invoke { id, action: key.clone() })
                 }),
         );
@@ -1002,8 +1006,9 @@ pub fn register(r: &mut PluginRegistry) {
         ID,
         CommandSpec::new_output("notifications invoke", tk("Invoke a notification action"), |a, cx| {
             let action = a.get(1).unwrap_or("default").to_string();
-            shell_action(&action, cx);
-            request(cx, NotificationCommand::Invoke { id: notification_id(a.int(0)?)?, action })
+            let id = notification_id(a.int(0)?)?;
+            shell_action(id, &action, cx);
+            request(cx, NotificationCommand::Invoke { id, action })
         })
         .arg(ArgSpec::required("id", ArgKind::Integer, tk("notification id")))
         .arg(ArgSpec::optional("action", ArgKind::String, tk("action key (default: \"default\")"))),

@@ -691,6 +691,69 @@ fn the_new_looks_set_what_they_promise() {
     }
 }
 
+/// Antoniadis Garden sets the floating pier, its serif type, olive palette,
+/// motion, launcher and toasts, and shares none of them with another look;
+/// the next look and restoring give every edge and setting back.
+#[test]
+fn antoniadis_garden_is_unlike_every_other_look_and_gives_everything_back() {
+    use crate::bar_styles::BarStyle;
+    let garden = find("antoniadis-garden").unwrap();
+    assert!(garden.floating_bar());
+    assert_eq!(LOOKS.iter().filter(|l| l.floating_bar()).count(), 1);
+    for other in LOOKS.iter().filter(|l| l.id != garden.id) {
+        let id = other.id;
+        assert_ne!(other.bar.style(), Some(BarStyle::MontazaPier), "{id}: the pier is the garden's");
+        assert_ne!(other.variant, garden.variant, "{id}: the only seed-faithful palette");
+        assert_ne!(other.display_font, garden.display_font, "{id}: the only serif face");
+        assert_ne!(other.motion, garden.motion, "{id}: the only drifting motion");
+        assert_ne!(other.toasts, garden.toasts, "{id}: the only centred toasts");
+        assert_ne!(other.launcher, garden.launcher, "{id}: the only grid launcher");
+        assert_ne!(other.clock.map(|c| c.0), garden.clock.map(|c| c.0), "{id}: the only day numeral");
+        let apart = (other.seed.2 - garden.seed.2).rem_euclid(360.0);
+        assert!(apart.min(360.0 - apart) >= 20.0, "{id}: a hue of its own ({apart}°)");
+    }
+    let mine = yours();
+    let g = garden.apply(&mine, LookOptions::default());
+    assert_eq!(g.bar().style, Some(BarStyle::MontazaPier));
+    assert!(g.bar().floating_frame && g.bar().capsule_outline);
+    assert!(g.bar().side_gap > mine.bar().side_gap);
+    assert_eq!(
+        (g.bar().layout, g.bar().position, g.theme.mode),
+        (BarLayout::MinimalEdge, BarPosition::Top, ThemeMode::Light)
+    );
+    assert_eq!(g.typography.display_font, "Amiri");
+    assert_eq!(g.notifications.position, crate::alerts::ToastPosition::TopCenter);
+    assert_eq!(g.launcher.look.layout, crate::workflow::LauncherLayout::Grid);
+    assert_ne!(g.motion, mine.motion, "the drift is on");
+    assert!(matches!(
+        g.theme.source,
+        ThemeSource::Seed { variant: SchemeVariant::Fidelity, .. }
+    ));
+    let next = find("corniche-dusk").unwrap().apply(&g, LookOptions::default());
+    assert!(next.bar().style.is_none());
+    assert!(!next.bar().floating_frame && !next.bar().capsule_outline);
+    assert_eq!(next.bar().side_gap, mine.bar().side_gap, "your side gap is back");
+    assert_eq!(next.notifications.position, mine.notifications.position);
+    assert_eq!(next.launcher.look, mine.launcher.look);
+    assert_eq!(next.motion, mine.motion);
+    // Restoring brings the exact setup back. From `yours()` every look's
+    // restore leaves `wallpaper.desktop_clock` off, so this round trip
+    // starts from the round-trip tests' kind of setup.
+    let mut plain = ShellConfig::default();
+    plain.bar_mut().side_gap = 14.0;
+    plain.typography.display_font = "Cairo".into();
+    let before = before_snapshot(&plain, "2026-12-16 08:00").expect("own setup is snapshotted");
+    let g = garden.apply(&plain, LookOptions::default());
+    assert_ne!(g.bar().side_gap, 14.0, "the pier's own gaps while it is on");
+    assert_eq!(restore(&g, &before).unwrap(), plain, "garden → restore is exact");
+    // Look to Look: the next look gives your own side gap back.
+    let next = find("corniche-dusk").unwrap().apply(&g, LookOptions::default());
+    assert_eq!(next.bar().side_gap, 14.0, "your gap after the garden, not the shipped one");
+    let again = garden.apply(&next, LookOptions::default());
+    let last = find("souk-tiles").unwrap().apply(&again, LookOptions::default());
+    assert_eq!(last.bar().side_gap, 14.0, "and again through a styled look");
+}
+
 /// Ink Rush draws everything inked and gives the ink back on leaving; its
 /// widgets are comic panels whose text stays on their plate's colour.
 #[test]

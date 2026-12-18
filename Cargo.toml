@@ -5,6 +5,9 @@ resolver = "2"
 exclude = ["plugins", "tools/mandara-delta", "vendor/xkbcommon"]
 members = [
     "crates/mandara-app",
+    "crates/mandara-agent",
+    "crates/mandara-av1",
+    "crates/mandara-boot-look",
     "crates/mandara-compositor",
     "crates/mandara-core",
     "crates/mandara-plugins",
@@ -17,6 +20,7 @@ members = [
     "crates/mandara-greeter",
     "crates/mandara-media",
     "crates/mandara-wallgen",
+    "crates/mandara-wallgen-model",
     "crates/mandara-install",
     "crates/mandara-version",
     "crates/mandara-webp",
@@ -60,8 +64,11 @@ mandara-studio = { path = "crates/mandara-studio" }
 mandara-greeter = { path = "crates/mandara-greeter" }
 # Pure-Rust video pipeline (WebM / IVF, AV1 via rav1d): wallpapers and the greeter.
 mandara-media = { path = "crates/mandara-media" }
-# Procedural wallpaper engine (styles, palettes, lossless output, AV1 loops).
-mandara-wallgen = { path = "crates/mandara-wallgen" }
+# The wallpaper generator's recipes, styles, palettes and files; its engine
+# (crates/mandara-wallgen) is the `mandara-wallgen` companion.
+mandara-wallgen-model = { path = "crates/mandara-wallgen-model" }
+# AV1 + WebM frame sink shared by the recorder and the wallpaper generator.
+mandara-av1 = { path = "crates/mandara-av1" }
 # Lossless WebP encoder (wallpapers, embedded plugin icons); no dependencies.
 mandara-webp = { path = "crates/mandara-webp" }
 mandara-install = { path = "crates/mandara-install" }

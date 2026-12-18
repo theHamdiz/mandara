@@ -143,6 +143,7 @@ pub fn reboot_to_firmware() -> Result<(), String> {
         let conn = crate::runtime::system().await.map_err(bus_error)?;
         let m = manager(&conn).await.map_err(bus_error)?;
         m.call::<_, _, ()>("SetRebootToFirmwareSetup", &(true,)).await.map_err(bus_error)?;
+        crate::vt::session_end(crate::vt::fill(), true);
         m.call::<_, _, ()>("Reboot", &(true,)).await.map_err(bus_error)
     })
     .map_err(|e| tf("Could not restart into the firmware setup: {error}", &[("error", &e)]))
@@ -166,6 +167,7 @@ pub fn reboot_to_entry(id: &str) -> Result<(), String> {
             return Err(tf("Unknown boot entry “{id}”", &[("id", &id)]));
         }
         m.call::<_, _, ()>("SetRebootToBootLoaderEntry", &(id.as_str(),)).await.map_err(bus_error)?;
+        crate::vt::session_end(crate::vt::fill(), true);
         m.call::<_, _, ()>("Reboot", &(true,)).await.map_err(bus_error)
     })
 }
@@ -176,6 +178,7 @@ pub fn soft_reboot() -> Result<(), String> {
         tracing::info!("dry run: systemctl soft-reboot");
         return Ok(());
     }
+    crate::vt::session_end(crate::vt::fill(), true);
     let status = std::process::Command::new("systemctl").arg("soft-reboot").status().map_err(|e| format!("systemctl: {e}"))?;
     if status.success() { Ok(()) } else { Err(tf("systemctl soft-reboot failed ({status})", &[("status", &status)])) }
 }

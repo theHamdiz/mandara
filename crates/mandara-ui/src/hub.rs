@@ -230,6 +230,7 @@ pub fn init_hub(cx: &mut App) -> Entity<Hub> {
     crate::wallpaper::init_theme_sync(cx);
     crate::wallpaper::init_login_share(cx);
     crate::state::init_app_theme_sync(cx);
+    crate::state::init_desktop_colors(cx);
     crate::font_sync::init_font_sync(cx);
     crate::theme_auto::init(cx);
     crate::state::init_language(cx);
@@ -293,6 +294,7 @@ pub fn init_hub(cx: &mut App) -> Entity<Hub> {
     crate::plugins::sound_themes::init(cx);
     crate::toasts::init(cx);
     crate::update_watch::init(cx);
+    crate::companion_restore::init(cx);
     crate::night_light::init(cx);
     crate::plugins::displays::init(cx);
     hub
@@ -318,13 +320,10 @@ impl PluginServices {
     pub fn wanted(registry: &mandara_plugins::PluginRegistry, cfg: &mandara_config::ShellConfig) -> Self {
         let on = |id: &str| registry.is_enabled(id, &cfg.plugins);
         let weather_id = crate::plugins::weather::ID;
-        let weather_shown = !cfg.plugin_places(weather_id).is_empty()
-            || (cfg.wallpaper.desktop_clock && cfg.wallpaper.show_date && cfg.wallpaper.show_weather)
-            || cfg.desktop.widgets.painted().any(|w| w.kind.uses_weather());
         Self {
             clipboard: on(crate::plugins::clipboard::ID),
             sampler: SAMPLER_PLUGINS.iter().any(|id| on(id)),
-            weather: cfg.weather.enabled && on(weather_id) && weather_shown,
+            weather: cfg.weather.enabled && on(weather_id) && cfg.shows_weather(),
         }
     }
 }

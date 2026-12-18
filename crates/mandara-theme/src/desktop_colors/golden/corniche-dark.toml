@@ -1,0 +1,19 @@
+version = 1
+name = "Mandara"
+
+[dark]
+background = "#0a1520"
+chrome = "#12243a"
+sidebar = "#0e1c2d"
+text = "#e4f0f4"
+text_muted = "#9aa7ae"
+border = "#56646d"
+accent = "#5fe0d4"
+accent_text = "#001311"
+error = "#fb834e"
+warning = "#e9c43f"
+success = "#00cfa7"
+terminal = [
+    "#1a2d43", "#e2805e", "#44b782", "#aba232", "#44a8e7", "#bd84d6", "#00b6b4", "#9aa7ae",
+    "#56646d", "#ffa281", "#68d7a1", "#cac256", "#75c7ff", "#dda4f7", "#2bd8d5", "#e4f0f4",
+]

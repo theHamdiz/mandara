@@ -2,7 +2,7 @@
 //! size cap, GitHub's rate-limit message (shared with the marketplace) and
 //! byte progress.
 
-use std::io::Read as _;
+use std::io::{Read as _, Write};
 use std::time::Duration;
 
 use mandara_i18n::{t, tf};
@@ -29,16 +29,22 @@ impl From<Fetch> for String {
     }
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(REQUEST_TIMEOUT)).http_status_as_error(false).build().into()
-}
-
 /// GETs `url`, reading at most `limit` bytes (more is an error) and calling
 /// `on_bytes` with the running total.
 pub fn get(url: &str, limit: u64, on_bytes: &dyn Fn(u64)) -> Result<Vec<u8>, Fetch> {
+    let mut out = Vec::new();
+    get_to(url, limit, REQUEST_TIMEOUT, &mut out, on_bytes)?;
+    Ok(out)
+}
+
+/// GETs `url` into `out` as it arrives (large downloads go to a file, never
+/// whole into memory), reading at most `limit` bytes within `timeout`.
+/// Returns the bytes written.
+pub fn get_to(url: &str, limit: u64, timeout: Duration, out: &mut dyn Write, on_bytes: &dyn Fn(u64)) -> Result<u64, Fetch> {
     crate::offline::check().map_err(Fetch::Failed)?;
     let reach = |e: &dyn std::fmt::Display| Fetch::Failed(tf("Couldn't reach GitHub: {error}", &[("error", &e)]));
-    let mut r = agent()
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(timeout)).http_status_as_error(false).build().into();
+    let mut r = agent
         .get(url)
         .header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json, application/octet-stream")
@@ -53,20 +59,20 @@ pub fn get(url: &str, limit: u64, on_bytes: &dyn Fn(u64)) -> Result<Vec<u8>, Fet
         _ => {}
     }
     let mut reader = r.body_mut().with_config().limit(limit.saturating_add(1)).reader();
-    let mut out = Vec::new();
+    let mut total = 0u64;
     let mut buf = vec![0u8; CHUNK];
     loop {
         let n = reader.read(&mut buf).map_err(|e| reach(&e))?;
         if n == 0 {
-            break;
+            return Ok(total);
         }
-        out.extend_from_slice(&buf[..n]);
-        if out.len() as u64 > limit {
+        total += n as u64;
+        if total > limit {
             return Err(Fetch::Failed(t("The download is larger than expected").to_string()));
         }
-        on_bytes(out.len() as u64);
+        out.write_all(&buf[..n]).map_err(|e| Fetch::Failed(e.to_string()))?;
+        on_bytes(total);
     }
-    Ok(out)
 }
 
 #[cfg(test)]
