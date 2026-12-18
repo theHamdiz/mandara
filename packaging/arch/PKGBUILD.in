@@ -20,15 +20,25 @@ optdepends=('xdg-desktop-portal: open links and follow the system appearance'
             'power-profiles-daemon: power profiles'
             'geoclue: location for weather and prayer times'
             'networkmanager: the Network panel'
-            'sound-theme-freedesktop: shell sounds')
+            'sound-theme-freedesktop: shell sounds'
+            'ffmpeg: play MP4 and VP9 video wallpapers (converted to AV1 once)'
+            "skwir: Mandara's Files app")
 provides=('mandara-shell' 'mandara')
 conflicts=('mandara' 'mandara-shell' 'mandara-shell-git')
 backup=('etc/pam.d/mandara-lock')
 options=('!strip' '!debug')
-source_x86_64=("$url/releases/download/v$pkgver/mandara-$pkgver-x86_64-linux-gnu.tar.gz")
-source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-gnu.tar.gz")
-sha256sums_x86_64=('@SHA_X86_64@')
-sha256sums_aarch64=('@SHA_AARCH64@')
+# The shell, then its companions (mandara-agent: the on-device AI agent;
+# mandara-wallgen: the wallpaper generator; mandara-boot-look: Boot look).
+source_x86_64=("$url/releases/download/v$pkgver/mandara-$pkgver-x86_64-linux-gnu.tar.gz"
+               "$url/releases/download/v$pkgver/mandara-agent-$pkgver-x86_64-linux-gnu.tar.gz"
+               "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-x86_64-linux-gnu.tar.gz"
+               "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-x86_64-linux-gnu.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-gnu.tar.gz"
+                "$url/releases/download/v$pkgver/mandara-agent-$pkgver-aarch64-linux-gnu.tar.gz"
+                "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-aarch64-linux-gnu.tar.gz"
+                "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-aarch64-linux-gnu.tar.gz")
+sha256sums_x86_64=('@SHA_X86_64@' '@SHA_AGENT_X86_64@' '@SHA_WALLGEN_X86_64@' '@SHA_BOOT_LOOK_X86_64@')
+sha256sums_aarch64=('@SHA_AARCH64@' '@SHA_AGENT_AARCH64@' '@SHA_WALLGEN_AARCH64@' '@SHA_BOOT_LOOK_AARCH64@')
 
 package() {
   cd "mandara-$pkgver-$CARCH-linux-gnu"
@@ -41,4 +51,9 @@ package() {
   cp -r --no-preserve=ownership share/mandara/locales "$pkgdir/usr/share/mandara/"
   install -Dm644 README.md PLUGINS.md -t "$pkgdir/usr/share/doc/$pkgname/"
   install -Dm644 LICENSE.md COPYRIGHT.md -t "$pkgdir/usr/share/licenses/$pkgname/"
+  cd "$srcdir/mandara-agent-$pkgver-$CARCH-linux-gnu"
+  install -Dm755 bin/mandara-agent "$pkgdir/usr/bin/mandara-agent"
+  install -Dm644 licenses/gemma.LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm755 "$srcdir/mandara-wallgen-$pkgver-$CARCH-linux-gnu/bin/mandara-wallgen" "$pkgdir/usr/bin/mandara-wallgen"
+  install -Dm755 "$srcdir/mandara-boot-look-$pkgver-$CARCH-linux-gnu/bin/mandara-boot-look" "$pkgdir/usr/bin/mandara-boot-look"
 }

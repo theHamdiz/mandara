@@ -217,6 +217,8 @@ pub fn run(entry: &SessionEntry, cfg: &ShellConfig, cx: &mut App) -> Result<(), 
     let own_lock_screen = cfg.general.lock_screen;
     let (label, icon) = (entry_label(&entry), kind_icon(entry.kind));
     let (done, outcome) = async_channel::bounded::<String>(1);
+    // Ending the session fades the screens to the console's colour first.
+    let cover = (before_hook(entry.kind).is_some() && !sleep::dry_run()).then(|| super::session_fade::cover(cx));
     std::thread::Builder::new()
         .name("mandara-session".into())
         .spawn(move || {
@@ -226,6 +228,9 @@ pub fn run(entry: &SessionEntry, cfg: &ShellConfig, cx: &mut App) -> Result<(), 
             if sleep::dry_run() && entry.kind != SessionEntryKind::Lock {
                 tracing::info!("dry run: session {}", entry.kind.id());
                 return;
+            }
+            if let Some(cover) = &cover {
+                cover.fade();
             }
             let result = match entry.kind {
                 // logind tells every locker, Mandara's included; when it
@@ -247,6 +252,9 @@ pub fn run(entry: &SessionEntry, cfg: &ShellConfig, cx: &mut App) -> Result<(), 
                 SessionEntryKind::BootEntry => sleep::reboot_to_entry(&entry.boot_entry),
                 SessionEntryKind::RestartShell | SessionEntryKind::Custom => Ok(()),
             };
+            if let Some(cover) = cover {
+                cover.finished(result.is_ok());
+            }
             if let Err(e) = result {
                 tracing::error!("session {}: {e}", entry.kind.id());
                 let _ = done.send_blocking(e);

@@ -86,7 +86,7 @@ fn the_readme_keeps_its_feature_lists_and_key_capabilities() {
         "all displays",
         "panel images",
         "profiles",
-        "19 bar presets",
+        "20 bar presets",
         "34 pages",
         "92 built-in plugins",
         "webassembly",
