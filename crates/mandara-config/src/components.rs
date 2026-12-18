@@ -32,10 +32,17 @@ pub enum ButtonDesign {
     Cut,
     /// Soft raised buttons that lift on hover and settle when pressed.
     Elevated,
+    /// Glossy pills: a soft sheen down the fill and a rim of light along
+    /// the top edge.
+    Glass,
+    /// A leaf: the leading top and trailing bottom corners fully round, the
+    /// other two small (mirrored right to left); the small ones round out
+    /// while you press.
+    Leaf,
 }
 
 impl ButtonDesign {
-    pub const ALL: [ButtonDesign; 5] = [ButtonDesign::Classic, ButtonDesign::Square, ButtonDesign::Expressive, ButtonDesign::Cut, ButtonDesign::Elevated];
+    pub const ALL: [ButtonDesign; 7] = [ButtonDesign::Classic, ButtonDesign::Square, ButtonDesign::Expressive, ButtonDesign::Cut, ButtonDesign::Elevated, ButtonDesign::Glass, ButtonDesign::Leaf];
 }
 
 /// Switches, check boxes and radio buttons (`style.toggle_design`).
@@ -54,10 +61,14 @@ pub enum ToggleDesign {
     Expressive,
     /// Soft and round: circular check boxes and a filled thumb.
     Round,
+    /// A slim rail under a large raised knob; soft rounded check boxes.
+    Slim,
+    /// Tiles: a rounded-rectangle track and knob, crisp check boxes.
+    Tile,
 }
 
 impl ToggleDesign {
-    pub const ALL: [ToggleDesign; 4] = [ToggleDesign::Classic, ToggleDesign::Material, ToggleDesign::Expressive, ToggleDesign::Round];
+    pub const ALL: [ToggleDesign; 6] = [ToggleDesign::Classic, ToggleDesign::Material, ToggleDesign::Expressive, ToggleDesign::Round, ToggleDesign::Slim, ToggleDesign::Tile];
 }
 
 /// Text fields and search fields (`style.input_design`).
@@ -75,10 +86,16 @@ pub enum InputDesign {
     Outlined,
     /// A fully rounded field with an accent ring while focused.
     Pill,
+    /// No box: a hairline under the text that turns accent and thicker
+    /// while focused.
+    Underline,
+    /// A soft well sunk into its surface, with an accent ring while
+    /// focused.
+    Inset,
 }
 
 impl InputDesign {
-    pub const ALL: [InputDesign; 4] = [InputDesign::Classic, InputDesign::Filled, InputDesign::Outlined, InputDesign::Pill];
+    pub const ALL: [InputDesign; 6] = [InputDesign::Classic, InputDesign::Filled, InputDesign::Outlined, InputDesign::Pill, InputDesign::Underline, InputDesign::Inset];
 }
 
 /// Chips and segmented choices (`style.chip_design`).
@@ -94,10 +111,13 @@ pub enum ChipDesign {
     /// Material 3 Expressive: separate connected buttons with small inner
     /// corners; the chosen one rounds fully.
     Connected,
+    /// Tabs: the options as plain labels over a hairline, the chosen one in
+    /// the accent with a bar under it; chips are underlined labels.
+    Tabs,
 }
 
 impl ChipDesign {
-    pub const ALL: [ChipDesign; 3] = [ChipDesign::Classic, ChipDesign::Material, ChipDesign::Connected];
+    pub const ALL: [ChipDesign; 4] = [ChipDesign::Classic, ChipDesign::Material, ChipDesign::Connected, ChipDesign::Tabs];
 }
 
 /// Progress bars and meters (`style.progress_design`).
@@ -114,10 +134,14 @@ pub enum ProgressDesign {
     Wavy,
     /// Ten rounded steps.
     Segmented,
+    /// A row of round dots that light up one after another.
+    Dots,
+    /// The fill over a hairline rail.
+    Rail,
 }
 
 impl ProgressDesign {
-    pub const ALL: [ProgressDesign; 4] = [ProgressDesign::Classic, ProgressDesign::Material, ProgressDesign::Wavy, ProgressDesign::Segmented];
+    pub const ALL: [ProgressDesign; 6] = [ProgressDesign::Classic, ProgressDesign::Material, ProgressDesign::Wavy, ProgressDesign::Segmented, ProgressDesign::Dots, ProgressDesign::Rail];
 }
 
 /// The corner family of cards and panels' inner surfaces
@@ -156,10 +180,13 @@ pub enum CardStyle {
     Raised,
     /// A flat surface with a fine outline.
     Outlined,
+    /// Sunk into its panel: a deeper fill with a soft inner shade along
+    /// the top.
+    Inset,
 }
 
 impl CardStyle {
-    pub const ALL: [CardStyle; 3] = [CardStyle::Tonal, CardStyle::Raised, CardStyle::Outlined];
+    pub const ALL: [CardStyle; 4] = [CardStyle::Tonal, CardStyle::Raised, CardStyle::Outlined, CardStyle::Inset];
 }
 
 /// A one-click set of component designs (Studio → Themes → Components).
@@ -172,6 +199,16 @@ pub enum ComponentPreset {
     Expressive,
     Minimal,
     BrutalistSoft,
+    /// Glossy pills with a rim of light, round toggles and a slim rail.
+    Glass,
+    /// Fine lines: underlined fields, tabs, a slim switch and rails.
+    Hairline,
+    /// Raised buttons over sunken fields and cards.
+    SoftTouch,
+    /// Leaf buttons, bouncy toggles, dotted meters and mixed corners.
+    Playful,
+    /// Tiles and steps: square buttons and switches, crisp corners.
+    Blocks,
 }
 
 /// The design settings a preset writes.
@@ -188,7 +225,18 @@ pub struct ComponentDesigns {
 }
 
 impl ComponentPreset {
-    pub const ALL: [ComponentPreset; 5] = [ComponentPreset::Classic, ComponentPreset::MaterialYou, ComponentPreset::Expressive, ComponentPreset::Minimal, ComponentPreset::BrutalistSoft];
+    pub const ALL: [ComponentPreset; 10] = [
+        ComponentPreset::Classic,
+        ComponentPreset::MaterialYou,
+        ComponentPreset::Expressive,
+        ComponentPreset::Minimal,
+        ComponentPreset::BrutalistSoft,
+        ComponentPreset::Glass,
+        ComponentPreset::Hairline,
+        ComponentPreset::SoftTouch,
+        ComponentPreset::Playful,
+        ComponentPreset::Blocks,
+    ];
 
     /// The designs this preset picks.
     pub const fn designs(self) -> ComponentDesigns {
@@ -242,6 +290,56 @@ impl ComponentPreset {
                 chip: ChipDesign::Connected,
                 progress: ProgressDesign::Segmented,
                 corners: SurfaceCorners::Cut,
+                card: CardStyle::Outlined,
+            },
+            P::Glass => ComponentDesigns {
+                slider: SliderDesign::Pill,
+                button: ButtonDesign::Glass,
+                toggle: ToggleDesign::Round,
+                input: InputDesign::Pill,
+                chip: ChipDesign::Classic,
+                progress: ProgressDesign::Rail,
+                corners: SurfaceCorners::Squircle,
+                card: CardStyle::Raised,
+            },
+            P::Hairline => ComponentDesigns {
+                slider: SliderDesign::Continuous,
+                button: ButtonDesign::Square,
+                toggle: ToggleDesign::Slim,
+                input: InputDesign::Underline,
+                chip: ChipDesign::Tabs,
+                progress: ProgressDesign::Rail,
+                corners: SurfaceCorners::Rounded,
+                card: CardStyle::Outlined,
+            },
+            P::SoftTouch => ComponentDesigns {
+                slider: SliderDesign::Classic,
+                button: ButtonDesign::Elevated,
+                toggle: ToggleDesign::Slim,
+                input: InputDesign::Inset,
+                chip: ChipDesign::Connected,
+                progress: ProgressDesign::Classic,
+                corners: SurfaceCorners::Rounded,
+                card: CardStyle::Inset,
+            },
+            P::Playful => ComponentDesigns {
+                slider: SliderDesign::Pill,
+                button: ButtonDesign::Leaf,
+                toggle: ToggleDesign::Expressive,
+                input: InputDesign::Pill,
+                chip: ChipDesign::Connected,
+                progress: ProgressDesign::Dots,
+                corners: SurfaceCorners::Asymmetric,
+                card: CardStyle::Tonal,
+            },
+            P::Blocks => ComponentDesigns {
+                slider: SliderDesign::Segmented,
+                button: ButtonDesign::Square,
+                toggle: ToggleDesign::Tile,
+                input: InputDesign::Filled,
+                chip: ChipDesign::Material,
+                progress: ProgressDesign::Segmented,
+                corners: SurfaceCorners::Square,
                 card: CardStyle::Outlined,
             },
         }
@@ -316,16 +414,55 @@ mod tests {
             }
             assert!(serde_json::from_value::<T>(serde_json::Value::from("zigzag")).is_err());
         }
-        check(&ButtonDesign::ALL, &["classic", "square", "expressive", "cut", "elevated"]);
-        check(&ToggleDesign::ALL, &["classic", "material", "expressive", "round"]);
-        check(&InputDesign::ALL, &["classic", "filled", "outlined", "pill"]);
-        check(&ChipDesign::ALL, &["classic", "material", "connected"]);
-        check(&ProgressDesign::ALL, &["classic", "material", "wavy", "segmented"]);
+        check(&ButtonDesign::ALL, &["classic", "square", "expressive", "cut", "elevated", "glass", "leaf"]);
+        check(&ToggleDesign::ALL, &["classic", "material", "expressive", "round", "slim", "tile"]);
+        check(&InputDesign::ALL, &["classic", "filled", "outlined", "pill", "underline", "inset"]);
+        check(&ChipDesign::ALL, &["classic", "material", "connected", "tabs"]);
+        check(&ProgressDesign::ALL, &["classic", "material", "wavy", "segmented", "dots", "rail"]);
         check(&SurfaceCorners::ALL, &["rounded", "asymmetric", "square", "squircle", "cut"]);
-        check(&CardStyle::ALL, &["tonal", "raised", "outlined"]);
+        check(&CardStyle::ALL, &["tonal", "raised", "outlined", "inset"]);
         // Each design's default is its first, classic one.
         assert_eq!((ButtonDesign::default(), ToggleDesign::default(), InputDesign::default()), (ButtonDesign::ALL[0], ToggleDesign::ALL[0], InputDesign::ALL[0]));
         assert_eq!((ChipDesign::default(), ProgressDesign::default(), SurfaceCorners::default(), CardStyle::default()), (ChipDesign::ALL[0], ProgressDesign::ALL[0], SurfaceCorners::ALL[0], CardStyle::ALL[0]));
+    }
+
+    /// How many of the eight designs two sets of designs pick differently.
+    fn differences(a: ComponentDesigns, b: ComponentDesigns) -> usize {
+        [a.slider != b.slider, a.button != b.button, a.toggle != b.toggle, a.input != b.input, a.chip != b.chip, a.progress != b.progress, a.corners != b.corners, a.card != b.card].into_iter().filter(|d| *d).count()
+    }
+
+    /// Every two presets read as different personalities, not one design
+    /// swapped. A preset differs from every other in at least three of the
+    /// eight designs: more than a third of the controls change, so at least
+    /// two components besides any one atom look different, while leaving
+    /// room for presets that share a family trait (two kinds of pill, two
+    /// kinds of outline). And Studio's preset tile pictures a preset by its
+    /// button, switch and meter, so at a glance two tiles differ in at least
+    /// two of those three.
+    #[test]
+    fn every_two_presets_differ_at_a_glance() {
+        const LEAST_DIFFERENCES: usize = 3;
+        for (i, a) in ComponentPreset::ALL.iter().enumerate() {
+            for b in &ComponentPreset::ALL[i + 1..] {
+                let (da, db) = (a.designs(), b.designs());
+                assert!(differences(da, db) >= LEAST_DIFFERENCES, "{a:?} and {b:?} differ in only {} designs", differences(da, db));
+                let pictured = [da.button != db.button, da.toggle != db.toggle, da.progress != db.progress].into_iter().filter(|d| *d).count();
+                assert!(pictured >= 2, "{a:?} and {b:?}: their preset tiles look alike");
+            }
+        }
+        // Each design picked by some preset (a new design isn't left out of
+        // every personality), except the corner families a preset can do
+        // without.
+        let all: Vec<ComponentDesigns> = ComponentPreset::ALL.iter().map(|p| p.designs()).collect();
+        assert!(ButtonDesign::ALL.iter().all(|d| all.iter().any(|p| p.button == *d)));
+        assert!(ToggleDesign::ALL.iter().all(|d| all.iter().any(|p| p.toggle == *d)));
+        assert!(InputDesign::ALL.iter().all(|d| all.iter().any(|p| p.input == *d)));
+        assert!(ChipDesign::ALL.iter().all(|d| all.iter().any(|p| p.chip == *d)));
+        assert!(ProgressDesign::ALL.iter().all(|d| all.iter().any(|p| p.progress == *d)));
+        assert!(CardStyle::ALL.iter().all(|d| all.iter().any(|p| p.card == *d)));
+        assert!(SliderDesign::ALL.iter().all(|d| all.iter().any(|p| p.slider == *d)));
+        assert_eq!(ComponentPreset::ALL.len(), 10);
+        assert_eq!(ComponentPreset::ALL[0], ComponentPreset::Classic, "Classic first: the default");
     }
 
     /// Presets are distinct, each is recognised once applied, and applying

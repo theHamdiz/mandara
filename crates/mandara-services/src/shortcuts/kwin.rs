@@ -13,7 +13,7 @@ use mandara_i18n::t;
 use mandara_theme::templates::WriteLock;
 use zbus::{Connection, Proxy, connection::Builder};
 
-use super::{Preferences, Saved, Session, Undo, transaction};
+use super::{Saved, Session, Undo, transaction};
 
 type Sequences = Vec<(Vec<i32>,)>;
 
@@ -163,6 +163,11 @@ struct Change<'a> {
     guard: transaction::DocumentGuard<'a>,
 }
 impl ServiceEditor for Change<'_> {
+    /// The last check before the backup and KWin's first change.
+    fn preflight(&self) -> Result<()> {
+        self.guard.begin()?;
+        self.owns(false)
+    }
     fn verify(&self, after: bool) -> Result<()> {
         self.guard.fresh()?;
         self.owns(after)
@@ -206,8 +211,7 @@ impl ServiceEditor for Change<'_> {
 pub(super) fn save(
     session: &Session,
     edit: &PreparedEdit,
-    initial: &Preferences,
-    preferences: &dyn Fn() -> Result<Preferences>,
+    live: transaction::Live<'_>,
     backend: &dyn transaction::Backend,
 ) -> Result<Saved> {
     keybinds::kwin_validate_settings(&edit.original)?;
@@ -225,8 +229,7 @@ pub(super) fn save(
         guard: transaction::DocumentGuard {
             session,
             destination: lock.target(),
-            initial,
-            preferences,
+            live,
             backend,
         },
     };
@@ -239,6 +242,7 @@ pub(super) fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::Preferences;
     #[test]
     fn dbus_sequences_are_structs_of_arrays_and_compare_independent_of_order_and_padding() {
         let wire: Sequences = vec![
@@ -313,9 +317,12 @@ mod tests {
                 target: session.target,
                 manage: false,
                 keybinds: Vec::new(),
+                editing: None,
             })
         };
-        let saved = super::super::save(&id, &values, &preferences).unwrap();
+        let stops = super::super::Stops::default();
+        let ticket = stops.ticket(0);
+        let saved = super::super::save(&id, &values, &ticket, &preferences).unwrap();
         let api = Api::open(&source.bindings[index]).unwrap();
         assert!(
             api.get()
@@ -326,13 +333,17 @@ mod tests {
         let edited = fs::read_to_string(&session.root).unwrap();
         assert!(edited.starts_with("# preserve the shortcut fixture\n"));
         assert!(edited.ends_with("[unrelated-fixture]\nkey=personal\\svalue\n"));
-        assert!(super::super::save(&id, &values, &preferences).is_err());
+        assert!(super::super::save(&id, &values, &ticket, &preferences).is_err());
         let undo = saved.undo.unwrap();
-        super::super::undo(&undo, &preferences).unwrap();
+        let stopped = stops.ticket(0);
+        stops.stop();
+        assert!(super::super::undo(&undo, &stopped, &preferences).is_err());
+        assert_eq!(fs::read_to_string(&session.root).unwrap(), edited, "a stopped undo changes nothing");
+        super::super::undo(&undo, &stops.ticket(0), &preferences).unwrap();
         assert_eq!(fs::read_to_string(&session.root).unwrap(), before);
         assert!(session.root.is_symlink());
         fs::write(&session.root, format!("{before}# another editor\n")).unwrap();
-        assert!(super::super::undo(&undo, &preferences).is_err());
+        assert!(super::super::undo(&undo, &stops.ticket(0), &preferences).is_err());
         assert!(
             fs::read_to_string(&session.root)
                 .unwrap()

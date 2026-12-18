@@ -500,7 +500,7 @@ mod tests {
         apply(&ShellConfig::default());
         assert_eq!(radius(10.0), 10.0);
         assert!(shadows());
-        assert_eq!(mandara_core::spring::time_scale(), 1.0);
+        assert_eq!(mandara_core::spring::time_scale(), mandara_config::MotionConfig::default().speed);
         assert_eq!(
             slider_design(),
             SliderDesign::Classic,

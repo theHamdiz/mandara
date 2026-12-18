@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Keyboard shortcuts</title>
+  <defs>
+    <linearGradient id="tile" x1="64" y1="40" x2="448" y2="496" gradientUnits="userSpaceOnUse"><stop stop-color="#42413B"/><stop offset="1" stop-color="#171A1B"/></linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(98 48) rotate(45) scale(440 354)" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rim" x1="76" y1="28" x2="446" y2="482" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".72"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".24"/></linearGradient>
+    <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
+  <g clip-path="url(#tile-clip)"><path d="M-28 324C126 476 349 518 544 274v238H-28z" fill="#FFFFFF" opacity=".045"/></g>
+  <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
+  <rect x="86" y="104" width="129" height="52" rx="26" fill="#FFD58A" fill-opacity=".12" stroke="#FFD58A" stroke-width="14"/>
+  <circle cx="126" cy="130" r="7" fill="#FFF2D5"/>
+  <circle cx="174" cy="130" r="7" fill="#FFF2D5"/>
+  <path d="M198 157l22 23" stroke="#FFD58A" stroke-width="13" stroke-linecap="round"/>
+  <rect x="141" y="174" width="230" height="210" rx="38" fill="#FFF2D5" fill-opacity=".07" stroke="#FFF2D5" stroke-width="23"/>
+  <rect x="162" y="195" width="188" height="168" rx="25" stroke="#FFF2D5" stroke-opacity=".27" stroke-width="10"/>
+  <path d="M213 320l91-91 28 28-91 91-44 16z" fill="#FFD58A" stroke="#FFD58A" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M213 320l28 28m62-119 28 28" stroke="#FFF2D5" stroke-width="8" stroke-linecap="round"/>
+</svg>

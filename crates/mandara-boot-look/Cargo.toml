@@ -1,0 +1,51 @@
+[package]
+name = "mandara-boot-look"
+description = "Mandara Shell's Boot look engine, a companion executable: bootloader detection, pinned theme downloads and safe unpacking, \"Use my image\" drawing, plans and the pkexec root side with backups and restore"
+version = "0.53.1"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "mandara-boot-look"
+path = "src/main.rs"
+
+[dependencies]
+# The light side shared with the shell: detection, plan and record types,
+# the theme catalog, the request/event protocol and the companion registry.
+mandara-services.workspace = true
+# The root-owned copy rules (`admin::RootCopy::BootLook`).
+mandara-config.workspace = true
+mandara-version.workspace = true
+mandara-i18n.workspace = true
+mandara-theme.workspace = true
+image.workspace = true
+# Draws your SVG for the splash (same resvg as GPUI; no text or system
+# fonts, nothing loaded from outside the file) and the spinner frames.
+resvg = { version = "0.46", default-features = false }
+tiny-skia.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+rustix.workspace = true
+# Unverified https imports (pinned catalog downloads go through the shared
+# theme fetcher).
+ureq.workspace = true
+# Theme archives: .tar.bz2 and .zip (gzip, xz and zstd through the shared
+# portable-app reader).
+bzip2 = "0.6"
+zip = { version = "9.4", default-features = false, features = ["deflate-flate2"] }
+tar.workspace = true
+libc.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+flate2.workspace = true
+
+[build-dependencies]
+# build.rs reads the glibc version to decide on packed relocations, as the
+# shell's does.
+libc.workspace = true
+
+[lints]
+workspace = true

@@ -477,6 +477,11 @@ fn enabled(cx: &App) -> bool {
     config(cx).read(cx).get().general.osd
 }
 
+/// Whether any keyboard light has an on-screen display.
+fn wants_leds(c: &ShellConfig) -> bool {
+    c.general.osd && (c.osd.kinds.lock_keys || c.osd.kinds.keyboard_backlight)
+}
+
 fn hold(cfg: &ShellConfig) -> Duration {
     Duration::from_millis(cfg.osd.hold_ms.max(MIN_HOLD_MS))
 }
@@ -583,7 +588,7 @@ fn surface_spec(cfg: &ShellConfig, g: Geometry, cx: &App) -> LayerSurfaceSpec {
 
 /// Installs the OSD and its automatic triggers.
 pub fn init(hub: &Entity<Hub>, cx: &mut App) {
-    let leds_enabled = Arc::new(AtomicBool::new(enabled(cx)));
+    let leds_enabled = Arc::new(AtomicBool::new(wants_leds(config(cx).read(cx).get())));
     let entity = cx.new(|_| Osd {
         event: None,
         shown_at: None,
@@ -627,7 +632,7 @@ pub fn init(hub: &Entity<Hub>, cx: &mut App) {
     let osd_entity = entity.clone();
     cx.observe(&config(cx), move |cfg, cx| {
         let c = cfg.read(cx).get();
-        let on = c.general.osd && (c.osd.kinds.lock_keys || c.osd.kinds.keyboard_backlight);
+        let on = wants_leds(c);
         let master = c.general.osd;
         let flag = osd_entity.read(cx).leds_enabled.clone();
         flag.store(on, Ordering::Relaxed);

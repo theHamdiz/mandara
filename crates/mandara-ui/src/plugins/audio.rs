@@ -395,7 +395,7 @@ fn visible_outputs<'a>(list: &'a [mandara_services::audio::Device], cx: &App) ->
 
 /// Height of the app rows at their current presence (rows fold in / out);
 /// the `host` row also carries the spectrum.
-fn apps_content_h(rows: &[(apps::AppGroup, f32)], row_h: f32, gap: f32, host: Option<&str>) -> f32 {
+fn apps_content_h(rows: &[(Rc<apps::AppGroup>, f32)], row_h: f32, gap: f32, host: Option<&str>) -> f32 {
     rows.iter().enumerate().map(|(i, (g, a))| a * (row_h + if i == 0 { 0.0 } else { gap } + if host == Some(g.key.as_str()) { OUT_VIZ_H } else { 0.0 })).sum()
 }
 
@@ -465,7 +465,7 @@ fn player_level<'a>(groups: &'a [apps::AppGroup], media: Option<&mandara_service
 /// The Apps card: one row per app playing sound, or a muted empty line;
 /// scrolls once it would push the panel past [`MAX_PANEL_H`]. Returns the
 /// card and its height.
-fn apps_card(rows: &[(apps::AppGroup, f32)], rc: &RowCx<'_>, radius: f32, max_list_h: f32, (host, bands): (Option<&str>, Option<&[f32]>), cx: &App) -> (AnyElement, f32) {
+fn apps_card(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>, radius: f32, max_list_h: f32, (host, bands): (Option<&str>, Option<&[f32]>), cx: &App) -> (AnyElement, f32) {
     let palette = rc.palette;
     let content_h = if rows.is_empty() { APPS_EMPTY_H } else { apps_content_h(rows, apps::ROW_H, APP_ROW_GAP, host) };
     let list_h = content_h.min(max_list_h.max(0.0));
@@ -557,7 +557,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, apps_ta
 }
 
 /// The sidebar's compact app rows: icon, name and percentage over a slider.
-fn sidebar_apps(rows: &[(apps::AppGroup, f32)], rc: &RowCx<'_>) -> AnyElement {
+fn sidebar_apps(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>) -> AnyElement {
     let palette = rc.palette;
     let items = rows.iter().enumerate().map(|(i, (g, a))| {
         let gap = if i == 0 { 0.0 } else { tokens::MD };
@@ -648,7 +648,7 @@ pub fn register(r: &mut PluginRegistry) {
             move |palette, window, cx| {
                 let snapshot = AppsTap::snapshot(&apps_tap, window, cx);
                 super::panel_fx::redraw_in(apps::KEEPALIVE, window, cx);
-                let playing: Vec<apps::AppGroup> = snapshot.groups.iter().filter(|g| !g.corked).take(SIDEBAR_MAX_APPS).cloned().collect();
+                let playing: smallvec::SmallVec<[&apps::AppGroup; SIDEBAR_MAX_APPS]> = snapshot.groups.iter().filter(|g| !g.corked).take(SIDEBAR_MAX_APPS).collect();
                 let app_rows = side_presence.borrow_mut().frame(&playing, window);
                 let lim = limit(cx);
                 let names = {

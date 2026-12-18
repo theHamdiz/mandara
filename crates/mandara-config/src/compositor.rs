@@ -704,15 +704,35 @@ impl MangoOverviewScrollDirection {
     }
 }
 
-/// MangoWM overview preference and optional workspace-overview visuals
-/// (Studio → Compositor → MangoWM). Every visual field is optional: `None`
-/// leaves MangoWM's own default alone. Workspace styles need MangoWM 0.19+.
+/// The largest overview gap MangoWM accepts (`overview_gap_*` and
+/// `workspace_overview_gap`); larger stored values are written clamped.
+pub const MANGO_OVERVIEW_GAP_MAX: u32 = 1000;
+/// MangoWM's own `overview_gap_inner` and `overview_gap_outer`: where
+/// Studio's override starts, so switching it on changes nothing at first.
+pub const MANGO_CLASSIC_OVERVIEW_GAPS: (u32, u32) = (5, 30);
+/// The classic overview's gaps Studio offers: wider ones leave the cards
+/// too small to read (the config itself accepts up to
+/// [`MANGO_OVERVIEW_GAP_MAX`]).
+pub const MANGO_CLASSIC_OVERVIEW_GAP_STUDIO_MAX: u32 = 200;
+
+/// MangoWM overview preference and optional overview visuals (Studio →
+/// Compositor → MangoWM). Every visual field is optional: `None` leaves
+/// MangoWM's own value alone. MangoWM has two overviews with separate
+/// settings: the classic one (`toggleoverview`, MangoWM's own default bind
+/// and hot area, and overcircle) reads `overview_gap_*`; the workspace
+/// overview (MangoWM 0.19+) reads `workspace_overview_*`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MangoOverview {
     /// Which overview the shell's Overview action (hot corner / bar middle
     /// click / `compositor overview toggle`) opens.
     pub style: MangoOverviewStyle,
+    /// `overview_gap_inner` (0–1000): gap between the classic overview's
+    /// window cards.
+    pub gap_inner: Option<u32>,
+    /// `overview_gap_outer` (0–1000): gap between the classic overview's
+    /// cards and the screen edges.
+    pub gap_outer: Option<u32>,
     /// `workspace_overview_gap` (0–1000).
     pub gap: Option<u32>,
     /// `workspace_overview_scroll_direction`.
@@ -724,10 +744,12 @@ pub struct MangoOverview {
 }
 
 impl MangoOverview {
-    /// True when no workspace-overview visual knobs are set (style alone
-    /// does not count: it only affects the dispatch, not the drop-in).
+    /// True when no overview visual knobs are set (style alone does not
+    /// count: it only affects the dispatch, not the drop-in).
     pub fn visuals_empty(&self) -> bool {
-        self.gap.is_none()
+        self.gap_inner.is_none()
+            && self.gap_outer.is_none()
+            && self.gap.is_none()
             && self.scroll_direction.is_none()
             && self.focused_dim_opacity.is_none()
             && self.unfocused_dim_opacity.is_none()
@@ -1568,14 +1590,22 @@ pub fn emit_mango(cfg: &ManagedConfig) -> Emitted {
         }
     }
     let _ = writeln!(s);
-    // Workspace-overview visuals (MangoWM 0.19+). The Overview *style* is a
-    // Mandara dispatch choice and is not written here; Config doctor drops
-    // keys an older mango rejects onto its unsupported list.
+    // Overview visuals. The Overview *style* is a Mandara dispatch choice
+    // and is not written here. The classic overview (MangoWM's own
+    // `toggleoverview` bind and hot area) reads only `overview_gap_*`; the
+    // workspace overview (MangoWM 0.19+) only `workspace_overview_*`. Config
+    // doctor drops keys an older mango rejects onto its unsupported list.
     let ov = &c.mango_overview;
     if !ov.visuals_empty() {
-        let _ = writeln!(s, "# Workspace overview (MangoWM 0.19+)");
+        let _ = writeln!(s, "# Overview (Studio → Compositor → MangoWM)");
+        if let Some(g) = ov.gap_inner {
+            let _ = writeln!(s, "overview_gap_inner={}", g.min(MANGO_OVERVIEW_GAP_MAX));
+        }
+        if let Some(g) = ov.gap_outer {
+            let _ = writeln!(s, "overview_gap_outer={}", g.min(MANGO_OVERVIEW_GAP_MAX));
+        }
         if let Some(g) = ov.gap {
-            let _ = writeln!(s, "workspace_overview_gap={}", g.min(1000));
+            let _ = writeln!(s, "workspace_overview_gap={}", g.min(MANGO_OVERVIEW_GAP_MAX));
         }
         if let Some(dir) = ov.scroll_direction {
             let _ = writeln!(s, "workspace_overview_scroll_direction={}", dir.as_str());
@@ -4785,6 +4815,7 @@ mod look_tests {
     fn mango_overview_defaults_emit_no_workspace_overview_keys() {
         let text = emit_mango(&managed(&CompositorConfig::default())).text;
         assert!(!text.contains("workspace_overview_"), "{text}");
+        assert!(!text.contains("overview_gap_"), "{text}");
         assert!(
             !toml::to_string(&CompositorConfig::default())
                 .unwrap()
@@ -4801,6 +4832,7 @@ mod look_tests {
                 scroll_direction: Some(MangoOverviewScrollDirection::Horizontal),
                 focused_dim_opacity: Some(0.0),
                 unfocused_dim_opacity: Some(0.25),
+                ..MangoOverview::default()
             },
             ..CompositorConfig::default()
         };
@@ -4819,6 +4851,60 @@ mod look_tests {
         assert!(!text.contains("enterworkspaceoverview"), "{text}");
         assert_eq!(c.mango_overview.style.workspace_mode(), Some("scroll_all"));
         assert_eq!(MangoOverviewStyle::Classic.workspace_mode(), None);
+        // The classic overview's gaps stay MangoWM's until they are set.
+        assert!(!text.contains("overview_gap_"), "{text}");
+    }
+
+    /// Issue #324: the classic overview (the default style, MangoWM's own
+    /// `toggleoverview` bind and its hot area) reads only `overview_gap_*`,
+    /// so its gaps are written whatever the style, and never as
+    /// workspace-overview keys (which it ignores).
+    #[test]
+    fn classic_overview_gaps_reach_the_drop_in() {
+        let mut c = CompositorConfig::default();
+        c.mango_overview.gap_inner = Some(24);
+        c.mango_overview.gap_outer = Some(4000);
+        assert_eq!(c.mango_overview.style, MangoOverviewStyle::Classic);
+        let text = emit_mango(&managed(&c)).text;
+        assert!(text.contains("overview_gap_inner=24\n"), "{text}");
+        assert!(text.contains("overview_gap_outer=1000\n"), "clamped to MangoWM's range: {text}");
+        assert!(!text.contains("workspace_overview_"), "{text}");
+        c.mango_overview.style = MangoOverviewStyle::WorkspaceAll;
+        assert!(emit_mango(&managed(&c)).text.contains("overview_gap_inner=24\n"));
+        // Written into config.toml only once set.
+        let saved = toml::to_string(&c).unwrap();
+        assert!(saved.contains("gap_inner = 24"), "{saved}");
+        let back: CompositorConfig = toml::from_str(&saved).unwrap();
+        assert_eq!(back.mango_overview, c.mango_overview);
+    }
+
+    /// Every overview option Mandara writes, as the Config doctor fixture
+    /// `mango/overview` holds it: `real_checkers_match_the_golden_files`
+    /// runs MangoWM's own checker on that fixture.
+    #[test]
+    fn mango_overview_block_matches_the_checked_fixture() {
+        let fixture = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/doctor/mango/overview/mandara/generated/mango.conf"),
+        )
+        .unwrap();
+        let text = emit_mango(&managed(&mango_overview_sink())).text;
+        assert!(text.contains(&fixture), "--- fixture ---\n{fixture}\n--- drop-in ---\n{text}");
+    }
+
+    pub(super) fn mango_overview_sink() -> CompositorConfig {
+        CompositorConfig {
+            mango_overview: MangoOverview {
+                style: MangoOverviewStyle::Classic,
+                gap_inner: Some(12),
+                gap_outer: Some(48),
+                gap: Some(20),
+                scroll_direction: Some(MangoOverviewScrollDirection::Horizontal),
+                focused_dim_opacity: Some(0.1),
+                unfocused_dim_opacity: Some(0.4),
+            },
+            ..CompositorConfig::default()
+        }
     }
 
     fn full_look() -> CompositorConfig {
@@ -5835,6 +5921,7 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         let mut cfg = CompositorConfig {
             border_width: Some(2),
             autostart: true,
+            mango_overview: super::look_tests::mango_overview_sink().mango_overview,
             ..Default::default()
         };
         cfg.window_rules.push(WindowRule {

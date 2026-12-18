@@ -678,6 +678,21 @@ mod tests {
     }
 
     #[test]
+    fn folders_open_in_skwir_once_it_is_the_default() {
+        let f = Fixture::new();
+        let folder = f.root().join("files");
+        f.app("sys-apps", "org.gnome.Nautilus.desktop", "nautilus --new-window %U", "inode/directory;");
+        f.app("sys-apps", "org.skwir.skwir.desktop", "skwir %f", "inode/directory;");
+        f.system("[Default Applications]\ninode/directory=org.gnome.Nautilus.desktop;\n");
+        assert_eq!(f.opens(&folder), Ok("org.gnome.Nautilus.desktop".into()), "installed alone, skwir takes nothing over");
+        crate::apps::set_default_at(&f.env.mimeapps[0], crate::apps::category("files").unwrap(), "org.skwir.skwir.desktop").unwrap();
+        let plan = plan_path(&f.env, &folder, "", |_| false).unwrap();
+        assert_eq!((plan.handler.id.as_str(), plan.handler.exec.as_str()), ("org.skwir.skwir.desktop", "skwir %f"));
+        // Its Trash is the folder, like every manager without a known address.
+        assert_eq!(trash_target(&plan.handler), TrashTarget::Folder);
+    }
+
+    #[test]
     fn trash_addresses_by_file_manager() {
         let entry = |id: &str, exec: &str| Handler { id: id.into(), name: id.into(), exec: exec.into(), terminal: false };
         for (id, exec) in [
