@@ -1680,11 +1680,22 @@ pub fn register(r: &mut PluginRegistry) {
             |a, cx| {
                 let patch: mandara_config::patch::ConfigPatch = serde_json::from_str(&a.rest(0))
                     .map_err(|e| format!("invalid preference edits: {e}"))?;
-                let next = patch
-                    .apply(&config(cx).read(cx).snapshot())
+                // A value this version can't read (a newer Studio's choice)
+                // keeps its current value; every other edit applies.
+                let applied = patch
+                    .apply_contained(&config(cx).read(cx).snapshot())
                     .map_err(|e| e.to_string())?;
-                update_config(cx, |c| *c = next);
-                Ok(json!({ "applied": true }))
+                for setting in &applied.rejected {
+                    if mandara_config::salvage::first_report(&format!("config patch\0{setting}")) {
+                        tracing::warn!("config patch: this version can't apply {setting}; it keeps its current value");
+                    }
+                }
+                update_config(cx, |c| *c = applied.config);
+                Ok(if applied.rejected.is_empty() {
+                    json!({ "applied": true })
+                } else {
+                    json!({ "applied": "partial", "rejected": applied.rejected })
+                })
             },
         )
         .arg(ArgSpec::required(
@@ -1764,7 +1775,7 @@ pub fn register(r: &mut PluginRegistry) {
         CommandSpec::new("info", mandara_i18n::tk("Shell process facts: pid, version, compositor"), |_, cx| {
             let compositor = crate::hub::hub(cx).read(cx).compositor.as_ref().map(|c| format!("{:?}", c.kind()));
             let build = mandara_core::build_info(cx);
-            Ok(json!({ "pid": std::process::id(), "version": build.version, "build": build.long, "components": build.components.iter().cloned().collect::<std::collections::BTreeMap<_, _>>(), "compositor": compositor }))
+            Ok(json!({ "pid": std::process::id(), "instance": shell_instance(), "version": build.version, "build": build.long, "components": build.components.iter().cloned().collect::<std::collections::BTreeMap<_, _>>(), "compositor": compositor }))
         })
         .example("info"),
     );
@@ -2119,9 +2130,34 @@ mod bar_style_choice_tests {
     }
 }
 
+/// This shell process's identity in `info`: new on every start, also when
+/// `restart` re-executes in place and keeps the pid (`mandara run` without
+/// the supervisor), so a client can tell a restarted shell from the old one.
+fn shell_instance() -> &'static str {
+    static INSTANCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    INSTANCE.get_or_init(|| {
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        format!("{:x}-{started:x}", std::process::id())
+    })
+}
+
 #[cfg(test)]
 mod model_job_tests {
     use super::*;
+
+    /// One identity for the life of the process, starting with its pid
+    /// (the time part is what differs after a restart in place).
+    #[test]
+    fn the_shell_instance_names_this_process_for_its_lifetime() {
+        let instance = shell_instance();
+        assert_eq!(instance, shell_instance());
+        let (pid, started) = instance.split_once('-').unwrap();
+        assert_eq!(u32::from_str_radix(pid, 16).ok(), Some(std::process::id()));
+        assert!(u128::from_str_radix(started, 16).is_ok_and(|started| started > 0));
+    }
     #[test]
     fn file_jobs_run_off_the_calling_thread_and_propagate_errors() {
         let caller = std::thread::current().id();

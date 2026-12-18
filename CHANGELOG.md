@@ -106,6 +106,28 @@ a Look of yours that changes the bar opens again.
   lock screen no longer turns into a different font where the text is
   heavier or lighter than those weights, such as a clock's big numerals:
   it now uses its own nearest weight (#339).
+Going back to an older Mandara, or updating while the shell runs, no
+longer costs you settings.
+
+### Fixed
+
+- **Settings from a newer Mandara no longer get in the way.** After going
+  back to an older version, or while a freshly updated Studio talks to a
+  shell that hasn't restarted yet, a choice the older version doesn't know
+  (a new layout, design, look or bar preset) now affects only that one
+  setting. Every other change still applies, saves keep working, and the
+  newer value stays in your config file, along with any settings the older
+  version doesn't recognise, so updating again brings it back. Studio tells
+  you when the running shell couldn't apply something yet and offers to
+  restart it, and the shell names such a setting once instead of on every
+  start. A setting inside a list whose entries share an id or name can't be
+  told apart from its neighbours: it is kept only until you change that
+  list, and the copy Mandara keeps beside the config still has it. An idle
+  behaviour or event hook with a value this version can't read is left out
+  rather than run with a default, an unreadable switch for all event hooks
+  keeps them off, and a change to an idle behaviour or hook that the
+  running shell can only partly read isn't applied at all. The log names
+  such a setting without its value. (#364)
 
 ## 0.53.1 — 2026-12-16
 

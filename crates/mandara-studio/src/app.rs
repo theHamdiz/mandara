@@ -104,6 +104,7 @@ pub(crate) mod power_page;
 mod profiles_page;
 #[cfg(test)]
 mod settings_audit;
+mod shell_declined;
 mod sounds_page;
 mod stash_edges;
 mod studio_frame;
@@ -270,6 +271,8 @@ impl StudioView {
         })
         .detach();
         cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
+        cx.observe_global::<mandara_ui::state::ShellDeclined>(|_, cx| cx.notify())
+            .detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
             .detach();
         profiles_page::track_history(cx);
@@ -2758,7 +2761,10 @@ impl StudioView {
                 ))
                 .child(label)
                 .on_click(move |_, _, cx| {
-                    if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
+                    if args == ["restart"] {
+                        // It restarts reading what it declined from the file.
+                        shell_declined::restart_shell(cx);
+                    } else if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
                         ipc.fire(args.iter().map(|a| a.to_string()).collect());
                     }
                 })
@@ -3007,6 +3013,7 @@ impl Render for StudioView {
             }
         }
         let folds_toolbar = self.fold_toolbar(&p, cx);
+        let shell_declined = shell_declined::notice(&p, cx);
         let content_bar = mandara_ui::scrollbar::keyed_state("studio-content");
         let shortcut_workspace = self.query.is_empty()
             && self.section == Section::Shortcuts
@@ -3083,6 +3090,7 @@ impl Render for StudioView {
                                 .child(e),
                         )
                     })
+                    .children(shell_declined)
                     .child(body),
             );
         // The page's overlay scroll bar (it fills the content's place).

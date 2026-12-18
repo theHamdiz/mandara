@@ -510,7 +510,9 @@ fn run_shell() -> Result<()> {
     let outputs = std::thread::Builder::new().name("mandara-outputs".into()).spawn(mandara_core::query_outputs).context("spawning the output query")?;
     let store = ConfigStore::open_default().context("opening config")?;
     tracing::info!("config: {} (allocator: {})", store.path().display(), alloc::NAME);
-    let repaired = store.repaired().cloned();
+    // Announced once: a value kept in the file is met on every start, and a
+    // setup check or Studio may have opened the file (and kept its copy) first.
+    let repaired = store.repaired().filter(|repaired| !repaired.announced()).cloned();
     alloc::start_upkeep();
     // A new Studio icon reaches installs the updater only swapped the binary of.
     let _ = std::thread::Builder::new().name("mandara-icon".into()).spawn(|| {
@@ -802,6 +804,10 @@ fn run_studio(section: Option<String>) -> Result<()> {
             let response = ipc::send(&pid_sock, &["info".to_string()]).ok().filter(|r| r.ok);
             pid_alive.store(response.is_some(), Ordering::Relaxed);
             response?.data?.get("pid")?.as_u64().map(|p| p as u32)
+        })));
+        let info_sock = shell_sock.clone();
+        cx.set_global(mandara_studio::ShellInfo(Arc::new(move || {
+            ipc::send(&info_sock, &["info".to_string()]).ok().filter(|r| r.ok)?.data
         })));
 
         let ipc_sock = shell_sock.clone();
