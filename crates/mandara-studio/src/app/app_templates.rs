@@ -360,27 +360,25 @@ impl StudioView {
         let tabs = self.template_panel_bar(panel, p, window, cx);
         let mut content = div().flex().flex_col().gap(px(SPACE_12_PX));
         let mono = mandara_ui::fonts::fonts(cx).mono.clone();
-        let focus = p.primary.hsla();
         // The page's own controls: one grouped inset, hairline between.
-        let hooks = super::grouped::row(Some("terminal"), t("Run template setup commands"))
-            .caption(t("Imported templates can run app setup commands. Check their instructions before switching them on."))
-            .wrap()
-            .trailing(
-                super::keyboard::switch_role(div().id("app-templates-hooks"), t("Run template setup commands"), cfg.integrations.app_themes.run_hooks)
-                    .cursor_pointer()
-                    .flex_none()
-                    .focusable()
-                    .tab_index(0)
-                    .focus(move |style| style.border_2().border_color(focus))
-                    .child(mandara_ui::plugins::network::switch(cfg.integrations.app_themes.run_hooks, p))
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                        update_config(cx, |config| {
-                            config.integrations.app_themes.run_hooks =
-                                !config.integrations.app_themes.run_hooks
-                        });
-                    })),
+        // The whole row is the switch: its title flips it too, one tab stop.
+        let hooks_on = cfg.integrations.app_themes.run_hooks;
+        let hooks = super::keyboard::key_target(super::keyboard::switch_role(div().id("app-templates-hooks"), t("Run template setup commands"), hooks_on), p)
+            .w_full()
+            .cursor_pointer()
+            .child(
+                super::grouped::row(Some("terminal"), t("Run template setup commands"))
+                    .caption(t("Imported templates can run app setup commands. Check their instructions before switching them on."))
+                    .wrap()
+                    .trailing(div().flex_none().child(mandara_ui::plugins::network::switch(hooks_on, p)))
+                    .render(self.stack_rows, mono.clone(), p),
             )
-            .render(self.stack_rows, mono.clone(), p);
+            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                update_config(cx, |config| {
+                    config.integrations.app_themes.run_hooks = !config.integrations.app_themes.run_hooks
+                });
+            }))
+            .into_any_element();
         content = content.child(super::grouped::group(vec![hooks, super::grouped::row(Some("palette"), t("Apply app themes now"))
             .caption(t("Theme changes use installed files without downloading again."))
             .wrap()

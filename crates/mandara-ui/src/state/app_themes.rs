@@ -125,6 +125,28 @@ pub fn export_app_themes_disabling(
     submit_inputs(inputs, true, cx)
 }
 
+/// The undos a shell that stopped before finishing them still owes, with
+/// App templates off: every applied template that is switched off is
+/// undone ([`EVERY_SWITCHED_OFF`]), nothing else is written. With the
+/// plugin on, its next export does the same.
+///
+/// [`EVERY_SWITCHED_OFF`]: mandara_services::app_themes::apply::EVERY_SWITCHED_OFF
+fn reconcile_app_themes(cx: &mut App) {
+    let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+    let undo = vec![mandara_services::app_themes::apply::EVERY_SWITCHED_OFF.to_string()];
+    let inputs = Inputs { undo_only: Some(undo), ..inputs(palette, cx) };
+    submit_inputs(inputs, true, cx).detach();
+}
+
+/// Whether App templates, off, owes the undos [`reconcile_app_themes`]
+/// does: as the shell starts (a `theme apps disable` the last one didn't
+/// finish), and when setup commands are allowed again (an undo left
+/// waiting for them). `hooks_then`: whether they were allowed when last
+/// seen off, `None` when it was on.
+fn owes_undos(startup: bool, hooks_then: Option<bool>, hooks: bool) -> bool {
+    startup || (hooks && hooks_then == Some(false))
+}
+
 /// App templates was switched off: the app-theme exports queued or under
 /// way stop writing ([`Worker::stop_exports`]); `theme apps disable` undos
 /// carry on, and what the stopped ones were to undo is undone by the
@@ -185,10 +207,11 @@ fn submit_inputs(
     if cx.try_global::<AppThemeWorker>().is_none() {
         cx.set_global(AppThemeWorker::default());
     }
-    let reply = cx
-        .global::<AppThemeWorker>()
-        .0
-        .submit(inputs, force);
+    let worker = &cx.global::<AppThemeWorker>().0;
+    // An undo reads the settings as they are when it starts: these at
+    // least, or newer ones the observer passes on.
+    worker.settings(&super::config(cx).read(cx).get().integrations.app_themes);
+    let reply = worker.submit(inputs, force);
     cx.spawn(async move |cx| {
         let report = reply.recv().await.unwrap_or_else(|_| {
             std::sync::Arc::new(mandara_services::app_themes::apply::Report {
@@ -217,10 +240,16 @@ pub fn init_app_theme_sync(cx: &mut App) {
     let mut last: Option<Inputs> = None;
     let pending: Rc<RefCell<Option<Task<()>>>> = Rc::default();
     let mut seen = Plugin::of(&super::config(cx).read(cx).get().plugins, cx);
+    let mut startup = true;
+    let mut hooks_then: Option<bool> = None;
     let on_change = Rc::new(RefCell::new(move |cx: &mut App| {
         let store = super::config(cx);
         let cfg = store.read(cx).get();
         let now = Plugin::of(&cfg.plugins, cx);
+        let startup = std::mem::replace(&mut startup, false);
+        if let Some(worker) = cx.try_global::<AppThemeWorker>() {
+            worker.0.settings(&cfg.integrations.app_themes);
+        }
         if std::mem::replace(&mut seen, now).switched_off(now) {
             // Stop what was queued or under way before the switch-off,
             // even when App templates is already back on: a fresh export
@@ -231,11 +260,17 @@ pub fn init_app_theme_sync(cx: &mut App) {
         }
         if !now.on {
             // App templates is off: write nothing more (the files already
-            // written stay), and export afresh once it is back on.
+            // written stay), and export afresh once it is back on. Only
+            // the undos of templates switched off are still owed.
             last = None;
             *pending.borrow_mut() = None;
+            let hooks = cfg.integrations.app_themes.run_hooks;
+            if owes_undos(startup, hooks_then.replace(hooks), hooks) {
+                reconcile_app_themes(cx);
+            }
             return;
         }
+        hooks_then = None;
         let engine = mandara_core::theme_entity(cx);
         let engine = engine.read(cx);
         if last.as_ref().is_some_and(|last| {
@@ -297,6 +332,19 @@ mod tests {
         assert!(!std::sync::Arc::ptr_eq(&first, &super::shown(&cache, next, mandara_i18n::Lang::Fr)), "a new status too");
         let clean = std::sync::Arc::new(Report::default());
         assert!(std::sync::Arc::ptr_eq(&clean, &super::shown(&cache, clean.clone(), mandara_i18n::Lang::Fr)), "nothing to translate: no copy");
+    }
+
+    /// Off, the undos a stopped shell or disallowed setup commands left
+    /// are done as the shell starts and when commands are allowed again,
+    /// not on every change while off, nor at a switch-off.
+    #[test]
+    fn undos_are_owed_at_startup_and_when_commands_come_back() {
+        use super::owes_undos;
+        assert!(owes_undos(true, None, false) && owes_undos(true, None, true));
+        assert!(!owes_undos(false, None, true), "a switch-off undoes what it stopped, nothing more");
+        assert!(!owes_undos(false, Some(true), true) && !owes_undos(false, Some(false), false));
+        assert!(owes_undos(false, Some(false), true), "commands allowed again");
+        assert!(!owes_undos(false, Some(true), false), "commands switched off");
     }
 
     #[test]

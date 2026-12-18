@@ -174,13 +174,25 @@ can switch off in Studio → Plugins without losing a setting.
   button grouped at the top of the page. Switched off, Mandara stops
   writing your palette into other apps, which keep the colours they
   already have: an update already waiting or under way stops before its
-  next app (a template or setup command already running finishes).
-  `mandara msg theme apps disable` still undoes the template you name,
-  and only that one, by your latest settings; a template you switched
-  back on meanwhile is left applied, and the command says so. Screen readers hear the name of every switch on
+  next app, never between one app's files (a template or setup command
+  already running finishes). `mandara msg theme apps disable` still undoes
+  the template you name, and only that one, by your settings as the undo
+  starts: a template you switched back on meanwhile is left applied, and
+  the command says so (its `enabled` now tells which), and setup commands
+  you switched off meanwhile don't run. If App templates comes back on
+  first, its export does the undo and the command reports how that went.
+  An undo the shell didn't get to finish, or one left waiting for setup
+  commands, is done when the shell next starts or when you allow commands
+  again. Repeating the command for a template already undone no longer
+  rewrites Mandara's records, and while 128 templates already wait to be
+  undone, another one is refused as busy rather than queued. Turning off
+  a built-in app theme (such as GTK) takes back its files once App
+  templates is on again. Clicking "Run template setup commands" itself
+  now flips it too. Screen readers hear the name of every switch on
   the page, and of the remaining Studio switches (Network, Bluetooth,
   Applications' autostart, the Users editor and a plugin's permission
-  switches) too. Mandara now has 98
+  switches) too, and the Locked switch on your own account no longer
+  offers an action it can't take. Mandara now has 98
   built-in plugins. (#334)
 
 

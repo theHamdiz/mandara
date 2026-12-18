@@ -7,6 +7,7 @@ use std::sync::{
 };
 
 use mandara_config::IntegrationsConfig;
+use mandara_config::app_themes::AppThemesConfig;
 use mandara_theme::templates::{AppTargets, Ledger, Targets};
 use mandara_theme::{MandaraPalette, PaletteAdjustments, ThemeSource};
 use parking_lot::Mutex;
@@ -121,6 +122,12 @@ pub fn targets(i: &IntegrationsConfig) -> (Targets, AppTargets) {
 /// cannot retain an unbounded number of reply channels.
 const MAX_WAITERS: usize = 8;
 
+/// Templates the requests waiting or under way may carry, together, before
+/// another `theme apps disable` hears the worker is busy instead of being
+/// merged: merging stays cheap, and none is dropped without a word.
+const MAX_TEMPLATES: usize = 128;
+
+const BUSY: &str = "app themes are busy; try again in a moment";
 const REPLACED: &str = "a newer app-theme request replaced this one";
 /// An export App templates' switch-off stopped (translated where it is
 /// shown, see `mandara_i18n::t`).
@@ -149,7 +156,11 @@ trait Exporter: Send + Sync + 'static {
         superseded: &dyn Fn() -> bool,
     ) -> anyhow::Result<Report>;
 }
-struct Native;
+/// The app-theme settings as they are now ([`Worker::settings`]), which an
+/// undo reads as it starts.
+type Live = Arc<Mutex<Option<Arc<AppThemesConfig>>>>;
+
+struct Native(Live);
 impl Exporter for Native {
     fn export(
         &self,
@@ -157,7 +168,7 @@ impl Exporter for Native {
         cancel: &AtomicBool,
         superseded: &dyn Fn() -> bool,
     ) -> anyhow::Result<Report> {
-        export(inputs, cancel, superseded)
+        export_with(inputs, &Locations::current()?, cancel, superseded, &|| self.0.lock().clone())
     }
 }
 
@@ -169,6 +180,7 @@ pub struct Worker {
     /// [`Worker::stop_exports`].
     stopped: Arc<AtomicU64>,
     cancel: Arc<AtomicBool>,
+    live: Live,
 }
 
 /// Whether [`Worker::stop_exports`] stopped this request: every export
@@ -186,12 +198,18 @@ fn failed(error: impl Into<String>) -> Arc<Report> {
 
 impl Default for Worker {
     fn default() -> Self {
-        Self::new(Native)
+        let live = Live::default();
+        Self::with(Native(live.clone()), live)
     }
 }
 
 impl Worker {
+    #[cfg(test)]
     fn new(exporter: impl Exporter) -> Self {
+        Self::with(exporter, Live::default())
+    }
+
+    fn with(exporter: impl Exporter, live: Live) -> Self {
         let (wake, receiver) = async_channel::bounded(1);
         let requests = Arc::new(Mutex::new(Requests::default()));
         let generation = Arc::new(AtomicU64::new(0));
@@ -279,13 +297,42 @@ impl Worker {
             generation,
             stopped: stop_mark,
             cancel,
+            live,
+        }
+    }
+
+    /// The app-theme settings are now `now`: an undo waiting or about to
+    /// start reads them, not the ones it was submitted with, so a template
+    /// switched back on, or setup commands switched off, meanwhile count.
+    /// Copied only when they changed.
+    pub fn settings(&self, now: &AppThemesConfig) {
+        let mut live = self.live.lock();
+        if live.as_deref() != Some(now) {
+            *live = Some(Arc::new(now.clone()));
         }
     }
 
     pub fn submit(&self, inputs: Inputs, force: bool) -> async_channel::Receiver<Arc<Report>> {
         let (reply, receiver) = async_channel::bounded(1);
-        self.queue(inputs, force, vec![reply]);
+        if self.full(&inputs) {
+            let _ = reply.try_send(failed(BUSY));
+        } else {
+            self.queue(inputs, force, vec![reply]);
+        }
         receiver
+    }
+
+    /// Whether the templates `inputs` names would take those waiting and
+    /// under way past [`MAX_TEMPLATES`].
+    fn full(&self, inputs: &Inputs) -> bool {
+        let carried = |inputs: &Inputs| inputs.retire.len() + inputs.undo_only.as_ref().map_or(0, Vec::len);
+        let asked = carried(inputs);
+        if asked == 0 {
+            return false;
+        }
+        let requests = self.requests.lock();
+        let held: usize = requests.pending.iter().chain(requests.active.iter()).map(|request| carried(&request.inputs)).sum();
+        held + asked > MAX_TEMPLATES
     }
 
     /// Queues `inputs` for the callers waiting on `replies` (several when a
@@ -318,7 +365,7 @@ impl Worker {
                 if request.replies.len() + replies.len() <= MAX_WAITERS {
                     request.replies.append(&mut replies);
                 } else {
-                    let busy = failed("app themes are busy; try again in a moment");
+                    let busy = failed(BUSY);
                     for reply in replies {
                         let _ = reply.try_send(busy.clone());
                     }
@@ -347,10 +394,16 @@ impl Worker {
         // This request replaces the one waiting and supersedes the one under
         // way (a stopped export already left its undo): the templates they
         // were to retire or undo are this one's to retire or undo instead.
-        let Requests { pending, active, .. } = &*requests;
-        let superseded = active.as_ref().filter(|request| !stopped(&request.inputs, request.generation, &self.stopped));
-        for request in pending.iter().chain(superseded) {
+        // Callers who asked for templates to be undone wait for this one,
+        // which undoes them; those of a plain export hear it was replaced.
+        let Requests { pending, active, .. } = &mut *requests;
+        let superseded = active.as_mut().filter(|request| !stopped(&request.inputs, request.generation, &self.stopped));
+        for request in pending.iter_mut().chain(superseded) {
             inputs.take_over(&request.inputs);
+            let carries = request.inputs.undo_only.is_some() || !request.inputs.retire.is_empty();
+            if carries && replies.len() + request.replies.len() <= MAX_WAITERS {
+                replies.append(&mut request.replies);
+            }
         }
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         if let Some(old) = requests.pending.take() {
@@ -432,34 +485,43 @@ impl Drop for Worker {
     }
 }
 
-fn export(
-    inputs: &Inputs,
-    cancel: &AtomicBool,
-    superseded: &dyn Fn() -> bool,
-) -> anyhow::Result<Report> {
-    export_at(inputs, &Locations::current()?, cancel, superseded)
-}
-
+#[cfg(test)]
 fn export_at(
     inputs: &Inputs,
     locations: &Locations,
     cancel: &AtomicBool,
     superseded: &dyn Fn() -> bool,
 ) -> anyhow::Result<Report> {
+    export_with(inputs, locations, cancel, superseded, &|| None)
+}
+
+/// Runs `inputs`; an undo goes by `latest`, the settings as they are when
+/// it starts (its own when none were given).
+fn export_with(
+    inputs: &Inputs,
+    locations: &Locations,
+    cancel: &AtomicBool,
+    superseded: &dyn Fn() -> bool,
+    latest: &dyn Fn() -> Option<Arc<AppThemesConfig>>,
+) -> anyhow::Result<Report> {
     if let Some(templates) = &inputs.undo_only {
+        let now = latest();
         // No apply ever took the lock here (it creates this folder first):
         // nothing to undo, and nothing created. Otherwise wait for an apply
         // under way (Studio's or the shell's) before reading its record, so
         // the first apply's record is never missed.
         // A template switched back on since is reported in both cases.
         if !super::file_io::present(&locations.config.join("mandara/generated"))? {
-            return Ok(apply::still_on(&inputs.integrations.app_themes, templates));
+            return Ok(apply::still_on(now.as_deref().unwrap_or(&inputs.integrations.app_themes), templates));
         }
         let _lock = locations.lock()?;
         if superseded() || cancel.load(Ordering::Acquire) {
             return Ok(Report::default());
         }
-        return apply::retire_disabled(&inputs.integrations.app_themes, templates, locations, cancel, superseded);
+        // Read again once the lock is ours: whatever changed while it
+        // waited (a template back on, setup commands off) decides.
+        let now = latest().or(now);
+        return apply::retire_disabled(now.as_deref().unwrap_or(&inputs.integrations.app_themes), templates, locations, cancel, superseded);
     }
     let generated = locations.config.join("mandara/generated");
     let ledger_path = locations.ledger();
@@ -987,8 +1049,10 @@ mod tests {
         let last = b.worker.submit(newer.clone(), true);
         b.release.send(()).unwrap();
         let _ = running.recv_blocking();
-        assert!(replaced.recv_blocking().unwrap().errors.values().any(|e| e == REPLACED));
-        assert!(last.recv_blocking().unwrap().errors.is_empty());
+        // Its callers hear how the export that retired it went.
+        let (replaced, last) = (replaced.recv_blocking().unwrap(), last.recv_blocking().unwrap());
+        assert!(last.errors.is_empty());
+        assert!(Arc::ptr_eq(&replaced, &last));
         assert_eq!(b.retires.lock().unwrap().last(), Some(&vec!["community:bat".to_owned()]));
         // Running.
         let b = blocked();
@@ -1056,6 +1120,102 @@ mod tests {
     /// With only the running export to stop (nothing newer queued), the
     /// undo still takes the setup-command permission as it is at the
     /// switch-off, not the export's own snapshot.
+    /// An undo waiting when App templates comes back on is replaced by the
+    /// export, which retires its templates: its callers hear the export's
+    /// outcome, not that it was replaced. A plain export an undo replaces
+    /// still hears so.
+    #[test]
+    fn a_replaced_undo_answers_with_the_export_that_took_its_templates() {
+        let b = blocked();
+        let running = b.worker.submit(inputs(), true);
+        b.started.recv().unwrap();
+        let waiting = b.worker.submit(undo(&["user:own"]), true);
+        let mut newer = inputs();
+        newer.font_family = "Newer".into();
+        let export = b.worker.submit(newer, false);
+        b.release.send(()).unwrap();
+        let _ = running.recv_blocking();
+        let (undone, exported) = (waiting.recv_blocking().unwrap(), export.recv_blocking().unwrap());
+        assert!(exported.errors.is_empty(), "{:?}", exported.errors);
+        assert!(Arc::ptr_eq(&undone, &exported));
+        assert_eq!(b.retires.lock().unwrap().last(), Some(&vec!["user:own".to_owned()]));
+        let b = blocked();
+        let running = b.worker.submit(inputs(), true);
+        b.started.recv().unwrap();
+        let mut plain = inputs();
+        plain.font_family = "Plain".into();
+        let plain = b.worker.submit(plain, true);
+        let undo = b.worker.submit(undo(&["user:own"]), true);
+        b.release.send(()).unwrap();
+        let _ = running.recv_blocking();
+        assert!(plain.recv_blocking().unwrap().errors.values().any(|e| e == REPLACED));
+        assert!(undo.recv_blocking().unwrap().errors.is_empty());
+    }
+
+    /// While the requests waiting and under way already carry
+    /// [`MAX_TEMPLATES`] templates, another one hears the worker is busy at
+    /// once instead of being merged; repeating one already carried costs
+    /// nothing and is still taken.
+    #[test]
+    fn templates_past_the_cap_hear_busy_and_none_is_dropped_quietly() {
+        let b = blocked();
+        let running = b.worker.submit(inputs(), true);
+        b.started.recv().unwrap();
+        let names: Vec<String> = (0..MAX_TEMPLATES).map(|n| format!("user:t{n}")).collect();
+        let first = b.worker.submit(Inputs { undo_only: Some(names.clone()), ..inputs() }, true);
+        let over = b.worker.submit(undo(&["user:more"]), true);
+        assert_eq!(over.try_recv().expect("answered at once").errors.get("export").map(String::as_str), Some(BUSY));
+        assert!(!b.worker.full(&inputs()), "an export carrying no template is never refused");
+        b.release.send(()).unwrap();
+        let _ = running.recv_blocking();
+        assert!(first.recv_blocking().unwrap().errors.is_empty());
+        assert_eq!(b.undos.lock().unwrap().last(), Some(&Some(names)));
+        // Room again once they ran.
+        assert!(b.worker.submit(undo(&["user:more"]), true).recv_blocking().unwrap().errors.is_empty());
+    }
+
+    /// An undo goes by the settings as they are when it starts, read again
+    /// once the lock is its own: a template switched back on meanwhile
+    /// stays, and its caller hears so. The settings are copied only when
+    /// they change.
+    #[test]
+    fn an_undo_goes_by_the_settings_when_it_starts() {
+        use mandara_theme::templates::custom::{Paths, Template};
+        let root = tempfile::tempdir().unwrap();
+        let locations = locations(root.path());
+        let own = Template { enabled: true, content: Some("themed".into()), output_path: Paths::One(locations.home.join("own.css")), ..Default::default() };
+        let mut on = AppThemesConfig::default();
+        on.user.insert("own".into(), own.clone());
+        let cancel = AtomicBool::new(false);
+        assert!(apply::sync(&on, &apply::tests::theme(), &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        let mut off = on.clone();
+        off.user.get_mut("own").unwrap().enabled = false;
+        let mut asked = undo(&["user:own"]);
+        asked.integrations.app_themes = off.clone();
+        // Switched back on before it started, where nothing was ever applied.
+        let bare = tempfile::tempdir().unwrap();
+        let report = export_with(&asked, &super::tests::locations(bare.path()), &cancel, &|| false, &|| Some(Arc::new(on.clone()))).unwrap();
+        assert_eq!(report.errors.get("user:own").map(String::as_str), Some(apply::STILL_ON));
+        // Switched back on while it waited for the lock.
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        let fresh = Arc::new(on.clone());
+        let latest = || (reads.fetch_add(1, Ordering::SeqCst) > 0).then(|| fresh.clone());
+        let report = export_with(&asked, &locations, &cancel, &|| false, &latest).unwrap();
+        assert_eq!(report.errors.get("user:own").map(String::as_str), Some(apply::STILL_ON));
+        assert_eq!(std::fs::read_to_string(locations.home.join("own.css")).unwrap(), "themed", "left applied");
+        // Still off: undone.
+        let report = export_with(&asked, &locations, &cancel, &|| false, &|| Some(Arc::new(off.clone()))).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert!(!locations.home.join("own.css").exists());
+        let worker = Worker::default();
+        worker.settings(&on);
+        let first = worker.live.lock().clone().unwrap();
+        worker.settings(&on);
+        assert!(Arc::ptr_eq(&first, &worker.live.lock().clone().unwrap()), "unchanged: not copied");
+        worker.settings(&off);
+        assert_eq!(worker.live.lock().as_deref(), Some(&off));
+    }
+
     #[test]
     fn a_switch_off_undo_never_runs_setup_commands_turned_off_since() {
         let b = blocked();

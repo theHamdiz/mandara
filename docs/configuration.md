@@ -75,7 +75,10 @@ first), and records what it did in
 `~/.config/mandara/generated/app-themes.toml`. Switched off, it takes back
 exactly that: the line or block goes, files it created go if you didn't edit
 them, replaced files come back from their backup, and Kvantum's link and
-selection are undone. `mandara msg config get <pointer>` and
+selection are undone. Writing and taking back belong to the **App
+templates** plugin: switched off while that plugin is off, an app keeps its
+files until App templates is back on, and its first update then takes them
+back (and updates the apps still on). `mandara msg config get <pointer>` and
 `mandara msg config set <pointer> <value>` reach the same keys as JSON
 pointers (for example `/plugins/settings/resources/refresh_ms`).
 

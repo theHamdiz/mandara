@@ -155,7 +155,9 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                 let template = qualified.clone();
                 let task = cx.spawn(async move |cx| {
                     let report = cx.update(|cx| crate::state::export_app_themes_disabling(template, cx)).await;
-                    Ok(json!({"id":qualified,"enabled":false,"result":report}))
+                    // As it is now: switched back on meanwhile, it stayed.
+                    let enabled = cx.update(|cx| mandara_services::app_themes::apply::switched_on(&config(cx).read(cx).get().integrations.app_themes, &qualified));
+                    Ok(json!({"id":qualified,"enabled":enabled,"result":report}))
                 });
                 Ok(pending(task, cx))
             },

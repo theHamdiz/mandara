@@ -322,11 +322,9 @@ pub fn retire_disabled(
     if !super::file_io::present(&locations.applied())? {
         return Ok(report);
     }
-    let mut post_hooks = super::post_hooks::Hooks::new(cancel);
-    let mut ledger = Ledger::read(&locations.ledger())?;
     let mut applied = read_applied(locations)?;
     let enabled = enabled_packages(config);
-    let retired = applied
+    let retired: Vec<String> = applied
         .entries
         .keys()
         .filter(|id| {
@@ -337,6 +335,12 @@ pub fn retire_disabled(
         })
         .cloned()
         .collect();
+    // Nothing of these is applied any more: the records stay untouched.
+    if retired.is_empty() {
+        return Ok(report);
+    }
+    let mut post_hooks = super::post_hooks::Hooks::new(cancel);
+    let mut ledger = Ledger::read(&locations.ledger())?;
     ApplyContext {
         locations,
         hooks: config.run_hooks,
@@ -372,17 +376,26 @@ pub fn still_on(config: &AppThemesConfig, templates: &[String]) -> Report {
 }
 
 /// Whether template `template` (`source:app`) is switched on in `config`.
-fn switched_on(config: &AppThemesConfig, template: &str) -> bool {
+pub fn switched_on(config: &AppThemesConfig, template: &str) -> bool {
     match template.split_once(':') {
         Some(("user", app)) => config.user.get(app).is_some_and(|entry| entry.enabled),
         _ => config.enabled.iter().any(|enabled| enabled == template),
     }
 }
 
+/// Names, for [`retire_disabled`], every applied template that is switched
+/// off: the undos a shell that stopped before finishing them (or one left
+/// waiting while setup commands were off) still owes. Never a template id,
+/// which is always `source:app`.
+pub const EVERY_SWITCHED_OFF: &str = "*";
+
 /// Whether `template` (`source:app`) names the applied entry `package/entry`:
 /// one of your own templates is its own entry, a catalog template owns
-/// every entry of its package.
+/// every entry of its package, and [`EVERY_SWITCHED_OFF`] names them all.
 fn names(template: &str, package: &str, entry: &str) -> bool {
+    if template == EVERY_SWITCHED_OFF {
+        return true;
+    }
     match template.split_once(':') {
         Some(("user", app)) => package == "user" && entry == app,
         _ => package == template,
@@ -697,7 +710,7 @@ impl ApplyContext<'_, '_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use mandara_theme::templates::custom::Paths;
 
@@ -710,7 +723,7 @@ mod tests {
             state: root.join("state"),
         }
     }
-    fn theme() -> Theme {
+    pub(in crate::app_themes) fn theme() -> Theme {
         Theme {
             palette: mandara_theme::engine::default_palette(true),
             other: mandara_theme::engine::default_palette(false),
@@ -767,6 +780,22 @@ mod tests {
         // Its own name undoes the waiting one.
         assert!(retire_disabled(&config, &["user:stale".into()], &locations, &cancel, &|| false).unwrap().errors.is_empty());
         assert_eq!(std::fs::read_to_string(&stale).unwrap(), "also mine");
+        // Naming one already undone, while another stays applied, rewrites
+        // no record: a full disk can't fail an undo with nothing to undo.
+        use std::os::unix::fs::MetadataExt as _;
+        let inodes = || [locations.applied(), locations.ledger()].map(|file| std::fs::metadata(file).map(|m| m.ino()).ok());
+        let before = inodes();
+        assert!(before[0].is_some());
+        assert!(retire_disabled(&config, &["user:off".into()], &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(inodes(), before, "the records are left as they are");
+        // Every switched-off template owed an undo: none left, and one still
+        // on keeps its files.
+        let every = [EVERY_SWITCHED_OFF.to_string()];
+        assert!(retire_disabled(&config, &every, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(inodes(), before);
+        config.user.get_mut("kept").unwrap().enabled = false;
+        assert!(retire_disabled(&config, &every, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert!(!kept.exists() && read_applied(&locations).unwrap().entries.is_empty(), "owed, so undone");
         // Nothing applied: nothing to do.
         let empty = tempfile::tempdir().unwrap();
         assert!(retire_disabled(&config, &["user:off".into()], &super::tests::locations(empty.path()), &cancel, &|| false).unwrap().files.is_empty());
@@ -781,6 +810,8 @@ mod tests {
         assert!(!names("community:bat", "community:rofi", "bat"));
         assert!(!names("community:bat", "user", "bat"));
         assert!(!names("user:bat", "community:bat", "bat"));
+        assert!(names(EVERY_SWITCHED_OFF, "community:bat", "bat") && names(EVERY_SWITCHED_OFF, "user", "bat"));
+        assert!(!switched_on(&AppThemesConfig::default(), EVERY_SWITCHED_OFF), "never a template of its own");
     }
 
     #[test]

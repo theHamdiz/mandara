@@ -1262,13 +1262,14 @@ impl UsersPage {
             .child(row(
                 t("Locked"),
                 if me { t("You can't lock the account you're signed in with.") } else { t("A locked account can't sign in until it's unlocked.") },
-                switch("edit-locked", t("Locked"), user.locked, !me, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if me {
-                        return;
-                    }
-                    let on = this.user(uid).is_some_and(|u| u.locked);
-                    this.change(uid, UserChange::Locked(!on), cx);
-                })),
+                // Your own account can't be locked: no click, so nothing
+                // offers an action that does nothing.
+                switch("edit-locked", t("Locked"), user.locked, !me, p).when(!me, |el| {
+                    el.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        let on = this.user(uid).is_some_and(|u| u.locked);
+                        this.change(uid, UserChange::Locked(!on), cx);
+                    }))
+                }),
                 p,
             ));
 

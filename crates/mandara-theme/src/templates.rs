@@ -743,8 +743,16 @@ pub fn sync_checked(p: &MandaraPalette, targets: Targets, cache_dir: &Path, conf
     out
 }
 
-/// An app theme file Mandara owns: on?, app, path and its renderer.
-type OwnedTheme<'a> = (bool, &'a str, PathBuf, fn(&MandaraPalette) -> String);
+/// Where an app theme file goes: Mandara's cache (a file the app
+/// `include`s or `import`s), or a file Mandara owns through the ledger.
+enum AppFile {
+    Cache(&'static str),
+    Owned(PathBuf),
+}
+
+/// One app theme file: on?, app, where it goes and its renderer. An app's
+/// files are listed together.
+type AppTheme = (bool, &'static str, AppFile, fn(&MandaraPalette) -> String);
 
 /// Writes the additional app themes. Outside `cache_dir` only files Mandara
 /// owns are written, through `ledger`: each app's own themes folder
@@ -761,49 +769,47 @@ pub fn sync_apps(p: &MandaraPalette, targets: AppTargets, cache_dir: &Path, conf
 
 /// Returns failures alongside completed writes so a partial update can be
 /// retried. Like [`sync_checked`], each app starts only while `stopped`
-/// says no.
+/// says no, and then writes all its files (Kitty's cached and installed
+/// copies, Spicetify's `color.ini` and `user.css`, Firefox's two files), so
+/// a stop never leaves an app with two palettes.
 pub fn sync_apps_checked(p: &MandaraPalette, targets: AppTargets, cache_dir: &Path, config_dir: &Path, data_dir: &Path, ledger: &mut Ledger, stopped: &dyn Fn() -> bool) -> SyncReport {
+    use AppFile::{Cache, Owned};
     let mut out = SyncReport::default();
-    let cached: [(bool, &str, fn(&MandaraPalette) -> String); 5] = [
-        (targets.kitty, "kitty.conf", kitty),
-        (targets.foot, "foot.ini", foot),
-        (targets.alacritty, "alacritty.toml", alacritty),
-        (targets.firefox, "firefox/colors.json", |p| pywal_json(p, "")),
-        (targets.firefox, "firefox/userChrome.css", firefox_userchrome),
+    let files: [AppTheme; 16] = [
+        (targets.kitty, "kitty", Cache("kitty.conf"), kitty),
+        (targets.kitty, "kitty", Owned(config_dir.join("kitty/themes/mandara.conf")), kitty),
+        (targets.foot, "foot", Cache("foot.ini"), foot),
+        (targets.alacritty, "alacritty", Cache("alacritty.toml"), alacritty),
+        (targets.firefox, "firefox", Cache("firefox/colors.json"), |p| pywal_json(p, "")),
+        (targets.firefox, "firefox", Cache("firefox/userChrome.css"), firefox_userchrome),
+        (targets.cava, "cava", Owned(config_dir.join("cava/themes/mandara")), cava),
+        (targets.tmux, "tmux", Owned(config_dir.join("tmux/mandara.conf")), tmux),
+        (targets.zellij, "zellij", Owned(config_dir.join("zellij/themes/mandara.kdl")), zellij),
+        (targets.spicetify, "spicetify", Owned(config_dir.join("spicetify/Themes/Mandara/color.ini")), spicetify),
+        (targets.spicetify, "spicetify", Owned(config_dir.join("spicetify/Themes/Mandara/user.css")), spicetify_css),
+        (targets.wezterm, "wezterm", Owned(config_dir.join("wezterm/colors/mandara.toml")), wezterm),
+        (targets.helix, "helix", Owned(config_dir.join("helix/themes/mandara.toml")), helix),
+        (targets.neovim, "neovim", Owned(config_dir.join("nvim/colors/mandara.lua")), neovim),
+        (targets.vesktop, "vesktop", Owned(config_dir.join("vesktop/themes/mandara.theme.css")), vesktop),
+        (targets.kde, "kde", Owned(data_dir.join("color-schemes/Mandara.colors")), kde),
     ];
-    for (on, file, render) in cached {
-        if stopped() {
-            out.errors.extend(ledger.take_errors());
-            return out;
+    let mut current = "";
+    for (on, app, file, render) in files {
+        // Checked as each app starts, never between its own files.
+        if app != current {
+            if stopped() {
+                break;
+            }
+            current = app;
         }
-        if on {
-            put(&mut out, cache_dir.join(file), &render(p));
-        }
-    }
-    let owned: [OwnedTheme; 11] = [
-        (targets.cava, "cava", config_dir.join("cava/themes/mandara"), cava),
-        (targets.tmux, "tmux", config_dir.join("tmux/mandara.conf"), tmux),
-        (targets.zellij, "zellij", config_dir.join("zellij/themes/mandara.kdl"), zellij),
-        (targets.spicetify, "spicetify", config_dir.join("spicetify/Themes/Mandara/color.ini"), spicetify),
-        (targets.spicetify, "spicetify", config_dir.join("spicetify/Themes/Mandara/user.css"), spicetify_css),
-        (targets.kitty, "kitty", config_dir.join("kitty/themes/mandara.conf"), kitty),
-        (targets.wezterm, "wezterm", config_dir.join("wezterm/colors/mandara.toml"), wezterm),
-        (targets.helix, "helix", config_dir.join("helix/themes/mandara.toml"), helix),
-        (targets.neovim, "neovim", config_dir.join("nvim/colors/mandara.lua"), neovim),
-        (targets.vesktop, "vesktop", config_dir.join("vesktop/themes/mandara.theme.css"), vesktop),
-        (targets.kde, "kde", data_dir.join("color-schemes/Mandara.colors"), kde),
-    ];
-    for (on, app, path, render) in owned {
-        if stopped() {
-            break;
-        }
-        if !on {
-            out.errors.extend(ledger.take_back_checked(app).errors);
-            continue;
-        }
-        match ledger.put_file(app, &path, &render(p)) {
-            Ok(()) => out.files.push(path),
-            Err(err) => out.failed(&path, err),
+        match file {
+            Cache(file) if on => put(&mut out, cache_dir.join(file), &render(p)),
+            Cache(_) => {}
+            Owned(_) if !on => out.errors.extend(ledger.take_back_checked(app).errors),
+            Owned(path) => match ledger.put_file(app, &path, &render(p)) {
+                Ok(()) => out.files.push(path),
+                Err(err) => out.failed(&path, err),
+            },
         }
     }
     out.errors.extend(ledger.take_errors());
@@ -919,12 +925,25 @@ mod tests {
         let out = sync_checked(&palette(), targets, &cache, &config, &mut ledger, &|| ghostty_theme.exists());
         assert_eq!(out.files, std::slice::from_ref(&ghostty_theme), "Ghostty finished");
         assert!(!config.join("zed/themes/mandara.json").exists(), "Zed never started");
-        // The other apps' pass the same way: kitty's cached copy, then nothing.
+        // The other apps' pass the same way: all of Kitty (its cached and
+        // installed copies), then nothing.
         let kitty = cache.join("kitty.conf");
+        let installed = config.join("kitty/themes/mandara.conf");
         let apps = AppTargets { kitty: true, helix: true, ..Default::default() };
         let out = sync_apps_checked(&palette(), apps, &cache, &config, &data, &mut ledger, &|| kitty.exists());
-        assert_eq!(out.files, std::slice::from_ref(&kitty));
-        assert!(!config.join("helix/themes/mandara.toml").exists() && !config.join("kitty/themes/mandara.conf").exists());
+        assert_eq!(out.files, [kitty.clone(), installed.clone()]);
+        assert!(installed.exists() && !config.join("helix/themes/mandara.toml").exists());
+        // Spicetify's two files, and Firefox's, are never split either.
+        let color = config.join("spicetify/Themes/Mandara/color.ini");
+        let apps = AppTargets { spicetify: true, helix: true, ..Default::default() };
+        let out = sync_apps_checked(&palette(), apps, &cache, &config, &data, &mut ledger, &|| color.exists());
+        assert_eq!(out.files, [color.clone(), config.join("spicetify/Themes/Mandara/user.css")]);
+        assert!(!config.join("helix/themes/mandara.toml").exists());
+        let colors = cache.join("firefox/colors.json");
+        let apps = AppTargets { firefox: true, helix: true, ..Default::default() };
+        let out = sync_apps_checked(&palette(), apps, &cache, &config, &data, &mut ledger, &|| colors.exists());
+        assert_eq!(out.files, [colors.clone(), cache.join("firefox/userChrome.css")]);
+        assert!(!config.join("helix/themes/mandara.toml").exists());
         // And among the apps' own theme folders: cava, then not Helix.
         let cava = config.join("cava/themes/mandara");
         let apps = AppTargets { cava: true, helix: true, ..Default::default() };
