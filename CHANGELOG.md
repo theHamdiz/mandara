@@ -6,9 +6,23 @@ About → What's new shows it too.
 
 ## Unreleased
 
-skwir, a fast file manager, now installs with Mandara as your Files app,
-stays up to date from Studio → About, and wears your colors, light or dark,
-like other apps that draw their own controls.
+Apps that draw their own controls, such as skwir, now wear your colors,
+light or dark, and follow every change.
+
+### New
+
+- **Your colors in apps that draw their own controls.** The shell now
+  writes its palette to `desktop-colors.toml` in your session's runtime
+  folder, so apps such as skwir wear your theme, light or dark, and follow
+  every change. Text stays readable, the file disappears when Mandara
+  stops or you log out, and you can switch it off in Studio → Templates →
+  Mandara apps → Desktop colors or with
+  `mandara msg theme desktop-colors off`. For #397.
+
+## 0.55.0 — 2026-12-18
+
+skwir, a fast file manager, now installs with Mandara as your Files app and
+stays up to date from Studio → About.
 
 ### New
 
@@ -19,14 +33,6 @@ like other apps that draw their own controls.
   Mandara uses what you have and leaves updates to your package manager.
   Don't want it? Skip it with `--no-skwir` or switch it off in Studio →
   About. For #398.
-
-- **Your colors in apps that draw their own controls.** The shell now
-  writes its palette to `desktop-colors.toml` in your session's runtime
-  folder, so apps such as skwir wear your theme, light or dark, and follow
-  every change. Text stays readable, the file disappears when Mandara
-  stops or you log out, and you can switch it off in Studio → Templates →
-  Mandara apps → Desktop colors or with
-  `mandara msg theme desktop-colors off`. For #397.
 
 ## 0.54.0 — 2026-12-18
 
