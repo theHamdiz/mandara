@@ -555,6 +555,17 @@ fn read_journal(text: &str, dir: &Path) -> Option<Vec<Journaled>> {
         .collect()
 }
 
+/// The journal at `path`, read from the very file opened without waiting
+/// on it ([`open_regular`]): anything but a regular file there (a FIFO
+/// with no writer would never answer) is an error, never read, and the
+/// undo stops with the journal left for whoever put it there.
+fn read_journal_file(path: &Path) -> std::io::Result<String> {
+    use std::io::Read as _;
+    let mut text = String::new();
+    open_regular(path)?.read_to_string(&mut text)?;
+    Ok(text)
+}
+
 /// Whether a switch whose first destination is `first` was stopped
 /// halfway: its journal is still there.
 pub fn interrupted(first: &Path) -> bool {
@@ -564,7 +575,7 @@ pub fn interrupted(first: &Path) -> bool {
 /// The copies a switch stopped halfway beside `first` kept of the files it
 /// replaced (what its undo would put back), as its journal names them.
 pub fn kept_copies(first: &Path) -> Vec<PathBuf> {
-    let Ok(text) = std::fs::read_to_string(journal_path(first)) else { return Vec::new() };
+    let Ok(text) = read_journal_file(&journal_path(first)) else { return Vec::new() };
     read_journal(&text, parent(first)).unwrap_or_default().into_iter().filter_map(|e| e.kept).collect()
 }
 
@@ -591,7 +602,7 @@ pub fn kept_copies(first: &Path) -> Vec<PathBuf> {
 /// left alone: only the very copy the switch kept is ever removed.
 pub fn undo_interrupted(first: &Path) -> std::io::Result<Undo> {
     let journal = journal_path(first);
-    let text = match std::fs::read_to_string(&journal) {
+    let text = match read_journal_file(&journal) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Undo::default()),
         Err(e) => return Err(std::io::Error::new(e.kind(), format!("{}: {e}", journal.display()))),
@@ -1292,11 +1303,42 @@ mod tests {
             let _ = tx.send(install_binaries(&[(&from, &to)]).map_err(|e| e.error.to_string()));
         });
         let result = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| {
-            drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+            use std::os::unix::fs::OpenOptionsExt as _;
+            drop(std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&fifo));
             panic!("the install waited on the FIFO");
         });
         assert!(result.unwrap_err().contains("isn't a regular file"));
         assert_eq!(std::fs::read(bin.join("mandara-agent")).unwrap(), b"agent 1");
+    }
+
+    /// A recovery journal that isn't a regular file (a FIFO with no
+    /// writer) is never read: listing its kept copies finds none, and the
+    /// undo stops with an error at once, the FIFO left as it is.
+    #[test]
+    fn a_fifo_journal_is_never_waited_on() {
+        use std::os::unix::fs::FileTypeExt as _;
+        let (_dir, bin, _src) = pair_fixture();
+        let shell = bin.join("mandara");
+        let journal = journal_path(&shell);
+        let c = std::ffi::CString::new(journal.as_os_str().as_encoded_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert!(interrupted(&shell));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let first = shell.clone();
+        std::thread::spawn(move || {
+            let kept = kept_copies(&first);
+            let _ = tx.send((kept, undo_interrupted(&first).map_err(|e| e.to_string())));
+        });
+        let (kept, undo) = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| {
+            // Lets a waiting open go (it then reads nothing) before failing.
+            use std::os::unix::fs::OpenOptionsExt as _;
+            drop(std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&journal));
+            panic!("the journal FIFO was waited on");
+        });
+        assert!(kept.is_empty());
+        assert!(undo.unwrap_err().contains("isn't a regular file"));
+        assert!(journal.symlink_metadata().unwrap().file_type().is_fifo(), "left as it is");
+        assert_eq!((std::fs::read(&shell).unwrap(), std::fs::read(bin.join("mandara-agent")).unwrap()), (b"shell 1".to_vec(), b"agent 1".to_vec()));
     }
 
     /// An entry that took the place of a staged file the switch never
@@ -1332,7 +1374,8 @@ mod tests {
             let _ = tx.send(keep_with(&path, false).map(|_| ()).map_err(|e| e.to_string()));
         });
         let result = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| {
-            drop(std::fs::OpenOptions::new().write(true).open(&fifo));
+            use std::os::unix::fs::OpenOptionsExt as _;
+            drop(std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&fifo));
             panic!("keeping the FIFO waited on it");
         });
         assert!(result.unwrap_err().contains("isn't a regular file"));

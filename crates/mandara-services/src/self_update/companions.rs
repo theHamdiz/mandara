@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use mandara_delta::{MANIFEST_FILE, Manifest, Target};
 use mandara_i18n::{t, tf, tr};
 pub(crate) use mandara_version::companions::identity;
-use mandara_version::companions::{Backup, Handshake, LOCK_TIMEOUT, LockError, Malformed, ShellLock, backup_of, drop_backup, pair, pair_path};
+use mandara_version::companions::{Backup, COMPANION_SUBCOMMAND, Handshake, LOCK_TIMEOUT, LockError, Malformed, ShellLock, backup_of, drop_backup, install_command, pair, pair_path};
 pub use mandara_version::companions::{AGENT, ALL, Companion, INFO_FLAG, find};
 use serde::{Deserialize, Serialize};
 
@@ -614,11 +614,15 @@ fn remove_at(path: &Path) -> Result<(), String> {
 pub struct CompanionUpdate {
     pub id: &'static str,
     pub title: &'static str,
-    /// Why it wasn't updated (it keeps its previous version).
+    /// Why this update couldn't update it. What is installed now isn't
+    /// known for certain: another update may have changed it meanwhile.
     pub error: Option<String>,
     /// Updated, but its folder couldn't be saved to disk for certain
     /// (translated; installing it again saves it).
     pub incomplete: Option<String>,
+    /// The command that installs it again beside the shell that was
+    /// updated ([`mandara_version::companions::install_command`]).
+    pub command: String,
 }
 
 /// After the shell at `exe` was replaced by `info`'s version: updates every
@@ -657,7 +661,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
                     install::Replaced::Done => None,
                     install::Replaced::NotSynced(why) => Some(why),
                 };
-                out.push(CompanionUpdate { id: companion.id, title: companion.title, error: None, incomplete });
+                out.push(CompanionUpdate { id: companion.id, title: companion.title, error: None, incomplete, command: install_command(exe, companion.id) });
             }
             Err(e) => {
                 tracing::warn!("{} wasn't updated: {e}", companion.binary);
@@ -666,7 +670,7 @@ pub(crate) fn update_installed(info: &super::UpdateInfo, exe: &Path, shell: Opti
                     Some(Err(kept)) => format!("{e}; {kept}"),
                     _ => e,
                 };
-                out.push(CompanionUpdate { id: companion.id, title: companion.title, error: Some(e), incomplete: None });
+                out.push(CompanionUpdate { id: companion.id, title: companion.title, error: Some(e), incomplete: None, command: install_command(exe, companion.id) });
             }
         }
     }
@@ -814,30 +818,66 @@ fn drop_stale_backup(companion: &Companion, exe: &Path, shell: &str, path: &Path
 /// stops here, with the shell's copy still in place, so running the
 /// rollback again finishes it. Companions whose copy belongs elsewhere,
 /// and installed ones with no copy that aren't the restored shell's release,
-/// are left as they are; what to do about each is returned (translated).
+/// are left as they are; what to do about each is returned (translated):
+/// the command that installs it beside `exe`, unless the release being
+/// restored has no companions ([`predates_companions`], asked only then).
 /// Call with the shell locked (`_lock`).
 pub(crate) fn rollback(exe: &Path, _lock: &ShellLock) -> Result<Vec<String>, String> {
     let shell_backup = install::backup_path(exe);
     let companions = ALL.iter().copied().filter_map(|c| Some((c, mandara_version::companions::path_for(c, exe)?)));
-    restore_paired(&shell_backup, companions, &|c, path| same_release(c, path, &shell_backup))
+    let predates = std::cell::OnceCell::new();
+    let command = |c: &Companion| (!*predates.get_or_init(|| predates_companions(&shell_backup))).then(|| install_command(exe, c.id));
+    restore_paired(&shell_backup, companions, &|c, path| same_release(c, path, &shell_backup), &command)
+}
+
+/// Whether the shell at `shell` is a release from before companions: it
+/// answered `companion --help` the way its command-line parser refuses an
+/// unknown subcommand, exit status 2 (bounded, its output unread). Any
+/// other answer, or one that can't be started or doesn't answer in time,
+/// isn't known to be, so the repair command is still given.
+/// The status a release's command-line parser exits with on an unknown
+/// subcommand.
+const USAGE_ERROR: i32 = 2;
+
+fn predates_companions(shell: &Path) -> bool {
+    let mut command = Command::new(shell);
+    command.args([COMPANION_SUBCOMMAND, "--help"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut child) = command.spawn() else { return false };
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if start.elapsed() < VERSION_TIMEOUT => std::thread::sleep(PROBE_POLL),
+            _ => break None,
+        }
+    };
+    // Killed and reaped on every path (a no-op once it exited).
+    let _ = child.kill();
+    let _ = child.wait();
+    status.is_some_and(|s| s.code() == Some(USAGE_ERROR))
 }
 
 /// [`rollback`] of `companions` (each with its path), for the shell whose
 /// rollback copy is `shell_backup`; `same_release` says whether an
-/// installed companion with no copy is that shell copy's release.
-fn restore_paired<'a>(shell_backup: &Path, companions: impl Iterator<Item = (&'a Companion, PathBuf)>, same_release: &dyn Fn(&Companion, &Path) -> bool) -> Result<Vec<String>, String> {
+/// installed companion with no copy is that shell copy's release, and
+/// `command` how to install one again once that copy is restored (`None`:
+/// the release being restored can't use or manage companions).
+fn restore_paired<'a>(shell_backup: &Path, companions: impl Iterator<Item = (&'a Companion, PathBuf)>, same_release: &dyn Fn(&Companion, &Path) -> bool, command: &dyn Fn(&Companion) -> Option<String>) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     for (companion, path) in companions {
         let title = tr(companion.title);
+        // What stays isn't the restored release's: how to install it
+        // again, or that this release can't.
+        let unusable = || tf("The version being restored can't use or manage the {title}, so it stays as it is, unused, until Mandara is updated again", &[("title", &title)]);
         match backup_of(&path, shell_backup) {
             // Not installed, or already the restored shell's release.
             Backup::None if !path.is_file() || same_release(companion, &path) => {}
-            Backup::None => notes.push(tf("No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards", &[("title", &title), ("id", &companion.id)])),
+            Backup::None => notes.push(command(companion).map_or_else(unusable, |command| tf("No copy of the {title} from the version being restored was kept, so it stays as it is; run `{command}` afterwards", &[("title", &title), ("command", &command)]))),
             Backup::Ours => {
                 install::restore(&path).map_err(|e| tf("The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again", &[("title", &title), ("error", &e)]))?;
                 let _ = std::fs::remove_file(pair_path(&path));
             }
-            Backup::Stale => notes.push(tf("The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards", &[("title", &title), ("id", &companion.id)])),
+            Backup::Stale => notes.push(command(companion).map_or_else(unusable, |command| tf("The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `{command}` afterwards", &[("title", &title), ("command", &command)]))),
         }
     }
     Ok(notes)
@@ -1310,12 +1350,33 @@ mod tests {
         let notes = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || install::rollback(&exe).unwrap());
         assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF shell 2");
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 2", "agent 1 doesn't go with shell 2");
-        assert!(matches!(notes.as_slice(), [n] if n.contains("mandara companion install agent")), "{notes:?}");
+        // The command installs it beside the very shell restored.
+        assert!(matches!(notes.as_slice(), [n] if n.contains(&format!("run `{}` afterwards", install_command(&exe, AGENT.id)))), "{notes:?}");
         // A record whose shell copy was replaced (same path, new file) is stale too.
         std::fs::write(&shell_backup, b"\x7fELF shell 2 rebuilt").unwrap();
         pair(&agent, &shell_backup).unwrap();
         std::fs::write(&shell_backup, b"\x7fELF shell 2 rebuilt, longer").unwrap();
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Stale);
+    }
+
+    /// A rollback to a release from before companions names no command it
+    /// doesn't have: what stays beside it is said to be unused until the
+    /// next update.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_rollback_to_a_release_without_companions_offers_no_command() {
+        let (_dir, exe, agent) = shell_with_agent();
+        let shell_backup = install::backup_path(&exe);
+        std::fs::write(&agent, b"\x7fELF agent 2").unwrap();
+        // The release being restored refuses `companion` as unknown: a
+        // program started through the fixture, so the fixture keeps its
+        // own name.
+        let refuses = fixture::link(exe.parent().unwrap(), Mode::UsageError);
+        std::fs::write(&shell_backup, format!("#!{}\n", refuses.display())).unwrap();
+        std::fs::set_permissions(&shell_backup, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let notes = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || install::rollback(&exe).unwrap());
+        assert!(matches!(notes.as_slice(), [n] if n.contains("can't use or manage the AI Shell Agent") && !n.contains("companion install")), "{notes:?}");
+        assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent 2", "left as it is");
     }
 
     /// A companion that can't be restored stops the rollback before the
@@ -1438,9 +1499,13 @@ mod tests {
         assert_eq!(asked.get(), 1);
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent C");
         assert_eq!(backup_of(&agent, &shell_backup), Backup::None, "agent A isn't kept as shell B's copy");
-        let rolled = |same: bool| mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || restore_paired(&shell_backup, [(&AGENT, agent.clone())].into_iter(), &|_, _| same).unwrap());
+        let command = |_: &Companion| Some(install_command(&exe, AGENT.id));
+        let rolled = |same: bool| mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || restore_paired(&shell_backup, [(&AGENT, agent.clone())].into_iter(), &|_, _| same, &command).unwrap());
         let notes = rolled(false);
-        assert!(matches!(notes.as_slice(), [n] if n.contains("No copy of the AI Shell Agent") && n.contains("mandara companion install agent")), "{notes:?}");
+        assert!(matches!(notes.as_slice(), [n] if n.contains("No copy of the AI Shell Agent") && n.contains(&install_command(&exe, AGENT.id))), "{notes:?}");
+        // Restoring a release from before companions: it can't install it.
+        let notes = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || restore_paired(&shell_backup, [(&AGENT, agent.clone())].into_iter(), &|_, _| false, &|_| None).unwrap());
+        assert!(matches!(notes.as_slice(), [n] if n.contains("can't use or manage the AI Shell Agent") && !n.contains("companion install")), "{notes:?}");
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent C", "left as it is");
         // Already the restored shell's release: nothing to say.
         assert_eq!(rolled(true), Vec::<String>::new());
@@ -1449,12 +1514,33 @@ mod tests {
         install::replace(&exe, b"\x7fELF shell D").unwrap();
         super::commit(&agent, b"\x7fELF agent D", &shell_backup, &|| true).unwrap();
         assert_eq!(backup_of(&agent, &shell_backup), Backup::Ours);
-        let notes = restore_paired(&shell_backup, [(&AGENT, agent.clone())].into_iter(), &|_, _| panic!("a paired copy isn't asked about")).unwrap();
+        let notes = restore_paired(&shell_backup, [(&AGENT, agent.clone())].into_iter(), &|_, _| panic!("a paired copy isn't asked about"), &|_| panic!("nothing to say")).unwrap();
         assert_eq!(notes, Vec::<String>::new());
         assert_eq!(std::fs::read(&agent).unwrap(), b"\x7fELF agent C");
         // Not installed: nothing to say.
         std::fs::remove_file(&agent).unwrap();
         assert_eq!(rolled(false), Vec::<String>::new());
+    }
+
+    /// A release that refuses `companion` as an unknown subcommand predates
+    /// companions; one that knows it, fails otherwise, can't be started or
+    /// doesn't answer isn't taken for one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_shell_that_refuses_the_companion_command_predates_companions() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(predates_companions(&fixture::link(dir.path(), Mode::UsageError)));
+        assert!(!predates_companions(&fixture::link(dir.path(), Mode::Failing)), "any other failure isn't");
+        assert!(!predates_companions(&fixture::link(dir.path(), Mode::Version)));
+        // Not a program at all.
+        let garbage = dir.path().join("garbage");
+        std::fs::write(&garbage, b"\x7fELF not a program").unwrap();
+        std::fs::set_permissions(&garbage, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert!(!predates_companions(&garbage));
+        assert!(!predates_companions(&dir.path().join("missing")));
+        let started = Instant::now();
+        assert!(!predates_companions(&fixture::link(dir.path(), Mode::Silent)));
+        assert!(started.elapsed() < VERSION_TIMEOUT * 2, "bounded");
     }
 
     /// A removal is decided under the shell's lock, for the shell version

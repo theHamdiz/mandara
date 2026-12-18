@@ -68,7 +68,16 @@ the overview you open.
   saved to disk is reported as installed, not as kept, and the install
   tells you how to bring back an agent it had to undo, or how to install
   the shell alone beside an agent from another build, with that Mandara's
-  own path, quoted so a folder with spaces works. (#320)
+  own path, quoted so a folder with spaces works. Every command it tells
+  you to run to fix the agent names the Mandara it belongs to in the same
+  way, an update that couldn't bring the agent along no longer guesses
+  which version is left, and a rollback to a version from before the
+  agent says the agent stays unused until the next update instead of
+  suggesting a command that version doesn't have. Uninstalling waits for
+  an install or update in progress before it quits Mandara, a dry run
+  quits nothing, and Mandara is never removed while something else is
+  writing it. Installing from source installs exactly the build whose
+  version it checked, even if another build finishes meanwhile. (#320)
 
 ### Fixed
 

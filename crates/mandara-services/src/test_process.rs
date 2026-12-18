@@ -51,6 +51,9 @@ pub(crate) mod fixture {
         Stranger,
         /// Exits with status 3.
         Failing,
+        /// Refuses its subcommand as an unknown one, as a release's
+        /// command-line parser does (exit status 2).
+        UsageError,
         /// Prints `hello`.
         Garbage,
         /// Answers the agent's handshake padded with spaces to exactly
@@ -91,6 +94,7 @@ pub(crate) mod fixture {
         ("incompatible", Mode::Incompatible),
         ("stranger", Mode::Stranger),
         ("failing", Mode::Failing),
+        ("usage-error", Mode::UsageError),
         ("garbage", Mode::Garbage),
         ("filled", Mode::Filled),
         ("overfilled", Mode::Overfilled),
@@ -163,6 +167,10 @@ pub(crate) mod fixture {
             Mode::Incompatible => say(&Companion { protocol: AGENT.protocol + 1, ..AGENT }.info_json("9.9.9")),
             Mode::Stranger => say(&Companion { id: "other", ..AGENT }.info_json(version)),
             Mode::Failing => return 3,
+            Mode::UsageError => {
+                let _ = writeln!(std::io::stderr(), "error: unrecognized subcommand '{first}'");
+                return 2;
+            }
             Mode::Garbage => say("hello"),
             Mode::Filled | Mode::Overfilled => {
                 let mut answer = AGENT.info_json(version).into_bytes();
