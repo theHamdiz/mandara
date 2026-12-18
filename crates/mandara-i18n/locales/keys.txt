@@ -4215,6 +4215,7 @@ Load a tray item's menu and print its entries with ids
 Load it now with `sudo modprobe i2c-dev`, and at every boot with `echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf`.
 Load more
 Load pictures
+Load pictures from any public website (those sites see which pictures it asks for)
 Load settings from an exported file (the current ones are backed up first)
 Load snapshots with administrator approval
 Load the site's icon
@@ -6005,6 +6006,7 @@ Plugin format
 Plugin guide
 Plugin permissions changed. Try again.
 Plugin releases changed. Check for updates again.
+Plugin settings requests as JSON
 Plugin settings: {name}
 Plugin widget
 Plugins
@@ -6292,6 +6294,7 @@ Read Claude Code's logs
 Read a selected Btrfs mount with administrator approval
 Read a setting by JSON pointer (whole config when omitted)
 Read an installed app's native sandbox grants
+Read and change {setting}
 Read files inside folders you choose for it
 Read it, build it, fork it
 Read local snapshots
@@ -6774,6 +6777,7 @@ Run an event's hooks now with MANDARA_TEST=1 and report the results
 Run any script that comes with a theme
 Run anything after some idle time, and something else when you're back. Commands run directly, without a shell — write sh -c '…' for pipes.
 Run anything that comes with a theme
+Run approved plugin settings requests from Studio
 Run checks
 Run event hooks
 Run git fetch in one repository (by folder name or path) and return its new state
@@ -7166,6 +7170,7 @@ Setting types
 Settings
 Settings and data this app may have left in your home folder. Only what you tick moves to the Trash; nothing is deleted, and the app's removal doesn't depend on it.
 Settings in Studio
+Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin.
 Settings:        mandara studio
 Settings: {title}
 Setup
@@ -10531,6 +10536,7 @@ your default
 {count} s
 {count} selected
 {count} sessions
+{count} settings on the {page} page
 {count} shortcuts
 {count} staged
 {count} stars
@@ -10775,6 +10781,7 @@ your default
 {plugin} settings
 {plugin} was removed. Restore it in Studio → Plugins or with `mandara msg plugins restore {id}`
 {plugin} {version} is available
+{plugin} › {page}
 {plugin}: turn on in Plugins
 {prayer} in {minutes} min
 {prayer} in {span}

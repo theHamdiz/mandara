@@ -11341,6 +11341,8 @@
 "No Steam Workshop folders found." = "कोई Steam Workshop फ़ोल्डर नहीं मिला।"
 "Run an approved plugin live-wallpaper request from Studio" = "Studio से प्लगइन का स्वीकृत लाइव वॉलपेपर अनुरोध चलाएँ"
 "Live wallpaper request as JSON" = "JSON में लाइव वॉलपेपर अनुरोध"
+"Run approved plugin settings requests from Studio" = "Studio से प्लगइन के स्वीकृत सेटिंग अनुरोध चलाएँ"
+"Plugin settings requests as JSON" = "JSON में प्लगइन के सेटिंग अनुरोध"
 
 "The plugin repository {repository} is unavailable on GitHub." = "प्लगइन का {repository} रिपॉज़िटरी GitHub पर उपलब्ध नहीं है।"
 "Plugin releases changed. Check for updates again." = "प्लगइन के रिलीज़ बदल गए हैं। अपडेट फिर से जाँचें।"
@@ -11624,3 +11626,8 @@
 "Wi-Fi password" = "Wi-Fi पासवर्ड"
 "{network} needs a password to connect." = "कनेक्ट करने के लिए {network} को पासवर्ड चाहिए।"
 "That's too long: at most {n} characters" = "बहुत लंबा: अधिकतम {n} अक्षर"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "किसी भी सार्वजनिक वेबसाइट से चित्र लोड करना (वे साइटें देखती हैं कि यह कौन-से चित्र माँगता है)"
+"Read and change {setting}" = "{setting} पढ़ना और बदलना"
+"{count} settings on the {page} page" = "{page} पेज की {count} सेटिंग्स"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "सेटिंग्स की अनुमति केवल रूप-रंग तक पहुँचती है: कभी ऐप, कमांड, फ़ाइलें, वेब पते, प्लगइन, शॉर्टकट या सुरक्षा सेटिंग्स तक नहीं। किसी को बदलने के लिए प्लगइन में एक क्लिक चाहिए।"
+"{plugin} › {page}" = "{plugin} › {page}"

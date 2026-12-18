@@ -246,6 +246,8 @@ fn run() -> Result<()> {
     )
         .init();
     mandara_plugins::install_panic_hook();
+    // Plugins' `settings:` changes stay inside the numbers Studio offers.
+    mandara_plugins::settings_scope::register_number_ranges(mandara_studio::registry::number_range);
     // A write past RLIMIT_FSIZE (e.g. a large screencopy buffer under a
     // restrictive ulimit) must fail with EFBIG, not kill the shell.
     // SAFETY: setting a signal disposition to SIG_IGN has no preconditions.
@@ -629,6 +631,10 @@ fn run_shell() -> Result<()> {
                 // foreground task proves the UI thread is running.
                 if ipc::is_watchdog(&args) {
                     let _ = reply.try_send(WireResponse::ok(serde_json::Value::from("alive")));
+                    continue;
+                }
+                if ipc::skip_when_abandoned(&args, &reply) {
+                    tracing::debug!("dropping an IPC request nobody waits for: {}", args.first().map_or("", String::as_str));
                     continue;
                 }
                 let output = cx.update(|cx| {

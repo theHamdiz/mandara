@@ -1852,6 +1852,19 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         core,
+        CommandSpec::new_output(
+            "plugins settings",
+            mandara_i18n::tk("Run approved plugin settings requests from Studio"),
+            |args, cx| crate::plugins::external::relay_settings(args.str(0)?, cx),
+        )
+        .arg(ArgSpec::required(
+            "requests",
+            ArgKind::String,
+            mandara_i18n::tk("Plugin settings requests as JSON"),
+        )),
+    );
+    r.command(
+        core,
         CommandSpec::new(
             "plugins reload",
             mandara_i18n::tk(

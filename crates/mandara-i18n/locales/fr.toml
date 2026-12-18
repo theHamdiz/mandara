@@ -11339,6 +11339,8 @@
 "No Steam Workshop folders found." = "Aucun dossier Steam Workshop trouvé."
 "Run an approved plugin live-wallpaper request from Studio" = "Exécuter une demande autorisée de fond animé d’une extension depuis Studio"
 "Live wallpaper request as JSON" = "Demande de fond animé au format JSON"
+"Run approved plugin settings requests from Studio" = "Exécuter depuis Studio les demandes autorisées de réglages des extensions"
+"Plugin settings requests as JSON" = "Demandes de réglages des extensions au format JSON"
 
 "The plugin repository {repository} is unavailable on GitHub." = "Le dépôt de l’extension {repository} est indisponible sur GitHub."
 "Plugin releases changed. Check for updates again." = "Les versions de l’extension ont changé. Recherchez à nouveau les mises à jour."
@@ -11622,3 +11624,8 @@
 "Wi-Fi password" = "Mot de passe Wi-Fi"
 "{network} needs a password to connect." = "{network} nécessite un mot de passe pour se connecter."
 "That's too long: at most {n} characters" = "Trop long : {n} caractères au maximum"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "Charger des images depuis n'importe quel site public (ces sites voient quelles images elle demande)"
+"Read and change {setting}" = "Lire et modifier {setting}"
+"{count} settings on the {page} page" = "{count} paramètres de la page {page}"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "Les autorisations de paramètres ne touchent que l'apparence : jamais les applications, commandes, fichiers, adresses web, extensions, raccourcis ni paramètres de sécurité. Chaque modification demande un clic dans l'extension."
+"{plugin} › {page}" = "{plugin} › {page}"

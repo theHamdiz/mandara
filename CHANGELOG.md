@@ -6,6 +6,59 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Plugins can now offer theme switchers and bar tuners, whole Studio pages
+and pictures from anywhere on the web, with larger downloads, each behind a
+permission you grant.
+
+### New
+
+- **More for plugin authors.** A plugin can ask to read and change chosen
+  appearance settings (such as "Read and change Bars › Height"), and the
+  change shows at once, like moving a slider in Studio. It reaches
+  appearance only: never apps, commands, files, web addresses, plugins,
+  shortcuts or security settings, nor look-alikes that download, capture
+  your screen or sound, or undo your accessibility choices. Values stay
+  inside what Studio's own sliders offer, nothing a plugin sets can fade
+  notifications or panels out of sight, a bar setting changes every bar,
+  and one click can change several settings together, all or none.
+  Changing one needs a click in the plugin. A change to a group of
+  settings touches only the ones it names, a plugin can't pick a theme you
+  don't have or a colour that isn't one, moving the desktop clock moves
+  its widget, and while your fonts are shared with your other apps a
+  plugin can change only the shell's own. A plugin's change can't reach
+  past its own settings either: it can't move your windows' gaps while
+  they follow the bar, or start fetching the weather by showing the
+  desktop clock. Only a click or key press in the plugin, or choosing it
+  in the launcher, counts as your go-ahead: a plugin command a shortcut, a
+  hook or a script runs doesn't. With Studio open on its own, the shell
+  checks the plugin's permission again before anything changes and tells
+  the plugin what really happened (or that a change may still land, when
+  the shell answers too late); with no shell running, Studio saves a
+  plugin's change only if the permission is still granted in your saved
+  settings too. Plugins can also add up to
+  two whole pages to Studio, listed under Extend while they are on with
+  the plugin's name beside them and in the page's header ("Moon Phase ›
+  Sky"), and never under the name of one of Studio's own pages; the
+  keyboard's page-to-page keys reach them too, they refresh on their own
+  (at most four times a second in Studio, while the plugin's shell
+  surfaces keep its own rate), and the launcher finds a page as soon as
+  its plugin is updated. They can load pictures from any public
+  website once you allow it. Downloads may be larger (text up to 1 MiB,
+  files up to 2 MiB, pictures up to 4 MiB), and the picture cache keeps the
+  ones used most recently. Every plugin that already works keeps working.
+  (#322)
+
+### Under the hood
+
+- **Plugin pictures decode within a fixed memory budget.** A plugin's
+  pictures now ask the decoder itself to refuse anything that would need
+  more than the largest picture Mandara shows, colour profile included,
+  instead of relying on the size a file claims. A plugin's web request
+  gives up on a name lookup that hangs within its usual 10 seconds (and one
+  plugin's stalled lookups can't hold up the others), and a plugin waiting
+  on many large replies now gets an answer for each one rather than
+  silence. (#322)
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,

@@ -11097,6 +11097,8 @@
 "No Steam Workshop folders found." = "Tidak ditemukan folder Steam Workshop."
 "Run an approved plugin live-wallpaper request from Studio" = "Jalankan permintaan wallpaper hidup plugin yang diizinkan dari Studio"
 "Live wallpaper request as JSON" = "Permintaan wallpaper hidup dalam JSON"
+"Run approved plugin settings requests from Studio" = "Jalankan permintaan pengaturan plugin yang diizinkan dari Studio"
+"Plugin settings requests as JSON" = "Permintaan pengaturan plugin dalam JSON"
 
 "The plugin repository {repository} is unavailable on GitHub." = "Repositori plugin {repository} tidak tersedia di GitHub."
 "Plugin releases changed. Check for updates again." = "Rilis plugin telah berubah. Periksa pembaruan lagi."
@@ -11381,3 +11383,8 @@
 "Wi-Fi password" = "Kata sandi Wi-Fi"
 "{network} needs a password to connect." = "{network} memerlukan kata sandi untuk terhubung."
 "That's too long: at most {n} characters" = "Terlalu panjang: paling banyak {n} karakter"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "Memuat gambar dari situs web publik mana pun (situs tersebut melihat gambar apa yang dimintanya)"
+"Read and change {setting}" = "Membaca dan mengubah {setting}"
+"{count} settings on the {page} page" = "{count} pengaturan di halaman {page}"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "Izin pengaturan hanya menjangkau tampilan: tidak pernah aplikasi, perintah, berkas, alamat web, plugin, pintasan, atau pengaturan keamanan. Mengubahnya perlu satu klik di plugin."
+"{plugin} › {page}" = "{plugin} › {page}"

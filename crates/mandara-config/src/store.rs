@@ -440,15 +440,7 @@ impl ConfigStore {
     /// doesn't know (written by a newer one before a downgrade) are carried
     /// over instead of being dropped by the save.
     fn serialize(&self, on_disk: Option<&[u8]>) -> Result<String> {
-        let unknown = on_disk
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .and_then(unknown_settings);
-        let Some(unknown) = unknown else {
-            return toml::to_string_pretty(&*self.current).context("serializing config");
-        };
-        let mut table = crate::profiles::to_table(&self.current)?;
-        merge_unknown(&mut table, unknown);
-        toml::to_string_pretty(&table).context("serializing config")
+        serialize_over(&self.current, on_disk)
     }
 
     /// Re-reads the file. Our own writes (same hash) are reported as
@@ -544,6 +536,62 @@ pub fn replace_file(path: &Path, config: &ShellConfig) -> Result<()> {
     let before = mandara_theme::templates::FileStamp::at(lock.target())?;
     write_atomic_checked(&lock, before, contents.as_bytes())?;
     Ok(())
+}
+
+/// `config` as TOML, keeping the settings `on_disk` (the file it replaces)
+/// has that this version doesn't know.
+fn serialize_over(config: &ShellConfig, on_disk: Option<&[u8]>) -> Result<String> {
+    let unknown = on_disk
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .and_then(unknown_settings);
+    let Some(unknown) = unknown else {
+        return toml::to_string_pretty(config).context("serializing config");
+    };
+    let mut table = crate::profiles::to_table(config)?;
+    merge_unknown(&mut table, unknown);
+    toml::to_string_pretty(&table).context("serializing config")
+}
+
+/// Changes the saved config file at `path` itself: what is on disk now is
+/// read under the same directory lock and stale-write check as a save and
+/// handed to `edit`, which decides from the file as it is, not from a
+/// process's copy of it. When `edit` refuses (`Err`) or changes nothing,
+/// nothing is written; otherwise the result is read back through
+/// [`parse_text`] and written in place (settings this version doesn't
+/// know are kept). The inner result is `edit`'s, with whether the file was
+/// written ([`Edited`]); the outer one says whether the file could be read
+/// and written.
+pub fn edit_file<T, E>(
+    path: &Path,
+    edit: impl FnOnce(&mut ShellConfig) -> std::result::Result<T, E>,
+) -> Result<std::result::Result<Edited<T>, E>> {
+    let target = symlink_target(path);
+    let target = target.canonicalize().unwrap_or(target);
+    let lock = mandara_theme::templates::WriteLock::new(&target)?;
+    let before = mandara_theme::templates::FileStamp::at(lock.target())?;
+    let bytes = fs::read(lock.target()).with_context(|| format!("reading {}", lock.target().display()))?;
+    let mut config = parse(&bytes)?;
+    let saved = config.clone();
+    let out = match edit(&mut config) {
+        Ok(out) => out,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    if config == saved {
+        return Ok(Ok(Edited { out, written: false }));
+    }
+    let contents = format!("{HEADER}{}", serialize_over(&config, Some(&bytes))?);
+    parse_text(&contents).context("the edited config would not load")?;
+    write_atomic_checked(&lock, before, contents.as_bytes())?;
+    Ok(Ok(Edited { out, written: true }))
+}
+
+/// What [`edit_file`]'s edit returned, and whether the file was written
+/// (an edit that changed nothing writes nothing, so nobody need read the
+/// file again).
+#[derive(Debug, PartialEq)]
+pub struct Edited<T> {
+    pub out: T,
+    pub written: bool,
 }
 
 /// The values in `text` that no [`ShellConfig`] field holds: what is in the
@@ -1007,6 +1055,41 @@ mod tests {
         assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
         assert_eq!(after["holograms"]["deep"]["flag"].as_bool(), Some(true));
         assert_eq!(ConfigStore::open(&path).unwrap().get().bar().height, 32.0);
+    }
+
+    /// An edit of the saved file decides from what is on disk (a change
+    /// another process saved is what it sees), writes only what it
+    /// accepted, and keeps settings this version doesn't know.
+    #[test]
+    fn editing_the_saved_file_decides_from_the_file_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = ConfigStore::open(&path).unwrap();
+        // Another process (the shell) saved a height this copy hasn't seen.
+        let mut other = ConfigStore::open(&path).unwrap();
+        other.update(|c| c.bar_mut().height = 41.0);
+        other.flush().unwrap();
+        fs::write(&path, fs::read_to_string(&path).unwrap() + "\n[holograms]\nbrightness = 7\n").unwrap();
+        let bytes = fs::read(&path).unwrap();
+        // A refusal writes nothing, nor does an edit that changes nothing.
+        let refused = edit_file(&path, |c| if c.bar().height == 41.0 { Err("seen") } else { Ok(()) }).unwrap();
+        assert_eq!(refused, Err("seen"), "the edit sees the saved file, not this copy");
+        assert_eq!(edit_file(&path, |_| Ok::<_, ()>(5)).unwrap(), Ok(Edited { out: 5, written: false }));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let edited = edit_file(&path, |c| {
+            c.bar_mut().opacity = 0.7;
+            Ok::<_, ()>(())
+        })
+        .unwrap()
+        .unwrap();
+        assert!(edited.written);
+        let after: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
+        let saved = ConfigStore::open(&path).unwrap();
+        assert_eq!((saved.get().bar().height, saved.get().bar().opacity), (41.0, 0.7));
+        // The copy that didn't write it takes it from the file like any edit.
+        assert_eq!(store.reload_from_disk().unwrap(), ReloadOutcome::Changed);
+        assert_eq!(store.get().bar().opacity, 0.7);
     }
 
     #[test]

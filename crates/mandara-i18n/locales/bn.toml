@@ -11098,6 +11098,8 @@
 "No Steam Workshop folders found." = "কোনো Steam Workshop ফোল্ডার পাওয়া যায়নি।"
 "Run an approved plugin live-wallpaper request from Studio" = "Studio থেকে অনুমোদিত প্লাগইনের লাইভ ওয়ালপেপার অনুরোধ চালান"
 "Live wallpaper request as JSON" = "JSON হিসেবে লাইভ ওয়ালপেপারের অনুরোধ"
+"Run approved plugin settings requests from Studio" = "Studio থেকে প্লাগইনের অনুমোদিত সেটিংস অনুরোধ চালান"
+"Plugin settings requests as JSON" = "JSON হিসেবে প্লাগইনের সেটিংস অনুরোধ"
 
 "The plugin repository {repository} is unavailable on GitHub." = "প্লাগইনের {repository} সংগ্রহস্থলটি GitHub-এ উপলব্ধ নয়।"
 "Plugin releases changed. Check for updates again." = "প্লাগইনের প্রকাশিত সংস্করণ বদলেছে। আবার হালনাগাদ খুঁজুন।"
@@ -11382,3 +11384,8 @@
 "Wi-Fi password" = "ওয়াই-ফাই পাসওয়ার্ড"
 "{network} needs a password to connect." = "সংযোগ করতে {network}-এর পাসওয়ার্ড লাগবে।"
 "That's too long: at most {n} characters" = "খুব লম্বা: সর্বাধিক {n}টি অক্ষর"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "যেকোনো পাবলিক ওয়েবসাইট থেকে ছবি লোড করা (সেই সাইটগুলো দেখতে পায় এটি কোন ছবি চাইছে)"
+"Read and change {setting}" = "{setting} পড়া ও পরিবর্তন করা"
+"{count} settings on the {page} page" = "{page} পৃষ্ঠার {count}টি সেটিং"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "সেটিংসের অনুমতি শুধু চেহারা পর্যন্ত পৌঁছায়: কখনো অ্যাপ, কমান্ড, ফাইল, ওয়েব ঠিকানা, প্লাগইন, শর্টকাট বা নিরাপত্তা সেটিংস নয়। কোনোটি বদলাতে প্লাগইনে একটি ক্লিক লাগে।"
+"{plugin} › {page}" = "{plugin} › {page}"

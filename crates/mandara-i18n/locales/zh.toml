@@ -11334,6 +11334,8 @@
 "No Steam Workshop folders found." = "未找到 Steam Workshop 文件夹。"
 "Run an approved plugin live-wallpaper request from Studio" = "从 Studio 执行插件已获准的动态壁纸请求"
 "Live wallpaper request as JSON" = "JSON 格式的动态壁纸请求"
+"Run approved plugin settings requests from Studio" = "从 Studio 执行插件已获准的设置请求"
+"Plugin settings requests as JSON" = "JSON 格式的插件设置请求"
 
 "The plugin repository {repository} is unavailable on GitHub." = "插件仓库 {repository} 在 GitHub 上不可用。"
 "Plugin releases changed. Check for updates again." = "插件版本已变更。请重新检查更新。"
@@ -11617,3 +11619,8 @@
 "Wi-Fi password" = "Wi-Fi 密码"
 "{network} needs a password to connect." = "{network} 需要密码才能连接。"
 "That's too long: at most {n} characters" = "太长了：最多 {n} 个字符"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "从任意公共网站加载图片（这些网站能看到它请求了哪些图片）"
+"Read and change {setting}" = "读取和更改{setting}"
+"{count} settings on the {page} page" = "{page}页面的 {count} 项设置"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "设置权限只涉及外观：绝不包括应用、命令、文件、网址、插件、快捷键或安全设置。每次更改都需要在插件中点击一次。"
+"{plugin} › {page}" = "{plugin} › {page}"

@@ -10996,6 +10996,8 @@
 "No Steam Workshop folders found." = "Nessuna cartella di Steam Workshop trovata."
 "Run an approved plugin live-wallpaper request from Studio" = "Esegui da Studio una richiesta approvata di sfondo animato di un plugin"
 "Live wallpaper request as JSON" = "Richiesta di sfondo animato in JSON"
+"Run approved plugin settings requests from Studio" = "Esegui da Studio le richieste approvate di impostazioni dei plugin"
+"Plugin settings requests as JSON" = "Richieste di impostazioni dei plugin in JSON"
 
 "The plugin repository {repository} is unavailable on GitHub." = "Il repository del plugin {repository} non è disponibile su GitHub."
 "Plugin releases changed. Check for updates again." = "Le versioni del plugin sono cambiate. Cerca di nuovo gli aggiornamenti."
@@ -11281,3 +11283,8 @@
 "Wi-Fi password" = "Password Wi-Fi"
 "{network} needs a password to connect." = "{network} richiede una password per connettersi."
 "That's too long: at most {n} characters" = "Troppo lungo: al massimo {n} caratteri"
+"Load pictures from any public website (those sites see which pictures it asks for)" = "Caricare immagini da qualsiasi sito web pubblico (quei siti vedono quali immagini chiede)"
+"Read and change {setting}" = "Leggere e modificare {setting}"
+"{count} settings on the {page} page" = "{count} impostazioni della pagina {page}"
+"Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin." = "I permessi sulle impostazioni raggiungono solo l'aspetto: mai app, comandi, file, indirizzi web, plugin, scorciatoie o impostazioni di sicurezza. Ogni modifica richiede un clic nel plugin."
+"{plugin} › {page}" = "{plugin} › {page}"
