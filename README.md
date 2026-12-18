@@ -30,6 +30,7 @@
   <a href="docs/README.md"><img src="https://img.shields.io/badge/docs-22D3EE?style=for-the-badge&logo=readthedocs&logoColor=0B1026&labelColor=22D3EE" alt="Documentation"/></a>
   <a href="#license"><img src="https://img.shields.io/badge/GPL--3.0-8B5CF6?style=for-the-badge&logo=gnu&logoColor=E9E5FF&labelColor=0B1026" alt="GPL-3.0-or-later"/></a>
   <a href="https://ko-fi.com/thehamdiz"><img src="https://img.shields.io/badge/Ko--fi-support-22D3EE?style=for-the-badge&logo=ko-fi&logoColor=E9E5FF&labelColor=0B1026" alt="Support on Ko-fi"/></a>
+  <a href="#donate-crypto"><img src="https://img.shields.io/badge/crypto-donate-F7931A?style=for-the-badge&logo=bitcoin&logoColor=E9E5FF&labelColor=0B1026" alt="Donate crypto"/></a>
 </p>
 
 <p align="center">
@@ -293,6 +294,48 @@ Mandara is free, open source and always will be. If it makes your desktop a
 little nicer, you can help cover development time and AI credits:
 
 [![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/thehamdiz)
+
+### Donate crypto
+
+Scan a code with your wallet, or press the copy button on an address below.
+On [the website](https://thehamdiz.github.io/mandara/#support) each address
+also opens straight in your wallet app.
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="assets/donate/bitcoin-qr.svg" width="150" height="150" alt="QR code of the Bitcoin address"/><br/><b>Bitcoin</b><br/><sub>BTC · Bitcoin network</sub></td>
+    <td align="center" width="25%"><img src="assets/donate/ethereum-qr.svg" width="150" height="150" alt="QR code of the Ethereum address"/><br/><b>Ethereum</b><br/><sub>ETH · Ethereum</sub></td>
+    <td align="center" width="25%"><img src="assets/donate/solana-qr.svg" width="150" height="150" alt="QR code of the Solana address"/><br/><b>Solana</b><br/><sub>SOL · Solana</sub></td>
+    <td align="center" width="25%"><img src="assets/donate/bnb-qr.svg" width="150" height="150" alt="QR code of the BNB address"/><br/><b>BNB</b><br/><sub>BNB Smart Chain (BEP-20)</sub></td>
+  </tr>
+</table>
+
+**Bitcoin (BTC)**
+
+```text
+bc1q8awvdhgf9tugta3nmkapxjncupt3fx0uflgdud
+```
+
+**Ethereum (ETH)**
+
+```text
+0xd28eC8C93Ff7970DB23194Afc42dd140892B33D1
+```
+
+**Solana (SOL)**
+
+```text
+7usMyYkaV13DAvK1gbmmA5MwGjeaqHNuJ9yGb4hjBV8Q
+```
+
+**BNB (BNB Smart Chain, BEP-20)**
+
+```text
+0xd28eC8C93Ff7970DB23194Afc42dd140892B33D1
+```
+
+Ethereum and BNB Smart Chain share one address. Check the network in your
+wallet before you send.
 
 Using Mandara, sharing it, writing a plugin or reporting a bug helps too.
 Thank you!

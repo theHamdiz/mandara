@@ -88,6 +88,9 @@ desktop widgets can keep moving behind your windows, when you ask them to.
 
 ### Under the hood
 
+- **Donate crypto.** The website and README now list Bitcoin, Ethereum,
+  Solana and BNB addresses for supporting Mandara, each with a QR code and
+  a copy button; on the website each also opens in your wallet.
 - **Stricter `cargo xtask resource-check`.** A value it can't read, or a
   shell that exits while it is measured, now fails the check, and it prints
   the idle wakeups per second.
