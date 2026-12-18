@@ -6,6 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
+skwir, a fast file manager, now installs with Mandara as your Files app and
+stays up to date from Studio → About.
+
+### New
+
+- **skwir is your Files app.** `mandara install` now sets up skwir, a fast
+  file manager, from its latest release, checked against its published
+  checksums, and Studio → About keeps it up to date alongside Mandara.
+  Already have skwir, or installed Mandara with a package manager? Then
+  Mandara uses what you have and leaves updates to your package manager.
+  Don't want it? Skip it with `--no-skwir` or switch it off in Studio →
+  About. For #398.
+
 ## 0.54.0 — 2026-12-18
 
 Plugins can offer theme switchers, bar tuners, whole Studio pages and

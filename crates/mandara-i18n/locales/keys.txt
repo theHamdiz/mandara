@@ -591,6 +591,7 @@ Also installed
 Also installs {count} packages
 Also list boot, EFI and other internal system partitions
 Also put the window on tag {n}
+Also remove skwir, the Files app Mandara installed in {path}?
 Also show apps that aren't kept in the dock while they run
 Also show tag {n}
 Also undoes the newer changes above
@@ -1377,6 +1378,7 @@ Checking for updates…
 Checking large saved text entries
 Checking packages
 Checking repository…
+Checking the download…
 Checking the files
 Checking the plugin…
 Checking the release signature…
@@ -1810,6 +1812,7 @@ Could not read the logs
 Could not read this feed: {error}
 Could not read {path}: {error}. Left it unchanged.
 Could not refresh {feeds}; trying again later
+Could not remove skwir. Remove {path} yourself.
 Could not remove {path}: {error}
 Could not restart into the firmware setup: {error}
 Could not restore the shortcut service: {error}
@@ -2246,6 +2249,7 @@ Doesn't parse: {error}
 Dokkodo
 Don Quixote I.46
 Don Quixote II.10
+Don't install skwir, Mandara's Files app (Studio → About can install it later).
 Done
 Done today
 Done, but {compositor} still reports the problem.
@@ -2298,6 +2302,7 @@ Downloading Mandara…
 Downloading in the Hadith panel
 Downloading languages for the new version…
 Downloading models {percent}%
+Downloading skwir {version} ({size})…
 Downloading the Qur'an
 Downloading the adhan: {error}
 Downloading the adhan… {percent}%
@@ -2737,6 +2742,9 @@ File offset; use next_offset for the next page
 File transfer
 File, e.g. ~/mandara-settings.toml
 Files
+Files app
+Files app (skwir)
+Files app: skipped. Install skwir later from Studio → About.
 Files in a fan
 Files in a stack
 Files in plain searches
@@ -3680,6 +3688,7 @@ Install all
 Install an archive…
 Install an icon theme from an archive or a folder on this computer, or from a link. Every theme found in it is checked (a valid index.theme and its icons); scripts in it are never run or kept.
 Install and enable power-profiles-daemon to switch profiles
+Install and update skwir
 Install anyway
 Install apps
 Install apps by dropping AppImages, Flatpaks, archives or packages on the dock or Studio
@@ -3736,6 +3745,7 @@ Installed, but not unlocked when you log in
 Installing
 Installing native packages is turned off in the App Installer settings
 Installing needed your password, and it wasn't given.
+Installing skwir…
 Installing system packages is turned off.
 Installing {app}… {pct}%
 Installing {percent}%
@@ -4459,11 +4469,13 @@ Mandara couldn't write where this app goes.
 Mandara fonts
 Mandara handles idle
 Mandara handles notifications
+Mandara hasn't installed skwir
 Mandara host
 Mandara installs native packages only with your system's own package manager: it never converts them or runs them in a container.
 Mandara is free and always will be. If it makes your desktop a little nicer and you'd like to say thanks, you can chip in toward the AI credits and developer time behind it. Completely optional: using it, sharing it and reporting bugs help just as much.
 Mandara is installed.
 Mandara isn't drawing the wallpaper (Fit & effects)
+Mandara isn't installed in your home folder, so it leaves skwir to you
 Mandara isn't running, so its dialog can't open.
 Mandara itself updates from About.
 Mandara lock screen
@@ -4486,6 +4498,7 @@ Mandara starts the enabled entries at your next login.
 Mandara starts these at login
 Mandara updates
 Mandara uses native Plasma protocols; KWin’s configuration stays unchanged
+Mandara uses the skwir already installed ({path}) and doesn't install a second copy
 Mandara writes for
 Mandara writes these to its own drop-in for {target_name} (never your config) and reloads it. Chords your own config already uses are skipped and marked “taken”. Click a shortcut, then press the keys; Esc cancels.
 Mandara wrote `{key}`, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.
@@ -6560,6 +6573,7 @@ Removed · {size} freed
 Removes {home} and everything in it
 Removing
 Removing reviewed files…
+Removing skwir…
 Removing the selected snapshot…
 Removing turns it off and takes it out of the bar and sidebar. It waits under Removed Mandara plugins until you restore it.
 Rename
@@ -7795,6 +7809,7 @@ Swipe distance
 Swipe to dismiss
 Swirl
 Switch
+Switch Mandara's own copy of skwir, its Files app, on or off: on, Mandara installs and updates it in your home folder; off, it stops checking (an installed copy stays until you remove it)
 Switch a bar off without deleting it
 Switch a bar on
 Switch automatically
@@ -8495,6 +8510,9 @@ The sidebar keeps at least one tab
 The sidebar opens on hover here
 The sidebar's tabs and their widgets
 The signed release has no unique checksum for this archive.
+The skwir download has no skwir program, so it wasn't installed
+The skwir download holds an entry Mandara doesn't install ({path}), so it wasn't installed
+The skwir download is larger than Mandara accepts, so it wasn't installed
 The slideshow playlist is empty
 The slideshow's settings, source size, next change and pause
 The snapshot destination already exists.
@@ -9281,6 +9299,7 @@ Uses your GPU
 Uses your location from Studio → Date, time & location. Nothing is fetched from the network.
 Uses your sound theme (Studio → Audio & media → Sounds)
 Using the GITHUB_TOKEN variable
+Using the skwir already installed
 Usual station
 Usually 6500 K (untinted)
 Usually silent
@@ -9825,6 +9844,7 @@ Your own icon sets
 Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges and the slider handle stay yours
 Your own plugins while you build them: enabled automatically and reloaded on every change.
 Your package manager couldn't fit this package with what is already installed.
+Your package manager installs and updates skwir, along with Mandara
 Your picture is ~/.face or your account picture.
 Your picture, name, user@host, uptime and a status
 Your pinned and running apps in the bar
@@ -10309,6 +10329,16 @@ send SIGKILL instead of SIGTERM
 session action
 settings
 short or long (default: the one due, else short)
+skwir can't be started from {path}
+skwir has no release for this system yet
+skwir is already being installed or updated
+skwir is in {path}
+skwir is switched off: Mandara doesn't install, check or update it
+skwir publishes its Linux build for 64-bit Intel and AMD systems with glibc only
+skwir was removed
+skwir wasn't installed. Install it later from Studio → About, or with `mandara update skwir apply`.
+skwir {version} is already installed
+skwir, Mandara's Files app, comes from its latest release into your home folder and updates with Mandara's other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it. A packaged Mandara, or a skwir your system installed, is left to your package manager
 slash command /{trigger}: unknown action {action} (use url:, mandara: or exec:)
 source:app template id
 start at boot or login
@@ -10478,6 +10508,7 @@ your default
 {app} was uninstalled; {count} items moved to the Trash
 {app} wasn't installed
 {app} · minimized
+{app}, Mandara's Files app
 {app}: daily limit reached
 {author}, {work}
 {bytes} / 8192 bytes
@@ -10626,6 +10657,7 @@ your default
 {file} already exists
 {file} doesn't compile: {error}
 {file} doesn't include {drop_in}
+{file} doesn't match skwir's SHA256SUMS, so it wasn't installed
 {file} doesn't match the signed checksums
 {file} failed verification
 {file} failed verification (sha256 {got})
@@ -10638,6 +10670,7 @@ your default
 {file} isn't a WebAssembly component (build it for wasm32-wasip2)
 {file} isn't a sound file
 {file} isn't an app Mandara can install (AppImage, Flatpak, archive or package)
+{file} isn't listed in skwir's SHA256SUMS, so it wasn't installed
 {file} isn't needed any more
 {file} not found: build the plugin and copy the .wasm here
 {file} sources Mandara's drop-in
