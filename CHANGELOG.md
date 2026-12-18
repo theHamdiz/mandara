@@ -16,8 +16,8 @@ Looks and motion presets feel quicker: their slower animations now settle in abo
   same feel: Smooth still never bounces, Bouncy and Raindrop still swing past
   and back, and Felucca stays the gentlest. The Swell, Drift, Liquid, Drop and
   Snap window animations and the dock's minimize answer are quicker too. If
-  you were on one of those presets, it moves to the new pace by itself; your
-  own tuning stays as it is.
+  you were on one of those presets, it moves to the new pace by itself, once;
+  your own tuning, and the spring in your own Looks, stays as it is.
 
 ## 0.55.0 — 2026-12-18
 

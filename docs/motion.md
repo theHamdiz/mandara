@@ -27,9 +27,12 @@ preserved on upgrade.
 Every preset settles in about 0.3 s (Felucca drift, the heaviest, in about
 0.35 s), and the last item of a cascade lands within 0.4 s. In earlier releases the
 Default, Smooth, Bouncy, Corniche tide, Felucca drift, Mercury and Raindrop
-springs took up to half a second; a `[motion]` table still holding one of
-those earlier presets exactly loads as its quicker values, and anything you
-tuned yourself stays as it is.
+springs took up to half a second; a `[motion]` table (or Studio's own) written
+by an earlier release on one of those presets exactly moves to its quicker
+values, once: it then records `presets_version = 1`.
+Anything you tuned yourself stays as it is, and so do those earlier values if
+you set them again. Your own Looks keep the spring they were saved with: a
+Look that changes any of its spring now saves all of it.
 
 The six choreographed presets reach further when you let them. Under
 **Presets**, *Presets style the dock and wallpaper* (on by default) also sets
