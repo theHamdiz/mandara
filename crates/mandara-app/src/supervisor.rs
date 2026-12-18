@@ -6,7 +6,8 @@
 //! [`ipc::WATCHDOG_COMMAND`]) and kills a shell that misses several probes in
 //! a row, which then restarts like any other crash. Shutdown asks the shell to
 //! stop with `SIGTERM` and kills it if it has not exited within
-//! [`SHUTDOWN_GRACE`].
+//! [`SHUTDOWN_GRACE`]. Once the shell has stopped for good, the supervisor
+//! removes the desktop colors file it left (see [`tidy_after`]).
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -215,6 +216,29 @@ fn sleep_unless_stopped(duration: Duration, stop: &std::sync::atomic::AtomicBool
 /// clean exit (`mandara msg quit`) ends supervision; too many crashes in a
 /// short time stop restarts so a broken build can't spin forever.
 pub fn supervise() -> Result<()> {
+    tidy_after(mandara_theme::desktop_colors::runtime_dir().as_deref(), run_until_stopped)
+}
+
+/// Runs `supervision` to its end, then removes the desktop colors file from
+/// `runtime_dir` when it is still Mandara's own. Supervision ends only once
+/// no shell will run again, and a shell stopped with `SIGTERM` (logout,
+/// `systemctl --user stop`) or killed never got to remove the file itself.
+/// Between restarts the file stays: the next shell finds it in place.
+fn tidy_after(runtime_dir: Option<&std::path::Path>, supervision: impl FnOnce() -> Result<()>) -> Result<()> {
+    use mandara_theme::desktop_colors::{self, Outcome};
+    let ended = supervision();
+    if let Some(dir) = runtime_dir {
+        match desktop_colors::remove(dir) {
+            Ok(Outcome::Removed) => tracing::info!("removed {} after the shell stopped", desktop_colors::FILE_NAME),
+            Ok(_) => {}
+            Err(error) => tracing::warn!("{}: {error}", dir.join(desktop_colors::FILE_NAME).display()),
+        }
+    }
+    ended
+}
+
+/// The restart loop of [`supervise`]: returns once no shell will run again.
+fn run_until_stopped() -> Result<()> {
     use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
@@ -511,5 +535,52 @@ mod tests {
         let begun = Instant::now();
         sleep_unless_stopped(Duration::from_millis(50), &go);
         assert!(begun.elapsed() >= Duration::from_millis(50));
+    }
+
+    fn desktop_colors_in(dir: &std::path::Path) -> std::path::PathBuf {
+        use mandara_theme::desktop_colors;
+        let palette = mandara_theme::catalog::find("mandara-corniche").unwrap().palette(true);
+        desktop_colors::write_atomic(dir, &desktop_colors::render(&palette)).unwrap();
+        dir.join(desktop_colors::FILE_NAME)
+    }
+
+    #[test]
+    fn the_desktop_colors_file_goes_once_supervision_ends_however_it_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = desktop_colors_in(dir.path());
+        let mut ran = false;
+        tidy_after(Some(dir.path()), || {
+            assert!(file.is_file(), "still there while the shell runs");
+            ran = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(ran);
+        assert!(!file.exists(), "removed after a stop");
+        // Supervision that failed (a crash loop) is reported as it was.
+        let file = desktop_colors_in(dir.path());
+        let ended = tidy_after(Some(dir.path()), || anyhow::bail!("shell crash loop"));
+        assert_eq!(ended.unwrap_err().to_string(), "shell crash loop");
+        assert!(!file.exists(), "removed after a crash loop too");
+        // Nothing there, or no runtime folder: nothing to do.
+        tidy_after(Some(dir.path()), || Ok(())).unwrap();
+        tidy_after(None, || Ok(())).unwrap();
+    }
+
+    #[test]
+    fn a_desktop_colors_file_that_is_not_mandaras_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(mandara_theme::desktop_colors::FILE_NAME);
+        std::fs::write(&file, "version = 1\nname = \"Another desktop\"\n").unwrap();
+        tidy_after(Some(dir.path()), || Ok(())).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "version = 1\nname = \"Another desktop\"\n");
+        std::fs::remove_file(&file).unwrap();
+        let elsewhere = dir.path().join("elsewhere.toml");
+        desktop_colors_in(dir.path());
+        std::fs::rename(&file, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+        tidy_after(Some(dir.path()), || Ok(())).unwrap();
+        assert!(std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink(), "a link is never followed");
+        assert!(elsewhere.is_file());
     }
 }

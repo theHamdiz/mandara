@@ -58,7 +58,15 @@ pub fn init_theme(
                     }
                 });
             }
-            Err(err) => tracing::warn!("wallpaper theme failed ({err:#}); keeping Mandara Corniche"),
+            Err(err) => {
+                tracing::warn!("wallpaper theme failed ({err:#}); keeping Mandara Corniche");
+                engine.update(cx, |engine, cx| {
+                    if !engine.is_resolved() {
+                        engine.keep_fallback();
+                        cx.notify();
+                    }
+                });
+            }
         })
         .detach();
     }

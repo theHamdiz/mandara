@@ -769,7 +769,17 @@ pub fn sync_theme_from_config(cx: &mut App) {
                         cx.notify();
                     });
                 }
-                Err(err) => tracing::error!("wallpaper theme failed: {err:#}"),
+                Err(err) => {
+                    tracing::error!("wallpaper theme failed: {err:#}");
+                    // A shell that started on a wallpaper which never resolved
+                    // keeps the fallback it shows.
+                    theme.update(cx, |engine, cx| {
+                        if !engine.is_resolved() {
+                            engine.keep_fallback();
+                            cx.notify();
+                        }
+                    });
+                }
             })
             .detach();
         }

@@ -56,17 +56,23 @@ Desktop colors**, `theme.desktop_colors` in the config, or
   reach 4.5:1. Every built-in theme already does, in both looks; with your
   own theme, wallpaper colors or the tuning sliders, Mandara moves the text's
   lightness as little as needed in this file only.
-- **When it changes.** The shell writes the file when it starts and again
-  when its palette settles after a change: a theme, light or dark, the
+- **When it changes.** The shell writes the file when it starts, once its
+  theme is ready (a wallpaper's colors are read first, and until then a file
+  from the last session stays as it is), and again when its palette settles
+  after a change: a theme, light or dark, the
   wallpaper's colors, the tuning sliders. It writes the whole file to a
   temporary file in the same folder and renames it into place, so apps never
   read half of it, and writes nothing when the colors are unchanged. Light
   or dark stays in step with the desktop's color-scheme preference through
   **Themes → Match the desktop**.
-- **When it goes.** Switching it off, or quitting the shell, removes the
-  file, and apps go back to their own colors. With `XDG_RUNTIME_DIR` unset,
-  nothing is written. Only the shell writes the file; Mandara leaves a
-  symbolic link or anything but a plain file at that path alone.
+- **When it goes.** Switching it off removes the file, and apps go back to
+  their own colors. So does stopping Mandara: `mandara msg quit`, logging
+  out or `systemctl --user stop`, since `mandara` tidies up after the shell
+  it runs. A `mandara run` you started yourself and then killed leaves the
+  file until the runtime folder is cleared at logout. With `XDG_RUNTIME_DIR`
+  unset, nothing is written. Only the shell writes the file; Mandara removes
+  only a file that still starts with its own `version` and `name` lines, and
+  leaves a symbolic link or anything but a plain file at that path alone.
 
 ## GTK apps, including Celluloid and Rufin
 

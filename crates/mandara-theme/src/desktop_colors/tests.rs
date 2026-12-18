@@ -333,6 +333,32 @@ fn withdrawing_removes_the_file_and_the_next_publish_writes_it_again() {
 }
 
 #[test]
+fn every_file_starts_with_the_version_and_name_lines() {
+    assert_eq!(HEADER, format!("version = {VERSION}\nname = \"{NAME}\"\n"));
+    for p in every_builtin() {
+        assert!(render(&p).starts_with(HEADER));
+    }
+}
+
+#[test]
+fn only_mandaras_own_file_is_removed() {
+    let dir = runtime();
+    let target = dir.path().join(FILE_NAME);
+    // Another program wrote the file since: it stays, byte for byte.
+    for foreign in ["version = 1\nname = \"Another desktop\"\n\n[dark]\n", "version = 1\n", ""] {
+        std::fs::write(&target, foreign).unwrap();
+        assert!(remove(dir.path()).is_err(), "{foreign:?}");
+        assert!(Publisher::new(Some(dir.path().into())).withdraw().is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), foreign);
+    }
+    // Mandara's file goes, even one an earlier run wrote.
+    write_atomic(dir.path(), &render(&corniche(false))).unwrap();
+    assert_eq!(remove(dir.path()).unwrap(), Outcome::Removed);
+    assert!(!target.exists());
+    assert_eq!(remove(dir.path()).unwrap(), Outcome::Absent);
+}
+
+#[test]
 fn an_oversized_body_is_refused() {
     let dir = runtime();
     assert!(write_atomic(dir.path(), &"#".repeat(MAX_BYTES + 1)).is_err());

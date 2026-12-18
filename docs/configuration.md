@@ -158,10 +158,15 @@ Colors are opaque `#rrggbb`; `selection` is left out. `text` and
 `accent_text` reach 4.5:1 on their ground: when a palette falls short, only
 their lightness moves, and only in this file. The file is written whole
 (a temporary file in the same folder, synced, then renamed), mode `0600`,
-when the shell starts and when its settled palette changes, and only when its
-bytes changed. `false` removes it, as does quitting the shell. Nothing is
-written when `XDG_RUNTIME_DIR` is unset or not a directory, and a symbolic
-link or anything but a plain file at that path is left alone. Studio and
+when the shell starts (once its theme is ready: a wallpaper's colors are read
+first) and when its settled palette changes, and only when its bytes changed.
+`false` removes it, as does stopping Mandara (`mandara msg quit`, logout,
+`systemctl --user stop`: `mandara` removes it once the shell it runs has
+stopped); a `mandara run` started by hand and killed by a signal leaves it
+until the runtime folder is cleared at logout. Only a file that still starts
+with Mandara's `version` and `name` lines is removed. Nothing is written when
+`XDG_RUNTIME_DIR` is unset or not a directory, and a symbolic link or anything
+but a plain file at that path is left alone. Studio and
 the other Mandara programs never write it. See also
 [App themes](app-themes.md#desktop-colors-for-every-app).
 

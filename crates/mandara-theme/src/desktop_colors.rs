@@ -28,6 +28,9 @@ pub const FILE_NAME: &str = "desktop-colors.toml";
 pub const VERSION: u32 = 1;
 /// The desktop's name, as readers show it ("Automatic (Mandara)").
 pub const NAME: &str = "Mandara";
+/// The first lines of every file Mandara writes ([`VERSION`] and [`NAME`]):
+/// how a file is told to still be Mandara's own before it is removed.
+const HEADER: &str = "version = 1\nname = \"Mandara\"\n";
 /// The format's size limit; a rendered palette stays far below it.
 pub const MAX_BYTES: usize = 64 * 1024;
 /// WCAG contrast the draft asks of text on its ground (`text` on
@@ -159,7 +162,8 @@ pub fn render_into(p: &MandaraPalette, out: &mut String) {
     out.clear();
     out.reserve(RENDER_CAPACITY);
     let roles = Roles::of(p);
-    let _ = write!(out, "version = {VERSION}\nname = \"{NAME}\"\n\n[{}]\n", if p.is_dark { "dark" } else { "light" });
+    out.push_str(HEADER);
+    let _ = write!(out, "\n[{}]\n", if p.is_dark { "dark" } else { "light" });
     for (key, color) in roles.named() {
         out.push_str(key);
         out.push_str(" = ");
@@ -225,17 +229,23 @@ fn regular_file_at(target: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// Whether the regular file at `target` holds exactly `body`.
-fn holds(target: &Path, body: &str) -> std::io::Result<bool> {
+/// Up to `limit` bytes from the start of the regular file at `target`;
+/// `None` when nothing is there.
+fn read_head(target: &Path, limit: usize) -> std::io::Result<Option<Vec<u8>>> {
     if !regular_file_at(target)? {
-        return Ok(false);
+        return Ok(None);
     }
     use std::os::unix::fs::OpenOptionsExt as _;
     // O_NOFOLLOW: a link swapped in after the check is not read through.
     let file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(target)?;
-    let mut found = Vec::with_capacity(body.len() + 1);
-    file.take(body.len() as u64 + 1).read_to_end(&mut found)?;
-    Ok(found == body.as_bytes())
+    let mut found = Vec::with_capacity(limit);
+    file.take(limit as u64).read_to_end(&mut found)?;
+    Ok(Some(found))
+}
+
+/// Whether the regular file at `target` holds exactly `body`.
+fn holds(target: &Path, body: &str) -> std::io::Result<bool> {
+    Ok(read_head(target, body.len() + 1)?.is_some_and(|found| found == body.as_bytes()))
 }
 
 /// Writes `body` to `dir/`[`FILE_NAME`] whole: a temporary file in `dir`
@@ -258,11 +268,15 @@ pub fn write_atomic(dir: &Path, body: &str) -> std::io::Result<()> {
     std::fs::File::open(dir)?.sync_all()
 }
 
-/// Removes `dir/`[`FILE_NAME`] when it is a regular file.
+/// Removes `dir/`[`FILE_NAME`] when it is still Mandara's own: a regular
+/// file (never a link) that starts with [`HEADER`]. A file another program
+/// wrote there since is refused and left as it is.
 pub fn remove(dir: &Path) -> std::io::Result<Outcome> {
     let target = dir.join(FILE_NAME);
-    if !regular_file_at(&target)? {
-        return Ok(Outcome::Absent);
+    match read_head(&target, HEADER.len())? {
+        None => return Ok(Outcome::Absent),
+        Some(head) if head != HEADER.as_bytes() => return Err(refused("was not written by Mandara; it is left alone")),
+        Some(_) => {}
     }
     match std::fs::remove_file(&target) {
         Ok(()) => Ok(Outcome::Removed),

@@ -166,6 +166,10 @@ pub struct ThemeEngine {
     cached_adjusted: Option<(MandaraPalette, PaletteAdjustments, MandaraPalette)>,
     started: Option<Instant>,
     duration: Duration,
+    /// Whether the target is the source's own colours (or the fallback a
+    /// failed resolve settled on), not a [`ThemeEngine::provisional`]
+    /// stand-in.
+    resolved: bool,
 }
 
 impl ThemeEngine {
@@ -182,7 +186,8 @@ impl ThemeEngine {
     /// colours, so the caller can resolve a slow source (a wallpaper to
     /// decode) off the thread that draws.
     pub fn provisional(source: ThemeSource, dark: bool, adjustments: PaletteAdjustments) -> Self {
-        Self::from_resolved(source, dark, adjustments, ResolvedTheme { palette: default_palette(dark), seeds: Vec::new() })
+        let resolved = ResolvedTheme { palette: default_palette(dark), seeds: Vec::new() };
+        Self { resolved: false, ..Self::from_resolved(source, dark, adjustments, resolved) }
     }
 
     /// Construct from background-resolved colours without repeating extraction.
@@ -199,6 +204,7 @@ impl ThemeEngine {
             cached_adjusted: None,
             started: None,
             duration: THEME_TRANSITION,
+            resolved: true,
         }
     }
 
@@ -223,6 +229,18 @@ impl ThemeEngine {
         &self.to
     }
 
+    /// Whether [`ThemeEngine::target`] is the source's own palette: false
+    /// while a [`ThemeEngine::provisional`] engine still shows its stand-in.
+    pub fn is_resolved(&self) -> bool {
+        self.resolved
+    }
+
+    /// The source could not be resolved: the palette shown now stands as
+    /// the theme (Mandara Corniche, for a provisional engine).
+    pub fn keep_fallback(&mut self) {
+        self.resolved = true;
+    }
+
     pub fn set_duration(&mut self, duration: Duration) {
         self.duration = duration;
     }
@@ -233,6 +251,7 @@ impl ThemeEngine {
         self.dark = dark;
         self.base = resolved.palette;
         self.seeds = resolved.seeds;
+        self.resolved = true;
         self.retarget(now);
     }
 
@@ -426,5 +445,27 @@ mod tests {
             assert_eq!(direct.adjustments(), resolved.adjustments());
             assert_eq!(direct.seeds().len(), resolved.seeds().len());
         }
+    }
+
+    #[test]
+    fn a_provisional_engine_is_unresolved_until_its_colours_or_its_fallback_arrive() {
+        let seed = ThemeSource::Seed { color: Color::oklch(0.7, 0.1, 220.0), variant: SchemeVariant::TonalSpot };
+        let t0 = Instant::now();
+        let mut engine = ThemeEngine::provisional(seed.clone(), true, PaletteAdjustments::default());
+        assert!(!engine.is_resolved(), "the stand-in is not the theme");
+        engine.set_adjustments(PaletteAdjustments { hue_shift: 4.0, ..Default::default() }, false, t0);
+        assert!(!engine.is_resolved(), "tuning does not resolve it");
+        engine.apply_resolved(seed.clone(), true, seed.resolve(true).unwrap(), t0);
+        assert!(engine.is_resolved());
+
+        let missing = ThemeSource::Wallpaper { path: "/definitely/not/here.png".into(), variant: SchemeVariant::Vibrant, seed: 0 };
+        let mut failed = ThemeEngine::provisional(missing.clone(), false, PaletteAdjustments::default());
+        assert!(!failed.is_resolved());
+        failed.keep_fallback();
+        assert!(failed.is_resolved());
+        assert_eq!(failed.target(), &default_palette(false), "the fallback stands");
+
+        assert!(ThemeEngine::new(missing, true, PaletteAdjustments::default()).is_resolved(), "resolved, or fallen back, at once");
+        assert!(ThemeEngine::from_resolved(seed.clone(), true, PaletteAdjustments::default(), seed.resolve(true).unwrap()).is_resolved());
     }
 }

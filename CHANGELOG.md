@@ -24,8 +24,9 @@ like other apps that draw their own controls.
   writes its palette to `desktop-colors.toml` in your session's runtime
   folder, so apps such as skwir wear your theme, light or dark, and follow
   every change. Text stays readable, the file disappears when Mandara
-  quits, and you can switch it off in Studio → Templates → Mandara apps →
-  Desktop colors or with `mandara msg theme desktop-colors off`. For #397.
+  stops or you log out, and you can switch it off in Studio → Templates →
+  Mandara apps → Desktop colors or with
+  `mandara msg theme desktop-colors off`. For #397.
 
 ## 0.54.0 — 2026-12-18
 
