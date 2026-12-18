@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.54.0 — 2026-12-18
+
 Plugins can now offer theme switchers and bar tuners, whole Studio pages
 and pictures from anywhere on the web, with larger downloads, each behind a
 permission you grant.
