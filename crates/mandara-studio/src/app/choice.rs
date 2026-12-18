@@ -213,8 +213,9 @@ pub fn segmented(room: Room, style: &ChoiceStyle, items: Vec<ChoiceItem>, p: &Ma
 }
 
 /// [`segmented`] in `design` (Themes → Components → Chips): Classic's
-/// pills on a tonal track, Material's outlined group with dividers, or
-/// Connected's separate buttons with small inner corners.
+/// pills on a tonal track, Material's outlined group with dividers,
+/// Connected's separate buttons with small inner corners, or Tabs' labels
+/// over a hairline with a bar under the chosen one.
 pub fn segmented_as(design: ChipDesign, room: Room, style: &ChoiceStyle, items: Vec<ChoiceItem>, p: &MandaraPalette) -> AnyElement {
     let avail = room.width;
     let widths: Option<Vec<f32>> = items.iter().map(|i| label_width(&i.label, style.text_px)).collect();
@@ -224,7 +225,7 @@ pub fn segmented_as(design: ChipDesign, room: Room, style: &ChoiceStyle, items: 
     let (inset, gap) = match design {
         ChipDesign::Classic => (style.inset, style.gap),
         ChipDesign::Material => (0.0, 0.0),
-        ChipDesign::Connected => (0.0, style.gap),
+        ChipDesign::Connected | ChipDesign::Tabs => (0.0, style.gap),
     };
     // Material's group is outlined: its edge takes this much on each side.
     let edge = if design == ChipDesign::Material { MATERIAL_EDGE_PX } else { 0.0 };
@@ -233,6 +234,7 @@ pub fn segmented_as(design: ChipDesign, room: Room, style: &ChoiceStyle, items: 
         ChipDesign::Classic => div().p(px(style.inset)).rounded(px(RADIUS_12_PX)).bg(p.surface_container_high.hsla()),
         ChipDesign::Material => div().clip_rounded().rounded(px(track_radius)).border_1().border_color(mandara_ui::components::chips::outline(p).hsla()),
         ChipDesign::Connected => div(),
+        ChipDesign::Tabs => div().border_b_1().border_color(mandara_ui::components::chips::tab_line(p).hsla()),
     };
     let look = Look { design, style, p };
     let control = match shape {
@@ -311,6 +313,12 @@ fn pill(item: ChoiceItem, cell: Option<f32>, place: Place, look: &Look) -> AnyEl
             .with_corners(mandara_ui::components::chips::connected_corners(place, active, style.pill_h))
             .when(active, |el| el.bg(p.primary.hsla()).text_color(p.on_primary.hsla()).font_weight(FontWeight::MEDIUM))
             .when(!active, |el| el.bg(p.surface_container_high.hsla()).text_color(p.on_surface_variant.hsla())),
+        // Labels; the chosen one in the accent over its bar.
+        ChipDesign::Tabs => pill
+            .relative()
+            .rounded_t(px(RADIUS_9_PX))
+            .when(active, |el| el.text_color(p.primary.hsla()).font_weight(FontWeight::SEMIBOLD).child(mandara_ui::components::chips::tab_bar(p.primary)))
+            .when(!active, |el| el.text_color(p.on_surface_variant.hsla())),
     };
     let pill = pill
         .row()

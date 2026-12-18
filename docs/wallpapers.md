@@ -11,7 +11,17 @@ The wallpaper picker and engine, and Mandara's own wallpaper generator.
 </tr>
 </table>
 
-- **Picker** (Ctrl+Shift+W): slanted slices or a floating carousel, type to
+- **Picker** (Ctrl+Shift+W): four layouts (*Studio → Wallpaper → Picker →
+  Layout*): **Slices**, slanted strips around a big preview; **Carousel**,
+  floating cards; **Rays**, long wedges fanning out from a hub at the top
+  that counts your wallpapers, the focused one widest and pointing straight
+  down, with a slim control bar at the bottom; and **Arc**, tilted cards
+  along a curve at the bottom under a large preview, over the focused
+  wallpaper blurred (a click on the preview applies what it shows; on a
+  very small screen Arc leaves the preview out). Arrow keys, the scroll
+  wheel or a click move the focus (a second click or Enter applies; in
+  right-to-left languages Rays and Arc fan the next wallpapers out to the
+  left), type to
   filter, **Match colors** to theme the whole desktop from the wallpaper, and
   **Wallhaven** browsing (the opt-in `wallhaven` plugin: switched off, the
   picker has no Wallhaven source and Mandara makes no request to it).
@@ -140,7 +150,11 @@ Make your own wallpapers on your machine, in pure Rust: twelve styles (mesh
 gradients, landscapes, the Corniche, aurora, dunes, silk flow, contours,
 bokeh, low poly, liquid, waves and glass), the curated palettes, your theme's
 colors or your own, and every variable on a slider. An opt-in plugin
-(*Studio → Plugins*).
+(*Studio → Plugins*). Pictures and video loops are made by its
+[companion](command-agent.md#companions), `mandara-wallgen`, a separate
+program beside `mandara` that is always the same version: install it in
+*Studio → Wallpaper → Generator* or with `mandara companion install wallgen`
+(packages ship it already).
 
 - **Designed in Studio**: a live preview that follows your sliders, a style
   gallery in your palette, clickable variations, a seed you can shuffle or

@@ -938,4 +938,24 @@ mod tests {
             "turning management on re-syncs"
         );
     }
+
+    /// Issue #324: every MangoWM overview setting Studio changes rewrites
+    /// the drop-in and reloads MangoWM (the watcher re-syncs on a new key).
+    #[test]
+    fn overview_settings_rewrite_and_reload_the_drop_in() {
+        let base = ShellConfig::default();
+        let edits: [fn(&mut mandara_config::compositor::MangoOverview); 6] = [
+            |o| o.gap_inner = Some(20),
+            |o| o.gap_outer = Some(60),
+            |o| o.gap = Some(20),
+            |o| o.scroll_direction = Some(mandara_config::compositor::MangoOverviewScrollDirection::Horizontal),
+            |o| o.focused_dim_opacity = Some(0.3),
+            |o| o.unfocused_dim_opacity = Some(0.6),
+        ];
+        for edit in edits {
+            let mut next = base.clone();
+            edit(&mut next.compositor.mango_overview);
+            assert_ne!(sync_key(&base), sync_key(&next), "{:?}", next.compositor.mango_overview);
+        }
+    }
 }
