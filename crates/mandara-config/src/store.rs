@@ -653,7 +653,11 @@ pub fn edit_file<T, E>(
     let lock = mandara_theme::templates::WriteLock::new(&target)?;
     let before = mandara_theme::templates::FileStamp::at(lock.target())?;
     let bytes = fs::read(lock.target()).with_context(|| format!("reading {}", lock.target().display()))?;
-    let mut config = parse(&bytes)?;
+    // Read as the store reads it: a value this version can't read (a newer
+    // Mandara's, kept by every save while its setting is unchanged) is
+    // contained to its own setting instead of refusing the whole file.
+    let read = parse_contained(&bytes, None)?;
+    let mut config = read.config;
     let saved = config.clone();
     let out = match edit(&mut config) {
         Ok(out) => out,
@@ -662,17 +666,21 @@ pub fn edit_file<T, E>(
     if config == saved {
         return Ok(Ok(Edited { out, written: false }));
     }
-    // `parse` read the whole file, so nothing in it needs repair: only
-    // settings and list-entry fields this version doesn't know carry over.
-    let carried = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| carried_over(text, &saved));
+    // What a live save over this file carries: the text of each value this
+    // version couldn't read while its setting is unchanged, and the
+    // settings and list-entry fields it doesn't know.
+    let carried = read.carried.or_else(|| {
+        std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| carried_over(text, &saved))
+            .map(Arc::new)
+    });
     let body = match carried {
         Some(carried) => write_carried(&config, &saved, &carried)?.0,
         None => toml::to_string_pretty(&config).context("serializing config")?,
     };
     let contents = format!("{HEADER}{body}");
-    parse_text(&contents).context("the edited config would not load")?;
+    parse_contained(contents.as_bytes(), None).context("the edited config would not load")?;
     write_atomic_checked(&lock, before, contents.as_bytes())?;
     Ok(Ok(Edited { out, written: true }))
 }
@@ -1989,6 +1997,43 @@ mod tests {
         // The copy that didn't write it takes it from the file like any edit.
         assert_eq!(store.reload_from_disk().unwrap(), ReloadOutcome::Changed);
         assert_eq!(store.get().bar().opacity, 0.7);
+    }
+
+    /// An offline edit keeps what a live save keeps: a newer Mandara's
+    /// value this version can't read, and a newer field in a list entry.
+    #[test]
+    fn editing_the_saved_file_keeps_a_newer_value_and_entry_field() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| {
+            c.desktop.widgets.items.push(crate::desktop_widgets::DesktopWidget {
+                id: "monitor-1".into(),
+                kind: crate::desktop_widgets::WidgetKind::Monitor(Default::default()),
+                ..Default::default()
+            });
+        });
+        store.flush().unwrap();
+        let mut table = file_table(&path);
+        let items = table["desktop"]["widgets"]["items"].as_array_mut().unwrap();
+        let monitor = items.iter_mut().find(|item| item["id"].as_str() == Some("monitor-1")).unwrap();
+        monitor.as_table_mut().unwrap().insert("future_option".into(), "kept".into());
+        fs::write(&path, toml::to_string(&table).unwrap()).unwrap();
+        write_newer(&path, |_| {});
+        let edited = edit_file(&path, |c| {
+            c.motion.mass += 1.0;
+            Ok::<_, ()>(())
+        })
+        .unwrap()
+        .unwrap();
+        assert!(edited.written);
+        let after = file_table(&path);
+        assert_eq!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
+        let items = after["desktop"]["widgets"]["items"].as_array().unwrap();
+        let monitor = items.iter().find(|item| item["id"].as_str() == Some("monitor-1")).unwrap();
+        assert_eq!(monitor["future_option"].as_str(), Some("kept"));
+        let saved = ConfigStore::open(&path).unwrap();
+        assert_eq!(saved.get().motion.mass, store.get().motion.mass + 1.0);
     }
 
     #[test]
