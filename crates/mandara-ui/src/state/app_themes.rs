@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{App, Global, Task};
+use gpui::{App, AppContext as _, Global, Task};
 use mandara_services::app_themes::worker::{Inputs, Worker};
 
 /// The worker, and its last status as shown ([`Shown`]).
@@ -131,11 +131,37 @@ pub fn export_app_themes_disabling(
 /// plugin on, its next export does the same.
 ///
 /// [`EVERY_SWITCHED_OFF`]: mandara_services::app_themes::apply::EVERY_SWITCHED_OFF
+///
+/// Nothing ever applied (no undo records, checked off the UI thread) owes
+/// nothing, and no worker starts for it; one started for these undos goes
+/// once they are done, if App templates is still off and nothing else
+/// waits.
 fn reconcile_app_themes(cx: &mut App) {
-    let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-    let undo = vec![mandara_services::app_themes::apply::EVERY_SWITCHED_OFF.to_string()];
-    let inputs = Inputs { undo_only: Some(undo), ..inputs(palette, cx) };
-    submit_inputs(inputs, true, cx).detach();
+    use mandara_services::app_themes::{apply, paths::Locations};
+    let applied = cx.background_spawn(async { Locations::current().is_ok_and(|locations| apply::may_have_applied(&locations)) });
+    cx.spawn(async move |cx| {
+        if !applied.await {
+            return;
+        }
+        let off = |cx: &App| !crate::plugins::app_templates::on_in(&super::config(cx).read(cx).get().plugins, cx);
+        let reply = cx.update(|cx| {
+            // Back on meanwhile: its export does the undos.
+            off(cx).then(|| {
+                let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+                let undo = vec![apply::EVERY_SWITCHED_OFF.to_string()];
+                let inputs = Inputs { undo_only: Some(undo), ..inputs(palette, cx) };
+                submit_inputs(inputs, true, cx)
+            })
+        });
+        let Some(reply) = reply else { return };
+        reply.await;
+        cx.update(|cx| {
+            if off(cx) && cx.try_global::<AppThemeWorker>().is_some_and(|worker| worker.0.idle()) {
+                cx.remove_global::<AppThemeWorker>();
+            }
+        });
+    })
+    .detach();
 }
 
 /// Whether App templates, off, owes the undos [`reconcile_app_themes`]

@@ -16,11 +16,11 @@ off or removed in Studio → Plugins, Mandara writes no more app themes and the
 `theme export` and `theme apps …` commands are refused, except `theme apps
 disable`: undoing a template always works, and with the plugin off it runs
 only the undo of the template you name (with its undo command when setup
-commands are allowed as the undo starts), leaving every other template, even
-another one switched off whose undo is still waiting, and writing no other
-theme. An undo the shell didn't finish, or one left waiting while setup
-commands were off, is done when the shell next starts or when you allow
-commands again. An update already waiting when you switch it off is
+commands are allowed as the undo starts), writing no other theme. Every
+applied template that is switched off is undone the same way when the shell
+next starts and when you allow setup commands again, so an undo the shell
+didn't finish, or one left waiting while setup commands were off, is still
+done; templates still switched on are left as they are. An update already waiting when you switch it off is
 dropped, and one under way stops before its next app or template (never
 between one app's files); a template already being applied finishes, with
 its setup command. Built-in app themes switched off (`integrations.*`)

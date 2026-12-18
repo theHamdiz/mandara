@@ -402,6 +402,12 @@ fn names(template: &str, package: &str, entry: &str) -> bool {
     }
 }
 
+/// Whether anything may be applied: the undo records exist (or can't be
+/// told absent). A cheap check before any undo is owed.
+pub fn may_have_applied(locations: &Locations) -> bool {
+    !matches!(std::fs::symlink_metadata(locations.applied()), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// The undo records of what is applied (none yet: empty).
 fn read_applied(locations: &Locations) -> Result<Applied> {
     match read_text(&locations.applied()) {
@@ -785,7 +791,7 @@ pub(super) mod tests {
         use std::os::unix::fs::MetadataExt as _;
         let inodes = || [locations.applied(), locations.ledger()].map(|file| std::fs::metadata(file).map(|m| m.ino()).ok());
         let before = inodes();
-        assert!(before[0].is_some());
+        assert!(before[0].is_some() && may_have_applied(&locations));
         assert!(retire_disabled(&config, &["user:off".into()], &locations, &cancel, &|| false).unwrap().errors.is_empty());
         assert_eq!(inodes(), before, "the records are left as they are");
         // Every switched-off template owed an undo: none left, and one still
@@ -798,6 +804,7 @@ pub(super) mod tests {
         assert!(!kept.exists() && read_applied(&locations).unwrap().entries.is_empty(), "owed, so undone");
         // Nothing applied: nothing to do.
         let empty = tempfile::tempdir().unwrap();
+        assert!(!may_have_applied(&super::tests::locations(empty.path())));
         assert!(retire_disabled(&config, &["user:off".into()], &super::tests::locations(empty.path()), &cancel, &|| false).unwrap().files.is_empty());
     }
 

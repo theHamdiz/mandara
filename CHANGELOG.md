@@ -184,8 +184,10 @@ can switch off in Studio → Plugins without losing a setting.
   An undo the shell didn't get to finish, or one left waiting for setup
   commands, is done when the shell next starts or when you allow commands
   again. Repeating the command for a template already undone no longer
-  rewrites Mandara's records, and while 128 templates already wait to be
-  undone, another one is refused as busy rather than queued. Turning off
+  rewrites Mandara's records, and while 128 different templates already
+  wait to be undone, another one is refused as busy rather than queued
+  (one already waiting is still taken). With App templates off and
+  nothing ever applied, the shell starts nothing for it at all. Turning off
   a built-in app theme (such as GTK) takes back its files once App
   templates is on again. Clicking "Run template setup commands" itself
   now flips it too. Screen readers hear the name of every switch on

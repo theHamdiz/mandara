@@ -278,7 +278,8 @@ impl Worker {
                         let mut requests = queue.lock();
                         // An export stopped as it finished isn't reused once
                         // App templates is back on.
-                        let finished = finished && !stopped(&inputs, generation, &stop);
+                        // Nor is an undo kept: it is never joined.
+                        let finished = finished && !stopped(&inputs, generation, &stop) && inputs.undo_only.is_none();
                         requests.completed = finished.then_some(inputs);
                         requests.status = report.clone();
                         requests.active.take()
@@ -312,6 +313,12 @@ impl Worker {
         }
     }
 
+    /// Nothing waiting or under way.
+    pub fn idle(&self) -> bool {
+        let requests = self.requests.lock();
+        requests.pending.is_none() && requests.active.is_none()
+    }
+
     pub fn submit(&self, inputs: Inputs, force: bool) -> async_channel::Receiver<Arc<Report>> {
         let (reply, receiver) = async_channel::bounded(1);
         if self.full(&inputs) {
@@ -323,16 +330,21 @@ impl Worker {
     }
 
     /// Whether the templates `inputs` names would take those waiting and
-    /// under way past [`MAX_TEMPLATES`].
+    /// under way past [`MAX_TEMPLATES`]. Each counts once: one the waiting
+    /// request took over from the one under way, or one asked again, adds
+    /// nothing; a stopped export carries none on.
     fn full(&self, inputs: &Inputs) -> bool {
-        let carried = |inputs: &Inputs| inputs.retire.len() + inputs.undo_only.as_ref().map_or(0, Vec::len);
-        let asked = carried(inputs);
-        if asked == 0 {
+        fn named(inputs: &Inputs) -> impl Iterator<Item = &str> {
+            inputs.retire.iter().chain(inputs.undo_only.iter().flatten()).map(String::as_str)
+        }
+        if named(inputs).next().is_none() {
             return false;
         }
         let requests = self.requests.lock();
-        let held: usize = requests.pending.iter().chain(requests.active.iter()).map(|request| carried(&request.inputs)).sum();
-        held + asked > MAX_TEMPLATES
+        let running = requests.active.iter().filter(|request| !stopped(&request.inputs, request.generation, &self.stopped));
+        let mut held: std::collections::HashSet<&str> = requests.pending.iter().chain(running).flat_map(|request| named(&request.inputs)).collect();
+        held.extend(named(inputs));
+        held.len() > MAX_TEMPLATES
     }
 
     /// Queues `inputs` for the callers waiting on `replies` (several when a
@@ -1172,6 +1184,46 @@ mod tests {
         assert_eq!(b.undos.lock().unwrap().last(), Some(&Some(names)));
         // Room again once they ran.
         assert!(b.worker.submit(undo(&["user:more"]), true).recv_blocking().unwrap().errors.is_empty());
+    }
+
+    /// A finished undo isn't kept for reuse, and leaves the worker idle
+    /// (the shell may then let it go).
+    #[test]
+    fn a_finished_undo_is_not_kept() {
+        let b = blocked();
+        let first = b.worker.submit(undo(&["user:a"]), true);
+        b.started.recv().unwrap();
+        assert!(!b.worker.idle(), "under way");
+        b.release.send(()).unwrap();
+        assert!(first.recv_blocking().unwrap().errors.is_empty());
+        assert!(b.worker.idle());
+        assert!(b.worker.requests.lock().completed.is_none());
+        assert!(b.worker.submit(inputs(), true).recv_blocking().unwrap().errors.is_empty());
+        assert!(b.worker.requests.lock().completed.is_some(), "an export is kept");
+    }
+
+    /// The cap counts each template once: those the waiting undo took over
+    /// from the one under way, and one asked again, add nothing.
+    #[test]
+    fn a_template_already_carried_is_accepted_at_the_cap() {
+        let b = blocked();
+        let names: Vec<String> = (0..MAX_TEMPLATES).map(|n| format!("user:t{n}")).collect();
+        let running = b.worker.submit(Inputs { undo_only: Some(names.clone()), ..inputs() }, true);
+        b.started.recv().unwrap();
+        // Takes over the running undo's templates: still 128, not 130.
+        let again = b.worker.submit(undo(&["user:t0", "user:t1"]), true);
+        assert!(again.try_recv().is_err(), "accepted: waits for its undo");
+        let repeat = b.worker.submit(undo(&["user:t5"]), true);
+        assert!(repeat.try_recv().is_err(), "asked again at the cap, accepted");
+        assert!(b.worker.full(&undo(&["user:t5", "user:more"])), "a new one is past it");
+        b.release.send(()).unwrap();
+        let _ = running.recv_blocking();
+        assert!(repeat.recv_blocking().unwrap().errors.is_empty());
+        let mut undone = b.undos.lock().unwrap().last().cloned().flatten().unwrap();
+        undone.sort();
+        let mut all = names;
+        all.sort();
+        assert_eq!(undone, all, "every template undone once");
     }
 
     /// An undo goes by the settings as they are when it starts, read again
