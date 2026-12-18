@@ -61,12 +61,18 @@ fn files_in(mut dirs: Vec<PathBuf>) -> Vec<PathBuf> {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => dirs.push(entry.path()),
-                Ok(kind) if kind.is_file() => files.push(entry.path()),
+                Ok(kind) if kind.is_file() && is_font(&entry.path()) => files.push(entry.path()),
                 _ => {}
             }
         }
     }
     files
+}
+
+/// The extensions fontdb loads from a folder; other files there (such as
+/// X11's `encodings/*.enc.gz`) would only log parse failures.
+fn is_font(path: &std::path::Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| ["ttf", "ttc", "otf", "otc"].iter().any(|f| e.eq_ignore_ascii_case(f)))
 }
 
 #[cfg(test)]
@@ -79,6 +85,7 @@ mod tests {
         let nested = root.path().join("a/b");
         std::fs::create_dir_all(&nested).unwrap();
         std::fs::write(nested.join("x.ttf"), []).unwrap();
+        std::fs::write(nested.join("y.enc.gz"), []).unwrap();
         std::os::unix::fs::symlink(root.path(), nested.join("loop")).unwrap();
         assert_eq!(files_in(vec![root.path().into(), root.path().join("missing")]), [nested.join("x.ttf")]);
     }
