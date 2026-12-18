@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.55.0 — 2026-12-18
+
 skwir, a fast file manager, now installs with Mandara as your Files app and
 stays up to date from Studio → About.
 
