@@ -19,17 +19,33 @@
 //! 3. **Full** (any delta failure, no patch, or `--full`) — download the
 //!    tarball, verify it against `update.json` / `SHA256SUMS`, extract
 //!    `bin/mandara`.
-//! 4. **Replace** atomically (`mandara.new` → fsync → rename, the previous
-//!    binary kept as `mandara.old` for [`install::rollback`]); the caller
-//!    restarts the shell.
+//! 4. **Companions** installed beside the shell (`mandara-agent`, …), and
+//!    the missing ones a feature in use needs ([`ApplyOptions::wanted`]),
+//!    are downloaded, verified and written beside the shell under staging
+//!    names first ([`companions`]), before the shell is touched: whether
+//!    each one is ready is known before anything changes, and the new shell
+//!    never runs beside an older companion while companions download.
+//! 5. **Replace** atomically (`mandara.new` → fsync → rename, the previous
+//!    binary kept as `mandara.old` for [`install::rollback`]), then, with
+//!    the same lock still held, put each staged companion in place. One
+//!    that failed to download is reported and keeps its old copy; the shell
+//!    update stands. The caller restarts the shell.
+//! 6. **Confirm** the shell is still the one this update installed. A
+//!    rollback or another update that changed it meanwhile (or before it was
+//!    replaced) makes the update an error, never a success report for a
+//!    version that isn't installed (the rules in
+//!    [`mandara_version::companions`]).
 //!
 //! Only installs Mandara made itself are replaced ([`install::Install`]).
-//! Marketplace plugins use the same machinery ([`plugins`]).
+//! Marketplace plugins use the same machinery ([`plugins`]), and skwir,
+//! Mandara's Files app, its own folder swap ([`skwir`]).
 
+pub mod companions;
 pub mod fetch;
 pub mod install;
 pub mod langpacks;
 pub mod plugins;
+pub mod skwir;
 mod processes;
 
 use std::path::{Path, PathBuf};
@@ -148,6 +164,10 @@ pub struct UpdateInfo {
     pub signed_sums: Option<String>,
     /// When the check ran (seconds since the epoch).
     pub checked_at: u64,
+    /// The release's companions for this target, by id (from update.json;
+    /// absent in answers cached by older builds).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub companions: std::collections::BTreeMap<String, companions::CompanionDownload>,
 }
 
 impl UpdateInfo {
@@ -307,6 +327,7 @@ pub fn check_with(api: &str, current: &str, target: &str) -> Result<UpdateInfo, 
             info.patch = manifest.as_ref().and_then(|m| m.patch_for(target, current)).and_then(|p| {
                 asset_url(&release.assets, &p.file).map(|(url, _)| PatchDownload { from: p.from.clone(), from_sha256: p.from_sha256.clone(), download: Download { file: p.file.clone(), url, size: p.size, sha256: Some(p.sha256.clone()) } })
             });
+            info.companions = manifest.as_ref().map(|m| companions::downloads(m, &release.assets, target)).unwrap_or_default();
         }
         None => {
             let file = format!("mandara-{latest}-{target}.tar.gz");
@@ -355,19 +376,40 @@ pub fn check(force: bool, interval: Duration) -> Result<UpdateInfo, String> {
     Ok(info)
 }
 
+/// Where the versions already announced are recorded.
+fn notified_path() -> PathBuf {
+    mandara_config::paths::cache_dir().join(NOTIFIED_FILE)
+}
+
+/// Whether `record` (a JSON map of keys to versions, like
+/// [`NOTIFIED_FILE`]) says `key` was done for `version`.
+pub(crate) fn recorded(record: &Path, key: &str, version: &str) -> bool {
+    read_record(record).get(key).is_some_and(|v| v == version)
+}
+
+/// Records in `record` that `key` was done for `version` (best effort: a
+/// record that can't be written only means it is done again).
+pub(crate) fn record(record: &Path, key: &str, version: &str) {
+    let mut seen = read_record(record);
+    seen.insert(key.to_string(), version.to_string());
+    if let Some(dir) = record.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(record, serde_json::to_vec_pretty(&seen).unwrap_or_default());
+}
+
+fn read_record(record: &Path) -> std::collections::BTreeMap<String, String> {
+    std::fs::read(record).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
 /// Records that `version` of `key` was announced; `true` the first time
 /// (so each version is announced once).
 pub fn first_announcement(key: &str, version: &str) -> bool {
-    let path = mandara_config::paths::cache_dir().join(NOTIFIED_FILE);
-    let mut seen: std::collections::BTreeMap<String, String> = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if seen.get(key).is_some_and(|v| v == version) {
+    let path = notified_path();
+    if recorded(&path, key, version) {
         return false;
     }
-    seen.insert(key.to_string(), version.to_string());
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(&path, serde_json::to_vec_pretty(&seen).unwrap_or_default());
+    record(&path, key, version);
     true
 }
 
@@ -392,6 +434,10 @@ pub struct ApplyOptions {
     pub full_only: bool,
     /// Only report what would be downloaded.
     pub dry_run: bool,
+    /// The companions features in use need ([`companions::wanted_by`]):
+    /// one of them that is missing beside the shell is installed with the
+    /// update. Every companion already installed is updated either way.
+    pub wanted: companions::Wanted,
 }
 
 /// What an update did.
@@ -406,6 +452,13 @@ pub struct ApplyReport {
     /// Why the patch wasn't used, when it fell back to the full archive.
     pub fallback: Option<String>,
     pub dry_run: bool,
+    /// The companions updated (or added) with the shell (empty for plugins,
+    /// skwir and dry runs).
+    pub companions: Vec<companions::CompanionUpdate>,
+    /// The new version is in place but its folder couldn't be saved to disk
+    /// for certain, so the update isn't complete (translated; the next
+    /// update or rollback settles it). The companions followed it anyway.
+    pub incomplete: Option<String>,
 }
 
 /// Progress of an update.
@@ -500,17 +553,36 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     if opts.dry_run {
         let method = if use_patch { Method::Delta } else { Method::Full };
         let fallback = (!opts.full_only && plan.patch.is_none()).then(|| t("no patch from your version is published").to_string());
-        return Ok(ApplyReport { method, version: info.latest.clone(), downloaded: info.download_size(opts.full_only).unwrap_or_default(), full_size, fallback, dry_run: true });
+        return Ok(ApplyReport { method, version: info.latest.clone(), downloaded: info.download_size(opts.full_only).unwrap_or_default(), full_size, fallback, dry_run: true, companions: Vec::new(), incomplete: None });
     }
     let mut downloaded = 0;
     let mut fallback = None;
+    // The installed shell this update was decided for: it must still be
+    // there when the new one replaces it (checked under the lock), and it
+    // must be the version the update was offered for, or an offer shown
+    // before another update or install finished would replace a newer
+    // shell (and its companions) with this older release.
+    let installed = companions::identity(exe);
+    offered_for(info, exe)?;
+    // Staging files an earlier update or install left behind when it was
+    // killed (or the power went) go first.
+    companions::sweep_left_behind(exe);
+    // The companions first, each written beside the shell under a staging
+    // name of its own (removed again on any failure below): the shell is
+    // only replaced once they are ready, and at most one of them is in
+    // memory at a time.
+    let staged = companions::stage_for_update(info, exe, opts.wanted, progress);
     if !opts.full_only {
-        let old = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
-        match try_delta(&plan, &old, progress) {
+        // The installed binary is only needed to rebuild the new one.
+        let delta = {
+            let old = std::fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+            try_delta(&plan, &old, progress)
+        };
+        match delta {
             Ok((new, spent)) => {
                 progress(Progress::Step(t("Installing…").to_string()));
-                install::replace(exe, &new).map_err(|e| format!("{}: {e}", exe.display()))?;
-                return Ok(ApplyReport { method: Method::Delta, version: info.latest.clone(), downloaded: spent, full_size, fallback: None, dry_run: false });
+                let (companions, incomplete) = install_and_follow(info, exe, installed.as_deref(), new, staged, &install::fsync_dir)?;
+                return Ok(ApplyReport { method: Method::Delta, version: info.latest.clone(), downloaded: spent, full_size, fallback: None, dry_run: false, companions, incomplete });
             }
             Err((reason, spent)) => {
                 tracing::info!("delta update unavailable ({reason}); downloading the full update");
@@ -523,9 +595,117 @@ pub fn apply(info: &UpdateInfo, exe: &Path, opts: ApplyOptions, progress: &dyn F
     let (archive, spent) = full_archive(&plan, progress)?;
     downloaded += spent;
     let bin = extract_shell(&archive, &plan)?;
+    drop(archive);
     progress(Progress::Step(t("Installing…").to_string()));
-    install::replace(exe, &bin).map_err(|e| format!("{}: {e}", exe.display()))?;
-    Ok(ApplyReport { method: Method::Full, version: info.latest.clone(), downloaded, full_size, fallback, dry_run: false })
+    let (companions, incomplete) = install_and_follow(info, exe, installed.as_deref(), bin, staged, &install::fsync_dir)?;
+    Ok(ApplyReport { method: Method::Full, version: info.latest.clone(), downloaded, full_size, fallback, dry_run: false, companions, incomplete })
+}
+
+/// Puts `new` in place of `exe` with the companions `staged` for it
+/// ([`replace_locked`], folders synced with `sync`: [`install::fsync_dir`],
+/// tests make it fail), then checks the shell is still the one installed.
+/// A shell that is in place but not surely on disk
+/// ([`install::Replaced::NotSynced`]) gets its companions all the same (an
+/// update run again would find the new version current, so nothing else
+/// would bring them): what to tell the user comes back with them.
+fn install_and_follow(info: &UpdateInfo, exe: &Path, installed: Option<&str>, new: Vec<u8>, staged: Vec<companions::Staged>, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<(Vec<companions::CompanionUpdate>, Option<String>), String> {
+    let (shell, companions, incomplete) = replace_locked(info, exe, installed, &new, staged, sync)?;
+    drop(new);
+    confirm(info, exe, shell.as_deref())?;
+    Ok((companions, incomplete))
+}
+
+/// Whether `exe` may be the Mandara `info` was offered for
+/// (`info.current`): refused only when it says it is another version
+/// (`--version`, bounded), never asked of the running image of that
+/// version or of the published build of it (the patch's base, read as it
+/// streams). A binary that doesn't say (a local build that can't be asked)
+/// still gets the update; the lock then makes sure it is unchanged.
+fn offered_for(info: &UpdateInfo, exe: &Path) -> Result<(), String> {
+    if companions::running_image(exe, &info.current) {
+        return Ok(());
+    }
+    if info.patch.as_ref().filter(|p| p.from == info.current).is_some_and(|p| sha256_file(exe).is_ok_and(|sha| sha.eq_ignore_ascii_case(&p.from_sha256))) {
+        return Ok(());
+    }
+    match companions::shell_version(exe) {
+        Some(found) if found.trim_start_matches('v') != info.current.trim_start_matches('v') => Err(tf(
+            "{path} is now Mandara {found}, not {current}, the version this update was offered for (another update or install finished first), so nothing was changed; check for updates again",
+            &[("path", &exe.display()), ("found", &found), ("current", &info.current)],
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The SHA-256 of the regular file at `path`, read in pieces (never whole
+/// in memory). Opened without waiting on it: anything else there (a FIFO
+/// would never answer) is an error, and is never read.
+fn sha256_file(path: &Path) -> std::io::Result<String> {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+    use std::io::Read as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut file = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tf("{path} isn't a regular file", &[("path", &path.display())])));
+    }
+    let mut hasher = sha2::Sha256::new();
+    let mut buf = [0; 64 << 10];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let mut hex = String::with_capacity(64);
+    for b in hasher.finalize() {
+        let _ = write!(hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
+/// [`install::replace`] with the shell and companion folder locked, so a
+/// companion install that started under the previous version can't finish
+/// after it, and only while `exe` is still `installed` (its identity when
+/// the update began): a rollback or another update that changed it
+/// meanwhile supersedes this one, and the companions `staged` for it are
+/// dropped unused. Then, with the lock still held, the staged companions
+/// are put in place beside exactly the shell it installed
+/// ([`companions::commit_staged`]), also when that shell is in place but
+/// not surely on disk. Returns that shell's identity (`None` when it can't
+/// be read back: the companions are then left as they are), how each
+/// companion went, and why the update isn't complete when the shell isn't
+/// surely on disk ([`install::Replaced::NotSynced`]).
+fn replace_locked(info: &UpdateInfo, exe: &Path, installed: Option<&str>, new: &[u8], staged: Vec<companions::Staged>, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<(Option<String>, Vec<companions::CompanionUpdate>, Option<String>), String> {
+    let lock = companions::lock_for(exe)?;
+    if companions::identity(exe).as_deref() != installed {
+        return Err(superseded(info, exe));
+    }
+    let incomplete = match install::replace_synced(exe, new, &|_| true, true, sync).map_err(|e| format!("{}: {e}", exe.display()))? {
+        install::Replaced::Done => None,
+        install::Replaced::NotSynced(why) => Some(format!("{}: {why}", exe.display())),
+    };
+    let shell = companions::identity(exe);
+    let updates = companions::commit_staged(staged, info, exe, shell.as_deref(), &lock);
+    Ok((shell, updates, incomplete))
+}
+
+/// Checks, with the shell locked, that `exe` is still `shell`, the binary
+/// this update installed, before the update is reported done.
+fn confirm(info: &UpdateInfo, exe: &Path, shell: Option<&str>) -> Result<(), String> {
+    let _lock = companions::lock_for(exe)?;
+    match shell {
+        Some(shell) if companions::identity(exe).as_deref() == Some(shell) => Ok(()),
+        _ => Err(superseded(info, exe)),
+    }
+}
+
+/// Why an update didn't leave its version installed: something else changed
+/// `exe` while it ran.
+fn superseded(info: &UpdateInfo, exe: &Path) -> String {
+    tf("{path} was changed by a rollback or another update while this update ran, so Mandara {version} isn't installed there now; check for updates again", &[("path", &exe.display()), ("version", &info.latest)])
 }
 
 /// `4.2 MB`, `38 MB`, `512 KB` (decimal units, like download sizes).
@@ -547,6 +727,68 @@ pub fn human_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An offer shown before another update or install put a newer
+    /// Mandara in place is never installed over it: the shell says which
+    /// version it is, and the update stops before downloading anything.
+    /// The version offered for, or a binary that doesn't say, goes ahead.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_offer_for_another_version_is_never_installed() {
+        use crate::test_process::fixture::{self, Mode};
+        let dir = tempfile::tempdir().unwrap();
+        let shell = fixture::link(dir.path(), Mode::Version);
+        let target = std::fs::read_link(&shell).unwrap();
+        let says = |version: &str| std::fs::write(dir.path().join("version"), version).unwrap();
+        // Versions this test binary isn't, so it is never the running image.
+        let info = UpdateInfo { available: true, current: "7.0.1".into(), latest: "7.0.2".into(), signed_sums: Some(String::new()), ..Default::default() };
+        says("7.1.0");
+        let error = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || apply(&info, &shell, ApplyOptions::default(), &|p| panic!("nothing is downloaded: {p:?}")).unwrap_err());
+        assert!(error.contains("7.1.0") && error.contains("7.0.1"), "{error}");
+        assert_eq!(std::fs::read_link(&shell).unwrap(), target, "untouched");
+        assert!(!install::backup_path(&shell).exists());
+        says("7.0.1");
+        assert_eq!(offered_for(&info, &shell), Ok(()));
+        says("v7.0.1");
+        assert_eq!(offered_for(&info, &shell), Ok(()));
+        // One that doesn't say (a local build that can't be asked).
+        let fake = dir.path().join("fake");
+        std::fs::write(&fake, b"\x7fELF not really").unwrap();
+        assert_eq!(offered_for(&info, &fake), Ok(()));
+        // The published build of the version offered for isn't asked.
+        let patch = PatchDownload { from: "7.0.1".into(), from_sha256: mandara_delta::sha256_hex(b"\x7fELF not really"), download: Download::default() };
+        let published = UpdateInfo { patch: Some(patch), ..info.clone() };
+        assert_eq!(offered_for(&published, &fake), Ok(()));
+        assert_eq!(sha256_file(&fake).unwrap(), mandara_delta::sha256_hex(b"\x7fELF not really"));
+    }
+
+    /// The new shell in place but its folder not surely on disk: the
+    /// update still brings the companions to its release (run again, it
+    /// would find the new version current and never reach them), and says
+    /// it isn't complete. Synced, it says nothing more.
+    #[test]
+    fn an_update_not_surely_on_disk_still_follows_with_its_companions() {
+        let info = UpdateInfo { available: true, current: "7.0.1".into(), latest: "7.0.2".into(), signed_sums: Some(String::new()), ..Default::default() };
+        for sync_fails in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let exe = dir.path().join("mandara");
+            let agent = dir.path().join(companions::AGENT.binary);
+            std::fs::write(&exe, b"\x7fELF one").unwrap();
+            std::fs::write(&agent, b"\x7fELF agent one").unwrap();
+            let after_switch = |_: &Path| if sync_fails && std::fs::read(&exe).unwrap() == b"\x7fELF two" { Err(std::io::Error::other("sync failed")) } else { Ok(()) };
+            let installed = companions::identity(&exe);
+            let (followed, incomplete) = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || {
+                let staged = companions::stage_for_update(&info, &exe, companions::Wanted::NONE, &|_| {});
+                install_and_follow(&info, &exe, installed.as_deref(), b"\x7fELF two".to_vec(), staged, &after_switch)
+            })
+            .unwrap();
+            assert_eq!(std::fs::read(&exe).unwrap(), b"\x7fELF two");
+            // This release has no agent to download, so committing what was
+            // staged for it reports that: it ran.
+            assert!(matches!(followed.as_slice(), [c] if c.id == companions::AGENT.id && c.error.is_some()), "{followed:?}");
+            assert_eq!(incomplete.as_deref().is_some_and(|m| m.contains("isn't complete")), sync_fails, "{incomplete:?}");
+        }
+    }
 
     #[test]
     fn semver_ordering() {

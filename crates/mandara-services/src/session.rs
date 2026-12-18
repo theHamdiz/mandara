@@ -95,17 +95,23 @@ impl SessionAction {
         crate::runtime::block_on(self.call())
     }
 
+    /// Whether the action takes the session's VT back to text mode (logind
+    /// restores it when the compositor exits or the machine goes down).
+    pub fn ends_session(self) -> bool {
+        matches!(self, SessionAction::Logout | SessionAction::Reboot | SessionAction::Shutdown)
+    }
+
     async fn call(self) -> Result<(), String> {
         use crate::actor::proxy;
-        // Keep the console dark while logind tears the session down: an
-        // active VT switched back to text shows a login prompt and kernel
-        // messages until the machine powers off. No-op on non-VT terminals.
-        if matches!(self, SessionAction::Reboot | SessionAction::Shutdown) {
-            crate::vt::prepare();
-        }
         let err = |e: zbus::Error| tf("{action} failed ({call}): {error}", &[("action", &self.label()), ("call", &self.describe()), ("error", &e)]);
-        if self == SessionAction::Logout {
-            match compositor_quit() {
+        // The console is blanked first, whichever compositor runs (MangoWM,
+        // Niri, Hyprland, Sway, Umbriel, any other) and whether it or
+        // logind ends the session.
+        let quit = before_session_end(self, |graphics| {
+            crate::vt::session_end(crate::vt::fill(), graphics);
+        }, || (self == SessionAction::Logout).then(compositor_quit));
+        if let Some(quit) = quit {
+            match quit {
                 Ok(how) => {
                     tracing::info!("log out: {how}");
                     return Ok(());
@@ -169,6 +175,19 @@ impl SessionAction {
             }
         }
     }
+}
+
+/// Runs `end` (the compositor quit, or nothing for logind's calls) after
+/// `console`, when `action` ends the session: the session's VT is left
+/// empty, cursorless and in the login screen's colour before anything can
+/// put it back into text mode. Restart and power-off keep it in graphics
+/// mode too (`console(true)`), so nothing at all shows until the machine
+/// goes down.
+fn before_session_end<T>(action: SessionAction, console: impl FnOnce(bool), end: impl FnOnce() -> T) -> T {
+    if action.ends_session() {
+        console(matches!(action, SessionAction::Reboot | SessionAction::Shutdown));
+    }
+    end()
 }
 
 /// How long a compositor gets to acknowledge a quit.
@@ -448,6 +467,27 @@ pub async fn open_uri_async(uri: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sign-out, restart and power-off blank the console before the
+    /// compositor (or logind) is asked; nothing else touches it.
+    #[test]
+    fn the_console_is_blanked_before_the_session_ends() {
+        for action in SessionAction::ALL {
+            let steps = std::cell::RefCell::new(Vec::new());
+            let ended = before_session_end(action, |graphics| steps.borrow_mut().push(if graphics { "console+graphics" } else { "console" }), || {
+                steps.borrow_mut().push("end");
+                7
+            });
+            assert_eq!(ended, 7);
+            let expected: &[&str] = match action {
+                SessionAction::Logout => &["console", "end"],
+                SessionAction::Reboot | SessionAction::Shutdown => &["console+graphics", "end"],
+                _ => &["end"],
+            };
+            assert_eq!(steps.into_inner(), expected, "{action:?}");
+            assert_eq!(action.ends_session(), expected.len() == 2);
+        }
+    }
 
     #[test]
     fn ids_round_trip_and_destructiveness() {

@@ -142,6 +142,24 @@ where
         ordering
     }
 
+    /// Mandara patch 16: records `new_bounds` as covered at `ordering` (that
+    /// of a layer it belongs to), so bounds inserted later over it are
+    /// ordered after it. The tree's orderings stay as they were otherwise.
+    pub fn insert_with_order(&mut self, new_bounds: Bounds<U>, ordering: u32) {
+        let new_leaf_idx = self.insert_leaf(new_bounds, ordering);
+        self.max_leaf = match self.max_leaf {
+            None => Some(new_leaf_idx),
+            Some(old_idx) if self.nodes[old_idx].max_order < ordering => Some(new_leaf_idx),
+            some => some,
+        };
+    }
+
+    /// Mandara patch 16: the highest ordering among the bounds that
+    /// intersect `query` (0 when none do).
+    pub fn max_order_under(&mut self, query: &Bounds<U>) -> u32 {
+        self.find_max_ordering(query)
+    }
+
     /// Finds the maximum ordering among all bounds that intersect with the query.
     fn find_max_ordering(&mut self, query: &Bounds<U>) -> u32 {
         let Some(root_idx) = self.root else {

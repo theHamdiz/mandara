@@ -3,7 +3,7 @@
 
 use mandara_config::wallgen::{WallgenFormat, WallgenSize};
 use mandara_i18n::tf;
-use mandara_wallgen::{PaletteSpec, Recipe, Resolution, Style};
+use mandara_wallgen_model::{PaletteSpec, Recipe, Resolution, Style};
 
 /// Where a generated recipe comes from.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,7 +84,7 @@ pub fn parse_palette(s: &str) -> Result<PaletteChoice, String> {
     if s == "theme" {
         return Ok(PaletteChoice::Theme);
     }
-    if mandara_wallgen::named_palette(s).is_some() {
+    if mandara_wallgen_model::named_palette(s).is_some() {
         return Ok(PaletteChoice::Spec(PaletteSpec::Named(s.into())));
     }
     let stops: Vec<String> = s.split(',').map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
