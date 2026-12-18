@@ -28,13 +28,13 @@ const SLIDER_HANDLE: &[(&str, &str)] = &[("line", tk("Line")), ("none", tk("None
 pub(crate) const SLIDER_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("continuous", tk("Continuous")), ("pill", tk("Pill")), ("wavy", tk("Wavy")), ("segmented", tk("Segmented"))];
 /// The other component designs, each in its design's `ALL` order
 /// (`mandara_config::components`).
-pub(crate) const BUTTON_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("square", tk("Square")), ("expressive", tk("Expressive")), ("cut", tk("Cut")), ("elevated", tk("Elevated"))];
-pub(crate) const TOGGLE_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("material", tk("Material")), ("expressive", tk("Expressive")), ("round", tk("Round"))];
-pub(crate) const INPUT_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("filled", tk("Filled")), ("outlined", tk("Outlined")), ("pill", tk("Pill"))];
-pub(crate) const CHIP_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("material", tk("Material")), ("connected", tk("Connected"))];
-pub(crate) const PROGRESS_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("material", tk("Material")), ("wavy", tk("Wavy")), ("segmented", tk("Segmented"))];
+pub(crate) const BUTTON_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("square", tk("Square")), ("expressive", tk("Expressive")), ("cut", tk("Cut")), ("elevated", tk("Elevated")), ("glass", tk("Glass")), ("leaf", tk("Leaf"))];
+pub(crate) const TOGGLE_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("material", tk("Material")), ("expressive", tk("Expressive")), ("round", tk("Round")), ("slim", tk("Slim")), ("tile", tk("Squared"))];
+pub(crate) const INPUT_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("filled", tk("Filled")), ("outlined", tk("Outlined")), ("pill", tk("Pill")), ("underline", tk("Underline")), ("inset", tk("Inset"))];
+pub(crate) const CHIP_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("material", tk("Material")), ("connected", tk("Connected")), ("tabs", tk("Tabs"))];
+pub(crate) const PROGRESS_DESIGN: &[(&str, &str)] = &[("classic", tk("Classic")), ("material", tk("Material")), ("wavy", tk("Wavy")), ("segmented", tk("Segmented")), ("dots", tk("Dots")), ("rail", tk("Thin rail"))];
 pub(crate) const SURFACE_CORNERS: &[(&str, &str)] = &[("rounded", tk("Rounded")), ("asymmetric", tk("Asymmetric")), ("square", tk("Square")), ("squircle", tk("Squircle")), ("cut", tk("Cut"))];
-pub(crate) const CARD_STYLE: &[(&str, &str)] = &[("tonal", tk("Tonal")), ("raised", tk("Raised")), ("outlined", tk("Outlined"))];
+pub(crate) const CARD_STYLE: &[(&str, &str)] = &[("tonal", tk("Tonal")), ("raised", tk("Raised")), ("outlined", tk("Outlined")), ("inset", tk("Inset"))];
 const INK_TEXTURE: &[(&str, &str)] = &[("none", tk("None")), ("halftone", tk("Halftone dots")), ("hatch", tk("Pen hatching"))];
 /// Themes' group of component designs (its own section on the page).
 pub(crate) const COMPONENTS: &str = tk("Components");
@@ -220,7 +220,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Themes, COMPONENTS, "/style/chip_design", tk("Chip design"), tk("How chips and choices between options look"), Choice(CHIP_DESIGN)),
         s(Themes, COMPONENTS, "/style/progress_design", tk("Progress design"), tk("How meters and progress bars are drawn"), Choice(PROGRESS_DESIGN)),
         s(Themes, COMPONENTS, "/style/surface_corners", tk("Card corners"), tk("The corner family of cards; Corner roundness still sets their size"), Choice(SURFACE_CORNERS)),
-        s(Themes, COMPONENTS, "/style/card_style", tk("Card style"), tk("How cards stand off their panel: tonal, raised on a shadow or outlined"), Choice(CARD_STYLE)),
+        s(Themes, COMPONENTS, "/style/card_style", tk("Card style"), tk("How cards stand off their panel: tonal, raised on a shadow, outlined or sunk into it"), Choice(CARD_STYLE)),
         s(Themes, COMPONENTS, "/looks/keep_components", tk("Keep my component designs when changing looks"), tk("Off: picking a look also brings its component designs, which you can change afterwards"), Toggle),
         s(Themes, tk("Accessibility"), "/theme/adjustments/high_contrast", tk("High contrast"), tk("Pushes text and surfaces apart to WCAG AAA (7:1)"), Toggle),
         s(Typography, tk("Size"), "/typography/weight", tk("Text weight"), tk("Weight of body text across the shell"), Choice(WEIGHTS)),

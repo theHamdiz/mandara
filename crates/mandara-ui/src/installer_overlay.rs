@@ -783,23 +783,15 @@ fn ring(fraction: Option<f32>, spin: f32, color: Color, track: Color, inner: Any
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
-                    // A known fraction follows the progress design; the
-                    // spinner (no fraction yet) keeps its own arc.
-                    let design = crate::style::progress_design();
-                    if let (Some(v), false) = (fraction, design == crate::components::ProgressDesign::Classic) {
-                        use crate::components::progress::{ArcKind, ring_arcs};
-                        for arc in ring_arcs(design, v) {
-                            let ink = if arc.kind == ArcKind::Track { track } else { color };
-                            crate::icons::stroke_arc(window, bounds, RING_STROKE_PX, arc.from, arc.sweep, ink);
-                        }
+                    // A known fraction is the shell's progress ring in the
+                    // progress design; the spinner (no fraction yet) keeps
+                    // its own arc.
+                    if let Some(v) = fraction {
+                        crate::icons::paint_ring(window, bounds, crate::style::progress_design(), v, RING_STROKE_PX, color, track);
                         return;
                     }
                     crate::icons::stroke_arc(window, bounds, RING_STROKE_PX, 0.0, TAU, track);
-                    match fraction {
-                        Some(v) if v > 0.0 => crate::icons::stroke_arc(window, bounds, RING_STROKE_PX, -FRAC_PI_2, TAU * v.min(1.0), color),
-                        Some(_) => {}
-                        None => crate::icons::stroke_arc(window, bounds, RING_STROKE_PX, spin - FRAC_PI_2, TAU * SPIN_SWEEP, color),
-                    }
+                    crate::icons::stroke_arc(window, bounds, RING_STROKE_PX, spin - FRAC_PI_2, TAU * SPIN_SWEEP, color);
                 },
             )
             .absolute()

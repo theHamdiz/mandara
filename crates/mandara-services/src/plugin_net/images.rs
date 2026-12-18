@@ -6,12 +6,15 @@ use std::path::{Path, PathBuf};
 use image::{ImageFormat, ImageReader};
 use sha2::{Digest as _, Sha256};
 
-/// Remote thumbnails may not exceed this side before the shared worker decodes them.
-const MAX_SIDE: u32 = 2048;
-/// Encoded files shared by shell and Studio; decoded images remain view-owned.
-const MAX_CACHE_BYTES: u64 = 16 * 1024 * 1024;
-/// A small thumbnail must not let the on-disk cache grow without a file bound.
-const MAX_CACHE_FILES: usize = 64;
+/// Remote pictures may not exceed this side. Only the header is read here:
+/// the shared thumbnail worker decodes each one at the size it is drawn,
+/// never at this size.
+pub const MAX_SIDE: u32 = 4096;
+/// Encoded files shared by shell and Studio; decoded images remain
+/// view-owned. Past it the least recently fetched files go first.
+pub const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
+/// The on-disk cache is bounded in files as well as bytes.
+const MAX_CACHE_FILES: usize = 256;
 /// Refuse a cache altered into a huge directory instead of retaining an unbounded scan.
 const MAX_CACHE_SCAN: usize = 4096;
 
@@ -53,6 +56,15 @@ fn store_in(root: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
         .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(root.join(".cache.lock")).map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
     let path = root.join(format!("{:x}.{extension}", Sha256::digest(bytes)));
+    // The same picture again: mark it recently used (eviction is least
+    // recently used first) instead of writing it again.
+    if let Ok(existing) = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&path)
+        && existing.metadata().is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+        && existing.set_modified(std::time::SystemTime::now()).is_ok()
+    {
+        prune(root, &path)?;
+        return Ok(path);
+    }
     let mut pending = tempfile::NamedTempFile::new_in(root).map_err(|e| e.to_string())?;
     pending.write_all(bytes).map_err(|e| e.to_string())?;
     pending.persist(&path).map_err(|e| e.to_string())?;
@@ -131,6 +143,38 @@ mod tests {
         assert_eq!(count, MAX_CACHE_FILES);
         assert!(path.exists());
         assert_eq!(std::fs::read(unrelated).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn eviction_is_least_recently_used() {
+        let root = tempfile::tempdir().unwrap();
+        let (first, second, third) = (png(1, 1), png(1, 2), png(2, 1));
+        let first_path = store_in(root.path(), &first).unwrap();
+        let second_path = store_in(root.path(), &second).unwrap();
+        let at = |secs| std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        for path in [&first_path, &second_path] {
+            std::fs::File::options().write(true).open(path).unwrap().set_modified(at(1)).unwrap();
+        }
+        // Fetching the first again makes it the most recently used one.
+        assert_eq!(store_in(root.path(), &first).unwrap(), first_path);
+        // A filler used after the second and before the first, sized so the
+        // cache passes its budget by less than the second picture: evicting
+        // the second alone makes room, whatever the clock's granularity.
+        let filler = root.path().join(format!("{:064x}.png", 7));
+        let room = MAX_CACHE_BYTES - (first.len() + third.len()) as u64;
+        let file = std::fs::File::create(&filler).unwrap();
+        file.set_len(room).unwrap();
+        file.set_modified(at(2)).unwrap();
+        store_in(root.path(), &third).unwrap();
+        assert!(first_path.exists(), "the recently fetched picture stays");
+        assert!(filler.exists(), "only as much as needed goes");
+        assert!(!second_path.exists(), "the least recently used one went first");
+    }
+
+    #[test]
+    fn large_pictures_are_accepted_up_to_the_side_limit() {
+        assert!(extension(&png(MAX_SIDE, 1)).is_ok());
+        assert!(extension(&png(1, MAX_SIDE + 1)).is_err());
     }
 
     #[test]
