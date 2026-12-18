@@ -2810,6 +2810,7 @@ Files in a fan
 Files in a stack
 Files in plain searches
 Files prefix
+Files, File manager and Folders find skwir, in English and in Mandara's language. Off: apps match only their own names and keywords
 Files, pictures, text and links wait here until you drag them out
 Filesystem
 Filesystem maintenance
@@ -2832,6 +2833,7 @@ Find GPUI projects by name; Enter opens the project link
 Find Steam Workshop folders
 Find a surah by name or number…
 Find a window by title or app; Enter focuses it
+Find apps by everyday words
 Find communities
 Find coordinates
 Find devices
@@ -9186,6 +9188,7 @@ Trying again without the optional packages: {packages}
 Tue
 Tuning
 Turbulence
+Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)
 Turn Mandara's idle stages (fade, lock, screens off, sleep) on or off
 Turn a plugin off; it stops everything it runs
 Turn a plugin on (a removed Mandara plugin is restored)

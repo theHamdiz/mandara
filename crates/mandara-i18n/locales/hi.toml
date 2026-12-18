@@ -12066,3 +12066,8 @@
 "Every app" = "हर ऐप"
 "Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off." = "जो ऐप अपने नियंत्रण ख़ुद बनाते हैं, जैसे skwir, वे आपका पैलेट पहनते हैं। Mandara इसे आपके सत्र के रनटाइम फ़ोल्डर में desktop-colors.toml में लिखता है और बंद करने पर हटा देता है।"
 "Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/desktop-colors.toml), or stop and remove the file" = "जो ऐप अपने नियंत्रण ख़ुद बनाते हैं उनके लिए पैलेट लिखें ($XDG_RUNTIME_DIR/desktop-colors.toml), या रोकें और फ़ाइल हटाएँ"
+
+# ── Launcher: app synonyms ───────────────────────────────────
+"Find apps by everyday words" = "रोज़मर्रा के शब्दों से ऐप खोजें"
+"Files, File manager and Folders find skwir, in English and in Mandara's language. Off: apps match only their own names and keywords" = "फ़ाइलें, फ़ाइल मैनेजर और फ़ोल्डर से skwir मिलता है, Mandara की भाषा में और अंग्रेज़ी में। बंद: ऐप केवल अपने नाम और कीवर्ड से मिलते हैं"
+"Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)" = "ऐप्स के लिए Mandara के रोज़मर्रा के शब्द चालू या बंद करें (फ़ाइलें, फ़ाइल मैनेजर और फ़ोल्डर से skwir मिलता है)"

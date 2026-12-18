@@ -2084,7 +2084,7 @@ fn all_words_prefix(item: &Item, q: &str) -> bool {
     let text = match item {
         Item::Entry(e) if single => format!("{} {}", e.label, e.keywords).to_lowercase(),
         Item::Entry(e) => format!("{} {} {}", e.label, e.keywords, e.detail).to_lowercase(),
-        Item::App(a) if single => format!("{} {}", a.name, a.keywords).to_lowercase(),
+        Item::App(a) if single => format!("{} {} {}", a.name, a.keywords, a.synonyms).to_lowercase(),
         Item::App(a) => a.haystack().to_lowercase(),
         Item::Hit(h) => h.haystack().to_lowercase(),
         Item::Calc { .. } => return false,
@@ -2092,7 +2092,8 @@ fn all_words_prefix(item: &Item, q: &str) -> bool {
     !words.is_empty() && words.iter().all(|w| word_prefix(&text, w))
 }
 
-/// Exact names lead, then names starting with the query, then names with a
+/// Exact names (and an app's exact synonym: `files` finds the Files app)
+/// lead, then names starting with the query, then names or synonyms with a
 /// word starting with it, then entries matching every typed word at a word
 /// start; within a tier settings follow apps, plugins and actions, and raw
 /// commands follow settings (`weather` opens the panel before printing the JSON), and
@@ -2107,12 +2108,16 @@ fn rank_with(mut found: Vec<Item>, q: &str, usage: &UsageSnapshot) -> Vec<Item> 
     found.sort_by_key(|i| {
         let (name, line) = item_names(i);
         let line = (!line.is_empty()).then_some(line);
-        let tier = if name == q || line.as_deref() == Some(q.as_str()) {
+        let tier = if name == q
+            || line.as_deref() == Some(q.as_str())
+            || matches!(i, Item::App(a) if a.synonym_is(&q))
+        {
             0
         } else if name.starts_with(&q) || line.as_deref().is_some_and(|l| l.starts_with(&q)) {
             1
         } else if word_prefix(&name, &q)
             || matches!(i, Item::Entry(e) if word_prefix(&e.keywords, &q))
+            || matches!(i, Item::App(a) if !a.synonyms.is_empty() && word_prefix(&a.synonyms, &q))
         {
             2
         } else if all_words_prefix(i, &q) {
@@ -2631,6 +2636,9 @@ pub struct LauncherView {
     scale: f32,
     /// What it decoded has been freed (it is closing).
     released: bool,
+    /// Re-keys the catalog when the interface language's pack loads;
+    /// dropped with the view.
+    _language: gpui::Subscription,
     /// This launcher retained the GPUI Universe catalog.
     universe_retained: bool,
     /// Thumbnails of image results (`None` while being made).
@@ -2886,6 +2894,16 @@ impl LauncherView {
             }
         })
         .detach();
+        // The chosen language's pack loaded after this catalog was keyed
+        // (in English): read it again for the translated names and synonyms.
+        // The catalog observer above refilters once it arrives.
+        // Kept on the view, not detached: the language rarely changes, so a
+        // detached observer of a closed launcher would never be pruned.
+        let language = cx.observe_global::<crate::state::InterfaceLanguage>(|this, cx| {
+            if !this.released && this.catalog_key.follow_language(mandara_i18n::language()) {
+                AppCatalog::refresh_for_view(cx, this.catalog_key.clone(), launcher_data::read_catalog);
+            }
+        });
         // Removed without its last frame (a crash of the close animation,
         // an output unplugged): still free the icons it decoded.
         cx.on_release(|this: &mut Self, cx| this.forget_decoded(cx))
@@ -2942,6 +2960,7 @@ impl LauncherView {
             icons: IconLedger::default(),
             scale: window.scale_factor(),
             released: false,
+            _language: language,
             universe_retained: false,
             thumbs: Default::default(),
             pictures_observed: false,
@@ -5341,6 +5360,131 @@ mod tests {
         ] {
             assert!(subscribe_address(q).is_none(), "{q}");
         }
+    }
+
+    /// skwir's own desktop entry (v0.9.3), English only.
+    const SKWIR: &str = "[Desktop Entry]\nType=Application\nName=skwir\nGenericName=File Manager\nComment=Browse, find and organize your files\nExec=skwir %f\nIcon=org.skwir.skwir\nStartupWMClass=org.skwir.skwir\nCategories=System;FileTools;FileManager;\nMimeType=inode/directory;\nKeywords=files;folders;browser;tags;search;\n";
+
+    /// skwir, its NoDisplay viewer and apps whose names start like the
+    /// synonyms, as the launcher's catalog lists them in `language`.
+    fn files_apps(language: mandara_i18n::Lang, synonyms: bool) -> Vec<DesktopApp> {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("applications");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (id, text) in [
+            ("org.skwir.skwir", SKWIR),
+            ("org.skwir.skwir.view", "[Desktop Entry]\nType=Application\nName=skwir view\nExec=skwir view %F\nNoDisplay=true\nMimeType=application/octet-stream;\n"),
+            ("org.kde.filelight", "[Desktop Entry]\nType=Application\nName=Filelight\nExec=filelight\nKeywords=disk;usage;\n"),
+            ("org.gnome.FileRoller", "[Desktop Entry]\nType=Application\nName=File Roller\nExec=file-roller\nKeywords=zip;tar;\n"),
+            ("firefox", "[Desktop Entry]\nType=Application\nName=Firefox\nExec=firefox\nKeywords=web;browser;\n"),
+            ("org.gnome.Calculator", "[Desktop Entry]\nType=Application\nName=Calculator\nExec=gnome-calculator\n"),
+        ] {
+            std::fs::write(dir.join(format!("{id}.desktop")), text).unwrap();
+        }
+        let mut apps = apps::discover_in_for(&[root.path().to_path_buf()], language, None);
+        if synonyms {
+            apps::apply_synonyms(&mut apps, language);
+        }
+        apps
+    }
+
+    fn app_ids(results: &[Item]) -> Vec<String> {
+        results.iter().filter_map(|i| match i { Item::App(a) => Some(a.id.clone()), _ => None }).collect()
+    }
+
+    #[test]
+    fn files_finds_skwir_through_mandaras_synonyms() {
+        let (_, _, index) = fixture();
+        let apps = files_apps(mandara_i18n::Lang::En, true);
+        assert!(apps.iter().all(|a| a.id != "org.skwir.skwir.view"), "the viewer is never listed");
+        let skwir = apps.iter().find(|a| a.id == "org.skwir.skwir").unwrap();
+        assert_eq!(&*skwir.synonyms, "files;file manager;folders");
+        assert!(apps.iter().filter(|a| a.id != "org.skwir.skwir").all(|a| a.synonyms.is_empty()), "only listed apps get words");
+        for q in ["files", "Files", "FILES", "file manager", "File Manager", "folders", "  files  "] {
+            let results = search(q, &apps, &index);
+            assert_eq!(app_ids(&results).first().map(String::as_str), Some("org.skwir.skwir"), "{q}");
+            let at = results.iter().position(|i| matches!(i, Item::App(a) if a.id == "org.skwir.skwir"));
+            assert!(at.is_some_and(|at| at < 3), "{q}: skwir at {at:?}");
+        }
+        // A synonym's prefix finds it after apps whose own names start so.
+        let ids = app_ids(&search("file", &apps, &index));
+        let pos = |id: &str| ids.iter().position(|i| i == id).unwrap_or_else(|| panic!("{id} missing: {ids:?}"));
+        assert!(pos("org.gnome.FileRoller") < pos("org.skwir.skwir") && pos("org.kde.filelight") < pos("org.skwir.skwir"), "{ids:?}");
+        let ids = app_ids(&search("file man", &apps, &index));
+        assert_eq!(ids.first().map(String::as_str), Some("org.skwir.skwir"), "{ids:?}");
+        // Its own name and unrelated apps are untouched.
+        assert_eq!(app_ids(&search("skwir", &apps, &index)).first().map(String::as_str), Some("org.skwir.skwir"));
+        assert_eq!(app_ids(&search("firefox", &apps, &index)).first().map(String::as_str), Some("firefox"));
+    }
+
+    #[test]
+    fn skwir_synonyms_follow_mandaras_language() {
+        let (_, _, index) = fixture();
+        use mandara_i18n::Lang;
+        for (language, words) in [(Lang::De, ["dateien", "dateimanager", "ordner"]), (Lang::Ar, ["الملفات", "مدير الملفات", "المجلدات"])] {
+            let apps = files_apps(language, true);
+            let skwir = apps.iter().find(|a| a.id == "org.skwir.skwir").unwrap();
+            assert!(skwir.synonyms.starts_with("files;file manager;folders;"), "English stays searchable: {}", skwir.synonyms);
+            for q in words.into_iter().chain(["files"]) {
+                assert_eq!(app_ids(&search(q, &apps, &index)).first().map(String::as_str), Some("org.skwir.skwir"), "{language:?} {q}");
+            }
+            // skwir's own keywords are English only: without the synonyms
+            // the translated words find nothing.
+            let off = files_apps(language, false);
+            for q in words {
+                assert!(!app_ids(&search(q, &off, &index)).iter().any(|id| id == "org.skwir.skwir"), "{language:?} {q}");
+            }
+        }
+    }
+
+    #[test]
+    fn without_skwir_installed_search_is_unchanged() {
+        let (_, _, index) = fixture();
+        use mandara_i18n::Lang;
+        for language in [Lang::En, Lang::De, Lang::Ar] {
+            let without = |synonyms: bool| {
+                let mut apps: Vec<DesktopApp> = files_apps(language, false).into_iter().filter(|a| !a.id.starts_with("org.skwir.")).collect();
+                if synonyms {
+                    apps::apply_synonyms(&mut apps, language);
+                }
+                apps
+            };
+            let (on, off) = (without(true), without(false));
+            assert!(on.iter().all(|a| a.synonyms.is_empty()), "{language:?}: no app gets the Files words without skwir");
+            for q in ["files", "Files", "file manager", "folders", "file", "fil", "dateien", "الملفات", "", "  ", "skwir", "firefox"] {
+                let (found_on, found_off) = (search(q, &on, &index), search(q, &off, &index));
+                assert_eq!(app_ids(&found_on), app_ids(&found_off), "{language:?} {q:?}: same apps, same order");
+                assert_eq!(found_on.len(), found_off.len(), "{language:?} {q:?}: same results");
+                assert!(!app_ids(&found_on).iter().any(|id| id.starts_with("org.skwir.")), "{language:?} {q:?}");
+            }
+            // Apps that answer to "file" on their own still do.
+            let ids = app_ids(&search("file", &on, &index));
+            assert!(ids.iter().any(|id| id == "org.gnome.FileRoller") && ids.iter().any(|id| id == "org.kde.filelight"), "{ids:?}");
+        }
+        // No apps at all: the words never panic or invent a result.
+        let mut none: Vec<DesktopApp> = Vec::new();
+        apps::apply_synonyms(&mut none, Lang::En);
+        for q in ["files", "file manager", "folders"] {
+            assert!(app_ids(&search(q, &none, &index)).is_empty(), "{q}");
+        }
+    }
+
+    #[test]
+    fn with_synonyms_off_skwir_keeps_its_own_name_and_keywords() {
+        let (_, _, index) = fixture();
+        let apps = files_apps(mandara_i18n::Lang::En, false);
+        assert!(apps.iter().all(|a| a.synonyms.is_empty()));
+        for q in ["skwir", "files", "folders", "tags"] {
+            assert!(app_ids(&search(q, &apps, &index)).iter().any(|id| id == "org.skwir.skwir"), "{q}");
+        }
+        // The keywords match, but only the synonym made `files` an exact hit:
+        // it ranks like any app with the word in its keywords.
+        let on = files_apps(mandara_i18n::Lang::En, true);
+        let skwir_on = on.iter().find(|a| a.id == "org.skwir.skwir").unwrap();
+        let skwir_off = apps.iter().find(|a| a.id == "org.skwir.skwir").unwrap();
+        assert!(skwir_on.synonym_is("files") && !skwir_off.synonym_is("files"));
+        assert!(!app_ids(&search("file manager", &apps, &index)).iter().any(|id| id == "org.skwir.skwir"), "no keyword says file manager");
+        assert!(app_ids(&search("file manager", &on, &index)).iter().any(|id| id == "org.skwir.skwir"));
     }
 
     #[test]

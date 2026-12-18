@@ -11722,3 +11722,8 @@
 "Every app" = "Mọi ứng dụng"
 "Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off." = "Các ứng dụng tự vẽ điều khiển của mình, như skwir, sẽ mang bảng màu của bạn. Mandara ghi nó vào desktop-colors.toml trong thư mục thời gian chạy của phiên và xóa nó khi bạn tắt."
 "Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/desktop-colors.toml), or stop and remove the file" = "Ghi bảng màu cho các ứng dụng tự vẽ điều khiển của mình ($XDG_RUNTIME_DIR/desktop-colors.toml), hoặc dừng và xóa tệp"
+
+# ── Launcher: app synonyms ───────────────────────────────────
+"Find apps by everyday words" = "Tìm ứng dụng bằng từ ngữ thường ngày"
+"Files, File manager and Folders find skwir, in English and in Mandara's language. Off: apps match only their own names and keywords" = "Tệp, Trình quản lý tệp và Thư mục tìm thấy skwir, bằng ngôn ngữ của Mandara và tiếng Anh. Tắt: ứng dụng chỉ khớp với tên và từ khóa của chính nó"
+"Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)" = "Bật hoặc tắt từ ngữ thường ngày của Mandara cho ứng dụng (Tệp, Trình quản lý tệp và Thư mục tìm thấy skwir)"

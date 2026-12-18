@@ -11722,3 +11722,8 @@
 "Every app" = "Kila programu"
 "Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off." = "Programu zinazochora vidhibiti vyake zenyewe, kama skwir, huvaa paleti yako. Mandara huiandika kwenye desktop-colors.toml katika folda ya muda wa utekelezaji ya kipindi chako na kuiondoa unapoizima."
 "Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/desktop-colors.toml), or stop and remove the file" = "Andika paleti kwa programu zinazochora vidhibiti vyake zenyewe ($XDG_RUNTIME_DIR/desktop-colors.toml), au acha na uondoe faili"
+
+# ── Launcher: app synonyms ───────────────────────────────────
+"Find apps by everyday words" = "Tafuta programu kwa maneno ya kila siku"
+"Files, File manager and Folders find skwir, in English and in Mandara's language. Off: apps match only their own names and keywords" = "Faili, Msimamizi wa faili na Folda hupata skwir, kwa lugha ya Mandara na kwa Kiingereza. Imezimwa: programu hulingana tu na majina na maneno muhimu yake"
+"Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)" = "Washa au zima maneno ya kila siku ya Mandara kwa programu (Faili, Msimamizi wa faili na Folda hupata skwir)"

@@ -11723,3 +11723,8 @@
 "Every app" = "ప్రతి యాప్"
 "Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off." = "skwir లాంటి తమ నియంత్రణలను తామే గీసే యాప్‌లు మీ పాలెట్‌ను ధరిస్తాయి. Mandara దాన్ని మీ సెషన్ రన్‌టైమ్ ఫోల్డర్‌లోని desktop-colors.toml లో రాస్తుంది, ఆపివేసినప్పుడు తొలగిస్తుంది."
 "Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/desktop-colors.toml), or stop and remove the file" = "తమ నియంత్రణలను తామే గీసే యాప్‌ల కోసం పాలెట్ రాయండి ($XDG_RUNTIME_DIR/desktop-colors.toml), లేదా ఆపి ఫైల్‌ను తొలగించండి"
+
+# ── Launcher: app synonyms ───────────────────────────────────
+"Find apps by everyday words" = "రోజువారీ పదాలతో యాప్‌లను కనుగొనండి"
+"Files, File manager and Folders find skwir, in English and in Mandara's language. Off: apps match only their own names and keywords" = "ఫైళ్లు, ఫైల్ నిర్వాహకుడు, ఫోల్డర్‌లు అని వెతికితే skwir దొరుకుతుంది, Mandara భాషలోనూ ఇంగ్లీషులోనూ. ఆఫ్: యాప్‌లు వాటి సొంత పేర్లు, కీవర్డ్‌లతో మాత్రమే సరిపోతాయి"
+"Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)" = "యాప్‌ల కోసం Mandara రోజువారీ పదాలను ఆన్ లేదా ఆఫ్ చేయండి (ఫైళ్లు, ఫైల్ నిర్వాహకుడు, ఫోల్డర్‌లు అని వెతికితే skwir దొరుకుతుంది)"
