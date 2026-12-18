@@ -651,6 +651,10 @@ Desktop widgets can keep moving behind your windows, when you ask them to.
   now joins through one of the network's access points, so the password
   dialog opens, and passes over such broken saved networks. A network you
   saved as secured is never joined through an open one of the same name.
+- **A desktop visualizer with no wallpaper set keeps moving.** With no
+  wallpaper picture, a playing audio visualizer stood still while Mandara
+  kept waking up to draw it, wasting processor time. It now draws over the
+  plain background like the other widgets.
 
 ### Under the hood
 
