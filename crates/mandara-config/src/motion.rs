@@ -125,6 +125,11 @@ pub struct MotionConfig {
     pub preset_desktop: bool,
     /// …and its window animations (written to the compositor drop-in).
     pub preset_windows: bool,
+    /// The preset values this table was written for (see
+    /// [`crate::upgrade`]); missing in files from before the presets got
+    /// quicker, which [`Self::upgrade`] brings forward once.
+    #[serde(default)]
+    pub presets_version: u32,
 }
 
 impl Default for MotionConfig {
@@ -142,6 +147,7 @@ impl Default for MotionConfig {
             choreography: Choreography::CLASSIC,
             preset_desktop: true,
             preset_windows: false,
+            presets_version: crate::upgrade::MOTION_PRESETS_VERSION,
         }
     }
 }
@@ -183,7 +189,7 @@ impl PresetValues {
         Self { choreography: Choreography { entrance, stagger, stretch, parallax }, ..self }
     }
 
-    fn of(m: &MotionConfig) -> Self {
+    pub(crate) fn of(m: &MotionConfig) -> Self {
         Self { stiffness: m.stiffness, damping: m.damping, mass: m.mass, speed: m.speed, choreography: m.choreography }
     }
 }
@@ -400,14 +406,28 @@ impl MotionConfig {
         Preset::ALL.into_iter().find(|p| p.values() == current)
     }
 
-    /// A `[motion]` still exactly on a preset's earlier values
+    /// Motion still exactly on a preset's earlier values
     /// ([`Preset::legacy_values`]) takes that preset's current ones, so
     /// it keeps its feel at the new pace; any other tuning is yours and
-    /// stays. Returns the preset it moved to.
+    /// stays. Returns the preset it moved to. Only for values written
+    /// before the presets got quicker: see [`Self::upgrade`].
     pub fn upgrade_preset(&mut self) -> Option<Preset> {
         let p = Preset::from_legacy(&PresetValues::of(self))?;
         p.apply(self);
         Some(p)
+    }
+
+    /// Brings a table written before [`crate::upgrade::MOTION_PRESETS_VERSION`]
+    /// forward once ([`Self::upgrade_preset`]) and records the version, so
+    /// earlier values you set again later stay yours. Returns whether
+    /// anything changed.
+    pub fn upgrade(&mut self) -> bool {
+        if self.presets_version >= crate::upgrade::MOTION_PRESETS_VERSION {
+            return false;
+        }
+        self.upgrade_preset();
+        self.presets_version = crate::upgrade::MOTION_PRESETS_VERSION;
+        true
     }
 }
 
@@ -586,8 +606,12 @@ mod tests {
         assert_eq!(old.choreography, Preset::Felucca.values().choreography);
         // The shipped spring as written before: its new pace.
         let mut old: MotionConfig = toml::from_str("stiffness = 280.0\ndamping = 24.0\nmass = 1.0\nspeed = 1.0\n").unwrap();
-        assert_eq!(old.upgrade_preset(), Some(Preset::Default));
+        assert!(old.upgrade());
         assert_eq!(old, MotionConfig::default());
+        // Once: the same values written since are yours.
+        let mut mine = MotionConfig { speed: 1.0, ..MotionConfig::default() };
+        assert!(!mine.upgrade());
+        assert_eq!(mine.speed, 1.0);
     }
 
     #[test]

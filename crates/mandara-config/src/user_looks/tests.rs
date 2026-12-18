@@ -442,6 +442,10 @@ fn a_look_that_changes_the_bar_reads_back_from_its_file() {
 fn a_look_saved_on_an_earlier_preset_spring_gets_its_new_pace() {
     use crate::motion::Preset;
     let old = |motion: &str| format!("format = 1\nid = \"x\"\nname = \"X\"\nparent = \"cupertino\"\n[settings.motion]\n{motion}\n");
+    let spring = |look: &UserLook| {
+        let m = looks::find("cupertino").unwrap().apply_layered(&ShellConfig::default(), LookOptions::default(), Some(&look.delta()), &look.id).motion;
+        (m.stiffness, m.damping, m.mass, m.speed)
+    };
     // Cupertino (Smooth) with Bouncy's earlier spring: mass and speed were
     // Smooth's too, so they weren't written.
     let look = parse(&old("stiffness = 280.0\ndamping = 16.0")).unwrap();
@@ -453,11 +457,34 @@ fn a_look_saved_on_an_earlier_preset_spring_gets_its_new_pace() {
     let mut cfg = applied;
     cfg.looks.print.clear();
     assert!(matches!(customized(&cfg, Some(&look)), Customized::Restamp(_)), "only restamped, never changed");
-    // Your own spring stays as you set it.
+    // Your own spring plays as you saved it: what you left out stays on
+    // Smooth's earlier values (180, 28, 1, 1), not its quicker ones.
     let mine = parse(&old("stiffness = 300.0\ndamping = 16.0")).unwrap();
-    let motion = mine.settings["motion"].as_table().unwrap();
-    assert_eq!((motion["stiffness"].as_float(), motion["damping"].as_float()), (Some(300.0), Some(16.0)));
+    assert_eq!(spring(&mine), (300.0, 16.0, 1.0, 1.0));
+    let soft = parse(&old("damping = 20.0")).unwrap();
+    assert_eq!(spring(&soft), (180.0, 20.0, 1.0, 1.0), "the same soft landing, no new bounce");
+    assert_eq!(parse(&soft.to_text().unwrap()).unwrap(), soft, "pinned once");
     // A parent preset's own earlier spring follows the parent.
     let parent_old = parse(&old("stiffness = 180.0\ndamping = 28.0")).unwrap();
     assert!(!parent_old.settings.contains_key("motion"), "nothing over the parent any more");
+}
+
+/// A Look saved now keeps its whole spring, even one that matches a
+/// preset's earlier values: it is never mistaken for an older Look.
+#[test]
+fn a_look_saved_now_keeps_the_spring_you_gave_it() {
+    let parent = looks::find("cupertino").unwrap();
+    let mut cfg = parent.apply(&ShellConfig::default(), LookOptions::default());
+    cfg.motion.stiffness = 180.0;
+    let delta = delta_over(parent, &cfg);
+    let motion = delta.settings["motion"].as_table().unwrap();
+    assert_eq!(motion.len(), 4, "the whole spring: {motion:?}");
+    let look = UserLook::child(parent, delta, &[], "2026-12-18");
+    let back = parse(&look.to_text().unwrap()).unwrap();
+    assert_eq!(back, look);
+    let m = parent.apply_layered(&ShellConfig::default(), LookOptions::default(), Some(&back.delta()), &back.id).motion;
+    assert_eq!((m.stiffness, m.damping, m.mass, m.speed), (180.0, cfg.motion.damping, 1.0, 1.0));
+    // Nothing changed over the parent: no spring at all, so it follows.
+    let plain = delta_over(parent, &parent.apply(&ShellConfig::default(), LookOptions::default()));
+    assert!(!plain.settings.contains_key("motion"));
 }

@@ -642,6 +642,7 @@ const VERSIONED: &[(&str, &str)] = &[
     ("lock", "look_version"),
     ("desktop.widgets", "version"),
     ("dock", "pins_version"),
+    ("motion", "presets_version"),
 ];
 
 /// Writes grain in full so a later import can tell this export from an older
@@ -880,6 +881,18 @@ mod tests {
     fn full_profile_replaces_everything() {
         let p = snapshot(&tweaked(), "All", "", ProfileScope::Full, "").unwrap();
         assert_eq!(apply(&ShellConfig::default(), &p).unwrap(), tweaked());
+    }
+
+    /// The shipped spring at 1.0× is your own choice once the presets got
+    /// quicker: a short export says so, and imports back as it was.
+    #[test]
+    fn a_short_export_keeps_motion_you_slowed_down() {
+        let mut cfg = ShellConfig::default();
+        cfg.motion.speed = 1.0;
+        let opts = ExportOptions { changes_only: true, redact: false };
+        let (text, _) = export_text(&cfg, opts).unwrap();
+        assert!(text.contains("presets_version = "), "{text}");
+        assert_eq!(import_text(&text, &ShellConfig::default()).unwrap().motion, cfg.motion);
     }
 
     #[test]

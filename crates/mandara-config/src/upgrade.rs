@@ -57,18 +57,22 @@
 //!   the style does now ([`crate::bar_styles::upgrade`]), recorded so
 //!   picking another preset puts them back.
 //!
-//! * **`[motion]`** — the spring presets got quicker: each settled within
-//!   2 % in up to half a second, and now in about 0.3 s with the same
-//!   feel. A `[motion]` still exactly on a preset's earlier values takes
-//!   its current ones ([`crate::motion::MotionConfig::upgrade_preset`]),
+//! * **`[motion] presets_version`** — the spring presets got quicker: each
+//!   settled within 2 % in up to half a second, and since version 1 in
+//!   about 0.3 s with the same feel. An older `[motion]` (and Studio's
+//!   own, `[studio.motion]`) still exactly on a preset's earlier values
+//!   takes its current ones ([`crate::motion::MotionConfig::upgrade`]),
 //!   and so do the motion values an applied Look recorded
 //!   ([`crate::looks::SettingUndo`]), so switching Looks still puts your
-//!   own motion back. Any other tuning is yours and stays. No key is
-//!   added: an older Mandara reads the new values as custom tuning.
+//!   own motion back. Any other tuning is yours and stays, and so do
+//!   earlier values you set again once the version is recorded. An older
+//!   Mandara keeps the key it doesn't know and reads the new values as
+//!   custom tuning.
 //!
 //! The upgrade is idempotent and runs in memory; the next write persists it.
 
 use crate::ShellConfig;
+use crate::motion::PresetValues;
 
 /// The `[plugins]` defaults this build ships (see the module docs).
 pub const PLUGIN_DEFAULTS_VERSION: u32 = 1;
@@ -82,6 +86,9 @@ pub const LOCK_LOOK_VERSION: u32 = 1;
 /// The dock pin defaults this build ships: 1 keeps the launcher button in
 /// `pinned`.
 pub const DOCK_PINS_VERSION: u32 = 1;
+/// The motion presets this build ships: 1 made them quicker
+/// ([`crate::motion::Preset::legacy_values`] holds the earlier ones).
+pub const MOTION_PRESETS_VERSION: u32 = 1;
 
 /// Built-ins that were on by default before version 1 and ship switched off
 /// since, each with the reason.
@@ -139,19 +146,24 @@ const SPRING_KEYS: [&str; 4] = ["stiffness", "damping", "mass", "speed"];
 /// Moves a `[motion]` on a preset's earlier values, and an applied Look's
 /// record of them, to the preset's current values (see the module docs).
 fn upgrade_motion(cfg: &mut ShellConfig) -> bool {
+    let studio = cfg.studio.as_deref_mut().is_some_and(|s| s.motion.upgrade());
     let before = cfg.motion;
-    let moved = cfg.motion.upgrade_preset().is_some();
-    upgrade_look_motion(cfg, &before) | moved
+    if !cfg.motion.upgrade() {
+        return studio;
+    }
+    let moved = PresetValues::of(&cfg.motion) != PresetValues::of(&before);
+    upgrade_look_motion(cfg, &before, moved);
+    true
 }
 
 /// The motion an applied Look set and the one it found
 /// ([`crate::looks::SettingUndo`]), each moved to its preset's current
 /// values when it is on a preset's earlier ones. `before` is `[motion]` as
-/// read (the Look recorded only the values it changed). What the Look set
-/// moves only while `[motion]` still holds all of it, so it moved too: a
-/// value you changed since keeps its record, and the ones you didn't are
-/// still put back.
-fn upgrade_look_motion(cfg: &mut ShellConfig, before: &crate::motion::MotionConfig) -> bool {
+/// read (the Look recorded only the values it changed), `moved` whether it
+/// moved to a preset's current values. What the Look set moves only while
+/// `[motion]` still held all of it, so it moved too: a value you changed
+/// since keeps its record, and the ones you didn't are still put back.
+fn upgrade_look_motion(cfg: &mut ShellConfig, before: &crate::motion::MotionConfig, moved: bool) -> bool {
     use crate::motion::MotionConfig;
     use toml::Value;
     let undo = &cfg.looks.settings;
@@ -170,7 +182,7 @@ fn upgrade_look_motion(cfg: &mut ShellConfig, before: &crate::motion::MotionConf
         Value::Table(t).try_into().ok()
     };
     let (Some(set), Some(mut was)) = (side(false), side(true)) else { return false };
-    let set_moved = set == *before && cfg.motion != *before;
+    let set_moved = moved && set == *before;
     let set = if set_moved { cfg.motion } else { set };
     let was_moved = was.upgrade_preset().is_some();
     if !set_moved && !was_moved {
@@ -503,10 +515,11 @@ disabled = ["notes"]
         assert!(!upgrade(&mut again), "idempotent");
     }
 
-    /// `[motion]` on `p`'s values from before the presets got quicker.
+    /// `[motion]` on `p`'s values, as a release from before the presets got
+    /// quicker wrote it (no `presets_version`).
     fn legacy_motion(p: crate::motion::Preset) -> crate::motion::MotionConfig {
         let v = p.legacy_values().unwrap();
-        crate::motion::MotionConfig { stiffness: v.stiffness, damping: v.damping, mass: v.mass, speed: v.speed, choreography: v.choreography, ..Default::default() }
+        crate::motion::MotionConfig { stiffness: v.stiffness, damping: v.damping, mass: v.mass, speed: v.speed, choreography: v.choreography, presets_version: 0, ..Default::default() }
     }
 
     /// A config an earlier release wrote after applying `look` (whose motion
@@ -542,8 +555,9 @@ disabled = ["notes"]
         // Your own tuning stays exactly as it is.
         let mut custom: ShellConfig = toml::from_str("[motion]\nstiffness = 281.0\ndamping = 16.0\nmass = 1.0\nspeed = 1.0\n").unwrap();
         let kept = custom.motion;
-        assert!(!upgrade(&mut custom));
-        assert_eq!(custom.motion, kept);
+        assert!(upgrade(&mut custom), "the version is recorded");
+        assert_eq!(MotionConfig { presets_version: 0, ..custom.motion }, kept, "and nothing else changes");
+        assert!(!upgrade(&mut custom), "once");
         assert_eq!(MotionConfig::default().preset(), Some(Preset::Default));
     }
 
@@ -584,9 +598,47 @@ disabled = ["notes"]
         cfg.motion.damping = 30.0;
         let custom = cfg.motion;
         upgrade(&mut cfg);
-        assert_eq!(cfg.motion, custom, "custom tuning isn't upgraded");
+        assert_eq!(MotionConfig { presets_version: 0, ..cfg.motion }, custom, "custom tuning isn't upgraded");
         let next = other.apply(&cfg, Default::default());
         assert_eq!((next.motion.stiffness, next.motion.damping, next.motion.mass), (280.0, 30.0, 1.0));
         assert_eq!(next.motion.speed, MotionConfig::default().speed, "your earlier shipped spring, at its new pace");
+    }
+
+    /// Studio's own look stored its motion too: an earlier one comes forward
+    /// with `[motion]`, so the Studio Look you picked is still the one shown
+    /// as picked, at the new pace.
+    #[test]
+    fn studios_own_motion_moves_with_the_presets() {
+        use crate::motion::Preset;
+        use crate::studio::StudioLook;
+        for look in StudioLook::ALL {
+            let mut old = look.appearance();
+            old.motion = legacy_motion(Preset::Default);
+            let text = toml::to_string(&ShellConfig { studio: Some(Box::new(old)), ..Default::default() }).unwrap();
+            let text: String = text.lines().filter(|l| !l.starts_with("presets_version")).map(|l| format!("{l}\n")).collect();
+            let cfg = load(&text);
+            assert_eq!(cfg.studio.as_deref(), Some(&look.appearance()), "{look:?}");
+        }
+    }
+
+    /// Once the version is recorded, the earlier values are yours like any
+    /// others: the shipped spring at 1.0×, or Smooth's slower spring typed
+    /// back in, stays across loads, and so does what a Look found.
+    #[test]
+    fn earlier_values_you_set_again_stay_yours() {
+        use crate::motion::{MotionConfig, Preset};
+        for p in [Preset::Default, Preset::Smooth, Preset::Felucca] {
+            let cfg = ShellConfig { motion: MotionConfig { presets_version: MOTION_PRESETS_VERSION, ..legacy_motion(p) }, ..Default::default() };
+            let read = load(&toml::to_string(&cfg).unwrap());
+            assert_eq!(read.motion, cfg.motion, "{p:?}");
+            assert!(!upgrade(&mut cfg.clone()), "{p:?}");
+        }
+        // A Look applied today over your 1.0× spring puts 1.0× back.
+        let slow = MotionConfig { speed: 1.0, ..MotionConfig::default() };
+        let cfg = crate::looks::find("cupertino").unwrap().apply(&ShellConfig { motion: slow, ..Default::default() }, Default::default());
+        let read = load(&toml::to_string(&cfg).unwrap());
+        assert_eq!(read.looks.settings, cfg.looks.settings);
+        let back = crate::looks::find("pharos-ink").unwrap().apply(&read, Default::default());
+        assert_eq!(back.motion, slow);
     }
 }
