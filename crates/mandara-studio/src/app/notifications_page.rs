@@ -740,6 +740,8 @@ pub(super) enum Gated {
     Privacy,
     /// Its switch has the shell refuse Alt+Tab's switcher commands.
     Switcher,
+    /// Its switch has the shell refuse the motion preset commands.
+    Motion,
 }
 
 impl Gated {
@@ -747,6 +749,7 @@ impl Gated {
         match self {
             Self::Privacy => mandara_ui::plugins::privacy_center::ID,
             Self::Switcher => mandara_ui::plugins::window_switcher::ID,
+            Self::Motion => mandara_ui::plugins::motion::ID,
         }
     }
 
@@ -755,6 +758,7 @@ impl Gated {
         match self {
             Self::Privacy => &mut view.privacy_shell,
             Self::Switcher => &mut view.switcher_shell,
+            Self::Motion => &mut view.motion_shell,
         }
     }
 }
@@ -900,6 +904,7 @@ const PRIVACY_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
 #[cfg(test)]
 mod tests {
     use super::super::switcher_page::{switcher_gate, switcher_shell_notice};
+    use super::super::motion_page::motion_shell_notice;
     use super::*;
 
     #[test]
@@ -990,6 +995,25 @@ mod tests {
         assert_eq!(stat_started("4242 (short"), None);
         #[cfg(target_os = "linux")]
         assert!(proc_started(std::process::id()).is_some());
+    }
+
+    /// A shell from before Motion became a plugin still answers the preset
+    /// commands with Motion off: Studio asks for Motion by its own id, and
+    /// a shell listing other plugins but not Motion lacks the gate.
+    #[test]
+    fn the_shell_must_list_motion_to_enforce_its_switch() {
+        let motion = Gated::Motion.id();
+        assert_eq!(motion, mandara_ui::plugins::motion::ID);
+        let older = serde_json::json!([{ "id": "privacy" }, { "id": Gated::Privacy.id() }]);
+        assert_eq!(shell_support(Ok(older), motion), ShellSupport::Lacks);
+        assert_eq!(shell_support(Ok(serde_json::json!([{ "id": motion }])), motion), ShellSupport::Has);
+        assert_eq!(shell_support(Err("connection refused".into()), motion), ShellSupport::Unknown);
+        let mut shell = ShellPlugin::default();
+        let asked = shell.begin();
+        assert!(shell.finish(asked, ShellSupport::Lacks) && shell.lacks());
+        assert!(motion_shell_notice(false, &shell), "Motion off in an older shell: the notice, not the promise");
+        assert!(!motion_shell_notice(true, &shell), "Motion on promises nothing");
+        assert!(shell.finish(asked, ShellSupport::Has) && !motion_shell_notice(false, &shell));
     }
 
     #[test]

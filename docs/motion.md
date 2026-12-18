@@ -35,6 +35,16 @@ classic presets change only `[motion]`. The two switches are
 lists them (with the one in use) and `mandara msg motion preset tide` applies
 one by its id: `default`, `snappy`, `smooth`, `bouncy`, `subtle`, `tide`,
 `lighthouse`, `felucca`, `magnetic`, `mercury` or `raindrop`.
+The presets and these commands belong to the Motion plugin (on by
+default). Switched off, the motion you chose keeps applying, the preset
+commands are refused, and Studio → Motion shows the plugin's offer above
+the rows Motion doesn't own: the accessibility switches (follow the system,
+intensity, reduce motion), the [dock's animations](#dock) and the [window
+animation](#windows) style and speed. A shell still running from before
+Motion was a plugin (Studio updated, the shell not yet restarted) keeps
+answering the preset commands; Studio → Motion says so and offers
+**Restart shell**. It restarts only that shell: if another shell has
+taken its place meanwhile, Studio asks that one instead.
 
 The live preview slides a dot and brings in a row of tiles with your current
 spring and choreography, or with the preset under the pointer. **Replay**

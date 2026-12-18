@@ -33,6 +33,7 @@ pub mod media;
 mod render_image;
 mod decode_queue;
 pub mod mini_stats;
+pub mod motion;
 pub mod network;
 pub mod notes;
 pub mod notifications;
@@ -203,6 +204,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     performance::register(registry);
     maintenance::register(registry);
     typography::register(registry);
+    motion::register(registry);
     profiles::register(registry);
     app_permissions::register(registry);
     backups::register(registry);

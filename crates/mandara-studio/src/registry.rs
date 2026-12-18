@@ -932,6 +932,9 @@ pub fn in_section(section: Section) -> impl Iterator<Item = &'static Setting> {
     settings().iter().filter(move |s| s.section == section)
 }
 
+/// Motion's accessibility switches: they never wait behind the plugin.
+pub const MOTION_ACCESSIBILITY: [&str; 3] = ["/motion/follow_system", "/motion/intensity", "/motion/reduce_motion"];
+
 /// The opt-in plugin a setting belongs to: its rows show only while that
 /// plugin is on (Wallhaven's search options, the cursor settings).
 pub fn required_plugin(path: &str) -> Option<&'static str> {
@@ -957,6 +960,9 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
         Some(mandara_ui::plugins::window_switcher::ID)
     } else if path.starts_with("/typography/") {
         Some(mandara_ui::plugins::typography::ID)
+    } else if path.starts_with("/motion/") && !MOTION_ACCESSIBILITY.contains(&path) {
+        // The accessibility switches stay reachable while Motion is off.
+        Some(mandara_ui::plugins::motion::ID)
     } else {
         None
     }
@@ -5035,6 +5041,18 @@ pub fn choice_value(raw: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn motion_rows_belong_to_the_motion_plugin_but_accessibility_stays() {
+        use mandara_ui::plugins::motion::ID;
+        for path in ["/motion/preset_desktop", "/motion/choreography/entrance", "/motion/surfaces/bar"] {
+            assert_eq!(super::required_plugin(path), Some(ID), "{path}");
+        }
+        for path in super::MOTION_ACCESSIBILITY {
+            assert_eq!(super::required_plugin(path), None, "{path}");
+        }
+        assert_eq!(super::required_plugin("/dock/motion/hover"), None, "the dock's own animations");
+    }
+
     #[test]
     fn compositor_rows_belong_to_the_compositor_plugin_but_input_stays() {
         use mandara_ui::plugins::compositor::ID;

@@ -11474,6 +11474,14 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "সিস্টেম ফন্ট সিঙ্ক চালু থাকলে আপনার ফন্ট GTK, Qt ও fontconfig-এ সিঙ্ক করে"
 "Change the fonts in use when you switch it off" = "বন্ধ করলে ব্যবহৃত ফন্ট বদলানো"
 "The shell keeps drawing with these while Typography is off." = "টাইপোগ্রাফি বন্ধ থাকলেও শেল এগুলো দিয়েই আঁকে।"
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "অ্যানিমেশন প্রিসেট, কোরিওগ্রাফি ও প্রতিটি সারফেসের গতি"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "লাইভ প্রিভিউসহ অ্যানিমেশন প্রিসেট, আর কোরিওগ্রাফি ও প্রতিটি সারফেসের গতি দেয়"
+"Answers the motion preset commands" = "মোশন প্রিসেট কমান্ডের উত্তর দেয়"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "বন্ধ করলে ডেস্কটপের গতিভঙ্গি বদলানো, বা অ্যাক্সেসিবিলিটি সুইচ লুকানো"
+"The running shell predates the Motion plugin" = "চলমান শেলটি মোশন প্লাগইনের চেয়ে পুরোনো"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "মোশন বন্ধ থাকলেও এটি এখনও মোশন প্রিসেট কমান্ডের উত্তর দেয়। আপডেট করতে শেলটি আবার চালু করুন।"
 "Overview card gap" = "ওভারভিউ কার্ডের ফাঁক"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "ক্লাসিক ওভারভিউতে উইন্ডো কার্ডের মধ্যে ফাঁক, যা MangoWM-এর হট এরিয়াও খোলে (খালি রাখলে MangoWM-এর মান)"
 "Overview edge gap" = "ওভারভিউ প্রান্তের ফাঁক"

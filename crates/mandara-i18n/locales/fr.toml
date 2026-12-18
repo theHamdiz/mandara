@@ -11713,6 +11713,14 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "Synchronise vos polices avec GTK, Qt et fontconfig quand la synchronisation système est active"
 "Change the fonts in use when you switch it off" = "Changer les polices utilisées quand vous le désactivez"
 "The shell keeps drawing with these while Typography is off." = "Le shell continue d'utiliser celles-ci tant que Typographie est désactivé."
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "Préréglages d'animation, chorégraphie et vitesses par surface"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "Propose des préréglages d'animation avec aperçu en direct, la chorégraphie et les vitesses par surface"
+"Answers the motion preset commands" = "Répond aux commandes de préréglages de mouvement"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Changer la façon dont le bureau bouge quand vous le désactivez, ni masquer les options d'accessibilité"
+"The running shell predates the Motion plugin" = "Le shell en cours d'exécution est antérieur au module Mouvement"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Il répond encore aux commandes de préréglages de mouvement quand Mouvement est désactivé. Redémarrez le shell pour le mettre à jour."
 "Overview card gap" = "Écart entre les cartes de l’aperçu"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Écart entre les cartes de fenêtres de l’aperçu classique, que le coin actif de MangoWM ouvre aussi (vide conserve la valeur de MangoWM)"
 "Overview edge gap" = "Marge de l’aperçu"

@@ -215,6 +215,7 @@ pub struct StudioView {
     privacy_shell: notifications_page::ShellPlugin,
     /// Whether it knows Window switcher (Studio → Window Switcher).
     switcher_shell: notifications_page::ShellPlugin,
+    motion_shell: notifications_page::ShellPlugin,
     /// About → Mandara updates, and marketplace plugin updates.
     updates: updates_card::Updates,
     about_links: about_links::Links,
@@ -379,6 +380,7 @@ impl StudioView {
             recorder_row: recorder_row::RecorderRow::default(),
             privacy_shell: notifications_page::ShellPlugin::default(),
             switcher_shell: notifications_page::ShellPlugin::default(),
+            motion_shell: notifications_page::ShellPlugin::default(),
             search,
             query: String::new(),
             fields: HashMap::new(),
@@ -534,6 +536,7 @@ impl StudioView {
             self.recorder_row.new_visit();
             self.privacy_shell.release();
             self.switcher_shell.release();
+            self.motion_shell.release();
             plugin_art_cache_clear();
             let leaving = self.section;
             let modal = self.modal.showing();
@@ -2935,7 +2938,7 @@ impl Render for StudioView {
         } else {
             let body = match self.section {
                 Section::AiShellAgent => self.agent_page(&cfg, &p, cx),
-                Section::Motion => self.motion_page(&cfg, &p, cx),
+                Section::Motion => self.motion_page(&cfg, &p, window, cx),
                 Section::Home => self.home_page(&cfg, &p, window, cx),
                 Section::Themes => self.themes_page(&cfg, &p, window, cx),
                 Section::Templates => self.app_templates(&cfg, &p, window, cx),

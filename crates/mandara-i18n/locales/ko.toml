@@ -11472,6 +11472,14 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "시스템 글꼴 동기화가 켜져 있으면 글꼴을 GTK, Qt, fontconfig에 동기화합니다"
 "Change the fonts in use when you switch it off" = "끌 때 사용 중인 글꼴을 바꾸는 일"
 "The shell keeps drawing with these while Typography is off." = "타이포그래피가 꺼져 있어도 셸은 이 글꼴로 계속 그립니다."
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "애니메이션 프리셋, 안무, 표면별 속도"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "실시간 미리보기가 있는 애니메이션 프리셋과 안무, 표면별 속도를 제공합니다"
+"Answers the motion preset commands" = "모션 프리셋 명령에 응답합니다"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "끌 때 데스크톱의 움직임을 바꾸거나 접근성 스위치를 숨기는 일"
+"The running shell predates the Motion plugin" = "실행 중인 셸이 모션 플러그인보다 오래되었습니다"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "모션이 꺼져 있어도 모션 프리셋 명령에 계속 응답합니다. 업데이트하려면 셸을 다시 시작하세요."
 "Overview card gap" = "개요 카드 간격"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "클래식 개요의 창 카드 간격, MangoWM 핫 영역도 이 개요를 엽니다 (비우면 MangoWM 값 유지)"
 "Overview edge gap" = "개요 가장자리 간격"

@@ -678,6 +678,7 @@ Animated loaders from the most popular Plymouth collection
 Animated sky
 Animation
 Animation presets
+Animation presets, choreography and per-surface speeds
 Animation speed
 Animations
 Anne Frank
@@ -690,6 +691,7 @@ Another program is using the package manager. Wait for it to finish (or close it
 Another translation in your language, by its identifier (`mandara msg quran editions` lists them); empty uses the default. Arabic shows no translation
 Answer a notification that offers an inline reply
 Answered in {ms} ms
+Answers the motion preset commands
 Anti-banding dither
 Antoine de Saint-Exupéry
 Anton Chekhov
@@ -1307,6 +1309,7 @@ Change GRUB settings
 Change Limine's look options
 Change a sidebar tab's icon
 Change folder
+Change how the desktop moves when you switch it off, or hide the accessibility switches
 Change icon
 Change one display property; it reverts after the countdown unless `display confirm` keeps it
 Change one editable personal grant and retain Undo
@@ -3878,6 +3881,7 @@ It reads Linux's socket tables in /proc/net, which FreeBSD doesn't have; socksta
 It runs commands without being asked ({command})
 It runs the program directly with its arguments, never through a shell. Quote an argument that holds spaces.
 It shows nothing: its bar item, panel, sidebar card, desktop widgets, Studio tabs and launcher results are all empty
+It still answers the motion preset commands while Motion is off. Restart the shell to update it.
 It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it.
 It's Mandara's {example} example, republished unchanged
 It's the unchanged plugin template (still named {name})
@@ -5545,6 +5549,7 @@ Off: the clock keeps its own time
 Off: the compositor's own config decides at the next start
 Off: your wallpaper stays until you change it
 Offer to move it to the Trash
+Offers animation presets with a live preview, plus choreography and per-surface speeds
 Offers itself to media keys and controls over MPRIS
 Office
 Offline
@@ -8567,6 +8572,7 @@ The running kernel was replaced
 The running or last system update: phase, progress, recent log lines and summary
 The running shell is older than Studio
 The running shell predates Privacy center
+The running shell predates the Motion plugin
 The running shell predates the Window switcher plugin
 The sages were not ashamed to find themselves convinced; for they knew, being wise, that their knowledge was not infinite.
 The same as a grid of tiles

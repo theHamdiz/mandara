@@ -205,6 +205,16 @@ Studio → Plugins without losing a setting.
   your permission, the page still offers to grant it while the plugin
   is off. Mandara now has 96 built-in
   plugins. (#332)
+- **Motion is a plugin.** Studio → Motion now belongs to the Motion
+  plugin, on by default, and its presets sit in a cleaner grouped layout.
+  Switching it off never changes how your desktop moves: what you chose
+  keeps applying, the preset commands stop, and the accessibility
+  switches, the dock's animations and the window animation style and
+  speed stay right on the page. A shell still running from before the
+  update keeps answering the preset commands, and the page says so,
+  with Restart shell, which restarts only that shell: one that took its
+  place meanwhile is asked again instead. Mandara now has 97 built-in
+  plugins. (#333)
 
 ### Improved
 
@@ -415,8 +425,8 @@ Studio → Plugins without losing a setting.
 - **Only bar plugins in the bar designer.** Studio's bar designer no
   longer offers plugins that have nothing to show in a bar, such as
   Profiles & backups, Privacy center, Window switcher, Boot look, Sound
-  themes, GPUI Universe, Performance, Maintenance and Typography. (#329,
-  #330, #331, #332)
+  themes, GPUI Universe, Performance, Maintenance, Typography and
+  Motion. (#329, #330, #331, #332, #333)
 
 ### Under the hood
 

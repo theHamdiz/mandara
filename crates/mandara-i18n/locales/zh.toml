@@ -11708,6 +11708,14 @@
 "Syncs your fonts to GTK, Qt and fontconfig when System font sync is on" = "开启系统字体同步时，将字体同步到 GTK、Qt 和 fontconfig"
 "Change the fonts in use when you switch it off" = "关闭时更改正在使用的字体"
 "The shell keeps drawing with these while Typography is off." = "排版关闭时，外壳仍使用这些字体绘制。"
+
+# ── Motion plugin ─────────────────────────────────────────────
+"Animation presets, choreography and per-surface speeds" = "动画预设、编排与各界面速度"
+"Offers animation presets with a live preview, plus choreography and per-surface speeds" = "提供带实时预览的动画预设，以及编排和各界面速度"
+"Answers the motion preset commands" = "响应动效预设命令"
+"Change how the desktop moves when you switch it off, or hide the accessibility switches" = "关闭时改变桌面的动效，或隐藏无障碍开关"
+"The running shell predates the Motion plugin" = "正在运行的 Shell 早于动效插件"
+"It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "动效关闭时它仍会响应动效预设命令。重启 Shell 即可更新。"
 "Overview card gap" = "概览卡片间距"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "经典概览中窗口卡片之间的间距，MangoWM 的热区也会打开此概览（未设置则保留 MangoWM 的值）"
 "Overview edge gap" = "概览边缘间距"
