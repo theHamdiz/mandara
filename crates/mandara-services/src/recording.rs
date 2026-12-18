@@ -11,10 +11,10 @@ use std::time::{Duration, Instant};
 
 use mandara_i18n::t;
 
-use crate::screencopy::FrameSource;
+use crate::screencopy::{FrameSource, PixelLayout};
 
 /// The shared AV1 + WebM sink (also used by the wallpaper generator).
-pub use mandara_av1::{MAX_FPS, MIN_FPS, RECORD_MIN_QUANTIZER, RECORD_QUANTIZER, SinkOptions, VideoSink, WebmWriter, rgb16_to_yuv420_10, to_yuv420};
+pub use mandara_av1::{MAX_FPS, MIN_FPS, RECORD_MIN_QUANTIZER, RECORD_QUANTIZER, SinkOptions, VideoSink, WebmWriter, rgb16_to_yuv420_10};
 
 pub mod backend;
 pub mod external;
@@ -166,6 +166,15 @@ pub fn encode_size_within(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) 
     (even(w2), even(h2))
 }
 
+/// Converts a raw screencopy frame (32-bit BGRx / RGBx or packed 24-bit
+/// BGR / RGB, as `layout` says) to BT.709 limited-range YUV 4:2:0 at
+/// `dw × dh` (`dw`, `dh` even): [`mandara_av1::to_yuv420`].
+#[allow(clippy::too_many_arguments)]
+pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, layout: PixelLayout, y_invert: bool, dw: u32, dh: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let packing = mandara_av1::Packing { bytes: layout.bytes, bgr: layout.bgr };
+    mandara_av1::to_yuv420(data, sw, sh, stride, packing, y_invert, dw, dh)
+}
+
 /// Starts recording on two threads (capture → encode).
 pub fn start(opts: RecordOptions) -> Result<Recording, String> {
     let stop = Arc::new(AtomicBool::new(false));
@@ -245,7 +254,7 @@ fn run(opts: RecordOptions, stop: Arc<AtomicBool>, gate: Arc<Gate>, frames: Arc<
             }
             next += interval;
             let Ok(f) = source.next_frame() else { break };
-            let (y, u, v) = to_yuv420(f.data, f.width, f.height, f.stride, f.bgr, f.y_invert, dw, dh);
+            let (y, u, v) = to_yuv420(f.data, f.width, f.height, f.stride, f.layout, f.y_invert, dw, dh);
             match tx.try_send(Yuv { y, u, v, at: t0.elapsed().saturating_sub(paused) }) {
                 Ok(()) => {}
                 Err(std::sync::mpsc::TrySendError::Full(_)) => {
@@ -294,5 +303,39 @@ mod tests {
         assert_eq!(encode_size(3840, 2160, 1920), (1920, 1080));
         assert_eq!(encode_size(801, 601, 1920), (800, 600));
         assert_eq!(encode_size(5000, 1, 1920), (1920, 2));
+    }
+
+    /// A 24-bit frame (as some drivers offer only `Bgr888` / `Rgb888`) encodes
+    /// exactly like the same picture in a 32-bit buffer, padding and
+    /// inversion included, at full size and when shrinking.
+    #[test]
+    fn packed_24_bit_frames_encode_like_32_bit_ones() {
+        let (w, h) = (8u32, 6u32);
+        let colour = |x: u32, y: u32| [(x * 31) as u8, (y * 41) as u8, (x * y * 7) as u8];
+        let (stride24, stride32) = (w * 3 + 5, w * 4 + 8);
+        let mut bgr = vec![0xAB; (stride24 * h) as usize];
+        let mut rgb = vec![0xCD; (stride24 * h) as usize];
+        let mut bgrx = vec![0xEF; (stride32 * h) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let [r, g, b] = colour(x, y);
+                let (i24, i32_) = ((y * stride24 + x * 3) as usize, (y * stride32 + x * 4) as usize);
+                bgr[i24..i24 + 3].copy_from_slice(&[b, g, r]);
+                rgb[i24..i24 + 3].copy_from_slice(&[r, g, b]);
+                bgrx[i32_..i32_ + 4].copy_from_slice(&[b, g, r, 0]);
+            }
+        }
+        let rgb888 = PixelLayout::of(wayland_client::protocol::wl_shm::Format::Rgb888).unwrap();
+        let bgr888 = PixelLayout::of(wayland_client::protocol::wl_shm::Format::Bgr888).unwrap();
+        assert_eq!((rgb888.bytes, rgb888.bgr, bgr888), (3, true, PixelLayout::RGB));
+        for invert in [false, true] {
+            for (dw, dh) in [(w, h), (4, 2)] {
+                let expected = to_yuv420(&bgrx, w, h, stride32, PixelLayout::BGRX, invert, dw, dh);
+                for (data, layout) in [(&bgr, rgb888), (&rgb, bgr888)] {
+                    let f = crate::screencopy::RawFrame { data, width: w, height: h, stride: stride24, layout, y_invert: invert };
+                    assert_eq!(to_yuv420(f.data, f.width, f.height, f.stride, f.layout, f.y_invert, dw, dh), expected, "{layout:?} invert={invert} {dw}x{dh}");
+                }
+            }
+        }
     }
 }
