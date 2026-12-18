@@ -124,6 +124,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--no-deps` | Skip system packages; shortcut checks still need libxkbcommon |
 | `--no-autostart` | Don't start Mandara with the compositor |
 | `--no-greeter` | Keep your login screen |
+| `--no-skwir` | Don't install [skwir](#files-app-skwir), Mandara's Files app |
 | `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
 | `--repo OWNER/NAME` | Releases and sources from another repository |
 | `--dry-run` | Show everything that would happen, change nothing |
@@ -134,14 +135,44 @@ With a terminal, `mandara install` opens on its own screen: the MANDARA
 wordmark and an arrow-key menu that picks the compositor to integrate with
 (the cursor suggests one you already have; the row stays on *detect
 automatically* until you choose) and switches autostart and the login screen
-on or off before anything is installed. Every choice there is also a
+on or off, as well as the Files app, before anything is installed. Every choice there is also a
 flag: one you pass is left out of the menu, and `--yes`, `--dry-run` or a
 run without a terminal skips the screen and prints the one-line plan
 instead. Dry runs also keep the installer heading on one line. Esc, `q`
 or Ctrl-C leaves it without changing anything.
 
 `mandara uninstall` removes the binary and desktop entry and empties the
-compositor drop-ins; your settings are kept.
+compositor drop-ins; your settings are kept. If Mandara installed skwir, it
+asks whether to remove that too (the answer is no unless you say yes).
+
+### Files app (skwir)
+
+[skwir](https://github.com/skwir-org/skwir) is Mandara's Files app. On a
+home-folder install for 64-bit Intel and AMD Linux with glibc (the one
+build skwir publishes for Linux), `mandara install` downloads skwir's latest
+release (never a pre-release), checks it against the release's
+`SHA256SUMS` and puts it in `~/.local/share/mandara/apps/skwir`, with its
+desktop entry and icon in `~/.local/share`, so the launcher and your default
+apps find it. After that it updates with Mandara: Studio → About shows it
+next to Mandara's own update and checks it at the same interval as plugins,
+and **Update now** installs a new release the same verified way, swapping
+the whole folder at once and keeping the old copy until the new one is in
+place. skwir's own update check is switched off in this copy, so you're
+told about each version only once.
+
+- **Leave it out:** the Files app row of the setup screen, `--no-skwir`,
+  the *Install and update skwir* switch in Studio → About, or
+  `mandara msg apps skwir off` (`[apps] skwir = false`). Switching it off
+  stops the checks and updates; a copy already installed stays until you
+  remove it in Studio → About, or with `mandara update skwir remove`.
+- **Already have skwir?** If your system installed it (it's on your `PATH`
+  or has a system desktop entry), Mandara uses that one and never installs a
+  second copy.
+- **Installed Mandara with a package manager?** Then skwir is an optional
+  dependency of the package (`skwir` on the AUR), and your package manager
+  installs and updates it; Mandara never touches it.
+- **In a terminal:** `mandara update skwir` shows what's installed and the
+  latest release, `mandara update skwir apply` installs or updates it.
 
 ### Languages
 

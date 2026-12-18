@@ -234,6 +234,11 @@ Solus**. Pass installer options after the final `sh`, for example
 `--compositor kwin --no-greeter`. If PATH changes, open a new terminal;
 Studio is always in your application menu.
 
+The installer also sets up [skwir](https://github.com/skwir-org/skwir) as
+your Files app, verified against its release checksums, and Studio → About
+keeps it up to date with Mandara. Skip it with `--no-skwir`, or switch it
+off later. [Files app](docs/install.md#files-app-skwir).
+
 **Image-based systems** — Bazzite, Silverblue, Kinoite, Bluefin, Aurora,
 Aeon, Kalpa and Vanilla OS — use the same command. Mandara goes in your home
 folder; missing system packages use one approved `rpm-ostree`,

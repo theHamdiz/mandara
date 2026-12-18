@@ -24,12 +24,14 @@
 //!    restarts the shell.
 //!
 //! Only installs Mandara made itself are replaced ([`install::Install`]).
-//! Marketplace plugins use the same machinery ([`plugins`]).
+//! Marketplace plugins use the same machinery ([`plugins`]), and skwir,
+//! Mandara's Files app, its own folder swap ([`skwir`]).
 
 pub mod fetch;
 pub mod install;
 pub mod langpacks;
 pub mod plugins;
+pub mod skwir;
 mod processes;
 
 use std::path::{Path, PathBuf};
