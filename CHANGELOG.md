@@ -6,9 +6,10 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Every Look's slower animations now settle in about a third of a second, and
+Every Look's slower animations now settle in about a third of a second;
 searching Files, File manager or Folders in the launcher finds skwir, in
-your language too.
+your language too; and the resource check no longer passes on a reading it
+could not take.
 
 ### New
 
@@ -35,6 +36,12 @@ your language too.
   Snap window animations and the dock's minimize answer are quicker too. If
   you were on one of those presets, it moves to the new pace by itself, once;
   your own tuning, and the spring in your own Looks, stays as it is.
+
+### Under the hood
+
+- **Stricter `cargo xtask resource-check`.** A value it can't read, or a
+  shell that exits while it is measured, now fails the check, and it prints
+  the idle wakeups per second.
 
 ## 0.56.0 — 2026-12-18
 

@@ -534,7 +534,9 @@ What the idle shell may cost, how to measure it, and what keeps it there.
 throw-away headless MangoWM session (3840 × 2160 at 1.5, its own runtime
 dir and session bus, a dead system bus), lets it settle for 3 minutes and
 fails when resident or anonymous memory, the thread count or idle CPU is
-over budget, or when a Vulkan renderer also loaded the OpenGL driver.
+over budget or can't be read, when the shell exits while it is measured,
+or when a Vulkan renderer also loaded the OpenGL driver. It also prints
+the idle wakeups per second, which have no budget yet.
 
 Measured on 2026-10-28 that way on the development machine (RX 9070 XT,
 RADV), with copies of the real config, notes, to-dos and clipboard history,
