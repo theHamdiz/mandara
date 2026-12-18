@@ -58,14 +58,15 @@ wayland-protocols-wlr.workspace = true
 wayland-protocols-misc.workspace = true
 wl-clipboard-rs.workspace = true
 tiny-skia.workspace = true
-# Boot look: rasterises your SVG for the boot splash (same resvg as GPUI;
-# no text or system fonts, nothing loaded from outside the file).
-resvg = { version = "0.46", default-features = false }
 sha-crypt.workspace = true
 ab_glyph = "0.2"
 # 0.23: the fontdb cosmic-text 0.19 (GPUI's text stack) uses.
 fontdb = "0.23"
-rav1e.workspace = true
+# The screen recorder's AV1 + WebM sink, shared with the wallpaper generator.
+mandara-av1.workspace = true
+# The wallpaper generator's recipes and protocol; the engine is the
+# `mandara-wallgen` companion, started per picture (`wallgen.rs`).
+mandara-wallgen-model.workspace = true
 pulseaudio.workspace = true
 # Qur'an recitation (MP3) and internet radio (MP3, AAC/ADTS, Ogg Vorbis),
 # decoded in pure Rust.

@@ -75,6 +75,7 @@ pub mod text_field;
 pub mod theme_auto;
 pub mod theme_names;
 pub mod update_watch;
+pub mod companion_restore;
 pub mod toast_drawer;
 pub mod toasts;
 pub mod slideshow;

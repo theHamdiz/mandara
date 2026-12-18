@@ -93,8 +93,19 @@ impl Companion {
 /// and Studio → AI Shell Agent.
 pub const AGENT: Companion = Companion { id: "agent", binary: "mandara-agent", package: "mandara-agent", protocol: 1, title: "AI Shell Agent", feature: "launcher.agent" };
 
+/// The wallpaper generator's engine: renders previews, stills and seamless
+/// video loops (`mandara-wallgen serve`), started by the wallpaper generator
+/// plugin, the wallpaper picker and Studio → Wallpaper → Generator.
+pub const WALLGEN: Companion = Companion { id: "wallgen", binary: "mandara-wallgen", package: "mandara-wallgen", protocol: 1, title: "Wallpaper generator", feature: "wallpaper_generator" };
+
+/// Boot look: detects the bootloader and splash, prepares themes, plans and
+/// (as a root-owned copy, through pkexec) applies and restores them
+/// (`mandara-boot-look serve` / `admin`), started by the Boot look plugin and
+/// Studio → Themes → Boot.
+pub const BOOT_LOOK: Companion = Companion { id: "boot-look", binary: "mandara-boot-look", package: "mandara-boot-look", protocol: 1, title: "Boot look", feature: "plugins.boot-look" };
+
 /// Every companion, in display order.
-pub const ALL: &[&Companion] = &[&AGENT];
+pub const ALL: &[&Companion] = &[&AGENT, &WALLGEN, &BOOT_LOOK];
 
 /// A companion by its id.
 pub fn find(id: &str) -> Option<&'static Companion> {
@@ -510,6 +521,9 @@ mod tests {
         assert_eq!(AGENT.archive_name("v0.54.0", "x86_64-linux-gnu-x86-64-v3"), "mandara-agent-0.54.0-x86_64-linux-gnu-x86-64-v3.tar.gz");
         assert_eq!(AGENT.archive_binary(), "bin/mandara-agent");
         assert_eq!(AGENT.info_json("0.54.0"), r#"{"id":"agent","version":"0.54.0","protocol":1}"#);
+        assert_eq!(WALLGEN.archive_name("0.54.0", "aarch64-linux-gnu"), "mandara-wallgen-0.54.0-aarch64-linux-gnu.tar.gz");
+        assert_eq!(BOOT_LOOK.archive_binary(), "bin/mandara-boot-look");
+        assert_eq!(find("boot-look"), Some(&BOOT_LOOK));
         assert_eq!(json_string("a\"b\\\n"), r#""a\"b\\\u000a""#);
     }
 

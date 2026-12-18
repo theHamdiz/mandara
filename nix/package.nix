@@ -58,15 +58,20 @@ rustPlatform.buildRustPackage {
     zstd
   ];
 
-  # The `mandara` binary, its companion `mandara-agent` (the on-device AI
-  # agent, found beside it), plus `xtask` to compile the language packs into
-  # the output (it's removed afterwards); the workspace's tests run in CI
-  # (several need a headless Wayland sandbox).
+  # The `mandara` binary, its companions (found beside it): `mandara-agent`
+  # (the on-device AI agent), `mandara-wallgen` (the wallpaper generator)
+  # and `mandara-boot-look` (Boot look), plus `xtask` to compile the
+  # language packs into the output (it's removed afterwards); the
+  # workspace's tests run in CI (several need a headless Wayland sandbox).
   cargoBuildFlags = [
     "--package"
     "mandara-app"
     "--package"
     "mandara-agent"
+    "--package"
+    "mandara-wallgen"
+    "--package"
+    "mandara-boot-look"
     "--package"
     "xtask"
   ];

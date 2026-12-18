@@ -491,6 +491,7 @@ Add, select, reorder or switch a bar off. The settings below apply to the select
 Added
 Added by the {plugin} plugin
 Added here
+Added the {title} ({version}), which a feature you use needs
 Added {account}
 Added {name}
 Added {n} accounts from the QR code
@@ -1636,6 +1637,7 @@ Community plugins
 Compact
 Compact height
 Compact rows
+Companion program
 Compare with {n}
 Comparing generations…
 Compile a local shell command without executing it
@@ -2158,6 +2160,7 @@ Detect automatically
 Detected compositor and drop-in state
 Detected package sources, their checkers and update commands
 Detecting login managers…
+Detection, theme downloads, your image and every change to how this machine boots are handled by mandara-boot-look, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 Develop
 Developer tools
 Development
@@ -3729,6 +3732,8 @@ Install libxkbcommon before checking or changing compositor shortcuts.
 Install location
 Install one from the marketplace with a click, or drop a plugin folder into your plugin folders. It shows up here within a second.
 Install or run any project; its links open in your browser
+Install or update it in Mandara Studio → Themes → Boot, or with {command}.
+Install or update it in Mandara Studio → Wallpaper → Generator, or with {command}.
 Install pacman-contrib to check for updates without touching the system database
 Install the tailscale package, then start tailscaled
 Install the theme
@@ -3766,6 +3771,7 @@ Installed {themes}
 Installed {themes}; skipped {skipped}
 Installed {version}
 Installed · {version}
+Installed · {version} (an update to {shell} is available)
 Installed · {version}: update it to {shell} before using it
 Installed, but not unlocked when you log in
 Installing
@@ -3776,7 +3782,6 @@ Installing system packages is turned off.
 Installing {app}… {pct}%
 Installing {percent}%
 Installing {percent}% · Cancel
-Installing {title}…
 Installing…
 Installs system-wide with {manager}
 Installs them to ~/.local/share/icons
@@ -4527,6 +4532,7 @@ Mandara sends River its settings, but your init doesn't start Mandara yet. Add t
 Mandara shows what it is and what will happen before anything is installed.
 Mandara starts the enabled entries at your next login.
 Mandara starts these at login
+Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed.
 Mandara updates
 Mandara uses native Plasma protocols; KWin’s configuration stays unchanged
 Mandara uses the skwir already installed ({path}) and doesn't install a second copy
@@ -5982,6 +5988,7 @@ Picture shape
 Picture-in-picture floats on every workspace
 Picture: {alt}
 Pictures
+Pictures and video loops are made by mandara-wallgen, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 Pictures from a folder, a new one every so often
 Pictures, text and data kept by closed shelves are removed oldest first beyond this; what open shelves hold is never removed without asking
 Pill
@@ -8223,6 +8230,8 @@ The cache location overlaps personal data. Cleanup is unavailable for this locat
 The cards always open in the middle of the screen
 The carousel opened from the bar, the main menu or `mandara msg wallpaper picker toggle`
 The centre
+The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then.
+The change stopped before it finished, so how this machine boots isn't known: look at the Boot tab before trying again.
 The checker rejected the config without saying why.
 The cleanup age is invalid.
 The cleanup folder must belong to you.
@@ -8645,6 +8654,7 @@ The {corner} corner has no action
 The {language} language pack was downloaded but couldn't be loaded
 The {title} at {path} isn't ready ({problem}); reinstall it with `{command}`
 The {title} at {path} was installed while this install ran; nothing was changed, so run the install again
+The {title} couldn't be added with this update ({error}). Reopen Studio and install it in Studio → {page}, or run `{command}`.
 The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again
 The {title} was removed while this install ran, so it stays removed
 The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `{command}` afterwards
@@ -8665,6 +8675,7 @@ Theme, bar, motion, typography, wallpaper, sidebar and window look
 Theme: {name}
 Themes
 Themes & looks…
+Themes → Boot
 Themes, session actions, plugins, Studio pages, commands and skills
 Then {collection}
 There is already a collection called {name}
@@ -8799,6 +8810,7 @@ This post's text is covered
 This recorder can't write that format here
 This recording has no microphone
 This request is too large
+This request is too large for {binary}
 This restarts the computer; repeat as `session reboot-to {target} confirm`
 This server manages model loading and memory use.
 This server sends its stream in a way Mandara can't play yet
@@ -8821,7 +8833,7 @@ This text is too large to send to a phone
 This theme has no sound for that
 This thread is very long; open it on Reddit to read the rest
 This took too long, so Studio stopped waiting for it
-This update couldn't update the {title} ({error}). Reopen Studio and install it again under AI Shell Agent, or run `{command}`.
+This update couldn't update the {title} ({error}). Reopen Studio and install it again in Studio → {page}, or run `{command}`.
 This update wasn't checked against Mandara's signature; check for updates again
 This username is already in use
 This version ({version}) isn't recommended: {class}: {reason}
@@ -9304,6 +9316,7 @@ Urgency
 Urgent
 Usage fades after
 Usage tracking is off
+Usage:
 Use
 Use 8 or more characters; a few words make a strong password
 Use Material You colors from the wallpaper (optionally choosing style and seed)
@@ -9491,6 +9504,7 @@ Wallpaper generator
 Wallpaper picker
 Wallpaper picker and desktop background
 Wallpaper scheme
+Wallpaper → Generator
 Wallpapers
 Wallpapers from
 Wallpapers in plain searches
@@ -9511,6 +9525,7 @@ Warn once when the charge drops to this while discharging
 Warn when a mouse, keyboard or headset runs low
 Warning
 Warning before the action
+Warning: the {title}, which a feature you use needs, couldn't be added ({error}); run `{command}`
 Warning: this update couldn't update the {title} ({error}); run `{command}`
 Warning: {note}
 Wash strength
@@ -10371,6 +10386,8 @@ post id or address
 power-profiles-daemon is not running
 preset
 primary, secondary, tertiary, success, warning, urgent or hue:<0-359>
+print the companion's id, version and protocol as JSON
+print the version
 process ID
 profile name
 profile to switch to
@@ -10409,6 +10426,7 @@ search text, optionally with --index N and --dry-run
 seconds
 seen {span} ago
 send SIGKILL instead of SIGTERM
+serve one request on standard input
 session action
 settings
 short or long (default: the one due, else short)
@@ -10486,6 +10504,7 @@ the problem's id from `compositor check`
 the release doesn't publish the new binary's checksum
 the reply
 the result's id
+the root side (through pkexec)
 the text to share
 the whole config as JSON
 theme (catalog id[/variant], a prepared or installed name, or a Mandara theme for limine), then --dry-run, --gfxmode WxH, --wallpaper image|PATH, --branding TEXT
@@ -10602,11 +10621,18 @@ your default
 {app}, Mandara's Files app
 {app}: daily limit reached
 {author}, {work}
+{binary} answered with more than expected
+{binary} failed ({status})
+{binary} is installed beside Mandara and ready to use.
 {binary} isn't beside {path}: a real run would stop; build it with `cargo build --release -p {package}`
 {binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source
 {binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source, or first remove the installed one with `{command}`
+{binary} stopped in the middle of its answer
+{binary} took too long and was stopped
 {binary} · local build beside {path}
 {binary} · {file} · SHA-256 verified
+{binary}: Mandara's Boot look engine, started by the shell.
+{binary}: Mandara's wallpaper generator, started by the shell.
 {bytes} / 8192 bytes
 {call} ms per call, {init} ms for init
 {changed} of {count} changed
@@ -11025,6 +11051,12 @@ your default
 {theme}: {error}
 {time} left
 {time} today
+{title} is installed
+{title} needs its companion
+{title} needs its companion program, {binary}, which isn't installed. Install it in Studio → {page}, or with `mandara companion install {id}`.
+{title} now runs in its own program, {binary}, and installing it didn't work ({error}). Press Install to try again, or install it in Studio → {page} or with `{command}`.
+{title} now runs in its own program, {binary}, which isn't installed: {reason}
+{title} now runs in its own program, {binary}, which your Mandara package didn't install. Install or update Mandara's package with your package manager, then restart Mandara.
 {tool} couldn't add the packages. Add them later with: {command}
 {tool} isn't installed, so Mandara can't add system packages. Add these with your system's own tools: {packages}
 {tool} rejected the result, so nothing was changed: {report}

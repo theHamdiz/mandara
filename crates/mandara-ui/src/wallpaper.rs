@@ -2663,7 +2663,7 @@ impl PickerView {
             generator.update(cx, |w, cx| w.cancel(cx));
             return;
         }
-        let base = self.focused_generated().and_then(|p| mandara_wallgen::recipe_for(p));
+        let base = self.focused_generated().and_then(|p| mandara_wallgen_model::recipe_for(p));
         self.gen_error = None;
         match wg::generate_from_picker(base, cx) {
             Ok(id) => self.gen_job = Some(id),

@@ -146,12 +146,14 @@ Every push and pull request runs:
 - **Installer**: the installer is the binary (`crates/mandara-install`); its
   unit tests (argument parsing, per-family dry-run plans, package-manager
   argv, SHA-256 checks, desktop entry, uninstall) run with the workspace
-  tests, then `mandara install --dry-run --no-deps --yes --companion agent`
-  walks every step on the runner.
-- **Companions**: the test and musl jobs run `mandara-agent --companion-info`
-  and the Nix job checks `result/bin/mandara-agent`; an xtask test fails if
-  the shell's own dependency graph ever links the agent's inference runtime
-  (Candle, llguidance, the tokenizers) again.
+  tests, then `mandara install --dry-run --no-deps --yes --companion agent
+  --companion wallgen --companion boot-look` walks every step on the runner.
+- **Companions**: the test and musl jobs run `<companion> --companion-info`
+  for `mandara-agent`, `mandara-wallgen` and `mandara-boot-look`, and the Nix
+  job checks each in `result/bin/`; xtask tests fail if the shell's own
+  dependency graph ever links the agent's inference runtime (Candle,
+  llguidance, the tokenizers), the wallpaper generator's renderer
+  (`mandara-wallgen`) or Boot look's engine (`mandara-boot-look`) again.
 
 ## Release (`.github/workflows/release.yml`)
 
@@ -174,6 +176,7 @@ On every push to `main` (not on its own `chore(release)` commits):
    | `mandara-<v>-x86_64-linux-gnu-x86-64-v3.tar.gz` | x86_64 with AVX2 (Haswell, Zen and later) |
    | `mandara-<v>-aarch64-linux-gnu.tar.gz` | ARM64 |
    | `mandara-agent-<v>-<target>[-<variant>].tar.gz` | the AI agent [companion](command-agent.md#companions) for each build above: `bin/mandara-agent` and its licence notices (the main tarball never contains it) |
+   | `mandara-wallgen-<v>-<target>[-<variant>].tar.gz`, `mandara-boot-look-<v>-<target>[-<variant>].tar.gz` | the wallpaper generator and Boot look companions, the same way (`bin/mandara-wallgen`, `bin/mandara-boot-look`) |
    | `mandara_<v>-1_amd64.deb`, `mandara_<v>-1_arm64.deb` | Debian, Ubuntu |
    | `mandara-<v>-1.x86_64.rpm`, `mandara-<v>-1.aarch64.rpm` | Fedora, openSUSE |
    | `PKGBUILD` | Arch (`mandara-shell-bin`, the same recipe as the AUR package) |
@@ -849,7 +852,7 @@ verified, when Rust is missing). `MANDARA_RELEASE_BASE=<url>` (with
 `--version`) installs from a mirror. `--dry-run` prints every step and
 changes nothing.
 
-`--companion agent` (repeatable) also installs a
+`--companion agent` (or `wallgen`, `boot-look`; repeatable) also installs a
 [companion](command-agent.md#companions) beside `~/.local/bin/mandara`: from
 the same release as the shell (its own archive, checked against the signed
 `SHA256SUMS`), from beside a local build, or built with `--from-source`

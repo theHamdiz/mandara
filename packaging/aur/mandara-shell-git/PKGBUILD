@@ -50,8 +50,9 @@ build() {
   cd mandara
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
-  # The shell and its companion (mandara-agent: the on-device AI agent).
-  cargo build --frozen --release -p mandara-app -p mandara-agent
+  # The shell and its companions (mandara-agent: the on-device AI agent;
+  # mandara-wallgen: the wallpaper generator; mandara-boot-look: Boot look).
+  cargo build --frozen --release -p mandara-app -p mandara-agent -p mandara-wallgen -p mandara-boot-look
   # Language packs for the built version (mandara reads only its own).
   v="$(target/release/mandara --version | cut -d' ' -f2)"
   cargo run --frozen --quiet -p xtask -- langpacks --version "$v" --dir "target/langpacks/$v"
@@ -68,6 +69,8 @@ package() {
   cd mandara
   install -Dm755 target/release/mandara "$pkgdir/usr/bin/mandara"
   install -Dm755 target/release/mandara-agent "$pkgdir/usr/bin/mandara-agent"
+  install -Dm755 target/release/mandara-wallgen "$pkgdir/usr/bin/mandara-wallgen"
+  install -Dm755 target/release/mandara-boot-look "$pkgdir/usr/bin/mandara-boot-look"
   install -Dm644 packaging/org.mandara.studio.desktop -t "$pkgdir/usr/share/applications/"
   install -Dm644 packaging/org.mandara.studio.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
   install -Dm644 packaging/pam/mandara-lock "$pkgdir/etc/pam.d/mandara-lock"

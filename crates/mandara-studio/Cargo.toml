@@ -17,7 +17,7 @@ mandara-ui.workspace = true
 mandara-greeter.workspace = true
 serde.workspace = true
 # The wallpaper generator's previews (Studio → Wallpaper → Generator).
-mandara-wallgen.workspace = true
+mandara-wallgen-model.workspace = true
 image.workspace = true
 smallvec.workspace = true
 serde_json.workspace = true

@@ -12,6 +12,13 @@ sha2.workspace = true
 toml.workspace = true
 # Companion handshakes (`--companion-info`), read alike by the shell and the installer.
 serde_json.workspace = true
+# Paths in companion requests, byte for byte (`wire_path`).
+serde.workspace = true
+
+[dev-dependencies]
+# `wire_path`'s tests write TOML too (alone, `cargo test -p mandara-version`
+# doesn't get the feature from the crates that enable it).
+toml = { workspace = true, features = ["display"] }
 
 [build-dependencies]
 sha2.workspace = true

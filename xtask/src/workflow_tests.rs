@@ -382,11 +382,12 @@ fn companions_ship_with_every_release_build_and_ci_checks_them() {
         assert!(freebsd.contains(&format!("release/{}", c.binary)) && freebsd.contains("readelf -d"), "release.yml build-freebsd: the NEEDED check must cover {}", c.binary);
         let publish = job_scripts(&release, "publish");
         assert!(publish.contains("companions: (reduce .[] as $p ({}; . * ($p.companions // {})))"), "update.json must merge every part's companions");
-        assert!(publish.contains(&format!("for name in mandara {}", c.binary)), "stable download names must cover {}", c.binary);
+        let names = publish.lines().find(|l| l.trim_start().starts_with("for name in mandara ")).unwrap_or_default();
+        assert!(names.split_whitespace().any(|w| w.trim_end_matches(';') == c.binary), "stable download names must cover {}", c.binary);
         // The Arch binary recipe gets its checksums, and the AUR one is that
         // same recipe, so it gains the companion with the release that
         // ships it.
-        let id = c.id.to_ascii_uppercase();
+        let id = c.id.to_ascii_uppercase().replace('-', "_");
         for arch in ["X86_64", "AARCH64"] {
             assert!(publish.contains(&format!("s/@SHA_{id}_{arch}@/$(sha {} ", c.binary)), "the Arch recipe must carry {}'s {arch} checksum", c.binary);
         }

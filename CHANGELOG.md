@@ -6,11 +6,12 @@ About → What's new shows it too.
 
 ## Unreleased
 
-The AI Shell Agent becomes an optional companion program, so Mandara
-itself gets smaller; the wallpaper picker gains two layouts, Rays and Arc;
-Studio's Components presets double to ten, each with its own personality,
-from glossy glass to fine hairlines and soft sunken wells; and MangoWM's
-overview settings in Studio now change the overview you open.
+The AI Shell Agent, the wallpaper generator and Boot look become optional
+companion programs, so Mandara itself gets smaller; the wallpaper picker
+gains two layouts, Rays and Arc; Studio's Components presets double to ten,
+each with its own personality, from glossy glass to fine hairlines and soft
+sunken wells; and MangoWM's overview settings in Studio now change the
+overview you open.
 
 ### New
 
@@ -123,6 +124,59 @@ overview settings in Studio now change the overview you open.
   commands it suggests keep a checkout folder with spaces in one piece. A
   Mandara folder whose name isn't valid text is still named exactly in
   those commands. (#320)
+- **The wallpaper generator and Boot look move into companions too.**
+  Pictures and video loops are now made by `mandara-wallgen`, and Boot
+  look's detection, theme downloads, your image and every boot change by
+  `mandara-boot-look`: each runs only while it works, so its memory ends
+  with it. Install them on their Studio pages (Wallpaper → Generator and
+  Themes → Boot) or with `mandara companion install wallgen` and
+  `mandara companion install boot-look`; packages include them, and
+  updates keep them in step. Boot changes still show their plan first and
+  ask for your approval; the part that runs as an administrator is now a
+  root-owned copy of the Boot look companion. Each companion's `--help`
+  is in your language. (#321)
+- **Updating keeps every feature you use.** Coming from 0.55 or earlier,
+  where the AI Shell Agent, the wallpaper generator and Boot look were
+  built in, the new version's first start installs the companions the
+  features you use need, quietly and from the same signed release, when
+  Mandara installed itself; if that fails, one notification says why and
+  offers Install, and a package install is asked to update its package.
+  Nothing is downloaded for a feature you don't use (a generator
+  schedule left on while its plugin is off counts as unused, since it
+  never runs then). Later updates add a
+  missing companion a feature you use needs too, download companions
+  before Mandara itself is replaced and then put them in place together,
+  and every message about a companion sends you to its own Studio page.
+  A notice that couldn't be shown is shown at the next start instead of
+  being lost, its Install button stays after its popup times out and
+  still works after Mandara restarts, the Install button answers only
+  Mandara's own notification and only installs a companion a feature you
+  use still needs, and the
+  half-written companion files an update cut off by a crash or power cut
+  leaves are tidied away by the next update or start. (#321)
+- **Companions clean up after themselves.** When a picture, a video loop
+  or a theme download is cancelled, runs out of time or fails, the
+  companion and everything it started stop at once, and its half-written
+  files are removed. A companion stops with Studio or the shell too, and
+  the next run clears the hidden partial files it left; a picture or loop
+  stopped in its last moment is kept whole with its recipe, never half
+  written, and a new picture never takes the name of one already there.
+  Studio's Boot galleries draw at most
+  two theme pictures at a time and stop the ones you no longer need, a
+  second boot change is refused while the first still runs, and when a
+  companion fails, the message now says why in its own words, in your
+  language. If Mandara stops waiting for a boot change you approved, it
+  says the change is still finishing instead of reporting a failure:
+  Studio keeps following it and shows its result, and `mandara msg boot
+  status` lists recent changes and how they ended. One you never approved
+  is withdrawn, and nothing changes. A preview, size estimate or
+  thumbnail that failed can be tried again with Try again (until then the
+  last good preview stays marked out of date), and changing an option
+  while your image is drawn now draws that image again. Boot theme
+  folders are replaced whole or not at all, a stage left half replaced
+  is finished before anything reads it, `boot status` still lists your
+  backups and changes when detection fails, and paths in any encoding
+  reach Studio intact. (#321)
 
 ### Fixed
 

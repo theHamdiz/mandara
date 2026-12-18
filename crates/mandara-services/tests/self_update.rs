@@ -491,7 +491,7 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert!(matches!(notes.as_slice(), [n] if n.contains(&mandara_version::companions::install_command(&exe, agent.id))), "{notes:?}");
     std::fs::write(&agent_path, &old_agent).unwrap();
     // A dry run never touches the companion.
-    let plan = su::apply(&info, &exe, ApplyOptions { dry_run: true, full_only: true }, &|_| {}).unwrap();
+    let plan = su::apply(&info, &exe, ApplyOptions { dry_run: true, full_only: true, ..Default::default() }, &|_| {}).unwrap();
     assert!(plan.dry_run && plan.companions.is_empty());
     assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
     // A companion that fails to update is reported, keeps its current copy
@@ -522,28 +522,25 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert!(report.companions.is_empty() && !agent_path.exists(), "{:?}", report.companions);
     install::rollback(&exe).unwrap();
     std::fs::write(&agent_path, &old_agent).unwrap();
-    // A rollback while it downloads puts the shell it was for away: it is
-    // never written beside the shell restored, and the update isn't
-    // reported done for a version that isn't installed.
-    let error = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
-        if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
-            install::rollback(&exe).unwrap();
-        }
-    })
-    .unwrap_err();
-    assert!(error.contains("changed by a rollback or another update") && error.contains(NEW), "{error}");
-    assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
-    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
-    // The full download's path too.
-    let error = su::apply(&info, &exe, ApplyOptions { full_only: true, ..Default::default() }, &|p| {
-        if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
-            install::rollback(&exe).unwrap();
-        }
-    })
-    .unwrap_err();
-    assert!(error.contains("changed by a rollback or another update"), "{error}");
-    assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
-    assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+    // Companions download before the shell is replaced. A rollback while
+    // they download puts the shell they were for away: nothing is written
+    // beside the shell restored (their staging files go), and the update
+    // isn't reported done for a version that isn't installed.
+    let downloading = |p: &su::Progress| matches!(p, su::Progress::Step(s) if s.starts_with("Downloading ") && s.contains(agent.title));
+    for opts in [ApplyOptions::default(), ApplyOptions { full_only: true, ..Default::default() }] {
+        std::fs::write(install::backup_path(&exe), &older_bin).unwrap();
+        let error = su::apply(&info, &exe, opts, &|p| {
+            if downloading(&p) {
+                install::rollback(&exe).unwrap();
+            }
+        })
+        .unwrap_err();
+        assert!(error.contains("changed by a rollback or another update") && error.contains(NEW), "{error}");
+        assert_eq!(std::fs::read(&exe).unwrap(), older_bin);
+        assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
+        assert!(staged(agent_path.parent().unwrap()).is_empty(), "the staged agent went with the update");
+        reset();
+    }
     // Another update (or install) that changed the shell while this one
     // downloaded wins: nothing is written over it.
     let someone_elses = b"\x7fELF someone else's".to_vec();
@@ -569,7 +566,7 @@ fn self_update_and_plugin_updates_end_to_end() {
         std::fs::rename(&tmp, &agent_path).unwrap();
     };
     let report = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
-        if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
+        if downloading(&p) {
             replace_agent(b"\x7fELF another installation's agent");
         }
     })
@@ -581,7 +578,7 @@ fn self_update_and_plugin_updates_end_to_end() {
     std::fs::write(&agent_path, &old_agent).unwrap();
     // The very file, but one that can't be run, is a conflict too.
     let report = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
-        if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
+        if downloading(&p) {
             replace_agent(&new_agent);
             std::fs::set_permissions(&agent_path, std::fs::Permissions::from_mode(0o644)).unwrap();
         }
@@ -591,7 +588,7 @@ fn self_update_and_plugin_updates_end_to_end() {
     install::rollback(&exe).unwrap();
     std::fs::write(&agent_path, &old_agent).unwrap();
     let report = su::apply(&info, &exe, ApplyOptions::default(), &|p| {
-        if matches!(&p, su::Progress::Step(s) if s.starts_with("Installing ") && s.contains(agent.title)) {
+        if downloading(&p) {
             replace_agent(&new_agent);
             std::fs::set_permissions(&agent_path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
@@ -601,6 +598,67 @@ fn self_update_and_plugin_updates_end_to_end() {
     assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
     install::rollback(&exe).unwrap();
     std::fs::write(&agent_path, &old_agent).unwrap();
+    // A feature in use needs the agent, which isn't installed (an update
+    // from a version that had it built in): the update adds it, downloaded
+    // before the shell is replaced, with no rollback copy to keep.
+    std::fs::remove_file(&agent_path).unwrap();
+    let wanted = companions::Wanted::NONE.with(agent);
+    let report = su::apply(&info, &exe, ApplyOptions { wanted, ..Default::default() }, &|_| {}).unwrap();
+    assert_eq!(report.companions.iter().map(|c| (c.id, c.added, c.error.clone())).collect::<Vec<_>>(), [(agent.id, true, None)]);
+    assert_eq!((std::fs::read(&exe).unwrap(), std::fs::read(&agent_path).unwrap()), (new_bin.clone(), new_agent.clone()));
+    assert!(!install::backup_path(&agent_path).exists());
+    install::rollback(&exe).unwrap();
+    // One that fails its checks is reported as not added; the shell update
+    // stands, and nothing is left beside it.
+    std::fs::remove_file(&agent_path).unwrap();
+    let mut tampered = agent_tarball.clone();
+    let near_end = tampered.len() - 12;
+    tampered[near_end] ^= 0xff;
+    let genuine_agent = swap(&format!("/download/{agent_tarball_name}"), Some(tampered.clone()));
+    let report = su::apply(&info, &exe, ApplyOptions { wanted, ..Default::default() }, &|_| {}).unwrap();
+    assert!(matches!(report.companions.as_slice(), [c] if c.added && c.error.is_some()), "{:?}", report.companions);
+    assert_eq!(std::fs::read(&exe).unwrap(), new_bin);
+    assert!(!agent_path.exists() && staged(agent_path.parent().unwrap()).is_empty());
+    install::rollback(&exe).unwrap();
+    swap(&format!("/download/{agent_tarball_name}"), genuine_agent);
+
+    // The first start of a version from a self-managed install: a missing
+    // companion a feature in use needs is installed through the verified
+    // path, once per version; one no feature uses is never downloaded.
+    let record = root.path().join("restore.json");
+    let installs = |c: &'static companions::Companion| companions::install_with(&base, NEW, &target, c, &exe, &|| Ok(()), &|_| {}).map(drop);
+    let current = |_: &companions::Companion, _: &Path| true;
+    let requests = log.lock().unwrap().len();
+    let restore = |record: &Path, wanted| companions::restore_missing_with(record, NEW, &exe, companions::Ownership::SelfManaged, wanted, &current, &installs);
+    assert_eq!(restore(&record, companions::Wanted::NONE), []);
+    assert_eq!(log.lock().unwrap().len(), requests, "nothing is downloaded for a feature not in use");
+    let record = root.path().join("restore-2.json");
+    assert_eq!(restore(&record, wanted), [companions::Notice::Installed(agent)]);
+    assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
+    std::fs::remove_file(&agent_path).unwrap();
+    assert_eq!(restore(&record, wanted), [], "once per version");
+    assert!(!agent_path.exists());
+    // A failure says why and offers to install again.
+    let genuine_agent = swap(&format!("/download/{agent_tarball_name}"), Some(tampered));
+    let notices = restore(&root.path().join("restore-3.json"), wanted);
+    assert!(matches!(notices.as_slice(), [n @ companions::Notice::Failed(c, _)] if *c == agent && n.action().is_some_and(|(key, _)| companions::install_action_target(&key) == Some(agent))), "{notices:?}");
+    assert!(!agent_path.exists());
+    // Until its notice was shown, each start tries again; then, not this
+    // version.
+    let failed = root.path().join("restore-3.json");
+    assert!(matches!(restore(&failed, wanted).as_slice(), [companions::Notice::Failed(c, _)] if *c == agent));
+    companions::notice_shown_in(&failed, NEW, agent);
+    let requests = log.lock().unwrap().len();
+    assert_eq!(restore(&failed, wanted), []);
+    assert_eq!(log.lock().unwrap().len(), requests);
+    swap(&format!("/download/{agent_tarball_name}"), genuine_agent);
+    // A package-managed install is told to bring it with its package.
+    let requests = log.lock().unwrap().len();
+    let notices = companions::restore_missing_with(&root.path().join("restore-4.json"), NEW, &exe, companions::Ownership::Managed, wanted, &current, &installs);
+    assert_eq!(notices, [companions::Notice::Package(agent)]);
+    assert_eq!(log.lock().unwrap().len(), requests, "a package's companion is never downloaded");
+    std::fs::write(&agent_path, &old_agent).unwrap();
+
     // A shell with no companion beside it updates as before.
     std::fs::remove_file(&agent_path).unwrap();
     let report = su::apply(&info, &exe, ApplyOptions::default(), &|_| {}).unwrap();
