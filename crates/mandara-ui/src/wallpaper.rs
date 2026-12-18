@@ -134,15 +134,20 @@ fn thumbnail_framed_region(src: (u32, u32), w: u32, h: u32) -> (u32, u32, u32, u
     (tx + x, ty + y, cw, ch)
 }
 
-/// The smallest size of the thumbnail's shape that covers `w × h`: a
-/// picture of the part of a wallpaper its thumbnail shows, large enough
-/// for a [`cover`] of it at `w × h` to need no scaling up.
+/// The smallest size exactly of the thumbnail's shape that covers
+/// `w × h`: the part of a wallpaper its thumbnail shows, at a size whose
+/// middle `w × h` is cut at whole pixels with no scaling (the thumbnail's
+/// framing of `w × h`, as sharp as the source).
 fn thumbnail_shaped_cover(w: u32, h: u32) -> (u32, u32) {
-    let (w, h) = (u64::from(w.max(1)), u64::from(h.max(1)));
-    let (tw, th) = (u64::from(THUMB_W), u64::from(THUMB_H));
-    let fw = w.max((h * tw).div_ceil(th));
-    let fh = h.max((fw * th).div_ceil(tw));
-    (fw as u32, fh as u32)
+    // The thumbnail's shape in lowest terms (8:5), times the fewest steps
+    // that cover both sides.
+    let (mut a, mut b) = (THUMB_W, THUMB_H);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let (sw, sh) = (u64::from(THUMB_W / a), u64::from(THUMB_H / a));
+    let steps = u64::from(w.max(1)).div_ceil(sw).max(u64::from(h.max(1)).div_ceil(sh));
+    ((steps * sw) as u32, (steps * sh) as u32)
 }
 
 /// Whether a `w × h` [`cover`] of a `src`-sized wallpaper shows nothing the
@@ -247,19 +252,20 @@ fn made_thumbnail(path: &Path) -> Result<image::DynamicImage, String> {
 fn covered_still(path: &Path, w: u32, h: u32) -> Result<image::DynamicImage, String> {
     match open_still(path) {
         Ok(img) => Ok(cover(&img, w, h)),
-        Err(e) => video_frame(path, w, h, e),
+        Err(e) => video_frame(path, (w, h), w, h, e),
     }
 }
 
 /// For a video native decoding couldn't read (`unread`, which is returned
 /// otherwise): its first frame through ffmpeg, scaled and cropped to fill
-/// exactly `w × h` as [`cover`] would, so the picker shows it before it is
-/// converted (choosing it converts it).
-fn video_frame(path: &Path, w: u32, h: u32, unread: String) -> Result<image::DynamicImage, String> {
+/// `fill` as [`cover`] would, of which the middle `w × h` comes out (all
+/// of it when `fill` is that size), so the picker shows it before it is
+/// converted (choosing it converts it). Only `w × h` is read.
+fn video_frame(path: &Path, fill: (u32, u32), w: u32, h: u32, unread: String) -> Result<image::DynamicImage, String> {
     if !mandara_media::is_video(path) {
         return Err(unread);
     }
-    match mandara_services::video_convert::frame(path, (w, h)).map(|rgb| image::RgbImage::from_raw(w, h, rgb)) {
+    match mandara_services::video_convert::frame_within(path, fill, (w, h)).map(|rgb| image::RgbImage::from_raw(w, h, rgb)) {
         Ok(Some(rgb)) => Ok(image::DynamicImage::ImageRgb8(rgb)),
         _ => Err(unread),
     }
@@ -957,16 +963,13 @@ fn picker_image_counted(path: &Path, w: u32, h: u32, framing: Framing, cache: &P
                 };
                 shrink_region(&src, region, w, h)
             }
-            // A video native decoding can't read yet: its first frame,
-            // framed as the wallpaper at this size, or as the thumbnail
-            // from a frame of the thumbnail's shape that covers this size
-            // (as sharp, never the small thumbnail scaled up).
+            // A video native decoding can't read yet: its first frame at
+            // this size, framed as the wallpaper, or as the thumbnail (the
+            // middle of a frame of the thumbnail's shape that covers this
+            // size: as sharp, never the small thumbnail scaled up).
             Err(e) => match framing {
-                Framing::Wallpaper => video_frame(path, w, h, e)?,
-                Framing::Thumbnail => {
-                    let (fw, fh) = thumbnail_shaped_cover(w, h);
-                    cover(&video_frame(path, fw, fh, e)?, w, h)
-                }
+                Framing::Wallpaper => video_frame(path, (w, h), w, h, e)?,
+                Framing::Thumbnail => video_frame(path, thumbnail_shaped_cover(w, h), w, h, e)?,
             },
         }
     };
@@ -5620,9 +5623,10 @@ mod tests {
     }
 
     /// Framed as its thumbnail and larger than it, an unconverted video's
-    /// picture comes from a frame that large, as sharp as the clip, never
-    /// the small thumbnail scaled up (a large picture with no more in it),
-    /// and shows the same part of the clip. Skipped without ffmpeg.
+    /// picture is read at its own size from a frame as sharp as the clip,
+    /// never the small thumbnail scaled up (a large picture with no more in
+    /// it), and shows the part of the clip the thumbnail does, not the
+    /// wallpaper's framing of it. Skipped without ffmpeg.
     #[test]
     fn an_unconverted_videos_large_thumbnail_framing_is_sharp() {
         let Some(ffmpeg) = mandara_services::video_convert::ffmpeg() else {
@@ -5631,39 +5635,51 @@ mod tests {
         };
         let dir = tempfile::tempdir().unwrap();
         let (src, cache) = (dir.path().join("clip.mp4"), dir.path().join("cache"));
+        // Wider than the thumbnail: it shows the clip's middle 1920 × 1200.
         let made = std::process::Command::new(ffmpeg)
-            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1200:rate=5", "-t", "0.4", "-c:v", "mpeg4", "-q:v", "2", "-y"])
+            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=2880x1200:rate=5", "-t", "0.4", "-c:v", "mpeg4", "-q:v", "2", "-y"])
             .arg(&src)
             .status()
             .unwrap();
         assert!(made.success());
-        let (w, h) = (1440, 900);
-        let out = picker_image_in(&src, w, h, Framing::Thumbnail, &cache).unwrap();
-        let sharp = image::open(out).unwrap().to_luma8();
-        assert_eq!(sharp.dimensions(), (w, h));
-        let upscaled = cover(&decoded_thumbnail(&src, &cache).unwrap(), w, h).to_luma8();
+        let thumb = decoded_thumbnail(&src, &cache).unwrap();
         // Detail: how much neighbouring pixels differ.
         let detail = |img: &image::GrayImage| img.rows().map(|row| row.collect::<Vec<_>>().windows(2).map(|p| u64::from(p[0][0].abs_diff(p[1][0]))).sum::<u64>()).sum::<u64>();
-        let (a, b) = (detail(&sharp), detail(&upscaled));
-        assert!(a * 10 > b * 13, "sharper than the thumbnail scaled up: {a} vs {b}");
-        // The same part of the clip: alike once both are small.
-        let small = |img: image::GrayImage| image::imageops::thumbnail(&img, 72, 45);
-        let (x, y) = (small(sharp), small(upscaled));
-        let off = x.pixels().zip(y.pixels()).map(|(p, q)| u64::from(p[0].abs_diff(q[0]))).sum::<u64>() / (72 * 45);
-        assert!(off < 12, "the thumbnail's framing: {off}");
+        let small = |img: &image::DynamicImage| image::imageops::thumbnail(&img.to_luma8(), 96, 40);
+        let off = |a: &image::GrayImage, b: &image::GrayImage| a.pixels().zip(b.pixels()).map(|(p, q)| u64::from(p[0].abs_diff(q[0]))).sum::<u64>() / u64::from(a.width() * a.height());
+        // Of the thumbnail's shape, of a wide strip (wider than the
+        // thumbnail, so its framing isn't the wallpaper's), both with more
+        // in the clip than in the thumbnail, and of a tall card (whose
+        // middle the clip itself holds at little more than the thumbnail
+        // does: framed alike, at its size).
+        for (w, h, more) in [(1440, 900, true), (2000, 600, true), (1024, 1792, false)] {
+            let out = picker_image_in(&src, w, h, Framing::Thumbnail, &cache).unwrap();
+            let sharp = image::open(out).unwrap();
+            assert_eq!((sharp.width(), sharp.height()), (w, h));
+            let upscaled = cover(&thumb, w, h);
+            let (a, b) = (detail(&sharp.to_luma8()), detail(&upscaled.to_luma8()));
+            assert!(!more || a * 10 > b * 13, "{w}x{h}: sharper than the thumbnail scaled up: {a} vs {b}");
+            let (x, y) = (small(&sharp), small(&upscaled));
+            assert!(off(&x, &y) < 12, "{w}x{h}: the thumbnail's framing: {}", off(&x, &y));
+        }
+        let wide = image::open(picker_image_in(&src, 2000, 600, Framing::Thumbnail, &cache).unwrap()).unwrap();
+        let as_wallpaper = image::open(picker_image_in(&src, 2000, 600, Framing::Wallpaper, &cache).unwrap()).unwrap();
+        let (t, wp) = (small(&wide), small(&as_wallpaper));
+        assert!(off(&t, &wp) > 20, "the wallpaper's framing differs: {}", off(&t, &wp));
     }
 
-    /// The smallest box of the thumbnail's shape covering a size covers it
-    /// and is no larger than needed.
+    /// The smallest box exactly of the thumbnail's shape covering a size
+    /// covers it and is no larger than needed (a step of the shape at most).
     #[test]
     fn a_thumbnail_shaped_cover_is_the_smallest_that_covers() {
-        for (w, h) in [(1440, 900), (2000, 1250), (300, 1000), (2048, 300), (1, 1), (721, 451)] {
+        for (w, h) in [(1440, 900), (2000, 1250), (1024, 1792), (2048, 2048), (300, 1000), (2048, 300), (1, 1), (721, 451)] {
             let (fw, fh) = thumbnail_shaped_cover(w, h);
             assert!(fw >= w && fh >= h, "{w}x{h}: {fw}x{fh}");
-            assert!((fw as f32 / fh as f32 - THUMB_W as f32 / THUMB_H as f32).abs() < 0.02 || fw.min(fh) < 8, "{w}x{h}: {fw}x{fh} keeps the shape");
-            assert!(fw == w || fh <= h + 1, "{w}x{h}: {fw}x{fh} is no larger than needed");
+            assert_eq!(u64::from(fw) * u64::from(THUMB_H), u64::from(fh) * u64::from(THUMB_W), "{w}x{h}: {fw}x{fh} is exactly the thumbnail's shape");
+            assert!(fw < w + 8 || fh < h + 5, "{w}x{h}: {fw}x{fh} is no larger than needed");
         }
         assert_eq!(thumbnail_shaped_cover(1440, 900), (1440, 900));
+        assert_eq!(thumbnail_shaped_cover(1024, 1792), (2872, 1795));
     }
 
     /// Jobs repairing the same damaged thumbnail while it is damaged again
