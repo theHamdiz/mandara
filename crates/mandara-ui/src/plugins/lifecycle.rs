@@ -124,46 +124,45 @@ fn sync(cx: &mut App) {
     if !changed {
         return;
     }
-    for (id, stop) in [
-        (super::reddit::ID, super::reddit::stop as fn()),
-        (super::prayer::ID, super::prayer::clear_settings as fn()),
-        (super::jannah::ID, super::jannah::clear_settings as fn()),
-        (super::hadith::ID, super::hadith::clear_settings as fn()),
-        (super::quran::ID, super::quran::clear_settings as fn()),
-        (super::home_assistant::ID, super::home_assistant::stop as fn()),
-        (super::local_ai::ID, super::local_ai::stop as fn()),
-        (super::phone_connect::ID, super::phone_connect::stop as fn()),
-    ] {
-        if !is_on(id, cx) { stop(); }
+    for (id, release) in RELEASES {
+        if !is_on(id, cx) {
+            release(cx);
+        }
     }
-    if !is_on(super::feeds::ID, cx) {
-        super::feeds::stop(cx);
-    }
-    if !is_on(super::stash::ID, cx) {
-        super::stash::stop(cx);
-    }
-    if !is_on(super::window_switcher::ID, cx) {
-        super::window_switcher::stop(cx);
-    }
-    if !is_on(super::tray::ID, cx) {
-        super::tray::stop(cx);
-    }
-    if !is_on(super::soundscapes::ID, cx) {
-        super::soundscapes::stop();
-    }
-    if !is_on(super::radio::ID, cx) {
-        super::radio::stop(cx);
-    }
+}
+
+/// What each plugin owns outside its views, let go when it is switched
+/// off ([`sync`], in this order) or restarted ([`restart`]).
+const RELEASES: &[(&str, fn(&mut App))] = &[
+    (super::reddit::ID, |_| super::reddit::stop()),
+    (super::prayer::ID, |_| super::prayer::clear_settings()),
+    (super::jannah::ID, |_| super::jannah::clear_settings()),
+    (super::hadith::ID, |_| super::hadith::clear_settings()),
+    (super::quran::ID, |_| super::quran::clear_settings()),
+    (super::home_assistant::ID, |_| super::home_assistant::stop()),
+    (super::local_ai::ID, |_| super::local_ai::stop()),
+    (super::phone_connect::ID, |_| super::phone_connect::stop()),
+    (super::feeds::ID, super::feeds::stop),
+    (super::stash::ID, super::stash::stop),
+    (super::window_switcher::ID, super::window_switcher::stop),
+    (super::tray::ID, super::tray::stop),
+    (super::soundscapes::ID, |_| super::soundscapes::stop()),
+    (super::radio::ID, super::radio::stop),
     // The games save and let their model go.
-    if !is_on(super::sudoku::ID, cx) {
-        crate::games::stop_sudoku(cx);
-    }
-    if !is_on(super::tiles::ID, cx) {
-        crate::games::stop_tiles(cx);
-    }
-    if !is_on(crate::productivity::POMODORO_ID, cx)
-        && let Some(p) = cx.try_global::<crate::productivity::GlobalProductivity>().map(|g| g.0.clone())
-    {
+    (super::sudoku::ID, crate::games::stop_sudoku),
+    (super::tiles::ID, crate::games::stop_tiles),
+    (crate::productivity::POMODORO_ID, pause_pomodoro),
+];
+
+/// Releases [`sync`] checks on every config change, ahead of the rest.
+const ALWAYS_CHECKED: &[(&str, fn(&mut App))] = &[
+    (super::backups::ID, |_| super::backups::stop()),
+    (super::app_permissions::ID, |_| super::app_permissions::stop()),
+];
+
+/// The running Pomodoro timer pauses.
+fn pause_pomodoro(cx: &mut App) {
+    if let Some(p) = cx.try_global::<crate::productivity::GlobalProductivity>().map(|g| g.0.clone()) {
         p.update(cx, |p, cx| {
             if p.pomodoro.running() {
                 p.pause();
@@ -173,9 +172,85 @@ fn sync(cx: &mut App) {
     }
 }
 
+/// Plugin `id`'s release, if it owns anything outside its views.
+fn releaser(id: &str) -> Option<fn(&mut App)> {
+    RELEASES.iter().chain(ALWAYS_CHECKED).find(|(owner, _)| *owner == id).map(|(_, release)| *release)
+}
+
+/// Restarts plugins `ids`, the shell's half of a Studio switch off and
+/// straight back on, without writing a switch: each one that is on now
+/// lets go of what it owns outside its views once, as switching it off
+/// does, and carries on. One that is off now (switched off meanwhile)
+/// stays off. Returns the plugins restarted.
+pub fn restart(ids: &[String], cx: &mut App) -> Vec<String> {
+    let plan = restarts(ids, |id| is_on(id, cx));
+    run_restarts(&plan, cx, releaser, |id, cx| {
+        // Back on: what `sync` starts for an on plugin starts again.
+        if id == super::stash::ID {
+            super::stash::start(cx);
+        }
+    });
+    plan
+}
+
+/// Runs a restart `plan`: each plugin's release, then `resume` for it.
+fn run_restarts<C>(plan: &[String], cx: &mut C, releaser: impl Fn(&str) -> Option<fn(&mut C)>, resume: impl Fn(&str, &mut C)) {
+    for id in plan {
+        if let Some(release) = releaser(id) {
+            release(cx);
+        }
+        resume(id, cx);
+    }
+}
+
+/// The plugins of `ids` a restart acts on: each once, and only while `on`.
+fn restarts(ids: &[String], on: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut plan: Vec<String> = Vec::new();
+    for id in ids {
+        if !plan.contains(id) && on(id) {
+            plan.push(id.clone());
+        }
+    }
+    plan
+}
+
 #[cfg(test)]
 mod tests {
     use mandara_config::ShellConfig;
+
+    /// A restart acts on each plugin once, and not at all on one that is
+    /// off by the time it arrives (switched off in the shell meanwhile).
+    #[test]
+    fn a_restart_acts_once_and_only_on_a_plugin_still_on() {
+        let ids: Vec<String> = ["window-switcher", "stash", "window-switcher"].map(String::from).into();
+        assert_eq!(super::restarts(&ids, |_| true), ["window-switcher", "stash"]);
+        assert_eq!(super::restarts(&ids, |id| id != "window-switcher"), ["stash"]);
+        assert!(super::restarts(&ids, |_| false).is_empty());
+    }
+
+    /// Each planned plugin is let go once, then carries on; one with
+    /// nothing outside its views just carries on.
+    #[test]
+    fn a_restart_runs_each_release_once_then_carries_on() {
+        let plan: Vec<String> = ["window-switcher", "clock"].map(String::from).into();
+        let mut log: Vec<String> = Vec::new();
+        let releaser = |id: &str| (id == "window-switcher").then_some((|log: &mut Vec<String>| log.push("released".into())) as fn(&mut Vec<String>));
+        super::run_restarts(&plan, &mut log, releaser, |id, log| log.push(format!("on {id}")));
+        assert_eq!(log, ["released", "on window-switcher", "on clock"]);
+    }
+
+    /// Every plugin `sync` stops when switched off is released by a
+    /// restart the same way, the window switcher included.
+    #[test]
+    fn a_restart_releases_what_switching_off_does() {
+        for id in [super::super::window_switcher::ID, super::super::stash::ID, super::super::tray::ID, crate::productivity::POMODORO_ID] {
+            assert!(super::releaser(id).is_some(), "{id}");
+        }
+        assert!(super::releaser("clock").is_none(), "only views: nothing to let go");
+        let mut seen = std::collections::HashSet::new();
+        assert!(super::RELEASES.iter().chain(super::ALWAYS_CHECKED).all(|(id, _)| seen.insert(*id)), "each plugin once");
+        assert!(super::releaser(super::super::backups::ID).is_some());
+    }
     use mandara_plugins::{PluginOrigin, PluginRegistry};
 
     fn registry() -> PluginRegistry {

@@ -80,11 +80,12 @@ can switch off in Studio → Plugins without losing a setting.
   binding and switcher settings stay put for
   when you switch it back on. Switching it off also stops any previews
   still being copied and ignores keys the closing switcher still gets,
-  and switching it off and straight back on from Studio still closes the
-  old switcher first, without undoing a plugin you switched off in the
-  shell meanwhile; if the shell takes the off but not the on, Studio
-  switches it back on as soon as the shell answers again (a shell older
-  than this Studio gets the whole plugin lists, as before). Screen time keeps its place on the page,
+  and switching it off and straight back on from Studio restarts it in
+  the shell: the old switcher closes and its previews go, without writing
+  the switch, so a plugin you switched off in the shell meanwhile stays
+  off. A restart the shell didn't take, because it was busy or away, is
+  sent again until it does. A shell older than this Studio gets the plugin
+  lists as before. Screen time keeps its place on the page,
   now in tidy grouped sections. Mandara now has 92 built-in plugins. (#328)
 
 ### Improved

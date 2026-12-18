@@ -1694,7 +1694,11 @@ pub fn register(r: &mut PluginRegistry) {
                     .apply(&config(cx).read(cx).snapshot())
                     .map_err(|e| e.to_string())?;
                 update_config(cx, |c| *c = next);
-                Ok(json!({ "applied": true }))
+                // After the edits: a plugin they switched off isn't
+                // restarted. `restarted` tells Studio this shell reads
+                // restarts (an older one leaves it out).
+                let restarted = crate::plugins::lifecycle::restart(patch.restarts(), cx);
+                Ok(mandara_config::patch::ConfigPatch::applied(&restarted))
             },
         )
         .arg(ArgSpec::required(

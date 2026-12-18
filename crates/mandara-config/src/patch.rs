@@ -7,9 +7,17 @@ use serde_json::Value;
 
 /// Fields are patched individually. Named list entries are addressed by their
 /// stable identity, so an old slider edit cannot recreate a removed widget.
+/// The field of the shell's answer that lists the plugins it restarted.
+const RESTARTED: &str = "restarted";
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConfigPatch {
     edits: Vec<Edit>,
+    /// Plugins the shell restarts once the edits are in ([`Self::restart`]).
+    /// They change no setting, so a build without them reads the edits
+    /// alone, and their reply says nothing of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    restart: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,10 +25,6 @@ pub struct ConfigPatch {
 enum Part {
     Key(String),
     Item { field: String, id: String },
-    /// One string of a plain list, last in a path: its edit's value says
-    /// whether the list holds it. A build without this part refuses the
-    /// whole patch rather than misread it as removing the list.
-    Member { member: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -193,20 +197,6 @@ impl ConfigPatch {
                         (None, None) => {}
                     }
                 }
-                Part::Member { member } => {
-                    let array = parent
-                        .as_array_mut()
-                        .ok_or_else(|| anyhow::anyhow!("preference parent is not a list"))?;
-                    let present = edit.value.as_ref().and_then(Value::as_bool);
-                    ensure!(present.is_some(), "a list member edit says whether it is present");
-                    if present == Some(true) {
-                        if !array.iter().any(|item| item.as_str() == Some(member)) {
-                            array.push(Value::String(member.clone()));
-                        }
-                    } else {
-                        array.retain(|item| item.as_str() != Some(member));
-                    }
-                }
             }
         }
         let mut next: ShellConfig = serde_json::from_value(root)?;
@@ -215,30 +205,38 @@ impl ConfigPatch {
         Ok(next)
     }
 
-    /// Puts `member` into the string list at `path` (`present`) or takes
-    /// every copy out, leaving the entries others put there since as they
-    /// are (a list edit from [`Self::between`] replaces the whole list).
-    pub fn member(&mut self, path: &[&str], member: &str, present: bool) {
-        let mut path: Vec<Part> = path.iter().map(|key| Part::Key((*key).into())).collect();
-        path.push(Part::Member { member: member.into() });
-        self.edit(&path, Some(Value::Bool(present)));
+    /// Asks the shell to restart plugin `id`, as switching it off and
+    /// straight back on would, without writing its switch: if it is on
+    /// when the patch arrives, what it holds is released and it carries
+    /// on; if it is off (switched off meanwhile), nothing happens. Doing it
+    /// twice is doing it once.
+    pub fn restart(&mut self, id: &str) {
+        if !self.restart.iter().any(|r| r == id) {
+            self.restart.push(id.into());
+        }
     }
 
-    /// Sets the field at `path` to `value` as a whole (a plain list too),
-    /// as every build reads it.
-    pub fn set(&mut self, path: &[&str], value: Value) {
-        let path: Vec<Part> = path.iter().map(|key| Part::Key((*key).into())).collect();
-        self.edit(&path, Some(value));
+    /// The plugins it restarts, each once.
+    pub fn restarts(&self) -> &[String] {
+        &self.restart
     }
 
-    /// Whether it holds a [`Self::member`] edit, which a build older than
-    /// that edit refuses.
-    pub fn has_members(&self) -> bool {
-        self.edits.iter().any(|edit| matches!(edit.path.last(), Some(Part::Member { .. })))
+    /// The shell's answer once a patch is applied: `restarted` lists the
+    /// plugins it restarted. A build that predates restarts answers
+    /// without it.
+    pub fn applied(restarted: &[String]) -> Value {
+        serde_json::json!({ "applied": true, RESTARTED: restarted })
+    }
+
+    /// Whether `answer`, to a patch the shell applied, comes from a shell
+    /// that reads restarts. Only such an answer tells (a refusal says
+    /// nothing about what the shell can read).
+    pub fn reads_restarts(answer: Option<&Value>) -> bool {
+        answer.is_some_and(|answer| answer.get(RESTARTED).is_some())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.edits.is_empty()
+        self.edits.is_empty() && self.restart.is_empty()
     }
 
     /// Retain only the latest edit of each field, item or ordering.
@@ -252,6 +250,9 @@ impl ConfigPatch {
                 }
             });
             self.edits.push(edit);
+        }
+        for id in newer.restart {
+            self.restart(&id);
         }
     }
 }
@@ -283,7 +284,6 @@ fn at<'a>(mut value: &'a mut Value, path: &[Part]) -> Result<Option<&'a mut Valu
                 };
                 value = item;
             }
-            Part::Member { .. } => anyhow::bail!("a list member ends its path"),
         }
     }
     Ok(Some(value))
@@ -294,27 +294,49 @@ mod tests {
     use super::*;
     use crate::desktop_widgets::{DesktopWidget, MonitorWidget, WidgetKind};
 
-    /// A member edit moves one string in or out of a plain list and keeps
-    /// what others put there; a build that doesn't know it refuses it.
+    /// A restart changes no setting and goes over the wire once; a build
+    /// that predates it reads the edits and nothing else.
     #[test]
-    fn a_member_edit_moves_only_its_own_entry() {
-        let mut latest = ShellConfig::default();
-        latest.plugins.disabled = vec!["window-switcher".into(), "clock".into()];
+    fn a_restart_changes_no_setting_and_older_builds_skip_it() {
+        let mut shell = ShellConfig::default();
+        shell.plugins.disabled = vec!["window-switcher".into()];
         let mut patch = ConfigPatch::default();
-        patch.member(&["plugins", "disabled"], "screen-time", true);
-        patch.member(&["plugins", "disabled"], "clock", false);
-        patch.member(&["plugins", "enabled"], "screen-time", false);
-        let next = patch.apply(&latest).unwrap();
-        assert_eq!(next.plugins.disabled, ["window-switcher", "screen-time"]);
-        let again = patch.apply(&next).unwrap();
-        assert_eq!(again.plugins.disabled, next.plugins.disabled, "idempotent");
-        // Through the wire, unchanged.
-        let wire: ConfigPatch = serde_json::from_str(&serde_json::to_string(&patch).unwrap()).unwrap();
-        assert_eq!(wire.apply(&latest).unwrap(), next);
-        // An older build knows only a key (a string) or an item (`field`
-        // and `id`): neither reads this part, so it refuses the patch.
-        let json = serde_json::to_value(&patch).unwrap();
-        assert_eq!(json["edits"][0]["path"][2], serde_json::json!({ "member": "screen-time" }));
+        patch.restart("window-switcher");
+        patch.restart("window-switcher");
+        assert!(!patch.is_empty());
+        assert_eq!(patch.restarts(), ["window-switcher"]);
+        // Switched off in the shell meanwhile: it stays off.
+        assert_eq!(patch.apply(&shell).unwrap(), shell);
+        let wire = serde_json::to_string(&patch).unwrap();
+        let back: ConfigPatch = serde_json::from_str(&wire).unwrap();
+        assert_eq!(back.restarts(), ["window-switcher"]);
+        // An older build's patch is its edits alone and ignores the rest.
+        #[derive(Deserialize)]
+        struct Older {
+            edits: Vec<Edit>,
+        }
+        let mut taller = shell.clone();
+        taller.bar_mut().height = 41.0;
+        let mut both = ConfigPatch::between(&shell, &taller).unwrap();
+        both.restart("window-switcher");
+        let older: Older = serde_json::from_str(&serde_json::to_string(&both).unwrap()).unwrap();
+        assert_eq!(older.edits.len(), 1);
+        // Merged into an earlier patch, each plugin still restarts once.
+        let mut first = ConfigPatch::default();
+        first.restart("stash");
+        first.extend(both.clone());
+        assert_eq!(first.restarts(), ["stash", "window-switcher"]);
+        first.extend(both);
+        assert_eq!(first.restarts(), ["stash", "window-switcher"]);
+        assert_eq!(first.apply(&shell).unwrap(), taller);
+        // The shell's answer says whether it read them; an older shell's
+        // (or none) doesn't.
+        assert!(ConfigPatch::reads_restarts(Some(&ConfigPatch::applied(&[]))));
+        assert!(ConfigPatch::reads_restarts(Some(&ConfigPatch::applied(&["stash".into()]))));
+        assert!(!ConfigPatch::reads_restarts(Some(&serde_json::json!({ "applied": true }))));
+        assert!(!ConfigPatch::reads_restarts(None));
+        // Nothing asked: nothing on the wire.
+        assert!(!serde_json::to_string(&ConfigPatch::default()).unwrap().contains("restart"));
     }
 
     #[test]
