@@ -2,6 +2,7 @@
 # Modern Urdu (اردو), concise UI style; polite آپ form, Urdu punctuation (۔ ، ؟).
 
 " +{count} more" = " +{count} مزید"
+"Animate while covered" = "ڈھکے ہونے پر حرکت"
 "Below the hardware floor, dimming is software-based" = "ہارڈویئر کی کم سے کم حد سے نیچے، مدھم روشنی سافٹ ویئر پر مبنی ہے"
 "Can't use {name} as the wallpaper" = "{name} کو وال پیپر کے طور پر استعمال نہیں کیا جا سکتا"
 "Choose it again to make it your wallpaper." = "اسے اپنا وال پیپر بنانے کے لیے دوبارہ چنیں۔"
@@ -10,6 +11,7 @@
 "Converting {name}…" = "{name} تبدیل ہو رہی ہے…"
 "Converting {name}… {percent}%" = "{name} تبدیل ہو رہی ہے… {percent}%"
 "Hyprland has no workspace for this place" = "اس جگہ کے لیے Hyprland کے پاس کوئی ورک اسپیس نہیں"
+"Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "جب ٹائل یا فل اسکرین ونڈوز ڈیسک ٹاپ کو ڈھانپتی ہیں تو ویجٹس اور ان کے ویژولائزر چلتے رہتے ہیں؛ بند ہونے پر نظر نہ آنے کی صورت میں GPU بچتا ہے"
 "Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "Mandara نے تبدیلی کی منظوری سے پہلے ہی {minutes} منٹ بعد انتظار روک دیا، اس لیے کچھ نہیں بدلا۔"
 "Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or convert it yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm" = "ffmpeg (SVT-AV1 یا libaom کے ساتھ) انسٹال کریں تو Mandara اسے آپ کے لیے تبدیل کر دے گا، یا خود تبدیل کریں: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm"
 "It plays as your wallpaper now." = "اب یہ آپ کے وال پیپر کے طور پر چل رہی ہے۔"

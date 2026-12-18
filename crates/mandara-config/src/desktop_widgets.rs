@@ -180,6 +180,12 @@ pub struct DesktopWidgetsConfig {
     /// without switching any off: the desktop menu's "Hide desktop widgets"
     /// (`mandara msg desktop widgets hide`). Edit mode shows them anyway.
     pub hidden: bool,
+    /// Widgets keep sampling and drawing while tiled or fullscreen windows
+    /// cover the desktop: the audio visualizer, the clock's audio ring and
+    /// everything else that moves stay live behind your windows. Off (the
+    /// default) freezes them on their last frame and stops the spectrum tap,
+    /// which is what saves the GPU while the desktop can't be seen.
+    pub animate_while_covered: bool,
     /// Widgets in paint order (later ones on top).
     pub items: Vec<DesktopWidget>,
 }
@@ -190,6 +196,7 @@ impl Default for DesktopWidgetsConfig {
             version: WIDGETS_VERSION,
             migrated: false,
             hidden: false,
+            animate_while_covered: false,
             items: Vec::new(),
         }
     }
@@ -2626,6 +2633,18 @@ mod tests {
                 "card-1"
             ]
         );
+    }
+
+    #[test]
+    fn widgets_stay_frozen_while_covered_unless_asked_otherwise() {
+        // The default keeps the GPU idle while the desktop can't be seen.
+        assert!(!DesktopWidgetsConfig::default().animate_while_covered);
+        let w: DesktopWidgetsConfig = toml::from_str("animate_while_covered = true\n").unwrap();
+        assert!(w.animate_while_covered);
+        let text = toml::to_string(&w).unwrap();
+        assert!(text.contains("animate_while_covered = true"), "{text}");
+        let back: DesktopWidgetsConfig = toml::from_str(&text).unwrap();
+        assert_eq!(back, w);
     }
 
     #[test]

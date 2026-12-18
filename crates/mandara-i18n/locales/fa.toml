@@ -2,6 +2,7 @@
 # Modern Persian (فارسی), concise UI style; polite «شما» form, ZWNJ (نیم‌فاصله) per standard orthography.
 
 " +{count} more" = " +{count} مورد دیگر"
+"Animate while covered" = "پویانمایی هنگام پوشیدگی"
 "Below the hardware floor, dimming is software-based" = "پایین‌تر از حد سخت‌افزاری، کاهش نور نرم‌افزاری است"
 "Can't use {name} as the wallpaper" = "نمی‌توان از {name} به‌عنوان تصویر زمینه استفاده کرد"
 "Choose it again to make it your wallpaper." = "دوباره انتخابش کنید تا تصویر زمینهٔ شما شود."
@@ -10,6 +11,7 @@
 "Converting {name}…" = "در حال تبدیل {name}…"
 "Converting {name}… {percent}%" = "در حال تبدیل {name}… {percent}%"
 "Hyprland has no workspace for this place" = "Hyprland برای این مکان فضای کاری ندارد"
+"Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "ویجت‌ها و نمایشگرهایشان وقتی پنجره‌های کاشی یا تمام‌صفحه رومیزی را می‌پوشانند به کار ادامه می‌دهند؛ خاموش یعنی صرفه‌جویی در GPU وقتی دیده نمی‌شوند"
 "Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "Mandara پس از {minutes} دقیقه، پیش از تأیید تغییر، دیگر منتظر نماند، پس چیزی تغییر نکرد."
 "Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or convert it yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm" = "ffmpeg را (با SVT-AV1 یا libaom) نصب کنید تا Mandara آن را برایتان تبدیل کند، یا خودتان تبدیلش کنید: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm"
 "It plays as your wallpaper now." = "اکنون به‌عنوان تصویر زمینهٔ شما پخش می‌شود."

@@ -13,8 +13,9 @@ could not take; a burst of notifications always ends on the newest one;
 searching in the launcher takes less work; Mandara wakes the processor less
 often while idle; the desktop shows up sooner after you log in; the media
 controls keep up when a player freezes; setup works with more Hyprland
-configs; plugins open their settings where you click them; and clicking a
-secured Wi-Fi network in the network panel asks for its password again.
+configs; plugins open their settings where you click them; clicking a
+secured Wi-Fi network in the network panel asks for its password again; and
+desktop widgets can keep moving behind your windows, when you ask them to.
 
 ### New
 
@@ -33,6 +34,15 @@ secured Wi-Fi network in the network panel asks for its password again.
 - **Plugin settings without leaving the page.** In Studio → Bars, click a
   plugin on the bar, on a sidebar tab or in either list and choose Settings
   to change it right there. Details opens in place too, from every page.
+- **Desktop widgets can keep moving behind windows.** Studio → Desktop →
+  Widgets → *Animate while covered* (`desktop.widgets.animate_while_covered`,
+  off by default) keeps the widgets and their audio visualizers sampling and
+  drawing while tiled or fullscreen windows cover the desktop, so the
+  visualizer no longer freezes in its last frame under a full tiling layout.
+  Where the compositor holds back frames for a covered desktop, they move
+  at a reduced rate, at most about 10 frames a second. Covered widgets
+  still rest while the screen is locked or off, and live wallpapers and the
+  online feeds still pause under windows. Thanks to @type3demo (#318).
 
 ### Improved
 
@@ -71,12 +81,20 @@ secured Wi-Fi network in the network panel asks for its password again.
   now joins through one of the network's access points, so the password
   dialog opens, and passes over such broken saved networks. A network you
   saved as secured is never joined through an open one of the same name.
+- **A desktop visualizer with no wallpaper set keeps moving.** With no
+  wallpaper picture, a playing audio visualizer stood still while Mandara
+  kept waking up to draw it, wasting processor time. It now draws over the
+  plain background like the other widgets.
 
 ### Under the hood
 
 - **Stricter `cargo xtask resource-check`.** A value it can't read, or a
   shell that exits while it is measured, now fails the check, and it prints
   the idle wakeups per second.
+- **The desktop's audio ring and visualizers wait for the compositor.**
+  When a frame is due but the compositor hasn't taken the last one yet (it
+  often holds back frames for a covered desktop), they now sleep until it
+  can, instead of waking the desktop renderer over and over.
 
 ## 0.56.0 — 2026-12-18
 

@@ -681,6 +681,7 @@ Analog clock
 Anchor
 Angle
 Animate opening applications
+Animate while covered
 Animated current conditions, hourly and 5-day forecast
 Animated loaders from the most popular Plymouth collection
 Animated sky
@@ -4043,6 +4044,7 @@ Keep the screen awake
 Keep the unread count current while the panel is closed, at a low interval; off, nothing downloads until you open Feeds
 Keep the wallpaper while a fullscreen app is open
 Keep the wallpaper while running on battery
+Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen
 Keep their own settings
 Keep these display settings? Reverting in {seconds} s
 Keep this shortcut value on one line without a comment.

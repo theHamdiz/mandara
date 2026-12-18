@@ -289,7 +289,9 @@ existing widgets. Eligible kinds can also be added to
   play), and `mandara msg desktop widgets press <id> <action>` does the
   same from a script. Clocks and calendars redraw once a minute; only the
   cat, the bubbles, a playing record and a seconds hand animate, and only
-  while the desktop is in sight. GitHub and exchange rates go online only
+  while the desktop is in sight — Desktop → Widgets → *Animate while
+  covered* keeps them moving behind windows instead. GitHub and exchange
+  rates go online only
   once you switch that on, and the AI usage widget reads its logs only
   once you allow it. A widget that needs setting up (no GitHub user,
   fetching off, its plugin off) or has nothing yet shows its icon, a short

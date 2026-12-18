@@ -2,6 +2,7 @@
 # Modern standard Bengali (চলিত), concise UI style; "আপনি" for you.
 
 " +{count} more" = " আরও +{count}টি"
+"Animate while covered" = "ঢাকা থাকলেও অ্যানিমেশন"
 "Below the hardware floor, dimming is software-based" = "হার্ডওয়্যারের নিচে, ডিমিং সফটওয়্যার-ভিত্তিক"
 "Can't use {name} as the wallpaper" = "{name} ওয়ালপেপার হিসেবে ব্যবহার করা যাচ্ছে না"
 "Choose it again to make it your wallpaper." = "এটিকে আপনার ওয়ালপেপার করতে আবার বেছে নিন।"
@@ -10,6 +11,7 @@
 "Converting {name}…" = "{name} রূপান্তর করা হচ্ছে…"
 "Converting {name}… {percent}%" = "{name} রূপান্তর করা হচ্ছে… {percent}%"
 "Hyprland has no workspace for this place" = "এই জায়গার জন্য Hyprland-এ কোনো কর্মক্ষেত্র নেই"
+"Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "টাইল বা ফুলস্ক্রিন উইন্ডো ডেস্কটপ ঢেকে রাখলেও উইজেট ও তাদের ভিজ্যুয়ালাইজার চলতে থাকে; বন্ধ থাকলে অদৃশ্য থাকাকালীন GPU সাশ্রয় হয়"
 "Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "Mandara {minutes} মিনিট পরে, পরিবর্তনটি অনুমোদিত হওয়ার আগেই, অপেক্ষা থামিয়েছে, তাই কিছুই বদলায়নি।"
 "Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or convert it yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm" = "ffmpeg (SVT-AV1 বা libaom সহ) ইনস্টল করুন, Mandara আপনার হয়ে রূপান্তর করবে, অথবা নিজে রূপান্তর করুন: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm"
 "It plays as your wallpaper now." = "এটি এখন আপনার ওয়ালপেপার হিসেবে চলছে।"

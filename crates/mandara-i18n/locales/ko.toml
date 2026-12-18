@@ -2,6 +2,7 @@
 # Modern Korean UI style: short noun labels for controls, polite 합니다/하세요 for sentences.
 
 " +{count} more" = " 외 {count}개"
+"Animate while covered" = "가려져도 애니메이션"
 "Below the hardware floor, dimming is software-based" = "하드웨어 최저치 아래에서는 디밍이 소프트웨어 방식입니다"
 "Can't use {name} as the wallpaper" = "{name}을(를) 배경화면으로 사용할 수 없습니다"
 "Choose it again to make it your wallpaper." = "배경화면으로 하려면 다시 선택하세요."
@@ -10,6 +11,7 @@
 "Converting {name}…" = "{name} 변환 중…"
 "Converting {name}… {percent}%" = "{name} 변환 중… {percent}%"
 "Hyprland has no workspace for this place" = "이 위치에 대한 Hyprland 작업 공간이 없습니다"
+"Keep the widgets and their visualizers moving while tiled or fullscreen windows cover the desktop; off saves the GPU while they can't be seen" = "타일 또는 전체 화면 창이 데스크톱을 덮고 있어도 위젯과 시각화가 계속 움직입니다. 끄면 보이지 않는 동안 GPU를 아낍니다"
 "Mandara stopped waiting after {minutes} minutes, before the change was approved, so nothing was changed." = "변경이 승인되기 전에 Mandara가 {minutes}분 후 기다림을 멈춰서 아무것도 바뀌지 않았습니다."
 "Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or convert it yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm" = "ffmpeg(SVT-AV1 또는 libaom 포함)를 설치하면 Mandara가 변환해 줍니다. 직접 변환할 수도 있습니다: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm"
 "It plays as your wallpaper now." = "이제 배경화면으로 재생됩니다."
