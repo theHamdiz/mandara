@@ -7,8 +7,32 @@ About → What's new shows it too.
 ## Unreleased
 
 The AI Shell Agent becomes an optional companion program, so Mandara
-itself gets smaller, and MangoWM's overview settings in Studio now change
-the overview you open.
+itself gets smaller; the wallpaper picker gains two layouts, Rays and Arc;
+and MangoWM's overview settings in Studio now change the overview you open.
+
+### New
+
+- **Two new wallpaper picker layouts: Rays and Arc.** Rays fans your
+  wallpapers out from a hub at the top of the screen in long wedges, the
+  focused one widest and pointing straight down, and turns the fan as you
+  move. Arc lines them up as tilted cards along a gentle curve at the
+  bottom, under a large preview, over the focused wallpaper softly blurred.
+  Both work with the keyboard, the scroll wheel and the mouse, filter as
+  you type, and keep Wallhaven, Match colors and Generate. A click picks
+  the wedge or tilted card exactly where it is drawn, End and Home glide
+  over the last few wallpapers instead of spinning past blank ones, and on
+  a small screen at the largest size Arc's cards shrink so its preview
+  keeps its room; on a very small screen Arc leaves the preview out and the
+  focused card is the one you click. The thin dark lines between rays
+  aren't part of either ray, a ray or card still loading shows its shape,
+  and Arc's preview applies the wallpaper it is showing, nothing before
+  its picture appears; its thumbnail stays until the sharper picture has
+  loaded. Without the preview, Arc's cards show their video and generated
+  badges. Long names under Arc's cards are cut short to fit, the rays at
+  the edges glide in instead of popping up, and at small sizes the fan
+  reaches all the way to its sides, as Arc's cards do on very wide
+  screens. Pick one in Studio → Wallpaper →
+  Picker → Layout. (#325)
 
 ### Improved
 
@@ -97,6 +121,50 @@ the overview you open.
   MangoWM now also has **Overview card gap** and **Overview edge gap** for
   the classic overview, both checked by MangoWM itself before they are
   written. (#324)
+- **The Slices and Carousel wallpaper pickers click and frame what you
+  see.** A click on a slanted slice picks the slice drawn there, not one
+  whose box only reaches under it, and a click picks a wallpaper only when
+  you press and release on that same wallpaper, even if typing changed the
+  list in between. End, Home and Page keys glide over the last few
+  wallpapers instead of showing an empty screen on the way, slices keep the
+  framing of the wallpaper whatever their size, and on a small screen at a
+  large size the Carousel's side cards are no longer bigger than the
+  focused one and its controls stay on screen. In every picker layout a
+  right-click on a wallpaper no longer closes the picker, letting go of the
+  mouse over the controls never applies the wallpaper behind them, and a
+  card keeps its placeholder until its picture has loaded. A picture that
+  could not be saved, for example because the disk was full, is tried again
+  a few times, then again a minute later or when you reopen the picker,
+  even while you leave the picker alone, instead of staying blank until
+  Mandara restarts. The cache cleanup no longer removes pictures that are
+  still being saved, however long saving one pauses, which made them late.
+  A cached thumbnail that is damaged is made again from the wallpaper
+  instead of leaving its card blank, also when two pictures repair it at
+  once, and it shows again wherever it was drawn. A press beside Arc's
+  cards as the picker opens closes it instead of landing on a card not
+  shown yet, and a Wallhaven download that
+  finishes late never changes which wallpaper a click on the Arc preview
+  applies. A slice keeps the same
+  brightness while its sharper picture fades in, also as the picker opens
+  and closes. A wallpaper whose file name holds a line break is named on
+  one line, so a click on its name never closes the picker. A cache
+  cleanup only reloads the pictures it removed, a long jump in Slices
+  makes the large picture it heads for after the slices on screen, a
+  slice gliding into place picks where its picture is drawn, and a click
+  on Carousel cards that overlap picks the one in front, or the one behind
+  where it shows through a rounded corner. A picture just saved is never
+  removed by its own cache cleanup, even with the clock set back. A press
+  in a Carousel card's rounded corner, or in the corner of Arc's preview,
+  reaches the card behind it or closes the picker instead of being lost or
+  applying the wallpaper, and the pointer shows a hand only where a click
+  picks. A video that isn't converted yet shows its first frame in Slices
+  and Arc too, sharp at every size, also when its thumbnail is made again, and
+  a repaired thumbnail of a picture with transparency matches the one
+  first made. (#325)
+- **Turned text draws in full and in the right order.** Text turned into
+  view from just outside its box, also in a tall line, is no longer cut
+  away, and it sits in the right place between what is drawn before and
+  after it, pictures included. (#325)
 
 ### Under the hood
 

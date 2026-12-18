@@ -796,6 +796,7 @@ Arabic text
 Arabic text recognition
 Arabic with or without diacritics, words of the meaning, or a reference like bukhari 1
 Arabic without diacritics, words of the meaning, or 2:255
+Arc
 Arc gauges for the temperatures and the fan
 Arc height
 Arcade
@@ -6339,6 +6340,7 @@ Rates in bytes (MB/s) or bits (Mb/s)
 Rather than love, than money, than fame, give me truth.
 Raw compositor dispatch (MangoWM function, Hyprland dispatcher, Niri or Umbriel action, Sway or River command)
 Ray detail
+Rays
 Re-derive the theme (Material You) from each wallpaper you pick
 Re-export
 Re-read config.toml from disk
@@ -7496,7 +7498,7 @@ Sleep means
 Sleep timer
 Sleep timer in the bar
 Slices
-Slices: slanted strips around a big preview (Omarchy-style). Carousel: floating cards
+Slices: slanted strips around a big preview. Carousel: floating cards. Rays: wedges fanning out from the top. Arc: tilted cards along a curve under a big preview
 Slide
 Slide and merge the tiles to reach 2048, in the bar and on the desktop
 Slide the bar away; touch its edge to bring it back
