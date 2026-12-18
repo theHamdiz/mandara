@@ -11,8 +11,9 @@ searching Files, File manager or Folders in the launcher finds skwir, in
 your language too; the resource check no longer passes on a reading it
 could not take; a burst of notifications always ends on the newest one;
 searching in the launcher takes less work; Mandara wakes the processor less
-often while idle; the desktop shows up sooner after you log in; and the
-media controls keep up when a player freezes.
+often while idle; the desktop shows up sooner after you log in; the media
+controls keep up when a player freezes; and setup works with more Hyprland
+configs.
 
 ### New
 
@@ -56,6 +57,10 @@ media controls keep up when a player freezes.
   doesn't answer, or that sends a flood of changes at once, could leave
   the media controls stuck on an old track. A silent player is now left out
   for a while, and album art that failed to load is tried again.
+- **`mandara setup` on a Hyprland config split into files.** Files loaded
+  with `require("./config.d/binds")` are found as Hyprland finds them, with
+  or without `.lua` or as a folder's `init.lua`, shortcuts included. One
+  that can't be found is skipped with a warning instead of stopping setup.
 
 ### Under the hood
 

@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::compositor::{Target, included_files, is_generated};
+use crate::compositor::{Target, include_base, included_files, is_generated, lua_root};
 
 /// Default values, in one place.
 pub mod defaults {
@@ -1189,9 +1189,15 @@ pub fn emit_outputs(target: Target, outputs: &[OutputConfig], hyprland_lua: bool
 /// includes, never Mandara's drop-in) already configures. Studio warns
 /// about these: the compositor may prefer the user's line over the drop-in.
 pub fn user_output_rules(target: Target) -> BTreeSet<String> {
+    user_output_rules_from(target, target.user_config())
+}
+
+/// [`user_output_rules`] for the config tree under `root`.
+pub(crate) fn user_output_rules_from(target: Target, root: PathBuf) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
-    let mut stack = vec![target.user_config()];
+    let mut stack = vec![root.clone()];
     let mut visited: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut lua = false;
     while let Some(file) = stack.pop() {
         if !visited.insert(file.clone()) || is_generated(&file) {
             continue;
@@ -1199,8 +1205,11 @@ pub fn user_output_rules(target: Target) -> BTreeSet<String> {
         let Ok(text) = std::fs::read_to_string(&file) else {
             continue;
         };
+        if file == root {
+            lua = lua_root(target, &root, &text);
+        }
         out.extend(parse_output_rules(target, &text));
-        stack.extend(included_files(target, &file, &text));
+        stack.extend(included_files(target, include_base(lua, &root, &file), &text));
     }
     out
 }
