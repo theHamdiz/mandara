@@ -290,11 +290,11 @@ struct Draft {
 
 impl Shared {
     fn publish(&self) {
-        // A full queue would drop the snapshot: don't clone the history for it.
-        if !self.updates.is_full() {
-            let snapshot = self.state.lock().clone();
-            let _ = self.updates.try_send(snapshot);
-        }
+        // Sent under the lock, so an older snapshot never follows a newer one;
+        // a full queue drops its oldest.
+        let state = self.state.lock();
+        let _ = self.updates.force_send(state.clone());
+        drop(state);
         let _ = self.persist.try_send(());
     }
 
@@ -1050,6 +1050,27 @@ mod tests {
 
     fn note(id: u32, read: bool, popup: bool) -> Notification {
         Notification { id, app_name: "a".into(), summary: "s".into(), read, popup, ..Default::default() }
+    }
+
+    #[test]
+    fn a_full_queue_still_delivers_the_newest_state() {
+        let (updates, seen) = async_channel::bounded(2);
+        let (persist, _persist_rx) = async_channel::bounded(1);
+        let shared = Shared {
+            state: Mutex::default(),
+            policy: Mutex::new(Policy::default()),
+            next_id: Mutex::new(0),
+            chimes: Mutex::new(0),
+            updates,
+            persist,
+            takeover: Mutex::new(None),
+        };
+        for id in 1..=4 {
+            shared.state.lock().items = vec![note(id, false, true)];
+            shared.publish();
+        }
+        let ids: Vec<u32> = std::iter::from_fn(|| seen.try_recv().ok()).map(|s| s.items[0].id).collect();
+        assert_eq!(ids, [3, 4]);
     }
 
     #[test]
