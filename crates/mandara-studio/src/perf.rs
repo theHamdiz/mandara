@@ -145,6 +145,9 @@ pub struct PerfMonitor {
     /// Home keeps the sampler (and its CPU trend) going, Performance starts
     /// again from the newest reading, as after [`PerfMonitor::end_session`].
     performance_from: u64,
+    /// How many such cutoffs there were. A reading that started before the
+    /// latest one and lands after it is Home's only.
+    cutoffs: u64,
 }
 
 impl PerfMonitor {
@@ -187,11 +190,28 @@ impl PerfMonitor {
         }
     }
 
+    /// Keeps a shell reading that started when [`Self::cutoffs`] was
+    /// `started`. One still being read at a cutoff goes to Home's trend
+    /// only: Performance, back on, never shows it.
+    fn record_read(&mut self, usage: Usage, started: u64) {
+        self.record(usage);
+        if started != self.cutoffs {
+            self.performance_from = self.taken;
+        }
+    }
+
+    /// The cutoff count a reading starting now is stamped with.
+    fn cutoffs(&self) -> u64 {
+        self.cutoffs
+    }
+
     /// Performance was switched off or removed while Home keeps sampling:
     /// Home's CPU trend stays, and Performance, switched back on, shows
-    /// nothing older than the newest reading.
+    /// nothing older than the newest reading, nor a reading that was still
+    /// on its way.
     pub(crate) fn forget_for_performance(&mut self) {
         self.performance_from = self.taken.saturating_sub(1);
+        self.cutoffs = self.cutoffs.wrapping_add(1);
     }
 
     /// The sampler stopped (nothing on screen shows the figures, or
@@ -369,6 +389,7 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
             }
             let link = link.clone();
             let known = pid;
+            let started = weak.read_with(cx, |m, _| m.cutoffs()).unwrap_or_default();
             // Re-resolve the pid every few samples (or until found), off the UI thread.
             let refresh = known.is_none() || lookups.is_multiple_of(PID_REFRESH_SAMPLES);
             lookups = lookups.wrapping_add(1);
@@ -392,7 +413,7 @@ pub fn poll_while(monitor: &Entity<PerfMonitor>, active: impl Fn(&mut AsyncApp) 
                     }
                     m.shell_pid = pid;
                     match shell_raw {
-                        Some(now) => m.record(usage(shell_prev, now, hz)),
+                        Some(now) => m.record_read(usage(shell_prev, now, hz), started),
                         None => m.shell.clear(),
                     }
                     if let Some(now) = studio_raw {
@@ -489,6 +510,29 @@ mod tests {
         assert_eq!(m.performance_history().count(), 2);
         m.shell.clear();
         assert_eq!(m.performance_history().count(), 0);
+    }
+
+    /// With Home showing, a reading that started before Performance was
+    /// switched off and lands after it joins Home's CPU trend but never
+    /// shows in Performance, even once it is back on.
+    #[test]
+    fn a_reading_in_flight_at_a_switch_off_never_shows_in_performance() {
+        let mut m = PerfMonitor::default();
+        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        for i in 0..5 {
+            m.record_read(reading(i), m.cutoffs());
+        }
+        assert_eq!(m.performance_history().len(), 5, "no cutoff yet: all of them");
+        let in_flight = m.cutoffs();
+        m.forget_for_performance();
+        m.record_read(reading(90), in_flight);
+        assert_eq!(m.latest(), Some(reading(90)), "Home's trend has it");
+        assert_eq!(m.shell.len(), 6);
+        assert_eq!(m.performance_history().count(), 0, "Performance doesn't");
+        assert_eq!((m.peak_rss(), m.peak_vram(), m.average_cpu()), (0.0, 0.0, 0.0));
+        m.record_read(reading(6), m.cutoffs());
+        assert_eq!(m.performance_history().copied().collect::<Vec<_>>(), [reading(6)], "only what was read since");
+        assert_eq!(m.peak_rss(), reading(6).rss_mib);
     }
 
     #[test]

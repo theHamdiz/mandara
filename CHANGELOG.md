@@ -119,9 +119,10 @@ can switch off in Studio → Plugins without losing a setting.
   even if you switch it straight back on, and Home's Shell status keeps
   its last figure instead of blinking "Not running"; switched off while
   Home shows, Home keeps its CPU trend but Performance, back on, graphs
-  nothing older than that last figure), then offers the plugin, while
-  Restart and Quit stay right there and `diagnostics …` keeps answering
-  for bug reports. Mandara now has 94 built-in plugins. (#330)
+  nothing older than that last figure, nor a reading still on its way),
+  then offers the plugin, while Restart and Quit stay right there and
+  `diagnostics …` keeps answering for bug reports. Mandara now has 94
+  built-in plugins. (#330)
 
 ### Improved
 
