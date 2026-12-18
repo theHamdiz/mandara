@@ -453,7 +453,51 @@ fn dist(args: &[String]) -> Result<()> {
     let sum = sha256_file(&archive)?;
     std::fs::write(out.join(format!("{name}.tar.gz.sha256")), format!("{sum}  {name}.tar.gz\n")).map_err(|e| e.to_string())?;
     println!("{}", archive.display());
+    if !flag(args, "--no-companions") {
+        for c in mandara_version::companions::ALL {
+            let archive = companion_archive(c, &bin, &out, &version, &format!("{}{suffix}", short_target(&target)))?;
+            println!("{}", archive.display());
+        }
+    }
     Ok(())
+}
+
+/// Licence notices a companion ships beside its binary, from the workspace:
+/// `(source, name in the archive)`.
+fn companion_notices(c: &mandara_version::companions::Companion) -> Vec<(PathBuf, String)> {
+    let mut notices = vec![(root().join("LICENSE.md"), "LICENSE.md".to_string()), (root().join("COPYRIGHT.md"), "COPYRIGHT.md".to_string())];
+    // Third-party licences kept next to the sources they cover.
+    let src = root().join("crates").join(c.package).join("src");
+    let mut kept: Vec<PathBuf> = std::fs::read_dir(&src).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "LICENSE")).collect();
+    kept.sort();
+    notices.extend(kept.into_iter().map(|p| {
+        let name = format!("licenses/{}", p.file_name().unwrap_or_default().to_string_lossy());
+        (p, name)
+    }));
+    notices
+}
+
+/// `<binary>-<version>-<target>[-<variant>].tar.gz`, beside the main
+/// tarball: `bin/<binary>` (built next to `shell_bin`) and its licence
+/// notices, with its `.sha256`. The main tarball never carries it.
+fn companion_archive(c: &mandara_version::companions::Companion, shell_bin: &Path, out: &Path, version: &str, target: &str) -> Result<PathBuf> {
+    let bin = shell_bin.with_file_name(c.binary);
+    if !bin.is_file() {
+        return Err(format!("{} not found — build it first: cargo xtask build (or cargo build --release --locked -p {}), or pass --no-companions", bin.display(), c.package));
+    }
+    let file_name = c.archive_name(version, target);
+    let top = file_name.trim_end_matches(".tar.gz").to_string();
+    let archive = out.join(&file_name);
+    let file = std::fs::File::create(&archive).map_err(|e| e.to_string())?;
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(file, flate2::Compression::best()));
+    add_file(&mut tar, &bin, &format!("{top}/{}", c.archive_binary()), MODE_EXECUTABLE)?;
+    for (path, name) in companion_notices(c) {
+        add_file(&mut tar, &path, &format!("{top}/{name}"), MODE_FILE)?;
+    }
+    tar.into_inner().map_err(|e| e.to_string())?.finish().map_err(|e| e.to_string())?;
+    let sum = sha256_file(&archive)?;
+    std::fs::write(out.join(format!("{file_name}.sha256")), format!("{sum}  {file_name}\n")).map_err(|e| e.to_string())?;
+    Ok(archive)
 }
 
 fn plugins(args: &[String]) -> Result<()> {
@@ -581,6 +625,8 @@ mod workflow_tests;
 mod package_inputs_tests;
 #[cfg(test)]
 mod x11_guard_tests;
+#[cfg(test)]
+mod companion_guard_tests;
 #[cfg(test)]
 mod count_drift_tests;
 #[cfg(test)]

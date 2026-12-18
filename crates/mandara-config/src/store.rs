@@ -45,6 +45,11 @@ pub struct ConfigStore {
     load_error: Option<String>,
     /// What [`ConfigStore::open`] had to drop to make a damaged file usable.
     repaired: Option<Repaired>,
+    /// What a save carries over from the file at `disk_hash`, worked out
+    /// when it was read, when that file needed repairs: so a file kept
+    /// damaged (a newer value preserved in it) isn't read value by value
+    /// again on every save.
+    carried: Option<Arc<Carried>>,
 }
 
 /// A config file with values this version can't read (a bad edit, or a
@@ -55,8 +60,29 @@ pub struct ConfigStore {
 pub struct Repaired {
     /// Dotted paths of the values that fell back to their defaults.
     pub dropped: Vec<String>,
-    /// The untouched copy of the damaged file.
+    /// The untouched copy of the file as it was when these values were
+    /// first met.
     pub backup: PathBuf,
+    /// Whether these values are new: false when an earlier start met the
+    /// same ones (they stay in the file) and already kept its copy.
+    pub new: bool,
+}
+
+impl Repaired {
+    /// Whether the shell already told you about this copy
+    /// ([`Repaired::mark_announced`]). Whoever opened the file first (a
+    /// setup check, Studio) made the copy; this says whether you heard.
+    pub fn announced(&self) -> bool {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::metadata(&self.backup).is_ok_and(|meta| meta.permissions().mode() & 0o200 == 0)
+    }
+
+    /// Records that you were told: the copy becomes read-only (it is never
+    /// written again anyway), so no other file is needed to remember it.
+    pub fn mark_announced(&self) -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&self.backup, fs::Permissions::from_mode(0o400))
+    }
 }
 
 /// A shared snapshot for a serialized background save.
@@ -129,11 +155,12 @@ impl ConfigStore {
     ///
     /// A file with some values this version can't read (a typo, a setting
     /// from a newer version) is loaded value by value: what parses is kept,
-    /// the rest takes its defaults, and the original is copied aside before
-    /// anything is saved over it ([`ConfigStore::repaired`] says what
-    /// happened). A file that isn't TOML at all can't be salvaged: the
-    /// defaults are used in memory and saving stays disabled until a valid
-    /// file is reloaded.
+    /// each other value takes its default, and the original is copied aside
+    /// ([`ConfigStore::repaired`] says what happened). Saving keeps such a
+    /// value's text in the file until you change that setting, so a newer
+    /// version finds it again. A file that isn't TOML at all can't be
+    /// salvaged: the defaults are used in memory and saving stays disabled
+    /// until a valid file is reloaded.
     pub fn open(path: impl Into<PathBuf>) -> Result<Self> {
         let path = path.into();
         let current = Arc::new(ShellConfig::default());
@@ -145,6 +172,7 @@ impl ConfigStore {
             disk_hash: None,
             load_error: None,
             repaired: None,
+            carried: None,
         };
         // No `exists()` first: one read tells a missing file from a failing one.
         let bytes = match fs::read(&store.path) {
@@ -156,29 +184,39 @@ impl ConfigStore {
         };
         if let Some(bytes) = bytes {
             store.disk_hash = Some(hash_bytes(&bytes));
-            match parse(&bytes) {
-                Ok(cfg) => {
-                    store.current = Arc::new(cfg);
+            match parse_contained(&bytes, None) {
+                Ok(read) if read.repairs.is_empty() => {
+                    store.current = Arc::new(read.config);
                     store.saved = store.current.clone();
                 }
-                Err(err) => match store.salvage(&bytes) {
-                    Some(repaired) => {
-                        tracing::warn!(
-                            "{}: {err:#}; kept what parses, reset {} to defaults (original in {})",
-                            store.path.display(),
-                            repaired.dropped.join(", "),
-                            repaired.backup.display()
-                        );
-                        store.repaired = Some(repaired);
+                Ok(read) => match store.keep_damaged_copy(&bytes, &read.repairs) {
+                    Ok((backup, new)) => {
+                        let repairs = read.repairs;
+                        report_repairs(&store.path, &repairs);
+                        store.current = Arc::new(read.config);
+                        store.saved = store.current.clone();
+                        store.carried = read.carried;
+                        store.repaired = Some(Repaired {
+                            dropped: repairs.iter().map(crate::salvage::Repair::path).collect(),
+                            backup,
+                            new,
+                        });
                     }
-                    None => {
-                        store.load_error = Some(format!("{err:#}"));
+                    Err(error) => {
+                        store.load_error = Some(format!("{error:#}"));
                         tracing::error!(
-                            "{}: {err:#}; using defaults in memory without saving",
+                            "keeping a copy of {}: {error:#}; using defaults in memory without saving",
                             store.path.display()
                         );
                     }
                 },
+                Err(err) => {
+                    store.load_error = Some(format!("{err:#}"));
+                    tracing::error!(
+                        "{}: {err:#}; using defaults in memory without saving",
+                        store.path.display()
+                    );
+                }
             }
         } else {
             let mut fresh = ShellConfig::default();
@@ -190,60 +228,31 @@ impl ConfigStore {
         Ok(store)
     }
 
-    /// Loads a file that doesn't parse as a whole, value by value (see
-    /// [`ConfigStore::open`]). `None` when nothing can be salvaged or the
-    /// original can't be copied aside first.
-    fn salvage(&mut self, bytes: &[u8]) -> Option<Repaired> {
-        let (mut cfg, dropped) = crate::profiles::salvage(std::str::from_utf8(bytes).ok()?);
-        // Nothing dropped: the file failed on something `salvage` doesn't
-        // check. Not TOML at all: nothing to keep.
-        if dropped.is_empty() || dropped.iter().any(|path| path == "<file>") {
-            return None;
-        }
-        cfg.migrate_legacy();
-        crate::desktop_widgets::migrate(&mut cfg);
-        crate::upgrade::upgrade(&mut cfg);
-        cfg.integrations.app_themes.validate().ok()?;
-        let backup = match self.keep_damaged_copy(bytes) {
-            Ok(backup) => backup,
-            Err(error) => {
-                tracing::error!("keeping a copy of {}: {error:#}", self.path.display());
-                return None;
-            }
-        };
-        self.current = Arc::new(cfg);
-        self.saved = self.current.clone();
-        Some(Repaired { dropped, backup })
-    }
-
     /// Copies a damaged file next to the config (`config.toml.invalid-<hash>`,
-    /// private like the config; one copy per distinct content).
-    fn keep_damaged_copy(&self, bytes: &[u8]) -> Result<PathBuf> {
-        use std::os::unix::fs::OpenOptionsExt as _;
+    /// private like the config): one copy per distinct set of unreadable
+    /// values, so a value kept in the file isn't copied (and announced) again
+    /// on every start after an edit. Also says whether the copy is new.
+    fn keep_damaged_copy(
+        &self,
+        bytes: &[u8],
+        repairs: &[crate::salvage::Repair],
+    ) -> Result<(PathBuf, bool)> {
         let name = self
             .path
             .file_name()
             .and_then(|n| n.to_str())
             .unwrap_or("config.toml");
-        let copy = self
-            .path
-            .with_file_name(format!("{name}.invalid-{:016x}", hash_bytes(bytes)));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&copy)
-        {
-            Ok(mut file) => {
-                file.write_all(bytes)?;
-                file.sync_all()?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => {
-                return Err(error).with_context(|| format!("creating {}", copy.display()));
-            }
+        let key = copy_key(repairs);
+        let copy = self.path.with_file_name(format!("{name}.invalid-{key:016x}"));
+        // A copy already there is relied on only when it holds this set: an
+        // earlier build may have left part of one.
+        let holds_this_set = |kept: &[u8]| parse_contained(kept, None).is_ok_and(|read| copy_key(&read.repairs) == key);
+        let new = publish_copy(&copy, bytes, holds_this_set, |file, bytes| file.write_all(bytes), |part, copy| fs::hard_link(part, copy))
+            .with_context(|| format!("creating {}", copy.display()))?;
+        if new {
+            remove_old_damaged_copies(&self.path, name, &copy);
         }
-        Ok(copy)
+        Ok((copy, new))
     }
 
     /// What loading dropped from a damaged file, when it had to
@@ -292,6 +301,7 @@ impl ConfigStore {
             merged
         };
         self.disk_hash = loaded.store.disk_hash;
+        self.carried = loaded.store.carried;
         self.load_error = loaded.store.load_error;
         // A reload can predate a save whose rename succeeded but whose sync failed.
         // Only a completed save acknowledges local writes.
@@ -327,6 +337,7 @@ impl ConfigStore {
         };
         self.dirty = self.current != self.saved;
         self.disk_hash = saved.store.disk_hash;
+        self.carried = saved.store.carried;
         Ok(changed)
     }
 
@@ -360,6 +371,7 @@ impl ConfigStore {
         let mut next = (*self.current).clone();
         f(&mut next);
         crate::plugin_grants::reconcile(&self.current.plugins, &mut next.plugins);
+        crate::bar_styles::settle_side_gap(&self.current, &mut next);
         if next == *self.current {
             return false;
         }
@@ -426,11 +438,14 @@ impl ConfigStore {
         if !self.dirty {
             return Ok(());
         }
-        let body = self.serialize(on_disk.as_deref())?;
+        let (body, kept) = self.serialize(on_disk.as_deref())?;
         let contents = format!("{HEADER}{body}");
         before_publish()?;
         write_atomic_checked_using(&directory, before, contents.as_bytes(), sync_directory)?;
-        self.disk_hash = Some(hash_bytes(contents.as_bytes()));
+        let hash = hash_bytes(contents.as_bytes());
+        self.disk_hash = Some(hash);
+        // The file just written holds the values carried back into it.
+        self.carried = kept.map(|kept| Arc::new(Carried { hash, ..kept }));
         self.saved = self.current.clone();
         self.dirty = false;
         Ok(())
@@ -438,21 +453,35 @@ impl ConfigStore {
 
     /// The config as TOML. Settings the file on disk has that this version
     /// doesn't know (written by a newer one before a downgrade) are carried
-    /// over instead of being dropped by the save.
-    fn serialize(&self, on_disk: Option<&[u8]>) -> Result<String> {
-        let unknown = on_disk
-            .and_then(|bytes| std::str::from_utf8(bytes).ok())
-            .and_then(unknown_settings);
-        let Some(unknown) = unknown else {
-            return toml::to_string_pretty(&*self.current).context("serializing config");
+    /// over instead of being dropped by the save, and so is the file's text
+    /// of each value this version couldn't read, while that setting is
+    /// still as it was read.
+    ///
+    /// Also returns what the written file still carries over for a later
+    /// save, when it holds repaired values.
+    fn serialize(&self, on_disk: Option<&[u8]>) -> Result<(String, Option<Carried>)> {
+        // `flush` read `on_disk` first, so `disk_hash` is its hash. A file
+        // deleted since carries nothing over into the one written now.
+        let carried = match &self.carried {
+            Some(carried) if on_disk.is_some() && Some(carried.hash) == self.disk_hash => {
+                Some(carried.clone())
+            }
+            _ => on_disk
+                .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                .and_then(|text| carried_over(text, &self.saved))
+                .map(Arc::new),
         };
-        let mut table = crate::profiles::to_table(&self.current)?;
-        merge_unknown(&mut table, unknown);
-        toml::to_string_pretty(&table).context("serializing config")
+        let Some(carried) = carried else {
+            let body = toml::to_string_pretty(&*self.current).context("serializing config")?;
+            return Ok((body, None));
+        };
+        write_carried(&self.current, &self.saved, &carried)
     }
 
     /// Re-reads the file. Our own writes (same hash) are reported as
-    /// unchanged. Parse errors leave the current config in place.
+    /// unchanged. A value this version can't read keeps its current value
+    /// and the rest of the file applies; text that isn't TOML leaves the
+    /// current config in place.
     pub fn reload_from_disk(&mut self) -> Result<ReloadOutcome> {
         self.reload_using(publication::sync_directory)
     }
@@ -482,7 +511,17 @@ impl ConfigStore {
             }
             return Ok(ReloadOutcome::Unchanged);
         }
-        let cfg = Arc::new(parse(bytes)?);
+        // A value this version can't read keeps the value in use.
+        let read = parse_contained(bytes, Some(&self.saved))?;
+        if !read.repairs.is_empty() {
+            // As on open: the file as it was is kept before anything is
+            // saved over it (a value at a place this version moves, like
+            // the single `[bar]`, can't be written back). Once per set of
+            // values; without the copy, the file isn't taken.
+            self.keep_damaged_copy(bytes, &read.repairs)?;
+        }
+        report_repairs(&self.path, &read.repairs);
+        let cfg = Arc::new(read.config);
         let mut next = if self.dirty && self.load_error.is_none() {
             Arc::new(crate::patch::ConfigPatch::between(&self.saved, &self.current)?.apply(&cfg)?)
         } else {
@@ -494,12 +533,18 @@ impl ConfigStore {
                 &mut Arc::make_mut(&mut next).plugins,
             );
         }
+        // A gap the file changed under a style that kept its record was set by
+        // hand: it is yours now, as it would be set in Studio.
+        if crate::bar_styles::side_gap_unsettled(&self.current, &next) {
+            crate::bar_styles::settle_side_gap(&self.current, Arc::make_mut(&mut next));
+        }
         // A previous rename may have published these edits before its sync failed.
         if self.dirty && next == cfg {
             confirm_saved(&self.path)?;
         }
         self.load_error = None;
         self.disk_hash = Some(hash);
+        self.carried = read.carried;
         self.dirty = next != cfg;
         self.saved = cfg;
         if next == self.current {
@@ -524,6 +569,16 @@ pub fn parse_text(text: &str) -> Result<ShellConfig> {
     parse(text.as_bytes())
 }
 
+/// Reads config TOML as [`ConfigStore`] loads a file: like [`parse_text`],
+/// but a value this version can't read is contained to its own setting
+/// (its default here). Returns the config and the dotted paths of those
+/// settings; only text that isn't TOML fails.
+pub fn parse_text_contained(text: &str) -> Result<(ShellConfig, Vec<String>)> {
+    let read = parse_contained(text.as_bytes(), None)?;
+    let dropped = read.repairs.iter().map(crate::salvage::Repair::path).collect();
+    Ok((read.config, dropped))
+}
+
 /// Replaces the config file at `path` with `config` as a whole (factory
 /// reset, restoring a backup, repair) even when what is there can't be
 /// loaded. The new text is read back through [`parse_text`] first, then
@@ -546,49 +601,297 @@ pub fn replace_file(path: &Path, config: &ShellConfig) -> Result<()> {
     Ok(())
 }
 
-/// The values in `text` that no [`ShellConfig`] field holds: what is in the
-/// file but not in the file read into a config and written back. Empty
-/// arrays and tables don't count (the schema leaves its own empty ones out).
-fn unknown_settings(text: &str) -> Option<toml::Table> {
+/// `config` written over a file that carries `carried` over: its text of
+/// each value this version couldn't read while `config` still holds it as
+/// read in `base`, and the settings and list-entry fields this version
+/// doesn't know. Also returns what the written file still carries over for
+/// a later save, when it holds repaired values.
+fn write_carried(
+    config: &ShellConfig,
+    base: &ShellConfig,
+    carried: &Carried,
+) -> Result<(String, Option<Carried>)> {
+    let mut table = crate::profiles::to_table(config)?;
+    let mut units = Vec::new();
+    if !carried.units.is_empty() {
+        let saved = crate::profiles::to_table(base)?;
+        units = crate::salvage::restore(&mut table, &saved, &carried.units);
+    }
+    // Only what goes into this file is carried over again: a setting
+    // you set since has a value of its own, and stays yours later.
+    let unknown = carried
+        .unknown
+        .as_ref()
+        .map(|unknown| merge_unknown(&mut table, unknown.clone()))
+        .filter(|inserted| !inserted.is_empty());
+    let entries = merge_entries(&mut table, &carried.entries);
+    let kept = (!units.is_empty()).then_some(Carried {
+        hash: 0,
+        unknown,
+        entries,
+        units,
+    });
+    let body = toml::to_string_pretty(&table).context("serializing config")?;
+    Ok((body, kept))
+}
+
+/// Changes the saved config file at `path` itself: what is on disk now is
+/// read under the same directory lock and stale-write check as a save and
+/// handed to `edit`, which decides from the file as it is, not from a
+/// process's copy of it. When `edit` refuses (`Err`) or changes nothing,
+/// nothing is written; otherwise the result is read back through
+/// [`parse_text`] and written in place (settings this version doesn't
+/// know are kept). The inner result is `edit`'s, with whether the file was
+/// written ([`Edited`]); the outer one says whether the file could be read
+/// and written.
+pub fn edit_file<T, E>(
+    path: &Path,
+    edit: impl FnOnce(&mut ShellConfig) -> std::result::Result<T, E>,
+) -> Result<std::result::Result<Edited<T>, E>> {
+    let target = symlink_target(path);
+    let target = target.canonicalize().unwrap_or(target);
+    let lock = mandara_theme::templates::WriteLock::new(&target)?;
+    let before = mandara_theme::templates::FileStamp::at(lock.target())?;
+    let bytes = fs::read(lock.target()).with_context(|| format!("reading {}", lock.target().display()))?;
+    // Read as the store reads it: a value this version can't read (a newer
+    // Mandara's, kept by every save while its setting is unchanged) is
+    // contained to its own setting instead of refusing the whole file.
+    let read = parse_contained(&bytes, None)?;
+    let mut config = read.config;
+    let saved = config.clone();
+    let out = match edit(&mut config) {
+        Ok(out) => out,
+        Err(refused) => return Ok(Err(refused)),
+    };
+    if config == saved {
+        return Ok(Ok(Edited { out, written: false }));
+    }
+    // What a live save over this file carries: the text of each value this
+    // version couldn't read while its setting is unchanged, and the
+    // settings and list-entry fields it doesn't know.
+    let carried = read.carried.or_else(|| {
+        std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| carried_over(text, &saved))
+            .map(Arc::new)
+    });
+    let body = match carried {
+        Some(carried) => write_carried(&config, &saved, &carried)?.0,
+        None => toml::to_string_pretty(&config).context("serializing config")?,
+    };
+    let contents = format!("{HEADER}{body}");
+    parse_contained(contents.as_bytes(), None).context("the edited config would not load")?;
+    write_atomic_checked(&lock, before, contents.as_bytes())?;
+    Ok(Ok(Edited { out, written: true }))
+}
+
+/// What [`edit_file`]'s edit returned, and whether the file was written
+/// (an edit that changed nothing writes nothing, so nobody need read the
+/// file again).
+#[derive(Debug, PartialEq)]
+pub struct Edited<T> {
+    pub out: T,
+    pub written: bool,
+}
+
+/// What a save carries over from the file on disk.
+struct Carried {
+    /// Hash of the file's bytes.
+    hash: u64,
+    /// The values in it that no [`ShellConfig`] field holds.
+    unknown: Option<toml::Table>,
+    /// The same inside list entries, by the entry's identity.
+    entries: Vec<EntryFields>,
+    /// The values in it this version couldn't read
+    /// ([`crate::salvage::preserved`]).
+    units: Vec<crate::salvage::Repair>,
+}
+
+/// Values no [`ShellConfig`] field holds inside a list entry (a field a
+/// newer version added to a widget), found again by the entry's identity:
+/// entries without one can't be told apart, and theirs aren't carried.
+#[derive(Clone)]
+struct EntryFields {
+    /// The way from the top of the file to the entry, through each list by
+    /// the identity of its entry (lists inside entries too).
+    at: Vec<Step>,
+    fields: toml::Table,
+}
+
+/// One step of [`EntryFields::at`].
+#[derive(Clone)]
+enum Step {
+    Key(String),
+    /// The one entry of a list whose `field` is `id`.
+    Entry(&'static str, String),
+}
+
+/// What `text` has that the config read from it doesn't: the values no
+/// [`ShellConfig`] field holds (the file read into a config and written
+/// back loses them; empty arrays and tables don't count, the schema leaves
+/// its own empty ones out), and the values this version couldn't read.
+/// `base` is the config as read from `text`. A file that reads as a whole
+/// costs what it always did; only a damaged one is read value by value.
+fn carried_over(text: &str, base: &ShellConfig) -> Option<Carried> {
+    let file: toml::Table = toml::from_str(text).ok()?;
+    let (config, repairs) = match toml::from_str::<ShellConfig>(text) {
+        Ok(config) => (config, Vec::new()),
+        Err(_) => {
+            let salvaged = crate::salvage::contain(file.clone(), Some(base)).ok()?;
+            (salvaged.config, salvaged.repairs)
+        }
+    };
+    carried_from(&file, &config, &repairs, hash_bytes(text.as_bytes()))
+}
+
+/// [`carried_over`] of `file`, read (before migrations) as `config` with
+/// `repairs`.
+fn carried_from(
+    file: &toml::Table,
+    config: &ShellConfig,
+    repairs: &[crate::salvage::Repair],
+    hash: u64,
+) -> Option<Carried> {
     use toml::Value;
-    fn collect(file: &toml::Table, known: &toml::Table, out: &mut toml::Table) {
-        for (key, value) in file {
-            match (known.get(key), value) {
-                (Some(Value::Table(known)), Value::Table(file)) => {
-                    let mut inner = toml::Table::new();
-                    collect(file, known, &mut inner);
-                    if !inner.is_empty() {
-                        out.insert(key.clone(), Value::Table(inner));
-                    }
+    let mut known = crate::profiles::to_table(config).ok()?;
+    // Read but never written: the single `[bar]` of older versions moves
+    // into `[bars]` on load, and carrying it over would bring it back.
+    if config.legacy_bar.is_some() {
+        known.insert("bar".into(), Value::Boolean(true));
+    }
+    let units = crate::salvage::preserved(file, repairs);
+    if !units.is_empty() {
+        // A value this version couldn't read is a setting it knows: it is
+        // carried as such ([`crate::salvage::restore`]), never also as an
+        // unknown key that would come back after you changed it.
+        let read = known.clone();
+        crate::salvage::restore(&mut known, &read, &units);
+    }
+    let mut unknown = toml::Table::new();
+    collect(file, &known, &mut unknown);
+    let mut entries = Vec::new();
+    collect_entries(file, &known, &mut Vec::new(), &mut entries);
+    (!unknown.is_empty() || !entries.is_empty() || !units.is_empty()).then(|| Carried {
+        hash,
+        unknown: (!unknown.is_empty()).then_some(unknown),
+        entries,
+        units,
+    })
+}
+
+/// The values of `file` no key of `known` (the same file read into a
+/// config) holds, outside lists.
+fn collect(file: &toml::Table, known: &toml::Table, out: &mut toml::Table) {
+    use toml::Value;
+    for (key, value) in file {
+        match (known.get(key), value) {
+            (Some(Value::Table(known)), Value::Table(file)) => {
+                let mut inner = toml::Table::new();
+                collect(file, known, &mut inner);
+                if !inner.is_empty() {
+                    out.insert(key.clone(), Value::Table(inner));
                 }
-                (Some(_), _) => {}
-                (None, Value::Array(items)) if items.is_empty() => {}
-                (None, Value::Table(table)) if table.is_empty() => {}
-                (None, value) => {
-                    out.insert(key.clone(), value.clone());
-                }
+            }
+            (Some(_), _) => {}
+            (None, Value::Array(items)) if items.is_empty() => {}
+            (None, Value::Table(table)) if table.is_empty() => {}
+            (None, value) => {
+                out.insert(key.clone(), value.clone());
             }
         }
     }
-    let file: toml::Table = toml::from_str(text).ok()?;
-    let known = crate::profiles::to_table(&toml::from_str::<ShellConfig>(text).ok()?).ok()?;
-    let mut out = toml::Table::new();
-    collect(&file, &known, &mut out);
-    (!out.is_empty()).then_some(out)
 }
 
-/// Adds `unknown` to `table` where `table` has no value of its own.
-fn merge_unknown(table: &mut toml::Table, unknown: toml::Table) {
+/// [`EntryFields`] of the entries of `file`'s lists, and of the lists in
+/// those entries, each matched in `known` (the same file read into a
+/// config) by its identity ([`crate::salvage::identities`]), unique there.
+fn collect_entries(file: &toml::Table, known: &toml::Table, at: &mut Vec<Step>, out: &mut Vec<EntryFields>) {
     use toml::Value;
+    for (key, value) in file {
+        match (known.get(key), value) {
+            (Some(Value::Table(known)), Value::Table(file)) => {
+                at.push(Step::Key(key.clone()));
+                collect_entries(file, known, at, out);
+                at.pop();
+            }
+            (Some(Value::Array(known)), Value::Array(items)) => {
+                for (item, id) in items.iter().zip(crate::salvage::identities(items)) {
+                    let (Some((field, id)), Some(entry)) = (id, item.as_table()) else {
+                        continue;
+                    };
+                    let Some(Value::Table(read)) = crate::salvage::entry(known, field, &id) else {
+                        continue;
+                    };
+                    at.push(Step::Key(key.clone()));
+                    at.push(Step::Entry(field, id));
+                    let mut fields = toml::Table::new();
+                    collect(entry, read, &mut fields);
+                    if !fields.is_empty() {
+                        out.push(EntryFields { at: at.clone(), fields });
+                    }
+                    collect_entries(entry, read, at, out);
+                    at.pop();
+                    at.pop();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The table at `at` in `table`, each list entry found by its identity.
+fn entry_at<'t>(table: &'t mut toml::Table, at: &[Step]) -> Option<&'t mut toml::Table> {
+    let (Step::Key(first), rest) = at.split_first()? else {
+        return None;
+    };
+    let mut value = table.get_mut(first)?;
+    for step in rest {
+        value = match step {
+            Step::Key(key) => value.as_table_mut()?.get_mut(key)?,
+            Step::Entry(field, id) => crate::salvage::entry_mut(value.as_array_mut()?, field, id)?,
+        };
+    }
+    value.as_table_mut()
+}
+
+/// Adds `unknown` to `table` where `table` has no value of its own, and
+/// returns what it added.
+fn merge_unknown(table: &mut toml::Table, unknown: toml::Table) -> toml::Table {
+    use toml::Value;
+    let mut added = toml::Table::new();
     for (key, value) in unknown {
         match (table.get_mut(&key), value) {
-            (Some(Value::Table(table)), Value::Table(unknown)) => merge_unknown(table, unknown),
+            (Some(Value::Table(table)), Value::Table(unknown)) => {
+                let inner = merge_unknown(table, unknown);
+                if !inner.is_empty() {
+                    added.insert(key, Value::Table(inner));
+                }
+            }
             (Some(_), _) => {}
             (None, value) => {
+                added.insert(key.clone(), value.clone());
                 table.insert(key, value);
             }
         }
     }
+    added
+}
+
+/// Adds each of `entries` to the entry of `table` with its identity (when
+/// that list still tells its entries apart), where the entry has no value
+/// of its own; returns what it added.
+fn merge_entries(table: &mut toml::Table, entries: &[EntryFields]) -> Vec<EntryFields> {
+    let mut added = Vec::new();
+    for entry in entries {
+        let Some(target) = entry_at(table, &entry.at) else {
+            continue;
+        };
+        let fields = merge_unknown(target, entry.fields.clone());
+        if !fields.is_empty() {
+            added.push(EntryFields { fields, ..entry.clone() });
+        }
+    }
+    added
 }
 
 fn parse(bytes: &[u8]) -> Result<ShellConfig> {
@@ -599,6 +902,59 @@ fn parse(bytes: &[u8]) -> Result<ShellConfig> {
     crate::upgrade::upgrade(&mut cfg);
     cfg.integrations.app_themes.validate()?;
     Ok(cfg)
+}
+
+/// A config file as the store reads it ([`parse_contained`]).
+struct Read {
+    config: ShellConfig,
+    /// The values this version couldn't read.
+    repairs: Vec<crate::salvage::Repair>,
+    /// What saving over the file carries over, when it needed repairs.
+    carried: Option<Arc<Carried>>,
+}
+
+/// Reads config bytes as the store does: like [`parse`], but each value
+/// this version can't read is contained to its own setting, which takes its
+/// value in `base` (the config in use) or its default. Only text that isn't
+/// TOML, or app-theme settings that don't validate, fail as a whole.
+fn parse_contained(bytes: &[u8], base: Option<&ShellConfig>) -> Result<Read> {
+    let text = std::str::from_utf8(bytes).context("config is not valid UTF-8")?;
+    let salvaged = crate::salvage::salvage(text, base).context("parsing config TOML")?;
+    // Worked out here, from the table already read, rather than on each save.
+    let carried = salvaged.file.as_ref().and_then(|file| {
+        carried_from(file, &salvaged.config, &salvaged.repairs, hash_bytes(bytes)).map(Arc::new)
+    });
+    let mut cfg = salvaged.config;
+    cfg.migrate_legacy();
+    crate::desktop_widgets::migrate(&mut cfg);
+    crate::upgrade::upgrade(&mut cfg);
+    cfg.integrations.app_themes.validate()?;
+    Ok(Read {
+        config: cfg,
+        repairs: salvaged.repairs,
+        carried,
+    })
+}
+
+/// Logs each value of `path` this version couldn't read, once per process
+/// (one kept in the file is met again on every read).
+fn report_repairs(path: &Path, repairs: &[crate::salvage::Repair]) {
+    for repair in repairs {
+        if crate::salvage::first_report(&format!("{}\0{}\0{}", path.display(), repair.path(), repair.raw())) {
+            tracing::warn!("{}", repair_report(path, repair));
+        }
+    }
+}
+
+/// What [`report_repairs`] logs: the setting and the kind of value, never
+/// the value itself (a token or password can be what didn't read).
+fn repair_report(path: &Path, repair: &crate::salvage::Repair) -> String {
+    format!(
+        "{}: this version can't read {} (a {}); it keeps its previous value or default, and the file keeps it",
+        path.display(),
+        repair.path(),
+        repair.raw().type_str()
+    )
 }
 
 /// Reads a UTF-8 text file of at most `limit` bytes. Anything larger is an
@@ -736,6 +1092,141 @@ fn remove_stale_temporaries(dir: &Path, file_name: &str, current: &Path) {
             .is_some_and(|age| age >= STALE_TEMPORARY);
         if stale && let Err(error) = fs::remove_file(&path) {
             tracing::debug!("removing stale temporary {}: {error}", path.display());
+        }
+    }
+}
+
+/// How many copies of damaged files are kept beside the config: the first
+/// (the file as it was before anything of it was repaired) and the newest.
+const DAMAGED_COPIES: usize = 3;
+
+/// Deletes the copies of damaged files (`{file_name}.invalid-<hash>`) but
+/// the oldest and the newest, [`DAMAGED_COPIES`] in all with `keep`, the
+/// one just written.
+fn remove_old_damaged_copies(config: &Path, file_name: &str, keep: &Path) {
+    let Some(dir) = config.parent() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!("{file_name}.invalid-");
+    // Only the names `keep_damaged_copy` writes: 16 hex digits after it.
+    let generated = |name: &str| {
+        name.strip_prefix(&prefix)
+            .is_some_and(|hash| hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    let mut copies: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .filter(|entry| generated(&entry.file_name().to_string_lossy()))
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .filter(|(_, path)| path != keep)
+        .collect();
+    // Oldest first: the first stays, then the newest that still fit.
+    copies.sort_by_key(|copy| copy.0);
+    let others = DAMAGED_COPIES.saturating_sub(1);
+    if copies.len() <= others {
+        return;
+    }
+    let end = copies.len() - others.saturating_sub(1);
+    for (_, path) in &copies[1..end] {
+        if let Err(error) = fs::remove_file(path) {
+            tracing::debug!("removing old copy {}: {error}", path.display());
+        }
+    }
+}
+
+/// The set of unreadable values a damaged copy is kept for.
+fn copy_key(repairs: &[crate::salvage::Repair]) -> u64 {
+    let mut key = String::new();
+    for repair in repairs {
+        key.push_str(&repair.path());
+        key.push('\0');
+        key.push_str(&repair.raw().to_string());
+        key.push('\0');
+    }
+    hash_bytes(key.as_bytes())
+}
+
+/// Staging files of one process never share a name, even when an attempt
+/// of an earlier process with the same pid left one behind.
+static COPY_ATTEMPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Puts `bytes` at `copy` (private) only once all of them are written and
+/// synced, so a copy under that name is always whole: a write that fails
+/// (a full disk, a file size limit) leaves no copy, and the next save tries
+/// again instead of taking a part of one as kept. `Ok(false)` when a copy
+/// is already there that holds `bytes` or that `kept` accepts; one that
+/// doesn't (empty, or part of one an earlier build left) is replaced.
+///
+/// Every copy is published under the directory's write lock, so while it is
+/// held a copy found missing stays missing: where the filesystem has no
+/// hard links (`link`), the staging file is renamed into place instead.
+fn publish_copy(
+    copy: &Path,
+    bytes: &[u8],
+    kept: impl FnOnce(&[u8]) -> bool,
+    write: impl FnOnce(&mut fs::File, &[u8]) -> std::io::Result<()>,
+    link: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
+    use std::io::ErrorKind;
+    let directory = copy.parent().ok_or_else(|| std::io::Error::other("copy has no parent directory"))?;
+    let _lock = mandara_theme::templates::WriteLock::new(copy)?;
+    let replace = match fs::symlink_metadata(copy) {
+        Ok(meta) if meta.is_file() && meta.len() > 0 => {
+            let existing = fs::read(copy)?;
+            if existing == bytes || kept(&existing) {
+                // Its publisher may have stopped before syncing the name.
+                publication::sync_directory(directory)?;
+                return Ok(false);
+            }
+            true
+        }
+        Ok(_) => true,
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
+        Err(error) => return Err(error),
+    };
+    if bytes.is_empty() {
+        return Ok(false);
+    }
+    let name = copy.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    remove_stale_parts(directory, &name);
+    let attempt = COPY_ATTEMPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let part = copy.with_file_name(format!(".{name}.{}.{attempt}.part", std::process::id()));
+    let mut file = private_temporary(&part)?;
+    let published = write(&mut file, bytes).and_then(|()| file.sync_all()).and_then(|()| {
+        if replace {
+            return fs::rename(&part, copy);
+        }
+        match link(&part, copy) {
+            Err(error) if error.kind() != ErrorKind::AlreadyExists => match fs::symlink_metadata(copy) {
+                // No hard links here: still missing under the lock.
+                Err(missing) if missing.kind() == ErrorKind::NotFound => fs::rename(&part, copy),
+                _ => Err(error),
+            },
+            linked => linked,
+        }
+    });
+    let _ = fs::remove_file(&part);
+    match published {
+        Ok(()) => publication::sync_directory(directory).map(|()| true),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => publication::sync_directory(directory).map(|()| false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Staging files for `copy_name` left by a process that stopped half way:
+/// while the write lock is held, no other is being written.
+fn remove_stale_parts(directory: &Path, copy_name: &str) {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return;
+    };
+    let prefix = format!(".{copy_name}.");
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let file_name = file_name.to_string_lossy();
+        if file_name.starts_with(&prefix) && file_name.ends_with(".part") {
+            let _ = fs::remove_file(entry.path());
         }
     }
 }
@@ -980,6 +1471,470 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "not = [toml");
     }
 
+    /// What a newer Mandara might write for a choice this one doesn't have.
+    const FUTURE_LAYOUT: &str = "from-a-newer-mandara";
+
+    fn file_table(path: &Path) -> toml::Table {
+        toml::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// The file a newer version wrote: our own save with a newer layout.
+    fn write_newer(path: &Path, edit: impl FnOnce(&mut toml::Table)) {
+        let mut table = file_table(path);
+        table["bars"]["main"]
+            .as_table_mut()
+            .unwrap()
+            .insert("layout".into(), toml::Value::String(FUTURE_LAYOUT.into()));
+        edit(&mut table);
+        fs::write(path, toml::to_string(&table).unwrap()).unwrap();
+    }
+
+    /// After a rollback: a newer value in one setting, keys this version
+    /// doesn't know, edits in others. Everything else loads and saves, and
+    /// upgrading again finds the newer value and keys still in the file.
+    #[test]
+    fn a_newer_value_and_unknown_keys_survive_loading_editing_and_saving() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        drop(ConfigStore::open(&path).unwrap());
+        write_newer(&path, |table| {
+            table["bars"]["main"]
+                .as_table_mut()
+                .unwrap()
+                .insert("future_option".into(), "kept".into());
+            table.insert(
+                "holograms".into(),
+                toml::Value::Table(toml::Table::from_iter([("brightness".into(), 7.into())])),
+            );
+            table["motion"]
+                .as_table_mut()
+                .unwrap()
+                .insert("mass".into(), 2.0.into());
+        });
+        let mut store = ConfigStore::open(&path).unwrap();
+        let repaired = store.repaired().expect("the store says what it repaired").clone();
+        assert_eq!(repaired.dropped, ["bars.main.layout"]);
+        assert_eq!(store.get().bar().layout, BarLayout::default());
+        assert_eq!(store.get().motion.mass, 2.0, "the rest of the file applies");
+        store.update(|c| {
+            c.bar_mut().height = 33.0;
+            c.general.clock_24h = false;
+        });
+        store.flush().unwrap();
+        let after = file_table(&path);
+        assert_eq!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
+        assert_eq!(after["bars"]["main"]["height"].as_float(), Some(33.0));
+        assert_eq!(after["bars"]["main"]["future_option"].as_str(), Some("kept"));
+        assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
+        assert_eq!(after["general"]["clock_24h"].as_bool(), Some(false));
+        // The next save over the file it just wrote reuses what it worked
+        // out, and still carries the value over.
+        assert!(store.carried.as_ref().is_some_and(|carried| Some(carried.hash) == store.disk_hash));
+        store.update(|c| c.motion.stiffness = 300.0);
+        store.flush().unwrap();
+        let after = file_table(&path);
+        assert_eq!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
+        assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
+        assert_eq!(after["motion"]["stiffness"].as_float(), Some(300.0));
+        // A second save, after the file was read back, keeps them too.
+        let mut again = ConfigStore::open(&path).unwrap();
+        assert_eq!(again.repaired().unwrap().dropped, ["bars.main.layout"]);
+        assert!(repaired.new);
+        assert!(
+            !again.repaired().unwrap().new,
+            "the same value met again is neither copied nor announced again"
+        );
+        assert_eq!(again.get().bar().height, 33.0);
+        again.update(|c| c.motion.mass = 3.0);
+        again.flush().unwrap();
+        let after = file_table(&path);
+        assert_eq!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
+        assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
+        assert_eq!(after["motion"]["mass"].as_float(), Some(3.0));
+        // Picking a layout here replaces the newer one.
+        again.update(|c| c.bar_mut().layout = BarLayout::Notch);
+        again.flush().unwrap();
+        assert_eq!(file_table(&path)["bars"]["main"]["layout"].as_str(), Some("notch"));
+        assert!(ConfigStore::open(&path).unwrap().repaired().is_none());
+    }
+
+    /// A copy per set of unreadable values: the first and the newest are kept.
+    #[test]
+    fn only_the_first_and_newest_copies_of_damaged_files_are_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let unrelated = root.path().join("notes.toml.invalid-1");
+        fs::write(&unrelated, "mine").unwrap();
+        // Yours, with a name like ours: never removed.
+        let notes = root.path().join("config.toml.invalid-notes");
+        fs::write(&notes, "mine").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&notes)
+            .unwrap()
+            .set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_032))
+            .unwrap();
+        let mut backups = Vec::new();
+        for height in 30..36 {
+            fs::write(
+                &path,
+                format!("[bars.main]\nlayout = \"{FUTURE_LAYOUT}-{height}\"\n"),
+            )
+            .unwrap();
+            let store = ConfigStore::open(&path).unwrap();
+            assert!(store.repaired().unwrap().new);
+            backups.push(store.repaired().unwrap().backup.clone());
+            // Distinct modification times, oldest first.
+            let at = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000 + height);
+            fs::File::options()
+                .write(true)
+                .open(backups.last().unwrap())
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        }
+        let left: Vec<bool> = backups.iter().map(|backup| backup.exists()).collect();
+        assert_eq!(left, [true, false, false, false, true, true]);
+        assert!(unrelated.exists(), "other files are not ours");
+        assert!(notes.exists(), "a file named like a copy is not ours either");
+    }
+
+    /// A file you deleted carries nothing over: the next save writes your
+    /// settings, without the old file's newer values or unknown keys.
+    #[test]
+    fn a_deleted_file_carries_nothing_into_the_next_save() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        drop(ConfigStore::open(&path).unwrap());
+        write_newer(&path, |table| {
+            table.insert("holograms".into(), toml::Value::Table(toml::Table::from_iter([("brightness".into(), 7.into())])));
+        });
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| c.motion.mass = 2.0);
+        store.flush().unwrap();
+        assert_eq!(file_table(&path)["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
+        fs::remove_file(&path).unwrap();
+        store.update(|c| c.motion.mass = 3.0);
+        store.flush().unwrap();
+        let after = file_table(&path);
+        assert_ne!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
+        assert!(!after.contains_key("holograms"));
+        assert_eq!(after["motion"]["mass"].as_float(), Some(3.0));
+    }
+
+    /// A setting whose value didn't read, which you set since and then
+    /// cleared, stays cleared: its old value isn't carried as an unknown key.
+    #[test]
+    fn a_setting_you_changed_never_gets_its_unreadable_value_back() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        drop(ConfigStore::open(&path).unwrap());
+        write_newer(&path, |table| {
+            table.insert("studio".into(), FUTURE_LAYOUT.into());
+        });
+        let mut store = ConfigStore::open(&path).unwrap();
+        assert!(store.get().studio.is_none());
+        store.update(|c| c.studio = Some(Box::default()));
+        store.flush().unwrap();
+        assert!(file_table(&path)["studio"].is_table(), "your Look");
+        // Follow the shell: no Look at all.
+        store.update(|c| c.studio = None);
+        store.flush().unwrap();
+        let after = file_table(&path);
+        assert!(!after.contains_key("studio"), "{:?}", after.get("studio"));
+        assert_eq!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT), "the other value stays");
+    }
+
+    /// A value a reload meets that a save can't write back (the single
+    /// `[bar]` moves into `[bars]`) is in a copy before anything is saved.
+    #[test]
+    fn a_save_over_a_damaged_file_keeps_a_copy_first() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = ConfigStore::open(&path).unwrap();
+        let damaged = format!("[bar]\nheight = 33.0\nlayout = \"{FUTURE_LAYOUT}\"\n");
+        fs::write(&path, &damaged).unwrap();
+        store.update(|c| c.motion.mass = 2.0);
+        store.flush().unwrap();
+        let copies: Vec<String> = fs::read_dir(root.path())
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("config.toml.invalid-"))
+            .map(|entry| fs::read_to_string(entry.path()).unwrap())
+            .collect();
+        assert_eq!(copies, [damaged], "the file as it was");
+        assert_eq!(store.get().bar().height, 33.0, "the rest of it applies");
+    }
+
+    /// A field a newer version added to a list entry stays in that entry,
+    /// found again by its id, while that entry is still there.
+    #[test]
+    fn a_newer_field_in_a_list_entry_survives_a_save() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| {
+            c.desktop.widgets.items.push(crate::desktop_widgets::DesktopWidget {
+                id: "monitor-1".into(),
+                kind: crate::desktop_widgets::WidgetKind::Monitor(Default::default()),
+                ..Default::default()
+            });
+        });
+        store.flush().unwrap();
+        for damaged in [true, false] {
+            let mut table = file_table(&path);
+            let items = table["desktop"]["widgets"]["items"].as_array_mut().unwrap();
+            let monitor = items.iter_mut().find(|item| item["id"].as_str() == Some("monitor-1")).unwrap();
+            monitor.as_table_mut().unwrap().insert("future_option".into(), "kept".into());
+            fs::write(&path, toml::to_string(&table).unwrap()).unwrap();
+            if damaged {
+                write_newer(&path, |_| {});
+            }
+            let mut store = ConfigStore::open(&path).unwrap();
+            store.update(|c| c.motion.mass += 1.0);
+            store.flush().unwrap();
+            let after = file_table(&path);
+            let items = after["desktop"]["widgets"]["items"].as_array().unwrap();
+            let monitor = items.iter().find(|item| item["id"].as_str() == Some("monitor-1")).unwrap();
+            assert_eq!(monitor["future_option"].as_str(), Some("kept"), "damaged: {damaged}");
+        }
+        // Gone with its entry.
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| c.desktop.widgets.items.retain(|widget| widget.id != "monitor-1"));
+        store.flush().unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("future_option"));
+    }
+
+    /// The shell tells you about a copy once, even when a setup check or
+    /// Studio opened the file (and made the copy) first.
+    #[test]
+    fn a_copy_is_announced_once_whoever_made_it() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        fs::write(&path, format!("[bars.main]\nlayout = \"{FUTURE_LAYOUT}\"\n")).unwrap();
+        let first = ConfigStore::open(&path).unwrap().repaired().unwrap().clone();
+        assert!(first.new && !first.announced());
+        let shell = ConfigStore::open(&path).unwrap().repaired().unwrap().clone();
+        assert!(!shell.new, "the copy is already there");
+        assert!(!shell.announced(), "but nobody told you yet");
+        shell.mark_announced().unwrap();
+        assert!(ConfigStore::open(&path).unwrap().repaired().unwrap().announced());
+    }
+
+    /// A copy whose write fails leaves nothing under the copy's name, so
+    /// the next save makes it again instead of taking it as kept.
+    #[test]
+    fn a_copy_is_published_only_once_it_is_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let copy = root.path().join("config.toml.invalid-0123456789abcdef");
+        let full = |_: &mut fs::File, _: &[u8]| Err(std::io::Error::from_raw_os_error(27));
+        let link = |part: &Path, copy: &Path| fs::hard_link(part, copy);
+        let never = |_: &[u8]| false;
+        assert!(publish_copy(&copy, b"[bar]\n", never, full, link).is_err());
+        assert!(!copy.exists(), "no part of a copy under its name");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0, "nor anywhere else");
+        let write = |file: &mut fs::File, bytes: &[u8]| file.write_all(bytes);
+        assert!(publish_copy(&copy, b"[bar]\n", never, write, link).unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n");
+        assert!(!publish_copy(&copy, b"[bar]\n", never, write, link).unwrap(), "kept once");
+        // What a failed write of an earlier version left is made again.
+        fs::write(&copy, "").unwrap();
+        assert!(publish_copy(&copy, b"[bar]\n", never, write, link).unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n");
+    }
+
+    /// A copy an earlier build left that doesn't hold the set is replaced;
+    /// one that does (other bytes, the same unreadable values) is kept.
+    #[test]
+    fn an_old_copy_is_relied_on_only_when_it_holds_the_set() {
+        let root = tempfile::tempdir().unwrap();
+        let copy = root.path().join("config.toml.invalid-0123456789abcdef");
+        let write = |file: &mut fs::File, bytes: &[u8]| file.write_all(bytes);
+        let link = |part: &Path, copy: &Path| fs::hard_link(part, copy);
+        fs::write(&copy, "[ba").unwrap();
+        assert!(publish_copy(&copy, b"[bar]\n", |_| false, write, link).unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n", "the partial one replaced");
+        fs::write(&copy, "[bar]\n# edited\n").unwrap();
+        assert!(!publish_copy(&copy, b"[bar]\n", |_| true, write, link).unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n# edited\n", "kept");
+        // Through the store: a part of the copy for this set is replaced.
+        let path = root.path().join("config.toml");
+        let text = format!("[general]\nlanguage = \"en\"\nlock_screen = \"{FUTURE_LAYOUT}\"\n");
+        fs::write(&path, &text).unwrap();
+        let first = ConfigStore::open(&path).unwrap().repaired().unwrap().backup.clone();
+        fs::write(&first, &text[..10]).unwrap();
+        let store = ConfigStore::open(&path).unwrap();
+        let again = store.repaired().unwrap();
+        assert!(again.new, "made again");
+        assert_eq!(fs::read_to_string(&again.backup).unwrap(), text);
+        fs::write(&path, format!("{text}# a comment\n")).unwrap();
+        assert!(!ConfigStore::open(&path).unwrap().repaired().unwrap().new, "the same set");
+    }
+
+    /// Where the filesystem has no hard links, the copy is renamed into
+    /// place, never over one that is there; staging files are never shared.
+    #[test]
+    fn a_copy_is_published_without_hard_links() {
+        let root = tempfile::tempdir().unwrap();
+        let copy = root.path().join("config.toml.invalid-0123456789abcdef");
+        let write = |file: &mut fs::File, bytes: &[u8]| file.write_all(bytes);
+        let unsupported = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+        let stale = root.path().join(format!(".config.toml.invalid-0123456789abcdef.{}.part", std::process::id()));
+        fs::write(&stale, "half").unwrap();
+        assert!(publish_copy(&copy, b"[bar]\n", |_| false, write, unsupported).unwrap());
+        assert_eq!(fs::read(&copy).unwrap(), b"[bar]\n");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1, "no staging file left, stale or new");
+        assert!(!publish_copy(&copy, b"[bar]\n", |_| false, write, unsupported).unwrap());
+    }
+
+    /// Fields a newer version added inside a list inside a list entry
+    /// (a display profile's outputs) survive a save, by each one's identity.
+    #[test]
+    fn a_newer_field_in_a_nested_list_entry_survives_a_save() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| {
+            let output = |name: &str| crate::outputs::OutputConfig { name: name.into(), ..Default::default() };
+            c.displays.profiles = vec![crate::outputs::DisplayProfile {
+                id: "work".into(),
+                name: "Work".into(),
+                outputs: vec![output("DP-1"), output("HDMI-A-1")],
+            }];
+        });
+        store.flush().unwrap();
+        let mut table = file_table(&path);
+        let outputs = table["displays"]["profiles"][0]["outputs"].as_array_mut().unwrap();
+        outputs[0].as_table_mut().unwrap().insert("future_option".into(), "kept".into());
+        fs::write(&path, toml::to_string(&table).unwrap()).unwrap();
+        write_newer(&path, |_| {});
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| c.motion.mass += 1.0);
+        store.flush().unwrap();
+        let after = file_table(&path);
+        let outputs = after["displays"]["profiles"][0]["outputs"].as_array().unwrap();
+        let dp = outputs.iter().find(|output| output["name"].as_str() == Some("DP-1")).unwrap();
+        assert_eq!(dp["future_option"].as_str(), Some("kept"));
+        let hdmi = outputs.iter().find(|output| output["name"].as_str() == Some("HDMI-A-1")).unwrap();
+        assert!(hdmi.get("future_option").is_none(), "not moved to a neighbour");
+    }
+
+    /// The same through a save: every behaviour stays in the file, the
+    /// anonymous ones after a named one too, also on the save after that.
+    #[test]
+    fn a_partly_named_list_survives_unrelated_saves() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let text = "[[idle.behaviors]]\nname = \"sleep\"\ncommand = \"suspend\"\npower = \"later\"\n\
+                    [[idle.behaviors]]\nname = \"dim\"\ncommand = \"dim\"\npower = \"later\"\n\
+                    [[idle.behaviors]]\nname = \"dim\"\ncommand = \"dim more\"\n";
+        fs::write(&path, text).unwrap();
+        let original = file_table(&path)["idle"]["behaviors"].clone();
+        let mut store = ConfigStore::open(&path).unwrap();
+        for mass in [2.0, 3.0] {
+            store.update(|c| c.motion.mass = mass);
+            store.flush().unwrap();
+            assert_eq!(file_table(&path)["idle"]["behaviors"], original, "save at mass {mass}");
+        }
+    }
+
+    /// The log names the setting and the kind of value, never the value.
+    #[test]
+    fn an_unreadable_value_is_never_logged() {
+        let text = "[bars.main]\nlayout = \"hunter2-secret\"\n";
+        let read = parse_contained(text.as_bytes(), None).unwrap();
+        let report = repair_report(Path::new("/c/config.toml"), &read.repairs[0]);
+        assert!(report.contains("bars.main.layout") && report.contains("a string"), "{report}");
+        assert!(!report.contains("hunter2"), "{report}");
+    }
+
+    /// Unsaved edits merge into a file a newer version just wrote, instead
+    /// of the save failing to read it.
+    #[test]
+    fn a_dirty_save_merges_into_a_file_with_a_newer_value() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| c.bar_mut().layout = BarLayout::Hairline);
+        store.flush().unwrap();
+        store.update(|c| c.bar_mut().height = 40.0);
+        write_newer(&path, |table| {
+            table["motion"]
+                .as_table_mut()
+                .unwrap()
+                .insert("mass".into(), 2.0.into());
+        });
+        store.flush().unwrap();
+        assert!(!store.is_dirty());
+        assert_eq!(
+            store.get().bar().layout,
+            BarLayout::Hairline,
+            "the layout in use stays"
+        );
+        assert_eq!(store.get().motion.mass, 2.0);
+        let after = file_table(&path);
+        assert_eq!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
+        assert_eq!(after["bars"]["main"]["height"].as_float(), Some(40.0));
+        assert_eq!(after["motion"]["mass"].as_float(), Some(2.0));
+    }
+
+    /// The graceful restart saves before it replies and again before it
+    /// hands over, both through a background save; a newer value on disk
+    /// must not stop either.
+    #[test]
+    fn the_restart_save_works_over_a_file_with_a_newer_value() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut shell = ConfigStore::open(&path).unwrap();
+        shell.update(|c| c.motion.stiffness = 310.0);
+        write_newer(&path, |table| {
+            table["general"]
+                .as_table_mut()
+                .unwrap()
+                .insert("clock_24h".into(), false.into());
+        });
+        let saved = shell.save_request().unwrap().write().unwrap();
+        shell.finish_save(saved).unwrap();
+        assert!(!shell.is_dirty(), "nothing is left for the second check");
+        assert!(shell.save_request().is_none());
+        assert!(!shell.get().general.clock_24h, "the newer file's edits apply");
+        // Edits made while the reply is sent are saved by the second check.
+        shell.update(|c| c.motion.damping = 30.0);
+        let saved = shell.save_request().unwrap().write().unwrap();
+        shell.finish_save(saved).unwrap();
+        assert!(!shell.is_dirty());
+        let after = file_table(&path);
+        assert_eq!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
+        assert_eq!(after["motion"]["stiffness"].as_float(), Some(310.0));
+        assert_eq!(after["motion"]["damping"].as_float(), Some(30.0));
+    }
+
+    /// The file watcher applies a newer Studio's save, all but the value
+    /// this version can't read, which keeps the value in use.
+    #[test]
+    fn a_reload_applies_everything_but_the_newer_value() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| c.bar_mut().layout = BarLayout::Micro);
+        store.flush().unwrap();
+        write_newer(&path, |table| {
+            table["motion"]
+                .as_table_mut()
+                .unwrap()
+                .insert("mass".into(), 2.5.into());
+        });
+        let read = store.reload_request().read().unwrap();
+        assert_eq!(store.finish_reload(read).unwrap(), ReloadOutcome::Changed);
+        assert_eq!(store.get().motion.mass, 2.5);
+        assert_eq!(store.get().bar().layout, BarLayout::Micro);
+        assert!(!store.is_dirty(), "nothing of ours to save");
+        // Text that isn't TOML is still refused as a whole.
+        fs::write(&path, "not = [toml").unwrap();
+        assert!(store.reload_from_disk().is_err());
+        assert_eq!(store.get().motion.mass, 2.5);
+    }
+
     #[test]
     fn saving_keeps_settings_this_version_does_not_know() {
         let root = tempfile::tempdir().unwrap();
@@ -1007,6 +1962,78 @@ mod tests {
         assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
         assert_eq!(after["holograms"]["deep"]["flag"].as_bool(), Some(true));
         assert_eq!(ConfigStore::open(&path).unwrap().get().bar().height, 32.0);
+    }
+
+    /// An edit of the saved file decides from what is on disk (a change
+    /// another process saved is what it sees), writes only what it
+    /// accepted, and keeps settings this version doesn't know.
+    #[test]
+    fn editing_the_saved_file_decides_from_the_file_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = ConfigStore::open(&path).unwrap();
+        // Another process (the shell) saved a height this copy hasn't seen.
+        let mut other = ConfigStore::open(&path).unwrap();
+        other.update(|c| c.bar_mut().height = 41.0);
+        other.flush().unwrap();
+        fs::write(&path, fs::read_to_string(&path).unwrap() + "\n[holograms]\nbrightness = 7\n").unwrap();
+        let bytes = fs::read(&path).unwrap();
+        // A refusal writes nothing, nor does an edit that changes nothing.
+        let refused = edit_file(&path, |c| if c.bar().height == 41.0 { Err("seen") } else { Ok(()) }).unwrap();
+        assert_eq!(refused, Err("seen"), "the edit sees the saved file, not this copy");
+        assert_eq!(edit_file(&path, |_| Ok::<_, ()>(5)).unwrap(), Ok(Edited { out: 5, written: false }));
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let edited = edit_file(&path, |c| {
+            c.bar_mut().opacity = 0.7;
+            Ok::<_, ()>(())
+        })
+        .unwrap()
+        .unwrap();
+        assert!(edited.written);
+        let after: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
+        let saved = ConfigStore::open(&path).unwrap();
+        assert_eq!((saved.get().bar().height, saved.get().bar().opacity), (41.0, 0.7));
+        // The copy that didn't write it takes it from the file like any edit.
+        assert_eq!(store.reload_from_disk().unwrap(), ReloadOutcome::Changed);
+        assert_eq!(store.get().bar().opacity, 0.7);
+    }
+
+    /// An offline edit keeps what a live save keeps: a newer Mandara's
+    /// value this version can't read, and a newer field in a list entry.
+    #[test]
+    fn editing_the_saved_file_keeps_a_newer_value_and_entry_field() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let mut store = ConfigStore::open(&path).unwrap();
+        store.update(|c| {
+            c.desktop.widgets.items.push(crate::desktop_widgets::DesktopWidget {
+                id: "monitor-1".into(),
+                kind: crate::desktop_widgets::WidgetKind::Monitor(Default::default()),
+                ..Default::default()
+            });
+        });
+        store.flush().unwrap();
+        let mut table = file_table(&path);
+        let items = table["desktop"]["widgets"]["items"].as_array_mut().unwrap();
+        let monitor = items.iter_mut().find(|item| item["id"].as_str() == Some("monitor-1")).unwrap();
+        monitor.as_table_mut().unwrap().insert("future_option".into(), "kept".into());
+        fs::write(&path, toml::to_string(&table).unwrap()).unwrap();
+        write_newer(&path, |_| {});
+        let edited = edit_file(&path, |c| {
+            c.motion.mass += 1.0;
+            Ok::<_, ()>(())
+        })
+        .unwrap()
+        .unwrap();
+        assert!(edited.written);
+        let after = file_table(&path);
+        assert_eq!(after["bars"]["main"]["layout"].as_str(), Some(FUTURE_LAYOUT));
+        let items = after["desktop"]["widgets"]["items"].as_array().unwrap();
+        let monitor = items.iter().find(|item| item["id"].as_str() == Some("monitor-1")).unwrap();
+        assert_eq!(monitor["future_option"].as_str(), Some("kept"));
+        let saved = ConfigStore::open(&path).unwrap();
+        assert_eq!(saved.get().motion.mass, store.get().motion.mass + 1.0);
     }
 
     #[test]

@@ -559,13 +559,14 @@ impl LauncherView {
         let focus = modes.map(|modes| super::beacon_keyboard::categories(self.categories.len() + 1, modes, window, cx));
         // Shaped like the chips of the design picked under Themes →
         // Components: classic filled pills, Material's outlined chips with a
-        // tinted pick, Connected's outlined pills.
+        // tinted pick, Connected's outlined pills, or Tabs' labels over a
+        // hairline, the pick in the accent over its bar.
         let design = crate::style::chip_design();
-        let classic = design == crate::components::ChipDesign::Classic;
-        let material = design == crate::components::ChipDesign::Material;
         let outline = crate::components::chips::outline(palette);
         let chosen = crate::components::chips::chosen(palette);
         let chip = |id: SharedString, label: SharedString, on: bool, index: usize| {
+            use crate::components::chips::{ChipFill, filter_chip};
+            let look = filter_chip(design, on);
             div()
                 .id(id)
                 .h(px(CHIPS_H))
@@ -584,14 +585,24 @@ impl LauncherView {
                     .border_1()
                     .border_color(gpui::transparent_black())
                     .focus_visible(move |style| style.border_color(if on { on_accent } else { accent }.hsla())))
-                .when(on && !material, |el| el.bg(accent.hsla()).text_color(on_accent.hsla()).font_weight(FontWeight::SEMIBOLD))
-                .when(on && material, |el| el.bg(chosen.hsla()).text_color(accent.hsla()).font_weight(FontWeight::SEMIBOLD))
-                .when(!on && classic, |el| el.bg(crate::plugins::panel_fx::wash(crate::plugins::panel_fx::WASH_SOFT, palette).hsla()))
-                .when(!on && !classic, |el| el.border_1().border_color(outline.hsla()))
+                .when_some(look.fill, |el, fill| match fill {
+                    ChipFill::Accent => el.bg(accent.hsla()).text_color(on_accent.hsla()),
+                    ChipFill::Tint => el.bg(chosen.hsla()),
+                    ChipFill::Wash => el.bg(crate::plugins::panel_fx::wash(crate::plugins::panel_fx::WASH_SOFT, palette).hsla()),
+                })
+                .when(look.outline, |el| el.border_1().border_color(outline.hsla()))
+                .when(look.accent_text, |el| el.text_color(accent.hsla()))
+                .when(look.muted_text, |el| el.text_color(palette.on_surface_variant.hsla()))
+                .when(on, |el| el.font_weight(FontWeight::SEMIBOLD))
+                // Tabs: rounded only on top (its hover sits on the
+                // hairline), the pick over its bar.
+                .when(look.row_line, |el| el.relative().rounded_b(px(0.0)))
+                .when(look.bar, |el| el.child(crate::components::chips::tab_bar(accent)))
                 .when(!on, |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
                 .child(label)
         };
         let mut row = div().id("launcher-chips").h(px(CHIPS_H)).flex_none().row().gap(px(CHIP_GAP)).overflow_x_scroll()
+            .when(crate::components::chips::filter_chip(design, false).row_line, |el| el.border_b_1().border_color(crate::components::chips::tab_line(palette).hsla()))
             .when(modes.is_some(), |el| el.flex_row())
             .when_some(focus.as_ref(), |el, (scroll, _)| el.track_scroll(scroll));
         let count = self.categories.len() + 1;

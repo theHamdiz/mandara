@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// `[apps]`: apps Mandara itself launches (terminal for updates and
 /// "open in terminal", file manager for drives / downloads, browser for
 /// links). Empty = detect.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppsConfig {
     /// Desktop id or command (`com.mitchellh.ghostty`, `kitty`).
@@ -36,6 +36,18 @@ pub struct AppsConfig {
     /// by default: compositor configs often start the same apps
     /// (`exec-once`), which would then run twice.
     pub run_autostart: bool,
+    /// skwir, Mandara's Files app: on a home-folder install, Mandara
+    /// installs it from skwir's latest release and keeps it up to date with
+    /// the other update checks. Off: no checks and no updates (an installed
+    /// copy stays until you remove it). A packaged Mandara or a skwir your
+    /// system installed is always left to the package manager.
+    pub skwir: bool,
+}
+
+impl Default for AppsConfig {
+    fn default() -> Self {
+        Self { terminal: String::new(), file_manager: String::new(), browser: String::new(), id_map: Vec::new(), run_autostart: false, skwir: true }
+    }
 }
 
 /// `pattern` (an app id; `*` matches any run of characters) → `desktop`
