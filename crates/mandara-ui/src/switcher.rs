@@ -167,6 +167,11 @@ impl Thumbs {
         self.images.insert(id, image);
         true
     }
+
+    /// The preview of window `id`, shared (no copy of the map or pixels).
+    fn preview(&self, id: u64) -> Option<Arc<RenderImage>> {
+        self.images.get(&id).cloned()
+    }
 }
 
 /// Release closed-window previews on native window-list events, even while hidden.
@@ -1031,7 +1036,6 @@ impl Render for SwitcherView {
         let p = self.open.value().clamp(0.0, 1.0);
         let scale = OPEN_SCALE_FROM + (1.0 - OPEN_SCALE_FROM) * p;
         let accent = readable(palette.primary, &palette);
-        let thumbs = cx.try_global::<Thumbs>().map(|t| t.images.clone()).unwrap_or_default();
         // Full-colour app icons read best at switcher sizes.
         let monochrome = false;
         LAST_SCALE.with(|s| s.set(window.scale_factor()));
@@ -1045,8 +1049,10 @@ impl Render for SwitcherView {
             } else {
                 let tw = card_w - CARD_PAD * 2.0;
                 let th = tw * THUMB_ASPECT;
-                let preview = match thumbs.get(&t.id).filter(|_| sc.previews) {
-                    Some(image) => img(ImageSource::Render(image.clone())).w(px(tw)).h(px(th)).rounded(px(crate::style::radius(THUMB_RADIUS))).object_fit(ObjectFit::Contain).into_any_element(),
+                // Each card borrows its own preview: the map is never copied per frame.
+                let shot = sc.previews.then(|| cx.try_global::<Thumbs>().and_then(|thumbs| thumbs.preview(t.id))).flatten();
+                let preview = match shot {
+                    Some(image) => img(ImageSource::Render(image)).w(px(tw)).h(px(th)).rounded(px(crate::style::radius(THUMB_RADIUS))).object_fit(ObjectFit::Contain).into_any_element(),
                     None => div()
                         .w(px(tw))
                         .h(px(th))
@@ -1267,6 +1273,20 @@ mod tests {
         thumbs.release();
         assert!(second.load(Ordering::Acquire), "switched off: no further window is captured");
         assert!(thumbs.batch.is_none());
+    }
+
+    #[test]
+    fn a_card_shares_its_preview_without_copying_the_map() {
+        let image = render_image(image::RgbaImage::new(2, 2));
+        let mut thumbs = Thumbs::default();
+        assert!(thumbs.keep(thumbs.generation, 7, image.clone()));
+        let capacity = thumbs.images.capacity();
+        let before = Arc::strong_count(&image);
+        let shown = thumbs.preview(7).expect("kept preview");
+        assert!(Arc::ptr_eq(&shown, &image), "the same pixels, not a copy");
+        assert_eq!(Arc::strong_count(&image), before + 1, "one handle per drawn card");
+        assert!(thumbs.preview(8).is_none());
+        assert_eq!(thumbs.images.capacity(), capacity, "looking up never grows the map");
     }
 
     #[test]

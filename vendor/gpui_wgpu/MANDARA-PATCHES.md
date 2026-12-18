@@ -497,6 +497,58 @@ drawn in a mask its turned top misses, and nowhere else.
 `webgl_record_sizes_match_shader_word_strides` checks the
 new 42-word record, and both shader variants still validate with naga.
 
+## 23. Primary fonts load only the faces they match (`cosmic_text_system.rs`)
+
+Patch 11 stopped the default chain from loading whole families; primary
+fonts still did. `font_id` called `load_family`, which loaded every face
+of the requested family (each weight, slant and width: a
+`cosmic_text::Font` with its shaper data, cached by cosmic-text for the
+life of the process, and the face's file mapped and partly paged in) and
+then picked one with `find_best_match`. An interface in Inter asks for a
+few weights, but `Inter.ttc` holds 18 faces of the family; a Nerd Font
+monospace family is a dozen files, each mapped.
+
+`load_primary_face` now ranks the family's faces from the font database
+alone (`find_best_match` takes database ids), loads the best one, and if
+it can't be primary (no measurement glyph `m`, see patch 11) drops it and
+takes the next best, so the pick is the one loading the whole family gave.
+Ties keep database order. The family's face list is cached per requested
+name (cleared by `add_fonts`); a font's own `Font::fallbacks` families
+still load through `load_family`.
+
+`a_primary_font_loads_only_the_faces_it_matches` loads the four Lilex
+faces into an empty database: regular loads one face, bold a second,
+semibold reuses bold (its nearest), italic a third, and bold italic, never
+asked for, stays unloaded. Release measurements are in #323.
+
+## 24. CJK faces in the common fallback (`cosmic_text_system.rs`, `Cargo.toml`)
+
+GPUI's line wrapper measures characters one at a time. The CJK marks
+`、` `，` `。` are script `Common`, so cosmic-text has no script fallback for
+them when they stand alone, and its Unix common list (Noto Sans, DejaVu,
+FreeSans, the mono faces, Noto Sans Symbols/Symbols2, Noto Color Emoji)
+lacks them. It then tried every face of the database in order, each one
+loaded through `FontSystem::get_font`: the file mapped and a shaper kept in
+cosmic-text's font cache for the life of the process. One project blurb
+with Chinese punctuation on Studio's GPUI Universe page mapped 162 font
+files (22–25 MiB resident) before Noto Sans Mongolian, which carries the
+marks, ended the walk.
+
+The text system's `FontSystem` now uses `MandaraFallback`: cosmic-text's
+`PlatformFallback`, with the CJK families appended to the common list (the
+locale's Noto Sans CJK region first, then the other regions, Source Han
+Sans, WenQuanYi and Droid Sans Fallback). Script fallbacks and the forbidden
+list are cosmic-text's own, and the walk over the whole database still runs
+for a character no listed family draws. `unicode-script` is a direct
+dependency for the `Script` type of the `Fallback` trait (the version
+cosmic-text already uses). `CosmicTextSystem::mapped_font_files` counts the
+distinct font files the text system has mapped.
+
+`mandara-ui`'s `cjk_punctuation_alone_maps_a_handful_of_font_files` lays out
+each mark alone in Inter: a Noto Sans CJK face draws it, and at most ten
+more files get mapped (it failed with the platform fallback: Noto Sans
+Mongolian drew `、`).
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid

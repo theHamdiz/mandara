@@ -446,6 +446,35 @@ Studio → Plugins without losing a setting.
   through every card, scrolling each one into view, and a card keeps its
   focus while you scroll away. The project cards in Studio → Universe
   work the same way, and Tab now reaches their buttons too. (#341)
+- **A lighter shell and Studio.** The window switcher no longer copies
+  every window preview each time it draws. Leaving Studio → Compositor,
+  hiding Studio or switching the Compositor plugin off now lets go of the
+  window list, outputs, drop-in preview and Config doctor reports at once;
+  coming back shows the same tab and tag. Studio → GPUI Universe hands
+  back its pictures, catalog and their storage the moment you leave, and
+  its picture cache on disk now keeps at most 384 MiB, room for the whole
+  catalog, dropping the pictures used longest ago. Fonts load only the weights and styles on
+  screen instead of every face of a family, so fewer font files are read
+  into memory. The main menu draws its wallpaper and cover from small
+  copies made at the size shown, and lets go of them when it closes,
+  instead of keeping the full-size pictures; and Wallpaper depth builds
+  its cut-out without a second screen-sized copy of your wallpaper. Tray
+  icons, the media player's app icon and Resources' top apps are decoded
+  at the size they're drawn. Chinese and Japanese punctuation (、，。) now
+  comes straight from your CJK font: before, finding a font for it read
+  more than 150 font files into memory, where now about ten are opened.
+  Notification app icons are drawn from a copy at their size instead of
+  one twice the icon's own canvas, and a plugin picture that changes,
+  such as an album cover, lets go of the one it replaced, as does a
+  window that closes, such as a floating panel docked again. A custom
+  keyboard layout label is worked out once per layout, in the
+  background, instead of reading the system's list of layouts into the
+  shell for good; the Sound panel stops copying its app rows on every
+  frame; a dock stack's photo previews decode three at a time and stay
+  gone once the stack closes; and Studio lets go of the system font list
+  once it has drawn your avatar presets. Studio also hands memory freed
+  after you leave a page back to the system on the shell's schedule, so
+  GPUI Universe leaves about 1 MiB behind instead of about 4. (#323)
 
 ### Fixed
 

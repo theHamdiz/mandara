@@ -28,6 +28,18 @@ const MAX_PROJECT_BYTES: u64 = 64 * 1024;
 /// PNGs a little over 4 MiB; decoding stays bounded by the picture's
 /// pixel count (`plugin_art::bytes_thumb`), not by this.
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
+/// The picture cache on disk (GPUI Universe banners and icons,
+/// contributors' avatars) stays within this many bytes and files: the
+/// pictures used longest ago go first. Room for the whole catalog about
+/// twice over (it held 759 pictures in 193 MiB in December 2026): an LRU
+/// cache smaller than one scroll through the page would drop the first
+/// screens' pictures for the later ones and download them again on every
+/// visit.
+const ART_CACHE_MAX_BYTES: u64 = 384 * 1024 * 1024;
+const ART_CACHE_MAX_FILES: usize = 1_500;
+/// New pictures written between two prunes of the cache (each one reads
+/// the whole folder); the first download of a run prunes.
+const PRUNE_EVERY_WRITES: usize = 16;
 /// Redirects an image download may follow, each checked as https.
 const MAX_IMAGE_REDIRECTS: usize = 5;
 /// JSON response ceiling.
@@ -137,14 +149,65 @@ pub fn image_bytes(url: &str) -> Result<Vec<u8>, String> {
         && !bytes.is_empty()
         && bytes.len() as u64 <= MAX_IMAGE_BYTES
     {
+        // Used now: the last to go when the cache is over its limits.
+        if let Ok(file) = std::fs::File::open(&path) {
+            let _ = file.set_modified(SystemTime::now());
+        }
         return Ok(bytes);
     }
     let bytes = get_image(url, MAX_IMAGE_BYTES)?;
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
+        static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        if std::fs::write(&path, &bytes).is_ok() && prune_due(WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+            prune_art_cache(parent, ART_CACHE_MAX_BYTES, ART_CACHE_MAX_FILES);
+        }
     }
-    let _ = std::fs::write(&path, &bytes);
     Ok(bytes)
+}
+
+/// Whether the picture written after `written` others prunes the cache:
+/// the first, then every [`PRUNE_EVERY_WRITES`]th.
+fn prune_due(written: usize) -> bool {
+    written.is_multiple_of(PRUNE_EVERY_WRITES)
+}
+
+/// Deletes the pictures used longest ago from `dir` until it holds at
+/// most `max_bytes` in at most `max_files` files. Runs after every
+/// [`PRUNE_EVERY_WRITES`] new downloads (a folder of `stat`s, off the UI
+/// thread); one prune at a time.
+fn prune_art_cache(dir: &Path, max_bytes: u64, max_files: usize) {
+    static PRUNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = PRUNING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let files = entries.filter_map(|entry| {
+        let entry = entry.ok()?;
+        let meta = entry.metadata().ok()?;
+        meta.is_file().then(|| (entry.path(), meta.len(), meta.modified().unwrap_or(UNIX_EPOCH)))
+    });
+    for path in over_limits(files.collect(), max_bytes, max_files) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The files to delete so the rest fit `max_bytes` and `max_files`: the
+/// most recently used are kept, the others go oldest first.
+fn over_limits(mut files: Vec<(PathBuf, u64, SystemTime)>, max_bytes: u64, max_files: usize) -> Vec<PathBuf> {
+    files.sort_unstable_by_key(|file| std::cmp::Reverse(file.2));
+    let mut kept_bytes = 0u64;
+    let mut kept = 0usize;
+    files
+        .into_iter()
+        .filter_map(|(path, len, _)| {
+            if kept < max_files && kept_bytes.saturating_add(len) <= max_bytes {
+                kept += 1;
+                kept_bytes += len;
+                None
+            } else {
+                Some(path)
+            }
+        })
+        .collect()
 }
 
 /// Keeps human contributors and drops automation accounts.
@@ -533,6 +596,60 @@ fn write_cache<T: Serialize>(path: &Path, items: &T) {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn the_picture_cache_keeps_the_newest_within_its_limits() {
+        let at = |secs: u64| UNIX_EPOCH + Duration::from_secs(secs);
+        let files = vec![
+            (PathBuf::from("old"), 30, at(1)),
+            (PathBuf::from("new"), 30, at(9)),
+            (PathBuf::from("mid"), 30, at(5)),
+            (PathBuf::from("huge"), 100, at(7)),
+        ];
+        // By bytes: the newest that fit stay; one too big to fit goes even
+        // though it is newer than some that stay.
+        let mut gone = over_limits(files.clone(), 70, 10);
+        gone.sort();
+        assert_eq!(gone, vec![PathBuf::from("huge"), PathBuf::from("old")]);
+        // By count: only the two used last stay.
+        let mut gone = over_limits(files.clone(), 1_000, 2);
+        gone.sort();
+        assert_eq!(gone, vec![PathBuf::from("mid"), PathBuf::from("old")]);
+        assert!(over_limits(files, 1_000, 10).is_empty(), "within both limits nothing goes");
+    }
+
+    /// The whole catalog's pictures fit, so scrolling the page never evicts
+    /// the first screens' pictures to make room for the later ones.
+    #[test]
+    fn the_picture_cache_holds_the_whole_catalog() {
+        let at = |secs: u64| UNIX_EPOCH + Duration::from_secs(secs);
+        // The catalog in December 2026: 759 pictures, 193 MiB.
+        let files: Vec<_> = (0..759u64).map(|i| (PathBuf::from(i.to_string()), 267 * 1024, at(i))).collect();
+        assert!(over_limits(files, ART_CACHE_MAX_BYTES, ART_CACHE_MAX_FILES).is_empty());
+        // Pruned once per batch of downloads, starting with the first.
+        assert!(prune_due(0));
+        assert!((1..PRUNE_EVERY_WRITES).all(|n| !prune_due(n)));
+        assert!(prune_due(PRUNE_EVERY_WRITES));
+    }
+
+    #[test]
+    fn pruning_the_picture_cache_deletes_the_least_recently_used_files() {
+        let dir = std::env::temp_dir().join(format!("mandara-art-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (n, name) in ["a", "b", "c"].iter().enumerate() {
+            let path = dir.join(name);
+            std::fs::write(&path, [0u8; 10]).unwrap();
+            std::fs::File::open(&path).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(100 + n as u64)).unwrap();
+        }
+        // "a" was used again just now: it outlives "b".
+        std::fs::File::open(dir.join("a")).unwrap().set_modified(SystemTime::now()).unwrap();
+        prune_art_cache(&dir, 20, 10);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        left.sort();
+        assert_eq!(left, vec!["a".to_string(), "c".to_string()]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn bots_are_removed_and_people_stay_sorted() {

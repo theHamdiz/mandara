@@ -163,7 +163,7 @@ fn apply_settings(cx: &mut App) {
         let Some(d) = discovered(&id) else { continue };
         let current = settings_for(&d, cx);
         let instance = Rc::as_ptr(&shared) as usize;
-        FOLLOWED.with(|f| f.borrow_mut().insert(id.clone(), (snapshot.clone(), instance)));
+        FOLLOWED.with(|f| f.borrow_mut().insert(id.clone(), (std::sync::Arc::downgrade(&snapshot), instance)));
         let mut pushed = false;
         if let Some(p) = shared.borrow_mut().as_mut()
             && p.settings() != &current
@@ -187,8 +187,9 @@ pub(crate) fn loaded(id: &str) -> Option<Shared> {
     LOADED.with(|l| l.borrow().get(id).cloned())
 }
 
-/// The registered plugin `id`.
-pub(crate) fn discovered(id: &str) -> Option<Discovered> {
+/// The registered plugin `id` (shared: renders and launcher queries look
+/// it up, and its manifest is not copied for that).
+pub(crate) fn discovered(id: &str) -> Option<Rc<Discovered>> {
     DISCOVERED.with(|m| m.borrow().get(id).cloned())
 }
 
@@ -342,14 +343,21 @@ pub(crate) fn send_event(id: &str, plugin: &Shared, event: &PluginEvent, activat
     views_of(id).notify(cx);
 }
 
-/// The event sink for an extension view of plugin `d`: its events come
+/// The event sink for an extension view of plugin `id`: its events come
 /// from the view's own input handlers (clicks, keys, typing), the
-/// person's gesture.
-pub(crate) fn sink_for(d: &Discovered) -> plugin_view::Sink {
-    let declared = d.clone();
+/// person's gesture. It holds the id alone: a sink is made on every
+/// render, and copying the plugin's whole manifest into each one cost a
+/// dozen allocations per frame.
+pub(crate) fn sink_for(id: Rc<str>) -> plugin_view::Sink {
     Rc::new(move |event, _window, cx| {
-        let plugin = instance(&declared, cx);
-        send_event(&declared.id, &plugin, &event, Activation::User, cx);
+        let plugin = match loaded(&id) {
+            Some(plugin) => plugin,
+            None => match discovered(&id) {
+                Some(d) => instance(&d, cx),
+                None => return,
+            },
+        };
+        send_event(&id, &plugin, &event, Activation::User, cx);
     })
 }
 
@@ -382,8 +390,7 @@ fn activation() -> Activation {
 
 /// Resolves plugin `id`'s image handles: only ones its live instance
 /// issued and whose origin is still granted.
-pub(crate) fn images_for(id: &str) -> plugin_view::Images {
-    let id = id.to_string();
+pub(crate) fn images_for(id: Rc<str>) -> plugin_view::Images {
     Rc::new(move |handle, _cx| {
         let plugin = loaded(&id)?;
         let guard = plugin.borrow();
@@ -593,10 +600,11 @@ fn stopped(plugin: &Shared, palette: &MandaraPalette) -> AnyElement {
 }
 
 thread_local! {
-    /// The config snapshot (its address) each plugin's settings and grants
-    /// were last read from, with the instance (held, so a new snapshot can
-    /// never reuse the address of the one remembered).
-    static FOLLOWED: RefCell<HashMap<String, (std::sync::Arc<mandara_config::ShellConfig>, usize)>> = RefCell::new(HashMap::new());
+    /// The config snapshot each plugin's settings and grants were last read
+    /// from, with the instance. Weak: it keeps the snapshot's allocation (so
+    /// a new snapshot can never reuse its address) but not the settings,
+    /// which a plugin no longer drawn kept alive after every reload.
+    static FOLLOWED: RefCell<HashMap<String, (std::sync::Weak<mandara_config::ShellConfig>, usize)>> = RefCell::new(HashMap::new());
 }
 
 /// Keeps a loaded plugin's settings and grants in step with the config:
@@ -607,10 +615,10 @@ fn follow_config(declared: &Discovered, plugin: &Shared, cx: &mut App) {
     let snapshot = config(cx).read(cx).snapshot();
     // Keyed by instance too: a reloaded plugin reads the config afresh.
     let instance = Rc::as_ptr(plugin) as usize;
-    let previous = FOLLOWED.with(|f| f.borrow_mut().insert(declared.id.clone(), (snapshot.clone(), instance)));
-    if previous.is_some_and(|(seen, seen_instance)| std::sync::Arc::ptr_eq(&seen, &snapshot) && seen_instance == instance) {
+    if follows(&declared.id, &snapshot, instance) {
         return;
     }
+    FOLLOWED.with(|f| f.borrow_mut().insert(declared.id.clone(), (std::sync::Arc::downgrade(&snapshot), instance)));
     let current = settings_for(declared, cx);
     let access = access_for(declared, cx);
     if let Some(p) = plugin.borrow_mut().as_mut() {
@@ -619,6 +627,12 @@ fn follow_config(declared: &Discovered, plugin: &Shared, cx: &mut App) {
         }
         p.set_access(access);
     }
+}
+
+/// Whether plugin `id`'s `instance` last read `snapshot` (a map hit and a
+/// pointer compare: no allocation on a render that changes nothing).
+fn follows(id: &str, snapshot: &std::sync::Arc<mandara_config::ShellConfig>, instance: usize) -> bool {
+    FOLLOWED.with(|f| f.borrow().get(id).is_some_and(|(seen, seen_instance)| std::ptr::eq(seen.as_ptr(), std::sync::Arc::as_ptr(snapshot)) && *seen_instance == instance))
 }
 
 /// A notice drawn where a plugin's view was refused (too large, …).
@@ -650,7 +664,8 @@ fn refresh_on(surface: SurfaceKind, every: Duration) -> Duration {
 
 /// The frame an extension view of `d` draws in.
 fn frame_for(d: &Discovered, context: RenderContext, key: String, cx: &App) -> Frame {
-    Frame { key: key.into(), context, sink: sink_for(d), images: images_for(&d.id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
+    let id: Rc<str> = Rc::from(d.id.as_str());
+    Frame { key: key.into(), context, sink: sink_for(id.clone()), images: images_for(id), emoji: cx.try_global::<crate::fonts::Fonts>().and_then(|f| f.emoji.clone()) }
 }
 
 /// Plugin `d`'s view for `context`, drawn; `None` when it has none there.
@@ -757,7 +772,7 @@ fn register_one(r: &mut PluginRegistry, d: Discovered) {
         support: d.support.clone(),
         settings: d.settings.clone(),
     };
-    DISCOVERED.with(|m| m.borrow_mut().insert(d.id.clone(), d.clone()));
+    DISCOVERED.with(|m| m.borrow_mut().insert(d.id.clone(), Rc::new(d.clone())));
     plugins_changed();
     let widgets = d.widgets.clone();
     let plugin_id = d.id.clone();
@@ -804,7 +819,7 @@ fn register_one(r: &mut PluginRegistry, d: Discovered) {
 thread_local! {
     /// Every registered third-party plugin, by id (the card host finds a
     /// plugin's desktop widget here).
-    static DISCOVERED: RefCell<HashMap<String, Discovered>> = RefCell::new(HashMap::new());
+    static DISCOVERED: RefCell<HashMap<String, Rc<Discovered>>> = RefCell::new(HashMap::new());
 }
 
 /// Inner padding of a plugin's desktop widget card.
@@ -964,7 +979,7 @@ pub fn studio_pages(cx: &App) -> Rc<[StudioPage]> {
     let mut enabled: Vec<String> = Vec::new();
     let mut pages: Vec<StudioPage> = DISCOVERED.with(|m| {
         let m = m.borrow();
-        let mut on: Vec<&Discovered> = m.values().filter(|d| !d.studio_pages.is_empty() && registry.is_enabled(&d.id, &cfg.plugins)).collect();
+        let mut on: Vec<&Discovered> = m.values().filter(|d| !d.studio_pages.is_empty() && registry.is_enabled(&d.id, &cfg.plugins)).map(|d| &**d).collect();
         on.sort_by(|a, b| a.id.cmp(&b.id));
         let mut out = Vec::new();
         for d in on {
@@ -1131,7 +1146,7 @@ fn query_provider(p: &PluginProvider, query: &str, limit: usize, cx: &App) -> Ve
             q.push(p.plugin.clone());
         }
     });
-    let images = images_for(&p.plugin);
+    let images = images_for(Rc::from(p.plugin.as_str()));
     // Every result says which plugin it comes from, so none can pass for an
     // app or a Mandara action.
     let from = cx.global::<PluginRegistry>().get(&p.plugin).map(|f| f.manifest.display_name()).unwrap_or_else(|| d.name.clone());
@@ -1430,6 +1445,22 @@ mod tests {
         assert_eq!(super::clamp_plugin_refresh_ms(10, false), Some(super::REFRESH_MIN_MOTION_MS));
         assert_eq!(super::plugin_refresh_floor(true), super::MIN_REFRESH_MS);
         assert_eq!(super::plugin_refresh_floor(false), super::REFRESH_MIN_MOTION_MS);
+    }
+
+    /// A followed config is remembered weakly: the plugin re-reads a new
+    /// snapshot, and an old one is freed although the plugin isn't drawn.
+    #[test]
+    fn followed_configs_are_not_kept_alive() {
+        let first = std::sync::Arc::new(mandara_config::ShellConfig::default());
+        super::FOLLOWED.with(|f| f.borrow_mut().insert("demo".into(), (std::sync::Arc::downgrade(&first), 7)));
+        assert!(super::follows("demo", &first, 7));
+        assert!(!super::follows("demo", &first, 8), "a reloaded instance reads the config afresh");
+        assert_eq!(std::sync::Arc::strong_count(&first), 1, "no strong reference held");
+        let second = std::sync::Arc::new(mandara_config::ShellConfig::default());
+        assert!(!super::follows("demo", &second, 7), "a new snapshot is read");
+        drop(first);
+        assert!(!super::follows("demo", &second, 7));
+        super::FOLLOWED.with(|f| f.borrow_mut().remove("demo"));
     }
 
     /// A plugin's page or tab in Studio redraws the whole Studio window on

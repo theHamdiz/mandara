@@ -685,9 +685,11 @@ struct DayLabels {
 /// units / language / config change — the scene re-renders its view at
 /// 30 fps, which must not re-format (or re-parse dates) every frame.
 struct Labels {
-    key: (i64, *const ShellConfig, Lang),
-    /// Keeps the keyed config alive so its address can't be reused.
-    _config: Arc<ShellConfig>,
+    key: (i64, Lang),
+    /// The config the labels were formatted for. Weak: it holds the
+    /// allocation (so its address is never reused) but not the settings,
+    /// which a hidden view kept alive after every reload.
+    config: std::sync::Weak<ShellConfig>,
     animate: bool,
     place: SharedString,
     temp: SharedString,
@@ -704,15 +706,15 @@ type SharedLabels = Rc<RefCell<Option<Labels>>>;
 
 /// The labels for `w` under `cfg`, rebuilt only when either changed.
 fn labels<'a>(cache: &'a mut Option<Labels>, w: &Weather, cfg: &Arc<ShellConfig>) -> &'a Labels {
-    let key = (w.fetched_at, Arc::as_ptr(cfg), mandara_i18n::language());
-    if cache.as_ref().is_none_or(|l| l.key != key) {
+    let key = (w.fetched_at, mandara_i18n::language());
+    if cache.as_ref().is_none_or(|l| l.key != key || !std::ptr::eq(l.config.as_ptr(), Arc::as_ptr(cfg))) {
         *cache = Some(build_labels(key, w, cfg));
     }
     cache.get_or_insert_with(|| build_labels(key, w, cfg))
 }
 
 /// Format one bounded forecast for the current units, language and weather snapshot.
-fn build_labels(key: (i64, *const ShellConfig, Lang), w: &Weather, cfg: &Arc<ShellConfig>) -> Labels {
+fn build_labels(key: (i64, Lang), w: &Weather, cfg: &Arc<ShellConfig>) -> Labels {
     let units = cfg.units();
     let hours = w
         .hours
@@ -733,7 +735,7 @@ fn build_labels(key: (i64, *const ShellConfig, Lang), w: &Weather, cfg: &Arc<She
         .collect();
     Labels {
         key,
-        _config: cfg.clone(),
+        config: Arc::downgrade(cfg),
         animate: !cfg.motion.reduced(mandara_core::spring::system_reduced_motion()) && cfg.plugins.setting(ID, "animate", true),
         place: location_name(cfg).into(),
         temp: deg(units, w.temp),
@@ -1052,6 +1054,35 @@ mod tests {
     #[test]
     fn the_configs_weather_plugin_is_this_one() {
         assert_eq!(ID, mandara_config::WEATHER_PLUGIN);
+    }
+
+    #[test]
+    fn labels_follow_the_config_without_keeping_it_alive() {
+        let w = Weather {
+            temp: 20.0,
+            feels_like: 19.0,
+            humidity: 40,
+            wind: 10.0,
+            condition: Condition::default(),
+            is_day: true,
+            sunrise: "06:00".into(),
+            sunset: "18:00".into(),
+            hours: Vec::new(),
+            days: Vec::new(),
+            fetched_at: 1,
+            timezone: String::new(),
+        };
+        let mut cache = None;
+        let first = Arc::new(ShellConfig::default());
+        let place = labels(&mut cache, &w, &first).place.clone();
+        assert_eq!(Arc::strong_count(&first), 1, "the cache holds no strong reference");
+        drop(first);
+        let mut renamed = ShellConfig::default();
+        renamed.location.name = "Alexandria".into();
+        let second = Arc::new(renamed);
+        let rebuilt = labels(&mut cache, &w, &second).place.clone();
+        assert_ne!(place, rebuilt, "a reloaded config rebuilds the labels");
+        assert_eq!(rebuilt.as_ref(), "Alexandria");
     }
 
     #[test]

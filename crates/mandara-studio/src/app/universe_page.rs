@@ -121,10 +121,17 @@ thread_local! {
     static UNIVERSE_VIEW: RefCell<Option<WeakEntity<StudioView>>> = const { RefCell::new(None) };
 }
 
-/// Drops decoded pictures when the page is left.
+/// Drops the decoded pictures (their GPU textures too) and the cache's
+/// storage when the page is left, then hands the freed heap back.
 pub(super) fn release(cx: &mut App) {
-    for image in ART.with(|art| art.borrow_mut().clear()) {
+    let freed = ART.with(|art| art.borrow_mut().clear());
+    let any = !freed.is_empty();
+    for image in freed {
         cx.drop_image(image, None);
+    }
+    UNIVERSE_VIEW.with(|view| view.borrow_mut().take());
+    if any {
+        mandara_services::memory::request_trim();
     }
 }
 
@@ -200,21 +207,11 @@ pub(super) fn matches(
 }
 
 impl Universe {
-    /// The page was left: the catalog goes (late results are rejected by
-    /// generation) with the cards' focus handles. The category stays.
+    /// The visit is over: everything goes with its storage, the cards'
+    /// focus handles included (late results are rejected by generation).
     pub(super) fn leave(&mut self) {
-        self.started = false;
-        self.loading = false;
-        self.generation = self.generation.wrapping_add(1);
-        self.projects.clear();
-        self.hay.clear();
-        self.categories.clear();
-        self.grid_top.set(None);
-        self.grid_focus = grid::GridFocus::default();
-        self.error = None;
-        self.query.clear();
-        self.search = None;
-        self.with_picture = true;
+        let generation = self.generation.wrapping_add(1);
+        *self = Universe { generation, ..Universe::default() };
     }
 }
 
@@ -227,11 +224,7 @@ impl StudioView {
         if !self.universe.started && self.universe.projects.is_empty() {
             return;
         }
-        let generation = self.universe.generation.wrapping_add(1);
-        self.universe = Universe {
-            generation,
-            ..Universe::default()
-        };
+        self.universe.leave();
         cx.defer(release);
     }
 
@@ -909,7 +902,7 @@ mod tests {
         universe.leave();
         assert!(universe.projects.is_empty() && !universe.started);
         assert_eq!(universe.grid_focus.gained(Some((3, 0))), Some(3), "a fresh focus state, nothing kept from the visit");
-        assert_eq!(universe.category, "Apps");
+        assert!(universe.category.is_empty());
     }
 
     fn sample() -> UniverseProject {

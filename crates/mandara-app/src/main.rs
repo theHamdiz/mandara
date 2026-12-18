@@ -779,6 +779,10 @@ fn run_studio(section: Option<String>) -> Result<()> {
 
     let store = ConfigStore::open_default().context("opening config")?;
     let watcher = store.watch(CONFIG_WATCH_DEBOUNCE).context("watching config")?;
+    // Studio hands heavy pages back when you leave them, and some of that
+    // memory is freed after the page's own trim ran: the periodic check
+    // returns it too, as it does for the shell.
+    alloc::start_upkeep();
     let shell_sock = paths::ipc_socket();
     // Whether the shell answers decides who saves the config. Asked off the
     // startup path (a hung shell would otherwise hold the window back for the
