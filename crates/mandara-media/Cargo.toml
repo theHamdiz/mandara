@@ -10,6 +10,7 @@ authors.workspace = true
 rav1d.workspace = true
 image.workspace = true
 libc.workspace = true
+dirs.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

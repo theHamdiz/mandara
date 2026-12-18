@@ -699,6 +699,39 @@ items carry a badge), set it with `mandara msg wallpaper set clip.webm`, or
 let `wallpaper random` and the slideshow choose it. It loops seamlessly
 behind the clock and the desktop widgets.
 
+**Other videos are converted once.** Mandara decodes AV1 only (in pure
+Rust, nothing else linked). Choose an MP4, MOV or M4V, or a WebM / MKV in
+another codec (VP9, VP8, H.264, HEVC), and the shell converts it to an AV1
+WebM in the background with your system's `ffmpeg`:
+
+- Your current wallpaper stays until the copy is ready. A notification says
+  the conversion started and when it's done; the picker shows its progress,
+  and `mandara msg wallpaper current` reports it under `converting`.
+- The copy keeps the picture only (no sound), at most 2560 × 1440 and
+  60 fps, and goes to `~/.cache/mandara/videos/`. It is named after the
+  source's path, size and modification time, so an edited clip is converted
+  again. The folder keeps at most 2 GiB: the copies played longest ago go
+  first, never one a display, a variant or the slideshow playlist uses. A
+  copy left damaged (a crash or a full disk) is removed and made again.
+- One conversion runs at a time, at low priority. Choosing another
+  wallpaper cancels it and removes the partial file.
+- `ffmpeg` needs an AV1 encoder: SVT-AV1 (`libsvtav1`, preferred), libaom
+  (`libaom-av1`) or rav1e (`librav1e`). Most distributions' `ffmpeg`
+  packages include one. `mandara install` offers `ffmpeg` as an optional
+  package.
+- Without `ffmpeg`, or without an AV1 encoder, the clip is refused and the
+  notification (or `wallpaper set`'s error) says what to install. You can
+  also convert a clip yourself:
+
+  ```sh
+  ffmpeg -i clip.mp4 -vf "scale=-2:'min(1440,ih)'" -c:v libsvtav1 -crf 34 -an clip.webm
+  ```
+
+Until it is converted, a clip is listed in the picker (its thumbnail comes
+from `ffmpeg`), but `wallpaper random` and the slideshow skip it. A
+wallpaper the desktop can't show at all (a missing or damaged file) is no
+longer a silent grey desktop: a notification says why, once per session.
+
 - **One decoder per clip.** Every display showing the same clip shares one
   decode thread (pure-Rust rav1d); each display converts the decoded
   picture straight into its own wallpaper buffer at the clip's resolution,

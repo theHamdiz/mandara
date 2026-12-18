@@ -4340,6 +4340,7 @@ dependencies = [
 name = "mandara-media"
 version = "0.2.21"
 dependencies = [
+ "dirs",
  "image",
  "libc",
  "mandara-services",

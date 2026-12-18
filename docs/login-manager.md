@@ -713,8 +713,9 @@ only read system folders; the demo also reads
 shuffled) with crossfades; a single clip loops seamlessly.
 
 **Format:** AV1 video in WebM / MKV (`.webm`, `.mkv`) or IVF (`.ivf`), 8- or
-10-bit 4:2:0. Audio is ignored (strip it). H.264/HEVC/VP9 are not supported —
-convert them:
+10-bit 4:2:0. Audio is ignored (strip it). H.264/HEVC/VP9 are not supported
+here — the desktop wallpaper converts those for you, but the greeter reads
+these folders as they are, so convert them first:
 
 ```sh
 ffmpeg -i in.mp4 -c:v libsvtav1 -crf 35 -preset 6 -an out.webm
