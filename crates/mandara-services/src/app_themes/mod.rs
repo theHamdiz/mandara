@@ -2,6 +2,7 @@
 
 pub mod apply;
 pub mod approval;
+pub mod bundle;
 pub mod catalog;
 mod compat;
 mod compositor;

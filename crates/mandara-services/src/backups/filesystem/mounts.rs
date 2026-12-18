@@ -37,8 +37,8 @@ pub(super) fn parse(text: &str) -> Result<Vec<Mount>> {
         let id = fields.next().context(t("The filesystem mount table is invalid or too large."))?.parse()?;
         let _parent = fields.next().context(t("The filesystem mount table is invalid or too large."))?;
         let device = fields.next().context(t("The filesystem mount table is invalid or too large."))?.to_owned();
-        let root = PathBuf::from(crate::boot::detect::unescape_mount(fields.next().context(t("The filesystem mount table is invalid or too large."))?));
-        let target = PathBuf::from(crate::boot::detect::unescape_mount(fields.next().context(t("The filesystem mount table is invalid or too large."))?));
+        let root = PathBuf::from(crate::mountinfo::unescape(fields.next().context(t("The filesystem mount table is invalid or too large."))?));
+        let target = PathBuf::from(crate::mountinfo::unescape(fields.next().context(t("The filesystem mount table is invalid or too large."))?));
         let options = fields.next().context(t("The filesystem mount table is invalid or too large."))?;
         let mut trailing = right.split(' ').filter(|field| !field.is_empty());
         let filesystem = trailing.next().context(t("The filesystem mount table is invalid or too large."))?.to_owned();

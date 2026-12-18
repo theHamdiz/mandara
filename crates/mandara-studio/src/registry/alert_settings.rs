@@ -230,7 +230,17 @@ pub fn entries() -> Vec<Setting> {
             "/notifications/dnd_screen_share",
             tk("While sharing the screen"),
             tk(
-                "Quiet while an app shares or records your screen (screen-cast portal and Mandara's recorder)",
+                "Quiet while your screen is shared or recorded: by Mandara's recorder, or through the screen-cast portal while something watches it (Privacy center, Presentation mode or “Watch for screen sharing”). Applies to shares that start after it's on and the shell is running",
+            ),
+            Toggle,
+        ),
+        s(
+            Notifications,
+            DND,
+            "/notifications/dnd_watch_screen_share",
+            tk("Watch for screen sharing"),
+            tk(
+                "Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched",
             ),
             Toggle,
         ),
@@ -623,7 +633,7 @@ pub fn entries() -> Vec<Setting> {
             "/privacy/screen_share",
             tk("Screen sharing"),
             tk(
-                "Screen casts through the desktop portal (tools that capture directly can't be seen)",
+                "Screen casts through the desktop portal (tools that capture directly can't be seen). Applies to shares that start after it's on and the shell is running",
             ),
             Toggle,
         ),
@@ -835,6 +845,24 @@ pub fn joined_locked(cfg: &ShellConfig) -> Option<&'static str> {
 mod tests {
     use super::*;
     use mandara_config::ShellConfig;
+
+    /// Both switches show exactly what is saved: "While sharing the
+    /// screen" on by default (and as older builds saved it), "Watch for
+    /// screen sharing" off until switched on.
+    #[test]
+    fn screen_share_switches_show_their_saved_values() {
+        let find = |path: &str| entries().into_iter().find(|s| s.path == path).expect("the toggle");
+        let (quiet, watch) = (find("/notifications/dnd_screen_share"), find("/notifications/dnd_watch_screen_share"));
+        let old = mandara_config::store::parse_text("[notifications]\ndnd_screen_share = true\n").unwrap();
+        for cfg in [ShellConfig::default(), old] {
+            assert_eq!(super::super::get(&cfg, &quiet).as_bool(), Some(true));
+            assert_eq!(super::super::get(&cfg, &watch).as_bool(), Some(false));
+            let on = super::super::set(&cfg, &watch, serde_json::Value::from(true)).unwrap();
+            assert!(on.notifications.dnd_watch_screen_share && on.notifications.dnd_screen_share);
+            let off = super::super::set(&cfg, &quiet, serde_json::Value::from(false)).unwrap();
+            assert!(!off.notifications.dnd_screen_share, "one click switches it off");
+        }
+    }
 
     #[test]
     fn alert_settings_round_trip_and_choices_are_valid() {

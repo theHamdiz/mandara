@@ -409,14 +409,15 @@ pub const RIPPLE_ALPHA: f32 = 0.6;
 /// Wiggle: side-to-side swings per second and their reach (icon sizes).
 pub const WIGGLE_HZ: f32 = 6.0;
 pub const WIGGLE_FRAC: f32 = 0.09;
-/// Minimize feedback: how long the longest style plays, and how deep a
-/// Dip squashes.
-pub const MINIMIZE_S: f32 = PULSE_S;
+/// Minimize feedback: how long the longest style plays (a brisk answer,
+/// over by the time the window has gone), and how deep a Dip squashes.
+pub const MINIMIZE_S: f32 = 0.27;
 pub const DIP_AMP: f32 = 0.3;
 /// A Dip's first squash lasts this long and its rebound decays at this
-/// rate; it ends after three half-swings, exactly at rest.
-const DIP_HALF_S: f32 = 0.22;
-const DIP_DECAY: f32 = 5.0;
+/// rate (the same shape at any length: `DIP_DECAY × DIP_HALF_S` is fixed);
+/// it ends after three half-swings, exactly at rest, with [`MINIMIZE_S`].
+const DIP_HALF_S: f32 = MINIMIZE_S / 3.0;
+const DIP_DECAY: f32 = 1.1 / DIP_HALF_S;
 /// A Scale reveal starts this much smaller than the resting dock, and
 /// may overshoot its rest by this share.
 pub const REVEAL_SCALE_DEPTH: f32 = 0.35;
@@ -507,7 +508,7 @@ pub fn attention_nudge(style: AttentionFeedback, t: f32) -> Nudge {
 
 /// The app icon's answer `t` seconds after one of its windows minimized:
 /// a Dip squashes into the dock and springs back past its size once, a
-/// Pulse swells once.
+/// Pulse swells once (its launch swell, played in [`MINIMIZE_S`]).
 pub fn minimize_nudge(style: MinimizeFeedback, t: f32) -> Nudge {
     if !(0.0..MINIMIZE_S).contains(&t) {
         return Nudge::REST;
@@ -517,7 +518,7 @@ pub fn minimize_nudge(style: MinimizeFeedback, t: f32) -> Nudge {
             let wave = (std::f32::consts::PI * t / DIP_HALF_S).sin();
             Nudge { grow: -DIP_AMP * (-DIP_DECAY * t).exp() * wave, ..Nudge::REST }
         }
-        MinimizeFeedback::Pulse => Nudge { grow: pulse(t), ..Nudge::REST },
+        MinimizeFeedback::Pulse => Nudge { grow: pulse(t * PULSE_S / MINIMIZE_S), ..Nudge::REST },
         MinimizeFeedback::Dip => Nudge::REST,
         MinimizeFeedback::None => Nudge::REST,
     }
@@ -1228,7 +1229,8 @@ mod tests {
             assert_eq!(least < -DIP_AMP * 0.5, style == MinimizeFeedback::Dip, "only a Dip squashes ({style:?})");
         }
         // A Dip lands exactly at rest: no jump when it ends.
-        assert!(minimize_nudge(MinimizeFeedback::Dip, 3.0 * 0.22 - 1e-4).grow.abs() < 1e-3);
+        assert!(minimize_nudge(MinimizeFeedback::Dip, MINIMIZE_S - 1e-4).grow.abs() < 1e-3);
+        assert!(minimize_nudge(MinimizeFeedback::Pulse, MINIMIZE_S / 2.0).grow > PULSE_AMP * 0.99, "swells once, at full size");
         assert!(minimize_nudge(MinimizeFeedback::Pulse, MINIMIZE_S - 1e-3).grow < 1e-3);
     }
 

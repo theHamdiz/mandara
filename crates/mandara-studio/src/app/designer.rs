@@ -225,7 +225,9 @@ pub(crate) fn place_in(c: &mut ShellConfig, id: &str, from: Lane, to: Lane, inde
     }
 }
 
-/// Built-ins without a bar item.
+/// Built-ins without a bar item: their plugin has no bar view (a Studio
+/// page, commands or a surface of its own), so the shell would skip the
+/// slot.
 const NO_BAR: &[&str] = &[
     "main-menu",
     "compositor",
@@ -235,6 +237,21 @@ const NO_BAR: &[&str] = &[
     "icon-themes",
     "dock",
     "app-installer",
+    mandara_ui::plugins::boot_look::ID,
+    mandara_ui::plugins::gpui_universe::ID,
+    mandara_ui::plugins::sound_themes::ID,
+    mandara_ui::plugins::wallpaper_generator::ID,
+    mandara_ui::plugins::wallpaper_depth::ID,
+    mandara_ui::plugins::privacy_center::ID,
+    mandara_ui::plugins::window_switcher::ID,
+    mandara_ui::plugins::profiles::ID,
+    mandara_ui::plugins::performance::ID,
+    mandara_ui::plugins::maintenance::ID,
+    mandara_ui::plugins::typography::ID,
+    mandara_ui::plugins::motion::ID,
+    mandara_ui::plugins::app_templates::ID,
+    mandara_ui::plugins::date_time::ID,
+    mandara_ui::plugins::shortcuts::ID,
 ];
 
 /// Desktop-only families and service plugins have no bar view. A missing
@@ -1421,6 +1438,36 @@ mod tests {
         assert!(bar_capable("power"));
         assert!(bar_capable("processes"));
         assert!(bar_capable("third-party-example"));
+    }
+
+    /// Built-ins whose plugin has no bar view are never offered for the bar
+    /// (the shell would skip the slot): Profiles & backups and the other
+    /// page- and surface-only plugins.
+    #[test]
+    fn plugins_without_a_bar_view_are_not_offered_for_the_bar() {
+        for id in [
+            "profiles",
+            "privacy-center",
+            "window-switcher",
+            "boot-look",
+            "gpui-universe",
+            "sound-themes",
+            "wallpaper-generator",
+            "wallpaper-depth",
+            "performance",
+            "maintenance",
+            "typography",
+            "motion",
+            "app-templates",
+            "date-time",
+            "shortcuts",
+        ] {
+            assert!(!bar_capable(id), "{id}");
+            let mut c = bar();
+            let before = c.clone();
+            place_in(&mut c, id, Lane::Tray, Lane::Right, None);
+            assert_eq!(c, before, "{id}");
+        }
     }
 
     #[test]

@@ -43,11 +43,12 @@ use mandara_ui::icons::icon;
 use mandara_ui::plugins::lifecycle::Action;
 use mandara_ui::plugins::wallpaper_generator::{self as wg, model, schedule};
 use mandara_ui::style::ClipRounded as _;
-use mandara_wallgen::{PaletteSpec, ParamSpec, Recipe, Style};
+use mandara_wallgen_model::{PaletteSpec, ParamSpec, Recipe, Style};
 
+use super::companion_card::CompanionCard;
 use super::compositor_page::{button, chip};
 use super::themes_page::section_head;
-use super::wallgen_logic::{self as logic, Next, PreviewQueue};
+use super::wallgen_logic::{self as logic, Failures, Next, PreviewQueue, Work};
 use super::{StudioView, form, grid};
 use crate::text_field::TextField;
 use crate::tokens::*;
@@ -114,11 +115,12 @@ struct Gen {
     /// Rendered pictures by [`logic::key`].
     images: HashMap<u64, Arc<RenderImage>>,
     /// The main preview: its queue, the recipe it wants, the picture on
-    /// screen (kept while the next renders) and its pixels for estimates.
+    /// screen (kept while the next renders) and the recipe it shows, whose
+    /// file sizes the companion estimates.
     queue: PreviewQueue,
     wanted: Option<(u64, Recipe)>,
     main: Option<(u64, Arc<RenderImage>)>,
-    pixels: Option<(u64, Arc<image::RgbImage>)>,
+    sampled: Option<(u64, Recipe)>,
     /// Encoded sizes of the main picture, `(key, format) → bytes`.
     samples: HashMap<(u64, WallgenFormat), u64>,
     /// Thumbnails wanted (gallery, variations), in priority order.
@@ -143,6 +145,15 @@ struct Gen {
     /// Custom palette stop editors by index.
     stop_fields: HashMap<usize, Entity<TextField>>,
     folder_field: Option<Entity<TextField>>,
+    /// The `mandara-wallgen` companion's card, and a re-render when it
+    /// changes (installed, updated).
+    companion: Option<Entity<CompanionCard>>,
+    companion_watch: Option<gpui::Subscription>,
+    /// Renders that failed: each waits for Try again ([`Failures`]).
+    failures: Failures,
+    /// Why the companion can't run (missing, …), once its card checked:
+    /// nothing is rendered until it can.
+    unusable: Option<String>,
 }
 impl gpui::Global for Gen {}
 
@@ -331,6 +342,7 @@ impl StudioView {
         }
         let dark = p.is_dark;
         let (s, r) = current(cfg, dark);
+        let companion = self.wallgen_companion(cx);
         self.wallgen_prepare(&s, &r, cfg, cx);
         let hero = self.wallgen_hero(&s, &r, cfg, p, cx);
         let styles = self.wallgen_styles(&r, p, cx);
@@ -338,7 +350,54 @@ impl StudioView {
         let params = self.wallgen_params(&r, p, cx);
         let recent = self.wallgen_recent(&s, cfg, p, cx);
         let schedule = self.wallgen_schedule(&s, p, cx);
-        div().row().flex_col().gap(px(SPACE_26_PX)).child(hero).child(styles).child(palette).child(params).child(recent).child(schedule).into_any_element()
+        // The companion's card leads while it needs attention (missing,
+        // outdated, a render failed), and closes the page once settled.
+        let g = st(cx);
+        let failed = g.unusable.clone().or_else(|| g.failures.message().map(String::from));
+        // A render that failed while the companion can run is asked again
+        // only from here.
+        let retry = (g.unusable.is_none() && failed.is_some()).then(|| {
+            pill("wallgen-retry", "refresh", t("Try again"), false, p).on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                let g = st(cx);
+                g.failures.retry();
+                g.queue = PreviewQueue::default();
+                view.wallgen_pump(cx);
+                cx.notify();
+            }))
+        });
+        let lead = failed.is_some() || !companion.read(cx).settled();
+        let card = div().row().flex_col().gap(px(SPACE_8_PX)).child(companion).children(failed.map(|e| div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_PX)).text_color(p.urgent_coral.hsla()).child(mandara_ui::bidi::paragraph(e)))).children(retry.map(|r| div().row().child(r)));
+        let (first, last) = if lead { (Some(card), None) } else { (None, Some(card)) };
+        div().row().flex_col().gap(px(SPACE_26_PX)).children(first).child(hero).child(styles).child(palette).child(params).child(recent).child(schedule).children(last).into_any_element()
+    }
+
+    /// The `mandara-wallgen` companion's card, made on first use; rendering
+    /// resumes whenever it changes.
+    fn wallgen_companion(&mut self, cx: &mut Context<Self>) -> Entity<CompanionCard> {
+        if let Some(card) = st(cx).companion.clone() {
+            return card;
+        }
+        let card = cx.new(|cx| CompanionCard::new(&mandara_services::self_update::companions::WALLGEN, t("Pictures and video loops are made by mandara-wallgen, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.").into(), cx));
+        let watch = cx.observe(&card, |_, card, cx| {
+            // Only a finished check or change counts (not its progress).
+            let Some(availability) = card.read(cx).availability() else { return };
+            let g = st(cx);
+            match availability {
+                Err(why) => g.unusable = Some(why),
+                Ok(()) => {
+                    if g.unusable.take().is_some() || g.failures.message().is_some() {
+                        // Installed or updated: everything is tried again.
+                        g.failures.retry();
+                        g.queue = PreviewQueue::default();
+                    }
+                }
+            }
+            cx.notify();
+        });
+        let g = st(cx);
+        g.companion = Some(card.clone());
+        g.companion_watch = Some(watch);
+        card
     }
 
     /// The plugin is off: a compact card to turn it on or read about it.
@@ -397,7 +456,7 @@ impl StudioView {
         // Keep only what is on screen (dragging makes a new key per step).
         let keep: HashSet<u64> = g.thumbs.iter().map(|(k, _)| *k).chain(g.main.as_ref().map(|(k, _)| *k)).collect();
         g.images.retain(|k, _| keep.contains(k));
-        g.samples.retain(|(k, _), _| *k == main_key || g.pixels.as_ref().is_some_and(|(pk, _)| pk == k));
+        g.samples.retain(|(k, _), _| *k == main_key || g.sampled.as_ref().is_some_and(|(pk, _)| pk == k));
         if !g.display_asked {
             g.display_asked = true;
             let visit = g.visit.clone();
@@ -427,25 +486,36 @@ impl StudioView {
         if self.section != crate::registry::Section::Wallpaper || !self.query.is_empty() || !super::wallpaper_page::generator_visible(cx) { return; }
         let now = Instant::now();
         let g = st(cx);
-        if g.busy {
+        if g.busy || g.unusable.is_some() {
             return;
         }
         match g.queue.poll(now) {
+            // Failed before: shown as failed until Try again, while the
+            // smaller jobs below go on.
+            Next::Render(key) if g.failures.blocks(Work::Main, key) => g.queue.abandon(key),
             Next::Render(key) => {
                 let Some((_, recipe)) = g.wanted.clone().filter(|(k, _)| *k == key) else { return;
                 };
                 g.busy = true;
                 let visit = g.visit.clone();
-                form::job(cx, move || Ok(mandara_wallgen::preview(&recipe, MAIN_W, MAIN_H)), move |view, res: Result<image::RgbImage, String>, cx| {
+                let shown = recipe.clone();
+                form::job(cx, move || mandara_services::wallgen::preview(&recipe, MAIN_W, MAIN_H), move |view, res: Result<image::RgbImage, String>, cx| {
                     if !current_visit(cx, &visit) { return; }
                     let g = st(cx);
                     g.busy = false;
-                    if let Ok(rgb) = res {
-                        let image = to_image(&rgb);
-                        g.main = Some((key, image));
-                        g.pixels = Some((key, Arc::new(rgb)));
+                    match res {
+                        Ok(rgb) => {
+                            g.main = Some((key, to_image(&rgb)));
+                            g.sampled = Some((key, shown));
+                            g.failures.succeeded(Work::Main);
+                            g.queue.done(key, Instant::now());
+                        }
+                        // The last good picture stays, marked out of date.
+                        Err(e) => {
+                            g.failures.fail(Work::Main, key, e);
+                            g.queue.abandon(key);
+                        }
                     }
-                    g.queue.done(key, Instant::now());
                     view.wallgen_pump(cx);
                 });
                 return;
@@ -469,35 +539,46 @@ impl StudioView {
         }
         let g = st(cx);
         // While the main preview waits for its debounce, smaller jobs may run.
-        if let Some((key, pixels)) = g.pixels.clone().filter(|(k, _)| Some(*k) == g.queue.shown() && !g.queue.stale()) {
+        if let Some((key, recipe)) = g.sampled.clone().filter(|(k, _)| Some(*k) == g.queue.shown() && !g.queue.stale()) {
             // Lossless is estimated from the WebP and PNG samples, not encoded.
             let missing: Vec<WallgenFormat> = WallgenFormat::ALL.into_iter().filter(|f| *f != WallgenFormat::Lossless && !g.samples.contains_key(&(key, *f))).collect();
-            if !missing.is_empty() {
+            if !missing.is_empty() && !g.failures.blocks(Work::Sizes, key) {
                 g.busy = true;
                 let visit = g.visit.clone();
                 form::job(
                     cx,
                     move || {
-                        let jpeg = mandara_wallgen::Format::Jpeg { quality: mandara_config::wallgen::defaults::JPEG_QUALITY };
-                        Ok(missing
+                        // The companion renders the same preview again and
+                        // encodes it in each format (Studio keeps no pixels).
+                        let jpeg = mandara_wallgen_model::Format::Jpeg { quality: mandara_config::wallgen::defaults::JPEG_QUALITY };
+                        let wanted: Vec<(WallgenFormat, mandara_wallgen_model::Format)> = missing
                             .into_iter()
-                            .filter_map(|f| {
+                            .map(|f| {
                                 let format = match f {
-                                    WallgenFormat::Lossless => mandara_wallgen::Format::Lossless,
-                                    WallgenFormat::Webp => mandara_wallgen::Format::WebpLossless,
-                                    WallgenFormat::Png => mandara_wallgen::Format::Png,
+                                    WallgenFormat::Lossless => mandara_wallgen_model::Format::Lossless,
+                                    WallgenFormat::Webp => mandara_wallgen_model::Format::WebpLossless,
+                                    WallgenFormat::Png => mandara_wallgen_model::Format::Png,
                                     WallgenFormat::Jpeg => jpeg,
                                 };
-                                mandara_wallgen::encode(&pixels, format).ok().map(|b| (f, b.len() as u64))
+                                (f, format)
                             })
-                            .collect::<Vec<_>>())
+                            .collect();
+                        let formats: Vec<_> = wanted.iter().map(|(_, format)| *format).collect();
+                        let sizes = mandara_services::wallgen::sizes(&recipe, MAIN_W, MAIN_H, &formats)?;
+                        Ok(wanted.into_iter().zip(sizes).filter(|((_, asked), (got, _))| asked == got).map(|((f, _), (_, bytes))| (f, bytes)).collect::<Vec<_>>())
                     },
                     move |view, res, cx| {
                         if !current_visit(cx, &visit) { return; }
                         let g = st(cx);
                         g.busy = false;
-                        for (f, bytes) in res.unwrap_or_default() {
-                            g.samples.insert((key, f), bytes);
+                        match res {
+                            Ok(sizes) => {
+                                for (f, bytes) in sizes {
+                                    g.samples.insert((key, f), bytes);
+                                }
+                                g.failures.succeeded(Work::Sizes);
+                            }
+                            Err(e) => g.failures.fail(Work::Sizes, key, e),
                         }
                         view.wallgen_pump(cx);
                     },
@@ -505,16 +586,20 @@ impl StudioView {
                 return;
             }
         }
-        let next = g.thumbs.iter().find(|(k, _)| !g.images.contains_key(k)).cloned();
+        let next = g.thumbs.iter().find(|(k, _)| !g.images.contains_key(k) && !g.failures.blocks(Work::Thumb, *k)).cloned();
         if let Some((key, recipe)) = next {
             g.busy = true;
             let visit = g.visit.clone();
-            form::job(cx, move || Ok(mandara_wallgen::preview(&recipe, THUMB_W, THUMB_H)), move |view, res: Result<image::RgbImage, String>, cx| {
+            form::job(cx, move || mandara_services::wallgen::preview(&recipe, THUMB_W, THUMB_H), move |view, res: Result<image::RgbImage, String>, cx| {
                 if !current_visit(cx, &visit) { return; }
                 let g = st(cx);
                 g.busy = false;
-                if let Ok(rgb) = res {
-                    g.images.insert(key, to_image(&rgb));
+                match res {
+                    Ok(rgb) => {
+                        g.images.insert(key, to_image(&rgb));
+                        g.failures.succeeded(Work::Thumb);
+                    }
+                    Err(e) => g.failures.fail(Work::Thumb, key, e),
                 }
                 view.wallgen_pump(cx);
             });
@@ -882,7 +967,7 @@ impl StudioView {
         // Format, with the expected size.
         let (tw, th) = model::still_resolution(s, display).size();
         let g = st(cx);
-        let sample_key = g.pixels.as_ref().map(|(k, _)| *k);
+        let sample_key = g.sampled.as_ref().map(|(k, _)| *k);
         let formats = [
             (WallgenFormat::Lossless, tk("Lossless"), tk("Smallest exact file")),
             (WallgenFormat::Png, tk("PNG"), tk("Lossless")),
@@ -1020,8 +1105,8 @@ impl StudioView {
                     })),
             )
             .child(
-                div()
-                    .id("wallgen-apply")
+                super::keyboard::key_row(super::keyboard::switch_role(div().id("wallgen-apply"), t("Set as wallpaper"), apply), p)
+                    .rounded(px(RADIUS_9_PX))
                     .row()
                     .items_center()
                     .gap(px(SPACE_10_PX))
@@ -1161,7 +1246,7 @@ impl StudioView {
                     })))
                     .child(icon_button("wallgen-result-show", "folder", tk("Show in folder"), false, p).on_click(move |_: &ClickEvent, _, _| reveal(&show_path)))
                     .child(icon_button("wallgen-result-remix", "sliders", tk("Remix: load its recipe"), false, p).on_click(move |_: &ClickEvent, _, cx| {
-                        if let Some(recipe) = mandara_wallgen::recipe_for(&remix_path) {
+                        if let Some(recipe) = mandara_wallgen_model::recipe_for(&remix_path) {
                             wg::update_settings(cx, |s| model::store_recipe(s, &recipe));
                         }
                     })),
@@ -1219,7 +1304,7 @@ impl StudioView {
                         // parameters; its own start from their defaults.
                         edit(dark, cx, move |_, r| {
                             let common: std::collections::BTreeMap<String, f32> = r.params.iter().filter(|(k, _)| {
-                                    mandara_wallgen::COMMON_PARAMS.iter().any(|s| s.key == k.as_str())
+                                    mandara_wallgen_model::COMMON_PARAMS.iter().any(|s| s.key == k.as_str())
                                 }).map(|(k, v)| (k.clone(), *v)).collect();
                             r.style = style;
                             r.params = common;
@@ -1241,7 +1326,7 @@ impl StudioView {
 
     fn wallgen_palette(&mut self, r: &Recipe, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let fonts = mandara_ui::fonts::fonts(cx);
-        let fit = grid::fit(self.page.column_w, PALETTE_GRID).balanced(mandara_wallgen::palettes().len() + 2);
+        let fit = grid::fit(self.page.column_w, PALETTE_GRID).balanced(mandara_wallgen_model::palettes().len() + 2);
         let dark = p.is_dark;
         let tile = |id: SharedString, name: String, colors: Vec<Color>, active: bool| {
             div()
@@ -1271,7 +1356,7 @@ impl StudioView {
                 })
                 .into_any_element(),
         );
-        for np in mandara_wallgen::palettes() {
+        for np in mandara_wallgen_model::palettes() {
             let active = r.palette == PaletteSpec::Named(np.id.into());
             let colors: Vec<Color> = np.colors.iter().filter_map(|h| Color::from_hex(h).ok()).collect();
             let id = np.id;
@@ -1291,7 +1376,7 @@ impl StudioView {
                     let stops = start_stops.clone();
                     edit(dark, cx, move |_, r| {
                         if !matches!(r.palette, PaletteSpec::Custom(_)) {
-                            r.palette = PaletteSpec::Custom(stops.into_iter().take(mandara_wallgen::MAX_STOPS).collect());
+                            r.palette = PaletteSpec::Custom(stops.into_iter().take(mandara_wallgen_model::MAX_STOPS).collect());
                         }
                     });
                 })
@@ -1328,7 +1413,7 @@ impl StudioView {
                             false,
                             Rc::new(move |value, _, cx| {
                                 let value = value.trim().to_string();
-                                if mandara_wallgen::parse_hex(&value).is_none() {
+                                if mandara_wallgen_model::parse_hex(&value).is_none() {
                                     return;
                                 }
                                 let value = if value.starts_with('#') { value } else { format!("#{value}") };
@@ -1358,7 +1443,7 @@ impl StudioView {
                     .bg(p.surface_container.hsla())
                     .child(div().size(px(STOP_SWATCH_PX)).rounded(px(RADIUS_8_PX)).bg(color.hsla()).border_1().border_color(p.outline.with_alpha(ALPHA_25).hsla()))
                     .child(div().w(px(STOP_FIELD_W_PX)).child(field))
-                    .when(n > mandara_wallgen::MIN_STOPS, |el| {
+                    .when(n > mandara_wallgen_model::MIN_STOPS, |el| {
                         el.child(icon_button(SharedString::from(format!("wallgen-stop-del-{i}")), "close", tk("Remove this color"), false, p).on_click(move |_: &ClickEvent, _, cx| {
                             edit(dark, cx, move |_, r| {
                                 if let PaletteSpec::Custom(stops) = &mut r.palette
@@ -1371,7 +1456,7 @@ impl StudioView {
                     }),
             );
         }
-        if n < mandara_wallgen::MAX_STOPS {
+        if n < mandara_wallgen_model::MAX_STOPS {
             row = row.child(pill("wallgen-stop-add", "plus", t("Add color"), false, p).on_click(move |_: &ClickEvent, _, cx| {
                 edit(dark, cx, |_, r| {
                     if let PaletteSpec::Custom(stops) = &mut r.palette {
@@ -1633,8 +1718,8 @@ impl StudioView {
                 if secs == 0 { t("Next wallpaper: due now (shortly after the shell starts)").to_string() } else { tf("Next wallpaper {when}", &[("when", &in_label(secs))]) }
             }
         };
-        let header = div()
-            .id("wallgen-schedule-toggle")
+        let header = super::keyboard::key_row(super::keyboard::switch_role(div().id("wallgen-schedule-toggle"), t("Schedule"), on), p)
+            .rounded(px(RADIUS_12_PX))
             .row()
             .items_center()
             .gap(px(SPACE_12_PX))
@@ -1703,7 +1788,7 @@ impl StudioView {
             .child(line(tk("Keep the newest"), div().row().flex_wrap().gap(px(SPACE_6_PX)).children(keep).into_any_element()))
             .child(line(
                 tk("Set as wallpaper"),
-                div().id("wallgen-schedule-apply").row().items_center().gap(px(SPACE_10_PX)).cursor_pointer().child(form::switch(apply, p)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("Each new one replaces the current wallpaper"))).on_click(|_: &ClickEvent, _, cx| {
+                super::keyboard::key_row(super::keyboard::switch_role(div().id("wallgen-schedule-apply"), t("Set as wallpaper"), apply), p).rounded(px(RADIUS_9_PX)).row().items_center().gap(px(SPACE_10_PX)).cursor_pointer().child(form::switch(apply, p)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("Each new one replaces the current wallpaper"))).on_click(|_: &ClickEvent, _, cx| {
                         wg::update_settings(cx, |s| s.schedule.apply = !s.schedule.apply)
                     }).into_any_element(),
             ));

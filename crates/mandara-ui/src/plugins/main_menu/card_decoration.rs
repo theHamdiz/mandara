@@ -159,8 +159,10 @@ mod tests {
                 for patterns in [false, true] {
                     for active in [false, true] {
                         let glow = Rc::new(RefCell::new(super::super::Glow::default()));
+                        let cover = Rc::default();
                         let tc = TileCx {
                             glow: &glow,
+                            cover: &cover,
                             patterns,
                             calligraphy: false,
                             compact: true,
@@ -224,8 +226,10 @@ mod tests {
             assert!(panels.menu_patterns);
             for patterns in [panels.menu_patterns, false] {
                 let glow = Rc::new(RefCell::new(super::super::Glow::default()));
+                let cover = Rc::default();
                 let tc = TileCx {
                     glow: &glow,
+                    cover: &cover,
                     patterns,
                     calligraphy: false,
                     compact: false,

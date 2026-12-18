@@ -126,11 +126,7 @@ pub(super) fn plugin_switch(id: &'static str, title: &'static str, detail: &'sta
                 .gap(px(SPACE_14_PX))
                 .child(div().flex_1().min_w(px(0.0)).child(heading(title, detail, p)))
                 .child(
-                    div()
-                        .id(SharedString::from(format!("plugin-switch-{id}")))
-                        .flex_none()
-                        .cursor_pointer()
-                        .child(mandara_ui::plugins::network::switch(enabled, p))
+                    super::keyboard::switch(SharedString::from(format!("plugin-switch-{id}")), t(title), enabled, p)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.plugin_lifecycle(id, if enabled { mandara_ui::plugins::lifecycle::Action::Disable } else { mandara_ui::plugins::lifecycle::Action::Enable }, cx);
                             // A just-enabled dock shows itself for a moment

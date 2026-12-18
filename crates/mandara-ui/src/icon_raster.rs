@@ -181,6 +181,13 @@ pub fn svg_draws(path: &Path) -> bool {
     draws
 }
 
+/// `path` decoded for `size` logical px when [`handles`] it, else the file
+/// as GPUI loads it: an app or tray icon is never kept at its file's size
+/// (a scalable icon at twice its canvas, a 256 px PNG for an 18 px slot).
+pub fn sized(path: &Path, size: f32) -> ImageSource {
+    if handles(path) { source(path, size) } else { ImageSource::from(path.to_path_buf()) }
+}
+
 /// Whether a path is drawn through [`source`] (everything `img` handles
 /// as a still image: SVG, PNG, JPEG, WebP).
 pub fn handles(path: &Path) -> bool {
@@ -190,6 +197,15 @@ pub fn handles(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_and_tray_icons_are_decoded_at_the_size_drawn() {
+        for file in ["/usr/share/icons/hicolor/scalable/apps/a.svg", "/i/b.PNG", "/i/c.webp"] {
+            assert!(matches!(sized(Path::new(file), 18.0), ImageSource::Custom(_)), "{file}");
+        }
+        // Formats the sized decoder doesn't read still load as files.
+        assert!(matches!(sized(Path::new("/i/d.xpm"), 18.0), ImageSource::Resource(_)));
+    }
 
     #[test]
     fn empty_or_broken_svgs_draw_nothing() {

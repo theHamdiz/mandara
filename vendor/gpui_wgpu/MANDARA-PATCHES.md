@@ -451,6 +451,104 @@ over and over. It no longer touches them; `release_transitions` clears them
 where they really go stale: a replaced surface, a GPU error that clears the
 atlas, and the idle release.
 
+## 22. Turned and cut images (`shaders.wgsl`, `shaders_webgl.wgsl`)
+
+The GPU half of `vendor/gpui`'s patch 16. The WGSL `PolychromeSprite` gains
+`transformation` and two `ClipPlane`s after its corner radii (168 bytes, 42
+words: the WebGL decoder's stride and `read_clip_plane` follow).
+
+* `vs_poly_sprite`: a sprite whose transformation is not the unit matrix is
+  drawn whole, transformed, and clipped to its content mask per fragment
+  (patch 15's vertex-stage clip only works for upright quads). Its quad
+  reaches `TURNED_SPRITE_MARGIN` (one device pixel, `gpui`'s constant of
+  the same name, which the scene culls and orders by) past the image's
+  edges: rasterising the turned quad as is drew only pixels whose centres
+  lay inside it, so its slanted edges stepped. Upright sprites keep patch
+  15 exactly. Both pass the position in the image's own frame as a new
+  varying, `local_position`.
+* `fs_poly_sprite` measures the rounded corners at `local_position`, so a
+  turned card keeps its own rounded, anti-aliased edges (the corner SDF fades
+  the margin out), and multiplies the coverage of both cuts
+  (`clip_plane_alpha`: one pixel of anti-aliasing across each line). A
+  turned sprite's texture position is clamped to its tile's edge texels
+  (`clamp_to_tile`), so the margin repeats the picture's edge instead of
+  sampling its neighbours in the atlas. The default planes give 1 and an
+  upright sprite samples exactly where it did (a `select`, not a branch, so
+  sampling stays in uniform control flow), so upright, uncut images draw as
+  before.
+
+New test `poly_sprites_are_cut_and_turned` (headless): a solid image cut by
+two lines through one point keeps exactly the wedge between them, a bar
+turned a quarter around its centre stands upright with its rounded corners
+following the turn, and a square turned 45° fades across its edges (a pixel
+whose centre is a quarter pixel outside is partly drawn on each of the four
+sides, the one just inside nearly solid, the next one out clear). New test `turned_glyphs_are_drawn_and_ordered_where_they_turn`
+(headless, with `gpui` patch 16's layer coverage): a glyph turned a quarter
+out of its line's layer shows where the mask lets it (although its upright
+box is mostly outside the mask), not where it stood upright, and a quad
+painted after the line over its turned end is drawn over it.
+`turned_glyphs_go_over_earlier_images_sharing_their_order` (headless): a
+glyph turned out of its line onto an image painted earlier with the same
+order is drawn over it, and an image the line paints later over the glyph.
+`turned_text_is_drawn_where_its_baseline_turns` goes through the whole
+pipeline (`HeadlessAppContext`, cosmic-text shaping of IBM Plex Sans, the
+line painter, the atlas, the GPU): a line 80 px tall turned half around is
+drawn in a mask its turned top misses, and nowhere else.
+`webgl_record_sizes_match_shader_word_strides` checks the
+new 42-word record, and both shader variants still validate with naga.
+
+## 23. Primary fonts load only the faces they match (`cosmic_text_system.rs`)
+
+Patch 11 stopped the default chain from loading whole families; primary
+fonts still did. `font_id` called `load_family`, which loaded every face
+of the requested family (each weight, slant and width: a
+`cosmic_text::Font` with its shaper data, cached by cosmic-text for the
+life of the process, and the face's file mapped and partly paged in) and
+then picked one with `find_best_match`. An interface in Inter asks for a
+few weights, but `Inter.ttc` holds 18 faces of the family; a Nerd Font
+monospace family is a dozen files, each mapped.
+
+`load_primary_face` now ranks the family's faces from the font database
+alone (`find_best_match` takes database ids), loads the best one, and if
+it can't be primary (no measurement glyph `m`, see patch 11) drops it and
+takes the next best, so the pick is the one loading the whole family gave.
+Ties keep database order. The family's face list is cached per requested
+name (cleared by `add_fonts`); a font's own `Font::fallbacks` families
+still load through `load_family`.
+
+`a_primary_font_loads_only_the_faces_it_matches` loads the four Lilex
+faces into an empty database: regular loads one face, bold a second,
+semibold reuses bold (its nearest), italic a third, and bold italic, never
+asked for, stays unloaded. Release measurements are in #323.
+
+## 24. CJK faces in the common fallback (`cosmic_text_system.rs`, `Cargo.toml`)
+
+GPUI's line wrapper measures characters one at a time. The CJK marks
+`、` `，` `。` are script `Common`, so cosmic-text has no script fallback for
+them when they stand alone, and its Unix common list (Noto Sans, DejaVu,
+FreeSans, the mono faces, Noto Sans Symbols/Symbols2, Noto Color Emoji)
+lacks them. It then tried every face of the database in order, each one
+loaded through `FontSystem::get_font`: the file mapped and a shaper kept in
+cosmic-text's font cache for the life of the process. One project blurb
+with Chinese punctuation on Studio's GPUI Universe page mapped 162 font
+files (22–25 MiB resident) before Noto Sans Mongolian, which carries the
+marks, ended the walk.
+
+The text system's `FontSystem` now uses `MandaraFallback`: cosmic-text's
+`PlatformFallback`, with the CJK families appended to the common list (the
+locale's Noto Sans CJK region first, then the other regions, Source Han
+Sans, WenQuanYi and Droid Sans Fallback). Script fallbacks and the forbidden
+list are cosmic-text's own, and the walk over the whole database still runs
+for a character no listed family draws. `unicode-script` is a direct
+dependency for the `Script` type of the `Fallback` trait (the version
+cosmic-text already uses). `CosmicTextSystem::mapped_font_files` counts the
+distinct font files the text system has mapped.
+
+`mandara-ui`'s `cjk_punctuation_alone_maps_a_handful_of_font_files` lays out
+each mark alone in Inter: a Noto Sans CJK face draws it, and at most ten
+more files get mapped (it failed with the platform fallback: Noto Sans
+Mongolian drew `、`).
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid

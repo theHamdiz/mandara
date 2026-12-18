@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Equalizer</title>
+  <defs>
+    <linearGradient id="tile" x1="64" y1="40" x2="448" y2="496" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3B2E6E"/><stop offset="1" stop-color="#1B1A3C"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(110 56) rotate(45) scale(440 354)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity=".2"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="76" y1="28" x2="446" y2="482" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity=".72"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".24"/>
+    </linearGradient>
+    <linearGradient id="level" x1="256" y1="372" x2="256" y2="160" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#EE9182"/><stop offset="1" stop-color="#FFD58A"/>
+    </linearGradient>
+    <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
+  <g clip-path="url(#tile-clip)">
+    <path d="M-28 340C140 470 360 500 544 300v212H-28z" fill="#FFFFFF" opacity=".045"/>
+  </g>
+  <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
+  <g stroke="#FFF2D5" stroke-opacity=".2" stroke-width="16" stroke-linecap="round"><path d="M146 140V372"/><path d="M201 140V372"/><path d="M256 140V372"/><path d="M311 140V372"/><path d="M366 140V372"/></g>
+  <g stroke="url(#level)" stroke-width="16" stroke-linecap="round"><path d="M146 372V302"/><path d="M201 372V222"/><path d="M256 372V170"/><path d="M311 372V238"/><path d="M366 372V290"/></g>
+  <path d="M146 302C155 289 183 244 201 222C219 200 238 167 256 170C274 173 293 218 311 238C329 258 357 281 366 290" stroke="#FFF2D5" stroke-opacity=".55" stroke-width="6" stroke-linecap="round"/>
+  <g fill="#FFF2D5" stroke="#2A2356" stroke-width="6"><circle cx="146" cy="302" r="25"/><circle cx="201" cy="222" r="25"/><circle cx="256" cy="170" r="25"/><circle cx="311" cy="238" r="25"/><circle cx="366" cy="290" r="25"/></g>
+  <g fill="#EE9182"><circle cx="146" cy="302" r="8"/><circle cx="201" cy="222" r="8"/><circle cx="256" cy="170" r="8"/><circle cx="311" cy="238" r="8"/><circle cx="366" cy="290" r="8"/></g>
+</svg>

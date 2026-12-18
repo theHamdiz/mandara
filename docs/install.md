@@ -103,7 +103,8 @@ and Aeon (see [Immutable systems](#immutable-systems)); on NixOS, use the
 runtime libraries it installs, one by one so a missing package never stops
 it, fonts and colour emoji, Papirus icons, `xdg-utils`, the desktop portals
 of your compositors, and the services Studio talks to: PipeWire and
-WirePlumber (sound), NetworkManager and its OpenVPN plugin (Network panel,
+WirePlumber (sound, plus the filter-chain filters and `pw-cli` the opt-in
+equalizer uses where a distribution packages them apart), NetworkManager and its OpenVPN plugin (Network panel,
 `.ovpn` import), BlueZ (Bluetooth, enabled for you), polkit, GNOME Keyring
 with its PAM module, AccountsService (Users), GeoClue (location), UDisks2
 (drives), UPower and power-profiles-daemon (battery, profiles), i2c-tools
@@ -124,24 +125,115 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--no-deps` | Skip system packages; shortcut checks still need libxkbcommon |
 | `--no-autostart` | Don't start Mandara with the compositor |
 | `--no-greeter` | Keep your login screen |
+| `--no-skwir` | Don't install [skwir](#files-app-skwir), Mandara's Files app |
 | `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
 | `--repo OWNER/NAME` | Releases and sources from another repository |
 | `--dry-run` | Show everything that would happen, change nothing |
 | `--yes` | Don't ask; take every default |
 | `--no-verify` | Install this binary even if its published checksum is unavailable or doesn't match |
+| `--companion agent` | Also install a [companion](command-agent.md#companions) beside `mandara` (repeatable): `agent` is the on-device AI agent (`mandara-agent`), `wallgen` the wallpaper generator (`mandara-wallgen`), `boot-look` Boot look (`mandara-boot-look`) |
 
 With a terminal, `mandara install` opens on its own screen: the MANDARA
 wordmark and an arrow-key menu that picks the compositor to integrate with
 (the cursor suggests one you already have; the row stays on *detect
 automatically* until you choose) and switches autostart and the login screen
-on or off before anything is installed. Every choice there is also a
+on or off, as well as the Files app, before anything is installed. Every choice there is also a
 flag: one you pass is left out of the menu, and `--yes`, `--dry-run` or a
 run without a terminal skips the screen and prints the one-line plan
 instead. Dry runs also keep the installer heading on one line. Esc, `q`
 or Ctrl-C leaves it without changing anything.
 
-`mandara uninstall` removes the binary and desktop entry and empties the
-compositor drop-ins; your settings are kept.
+`mandara uninstall` removes the binary, its companions and the desktop entry
+and empties the compositor drop-ins; your settings are kept. If Mandara
+installed skwir, it asks whether to remove that too (the answer is no unless
+you say yes).
+
+The on-device AI agent is an optional [companion](command-agent.md#companions),
+`mandara-agent`, kept out of the main binary. Install it later from **Studio →
+AI Shell Agent**, or now with `--companion agent`. The wallpaper generator
+(`--companion wallgen`) and Boot look (`--companion boot-look`) are
+companions too, installed from their Studio pages. Companions already
+installed are kept at the shell's version, and they live right beside
+`mandara`. One exception: if a companion's download fails during a
+self-update, the new Mandara stays installed beside the old companion and
+the update says so. An old agent can't serve the new Mandara (the other
+companions keep working until updated). Reopen Studio first and press
+**Update** on that companion's Studio page, or run
+`mandara companion install <id>` (a Mandara still running the previous
+version needs a restart before it uses the new companion). The
+shell and its companions are switched together; an install that is
+stopped between the two (killed, or the machine went down) is undone by
+the next `mandara install` or `mandara uninstall`, which says so. That
+undo can't always put things back. When a saved copy it needs is missing
+(or something else is in its place), the files stay as that install left
+them, and the install or uninstall names the copy and goes on from
+there. When another install or update changed one of those files since,
+its newer files stand. A companion that undo removes (a first install
+that brought it) is installed again with the shell, while one you
+removed yourself stays removed. A companion from
+a local build must answer for the shell's version before anything is
+replaced, so an older `mandara-agent` left beside a newer `mandara` stops
+the install with nothing changed: build the agent too, or remove the
+installed one first (`<prefix>/bin/mandara companion remove agent`, with
+the Mandara being installed, which the install names) to install the
+shell alone. That removal works only when `<prefix>/bin/mandara` is a
+plain file: a link finds its companions beside its target, so there (and
+when you asked for the agent with `--companion agent`) building the
+matching `mandara-agent` is the only way on.
+
+### Updating from 0.55 or earlier
+
+Up to 0.55, the AI Shell Agent, the wallpaper generator and Boot look were
+built into `mandara`. They now live in companions, so the update itself
+brings only the new `mandara`. The first time the new version starts, it
+looks for the companions the features you use need: the agent when it is
+on or set up, the wallpaper generator when its plugin is on (its schedule
+runs only then), and Boot look when its plugin is on. Nothing is
+downloaded for a feature you don't use.
+
+- **Installed with `mandara install`** (Mandara updates itself): the
+  missing companions are installed quietly in the background, from the
+  same signed release, once per version. If that fails (you were offline,
+  say), a notification says why and offers **Install** (a notification
+  that couldn't be shown is shown at the next start); you can also
+  install them on their Studio pages (**AI Shell Agent**, **Wallpaper →
+  Generator**, **Themes → Boot**) or with `mandara companion install
+  <id>` (`agent`, `wallgen`, `boot-look`).
+- **Installed from a package:** a notification asks you to install or
+  update the Mandara package; the Arch packages, `.deb`, `.rpm` and the
+  Nix package include every companion.
+
+Later updates also add a missing companion a feature you use needs, so
+they stay in step with Mandara.
+
+### Files app (skwir)
+
+[skwir](https://github.com/skwir-org/skwir) is Mandara's Files app. On a
+home-folder install for 64-bit Intel and AMD Linux with glibc (the one
+build skwir publishes for Linux), `mandara install` downloads skwir's latest
+release (never a pre-release), checks it against the release's
+`SHA256SUMS` and puts it in `~/.local/share/mandara/apps/skwir`, with its
+desktop entry and icon in `~/.local/share`, so the launcher and your default
+apps find it. After that it updates with Mandara: Studio → About shows it
+next to Mandara's own update and checks it at the same interval as plugins,
+and **Update now** installs a new release the same verified way, swapping
+the whole folder at once and keeping the old copy until the new one is in
+place. skwir's own update check is switched off in this copy, so you're
+told about each version only once.
+
+- **Leave it out:** the Files app row of the setup screen, `--no-skwir`,
+  the *Install and update skwir* switch in Studio → About, or
+  `mandara msg apps skwir off` (`[apps] skwir = false`). Switching it off
+  stops the checks and updates; a copy already installed stays until you
+  remove it in Studio → About, or with `mandara update skwir remove`.
+- **Already have skwir?** If your system installed it (it's on your `PATH`
+  or has a system desktop entry), Mandara uses that one and never installs a
+  second copy.
+- **Installed Mandara with a package manager?** Then skwir is an optional
+  dependency of the package (`skwir` on the AUR), and your package manager
+  installs and updates it; Mandara never touches it.
+- **In a terminal:** `mandara update skwir` shows what's installed and the
+  latest release, `mandara update skwir apply` installs or updates it.
 
 ### Languages
 
