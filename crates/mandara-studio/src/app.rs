@@ -130,6 +130,12 @@ use crate::tokens::*;
 
 /// Pages that draw built-in plugins' artwork (tiles, the bar designer's
 /// pool); leaving the last of them releases it.
+/// Whether [`StudioView::view_config`] has to move a bar to the front:
+/// on the Bars page, with a bar selected that isn't already the primary.
+fn rotates_bar(section: Section, selected: Option<&str>, order: &[String]) -> bool {
+    section == Section::Bars && selected.is_some_and(|id| order.first().is_none_or(|first| first != id))
+}
+
 fn shows_plugin_art(section: Section) -> bool {
     matches!(section, Section::Plugins | Section::Bars | Section::Themes)
 }
@@ -3209,7 +3215,11 @@ impl Render for StudioView {
                     .end_inset(edge),
             );
 
-        let modal = self.plugin_modal_layer(&cfg, &p, window, cx);
+        // Over Bars, it shows the selected bar, the one its edits change.
+        // Only that needs a copy of the config (the bar moved to the
+        // front); otherwise the modal reads the config as it is.
+        let rotated = (self.modal_open() && rotates_bar(self.section, self.selected_bar.as_deref(), &cfg.bars.order)).then(|| self.view_config(&cfg));
+        let modal = self.plugin_modal_layer(rotated.as_ref().unwrap_or(&cfg), &p, window, cx);
         let edge_choice = self.stash_collision_layer(&cfg, &p, cx);
         let dock_picker = self.dock_picker_layer(&p, cx);
         let template_review = self.template_review_layer(&p, window, cx);
@@ -3534,6 +3544,17 @@ fn open_link(url: &'static str) {
 #[cfg(test)]
 mod group_order_tests {
     use super::*;
+
+    /// The plugin modal copies the config only when the selected bar has
+    /// to be moved to the front, not on every frame it's open.
+    #[test]
+    fn only_a_selected_secondary_bar_is_rotated() {
+        let order = ["main".to_string(), "side".to_string()];
+        assert!(rotates_bar(Section::Bars, Some("side"), &order));
+        assert!(!rotates_bar(Section::Bars, Some("main"), &order), "already the primary");
+        assert!(!rotates_bar(Section::Bars, None, &order), "no bar selected");
+        assert!(!rotates_bar(Section::Plugins, Some("side"), &order), "only the Bars page rotates");
+    }
 
     #[test]
     fn a_page_dialog_keeps_tab_off_the_page() {

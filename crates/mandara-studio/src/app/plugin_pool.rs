@@ -34,7 +34,7 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config as MatcherConfig, Matcher};
 
 use super::designer::{DragChip, Lane, bar_capable, place};
-use super::plugin_modal::ModalView;
+use super::plugin_modal::{ModalView, has_settings};
 use super::popover::{self, Anchor, Appear};
 use super::{PLUGIN_CATEGORIES, StudioView, grid, plugin_icon, plugin_tile};
 use crate::text_field::TextField;
@@ -372,6 +372,11 @@ impl StudioView {
         self.designer.menu = Some(menu);
         self.designer.appear.open();
         cx.notify();
+    }
+
+    /// The open menu is for a sidebar tab's card.
+    pub(super) fn tab_menu_open(&self) -> bool {
+        self.designer.menu.as_ref().is_some_and(|m| matches!(m.from, Lane::Tab(_)))
     }
 
     fn close_plugin_menu(&mut self, cx: &mut Context<Self>) {
@@ -876,9 +881,11 @@ impl StudioView {
             return None;
         };
         let vertical = cfg.bar().position.is_vertical();
+        // A sidebar tab's cards stay on it: no bar zone to move to.
+        let on_tab = matches!(menu.from, Lane::Tab(_));
         // Targets: the bar's zones, then the side bars' first group.
-        let mut targets = vec![Lane::Left, Lane::Center, Lane::Right];
-        if cfg.side_bars.enabled {
+        let mut targets = if on_tab { vec![] } else { vec![Lane::Left, Lane::Center, Lane::Right] };
+        if cfg.side_bars.enabled && !on_tab {
             targets.extend([
                 Lane::Side(false, SideZone::Top),
                 Lane::Side(true, SideZone::Top),
@@ -894,7 +901,7 @@ impl StudioView {
             Nudge(isize),
             To(Lane),
             Remove,
-            Details,
+            Open(ModalView),
         }
         let mut items: Vec<Option<(&'static str, String, Act, bool)>> = Vec::new();
         if let MenuFor::Zone { index, len } = menu.kind {
@@ -937,8 +944,10 @@ impl StudioView {
                 false,
             )));
         }
-        items.push(None);
-        if placed {
+        if !on_tab {
+            items.push(None);
+        }
+        if placed && !on_tab {
             items.push(Some((
                 "close",
                 t("Remove from bar").to_string(),
@@ -946,10 +955,18 @@ impl StudioView {
                 true,
             )));
         }
+        if cx.global::<PluginRegistry>().manifest(&menu.id).is_some_and(has_settings) {
+            items.push(Some((
+                "sliders",
+                t("Settings").to_string(),
+                Act::Open(ModalView::Settings),
+                false,
+            )));
+        }
         items.push(Some((
             "info",
             t("Details").to_string(),
-            Act::Details,
+            Act::Open(ModalView::Detail),
             false,
         )));
 
@@ -1013,9 +1030,9 @@ impl StudioView {
                                 }
                                 Act::To(to) => place(&id, from, to, None, cx),
                                 Act::Remove => place(&id, from, Lane::Tray, None, cx),
-                                Act::Details => {
+                                Act::Open(view) => {
                                     this.close_plugin_menu(cx);
-                                    this.open_plugin(&id, ModalView::Detail, window, cx);
+                                    this.open_plugin(&id, view, window, cx);
                                     return;
                                 }
                             }

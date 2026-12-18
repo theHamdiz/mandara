@@ -331,8 +331,10 @@ and verifies models, and provides a dry-run test bench. See
   one under the other on a narrow one; while side bars are on, their top /
   middle / bottom groups flank the screen under them. Drag an item to
   reorder it or move it to another zone, × takes it off, and a click opens
-  a menu: *Move up*, *Move down*, *Move to …*, *Remove from bar* and
-  *Details*. Under the zones, **All plugins** lists every plugin that can
+  a menu: *Move up*, *Move down*, *Move to …*, *Remove from bar*,
+  *Settings* (for plugins that have any) and *Details*; the last two open
+  over the page, so closing them leaves you at the same item. The cards
+  and widgets of a sidebar tab (Bars → Sidebars) have the same menu. Under the zones, **All plugins** lists every plugin that can
   sit on the bar in an aligned grid. Desktop-only widgets belong in the
   **Desktop → Widgets** gallery. The bar items are grouped by category (a category list
   beside the grid on wide windows, chips above it on narrow ones; faith

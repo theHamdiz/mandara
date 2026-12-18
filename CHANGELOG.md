@@ -12,8 +12,8 @@ your language too; the resource check no longer passes on a reading it
 could not take; a burst of notifications always ends on the newest one;
 searching in the launcher takes less work; Mandara wakes the processor less
 often while idle; the desktop shows up sooner after you log in; the media
-controls keep up when a player freezes; and setup works with more Hyprland
-configs.
+controls keep up when a player freezes; setup works with more Hyprland
+configs; and plugins open their settings where you click them.
 
 ### New
 
@@ -29,6 +29,9 @@ configs.
   own name, keywords and desktop id (`org.skwir.skwir`). Studio → Applications → Defaults offers skwir
   for folders like any other file manager, and nothing changes when it
   isn't installed. (#373)
+- **Plugin settings without leaving the page.** In Studio → Bars, click a
+  plugin on the bar, on a sidebar tab or in either list and choose Settings
+  to change it right there. Details opens in place too, from every page.
 
 ### Improved
 
