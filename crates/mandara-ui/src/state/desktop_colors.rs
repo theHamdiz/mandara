@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use gpui::{App, Global, Subscription, Task};
 use mandara_theme::{MandaraPalette, ThemeEngine};
-use mandara_theme::desktop_colors::{Outcome, Publisher};
+use mandara_theme::desktop_colors::{Outcome, Publisher, is_refusal};
 
 /// A slider drag or a quick run of theme changes writes once, after this.
 const SETTLE_MILLIS: u64 = 600;
@@ -49,8 +49,30 @@ enum Step {
     NoRuntimeDir,
     /// A newer request has taken over.
     Superseded,
+    /// Mandara refused to touch the path (a link, another desktop's file):
+    /// trying again would change nothing, so it is not.
+    Refused,
     /// The write or removal failed: try again.
     Failed,
+}
+
+/// What follows an attempt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    /// Nothing more to do for this request; it stays recorded as asked.
+    Stop,
+    /// Try again after this.
+    Retry(Duration),
+    /// Retries used up: forget the request ([`give_up`]).
+    GiveUp,
+}
+
+/// What follows attempt number `attempt` (from 0) when it came to `step`.
+fn next(step: Step, attempt: u32) -> Next {
+    match step {
+        Step::Failed => retry_delay(attempt).map_or(Next::GiveUp, Next::Retry),
+        Step::Done | Step::NoRuntimeDir | Step::Superseded | Step::Refused => Next::Stop,
+    }
 }
 
 fn step_of(outcome: &Option<std::io::Result<Outcome>>) -> Step {
@@ -58,6 +80,7 @@ fn step_of(outcome: &Option<std::io::Result<Outcome>>) -> Step {
         None => Step::Superseded,
         Some(Ok(Outcome::NoRuntimeDir)) => Step::NoRuntimeDir,
         Some(Ok(_)) => Step::Done,
+        Some(Err(error)) if is_refusal(error) => Step::Refused,
         Some(Err(_)) => Step::Failed,
     }
 }
@@ -124,7 +147,7 @@ async fn carry_out(writer: Arc<Mutex<Writer>>, generation: u64, wanted: Arc<Want
     let step = step_of(&outcome);
     match outcome {
         Some(Ok(outcome)) => tracing::debug!("desktop colors: {outcome:?}"),
-        Some(Err(error)) if attempt == 0 => tracing::warn!("desktop colors: {error}; trying again"),
+        Some(Err(error)) if attempt == 0 => tracing::warn!("desktop colors: {error}"),
         Some(Err(error)) => tracing::debug!("desktop colors, attempt {}: {error}", attempt + 1),
         None => {}
     }
@@ -135,19 +158,28 @@ async fn carry_out(writer: Arc<Mutex<Writer>>, generation: u64, wanted: Arc<Want
 async fn settle_and_carry_out(writer: Arc<Mutex<Writer>>, generation: u64, wanted: Arc<Wanted>, cx: &mut gpui::AsyncApp) {
     cx.background_executor().timer(SETTLE).await;
     let mut attempt = 0;
-    while carry_out(writer.clone(), generation, wanted.clone(), attempt).await == Step::Failed {
-        let Some(delay) = retry_delay(attempt) else {
-            tracing::warn!("desktop colors: still failing after {RETRIES} retries; the next change tries again");
-            cx.update(|cx| {
-                if cx.has_global::<DesktopColors>() {
-                    let state = cx.global_mut::<DesktopColors>();
-                    give_up(&mut state.last, state.generation, generation);
+    loop {
+        let step = carry_out(writer.clone(), generation, wanted.clone(), attempt).await;
+        match next(step, attempt) {
+            Next::Stop => return,
+            Next::Retry(delay) => {
+                if attempt == 0 {
+                    tracing::info!("desktop colors: trying again in {} s", delay.as_secs());
                 }
-            });
-            return;
-        };
-        attempt += 1;
-        cx.background_executor().timer(delay).await;
+                attempt += 1;
+                cx.background_executor().timer(delay).await;
+            }
+            Next::GiveUp => {
+                tracing::warn!("desktop colors: still failing after {RETRIES} retries; the next change tries again");
+                cx.update(|cx| {
+                    if cx.has_global::<DesktopColors>() {
+                        let state = cx.global_mut::<DesktopColors>();
+                        give_up(&mut state.last, state.generation, generation);
+                    }
+                });
+                return;
+            }
+        }
     }
 }
 
@@ -369,5 +401,35 @@ mod tests {
         assert_eq!(request(last.as_deref(), true, Some(&palette(true))), Some(Some(palette(true))), "asked again");
         // The same holds for switching off.
         assert_eq!(request(None, false, Some(&palette(true))), Some(None));
+    }
+
+    #[test]
+    fn a_refusal_takes_one_attempt_and_keeps_the_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(FILE_NAME);
+        let mut writer = Writer { applied: 0, publisher: Publisher::new(Some(dir.path().into())) };
+        // Switched off over another desktop's file.
+        std::fs::write(&target, "version = 1\nname = \"Another desktop\"\n").unwrap();
+        let off = writer.apply(1, &None);
+        assert_eq!(step_of(&off), Step::Refused);
+        assert_eq!(next(Step::Refused, 0), Next::Stop, "no retry, and no give-up that would ask again");
+        assert!(target.exists());
+        // A link at the target.
+        std::fs::remove_file(&target).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("elsewhere"), &target).unwrap();
+        assert_eq!(step_of(&writer.apply(2, &Some(palette(true)))), Step::Refused);
+        // A system error stays a failure, even an InvalidInput one.
+        let invalid = Some(Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad argument")));
+        assert_eq!(step_of(&invalid), Step::Failed);
+    }
+
+    #[test]
+    fn only_a_failure_is_retried_and_only_until_the_retries_run_out() {
+        assert_eq!(next(Step::Failed, 0), Next::Retry(RETRY_FIRST));
+        assert_eq!(next(Step::Failed, RETRIES - 1), retry_delay(RETRIES - 1).map(Next::Retry).unwrap());
+        assert_eq!(next(Step::Failed, RETRIES), Next::GiveUp);
+        for step in [Step::Done, Step::NoRuntimeDir, Step::Superseded, Step::Refused] {
+            assert_eq!(next(step, 0), Next::Stop, "{step:?}");
+        }
     }
 }

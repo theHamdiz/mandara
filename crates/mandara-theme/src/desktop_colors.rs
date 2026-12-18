@@ -213,8 +213,29 @@ pub enum Outcome {
     NoRuntimeDir,
 }
 
+/// Mandara's own refusal to touch the path (a link, not a plain file,
+/// another desktop's file, too large): deliberate and lasting, unlike an
+/// I/O failure. Carried inside the [`std::io::Error`]; see [`is_refusal`].
+#[derive(Debug)]
+struct Refusal(String);
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
 fn refused(what: &str) -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("{FILE_NAME} {what}"))
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, Refusal(format!("{FILE_NAME} {what}")))
+}
+
+/// Whether `error` is Mandara refusing to touch the path, which trying
+/// again will not change, rather than a failure of the filesystem (an
+/// `InvalidInput` from the system is not one).
+pub fn is_refusal(error: &std::io::Error) -> bool {
+    error.get_ref().is_some_and(|inner| inner.is::<Refusal>())
 }
 
 /// Refuses a symbolic link or anything but a regular file at `target`,

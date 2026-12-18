@@ -379,6 +379,21 @@ fn a_write_that_failed_after_the_rename_is_not_trusted() {
 #[test]
 fn an_oversized_body_is_refused() {
     let dir = runtime();
-    assert!(write_atomic(dir.path(), &"#".repeat(MAX_BYTES + 1)).is_err());
+    assert!(write_atomic(dir.path(), &"#".repeat(MAX_BYTES + 1)).is_err_and(|e| is_refusal(&e)));
     assert!(!dir.path().join(FILE_NAME).exists());
+}
+
+#[test]
+fn refusals_are_told_apart_from_failures() {
+    let dir = runtime();
+    let target = dir.path().join(FILE_NAME);
+    std::fs::write(&target, "version = 1\nname = \"Another desktop\"\n").unwrap();
+    assert!(remove(dir.path()).is_err_and(|e| is_refusal(&e)), "another desktop's file");
+    std::fs::remove_file(&target).unwrap();
+    symlink(dir.path().join("elsewhere"), &target).unwrap();
+    assert!(write_atomic(dir.path(), "version = 1\n").is_err_and(|e| is_refusal(&e)), "a link");
+    // The system's own errors are failures, even an InvalidInput.
+    assert!(!is_refusal(&std::io::Error::from(std::io::ErrorKind::InvalidInput)));
+    assert!(!is_refusal(&std::io::Error::new(std::io::ErrorKind::InvalidInput, "bad argument")));
+    assert!(!is_refusal(&std::io::Error::from_raw_os_error(libc::ENOSPC)));
 }
