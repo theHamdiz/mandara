@@ -274,6 +274,16 @@ Studio → Plugins without losing a setting.
   the switch-off still reaches you as a notification. The
   shortcuts cheatsheet stays its own plugin. Mandara now has 100
   built-in plugins. (#336)
+- **The window switcher can group your windows by workspace.** Turn on
+  "Group by workspace" in Studio → Window Switcher and every window
+  sits in a labelled section for its workspace, in order, with the one
+  you're on marked and each monitor's name shown when you have several.
+  Alt+Tab and the arrow keys still move one window at a time, straight
+  through the sections. On MangoWM a window on several tags is listed
+  once, under its lowest one, and windows your compositor can't place
+  gather under "Other" instead of going missing. Prefer to keep Alt+Tab
+  as it is? Bind a key to `mandara msg switcher open --grouped` for the
+  grouped view on its own. (#377)
 
 ### Improved
 

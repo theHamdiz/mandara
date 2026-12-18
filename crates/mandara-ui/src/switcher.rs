@@ -36,11 +36,14 @@ use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginRegistry};
 use mandara_services::toplevels::Toplevel;
 use serde_json::json;
 
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::kit::text;
 use crate::dismiss::{FocusSettle, Origin};
 use crate::plugins::panel_fx::{elevation, readable, rim, wash, WASH_SOFT};
 use crate::state::config;
+
+pub mod groups;
 
 /// Command owner: the Window switcher plugin (the window commands stay
 /// with `crate::windows::OWNER`, which has no switch).
@@ -109,6 +112,17 @@ const SCRIM_ALPHA: f32 = 0.28;
 const SCREEN_MARGIN: f32 = 48.0;
 /// Previews are captured at most this many physical pixels wide.
 const THUMB_MAX_PHYSICAL_W: f32 = 640.0;
+/// Grouped view: narrowest content, so a section's label and output name
+/// stay readable above a single compact tile.
+const GROUPED_MIN_W: f32 = 280.0;
+/// Grouped view: the focused workspace's dot, the gap between a header's
+/// parts, the shortest hairline and its strength.
+const FOCUS_DOT_PX: f32 = 6.0;
+const SECTION_HEADER_GAP: f32 = 8.0;
+const HAIRLINE_MIN_W: f32 = 16.0;
+const HAIRLINE_ALPHA: f32 = 0.1;
+/// Grouped content taller than the screen scrolls to keep the selection in view.
+const SCROLL_SPRING: SpringConfig = SpringConfig::new(420.0, 38.0, 1.0);
 
 thread_local! {
     /// Output scale last seen by the overlay (previews are captured at it).
@@ -501,6 +515,16 @@ pub struct SwitcherView {
     mode: Mode,
     list: Vec<Toplevel>,
     selected: usize,
+    /// Group by workspace: `list` in one labelled section per workspace
+    /// (grouped once at opening); empty for the flat view.
+    sections: Vec<groups::Section>,
+    /// The window you were on when it opened (grouping moves it from the
+    /// front of `list`).
+    from: Option<u64>,
+    /// Grouped content scrolled up this far (taller than the screen).
+    scroll: SpringValue<f32>,
+    /// The first frame placed the scroll without animating it.
+    scroll_placed: bool,
     /// Hold-mode release detection.
     hold: HoldGesture,
     /// A pending re-check of the hold gesture.
@@ -525,7 +549,8 @@ pub struct SwitcherView {
 
 impl SwitcherView {
     /// Track the hold gesture and defer committed window activation until the exclusive overlay is released.
-    fn new(mode: Mode, list: Vec<Toplevel>, selected: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(mode: Mode, opening: Opening, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Opening { list, selected, sections, from, recency: _ } = opening;
         cx.on_release(|this: &mut Self, cx| {
             if let Some(id) = this.committed.take() {
                 crate::windows::activate(id, cx);
@@ -559,6 +584,10 @@ impl SwitcherView {
             mode,
             list,
             selected,
+            sections,
+            from,
+            scroll: SpringValue::new(0.0, SCROLL_SPRING),
+            scroll_placed: false,
             hold: HoldGesture::with_grace(release_grace()),
             recheck: None,
             pointer_origin: None,
@@ -628,7 +657,7 @@ impl SwitcherView {
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let n = self.list.len();
         if n > 0 && !self.closing {
-            self.selected = (self.selected as isize + delta).rem_euclid(n as isize) as usize;
+            self.selected = stepped(self.selected, delta, n);
             cx.notify();
         }
     }
@@ -643,7 +672,9 @@ impl SwitcherView {
             && let Some(t) = self.list.get(self.selected)
         {
             self.committed = Some(t.id);
-            let from = self.list.first().map_or(t.id, |f| f.id);
+            // Flat, the list starts with the window you were on; grouping
+            // reorders it, so the grouped view remembers it.
+            let from = if self.sections.is_empty() { self.list.first().map(|f| f.id) } else { self.from }.unwrap_or(t.id);
             cx.default_global::<Switcher>().record_switch(from, t.id, Instant::now());
         }
         self.closing = true;
@@ -687,7 +718,7 @@ impl SwitcherView {
 
     fn on_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         let k = &e.keystroke;
-        let Some(act) = key_act(&k.key, k.modifiers.shift, self.takes_input()) else { return };
+        let Some(act) = key_act(&k.key, k.modifiers.shift, self.takes_input(), self.mirrored()) else { return };
         match act {
             KeyAct::Step(delta) => self.step(delta, cx),
             KeyAct::First => {
@@ -705,6 +736,7 @@ impl SwitcherView {
                 if let Some(t) = self.list.get(self.selected) {
                     crate::windows::close(t.id, cx);
                     self.list.remove(self.selected);
+                    groups::remove(&mut self.sections, self.selected);
                     // Indices shifted: the next hover event says which card is under the pointer.
                     self.hovered = None;
                     self.selected = self.selected.min(self.list.len().saturating_sub(1));
@@ -720,6 +752,55 @@ impl SwitcherView {
     fn on_modifiers(&mut self, e: &ModifiersChangedEvent, cx: &mut Context<Self>) {
         self.judge(holding(&e.modifiers), cx);
     }
+
+    /// The grouped view lays each section's windows out in reading order:
+    /// right to left in Arabic, Persian and Urdu, where Left then means next.
+    fn mirrored(&self) -> bool {
+        !self.sections.is_empty() && crate::bidi::rtl()
+    }
+}
+
+/// What the switcher opens with: its windows in order, the one selected,
+/// and, grouped by workspace, their sections and the window you were on.
+struct Opening {
+    list: Vec<Toplevel>,
+    selected: usize,
+    sections: Vec<groups::Section>,
+    from: Option<u64>,
+    /// Grouped: the windows' ids most recent first, for [`capture_order`]
+    /// (empty when flat, where `list` already is in that order).
+    recency: Vec<u64>,
+}
+
+/// Opens on `list` (most recent first), grouped by workspace when `grouped`
+/// gives where windows are (and whether "This workspace only" is on). The
+/// first pick is by recency, as Alt+Tab always was: the previous window
+/// going forward, the oldest going back, wherever grouping puts it.
+fn open_with(mut list: Vec<Toplevel>, forward: bool, grouped: Option<(&groups::Places, bool)>) -> Opening {
+    let from = list.first().map(|t| t.id);
+    let picked = list.get(initial_selection(list.len(), forward)).map(|t| t.id);
+    let recency = if grouped.is_some() { list.iter().map(|t| t.id).collect() } else { Vec::new() };
+    let sections = grouped.map(|(places, only_current)| groups::group(&mut list, places, only_current)).unwrap_or_default();
+    let selected = picked.and_then(|id| list.iter().position(|t| t.id == id)).unwrap_or(0);
+    Opening { list, selected, sections, from, recency }
+}
+
+/// The order previews are copied in, as indices into `list`: most recent
+/// first whatever order the view shows, so the window Alt+Tab picks (the
+/// previous one) and those after it arrive first. `recency` is the ids
+/// most recent first; empty, `list` already is in that order.
+fn capture_order(list: &[Toplevel], recency: &[u64]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..list.len()).collect();
+    if !recency.is_empty() {
+        order.sort_by_cached_key(|&i| recency.iter().position(|&id| id == list[i].id).unwrap_or(usize::MAX));
+    }
+    order
+}
+
+/// The selection `delta` windows on from `selected` among `count`, wrapping:
+/// one window at a time through the list, so across sections in order.
+fn stepped(selected: usize, delta: isize, count: usize) -> usize {
+    (selected as isize + delta).rem_euclid(count.max(1) as isize) as usize
 }
 
 /// What a key does in the switcher.
@@ -735,11 +816,19 @@ enum KeyAct {
 }
 
 /// What `key` does, or nothing; nothing at all once the switcher no longer
-/// `takes_input` (see [`SwitcherView::takes_input`]).
-fn key_act(key: &str, shift: bool, takes_input: bool) -> Option<KeyAct> {
+/// `takes_input` (see [`SwitcherView::takes_input`]). `mirrored`: cards run
+/// right to left (see [`SwitcherView::mirrored`]), so Left and Right swap.
+fn key_act(key: &str, shift: bool, takes_input: bool, mirrored: bool) -> Option<KeyAct> {
     if !takes_input {
         return None;
     }
+    let key = match (mirrored, key) {
+        (true, "left") => "right",
+        (true, "right") => "left",
+        (true, "h") => "l",
+        (true, "l") => "h",
+        _ => key,
+    };
     Some(match key {
         "tab" if shift => KeyAct::Step(-1),
         "tab" | "right" | "down" | "l" | "j" => KeyAct::Step(1),
@@ -780,11 +869,11 @@ fn render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
 /// [`Thumbs`] and re-renders the overlay. Switching the plugin off stops
 /// the batch before its next window, and captures finishing after the
 /// previews were released are dropped; a newer batch replaces this one.
-fn capture_previews(list: &[Toplevel], scale: f32, cursor: bool, cx: &mut App) {
+fn capture_previews(list: &[Toplevel], order: &[usize], scale: f32, cursor: bool, cx: &mut App) {
     let thumbs = cx.default_global::<Thumbs>();
     let (generation, stop) = (thumbs.generation, thumbs.start_batch());
-    let targets: Vec<mandara_services::window_capture::Target> = list.iter().map(|t| mandara_services::window_capture::Target { app_id: t.app_id.clone(), title: t.title.clone() }).collect();
-    let ids: Vec<u64> = list.iter().map(|t| t.id).collect();
+    let targets: Vec<mandara_services::window_capture::Target> = order.iter().map(|&i| mandara_services::window_capture::Target { app_id: list[i].app_id.clone(), title: list[i].title.clone() }).collect();
+    let ids: Vec<u64> = order.iter().map(|&i| list[i].id).collect();
     let w = (config(cx).read(cx).get().switcher.thumbnail_width * scale).min(THUMB_MAX_PHYSICAL_W).round() as u32;
     let max = (w, (w as f32 * THUMB_ASPECT * 2.0).round() as u32);
     let (tx, rx) = async_channel::unbounded::<(u64, Arc<RenderImage>)>();
@@ -854,8 +943,9 @@ pub fn stop(cx: &mut App) {
     }
 }
 
-/// Opens the switcher (or moves its selection when open).
-pub fn show(mode: Mode, forward: bool, cx: &mut App) -> Result<serde_json::Value, String> {
+/// Opens the switcher (or moves its selection when open). `grouped` opens
+/// it grouped by workspace whatever "Group by workspace" says.
+pub fn show(mode: Mode, forward: bool, grouped: bool, cx: &mut App) -> Result<serde_json::Value, String> {
     if let Some(off) = crate::plugins::lifecycle::off_reason(OWNER, cx) {
         return Err(off);
     }
@@ -901,17 +991,29 @@ pub fn show(mode: Mode, forward: bool, cx: &mut App) -> Result<serde_json::Value
     if list.is_empty() {
         return Ok(json!({ "open": false, "windows": 0 }));
     }
-    let selected = initial_selection(list.len(), forward);
+    let mut opening = if grouped || cfg.group_by_workspace {
+        let focused = crate::outputs::focused_monitor(cx);
+        let hub = crate::hub::hub(cx).read(cx);
+        // The measured outputs (never a blocking query on the UI thread).
+        let positions = cx.try_global::<crate::overlays::Outputs>().map_or(&[][..], |o| o.0.as_slice());
+        let places = groups::Places { clients: &hub.clients, navigation: &hub.navigation, positions, focused_output: focused.as_deref() };
+        open_with(list, forward, Some((&places, cfg.current_workspace)))
+    } else {
+        open_with(list, forward, None)
+    };
+    // Used here only: the open switcher keeps none of it.
+    let recency = std::mem::take(&mut opening.recency);
+    let (list, selected) = (&opening.list, opening.selected);
     if cfg.previews && cfg.style == SwitcherStyle::Carousel {
         // Drop previews of windows that are gone.
         let live: Vec<u64> = windows.read(cx).list().iter().map(|t| t.id).collect();
         cx.default_global::<Thumbs>().images.retain(|id, _| live.contains(id));
-        capture_previews(&list, LAST_SCALE.with(|s| s.get()), false, cx);
+        capture_previews(list, &capture_order(list, &recency), LAST_SCALE.with(|s| s.get()), false, cx);
     }
-    let n = list.len();
-    let handle = cx.open_window(surface(mode, cx), move |window, cx| cx.new(|cx| SwitcherView::new(mode, list, selected, window, cx))).map_err(|e| format!("{e:#}"))?;
+    let (n, section_count) = (list.len(), opening.sections.len());
+    let handle = cx.open_window(surface(mode, cx), move |window, cx| cx.new(|cx| SwitcherView::new(mode, opening, window, cx))).map_err(|e| format!("{e:#}"))?;
     cx.default_global::<Switcher>().handle = Some(handle);
-    Ok(json!({ "open": true, "windows": n, "selected": selected, "mode": format!("{mode:?}").to_lowercase() }))
+    Ok(json!({ "open": true, "windows": n, "selected": selected, "mode": format!("{mode:?}").to_lowercase(), "grouped": section_count > 0, "sections": section_count }))
 }
 
 fn with_view(cx: &mut App, f: impl FnOnce(&mut SwitcherView, &mut Context<SwitcherView>)) -> Result<(), String> {
@@ -924,11 +1026,17 @@ fn with_view(cx: &mut App, f: impl FnOnce(&mut SwitcherView, &mut Context<Switch
 
 fn status(cx: &App) -> Result<serde_json::Value, String> {
     let open = is_open(cx);
-    let (selected, list) = match cx.try_global::<Switcher>().and_then(|s| s.handle).filter(|_| open) {
-        Some(h) => h.read(cx).map(|v| (v.selected, v.list.clone())).unwrap_or_default(),
-        None => (0, Vec::new()),
+    let view = cx.try_global::<Switcher>().and_then(|s| s.handle).filter(|_| open).and_then(|h| h.read(cx).ok());
+    let Some(view) = view else {
+        return Ok(json!({ "open": open, "selected": 0, "windows": [], "grouped": false, "sections": [] }));
     };
-    Ok(json!({ "open": open, "selected": selected, "windows": list.iter().map(|t| json!({ "id": t.id, "app_id": t.app_id, "title": t.title })).collect::<Vec<_>>() }))
+    let windows: Vec<serde_json::Value> = view.list.iter().map(|t| json!({ "id": t.id, "app_id": t.app_id, "title": t.title })).collect();
+    let sections: Vec<serde_json::Value> = view
+        .sections
+        .iter()
+        .map(|s| json!({ "label": s.label.as_ref(), "output": s.output.as_ref().map(|o| o.as_ref()), "focused": s.focused, "windows": view.list[s.range()].iter().map(|t| t.id).collect::<Vec<_>>() }))
+        .collect();
+    Ok(json!({ "open": open, "selected": view.selected, "windows": windows, "grouped": !view.sections.is_empty(), "sections": sections }))
 }
 
 /// Alt+Tab → `switcher next`, Alt+Shift+Tab → `switcher prev`, added to
@@ -962,27 +1070,99 @@ pub fn bind_alt_tab(cx: &mut App) -> Result<Vec<String>, String> {
     Ok(added)
 }
 
-/// `switcher next|prev|open|commit|cancel|demo|status|bind`.
+/// What `switcher …` asks for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Action {
+    Next,
+    Prev,
+    Open,
+    Demo,
+    Commit,
+    Cancel,
+    Status,
+    Bind,
+}
+
+/// The actions and the one flag `switcher` takes.
+const ACTIONS: [&str; 8] = ["next", "prev", "open", "commit", "cancel", "demo", "status", "bind"];
+const GROUPED_FLAG: &str = "--grouped";
+
+/// Reads `switcher <action> [--grouped]`: the action, and whether this
+/// opening is grouped by workspace (only the actions that open it take the
+/// flag).
+fn parse_action(action: &str, flag: Option<&str>) -> Result<(Action, bool), String> {
+    let action = match action {
+        "next" => Action::Next,
+        "prev" => Action::Prev,
+        "open" => Action::Open,
+        "demo" => Action::Demo,
+        "commit" => Action::Commit,
+        "cancel" => Action::Cancel,
+        "status" => Action::Status,
+        "bind" => Action::Bind,
+        other => return Err(format!("unknown action {other:?}")),
+    };
+    match flag {
+        None => Ok((action, false)),
+        Some(GROUPED_FLAG) if matches!(action, Action::Next | Action::Prev | Action::Open | Action::Demo) => Ok((action, true)),
+        Some(GROUPED_FLAG) => Err(t("Only next, prev, open and demo take --grouped").to_string()),
+        Some(other) => Err(format!("unknown option {other:?}")),
+    }
+}
+
+/// `switcher next|prev|open|commit|cancel|demo|status|bind [--grouped]`.
 pub fn register(r: &mut PluginRegistry) {
     r.command(
         OWNER,
-        CommandSpec::new("switcher", tk("Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard"), |a, cx| {
-            match a.str(0)? {
-                "next" => show(mode_for(crate::dismiss::origin(cx)), true, cx),
-                "prev" => show(mode_for(crate::dismiss::origin(cx)), false, cx),
-                "open" => show(Mode::Sticky, true, cx),
-                "demo" => show(Mode::Demo, true, cx),
-                "commit" => with_view(cx, |v, cx| v.commit(cx)).map(|_| json!({ "committed": true })),
-                "cancel" => with_view(cx, |v, cx| v.cancel(cx)).map(|_| json!({ "open": false })),
-                "status" => status(cx),
-                "bind" => bind_alt_tab(cx).map(|added| json!({ "added": added })),
-                other => Err(format!("unknown action {other:?}")),
+        CommandSpec::new("switcher", tk("Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard; --grouped opens it grouped by workspace"), |a, cx| {
+            let (action, grouped) = parse_action(a.str(0)?, a.get(1))?;
+            match action {
+                Action::Next => show(mode_for(crate::dismiss::origin(cx)), true, grouped, cx),
+                Action::Prev => show(mode_for(crate::dismiss::origin(cx)), false, grouped, cx),
+                Action::Open => show(Mode::Sticky, true, grouped, cx),
+                Action::Demo => show(Mode::Demo, true, grouped, cx),
+                Action::Commit => with_view(cx, |v, cx| v.commit(cx)).map(|_| json!({ "committed": true })),
+                Action::Cancel => with_view(cx, |v, cx| v.cancel(cx)).map(|_| json!({ "open": false })),
+                Action::Status => status(cx),
+                Action::Bind => bind_alt_tab(cx).map(|added| json!({ "added": added })),
             }
         })
-        .arg(ArgSpec::required("action", ArgKind::Enum, tk("what to do")).choices(&["next", "prev", "open", "commit", "cancel", "demo", "status", "bind"]))
+        .arg(ArgSpec::required("action", ArgKind::Enum, tk("what to do")).choices(&ACTIONS))
+        .arg(ArgSpec::optional("view", ArgKind::Enum, tk("--grouped: one section per workspace, for next, prev, open and demo")).choices(&[GROUPED_FLAG]))
         .example("switcher next")
+        .example("switcher open --grouped")
         .example("switcher demo"),
     );
+}
+
+/// A grouped section's header: a small label (the focused workspace marked
+/// with a dot and the accent), a hairline, and the output when there are
+/// several. In reading order, so it mirrors right to left.
+fn section_header(section: &groups::Section, top: f32, width: f32, accent: mandara_theme::Color, palette: &mandara_theme::MandaraPalette) -> gpui::AnyElement {
+    let muted = palette.on_surface_variant;
+    div()
+        .absolute()
+        .left(px(0.0))
+        .top(px(top))
+        .w(px(width))
+        .h(px(groups::HEADER_H))
+        .row()
+        .items_center()
+        .gap(px(SECTION_HEADER_GAP))
+        .when(section.focused, |el| el.child(div().flex_none().size(px(FOCUS_DOT_PX)).rounded_full().bg(accent.hsla())))
+        .child(
+            div()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(text::LABEL))
+                .font_weight(FontWeight::SEMIBOLD)
+                .font_features(tabular_nums())
+                .text_color(if section.focused { accent } else { muted }.hsla())
+                .child(section.label.clone()),
+        )
+        .child(div().flex_1().min_w(px(HAIRLINE_MIN_W)).h(px(1.0)).bg(palette.on_surface.with_alpha(HAIRLINE_ALPHA).hsla()))
+        .when_some(section.output.clone(), |el, output| el.child(div().flex_none().text_size(px(text::CAPTION)).font_features(tabular_nums()).text_color(muted.hsla()).child(output)))
+        .into_any_element()
 }
 
 impl Render for SwitcherView {
@@ -994,6 +1174,8 @@ impl Render for SwitcherView {
         let vp = window.viewport_size();
         let (sw, sh) = (f32::from(vp.width), f32::from(vp.height));
 
+        // Counted in `diagnostics frames` while open (its own interval key).
+        let _frame = crate::plugins::diagnostics::frame(cx.entity_id().as_u64());
         // Late release: the overlay got the keyboard after Alt was let go.
         if self.recheck.is_none() {
             self.judge(holding(&window.modifiers()), cx);
@@ -1015,17 +1197,47 @@ impl Render for SwitcherView {
         };
         // Columns that fit the screen.
         let fit = (((sw - SCREEN_MARGIN * 2.0 - PANEL_PAD * 2.0 + CARD_GAP) / (card_w + CARD_GAP)).floor() as usize).max(1);
-        let cols = n.min(max_cols).min(fit);
-        let rows = n.div_ceil(cols);
         let header_h = if sc.show_count || compact { HEADER_H } else { 0.0 };
-        let panel_w = cols as f32 * card_w + (cols - 1) as f32 * CARD_GAP + PANEL_PAD * 2.0;
-        let panel_h = rows as f32 * card_h + (rows - 1) as f32 * CARD_GAP + PANEL_PAD * 2.0 + header_h;
-        let (px0, py0) = ((sw - panel_w) / 2.0, (sh - panel_h) / 2.0);
         let sel = self.selected.min(n - 1);
-        self.hx.set_target((sel % cols) as f32 * (card_w + CARD_GAP));
-        self.hy.set_target((sel / cols) as f32 * (card_h + CARD_GAP));
+        // Grouped: as wide as the largest section, each section its header
+        // and rows; content taller than the screen scrolls. Flat: one grid.
+        let grid = (!self.sections.is_empty()).then(|| {
+            let widest = self.sections.iter().map(|s| s.len).max().unwrap_or(1);
+            let cols = widest.min(max_cols).min(fit).max(1);
+            let room = (sw - SCREEN_MARGIN * 2.0 - PANEL_PAD * 2.0).max(card_w);
+            let width = (cols as f32 * card_w + (cols - 1) as f32 * CARD_GAP).max(GROUPED_MIN_W.min(room));
+            groups::Grid { cols, card_w, card_h, gap: CARD_GAP, width, rtl: crate::bidi::rtl() }
+        });
+        let cols = grid.map_or_else(|| n.min(max_cols).min(fit), |g| g.cols);
+        let (content_w, content_h, visible_h, (sx, sy)) = match &grid {
+            Some(g) => {
+                let content_h = g.height(&self.sections);
+                let room = (sh - SCREEN_MARGIN * 2.0 - PANEL_PAD * 2.0 - header_h).max(card_h + groups::HEADER_H);
+                (g.width, content_h, content_h.min(room), g.slot(&self.sections, sel).unwrap_or_default())
+            }
+            None => {
+                let rows = n.div_ceil(cols);
+                let content_h = rows as f32 * card_h + (rows - 1) as f32 * CARD_GAP;
+                let slot = ((sel % cols) as f32 * (card_w + CARD_GAP), (sel / cols) as f32 * (card_h + CARD_GAP));
+                (cols as f32 * card_w + (cols - 1) as f32 * CARD_GAP, content_h, content_h, slot)
+            }
+        };
+        let panel_w = content_w + PANEL_PAD * 2.0;
+        let panel_h = visible_h + PANEL_PAD * 2.0 + header_h;
+        let (px0, py0) = ((sw - panel_w) / 2.0, (sh - panel_h) / 2.0);
+        self.hx.set_target(sx);
+        self.hy.set_target(sy);
         moving |= self.hx.step(dt);
         moving |= self.hy.step(dt);
+        if grid.is_some() {
+            self.scroll.set_target(groups::scroll_for(sy, card_h, content_h, visible_h));
+            if !self.scroll_placed {
+                // Opens already scrolled to the selection.
+                self.scroll.snap_to_target();
+                self.scroll_placed = true;
+            }
+            moving |= self.scroll.step(dt);
+        }
         if self.closing && (self.snap_close || self.open.value() <= 0.02) {
             window.remove_window();
         } else if moving {
@@ -1040,9 +1252,10 @@ impl Render for SwitcherView {
         let monochrome = false;
         LAST_SCALE.with(|s| s.set(window.scale_factor()));
 
-        let mut cards: Vec<gpui::AnyElement> = Vec::new();
-        for (i, t) in self.list.iter().enumerate() {
-            let (cx0, cy0) = ((i % cols) as f32 * (card_w + CARD_GAP), (i / cols) as f32 * (card_h + CARD_GAP));
+        let view = &*cx;
+        let card = |i: usize, cx0: f32, cy0: f32| -> gpui::AnyElement {
+            let cx = view;
+            let t = &self.list[i];
             let selected = i == sel;
             let body: gpui::AnyElement = if compact {
                 div().size_full().flex().items_center().justify_center().child(crate::plugins::workspaces::app_icon(&t.app_id, COMPACT_ICON, palette.on_surface, monochrome, &palette)).into_any_element()
@@ -1087,8 +1300,7 @@ impl Render for SwitcherView {
                     })
                     .into_any_element()
             };
-            cards.push(
-                div()
+            div()
                     .id(("switcher-card", i))
                     .absolute()
                     .left(px(cx0))
@@ -1119,8 +1331,26 @@ impl Render for SwitcherView {
                             this.commit(cx);
                         }
                     }))
-                    .into_any_element(),
-            );
+                    .into_any_element()
+        };
+        let mut cards: Vec<gpui::AnyElement> = Vec::with_capacity(self.list.len() + self.sections.len());
+        match &grid {
+            Some(g) => {
+                let mut top = 0.0;
+                for section in &self.sections {
+                    cards.push(section_header(section, top, content_w, accent, &palette));
+                    for k in 0..section.len {
+                        let (x, y) = g.card(top, k);
+                        cards.push(card(section.start + k, x, y));
+                    }
+                    top = g.next_top(top, section.len);
+                }
+            }
+            None => {
+                for i in 0..self.list.len() {
+                    cards.push(card(i, (i % cols) as f32 * (card_w + CARD_GAP), (i / cols) as f32 * (card_h + CARD_GAP)));
+                }
+            }
         }
         let ring = div()
             .absolute()
@@ -1194,7 +1424,17 @@ impl Render for SwitcherView {
                     .flex()
                     .flex_col()
                     .child(header)
-                    .child(div().relative().w(px(panel_w - PANEL_PAD * 2.0)).h(px(panel_h - PANEL_PAD * 2.0 - header_h)).child(ring).children(cards)),
+                    .child(if grid.is_some() {
+                        // The grouped sections scroll inside a clip below the header.
+                        div()
+                            .relative()
+                            .overflow_hidden()
+                            .w(px(content_w))
+                            .h(px(visible_h))
+                            .child(div().absolute().left(px(0.0)).top(px(-self.scroll.value())).w(px(content_w)).h(px(content_h)).child(ring).children(cards))
+                    } else {
+                        div().relative().w(px(panel_w - PANEL_PAD * 2.0)).h(px(panel_h - PANEL_PAD * 2.0 - header_h)).child(ring).children(cards)
+                    }),
             );
 
         div()
@@ -1250,12 +1490,14 @@ mod tests {
     /// selected window during the outro (#328).
     #[test]
     fn a_closing_switcher_takes_no_keys() {
-        assert_eq!(key_act("q", false, true), Some(KeyAct::CloseWindow));
-        assert_eq!(key_act("tab", true, true), Some(KeyAct::Step(-1)));
-        assert_eq!(key_act("x", false, true), None);
+        assert_eq!(key_act("q", false, true, false), Some(KeyAct::CloseWindow));
+        assert_eq!(key_act("tab", true, true, false), Some(KeyAct::Step(-1)));
+        assert_eq!(key_act("x", false, true, false), None);
         for key in ["q", "w", "tab", "right", "left", "home", "end", "enter", "space", "escape", "j", "k"] {
             for shift in [false, true] {
-                assert_eq!(key_act(key, shift, false), None, "{key} acts while closing");
+                for mirrored in [false, true] {
+                    assert_eq!(key_act(key, shift, false, mirrored), None, "{key} acts while closing");
+                }
             }
         }
     }
@@ -1331,6 +1573,124 @@ mod tests {
         assert_eq!(ids(&cfg), [1]);
         cfg = SwitcherConfig { group_by_app: true, ..SwitcherConfig::default() };
         assert_eq!(ids(&cfg), [1, 2]);
+    }
+
+    /// Right to left, the grouped view's cards run from the right: Left
+    /// moves on and Right back. Tab, Up and Down keep their meaning, and
+    /// the flat view (Alt+Tab as it was) never swaps.
+    #[test]
+    fn mirrored_cards_swap_left_and_right_only() {
+        assert_eq!(key_act("left", false, true, true), Some(KeyAct::Step(1)));
+        assert_eq!(key_act("right", false, true, true), Some(KeyAct::Step(-1)));
+        assert_eq!(key_act("h", false, true, true), Some(KeyAct::Step(1)));
+        assert_eq!(key_act("l", false, true, true), Some(KeyAct::Step(-1)));
+        assert_eq!(key_act("left", false, true, false), Some(KeyAct::Step(-1)));
+        for key in ["tab", "down", "j"] {
+            assert_eq!(key_act(key, false, true, true), key_act(key, false, true, false), "{key}");
+        }
+        assert_eq!(key_act("tab", true, true, true), Some(KeyAct::Step(-1)));
+    }
+
+    /// `switcher <action> [--grouped]`: only the actions that open the
+    /// switcher take the flag; the registry accepts it in the catalog's shape.
+    #[test]
+    fn the_switcher_command_parses_its_grouped_flag() {
+        assert_eq!(parse_action("next", None), Ok((Action::Next, false)));
+        assert_eq!(parse_action("open", Some("--grouped")), Ok((Action::Open, true)));
+        assert_eq!(parse_action("prev", Some("--grouped")), Ok((Action::Prev, true)));
+        assert_eq!(parse_action("demo", Some("--grouped")), Ok((Action::Demo, true)));
+        for action in ["commit", "cancel", "status", "bind"] {
+            assert!(parse_action(action, Some("--grouped")).is_err(), "{action} doesn't open the switcher");
+            assert!(parse_action(action, None).is_ok());
+        }
+        assert!(parse_action("open", Some("--flat")).is_err());
+        assert!(parse_action("grouped", None).is_err());
+        for action in ACTIONS {
+            assert!(parse_action(action, None).is_ok(), "{action} is listed and handled");
+        }
+        let mut r = PluginRegistry::default();
+        register(&mut r);
+        let words = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        let resolved = r.commands.resolve(&words("switcher open --grouped")).expect("documented form resolves");
+        assert_eq!((resolved.args.get(0), resolved.args.get(1)), (Some("open"), Some("--grouped")));
+        assert!(r.commands.resolve(&words("switcher open")).is_ok(), "Alt+Tab's own commands are unchanged");
+        assert!(r.commands.resolve(&words("switcher open --flat")).is_err());
+        assert!(r.commands.resolve(&words("switcher open --grouped extra")).is_err());
+        let spec = r.commands.all().iter().find(|c| c.path == "switcher").unwrap();
+        assert!(spec.usage().contains("view"), "help shows the flag: {}", spec.usage());
+        assert!(spec.examples.contains(&"switcher open --grouped"));
+    }
+
+    fn grouped_fixture() -> (Vec<Toplevel>, Vec<mandara_compositor::ClientInfo>, std::collections::HashMap<String, mandara_compositor::NavigationModel>) {
+        use mandara_compositor::{ClientInfo, NavigationModel, WorkspaceStatus};
+        // Most recent first: 1 (focused, workspace 2), 2 (ws 1), 3 (ws 2), 4 (ws 1), 5 (special: Other).
+        let list: Vec<Toplevel> = [(1, "zed"), (2, "firefox"), (3, "foot"), (4, "mpv"), (5, "gimp")].map(|(id, app)| win(id, app, "DP-1")).into();
+        let clients = [(1, 2), (2, 1), (3, 2), (4, 1)]
+            .map(|(id, ws)| ClientInfo { app_id: list[id as usize - 1].app_id.clone(), title: list[id as usize - 1].title.clone(), monitor: "DP-1".into(), tags: vec![ws], focused: id == 1, ..Default::default() })
+            .into();
+        let workspaces = [1, 2].map(|id| WorkspaceStatus { id, name: String::new(), active: id == 2, occupied: true, urgent: false, layout: String::new() }).into();
+        (list, clients, std::collections::HashMap::from([("DP-1".to_string(), NavigationModel::Workspaces { workspaces })]))
+    }
+
+    /// Alt+Tab grouped still picks the previous window first (going back,
+    /// the oldest), and stepping one window at a time walks the sections
+    /// in order, wrapping from Other back to the first workspace.
+    #[test]
+    fn keyboard_order_crosses_sections_in_order() {
+        let (list, clients, navigation) = grouped_fixture();
+        let places = groups::Places { clients: &clients, navigation: &navigation, positions: &[], focused_output: Some("DP-1") };
+        let opening = open_with(list.clone(), true, Some((&places, false)));
+        let ids = |o: &Opening| o.list.iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(&opening), [2, 4, 1, 3, 5], "workspace 1, workspace 2, then Other");
+        assert_eq!(opening.sections.iter().map(|s| s.range()).collect::<Vec<_>>(), [0..2, 2..4, 4..5]);
+        assert_eq!(opening.list[opening.selected].id, 2, "the previous window, as Alt+Tab always picks");
+        assert_eq!(opening.from, Some(1), "the window you were on, though grouping moved it");
+        let mut at = opening.selected;
+        let mut visited = Vec::new();
+        for _ in 0..opening.list.len() {
+            at = stepped(at, 1, opening.list.len());
+            visited.push(opening.list[at].id);
+        }
+        assert_eq!(visited, [4, 1, 3, 5, 2], "one window at a time, across sections, then around");
+        assert_eq!(opening.list[stepped(0, -1, 5)].id, 5, "back from the first window wraps to Other");
+        let back = open_with(list.clone(), false, Some((&places, false)));
+        assert_eq!(back.list[back.selected].id, 5, "going back: the oldest window");
+        // Flat: untouched, as before.
+        let flat = open_with(list, true, None);
+        assert!(flat.sections.is_empty());
+        assert_eq!((flat.list.iter().map(|t| t.id).collect::<Vec<_>>(), flat.selected), (vec![1, 2, 3, 4, 5], 1));
+    }
+
+    /// Previews are copied most recent first whatever the grouped order,
+    /// so the window Alt+Tab picks comes first; flat, in list order as before.
+    #[test]
+    fn previews_are_captured_most_recent_first() {
+        let (list, clients, navigation) = grouped_fixture();
+        let places = groups::Places { clients: &clients, navigation: &navigation, positions: &[], focused_output: Some("DP-1") };
+        let opening = open_with(list.clone(), true, Some((&places, false)));
+        let captured: Vec<u64> = capture_order(&opening.list, &opening.recency).into_iter().map(|i| opening.list[i].id).collect();
+        assert_eq!(captured, [1, 2, 3, 4, 5], "shown as {:?}", opening.list.iter().map(|t| t.id).collect::<Vec<_>>());
+        assert_eq!(opening.list[capture_order(&opening.list, &opening.recency)[1]].id, opening.list[opening.selected].id, "the picked window right after the current one");
+        let flat = open_with(list, true, None);
+        assert!(flat.recency.is_empty(), "flat keeps nothing extra");
+        assert_eq!(capture_order(&flat.list, &flat.recency), [0, 1, 2, 3, 4]);
+    }
+
+    /// "This workspace only" with grouping: its filter picks the windows,
+    /// and they form a single section, the focused workspace.
+    #[test]
+    fn this_workspace_only_and_grouping_make_one_section() {
+        let (all, clients, navigation) = grouped_fixture();
+        let mut hub = crate::hub::Hub::default();
+        hub.clients = clients;
+        hub.navigation = navigation;
+        let cfg = SwitcherConfig { current_workspace: true, group_by_workspace: true, ..SwitcherConfig::default() };
+        let list = candidates(&all, &cfg, &hub);
+        assert_eq!(list.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3, 5], "workspace 2, plus the unknown window the filter keeps");
+        let places = groups::Places { clients: &hub.clients, navigation: &hub.navigation, positions: &[], focused_output: Some("DP-1") };
+        let opening = open_with(list, true, Some((&places, cfg.current_workspace)));
+        assert_eq!(opening.sections.len(), 1);
+        assert_eq!((opening.sections[0].label.as_ref(), opening.sections[0].focused, opening.sections[0].range()), ("Workspace 2", true, 0..3));
     }
 
     #[test]
