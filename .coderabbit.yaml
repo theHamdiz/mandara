@@ -13,3 +13,8 @@ reviews:
     - "!crates/mandara-i18n/locales/**"
     - "!crates/*/src/**/fixtures/**"
     - "!Cargo.lock"
+  # Pull requests are often stacked (each one based on the branch of the
+  # one below it); review those too, not only pull requests into main.
+  auto_review:
+    base_branches:
+      - ".*"

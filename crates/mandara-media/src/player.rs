@@ -177,6 +177,8 @@ enum Decoded {
 fn run<T>(opts: PlayerOptions, mut make: MakeFrame<T>, tx: &SyncSender<PlayerEvent<T>>, recycle: &Receiver<T>, stop: &AtomicBool, stats: &PlayerStats) -> Result<(), String> {
     let name = opts.path.display().to_string();
     let demux = Demuxer::open(&opts.path).map_err(|e| format!("{name}: {e}"))?;
+    // A converted copy played now is the last to be pruned.
+    crate::convert::touch(&opts.path);
     let info = demux.info();
     if !send(tx, stop, PlayerEvent::Info(info.clone())) {
         return Ok(());
@@ -359,6 +361,8 @@ impl FrameStream {
             let name = opts.path.display().to_string();
             let result = (|| {
                 let demux = Demuxer::open(&opts.path).map_err(|e| format!("{name}: {e}"))?;
+                // A converted copy played now is the last to be pruned.
+                crate::convert::touch(&opts.path);
                 let info = demux.info();
                 if !send(&tx, &s, StreamEvent::Info(info.clone())) {
                     return Ok(());

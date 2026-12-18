@@ -65,7 +65,7 @@ impl PowerAction {
         // Blank the login VT before logind tears the session down: logind
         // switches it to text mode for its shutdown messages.
         if matches!(self, PowerAction::Reboot | PowerAction::PowerOff) {
-            mandara_services::vt::prepare();
+            mandara_services::vt::session_end(crate::console::system_fill(), true);
         }
         let result = async {
             // FreeBSD: a bounded wait, and one more try when ConsoleKit2,

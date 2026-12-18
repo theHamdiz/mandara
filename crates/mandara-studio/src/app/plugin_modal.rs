@@ -1102,7 +1102,7 @@ impl StudioView {
         if self.section != Section::Plugins {
             self.plugins_tab = super::plugins_local::PluginsTab::default();
         }
-        self.section = Section::Plugins;
+        self.set_section(Section::Plugins);
         let reopening = self.modal.open
             && self
                 .modal

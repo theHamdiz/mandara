@@ -6,9 +6,9 @@ use std::cell::RefCell;
 use std::path::Path;
 
 use super::*;
-use crate::boot::detect::tests::{ARCH_GRUB, DEBIAN_GRUB, LIMINE_CONF, arch_grub, cachyos_limine, debian_grub, file, refind};
-use crate::boot::plan::tests::{grub_stage, plymouth_stage};
-use crate::boot::plan::{LimineStyle, SplashChoice, Staged, build};
+use crate::detect::tests::{ARCH_GRUB, DEBIAN_GRUB, LIMINE_CONF, arch_grub, cachyos_limine, debian_grub, file, refind};
+use crate::plan::tests::{grub_stage, plymouth_stage};
+use crate::plan::{LimineStyle, SplashChoice, Staged, build};
 
 /// Plays the system tools on a fixture root.
 struct Fake<'a> {
@@ -112,7 +112,7 @@ fn grub_on_arch_applies_backs_up_and_restores_byte_for_byte() {
     let record = latest(&sys).unwrap();
     assert_eq!(record.id, out.backup.clone().unwrap());
     assert_eq!(record.dirs[0].path, Path::new("/boot/grub/themes/mandara-vimix-1080p"));
-    assert!(Installed::load(&sys).dirs.contains(&record.dirs[0].path));
+    assert!(load_installed(&sys).dirs.contains(&record.dirs[0].path));
     // The record is readable by everyone; the copies by root only.
     use std::os::unix::fs::PermissionsExt as _;
     let bdir = sys.path(BACKUP_DIR).join(&record.id);
@@ -166,7 +166,7 @@ fn a_failed_check_puts_everything_back() {
     assert!(!sys.path("/boot/grub/themes/mandara-x").exists());
     assert!(!sys.path("/boot/grub/.grub.cfg.mandara-new").exists());
     assert!(records(&sys).iter().all(|r| r.state == State::RolledBack));
-    assert!(Installed::load(&sys).dirs.is_empty());
+    assert!(load_installed(&sys).dirs.is_empty());
     // A system whose menu can't be rebuilt at all: the preflight stops it
     // before anything changes.
     let fake = Fake { fail: Some(("grub-mkconfig", 0)), ..Fake::new(&sys) };
@@ -307,12 +307,18 @@ fn applying_again_keeps_the_older_version_for_restore() {
 
 #[test]
 fn only_fixed_actions_parse() {
-    assert_eq!(Action::parse(&["apply".into(), "/home/u/r.json".into()]), Ok(Action::Apply("/home/u/r.json".into())));
-    assert_eq!(Action::parse(&["restore".into(), "latest".into()]), Ok(Action::Restore("latest".into())));
-    assert_eq!(Action::parse(&["restore".into(), "20261111-101010-menu".into()]), Ok(Action::Restore("20261111-101010-menu".into())));
-    for bad in [vec!["apply", "relative.json"], vec!["restore", "../x"], vec!["run", "id"], vec!["apply"], vec!["apply", "/a", "/b"], vec![]] {
-        assert!(Action::parse(&bad.iter().map(|s| s.to_string()).collect::<Vec<_>>()).is_err(), "{bad:?}");
+    use std::os::unix::ffi::OsStringExt as _;
+    let args = |a: &[&str]| a.iter().map(OsString::from).collect::<Vec<_>>();
+    assert_eq!(Action::parse(&args(&["apply", "/home/u/r.json"])), Ok((Action::Apply("/home/u/r.json".into()), None)));
+    assert_eq!(Action::parse(&args(&["restore", "latest"])), Ok((Action::Restore("latest".into()), None)));
+    assert_eq!(Action::parse(&args(&["restore", "20261111-101010-menu", "--op", "19a2b3c4-7f"])), Ok((Action::Restore("20261111-101010-menu".into()), Some("19a2b3c4-7f".into()))));
+    // A request file named in another encoding.
+    let odd = OsString::from_vec(b"/home/\xe9l\xe8ve/r.json".to_vec());
+    assert_eq!(Action::parse(&[OsString::from("apply"), odd.clone(), OsString::from("--op"), OsString::from("19a2b3c4-7f")]), Ok((Action::Apply(PathBuf::from(odd)), Some("19a2b3c4-7f".into()))));
+    for bad in [&["apply", "relative.json"][..], &["restore", "../x"], &["run", "id"], &["apply"], &["apply", "/a", "/b"], &[], &["restore", "latest", "--op", "../../x"], &["restore", "latest", "--op"], &["restore", "latest", "--op", "short"], &["--op", "19a2b3c4-7f"]] {
+        assert!(Action::parse(&args(bad)).is_err(), "{bad:?}");
     }
+    assert!(Action::parse(&[OsString::from("restore"), OsString::from_vec(b"\xff".to_vec())]).is_err());
     assert_eq!(stamp(0), "19700101-000000");
     assert_eq!(stamp(1_794_355_200), "20261111-000000");
     assert_eq!(stamp(951_782_400 + 3_661), "20000229-010101");
@@ -373,6 +379,271 @@ fn a_staged_theme_must_belong_to_the_account_that_asked() {
     let (code, out) = super::apply(&sys, &detect::detect(&sys), &approved, &Fake::new(&sys), Some(me + 1)).unwrap_err();
     assert_eq!(code, EXIT_FAILED);
     assert!(out.message.contains("doesn't belong"), "{}", out.message);
-    assert!(Installed::load(&sys).dirs.is_empty(), "nothing was installed");
+    assert!(load_installed(&sys).dirs.is_empty(), "nothing was installed");
     assert!(super::apply(&sys, &detect::detect(&sys), &approved, &Fake::new(&sys), Some(me)).unwrap().ok);
+}
+
+/// The request file is read with its bound whatever it claims, and only
+/// when it is a regular file the account that asked owns. Nothing about
+/// it can make the root side wait.
+#[test]
+fn request_files_are_bounded_regular_and_never_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let me = rustix::process::getuid().as_raw();
+    let approved = Approved { request: Request::LimineStyle { style: LimineStyle { backdrop: Some("101010".into()), ..Default::default() } }, digest: "ab".repeat(32) };
+    let good = dir.path().join("good.json");
+    std::fs::write(&good, serde_json::to_vec(&approved).unwrap()).unwrap();
+    assert_eq!(read_request(&good, Some(me)).unwrap(), approved);
+    assert!(read_request(&good, Some(me + 1)).unwrap_err().contains("doesn't belong"), "someone else's file");
+    let big = dir.path().join("big.json");
+    std::fs::write(&big, vec![b' '; REQUEST_MAX as usize + 1]).unwrap();
+    assert!(read_request(&big, Some(me)).is_err());
+    // A folder, and a FIFO nobody writes to (opening it to read would
+    // wait forever): both refused at once.
+    let fifo = dir.path().join("fifo");
+    rustix::fs::mknodat(rustix::fs::CWD, &fifo, rustix::fs::FileType::Fifo, rustix::fs::Mode::from_raw_mode(0o600), 0).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (folder, pipe) = (dir.path().to_path_buf(), fifo.clone());
+    std::thread::spawn(move || {
+        let _ = tx.send((read_request(&folder, Some(me)).is_err(), read_request(&pipe, Some(me)).is_err()));
+    });
+    assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(10)).expect("reading the request waited"), (true, true));
+}
+
+/// Only one apply or restore runs at a time: a second is refused while
+/// the first holds the lock, and allowed once it ended.
+#[test]
+fn changes_run_one_at_a_time() {
+    let root = tempfile::tempdir().unwrap();
+    let sys = Sys::under(root.path());
+    let first = exclusive(&sys).unwrap();
+    assert!(exclusive(&sys).unwrap_err().contains("still running"));
+    drop(first);
+    assert!(exclusive(&sys).is_ok());
+}
+
+/// The lock is a file only its owner (root, for real) can open: the state
+/// folder everyone may read is never what is locked, an existing lock file
+/// is made private again, and a link in its place is refused.
+#[test]
+fn the_lock_is_private_to_the_root_side() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let root = tempfile::tempdir().unwrap();
+    let sys = Sys::under(root.path());
+    let state = sys.path(STATE_DIR);
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Someone holding the readable state folder holds up nothing.
+    let folder = std::fs::File::open(&state).unwrap();
+    folder.try_lock().unwrap();
+    let lock = exclusive(&sys).unwrap();
+    let meta = std::fs::metadata(state.join(LOCK_NAME)).unwrap();
+    assert!(meta.is_file() && meta.permissions().mode() & 0o777 == 0o600, "{:o}", meta.permissions().mode());
+    drop(lock);
+    std::fs::set_permissions(state.join(LOCK_NAME), std::fs::Permissions::from_mode(0o644)).unwrap();
+    drop(exclusive(&sys).unwrap());
+    assert_eq!(std::fs::metadata(state.join(LOCK_NAME)).unwrap().permissions().mode() & 0o777, 0o600);
+    std::fs::remove_file(state.join(LOCK_NAME)).unwrap();
+    std::os::unix::fs::symlink(root.path().join("elsewhere"), state.join(LOCK_NAME)).unwrap();
+    assert!(exclusive(&sys).is_err(), "a link is never followed");
+    assert!(!root.path().join("elsewhere").exists());
+}
+
+/// Every operation that names an id is noted: running while it holds the
+/// lock, then its outcome, a refusal included; a caller that stopped
+/// waiting reads how it ended.
+#[test]
+fn operations_are_noted_from_start_to_outcome() {
+    let root = tempfile::tempdir().unwrap();
+    arch_grub(root.path(), false);
+    let sys = Sys::under(root.path());
+    let me = rustix::process::getuid().as_raw();
+    let stage = tempfile::tempdir().unwrap();
+    let approved = approve(&sys, plan::Request::MenuTheme { theme: grub_stage(stage.path(), "mandara-image"), gfxmode: None });
+    let file = stage.path().join("request.json");
+    std::fs::write(&file, serde_json::to_vec(&approved).unwrap()).unwrap();
+    let finished = |op: &str| match operation(&sys, op) {
+        OpState::Finished(o) => o,
+        other => panic!("{op}: {other:?}"),
+    };
+    // While it runs (the lock held), the note says so.
+    let peek = Peek { inner: Fake::new(&sys), op: "19a2b3c4-01", seen: RefCell::new(Vec::new()) };
+    let (code, outcome) = run(&sys, Action::Apply(file.clone()), Some("19a2b3c4-01"), me, &peek);
+    assert_eq!(code, EXIT_OK, "{}", outcome.message);
+    let seen = peek.seen.borrow();
+    assert!(!seen.is_empty() && seen.iter().all(|s| *s == "running"), "{seen:?}");
+    let noted = finished("19a2b3c4-01");
+    assert!(noted.ok && noted.backup.is_some() && noted.backup == outcome.backup);
+    // Refused while another change runs: noted, never left "running".
+    let lock = exclusive(&sys).unwrap();
+    let (code, _) = run(&sys, Action::Restore("latest".into()), Some("19a2b3c4-02"), me, &Fake::new(&sys));
+    assert_eq!(code, EXIT_FAILED);
+    assert!(finished("19a2b3c4-02").message.contains("still running"));
+    drop(lock);
+    // A request that can't be read: noted as well.
+    let (code, _) = run(&sys, Action::Apply(stage.path().join("absent.json")), Some("19a2b3c4-03"), me, &Fake::new(&sys));
+    assert_eq!(code, EXIT_USAGE);
+    assert!(!finished("19a2b3c4-03").ok);
+    // The restore runs, and its note says so; no id, no note.
+    let (code, _) = run(&sys, Action::Restore("latest".into()), Some("19a2b3c4-04"), me, &Fake::new(&sys));
+    assert_eq!(code, EXIT_OK);
+    assert!(finished("19a2b3c4-04").ok);
+    assert_eq!(run(&sys, Action::Restore("latest".into()), None, me, &Fake::new(&sys)).0, EXIT_FAILED, "nothing left to restore");
+    assert_eq!(operations(&sys).len(), 4);
+}
+
+/// Runs the tools like [`Fake`] and reads the operation's note at each.
+struct Peek<'a> {
+    inner: Fake<'a>,
+    op: &'static str,
+    seen: RefCell<Vec<&'static str>>,
+}
+
+impl Runner for Peek<'_> {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        self.seen.borrow_mut().push(operation(self.inner.sys, self.op).name());
+        self.inner.run(argv)
+    }
+}
+
+/// Only the newest notes are kept.
+#[test]
+fn operation_notes_are_bounded() {
+    let root = tempfile::tempdir().unwrap();
+    let sys = Sys::under(root.path());
+    let outcome = Outcome { ok: true, backup: None, message: String::new(), plan: None };
+    for n in 0..OPERATIONS_KEPT + 3 {
+        note(&sys, &format!("19a2b3c4-{n:03}"), &Note::Finished { outcome: outcome.clone() }, false);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let kept = operations(&sys);
+    assert_eq!(kept.len(), OPERATIONS_KEPT);
+    assert_eq!(kept[0].0, format!("19a2b3c4-{:03}", OPERATIONS_KEPT + 2), "the newest stays");
+}
+
+/// A change that still runs keeps its note however many others end
+/// meanwhile (each refused while it holds the lock): its caller can still
+/// follow it, and `boot status` still lists it.
+#[test]
+fn a_running_change_keeps_its_note_while_others_end() {
+    let root = tempfile::tempdir().unwrap();
+    let sys = Sys::under(root.path());
+    let me = rustix::process::getuid().as_raw();
+    assert_eq!(note(&sys, "19a2b3c4-run", &Note::Running { pid: std::process::id(), started: now(), boot: boot_id() }, false), Noted::Written);
+    let lock = exclusive(&sys).unwrap();
+    for n in 0..OPERATIONS_KEPT + 4 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let (code, _) = run(&sys, Action::Restore("latest".into()), Some(&format!("19a2b3c4-{n:03}")), me, &Fake::new(&sys));
+        assert_eq!(code, EXIT_FAILED);
+    }
+    drop(lock);
+    assert!(matches!(operation(&sys, "19a2b3c4-run"), OpState::Running), "the running change is still noted");
+    let listed = operations(&sys);
+    assert_eq!(listed.len(), OPERATIONS_KEPT + 1, "the ended ones stay bounded");
+    assert!(listed.iter().any(|(op, s)| op == "19a2b3c4-run" && s.name() == "running"));
+    // Once it ended (its root side is gone), it is pruned like any other.
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let dead = child.id();
+    child.wait().unwrap();
+    note(&sys, "19a2b3c4-run", &Note::Running { pid: dead, started: now(), boot: boot_id() }, true);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    note(&sys, "19a2b3c4-last", &Note::Finished { outcome: Outcome { ok: true, backup: None, message: String::new(), plan: None } }, false);
+    let listed = operations(&sys);
+    assert_eq!(listed.len(), OPERATIONS_KEPT, "counted with the others once it ended");
+    assert!(listed.iter().any(|(op, s)| op == "19a2b3c4-run" && s.name() == "interrupted"));
+}
+
+/// An id names one change. A second invocation given an id another one
+/// noted itself under (refused by the lock, refused for the id itself, or
+/// reading a request that isn't there) leaves that note as it was, and
+/// changes nothing.
+#[test]
+fn a_change_id_belongs_to_the_first_change_noted_under_it() {
+    let root = tempfile::tempdir().unwrap();
+    arch_grub(root.path(), false);
+    let sys = Sys::under(root.path());
+    let me = rustix::process::getuid().as_raw();
+    let op = "19a2b3c4-dup";
+    let running = || matches!(operation(&sys, op), OpState::Running);
+    assert_eq!(note(&sys, op, &Note::Running { pid: std::process::id(), started: now(), boot: boot_id() }, false), Noted::Written);
+    // Refused by the lock the first one holds.
+    let lock = exclusive(&sys).unwrap();
+    let (code, outcome) = run(&sys, Action::Restore("latest".into()), Some(op), me, &Fake::new(&sys));
+    assert!(code == EXIT_FAILED && outcome.message.contains("still running"), "{}", outcome.message);
+    assert!(running(), "the first change's note stays");
+    drop(lock);
+    // Refused for the id itself, before anything changes.
+    let fake = Fake::new(&sys);
+    let (code, outcome) = run(&sys, Action::Restore("latest".into()), Some(op), me, &fake);
+    assert!(code == EXIT_USAGE && outcome.message.contains("already in use"), "{}", outcome.message);
+    assert!(fake.calls.borrow().is_empty() && running());
+    // A request that can't be read.
+    let (code, _) = run(&sys, Action::Apply(root.path().join("absent.json")), Some(op), me, &Fake::new(&sys));
+    assert_eq!(code, EXIT_USAGE);
+    assert!(running());
+    // An id whose change ended keeps that outcome too.
+    let done = Outcome { ok: true, backup: Some("20261216-101010-menu".into()), message: "the first".into(), plan: None };
+    note(&sys, op, &Note::Finished { outcome: done }, true);
+    let (code, _) = run(&sys, Action::Restore("latest".into()), Some(op), me, &Fake::new(&sys));
+    assert_eq!(code, EXIT_USAGE);
+    let OpState::Finished(kept) = operation(&sys, op) else { panic!() };
+    assert_eq!((kept.message.as_str(), kept.backup.as_deref()), ("the first", Some("20261216-101010-menu")));
+    // No scratch file of the exclusive writes is left beside the notes.
+    let names: Vec<String> = std::fs::read_dir(sys.path(OPERATIONS_DIR)).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(names, [format!("{op}.json")]);
+}
+
+/// A theme folder is replaced whole or not at all: a copy that fails
+/// (here a file over the theme limits) leaves the folder that was there as
+/// it was, never half a theme, and nothing beside it.
+#[test]
+fn a_theme_folder_is_replaced_whole_or_not_at_all() {
+    let root = tempfile::tempdir().unwrap();
+    let themes = root.path().join("themes");
+    let real = themes.join("mandara-image");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::write(real.join("theme.txt"), "old").unwrap();
+    std::fs::write(real.join("background.png"), "old picture").unwrap();
+    let broken = root.path().join("broken");
+    std::fs::create_dir_all(&broken).unwrap();
+    std::fs::write(broken.join("theme.txt"), "new").unwrap();
+    std::fs::File::create(broken.join("huge.png")).unwrap().set_len(archive::INSTALL_LIMITS.file_bytes + 1).unwrap();
+    assert!(replace_dir(&broken, &real).is_err());
+    assert_eq!((std::fs::read_to_string(real.join("theme.txt")).unwrap(), std::fs::read_to_string(real.join("background.png")).unwrap()), ("old".into(), "old picture".into()));
+    let beside = |dir: &Path| -> Vec<String> { std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect() };
+    assert_eq!(beside(&themes), ["mandara-image"]);
+    // A copy that works replaces every file, and the older ones go.
+    let good = root.path().join("good");
+    std::fs::create_dir_all(&good).unwrap();
+    std::fs::write(good.join("theme.txt"), "new").unwrap();
+    replace_dir(&good, &real).unwrap();
+    assert_eq!(archive::files(&real), [PathBuf::from("theme.txt")]);
+    assert_eq!(std::fs::read_to_string(real.join("theme.txt")).unwrap(), "new");
+    assert_eq!(beside(&themes), ["mandara-image"]);
+    // Where nothing was, it is made.
+    replace_dir(&good, &themes.join("other")).unwrap();
+    assert!(themes.join("other/theme.txt").is_file());
+}
+
+/// A restore whose older theme can't be copied back fails with the
+/// installed theme still whole.
+#[test]
+fn a_restore_that_cant_copy_the_older_theme_keeps_the_current_one() {
+    let root = tempfile::tempdir().unwrap();
+    arch_grub(root.path(), false);
+    let sys = Sys::under(root.path());
+    let stage = tempfile::tempdir().unwrap();
+    let theme = grub_stage(stage.path(), "mandara-image");
+    apply(&sys, &detect::detect(&sys), &approve(&sys, plan::Request::MenuTheme { theme: theme.clone(), gfxmode: None }), &Fake::new(&sys)).unwrap();
+    std::fs::write(theme.dir.join("background.png"), "second").unwrap();
+    let second = apply(&sys, &detect::detect(&sys), &approve(&sys, plan::Request::MenuTheme { theme, gfxmode: None }), &Fake::new(&sys)).unwrap();
+    let backup = sys.path(BACKUP_DIR).join(second.backup.unwrap());
+    let previous = records(&sys)[0].dirs[0].previous.clone().unwrap();
+    std::fs::File::create(backup.join(previous).join("huge.png")).unwrap().set_len(archive::INSTALL_LIMITS.file_bytes + 1).unwrap();
+    assert!(restore(&sys, "latest", &Fake::new(&sys)).is_err());
+    let installed = sys.path("/boot/grub/themes/mandara-image");
+    assert_eq!(read(&sys, "/boot/grub/themes/mandara-image/background.png"), "second", "the current theme is whole");
+    assert!(installed.join("theme.txt").is_file());
+    let beside: Vec<String> = std::fs::read_dir(installed.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(beside, ["mandara-image"]);
 }
