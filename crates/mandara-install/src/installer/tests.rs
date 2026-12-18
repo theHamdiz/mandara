@@ -67,8 +67,8 @@ struct FakeHost {
     shown: Vec<(String, Vec<String>)>,
     ran: Vec<Cmd>,
     out: Vec<(Level, String)>,
-    /// Run once when exactly this line is said (another party acting at
-    /// that moment).
+    /// Run once when exactly this line is said, or asked (`asked: …`):
+    /// another party acting at that moment.
     on_say: Vec<(String, Box<dyn FnMut()>)>,
     /// Run once when exactly this command (argv joined by spaces) runs.
     on_run: Vec<(String, Box<dyn FnMut()>)>,
@@ -142,7 +142,11 @@ impl Host for FakeHost {
     }
 
     fn ask(&mut self, question: &str, default: bool) -> bool {
-        self.out.push((Level::Info, format!("asked: {question}")));
+        let line = format!("asked: {question}");
+        if let Some(at) = self.on_say.iter().position(|(said, _)| *said == line) {
+            (self.on_say.remove(at).1)();
+        }
+        self.out.push((Level::Info, line));
         self.answers.unwrap_or(default)
     }
 
@@ -406,11 +410,11 @@ fn interactive_setup_chooses_the_compositor_then_the_rest_is_not_asked() {
     let mut host = FakeHost::with(&["dnf", "sudo", "systemctl", "niri"]);
     host.tty = true;
     // Setup → Compositor row, compositor list → Niri, Setup → Install (last row).
-    host.menus = vec![0, compositor_rows(&host, None).0.iter().position(|id| *id == "niri").unwrap(), 3];
+    host.menus = vec![0, compositor_rows(&host, None).0.iter().position(|id| *id == "niri").unwrap(), 4];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs::default()).unwrap();
     let (prompt, rows) = &host.shown[0];
     assert_eq!(prompt, "Setup");
-    assert_eq!(rows, &["Compositor", "Start with your compositor", "Login screen", "Install"]);
+    assert_eq!(rows, &["Compositor", "Start with your compositor", "Login screen", "Files app (skwir)", "Install"]);
     assert_eq!(host.shown[1].0, "Compositor");
     let labels: Vec<&str> = compositors::SUPPORTED.iter().filter(|c| c.id != "kwin").map(|c| c.label).collect();
     assert_eq!(host.shown[1].1, labels);
@@ -429,8 +433,8 @@ fn an_untouched_compositor_row_leaves_detection_to_setup() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["dnf", "sudo", "systemctl", "niri"]);
     host.tty = true;
-    // Straight to Install: Compositor, autostart, login screen, Install.
-    host.menus = vec![3];
+    // Straight to Install: Compositor, autostart, login screen, Files app, Install.
+    host.menus = vec![4];
     run(&mut host, &FakeProbe::default(), f.facts(Family::Fedora), InstallArgs::default()).unwrap();
     let bin = f.home().join(".local/bin/mandara");
     let ran = host.ran();
@@ -457,11 +461,11 @@ fn choices_given_on_the_command_line_are_not_offered() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo", "systemctl"]);
     host.tty = true;
-    // Rows left: autostart, login screen, Install.
-    host.menus = vec![2];
+    // Rows left: autostart, login screen, Files app, Install.
+    host.menus = vec![3];
     let args = InstallArgs { compositor: Some("niri".into()), ..Default::default() };
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap();
-    assert_eq!(host.shown[0].1, ["Start with your compositor", "Login screen", "Install"]);
+    assert_eq!(host.shown[0].1, ["Start with your compositor", "Login screen", "Files app (skwir)", "Install"]);
     assert!(host.ran().iter().any(|c| c.ends_with("setup --compositor niri --autostart")), "{:?}", host.ran());
 }
 
@@ -2182,6 +2186,109 @@ fn uninstall_removes_files_and_empties_dropins() {
     assert_eq!(std::fs::read_to_string(home.join(".config/mandara/config.toml")).unwrap(), "kept");
     assert_eq!(host.ran(), [format!("{} msg quit", bin.display())]);
     assert!(host.text().contains("Mandara Login stays your login screen"));
+}
+
+/// `<bin> update skwir apply`, as the installer runs it.
+fn skwir_apply(f: &Fixture) -> String {
+    format!("{} update skwir apply", f.home().join(".local/bin/mandara").display())
+}
+
+#[test]
+fn skwir_is_installed_by_the_installed_binary_unless_left_out() {
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    assert!(host.ran().contains(&skwir_apply(&f)), "{:?}", host.ran());
+    // `--no-skwir`.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, no_skwir: true, ..Default::default() }).unwrap();
+    assert!(!host.ran().iter().any(|c| c.contains("update skwir")), "{:?}", host.ran());
+    assert!(host.text().contains("Files app: skipped"));
+    // A failed download never fails the install.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    host.failing.insert(skwir_apply(&f));
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    assert!(host.text().contains("skwir wasn't installed"), "{}", host.text());
+    // A dry run only says it.
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), dry(InstallArgs { no_deps: true, ..Default::default() })).unwrap();
+    assert!(host.text().contains(&format!("would run: {}", skwir_apply(&f))), "{}", host.text());
+    assert!(!host.ran().iter().any(|c| c.contains("update skwir")));
+}
+
+#[test]
+fn a_blocked_skwir_apply_claims_no_install() {
+    // `update skwir apply` exits 0 when Mandara leaves skwir alone (switched
+    // off, another copy, a read-only prefix) and prints why itself.
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    assert!(host.ran().contains(&skwir_apply(&f)));
+    assert!(!host.text().contains("skwir is in"), "{}", host.text());
+    // Installed for real: said.
+    let dir = f.home().join(".local/share/mandara/apps/skwir");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(files::SKWIR_SOURCE_FILE), "skwir-org/skwir\nv1.0.0\n").unwrap();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    assert!(host.text().contains(&format!("skwir is in {}", dir.display())), "{}", host.text());
+}
+
+#[test]
+fn a_skwir_on_path_is_used_and_other_platforms_get_none() {
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo", "skwir"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    assert!(!host.ran().iter().any(|c| c.contains("update skwir")), "{:?}", host.ran());
+    assert!(host.text().contains("Using the skwir already installed"));
+    for facts in [Facts { arch: "aarch64".into(), ..f.facts(Family::Arch) }, Facts { libc: "musl", ..f.facts(Family::Arch) }] {
+        let mut host = FakeHost::with(&["pacman", "sudo"]);
+        host.tty = true;
+        host.menus = vec![3];
+        run(&mut host, &FakeProbe::default(), facts, InstallArgs { no_deps: true, ..Default::default() }).unwrap();
+        assert!(!host.shown[0].1.iter().any(|r| r.contains("skwir")), "{:?}", host.shown);
+        assert!(!host.ran().iter().any(|c| c.contains("update skwir")));
+    }
+}
+
+#[test]
+fn the_setup_screen_can_leave_skwir_out() {
+    let f = Fixture::new();
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    host.tty = true;
+    // Files app row (toggled off), then Install.
+    host.menus = vec![3, 4];
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { no_deps: true, ..Default::default() }).unwrap();
+    assert!(!host.ran().iter().any(|c| c.contains("update skwir")), "{:?}", host.ran());
+    assert!(host.text().contains("Files app: skipped"));
+}
+
+#[test]
+fn uninstall_removes_skwir_only_when_asked() {
+    let f = Fixture::new();
+    let home = f.home();
+    let bin = home.join(".local/bin/mandara");
+    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+    std::fs::write(&bin, "x").unwrap();
+    std::fs::create_dir_all(home.join(".local/share/mandara/apps/skwir/usr/bin")).unwrap();
+    let remove = format!("{} update skwir remove", bin.display());
+    // `--yes` takes the default: kept.
+    let mut host = FakeHost::default();
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { uninstall: true, yes: true, dry_run: true, ..Default::default() }).unwrap();
+    assert!(host.text().contains("Also remove skwir") && !host.text().contains(&format!("would run: {remove}")), "{}", host.text());
+    let mut host = FakeHost { answers: Some(true), ..Default::default() };
+    // The question waits for you with the shell unlocked: an update
+    // meanwhile isn't held up by it.
+    let free = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = free.clone();
+    let (asked, shell) = (format!("asked: Also remove skwir, the Files app Mandara installed in {}?", home.join(".local/share/mandara/apps/skwir").display()), bin.clone());
+    host.on_say.push((asked, Box::new(move || seen.set(Some(registry::lock_shell(&shell, std::time::Duration::ZERO).is_ok())))));
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { uninstall: true, ..Default::default() }).unwrap();
+    assert_eq!(free.get(), Some(true), "asked with the shell unlocked");
+    let ran = host.ran();
+    let removed = ran.iter().position(|c| *c == remove).unwrap_or_else(|| panic!("{ran:?}"));
+    assert_eq!(removed, 1, "after quitting the shell, before the binary goes: {ran:?}");
+    assert!(!bin.exists());
 }
 
 #[test]

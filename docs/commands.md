@@ -26,6 +26,9 @@ mandara update check --json      # machine-readable
 mandara update plugins           # marketplace plugins with a newer release
 mandara update plugins apply [ID] [--full] [--dry-run] [--force]   # --force: a release that fails the compliance check
 mandara update plugins rollback ID
+mandara update skwir             # skwir, Mandara's Files app: what's installed and the latest release (--json)
+mandara update skwir apply       # install or update it (checked against SHA256SUMS; --dry-run)
+mandara update skwir remove      # remove Mandara's copy, its desktop entries and icon
 ```
 
 Studio → About → Update now does the same with one button. Either way, only
@@ -499,6 +502,7 @@ mandara msg wallgen schedule on --every 6h --mode variation --keep 30   # off, s
 
 ```bash
 mandara msg apps default set browser firefox   # apps defaults, autostart list|enable|disable|add|remove, preferred
+mandara msg apps skwir off           # on | off | toggle: Mandara installs and updates skwir, its Files app (off keeps an installed copy)
 mandara msg apps installed           # every app with its source (pacman, apt, dnf, flatpak, snap, appimage, nix, mandara, local…)
 mandara msg apps installed --by-mandara  # what the app installer installed, with every file it wrote (registry.toml)
 mandara msg apps install ~/Downloads/Obsidian-1.6.7.AppImage  # [--yes] skip the on-screen card, [--no-path-shim], [--dry-run] print the plan
