@@ -43,7 +43,7 @@ use crate::icons::icon;
 use crate::kit::{card, icon_button, reveal, text, tokens};
 use crate::state::config;
 
-pub const ID: &str = mandara_config::WEATHER_PLUGIN;
+pub const ID: &str = "weather";
 
 /// Scene frame interval: drifting weather reads smoothly at 30 fps and
 /// costs a fraction of a full-rate redraw.
@@ -1046,6 +1046,13 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The config's weather checks (`ShellConfig::shows_weather`, which a
+    /// plugin's settings write is held to) name this plugin.
+    #[test]
+    fn the_configs_weather_plugin_is_this_one() {
+        assert_eq!(ID, mandara_config::WEATHER_PLUGIN);
+    }
 
     #[test]
     fn the_shared_location_is_the_default_and_a_plugins_own_place_overrides_it() {

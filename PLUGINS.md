@@ -565,8 +565,8 @@ A newer change the live config would refuse is refused at once and the
 waiting one stays; in Studio on its own, where the shell decides, the
 waiting change goes along before the newer one and is answered with its
 own outcome, so a newer one the shell refuses leaves it. At most 32
-requests wait across plugins. A plugin may declare at most 16 settings
-permissions.
+requests wait across plugins.
+A plugin may declare at most 16 settings permissions.
 
 **Limits.** At most 8 requests wait or run per plugin and 8 subscriptions
 stay open; a request payload is at most 16384 bytes (16 KiB) of JSON and a
