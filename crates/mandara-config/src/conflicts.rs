@@ -25,7 +25,7 @@ use anyhow::{Context, Result};
 
 use crate::compositor::{
     BindAction, CompositorConfig, Keybind, Target, chord, chords_by_line, include_base, included_files,
-    is_generated, target_chord, toml_code, toml_header, toml_line_key,
+    is_generated, lua_root, target_chord, toml_code, toml_header, toml_line_key,
 };
 
 /// What a conflicting autostart program does.
@@ -180,13 +180,14 @@ pub fn config_files_from(target: Target, root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     let mut stack = vec![root.to_path_buf()];
+    let lua = lua_root(target, root);
     while let Some(file) = stack.pop() {
         if !seen.insert(file.clone()) || file == generated || is_generated(&file) || !file.is_file()
         {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap_or_default();
-        let mut children: Vec<PathBuf> = included_files(target, include_base(target, root, &file), &text);
+        let mut children: Vec<PathBuf> = included_files(target, include_base(lua, root, &file), &text);
         children.reverse();
         out.push(file);
         stack.extend(children);

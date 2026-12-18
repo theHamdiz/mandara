@@ -13,7 +13,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::compositor::{Target, include_base, included_files, is_generated};
+use crate::compositor::{Target, include_base, included_files, is_generated, lua_root};
 
 /// Default values, in one place.
 pub mod defaults {
@@ -1193,6 +1193,7 @@ pub fn user_output_rules(target: Target) -> BTreeSet<String> {
     let root = target.user_config();
     let mut stack = vec![root.clone()];
     let mut visited: BTreeSet<PathBuf> = BTreeSet::new();
+    let lua = lua_root(target, &root);
     while let Some(file) = stack.pop() {
         if !visited.insert(file.clone()) || is_generated(&file) {
             continue;
@@ -1201,7 +1202,7 @@ pub fn user_output_rules(target: Target) -> BTreeSet<String> {
             continue;
         };
         out.extend(parse_output_rules(target, &text));
-        stack.extend(included_files(target, include_base(target, &root, &file), &text));
+        stack.extend(included_files(target, include_base(lua, &root, &file), &text));
     }
     out
 }

@@ -3402,14 +3402,23 @@ fn lua_file(load: Load, path: &Path) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
-/// The file whose folder the relative includes of `file` start from:
-/// Hyprland's `require` always looks next to the main config, `root`.
-pub(crate) fn include_base<'a>(target: Target, root: &'a Path, file: &'a Path) -> &'a Path {
-    if target == Target::Hyprland && root.extension().is_some_and(|ext| ext == "lua") {
-        root
-    } else {
-        file
-    }
+/// Whether the config tree under `root` is Hyprland's Lua config: by its
+/// name, or by its contents when it has no `.lua` extension (Hyprland
+/// takes any file given with `-c`).
+pub(crate) fn lua_root(target: Target, root: &Path) -> bool {
+    target == Target::Hyprland
+        && (root.extension().is_some_and(|ext| ext == "lua")
+            || crate::keybinds::read_source(root).is_ok_and(|text| {
+                let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+                crate::keybinds::hyprland_lua(&real, &text)
+            }))
+}
+
+/// The file whose folder the relative includes of `file` start from: in a
+/// Lua config (`lua`, from [`lua_root`]), Hyprland's `require` always looks
+/// next to the main config, `root`; elsewhere, next to `file`.
+pub(crate) fn include_base<'a>(lua: bool, root: &'a Path, file: &'a Path) -> &'a Path {
+    if lua { root } else { file }
 }
 
 /// The files `file` (whose contents are `text`) includes, resolved: one per
@@ -3734,6 +3743,8 @@ pub fn existing_chords_checked_in(
     let mut out = BTreeSet::new();
     let mut stack = vec![root.to_path_buf()];
     let mut visited = BTreeSet::new();
+    // A Hyprland config that isn't Lua was scanned above.
+    let lua = target == Target::Hyprland;
     while let Some(file) = stack.pop() {
         if is_generated(&file) {
             continue;
@@ -3759,7 +3770,7 @@ pub fn existing_chords_checked_in(
         );
         stack.extend(included_files_bounded_in(
             target,
-            include_base(target, root, &file),
+            include_base(lua, root, &file),
             &text,
             budget.remaining_files().saturating_sub(stack.len()),
             environment,
@@ -6875,6 +6886,30 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         assert!(files.contains(&d.join("x.lua/init.lua")), "{files:?}");
         assert!(!files.contains(&d.join("x/init.lua")), "{files:?}");
         assert!(!files.contains(&d.join("keys.lua")), "{files:?}");
+    }
+
+    /// A Lua config without the `.lua` extension (`hyprland -c config`)
+    /// resolves nested requires from its own folder too.
+    #[test]
+    fn hyprland_extensionless_lua_config_resolves_from_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::create_dir_all(d.join("parts/parts")).unwrap();
+        std::fs::write(d.join("parts/entry.lua"), "require(\"./parts/keys\")\n").unwrap();
+        std::fs::write(d.join("parts/keys.lua"), "hl.bind(\"SUPER + K\", hl.dsp.exec_cmd(\"kitty\"))\n").unwrap();
+        // Where a lookup from the included file's folder would land.
+        std::fs::write(d.join("parts/parts/keys.lua"), "hl.bind(\"SUPER + X\", hl.dsp.exec_cmd(\"kitty\"))\n").unwrap();
+        let main = d.join("config");
+        std::fs::write(&main, "require(\"./parts/entry\")\n").unwrap();
+        let chords = existing_chords_checked(Target::Hyprland, &main).unwrap();
+        assert_eq!(chords.into_iter().collect::<Vec<_>>(), ["super+k"]);
+        let scan = crate::keybinds::scan_from(Target::Hyprland, &main);
+        assert!(scan.errors.is_empty(), "{:?}", scan.errors);
+        let keys: Vec<_> = scan.sources.iter().flat_map(|s| s.bindings.iter().filter_map(|b| b.chord.clone())).collect();
+        assert_eq!(keys, ["super+k"]);
+        let files = crate::conflicts::config_files_from(Target::Hyprland, &main);
+        assert!(files.contains(&d.join("parts/keys.lua")), "{files:?}");
+        assert!(!files.contains(&d.join("parts/parts/keys.lua")), "{files:?}");
     }
 
     /// What sway 1.12 loaded for each line (`sway --validate --verbose`,
