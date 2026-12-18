@@ -11,7 +11,8 @@ searching Files, File manager or Folders in the launcher finds skwir, in
 your language too; the resource check no longer passes on a reading it
 could not take; a burst of notifications always ends on the newest one;
 searching in the launcher takes less work; Mandara wakes the processor less
-often while idle; and the desktop shows up sooner after you log in.
+often while idle; the desktop shows up sooner after you log in; and the
+media controls keep up when a player freezes.
 
 ### New
 
@@ -51,6 +52,10 @@ often while idle; and the desktop shows up sooner after you log in.
 - **The newest notification shows in a burst.** When many changed at once
   while the desktop was busy, the last change could stay hidden until the
   next notification.
+- **One frozen media player no longer stops the others.** A player that
+  doesn't answer, or that sends a flood of changes at once, could leave
+  the media controls stuck on an old track. A silent player is now left out
+  for a while, and album art that failed to load is tried again.
 
 ### Under the hood
 
