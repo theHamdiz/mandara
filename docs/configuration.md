@@ -233,8 +233,8 @@ Use the Studio picker or `studio look apply` to save its complete recipe.
 and a 450 ms transition. `style` starts with Classic components;
 `typography` uses Inter, Alexandria (including Arabic) and CaskaydiaCove Nerd
 Font Mono at weight 400; `typography.sync` (system font sync) is off by default;
-`motion` starts at stiffness 280, damping 24 and mass 1, with reduced motion
-off. These tables reuse the shell's named choices and control ranges.
+`motion` starts at stiffness 280, damping 24 and mass 1, played at speed 1.2,
+with reduced motion off. These tables reuse the shell's named choices and control ranges.
 
 Frame measurements are logical pixels. Studio clamps hand-edited values to
 these ranges:
