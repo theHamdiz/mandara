@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 use clap::{Args, Subcommand};
 use mandara_greeter::refresh::{self, Outcome};
 use mandara_services::marketplace::{Finding, Vetting};
-use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Method, Progress, install, plugins};
+use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Method, Progress, install, plugins, skwir};
 
 #[derive(Args)]
 pub struct UpdateArgs {
@@ -64,6 +64,28 @@ enum Action {
         #[command(subcommand)]
         action: Option<PluginAction>,
     },
+    /// skwir, Mandara's Files app, on a home-folder install (`[apps] skwir`).
+    Skwir {
+        #[command(subcommand)]
+        action: Option<SkwirAction>,
+    },
+}
+
+#[derive(Subcommand)]
+enum SkwirAction {
+    /// Show Mandara's copy and the newest release (the default).
+    Check {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install skwir's newest release, or update Mandara's copy to it.
+    Apply {
+        /// Show what would be downloaded without installing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Remove Mandara's copy, its desktop entries and its icon.
+    Remove,
 }
 
 #[derive(Subcommand)]
@@ -261,7 +283,56 @@ pub fn main(args: UpdateArgs) -> Result<()> {
             }
         }
         Action::Plugins { action } => plugins_main(action.unwrap_or(PluginAction::Check { json: false })),
+        Action::Skwir { action } => skwir_main(action.unwrap_or(SkwirAction::Check { json: false })),
     }
+}
+
+/// `[apps] skwir`, read without creating anything.
+fn skwir_enabled() -> bool {
+    let path = mandara_config::paths::config_file();
+    if path.exists() { mandara_config::ConfigStore::open(path).map(|s| s.get().apps.skwir).unwrap_or(true) } else { mandara_config::ShellConfig::default().apps.skwir }
+}
+
+fn skwir_main(action: SkwirAction) -> Result<()> {
+    let layout = skwir::Layout::current();
+    if let SkwirAction::Remove = action {
+        // Removing works whatever the switch says: it is how you undo an install.
+        skwir::remove(&layout).map_err(anyhow::Error::msg)?;
+        println!("removed skwir from {}", layout.dir.display());
+        return Ok(());
+    }
+    let status = skwir::status(skwir_enabled());
+    let json = matches!(action, SkwirAction::Check { json: true });
+    let Some(update) = skwir::check(&status, true, su::MIN_INTERVAL).map_err(anyhow::Error::msg)? else {
+        if json {
+            println!("{}", serde_json::to_string_pretty(&status)?);
+        } else {
+            // Nothing for Mandara to do is no error (`mandara install` runs this).
+            println!("{}", status.blocked.as_ref().map(skwir::Blocked::note).unwrap_or_default());
+        }
+        return Ok(());
+    };
+    match action {
+        SkwirAction::Check { json: true } => println!("{}", serde_json::to_string_pretty(&update)?),
+        SkwirAction::Check { json: false } => match (&update.installed, update.available) {
+            (Some(v), false) => println!("skwir {v} is up to date ({})", layout.dir.display()),
+            (Some(v), true) => println!("skwir {} is available (you have {v}), {}: install it with `mandara update skwir apply`", update.release.version, su::human_size(update.download_size())),
+            (None, _) => println!("skwir {} isn't installed, {}: install it with `mandara update skwir apply`", update.release.version, su::human_size(update.download_size())),
+        },
+        SkwirAction::Apply { dry_run } => {
+            if !update.available {
+                println!("skwir {} is up to date", update.release.version);
+            } else if dry_run {
+                println!("would download {} ({}) and install it in {}", update.release.archive.file, su::human_size(update.download_size()), layout.dir.display());
+            } else {
+                let report = skwir::apply(&update, &layout, &print_progress).map_err(anyhow::Error::msg)?;
+                println!("skwir {}: {}", report.version, describe(&report));
+                println!("installed {}", layout.binary().display());
+            }
+        }
+        SkwirAction::Remove => {}
+    }
+    Ok(())
 }
 
 fn plugins_main(action: PluginAction) -> Result<()> {
