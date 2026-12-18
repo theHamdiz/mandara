@@ -45,6 +45,9 @@ pub mod defaults {
     pub const SPRING_STIFFNESS: f32 = 280.0;
     pub const SPRING_DAMPING: f32 = 24.0;
     pub const SPRING_MASS: f32 = 1.0;
+    /// Playback speed of the shipped spring: settles within 2 % in about
+    /// 0.3 s with the same shape (earlier releases played it at 1.0).
+    pub const SPRING_SPEED: f32 = 1.2;
     /// Wallpaper picker: magnification of the focused thumbnail.
     pub const WALLPAPER_PICKER_FOCUS: f32 = 2.6;
     /// Desktop clock position as fractions of the screen.
@@ -2177,6 +2180,10 @@ pub struct LauncherConfig {
     pub hidden: Vec<String>,
     /// Your own name / icon per desktop id.
     pub overrides: BTreeMap<String, crate::workflow::AppOverride>,
+    /// Mandara's everyday words for some apps (`Files`, `File manager` and
+    /// `Folders` find skwir), in English and in Mandara's language. Off:
+    /// apps match only their own names and desktop-entry keywords.
+    pub app_synonyms: bool,
     /// Size, placement and behaviour.
     pub look: crate::workflow::LauncherLook,
     /// How apps are started (wrapper, systemd scopes, terminal).
@@ -2252,6 +2259,7 @@ impl Default for LauncherConfig {
             pinned: Vec::new(),
             hidden: Vec::new(),
             overrides: BTreeMap::new(),
+            app_synonyms: true,
             look: Default::default(),
             launch: Default::default(),
         }
@@ -2550,6 +2558,25 @@ mod units_tests {
             cfg.launch_options().terminal.is_empty(),
             "unset everywhere: $TERMINAL / detection decide"
         );
+    }
+
+    #[test]
+    fn app_synonyms_default_on_and_round_trip() {
+        assert!(ShellConfig::default().launcher.app_synonyms);
+        // Configs written before the setting existed keep the default.
+        let old: ShellConfig = toml::from_str("[launcher]\nmax_results = 6\n").unwrap();
+        assert!(old.launcher.app_synonyms);
+        for on in [false, true] {
+            let mut cfg = ShellConfig::default();
+            cfg.launcher.app_synonyms = on;
+            let text = toml::to_string(&cfg).unwrap();
+            assert!(text.contains(&format!("app_synonyms = {on}")), "{text}");
+            let back: ShellConfig = toml::from_str(&text).unwrap();
+            assert_eq!(back.launcher.app_synonyms, on);
+            assert_eq!(back.launcher, cfg.launcher);
+        }
+        let off: ShellConfig = toml::from_str("[launcher]\napp_synonyms = false\n").unwrap();
+        assert!(!off.launcher.app_synonyms);
     }
 }
 

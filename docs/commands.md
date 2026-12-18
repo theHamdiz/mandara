@@ -230,6 +230,7 @@ JSON save; a failed write can be retried without dropping the in-memory edits.
 
 ```bash
 mandara msg launcher pin firefox     # unpin|hide|unhide|rename|icon <app>; launcher usage list|reset; launcher emoji <words>
+mandara msg launcher synonyms off    # on|off|toggle: Files, File manager and Folders find skwir ([launcher] app_synonyms)
 mandara msg universe search git      # GPUI Universe matches, each with the link that opens it
 mandara msg universe open GitComet   # open a project by name or by its https link
 mandara msg launcher placement top-left   # center|top-*|bottom-* (left/center/right); no argument reports it; re-places an open launcher live

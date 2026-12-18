@@ -2707,7 +2707,9 @@ pub fn step_live(
     Ok(painted)
 }
 
-/// When the widgets of an output next need the renderer.
+/// When the widgets of an output next need the renderer. `frame_wait` is
+/// the output's [`mandara_core::shm_canvas::Host::frame_wait`]: a frame
+/// that is due waits for it (see [`super::frame_wake`]).
 pub fn next_wake(
     ws: &OutWidgets,
     o_names: &[&str],
@@ -2715,6 +2717,7 @@ pub fn next_wake(
     shared: &Shared,
     now: DateTime<Local>,
     at: Instant,
+    frame_wait: Duration,
 ) -> Option<Duration> {
     if !o_names
         .iter()
@@ -2782,9 +2785,7 @@ pub fn next_wake(
                 if shared.tap.as_ref().is_some_and(|t| t.is_active()) {
                     let period = Duration::from_secs_f32(1.0 / v.fps() as f32);
                     let last = ws.states.get(i).and_then(|s| s.frame_at);
-                    soon(last.map_or(Duration::ZERO, |t| {
-                        period.saturating_sub(at.saturating_duration_since(t))
-                    }));
+                    soon(super::frame_wake(period, last, frame_wait, at));
                 } else {
                     // Waiting for sound (or the silence timeout).
                     soon(VIS_POLL);
@@ -3243,14 +3244,14 @@ mod tests {
         let shared = Shared::default();
         let now = Local::now();
         let at = Instant::now();
-        assert!(next_wake(&widgets, &["DP-1"], &scene, &shared, now, at).is_some());
+        assert!(next_wake(&widgets, &["DP-1"], &scene, &shared, now, at, Duration::ZERO).is_some());
         scene.visible.clear();
-        assert!(next_wake(&widgets, &["DP-1"], &scene, &shared, now, at).is_none());
+        assert!(next_wake(&widgets, &["DP-1"], &scene, &shared, now, at, Duration::ZERO).is_none());
         scene.visible.push("DP-1".into());
         for widget in &mut scene.items {
             widget.enabled = false;
         }
-        assert!(next_wake(&widgets, &["DP-1"], &scene, &shared, now, at).is_none());
+        assert!(next_wake(&widgets, &["DP-1"], &scene, &shared, now, at, Duration::ZERO).is_none());
     }
 
     #[test]
@@ -3474,6 +3475,7 @@ mod tests {
             &shared,
             Local::now(),
             t0,
+            Duration::ZERO,
         );
         assert_eq!(wake, Some(REPROBE_SILENCE));
         step_services(&mut shared, &game_only, &outs, t0 + REPROBE_SILENCE);
@@ -3905,12 +3907,12 @@ mod tests {
         .unwrap();
         assert!(host.paints > painted);
         let at = Instant::now();
-        assert!(next_wake(&widgets, &names, &scene, &shared, before, at).is_some());
+        assert!(next_wake(&widgets, &names, &scene, &shared, before, at, Duration::ZERO).is_some());
         scene.items[0].enabled = false;
-        assert!(next_wake(&widgets, &names, &scene, &shared, before, at).is_none());
+        assert!(next_wake(&widgets, &names, &scene, &shared, before, at, Duration::ZERO).is_none());
         scene.items[0].enabled = true;
         scene.visible.clear();
-        assert!(next_wake(&widgets, &names, &scene, &shared, before, at).is_none());
+        assert!(next_wake(&widgets, &names, &scene, &shared, before, at, Duration::ZERO).is_none());
     }
 
     #[test]
@@ -4325,7 +4327,8 @@ mod tests {
                     &scene,
                     &Shared::default(),
                     now,
-                    at
+                    at,
+                    Duration::ZERO
                 )
                 .is_some(),
                 ticks

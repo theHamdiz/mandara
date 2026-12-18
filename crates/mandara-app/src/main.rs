@@ -522,6 +522,13 @@ fn run_shell() -> Result<()> {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
         return Err(supervisor::NotTheInstance::NoWaylandSession.into());
     }
+    // Creating the GPUI platform reads every font, one at a time, which is
+    // slow right after boot. Readers that start here, detached and before
+    // `application()` caps the CPUs, bring the files into the page cache
+    // while the config, plugins and outputs load, and nothing waits for
+    // them, so a start with the fonts already cached doesn't wait. Studio
+    // doesn't start them: it opens after the shell has read every font.
+    mandara_services::system_fonts::warm();
     // The output query is a Wayland round trip of its own: run it while
     // the config is read and the IPC socket bound. The plugin registry
     // (including third-party discovery) is built here too, before the GPUI

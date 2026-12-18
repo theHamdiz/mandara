@@ -500,8 +500,10 @@ pub(crate) fn refresh(cx: &mut App) {
     let outputs = driver.borrow().outputs.clone();
     let mut scene = build_scene(&outputs, cx);
     scene.overlay = overlay::allowed_by_env() && driver.borrow().overlay_failures < overlay::FAILURES_BEFORE_OFF;
-    if !scene.video_play.is_empty() || !scene.live.is_empty() || scene_has_video(&scene, &outputs) {
-        watch_power(&driver, cx);
+    let moves = !scene.video_play.is_empty() || !scene.live.is_empty() || scene_has_video(&scene, &outputs);
+    let (idle, battery) = power_watches(moves, || crate::state::config(cx).read(cx).get().desktop.widgets.animate_while_covered);
+    if idle {
+        watch_power(&driver, battery, cx);
     }
     // Live scenes pause where the desktop can't be seen, like videos.
     crate::wallpaper_playback::refresh(cx);
@@ -539,9 +541,20 @@ fn scene_has_video(scene: &Scene, outputs: &[String]) -> bool {
     w.enabled && outputs.iter().map(Some).chain([None]).any(|o| effective_wallpaper(w.path.as_ref(), &w.variants, o.map(String::as_str), scene.dark).is_some_and(|p| video::is_video(&p)))
 }
 
-/// Observes the screens-off and battery state (from the first video
-/// wallpaper on; still wallpapers never pay for it).
-fn watch_power(driver: &Rc<RefCell<Driver>>, cx: &mut App) {
+/// What [`refresh`] must observe beyond the scene's own sources: the idle
+/// manager (screens off) and, with `battery`, the power policy. A moving
+/// wallpaper (a video, a live scene) needs both. Widgets that keep
+/// animating while covered need screens off only: it is what makes a
+/// covered output rest on a dark display, and what wakes it again. Still
+/// wallpapers without that setting never pay for either (the setting isn't
+/// even read while the wallpaper moves).
+fn power_watches(wallpaper_moves: bool, animate_covered: impl FnOnce() -> bool) -> (bool, bool) {
+    (wallpaper_moves || animate_covered(), wallpaper_moves)
+}
+
+/// Observes the screens-off state and, with `battery`, the battery state
+/// (see [`power_watches`]). Each is observed once.
+fn watch_power(driver: &Rc<RefCell<Driver>>, battery: bool, cx: &mut App) {
     let (idle, power) = {
         let d = driver.borrow();
         (d.watching_idle, d.watching_power)
@@ -550,7 +563,7 @@ fn watch_power(driver: &Rc<RefCell<Driver>>, cx: &mut App) {
         cx.observe(&m, |_, cx| refresh(cx)).detach();
         driver.borrow_mut().watching_idle = true;
     }
-    if !power && let Some(p) = crate::powerctl::battery::policy(cx) {
+    if battery && !power && let Some(p) = crate::powerctl::battery::policy(cx) {
         cx.observe(&p, |_, cx| refresh(cx)).detach();
         driver.borrow_mut().watching_power = true;
     }
@@ -625,7 +638,7 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
     let date = (w.enabled && w.desktop_clock && w.show_date).then(|| desktop::date_line(&cfg, w.show_weather, cx));
     let video_play = video_outputs(&cfg, outputs, dark, cx);
     let ring = if w.enabled && w.desktop_clock && w.audio_ring && crate::wallpaper::audio_playing(cx) {
-        outputs.iter().filter(|o| crate::wallpaper::desktop_visible(o, cx)).cloned().collect()
+        ring_outputs(outputs, live_while_covered(&cfg, || session_held(cx)), |o| crate::wallpaper::desktop_visible(o, cx))
     } else {
         Vec::new()
     };
@@ -712,7 +725,11 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
     }
     ws.data = widget_data(&ws.items, cfg, outputs, cx);
     let screens_off = crate::powerctl::idle::manager(cx).is_some_and(|m| m.read(cx).screens_off());
-    ws.set_visibility(outputs, screens_off, crate::lock::is_locked(), |output| crate::wallpaper::desktop_visible(output, cx));
+    // Widgets hold their last frame while a tiled or fullscreen window covers
+    // the desktop (that is what keeps the GPU idle while nothing shows), unless
+    // the user asked for them to keep animating behind windows.
+    let animate_covered = cfg.desktop.widgets.animate_while_covered;
+    ws.set_visibility(outputs, screens_off, crate::lock::is_locked(), |output| animate_covered || crate::wallpaper::desktop_visible(output, cx));
     if ws.any_visualizer() || ws.items.iter().any(|w| matches!(w.kind, WidgetKind::Pet(_))) {
         ws.music = crate::wallpaper::music_playing(cx);
         ws.audio = crate::wallpaper::audio_playing(cx);
@@ -1846,7 +1863,12 @@ impl Renderer {
         let clock = chrono::Local::now();
         for out in &mut self.outs {
             let Some(geom) = out.geom else { continue };
-            let Some(slot) = out.slots[out.live_slot()].as_ref() else { continue };
+            // Tone and subject come from the slot when it exists; without
+            // one (no wallpaper set), auto ink falls back to the theme
+            // primary, as the widgets' own planes do. Skipping the output
+            // instead left a due visualizer frame unpainted, so its wake
+            // came round at once, again and again.
+            let slot = out.slots[out.live_slot()].as_ref();
             let aliases: Vec<&str> = out.aliases.iter().map(String::as_str).collect();
             let o = widgets::OutputCx {
                 id: out.id,
@@ -1854,11 +1876,11 @@ impl Renderer {
                 logical: (geom.logical.0 as f32, geom.logical.1 as f32),
                 physical: geom.physical,
                 scale120: geom.scale120,
-                tone: Some(&slot.tone),
+                tone: slot.map(|s| &s.tone),
                 primary: scene.primary,
                 fonts: &scene.fonts,
                 depth: scene.wallpaper.depth_effect && scene.wallpaper.fill == WallpaperFill::Cover,
-                subject: slot.cut.as_deref().map(|c| &c.map),
+                subject: slot.and_then(|s| s.cut.as_deref()).map(|c| &c.map),
                 safe: scene.safe_for(&out.aliases).scaled(geom.scale120 as f32 / mandara_core::shm_canvas::SCALE_DENOMINATOR as f32),
             };
             let started = Instant::now();
@@ -1959,7 +1981,7 @@ impl Renderer {
                 at(p.deadline.saturating_duration_since(now));
             }
             if out.ring > 0.0 {
-                at(out.ring_painted.map_or(Duration::ZERO, |t| RING_FRAME.saturating_sub(now.saturating_duration_since(t))));
+                at(frame_wake(RING_FRAME, out.ring_painted, host.frame_wait(out.id), now));
             } else if scene.ring.contains(&out.name) && scene.wallpaper.audio_ring {
                 at(RING_POLL);
             }
@@ -1968,13 +1990,44 @@ impl Renderer {
             }
             if !scene.widgets.items.is_empty() && out.geom.is_some() {
                 let names: Vec<&str> = out.aliases.iter().map(String::as_str).collect();
-                if let Some(d) = widgets::next_wake(&out.widgets, &names, &scene.widgets, &self.wshared, chrono::Local::now(), now) {
+                if let Some(d) = widgets::next_wake(&out.widgets, &names, &scene.widgets, &self.wshared, chrono::Local::now(), now, host.frame_wait(out.id)) {
                     at(d);
                 }
             }
         }
         wake
     }
+}
+
+/// Widgets, and the depth clock's audio ring, stay live on an output a
+/// window covers: the user asked for it
+/// (`desktop.widgets.animate_while_covered`) and the session isn't `held`
+/// (see [`session_held`]). Off, nothing else is read.
+pub(crate) fn live_while_covered(cfg: &mandara_config::ShellConfig, held: impl FnOnce() -> bool) -> bool {
+    cfg.desktop.widgets.animate_while_covered && !held()
+}
+
+/// The outputs the depth clock's audio ring listens on: those whose desktop
+/// is `visible`, or all of them while `covered_live`
+/// ([`live_while_covered`]).
+fn ring_outputs(outputs: &[String], covered_live: bool, visible: impl Fn(&str) -> bool) -> Vec<String> {
+    outputs.iter().filter(|o| covered_live || visible(o)).cloned().collect()
+}
+
+/// The session is locked or its screens are off: no desktop can be seen,
+/// covered or not.
+pub(crate) fn session_held(cx: &App) -> bool {
+    crate::lock::is_locked() || crate::powerctl::idle::manager(cx).is_some_and(|m| m.read(cx).screens_off())
+}
+
+/// When a live plane painted at `last` (every `period`) next needs a step:
+/// a period after its last paint, but never before the compositor can take
+/// a frame. `frame_wait` is [`Host::frame_wait`], zero once the last frame
+/// callback came or timed out. A covered output whose callbacks are
+/// withheld would otherwise get a zero wait on every pass and spin until
+/// the timeout; a callback that does arrive wakes the loop sooner.
+pub(crate) fn frame_wake(period: Duration, last: Option<Instant>, frame_wait: Duration, now: Instant) -> Duration {
+    last.map_or(Duration::ZERO, |t| period.saturating_sub(now.saturating_duration_since(t))).max(frame_wait)
 }
 
 /// The ready depth mask for `want`, if depth applies to it.
@@ -2980,6 +3033,73 @@ mod tests {
 
     fn geom() -> Geom {
         Geom { logical: (2560, 1440), physical: (3840, 2160), scale120: 180 }
+    }
+
+    /// A covered output whose frame callbacks are withheld: the ring and a
+    /// visualizer that are due must sleep until the compositor can take a
+    /// frame, never get a zero wait (a busy loop until the timeout).
+    #[test]
+    fn a_due_frame_never_spins_while_its_callback_is_outstanding() {
+        let start = Instant::now();
+        let now = start + Duration::from_secs(1);
+        let visualizer_60 = Duration::from_secs_f32(1.0 / 60.0);
+        for period in [RING_FRAME, visualizer_60] {
+            for last in [None, Some(start), Some(now - period), Some(now)] {
+                for wait in [Duration::from_millis(1), FRAME_TIMEOUT / 2, FRAME_TIMEOUT] {
+                    let d = frame_wake(period, last, wait, now);
+                    assert!(!d.is_zero() && d >= wait, "{period:?} {last:?} {wait:?} → {d:?}");
+                }
+            }
+        }
+        // Callbacks arriving normally keep the configured frame period.
+        let ready = Duration::ZERO;
+        assert_eq!(frame_wake(RING_FRAME, Some(now), ready, now), RING_FRAME);
+        assert_eq!(frame_wake(RING_FRAME, Some(now - Duration::from_millis(10)), ready, now), RING_FRAME - Duration::from_millis(10));
+        assert_eq!(frame_wake(visualizer_60, Some(now), ready, now), visualizer_60);
+        // Due with nothing outstanding: paint at once.
+        assert_eq!(frame_wake(RING_FRAME, Some(start), ready, now), Duration::ZERO);
+        assert_eq!(frame_wake(RING_FRAME, None, ready, now), Duration::ZERO);
+    }
+
+    /// Covered outputs stay live only when asked, and never while the
+    /// session is locked or its screens are off; off, the session isn't
+    /// even looked at.
+    #[test]
+    fn covered_outputs_stay_live_only_when_asked_and_seen() {
+        let mut cfg = mandara_config::ShellConfig::default();
+        assert!(!live_while_covered(&cfg, || panic!("off reads nothing")));
+        cfg.desktop.widgets.animate_while_covered = true;
+        assert!(live_while_covered(&cfg, || false));
+        assert!(!live_while_covered(&cfg, || true), "locked or screens off");
+    }
+
+    /// Animate while covered with a still wallpaper: the idle manager is
+    /// observed (so a screens-off change rebuilds the scene), and that
+    /// rebuild rests covered outputs (ring and widgets) while the screens
+    /// are off and wakes them when they come back. Off, still wallpapers
+    /// observe nothing, as before.
+    #[test]
+    fn screens_off_rests_covered_outputs_and_screens_on_wakes_them() {
+        assert_eq!(power_watches(false, || false), (false, false), "still wallpaper, setting off");
+        assert_eq!(power_watches(false, || true), (true, false), "still wallpaper, setting on: screens only");
+        assert_eq!(power_watches(true, || panic!("a moving wallpaper reads nothing more")), (true, true));
+
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.desktop.widgets.animate_while_covered = true;
+        let outputs = ["DP-1".to_string(), "DP-2".to_string()];
+        let visible = |o: &str| o == "DP-2"; // DP-1 is covered by a tiled window
+        let mut ws = widgets::WidgetScene { items: vec![Default::default()], ..Default::default() };
+        let mut rebuild = |screens_off: bool| {
+            let covered = live_while_covered(&cfg, || screens_off);
+            ws.set_visibility(&outputs, screens_off, false, |o| cfg.desktop.widgets.animate_while_covered || visible(o));
+            (ring_outputs(&outputs, covered, visible), ws.visible.clone())
+        };
+        let both = outputs.to_vec();
+        assert_eq!(rebuild(false), (both.clone(), both.clone()), "screens on: covered DP-1 stays live");
+        let (ring, widgets) = rebuild(true);
+        assert_eq!(ring, ["DP-2".to_string()], "screens off: covered DP-1 rests");
+        assert!(widgets.is_empty(), "screens off: no widget is live");
+        assert_eq!(rebuild(false), (both.clone(), both), "screens on again: DP-1 wakes");
     }
 
     #[test]

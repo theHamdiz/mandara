@@ -3153,20 +3153,42 @@ pub fn emit(target: Target, cfg: &ManagedConfig) -> Emitted {
 /// The file an include line pulls in, as written: MangoWM / Hyprland
 /// `source[_optional] = path`, Niri `include [optional=true] "path"`,
 /// Hyprland Lua `require("mod")` / `dofile("path")` (also through `pcall`;
-/// a module name `a.b` is the file `a/b.lua` next to the config).
+/// a module name `a.b` is the file `a/b.lua` next to the config, and a
+/// module path `./a.d/b` is completed by [`lua_file`]).
 pub(crate) fn include_path(target: Target, line: &str) -> Option<String> {
+    include_load(target, line).map(|(path, _)| path)
+}
+
+/// How Hyprland's Lua config loads an include's file, which decides the
+/// files tried for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Load {
+    /// Exactly the file named: `source =`, `dofile`, and every other
+    /// compositor's includes.
+    File,
+    /// `require` of a path as written (`./a`, `/a`, `~/a` or `a.lua`): the
+    /// path, then with `.lua`, then the path's own `init.lua`.
+    Require,
+    /// `require` of a module name `a.b`, rewritten to `a/b.lua` by
+    /// [`include_load`]: that file, then `a/b/init.lua`.
+    Module,
+}
+
+/// [`include_path`], with how the file is loaded.
+fn include_load(target: Target, line: &str) -> Option<(String, Load)> {
     let line = line.trim();
+    let file = |path: String| (path, Load::File);
     match target {
         Target::Niri => {
             let rest = line.strip_prefix("include")?.trim_start();
             // `include "x"` / `include optional=true "x"`: the last string.
             let end = rest.rfind('"')?;
             let start = rest[..end].rfind('"')?;
-            Some(
+            Some(file(
                 rest[start + 1..end]
                     .replace("\\\\", "\\")
                     .replace("\\\"", "\""),
-            )
+            ))
         }
         Target::Mango | Target::Hyprland
             if target == Target::Mango
@@ -3177,7 +3199,7 @@ pub(crate) fn include_path(target: Target, line: &str) -> Option<String> {
             line.strip_prefix("source_optional")
                 .or_else(|| line.strip_prefix("source"))
                 .and_then(|r| r.trim_start().strip_prefix('='))
-                .map(|p| p.trim().to_string())
+                .map(|p| file(p.trim().to_string()))
         }
         // Umbriel's includes are TOML arrays, read whole-file by
         // [`includes_in`].
@@ -3195,7 +3217,8 @@ pub(crate) fn include_path(target: Target, line: &str) -> Option<String> {
             .strip_prefix("include")
             .filter(|r| r.starts_with(char::is_whitespace))
             .map(|r| r.trim().to_string())
-            .filter(|r| !r.is_empty()),
+            .filter(|r| !r.is_empty())
+            .map(file),
         Target::Hyprland => {
             let (call, at) = ["require", "dofile"]
                 .iter()
@@ -3214,10 +3237,10 @@ pub(crate) fn include_path(target: Target, line: &str) -> Option<String> {
             }
             let lit = &rest[quote + 1..lit_end];
             let explicit = lit.starts_with(['/', '~', '.']) || lit.ends_with(".lua");
-            Some(if call == "require" && !explicit {
-                format!("{}.lua", lit.replace('.', "/"))
-            } else {
-                lit.to_string()
+            Some(match (call, explicit) {
+                ("require", false) => (format!("{}.lua", lit.replace('.', "/")), Load::Module),
+                ("require", true) => (lit.to_string(), Load::Require),
+                _ => file(lit.to_string()),
             })
         }
     }
@@ -3233,11 +3256,11 @@ pub(crate) fn includes_in(target: Target, text: &str) -> Vec<String> {
     }
     include_specs(target, text)
         .into_iter()
-        .map(|(path, _)| path)
+        .map(|(path, _, _)| path)
         .collect()
 }
 
-fn include_specs(target: Target, text: &str) -> Vec<(String, bool)> {
+fn include_specs(target: Target, text: &str) -> Vec<(String, bool, Load)> {
     if target == Target::Niri {
         return kdl::KdlDocument::parse_v1(text)
             .map(|document| {
@@ -3245,7 +3268,7 @@ fn include_specs(target: Target, text: &str) -> Vec<(String, bool)> {
                     .nodes()
                     .iter()
                     .filter_map(niri_include)
-                    .map(|(path, optional)| (path.to_owned(), optional))
+                    .map(|(path, optional)| (path.to_owned(), optional, Load::File))
                     .collect()
             })
             .unwrap_or_default();
@@ -3273,7 +3296,7 @@ fn include_specs(target: Target, text: &str) -> Vec<(String, bool)> {
                     paths
                         .iter()
                         .filter_map(toml::Value::as_str)
-                        .map(|path| (path.to_owned(), optional)),
+                        .map(|path| (path.to_owned(), optional, Load::File)),
                 );
             }
         }
@@ -3285,11 +3308,11 @@ fn include_specs(target: Target, text: &str) -> Vec<(String, bool)> {
             !line.starts_with(['#', '/']) && !line.starts_with("--")
         })
         .filter_map(|line| {
-            include_path(target, line).map(|path| {
+            include_load(target, line).map(|(path, load)| {
                 let optional = target == Target::Mango
                     && line.trim_start().starts_with("source_optional")
                     || target == Target::Hyprland && line.trim_start().starts_with("pcall(");
-                (path, optional)
+                (path, optional, load)
             })
         })
         .collect()
@@ -3311,7 +3334,7 @@ pub(crate) fn niri_include(node: &kdl::KdlNode) -> Option<(&str, bool)> {
 pub fn umbriel_includes(text: &str) -> Vec<String> {
     include_specs(Target::Umbriel, text)
         .into_iter()
-        .map(|(path, _)| expand_env(&path))
+        .map(|(path, _, _)| expand_env(&path))
         .collect()
 }
 
@@ -3356,6 +3379,48 @@ pub(crate) fn resolve_include(base: &Path, raw: &str) -> PathBuf {
     }
 }
 
+/// The file Hyprland loads for the include resolved to `path`, by how it is
+/// loaded: exactly `path`, or, for `require`, as written, then with `.lua`
+/// unless it has it, then its folder's `init.lua`.
+fn lua_file(load: Load, path: &Path) -> Option<PathBuf> {
+    if load == Load::File {
+        return path.is_file().then(|| path.to_path_buf());
+    }
+    let mut with_extension = path.as_os_str().to_owned();
+    if path.extension().is_none_or(|ext| ext != "lua") {
+        with_extension.push(".lua");
+    }
+    // A module name `a.b` is already `a/b.lua` here, and its folder is
+    // `a/b`; a path as written is its own folder, `./x.lua` and `x.lua` too.
+    let folder = if load == Load::Module {
+        path.with_extension("")
+    } else {
+        path.to_path_buf()
+    };
+    [path.to_path_buf(), with_extension.into(), folder.join("init.lua")]
+        .into_iter()
+        .find(|file| file.is_file())
+}
+
+/// Whether the config tree under `root` is Hyprland's Lua config: by its
+/// name, or by its contents when it has no `.lua` extension (Hyprland
+/// takes any file given with `-c`).
+pub(crate) fn lua_root(target: Target, root: &Path) -> bool {
+    target == Target::Hyprland
+        && (root.extension().is_some_and(|ext| ext == "lua")
+            || crate::keybinds::read_source(root).is_ok_and(|text| {
+                let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+                crate::keybinds::hyprland_lua(&real, &text)
+            }))
+}
+
+/// The file whose folder the relative includes of `file` start from: in a
+/// Lua config (`lua`, from [`lua_root`]), Hyprland's `require` always looks
+/// next to the main config, `root`; elsewhere, next to `file`.
+pub(crate) fn include_base<'a>(lua: bool, root: &'a Path, file: &'a Path) -> &'a Path {
+    if lua { root } else { file }
+}
+
 /// The files `file` (whose contents are `text`) includes, resolved: one per
 /// include line, or, on Sway, every file a shell-word path names (sway
 /// expands `~`, `$VAR` and globs such as `/etc/sway/config.d/*`, and skips
@@ -3364,6 +3429,15 @@ pub(crate) fn included_files(target: Target, file: &Path, text: &str) -> Vec<Pat
     if target == Target::Mango && mango_toml(file, text) {
         return crate::keybinds::mango_includes(file, text, &IncludeEnvironment::default())
             .unwrap_or_default();
+    }
+    if target == Target::Hyprland {
+        return include_specs(target, text)
+            .into_iter()
+            .map(|(raw, _, load)| {
+                let path = resolve_include(file, &raw);
+                lua_file(load, &path).unwrap_or(path)
+            })
+            .collect();
     }
     includes_in(target, text)
         .into_iter()
@@ -3391,7 +3465,7 @@ pub(crate) fn included_files_bounded_in(
         return Ok(files);
     }
     let mut files = Vec::new();
-    for (raw, optional) in include_specs(target, text) {
+    for (raw, optional, load) in include_specs(target, text) {
         if target == Target::Sway {
             files.extend(sway_include_files_bounded_in(
                 file,
@@ -3401,7 +3475,19 @@ pub(crate) fn included_files_bounded_in(
             )?);
             continue;
         }
-        let path = if target == Target::Niri {
+        let path = if target == Target::Hyprland {
+            // A path that can't be expanded stops the scan, as elsewhere:
+            // its shortcuts would be missing from a scan that looks done.
+            let written = environment.resolve(file, &environment.expand(raw.trim())?)?;
+            // One missing file (or a glob) must not stop setup.
+            let Some(path) = lua_file(load, &written) else {
+                if !optional {
+                    tracing::warn!("skipped include \"{raw}\": file not found");
+                }
+                continue;
+            };
+            path
+        } else if target == Target::Niri {
             environment.resolve(file, std::ffi::OsStr::new(&raw))?
         } else {
             environment.resolve(file, &environment.expand(raw.trim().trim_matches('"'))?)?
@@ -3655,6 +3741,8 @@ pub fn existing_chords_checked_in(
     let mut out = BTreeSet::new();
     let mut stack = vec![root.to_path_buf()];
     let mut visited = BTreeSet::new();
+    // A Hyprland config that isn't Lua was scanned above.
+    let lua = target == Target::Hyprland;
     while let Some(file) = stack.pop() {
         if is_generated(&file) {
             continue;
@@ -3680,7 +3768,7 @@ pub fn existing_chords_checked_in(
         );
         stack.extend(included_files_bounded_in(
             target,
-            &file,
+            include_base(lua, root, &file),
             &text,
             budget.remaining_files().saturating_sub(stack.len()),
             environment,
@@ -6714,6 +6802,125 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
             chords.into_iter().collect::<Vec<_>>(),
             ["shift+super+s", "super+return", "super+space"]
         );
+    }
+
+    /// Hyprland 0.57 loads `require("./dir/mod")` as written, then with
+    /// `.lua`, then its `init.lua`. What isn't there is skipped.
+    #[test]
+    fn hyprland_requires_resolve_like_hyprland() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::create_dir_all(d.join("config.d")).unwrap();
+        for (name, key) in [("10-a", "A"), ("20-b", "B"), ("30-c", "C")] {
+            std::fs::write(
+                d.join(format!("config.d/{name}.lua")),
+                format!("hl.bind(\"SUPER + {key}\", hl.dsp.exec_cmd(\"kitty\"))\n"),
+            )
+            .unwrap();
+        }
+        // Nested requires start from the main config's folder too.
+        std::fs::write(d.join("config.d/40-nested.lua"), "require(\"./config.d/50-g\")\n").unwrap();
+        std::fs::write(
+            d.join("config.d/50-g.lua"),
+            "hl.bind(\"SUPER + G\", hl.dsp.exec_cmd(\"kitty\"))\n",
+        )
+        .unwrap();
+        // Not what Hyprland loads for `./dir.lua` and `./gone.lua`.
+        let decoy = "hl.bind(\"SUPER + X\", hl.dsp.exec_cmd(\"kitty\"))\n";
+        std::fs::create_dir(d.join("gone")).unwrap();
+        std::fs::write(d.join("gone/init.lua"), decoy).unwrap();
+        std::fs::write(d.join("dir.lua.lua"), decoy).unwrap();
+        for (name, key) in [("folder", "D"), ("module", "E"), ("dir.lua", "F")] {
+            std::fs::create_dir_all(d.join(name)).unwrap();
+            std::fs::write(
+                d.join(name).join("init.lua"),
+                format!("hl.bind(\"SUPER + {key}\", hl.dsp.exec_cmd(\"kitty\"))\n"),
+            )
+            .unwrap();
+        }
+        let main = d.join("hyprland.lua");
+        std::fs::write(
+            &main,
+            format!(
+                "require(\"./missing\")\nrequire(\"./config.d/*\")\nrequire(\"./folder\")\nrequire(\"module\")\nrequire(\"./dir.lua\")\npcall(require, \"./gone.lua\")\nrequire(\"./config.d/40-nested\")\nrequire(\"./config.d/10-a\")\nrequire(\"./config.d/20-b.lua\")\nrequire(\"{}\")\npcall(require, \"./config.d/missing\")\n",
+                d.join("config.d/30-c").display()
+            ),
+        )
+        .unwrap();
+        let all = ["a", "b", "c", "d", "e", "f", "g"].map(|key| format!("super+{key}"));
+        let chords = existing_chords_checked(Target::Hyprland, &main).unwrap();
+        assert_eq!(chords.into_iter().collect::<Vec<_>>(), all);
+        let scan = crate::keybinds::scan_from(Target::Hyprland, &main);
+        assert!(scan.errors.is_empty(), "{:?}", scan.errors);
+        assert_eq!(scan.sources.iter().map(|s| s.bindings.len()).sum::<usize>(), all.len());
+        let nested = d.join("config.d/50-g.lua");
+        assert!(crate::conflicts::config_files_from(Target::Hyprland, &main).contains(&nested));
+    }
+
+    /// A `require` written as a file (`x.lua`) falls back to that path's own
+    /// `init.lua`; only a module name (`m`) uses its dotted folder. `dofile`
+    /// loads exactly the file it names.
+    #[test]
+    fn hyprland_include_fallbacks_follow_the_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let bind = |key: &str| format!("hl.bind(\"SUPER + {key}\", hl.dsp.exec_cmd(\"kitty\"))\n");
+        for (folder, key) in [("x.lua", "H"), ("x", "X"), ("m", "M")] {
+            std::fs::create_dir_all(d.join(folder)).unwrap();
+            std::fs::write(d.join(folder).join("init.lua"), bind(key)).unwrap();
+        }
+        // `dofile` doesn't add `.lua`: `./keys` is missing, `keys.lua` is not loaded.
+        std::fs::write(d.join("keys.lua"), bind("K")).unwrap();
+        std::fs::write(d.join("exact.lua"), bind("E")).unwrap();
+        let main = d.join("hyprland.lua");
+        std::fs::write(
+            &main,
+            "require(\"x.lua\")\nrequire(\"m\")\npcall(dofile, \"./keys\")\ndofile(\"./exact.lua\")\n",
+        )
+        .unwrap();
+        let chords = existing_chords_checked(Target::Hyprland, &main).unwrap();
+        assert_eq!(chords.into_iter().collect::<Vec<_>>(), ["super+e", "super+h", "super+m"]);
+        let files = crate::conflicts::config_files_from(Target::Hyprland, &main);
+        assert!(files.contains(&d.join("x.lua/init.lua")), "{files:?}");
+        assert!(!files.contains(&d.join("x/init.lua")), "{files:?}");
+        assert!(!files.contains(&d.join("keys.lua")), "{files:?}");
+    }
+
+    /// A Lua config without the `.lua` extension (`hyprland -c config`)
+    /// resolves nested requires from its own folder too.
+    #[test]
+    fn hyprland_extensionless_lua_config_resolves_from_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        std::fs::create_dir_all(d.join("parts/parts")).unwrap();
+        std::fs::write(d.join("parts/entry.lua"), "require(\"./parts/keys\")\n").unwrap();
+        std::fs::write(d.join("parts/keys.lua"), "hl.bind(\"SUPER + K\", hl.dsp.exec_cmd(\"kitty\"))\n").unwrap();
+        // Where a lookup from the included file's folder would land.
+        std::fs::write(d.join("parts/parts/keys.lua"), "hl.bind(\"SUPER + X\", hl.dsp.exec_cmd(\"kitty\"))\n").unwrap();
+        let main = d.join("config");
+        std::fs::write(&main, "require(\"./parts/entry\")\n").unwrap();
+        let chords = existing_chords_checked(Target::Hyprland, &main).unwrap();
+        assert_eq!(chords.into_iter().collect::<Vec<_>>(), ["super+k"]);
+        let scan = crate::keybinds::scan_from(Target::Hyprland, &main);
+        assert!(scan.errors.is_empty(), "{:?}", scan.errors);
+        let keys: Vec<_> = scan.sources.iter().flat_map(|s| s.bindings.iter().filter_map(|b| b.chord.clone())).collect();
+        assert_eq!(keys, ["super+k"]);
+        let files = crate::conflicts::config_files_from(Target::Hyprland, &main);
+        assert!(files.contains(&d.join("parts/keys.lua")), "{files:?}");
+        assert!(!files.contains(&d.join("parts/parts/keys.lua")), "{files:?}");
+    }
+
+    /// Only a missing file is skipped: an include path that can't even be
+    /// expanded fails the checked scan rather than leaving its shortcuts out.
+    #[test]
+    fn hyprland_unresolvable_require_fails_the_checked_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("hyprland.lua");
+        let long = "a".repeat(include_env::MAX_PATH_BYTES + 1);
+        std::fs::write(&main, format!("require(\"./{long}\")\n")).unwrap();
+        assert!(existing_chords_checked(Target::Hyprland, &main).is_err());
+        std::fs::write(&main, "require(\"./missing\")\n").unwrap();
+        assert!(existing_chords_checked(Target::Hyprland, &main).unwrap().is_empty());
     }
 
     /// What sway 1.12 loaded for each line (`sway --validate --verbose`,

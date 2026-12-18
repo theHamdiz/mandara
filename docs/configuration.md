@@ -294,8 +294,8 @@ Use the Studio picker or `studio look apply` to save its complete recipe.
 and a 450 ms transition. `style` starts with Classic components;
 `typography` uses Inter, Alexandria (including Arabic) and CaskaydiaCove Nerd
 Font Mono at weight 400; `typography.sync` (system font sync) is off by default;
-`motion` starts at stiffness 280, damping 24 and mass 1, with reduced motion
-off. These tables reuse the shell's named choices and control ranges.
+`motion` starts at stiffness 280, damping 24 and mass 1, played at speed 1.2,
+with reduced motion off. These tables reuse the shell's named choices and control ranges.
 
 Frame measurements are logical pixels. Studio clamps hand-edited values to
 these ranges:
@@ -513,7 +513,23 @@ no timer, no sampler. Each `[[desktop.widgets.items]]` is one widget; its
 `desktop.widgets.hidden = true` hides every widget at once — the depth
 clock and the cards too — without switching any off (the desktop menu's
 *Hide desktop widgets*, `mandara msg desktop widgets hide|show|toggle`);
-desktop edit mode shows them anyway.
+desktop edit mode shows them anyway. `desktop.widgets.animate_while_covered
+= true` keeps the widgets sampling and drawing while tiled or fullscreen
+windows cover the desktop (the audio visualizer and the depth clock's
+audio ring included), though never while the session is locked or the
+screens are off. Many compositors stop sending frame callbacks to a
+covered desktop; there the widgets keep moving at a reduced rate, at
+most about 10 frames a second, except on the GPU wallpaper
+(`MANDARA_WALLPAPER_RENDERER=gpui`), which can't wake itself without a
+callback yet and holds their last frame on those compositors. Off, the
+default, they hold their last frame and the spectrum tap stops, which is
+what saves the GPU while they can't be seen.
+The setting doesn't change a live wallpaper's own pause rule
+([Video wallpapers](#video-wallpapers)): `wallpaper.video.pause_when =
+"covered"`, the default, pauses it under windows, `"fullscreen"` only
+under a fullscreen one, and `"never"` keeps it playing behind them. The
+online feeds (`GitHub`, exchange rates, AI usage, games) pause under
+windows either way.
 
 The clock `face` values also include `word`, `split-flap`, `nixie` and
 `binary`. Date widgets accept `layout = "ticket"`, `"perpetual"` or
@@ -671,7 +687,8 @@ Kinds:
   are several), `interval_s` (1 … 60, default
   2), `width` (reference px), `title`. Sampling runs only while a monitor
   shows on a visible display (not covered by a fullscreen / tiled window,
-  not locked, screens on) and only reads the shown rows; only the values
+  not locked, screens on — `desktop.widgets.animate_while_covered` lets a
+  covered desktop keep sampling) and only reads the shown rows; only the values
   plane redraws. The GPU readings (AMD and Intel from sysfs, NVIDIA from
   `nvidia-smi`) come from the same sampler as the resources panel, so a
   card is read once however many of them show.
@@ -1616,6 +1633,30 @@ type_in_overview = false     # typing in Niri's or Umbriel's overview opens the 
   capped at 8 MiB while the launcher is open (the least recently drawn go
   first, never the visible ones), and every icon and thumbnail it decoded
   is freed when it closes. Nothing runs while it is closed.
+
+## Launcher app synonyms
+
+```toml
+[launcher]
+app_synonyms = true          # Mandara's everyday words for some apps (Files finds skwir)
+```
+
+Some apps answer to everyday words Mandara gives them, in English and in
+the language you use Mandara in, next to their own name and desktop-entry
+keywords. Today that is skwir (`org.skwir.skwir`, Mandara's Files app):
+*Files*, *File manager* and *Folders* find it, and typing a whole one of
+them (`files`, `file manager`, `folders`, not just `file`) ranks it like an
+app with that exact name, in every launcher look. The words come from
+Mandara's translations, so they work even where skwir's own entry isn't
+translated, and an open launcher picks up your language's words once its
+translations finish downloading. Nothing is added for apps that aren't
+installed.
+
+With `app_synonyms = false` (Studio → Launcher → Search & results → *Find
+apps by everyday words*, or `mandara msg launcher synonyms off`), apps match
+only their own names, keywords and desktop ids; skwir still answers to
+`skwir`, to the keywords its desktop entry lists and to `org.skwir.skwir`. The launcher's app list refreshes as
+soon as the setting changes.
 
 ## Sidebar tabs
 
