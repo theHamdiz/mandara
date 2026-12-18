@@ -558,12 +558,13 @@ fn serialize_over(config: &ShellConfig, on_disk: Option<&[u8]>) -> Result<String
 /// process's copy of it. When `edit` refuses (`Err`) or changes nothing,
 /// nothing is written; otherwise the result is read back through
 /// [`parse_text`] and written in place (settings this version doesn't
-/// know are kept). The inner result is `edit`'s; the outer one says
-/// whether the file could be read and written.
+/// know are kept). The inner result is `edit`'s, with whether the file was
+/// written ([`Edited`]); the outer one says whether the file could be read
+/// and written.
 pub fn edit_file<T, E>(
     path: &Path,
     edit: impl FnOnce(&mut ShellConfig) -> std::result::Result<T, E>,
-) -> Result<std::result::Result<T, E>> {
+) -> Result<std::result::Result<Edited<T>, E>> {
     let target = symlink_target(path);
     let target = target.canonicalize().unwrap_or(target);
     let lock = mandara_theme::templates::WriteLock::new(&target)?;
@@ -576,12 +577,21 @@ pub fn edit_file<T, E>(
         Err(refused) => return Ok(Err(refused)),
     };
     if config == saved {
-        return Ok(Ok(out));
+        return Ok(Ok(Edited { out, written: false }));
     }
     let contents = format!("{HEADER}{}", serialize_over(&config, Some(&bytes))?);
     parse_text(&contents).context("the edited config would not load")?;
     write_atomic_checked(&lock, before, contents.as_bytes())?;
-    Ok(Ok(out))
+    Ok(Ok(Edited { out, written: true }))
+}
+
+/// What [`edit_file`]'s edit returned, and whether the file was written
+/// (an edit that changed nothing writes nothing, so nobody need read the
+/// file again).
+#[derive(Debug, PartialEq)]
+pub struct Edited<T> {
+    pub out: T,
+    pub written: bool,
 }
 
 /// The values in `text` that no [`ShellConfig`] field holds: what is in the
@@ -1064,14 +1074,15 @@ mod tests {
         // A refusal writes nothing, nor does an edit that changes nothing.
         let refused = edit_file(&path, |c| if c.bar().height == 41.0 { Err("seen") } else { Ok(()) }).unwrap();
         assert_eq!(refused, Err("seen"), "the edit sees the saved file, not this copy");
-        assert_eq!(edit_file(&path, |_| Ok::<_, ()>(5)).unwrap(), Ok(5));
+        assert_eq!(edit_file(&path, |_| Ok::<_, ()>(5)).unwrap(), Ok(Edited { out: 5, written: false }));
         assert_eq!(fs::read(&path).unwrap(), bytes);
-        edit_file(&path, |c| {
+        let edited = edit_file(&path, |c| {
             c.bar_mut().opacity = 0.7;
             Ok::<_, ()>(())
         })
         .unwrap()
         .unwrap();
+        assert!(edited.written);
         let after: toml::Table = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(after["holograms"]["brightness"].as_integer(), Some(7));
         let saved = ConfigStore::open(&path).unwrap();

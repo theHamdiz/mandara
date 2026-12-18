@@ -31,7 +31,9 @@
 //! only where the grant saved there is still the one Studio saw (a grant
 //! the shell withdrew and saved before it stopped wins), each `set` all or
 //! none against the file as it is. Studio then reads the file like any
-//! other edit, and nothing is forwarded. When the shell took the requests
+//! other edit (only when it was written), and nothing is forwarded. One
+//! tick's work is in flight at a time ([`Flight`]), so ticks land in order
+//! and a drag writes once per completed write. When the shell took the requests
 //! but no answer came back in time, the plugin gets [`OUTCOME_UNKNOWN`]:
 //! the change may or may not have landed, and Studio doesn't commit it.
 
@@ -131,13 +133,47 @@ fn stored(changes: &[(String, Value)], values: Vec<Value>) -> Value {
 }
 
 /// Requests waiting for the write tick, whether a tick is scheduled, and
-/// whether Studio is waiting for the shell's answers (the next tick waits
-/// for them, so the shell applies ticks in order).
+/// whether a tick's work is in flight ([`Flight`]).
 #[derive(Default)]
 struct Pending {
     changes: Vec<Change>,
     scheduled: bool,
-    relaying: bool,
+    in_flight: bool,
+}
+
+/// Whether the next write tick is due: something waits, none is scheduled
+/// and no tick is in flight.
+fn due(p: &Pending) -> bool {
+    !p.changes.is_empty() && !p.scheduled && !p.in_flight
+}
+
+/// A tick's work in flight off the UI thread: Studio waiting for the
+/// shell's answers, or committing to the saved file itself. No next tick
+/// starts until it lands, so ticks land in the order they were taken
+/// (the file's lock alone doesn't order two writers), and what queues
+/// meanwhile is coalesced into the one tick after it: a drag writes once
+/// per completed write. Whoever holds it finishes the tick; it is moved
+/// along, never copied, so the tick can't end early.
+#[must_use]
+struct Flight(());
+
+impl Flight {
+    fn start() -> Flight {
+        PENDING.with(|p| p.borrow_mut().in_flight = true);
+        Flight(())
+    }
+
+    /// The work is done: schedules the next tick if anything waits.
+    fn land(self, cx: &mut App) {
+        drop(self);
+        schedule(cx);
+    }
+}
+
+impl Drop for Flight {
+    fn drop(&mut self) {
+        PENDING.with(|p| p.borrow_mut().in_flight = false);
+    }
 }
 
 thread_local! {
@@ -187,12 +223,12 @@ fn queue(change: Change, cx: &mut App) -> Option<Result<Value, String>> {
     }
 }
 
-/// Schedules the write tick, unless one is scheduled or the shell's
-/// answers to the last one are awaited (they schedule it then).
+/// Schedules the write tick, unless one is scheduled or a tick is in
+/// flight (it schedules the next when it lands).
 fn schedule(cx: &mut App) {
     let schedule = PENDING.with(|p| {
         let mut p = p.borrow_mut();
-        let due = !p.changes.is_empty() && !p.scheduled && !p.relaying;
+        let due = due(&p);
         p.scheduled |= due;
         due
     });
@@ -297,41 +333,39 @@ fn commit_here(changes: Vec<Change>, cx: &mut App) {
 /// Hands a tick's requests to the shell (off the UI thread) and answers
 /// each with the shell's outcome.
 fn forward(relay: SettingsRelay, changes: Vec<(Change, u64)>, cx: &mut App) {
-    PENDING.with(|p| p.borrow_mut().relaying = true);
+    let flight = Flight::start();
     let remote: Vec<Remote> = changes.iter().map(|(c, generation)| Remote { plugin: c.plugin.clone(), generation: *generation, scope: c.scope.clone(), request: c.request.clone() }).collect();
     cx.spawn(async move |cx| {
         let result = mandara_services::runtime::unblock(move || (relay.0)(&remote)).await;
-        cx.update(|cx| {
-            PENDING.with(|p| p.borrow_mut().relaying = false);
-            match result {
-                Ok(answers) => {
-                    let requests: Vec<&SettingsRequest> = changes.iter().map(|(c, _)| &c.request).collect();
-                    for ((c, _), result) in changes.iter().zip(answers_of(answers, &requests)) {
-                        deliver(&c.plugin, c.id, result, cx);
-                    }
+        cx.update(|cx| match result {
+            Ok(answers) => {
+                let requests: Vec<&SettingsRequest> = changes.iter().map(|(c, _)| &c.request).collect();
+                for ((c, _), result) in changes.iter().zip(answers_of(answers, &requests)) {
+                    deliver(&c.plugin, c.id, result, cx);
                 }
-                // Nothing was sent, and no shell commits them: Studio does,
-                // on the saved file, where its live grants still hold.
-                Err(RelayError::Offline(why)) => {
-                    tracing::debug!("plugin settings: no shell ({why}); Studio commits them to the file");
-                    let still: Vec<(Change, u64)> = changes.into_iter().filter(|(c, generation)| wanted(c, cx).is_some_and(|a| a.generation == *generation)).collect();
-                    if !still.is_empty() {
-                        commit_offline(still, cx);
-                    }
-                }
-                Err(RelayError::Failed(why)) => {
-                    for (c, _) in &changes {
-                        deliver(&c.plugin, c.id, Err(why.clone()), cx);
-                    }
-                }
-                Err(RelayError::Unknown(why)) => {
-                    tracing::debug!("plugin settings: no answer from the shell ({why})");
-                    for (c, _) in &changes {
-                        deliver(&c.plugin, c.id, Err(OUTCOME_UNKNOWN.to_string()), cx);
-                    }
-                }
+                flight.land(cx);
             }
-            schedule(cx);
+            // Nothing was sent, and no shell commits them: Studio does, on
+            // the saved file, where its live grants still hold. The tick
+            // stays in flight until that write is done.
+            Err(RelayError::Offline(why)) => {
+                tracing::debug!("plugin settings: no shell ({why}); Studio commits them to the file");
+                let still: Vec<(Change, u64)> = changes.into_iter().filter(|(c, generation)| wanted(c, cx).is_some_and(|a| a.generation == *generation)).collect();
+                commit_offline(still, flight, cx);
+            }
+            Err(RelayError::Failed(why)) => {
+                for (c, _) in &changes {
+                    deliver(&c.plugin, c.id, Err(why.clone()), cx);
+                }
+                flight.land(cx);
+            }
+            Err(RelayError::Unknown(why)) => {
+                tracing::debug!("plugin settings: no answer from the shell ({why})");
+                for (c, _) in &changes {
+                    deliver(&c.plugin, c.id, Err(OUTCOME_UNKNOWN.to_string()), cx);
+                }
+                flight.land(cx);
+            }
         });
     })
     .detach();
@@ -387,8 +421,9 @@ struct Offline {
 }
 
 /// Commits requests to the saved config file itself (off the UI thread),
-/// answers each, and reads the file back like any other edit.
-fn commit_offline(changes: Vec<(Change, u64)>, cx: &mut App) {
+/// answers each, and reads the file back like any other edit when it was
+/// written. The tick's `flight` lands once that is done.
+fn commit_offline(changes: Vec<(Change, u64)>, flight: Flight, cx: &mut App) {
     let path = crate::state::config(cx).read(cx).path().to_path_buf();
     let mut list = Vec::with_capacity(changes.len());
     for (change, generation) in changes {
@@ -398,31 +433,44 @@ fn commit_offline(changes: Vec<(Change, u64)>, cx: &mut App) {
         }
     }
     if list.is_empty() {
+        flight.land(cx);
         return;
     }
     cx.spawn(async move |cx| {
-        let (list, outcomes) = mandara_services::runtime::unblock(move || {
-            let outcomes = commit_saved(&path, &list);
-            (list, outcomes)
+        let (list, saved) = mandara_services::runtime::unblock(move || {
+            let saved = commit_saved(&path, &list);
+            (list, saved)
         })
         .await;
         cx.update(|cx| {
-            for (o, result) in list.iter().zip(outcomes) {
+            for (o, result) in list.iter().zip(saved.outcomes) {
                 deliver(&o.change.plugin, o.change.id, result, cx);
             }
-            crate::state::reload_config_from_disk(cx).detach();
+            if saved.written {
+                crate::state::reload_config_from_disk(cx).detach();
+            }
+            flight.land(cx);
         });
     })
     .detach();
 }
 
-/// Commits `list` to the config file at `path`, in one write, each request
-/// checked against the file as it is ([`saved_commit`]).
-fn commit_saved(path: &std::path::Path, list: &[Offline]) -> Vec<Result<Value, String>> {
+/// [`commit_saved`]'s answer to each request, and whether the file was
+/// written (not when every request was refused, a `get` or changed
+/// nothing).
+#[derive(Debug, PartialEq)]
+struct Saved {
+    outcomes: Vec<Result<Value, String>>,
+    written: bool,
+}
+
+/// Commits `list` to the config file at `path`, in one write at most, each
+/// request checked against the file as it is ([`saved_commit`]).
+fn commit_saved(path: &std::path::Path, list: &[Offline]) -> Saved {
     match mandara_config::store::edit_file(path, |saved| Ok::<_, std::convert::Infallible>(list.iter().map(|o| saved_commit(saved, o)).collect::<Vec<_>>())) {
-        Ok(Ok(outcomes)) => outcomes,
+        Ok(Ok(edited)) => Saved { outcomes: edited.out, written: edited.written },
         Ok(Err(never)) => match never {},
-        Err(why) => list.iter().map(|_| Err(format!("{why:#}"))).collect(),
+        Err(why) => Saved { outcomes: list.iter().map(|_| Err(format!("{why:#}"))).collect(), written: false },
     }
 }
 
@@ -664,7 +712,7 @@ mod tests {
         let (mut store, generation) = granted(&path);
         let shadows = !store.get().style.shadows;
         let set = |id| offline(id, generation, "/style", vec![("/style/shadows".into(), json!(shadows))]);
-        assert_eq!(commit_saved(&path, &[set(1)]), [Ok(json!({"pointer": "/style/shadows", "value": shadows}))]);
+        assert_eq!(commit_saved(&path, &[set(1)]).outcomes, [Ok(json!({"pointer": "/style/shadows", "value": shadows}))]);
         assert_eq!(mandara_config::store::ConfigStore::open(&path).unwrap().get().style.shadows, shadows);
         // The shell withdraws and grants it again, and saves; Studio's copy
         // still has the generation it saw.
@@ -677,13 +725,76 @@ mod tests {
         store.update(|c| c.style.shadows = !shadows);
         store.flush().unwrap();
         let bytes = std::fs::read(&path).unwrap();
-        assert_eq!(commit_saved(&path, &[set(2)]), [Err(mandara_i18n::t("Plugin permissions changed. Try again.").to_string())]);
+        assert_eq!(commit_saved(&path, &[set(2)]).outcomes, [Err(mandara_i18n::t("Plugin permissions changed. Try again.").to_string())]);
         assert_eq!(std::fs::read(&path).unwrap(), bytes, "nothing is written");
         // Switched off in the file: refused too.
         store.update(|c| c.plugins.disabled.push("moon".into()));
         store.flush().unwrap();
         let now = store.get().plugins.grants["moon"].generation;
-        assert!(commit_saved(&path, &[offline(3, now, "/style", vec![("/style/shadows".into(), json!(shadows))])])[0].is_err());
+        assert!(commit_saved(&path, &[offline(3, now, "/style", vec![("/style/shadows".into(), json!(shadows))])]).outcomes[0].is_err());
+    }
+
+    /// Studio's own commits to the file land in the order their ticks were
+    /// taken, even when an earlier one is slow: while one is in flight no
+    /// tick is due, and what a drag queues meanwhile waits for it, then
+    /// goes in one tick (one write) with the newest value last.
+    #[test]
+    fn offline_ticks_land_in_order_and_one_at_a_time() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let (_store, generation) = granted(&path);
+        let slider = |id, design: &str| offline(id, generation, "/style", vec![("/style/slider_design".into(), json!(design))]);
+        PENDING.with(|p| *p.borrow_mut() = Pending::default());
+        // The first tick's write is slow.
+        let flight = Flight::start();
+        let slow = {
+            let path = path.clone();
+            let first = slider(1, "continuous");
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                commit_saved(&path, &[first])
+            })
+        };
+        // A drag goes on meanwhile: it queues, and no tick is due.
+        PENDING.with(|p| {
+            let mut p = p.borrow_mut();
+            for id in [2, 3, 4] {
+                coalesce(&mut p.changes, change("moon", id, &["/style/slider_design"]), true).unwrap();
+            }
+            assert!(!due(&p), "no tick starts while one is in flight");
+        });
+        let first = slow.join().unwrap();
+        assert!(first.written, "{first:?}");
+        drop(flight);
+        let queued = PENDING.with(|p| {
+            let mut p = p.borrow_mut();
+            assert!(due(&p), "the next tick is due once it lands");
+            std::mem::take(&mut p.changes)
+        });
+        assert_eq!(ids(&queued), [(4, Some(3))], "what queued meanwhile goes in one tick");
+        // That tick: the waiting change, then the newest, in one write.
+        let saved = commit_saved(&path, &[slider(3, "pill"), slider(4, "wavy")]);
+        assert!(saved.written && saved.outcomes.iter().all(Result::is_ok), "{saved:?}");
+        assert_eq!(mandara_config::store::ConfigStore::open(&path).unwrap().get().style.slider_design, mandara_config::desktop::SliderDesign::Wavy, "the newest tick lands last");
+    }
+
+    /// A commit that writes nothing (every request refused, a `get`, or no
+    /// change) says so, and the file isn't read back for it.
+    #[test]
+    fn a_commit_that_writes_nothing_says_so() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("config.toml");
+        let (store, generation) = granted(&path);
+        let bytes = std::fs::read(&path).unwrap();
+        let get = Offline { change: Change { request: SettingsRequest::Get("/style/shadows".into()), ..offline(1, generation, "/style", Vec::new()).change }, generation, permissions: vec!["settings:/style".into()] };
+        let same = offline(2, generation, "/style", vec![("/style/shadows".into(), json!(store.get().style.shadows))]);
+        let refused = offline(3, generation + 1, "/style", vec![("/style/shadows".into(), json!(!store.get().style.shadows))]);
+        let saved = commit_saved(&path, &[get, same, refused]);
+        assert!(!saved.written, "{saved:?}");
+        assert!(saved.outcomes[0].is_ok() && saved.outcomes[1].is_ok() && saved.outcomes[2].is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let changed = commit_saved(&path, &[offline(4, generation, "/style", vec![("/style/shadows".into(), json!(!store.get().style.shadows))])]);
+        assert!(changed.written);
     }
 
     /// A preset Studio commits offline lands whole or not at all against
@@ -702,7 +813,7 @@ mod tests {
         let accent = !store.get().bar().accent_line;
         let batch = vec![(format!("/bars/{primary}/accent_line"), json!(accent)), ("/bars/gone/accent_line".into(), json!(true))];
         let bytes = std::fs::read(&path).unwrap();
-        let answers = commit_saved(&path, &[offline(1, generation, "/bars", batch)]);
+        let answers = commit_saved(&path, &[offline(1, generation, "/bars", batch)]).outcomes;
         assert!(answers[0].as_ref().unwrap_err().contains("no setting"), "{answers:?}");
         assert_eq!(std::fs::read(&path).unwrap(), bytes, "nothing of a refused batch lands");
     }
