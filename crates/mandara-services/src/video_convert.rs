@@ -115,9 +115,11 @@ pub fn parse_encoders(listing: &str) -> Vec<Encoder> {
 }
 
 /// Runs a short `ffmpeg` / `ffprobe` query and returns its output (at
-/// most `limit` bytes).
-fn query(command: Command, limit: usize) -> Result<Vec<u8>, ConvertError> {
-    let mut out = Vec::new();
+/// most `limit` bytes), read into room for `expect` bytes made up front
+/// (the exact size, when it is known, so a large output is read into one
+/// buffer of its final size instead of one grown by doubling).
+fn query(command: Command, limit: usize, expect: usize) -> Result<Vec<u8>, ConvertError> {
+    let mut out = Vec::with_capacity(expect.min(limit));
     crate::app_themes::process::stream_native(command, &AtomicBool::new(false), QUERY_TIMEOUT, &mut |chunk| {
         anyhow::ensure!(chunk.len() <= limit.saturating_sub(out.len()), "more than {limit} bytes of output");
         out.extend_from_slice(chunk);
@@ -132,7 +134,7 @@ pub fn tool() -> Result<(PathBuf, Encoder), ConvertError> {
     let ffmpeg = ffmpeg().ok_or(ConvertError::NoFfmpeg)?;
     let mut list = Command::new(&ffmpeg);
     list.args(["-hide_banner", "-encoders"]);
-    let listing = query(list, MAX_LISTING)?;
+    let listing = query(list, MAX_LISTING, 0)?;
     let encoder = parse_encoders(&String::from_utf8_lossy(&listing)).into_iter().next().ok_or(ConvertError::NoEncoder)?;
     Ok((ffmpeg, encoder))
 }
@@ -150,7 +152,7 @@ pub fn frame(source: &Path, (width, height): (u32, u32)) -> Result<Vec<u8>, Conv
         .args(["-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn", "-vf"])
         .arg(format!("scale=w={width}:h={height}:force_original_aspect_ratio=increase,crop={width}:{height}"))
         .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
-    let rgb = query(grab, size)?;
+    let rgb = query(grab, size, size)?;
     if rgb.len() == size { Ok(rgb) } else { Err(ConvertError::Failed(t("ffmpeg wrote nothing").to_string())) }
 }
 
@@ -182,7 +184,7 @@ pub fn duration(source: &Path) -> Option<Duration> {
     let ffprobe = crate::recording::backend::which("ffprobe")?;
     let mut probe = Command::new(ffprobe);
     probe.args(["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1"]).arg(input(source));
-    let out = query(probe, MAX_REASON).ok()?;
+    let out = query(probe, MAX_REASON, 0).ok()?;
     parse_seconds(String::from_utf8_lossy(&out).trim())
 }
 
@@ -392,6 +394,29 @@ mod tests {
     }
 
     /// Converts a real clip when ffmpeg with an AV1 encoder is installed
+    /// A first frame is read into one buffer of exactly its size, never
+    /// one grown by doubling (frames are made at picker sizes, up to
+    /// several megabytes). Skipped without ffmpeg.
+    #[test]
+    fn a_frame_is_read_into_a_buffer_of_its_size() {
+        let Some(ffmpeg) = ffmpeg() else {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("in.mp4");
+        let made = Command::new(ffmpeg)
+            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=10", "-t", "1", "-c:v", "mpeg4", "-y"])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        // Larger than a pipe's buffer: read in many pieces.
+        let rgb = frame(&src, (1000, 600)).unwrap();
+        assert_eq!(rgb.len(), 1000 * 600 * 3);
+        assert_eq!(rgb.capacity(), rgb.len());
+    }
+
     /// (skipped otherwise): a native MPEG-4 Part 2 MP4 becomes an AV1 WebM.
     #[test]
     fn converts_an_mp4_when_ffmpeg_is_installed() {
