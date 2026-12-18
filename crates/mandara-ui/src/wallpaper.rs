@@ -209,21 +209,40 @@ pub fn thumbnail_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     if out.exists() {
         return Ok(out);
     }
-    let thumb = match open_still(path) {
-        Ok(img) => cover(&img, THUMB_W, THUMB_H),
-        // A video not converted yet: its first frame through ffmpeg, so
-        // the picker shows it (choosing it converts it). ffmpeg makes it
-        // at the thumbnail's size.
-        Err(e) if mandara_media::is_video(path) => {
-            let Ok(Some(rgb)) = mandara_services::video_convert::frame(path, (THUMB_W, THUMB_H)).map(|rgb| image::RgbImage::from_raw(THUMB_W, THUMB_H, rgb)) else {
-                return Err(e);
-            };
-            image::DynamicImage::ImageRgb8(rgb)
-        }
-        Err(e) => return Err(e),
-    };
-    save_jpeg(&thumb, &out, THUMB_QUALITY)?;
+    save_jpeg(&made_thumbnail(path)?, &out, THUMB_QUALITY)?;
     Ok(out)
+}
+
+/// `path`'s thumbnail pixels, as its JPEG holds them: opaque RGB (an
+/// alpha channel isn't kept, so pixels returned without going through
+/// the file are the same picture).
+fn made_thumbnail(path: &Path) -> Result<image::DynamicImage, String> {
+    let thumb = covered_still(path, THUMB_W, THUMB_H)?;
+    Ok(image::DynamicImage::ImageRgb8(thumb.to_rgb8()))
+}
+
+/// `path` covered to exactly `w × h` ([`cover`]): decoded natively, or,
+/// for a video native decoding can't read (not converted yet), its first
+/// frame through ffmpeg ([`video_frame`]).
+fn covered_still(path: &Path, w: u32, h: u32) -> Result<image::DynamicImage, String> {
+    match open_still(path) {
+        Ok(img) => Ok(cover(&img, w, h)),
+        Err(e) => video_frame(path, w, h, e),
+    }
+}
+
+/// For a video native decoding couldn't read (`unread`, which is returned
+/// otherwise): its first frame through ffmpeg, scaled and cropped to fill
+/// exactly `w × h` as [`cover`] would, so the picker shows it before it is
+/// converted (choosing it converts it).
+fn video_frame(path: &Path, w: u32, h: u32, unread: String) -> Result<image::DynamicImage, String> {
+    if !mandara_media::is_video(path) {
+        return Err(unread);
+    }
+    match mandara_services::video_convert::frame(path, (w, h)).map(|rgb| image::RgbImage::from_raw(w, h, rgb)) {
+        Ok(Some(rgb)) => Ok(image::DynamicImage::ImageRgb8(rgb)),
+        _ => Err(unread),
+    }
 }
 
 /// `path`'s thumbnail ([`thumbnail_in`]), decoded. A cached thumbnail that
@@ -238,7 +257,7 @@ fn decoded_thumbnail(path: &Path, cache: &Path) -> Result<image::DynamicImage, S
     if let Ok(img) = image::open(&cached) {
         return Ok(img);
     }
-    let thumb = cover(&*open_still(path)?, THUMB_W, THUMB_H);
+    let thumb = made_thumbnail(path)?;
     save_jpeg(&thumb, &cached, THUMB_QUALITY)?;
     let mut repaired = REPAIRED_THUMBNAILS.lock().unwrap_or_else(|e| e.into_inner());
     if !repaired.contains(&cached) {
@@ -505,8 +524,7 @@ pub fn slant(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
     if out.exists() {
         return Ok(out);
     }
-    let src = if thumbnail_serves(path, w, h) { std::sync::Arc::new(decoded_thumbnail(path, &mandara_config::paths::cache_dir())?) } else { open_still(path)? };
-    let cov = cover(&src, w, h).to_rgba8();
+    let cov = if thumbnail_serves(path, w, h) { cover(&decoded_thumbnail(path, &mandara_config::paths::cache_dir())?, w, h) } else { covered_still(path, w, h)? }.to_rgba8();
     let off = (h as f32 * SHEAR).round() as u32;
     let size = IntSize::from_wh(w, h).ok_or("bad size")?;
     // Opaque photos: straight RGBA equals premultiplied.
@@ -911,12 +929,23 @@ fn picker_image_counted(path: &Path, w: u32, h: u32, framing: Framing, cache: &P
         let thumb = decoded_thumbnail(path, cache)?;
         cover(&thumb, w, h)
     } else {
-        let src = open_still(path)?;
-        let region = match framing {
-            Framing::Thumbnail => thumbnail_framed_region((src.width(), src.height()), w, h),
-            Framing::Wallpaper => cover_region((src.width(), src.height()), w, h),
-        };
-        shrink_region(&src, region, w, h)
+        match open_still(path) {
+            Ok(src) => {
+                let region = match framing {
+                    Framing::Thumbnail => thumbnail_framed_region((src.width(), src.height()), w, h),
+                    Framing::Wallpaper => cover_region((src.width(), src.height()), w, h),
+                };
+                shrink_region(&src, region, w, h)
+            }
+            // A video native decoding can't read yet: framed as the
+            // wallpaper, its first frame at this size; framed as the
+            // thumbnail, the thumbnail (no sharper frame of that crop).
+            Err(e) => match framing {
+                Framing::Wallpaper => video_frame(path, w, h, e)?,
+                Framing::Thumbnail if mandara_media::is_video(path) => cover(&decoded_thumbnail(path, cache)?, w, h),
+                Framing::Thumbnail => return Err(e),
+            },
+        }
     };
     save_jpeg(&img, &out, PICKER_QUALITY)?;
     // The newest file: its own prune removes older ones, never it.
@@ -2814,18 +2843,10 @@ impl Carousel {
         (14.0 + 8.0 * (1.0 - rel.abs()).clamp(0.0, 1.0)) * self.radius_scale
     }
 
-    /// Whether `p` is on the card `rel` places from the focus as painted:
-    /// in its box and not in a corner its rounding cuts away.
+    /// Whether `p` is on the card `rel` places from the focus as painted
+    /// ([`rounded_box_holds`]).
     fn holds(&self, rel: f32, p: (f32, f32)) -> bool {
-        let (x, y, w, h) = self.card(rel);
-        if !(p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h) {
-            return false;
-        }
-        // A corner never rounds past half the card (as painted).
-        let r = self.radius(rel).clamp(0.0, w.min(h) / 2.0);
-        // The nearest point of the box shrunk by `r`: within `r` of it.
-        let (cx, cy) = (p.0.clamp(x + r, x + w - r), p.1.clamp(y + r, y + h - r));
-        (p.0 - cx).powi(2) + (p.1 - cy).powi(2) <= r * r
+        rounded_box_holds(self.card(rel), self.radius(rel), p)
     }
 
     /// Whether the card `rel` places from the focus is on screen.
@@ -2845,6 +2866,19 @@ impl Carousel {
             self.on_screen(rel) && self.holds(rel, p)
         })
     }
+}
+
+/// Whether `p` is on an upright `(x, y, w, h)` box painted with corners
+/// rounded by `radius`: in the box and not in a corner its rounding cuts
+/// away. A corner never rounds past half the shorter side (as painted).
+fn rounded_box_holds((x, y, w, h): (f32, f32, f32, f32), radius: f32, p: (f32, f32)) -> bool {
+    if !(p.0 >= x && p.0 <= x + w && p.1 >= y && p.1 <= y + h) {
+        return false;
+    }
+    let r = radius.clamp(0.0, w.min(h) / 2.0);
+    // The nearest point of the box shrunk by `r`: within `r` of it.
+    let (cx, cy) = (p.0.clamp(x + r, x + w - r), p.1.clamp(y + r, y + h - r));
+    (p.0 - cx).powi(2) + (p.1 - cy).powi(2) <= r * r
 }
 
 /// Slices layout (Omarchy-style): a large 16:9 preview with slanted slices
@@ -3816,6 +3850,12 @@ impl PickerView {
             let painted = target.map(|slot| self.identity(self.shown[slot]));
             let is_current = target_path.is_some() && f.current == target_path;
             let drawn_list = self.presses.list;
+            // Presses count only on the preview as painted, its rounded
+            // corners cut away: one beside them (in its box) is on the
+            // backdrop and dismisses the picker.
+            let preview_box = preview.map(|(x, y, w, h)| (x, y + rise, w, h)).unwrap_or_default();
+            let preview_radius = crate::style::radius(ARC_PREVIEW_RADIUS);
+            let on_preview = move |p: gpui::Point<gpui::Pixels>| rounded_box_holds(preview_box, preview_radius, (f32::from(p.x), f32::from(p.y)));
             let el = el
                 .when(target_path.is_some_and(mandara_media::is_video), |el| el.child(video_badge(f.palette, true).left(px(BADGE_INSET))))
                 .when(target_path.is_some_and(|p| self.generated.contains(p)), |el| el.child(generated_badge(f.palette, true)))
@@ -3835,17 +3875,23 @@ impl PickerView {
                     )
                 })
                 .when(target.is_some(), |el| el.cursor_pointer())
-                // The press stays inside the picker even before a picture
-                // shows; only a release on the same wallpaper applies it.
-                .keep_inside()
-                // Only the wallpaper this frame painted: a press or release
-                // once another is in its place picks nothing.
-                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, _| {
-                    let target = target.filter(|&slot| this.shown.get(slot).map(|&i| this.identity(i)) == painted);
-                    this.press(ARC_PREVIEW_ID, drawn_list, target);
+                // A press of any button on the painted preview stays inside
+                // the picker even before a picture shows; only a release on
+                // the same wallpaper applies it. Only the wallpaper this
+                // frame painted: a press or release once another is in its
+                // place picks nothing.
+                .on_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    if !on_preview(e.position) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    if e.button == MouseButton::Left {
+                        let target = target.filter(|&slot| this.shown.get(slot).map(|&i| this.identity(i)) == painted);
+                        this.press(ARC_PREVIEW_ID, drawn_list, target);
+                    }
                 }))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let target = target.filter(|&slot| this.shown.get(slot).map(|&i| this.identity(i)) == painted);
+                .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                    let target = target.filter(|&slot| this.shown.get(slot).map(|&i| this.identity(i)) == painted && on_preview(e.position()));
                     let mut presses = std::mem::take(&mut this.presses);
                     let picked = presses.release(ARC_PREVIEW_ID, drawn_list, target, &this.shown, &|i| this.identity(i), this.closing);
                     this.presses = presses;
@@ -4206,7 +4252,6 @@ impl Render for PickerView {
                         .h(px(h))
                         .rounded(px(radius))
                         .clip_rounded()
-                        .cursor_pointer()
                         .opacity(alpha)
                         .bg(palette.surface_container_high.with_alpha(0.6).hsla())
                         .shadow(vec![BoxShadow {
@@ -4246,7 +4291,10 @@ impl Render for PickerView {
                                     .child(icon("check", 14.0, palette.on_primary)),
                             )
                         })
-                        .keep_inside()
+                        // Its presses (and the hand) are the click layer's,
+                        // on the card as painted: a press in a corner its
+                        // rounding cuts away reaches a card behind it, or
+                        // dismisses the picker.
                         .into_any_element(),
                 );
             }
@@ -5104,6 +5152,32 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A press counts on a rounded box only where it is painted: in its
+    /// body and edges, not in the corners its rounding cuts away, and its
+    /// rounding never passes half its shorter side.
+    #[test]
+    fn rounded_boxes_are_hit_where_they_are_painted() {
+        let b = (100.0, 50.0, 400.0, 250.0);
+        let r = 18.0;
+        assert!(rounded_box_holds(b, r, (300.0, 175.0)), "the body");
+        assert!(rounded_box_holds(b, r, (100.0, 175.0)) && rounded_box_holds(b, r, (300.0, 50.0)), "the edges");
+        for corner in [(101.0, 51.0), (499.0, 51.0), (101.0, 299.0), (499.0, 299.0)] {
+            assert!(!rounded_box_holds(b, r, corner), "{corner:?} is cut away");
+            assert!(rounded_box_holds(b, 0.0, corner), "{corner:?} is square without rounding");
+        }
+        assert!(rounded_box_holds(b, r, (100.0 + r * 0.4, 50.0 + r * 0.4)), "inside the curve");
+        assert!(!rounded_box_holds(b, r, (99.0, 175.0)) && !rounded_box_holds(b, r, (300.0, 301.0)), "outside the box");
+        // A pill at most: past half the height it rounds no further.
+        assert_eq!(rounded_box_holds(b, 10_000.0, (100.0 + 30.0, 55.0)), rounded_box_holds(b, 125.0, (100.0 + 30.0, 55.0)));
+        // The Arc preview: a press one pixel in from its corner is on the
+        // backdrop, one in its body on the wallpaper.
+        let preview = fan::preview_box(2560.0, 200.0, 1000.0, 1400.0);
+        let radius = crate::style::radius(ARC_PREVIEW_RADIUS);
+        assert!(radius > 2.0);
+        assert!(!rounded_box_holds(preview, radius, (preview.0 + 1.0, preview.1 + 1.0)));
+        assert!(rounded_box_holds(preview, radius, (preview.0 + preview.2 / 2.0, preview.1 + preview.3 / 2.0)));
+    }
+
     /// Carousel cards that overlap (as they fan out while the picker
     /// appears) are found as painted: the later card over the earlier one,
     /// so a release over the card in front is on that card, and the card
@@ -5451,6 +5525,63 @@ mod tests {
         std::fs::write(&thumb, &cut).unwrap();
         std::fs::write(&src, b"not a picture").unwrap();
         assert!(picker_image_in(&src, 200, 300, Framing::Thumbnail, &cache).is_err());
+    }
+
+    /// A thumbnail made again after its cached copy was damaged is the
+    /// opaque picture its JPEG holds, also for a picture with transparency:
+    /// what is built from the repaired pixels (a slice keeps alpha) looks
+    /// the same as what is built from the file.
+    #[test]
+    fn a_repaired_thumbnail_is_opaque_like_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, cache) = (dir.path().join("wall.png"), dir.path().join("cache"));
+        image::RgbaImage::from_fn(1600, 1000, |x, _| if x < 800 { image::Rgba([200, 40, 40, 0]) } else { image::Rgba([40, 40, 200, 255]) }).save(&src).unwrap();
+        let thumb = thumbnail_in(&src, &cache).unwrap();
+        assert!(!image::open(&thumb).unwrap().color().has_alpha());
+        std::fs::write(&thumb, b"cut short").unwrap();
+        let repaired = decoded_thumbnail(&src, &cache).unwrap();
+        assert!(!repaired.color().has_alpha(), "{:?}", repaired.color());
+        // Where the original is transparent, the repaired pixels are as
+        // opaque as the file's.
+        assert_eq!(repaired.to_rgba8().get_pixel(10, 10)[3], 255);
+        assert_eq!(image::open(&thumb).unwrap().to_rgba8().get_pixel(10, 10)[3], 255);
+    }
+
+    /// A video the player can't read before it is converted still shows its
+    /// first frame (through ffmpeg) in every picker picture, framed as the
+    /// wallpaper or as the thumbnail, and its damaged thumbnail is made
+    /// again the same way. Skipped without ffmpeg.
+    #[test]
+    fn an_unconverted_video_shows_its_first_frame_everywhere() {
+        let Some(ffmpeg) = mandara_services::video_convert::ffmpeg() else {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (src, cache) = (dir.path().join("clip.mp4"), dir.path().join("cache"));
+        let made = std::process::Command::new(ffmpeg)
+            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x200:rate=10", "-t", "1", "-c:v", "mpeg4", "-y"])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        assert!(open_still(&src).is_err(), "not readable natively before it is converted");
+        // Larger than the thumbnail: not made from it.
+        let (w, h) = (THUMB_W * 2, THUMB_H * 2);
+        assert!(!thumbnail_covers(w, h));
+        for framing in [Framing::Wallpaper, Framing::Thumbnail] {
+            let out = picker_image_in(&src, w, h, framing, &cache).unwrap_or_else(|e| panic!("{framing:?}: {e}"));
+            let img = image::open(out).unwrap();
+            assert_eq!((img.width(), img.height()), (w, h), "{framing:?}");
+        }
+        let thumb = thumbnail_in(&src, &cache).unwrap();
+        std::fs::write(&thumb, b"cut short").unwrap();
+        let repaired = decoded_thumbnail(&src, &cache).unwrap();
+        assert_eq!((repaired.width(), repaired.height()), (THUMB_W, THUMB_H));
+        assert!(image::open(&thumb).is_ok(), "the thumbnail was made again");
+        // A wallpaper-framed cover at any size comes from a frame that size.
+        let framed = covered_still(&src, 300, 500).unwrap();
+        assert_eq!((framed.width(), framed.height()), (300, 500));
     }
 
     /// Jobs repairing the same damaged thumbnail while it is damaged again
