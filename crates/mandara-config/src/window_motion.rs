@@ -22,7 +22,7 @@ pub enum WindowStyle {
     Swell,
     /// A quick sideways sweep (Lighthouse sweep).
     Beam,
-    /// A slow, eased glide (Felucca drift).
+    /// A soft, eased glide, the longest style (Felucca drift).
     Drift,
     /// A fast zoom that snaps past its size and back (Magnetic).
     Snap,
@@ -144,11 +144,11 @@ fn flavour(style: WindowStyle) -> Option<Flavour> {
             vertical_workspaces: false,
         },
         WindowStyle::Swell => Flavour {
-            open: leg(Path::Slide(Edge::Bottom), 460, (0.2, 1.0, 0.3, 1.03)),
-            close: leg(Path::Slide(Edge::Bottom), 320, EASE_IN),
-            move_ms: 420,
+            open: leg(Path::Slide(Edge::Bottom), 250, (0.2, 1.0, 0.3, 1.03)),
+            close: leg(Path::Slide(Edge::Bottom), 175, EASE_IN),
+            move_ms: 225,
             move_curve: EASE_OUT,
-            workspace_ms: 480,
+            workspace_ms: 260,
             workspace_curve: (0.2, 1.0, 0.3, 1.03),
             spring: (0.78, 420),
             niri_open: "ease-out-cubic",
@@ -166,11 +166,11 @@ fn flavour(style: WindowStyle) -> Option<Flavour> {
             vertical_workspaces: false,
         },
         WindowStyle::Drift => Flavour {
-            open: leg(Path::Fade, 620, (0.33, 1.0, 0.68, 1.0)),
-            close: leg(Path::Fade, 420, (0.32, 0.0, 0.67, 0.0)),
-            move_ms: 600,
+            open: leg(Path::Fade, 340, (0.33, 1.0, 0.68, 1.0)),
+            close: leg(Path::Fade, 230, (0.32, 0.0, 0.67, 0.0)),
+            move_ms: 330,
             move_curve: (0.33, 1.0, 0.68, 1.0),
-            workspace_ms: 640,
+            workspace_ms: 350,
             workspace_curve: (0.33, 1.0, 0.68, 1.0),
             spring: (0.8, 260),
             niri_open: "ease-out-cubic",
@@ -181,31 +181,31 @@ fn flavour(style: WindowStyle) -> Option<Flavour> {
             close: leg(Path::Zoom(0.85), 160, EASE_IN),
             move_ms: 240,
             move_curve: OVERSHOOT,
-            workspace_ms: 280,
+            workspace_ms: 250,
             workspace_curve: EASE_OUT,
             spring: (0.55, 900),
             niri_open: "ease-out-expo",
             vertical_workspaces: false,
         },
         WindowStyle::Liquid => Flavour {
-            open: leg(Path::Zoom(0.5), 420, (0.5, 1.4, 0.4, 1.0)),
-            close: leg(Path::Zoom(0.8), 260, EASE_IN),
-            move_ms: 380,
+            open: leg(Path::Zoom(0.5), 250, (0.5, 1.4, 0.4, 1.0)),
+            close: leg(Path::Zoom(0.8), 160, EASE_IN),
+            move_ms: 230,
             move_curve: (0.5, 1.25, 0.4, 1.0),
-            workspace_ms: 400,
+            workspace_ms: 240,
             workspace_curve: (0.5, 1.25, 0.4, 1.0),
             spring: (0.55, 500),
             niri_open: "ease-out-cubic",
             vertical_workspaces: false,
         },
         WindowStyle::Drop => Flavour {
-            open: leg(Path::Slide(Edge::Top), 440, (0.34, 1.8, 0.64, 1.0)),
-            close: leg(Path::Slide(Edge::Top), 260, EASE_IN),
-            move_ms: 360,
+            open: leg(Path::Slide(Edge::Top), 250, (0.34, 1.8, 0.64, 1.0)),
+            close: leg(Path::Slide(Edge::Top), 150, EASE_IN),
+            move_ms: 205,
             move_curve: OVERSHOOT,
-            workspace_ms: 420,
+            workspace_ms: 240,
             workspace_curve: OVERSHOOT,
-            spring: (0.42, 600),
+            spring: (0.42, 1150),
             niri_open: "ease-out-expo",
             vertical_workspaces: true,
         },
@@ -321,6 +321,24 @@ mod tests {
         assert_eq!(look.windows, WindowMotion::default());
         let look: crate::compositor::CompositorLook = toml::from_str("[windows]\nstyle = \"drop\"\n").unwrap();
         assert_eq!(look.windows, WindowMotion { style: WindowStyle::Drop, speed: 1.0 });
+    }
+
+    /// At 1×, every leg is brisk UI feedback (about a quarter second);
+    /// Drift, the gentlest style, may take a little longer.
+    #[test]
+    fn every_style_plays_within_its_budget() {
+        for style in &WindowStyle::ALL[1..] {
+            let f = flavour(*style).unwrap();
+            let budget = if *style == WindowStyle::Drift { 350 } else { 260 };
+            for (what, ms) in [("open", f.open.ms), ("close", f.close.ms), ("move", f.move_ms), ("workspace", f.workspace_ms)] {
+                assert!(ms <= budget, "{style:?} {what}: {ms} ms is over {budget} ms");
+            }
+            assert!(f.close.ms <= f.open.ms, "{style:?}: closing is never slower than opening");
+            // Drift stays the gentlest: no other style is as long.
+            if *style != WindowStyle::Drift {
+                assert!(f.open.ms < flavour(WindowStyle::Drift).unwrap().open.ms, "{style:?}");
+            }
+        }
     }
 
     #[test]
