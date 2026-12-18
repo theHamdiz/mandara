@@ -11727,6 +11727,16 @@
 "Undo the colours apps already have, or forget the templates you chose" = "撤销应用已有的颜色，或忘记你选择的模板"
 "App templates was switched off" = "应用模板已关闭"
 "It was switched back on, so it was not undone" = "它已重新打开，因此未撤销"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "日期、时间与位置"
+"The system clock's time zone and network time, plus clock and date formats" = "系统时钟的时区与网络时间，以及时钟和日期格式"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "设置系统时区与网络时间，并在时钟与位置不一致时提醒你"
+"Lets you choose the clock and date formats for the bar and lock screen" = "可为栏和锁屏选择时钟与日期格式"
+"Change the time or formats you see when you switch it off" = "关闭时改变你看到的时间或格式"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "通过 systemd-timedated 设置系统时区和网络时间；每次更改都会询问您的密码"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "天气开启时，在 open-meteo.com 查询您所在位置的时区"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} 已关闭：其设置会等到它重新开启"
 "Overview card gap" = "概览卡片间距"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "经典概览中窗口卡片之间的间距，MangoWM 的热区也会打开此概览（未设置则保留 MangoWM 的值）"
 "Overview edge gap" = "概览边缘间距"

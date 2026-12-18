@@ -345,6 +345,7 @@ mod tests {
         "clipboard",
         "clock",
         "compositor",
+        "date-time",
         "desktop-calendar",
         "desktop-clocks",
         "desktop-countdown",

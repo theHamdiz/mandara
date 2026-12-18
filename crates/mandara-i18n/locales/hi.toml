@@ -11734,6 +11734,16 @@
 "Undo the colours apps already have, or forget the templates you chose" = "ऐप्स के मौजूदा रंग पलटना, या आपके चुने टेम्पलेट भूल जाना"
 "App templates was switched off" = "ऐप टेम्पलेट बंद कर दिए गए"
 "It was switched back on, so it was not undone" = "इसे फिर से चालू किया गया, इसलिए इसे पूर्ववत नहीं किया गया"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "तारीख़, समय और स्थान"
+"The system clock's time zone and network time, plus clock and date formats" = "सिस्टम घड़ी का टाइम ज़ोन और नेटवर्क समय, साथ में घड़ी और तारीख़ के फ़ॉर्मैट"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "सिस्टम टाइम ज़ोन और नेटवर्क समय सेट करता है, और घड़ी व आपके स्थान में अंतर होने पर चेताता है"
+"Lets you choose the clock and date formats for the bar and lock screen" = "बार और लॉक स्क्रीन के लिए घड़ी और तारीख़ के फ़ॉर्मैट चुनने देता है"
+"Change the time or formats you see when you switch it off" = "बंद करने पर दिखने वाला समय या फ़ॉर्मैट बदलना"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "systemd-timedated के ज़रिए सिस्टम का समय क्षेत्र और नेटवर्क समय सेट करता है; हर बदलाव आपका पासवर्ड माँगता है"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "मौसम चालू रहने पर open-meteo.com पर आपके स्थान का समय क्षेत्र ढूँढता है"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} बंद है: इसकी सेटिंग्स इसके फिर से चालू होने तक रुकी रहती हैं"
 "Overview card gap" = "ओवरव्यू कार्ड अंतराल"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "क्लासिक ओवरव्यू में विंडो कार्डों के बीच अंतराल, जिसे MangoWM का हॉट एरिया भी खोलता है (खाली = MangoWM का मान)"
 "Overview edge gap" = "ओवरव्यू किनारा अंतराल"

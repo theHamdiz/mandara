@@ -11390,6 +11390,16 @@
 "Undo the colours apps already have, or forget the templates you chose" = "Hoàn tác màu mà ứng dụng đang có, hay quên các mẫu bạn đã chọn"
 "App templates was switched off" = "Mẫu ứng dụng đã bị tắt"
 "It was switched back on, so it was not undone" = "Mẫu đã được bật lại nên không được hoàn tác"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "Ngày, giờ & vị trí"
+"The system clock's time zone and network time, plus clock and date formats" = "Múi giờ và giờ mạng của đồng hồ hệ thống, cùng định dạng giờ và ngày"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "Đặt múi giờ hệ thống và giờ mạng, và cảnh báo khi đồng hồ không khớp vị trí của bạn"
+"Lets you choose the clock and date formats for the bar and lock screen" = "Cho bạn chọn định dạng giờ và ngày cho thanh và màn hình khóa"
+"Change the time or formats you see when you switch it off" = "Đổi giờ hoặc định dạng bạn thấy khi tắt nó"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Đặt múi giờ hệ thống và giờ mạng qua systemd-timedated; mỗi thay đổi đều hỏi mật khẩu của bạn"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "Tra múi giờ của vị trí bạn trên open-meteo.com khi Thời tiết đang bật"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} đang tắt: cài đặt của nó chờ đến khi được bật lại"
 "Overview card gap" = "Khoảng cách thẻ tổng quan"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Khoảng cách giữa các thẻ cửa sổ trong tổng quan cổ điển, cũng được mở bằng vùng nóng của MangoWM (để trống giữ giá trị của MangoWM)"
 "Overview edge gap" = "Lề tổng quan"

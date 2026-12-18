@@ -11731,6 +11731,16 @@
 "Undo the colours apps already have, or forget the templates you chose" = "Uygulamaların mevcut renklerini geri almak ya da seçtiğiniz şablonları unutmak"
 "App templates was switched off" = "Uygulama şablonları kapatıldı"
 "It was switched back on, so it was not undone" = "Yeniden açıldığı için geri alınmadı"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "Tarih, saat ve konum"
+"The system clock's time zone and network time, plus clock and date formats" = "Sistem saatinin saat dilimi ve ağ saati, ayrıca saat ve tarih biçimleri"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "Sistem saat dilimini ve ağ saatini ayarlar, saat ile konumunuz uyuşmadığında uyarır"
+"Lets you choose the clock and date formats for the bar and lock screen" = "Çubuk ve kilit ekranı için saat ve tarih biçimlerini seçmenizi sağlar"
+"Change the time or formats you see when you switch it off" = "Kapattığınızda gördüğünüz saati ya da biçimleri değiştirmek"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Sistem saat dilimini ve ağ saatini systemd-timedated üzerinden ayarlar; her değişiklik parolanızı sorar"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "Hava durumu açıkken konumunuzun saat dilimini open-meteo.com'da arar"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} kapalı: ayarları yeniden açılana kadar bekler"
 "Overview card gap" = "Genel bakış kart boşluğu"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Klasik genel bakıştaki pencere kartları arası boşluk; bu görünümü MangoWM'in sıcak alanı da açar (boş bırakılırsa MangoWM değeri kalır)"
 "Overview edge gap" = "Genel bakış kenar boşluğu"

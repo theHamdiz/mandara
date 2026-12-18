@@ -213,7 +213,9 @@ const OWNED_SETTINGS: &[(&str, &[&str])] = &[
             "/datetime/leading_zero_12h",
             "/bar/show_seconds",
             // What the bar widget shows: its own settings page must offer
-            // turning the date off (#260).
+            // turning the date off (#260), so the date stays here while
+            // Date, time & location is off; the formats below are that
+            // plugin's too and show while it is on (`owns`).
             "/datetime/bar_show_date",
             "/datetime/bar_time_format",
             "/datetime/bar_date_format",
@@ -319,6 +321,14 @@ impl Access {
 
 /// Built-ins' system access, each with what it is used for (`tk`).
 const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
+    (
+        "date-time",
+        &[
+            (Access::DBus, tk("Sets the system time zone and network time through systemd-timedated; each change asks for your password")),
+            (Access::Network, tk("Looks up your location's time zone at open-meteo.com while Weather is on")),
+            (Access::Location, tk("Uses the coordinates you set — never GPS")),
+        ],
+    ),
     (
         "weather",
         &[
@@ -780,23 +790,31 @@ fn declared_settings(m: &PluginManifest) -> Vec<Setting> {
 
 /// Whether the registry setting at `path` belongs to plugin `id`.
 fn owns(id: &str, path: &str) -> bool {
-    // A setting of an opt-in plugin is that plugin's alone (Wallhaven's
-    // options sit under `/wallpaper/` but aren't the wallpaper plugin's).
+    // A setting another plugin gates is that plugin's, unless `id` names
+    // the exact path: Wallhaven's options sit under `/wallpaper/` but
+    // aren't the wallpaper plugin's, while the clock lists the date and
+    // calendar formats Date, time & location gates (they show on the
+    // clock's page while that plugin is on, `shown`).
     if let Some(owner) = crate::registry::required_plugin(path) {
-        return owner == id;
+        return owner == id || listed(id, path, true);
     }
-    in_own_table(id, path)
-        || OWNED_SETTINGS
-            .iter()
-            .filter(|(owner, _)| *owner == id)
-            .flat_map(|(_, paths)| paths.iter())
-            .any(|p| {
-                if p.ends_with('/') {
-                    path.starts_with(p)
-                } else {
-                    path == *p
-                }
-            })
+    in_own_table(id, path) || listed(id, path, false)
+}
+
+/// Whether [`OWNED_SETTINGS`] gives `path` to plugin `id`: by its exact
+/// path, or (unless `exact`) under a prefix ending in `/`.
+fn listed(id: &str, path: &str, exact: bool) -> bool {
+    OWNED_SETTINGS
+        .iter()
+        .filter(|(owner, _)| *owner == id)
+        .flat_map(|(_, paths)| paths.iter())
+        .any(|p| {
+            if p.ends_with('/') {
+                !exact && path.starts_with(p)
+            } else {
+                path == *p
+            }
+        })
 }
 
 /// Whether `path` is in plugin `id`'s own `[plugins.settings.<id>]` table.
@@ -823,6 +841,23 @@ pub(super) fn plugin_settings(m: &PluginManifest) -> Vec<Setting> {
     };
     list.extend(declared_settings(m));
     list
+}
+
+/// [`plugin_settings`] without the rows a plugin gates while it is off
+/// (`shown`): what the plugin's settings list and count. The clock's
+/// formats leave its page while Date, time & location is off, as they leave
+/// that plugin's page. Also whether rows of `m`'s own wait for `m` (it is
+/// off or removed): its settings then offer the plugin, never an empty list
+/// behind a count.
+fn shown_settings(m: &PluginManifest, cfg: &ShellConfig, registry: Option<&PluginRegistry>) -> (Vec<Setting>, bool) {
+    let mut list = plugin_settings(m);
+    let mut waiting = false;
+    list.retain(|s| {
+        let shown = super::shown(s, cfg, registry);
+        waiting |= !shown && registry::required_plugin(s.path) == Some(m.id.as_str());
+        shown
+    });
+    (list, waiting)
 }
 
 /// Whether `m` has any settings (without building them: the plugin grid
@@ -1841,10 +1876,10 @@ impl StudioView {
 
         // ── Settings ────────────────────────────────────────────────────
         let settings_card = {
-            let list = if has_settings {
-                plugin_settings(m)
+            let (list, waiting) = if has_settings {
+                shown_settings(m, cfg, cx.try_global())
             } else {
-                Vec::new()
+                (Vec::new(), false)
             };
             let id = m.id.clone();
             let mut card = div()
@@ -1879,13 +1914,14 @@ impl StudioView {
                             div()
                                 .text_size(px(TEXT_13_PX))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(t("Nothing to set up")),
+                                .child(if waiting { t("Settings") } else { t("Nothing to set up") }),
                         )
                         .child(
                             div()
                                 .text_size(px(TEXT_12_PX))
                                 .text_color(p.on_surface_variant.hsla())
-                                .child(t("This plugin works without settings.")),
+                                // Off: its settings wait, they aren't gone.
+                                .child(if waiting { tf("{plugin} is off: its settings wait until it is on again", &[("plugin", &m.display_name())]) } else { t("This plugin works without settings.").into() }),
                         ),
                 );
             } else {
@@ -2286,7 +2322,7 @@ impl StudioView {
         p: &MandaraPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let list = plugin_settings(m);
+        let (list, waiting) = shown_settings(m, cfg, cx.try_global());
         let rtl = mandara_i18n::language().is_rtl();
         let fonts = mandara_ui::fonts::fonts(cx);
         let id = m.id.clone();
@@ -2336,7 +2372,28 @@ impl StudioView {
                     this.open_plugin(&id, ModalView::Detail, window, cx)
                 })),
             );
-        let mut body = if list.is_empty() {
+        // Switched off or removed: its own rows wait for it, so the modal
+        // offers it above what still shows.
+        let offer = waiting.then(|| {
+            let (id, removed) = (m.id.clone(), cfg.plugins.is_removed(&m.id));
+            let name = m.display_name();
+            div()
+                .p(px(SPACE_14_PX))
+                .rounded(px(RADIUS_14_PX))
+                .bg(p.surface_container.hsla())
+                .row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(SPACE_10_PX))
+                .child(div().flex_1().min_w(px(DIM_200_PX)).text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tf("{plugin} is off: its settings wait until it is on again", &[("plugin", &name)]))))
+                .child(
+                    action("plugin-modal-settings-on", "check", if removed { t("Restore").into() } else { tf("Turn on {plugin}", &[("plugin", &name)]) }, true, p)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.plugin_lifecycle(&id, if removed { Action::Restore } else { Action::Enable }, cx))),
+                )
+        });
+        let mut body = if list.is_empty() && offer.is_some() {
+            div().children(offer).into_any_element()
+        } else if list.is_empty() {
             div()
                 .py(px(SPACE_30_PX))
                 .row()
@@ -2361,7 +2418,8 @@ impl StudioView {
                 )
                 .into_any_element()
         } else {
-            self.rows_plain(&list, width - 2.0 * BODY_PAD, cfg, p, cx)
+            let rows = self.rows_plain(&list, width - 2.0 * BODY_PAD, cfg, p, cx);
+            div().row().flex_col().gap(px(SPACE_14_PX)).children(offer).child(rows).into_any_element()
         };
         let key = if m.id == mandara_ui::plugins::home_assistant::ID {
             let settings = mandara_ui::plugins::home_assistant::settings(cfg);
@@ -2486,6 +2544,75 @@ mod tests {
         assert!(owns("wallpaper", "/wallpaper/clock_x"));
         assert!(!owns("clock", "/general/units"));
         assert!(owns("media", "/plugins/settings/media/visualizer_bars"));
+        // A prefix never reaches into another plugin's gated rows.
+        assert!(!owns("wallpaper", "/wallpaper/wallhaven_query"));
+    }
+
+    /// Every exact path a plugin lists is on its page, even one another
+    /// plugin gates: the clock's date and calendar formats are Date, time
+    /// & location's too (#335), and the clock's page must still offer them
+    /// (the date toggle, #260).
+    #[test]
+    fn exact_paths_stay_on_their_plugin_page() {
+        for (id, paths) in OWNED_SETTINGS {
+            for path in paths.iter().filter(|p| !p.ends_with('/')) {
+                assert!(owns(id, path), "{id}: {path}");
+            }
+        }
+        use mandara_ui::plugins::date_time::ID as DATE_TIME;
+        assert!(owns("clock", "/datetime/bar_time_format") && owns(DATE_TIME, "/datetime/bar_time_format"));
+        assert!(owns("clock", "/datetime/week_numbers") && owns(DATE_TIME, "/datetime/week_numbers"));
+        // Date, time & location's own rows the clock doesn't list stay its own.
+        assert!(!owns("clock", "/datetime/lock_time_format") && owns(DATE_TIME, "/datetime/lock_time_format"));
+    }
+
+    /// The clock's page keeps Date, time & location's gating: with that
+    /// plugin off, its formats leave the clock's page as they leave the
+    /// Date, Time & Location page, and the bar clock's own switches stay.
+    #[test]
+    fn the_clock_page_follows_date_and_time_gating() {
+        let mut r = mandara_plugins::PluginRegistry::default();
+        mandara_ui::plugins::register_builtin(&mut r);
+        let mut cfg = ShellConfig::default();
+        let clock = r.manifest("clock").unwrap();
+        let shown_paths = |cfg: &ShellConfig| {
+            // Its own table (`[plugins.settings.clock]`) aside.
+            let mut paths: Vec<&str> = shown_settings(clock, cfg, Some(&r)).0.into_iter().filter(|s| !in_own_table("clock", s.path)).map(|s| s.path).collect();
+            paths.sort_unstable();
+            paths.dedup();
+            paths
+        };
+        let listed: &[&str] = OWNED_SETTINGS.iter().find(|(id, _)| *id == "clock").map(|(_, p)| *p).unwrap();
+        let mut all = listed.to_vec();
+        all.sort_unstable();
+        assert_eq!(shown_paths(&cfg), all, "on: every row the clock lists");
+        cfg.plugins.disabled.push(mandara_ui::plugins::date_time::ID.into());
+        assert_eq!(shown_paths(&cfg), ["/bar/show_seconds", "/datetime/bar_show_date", "/general/clock_24h", "/general/week_start"], "off: the bar clock's own switches and the shared General rows");
+    }
+
+    /// Date, time & location off or removed: its settings list only what
+    /// still shows (none of its own formats) and offer the plugin instead of
+    /// a count over an empty modal; the Clock keeps its own switches and
+    /// offers nothing (its rows wait for another plugin).
+    #[test]
+    fn a_plugins_settings_offer_it_while_its_rows_wait_for_it() {
+        let mut r = mandara_plugins::PluginRegistry::default();
+        mandara_ui::plugins::register_builtin(&mut r);
+        let mut cfg = ShellConfig::default();
+        let date_time = r.manifest(mandara_ui::plugins::date_time::ID).unwrap();
+        let on = shown_settings(date_time, &cfg, Some(&r));
+        assert!(!on.0.is_empty() && !on.1, "on: its rows, no offer");
+        let offs: [fn(&mut ShellConfig); 2] = [|c| c.plugins.disabled.push(mandara_ui::plugins::date_time::ID.into()), |c| c.plugins.removed.push(mandara_ui::plugins::date_time::ID.into())];
+        for off in offs {
+            let mut cfg = ShellConfig::default();
+            off(&mut cfg);
+            let (list, waiting) = shown_settings(date_time, &cfg, Some(&r));
+            assert!(waiting, "off or removed: the plugin is offered");
+            assert!(list.iter().all(|s| super::super::shown(s, &cfg, Some(&r))), "the count is only what shows");
+        }
+        cfg.plugins.disabled.push(mandara_ui::plugins::date_time::ID.into());
+        let (clock, waiting) = shown_settings(r.manifest("clock").unwrap(), &cfg, Some(&r));
+        assert!(!waiting && clock.iter().any(|s| s.path == "/datetime/bar_show_date") && clock.iter().any(|s| s.path == "/bar/show_seconds"));
     }
 
     #[test]
@@ -2596,6 +2723,21 @@ mod tests {
                 access.iter().any(|(kind, _)| *kind == Access::Files),
                 "{id}"
             );
+        }
+    }
+
+    /// Date, time & location changes the system clock through timedated
+    /// and looks up a time zone online: its details say so, not
+    /// "Sandboxed".
+    #[test]
+    fn date_time_declares_the_system_clock_and_its_lookup() {
+        let access = BUILTIN_ACCESS
+            .iter()
+            .find(|(entry, _)| *entry == "date-time")
+            .map(|(_, access)| *access)
+            .unwrap_or_default();
+        for kind in [Access::DBus, Access::Network, Access::Location] {
+            assert!(access.iter().any(|(k, _)| *k == kind), "{kind:?}");
         }
     }
 

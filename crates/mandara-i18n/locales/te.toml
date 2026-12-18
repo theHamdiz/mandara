@@ -11391,6 +11391,16 @@
 "Undo the colours apps already have, or forget the templates you chose" = "యాప్‌లకు ఇప్పటికే ఉన్న రంగులను రద్దు చేయడం, లేదా మీరు ఎంచుకున్న టెంప్లేట్‌లను మర్చిపోవడం"
 "App templates was switched off" = "యాప్ టెంప్లేట్‌లు ఆఫ్ చేయబడ్డాయి"
 "It was switched back on, so it was not undone" = "అది మళ్లీ ఆన్ చేయబడింది, కాబట్టి రద్దు చేయలేదు"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "తేదీ, సమయం & స్థానం"
+"The system clock's time zone and network time, plus clock and date formats" = "సిస్టమ్ గడియారపు టైమ్ జోన్, నెట్‌వర్క్ సమయం, అలాగే గడియారం, తేదీ ఫార్మాట్‌లు"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "సిస్టమ్ టైమ్ జోన్, నెట్‌వర్క్ సమయాన్ని సెట్ చేస్తుంది, గడియారం మీ స్థానంతో సరిపోకపోతే హెచ్చరిస్తుంది"
+"Lets you choose the clock and date formats for the bar and lock screen" = "బార్, లాక్ స్క్రీన్ కోసం గడియారం, తేదీ ఫార్మాట్‌లను ఎంచుకోనిస్తుంది"
+"Change the time or formats you see when you switch it off" = "ఆఫ్ చేసినప్పుడు మీకు కనిపించే సమయం లేదా ఫార్మాట్‌లను మార్చడం"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "systemd-timedated ద్వారా సిస్టమ్ టైమ్ జోన్ మరియు నెట్‌వర్క్ సమయాన్ని సెట్ చేస్తుంది; ప్రతి మార్పు మీ పాస్‌వర్డ్ అడుగుతుంది"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "వాతావరణం ఆన్‌లో ఉన్నప్పుడు open-meteo.comలో మీ స్థానపు టైమ్ జోన్‌ను వెతుకుతుంది"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} ఆఫ్‌లో ఉంది: మళ్లీ ఆన్ అయ్యే వరకు దాని సెట్టింగ్‌లు వేచి ఉంటాయి"
 "Overview card gap" = "అవలోకన కార్డుల అంతరం"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "క్లాసిక్ అవలోకనంలో విండో కార్డుల మధ్య అంతరం, దీన్ని MangoWM హాట్ ఏరియా కూడా తెరుస్తుంది (ఖాళీ = MangoWM విలువ)"
 "Overview edge gap" = "అవలోకన అంచు అంతరం"

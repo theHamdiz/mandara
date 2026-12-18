@@ -11732,6 +11732,16 @@
 "Undo the colours apps already have, or forget the templates you chose" = "Annuler les couleurs déjà appliquées aux apps, ni oublier les modèles choisis"
 "App templates was switched off" = "Les modèles d'applications ont été désactivés"
 "It was switched back on, so it was not undone" = "Il a été réactivé, il n'a donc pas été annulé"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "Date, heure et lieu"
+"The system clock's time zone and network time, plus clock and date formats" = "Le fuseau horaire et l'heure réseau de l'horloge système, plus les formats d'heure et de date"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "Règle le fuseau horaire et l'heure réseau, et prévient quand l'horloge et votre lieu ne concordent pas"
+"Lets you choose the clock and date formats for the bar and lock screen" = "Vous choisissez les formats d'heure et de date de la barre et de l'écran de verrouillage"
+"Change the time or formats you see when you switch it off" = "Changer l'heure ou les formats affichés quand vous le désactivez"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Règle le fuseau horaire du système et l'heure réseau via systemd-timedated ; chaque changement demande votre mot de passe"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "Recherche le fuseau horaire de votre lieu sur open-meteo.com tant que Météo est activé"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} est désactivé : ses réglages attendent qu'il soit réactivé"
 "Overview card gap" = "Écart entre les cartes de l’aperçu"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Écart entre les cartes de fenêtres de l’aperçu classique, que le coin actif de MangoWM ouvre aussi (vide conserve la valeur de MangoWM)"
 "Overview edge gap" = "Marge de l’aperçu"

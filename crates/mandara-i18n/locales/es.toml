@@ -11726,6 +11726,16 @@
 "Undo the colours apps already have, or forget the templates you chose" = "Deshacer los colores que ya tienen las apps, ni olvidar las plantillas que elegiste"
 "App templates was switched off" = "Se desactivaron las plantillas de apps"
 "It was switched back on, so it was not undone" = "Se volvió a activar, así que no se deshizo"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "Fecha, hora y ubicación"
+"The system clock's time zone and network time, plus clock and date formats" = "La zona horaria y la hora de red del reloj del sistema, más los formatos de hora y fecha"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "Ajusta la zona horaria y la hora de red, y avisa cuando el reloj y tu ubicación no coinciden"
+"Lets you choose the clock and date formats for the bar and lock screen" = "Te deja elegir los formatos de hora y fecha de la barra y la pantalla de bloqueo"
+"Change the time or formats you see when you switch it off" = "Cambiar la hora o los formatos que ves al desactivarlo"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "Ajusta la zona horaria del sistema y la hora de red mediante systemd-timedated; cada cambio pide tu contraseña"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "Busca la zona horaria de tu ubicación en open-meteo.com mientras El tiempo está activado"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} está desactivado: sus ajustes esperan hasta que vuelva a activarse"
 "Overview card gap" = "Hueco entre tarjetas de la vista general"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Hueco entre las tarjetas de ventana de la vista general clásica, que también abre la esquina activa de MangoWM (vacío conserva el valor de MangoWM)"
 "Overview edge gap" = "Hueco de bordes de la vista general"

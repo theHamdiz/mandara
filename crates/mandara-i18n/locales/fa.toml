@@ -11492,6 +11492,16 @@
 "Undo the colours apps already have, or forget the templates you chose" = "رنگ‌هایی را که برنامه‌ها دارند برگرداند، یا الگوهای انتخابی شما را فراموش کند"
 "App templates was switched off" = "الگوهای برنامه خاموش شد"
 "It was switched back on, so it was not undone" = "دوباره روشن شد، پس بازگردانده نشد"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "تاریخ، زمان و مکان"
+"The system clock's time zone and network time, plus clock and date formats" = "منطقهٔ زمانی و زمان شبکهٔ ساعت سیستم، به‌همراه قالب‌های ساعت و تاریخ"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "منطقهٔ زمانی و زمان شبکه را تنظیم می‌کند و وقتی ساعت با مکان شما نخواند هشدار می‌دهد"
+"Lets you choose the clock and date formats for the bar and lock screen" = "به شما امکان می‌دهد قالب ساعت و تاریخ نوار و صفحهٔ قفل را انتخاب کنید"
+"Change the time or formats you see when you switch it off" = "هنگام خاموش کردن، زمان یا قالب‌هایی را که می‌بینید تغییر دهد"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "منطقهٔ زمانی سیستم و زمان شبکه را از طریق systemd-timedated تنظیم می‌کند؛ هر تغییر گذرواژه‌تان را می‌خواهد"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "تا وقتی آب‌وهوا روشن است، منطقهٔ زمانی مکان شما را در open-meteo.com پیدا می‌کند"
+"{plugin} is off: its settings wait until it is on again" = "{plugin} خاموش است: تنظیماتش تا روشن شدن دوباره منتظر می‌مانند"
 "Overview card gap" = "فاصله کارت‌های نمای کلی"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "فاصله بین کارت‌های پنجره در نمای کلی کلاسیک، که گوشه فعال MangoWM هم آن را باز می‌کند (خالی یعنی مقدار خود MangoWM)"
 "Overview edge gap" = "فاصله لبه نمای کلی"

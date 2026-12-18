@@ -11491,6 +11491,16 @@
 "Undo the colours apps already have, or forget the templates you chose" = "앱에 이미 적용된 색을 되돌리거나 고른 템플릿을 잊는 일"
 "App templates was switched off" = "앱 템플릿이 꺼졌습니다"
 "It was switched back on, so it was not undone" = "다시 켜져서 되돌리지 않았습니다"
+
+# ── Date, time & location plugin ──────────────────────────────
+"Date, time & location" = "날짜, 시간 및 위치"
+"The system clock's time zone and network time, plus clock and date formats" = "시스템 시계의 시간대와 네트워크 시간, 그리고 시계와 날짜 형식"
+"Sets the system time zone and network time, and warns when the clock and your location disagree" = "시스템 시간대와 네트워크 시간을 설정하고, 시계와 위치가 맞지 않으면 알려 줍니다"
+"Lets you choose the clock and date formats for the bar and lock screen" = "바와 잠금 화면의 시계와 날짜 형식을 고를 수 있습니다"
+"Change the time or formats you see when you switch it off" = "끌 때 보이는 시간이나 형식을 바꾸는 일"
+"Sets the system time zone and network time through systemd-timedated; each change asks for your password" = "systemd-timedated로 시스템 시간대와 네트워크 시간을 설정하며, 변경할 때마다 비밀번호를 묻습니다"
+"Looks up your location's time zone at open-meteo.com while Weather is on" = "날씨가 켜져 있는 동안 open-meteo.com에서 위치의 시간대를 찾습니다"
+"{plugin} is off: its settings wait until it is on again" = "{plugin}이(가) 꺼져 있습니다: 다시 켤 때까지 설정이 대기합니다"
 "Overview card gap" = "개요 카드 간격"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "클래식 개요의 창 카드 간격, MangoWM 핫 영역도 이 개요를 엽니다 (비우면 MangoWM 값 유지)"
 "Overview edge gap" = "개요 가장자리 간격"

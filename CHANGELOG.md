@@ -242,6 +242,24 @@ Studio → Plugins without losing a setting.
   switches) too, and the Locked switch on your own account no longer
   offers an action it can't take. Mandara now has 98
   built-in plugins. (#334)
+- **Date, time & location is a plugin.** The clock side of Studio → Date,
+  Time & Location now belongs to the Date, time & location plugin, on by
+  default. Switching it off never changes your clock: the formats and
+  time zone keep applying, and the bar clock's Show seconds and Date in
+  the bar stay, while the system clock controls, the formats, week
+  numbers, weekend, Hijri dates, Eastern Arabic numerals and the `time`
+  commands wait for the plugin. The Clock plugin's settings still list the
+  bar clock's formats and calendar options while it's on. Your location,
+  weather, week start and calendar events stay on the page. A time zone
+  or network time change still waiting for your password when you switch
+  it off isn't lost: switch it back on while it is still waiting and
+  Studio shows it waiting, then its result (one that finished meanwhile
+  isn't shown; the card reads the clock afresh). Switched off, its
+  settings offer it instead of an empty list, and its details say it
+  sets the system clock (asking for your password) and looks up your
+  location's time zone online, once: switched off and back on while that
+  lookup is on its way, the card waits for its answer instead of asking
+  again. Mandara now has 99 built-in plugins. (#335)
 
 ### Improved
 
@@ -386,6 +404,13 @@ Studio → Plugins without losing a setting.
   dragging, and Home and End go right to its ends, even when the end
   isn't a whole number of steps away. Searching for a setting of a plugin that's off now
   says nothing matches instead of showing an empty page. (#328)
+- **A switched-off plugin's settings offer it back.** While a plugin is
+  off or removed, the settings it gates leave its settings in Studio →
+  Plugins, and its count no longer includes them: the settings offer
+  Turn on (or Restore) above anything that still applies, instead of rows
+  that change nothing or an empty list. This covers Compositor, Privacy
+  center, Window switcher, Typography, App templates, Motion, Date, time
+  & location, Wallhaven, Cursor themes and Sound themes. (#335)
 
 ### Fixed
 
@@ -452,8 +477,9 @@ Studio → Plugins without losing a setting.
 - **Only bar plugins in the bar designer.** Studio's bar designer no
   longer offers plugins that have nothing to show in a bar, such as
   Profiles & backups, Privacy center, Window switcher, Boot look, Sound
-  themes, GPUI Universe, Performance, Maintenance, Typography, Motion
-  and App templates. (#329, #330, #331, #332, #333, #334)
+  themes, GPUI Universe, Performance, Maintenance, Typography, Motion,
+  App templates and Date, time & location. (#329, #330, #331, #332,
+  #333, #334, #335)
 
 ### Under the hood
 

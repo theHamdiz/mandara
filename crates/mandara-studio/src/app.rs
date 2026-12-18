@@ -2820,6 +2820,27 @@ const PERFORMANCE_GATE: plugin_gate::Gate = plugin_gate::Gate {
     wont: &[tk("Sample anything while it's off, or keep you from restarting or quitting the shell")],
 };
 
+/// Whether the Date, time & location plugin is on (its registry's word).
+fn date_time_on(cfg: &ShellConfig, cx: &gpui::App) -> bool {
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::date_time::on(&cfg.plugins), |r| r.is_enabled(mandara_ui::plugins::date_time::ID, &cfg.plugins))
+}
+
+impl StudioView {
+    /// Date, time & location was switched off or removed: drop the system
+    /// clock card and its time zone list.
+    fn release_date_time(&mut self, cx: &mut Context<Self>) {
+        time_card::release(cx);
+    }
+}
+
+const DATE_TIME_GATE: plugin_gate::Gate = plugin_gate::Gate {
+    will: &[
+        tk("Sets the system time zone and network time, and warns when the clock and your location disagree"),
+        tk("Lets you choose the clock and date formats for the bar and lock screen"),
+    ],
+    wont: &[tk("Change the time or formats you see when you switch it off")],
+};
+
 impl Render for StudioView {
     /// Render the selected Studio page and its active dialogs from the current config.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3017,8 +3038,16 @@ impl Render for StudioView {
                 Section::Dock => self.dock_page(&cfg, &p, window, cx),
                 Section::DateTime => {
                     // The system clock first: time zone, network time and
-                    // the mismatch warning (time_card.rs).
-                    let clock = time_card::element(cx);
+                    // the mismatch warning (time_card.rs). Off, the Date,
+                    // time & location plugin's offer takes its place (the
+                    // card and its zone list were released when it went
+                    // off, `plugin_release`) and only the rows other
+                    // features own stay below.
+                    let clock = if date_time_on(&cfg, cx) {
+                        time_card::element(cx)
+                    } else {
+                        self.plugin_gate(mandara_ui::plugins::date_time::ID, &DATE_TIME_GATE, &p, window, cx)
+                    };
                     let rows = self.rows(registry::in_section(Section::DateTime), &cfg, &p, cx);
                     div()
                         .row()
