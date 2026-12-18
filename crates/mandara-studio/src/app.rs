@@ -2591,7 +2591,8 @@ impl StudioView {
     ) -> AnyElement {
         self.poll_performance(window, cx);
         let m = self.perf.read(cx);
-        let Some(now) = m.latest() else {
+        // Only a reading Performance may show, so the figures match its graphs.
+        let Some(now) = m.performance_latest() else {
             return grouped::group(
                 vec![grouped::empty(
                     t("The shell isn't running"),
