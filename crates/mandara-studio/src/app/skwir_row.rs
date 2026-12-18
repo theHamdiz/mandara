@@ -109,7 +109,7 @@ impl StudioView {
         card.message = None;
         let worker = job.clone();
         std::thread::spawn(move || {
-            let result = skwir::remove(&skwir::Layout::current()).map(|()| su::ApplyReport { method: su::Method::Full, version: String::new(), downloaded: 0, full_size: 0, fallback: None, dry_run: false });
+            let result = skwir::remove(&skwir::Layout::current()).map(|()| su::ApplyReport { method: su::Method::Full, version: String::new(), downloaded: 0, full_size: 0, fallback: None, dry_run: false, companions: Vec::new(), incomplete: None });
             lock(&worker).result = Some(result);
         });
         watch_job(job, cx, |view, result, cx| {

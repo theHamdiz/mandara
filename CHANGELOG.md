@@ -6,7 +6,86 @@ About → What's new shows it too.
 
 ## Unreleased
 
-MangoWM's overview settings in Studio now change the overview you open.
+The AI Shell Agent becomes an optional companion program, so Mandara
+itself gets smaller, and MangoWM's overview settings in Studio now change
+the overview you open.
+
+### Improved
+
+- **A smaller Mandara, with the AI agent as an optional companion.** The
+  on-device AI Shell Agent now runs in its own program, `mandara-agent`,
+  installed beside Mandara only when you want it: open Studio → AI Shell
+  Agent and press Install (or run `mandara companion install agent`). It is
+  always the same version as Mandara, updates and rolls back with it, and
+  the Arch, Debian, Fedora and Nix packages include it. Without it, the
+  launcher's `!` row tells you where to install it. Updates, installs and
+  rollbacks take turns, a rollback only puts back the agent that came with
+  the version it restores, and the update card tells you when the agent
+  couldn't follow an update and how to fix it. The installer switches
+  Mandara and the agent together and puts Mandara back if the agent can't
+  be written, an agent you remove while an update downloads it stays
+  removed, and every companion message speaks your language. An update
+  that a rollback or another update overtakes says so instead of
+  reporting success, an install that something else changed meanwhile
+  stops before it touches anything, and uninstalling also removes the
+  agent's rollback copy. A rollback never puts back an agent that didn't
+  come with the version it restores, and says so instead, and removing the
+  agent from a Studio window opened before an update leaves the new
+  version's agent alone. An install stopped between putting Mandara and
+  the agent in place is undone by the next install or uninstall, so the
+  two always match. The agent always lives right beside the `mandara`
+  it belongs to, so Mandara, Studio and the terminal always agree on which
+  agent that is, and nothing outside Mandara's own folder can stand in for
+  it. A Mandara still running after an update or rollback refuses an agent
+  of another version and asks for a restart. An update offer shown before
+  another update finished never replaces the newer Mandara, and an update
+  keeps its rollback copy before it switches, so one stopped after
+  switching still rolls back to exactly the version it replaced (and one
+  stopped before changed nothing), and installing the agent first settles
+  an update that stopped halfway, so its rollback copy is never lost. Reinstalling an
+  agent you can't run fixes it, even one another account owns, and
+  removing the agent can't leave a copy a rollback would bring back. An
+  agent left behind on another version shows in Studio as needing an
+  update before use, and the docs say to reopen Studio first to fix it. Installing a local build
+  checks that the agent built beside it answers for that version before
+  anything is replaced, so an older agent never replaces a working one,
+  and running the install from the very Mandara a stopped install left in
+  place still installs that Mandara. An install that can't clean up after
+  itself keeps what the next one needs to undo it, one that can't be
+  undone says why, an agent that is a link is recognized and kept as a
+  link, and a Mandara that is a link to another folder no longer blocks an
+  install that replaces it. Undoing a stopped first install no longer
+  loses the agent it was bringing, never removes a file that took a saved
+  copy's place, and never waits on a pipe beside the binary; saved copies
+  reach the disk before anything is switched, and an update's agent step
+  settles a stopped update first, so an earlier rollback copy is never
+  mistaken for the update's own. An install or update whose folder can't
+  be saved to disk for certain says so and keeps what the next one needs
+  to settle it (an update still brings the agent along), the agent's rollback copy is saved before the new agent
+  goes in, nothing an install or update reads waits on a pipe, a folder
+  where the agent should be (or a link to nowhere) is reported instead of
+  passing silently, an agent that went in but whose folder couldn't be
+  saved to disk is reported as installed, not as kept, and the install
+  tells you how to bring back an agent it had to undo, or how to install
+  the shell alone beside an agent from another build, with that Mandara's
+  own path, quoted so a folder with spaces works. Every command it tells
+  you to run to fix the agent names the Mandara it belongs to in the same
+  way, an update that couldn't bring the agent along no longer guesses
+  which version is left, and a rollback to a version from before the
+  agent says the agent stays unused until the next update instead of
+  suggesting a command that version doesn't have. Uninstalling waits for
+  an install or update in progress before it quits Mandara, a dry run
+  quits nothing, and Mandara is never removed while something else is
+  writing it. Installing from source installs exactly the build whose
+  version it checked, even if another build finishes meanwhile, also on
+  systems whose temporary folder can't run programs, and a build that
+  doesn't say its version stops the install instead of going in without
+  one. The copies it runs from that an install stopped halfway leaves in
+  the build folder are cleared by the next install from it (never the
+  copies of one running beside it, even one just starting), and the
+  commands it suggests keep a checkout folder with spaces in one piece. A
+  Mandara folder whose name isn't valid text is still named exactly in
+  those commands. (#320)
 
 ### Fixed
 
@@ -18,6 +97,12 @@ MangoWM's overview settings in Studio now change the overview you open.
   MangoWM now also has **Overview card gap** and **Overview edge gap** for
   the classic overview, both checked by MangoWM itself before they are
   written. (#324)
+
+### Under the hood
+
+- **Companion tests need nothing but Rust.** The tests that start pretend
+  companions and catalog helpers now run Mandara's own test program in a
+  fixture mode instead of writing shell scripts. (#320)
 
 ## 0.55.0 — 2026-12-18
 

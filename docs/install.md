@@ -130,6 +130,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--dry-run` | Show everything that would happen, change nothing |
 | `--yes` | Don't ask; take every default |
 | `--no-verify` | Install this binary even if its published checksum is unavailable or doesn't match |
+| `--companion agent` | Also install a [companion](command-agent.md#companions) beside `mandara` (repeatable): `agent` is the on-device AI agent, `mandara-agent` |
 
 With a terminal, `mandara install` opens on its own screen: the MANDARA
 wordmark and an arrow-key menu that picks the compositor to integrate with
@@ -141,9 +142,40 @@ run without a terminal skips the screen and prints the one-line plan
 instead. Dry runs also keep the installer heading on one line. Esc, `q`
 or Ctrl-C leaves it without changing anything.
 
-`mandara uninstall` removes the binary and desktop entry and empties the
-compositor drop-ins; your settings are kept. If Mandara installed skwir, it
-asks whether to remove that too (the answer is no unless you say yes).
+`mandara uninstall` removes the binary, its companions and the desktop entry
+and empties the compositor drop-ins; your settings are kept. If Mandara
+installed skwir, it asks whether to remove that too (the answer is no unless
+you say yes).
+
+The on-device AI agent is an optional [companion](command-agent.md#companions),
+`mandara-agent`, kept out of the main binary. Install it later from **Studio →
+AI Shell Agent**, or now with `--companion agent`. Companions already
+installed are kept at the shell's version, and they live right beside
+`mandara`. One exception: if a companion's download fails during a
+self-update, the new Mandara stays installed beside the old companion and
+the update says so. The old companion can't serve the new Mandara, so
+reopen Studio first and press **Update** under AI Shell Agent, or run
+`mandara companion install agent` (a Mandara still running the previous
+version needs a restart before it uses the new agent). The shell and
+its companions are switched together; an install that is stopped between
+the two (killed, or the machine went down) is undone by the next
+`mandara install` or `mandara uninstall`, which says so. That undo can't
+always put things back. When a saved copy it needs is missing (or
+something else is in its place), the files stay as that install left
+them, and the install or uninstall names the copy and goes on from
+there. When another install or update changed one of those files since,
+its newer files stand. A companion that undo removes (a first install
+that brought it) is installed again with the shell, while one you
+removed yourself stays removed. A companion from
+a local build must answer for the shell's version before anything is
+replaced, so an older `mandara-agent` left beside a newer `mandara` stops
+the install with nothing changed: build the agent too, or remove the
+installed one first (`<prefix>/bin/mandara companion remove agent`, with
+the Mandara being installed, which the install names) to install the
+shell alone. That removal works only when `<prefix>/bin/mandara` is a
+plain file: a link finds its companions beside its target, so there (and
+when you asked for the agent with `--companion agent`) building the
+matching `mandara-agent` is the only way on.
 
 ### Files app (skwir)
 

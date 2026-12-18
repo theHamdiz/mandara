@@ -21,7 +21,7 @@ mandara update                   # check: "Mandara 0.2.0 is available … smart 
 mandara update apply             # binary patch first, full download as the fallback; restarts the shell
 mandara update apply --full      # skip the patch
 mandara update apply --dry-run   # what would be downloaded
-mandara update rollback          # put the previous binary (mandara.old) back
+mandara update rollback          # put the previous binary (mandara.old) back, companions too
 mandara update check --json      # machine-readable
 mandara update plugins           # marketplace plugins with a newer release
 mandara update plugins apply [ID] [--full] [--dry-run] [--force]   # --force: a release that fails the compliance check
@@ -33,7 +33,15 @@ mandara update skwir remove      # remove Mandara's copy, its desktop entries an
 
 Studio → About → Update now does the same with one button. Either way, only
 releases signed by Mandara's release key are installed: a release whose
-`SHA256SUMS.sig` is missing or wrong is refused.
+`SHA256SUMS.sig` is missing or wrong is refused. Installed
+[companions](command-agent.md#companions) update with the shell.
+
+```bash
+mandara companion list            # companions (the AI agent: mandara-agent) and their state
+mandara companion status agent    # version, path, who manages it (--json)
+mandara companion install agent   # from this version's signed release, beside mandara
+mandara companion remove agent
+```
 
 ## What changed
 
@@ -657,7 +665,8 @@ your desktop keyring. [Setup and behaviour](integrations.md).
 
 ## Local command agent
 
-`agent status` reports active inference requests and installed model artifacts.
+`agent status` reports the agent's companion (`mandara-agent`), active
+inference requests and installed model artifacts.
 After installing the models, `agent prepare` builds the semantic command index.
 `agent preview <request>` returns retrieved candidates and a compiled JSON
 preview without running its actions. `agent purge` cancels the shell's active

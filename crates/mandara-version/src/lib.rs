@@ -14,6 +14,7 @@
 //! from Conventional Commits) and records their new hashes.
 
 pub mod changelog;
+pub mod companions;
 pub mod manifest;
 
 /// One component's identity in this build.

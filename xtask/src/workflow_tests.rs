@@ -357,3 +357,112 @@ fn nix_install_instructions_preserve_the_system_input() {
         "https://channels.nixos.org/nixos-unstable/nixexprs.tar.zst"
     );
 }
+
+/// Every `run:` script of `job` in `workflow`, joined.
+fn job_scripts(workflow: &serde_yaml_ng::Value, job: &str) -> String {
+    workflow["jobs"][job]["steps"].as_sequence().into_iter().flatten().filter_map(|step| step["run"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// Companions are built, smoke-tested, checked and published with every
+/// build of the shell, and the update manifest carries them.
+#[test]
+fn companions_ship_with_every_release_build_and_ci_checks_them() {
+    let read = |file: &str| serde_yaml_ng::from_str::<serde_yaml_ng::Value>(&std::fs::read_to_string(crate::root().join(".github/workflows").join(file)).unwrap()).unwrap();
+    let (release, ci) = (read("release.yml"), read("ci.yml"));
+    for c in mandara_version::companions::ALL {
+        let handshake = format!("{} {}", c.binary, mandara_version::companions::INFO_FLAG);
+        // `xtask build` builds them (buildinfo) and `xtask dist` packs them;
+        // the jobs that can run their binaries ask each one for its handshake.
+        for job in ["build", "build-musl"] {
+            let run = job_scripts(&release, job);
+            assert!(run.contains(&handshake), "release.yml {job}: no `{handshake}`");
+            assert!(run.contains("-- build ") && (run.contains("xtask dist") || run.contains("-- dist ")), "release.yml {job}: builds and packs with xtask");
+        }
+        let freebsd = job_scripts(&release, "build-freebsd");
+        assert!(freebsd.contains(&format!("release/{}", c.binary)) && freebsd.contains("readelf -d"), "release.yml build-freebsd: the NEEDED check must cover {}", c.binary);
+        let publish = job_scripts(&release, "publish");
+        assert!(publish.contains("companions: (reduce .[] as $p ({}; . * ($p.companions // {})))"), "update.json must merge every part's companions");
+        assert!(publish.contains(&format!("for name in mandara {}", c.binary)), "stable download names must cover {}", c.binary);
+        // The Arch binary recipe gets its checksums, and the AUR one is that
+        // same recipe, so it gains the companion with the release that
+        // ships it.
+        let id = c.id.to_ascii_uppercase();
+        for arch in ["X86_64", "AARCH64"] {
+            assert!(publish.contains(&format!("s/@SHA_{id}_{arch}@/$(sha {} ", c.binary)), "the Arch recipe must carry {}'s {arch} checksum", c.binary);
+        }
+        assert!(publish.contains("dist/PKGBUILD > packaging/aur/mandara-shell-bin/PKGBUILD"), "the AUR -bin recipe must be the release's own");
+        assert!(publish.contains("makepkg --printsrcinfo > .SRCINFO"), "the AUR .SRCINFO must follow its recipe");
+        // Binaries that fail their own check are kept, companions included.
+        for job in ["build", "build-musl"] {
+            let kept = release["jobs"][job]["steps"].as_sequence().into_iter().flatten().any(|step| {
+                step["if"].as_str() == Some("failure()") && step["uses"].as_str().is_some_and(|u| u.starts_with("actions/upload-artifact@")) && step["with"]["path"].as_str().is_some_and(|p| p.contains(&format!("release/{}\n", c.binary)) || p.trim_end().ends_with(&format!("release/{}", c.binary)))
+            });
+            assert!(kept, "release.yml {job}: a failed {} isn't kept", c.binary);
+        }
+        // CI: the test job and the musl job run it; the Nix package has it.
+        assert!(job_scripts(&ci, "test").contains(&format!("./target/debug/{handshake}")), "ci.yml test");
+        assert!(job_scripts(&ci, "test").contains(&format!("--companion {}", c.id)), "ci.yml test: installer dry run with the companion");
+        let musl = job_scripts(&ci, "musl");
+        assert!(musl.contains(&format!("-p {}", c.package)) && musl.contains(&handshake), "ci.yml musl");
+        assert!(job_scripts(&ci, "nix").contains(&format!("./result/bin/{handshake}")), "ci.yml nix");
+        let nix = std::fs::read_to_string(crate::root().join("nix/package.nix")).unwrap();
+        assert!(nix.contains(&format!("\"{}\"", c.package)), "nix/package.nix must build {}", c.package);
+        // Arch: the binary recipe downloads it (the committed AUR copy is the
+        // newest release's, so it has the companion once a release does);
+        // the source recipes build it.
+        let template = std::fs::read_to_string(crate::root().join("packaging/arch/PKGBUILD.in")).unwrap();
+        assert!(template.contains(&format!("{}-$pkgver-x86_64-linux-gnu.tar.gz", c.binary)) && template.contains(&format!("bin/{}", c.binary)) && template.contains(&format!("@SHA_{id}_X86_64@")), "packaging/arch/PKGBUILD.in");
+        for recipe in ["packaging/aur/mandara-shell/PKGBUILD", "packaging/aur/mandara-shell-git/PKGBUILD"] {
+            let text = std::fs::read_to_string(crate::root().join(recipe)).unwrap();
+            assert!(text.contains(&format!("-p {}", c.package)) && text.contains(&format!("target/release/{}", c.binary)), "{recipe}");
+        }
+    }
+}
+
+/// `@NAME@` placeholders in `text` (release-time substitutions).
+fn placeholders(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('@') {
+        let after = &rest[start + 1..];
+        let len = after.bytes().take_while(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_').count();
+        if len > 0 && after.as_bytes().get(len) == Some(&b'@') {
+            found.push(&rest[start..start + len + 2]);
+            rest = &after[len + 1..];
+        } else {
+            rest = after;
+        }
+    }
+    found
+}
+
+/// The AUR recipes are built straight from a clone (the README's Arch
+/// instructions) and submitted as they are: they carry real values for
+/// their version, never a release-time placeholder, and each `.SRCINFO`
+/// describes its PKGBUILD.
+#[test]
+fn committed_aur_recipes_are_complete() {
+    assert_eq!(placeholders("a @SHA_X86_64@ b @@ c@d.e @V1@"), ["@SHA_X86_64@", "@V1@"]);
+    assert!(placeholders(&std::fs::read_to_string(crate::root().join("packaging/arch/PKGBUILD.in")).unwrap()).contains(&"@VERSION@"));
+    let aur = crate::root().join("packaging/aur");
+    let mut recipes = 0;
+    for dir in std::fs::read_dir(&aur).unwrap() {
+        let dir = dir.unwrap().path();
+        let (pkgbuild, srcinfo) = (std::fs::read_to_string(dir.join("PKGBUILD")).unwrap(), std::fs::read_to_string(dir.join(".SRCINFO")).unwrap());
+        for (file, text) in [("PKGBUILD", &pkgbuild), (".SRCINFO", &srcinfo)] {
+            assert!(placeholders(text).is_empty(), "{}/{file}: {:?}", dir.display(), placeholders(text));
+        }
+        let pkgver = pkgbuild.lines().find_map(|l| l.strip_prefix("pkgver=")).unwrap();
+        assert_eq!(srcinfo.lines().find_map(|l| l.trim().strip_prefix("pkgver = ")), Some(pkgver), "{}: .SRCINFO is stale (makepkg --printsrcinfo)", dir.display());
+        let sources = |text: &str, key: &str| text.lines().filter_map(|l| l.trim().strip_prefix(key)).count();
+        for arch in ["", "_x86_64", "_aarch64"] {
+            let (source, sums) = (format!("source{arch} = "), format!("sha256sums{arch} = "));
+            assert_eq!(sources(&srcinfo, &source), sources(&srcinfo, &sums), "{}: {source}/{sums}", dir.display());
+            for sum in srcinfo.lines().filter_map(|l| l.trim().strip_prefix(sums.as_str())).filter(|s| *s != "SKIP") {
+                assert!(pkgbuild.contains(sum), "{}: .SRCINFO checksum {sum} isn't in its PKGBUILD", dir.display());
+            }
+        }
+        recipes += 1;
+    }
+    assert_eq!(recipes, 3);
+}

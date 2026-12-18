@@ -4162,6 +4162,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
+name = "mandara-agent"
+version = "0.53.1"
+dependencies = [
+ "anyhow",
+ "candle-core",
+ "candle-nn",
+ "candle-transformers",
+ "half",
+ "libc",
+ "llguidance",
+ "mandara-config",
+ "mandara-services",
+ "mandara-version",
+ "memmap2",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokenizers 0.21.4",
+ "toktrie_hf_tokenizers",
+ "tracing",
+ "tract-onnx",
+]
+
+[[package]]
 name = "mandara-app"
 version = "0.55.0"
 dependencies = [
@@ -4387,9 +4411,6 @@ dependencies = [
  "base64 0.23.1",
  "blocking",
  "bzip2",
- "candle-core",
- "candle-nn",
- "candle-transformers",
  "cbc",
  "chrono",
  "chrono-tz",
@@ -4401,7 +4422,6 @@ dependencies = [
  "fontdb",
  "futures",
  "getrandom 0.4.3",
- "half",
  "hkdf",
  "hmac",
  "hound",
@@ -4409,7 +4429,6 @@ dependencies = [
  "image",
  "lewton",
  "libc",
- "llguidance",
  "lzma-rs",
  "mandara-compositor",
  "mandara-config",
@@ -4419,7 +4438,6 @@ dependencies = [
  "mandara-theme",
  "mandara-version",
  "md-5",
- "memmap2",
  "num-bigint-dig",
  "oo7",
  "palette",
@@ -4445,8 +4463,6 @@ dependencies = [
  "tar",
  "tempfile",
  "tiny-skia",
- "tokenizers 0.21.4",
- "toktrie_hf_tokenizers",
  "toml 1.2.0+spec-1.1.0",
  "toml_edit 0.25.18+spec-1.1.0",
  "tracing",
@@ -4572,6 +4588,7 @@ dependencies = [
 name = "mandara-version"
 version = "0.4.5"
 dependencies = [
+ "serde_json",
  "sha2",
  "toml 1.2.0+spec-1.1.0",
 ]

@@ -12,7 +12,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px};
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui;
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tf, tr};
 use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Install, Method, Progress, UpdateInfo, install, plugins, skwir};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
@@ -124,6 +124,32 @@ pub(super) fn describe(r: &ApplyReport) -> String {
         s.push_str(&tf("the patch couldn't be used ({reason})", &[("reason", reason)]));
     }
     s
+}
+
+/// What the user should know about an update that went in (translated):
+/// that it isn't complete when the new version isn't surely on disk yet,
+/// then each companion that didn't follow it ([`companion_failures`]).
+/// The CLI prints the same.
+pub(super) fn update_warnings(r: &ApplyReport) -> Vec<String> {
+    r.incomplete.iter().cloned().chain(companion_failures(r)).collect()
+}
+
+/// One line per companion this update couldn't update, with the command
+/// that installs it beside the shell that was updated (what is there now
+/// isn't claimed: another update may have changed it meanwhile), or that
+/// was updated but isn't surely on disk yet (translated). The shell update
+/// itself stands; the CLI prints the same.
+pub(super) fn companion_failures(r: &ApplyReport) -> Vec<String> {
+    r.companions
+        .iter()
+        .filter_map(|c| match (c.error.as_deref(), &c.incomplete) {
+            (Some(error), _) => Some(tf(
+                "This update couldn't update the {title} ({error}). Reopen Studio and install it again under AI Shell Agent, or run `{command}`.",
+                &[("title", &tr(c.title)), ("error", &error), ("command", &c.command)],
+            )),
+            (None, incomplete) => incomplete.clone(),
+        })
+        .collect()
 }
 
 /// A thin progress bar, in the progress design picked under Themes →
@@ -463,8 +489,10 @@ impl StudioView {
             let j = lock(j);
             (j.total > 0 && !j.installed).then(|| div().text_size(px(TEXT_12_5_PX)).font_weight(FontWeight::MEDIUM).font_features(mandara_ui::fonts::tabular_nums()).child(format!("{} / {}", su::human_size(j.done), su::human_size(j.total))))
         });
+        // The shell's result, then whether it isn't complete and each
+        // companion that didn't follow it.
         let outcome = u.outcome.as_ref().map(|r| match r {
-            Ok(report) => super::form::note(&describe(report), false, p),
+            Ok(report) => div().row().flex_col().gap(px(SPACE_8_PX)).child(super::form::note(&describe(report), false, p)).children(update_warnings(report).iter().map(|f| super::form::note(f, true, p))).into_any_element(),
             Err(e) => super::form::note(e, true, p),
         });
         // Where to finish it: the Login page offers the same refresh again.
@@ -536,7 +564,7 @@ mod tests {
     use super::*;
 
     fn report() -> ApplyReport {
-        ApplyReport { version: "0.53.2".into(), method: Method::Delta, downloaded: 1, full_size: 2, fallback: None, dry_run: false }
+        ApplyReport { version: "0.53.2".into(), method: Method::Delta, downloaded: 1, full_size: 2, fallback: None, dry_run: false, companions: Vec::new(), incomplete: None }
     }
 
     /// Studio's Update now keeps the login screen current, like the CLI,
@@ -599,5 +627,26 @@ mod tests {
         updates.plugins_checked(["picker", "other"].map(|id| plugins::PluginUpdate { id: id.into(), ..Default::default() }).into(), started);
         assert_eq!(updates.plugins.iter().map(|plugin| plugin.id.as_str()).collect::<Vec<_>>(), ["other"]);
         assert_eq!(updates.plugin_message, Some((false, "download unavailable".into())));
+    }
+
+    #[test]
+    fn companion_failures_are_shown_apart_from_the_shell_update() {
+        use mandara_services::self_update::companions::{AGENT, CompanionUpdate};
+        let mut report = ApplyReport { method: Method::Full, version: "0.54.0".into(), downloaded: 1, full_size: 1, fallback: None, dry_run: false, companions: vec![CompanionUpdate { id: AGENT.id, title: AGENT.title, error: None, incomplete: None, command: "'/opt/my demo/bin/mandara' companion install agent".into() }], incomplete: None };
+        assert!(companion_failures(&report).is_empty());
+        // Updated but not surely on disk: said as it is.
+        report.companions[0].incomplete = Some("the agent is in place, but not saved".into());
+        assert_eq!(companion_failures(&report), ["the agent is in place, but not saved"]);
+        report.companions[0].incomplete = None;
+        report.companions[0].error = Some("network error".into());
+        let lines = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || companion_failures(&report));
+        // The command for the shell that was updated; nothing claimed about
+        // what is installed now.
+        assert!(matches!(lines.as_slice(), [l] if l.contains("AI Shell Agent") && l.contains("network error") && l.contains("`'/opt/my demo/bin/mandara' companion install agent`") && !l.contains("previous version")), "{lines:?}");
+        assert!(mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || describe(&report)).starts_with("Updated to 0.54.0"));
+        // An update not surely on disk says so first, then the companions.
+        report.incomplete = Some("the update isn't complete".into());
+        let warnings = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || update_warnings(&report));
+        assert!(matches!(warnings.as_slice(), [first, second] if first.contains("isn't complete") && second.contains("network error")), "{warnings:?}");
     }
 }

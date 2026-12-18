@@ -2,6 +2,7 @@
 
 use super::*;
 use mandara_services::command_agent::{self as agent, Event, Job, Request};
+use mandara_services::self_update::companions;
 
 #[derive(Default)]
 pub(super) struct Agent {
@@ -14,6 +15,15 @@ pub(super) struct Agent {
 
 /// Examples are queries, not precompiled commands; clicking still shows a preview.
 const EXAMPLES: [&str; 3] = [tk("Switch to dark mode"), tk("Set volume to 40"), tk("Open the calendar")];
+
+/// Sentinel for a missing `mandara-agent` companion (a file check made on the
+/// background executor before anything starts).
+const COMPANION_MISSING: &str = "companion-missing";
+
+/// The agent runs in its companion executable: without it, setup is the only row.
+fn companion_missing_row() -> Item {
+    row(t("The AI agent companion isn't installed"), t("Install it in Studio → AI Shell Agent"), "setup")
+}
 
 /// Build an inert launcher result; agent activation owns all dispatch decisions.
 fn row(label: impl Into<String>, detail: impl Into<String>, key: &str) -> Item {
@@ -123,9 +133,19 @@ impl LauncherView {
                 mandara_config::agent::AgentEngine::Qwen => agent::Engine::Qwen,
             };
             let task = cx.spawn(async move |this, cx| {
-                let installed =
-                    cx.background_executor().spawn(async move { agent::models::ROUTER.installed() && agent::models::compiler(engine).installed() }).await;
-                if !installed {
+                let (companion, installed) = cx
+                    .background_executor()
+                    .spawn(async move { (companions::present(&companions::AGENT), agent::models::ROUTER.installed() && agent::models::compiler(engine).installed()) })
+                    .await;
+                if !companion {
+                    let _ = this.update(cx, |this, cx| {
+                        if this.closing {
+                            return;
+                        }
+                        this.results.insert(0, companion_missing_row());
+                        cx.notify();
+                    });
+                } else if !installed {
                     let _ = this.update(cx, |this, cx| {
                         if this.closing {
                             return;
@@ -178,6 +198,10 @@ impl LauncherView {
             cx.background_executor().timer(delay).await;
             let (tx, rx) = async_channel::bounded(2);
             let work = cx.background_executor().spawn(async move {
+                if !companions::present(&companions::AGENT) {
+                    let _ = tx.try_send(Event::Error { message: COMPANION_MISSING.into() });
+                    return;
+                }
                 if !agent::models::ROUTER.installed() || !agent::models::compiler(request.engine).installed() {
                     let _ = tx.try_send(Event::Error { message: "models-missing".into() });
                     return;
@@ -213,6 +237,9 @@ impl LauncherView {
                                 if let Some(state) = this.agent.as_mut() {
                                     state.words = Some(words);
                                 }
+                            }
+                            Event::Error { message } if message == COMPANION_MISSING => {
+                                this.results = vec![companion_missing_row()];
                             }
                             Event::Error { message } if message == "models-missing" => {
                                 this.results =
@@ -308,6 +335,8 @@ mod tests {
         assert!(resolution_error(&words, &registry).is_none());
         let missing = resolution_error(&words, &mandara_plugins::CommandRegistry::default()).unwrap();
         assert!(matches!(missing,Item::Hit(Hit {key,detail,..}) if key=="setup" && !detail.is_empty()));
+        // A missing companion offers setup, which opens Studio's agent page.
+        assert!(matches!(companion_missing_row(), Item::Hit(Hit { key, detail, .. }) if key == "setup" && !detail.is_empty()));
     }
 
     #[test]

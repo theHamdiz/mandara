@@ -10,10 +10,14 @@ build = "build.rs"
 [dependencies]
 sha2.workspace = true
 toml.workspace = true
+# Companion handshakes (`--companion-info`), read alike by the shell and the installer.
+serde_json.workspace = true
 
 [build-dependencies]
 sha2.workspace = true
 toml.workspace = true
+# build.rs includes src/companions.rs, handshake reader and all.
+serde_json.workspace = true
 
 [lints]
 workspace = true

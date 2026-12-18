@@ -214,6 +214,27 @@ pub fn main(args: UpdateArgs) -> Result<()> {
             }
             if !dry_run {
                 println!("installed {} (previous version kept as {})", exe.display(), install::backup_path(&exe).display());
+                // In place but not surely on disk: said, and the rest goes on.
+                if let Some(incomplete) = &report.incomplete {
+                    eprintln!("{incomplete}");
+                }
+                // Companions beside the shell follow it to the same version;
+                // for one this update couldn't update, the command that
+                // installs it beside this very shell (what is there now
+                // isn't claimed: another update may have changed it).
+                for c in &report.companions {
+                    let title = mandara_i18n::tr(c.title);
+                    match &c.error {
+                        None => {
+                            println!("{}", mandara_i18n::tf("Updated the {title} to {version}", &[("title", &title), ("version", &report.version)]));
+                            // Updated, but not surely on disk yet.
+                            if let Some(incomplete) = &c.incomplete {
+                                eprintln!("{incomplete}");
+                            }
+                        }
+                        Some(e) => eprintln!("{}", mandara_i18n::tf("Warning: this update couldn't update the {title} ({error}); run `{command}`", &[("title", &title), ("error", e), ("command", &c.command)])),
+                    }
+                }
                 // The new version's language packs, so it starts translated
                 // (what fails here downloads when it starts).
                 let packs = su::langpacks::prepare_update(&info.latest, &languages_in_use(), &print_progress);
@@ -238,8 +259,11 @@ pub fn main(args: UpdateArgs) -> Result<()> {
         Action::Rollback { no_restart, force_dev } => {
             let install = install::detect();
             let exe = install.updatable(force_dev).map_err(anyhow::Error::msg)?.to_path_buf();
-            install::rollback(&exe).map_err(anyhow::Error::msg)?;
+            let notes = install::rollback(&exe).map_err(anyhow::Error::msg)?;
             println!("restored the previous version of {}", exe.display());
+            for note in notes {
+                eprintln!("{}", mandara_i18n::tf("Warning: {note}", &[("note", &note)]));
+            }
             if !no_restart {
                 restart_shell(&exe);
             }
