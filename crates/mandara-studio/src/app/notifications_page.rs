@@ -783,19 +783,28 @@ pub(super) struct ShellPlugin {
     shell: Option<ShellId>,
 }
 
-/// A running shell process: its pid and, where `/proc` says, when it
-/// started (a new shell may get an old one's pid).
+/// A running shell process: its pid, where `/proc` says when it started
+/// (a new shell may get an old one's pid), and a key of its build (a shell
+/// that updated itself in place keeps both).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ShellId {
     pid: u32,
     started: Option<u64>,
+    build: Option<u64>,
 }
 
 /// The shell behind an `info` answer, with `started` telling when a pid
 /// started.
 fn shell_id(info: Result<serde_json::Value, String>, started: impl FnOnce(u32) -> Option<u64>) -> Option<ShellId> {
-    let pid = u32::try_from(info.ok()?.get("pid")?.as_u64()?).ok()?;
-    Some(ShellId { pid, started: started(pid) })
+    let info = info.ok()?;
+    let pid = u32::try_from(info.get("pid")?.as_u64()?).ok()?;
+    let build = info.get("build").or_else(|| info.get("version")).and_then(serde_json::Value::as_str).map(|build| {
+        use std::hash::{Hash, Hasher};
+        let mut key = std::collections::hash_map::DefaultHasher::new();
+        build.hash(&mut key);
+        key.finish()
+    });
+    Some(ShellId { pid, started: started(pid), build })
 }
 
 /// When process `pid` started, in clock ticks after boot.
@@ -948,13 +957,15 @@ mod tests {
     }
 
     /// The notice's Restart shell reaches only the shell that lacked the
-    /// plugin: one replaced meanwhile (another pid, or the same pid started
-    /// later) or none answering is never restarted for it.
+    /// plugin: one replaced meanwhile (another pid, the same pid started
+    /// later, or the same process updated in place) or none answering is
+    /// never restarted for it.
     #[test]
     fn a_restart_reaches_only_the_shell_the_notice_is_about() {
-        let info = |pid: u64| Ok(serde_json::json!({ "pid": pid, "version": "0.53.1" }));
+        let built = |pid: u64, build: &str| Ok(serde_json::json!({ "pid": pid, "version": "0.53.1", "build": build }));
+        let info = |pid: u64| built(pid, "0.53.1 (abc1234)");
         let old = shell_id(info(41), |pid| (pid == 41).then_some(900));
-        assert_eq!(old, Some(ShellId { pid: 41, started: Some(900) }));
+        assert!(matches!(old, Some(ShellId { pid: 41, started: Some(900), build: Some(_) })));
         assert_eq!(shell_id(Err("connection refused".into()), |_| Some(1)), None);
         assert_eq!(shell_id(Ok(serde_json::json!({})), |_| Some(1)), None);
         let mut shell = ShellPlugin::default();
@@ -963,6 +974,9 @@ mod tests {
         assert!(shell.restarts(old));
         assert!(!shell.restarts(shell_id(info(42), |_| Some(900))), "another shell");
         assert!(!shell.restarts(shell_id(info(41), |_| Some(901))), "the pid again, a later process");
+        assert!(!shell.restarts(shell_id(built(41, "0.54.0 (def5678)"), |_| Some(900))), "the same process, updated in place");
+        let versioned = |version: &str| shell_id(Ok(serde_json::json!({ "pid": 41, "version": version })), |_| Some(900));
+        assert_ne!(versioned("0.53.1"), versioned("0.54.0"), "an older shell's version tells builds apart");
         assert!(!shell.restarts(None), "none answering");
         assert!(shell.finish_from(asked, ShellSupport::Has, old) && !shell.restarts(old), "nothing to restart for");
         // An answer from a shell that couldn't be told apart restarts nothing.

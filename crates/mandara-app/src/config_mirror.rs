@@ -1,5 +1,6 @@
 //! Studio forwards preference edits; the shell keeps unrelated live settings.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -36,10 +37,13 @@ pub struct Mirror {
     alive: Arc<AtomicBool>,
     /// The delivery thread, woken from a retry pause by a new request.
     worker: Option<std::thread::Thread>,
+    /// The plugins on unless switched off; any other is on only once
+    /// switched on (listed in `enabled`).
+    on_by_default: HashSet<String>,
 }
 
 impl Mirror {
-    pub fn start(socket: PathBuf, alive: Arc<AtomicBool>) -> Result<Self> {
+    pub fn start(socket: PathBuf, alive: Arc<AtomicBool>, on_by_default: HashSet<String>) -> Result<Self> {
         let (requests, receiver) = async_channel::bounded(PENDING_CONFIGS);
         let pending = Pending::default();
         let (worker_alive, worker_pending) = (alive.clone(), pending.clone());
@@ -59,6 +63,7 @@ impl Mirror {
             pending,
             alive,
             worker: Some(worker.thread().clone()),
+            on_by_default,
         })
     }
 
@@ -74,7 +79,7 @@ impl Mirror {
         let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let mut cycled = Vec::new();
         if let Some(old) = slot.take() {
-            cycled = merged_cycles(&old, &after);
+            cycled = merged_cycles(&old, &after, &self.on_by_default);
             before = old.before;
         }
         *slot = Some(Request {
@@ -244,15 +249,24 @@ fn off(config: &ShellConfig, id: &str) -> bool {
     config.plugins.disabled.iter().any(|d| d == id)
 }
 
+/// Whether plugin `id` is on under `config`, by the shell's rule
+/// (`PluginRegistry::is_enabled`): not switched off, and either on by
+/// default or switched on.
+fn on(config: &ShellConfig, id: &str, on_by_default: &HashSet<String>) -> bool {
+    !off(config, id) && (on_by_default.contains(id) || config.plugins.enabled.iter().any(|e| e == id))
+}
+
 /// The plugins a merge of pending request `old` with a newer edit ending at
 /// `after` would carry as switched off and back on: those of `old`, and
-/// those `old` itself switched off. Only ones on at both ends count: a
-/// plugin still off at `after` is switched off by the patch itself.
-fn merged_cycles(old: &Request, after: &ShellConfig) -> Vec<String> {
-    let newly = old.after.plugins.disabled.iter().filter(|id| !off(&old.before, id));
+/// those `old` itself switched off. Only ones on at both ends count: one
+/// off at `old.before` (an opt-in plugin switched on, off and on again) is
+/// switched on by the patch itself, and one still off at `after` is
+/// switched off by it.
+fn merged_cycles(old: &Request, after: &ShellConfig, on_by_default: &HashSet<String>) -> Vec<String> {
+    let newly = old.after.plugins.disabled.iter().filter(|id| on(&old.before, id, on_by_default));
     let mut cycled: Vec<String> = Vec::new();
     for id in old.cycled.iter().chain(newly) {
-        if !off(after, id) && !cycled.contains(id) {
+        if on(after, id, on_by_default) && !cycled.contains(id) {
             cycled.push(id.clone());
         }
     }
@@ -302,6 +316,7 @@ mod tests {
                 pending: Pending::default(),
                 alive: Arc::new(AtomicBool::new(alive)),
                 worker: None,
+                on_by_default: ["window-switcher"].map(String::from).into(),
             },
             receiver,
         )
@@ -446,6 +461,55 @@ mod tests {
         assert_eq!(shell.config.plugins, on.plugins);
         assert_eq!(shell.config.bar().height, 41.0, "with the other edits");
         assert_eq!(reply.recv_blocking(), Ok(true));
+    }
+
+    /// An opt-in plugin switched on, off and on again while the first edit
+    /// waits was never on to restart: the patch switches it on.
+    #[test]
+    fn an_opt_in_plugin_switched_on_off_and_on_while_pending_ends_up_on() {
+        let (mirror, requests) = fixture(true);
+        let (id, name) = ("backups", "Backups");
+        let before = ShellConfig::default();
+        let mut on = before.clone();
+        mandara_plugins::lifecycle::set_enabled(&mut on, id, name, true, None).unwrap();
+        let mut off = on.clone();
+        mandara_plugins::lifecycle::set_enabled(&mut off, id, name, false, None).unwrap();
+        let mut back = off.clone();
+        mandara_plugins::lifecycle::set_enabled(&mut back, id, name, true, None).unwrap();
+        queue(&mirror, &before, &on);
+        queue(&mirror, &on, &off);
+        let reply = queue(&mirror, &off, &back).unwrap();
+        mirror.requests.close();
+        let mut shell = Shell::new(&before);
+        forward(requests, &mirror.pending, &mirror.alive, |patch| shell.take(&patch), |_| {});
+        assert_eq!(state(&shell.config, id), (true, false), "switched on");
+        assert!(shell.restarted.is_empty(), "nothing was running to restart");
+        assert_eq!(reply.recv_blocking(), Ok(true));
+    }
+
+    /// An opt-in plugin switched off and back on, then dropped from the
+    /// plugin lists by a later edit (a profile), is off by then: nothing
+    /// to restart, and the patch switches it off.
+    #[test]
+    fn a_cycled_opt_in_plugin_dropped_from_the_lists_stays_off() {
+        let (mirror, requests) = fixture(true);
+        let (id, name) = ("backups", "Backups");
+        let mut before = ShellConfig::default();
+        before.plugins.enabled.push(id.into());
+        let mut off = before.clone();
+        mandara_plugins::lifecycle::set_enabled(&mut off, id, name, false, None).unwrap();
+        let mut back = off.clone();
+        mandara_plugins::lifecycle::set_enabled(&mut back, id, name, true, None).unwrap();
+        let mut dropped = back.clone();
+        dropped.plugins.enabled.clear();
+        queue(&mirror, &before, &off);
+        queue(&mirror, &off, &back);
+        queue(&mirror, &back, &dropped);
+        mirror.requests.close();
+        let mut shell = Shell::new(&before);
+        forward(requests, &mirror.pending, &mirror.alive, |patch| shell.take(&patch), |_| {});
+        assert_eq!(state(&shell.config, id), (false, false), "out of `enabled`: off");
+        assert!(shell.restarted.is_empty());
     }
 
     /// Only a hidden off asks for a restart: an on that is switched off

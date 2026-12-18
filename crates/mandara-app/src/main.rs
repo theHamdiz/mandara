@@ -764,10 +764,11 @@ fn run_studio(section: Option<String>) -> Result<()> {
         })?;
     }
 
-    let mirror = config_mirror::Mirror::start(shell_sock.clone(), shell_alive.clone())?;
+    let registry = build_registry();
+    let on_by_default = registry.manifests().filter(|m| m.enabled_by_default).map(|m| m.id.clone()).collect();
+    let mirror = config_mirror::Mirror::start(shell_sock.clone(), shell_alive.clone(), on_by_default)?;
 
     let studio_ui = mandara_studio::ui_state::load();
-    let registry = build_registry();
 
     application().with_assets(MandaraAssets).run(move |cx: &mut App| {
         mandara_core::set_build_info(cx, build_info());

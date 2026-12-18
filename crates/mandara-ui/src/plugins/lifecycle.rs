@@ -110,8 +110,11 @@ thread_local! {
 /// Stops what an off plugin owns outside its views. Runs on every config
 /// change; returns at once unless the plugin switches moved.
 fn sync(cx: &mut App) {
-    if !is_on(super::backups::ID, cx) { super::backups::stop(); }
-    if !is_on(super::app_permissions::ID, cx) { super::app_permissions::stop(); }
+    for (id, release) in ALWAYS_CHECKED {
+        if !is_on(id, cx) {
+            release(cx);
+        }
+    }
     // Stash follows its settings (shake level) on every config change.
     if is_on(super::stash::ID, cx) {
         super::stash::start(cx);
@@ -155,6 +158,9 @@ const RELEASES: &[(&str, fn(&mut App))] = &[
 ];
 
 /// Releases [`sync`] checks on every config change, ahead of the rest.
+/// Their bar and panel views hold the model they were built with, so only
+/// switching the plugin off (which ends those views) lets it go: a
+/// [`restart`] leaves them running rather than split them from a new one.
 const ALWAYS_CHECKED: &[(&str, fn(&mut App))] = &[
     (super::backups::ID, |_| super::backups::stop()),
     (super::app_permissions::ID, |_| super::app_permissions::stop()),
@@ -172,9 +178,10 @@ fn pause_pomodoro(cx: &mut App) {
     }
 }
 
-/// Plugin `id`'s release, if it owns anything outside its views.
+/// Plugin `id`'s release on a [`restart`], if it owns anything outside its
+/// views that no view holds on to ([`ALWAYS_CHECKED`] plugins don't qualify).
 fn releaser(id: &str) -> Option<fn(&mut App)> {
-    RELEASES.iter().chain(ALWAYS_CHECKED).find(|(owner, _)| *owner == id).map(|(_, release)| *release)
+    RELEASES.iter().find(|(owner, _)| *owner == id).map(|(_, release)| *release)
 }
 
 /// Restarts plugins `ids`, the shell's half of a Studio switch off and
@@ -249,7 +256,18 @@ mod tests {
         assert!(super::releaser("clock").is_none(), "only views: nothing to let go");
         let mut seen = std::collections::HashSet::new();
         assert!(super::RELEASES.iter().chain(super::ALWAYS_CHECKED).all(|(id, _)| seen.insert(*id)), "each plugin once");
-        assert!(super::releaser(super::super::backups::ID).is_some());
+    }
+
+    /// Backups' and App permissions' views keep the model they were built
+    /// with: a restart that let it go would leave them on the old one while
+    /// the next lookup made a second (two backup jobs could then run at
+    /// once). Only switching them off, which ends those views, releases it.
+    #[test]
+    fn a_restart_leaves_alone_a_model_its_views_hold() {
+        for id in [super::super::backups::ID, super::super::app_permissions::ID] {
+            assert!(super::ALWAYS_CHECKED.iter().any(|(owner, _)| *owner == id), "{id} is released when switched off");
+            assert!(super::releaser(id).is_none(), "{id} is not released by a restart");
+        }
     }
     use mandara_plugins::{PluginOrigin, PluginRegistry};
 
