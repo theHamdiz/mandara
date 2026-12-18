@@ -22,7 +22,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 mod broker;
 mod catalogs;
 mod storage;
-pub use broker::{ImageEntry, ImageOrigin, Request, asset_path, is_image};
+pub use broker::{DROPPED_REPLY, ImageEntry, ImageOrigin, Request, asset_path, is_image};
 pub use catalogs::PluginCatalogs;
 pub use storage::write_snapshot as write_storage;
 
@@ -119,6 +119,18 @@ pub const PLUGIN_COMMANDS: &[&str] = &[
 /// not the words typed after it).
 pub fn plugin_may_run(path: &str) -> bool {
     PLUGIN_COMMANDS.contains(&path)
+}
+
+/// Actions of allowed commands a plugin may still never run, by their first
+/// argument: they change settings outside the sandbox (`switcher bind`
+/// writes an Alt-Tab shortcut into the compositor's config). A setting a
+/// plugin may change goes through its own granted capability instead
+/// (`theme mode` needs `theme.control`, appearance needs `settings:`).
+pub const PLUGIN_DENIED_ACTIONS: &[(&str, &str)] = &[("switcher", "bind")];
+
+/// [`plugin_may_run`] for a resolved command and its arguments.
+pub fn plugin_may_run_with(path: &str, args: &[String]) -> bool {
+    plugin_may_run(path) && !PLUGIN_DENIED_ACTIONS.iter().any(|(p, action)| *p == path && args.first().is_some_and(|a| a.eq_ignore_ascii_case(action)))
 }
 
 /// Plugin calls currently running (the ticker only runs while > 0).
@@ -412,6 +424,7 @@ fn image_allowed(access: &Access, e: &ImageEntry) -> bool {
         ImageOrigin::Directory(folder) | ImageOrigin::File(folder) => access.allows_folder(folder) && access.allows(&extension::Capability::FilesRead),
         ImageOrigin::Network(host) => access.generation < extension::Grant::EXHAUSTED_GENERATION
             && access.granted.iter().any(|capability| matches!(capability, extension::Capability::Net(allowed) if allowed == host)),
+        ImageOrigin::PublicWeb => access.allows(&extension::Capability::NetImages),
         origin => origin.capability().is_none_or(|c| access.allows(&c)),
     }
 }
@@ -536,12 +549,13 @@ impl WasmPlugin {
         Ok(Some(view))
     }
 
-    /// Sends an input event (a click, typing, a key, a list range, a
-    /// launcher choice).
-    pub fn on_event(&mut self, event: &PluginEvent) {
-        // Input from the person (or a command they ran) is a user gesture;
-        // list scrolling and broker replies are not.
-        let activated = !matches!(event.value, EventValue::Range(_) | EventValue::Replies(_));
+    /// Sends an event (a click, typing, a key, a list range, a launcher
+    /// choice, a command). `activation` says where it came from: only the
+    /// host's own input handlers pass [`Activation::User`], so a command a
+    /// hook, a script, a timer or an agent runs is never a gesture. List
+    /// scrolling and broker replies never are either.
+    pub fn on_event(&mut self, event: &PluginEvent, activation: Activation) {
+        let activated = activation == Activation::User && !matches!(event.value, EventValue::Range(_) | EventValue::Replies(_));
         self.store.data_mut().activated = activated;
         self.call("on-event", |b, s| b.call_on_event(s, event));
         self.store.data_mut().activated = false;
@@ -560,7 +574,7 @@ impl WasmPlugin {
             return false;
         }
         let replies = self.store.data_mut().broker.take_replies().into_iter().map(|(id, outcome)| Reply { id, outcome }).collect();
-        self.on_event(&PluginEvent { context: context.clone(), node: String::new(), action: String::new(), value: EventValue::Replies(replies) });
+        self.on_event(&PluginEvent { context: context.clone(), node: String::new(), action: String::new(), value: EventValue::Replies(replies) }, Activation::Automatic);
         true
     }
 
@@ -586,7 +600,7 @@ impl WasmPlugin {
     pub fn on_call(&mut self, caller: &str, operation: &str, payload: &str) -> Result<String, String> {
         let answer = self.call("on-call", |b, s| b.call_on_call(s, caller, operation, payload));
         match answer {
-            Some(Ok(body)) if body.len() > extension::MAX_REPLY_BYTES => Err("the answer was too large".into()),
+            Some(Ok(body)) if body.len() > extension::MAX_CALL_REPLY_BYTES => Err("the answer was too large".into()),
             Some(answer) => answer,
             None => Err("the plugin stopped".into()),
         }
@@ -716,6 +730,8 @@ pub struct Discovered {
     pub launcher: Vec<extension::ManifestLauncher>,
     /// `[[studio-tabs]]`: its tabs in Studio pages (validated).
     pub studio_tabs: Vec<extension::ManifestStudioTab>,
+    /// `[[studio-pages]]`: its whole pages in Studio's sidebar (validated).
+    pub studio_pages: Vec<extension::ManifestStudioPage>,
     /// Operations other plugins may call (validated).
     pub serves: Vec<String>,
     /// Its panel's size (`[panel]`, clamped).
@@ -764,6 +780,9 @@ pub struct ManifestFile {
     /// Studio tabs, as declared (unvalidated).
     #[serde(default, rename = "studio-tabs")]
     pub studio_tabs: Vec<extension::ManifestStudioTab>,
+    /// Whole Studio pages, as declared (unvalidated).
+    #[serde(default, rename = "studio-pages")]
+    pub studio_pages: Vec<extension::ManifestStudioPage>,
     /// Operations other plugins may call, as declared (unvalidated).
     #[serde(default)]
     pub serves: Vec<String>,
@@ -785,6 +804,19 @@ fn default_entry() -> String {
 
 /// Longest accepted plugin id.
 pub const MAX_ID_LEN: usize = 64;
+
+/// Whether an event comes from the person's own input in the host (a
+/// click or key press in the plugin's view, a launcher result they chose):
+/// only then may the plugin do what needs a gesture
+/// ([`extension::Capability::needs_activation`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activation {
+    /// The host's input handlers: the person's own gesture.
+    User,
+    /// Anything else: a command a hook, script, shortcut, timer or agent
+    /// ran over IPC, a broker reply, a list scrolling.
+    Automatic,
+}
 
 /// Plugin ids: 1–64 lowercase ASCII letters, digits, `-` and `_` (the
 /// marketplace refuses anything else).
@@ -816,7 +848,9 @@ impl ManifestFile {
         out.extend(crate::split_settings(self.settings.clone()).1);
         out.extend(crate::split_widgets(self.widgets.clone()).1);
         out.extend(extension::split_launchers(self.launcher.clone()).1);
-        out.extend(extension::split_studio_tabs(self.studio_tabs.clone()).1);
+        let tabs = extension::split_studio_tabs(self.studio_tabs.clone());
+        out.extend(tabs.1);
+        out.extend(extension::split_studio_pages(self.studio_pages.clone(), &tabs.0).1);
         out.extend(extension::split_serves(self.serves.clone()).1);
         out.extend(extension::split_commands(self.commands.clone()).1);
         for (field, url) in [("repository", &self.repository), ("support", &self.support)] {
@@ -828,6 +862,7 @@ impl ManifestFile {
     }
 
     fn into_discovered(self, dir: PathBuf, source: Source) -> Discovered {
+        let studio_tabs = extension::split_studio_tabs(self.studio_tabs).0;
         Discovered {
             settings: crate::split_settings(self.settings).0,
             widgets: crate::split_widgets(self.widgets).0,
@@ -846,7 +881,8 @@ impl ManifestFile {
             support: self.support,
             translations: self.i18n,
             launcher: extension::split_launchers(self.launcher).0,
-            studio_tabs: extension::split_studio_tabs(self.studio_tabs).0,
+            studio_pages: extension::split_studio_pages(self.studio_pages, &studio_tabs).0,
+            studio_tabs,
             serves: extension::split_serves(self.serves).0,
             panel: self.panel.unwrap_or(extension::DEFAULT_PANEL).clamped(),
             commands: extension::split_commands(self.commands).0,

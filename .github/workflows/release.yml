@@ -329,7 +329,7 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src \
             -e SOURCE_DATE_EPOCH -e GITHUB_SHA -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -e RUSTFLAGS="-C target-feature=-crt-static" \
-            rust:1-alpine sh -euc '
+            public.ecr.aws/docker/library/rust:1-alpine sh -euc '
               apk add --no-cache build-base pkgconf cmake perl git \
                 wayland-dev libxkbcommon-dev vulkan-loader-dev fontconfig-dev freetype-dev linux-pam-dev
               git config --global --add safe.directory /src

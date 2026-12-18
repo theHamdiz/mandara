@@ -126,6 +126,11 @@ pub enum GreeterAction {
         /// omitted, keeps the compositor greetd already runs (or cage).
         #[arg(long)]
         compositor: Option<String>,
+        /// Only update Mandara Login where it already is the login screen:
+        /// never switches login managers, keeps the login compositor's
+        /// existing config, and changes nothing otherwise.
+        #[arg(long)]
+        refresh_only: bool,
     },
     /// Undo a `greeter use` switch from its backup (`latest` or an id).
     Restore {
@@ -146,6 +151,11 @@ pub enum GreeterAction {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
         argv: Vec<String>,
     },
+    /// Internal: greetd's `ExecStartPre=` (as root) empties its VT, hides
+    /// the cursor and fills it with the login screen's colour before
+    /// greetd starts. Never fails.
+    #[command(hide = true)]
+    PrepareConsole,
 }
 
 pub fn main(args: GreeterArgs) -> Result<()> {
@@ -210,9 +220,16 @@ pub fn main(args: GreeterArgs) -> Result<()> {
             print!("{}", manager::describe_list(&manager::detect(&SysRoot::system())));
             Ok(())
         }
-        Some(GreeterAction::Use { name, dry_run, apply, compositor, install }) => {
+        Some(GreeterAction::Use { name, dry_run, apply, compositor, install, refresh_only }) => {
             let exe = std::env::current_exe().unwrap_or_else(|_| "mandara".into());
             let root = SysRoot::system();
+            if refresh_only && name != manager::MANDARA {
+                bail!("--refresh-only refreshes Mandara Login only");
+            }
+            if refresh_only && !manager::mandara_selected(&root) {
+                println!("Mandara Login isn't the login screen; nothing changed.");
+                std::process::exit(mandara_install::installer::LOGIN_REFRESH_SKIPPED);
+            }
             // A refresh without `--compositor` must keep Niri/Hyprland logins
             // on that kiosk: defaulting to Cage would replace a working one.
             let kiosk = match compositor.as_deref() {
@@ -220,9 +237,12 @@ pub fn main(args: GreeterArgs) -> Result<()> {
                 None => manager::detect(&root).greetd.command.as_deref().and_then(Kiosk::in_command).unwrap_or(Kiosk::Cage),
             };
             let mut plan = SwitchPlan::build(&root, &name, kiosk, exe.clone()).map_err(anyhow::Error::msg)?;
+            if refresh_only {
+                plan = plan.refresh_only(&root);
+            }
             // `--install`: what's missing is installed first, so it no longer
             // blocks the plan.
-            let missing = if install { manager::missing_for(&root, plan.target, kiosk, plan.detection.family) } else { Vec::new() };
+            let missing = if install && !refresh_only { manager::missing_for(&root, plan.target, kiosk, plan.detection.family) } else { Vec::new() };
             let packages = manager::packages_for(&missing);
             let install_cmd = manager::install_command(&root, plan.detection.family, &packages).and_then(|argv| manager::as_root(&root, argv));
             if !packages.is_empty() {
@@ -244,8 +264,19 @@ pub fn main(args: GreeterArgs) -> Result<()> {
                 SystemRunner.run(&cmd).map_err(anyhow::Error::msg)?;
                 // Plan again against what's installed now.
                 plan = SwitchPlan::build(&root, &name, kiosk, exe).map_err(anyhow::Error::msg)?;
+                if refresh_only {
+                    plan = plan.refresh_only(&root);
+                }
             }
-            println!("{}", plan.execute(&root, apply, &mut SystemRunner).map_err(anyhow::Error::msg)?);
+            match plan.execute(&root, apply, &mut SystemRunner).map_err(anyhow::Error::msg)? {
+                manager::Applied::Done(text) => println!("{text}"),
+                // Callers (updates, the installer) tell "skipped" from "done"
+                // by the exit status.
+                manager::Applied::Skipped(text) => {
+                    println!("{text}");
+                    std::process::exit(mandara_install::installer::LOGIN_REFRESH_SKIPPED);
+                }
+            }
             Ok(())
         }
         Some(GreeterAction::Restore { which, dry_run, apply }) => {
@@ -264,6 +295,10 @@ pub fn main(args: GreeterArgs) -> Result<()> {
             // write `handoff -- niri-session`; strip one if present.
             let argv = if argv.first().is_some_and(|s| s == "--") { argv[1..].to_vec() } else { argv };
             crate::handoff::run(&argv)
+        }
+        Some(GreeterAction::PrepareConsole) => {
+            crate::console::prepare_console();
+            Ok(())
         }
         None => crate::run(crate::GreeterOptions {
             demo: args.demo,

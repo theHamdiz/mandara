@@ -276,6 +276,7 @@ mod tests {
             Some(journal),
             "info".into(),
             crate::logging::Route::Journal,
+            false,
         );
         tracing::subscriber::with_default(subscriber, || tracing::info!("routine message"));
         let mut bytes = [0; RECORD_BYTES];
@@ -288,7 +289,7 @@ mod tests {
     #[test]
     fn the_journal_filter_keeps_warning_priority_and_skips_info() {
         let (journal, receiver) = journal();
-        let subscriber = crate::logging::subscriber(io::sink, Some(journal), "off".into(), crate::logging::Route::Stderr);
+        let subscriber = crate::logging::subscriber(io::sink, Some(journal), "off".into(), crate::logging::Route::Stderr, false);
         tracing::subscriber::with_default(subscriber, || {
             tracing::info!("routine message");
             tracing::warn!("crash warning");
@@ -311,7 +312,7 @@ mod tests {
     fn stderr_filters_do_not_discard_journal_diagnostics() {
         for filter in ["off", "info,wgpu_hal=error"] {
             let (journal, receiver) = journal();
-            let subscriber = crate::logging::subscriber(io::sink, Some(journal), filter.into(), crate::logging::Route::Stderr);
+            let subscriber = crate::logging::subscriber(io::sink, Some(journal), filter.into(), crate::logging::Route::Stderr, false);
             tracing::subscriber::with_default(subscriber, || {
                 tracing::warn!(target: "wgpu_hal", "GPU warning");
                 tracing::error!("display loop failure");
@@ -347,7 +348,7 @@ mod tests {
         assert_eq!(calls.get(), RECORD_BYTES * 4);
         calls.set(0);
         let (journal, receiver) = journal();
-        let subscriber = crate::logging::subscriber(io::sink, Some(journal), "off".into(), crate::logging::Route::Stderr);
+        let subscriber = crate::logging::subscriber(io::sink, Some(journal), "off".into(), crate::logging::Route::Stderr, false);
         tracing::subscriber::with_default(subscriber, || {
             tracing::error!("{}", Verbose(&calls));
         });
@@ -361,7 +362,7 @@ mod tests {
     #[test]
     fn truncated_unicode_diagnostics_remain_valid_utf8() {
         let (journal, receiver) = journal();
-        let subscriber = crate::logging::subscriber(io::sink, Some(journal), "off".into(), crate::logging::Route::Stderr);
+        let subscriber = crate::logging::subscriber(io::sink, Some(journal), "off".into(), crate::logging::Route::Stderr, false);
         let text = "مصر🌊".repeat(RECORD_BYTES);
         tracing::subscriber::with_default(subscriber, || {
             for prefix in ["", "a", "ab", "abc"] {

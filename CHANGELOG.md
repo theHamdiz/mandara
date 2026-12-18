@@ -148,6 +148,200 @@ and MangoWM's overview settings in Studio now change the overview you open.
   companions and catalog helpers now run Mandara's own test program in a
   fixture mode instead of writing shell scripts. (#320)
 
+## 0.54.0 — 2026-12-18
+
+Plugins can now offer theme switchers and bar tuners, whole Studio pages
+and pictures from anywhere on the web, with larger downloads, each behind a
+permission you grant.
+
+### New
+
+- **More for plugin authors.** A plugin can ask to read and change chosen
+  appearance settings (such as "Read and change Bars › Height"), and the
+  change shows at once, like moving a slider in Studio. It reaches
+  appearance only: never apps, commands, files, web addresses, plugins,
+  shortcuts or security settings, nor look-alikes that download, capture
+  your screen or sound, or undo your accessibility choices. Values stay
+  inside what Studio's own sliders offer, nothing a plugin sets can fade
+  notifications or panels out of sight, a bar setting changes every bar,
+  and one click can change several settings together, all or none.
+  Changing one needs a click in the plugin. A change to a group of
+  settings touches only the ones it names, a plugin can't pick a theme you
+  don't have or a colour that isn't one, moving the desktop clock moves
+  its widget, and while your fonts are shared with your other apps a
+  plugin can change only the shell's own. A plugin's change can't reach
+  past its own settings either: it can't move your windows' gaps while
+  they follow the bar, or start fetching the weather by showing the
+  desktop clock. Only a click or key press in the plugin, or choosing it
+  in the launcher, counts as your go-ahead: a plugin command a shortcut, a
+  hook or a script runs doesn't. With Studio open on its own, the shell
+  checks the plugin's permission again before anything changes and tells
+  the plugin what really happened (or that a change may still land, when
+  the shell answers too late); with no shell running, Studio saves a
+  plugin's change only if the permission is still granted in your saved
+  settings too. Plugins can also add up to
+  two whole pages to Studio, listed under Extend while they are on with
+  the plugin's name beside them and in the page's header ("Moon Phase ›
+  Sky"), and never under the name of one of Studio's own pages; the
+  keyboard's page-to-page keys reach them too, they refresh on their own
+  (at most four times a second in Studio, while the plugin's shell
+  surfaces keep its own rate), and the launcher finds a page as soon as
+  its plugin is updated. They can load pictures from any public
+  website once you allow it. Downloads may be larger (text up to 1 MiB,
+  files up to 2 MiB, pictures up to 4 MiB), and the picture cache keeps the
+  ones used most recently. Every plugin that already works keeps working.
+  (#322)
+
+### Under the hood
+
+- **Plugin pictures decode within a fixed memory budget.** A plugin's
+  pictures now ask the decoder itself to refuse anything that would need
+  more than the largest picture Mandara shows, colour profile included,
+  instead of relying on the size a file claims. A plugin's web request
+  gives up on a name lookup that hangs within its usual 10 seconds (and one
+  plugin's stalled lookups can't hold up the others), and a plugin waiting
+  on many large replies now gets an answer for each one rather than
+  silence. (#322)
+A twentieth bar preset: Montaza Pier floats the bar clear of every edge.
+A twentieth bar preset: Montaza Pier floats the bar clear of every edge,
+and a Look of yours that changes the bar opens again.
+A twentieth bar preset and a twentieth Look: Montaza Pier floats the bar
+clear of every edge, and Antoniadis Garden builds an olive desktop on it;
+a Look of yours that changes the bar opens again.
+
+### New
+
+- **Montaza Pier, a twentieth bar preset.** Studio → Bars → Bar now offers
+  a bar that touches no edge at all: a rounded slab floating below the top
+  of the screen and clear of both sides, on a soft shadow, its items on
+  fine outlined chips and its icons on round outlined buttons. Panels
+  still pour out of it. Pick it in Studio or with
+  `mandara msg bar style montaza-pier`; any other preset, a Look or
+  `bar style none` puts your bar back on its edge with your own side gap.
+  A side inset you set while it is on, in Studio or by hand, stays yours
+  afterwards, even one set back to the pier's own 12 px. Picking or
+  leaving the pier from an older copy of your settings works from the
+  side inset your bar has when the change lands, so it never puts back
+  an inset you already changed, and leaving it from a copy where the
+  inset was already yours still gives back the inset a pier picked
+  again since was keeping. Two cases still count as the pier's: an
+  inset you change in the file and put back to 12 px before Mandara reads
+  it again, and, from an older copy, an inset you set to the very one the
+  pier saved in the same change that leaves the pier (an inset set since
+  wins). A Look of yours that uses the pier gives back the side gap of
+  the bar it lands on, not the one its author had (#338).
+- **Antoniadis Garden, a twentieth Look.** Studio → Themes and
+  `mandara msg look apply antoniadis-garden` bring an olive garden in
+  daylight, named after Alexandria's Antoniadis Garden: the Montaza Pier bar
+  floating clear of every edge, a giant day numeral with the month across
+  it in the serif Amiri face (Studio → Maintenance downloads it), the music
+  card, Material You controls, the slow Felucca drift motion, the Grid
+  launcher and notifications at the top centre. It is as much at home in
+  dark mode as in light (#339).
+
+### Fixed
+
+- **Your saved Looks that change the bar open again.** A Look you saved
+  or imported that changed anything on the bar (its position, its
+  outline, the pier) failed to load and was left out of Studio's list.
+  It loads now (#338).
+- **Desktop widgets keep the font you chose at every weight.** A font that
+  ships only a few weights (Amiri, Bangers) used for desktop widgets or the
+  lock screen no longer turns into a different font where the text is
+  heavier or lighter than those weights, such as a clock's big numerals:
+  it now uses its own nearest weight (#339).
+Going back to an older Mandara, or updating while the shell runs, no
+longer costs you settings.
+
+### Fixed
+
+- **Settings from a newer Mandara no longer get in the way.** After going
+  back to an older version, or while a freshly updated Studio talks to a
+  shell that hasn't restarted yet, a choice the older version doesn't know
+  (a new layout, design, look or bar preset) now affects only that one
+  setting. Every other change still applies, saves keep working, and the
+  newer value stays in your config file, along with any settings the older
+  version doesn't recognise, so updating again brings it back. Studio tells
+  you when the running shell couldn't apply something yet and offers to
+  restart it, and the shell names such a setting once instead of on every
+  start. A setting inside a list whose entries share an id or name can't be
+  told apart from its neighbours: it is kept only until you change that
+  list, and the copy Mandara keeps beside the config still has it. An idle
+  behaviour or event hook with a value this version can't read is left out
+  rather than run with a default, an unreadable switch for all event hooks
+  keeps them off, and a change to an idle behaviour or hook that the
+  running shell can only partly read isn't applied at all. The log names
+  such a setting without its value. (#364)
+Mandara's builds and releases no longer depend on Docker Hub letting
+GitHub's runners pull images, and checks on pull requests finish sooner.
+
+### Under the hood
+
+- **Builds no longer stall on Docker Hub.** The Alpine and Arch Linux
+  containers that build and check Mandara now come from the public mirror
+  of Docker's official images, so a busy Docker Hub no longer fails a
+  build or a release.
+- **Pull request checks finish sooner.** A pull request now builds the Nix
+  package against the current stable NixOS only; every push to main, and so
+  every release, still builds it against stable, unstable and the previous
+  release.
+Video wallpapers play from MP4, MOV and VP9 files too, and a wallpaper
+Mandara can't show now says so instead of failing quietly.
+
+### Improved
+
+- **MP4 and VP9 video wallpapers.** Choose an MP4, MOV or M4V, or a WebM
+  in VP9, VP8 or H.264, and Mandara converts it once to AV1 in the
+  background with your system's ffmpeg, then plays it. Your current
+  wallpaper stays until it's ready; the picker shows the progress and a
+  notification says when it's done. `mandara install` now offers ffmpeg as
+  an optional package. (#371)
+
+### Fixed
+
+- **Video wallpapers that didn't play now say why.** Setting a video
+  Mandara couldn't play used to leave the old wallpaper, or a blank grey
+  desktop after a restart, with no message. Now the picker, Studio and
+  `mandara msg wallpaper set` explain what's wrong and how to fix it (for
+  example, installing ffmpeg), and a wallpaper the desktop can't show is
+  reported once with a notification. (#371)
+- **Clips your ffmpeg can't read say what to install.** Some systems'
+  ffmpeg leaves out H.264 and HEVC (Fedora's ffmpeg-free, for one), so
+  converting a phone clip failed with ffmpeg's own error. Mandara now says
+  to install the full ffmpeg, with the command for RPM Fusion's on Fedora.
+Signing in, signing out, restarting and shutting down stay smooth and
+quiet: no more text console between screens, and updates keep the login
+screen current.
+
+### Fixed
+
+- **Signing in and out no longer flashes the text console.** Between Mandara
+  Login and your desktop, and when you sign out, restart or shut down, the
+  screen now fades to the login screen's own colour instead of showing
+  terminal text or a blinking cursor, on MangoWM, Niri, Hyprland, Umbriel
+  and every other compositor.
+- **Updates now keep the login screen current.** Update now in Studio, like
+  `mandara update apply`, brings Mandara Login up to the new version too
+  (with one password prompt). If that didn't happen, Studio → Login & Lock
+  Screens → Login shows **Update login screen**.
+
+### Under the hood
+
+- The login screen's compositor and your session now log to the journal
+  (`journalctl -t mandara-greeter`, `journalctl -t mandara-session`) instead
+  of being discarded. A journal that is slow to answer when you sign in no
+  longer delays it (that output is dropped instead). Once connected, output
+  goes to the journal like any service's, so a journal that stops reading
+  later can still hold it up.
+- Refreshing the login screen after an update never switches login
+  managers, never undoes a switch made meanwhile, and never replaces your
+  login compositor's settings; `greeter restore latest` still undoes your
+  last switch, not a refresh. To refresh it by hand, run
+  `sudo mandara greeter use mandara --apply --refresh-only`.
+- A login screen restore that waited for another switch to finish stops
+  instead of undoing it, and switching away from Mandara Login reloads
+  systemd once its leftover console setting is removed.
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,
