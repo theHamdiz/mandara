@@ -682,8 +682,19 @@ fn the_new_looks_set_what_they_promise() {
         .apply(&z, LookOptions::default());
     assert_eq!(after.hot_corners, mine.hot_corners);
     assert_eq!(after.bar().auto_hide, mine.bar().auto_hide);
-    // Every bar style preset has a look.
+    // Every bar style preset has a look. Montaza Pier's own Look is the
+    // next one to come (#339): until it lands, the pier is the one style
+    // still waiting for a look, and only while it has none.
+    const AWAITING_A_LOOK: &[crate::bar_styles::BarStyle] =
+        &[crate::bar_styles::BarStyle::MontazaPier];
     for style in crate::bar_styles::BarStyle::ALL {
+        if AWAITING_A_LOOK.contains(&style) {
+            assert!(
+                !LOOKS.iter().any(|l| l.bar.style() == Some(style)),
+                "{style:?} has a look now: take it off the waiting list"
+            );
+            continue;
+        }
         assert!(
             LOOKS.iter().any(|l| l.bar.style() == Some(style)),
             "{style:?} has a look"

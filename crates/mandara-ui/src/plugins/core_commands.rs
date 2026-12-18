@@ -819,7 +819,7 @@ pub fn register(r: &mut PluginRegistry) {
             let cfg = config(cx).read(cx).get().bar().clone();
             Ok(json!({ "style": cfg.style, "layout": cfg.layout, "position": cfg.position, "item_shape": cfg.item_shape, "icon_shape": cfg.icon_shape }))
         })
-        .arg(ArgSpec::required("style", ArgKind::Enum, mandara_i18n::tk("bar style")).choices(&["expressive", "tile-dock", "rail", "segmented", "system-monitor", "stanley-bridge", "pharos-beam", "raml-tram", "taskbar", "none"]))
+        .arg(ArgSpec::required("style", ArgKind::Enum, mandara_i18n::tk("bar style")).choices(BAR_STYLE_CHOICES))
         .example("bar style expressive"),
     );
 
@@ -1279,18 +1279,8 @@ pub fn register(r: &mut PluginRegistry) {
             mandara_i18n::tk("bar id or name"),
         ))
         .arg(
-            ArgSpec::required("style", ArgKind::Enum, mandara_i18n::tk("bar style")).choices(&[
-                "expressive",
-                "tile-dock",
-                "rail",
-                "segmented",
-                "system-monitor",
-                "stanley-bridge",
-                "pharos-beam",
-                "raml-tram",
-                "taskbar",
-                "none",
-            ]),
+            ArgSpec::required("style", ArgKind::Enum, mandara_i18n::tk("bar style"))
+                .choices(BAR_STYLE_CHOICES),
         )
         .example("bars style bar-2 segmented"),
     );
@@ -2098,6 +2088,34 @@ pub(crate) fn format_fonts_sync_error(
             path.display()
         ),
         _ => err.to_string(),
+    }
+}
+
+/// `bar style` / `bars style`: every bar style preset's id, then `none`
+/// (the plain bar).
+const BAR_STYLE_CHOICES: &[&str] = &[
+    "expressive",
+    "tile-dock",
+    "rail",
+    "segmented",
+    "system-monitor",
+    "stanley-bridge",
+    "pharos-beam",
+    "raml-tram",
+    "taskbar",
+    "montaza-pier",
+    "none",
+];
+
+#[cfg(test)]
+mod bar_style_choice_tests {
+    use super::BAR_STYLE_CHOICES;
+    use mandara_config::bar_styles::BarStyle;
+
+    #[test]
+    fn bar_style_commands_offer_every_style_and_none() {
+        let ids: Vec<&str> = BarStyle::ALL.iter().map(|s| s.id()).chain(["none"]).collect();
+        assert_eq!(BAR_STYLE_CHOICES, ids.as_slice());
     }
 }
 

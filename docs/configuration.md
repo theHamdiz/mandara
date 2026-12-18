@@ -950,8 +950,8 @@ styles.
 
 **Bar styles** set all of this at once: Studio → Bars → Presets
 (*Expressive*, *Tile dock*, *Rail*, *Segmented*, *System monitor*,
-*Stanley Bridge*, *Pharos Beam*, *Raml Tram*, *Taskbar*) or
-`mandara msg bar style expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar|none`.
+*Stanley Bridge*, *Pharos Beam*, *Raml Tram*, *Taskbar*, *Montaza Pier*) or
+`mandara msg bar style expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar|montaza-pier|none`.
 *Taskbar* is a full-width bottom bar with the workspaces at its start, the
 launcher and the **Taskbar** item (`taskbar`: the dock's pinned apps, then every app with a
 window, from the window list; on a compositor without one, the
@@ -969,14 +969,36 @@ its title), `window_count`, `urgent` (apps asking for attention turn coral,
 on by default), `icon_size` (14–24 px) and `spacing` (0–12 px).
 A style sets the layout, edge and height, the item and icon shapes and
 colours, insets and spacing, the screen frame, the notch's width
-(*Pharos Beam*), the bar font (*System monitor* uses your monospace font,
+(*Pharos Beam*), a floating frame with outlined items and wider side gaps
+(*Montaza Pier*: `bar.floating_frame`, `bar.capsule_outline`,
+`bar.side_gap`), the bar font (*System monitor* uses your monospace font,
 `typography.bar_font`), and for *Expressive* and *Raml Tram* a rail joined
 to the bar (`[side_bars]`, left side on, right side off: scalloped
 buttons for Expressive, flowers for Raml Tram). The bar remembers it as
 `bar.style`; picking any other preset or a Look, or `bar style none`,
-first puts every field the style changed back to its default. Studio's
-presets can lay out their own items too (*Use the preset's items*);
-`bar style` never does.
+first puts every field the style changed back to its default. The side
+gap is the exception: *Montaza Pier* records the gap it found
+(`bar.style_items.side_gap_was`) and gives that back. Once you set the
+gap yourself while the pier is on (in Studio, with `mandara msg` or by
+editing the file), the gap is yours and stays when the style goes, even
+when you set it back to the pier's own 12 px. Picking or clearing the
+style from an older copy of your settings (another Studio window, a save
+racing yours) works out the gap it records or gives back from the bar
+as it is when the change lands, so it never puts back a gap set in
+between, and clearing it from a copy where the gap was already yours
+still gives back the gap a pier picked again in between was keeping; a
+gap you set yourself from an older copy is an ordinary edit,
+and the last one saved wins, as for every setting. Mandara tells your gap
+from the pier's by comparing the settings before and after a change, so
+two cases still count as the pier's: a gap you change in the file and put
+back to 12 px before Mandara reads the file again (it sees 12 both
+times), and, from an older copy, a gap you set to the very one the pier
+recorded in the same change that leaves the pier (the same before and
+after as leaving the pier alone, so a gap set in between stays). A Look
+of yours that sets the pier records the gap of the bar it lands on,
+never its author's.
+Studio's presets can lay out their own items too (*Use the preset's
+items*); `bar style` never does.
 
 **Your items stay.** Whatever a preset or a Look lays out on the bars is
 recorded (`bar.layout_items`, and `bar.style_items` for what a style adds

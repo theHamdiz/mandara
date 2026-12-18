@@ -366,6 +366,7 @@ h1, h2, h3 { text-wrap: balance; }
 #bar-pharos-beam:checked ~ .bar-stage .bar-pharos-beam,
 #bar-raml-tram:checked ~ .bar-stage .bar-raml-tram,
 #bar-taskbar:checked ~ .bar-stage .bar-taskbar,
+#bar-montaza-pier:checked ~ .bar-stage .bar-montaza-pier,
 #bar-side-bars:checked ~ .bar-stage .bar-side-bars { display: block; }
 #bar-expressive:checked ~ .bar-tabs label[for="bar-expressive"],
 #bar-tile-dock:checked ~ .bar-tabs label[for="bar-tile-dock"],
@@ -376,6 +377,7 @@ h1, h2, h3 { text-wrap: balance; }
 #bar-pharos-beam:checked ~ .bar-tabs label[for="bar-pharos-beam"],
 #bar-raml-tram:checked ~ .bar-tabs label[for="bar-raml-tram"],
 #bar-taskbar:checked ~ .bar-tabs label[for="bar-taskbar"],
+#bar-montaza-pier:checked ~ .bar-tabs label[for="bar-montaza-pier"],
 #bar-side-bars:checked ~ .bar-tabs label[for="bar-side-bars"] { background: var(--accent); color: var(--on-accent); border-color: transparent; border-radius: 30px; }
 #bar-expressive:checked ~ .bar-tabs label[for="bar-expressive"] :is(span, b, code),
 #bar-tile-dock:checked ~ .bar-tabs label[for="bar-tile-dock"] :is(span, b, code),
@@ -386,6 +388,7 @@ h1, h2, h3 { text-wrap: balance; }
 #bar-pharos-beam:checked ~ .bar-tabs label[for="bar-pharos-beam"] :is(span, b, code),
 #bar-raml-tram:checked ~ .bar-tabs label[for="bar-raml-tram"] :is(span, b, code),
 #bar-taskbar:checked ~ .bar-tabs label[for="bar-taskbar"] :is(span, b, code),
+#bar-montaza-pier:checked ~ .bar-tabs label[for="bar-montaza-pier"] :is(span, b, code),
 #bar-side-bars:checked ~ .bar-tabs label[for="bar-side-bars"] :is(span, b, code) { color: var(--on-accent); display: block; }
 #bar-expressive:focus-visible ~ .bar-tabs label[for="bar-expressive"],
 #bar-tile-dock:focus-visible ~ .bar-tabs label[for="bar-tile-dock"],
@@ -396,6 +399,7 @@ h1, h2, h3 { text-wrap: balance; }
 #bar-pharos-beam:focus-visible ~ .bar-tabs label[for="bar-pharos-beam"],
 #bar-raml-tram:focus-visible ~ .bar-tabs label[for="bar-raml-tram"],
 #bar-taskbar:focus-visible ~ .bar-tabs label[for="bar-taskbar"],
+#bar-montaza-pier:focus-visible ~ .bar-tabs label[for="bar-montaza-pier"],
 #bar-side-bars:focus-visible ~ .bar-tabs label[for="bar-side-bars"] { outline: 3px solid var(--ink); outline-offset: 3px; }
 
 /* Pieces: a bento of real parts, each on its own tonal surface. */

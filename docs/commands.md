@@ -73,7 +73,7 @@ mandara msg look rename corniche-dusk-custom Evening      # look duplicate <id>,
 mandara msg motion preset tide              # motion presets lists them all with how each feels and the one in use (docs/motion.md)
 mandara msg bar position left               # top|bottom|left|right (left/right = the side bar)
 mandara msg bar layout hairline             # edge-frame|glass-pills|island|hairline|micro|notch|next
-mandara msg bar style expressive            # expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar: a style preset's look (your items stay, fitted to it: a rail takes the workspaces off the bar, System monitor adds its meters); none puts back the plain bar and your items
+mandara msg bar style expressive            # expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar|montaza-pier: a style preset's look (your items stay, fitted to it: a rail takes the workspaces off the bar, System monitor adds its meters); none puts back the plain bar and your items
 mandara msg bar hide                        # put the bar away and free its space until bar show (bar toggle flips it; not saved)
 mandara msg bar display resources sparkline # a plugin's bar item: its icon or a live chip (resources: rings|icon|numbers|sparkline|chart; notifications: icon|latest; network: icon|name|signal|both; bluetooth: icon|name|battery); no style shows the current one, no plugin lists all four
 mandara msg bars list                       # every bar: id, name, edge, on/off, item count; the first in order is the primary

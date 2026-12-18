@@ -416,8 +416,8 @@
     <!-- Bar styles: one large stage, the styles beside it. -->
     <section class="section bars" id="bars" aria-labelledby="bars-title">
       <header class="section-head">
-        <h2 id="bars-title" class="display-2"><span class="d-heavy">Nineteen</span> <em>bar presets.</em></h2>
-        <p>Choose from all 19 presets in Studio → Bars → Bar. Nine styles are previewed here, alongside an example of independently styled side bars. Classic, Notch, Glass pills, Dynamic island, Minimal, Productive, Hairline, Micro pill, Side bar and Dock complete the collection in Studio. Panels still grow out of every bar.</p>
+        <h2 id="bars-title" class="display-2"><span class="d-heavy">Twenty</span> <em>bar presets.</em></h2>
+        <p>Choose from all 20 presets in Studio → Bars → Bar. Ten styles are previewed here, alongside an example of independently styled side bars. Classic, Notch, Glass pills, Dynamic island, Minimal, Productive, Hairline, Micro pill, Side bar and Dock complete the collection in Studio. Panels still grow out of every bar.</p>
       </header>
       <fieldset class="bars-picker">
         <legend class="visually-hidden">Bar styles</legend>
@@ -430,6 +430,7 @@
         <input class="bar-input" type="radio" name="bar-style" id="bar-pharos-beam" value="pharos-beam" />
         <input class="bar-input" type="radio" name="bar-style" id="bar-raml-tram" value="raml-tram" />
         <input class="bar-input" type="radio" name="bar-style" id="bar-taskbar" value="taskbar" />
+        <input class="bar-input" type="radio" name="bar-style" id="bar-montaza-pier" value="montaza-pier" />
         <input class="bar-input" type="radio" name="bar-style" id="bar-side-bars" value="side-bars" />
         <div class="bar-stage">
           <figure class="bar-shot bar-expressive">
@@ -486,6 +487,12 @@
               <img src="docs/screenshots/look-redmond.webp" width="1920" height="1080" loading="lazy" decoding="async" alt="The Taskbar preset in the Redmond Look: a full-width bottom bar with the launcher and app icons centred and a stacked clock on the right." />
             </picture>
           </figure>
+          <figure class="bar-shot bar-montaza-pier">
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-style-montaza-pier-light.webp" />
+              <img src="docs/screenshots/bar-style-montaza-pier.webp" width="1920" height="1080" loading="lazy" decoding="async" alt="The Montaza Pier bar: a rounded slab floating clear of the top edge and both sides of the screen, its items on fine outlined chips and round outlined buttons." />
+            </picture>
+          </figure>
           <figure class="bar-shot bar-side-bars">
             <picture>
               <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/bar-style-side-bars-light.webp" />
@@ -503,6 +510,7 @@
           <label class="bar-tab" for="bar-pharos-beam"><b>Pharos Beam</b><span>A notch hanging from the top edge: scalloped accent buttons and tonal tiles, after Expressive.</span><code>mandara msg bar style pharos-beam</code></label>
           <label class="bar-tab" for="bar-raml-tram"><b>Raml Tram</b><span>A top bar joined to a left rail of flower buttons, after Rail.</span><code>mandara msg bar style raml-tram</code></label>
           <label class="bar-tab" for="bar-taskbar"><b>Taskbar</b><span>A full-width bottom taskbar with the launcher and your pinned and running apps centred, and a stacked clock on the right.</span><code>mandara msg bar style taskbar</code></label>
+          <label class="bar-tab" for="bar-montaza-pier"><b>Montaza Pier</b><span>A rounded slab floating clear of every edge, its items on fine outlined chips and round outlined buttons.</span><code>mandara msg bar style montaza-pier</code></label>
           <label class="bar-tab" for="bar-side-bars"><b>Side bars too</b><span>The left and right side bars can each take a style of their own, apart from the main bar.</span><code>mandara msg side-bar style right tile-dock</code></label>
         </div>
       </fieldset>

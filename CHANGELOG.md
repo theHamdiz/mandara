@@ -58,6 +58,38 @@ permission you grant.
   plugin's stalled lookups can't hold up the others), and a plugin waiting
   on many large replies now gets an answer for each one rather than
   silence. (#322)
+A twentieth bar preset: Montaza Pier floats the bar clear of every edge.
+A twentieth bar preset: Montaza Pier floats the bar clear of every edge,
+and a Look of yours that changes the bar opens again.
+
+### New
+
+- **Montaza Pier, a twentieth bar preset.** Studio → Bars → Bar now offers
+  a bar that touches no edge at all: a rounded slab floating below the top
+  of the screen and clear of both sides, on a soft shadow, its items on
+  fine outlined chips and its icons on round outlined buttons. Panels
+  still pour out of it. Pick it in Studio or with
+  `mandara msg bar style montaza-pier`; any other preset, a Look or
+  `bar style none` puts your bar back on its edge with your own side gap.
+  A side inset you set while it is on, in Studio or by hand, stays yours
+  afterwards, even one set back to the pier's own 12 px. Picking or
+  leaving the pier from an older copy of your settings works from the
+  side inset your bar has when the change lands, so it never puts back
+  an inset you already changed, and leaving it from a copy where the
+  inset was already yours still gives back the inset a pier picked
+  again since was keeping. Two cases still count as the pier's: an
+  inset you change in the file and put back to 12 px before Mandara reads
+  it again, and, from an older copy, an inset you set to the very one the
+  pier saved in the same change that leaves the pier (an inset set since
+  wins). A Look of yours that uses the pier gives back the side gap of
+  the bar it lands on, not the one its author had (#338).
+
+### Fixed
+
+- **Your saved Looks that change the bar open again.** A Look you saved
+  or imported that changed anything on the bar (its position, its
+  outline, the pier) failed to load and was left out of Studio's list.
+  It loads now (#338).
 
 ## 0.53.1 — 2026-12-16
 

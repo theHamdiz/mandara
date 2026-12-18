@@ -63,12 +63,12 @@ fn public_counts_follow_studios_presets_and_the_plugin_guide() {
     // presets with whitespace outside their strings removed.
     let presets = squeeze(presets);
     let count = presets.matches("name:tk(").count() + presets.matches("styled(tk(").count();
-    assert_eq!(count, 19);
+    assert_eq!(count, 20);
     let source = homepage();
     let page = roxmltree::Document::parse(&source).unwrap();
     let bars = page.descendants().find(|node| node.attribute("id") == Some("bars")).unwrap();
     assert!(text_of(bars).contains(&format!("{count} presets")));
-    assert!(text_of(bars).contains("Nine styles"), "the screenshot gallery is a subset of Studio's presets");
+    assert!(text_of(bars).contains("Ten styles"), "the screenshot gallery is a subset of Studio's presets");
     for marker in ["name:tk(\"", "styled(tk(\""] {
         for tail in presets.split(marker).skip(1) {
             let name = tail.split('"').next().unwrap();
@@ -82,7 +82,7 @@ fn public_counts_follow_studios_presets_and_the_plugin_guide() {
     for path in ["README.md", "llms.txt", "CITATION.cff", "AGENTS.md"] {
         let text = std::fs::read_to_string(crate::root().join(path)).unwrap();
         assert!(text.contains(&format!("{count} built-in plugins")), "{path}: plugin count");
-        assert!(text.contains("19 bar presets"), "{path}: Studio's full preset count");
+        assert!(text.contains("20 bar presets"), "{path}: Studio's full preset count");
     }
     let registry = std::fs::read_to_string(crate::root().join("crates/mandara-studio/src/registry.rs")).unwrap();
     let pages: usize = registry.split("pub const ALL: [Section; ").nth(1).unwrap().split(']').next().unwrap().parse().unwrap();
