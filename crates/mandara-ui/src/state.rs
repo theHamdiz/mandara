@@ -758,6 +758,7 @@ pub fn sync_theme_from_config(cx: &mut App) {
     }
     match &source {
         ThemeSource::Wallpaper { .. } => {
+            let ticket = theme.update(cx, |engine, _| engine.begin_resolve());
             let task = cx.background_executor().spawn({
                 let source = source.clone();
                 async move { source.resolve(dark) }
@@ -772,10 +773,10 @@ pub fn sync_theme_from_config(cx: &mut App) {
                 Err(err) => {
                     tracing::error!("wallpaper theme failed: {err:#}");
                     // A shell that started on a wallpaper which never resolved
-                    // keeps the fallback it shows.
+                    // keeps the fallback it shows, unless a newer wallpaper
+                    // is being read meanwhile.
                     theme.update(cx, |engine, cx| {
-                        if !engine.is_resolved() {
-                            engine.keep_fallback();
+                        if engine.keep_fallback(ticket) {
                             cx.notify();
                         }
                     });

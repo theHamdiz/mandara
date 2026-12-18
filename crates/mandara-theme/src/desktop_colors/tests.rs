@@ -359,6 +359,24 @@ fn only_mandaras_own_file_is_removed() {
 }
 
 #[test]
+fn a_write_that_failed_after_the_rename_is_not_trusted() {
+    let dir = runtime();
+    let target = dir.path().join(FILE_NAME);
+    let mut publisher = Publisher::new(Some(dir.path().into()));
+    assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Written);
+    // Write and search but no read: the rename goes through, syncing the
+    // folder (which opens it) fails.
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o300)).unwrap();
+    let failed = publisher.publish(&corniche(false));
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(failed.is_err());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), render(&corniche(false)), "the new bytes landed");
+    // Back to the first palette: written again, not skipped as unchanged.
+    assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Written);
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), render(&corniche(true)));
+}
+
+#[test]
 fn an_oversized_body_is_refused() {
     let dir = runtime();
     assert!(write_atomic(dir.path(), &"#".repeat(MAX_BYTES + 1)).is_err());

@@ -7,8 +7,9 @@
 //! engine's target, never a crossfade frame, once the change has settled,
 //! and never the stand-in shown while a wallpaper is still being read.
 //! The bytes are compared before anything is written, and the writing
-//! happens off the UI thread. Switched off, or when the shell quits, the
-//! file is removed; a shell stopped by a signal leaves that to its
+//! happens off the UI thread. A write or removal that fails (a full disk)
+//! is tried again a few times, further apart each time, then left for the
+//! next change. Switched off, or when the shell quits, the file is removed; a shell stopped by a signal leaves that to its
 //! supervisor (`supervisor::tidy_after` in mandara-app).
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -22,8 +23,53 @@ use mandara_theme::desktop_colors::{Outcome, Publisher};
 const SETTLE_MILLIS: u64 = 600;
 const SETTLE: Duration = Duration::from_millis(SETTLE_MILLIS);
 
+/// A failed write or removal is tried again after this…
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+/// …doubling each time, this many times (about a minute in all); then the
+/// request is dropped, and the next change of palette or switch asks again.
+const RETRIES: u32 = 6;
+
 /// What the file should hold: a palette, or (`None`) no file at all.
 type Wanted = Option<MandaraPalette>;
+
+/// How long to wait before retry number `attempt` (from 0), or `None` once
+/// the retries are used up. Never zero, so a failing request cannot spin.
+fn retry_delay(attempt: u32) -> Option<Duration> {
+    (attempt < RETRIES).then(|| RETRY_FIRST.saturating_mul(1 << attempt))
+}
+
+/// What one attempt came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// The file holds what was asked: written, already in place, removed,
+    /// or there was none to remove.
+    Done,
+    /// `XDG_RUNTIME_DIR` is unset or not a folder: nothing can be written
+    /// in this session, so there is nothing to try again either.
+    NoRuntimeDir,
+    /// A newer request has taken over.
+    Superseded,
+    /// The write or removal failed: try again.
+    Failed,
+}
+
+fn step_of(outcome: &Option<std::io::Result<Outcome>>) -> Step {
+    match outcome {
+        None => Step::Superseded,
+        Some(Ok(Outcome::NoRuntimeDir)) => Step::NoRuntimeDir,
+        Some(Ok(_)) => Step::Done,
+        Some(Err(_)) => Step::Failed,
+    }
+}
+
+/// Retries used up for `generation`: unless a newer request came since,
+/// forget it, so the next change asks for it again instead of taking it
+/// as done.
+fn give_up(last: &mut Option<Arc<Wanted>>, current: u64, generation: u64) {
+    if current == generation {
+        *last = None;
+    }
+}
 
 /// The engine's target once it is the theme's own palette; `None` while a
 /// wallpaper is still being read and the engine shows a stand-in.
@@ -71,22 +117,48 @@ fn locked(writer: &Mutex<Writer>) -> std::sync::MutexGuard<'_, Writer> {
     writer.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Runs `wanted` on a blocking thread and logs what happened.
-async fn carry_out(writer: Arc<Mutex<Writer>>, generation: u64, wanted: Arc<Wanted>) {
+/// Runs `wanted` on a blocking thread and logs what happened (a failure
+/// loudly only on the first attempt).
+async fn carry_out(writer: Arc<Mutex<Writer>>, generation: u64, wanted: Arc<Wanted>, attempt: u32) -> Step {
     let outcome = mandara_services::runtime::unblock(move || locked(&writer).apply(generation, &wanted)).await;
+    let step = step_of(&outcome);
     match outcome {
         Some(Ok(outcome)) => tracing::debug!("desktop colors: {outcome:?}"),
-        Some(Err(error)) => tracing::warn!("desktop colors: {error}"),
+        Some(Err(error)) if attempt == 0 => tracing::warn!("desktop colors: {error}; trying again"),
+        Some(Err(error)) => tracing::debug!("desktop colors, attempt {}: {error}", attempt + 1),
         None => {}
+    }
+    step
+}
+
+/// Carries out `wanted` once it has settled, and again while it fails.
+async fn settle_and_carry_out(writer: Arc<Mutex<Writer>>, generation: u64, wanted: Arc<Wanted>, cx: &mut gpui::AsyncApp) {
+    cx.background_executor().timer(SETTLE).await;
+    let mut attempt = 0;
+    while carry_out(writer.clone(), generation, wanted.clone(), attempt).await == Step::Failed {
+        let Some(delay) = retry_delay(attempt) else {
+            tracing::warn!("desktop colors: still failing after {RETRIES} retries; the next change tries again");
+            cx.update(|cx| {
+                if cx.has_global::<DesktopColors>() {
+                    let state = cx.global_mut::<DesktopColors>();
+                    give_up(&mut state.last, state.generation, generation);
+                }
+            });
+            return;
+        };
+        attempt += 1;
+        cx.background_executor().timer(delay).await;
     }
 }
 
 struct DesktopColors {
     writer: Arc<Mutex<Writer>>,
-    /// The last request; `None` before the first.
+    /// The last request, under way or done; `None` before the first, and
+    /// once a failing request has used up its retries.
     last: Option<Arc<Wanted>>,
     generation: u64,
-    /// The request waiting to settle; replacing it cancels the older one.
+    /// The request waiting to settle, or to be tried again; replacing it
+    /// cancels the older one.
     pending: Option<Task<()>>,
     _subscriptions: [Subscription; 3],
 }
@@ -103,10 +175,7 @@ fn on_change(cx: &mut App) {
     state.generation += 1;
     state.last = Some(wanted.clone());
     let (writer, generation) = (state.writer.clone(), state.generation);
-    let task = cx.spawn(async move |cx| {
-        cx.background_executor().timer(SETTLE).await;
-        carry_out(writer, generation, wanted).await;
-    });
+    let task = cx.spawn(async move |cx| settle_and_carry_out(writer, generation, wanted, cx).await);
     cx.global_mut::<DesktopColors>().pending = Some(task);
 }
 
@@ -123,7 +192,7 @@ pub fn init_desktop_colors(cx: &mut App) {
         }
         async move {
             if let Some(writer) = writer {
-                carry_out(writer, u64::MAX, Arc::new(None)).await;
+                carry_out(writer, u64::MAX, Arc::new(None), 0).await;
             }
         }
     });
@@ -228,7 +297,8 @@ mod tests {
         let mut engine = ThemeEngine::provisional(missing, false, PaletteAdjustments::default());
         step(&mut writer, &mut last, &mut generation, &engine);
         assert!(!empty.path().join(FILE_NAME).exists(), "nothing yet");
-        engine.keep_fallback();
+        let ticket = engine.begin_resolve();
+        engine.keep_fallback(ticket);
         step(&mut writer, &mut last, &mut generation, &engine);
         assert_eq!(
             std::fs::read_to_string(empty.path().join(FILE_NAME)).unwrap(),
@@ -242,5 +312,62 @@ mod tests {
         let last = Some(Some(palette(true)));
         assert_eq!(request(last.as_ref(), false, None), Some(None));
         assert_eq!(request(None, true, None), None);
+    }
+
+    #[test]
+    fn retries_wait_longer_each_time_and_run_out() {
+        let delays: Vec<Duration> = (0..).map_while(retry_delay).collect();
+        assert_eq!(delays.len(), RETRIES as usize);
+        assert!(delays.iter().all(|d| *d >= RETRY_FIRST), "never zero: a failure cannot spin");
+        assert!(delays.windows(2).all(|w| w[1] == w[0] * 2));
+        assert!(delays.iter().sum::<Duration>() <= Duration::from_secs(64), "about a minute in all");
+        assert_eq!(retry_delay(RETRIES), None);
+    }
+
+    #[test]
+    fn only_a_failure_is_tried_again_and_no_runtime_folder_is_not_done() {
+        let error = || Some(Err(std::io::Error::other("no space left on device")));
+        assert_eq!(step_of(&error()), Step::Failed);
+        for done in [Outcome::Written, Outcome::Unchanged, Outcome::Removed, Outcome::Absent] {
+            assert_eq!(step_of(&Some(Ok(done))), Step::Done, "{done:?}");
+        }
+        assert_eq!(step_of(&Some(Ok(Outcome::NoRuntimeDir))), Step::NoRuntimeDir);
+        assert_eq!(step_of(&None), Step::Superseded);
+    }
+
+    #[test]
+    fn a_failed_write_or_removal_succeeds_when_tried_again() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = |dir: &std::path::Path, mode: u32| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(FILE_NAME);
+        let mut writer = Writer { applied: 0, publisher: Publisher::new(Some(dir.path().into())) };
+        // The folder refuses new files (as a full disk would).
+        mode(dir.path(), 0o500);
+        let wanted = Some(palette(true));
+        assert_eq!(step_of(&writer.apply(1, &wanted)), Step::Failed);
+        mode(dir.path(), 0o700);
+        assert_eq!(step_of(&writer.apply(1, &wanted)), Step::Done, "the same request, tried again");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), mandara_theme::desktop_colors::render(&palette(true)));
+        // Switched off while the file cannot be removed.
+        mode(dir.path(), 0o500);
+        assert_eq!(step_of(&writer.apply(2, &None)), Step::Failed);
+        assert!(target.exists());
+        mode(dir.path(), 0o700);
+        assert_eq!(step_of(&writer.apply(2, &None)), Step::Done);
+        assert!(!target.exists());
+    }
+
+    #[test]
+    fn a_request_that_ran_out_of_retries_is_asked_again_on_the_next_change() {
+        let wanted = Arc::new(Some(palette(true)));
+        let mut last = Some(wanted.clone());
+        give_up(&mut last, 2, 1);
+        assert_eq!(last.as_deref(), Some(&*wanted), "a newer request came since: kept");
+        give_up(&mut last, 1, 1);
+        assert_eq!(last, None);
+        assert_eq!(request(last.as_deref(), true, Some(&palette(true))), Some(Some(palette(true))), "asked again");
+        // The same holds for switching off.
+        assert_eq!(request(None, false, Some(&palette(true))), Some(None));
     }
 }

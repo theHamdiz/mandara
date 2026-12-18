@@ -328,7 +328,13 @@ impl Publisher {
             std::mem::swap(written, scratch);
             return Ok(Outcome::Unchanged);
         }
-        write_atomic(dir, scratch)?;
+        if let Err(error) = write_atomic(dir, scratch) {
+            // The rename may have happened before the error (a folder that
+            // cannot be synced): what is on disk is unknown now, so the next
+            // call reads it again instead of trusting the last write.
+            written.clear();
+            return Err(error);
+        }
         std::mem::swap(written, scratch);
         Ok(Outcome::Written)
     }

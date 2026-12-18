@@ -43,6 +43,7 @@ pub fn init_theme(
         },
     });
     if wallpaper {
+        let ticket = entity.update(cx, |engine, _| engine.begin_resolve());
         let job = cx.background_executor().spawn({
             let source = source.clone();
             async move { source.resolve(dark) }
@@ -61,8 +62,8 @@ pub fn init_theme(
             Err(err) => {
                 tracing::warn!("wallpaper theme failed ({err:#}); keeping Mandara Corniche");
                 engine.update(cx, |engine, cx| {
-                    if !engine.is_resolved() {
-                        engine.keep_fallback();
+                    // Unless a newer wallpaper is being read meanwhile.
+                    if engine.keep_fallback(ticket) {
                         cx.notify();
                     }
                 });

@@ -62,7 +62,11 @@ Desktop colors**, `theme.desktop_colors` in the config, or
   after a change: a theme, light or dark, the
   wallpaper's colors, the tuning sliders. It writes the whole file to a
   temporary file in the same folder and renames it into place, so apps never
-  read half of it, and writes nothing when the colors are unchanged. Light
+  read half of it, and writes nothing when the colors are unchanged. A
+  write or removal that fails (a full disk) is tried again for about a
+  minute, then with the next change. The file belongs to the desktop, as
+  the format says, so Mandara replaces one another desktop left in the
+  same session; it only ever removes its own. Light
   or dark stays in step with the desktop's color-scheme preference through
   **Themes → Match the desktop**.
 - **When it goes.** Switching it off removes the file, and apps go back to

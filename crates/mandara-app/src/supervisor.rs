@@ -288,7 +288,39 @@ impl Ownership {
 /// Whether a Mandara shell answers on `socket`: the same test a starting
 /// shell uses to refuse to be a second instance.
 fn another_instance(socket: &std::path::Path) -> bool {
-    std::os::unix::net::UnixStream::connect(socket).is_ok()
+    another_instance_within(socket, INSTANCE_CHECK_TIMEOUT)
+}
+
+/// How long the check before removal waits for a connection.
+const INSTANCE_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// [`another_instance`], bounded: connecting to a socket whose owner has
+/// stopped accepting can block, so the connection is tried on its own thread.
+/// When it cannot tell in `timeout`, it says yes, and the file is kept.
+fn another_instance_within(socket: &std::path::Path, timeout: Duration) -> bool {
+    let socket = socket.to_path_buf();
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new().name("mandara-instance-check".into()).spawn(move || {
+        let _ = tx.send(std::os::unix::net::UnixStream::connect(&socket).is_ok());
+    });
+    if spawned.is_err() {
+        return true;
+    }
+    rx.recv_timeout(timeout).unwrap_or(true)
+}
+
+/// File times come from a coarse clock: a file changed this close to the
+/// end of supervision, or after it, counts as a successor's.
+const SUCCESSOR_MARGIN: Duration = Duration::from_millis(50);
+
+/// Whether `file` was changed at `since` or later (within
+/// [`SUCCESSOR_MARGIN`]): by a shell that started after this supervisor's
+/// last one ended. A file it cannot read the time of counts as changed.
+fn changed_since(file: &std::path::Path, since: std::time::SystemTime) -> bool {
+    match std::fs::symlink_metadata(file).and_then(|meta| meta.modified()) {
+        Ok(modified) => modified + SUCCESSOR_MARGIN >= since,
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 /// Runs `supervision` to its end, then removes the desktop colors file from
@@ -303,12 +335,18 @@ fn another_instance(socket: &std::path::Path) -> bool {
 fn tidy_after(runtime_dir: Option<&std::path::Path>, supervision: impl FnOnce() -> Supervised, instance_running: impl FnOnce() -> bool) -> Result<()> {
     use mandara_theme::desktop_colors::{self, Outcome};
     let Supervised { ended, owned } = supervision();
+    let ended_at = std::time::SystemTime::now();
     let Some(dir) = runtime_dir else { return ended };
     if !owned {
         return ended;
     }
     if instance_running() {
         tracing::info!("another Mandara instance is running; {} stays", desktop_colors::FILE_NAME);
+        return ended;
+    }
+    // A successor that started after the check above and has written since.
+    if changed_since(&dir.join(desktop_colors::FILE_NAME), ended_at) {
+        tracing::info!("{} was written after the shell stopped; it stays", desktop_colors::FILE_NAME);
         return ended;
     }
     match desktop_colors::remove(dir) {
@@ -626,7 +664,49 @@ mod tests {
         use mandara_theme::desktop_colors;
         let palette = mandara_theme::catalog::find("mandara-corniche").unwrap().palette(true);
         desktop_colors::write_atomic(dir, &desktop_colors::render(&palette)).unwrap();
-        dir.join(desktop_colors::FILE_NAME)
+        let file = dir.join(desktop_colors::FILE_NAME);
+        // Written by the shell that just ended, a while before it did.
+        let earlier = std::time::SystemTime::now() - Duration::from_secs(10);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(earlier).unwrap();
+        file
+    }
+
+    #[test]
+    fn a_file_written_after_supervision_ended_is_a_successors() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = desktop_colors_in(dir.path());
+        // A successor bound the socket after the check, then wrote its file.
+        let successor_writes = || {
+            use mandara_theme::desktop_colors;
+            let palette = mandara_theme::catalog::find("montaza-twilight").unwrap().palette(true);
+            desktop_colors::write_atomic(dir.path(), &desktop_colors::render(&palette)).unwrap();
+            false
+        };
+        tidy_after(Some(dir.path()), || ran(Ok(())), successor_writes).unwrap();
+        assert!(file.is_file(), "the successor's file stays");
+        let since = std::time::SystemTime::now();
+        assert!(changed_since(&file, since - Duration::from_secs(1)));
+        assert!(!changed_since(&file, since + Duration::from_secs(5)));
+        assert!(!changed_since(&dir.path().join("missing.toml"), since), "nothing there");
+    }
+
+    #[test]
+    fn an_instance_that_does_not_accept_in_time_counts_as_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("mandara.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        use std::os::fd::AsRawFd as _;
+        // A backlog of none, never accepted: one connection waits in the
+        // queue, and the next connect blocks.
+        // SAFETY: listen(2) on a socket this test owns.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let _queued = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        let started = Instant::now();
+        assert!(another_instance_within(&socket, Duration::from_millis(200)), "unsure: the file is kept");
+        assert!(started.elapsed() < Duration::from_secs(2), "bounded");
+        // A plain answer comes at once.
+        drop(listener);
+        assert!(!another_instance_within(&socket, Duration::from_secs(5)));
     }
 
     /// Supervision of a shell that ran as the instance.

@@ -170,6 +170,9 @@ pub struct ThemeEngine {
     /// failed resolve settled on), not a [`ThemeEngine::provisional`]
     /// stand-in.
     resolved: bool,
+    /// The newest background resolve ([`ThemeEngine::begin_resolve`]): only
+    /// its failure may settle on the fallback.
+    resolve_ticket: u64,
 }
 
 impl ThemeEngine {
@@ -205,6 +208,7 @@ impl ThemeEngine {
             started: None,
             duration: THEME_TRANSITION,
             resolved: true,
+            resolve_ticket: 0,
         }
     }
 
@@ -235,10 +239,24 @@ impl ThemeEngine {
         self.resolved
     }
 
-    /// The source could not be resolved: the palette shown now stands as
-    /// the theme (Mandara Corniche, for a provisional engine).
-    pub fn keep_fallback(&mut self) {
+    /// A background resolve of a new source starts: its ticket for
+    /// [`ThemeEngine::keep_fallback`]. A newer resolve supersedes it.
+    pub fn begin_resolve(&mut self) -> u64 {
+        self.resolve_ticket += 1;
+        self.resolve_ticket
+    }
+
+    /// The resolve holding `ticket` failed. When it is still the newest and
+    /// the engine is unresolved, the palette shown now stands as the theme
+    /// (Mandara Corniche, for a provisional engine); a superseded failure
+    /// changes nothing while a newer resolve is under way. Whether it
+    /// settled.
+    pub fn keep_fallback(&mut self, ticket: u64) -> bool {
+        if ticket != self.resolve_ticket || self.resolved {
+            return false;
+        }
         self.resolved = true;
+        true
     }
 
     pub fn set_duration(&mut self, duration: Duration) {
@@ -461,11 +479,27 @@ mod tests {
         let missing = ThemeSource::Wallpaper { path: "/definitely/not/here.png".into(), variant: SchemeVariant::Vibrant, seed: 0 };
         let mut failed = ThemeEngine::provisional(missing.clone(), false, PaletteAdjustments::default());
         assert!(!failed.is_resolved());
-        failed.keep_fallback();
+        let ticket = failed.begin_resolve();
+        assert!(failed.keep_fallback(ticket));
         assert!(failed.is_resolved());
+        assert!(!failed.keep_fallback(ticket), "settled once");
         assert_eq!(failed.target(), &default_palette(false), "the fallback stands");
 
         assert!(ThemeEngine::new(missing, true, PaletteAdjustments::default()).is_resolved(), "resolved, or fallen back, at once");
         assert!(ThemeEngine::from_resolved(seed.clone(), true, PaletteAdjustments::default(), seed.resolve(true).unwrap()).is_resolved());
+    }
+
+    #[test]
+    fn a_superseded_failure_does_not_settle_on_the_fallback() {
+        let missing = ThemeSource::Wallpaper { path: "/definitely/not/here.png".into(), variant: SchemeVariant::Vibrant, seed: 0 };
+        let mut engine = ThemeEngine::provisional(missing, true, PaletteAdjustments::default());
+        let startup = engine.begin_resolve();
+        let second = engine.begin_resolve();
+        let newest = engine.begin_resolve();
+        assert!(!engine.keep_fallback(startup), "the startup wallpaper was superseded");
+        assert!(!engine.keep_fallback(second), "and so was the second");
+        assert!(!engine.is_resolved(), "the newest is still under way");
+        assert!(engine.keep_fallback(newest), "the newest failed too: the fallback stands");
+        assert!(engine.is_resolved());
     }
 }
