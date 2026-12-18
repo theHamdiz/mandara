@@ -267,7 +267,8 @@ The rest of what's built in.
   post-hooks run after app theme files are written.
 - **Offline mode** (Studio → Privacy): Mandara makes no network
   requests of its own (weather, lyrics, album art, Wallhaven, marketplace,
-  public IP, update news, downloads).
+  public IP, update news, downloads). App templates need none either: their
+  catalogs ship inside Mandara.
 - **Updates**: pacman (`checkupdates`), the AUR (paru / yay), APT, DNF,
   Zypper, XBPS, apk and Flatpak checked read-only every few hours (3 h by
   default) with a count badge, old → new versions by source and the latest

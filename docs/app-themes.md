@@ -135,10 +135,15 @@ a browser nor changes an app's theme merely because it appears in the catalog.
 ## More apps and your own templates
 
 **Studio → Templates** opens on the catalog so you can search available
-templates directly. **Review** opens a centered popup that downloads just that
-app and lists the files and commands it uses. Read the list, then use the card's
-switch to apply your palette. **Update template** fetches and applies a newer
-revision directly.
+templates directly. The community and official template catalogs ship inside
+Mandara, compressed: opening the catalog, reviewing a template and installing
+it make no network request and work offline. Every Mandara release carries the
+newest snapshot of both catalogs, so updating Mandara brings new and improved
+templates. **Review** opens a centered popup that unpacks just that app and
+lists the files and commands it uses. Read the list, then use the card's switch
+to apply your palette. **Update template** installs the revision this version
+of Mandara carries; when it differs from the one you approved, the review asks
+again.
 Approved revisions keep working offline. Changing a theme, a Look or light/dark mode uses installed files and works
 offline. Templates use Mandara's palette, so they work with built-in themes,
 wallpaper colours and your own themes without a separate theme for each app.
@@ -153,9 +158,36 @@ underlined bar as Themes, Desktop and Login & Lock) move between **Mandara
 apps**, the catalog, **Your templates** and **Template sources**, so editing a
 document never hides below the cards. Apps and their helper programs remain separate
 installations. The installer offers Bash for imported scripts; app-specific
-helpers are listed in each package’s instructions. **Template sources** lets
-you edit the HTTPS catalogs in TOML; save with Ctrl+Enter. Nothing in a catalog
-is downloaded or enabled merely by starting the shell.
+helpers are listed in each package’s instructions. **Template sources** lists
+the catalogs in TOML: the two built-in ones (`kind = "builtin"`,
+`index_url = "builtin:community"` or `"builtin:official"`) and any HTTPS catalog
+you add, which is fetched when the catalog opens; save with Ctrl+Enter. In
+the config file itself the built-in catalogs keep the form older versions
+wrote (their old upstream addresses), so a config saved by this version still
+loads in an older one with your catalogs, enabled templates and approvals;
+Mandara reads exactly that form as the built-in catalog and never fetches it.
+A config from an older version that still has those defaults therefore reads
+the built-in catalogs, keeping the templates you enabled, which go on working
+as installed. A catalog you pinned to another commit or gave any address of
+its own keeps downloading from there. Nothing is approved for you: updating
+one from the built-in catalog asks for a fresh review, because its files now
+come from the snapshot. Nothing in a catalog is downloaded or enabled merely
+by starting the shell.
+
+The snapshot, with the commit it was taken from and the licence notices, is in
+[`crates/mandara-services/data/app-templates`](../crates/mandara-services/data/app-templates/SOURCES.toml):
+the official templates are MIT licensed (the licence ships beside them), and
+the community templates come unchanged from their public repository (minus
+screenshots and preview images no template uses). `cargo xtask templates sync`
+refreshes it. Every shell release takes a fresh snapshot in its release commit
+(the snapshot alone never starts a release), leaves out a template that can't
+be bundled (a file too large, too many files, a manifest Mandara refuses) with
+a warning, along with its entry in the official list, and keeps the committed
+snapshot when GitHub can't be reached or the catalog can't be built. A preview
+image too large to bundle that no template uses is simply left out. The
+snapshot is read back with Mandara's own template reader and decompressor
+before it is kept (`--check` reads the committed one the same way), so every
+template the catalog lists installs.
 
 **Run template setup commands** controls the selected templates' setup and
 reload commands. Read each app's instructions before enabling its template.
@@ -246,8 +278,8 @@ colour or replacing unrelated configuration.
 Useful commands:
 
 ```bash
-mandara msg theme apps catalog          # cached discovery; add refresh to fetch again
-mandara msg theme apps enable community:rofi  # download and review; does not activate
+mandara msg theme apps catalog          # the catalogs; add refresh to fetch added sources again
+mandara msg theme apps enable community:rofi  # install and review; does not activate
 # Set APPROVAL_TOKEN to the token returned by the review after reading its file and command list.
 mandara msg theme apps enable community:rofi "$APPROVAL_TOKEN"
 mandara msg theme apps disable community:rofi

@@ -10751,7 +10751,7 @@
 "Browse app templates" = "浏览应用模板"
 "Browse available app templates; pass refresh to update the catalog" = "浏览可用的应用模板；传入 refresh 可更新目录"
 "Catalog sources" = "目录来源"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "目录来源使用 HTTPS。编辑名称和网址后，按 Ctrl+Enter 保存。"
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "内置目录随 Mandara 提供；你添加的目录使用 HTTPS。编辑名称和网址后，按 Ctrl+Enter 保存。"
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "选择跟随配色的应用。受管理的文件会先备份，关闭时恢复；导入的设置命令使用其自身的撤销说明。"
 "Could not install app template: {error}" = "无法安装应用模板：{error}"
 "Could not save app templates: {error}" = "无法保存应用模板：{error}"

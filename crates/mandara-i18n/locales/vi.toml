@@ -10414,7 +10414,7 @@
 "Browse app templates" = "Duyệt mẫu ứng dụng"
 "Browse available app templates; pass refresh to update the catalog" = "Duyệt các mẫu có sẵn; truyền refresh để cập nhật danh mục"
 "Catalog sources" = "Nguồn danh mục"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Nguồn danh mục dùng HTTPS. Sửa tên và URL, rồi lưu bằng Ctrl+Enter."
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Các danh mục có sẵn đi kèm Mandara; danh mục bạn thêm dùng HTTPS. Sửa tên và URL, rồi lưu bằng Ctrl+Enter."
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "Chọn ứng dụng dùng theo bảng màu của bạn. Tệp được quản lý sẽ được sao lưu và khôi phục khi tắt; lệnh thiết lập nhập vào dùng hướng dẫn hoàn tác riêng."
 "Could not install app template: {error}" = "Không thể cài mẫu ứng dụng: {error}"
 "Could not save app templates: {error}" = "Không thể lưu mẫu ứng dụng: {error}"

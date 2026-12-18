@@ -10415,7 +10415,7 @@
 "Browse app templates" = "अॅप साचे पाहा"
 "Browse available app templates; pass refresh to update the catalog" = "उपलब्ध अॅप साचे पाहा; सूची अद्ययावत करण्यासाठी refresh द्या"
 "Catalog sources" = "सूचीचे स्रोत"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "सूचीचे स्रोत HTTPS वापरतात. नावे आणि URL संपादित करा, मग Ctrl+Enter ने जतन करा."
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "अंगभूत सूची Mandara सोबतच येतात; तुम्ही जोडलेल्या सूची HTTPS वापरतात. नावे आणि URL संपादित करा, मग Ctrl+Enter ने जतन करा."
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "तुमचे रंग वापरणारी अॅप्स निवडा. व्यवस्थापित फायलींचा बॅकअप घेतला जातो आणि बंद केल्यावर त्या पुनर्स्थापित होतात; आयात केलेल्या सेटअप आज्ञा स्वतःच्या पूर्ववत करण्याच्या सूचना वापरतात."
 "Could not install app template: {error}" = "अॅप साचा स्थापित करता आला नाही: {error}"
 "Could not save app templates: {error}" = "अॅप साचे जतन करता आले नाहीत: {error}"

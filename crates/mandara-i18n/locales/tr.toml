@@ -10755,7 +10755,7 @@
 "Browse app templates" = "Uygulama şablonlarına göz at"
 "Browse available app templates; pass refresh to update the catalog" = "Kullanılabilir uygulama şablonlarını listele; kataloğu güncellemek için refresh ver"
 "Catalog sources" = "Katalog kaynakları"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Katalog kaynakları HTTPS kullanır. Adlarını ve URL’lerini düzenleyip Ctrl+Enter ile kaydedin."
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Yerleşik kataloglar Mandara ile birlikte gelir; eklediğiniz kataloglar HTTPS kullanır. Adlarını ve URL’lerini düzenleyip Ctrl+Enter ile kaydedin."
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "Paletinizi izleyecek uygulamaları seçin. Yönetilen dosyalar yedeklenir ve kapatıldığında geri yüklenir; içe aktarılan kurulum komutları kendi geri alma talimatlarını izler."
 "Could not install app template: {error}" = "Uygulama şablonu kurulamadı: {error}"
 "Could not save app templates: {error}" = "Uygulama şablonları kaydedilemedi: {error}"

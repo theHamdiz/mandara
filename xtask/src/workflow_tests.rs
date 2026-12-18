@@ -358,6 +358,33 @@ fn nix_install_instructions_preserve_the_system_input() {
     );
 }
 
+#[test]
+fn every_release_refreshes_the_built_in_app_templates_without_failing_or_a_token() {
+    let workflow = std::fs::read_to_string(crate::root().join(".github/workflows/release.yml")).unwrap();
+    let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
+    let steps = workflow["jobs"]["version"]["steps"].as_sequence().unwrap();
+    let runs = |needle: &str| steps.iter().filter(|step| step["run"].as_str().is_some_and(|run| run.contains(needle))).count();
+    // The snapshot never decides whether a release happens: no step syncs
+    // it before the bump has compared the hashes; the bump refreshes it
+    // itself once a release is happening, and its commit stages it.
+    assert_eq!(runs("cargo xtask templates sync"), 0, "no separate sync step ahead of the bump");
+    let bump = steps.iter().find(|step| step["run"].as_str().is_some_and(|run| run.contains("cargo xtask bump"))).expect("the Version job bumps");
+    let run = bump["run"].as_str().unwrap();
+    assert!(run.contains("--refresh-templates") && run.contains("--commit"), "the release commit carries a fresh snapshot");
+    assert!(bump["continue-on-error"].is_null(), "a licence that is no longer MIT still stops the release");
+    assert!(no_token(&bump["env"]), "the sync reads public repositories without a token");
+    let main = std::fs::read_to_string(crate::root().join("xtask/src/main.rs")).unwrap();
+    assert!(main.contains("\"sync\".to_string(), \"--keep-on-failure\".to_string()"), "an unreachable GitHub or a broken upstream keeps the committed snapshot");
+    assert!(!main.contains("\"--pinned\".to_string()"), "the release takes the newest upstream commits");
+    let refresh = main.find("--refresh-templates\")").expect("bump knows --refresh-templates");
+    let lock = main.find("refresh_lock(None)?").unwrap();
+    let commit = main.find("[\"commit\", \"--quiet\"").unwrap();
+    assert!(refresh < lock && lock < commit, "the snapshot is refreshed after the release is decided and before its commit");
+    assert!(main.contains("\"add\", \"-A\"") && main.contains("\"crates\""), "the release commit stages crates/");
+    assert!(crate::templates::OUT_DIR.starts_with("crates/"));
+    assert!(mandara_version::manifest::UNHASHED.contains(&crate::templates::OUT_DIR), "the snapshot is not part of any component hash");
+}
+
 /// Every `run:` script of `job` in `workflow`, joined.
 fn job_scripts(workflow: &serde_yaml_ng::Value, job: &str) -> String {
     workflow["jobs"][job]["steps"].as_sequence().into_iter().flatten().filter_map(|step| step["run"].as_str()).collect::<Vec<_>>().join("\n")

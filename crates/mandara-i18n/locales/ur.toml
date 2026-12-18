@@ -10513,7 +10513,7 @@
 "Browse app templates" = "ایپس کے سانچے دیکھیں"
 "Browse available app templates; pass refresh to update the catalog" = "دستیاب ایپ سانچے دیکھیں؛ فہرست تازہ کرنے کے لیے refresh دیں"
 "Catalog sources" = "فہرست کے ذرائع"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "فہرست کے ذرائع HTTPS استعمال کرتے ہیں۔ نام اور پتے تبدیل کریں، پھر Ctrl+Enter سے محفوظ کریں۔"
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "اندرونی فہرستیں Mandara کے ساتھ آتی ہیں؛ آپ کی شامل کردہ فہرستیں HTTPS استعمال کرتی ہیں۔ نام اور پتے تبدیل کریں، پھر Ctrl+Enter سے محفوظ کریں۔"
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "وہ ایپس منتخب کریں جو آپ کے رنگ اپنائیں۔ زیر انتظام فائلوں کا بیک اپ بنتا ہے اور بند کرنے پر بحال ہوتی ہیں؛ درآمد شدہ سیٹ اپ کمانڈز اپنی واپسی کی ہدایات استعمال کرتی ہیں۔"
 "Could not install app template: {error}" = "ایپ کا سانچہ نصب نہیں ہو سکا: {error}"
 "Could not save app templates: {error}" = "ایپس کے سانچے محفوظ نہیں ہو سکے: {error}"

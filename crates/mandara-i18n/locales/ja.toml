@@ -10757,7 +10757,7 @@
 "Browse app templates" = "アプリのテンプレートを探す"
 "Browse available app templates; pass refresh to update the catalog" = "利用可能なアプリテンプレートを表示。refresh を渡すとカタログを更新"
 "Catalog sources" = "カタログの取得元"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "カタログの取得元は HTTPS を使います。名前と URL を編集し、Ctrl+Enter で保存してください。"
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "内蔵カタログは Mandara に含まれています。追加したカタログは HTTPS を使います。名前と URL を編集し、Ctrl+Enter で保存してください。"
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "配色に合わせるアプリを選びます。管理対象のファイルはバックアップされ、無効にすると復元されます。インポートした設定コマンドは、それぞれの取り消し手順に従います。"
 "Could not install app template: {error}" = "アプリテンプレートをインストールできませんでした：{error}"
 "Could not save app templates: {error}" = "アプリテンプレートを保存できませんでした：{error}"

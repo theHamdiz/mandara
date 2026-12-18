@@ -10759,7 +10759,7 @@
 "Browse app templates" = "تصفح قوالب التطبيقات"
 "Browse available app templates; pass refresh to update the catalog" = "تصفح قوالب التطبيقات المتاحة؛ أضف refresh لتحديث الفهرس"
 "Catalog sources" = "مصادر الفهرس"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "تستخدم مصادر الفهرس HTTPS. عدّل أسماءها وروابطها، ثم احفظ باستخدام Ctrl+Enter."
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "الفهارس المدمجة تأتي مع Mandara، والفهارس التي تضيفها تستخدم HTTPS. عدّل أسماءها وروابطها، ثم احفظ باستخدام Ctrl+Enter."
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "اختر التطبيقات التي تتبع لوحة ألوانك. تُنسخ الملفات المُدارة احتياطيًا وتُستعاد عند إيقافها؛ أما أوامر الإعداد المستوردة فتتبع تعليمات التراجع الخاصة بها."
 "Could not install app template: {error}" = "تعذّر تثبيت قالب التطبيق: {error}"
 "Could not save app templates: {error}" = "تعذّر حفظ قوالب التطبيقات: {error}"

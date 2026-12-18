@@ -628,7 +628,7 @@ impl StudioView {
                             div()
                                 .text_size(px(TEXT_12_PX))
                                 .text_color(p.on_surface_variant.hsla())
-                                .child(t("Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter.")),
+                                .child(t("The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter.")),
                         )
                         .child(field.clone());
                 }
@@ -780,18 +780,16 @@ impl StudioView {
     }
 
     fn open_template_sources(&mut self, cx: &mut Context<Self>) {
-        #[derive(serde::Serialize, serde::Deserialize)]
+        #[derive(serde::Deserialize)]
         struct Sources {
             sources: Vec<mandara_config::app_themes::CatalogSource>,
         }
-        let sources = mandara_ui::state::config(cx)
-            .read(cx)
-            .get()
-            .integrations
-            .app_themes
-            .sources
-            .clone();
-        let document = toml::to_string_pretty(&Sources { sources }).unwrap_or_default();
+        // The built-in catalogs as `kind = "builtin"`, not the form the
+        // config file keeps for older versions.
+        let document = mandara_config::app_themes::sources_document(
+            &mandara_ui::state::config(cx).read(cx).get().integrations.app_themes.sources,
+        )
+        .unwrap_or_default();
         let view = cx.entity().downgrade();
         let field = cx.new(|cx| {
             TextField::new(

@@ -10756,7 +10756,7 @@
 "Browse app templates" = "Parcourir les modèles d’applications"
 "Browse available app templates; pass refresh to update the catalog" = "Parcourir les modèles disponibles ; passer refresh pour actualiser le catalogue"
 "Catalog sources" = "Sources du catalogue"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Les sources utilisent HTTPS. Modifiez leurs noms et URL, puis enregistrez avec Ctrl+Entrée."
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Les catalogues intégrés sont fournis avec Mandara ; ceux que vous ajoutez utilisent HTTPS. Modifiez leurs noms et URL, puis enregistrez avec Ctrl+Entrée."
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "Choisissez les applications qui suivent votre palette. Les fichiers gérés sont sauvegardés et restaurés à la désactivation ; les commandes importées suivent leurs propres instructions d’annulation."
 "Could not install app template: {error}" = "Impossible d’installer le modèle : {error}"
 "Could not save app templates: {error}" = "Impossible d’enregistrer les modèles : {error}"

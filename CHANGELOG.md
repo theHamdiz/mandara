@@ -425,6 +425,19 @@ Studio → Plugins without losing a setting.
   that change nothing or an empty list. This covers Compositor, Privacy
   center, Window switcher, Typography, App templates, Motion, Date, time
   & location, Wallhaven, Cursor themes and Sound themes. (#335)
+- **App templates come with Mandara.** The community and official app
+  templates in Studio → Templates now ship inside Mandara, compressed, so
+  the catalog opens instantly, works offline and never contacts another
+  server. Each release carries the newest templates, with their sources
+  and licences noted. Templates you already enabled keep working as
+  installed. Nothing is approved for you: the first time you update one
+  from the built-in catalog, it asks for a fresh review. Catalogs you
+  added yourself keep downloading as before, and so does a catalog you
+  pinned to another commit or pointed at another address. Your config
+  file keeps the two built-in catalogs in the form older versions read,
+  so going back to one keeps your catalogs, enabled templates and
+  approvals. Only templates that can be installed are listed, and
+  cancelling an install leaves the previous one in place. (#337)
 
 ### Fixed
 
@@ -504,6 +517,21 @@ Studio → Plugins without losing a setting.
   corners now pass the corner setting in themselves, so tests that change
   that setting at the same time can no longer make them fail now and
   then. (#326)
+- `cargo xtask templates sync` snapshots the template catalogs into a
+  reproducible bundle (`--check` reports whether they moved, `--pinned`
+  rebuilds the recorded commits). Every shell release refreshes it in the
+  release commit, and the snapshot alone never starts a release; a
+  template that can't be bundled (a file too large included) is left out
+  with a warning, along with its entry in the official list, while a
+  preview picture too large to bundle costs only itself; if GitHub can't
+  be reached or the catalog can't be built, the last snapshot ships.
+  Screenshots are left out by the same rule the installer uses. The
+  snapshot is read back with Mandara's own template reader and
+  decompressor before it's kept, and `--check` reads the official list
+  too, so a release never ships a catalog Mandara would refuse. A write
+  that fails halfway puts the previous files back, and fails the release
+  if it can't. Tests check templates on fixtures of their own, so a
+  refreshed snapshot never fails the release's tests. (#337)
 
 ## 0.55.0 — 2026-12-18
 

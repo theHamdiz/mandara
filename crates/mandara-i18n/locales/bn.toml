@@ -10514,7 +10514,7 @@
 "Browse app templates" = "অ্যাপ টেমপ্লেট দেখুন"
 "Browse available app templates; pass refresh to update the catalog" = "উপলব্ধ অ্যাপ টেমপ্লেট দেখুন; ক্যাটালগ হালনাগাদ করতে refresh দিন"
 "Catalog sources" = "ক্যাটালগের উৎস"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "ক্যাটালগের উৎস HTTPS ব্যবহার করে। নাম ও URL সম্পাদনা করে Ctrl+Enter দিয়ে সংরক্ষণ করুন।"
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "অন্তর্নির্মিত ক্যাটালগগুলো Mandara-র সঙ্গেই আসে; আপনার যোগ করা ক্যাটালগ HTTPS ব্যবহার করে। নাম ও URL সম্পাদনা করে Ctrl+Enter দিয়ে সংরক্ষণ করুন।"
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "আপনার রঙ অনুসরণ করবে এমন অ্যাপ বাছুন। পরিচালিত ফাইলের ব্যাকআপ রাখা হয় এবং বন্ধ করলে পুনরুদ্ধার হয়; আমদানি করা সেটআপ কমান্ড নিজস্ব পূর্বাবস্থায় ফেরানোর নির্দেশনা অনুসরণ করে।"
 "Could not install app template: {error}" = "অ্যাপ টেমপ্লেট ইনস্টল করা যায়নি: {error}"
 "Could not save app templates: {error}" = "অ্যাপ টেমপ্লেট সংরক্ষণ করা যায়নি: {error}"

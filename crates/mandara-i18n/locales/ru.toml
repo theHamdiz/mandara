@@ -10755,7 +10755,7 @@
 "Browse app templates" = "Просмотреть шаблоны приложений"
 "Browse available app templates; pass refresh to update the catalog" = "Просмотреть доступные шаблоны; передайте refresh для обновления каталога"
 "Catalog sources" = "Источники каталога"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Источники каталога используют HTTPS. Измените названия и URL, затем сохраните сочетанием Ctrl+Enter."
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Встроенные каталоги входят в Mandara; добавленные вами каталоги используют HTTPS. Измените названия и URL, затем сохраните сочетанием Ctrl+Enter."
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "Выберите приложения, которые будут следовать вашей палитре. Управляемые файлы резервируются и восстанавливаются при отключении; импортированные команды настройки используют собственные инструкции отмены."
 "Could not install app template: {error}" = "Не удалось установить шаблон приложения: {error}"
 "Could not save app templates: {error}" = "Не удалось сохранить шаблоны приложений: {error}"

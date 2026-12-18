@@ -10415,7 +10415,7 @@
 "Browse app templates" = "యాప్ నమూనాలను చూడండి"
 "Browse available app templates; pass refresh to update the catalog" = "అందుబాటులో ఉన్న యాప్ నమూనాలను చూడండి; జాబితాను నవీకరించడానికి refresh ఇవ్వండి"
 "Catalog sources" = "జాబితా మూలాలు"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "జాబితా మూలాలు HTTPS వాడతాయి. పేర్లు, URLలను సవరించి Ctrl+Enterతో భద్రపరచండి."
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "అంతర్నిర్మిత జాబితాలు Mandaraతోనే వస్తాయి; మీరు జోడించే జాబితాలు HTTPS వాడతాయి. పేర్లు, URLలను సవరించి Ctrl+Enterతో భద్రపరచండి."
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "మీ రంగులను అనుసరించే యాప్‌లను ఎంచుకోండి. నిర్వహించే ఫైళ్లకు బ్యాకప్ తీసి, ఆపినప్పుడు పునరుద్ధరిస్తాము; దిగుమతి చేసిన సెటప్ ఆదేశాలు వాటి స్వంత రద్దు సూచనలను అనుసరిస్తాయి."
 "Could not install app template: {error}" = "యాప్ నమూనాను స్థాపించలేకపోయాము: {error}"
 "Could not save app templates: {error}" = "యాప్ నమూనాలను భద్రపరచలేకపోయాము: {error}"

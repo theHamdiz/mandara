@@ -10513,7 +10513,7 @@
 "Browse app templates" = "Jelajahi templat aplikasi"
 "Browse available app templates; pass refresh to update the catalog" = "Jelajahi templat yang tersedia; berikan refresh untuk memperbarui katalog"
 "Catalog sources" = "Sumber katalog"
-"Catalog sources use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Sumber katalog memakai HTTPS. Edit nama dan URL, lalu simpan dengan Ctrl+Enter."
+"The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter." = "Katalog bawaan disertakan dalam Mandara; katalog yang Anda tambahkan memakai HTTPS. Edit nama dan URL, lalu simpan dengan Ctrl+Enter."
 "Choose the apps that follow your palette. Managed files are backed up and restored when you switch them off; imported setup commands follow their own undo instructions." = "Pilih aplikasi yang mengikuti palet Anda. Berkas terkelola dicadangkan dan dipulihkan saat dinonaktifkan; perintah penyiapan impor mengikuti petunjuk pembatalannya sendiri."
 "Could not install app template: {error}" = "Tidak dapat memasang templat aplikasi: {error}"
 "Could not save app templates: {error}" = "Tidak dapat menyimpan templat aplikasi: {error}"
