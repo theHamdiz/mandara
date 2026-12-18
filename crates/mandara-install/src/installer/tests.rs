@@ -1327,8 +1327,9 @@ fn a_source_build_installs_the_build_whose_version_it_read() {
             }
             // Another install from this checkout sweeping now leaves this
             // one's copies alone (it holds their lock).
+            let locked = registry::lock_folder(&target_dir, std::time::Duration::ZERO).unwrap();
             // SAFETY: geteuid has no preconditions.
-            super::sweep_stale_copies(&target_dir, unsafe { libc::geteuid() });
+            super::sweep_stale_copies(&target_dir, unsafe { libc::geteuid() }, &locked);
         }),
     ));
     run(&mut host, &FakeProbe::default(), facts, InstallArgs { from_source: true, yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap_or_else(|e| panic!("{e}\n{}", host.text()));
@@ -1406,15 +1407,49 @@ fn only_stale_copies_folders_of_this_user_are_swept() {
     std::fs::write(&file, b"file").unwrap();
     let release = folder("release");
     let uid = std::fs::metadata(&stale).unwrap().uid();
+    let locked = registry::lock_folder(&target, std::time::Duration::ZERO).unwrap();
     // Another user's folders: nothing goes.
-    super::sweep_stale_copies(&target, uid.wrapping_add(1));
+    super::sweep_stale_copies(&target, uid.wrapping_add(1), &locked);
     assert!(stale.is_dir());
     // This user's: only the stopped install's.
-    super::sweep_stale_copies(&target, uid);
+    super::sweep_stale_copies(&target, uid, &locked);
     assert!(!stale.exists());
     assert!(running.join("mandara").is_file(), "a running install keeps its copies");
     assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink() && elsewhere.join("keep").is_file(), "a link and what it points at stay");
     assert!(file.is_file() && release.join("mandara").is_file());
+}
+
+/// A new copies folder is made and locked while no other install sweeps:
+/// it waits for one sweeping (holding `target`), so a sweep never finds
+/// it before its own lock is held. It is the creator's, locked, 0700.
+#[test]
+fn a_new_copies_folder_is_never_seen_unlocked_by_a_sweep() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let copies = |target: &Path| target.read_dir().unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(crate::host::TEMP_PREFIX)).count();
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let sweeping = registry::lock_folder(&target, std::time::Duration::ZERO).unwrap();
+    let made = std::thread::scope(|scope| {
+        let job = scope.spawn(|| super::new_copies_folder(&target, uid));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(copies(&target), 0, "nothing is made while another install sweeps");
+        drop(sweeping);
+        job.join().unwrap()
+    });
+    let (folder, held) = made.unwrap();
+    assert_eq!(copies(&target), 1);
+    assert_eq!(std::fs::metadata(folder.path()).unwrap().permissions().mode() & 0o777, 0o700);
+    // Another install's sweep now leaves it alone (its lock is held), and
+    // takes it once it is let go.
+    let locked = registry::lock_folder(&target, std::time::Duration::ZERO).unwrap();
+    super::sweep_stale_copies(&target, uid, &locked);
+    assert!(folder.path().is_dir());
+    drop(held);
+    super::sweep_stale_copies(&target, uid, &locked);
+    assert!(!folder.path().exists());
 }
 
 #[test]

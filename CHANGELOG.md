@@ -105,7 +105,8 @@ and MangoWM's overview settings in Studio now change the overview you open.
   systems whose temporary folder can't run programs, and a build that
   doesn't say its version stops the install instead of going in without
   one. The copies it runs from that an install stopped halfway leaves in
-  the build folder are cleared by the next install from it, and the
+  the build folder are cleared by the next install from it (never the
+  copies of one running beside it, even one just starting), and the
   commands it suggests keep a checkout folder with spaces in one piece. A
   Mandara folder whose name isn't valid text is still named exactly in
   those commands. (#320)
