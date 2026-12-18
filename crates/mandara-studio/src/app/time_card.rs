@@ -59,6 +59,46 @@ pub(super) fn matching<'a>(zones: &'a [String], query: &str) -> Vec<&'a str> {
     hits
 }
 
+/// Studio's own time zone lookup by coordinates, kept outside the card: a
+/// card switched off and back on while one is on its way waits for it (and
+/// then reads its answer) instead of sending the same coordinates again.
+struct Lookup {
+    /// The coordinates asked for, while the answer is on its way.
+    asking: Option<(i64, i64)>,
+    /// The last answer, for its coordinates.
+    answer: Option<((i64, i64), String)>,
+}
+
+static LOOKUP: std::sync::Mutex<Lookup> = std::sync::Mutex::new(Lookup { asking: None, answer: None });
+
+impl Lookup {
+    /// The zone already looked up for `key`.
+    fn known(&self, key: (i64, i64)) -> Option<String> {
+        self.answer.as_ref().filter(|(k, _)| *k == key).map(|(_, zone)| zone.clone())
+    }
+
+    /// Whether to send a lookup now: none is on its way.
+    fn begin(&mut self, key: (i64, i64)) -> bool {
+        if self.asking.is_some() {
+            return false;
+        }
+        self.asking = Some(key);
+        true
+    }
+
+    /// The lookup for `key` came back, with `zone` when it is one.
+    fn finish(&mut self, key: (i64, i64), zone: Option<String>) {
+        self.asking = None;
+        if let Some(zone) = zone {
+            self.answer = Some((key, zone));
+        }
+    }
+}
+
+fn lookup() -> std::sync::MutexGuard<'static, Lookup> {
+    LOOKUP.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub(super) struct TimeCard {
     status: Option<Result<TimeStatus, String>>,
     zones: Vec<String>,
@@ -68,9 +108,6 @@ pub(super) struct TimeCard {
     /// The last change's outcome (while one runs, the card shows it
     /// waiting instead: [`changing`]).
     message: Option<(bool, String)>,
-    /// The shared location's time zone looked up here (by coordinates).
-    looked_up: Option<((i64, i64), String)>,
-    looking: bool,
     /// Clock reads in flight: only the newest may show its status.
     reads: Reads,
 }
@@ -190,7 +227,7 @@ fn finish(done: String, result: Result<(), String>, cx: &mut gpui::App) {
 
 impl TimeCard {
     fn new(cx: &mut Context<Self>) -> Self {
-        let mut card = Self { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), message: None, looked_up: None, looking: false, reads: Reads::default() };
+        let mut card = Self { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), message: None, reads: Reads::default() };
         card.refresh(cx);
         card
     }
@@ -274,32 +311,34 @@ impl TimeCard {
         }
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
         let key = coord_key(cfg.location.latitude, cfg.location.longitude);
-        if let Some((k, zone)) = &self.looked_up
-            && *k == key
-        {
-            return zone.clone();
+        if let Some(zone) = lookup().known(key) {
+            return zone;
         }
-        if !self.looking && cfg.weather.enabled && !mandara_services::offline::is_offline() {
-            self.looking = true;
+        if cfg.weather.enabled && !mandara_services::offline::is_offline() && lookup().begin(key) {
             let (lat, lon) = (cfg.location.latitude, cfg.location.longitude);
             let task = cx.background_executor().spawn(async move { mandara_services::weather::timezone_at(lat, lon) });
+            // Lands even if this card is gone by then: the answer is kept
+            // and saved for the shell, and a card shown again reads it.
             cx.spawn(async move |this, cx| {
                 let result = task.await;
-                let _ = this.update(cx, |this, cx| {
-                    this.looking = false;
-                    match result {
-                        Ok(zone) if timedate::is_zone(&zone) => {
-                            this.looked_up = Some((key, zone.clone()));
-                            mandara_ui::state::update_config(cx, move |c| {
-                                if c.location.timezone.is_empty() && coord_key(c.location.latitude, c.location.longitude) == key {
-                                    c.location.timezone = zone;
-                                }
-                            });
-                        }
-                        Ok(_) => {}
-                        Err(e) => tracing::info!("time zone lookup: {e}"),
+                let zone = match result {
+                    Ok(zone) if timedate::is_zone(&zone) => Some(zone),
+                    Ok(_) => None,
+                    Err(e) => {
+                        tracing::info!("time zone lookup: {e}");
+                        None
                     }
-                    cx.notify();
+                };
+                lookup().finish(key, zone.clone());
+                cx.update(|cx| {
+                    if let Some(zone) = zone {
+                        mandara_ui::state::update_config(cx, move |c| {
+                            if c.location.timezone.is_empty() && coord_key(c.location.latitude, c.location.longitude) == key {
+                                c.location.timezone = zone;
+                            }
+                        });
+                    }
+                    let _ = this.update(cx, |_, cx| cx.notify());
                 });
             })
             .detach();
@@ -486,13 +525,33 @@ mod tests {
     /// finish in either order: only the later-started one shows.
     #[test]
     fn only_the_newest_clock_read_shows() {
-        let mut card = TimeCard { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), message: None, looked_up: None, looking: false, reads: Reads::default() };
+        let mut card = TimeCard { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), message: None, reads: Reads::default() };
         let zone = |timezone: &str| TimeStatus { timezone: timezone.into(), ntp: true, can_ntp: true, synced: true };
         let first = card.reads.begin();
         let after_change = card.reads.begin();
         card.read_done(after_change, Ok(zone("Africa/Cairo")));
         card.read_done(first, Ok(zone("Europe/Berlin")));
         assert_eq!(card.status.and_then(Result::ok).map(|s| s.timezone).as_deref(), Some("Africa/Cairo"), "the card's first read finished late");
+    }
+
+    /// A card switched off and back on while a lookup is on its way sends
+    /// no second one, and reads the answer when it lands.
+    #[test]
+    fn a_recreated_card_waits_for_the_lookup_on_its_way() {
+        let mut lookup = Lookup { asking: None, answer: None };
+        let cairo = coord_key(30.04, 31.24);
+        assert!(lookup.begin(cairo), "the first card asks");
+        assert!(!lookup.begin(cairo), "the card shown again doesn't");
+        assert!(!lookup.begin(coord_key(52.52, 13.40)), "one at a time");
+        assert_eq!(lookup.known(cairo), None);
+        lookup.finish(cairo, Some("Africa/Cairo".into()));
+        assert_eq!(lookup.known(cairo).as_deref(), Some("Africa/Cairo"));
+        assert_eq!(lookup.known(coord_key(52.52, 13.40)), None, "another place");
+        // A failed lookup may be tried again; the answer stays.
+        assert!(lookup.begin(cairo));
+        lookup.finish(cairo, None);
+        assert_eq!(lookup.known(cairo).as_deref(), Some("Africa/Cairo"));
+        assert!(lookup.begin(cairo));
     }
 
     #[test]

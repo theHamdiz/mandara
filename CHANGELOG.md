@@ -211,7 +211,9 @@ can switch off in Studio → Plugins without losing a setting.
   isn't shown; the card reads the clock afresh). Switched off, its
   settings offer it instead of an empty list, and its details say it
   sets the system clock (asking for your password) and looks up your
-  location's time zone online. Mandara now has 99 built-in plugins. (#335)
+  location's time zone online, once: switched off and back on while that
+  lookup is on its way, the card waits for its answer instead of asking
+  again. Mandara now has 99 built-in plugins. (#335)
 
 
 ### Improved
