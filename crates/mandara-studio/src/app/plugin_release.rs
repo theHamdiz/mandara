@@ -36,7 +36,7 @@ const _: () = assert!(RELEASES.len() <= u32::BITS as usize, "one bit per entry")
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Seen {
     on: u32,
-    offs: [u32; RELEASES.len()],
+    offs: [u64; RELEASES.len()],
 }
 
 impl Seen {

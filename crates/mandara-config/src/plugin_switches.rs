@@ -1,67 +1,90 @@
-//! Counts every switch-off, so a process that reads the config later still
+//! Marks every switch-off, so a process that reads the config later still
 //! sees one it missed.
 //!
 //! Studio runs apart from the shell and learns of a switch made from the
 //! terminal (`mandara msg plugins disable …`) only when it next reads the
 //! config. A plugin switched off and straight back on before that read
-//! looks on both times; its count in `plugins.switch_offs` has still moved,
+//! looks on both times; its mark in `plugins.switch_offs` has still moved,
 //! so Studio lets go of the page state the switch-off was meant to end.
 //!
-//! The count is kept by [`crate::ConfigStore::update`], the one place every
+//! The mark is kept by [`crate::ConfigStore::update`], the one place every
 //! edit goes through (the plugin lifecycle, Studio's own edits and the
 //! edits it forwards to the shell), so whoever switches a plugin off never
-//! has to remember it. Counts only grow, one small integer per plugin ever
+//! has to remember it. Marks only grow, one small integer per plugin ever
 //! switched off.
+//!
+//! A mark is the time of the switch-off, in microseconds since the Unix
+//! epoch (or one more than the mark before, if that is later), not a
+//! running count: two programs that switch the same plugin off and on
+//! without seeing each other's edit still leave different marks, the later
+//! one higher, so whoever saw the first sees the second. An edit that
+//! carries a mark (Studio's, forwarded to the shell) keeps it, so the same
+//! switch-off is never marked twice.
 
 use crate::PluginsConfig;
+
+/// The highest mark: TOML integers are signed, so a mark never passes
+/// `i64::MAX`, and one that reaches it stays there.
+const FULL: u64 = i64::MAX as u64;
 
 fn off(plugins: &PluginsConfig, id: &str) -> bool {
     plugins.disabled.iter().any(|d| d == id) || plugins.is_removed(id)
 }
 
-/// Brings `after`'s counts forward from `before`: an edit never lowers one
+/// Microseconds since the Unix epoch (0 before it).
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_micros()).unwrap_or(FULL))
+}
+
+/// Brings `after`'s marks forward from `before`: an edit never lowers one
 /// (a stale or replayed edit can't hide a switch-off), and each plugin that
-/// `after` lists as off and `before` didn't counts one more switch-off. An
-/// edit that already counted it (Studio's, forwarded to the shell) isn't
-/// counted twice.
+/// `after` lists as off and `before` didn't gets a new, higher mark. An
+/// edit that already marked it (Studio's, forwarded to the shell) keeps
+/// its mark instead of getting another.
 pub(crate) fn reconcile(before: &PluginsConfig, after: &mut PluginsConfig) {
+    reconcile_at(before, after, now);
+}
+
+/// [`reconcile`], reading the time from `clock` (only for a switch-off).
+fn reconcile_at(before: &PluginsConfig, after: &mut PluginsConfig, clock: impl Fn() -> u64) {
     // Most edits (a slider, a colour) touch none of this: no work, no
     // allocation.
     if before.disabled == after.disabled && before.removed == after.removed && before.switch_offs == after.switch_offs {
         return;
     }
-    for (id, &count) in &before.switch_offs {
-        raise(after, id, count);
+    for (id, &mark) in &before.switch_offs {
+        raise(after, id, mark);
     }
     for i in 0..after.disabled.len() + after.removed.len() {
         let id = if i < after.disabled.len() { &after.disabled[i] } else { &after.removed[i - after.disabled.len()] };
-        if off(before, id) {
+        let then = before.switch_offs(id);
+        if off(before, id) || after.switch_offs(id) > then {
             continue;
         }
-        let (id, at_least) = (id.clone(), before.switch_offs(id).saturating_add(1));
-        raise(after, &id, at_least);
+        let (id, mark) = (id.clone(), then.saturating_add(1).max(clock()).min(FULL));
+        raise(after, &id, mark);
     }
 }
 
-/// Raises `merged`'s counts to at least `disk`'s: local edits replayed onto
-/// a newer file (a reload, or a save or read finishing) can't lower a count
+/// Raises `merged`'s marks to at least `disk`'s: local edits replayed onto
+/// a newer file (a reload, or a save or read finishing) can't lower a mark
 /// another writer raised meanwhile, so a reader still sees its switch-off.
-/// Nothing is copied unless a count is raised.
+/// Nothing is copied unless a mark is raised.
 pub(crate) fn keep_greater(disk: &PluginsConfig, merged: &mut std::sync::Arc<crate::ShellConfig>) {
-    if disk.switch_offs.iter().any(|(id, &count)| merged.plugins.switch_offs(id) < count) {
+    if disk.switch_offs.iter().any(|(id, &mark)| merged.plugins.switch_offs(id) < mark) {
         let plugins = &mut std::sync::Arc::make_mut(merged).plugins;
-        for (id, &count) in &disk.switch_offs {
-            raise(plugins, id, count);
+        for (id, &mark) in &disk.switch_offs {
+            raise(plugins, id, mark);
         }
     }
 }
 
-/// Raises `id`'s count in `after` to at least `count`.
-fn raise(after: &mut PluginsConfig, id: &str, count: u32) {
+/// Raises `id`'s mark in `after` to at least `mark`.
+fn raise(after: &mut PluginsConfig, id: &str, mark: u64) {
     match after.switch_offs.get_mut(id) {
-        Some(next) => *next = (*next).max(count),
+        Some(next) => *next = (*next).max(mark),
         None => {
-            after.switch_offs.insert(id.to_owned(), count);
+            after.switch_offs.insert(id.to_owned(), mark);
         }
     }
 }
@@ -70,11 +93,49 @@ fn raise(after: &mut PluginsConfig, id: &str, count: u32) {
 mod tests {
     use super::*;
 
+    /// An edit at time 0: each switch-off marks one more than the last,
+    /// like a count.
     fn edit(before: &PluginsConfig, f: impl FnOnce(&mut PluginsConfig)) -> PluginsConfig {
+        edit_at(before, 0, f)
+    }
+
+    fn edit_at(before: &PluginsConfig, time: u64, f: impl FnOnce(&mut PluginsConfig)) -> PluginsConfig {
         let mut after = before.clone();
         f(&mut after);
-        reconcile(before, &mut after);
+        reconcile_at(before, &mut after, || time);
         after
+    }
+
+    /// Off and straight back on at `time`.
+    fn cycle_at(before: &PluginsConfig, id: &str, time: u64) -> PluginsConfig {
+        let off = edit_at(before, time, |p| p.disabled.push(id.into()));
+        edit_at(&off, time, |p| p.disabled.retain(|d| d != id))
+    }
+
+    /// Two programs switch the same plugin off and on from the same mark,
+    /// neither seeing the other's edit: their marks differ, and the merge
+    /// keeps the later, so whoever saw the earlier sees the later.
+    #[test]
+    fn switch_offs_two_programs_make_unseen_by_each_other_stay_apart() {
+        let base = edit(&PluginsConfig::default(), |p| p.enabled.push("weather".into()));
+        let studio = cycle_at(&cycle_at(&base, "performance", 150), "maintenance", 100);
+        let shell = cycle_at(&cycle_at(&base, "performance", 50), "maintenance", 200);
+        assert_ne!(studio.switch_offs("maintenance"), shell.switch_offs("maintenance"), "no count shared by two switch-offs");
+        // Studio reads the shell's file: the mark moves past the one it
+        // saw, and Studio's own later mark stays.
+        let mut merged = std::sync::Arc::new(crate::ShellConfig::default());
+        std::sync::Arc::make_mut(&mut merged).plugins = studio.clone();
+        keep_greater(&shell, &mut merged);
+        assert!(merged.plugins.switch_offs("maintenance") > studio.switch_offs("maintenance"));
+        assert_eq!(merged.plugins.switch_offs("performance"), 150);
+        // A shell that hadn't switched it takes Studio's forwarded edits
+        // later: the same switch-off keeps Studio's mark.
+        let off = edit_at(&base, 100, |p| p.disabled.push("maintenance".into()));
+        let taken = edit_at(&base, 300, |p| *p = off.clone());
+        assert_eq!(taken.switch_offs("maintenance"), 100, "marked once");
+        assert_eq!(edit_at(&taken, 400, |p| *p = studio.clone()).switch_offs("maintenance"), 100);
+        // A clock behind the last mark still moves it on.
+        assert_eq!(cycle_at(&shell, "maintenance", 5).switch_offs("maintenance"), 201);
     }
 
     #[test]
@@ -105,8 +166,8 @@ mod tests {
         let on = PluginsConfig::default();
         // Studio counted its own switch-off; the shell applying the same
         // edit keeps that count instead of adding another.
-        let studio = edit(&on, |p| p.disabled.push("performance".into()));
-        assert_eq!(edit(&on, |p| *p = studio.clone()).switch_offs("performance"), 1);
+        let studio = edit_at(&on, 100, |p| p.disabled.push("performance".into()));
+        assert_eq!(edit_at(&on, 200, |p| *p = studio.clone()).switch_offs("performance"), 100);
         // An edit built from an older snapshot can't lower a count.
         let mut shell = studio.clone();
         shell.switch_offs.insert("performance".into(), 7);
@@ -136,8 +197,9 @@ mod tests {
         let text = toml::to_string(&off).unwrap();
         assert_eq!(toml::from_str::<PluginsConfig>(&text).unwrap().switch_offs("clock"), 1);
         let mut full = off.clone();
-        full.switch_offs.insert("clock".into(), u32::MAX);
+        full.switch_offs.insert("clock".into(), FULL);
         let back = edit(&full, |p| p.disabled.clear());
-        assert_eq!(edit(&back, |p| p.disabled.push("clock".into())).switch_offs("clock"), u32::MAX, "a full count stays full, never wraps");
+        assert_eq!(edit(&back, |p| p.disabled.push("clock".into())).switch_offs("clock"), FULL, "a full mark stays full, never wraps");
+        assert_eq!(cycle_at(&back, "clock", u64::MAX).switch_offs("clock"), FULL, "a mark TOML can always write");
     }
 }

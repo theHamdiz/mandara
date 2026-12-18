@@ -1103,12 +1103,14 @@ pub struct PluginsConfig {
     /// shell checks every request against this table when it arrives.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub grants: BTreeMap<String, PluginGrant>,
-    /// How many times each plugin was switched off or removed, kept by
-    /// [`crate::ConfigStore::update`] (`plugin_switches`). Studio compares
-    /// it to notice a switch-off it never saw, such as off and straight
-    /// back on from the terminal. Machine-local, like the switches.
+    /// A mark of each plugin's latest switch-off or removal that only grows
+    /// (its time, in microseconds), kept by [`crate::ConfigStore::update`]
+    /// (`plugin_switches`). Studio compares it to notice a switch-off it
+    /// never saw, such as off and straight back on from the terminal, even
+    /// one made while it switched the same plugin itself. Machine-local,
+    /// like the switches.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub switch_offs: BTreeMap<String, u32>,
+    pub switch_offs: BTreeMap<String, u64>,
 }
 
 /// The person's grants for one third-party plugin.
@@ -1208,9 +1210,9 @@ impl Default for PluginsConfig {
 }
 
 impl PluginsConfig {
-    /// How many times plugin `id` was switched off or removed (see
-    /// [`PluginsConfig::switch_offs`]).
-    pub fn switch_offs(&self, id: &str) -> u32 {
+    /// The mark of plugin `id`'s latest switch-off or removal, 0 if none
+    /// (see [`PluginsConfig::switch_offs`]).
+    pub fn switch_offs(&self, id: &str) -> u64 {
         self.switch_offs.get(id).copied().unwrap_or(0)
     }
 
