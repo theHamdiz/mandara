@@ -318,7 +318,7 @@ impl StudioView {
     /// Opens the page scrolled to `part` (one of [`PARTS`]).
     pub fn show_power_part(&mut self, part: &str, cx: &mut Context<Self>) {
         if let Some(part) = PARTS.iter().copied().find(|p| *p == part) {
-            self.section = Section::Power;
+            self.set_section(Section::Power);
             st(cx).pending_scroll = Some((part, 0));
             cx.notify();
         }

@@ -155,6 +155,10 @@ pub struct ShellConfig {
     pub desktop: crate::desktop_widgets::DesktopConfig,
 }
 
+/// The weather plugin's id: placed in a bar or the sidebar, it shows the
+/// forecast ([`ShellConfig::shows_weather`]).
+pub const WEATHER_PLUGIN: &str = "weather";
+
 impl ShellConfig {
     /// `true` when the sidebar sits on the right edge (and the session dock
     /// therefore on the left).
@@ -211,13 +215,33 @@ impl ShellConfig {
         if cursor_off {
             c.input.cursor = crate::input::CursorInput::default();
         }
-        if self.compositor.look.gaps_follow_bar {
-            let gap = self.bar().side_gap.max(0.0).round() as u32;
+        if let Some(gap) = self.followed_gap() {
             c.look.gaps_outer = Some(gap);
             c.look.gaps_inner = Some(gap);
         }
         c.disable_builtin_hot_corners |= hot_corners;
         std::borrow::Cow::Owned(c)
+    }
+
+    /// The window gap the primary bar's side spacing sets while
+    /// Compositor → Gaps follow the bar is on (`None` while it is off).
+    pub fn followed_gap(&self) -> Option<u32> {
+        self.compositor
+            .look
+            .gaps_follow_bar
+            .then(|| self.bar().side_gap.max(0.0).round() as u32)
+    }
+
+    /// Whether the weather is shown somewhere (the weather plugin in a bar
+    /// or the sidebar, the depth clock's date line with weather, or a
+    /// desktop widget that shows it): with weather on, that starts the
+    /// forecast requests for your location.
+    pub fn shows_weather(&self) -> bool {
+        let placed = |list: &[String]| list.iter().any(|p| p == WEATHER_PLUGIN);
+        self.bars.in_order().any(|(_, bar)| placed(&bar.left) || placed(&bar.center) || placed(&bar.right))
+            || self.sidebar.tabs.iter().any(|tab| placed(&tab.cards))
+            || (self.wallpaper.desktop_clock && self.wallpaper.show_date && self.wallpaper.show_weather)
+            || self.desktop.widgets.painted().any(|w| w.kind.uses_weather())
     }
 
     /// Whether the opt-in cursor themes plugin is on (its cursor settings

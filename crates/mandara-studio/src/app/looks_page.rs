@@ -69,6 +69,8 @@ const THUMB_BAR_PX: f32 = 7.0;
 const THUMB_HAIRLINE_PX: f32 = 4.0;
 const THUMB_SIDE_PX: f32 = 8.0;
 const THUMB_FRAME_PX: f32 = 2.0;
+/// The fine outline of a floating pier bar.
+const THUMB_PIER_EDGE_PX: f32 = 0.5;
 const THUMB_PILL_W_PX: [f32; 3] = [30.0, 22.0, 34.0];
 const THUMB_MICRO_W_PX: f32 = 36.0;
 const THUMB_CLOCK_PX: f32 = 20.0;
@@ -208,6 +210,9 @@ fn blurb(look: &LookDef) -> String {
         ),
         "zen" => tk(
             "Nothing in the way: one tiny pill that hides until you touch the top edge, hot corners and a word clock.",
+        ),
+        "antoniadis-garden" => tk(
+            "An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and slow, drifting motion.",
         ),
         _ => look.blurb,
     };
@@ -516,6 +521,15 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
                     .rounded_full()
                     .bg(bar_fill),
             ),
+        // A pier: the edge bar floating clear of the edge and both ends.
+        (_, BarLayout::MinimalEdge) if look.floating_bar() => edge(div().absolute(), THUMB_FRAME_PX * 2.0)
+            .left(px(THUMB_INSET_PX))
+            .right(px(THUMB_INSET_PX))
+            .h(px(THUMB_BAR_PX))
+            .rounded(px(THUMB_BAR_PX / 2.0))
+            .bg(bar_fill)
+            .border(px(THUMB_PIER_EDGE_PX))
+            .border_color(lp.on_surface.with_alpha(ALPHA_30).hsla()),
         (_, BarLayout::MinimalEdge) => edge(div().absolute(), 0.0)
             .left_0()
             .right_0()

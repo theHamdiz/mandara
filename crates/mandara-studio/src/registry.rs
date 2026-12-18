@@ -875,26 +875,56 @@ const DEPTH_SPLIT_STEP: f64 = 0.05;
 /// Every registered setting, built once (the table is static data).
 pub fn settings() -> &'static [Setting] {
     static ALL: OnceLock<Vec<Setting>> = OnceLock::new();
-    ALL.get_or_init(|| {
-        let mut all = build();
-        all.extend(surface_settings::entries());
-        all.extend(desktop_settings::entries());
-        all.extend(context_menu_settings::entries());
-        all.extend(motion_settings::entries());
-        all.extend(alert_settings::entries());
-        all.extend(system_settings::entries());
-        all.extend(workflow_settings::entries());
-        all.extend(recorder_settings::entries());
-        all.extend(tuning_settings::entries());
-        all.extend(bar_display_settings::entries());
-        all.extend(grain_settings::entries());
-        all.extend(integration_settings::entries());
-        all.extend(storage_settings::entries());
-        all.extend(local_ai_settings::entries());
-        all.extend(side_bar_settings::entries());
-        all.extend(studio_settings::entries(&all));
-        all
-    })
+    ALL.get_or_init(build_all)
+}
+
+/// The numbers Studio lets the setting at `path` take (`/bar/height` for
+/// every bar): its slider's or number field's range, or its choice's
+/// values. A plugin's `settings:` change stays inside it. Built once from
+/// the table without keeping the table itself (the shell asks this, and
+/// only needs the rules).
+pub fn number_range(path: &str) -> Option<&'static mandara_plugins::settings_scope::NumberRule> {
+    use mandara_plugins::settings_scope::NumberRule;
+    static RULES: OnceLock<std::collections::HashMap<&'static str, NumberRule>> = OnceLock::new();
+    RULES
+        .get_or_init(|| {
+            let listed = build_all().into_iter().filter_map(|s| {
+                let rule = match s.control {
+                    Control::Slider { min, max, .. } | Control::OptionalSlider { min, max, .. } | Control::Number { min, max } => NumberRule::Range(min, max),
+                    // A choice of numbers (text weights): exactly those.
+                    Control::Choice(choices) => NumberRule::OneOf(choices.iter().map(|(v, _)| v.parse::<f64>().ok()).collect::<Option<Box<[f64]>>>()?),
+                    _ => return None,
+                };
+                Some((s.path, rule))
+            });
+            listed.chain(UNLISTED_NUMBERS.iter().map(|(path, min, max)| (*path, NumberRule::Range(*min, *max)))).collect()
+        })
+        .get(path)
+}
+
+/// Numbers Studio sets without a slider (the desktop clock is dragged into
+/// place on the desktop), with the bounds the shell draws them within.
+const UNLISTED_NUMBERS: &[(&str, f64, f64)] = &[("/wallpaper/clock_x", 0.0, 1.0), ("/wallpaper/clock_y", 0.0, 1.0), ("/wallpaper/clock_scale", 0.3, 3.0)];
+
+fn build_all() -> Vec<Setting> {
+    let mut all = build();
+    all.extend(surface_settings::entries());
+    all.extend(desktop_settings::entries());
+    all.extend(context_menu_settings::entries());
+    all.extend(motion_settings::entries());
+    all.extend(alert_settings::entries());
+    all.extend(system_settings::entries());
+    all.extend(workflow_settings::entries());
+    all.extend(recorder_settings::entries());
+    all.extend(tuning_settings::entries());
+    all.extend(bar_display_settings::entries());
+    all.extend(grain_settings::entries());
+    all.extend(integration_settings::entries());
+    all.extend(storage_settings::entries());
+    all.extend(local_ai_settings::entries());
+    all.extend(side_bar_settings::entries());
+    all.extend(studio_settings::entries(&all));
+    all
 }
 
 /// The settings of one section, in registry order.
@@ -5283,5 +5313,53 @@ mod layout {
             std::mem::size_of::<super::Setting>()
         );
         assert_eq!(std::mem::size_of::<super::Section>(), 1);
+    }
+}
+
+#[cfg(test)]
+mod plugin_numbers {
+    use mandara_plugins::settings_scope::{self, NumberRule};
+    use serde_json::Value;
+
+    /// Every number a plugin's `settings:` permission can reach has the
+    /// range Studio offers for it (so a plugin can never set what Studio
+    /// couldn't), and the default sits inside it.
+    #[test]
+    fn every_number_plugins_can_reach_has_studios_range() {
+        let mut leaves = Vec::new();
+        walk(&serde_json::to_value(mandara_config::ShellConfig::default()).unwrap(), String::new(), &mut leaves);
+        let mut missing = Vec::new();
+        let mut reachable = 0;
+        for (pointer, n) in leaves {
+            if settings_scope::unreachable(&pointer).is_some() {
+                continue;
+            }
+            reachable += 1;
+            let path = settings_scope::registry_path(&pointer);
+            match super::number_range(&path) {
+                Some(NumberRule::Range(min, max)) => assert!((min - 1e-6..=max + 1e-6).contains(&n), "{pointer} = {n} is outside {min}..={max}"),
+                Some(NumberRule::OneOf(values)) => assert!(values.contains(&n), "{pointer} = {n} isn't one of {values:?}"),
+                None => missing.push(pointer),
+            }
+        }
+        assert!(reachable > 100, "the walk reaches the allowed numbers ({reachable})");
+        assert!(missing.is_empty(), "numbers plugins can reach without a Studio range: {missing:#?}");
+        let height = super::settings().iter().find(|s| s.path == "/bar/height").and_then(|s| match s.control { super::Control::Slider { min, max, .. } => Some(NumberRule::Range(min, max)), _ => None });
+        assert_eq!(super::number_range("/bar/height"), height.as_ref());
+        assert_eq!(super::number_range("/typography/weight"), Some(&NumberRule::OneOf([300.0, 400.0, 500.0, 600.0].into())));
+        // Through the shell's own check: out of range is refused, inside lands.
+        let mut cfg = mandara_config::ShellConfig::default();
+        assert!(settings_scope::write_with(&mut cfg, "/bar/height", serde_json::json!(10_000.0), &super::number_range).is_err());
+        assert!(settings_scope::write_with(&mut cfg, "/notifications/opacity", serde_json::json!(0.0), &super::number_range).is_err(), "notifications stay visible");
+        settings_scope::write_with(&mut cfg, "/notifications/opacity", serde_json::json!(0.5), &super::number_range).unwrap();
+    }
+
+    fn walk(value: &Value, at: String, out: &mut Vec<(String, f64)>) {
+        match value {
+            Value::Object(map) => map.iter().for_each(|(k, v)| walk(v, format!("{at}/{k}"), out)),
+            Value::Array(list) => list.iter().enumerate().for_each(|(i, v)| walk(v, format!("{at}/{i}"), out)),
+            Value::Number(n) => out.push((at, n.as_f64().unwrap_or(f64::NAN))),
+            _ => {}
+        }
     }
 }
