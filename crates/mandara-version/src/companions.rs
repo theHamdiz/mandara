@@ -354,12 +354,33 @@ pub const COMPANION_SUBCOMMAND: &str = "companion";
 
 /// `s` as one POSIX shell word, so a path with spaces (or quotes) pasted
 /// into a terminal stays one argument: single-quoted when it needs any
-/// quoting.
-pub fn shell_word(s: &str) -> String {
-    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+=:,@%".contains(c)) {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
+/// quoting. One that isn't UTF-8 is written byte for byte as `$'…'`, each
+/// byte that isn't printable ASCII as `\xNN`, so it still names the very
+/// file (a lossy conversion would name another).
+pub fn shell_word(s: impl AsRef<std::ffi::OsStr>) -> String {
+    use std::fmt::Write as _;
+    use std::os::unix::ffi::OsStrExt as _;
+    let bytes = s.as_ref().as_bytes();
+    match std::str::from_utf8(bytes) {
+        Ok(s) if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+=:,@%".contains(c)) => s.to_string(),
+        Ok(s) => format!("'{}'", s.replace('\'', "'\\''")),
+        Err(_) => {
+            let mut word = String::from("$'");
+            for &b in bytes {
+                match b {
+                    b'\\' | b'\'' => {
+                        word.push('\\');
+                        word.push(char::from(b));
+                    }
+                    0x20..=0x7e => word.push(char::from(b)),
+                    _ => {
+                        let _ = write!(word, "\\x{b:02x}");
+                    }
+                }
+            }
+            word.push('\'');
+            word
+        }
     }
 }
 
@@ -368,7 +389,7 @@ pub fn shell_word(s: &str) -> String {
 /// would reach whichever Mandara comes first on `PATH`, and companions are
 /// installed beside the shell that runs the command.
 pub fn install_command(shell_exe: &Path, id: &str) -> String {
-    format!("{} {COMPANION_SUBCOMMAND} install {id}", shell_word(&shell_exe.to_string_lossy()))
+    format!("{} {COMPANION_SUBCOMMAND} install {id}", shell_word(shell_exe))
 }
 
 /// A path's bytes as lowercase hex, so every path (newlines and all) fits
@@ -423,6 +444,10 @@ mod tests {
         assert_eq!(install_command(Path::new("/home/a b/bin/mandara"), "agent"), "'/home/a b/bin/mandara' companion install agent");
         assert_eq!(install_command(Path::new("/it's/mandara"), "agent"), "'/it'\\''s/mandara' companion install agent");
         assert_eq!(shell_word(""), "''");
+        // Not UTF-8: every byte kept, escaped where it isn't printable.
+        use std::os::unix::ffi::OsStrExt as _;
+        let odd = std::ffi::OsStr::from_bytes(b"/opt/caf\xe9 it's\\/mandara");
+        assert_eq!(install_command(Path::new(odd), "agent"), r"$'/opt/caf\xe9 it\'s\\/mandara' companion install agent");
     }
 
     #[test]

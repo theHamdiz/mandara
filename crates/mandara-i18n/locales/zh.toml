@@ -11786,3 +11786,4 @@
 "{binary} · local build beside {path}" = "{binary} · {path} 旁的本地构建"
 "{binary} · {file} · SHA-256 verified" = "{binary} · {file} · SHA-256 已校验"
 "{file} has no {binary}" = "{file} 中没有 {binary}"
+"{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)" = "{path} 没有报告其版本，因此未安装任何内容 — 请运行: (cd {checkout} && cargo xtask build --no-readme)"

@@ -114,7 +114,11 @@ overview settings in Studio now change the overview you open.
   an install or update in progress before it quits Mandara, a dry run
   quits nothing, and Mandara is never removed while something else is
   writing it. Installing from source installs exactly the build whose
-  version it checked, even if another build finishes meanwhile. (#320)
+  version it checked, even if another build finishes meanwhile, also on
+  systems whose temporary folder can't run programs, and a build that
+  doesn't say its version stops the install instead of going in without
+  one. A Mandara folder whose name isn't valid text is still named
+  exactly in those commands. (#320)
 
 ### Fixed
 
