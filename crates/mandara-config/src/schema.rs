@@ -26,6 +26,8 @@ pub mod defaults {
     pub const THEME_TRANSITION_MS: u64 = 450;
     /// Light / dark travels between the shell and the desktop.
     pub const THEME_SYNC_SYSTEM: bool = true;
+    /// The palette is written for apps that draw their own controls.
+    pub const THEME_DESKTOP_COLORS: bool = true;
     /// Bar geometry, logical px: height (slim, ~30 px), gaps to the screen
     /// edge and sides, pill corner radius, the flare joining a panel to the
     /// bar, and panel corner radius.
@@ -1130,6 +1132,14 @@ pub struct PluginsConfig {
     /// shell checks every request against this table when it arrives.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub grants: BTreeMap<String, PluginGrant>,
+    /// A mark of each plugin's latest switch-off or removal that only grows
+    /// (its time, in microseconds), kept by [`crate::ConfigStore::update`]
+    /// (`plugin_switches`). Studio compares it to notice a switch-off it
+    /// never saw, such as off and straight back on from the terminal, even
+    /// one made while it switched the same plugin itself. Machine-local,
+    /// like the switches.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub switch_offs: BTreeMap<String, u64>,
 }
 
 /// The person's grants for one third-party plugin.
@@ -1223,11 +1233,18 @@ impl Default for PluginsConfig {
             removed_places: BTreeMap::new(),
             settings: BTreeMap::new(),
             grants: BTreeMap::new(),
+            switch_offs: BTreeMap::new(),
         }
     }
 }
 
 impl PluginsConfig {
+    /// The mark of plugin `id`'s latest switch-off or removal, 0 if none
+    /// (see [`PluginsConfig::switch_offs`]).
+    pub fn switch_offs(&self, id: &str) -> u64 {
+        self.switch_offs.get(id).copied().unwrap_or(0)
+    }
+
     /// Whether the opt-in plugin `id` is switched on: listed as enabled and
     /// neither disabled nor removed. Only meaningful for plugins that ship
     /// switched off (for the rest, ask the plugin registry), and usable
@@ -1330,6 +1347,10 @@ pub struct ThemeConfig {
     /// own light or dark variant), and a change made outside the shell is
     /// followed by the shell.
     pub sync_system: bool,
+    /// Write the palette to `$XDG_RUNTIME_DIR/desktop-colors.toml` for apps
+    /// that draw their own controls (the desktop-colors format, version 1).
+    /// Only the shell writes it; switched off, the file is removed.
+    pub desktop_colors: bool,
 }
 
 impl Default for ThemeConfig {
@@ -1344,6 +1365,7 @@ impl Default for ThemeConfig {
             light_at: "07:00".into(),
             dark_at: "19:00".into(),
             sync_system: defaults::THEME_SYNC_SYSTEM,
+            desktop_colors: defaults::THEME_DESKTOP_COLORS,
         }
     }
 }
@@ -2849,5 +2871,25 @@ mod bar_gap_click_tests {
         cfg.bar_mut().click_through = false;
         cfg.bar_mut().right_click = BarRightClick::DesktopMenu;
         assert!(!cfg.bar_gaps_open_menu());
+    }
+}
+
+#[cfg(test)]
+mod desktop_colors_tests {
+    use super::*;
+
+    /// #397: on by default, also for a config written before the switch
+    /// existed, and an explicit `false` survives a save.
+    #[test]
+    fn desktop_colors_are_on_by_default_and_old_configs_keep_working() {
+        assert!(ShellConfig::default().theme.desktop_colors);
+        let old: ShellConfig = toml::from_str("[theme]\nmode = \"light\"\nsync_system = false\n").unwrap();
+        assert!(old.theme.desktop_colors && !old.theme.sync_system);
+        let none: ShellConfig = toml::from_str("").unwrap();
+        assert!(none.theme.desktop_colors);
+        let off: ShellConfig = toml::from_str("[theme]\ndesktop_colors = false\n").unwrap();
+        assert!(!off.theme.desktop_colors);
+        let saved: ShellConfig = toml::from_str(&toml::to_string(&off).unwrap()).unwrap();
+        assert!(!saved.theme.desktop_colors);
     }
 }

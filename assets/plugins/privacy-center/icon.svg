@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Privacy center</title>
+  <defs>
+    <linearGradient id="tile" x1="64" y1="40" x2="448" y2="496" gradientUnits="userSpaceOnUse"><stop stop-color="#34363A"/><stop offset="1" stop-color="#15191D"/></linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(98 48) rotate(45) scale(440 354)" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rim" x1="76" y1="28" x2="446" y2="482" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".72"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".24"/></linearGradient>
+    <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
+  <g clip-path="url(#tile-clip)"><path d="M-28 324C126 476 349 518 544 274v238H-28z" fill="#FFFFFF" opacity=".045"/></g>
+  <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
+  <path d="M256 91l119 44v105c0 76-43 137-119 184-76-47-119-108-119-184V135z" fill="#FFF2D5" fill-opacity=".08" stroke="#FFF2D5" stroke-width="23" stroke-linejoin="round"/>
+  <rect x="174" y="220" width="164" height="76" rx="38" fill="#FFF2D5" fill-opacity=".10" stroke="#FFF2D5" stroke-width="21"/>
+  <circle cx="215" cy="258" r="23" fill="#FFD58A"/>
+  <path d="M354 258h15m14 0h19" stroke="#FFD58A" stroke-width="12" stroke-linecap="round"/>
+</svg>

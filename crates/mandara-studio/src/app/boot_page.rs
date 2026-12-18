@@ -939,6 +939,9 @@ impl StudioView {
         };
         let image = self.boot_image(&det, sub, p, cx);
         let dialog = self.boot_dialog(p, window, cx);
+        if dialog.is_some() {
+            self.page_dialog = Some(self.page_dialog_scope.clone());
+        }
         div().row().flex_col().gap(px(PAGE_SECTION_GAP_PX)).child(head).children(first).child(status).child(tabs).child(image).child(body).children(last).children(dialog).into_any_element()
     }
 
@@ -1729,6 +1732,7 @@ impl StudioView {
                 anchored().position(point(px(0.0), px(0.0))).child(
                     div()
                         .id("boot-dialog-scrim")
+                        .track_focus(&self.page_dialog_scope)
                         .occlude()
                         .w(viewport.width)
                         .h(viewport.height)

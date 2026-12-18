@@ -148,8 +148,16 @@ pub struct NotificationsConfig {
     pub keep_dismissed: bool,
     /// Critical notifications still pop up while do not disturb is on.
     pub dnd_allow_critical: bool,
-    /// Do not disturb while the screen is being shared or recorded.
+    /// Do not disturb while the screen is being shared or recorded, as far
+    /// as the shell knows: Mandara's recorder, and screen-cast portal
+    /// shares while the portal is watched (Privacy center, Presentation
+    /// mode, or `dnd_watch_screen_share`).
     pub dnd_screen_share: bool,
+    /// Notifications watch the screen-cast portal themselves, so any share
+    /// turns do not disturb on (with `dnd_screen_share`). Opt-in: builds
+    /// before it never write it, so no older default, profile or salvaged
+    /// file can start the watch.
+    pub dnd_watch_screen_share: bool,
     /// Do not disturb while the focused window is fullscreen.
     pub dnd_fullscreen: bool,
     /// Do not disturb every day between `quiet_from` and `quiet_to`.
@@ -194,6 +202,7 @@ impl Default for NotificationsConfig {
             keep_dismissed: false,
             dnd_allow_critical: true,
             dnd_screen_share: true,
+            dnd_watch_screen_share: false,
             dnd_fullscreen: false,
             quiet_hours: false,
             quiet_from: defaults::QUIET_FROM.into(),

@@ -77,6 +77,7 @@ mod diagnostics_page;
 mod display_control;
 mod displays_page;
 mod dock_page;
+mod equalizer_card;
 mod form;
 mod frame_meter;
 pub(crate) mod grid;
@@ -84,6 +85,7 @@ mod grouped;
 mod icons_page;
 mod input_page;
 mod keybind_conflicts;
+mod keyboard;
 mod launcher_data;
 mod launcher_page;
 mod launcher_placement;
@@ -101,6 +103,7 @@ mod plugin_gate;
 mod plugin_grants;
 pub mod plugin_modal;
 mod plugin_offer;
+mod plugin_release;
 pub mod plugins_local;
 pub(crate) mod power_page;
 mod profiles_page;
@@ -167,6 +170,9 @@ pub struct StudioView {
     fields: HashMap<&'static str, Entity<TextField>>,
     error: Option<String>,
     perf: Entity<PerfMonitor>,
+    /// Which plugin pages were on at the last config change, to let go of
+    /// their state when one goes off (`plugin_release`).
+    plugins_seen: plugin_release::Seen,
     icon_search: Entity<TextField>,
     icon_query: String,
     icon_path: Entity<TextField>,
@@ -206,6 +212,11 @@ pub struct StudioView {
     maint: maint_page::Maint,
     depth_model: depth_model_row::DepthModelRow,
     recorder_row: recorder_row::RecorderRow,
+    /// Whether the running shell knows Privacy center (Studio → Privacy).
+    privacy_shell: notifications_page::ShellPlugin,
+    /// Whether it knows Window switcher (Studio → Window Switcher).
+    switcher_shell: notifications_page::ShellPlugin,
+    motion_shell: notifications_page::ShellPlugin,
     /// About → Mandara updates, and marketplace plugin updates.
     updates: updates_card::Updates,
     about_links: about_links::Links,
@@ -235,6 +246,27 @@ pub struct StudioView {
     /// Sidebar: keyboard focus, scroller, and the remembered collapsed
     /// groups (`crate::ui_state`).
     nav_focus: gpui::FocusHandle,
+    /// Holds keyboard focus while no control does (a fresh window, a field
+    /// left with Escape), so Tab and Studio's shortcuts still arrive.
+    root_focus: gpui::FocusHandle,
+    /// Frames left to find the control Tab reached and scroll it into view
+    /// ([`Self::reveal_focused`]).
+    reveal_focus: u8,
+    /// A dialog is over the page (set each render): Tab stays out of the
+    /// page under it.
+    overlay_open: bool,
+    /// The page being built draws a dialog over its scrim (Applications'
+    /// uninstall, Boot's approval, a Users editor): reset each render, set
+    /// by the page to the scope its scrim tracks, and counted in
+    /// `overlay_open`.
+    page_dialog: Option<gpui::FocusHandle>,
+    /// The scope Applications' and Boot's dialogs track.
+    page_dialog_scope: gpui::FocusHandle,
+    /// The scope the Stash collision question tracks.
+    stash_dialog_scope: gpui::FocusHandle,
+    /// Where Tab walks while a page dialog is the only one open: its
+    /// controls, never the page under its scrim.
+    dialog_tab_scope: Option<gpui::FocusHandle>,
     nav_scroll: gpui::ScrollHandle,
     pub(crate) ui: crate::ui_state::UiState,
     /// The folds on the page being built, in order, with whether each
@@ -272,7 +304,11 @@ impl StudioView {
             }
         })
         .detach();
-        cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
+        cx.observe(&config(cx), |this: &mut Self, _, cx| {
+            this.release_switched_off(cx);
+            cx.notify();
+        })
+        .detach();
         cx.observe_global::<mandara_ui::state::ShellDeclined>(|_, cx| cx.notify())
             .detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
@@ -343,11 +379,15 @@ impl StudioView {
             selected_bar: None,
             displays_bar: None,
             recorder_row: recorder_row::RecorderRow::default(),
+            privacy_shell: notifications_page::ShellPlugin::default(),
+            switcher_shell: notifications_page::ShellPlugin::default(),
+            motion_shell: notifications_page::ShellPlugin::default(),
             search,
             query: String::new(),
             fields: HashMap::new(),
             error: None,
             perf,
+            plugins_seen: plugin_release::Seen::now(cx),
             icon_search,
             icon_query: String::new(),
             icon_path,
@@ -386,6 +426,13 @@ impl StudioView {
             local: Default::default(),
             content_scroll: Default::default(),
             nav_focus: cx.focus_handle(),
+            root_focus: cx.focus_handle(),
+            reveal_focus: 0,
+            overlay_open: false,
+            page_dialog: None,
+            page_dialog_scope: cx.focus_handle(),
+            stash_dialog_scope: cx.focus_handle(),
+            dialog_tab_scope: None,
             nav_scroll: Default::default(),
             ui: cx
                 .try_global::<crate::ui_state::UiState>()
@@ -444,6 +491,9 @@ impl StudioView {
             if section == Section::Maintenance {
                 self.maint.invalidate();
             }
+            if section == Section::Audio {
+                equalizer_card::visited(cx);
+            }
             self.content_scroll
                 .set_offset(gpui::point(px(0.0), px(0.0)));
             self.themes = None;
@@ -474,20 +524,15 @@ impl StudioView {
                 self.contributors.error = None;
             }
             if self.section == crate::registry::Section::GpuiUniverse {
-                self.universe.started = false;
-                self.universe.loading = false;
-                self.universe.generation = self.universe.generation.wrapping_add(1);
-                self.universe.projects.clear();
-                self.universe.hay.clear();
-                self.universe.categories.clear();
-                self.universe.grid_top.set(None);
-                self.universe.error = None;
-                self.universe.query.clear();
-                self.universe.search = None;
-                self.universe.with_picture = true;
+                // The catalog, its search text and the card focus go with
+                // their storage; the pictures once this update ends.
+                self.universe_reset(cx);
             }
             // The recorder's device and display lists are read afresh.
             self.recorder_row.new_visit();
+            self.privacy_shell.release();
+            self.switcher_shell.release();
+            self.motion_shell.release();
             plugin_art_cache_clear();
             let leaving = self.section;
             let modal = self.modal.showing();
@@ -511,10 +556,14 @@ impl StudioView {
                         mandara_ui::plugin_art::release_brand(cx);
                         contributors::release(cx);
                     }
-                    Section::GpuiUniverse => universe_page::release(cx),
+                    Section::Compositor => compositor_page::release(cx),
                     Section::Desktop => desktop_page::release(cx),
                     _ => {}
                 }
+                // A plugin's offer is drawn only by the page that shows it
+                // (Profiles, Notifications, Window Switcher…): its cover goes,
+                // and a load still on its way is dropped when it arrives.
+                plugin_gate::release(cx);
                 if covers {
                     store_page::covers_release(cx);
                 }
@@ -808,7 +857,7 @@ impl StudioView {
                 let on = value.as_bool().unwrap_or(false);
                 let next = registry::locked_toggle_click(on);
                 let setting = setting.clone();
-                div()
+                let el = div()
                     .id(SharedString::from(format!("t{}", setting.path)))
                     .row()
                     .items_center()
@@ -823,23 +872,22 @@ impl StudioView {
                         div()
                             .opacity(LOCKED_OPACITY)
                             .child(mandara_ui::plugins::network::switch(on, p)),
-                    )
-                    .when_some(next, |el, next| {
-                        el.cursor_pointer().on_click(cx.listener(
-                            move |this, _: &ClickEvent, _, cx| {
-                                this.apply(&setting, Value::from(next), cx)
-                            },
-                        ))
-                    })
-                    .into_any_element()
+                    );
+                let el = keyboard::switch_role(el, t(setting.label), on);
+                // Only one that can still be turned off is a tab stop.
+                match next {
+                    Some(next) => keyboard::key_row(el, p)
+                        .rounded_full()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.apply(&setting, Value::from(next), cx)))
+                        .into_any_element(),
+                    None => el.into_any_element(),
+                }
             }
             Control::Toggle => {
                 let on = value.as_bool().unwrap_or(false);
                 let setting = setting.clone();
-                div()
-                    .id(SharedString::from(format!("t{}", setting.path)))
-                    .cursor_pointer()
-                    .child(mandara_ui::plugins::network::switch(on, p))
+                keyboard::switch(SharedString::from(format!("t{}", setting.path)), t(setting.label), on, p)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.apply(&setting, Value::from(!on), cx)
                     }))
@@ -854,10 +902,25 @@ impl StudioView {
                 let v = value.as_f64().unwrap_or(min);
                 let frac = ((v - min) / (max - min)).clamp(0.0, 1.0) as f32;
                 let setting2 = setting.clone();
+                let keyed = setting.clone();
                 let this = cx.entity().downgrade();
                 let id = SharedString::from(format!("s{}", setting.path));
                 let v = slider_readout(&id, v, (min, max, step));
-                div()
+                let rtl = mandara_i18n::language().is_rtl();
+                // A tab stop: the arrow keys step it.
+                keyboard::key_row(div().id(SharedString::from(format!("k{}", setting.path))), p)
+                    .rounded(px(RADIUS_9_PX))
+                    .on_key_down(cx.listener(move |this, e: &gpui::KeyDownEvent, _, cx| {
+                        if e.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        if let Some(next) = keyboard::slider_key(&e.keystroke.key, rtl, v, (min, max, step)) {
+                            cx.stop_propagation();
+                            if next != v {
+                                this.apply(&keyed, Value::from(next), cx);
+                            }
+                        }
+                    }))
                     .row()
                     .items_center()
                     .gap(px(SPACE_12_PX))
@@ -1032,8 +1095,7 @@ impl StudioView {
                 }
             }
             Control::DepthModel => self.depth_model_control(cfg, p, cx),
-            Control::Command { button, args } => div()
-                .id(SharedString::from(format!("cmd{}", setting.path)))
+            Control::Command { button, args } => keyboard::key_target(div().id(SharedString::from(format!("cmd{}", setting.path))), p)
                 .h(px(DIM_32_PX))
                 .px(px(SPACE_16_PX))
                 .rounded_full()
@@ -1106,11 +1168,7 @@ impl StudioView {
         cx: &mut Context<Self>,
     ) -> Vec<(&'static str, Vec<&'a Setting>)> {
         let registry = cx.try_global::<mandara_plugins::PluginRegistry>();
-        let shown = |s: &&Setting| {
-            registry::required_plugin(s.path)
-                .is_none_or(|id| registry.is_some_and(|r| r.is_enabled(id, &cfg.plugins)))
-        };
-        let mut groups = group_rows(settings.into_iter().filter(shown).collect::<Vec<_>>());
+        let mut groups = group_rows(settings.into_iter().filter(|s| shown(s, cfg, registry)).collect::<Vec<_>>());
         // Related groups next to each other, the everyday ones first.
         if let Some(order) = groups
             .first()
@@ -1143,11 +1201,8 @@ impl StudioView {
             .iter()
             .any(|s| registry::get(cfg, s) != registry::default_value(s));
         changed.then(|| {
-            div()
-                .id(SharedString::from(format!(
-                    "reset-{}-{title}",
-                    resettable.first().map_or("", |s| s.path)
-                )))
+            let id = SharedString::from(format!("reset-{}-{title}", resettable.first().map_or("", |s| s.path)));
+            keyboard::key_target(div().id(id), p)
                 .px(px(SPACE_10_PX))
                 .py(px(SPACE_3_PX))
                 .rounded_full()
@@ -1503,7 +1558,8 @@ impl StudioView {
         for b in binds {
             *counts.entry(b.chord()).or_default() += 1;
         }
-        let mut list = div().row().flex_col().gap(px(SPACE_8_PX));
+        // One grouped inset, a hairline between bindings.
+        let mut list: Vec<AnyElement> = Vec::with_capacity(binds.len());
         for (i, b) in binds.iter().enumerate() {
             let capturing = self.capturing == Some(i);
             let (is_mandara, text) = match &b.action {
@@ -1549,15 +1605,14 @@ impl StudioView {
             } else {
                 b.display().replace('+', " + ")
             };
-            list = list.child(
+            list.push(
                 div()
-                    .p(px(SPACE_10_PX))
-                    .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.with_alpha(ALPHA_50).hsla())
+                    .px(px(SPACE_12_PX))
+                    .py(px(SPACE_8_PX))
                     .row()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(SPACE_10_PX))
+                    .gap(px(SPACE_12_PX))
                     .child(
                         div()
                             .id(("chord", i))
@@ -1672,9 +1727,11 @@ impl StudioView {
                                     }
                                 });
                             })),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
+        let list = (!list.is_empty()).then(|| grouped::group(list, false, p));
         const QUICK: &[(&str, &str)] = &[
             (tk("Launcher"), "launcher toggle"),
             (tk("Wallpapers"), "wallpaper picker toggle"),
@@ -1782,7 +1839,7 @@ impl StudioView {
                 "Mandara writes these to its own drop-in for {target_name} (never your config) and reloads it. Chords your own config already uses are skipped and marked “taken”. Click a shortcut, then press the keys; Esc cancels.",
                 &[("target_name", &target_name)],
             )))
-            .child(list)
+            .when_some(list, |el, list| el.child(list))
             .child(div().row().flex_col().gap(px(SPACE_8_PX)).child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.primary.hsla()).child(t("Add a shortcut"))).child(quick))
             .into_any_element()
     }
@@ -2515,13 +2572,11 @@ impl StudioView {
                 let visible = cx
                     .update_window(handle, |_, window, _| window.is_visible())
                     .unwrap_or(false);
-                this.read_with(cx, |view, _| {
-                    activity::visible_page(
-                        view.section,
-                        &activity::PROCESS_PAGES,
-                        !view.query.is_empty(),
-                        visible,
-                    )
+                this.read_with(cx, |view, cx| {
+                    // Home keeps its own sample; Performance only while its
+                    // plugin is on.
+                    let pages: &[Section] = if performance_on(cx) { &activity::PROCESS_PAGES } else { &[Section::Home] };
+                    activity::visible_page(view.section, pages, !view.query.is_empty(), visible)
                 })
                 .unwrap_or(false)
             },
@@ -2537,32 +2592,22 @@ impl StudioView {
     ) -> AnyElement {
         self.poll_performance(window, cx);
         let m = self.perf.read(cx);
-        let card = || {
-            div()
-                .rounded(px(RADIUS_18_PX))
-                .bg(p.surface_container.hsla())
-                .p(px(SPACE_20_PX))
-                .row()
-                .flex_col()
-                .gap(px(SPACE_14_PX))
+        // Only a reading Performance may show, so the figures match its graphs.
+        let Some(now) = m.performance_latest() else {
+            return grouped::group(
+                vec![grouped::empty(
+                    t("The shell isn't running"),
+                    t("Start it with `mandara`; its CPU and memory appear here live."),
+                    p,
+                )],
+                false,
+                p,
+            )
+            .into_any_element();
         };
-        let Some(now) = m.latest() else {
-            return card()
-                .child(
-                    div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(t("The shell isn't running")),
-                )
-                .child(div().text_color(p.on_surface_variant.hsla()).child(
-                    mandara_ui::bidi::paragraph(t(
-                        "Start it with `mandara`; its CPU and memory appear here live.",
-                    )),
-                ))
-                .into_any_element();
-        };
-        let cpu_hist: Vec<f32> = m.shell.iter().map(|u| u.cpu).collect();
-        let mem_hist: Vec<f32> = m.shell.iter().map(|u| u.rss_mib).collect();
-        let vram_hist: Vec<f32> = m.shell.iter().map(|u| u.vram_mib.unwrap_or(0.0)).collect();
+        let cpu_hist: Vec<f32> = m.performance_history().map(|u| u.cpu).collect();
+        let mem_hist: Vec<f32> = m.performance_history().map(|u| u.rss_mib).collect();
+        let vram_hist: Vec<f32> = m.performance_history().map(|u| u.vram_mib.unwrap_or(0.0)).collect();
         let tile =
             |label: &'static str,
              icon_name: &'static str,
@@ -2576,8 +2621,8 @@ impl StudioView {
                 div()
                     .flex_1()
                     .min_w(px(0.0))
-                    .rounded(px(RADIUS_14_PX))
-                    .bg(p.surface_container_high.hsla())
+                    .rounded(px(grouped::radius()))
+                    .bg(p.surface_container.hsla())
                     .p(px(SPACE_16_PX))
                     .row()
                     .flex_col()
@@ -2641,33 +2686,10 @@ impl StudioView {
                             })),
                     )
             };
-        let shell = card()
-            .child(
-                div()
-                    .row()
-                    .items_center()
-                    .gap(px(SPACE_10_PX))
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("Mandara Shell")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(TEXT_12_PX))
-                            .text_color(p.on_surface_variant.hsla())
-                            .child(tf(
-                                "pid {pid} · {threads} threads",
-                                &[
-                                    ("pid", &m.shell_pid.unwrap_or(0)),
-                                    ("threads", &now.threads),
-                                ],
-                            )),
-                    ),
-            )
-            .child(
-                grid::fit(self.page.column_w - 2.0 * SPACE_20_PX, STAT_TILE_GRID)
+        // The shell's figures, then this window's: grouped sections instead
+        // of nested cards (the controls follow the diagnostics).
+        let caption: SharedString = tf("pid {pid} · {threads} threads", &[("pid", &m.shell_pid.unwrap_or(0)), ("threads", &now.threads)]).into();
+        let tiles = grid::fit(self.page.column_w, STAT_TILE_GRID)
                     .balanced(if now.vram_mib.is_some() { 3 } else { 2 })
                     .render(
                         [
@@ -2714,53 +2736,47 @@ impl StudioView {
                                 p.secondary,
                             )
                         })),
-                    ),
-            );
-        let studio = card().child(
-            div()
-                .row()
-                .items_center()
-                .gap(px(SPACE_10_PX))
-                .child(icon("window", ICON_15_PX, p.on_surface_variant))
-                .child(div().flex_1().min_w(px(0.0)).child(t("Mandara Studio (this window)")))
-                .child(div().font_family(mandara_ui::fonts::fonts(cx).mono.clone()).child(format!("{:.1}% · {:.0} MB", m.studio.cpu, m.studio.rss_mib))),
-        )
-        .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Studio runs as its own process, so its usage is measured separately and never counted in the shell figures above."))));
-        let action = |id: &'static str,
-                      icon_name: &'static str,
-                      label: &'static str,
-                      danger: bool,
-                      args: &'static [&'static str]| {
+                    );
+        let shell = grouped::section(grouped::header(t("Mandara Shell"), Some(caption), Vec::new(), p), tiles);
+        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
+        let studio = grouped::group(
+            vec![grouped::row(Some("window"), t("Mandara Studio (this window)"))
+                .caption(t("Studio runs as its own process, so its usage is measured separately and never counted in the shell figures above."))
+                .wrap()
+                .value(format!("{:.1}% · {:.0} MB", m.studio.cpu, m.studio.rss_mib))
+                .render(self.stack_rows, mono, p)],
+            true,
+            p,
+        );
+        div()
+            .row()
+            .flex_col()
+            .gap(px(GROUP_SECTION_GAP_PX))
+            .child(shell)
+            .child(studio)
+            .into_any_element()
+    }
+
+    /// Restart and quit: always on the Performance page, with its plugin
+    /// on or off.
+    fn shell_controls(&self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        let action = |id: &'static str, icon_name: &'static str, label: &'static str, danger: bool, args: &'static [&'static str]| {
+            let (bg, fg) = if danger { (p.urgent_coral.with_alpha(ALPHA_14), p.urgent_coral) } else { (p.on_surface.with_alpha(ALPHA_8), p.on_surface) };
             div()
                 .id(id)
-                .h(px(DIM_36_PX))
-                .px(px(SPACE_14_PX))
+                .h(px(DIM_30_PX))
+                .px(px(SPACE_12_PX))
                 .rounded_full()
                 .row()
                 .items_center()
-                .gap(px(SPACE_8_PX))
+                .gap(px(SPACE_6_PX))
                 .cursor_pointer()
-                .bg(if danger {
-                    p.urgent_coral.with_alpha(ALPHA_14).hsla()
-                } else {
-                    p.surface_container_high.hsla()
-                })
-                .text_color(if danger {
-                    p.urgent_coral.hsla()
-                } else {
-                    p.on_surface.hsla()
-                })
+                .bg(bg.hsla())
+                .text_color(fg.hsla())
+                .text_size(px(TEXT_12_5_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .hover(|s| s.opacity(ALPHA_85))
-                .child(icon(
-                    icon_name,
-                    ICON_15_PX,
-                    if danger {
-                        p.urgent_coral
-                    } else {
-                        p.on_surface_variant
-                    },
-                ))
+                .child(icon(icon_name, ICON_13_PX, if danger { p.urgent_coral } else { p.on_surface_variant }))
                 .child(label)
                 .on_click(move |_, _, cx| {
                     if args == ["restart"] {
@@ -2771,27 +2787,69 @@ impl StudioView {
                     }
                 })
         };
-        let controls = card()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(t("Shell process")))
-            .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(
-                t("Restart reloads everything from scratch. Quit stops Mandara completely (the supervisor exits too); start it again with `mandara`."),
-            ))
-            .child(div().row().gap(px(SPACE_10_PX)).child(action("shell-restart", "refresh", t("Restart shell"), false, &["restart"])).child(action("shell-quit", "power", t("Quit Mandara"), true, &["quit"])));
-        div()
-            .row()
-            .flex_col()
-            .gap(px(SPACE_14_PX))
-            .child(shell)
-            .child(studio)
-            .child(controls)
-            .into_any_element()
+        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
+        let stack = self.stack_rows;
+        grouped::section(
+            grouped::header(t("Shell process"), Some(t("Restart reloads everything from scratch. Quit stops Mandara completely (the supervisor exits too); start it again with `mandara`.").into()), Vec::new(), p),
+            grouped::group(
+                vec![
+                    grouped::row(Some("refresh"), t("Restart shell")).trailing(action("shell-restart", "refresh", t("Restart"), false, &["restart"])).render(stack, mono.clone(), p),
+                    grouped::row(Some("power"), t("Quit Mandara")).trailing(action("shell-quit", "power", t("Quit"), true, &["quit"])).render(stack, mono, p),
+                ],
+                true,
+                p,
+            ),
+        )
+        .into_any_element()
     }
 }
+
+/// Whether the Performance plugin is on (its registry's word).
+fn performance_on(cx: &gpui::App) -> bool {
+    let plugins = &config(cx).read(cx).get().plugins;
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::performance::on(plugins), |r| r.is_enabled(mandara_ui::plugins::performance::ID, plugins))
+}
+
+const PERFORMANCE_GATE: plugin_gate::Gate = plugin_gate::Gate {
+    will: &[
+        tk("Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it"),
+        tk("Graphs frame times and memory from the shell while this page is open"),
+    ],
+    wont: &[tk("Sample anything while it's off, or keep you from restarting or quitting the shell")],
+};
+
+/// Whether the Date, time & location plugin is on (its registry's word).
+fn date_time_on(cfg: &ShellConfig, cx: &gpui::App) -> bool {
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::date_time::on(&cfg.plugins), |r| r.is_enabled(mandara_ui::plugins::date_time::ID, &cfg.plugins))
+}
+
+impl StudioView {
+    /// Date, time & location was switched off or removed: drop the system
+    /// clock card and its time zone list.
+    fn release_date_time(&mut self, cx: &mut Context<Self>) {
+        time_card::release(cx);
+    }
+}
+
+const DATE_TIME_GATE: plugin_gate::Gate = plugin_gate::Gate {
+    will: &[
+        tk("Sets the system time zone and network time, and warns when the clock and your location disagree"),
+        tk("Lets you choose the clock and date formats for the bar and lock screen"),
+    ],
+    wont: &[tk("Change the time or formats you see when you switch it off")],
+};
 
 impl Render for StudioView {
     /// Render the selected Studio page and its active dialogs from the current config.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         frame_meter::begin();
+        self.page_dialog = None;
+        // Keys go to the focused element and its parents; with nothing
+        // focused they would reach no Studio handler at all.
+        if window.focused(cx).is_none() {
+            self.root_focus.focus(window, cx);
+        }
+        self.reveal_focused(window);
         let p = mandara_core::frame_palette(window, cx);
         let cfg = config(cx).read(cx).snapshot();
         // The layout designer edits the selected bar through the registry's
@@ -2832,6 +2890,7 @@ impl Render for StudioView {
                 cx.defer(contributors::release);
             }
             self.universe_reset(cx);
+            compositor_page::release(cx);
         }
         let fonts = mandara_ui::fonts::fonts(cx);
         // Grain behind the pages and on the cards (`[grain.studio]`, `[grain.cards]`).
@@ -2871,11 +2930,9 @@ impl Render for StudioView {
         let mut plugin_subtitle: Option<SharedString> = None;
         let (title, body) = if !self.query.is_empty() {
             let q = self.query.clone();
-            let all = registry::settings();
-            let matches: Vec<&Setting> = registry::search(&q)
-                .iter()
-                .map(|&i| &all[usize::from(i)])
-                .collect();
+            // Only rows that will show: a match owned by a plugin that is
+            // off must not hold back "No settings match".
+            let matches = search_hits(&q, &cfg, cx.try_global::<mandara_plugins::PluginRegistry>());
             // Pages whose name or topics match (VPN, autostart, cursor…),
             // including pages built from bespoke editors.
             let pages = form::page_matches(&q, &p, cx);
@@ -2901,7 +2958,7 @@ impl Render for StudioView {
         } else {
             let body = match self.section {
                 Section::AiShellAgent => self.agent_page(&cfg, &p, cx),
-                Section::Motion => self.motion_page(&cfg, &p, cx),
+                Section::Motion => self.motion_page(&cfg, &p, window, cx),
                 Section::Home => self.home_page(&cfg, &p, window, cx),
                 Section::Themes => self.themes_page(&cfg, &p, window, cx),
                 Section::Templates => self.app_templates(&cfg, &p, window, cx),
@@ -2909,29 +2966,50 @@ impl Render for StudioView {
                 Section::GpuiUniverse => self.universe_page(&cfg, &p, window, cx),
                 Section::About => self.about(&cfg, &p, window, cx),
                 Section::Performance => {
-                    let base = self.performance(&p, window, cx);
-                    let diagnostics = self.diagnostics(&p, window, cx);
-                    div()
-                        .row()
-                        .flex_col()
-                        .gap(px(SPACE_14_PX))
-                        .child(base)
-                        .child(diagnostics)
-                        .into_any_element()
+                    if performance_on(cx) {
+                        let base = self.performance(&p, window, cx);
+                        let diagnostics = self.diagnostics(&p, window, cx);
+                        let controls = self.shell_controls(&p, cx);
+                        div()
+                            .row()
+                            .flex_col()
+                            .gap(px(GROUP_SECTION_GAP_PX))
+                            .child(base)
+                            .child(diagnostics)
+                            .child(controls)
+                            .into_any_element()
+                    } else {
+                        // Off: the offer, then the shell controls, which
+                        // never wait for a plugin. Nothing is sampled.
+                        let gate = self.plugin_gate(mandara_ui::plugins::performance::ID, &PERFORMANCE_GATE, &p, window, cx);
+                        let controls = self.shell_controls(&p, cx);
+                        div()
+                            .row()
+                            .flex_col()
+                            .gap(px(GROUP_SECTION_GAP_PX))
+                            .child(gate)
+                            .child(controls)
+                            .into_any_element()
+                    }
                 }
                 Section::Compositor => self.compositor_page(&cfg, &p, window, cx),
                 Section::Audio => self.audio_page(&cfg, &p, cx),
                 Section::Notifications => self.notifications_page(&cfg, &p, cx),
-                Section::Privacy => self.privacy_page(&cfg, &p, cx),
+                Section::Privacy => self.privacy_page(&cfg, &p, window, cx),
                 Section::Network => self.network_page(&cfg, &p, cx),
                 Section::Input => self.input_page(&cfg, &p, cx),
                 Section::Applications => self.apps_page(&cfg, &p, window, cx),
-                Section::Profiles => self.profiles_page(&cfg, &p, cx),
+                Section::Profiles => self.profiles_page(&cfg, &p, window, cx),
                 Section::Power => self.power_page(&cfg, &p, cx),
                 Section::Displays => self.displays_page(&cfg, &p, cx),
-                Section::Maintenance => self.maintenance(&p, cx),
+                Section::Maintenance => self.maintenance(&p, window, cx),
                 Section::LoginScreen | Section::LockScreen => self.auth_page(&cfg, &p, window, cx),
-                Section::Users => users_page::element(cx),
+                Section::Users => {
+                    if let Some(scope) = users_page::dialog_open(cx) {
+                        self.page_dialog = Some(scope);
+                    }
+                    users_page::element(cx)
+                }
                 Section::Bars => self.bars_page(&cfg, &p, window, cx),
                 Section::General => {
                     let picker = self.language_picker(&cfg, &p, window, cx);
@@ -2959,8 +3037,16 @@ impl Render for StudioView {
                 Section::Dock => self.dock_page(&cfg, &p, window, cx),
                 Section::DateTime => {
                     // The system clock first: time zone, network time and
-                    // the mismatch warning (time_card.rs).
-                    let clock = time_card::element(cx);
+                    // the mismatch warning (time_card.rs). Off, the Date,
+                    // time & location plugin's offer takes its place (the
+                    // card and its zone list were released when it went
+                    // off, `plugin_release`) and only the rows other
+                    // features own stay below.
+                    let clock = if date_time_on(&cfg, cx) {
+                        time_card::element(cx)
+                    } else {
+                        self.plugin_gate(mandara_ui::plugins::date_time::ID, &DATE_TIME_GATE, &p, window, cx)
+                    };
                     let rows = self.rows(registry::in_section(Section::DateTime), &cfg, &p, cx);
                     div()
                         .row()
@@ -2973,11 +3059,11 @@ impl Render for StudioView {
                 // Widgets, cards & visualizers, the context menu: three tabs
                 // (desktop_page.rs).
                 Section::Desktop => self.desktop_page(&cfg, &p, window, cx),
-                Section::WindowSwitcher => self.switcher_page(&cfg, &p, cx),
+                Section::WindowSwitcher => self.switcher_page(&cfg, &p, window, cx),
                 // The wallpaper on the desktop first, then tabs
                 // (wallpaper_page.rs).
                 Section::Wallpaper => self.wallpaper_page(&cfg, &p, window, cx),
-                Section::Typography => self.typography_page(&cfg, &p, cx),
+                Section::Typography => self.typography_page(&cfg, &p, window, cx),
                 section => self.rows(registry::in_section(section), &cfg, &p, cx),
             };
             (self.section.label(), body)
@@ -3017,9 +3103,13 @@ impl Render for StudioView {
         let folds_toolbar = self.fold_toolbar(&p, cx);
         let shell_declined = shell_declined::notice(&p, cx);
         let content_bar = mandara_ui::scrollbar::keyed_state("studio-content");
+        // The Compositor tab fills the window (no page scroll) only while
+        // Keyboard shortcuts is on; off, the page is the plugin's offer and
+        // scrolls like any other.
         let shortcut_workspace = self.query.is_empty()
             && self.section == Section::Shortcuts
-            && self.shortcuts_tab == native_shortcuts::ShortcutsTab::Compositor;
+            && self.shortcuts_tab == native_shortcuts::ShortcutsTab::Compositor
+            && native_shortcuts::shortcuts_on(&cfg, cx);
         let content = div()
             .id("studio-content")
             .flex_1()
@@ -3123,6 +3213,14 @@ impl Render for StudioView {
         let edge_choice = self.stash_collision_layer(&cfg, &p, cx);
         let dock_picker = self.dock_picker_layer(&p, cx);
         let template_review = self.template_review_layer(&p, window, cx);
+        let layers = [modal.is_some(), edge_choice.is_some(), dock_picker.is_some(), template_review.is_some()];
+        self.overlay_open = dialog_covers_page(layers, self.page_dialog.is_some());
+        self.dialog_tab_scope = tab_scope(layers, self.page_dialog.clone(), &self.stash_dialog_scope);
+        // The Stash question takes focus as it opens, so Tab and Escape
+        // reach it, not the control that raised it.
+        if edge_choice.is_some() && self.dialog_tab_scope.is_some() && !self.stash_dialog_scope.contains_focused(window, cx) {
+            window.focus(&self.stash_dialog_scope, cx);
+        }
         // Right-to-left languages mirror everything (`mandara_ui::bidi`):
         // the sidebar sits on the right and text aligns to the right.
         div()
@@ -3130,6 +3228,10 @@ impl Render for StudioView {
             .relative()
             .row()
             .text_start()
+            .track_focus(&self.root_focus)
+            // A click on no control leaves focus where it is (a field keeps
+            // it): the root only takes focus when nothing holds it.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
                 if this.nav_key(e, window, cx) {
                     cx.stop_propagation();
@@ -3179,10 +3281,29 @@ const TIME_STEP_MINUTES: i32 = 15;
 /// Slider steps at least this coarse show two decimals (finer: three).
 const TWO_DECIMAL_STEP: f64 = 0.05;
 
+/// Whether a dialog covers the page: one of Studio's own `layers`, or a
+/// `page_dialog` the page draws over its scrim. Tab then stays inside the
+/// dialog instead of reaching a control under it.
+fn dialog_covers_page(layers: [bool; 4], page_dialog: bool) -> bool {
+    page_dialog || layers.contains(&true)
+}
+
+/// Where Tab walks while a dialog covers the page: the Stash question's
+/// controls when it is the only one of Studio's `layers` open (plugin
+/// details, it, the dock picker, template review), a page's dialog when
+/// none is; else nowhere (the open layer keeps Tab itself).
+fn tab_scope<T: Clone>(layers: [bool; 4], page_dialog: Option<T>, stash: &T) -> Option<T> {
+    match layers {
+        [false, true, false, false] => Some(stash.clone()),
+        [false, false, false, false] => page_dialog,
+        _ => None,
+    }
+}
+
 /// A setting slider's value at fraction `f` of its track, snapped to its
 /// step.
 fn snap_slider(f: f32, (min, max, step): (f64, f64, f64)) -> f64 {
-    ((min + (max - min) * f64::from(f)) / step).round() * step
+    keyboard::snap(min + (max - min) * f64::from(f), (min, max, step))
 }
 
 /// A setting slider's value as its readout and value bubble show it.
@@ -3304,6 +3425,18 @@ pub(crate) fn looks_yours_watch(cx: &mut gpui::App) {
     looks_yours::watch(cx);
 }
 
+/// Whether `setting`'s row shows: rows of a plugin that is off stay out
+/// (its store card offers it instead).
+fn shown(setting: &Setting, cfg: &ShellConfig, registry: Option<&mandara_plugins::PluginRegistry>) -> bool {
+    registry::required_plugin(setting.path).is_none_or(|id| registry.is_some_and(|r| r.is_enabled(id, &cfg.plugins)))
+}
+
+/// The settings matching search `query` that show (see [`shown`]).
+fn search_hits(query: &str, cfg: &ShellConfig, registry: Option<&mandara_plugins::PluginRegistry>) -> Vec<&'static Setting> {
+    let all = registry::settings();
+    registry::search(query).iter().map(|&i| &all[usize::from(i)]).filter(|s| shown(s, cfg, registry)).collect()
+}
+
 pub(crate) fn group_rows<'a>(
     settings: impl IntoIterator<Item = &'a Setting>,
 ) -> Vec<(&'static str, Vec<&'a Setting>)> {
@@ -3401,6 +3534,58 @@ fn open_link(url: &'static str) {
 #[cfg(test)]
 mod group_order_tests {
     use super::*;
+
+    #[test]
+    fn a_page_dialog_keeps_tab_off_the_page() {
+        assert!(!dialog_covers_page([false; 4], false));
+        assert!(dialog_covers_page([false, false, true, false], false));
+        // Applications' uninstall dialog, say, drawn over a tab whose rows
+        // are tab stops.
+        assert!(dialog_covers_page([false; 4], true));
+    }
+
+    /// The Stash question keeps Tab among its own buttons, like a page's
+    /// dialog; any other layer of Studio's keeps Tab itself.
+    #[test]
+    fn the_stash_question_holds_tab() {
+        assert_eq!(tab_scope([false, true, false, false], None, &"stash"), Some("stash"));
+        assert_eq!(tab_scope([false, true, false, false], Some("page"), &"stash"), Some("stash"));
+        assert_eq!(tab_scope([false; 4], Some("page"), &"stash"), Some("page"));
+        assert_eq!(tab_scope([false; 4], None, &"stash"), None);
+        assert_eq!(tab_scope([true, true, false, false], Some("page"), &"stash"), None, "plugin details over it keep Tab");
+        assert_eq!(tab_scope([false, false, true, false], Some("page"), &"stash"), None);
+    }
+
+    #[test]
+    fn a_dragged_slider_keeps_an_off_grid_minimum() {
+        // Lyrics rows: 3 to 9 in steps of 2.
+        let rows = (3.0, 9.0, 2.0);
+        assert_eq!(snap_slider(0.0, rows), 3.0);
+        assert_eq!(snap_slider(0.34, rows), 5.0);
+        assert_eq!(snap_slider(1.0, rows), 9.0);
+    }
+
+    /// Search must not pick its results body for matches that are all
+    /// hidden: with Window switcher off, "Switch on release" matches only
+    /// its (hidden) row, so the empty state shows (#328).
+    #[test]
+    fn search_counts_only_rows_that_show() {
+        let mut plugins = mandara_plugins::PluginRegistry::default();
+        mandara_ui::plugins::register_builtin(&mut plugins);
+        let path = "/switcher/release_commits";
+        let mut cfg = ShellConfig::default();
+        assert!(registry::search("Switch on release").iter().any(|&i| registry::settings()[usize::from(i)].path == path), "the registry matches the setting");
+        assert!(search_hits("Switch on release", &cfg, Some(&plugins)).iter().any(|s| s.path == path), "shown while the plugin is on");
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, mandara_ui::plugins::window_switcher::ID, "Window switcher", false, None).unwrap();
+        assert!(search_hits("Switch on release", &cfg, Some(&plugins)).is_empty(), "nothing left to show: the empty state");
+        // A query matching an off plugin's row and an on plugin's keeps the
+        // visible one.
+        let hits = search_hits("Screen time", &cfg, Some(&plugins));
+        assert!(!hits.is_empty() && hits.iter().all(|s| !s.path.starts_with("/switcher/")));
+        // Settings no plugin owns show without a registry.
+        assert!(search_hits("Switch on release", &ShellConfig::default(), None).is_empty());
+        assert!(!search_hits("Screen time", &ShellConfig::default(), None).is_empty());
+    }
 
     #[test]
     fn bars_search_groups_never_mix_two_tabs_with_the_same_title() {

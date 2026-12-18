@@ -73,6 +73,7 @@ mandara msg panel open media
 mandara msg panel capture media             # copy a visible docked or floating panel as PNG
 mandara msg theme set mandara-corniche      # theme list, current, next, mode toggle, wallpaper, seeds, export
 mandara msg theme mode toggle
+mandara msg theme desktop-colors off        # on|off|toggle: the palette in $XDG_RUNTIME_DIR/desktop-colors.toml for apps that draw their own controls
 mandara msg look apply corniche-dusk        # built-in or yours; look list; look restore brings back your own setup
 mandara msg studio look list               # Studio's independent window designs
 mandara msg studio look apply cupertino-glass # changes Studio only
@@ -138,7 +139,7 @@ mandara msg config set /integrations/gtk4 true   # theme an app (all off by defa
 mandara msg theme apps catalog              # browse catalogs; add refresh to fetch metadata again
 mandara msg theme apps enable community:rofi # download and review files and commands
 mandara msg theme apps enable community:rofi "$APPROVAL_TOKEN" # set APPROVAL_TOKEN to the token returned by the review
-mandara msg theme apps disable community:rofi # undo its managed changes
+mandara msg theme apps disable community:rofi # undo its managed changes (works with App templates off too)
 mandara msg theme apps import ~/Themes/apps.toml # import new entries switched off
 mandara msg theme apps status               # last export and setup errors
 mandara msg plugins vet ./my-plugin          # the marketplace's compliance check: {"ok":true} or {"ok":false,"class":"broken|malicious|placeholder","reason":…}
@@ -245,7 +246,8 @@ mandara msg dock stack add ~/Documents  # stack list|remove <folder|index>
 mandara msg dock stack open Downloads   # open a stack's fan / grid by name, path or index; dock stack close
 mandara msg dock applications open     # the Applications folder's app grid; close|toggle
 mandara msg dock trash               # item count; dock trash empty --yes (deletes for good)
-mandara msg switcher next            # prev|open|commit|cancel|demo|status|bind (Alt+Tab)
+mandara msg switcher next            # prev|open|commit|cancel|demo|status|bind (Alt+Tab); refused while the Window switcher plugin is off
+mandara msg switcher open --grouped  # one section per workspace (also next|prev|demo --grouped); status lists the sections
 mandara msg window list              # window focus|close|minimize|maximize|fullscreen <id>, window active
 mandara msg screentime today         # week, app <id>, reset today|all, track on|off
 mandara msg clipboard pin <id>       # unpin, list, copy, delete, clear [all], record on|off, edit <id>
@@ -270,6 +272,10 @@ mandara msg osd volume                # osd show <title> [--icon x] [--level 0-1
 mandara msg sounds preview screenshot # play <event>, status, themes, enable on|off
 mandara msg audio output next         # audio devices, volume up|down|set, mute, mic mute, streams, stream volume
 mandara msg audio mute-all toggle     # on|off|toggle|status: every output and app; off restores your own mutes
+mandara msg equalizer on              # on|off|toggle|status (opt-in plugin: plugins enable equalizer)
+mandara msg equalizer preset night    # presets (list with gains), band <1-10> <dB>, preamp auto|<dB>, device own|shared
+mandara msg equalizer save Desk       # save the curve you hear; rename <name> --to <new>, delete <name>
+mandara msg equalizer export Desk     # to Downloads, or --to <folder|file>; import <file.equalizer.toml>
 mandara msg privacy status            # who uses the microphone, camera or screen
 mandara msg tray menu "Input Method"  # tray status|activate|secondary|scroll
 mandara msg soundscapes preset corniche-night   # play|pause|toggle|status, volume <layer|master> <0-100>, sleep <min|off>
@@ -533,7 +539,7 @@ mandara msg calendar day 2026-12-25   # one day as JSON: its events, ISO week, d
 mandara msg location locate          # geoclue|ip; location search <city>, geocode, set <lat> <lon> [name]
 mandara msg time                     # time zone, network time, and your location's time zone (suggested_timezone when they differ)
 mandara msg time zone Africa/Cairo   # set the system time zone (asks for your password); time zones [word] lists them
-mandara msg time auto on             # set the clock from internet time servers (on / off / toggle; asks for your password)
+mandara msg time auto on             # set the clock from internet time servers (on / off / toggle; asks for your password; time … needs the Date, time & location plugin)
 mandara msg world-clock add Mecca    # list, remove, search <query>, at <HH:MM>
 mandara msg authenticator code github  # list, copy, add <otpauth://…>, remove <id>, scan, demo on|off
 ```

@@ -232,6 +232,19 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Folders (relative to the workspace root) left out of the content
+/// hashes: snapshots of upstream data that a release refreshes itself, so
+/// that a snapshot moving never decides whether a release happens. The
+/// app templates' snapshot (`cargo xtask templates sync`) is refreshed by
+/// `cargo xtask bump --refresh-templates` only once a release is already
+/// happening, and ships in that release's commit.
+pub const UNHASHED: &[&str] = &["crates/mandara-services/data/app-templates"];
+
+/// Whether `rel` (relative to the workspace root) is in an [`UNHASHED`] folder.
+fn unhashed(rel: &Path) -> bool {
+    UNHASHED.iter().any(|dir| rel.starts_with(dir))
+}
+
 /// Content hashes of every component (hex SHA-256, first 16 bytes).
 pub fn hashes(root: &Path, components: &[Component]) -> BTreeMap<String, String> {
     // Workspace-wide inputs that affect every build.
@@ -252,6 +265,7 @@ pub fn hashes(root: &Path, components: &[Component]) -> BTreeMap<String, String>
     for c in components {
         let mut list = Vec::new();
         files(&root.join(&c.dir), &mut list);
+        list.retain(|f| !unhashed(f.strip_prefix(root).unwrap_or(f)));
         list.sort();
         let manifests: BTreeSet<PathBuf> = c.manifests.iter().map(|m| root.join(m)).collect();
         let mut h = Sha256::new();
@@ -536,5 +550,29 @@ mod tests {
         assert!(t.contains("version = \"0.2.0\"") && t.contains("foo = { version = \"1\" }"));
         assert_eq!(strip_version("a = 1\nversion = \"9\"\nb = 2"), "a = 1\nb = 2");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Refreshing the app templates' snapshot changes no component: only
+    /// a release that is already happening refreshes it (#337).
+    #[test]
+    fn a_snapshot_only_change_marks_no_component_changed() {
+        let root = std::env::temp_dir().join(format!("mandara-version-unhashed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let snapshot = root.join(UNHASHED[0]);
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::create_dir_all(root.join("crates/mandara-services/src")).unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+        std::fs::write(root.join("crates/mandara-services/src/lib.rs"), "pub fn f() {}\n").unwrap();
+        std::fs::write(snapshot.join("bundle.bin"), b"first snapshot").unwrap();
+        std::fs::write(snapshot.join("SOURCES.toml"), "commit = \"1\"\n").unwrap();
+        let comps = [Component { name: "mandara-services".into(), kind: Kind::Library, dir: "crates/mandara-services".into(), manifests: Vec::new(), version: "0.1.0".into(), deps: Vec::new() }];
+        let before = hashes(&root, &comps);
+        std::fs::write(snapshot.join("bundle.bin"), b"a newer snapshot").unwrap();
+        std::fs::write(snapshot.join("SOURCES.toml"), "commit = \"2\"\n").unwrap();
+        std::fs::write(snapshot.join("LICENSE-official"), "MIT License\n").unwrap();
+        assert_eq!(hashes(&root, &comps), before, "the snapshot alone changes nothing");
+        std::fs::write(root.join("crates/mandara-services/src/lib.rs"), "pub fn g() {}\n").unwrap();
+        assert_ne!(hashes(&root, &comps), before, "the crate's own files still count");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

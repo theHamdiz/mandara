@@ -1,4 +1,6 @@
-//! A lazy native shortcut list and a draft that writes only on Save.
+//! A lazy native shortcut list and a draft that writes only on Save. The
+//! page belongs to the Keyboard shortcuts plugin: while it is off the page
+//! offers it and nothing is scanned, captured or written.
 
 mod rows;
 mod details;
@@ -107,6 +109,10 @@ impl Draft {
     }
 }
 
+/// The notification's title for a shortcut change that failed after the
+/// plugin went off.
+const SHORTCUT_FAILED: &str = mandara_i18n::tk("A compositor shortcut change failed");
+
 enum SaveRequest {
     Values(BindingId, Vec<String>),
     Undo(Undo),
@@ -121,6 +127,9 @@ pub(super) struct Editor {
     search: Option<Entity<TextField>>,
     draft: Option<Draft>,
     undo: Option<Undo>,
+    /// Stops a Save or Undo still on its way to writing when the plugin
+    /// goes off ([`shortcuts::Ticket`]).
+    stops: shortcuts::Stops,
     busy: bool,
     loading: bool,
     message: Option<(bool, String)>,
@@ -138,6 +147,17 @@ impl Editor {
             self.undo.as_ref()
         }
     }
+    /// The Keyboard shortcuts plugin went off: what hiding releases, plus
+    /// an unsaved draft (and its fields) and the last message, and a Save
+    /// or Undo that hasn't begun writing stops (one already writing
+    /// finishes as a whole). The compact undo token stays, so a saved edit
+    /// can still be undone once it is back on.
+    pub fn discard(&mut self) {
+        self.stops.stop();
+        self.release();
+        self.draft = None;
+        self.message = None;
+    }
     /// User drafts and the compact undo token survive hiding. Scan rows do not.
     pub fn release(&mut self) {
         self.visible = false;
@@ -149,6 +169,39 @@ impl Editor {
         self.list_focus = None;
         self.scroll = Default::default();
         self.detail_scroll = Default::default();
+    }
+    /// A Save or Undo came back. One that committed always leaves its undo
+    /// token, even if the plugin went off while it was writing. Its success,
+    /// or its refusal by the switch-off, is shown only when the plugin
+    /// hasn't gone off since it was asked (`ticket`): a switch-off already
+    /// let go of the message, and a late reply mustn't bring one back. A
+    /// failure is never dropped: one that came after the plugin went off
+    /// (past the last check, so a restore or the live reload failed, or an
+    /// earlier interrupted change couldn't be put back) is kept for the page
+    /// and returned, so the caller posts it as a notification too.
+    fn finished(&mut self, undo: bool, result: Result<shortcuts::Saved, String>, ticket: &shortcuts::Ticket) -> Option<String> {
+        self.busy = false;
+        let current = !ticket.stopped();
+        match result {
+            Ok(saved) => {
+                self.undo = saved.undo;
+                self.draft = None;
+                if current {
+                    self.message = Some((true, if undo { t("Shortcuts restored.") } else { t("Shortcuts saved.") }.into()));
+                }
+                self.requests.refresh();
+                None
+            }
+            Err(error) if current => {
+                self.message = Some((false, error));
+                None
+            }
+            Err(_) if ticket.refused() => None,
+            Err(error) => {
+                self.message = Some((false, error.clone()));
+                Some(error)
+            }
+        }
     }
     fn refilter(&mut self) {
         self.filtered = self.data.as_ref().map_or_else(Rc::default, |data| {
@@ -188,6 +241,11 @@ impl StudioView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if !shortcuts_on(cfg, cx) {
+            // Off: every binding keeps working; only the editing stopped
+            // (released when it went off, `plugin_release`).
+            return self.plugin_gate(mandara_ui::plugins::shortcuts::ID, &SHORTCUTS_GATE, p, window, cx);
+        }
         let tabs = page_tabs::bar(
             "shortcut-tabs",
             &ShortcutsTab::ALL,
@@ -332,6 +390,16 @@ impl StudioView {
         if self.native_shortcuts.busy || undo && self.native_shortcuts.available_undo().is_none() {
             return;
         }
+        // Made now, so a switch-off from here until the write begins stops
+        // it, in Studio or only in the shell (`shortcuts::Ticket`).
+        let ticket = {
+            let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+            if !shortcuts_on(&cfg, cx) {
+                return;
+            }
+            self.native_shortcuts.stops.ticket(cfg.plugins.switch_offs(mandara_ui::plugins::shortcuts::ID))
+        };
+        let submitted = ticket.clone();
         let Some(query) = cx.try_global::<ShellQuery>().cloned() else {
             self.native_shortcuts.message = Some((
                 false,
@@ -381,31 +449,17 @@ impl StudioView {
                     serde_json::from_value(value).map_err(Into::into)
                 };
                 match request {
-                    SaveRequest::Values(id, values) => shortcuts::save(&id, &values, &preferences),
-                    SaveRequest::Undo(edit) => shortcuts::undo(&edit, &preferences),
+                    SaveRequest::Values(id, values) => shortcuts::save(&id, &values, &ticket, &preferences),
+                    SaveRequest::Undo(edit) => shortcuts::undo(&edit, &ticket, &preferences),
                 }
                 .map_err(|error| format!("{error:#}"))
             })
             .await;
             let _ = view.update(cx, |view, cx| {
-                let state = &mut view.native_shortcuts;
-                state.busy = false;
-                match result {
-                    Ok(saved) => {
-                        state.undo = saved.undo;
-                        state.draft = None;
-                        state.message = Some((
-                            true,
-                            if undo {
-                                t("Shortcuts restored.")
-                            } else {
-                                t("Shortcuts saved.")
-                            }
-                            .into(),
-                        ));
-                        state.requests.refresh();
-                    }
-                    Err(error) => state.message = Some((false, error)),
+                if let Some(error) = view.native_shortcuts.finished(undo, result, &submitted) {
+                    // The page may be gone (the plugin is off): say it where
+                    // it is seen, too.
+                    mandara_services::desktop_notify::post(t("Mandara Studio"), "dialog-warning", t(SHORTCUT_FAILED), &error);
                 }
                 let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
                 view.native_scan(&cfg, cx);
@@ -434,10 +488,92 @@ fn row_target(current: usize, count: usize, page: usize, key: &str) -> Option<us
     }
 }
 
+impl StudioView {
+    /// Keyboard shortcuts was switched off or removed: stop capturing and
+    /// let go of the native scan, an unsaved draft, the conflict lists and
+    /// the binding fields, and stop a native Save or Undo that hasn't begun
+    /// writing. Every binding keeps working.
+    pub(super) fn release_shortcuts(&mut self, cx: &mut Context<Self>) {
+        self.capturing = None;
+        self.native_shortcuts.discard();
+        super::keybind_conflicts::release(cx);
+        self.list_fields.retain(|key, _| !key.starts_with("bind-"));
+    }
+}
+
+/// Whether the Keyboard shortcuts plugin is on (its registry's word).
+pub(super) fn shortcuts_on(cfg: &ShellConfig, cx: &gpui::App) -> bool {
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::shortcuts::on(&cfg.plugins), |r| r.is_enabled(mandara_ui::plugins::shortcuts::ID, &cfg.plugins))
+}
+
+const SHORTCUTS_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        mandara_i18n::tk("Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken"),
+        mandara_i18n::tk("Lists your compositor's own shortcuts and edits them safely, with a backup and undo"),
+    ],
+    wont: &[mandara_i18n::tk("Remove or stop a shortcut you already have when you switch it off")],
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use mandara_config::keybinds;
+
+    #[test]
+    fn switching_the_plugin_off_discards_what_hiding_keeps() {
+        let mut editor = Editor { message: Some((true, "Saved".into())), visible: true, ..Default::default() };
+        editor.release();
+        assert!(!editor.visible && editor.message.is_some(), "hiding the page keeps the message (and a draft)");
+        editor.discard();
+        assert!(editor.message.is_none() && editor.draft.is_none() && editor.data.is_none() && editor.search.is_none());
+    }
+
+    /// CodeRabbit #356: a Save or Undo handed to the worker before the
+    /// plugin went off stops before it writes; hiding the page doesn't stop
+    /// it. A late reply brings back no message, but a committed save keeps
+    /// its undo for when the plugin is back on.
+    #[test]
+    fn switching_off_stops_a_pending_save_and_a_late_reply_keeps_only_its_undo() {
+        let undo_token = || Undo::Native(mandara_config::keybinds::UndoEdit { id: BindingId { file: "wm".into(), target: "wm".into(), fingerprint: 1, index: 0 }, values: vec!["Super+T".into()] });
+        let mut editor = Editor { busy: true, visible: true, ..Default::default() };
+        let hidden = editor.stops.ticket(0);
+        editor.release();
+        assert!(!hidden.stopped(), "hiding the page lets a save finish");
+        editor.finished(false, Ok(shortcuts::Saved { undo: Some(undo_token()) }), &hidden);
+        assert!(!editor.busy && editor.undo.is_some());
+        assert_eq!(editor.message.as_ref().map(|(ok, _)| *ok), Some(true), "a current reply speaks");
+
+        for result in [Ok(shortcuts::Saved { undo: Some(undo_token()) }), Err(t(shortcuts::SWITCHED_OFF).to_owned())] {
+            let committed = result.is_ok();
+            let mut editor = Editor { busy: true, visible: true, undo: None, ..Default::default() };
+            let pending = editor.stops.ticket(0);
+            editor.discard();
+            assert!(pending.stopped(), "switching off stops it before it writes");
+            assert!(editor.busy, "the worker is still out, so no second save starts");
+            if !committed {
+                // The worker's check refused it.
+                assert!(pending.live().is_err());
+            }
+            assert_eq!(editor.finished(false, result, &pending), None);
+            assert!(!editor.busy && editor.message.is_none(), "no message comes back after the switch-off");
+            assert_eq!(editor.undo.is_some(), committed, "a committed save keeps its undo");
+            assert!(!editor.stops.ticket(0).stopped(), "the next request, once back on, starts fresh");
+        }
+    }
+
+    /// CodeRabbit #356: a write that crossed the last check before the
+    /// switch-off and then failed (its restore, say, naming the backup) is
+    /// never dropped: the page keeps it for when the plugin is back on and
+    /// the caller posts it as a notification.
+    #[test]
+    fn a_failure_past_the_switch_off_still_reaches_you() {
+        let mut editor = Editor { busy: true, visible: true, ..Default::default() };
+        let pending = editor.stops.ticket(0);
+        editor.discard();
+        let failure = "could not restore wm; your backup is wm.bak".to_owned();
+        assert_eq!(editor.finished(false, Err(failure.clone()), &pending).as_deref(), Some(failure.as_str()), "notified");
+        assert_eq!(editor.message, Some((false, failure)), "and kept for the page");
+    }
 
     #[test]
     fn narrow_windows_keep_the_list_or_editor_at_full_height() {

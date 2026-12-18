@@ -1,6 +1,6 @@
 //! Inherited bindings stay in the installed catalog; edits create user overrides.
 
-use super::{Preferences, Saved, Session, Undo, transaction};
+use super::{Saved, Session, Undo, transaction};
 use anyhow::{Result, ensure};
 use mandara_config::{
     compositor::Target,
@@ -105,8 +105,7 @@ fn catalog_directory(directories: impl IntoIterator<Item = PathBuf>) -> Option<P
 pub(super) fn save(
     session: &Session,
     edit: &keybinds::PreparedEdit,
-    initial: &Preferences,
-    preferences: &dyn Fn() -> Result<Preferences>,
+    live: transaction::Live<'_>,
     backend: &dyn transaction::Backend,
 ) -> Result<Saved> {
     let path = &session.root;
@@ -134,6 +133,8 @@ pub(super) fn save(
         &edit.old_binding,
         edit.binding(),
     )?;
+    // Nothing, not even the folder, is made for a request already stopped.
+    live.ticket.live()?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -143,8 +144,7 @@ pub(super) fn save(
         None,
         &original,
         &next,
-        initial,
-        preferences,
+        live,
         backend,
     )
 }
@@ -152,8 +152,7 @@ pub(super) fn save(
 pub(super) fn undo(
     session: &Session,
     undo: &TextUndo,
-    initial: &Preferences,
-    preferences: &dyn Fn() -> Result<Preferences>,
+    live: transaction::Live<'_>,
     backend: &dyn transaction::Backend,
 ) -> Result<Saved> {
     ensure!(
@@ -168,8 +167,7 @@ pub(super) fn undo(
         Some(&undo.target),
         &original,
         &next,
-        initial,
-        preferences,
+        live,
         backend,
     )
 }
@@ -180,8 +178,7 @@ fn publish(
     expected: Option<&Path>,
     original: &str,
     next: &str,
-    initial: &Preferences,
-    preferences: &dyn Fn() -> Result<Preferences>,
+    live: transaction::Live<'_>,
     backend: &dyn transaction::Backend,
 ) -> Result<Saved> {
     let lock = WriteLock::new(path)?;
@@ -195,11 +192,10 @@ fn publish(
     let guard = transaction::DocumentGuard {
         session,
         destination: lock.target(),
-        initial,
-        preferences,
+        live,
         backend,
     };
-    guard.fresh()?;
+    guard.begin()?;
     theme::guarded_batch(
         &[FileEdit {
             lock: &lock,
@@ -222,6 +218,7 @@ fn publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::Preferences;
     #[test]
     fn installed_catalog_priority_is_chosen_by_directory_before_entry_lookup() {
         let directory = tempfile::tempdir().unwrap();
@@ -282,9 +279,12 @@ mod tests {
             target: Target::Cosmic,
             manage: false,
             keybinds: Vec::new(),
+            editing: None,
         };
         let preferences = || Ok(initial.clone());
-        let saved = save(&session, &edit, &initial, &preferences, &Checker).unwrap();
+        let ticket = super::super::Stops::default().ticket(0);
+        let live = transaction::Live { initial: &initial, preferences: &preferences, ticket: &ticket };
+        let saved = save(&session, &edit, live, &Checker).unwrap();
         let Undo::Cosmic(inverse) = saved.undo.unwrap() else {
             panic!("default edit has a document undo")
         };
@@ -297,15 +297,14 @@ mod tests {
             3
         );
         let session = load(custom.clone());
-        undo(&session, &inverse, &initial, &preferences, &Checker).unwrap();
+        undo(&session, &inverse, live, &Checker).unwrap();
         assert_eq!(std::fs::read_to_string(&custom).unwrap(), personal);
         std::fs::write(&custom, format!("{personal}// later edit\n")).unwrap();
         assert!(
             undo(
                 &load(custom.clone()),
                 &inverse,
-                &initial,
-                &preferences,
+                live,
                 &Checker
             )
             .is_err()
@@ -315,5 +314,145 @@ mod tests {
                 .unwrap()
                 .ends_with("// later edit\n")
         );
+    }
+
+    /// The COSMIC checker, with a switch-off landing during one of its runs:
+    /// the first is the baseline the transaction waits for before writing,
+    /// the second follows the publish, inside the write.
+    struct SwitchedOff<'a> {
+        runs: std::cell::Cell<u32>,
+        at_run: u32,
+        off: &'a dyn Fn(),
+    }
+    impl transaction::Backend for SwitchedOff<'_> {
+        fn validate(&self, path: &Path, body: &str) -> Result<()> {
+            Checker.validate(path, body)
+        }
+        fn check(&self) -> theme::LiveCheck {
+            self.runs.set(self.runs.get() + 1);
+            if self.runs.get() == self.at_run {
+                (self.off)();
+            }
+            Checker.check()
+        }
+        fn apply(&self) -> Result<()> {
+            Ok(())
+        }
+        fn restore(&self) -> Result<()> {
+            Ok(())
+        }
+        fn version(&self) -> Option<(u32, u32)> {
+            None
+        }
+    }
+
+    fn fixture(directory: &Path) -> (PathBuf, keybinds::PreparedEdit, Session) {
+        let custom = directory.join("custom");
+        std::fs::write(
+            custom.with_file_name("defaults"),
+            "{(modifiers:[Super],key:\"q\"):Close}",
+        )
+        .unwrap();
+        std::fs::write(&custom, "// personal\n{}\n").unwrap();
+        let session = load(custom.clone());
+        let source = session.scan.sources.iter().find(|source| source.file != custom).unwrap();
+        let edit = keybinds::prepare(
+            Target::Cosmic,
+            &source.binding_id(0).unwrap(),
+            &["[Super]".into(), "\"w\"".into(), "Close".into()],
+        )
+        .unwrap();
+        (custom, edit, session)
+    }
+
+    fn files(directory: &Path) -> Vec<(std::ffi::OsString, String)> {
+        let mut files: Vec<_> = std::fs::read_dir(directory)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), std::fs::read_to_string(entry.path()).unwrap())
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn preferences(editing: Option<super::super::Editing>) -> Preferences {
+        Preferences { target: Target::Cosmic, manage: false, keybinds: Vec::new(), editing }
+    }
+
+    /// CodeRabbit #356: a Save waiting while Keyboard shortcuts goes off
+    /// (in Studio, or in the shell only, or off and straight back on)
+    /// writes nothing once the wait ends: no file, backup or journal.
+    #[test]
+    fn a_switch_off_while_a_save_waits_writes_nothing() {
+        use super::super::{Editing, SWITCHED_OFF, Stops};
+        for case in ["studio", "shell", "shell off and on"] {
+            let directory = tempfile::tempdir().unwrap();
+            let (_, edit, session) = fixture(directory.path());
+            let before = files(directory.path());
+            let stops = Stops::default();
+            let ticket = stops.ticket(0);
+            let shell = std::cell::Cell::new(Editing { on: true, switch_offs: 0 });
+            let off = || match case {
+                "studio" => stops.stop(),
+                "shell" => shell.set(Editing { on: false, switch_offs: 1 }),
+                _ => shell.set(Editing { on: true, switch_offs: 1 }),
+            };
+            let initial = preferences(Some(shell.get()));
+            let read = || Ok(preferences(Some(shell.get())));
+            let backend = SwitchedOff { runs: Default::default(), at_run: 1, off: &off };
+            let live = transaction::Live { initial: &initial, preferences: &read, ticket: &ticket };
+            let Err(error) = save(&session, &edit, live, &backend) else { panic!("{case}: a stopped save writes nothing") };
+            assert_eq!(format!("{error:#}"), mandara_i18n::t(SWITCHED_OFF).to_string(), "{case}");
+            assert_eq!(backend.runs.get(), 1, "{case}: stopped right after the wait");
+            assert_eq!(files(directory.path()), before, "{case}: nothing written");
+        }
+    }
+
+    /// A Save past its last check when the plugin goes off finishes as one
+    /// unit, and its undo still works once the plugin is back on.
+    #[test]
+    fn a_switch_off_during_the_write_finishes_it_and_keeps_its_undo() {
+        use super::super::{Editing, Stops};
+        let directory = tempfile::tempdir().unwrap();
+        let (custom, edit, session) = fixture(directory.path());
+        let personal = std::fs::read_to_string(&custom).unwrap();
+        let stops = Stops::default();
+        let ticket = stops.ticket(0);
+        let shell = std::cell::Cell::new(Editing { on: true, switch_offs: 0 });
+        let off = || {
+            stops.stop();
+            shell.set(Editing { on: false, switch_offs: 1 });
+        };
+        let initial = preferences(Some(shell.get()));
+        let read = || Ok(preferences(Some(shell.get())));
+        let backend = SwitchedOff { runs: Default::default(), at_run: 2, off: &off };
+        let live = transaction::Live { initial: &initial, preferences: &read, ticket: &ticket };
+        let saved = save(&session, &edit, live, &backend).unwrap();
+        assert_eq!(backend.runs.get(), 2);
+        assert!(ticket.stopped(), "the switch-off landed inside the write");
+        let edited = std::fs::read_to_string(&custom).unwrap();
+        assert_ne!(edited, personal, "published completely");
+        assert_eq!(keybinds::scan_from(Target::Cosmic, &custom).sources[0].bindings.len(), 2);
+        assert!(
+            files(directory.path()).iter().all(|(name, _)| !name.to_string_lossy().ends_with(".mandara-txn")),
+            "the transaction committed"
+        );
+        let Some(Undo::Cosmic(inverse)) = saved.undo else {
+            panic!("a committed save keeps its undo")
+        };
+        // Still off: the undo waits.
+        let undo_ticket = stops.ticket(0);
+        let live = transaction::Live { initial: &initial, preferences: &read, ticket: &undo_ticket };
+        assert!(undo(&load(custom.clone()), &inverse, live, &Checker).is_err());
+        assert_eq!(std::fs::read_to_string(&custom).unwrap(), edited);
+        // Back on: Studio's next ticket counts the switch-off.
+        shell.set(Editing { on: true, switch_offs: 1 });
+        let back_on = preferences(Some(shell.get()));
+        let undo_ticket = stops.ticket(1);
+        let live = transaction::Live { initial: &back_on, preferences: &read, ticket: &undo_ticket };
+        undo(&load(custom.clone()), &inverse, live, &Checker).unwrap();
+        assert_eq!(std::fs::read_to_string(&custom).unwrap(), personal);
     }
 }
