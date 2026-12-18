@@ -1897,27 +1897,6 @@ impl XkbCatalog {
     }
 }
 
-/// The system catalog, parsed once.
-pub fn shared_catalog() -> &'static XkbCatalog {
-    static CATALOG: std::sync::OnceLock<XkbCatalog> = std::sync::OnceLock::new();
-    CATALOG.get_or_init(xkb_catalog)
-}
-
-impl KeyboardInput {
-    /// The user's bar label for the layout the compositor reports (by its
-    /// description or xkb name).
-    pub fn label_for_reported(&self, reported: &str) -> Option<&str> {
-        if self.labels.is_empty() {
-            return None;
-        }
-        self.label_for(reported).or_else(|| {
-            shared_catalog()
-                .name_for(reported)
-                .and_then(|name| self.label_for(name))
-        })
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

@@ -57,7 +57,7 @@ mod tests {
         let text = "[appearance]\nicon_theme = 'mandara-test-missing-theme-7c8946'\n";
         super::super::tests::write(&roots.config_file(), text);
         assert!(matches!(check(&roots), Health::Warn(detail) if detail.contains("mandara-test-missing-theme-7c8946")));
-        assert!(super::super::fix_in(&roots, super::super::CheckId::Icons, &[], &|_, _| {}).is_err());
+        assert!(super::super::fix_in(&roots, super::super::CheckId::Icons, &[], &std::sync::atomic::AtomicBool::new(false), &|_, _| {}).is_err());
         assert_eq!(std::fs::read_to_string(roots.config_file()).unwrap(), text);
     }
 }

@@ -199,6 +199,10 @@ pub struct SnipView {
     /// not the mouse button.
     touch: bool,
     selection: Option<Rect>,
+    /// The focused window this overlay opened on (`screenshot window` with
+    /// editing after). Only that untouched selection carries over into
+    /// Window mode as a pick; a remembered or drawn region never does.
+    preselected: Option<Rect>,
     pointer: (f32, f32),
     tool: Tool,
     ink: [u8; 4],
@@ -271,6 +275,7 @@ impl SnipView {
             }
             Preselect::None => None,
         };
+        let preselected = selection.filter(|_| matches!(preselect, Preselect::FocusedWindow));
         cx.observe(&crate::state::config(cx), |this: &mut Self, config, cx| {
             this.shot = ScreenshotSettings::from_plugins(&config.read(cx).get().plugins);
             cx.notify();
@@ -286,6 +291,7 @@ impl SnipView {
             drag: None,
             touch: false,
             selection,
+            preselected,
             picks: picks::Picks::default(),
             pointer: (0.0, 0.0),
             tool: Tool::Select,
@@ -314,7 +320,7 @@ impl SnipView {
             return;
         }
         self.picks = if mode == SnipMode::Window && !self.record {
-            picks::Picks::from_selection(self.selection, &self.windows)
+            picks::Picks::on_switch(self.selection, self.preselected, &self.windows)
         } else {
             picks::Picks::default()
         };

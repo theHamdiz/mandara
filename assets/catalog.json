@@ -792,5 +792,93 @@
     "motif": "lattice",
     "angle": 6,
     "panel": null
+  },
+  {
+    "id": "privacy-center",
+    "name": "Privacy center",
+    "palette": "obsidian",
+    "motif": "circuit",
+    "angle": -4,
+    "panel": null
+  },
+  {
+    "id": "window-switcher",
+    "name": "Window switcher",
+    "palette": "twilight",
+    "motif": "frame",
+    "angle": 5,
+    "panel": null
+  },
+  {
+    "id": "profiles",
+    "name": "Profiles & backups",
+    "palette": "corniche",
+    "motif": "paper",
+    "angle": -3,
+    "panel": null
+  },
+  {
+    "id": "performance",
+    "name": "Performance",
+    "palette": "obsidian",
+    "motif": "radar",
+    "angle": 6,
+    "panel": null
+  },
+  {
+    "id": "maintenance",
+    "name": "Maintenance",
+    "palette": "corniche",
+    "motif": "package",
+    "angle": -5,
+    "panel": null
+  },
+  {
+    "id": "typography",
+    "name": "Typography",
+    "palette": "twilight",
+    "motif": "paper",
+    "angle": 4,
+    "panel": null
+  },
+  {
+    "id": "motion",
+    "name": "Motion",
+    "palette": "corniche",
+    "motif": "waves",
+    "angle": -6,
+    "panel": null
+  },
+  {
+    "id": "app-templates",
+    "name": "App templates",
+    "palette": "corniche",
+    "motif": "tiles",
+    "angle": 3,
+    "panel": null
+  },
+  {
+    "id": "date-time",
+    "name": "Date, time & location",
+    "palette": "twilight",
+    "motif": "timer",
+    "angle": -4,
+    "panel": null
+  },
+  {
+    "id": "shortcuts",
+    "name": "Keyboard shortcuts",
+    "palette": "obsidian",
+    "motif": "frame",
+    "angle": 5,
+    "panel": null
+  },
+  {
+    "id": "equalizer",
+    "name": "Equalizer",
+    "palette": "twilight",
+    "motif": "bars",
+    "angle": -5,
+    "panel": null
   }
 ]

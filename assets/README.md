@@ -29,7 +29,7 @@ clean. Pass `--check` in CI when a browser is available to catch stale exports.
 
 ## Plugins
 
-The 90 artwork entries below cover 89 of Mandara’s 90 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
+The 101 artwork entries below cover 100 of Mandara’s 101 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
 
 | Preview | Files | Notes |
 | --- | --- | --- |
@@ -123,6 +123,17 @@ The 90 artwork entries below cover 89 of Mandara’s 90 built-in plugins and the
 | <img src="plugins/2048/icon.png" width="40" alt="2048 icon"> <img src="plugins/2048/cover.png" width="128" alt="2048 cover"> | **2048** · [SVG](plugins/2048/icon.svg) · [256 PNG](plugins/2048/icon.png) · [Cover](plugins/2048/cover.png) | Twilight · sliding tiles and a gold merged tile · illustration |
 | <img src="plugins/backups/icon.png" width="40" alt="Backups icon"> <img src="plugins/backups/cover.png" width="128" alt="Backups cover"> | **Backups** · [SVG](plugins/backups/icon.svg) · [256 PNG](plugins/backups/icon.png) · [Cover](plugins/backups/cover.png) | Obsidian · layered archive and a gold return arc · illustration |
 | <img src="plugins/app-permissions/icon.png" width="40" alt="App permissions icon"> <img src="plugins/app-permissions/cover.png" width="128" alt="App permissions cover"> | **App permissions** · [SVG](plugins/app-permissions/icon.svg) · [256 PNG](plugins/app-permissions/icon.png) · [Cover](plugins/app-permissions/cover.png) | Corniche · access grid and a key · illustration |
+| <img src="plugins/privacy-center/icon.png" width="40" alt="Privacy center icon"> <img src="plugins/privacy-center/cover.png" width="128" alt="Privacy center cover"> | **Privacy center** · [SVG](plugins/privacy-center/icon.svg) · [256 PNG](plugins/privacy-center/icon.png) · [Cover](plugins/privacy-center/cover.png) | Obsidian · illustration |
+| <img src="plugins/window-switcher/icon.png" width="40" alt="Window switcher icon"> <img src="plugins/window-switcher/cover.png" width="128" alt="Window switcher cover"> | **Window switcher** · [SVG](plugins/window-switcher/icon.svg) · [256 PNG](plugins/window-switcher/icon.png) · [Cover](plugins/window-switcher/cover.png) | Twilight · illustration |
+| <img src="plugins/profiles/icon.png" width="40" alt="Profiles & backups icon"> <img src="plugins/profiles/cover.png" width="128" alt="Profiles & backups cover"> | **Profiles & backups** · [SVG](plugins/profiles/icon.svg) · [256 PNG](plugins/profiles/icon.png) · [Cover](plugins/profiles/cover.png) | Corniche · illustration |
+| <img src="plugins/performance/icon.png" width="40" alt="Performance icon"> <img src="plugins/performance/cover.png" width="128" alt="Performance cover"> | **Performance** · [SVG](plugins/performance/icon.svg) · [256 PNG](plugins/performance/icon.png) · [Cover](plugins/performance/cover.png) | Obsidian · illustration |
+| <img src="plugins/maintenance/icon.png" width="40" alt="Maintenance icon"> <img src="plugins/maintenance/cover.png" width="128" alt="Maintenance cover"> | **Maintenance** · [SVG](plugins/maintenance/icon.svg) · [256 PNG](plugins/maintenance/icon.png) · [Cover](plugins/maintenance/cover.png) | Corniche · illustration |
+| <img src="plugins/typography/icon.png" width="40" alt="Typography icon"> <img src="plugins/typography/cover.png" width="128" alt="Typography cover"> | **Typography** · [SVG](plugins/typography/icon.svg) · [256 PNG](plugins/typography/icon.png) · [Cover](plugins/typography/cover.png) | Twilight · illustration |
+| <img src="plugins/motion/icon.png" width="40" alt="Motion icon"> <img src="plugins/motion/cover.png" width="128" alt="Motion cover"> | **Motion** · [SVG](plugins/motion/icon.svg) · [256 PNG](plugins/motion/icon.png) · [Cover](plugins/motion/cover.png) | Corniche · illustration |
+| <img src="plugins/app-templates/icon.png" width="40" alt="App templates icon"> <img src="plugins/app-templates/cover.png" width="128" alt="App templates cover"> | **App templates** · [SVG](plugins/app-templates/icon.svg) · [256 PNG](plugins/app-templates/icon.png) · [Cover](plugins/app-templates/cover.png) | Corniche · illustration |
+| <img src="plugins/date-time/icon.png" width="40" alt="Date, time & location icon"> <img src="plugins/date-time/cover.png" width="128" alt="Date, time & location cover"> | **Date, time & location** · [SVG](plugins/date-time/icon.svg) · [256 PNG](plugins/date-time/icon.png) · [Cover](plugins/date-time/cover.png) | Twilight · illustration |
+| <img src="plugins/shortcuts/icon.png" width="40" alt="Keyboard shortcuts icon"> <img src="plugins/shortcuts/cover.png" width="128" alt="Keyboard shortcuts cover"> | **Keyboard shortcuts** · [SVG](plugins/shortcuts/icon.svg) · [256 PNG](plugins/shortcuts/icon.png) · [Cover](plugins/shortcuts/cover.png) | Obsidian · illustration |
+| <img src="plugins/equalizer/icon.png" width="40" alt="Equalizer icon"> <img src="plugins/equalizer/cover.png" width="128" alt="Equalizer cover"> | **Equalizer** · [SVG](plugins/equalizer/icon.svg) · [256 PNG](plugins/equalizer/icon.png) · [Cover](plugins/equalizer/cover.png) | Twilight · sliders and bars · placeholder |
 
 ## Launcher alternatives
 
@@ -218,7 +229,7 @@ The whole pipeline is Rust (`xtask/src/art.rs`): SVGs render with [resvg](https:
 
 `cargo xtask art` turns every built-in plugin's art into the compact set the shell and Studio embed, in [`crates/mandara-ui/assets/plugin-art/<id>/`](../crates/mandara-ui/assets/plugin-art): `icon.webp` (128 px, rendered from the SVG), `icon@2x.webp` (256 px) and `cover.jpg` (960×540, JPEG quality 82; lossless `cover.webp` when the cover has transparency), plus the generated `index.rs` table. The generated files are committed — they are build inputs. Example plugins in `plugins/examples/` ship their own `icon.png` / `cover.png` inside their package instead.
 
-The embedded-art ceiling is **8,950,000 bytes (8.54 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 89 artwork sets use **8,852,279 bytes (8.44 MiB)**, leaving **97,721 bytes (95 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
+The embedded-art ceiling is **9,950,000 bytes (9.49 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 99 artwork sets use **9,839,090 bytes (9.38 MiB)**, leaving **110,910 bytes (108 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
 
 ```sh
 cargo xtask art --compose            # render source icons and compose covers (--only ID)

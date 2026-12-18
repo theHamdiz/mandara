@@ -390,8 +390,9 @@ type Loaded<T> = Option<Result<Vec<T>, String>>;
 struct CompositorStudio {
     /// Selected compositor tab (`None` = the running one).
     tab: Option<Target>,
-    /// Window picker: the rule it fills (`None` = a new rule) and its list.
-    picker: Option<(Option<usize>, Loaded<ClientInfo>)>,
+    /// Window picker: the rule it fills (`None` = a new rule) and its list,
+    /// sorted once when it arrives and shared with every frame that draws it.
+    picker: Option<(Option<usize>, Option<Result<Rc<[ClientInfo]>, String>>)>,
     /// Tag & Layout Studio selection (1..=9).
     tag: u32,
     monitors: Loaded<MonitorInfo>,
@@ -413,10 +414,40 @@ struct CompositorStudio {
     action_busy: bool,
     /// Open the window picker on first show (`…_TAB=<tab>,picker`).
     auto_picker: bool,
+    /// Moved on by [`CompositorStudio::release`]: an answer started in an
+    /// earlier visit of the page is dropped.
+    visit: u64,
 }
 impl Global for CompositorStudio {}
 
 impl CompositorStudio {
+    /// Whether the page holds anything [`CompositorStudio::release`] would drop.
+    fn holds(&self) -> bool {
+        self.picker.is_some()
+            || self.monitors.is_some()
+            || self.monitors_at.is_some()
+            || self.preview_text.is_some()
+            || self.included.is_some()
+            || self.included_loading
+            || self.action_note.is_some()
+            || self.action_busy
+    }
+
+    /// Lets go of what the page loaded (the window list, the outputs, the
+    /// drop-in preview, the include check, the last action's note) and
+    /// makes the answers still on their way stale. Only the chosen tab,
+    /// tag and preview toggle stay, so coming back looks the same.
+    fn release(&mut self) {
+        *self = Self {
+            tab: self.tab,
+            tag: self.tag,
+            preview: self.preview,
+            included_gen: self.included_gen.wrapping_add(1),
+            visit: self.visit.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+
     /// Clears the in-flight marks when their page closed before they
     /// finished, so the next page checks and acts again.
     fn settle(cx: &mut gpui::App) {
@@ -426,6 +457,21 @@ impl CompositorStudio {
             st.action_busy = false;
         }
     }
+}
+
+/// The window picker's order: Studio itself last, then by app and title.
+fn picker_order(mut clients: Vec<ClientInfo>) -> Rc<[ClientInfo]> {
+    clients.sort_by_cached_key(|c| (c.app_id == mandara_core::STUDIO_APP_ID, c.app_id.to_lowercase(), c.title.clone()));
+    clients.into()
+}
+
+/// Releases the Compositor page's loaded state and its Config doctor
+/// reports (the page was left, Studio hidden, or the plugin switched off).
+pub(super) fn release(cx: &mut gpui::App) {
+    if cx.try_global::<CompositorStudio>().is_some_and(CompositorStudio::holds) {
+        cx.global_mut::<CompositorStudio>().release();
+    }
+    super::config_doctor::release(cx);
 }
 
 /// Percent per whole.
@@ -687,6 +733,12 @@ pub(super) fn layout_glyph(
 }
 
 impl StudioView {
+    /// The Compositor plugin was switched off or removed: drop what its
+    /// page loaded, even if the page isn't shown.
+    pub(super) fn release_compositor(&mut self, cx: &mut Context<Self>) {
+        release(cx);
+    }
+
     fn comp_state<'a>(cx: &'a mut Context<Self>) -> &'a mut CompositorStudio {
         if !cx.has_global::<CompositorStudio>() {
             // `MANDARA_STUDIO_COMPOSITOR_TAB=niri` opens another tab first
@@ -714,6 +766,7 @@ impl StudioView {
             return;
         }
         st.monitors_at = Some(Instant::now());
+        let visit = st.visit;
         let Some(task) = crate::perf::query(&["compositor", "monitors"], cx) else {
             return;
         };
@@ -722,15 +775,20 @@ impl StudioView {
                 serde_json::from_value::<Vec<MonitorInfo>>(v).map_err(|e| e.to_string())
             });
             let _ = this.update(cx, |_, cx| {
-                Self::comp_state(cx).monitors = Some(result);
-                cx.notify();
+                let st = Self::comp_state(cx);
+                if st.visit == visit {
+                    st.monitors = Some(result);
+                    cx.notify();
+                }
             });
         })
         .detach();
     }
 
     fn open_picker(&mut self, rule: Option<usize>, cx: &mut Context<Self>) {
-        Self::comp_state(cx).picker = Some((rule, None));
+        let st = Self::comp_state(cx);
+        st.picker = Some((rule, None));
+        let visit = st.visit;
         cx.notify();
         let Some(task) = crate::perf::query(&["compositor", "clients"], cx) else {
             Self::comp_state(cx).picker = Some((
@@ -742,9 +800,13 @@ impl StudioView {
         cx.spawn(async move |this, cx| {
             let result = task.await.and_then(|v| {
                 serde_json::from_value::<Vec<ClientInfo>>(v).map_err(|e| e.to_string())
-            });
+            }).map(picker_order);
             let _ = this.update(cx, |_, cx| {
-                if let Some((r, list)) = Self::comp_state(cx).picker.as_mut()
+                let st = Self::comp_state(cx);
+                if st.visit != visit {
+                    return;
+                }
+                if let Some((r, list)) = st.picker.as_mut()
                     && *r == rule
                 {
                     *list = Some(result);
@@ -765,6 +827,7 @@ impl StudioView {
         }
         st.included_loading = true;
         let generation = st.included_gen;
+        let visit = st.visit;
         let task = cx.background_executor().spawn(async { Target::ALL.map(include_installed) });
         cx.spawn(async move |this, cx| {
             let found = task.await;
@@ -775,7 +838,10 @@ impl StudioView {
                 if st.included_gen == generation {
                     st.included = Some((Instant::now(), found));
                 }
-                st.included_loading = false;
+                // A check of an earlier visit doesn't end this visit's own.
+                if st.visit == visit {
+                    st.included_loading = false;
+                }
                 cx.notify();
             });
             // The page went away meanwhile: the next one checks afresh.
@@ -806,11 +872,16 @@ impl StudioView {
         let st = Self::comp_state(cx);
         st.action_busy = true;
         st.action_note = None;
+        let visit = st.visit;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let shown = this.update(cx, |_, cx| {
                 let st = Self::comp_state(cx);
+                // The page was left meanwhile: its note went with it.
+                if st.visit != visit {
+                    return;
+                }
                 st.action_busy = false;
                 st.included = None;
                 st.included_gen = st.included_gen.wrapping_add(1);
@@ -839,6 +910,7 @@ impl StudioView {
             .try_global::<mandara_plugins::PluginRegistry>()
             .is_none_or(|r| r.is_enabled(plugin, &cfg.plugins));
         if !on {
+            release(cx);
             return self.plugin_gate(plugin, &GATE, p, window, cx);
         }
         Self::refresh_monitors(cx);
@@ -1531,15 +1603,7 @@ impl StudioView {
                 .text_color(p.urgent_coral.hsla())
                 .child(tf("Couldn't list windows: {error}", &[("error", &e)]))
                 .into_any_element(),
-            Some(Ok(mut clients)) => {
-                // Studio itself last, then by app.
-                clients.sort_by_key(|c| {
-                    (
-                        c.app_id == mandara_core::STUDIO_APP_ID,
-                        c.app_id.to_lowercase(),
-                        c.title.clone(),
-                    )
-                });
+            Some(Ok(clients)) => {
                 let (scroll, bar) = mandara_ui::scrollbar::keyed("picker-list");
                 let mut col = div()
                     .id("picker-list")
@@ -1549,7 +1613,7 @@ impl StudioView {
                     .row()
                     .flex_col()
                     .gap(px(SPACE_4_PX));
-                for (n, c) in clients.into_iter().enumerate() {
+                for (n, c) in clients.iter().enumerate() {
                     let name = mandara_ui::apps::name_for_app_id(&c.app_id)
                         .unwrap_or_else(|| c.app_id.clone());
                     let (app_id, title) = (c.app_id.clone(), c.title.clone());
@@ -2519,6 +2583,43 @@ fn layout_label(layout: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_the_page_keeps_only_the_tab_tag_and_preview_toggle() {
+        let client = |app: &str, title: &str| ClientInfo { app_id: app.into(), title: title.into(), ..Default::default() };
+        let mut st = CompositorStudio {
+            tab: Some(Target::Niri),
+            tag: 4,
+            preview: true,
+            picker: Some((None, Some(Ok(picker_order(vec![client("foot", "a")]))))),
+            monitors: Some(Ok(vec![MonitorInfo::default(); 3])),
+            monitors_at: Some(Instant::now()),
+            preview_text: Some((Target::Niri, CompositorConfig::default(), None, "drop-in".into())),
+            included: Some((Instant::now(), [true; Target::ALL.len()])),
+            included_loading: true,
+            action_note: Some((true, "done".into())),
+            action_busy: true,
+            ..Default::default()
+        };
+        assert!(st.holds());
+        let (visit, generation) = (st.visit, st.included_gen);
+        st.release();
+        assert!(!st.holds(), "the window list, outputs, preview text and notes are gone");
+        assert_eq!((st.tab, st.tag, st.preview), (Some(Target::Niri), 4, true));
+        assert_ne!(st.visit, visit, "answers started before leaving are stale");
+        assert_ne!(st.included_gen, generation, "an include check in flight is stale");
+    }
+
+    #[test]
+    fn the_window_picker_list_is_sorted_once_with_studio_last() {
+        let client = |app: &str, title: &str| ClientInfo { app_id: app.into(), title: title.into(), ..Default::default() };
+        let list = picker_order(vec![client(mandara_core::STUDIO_APP_ID, "Studio"), client("Zed", "b"), client("foot", "z"), client("foot", "a")]);
+        let order: Vec<(&str, &str)> = list.iter().map(|c| (c.app_id.as_str(), c.title.as_str())).collect();
+        assert_eq!(order, [("foot", "a"), ("foot", "z"), ("Zed", "b"), (mandara_core::STUDIO_APP_ID, "Studio")]);
+        // Drawing the picker shares the list instead of copying it.
+        let shared = list.clone();
+        assert!(Rc::ptr_eq(&shared, &list));
+    }
 
     #[test]
     fn exact_regex_escapes_metacharacters() {

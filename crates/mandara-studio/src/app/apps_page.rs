@@ -392,6 +392,9 @@ impl StudioView {
             AppsTab::Launching => self.apps_launching_tab(cfg, p, cx),
         };
         let modal = self.apps_uninstall_modal(p, window, cx);
+        if modal.is_some() {
+            self.page_dialog = Some(self.page_dialog_scope.clone());
+        }
         div().row().flex_col().gap(px(SPACE_22_PX)).child(bar).children(note_el).child(body).children(modal).into_any_element()
     }
 
@@ -1113,7 +1116,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_10_PX))
             .child(div().flex_1())
-            .child(button("uninstall-cancel", "close", t("Cancel"), false, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+            .child(super::keyboard::key_target(button("uninstall-cancel", "close", t("Cancel"), false, p), p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                 let s = st(cx);
                 if !s.uninstall.as_ref().is_some_and(|u| u.running) {
                     s.uninstall = None;
@@ -1121,8 +1124,7 @@ impl StudioView {
                 cx.notify();
             })))
             .child(
-                div()
-                    .id("uninstall-confirm")
+                super::keyboard::key_target_in(div().id("uninstall-confirm"), Color::from_rgba8(u8::MAX, u8::MAX, u8::MAX, u8::MAX))
                     .h(px(DIM_34_PX))
                     .px(px(SPACE_16_PX))
                     .rounded_full()
@@ -1143,6 +1145,7 @@ impl StudioView {
                 anchored().position(point(px(0.0), px(0.0))).child(
                     div()
                         .id("uninstall-scrim")
+                        .track_focus(&self.page_dialog_scope)
                         .occlude()
                         .w(viewport.width)
                         .h(viewport.height)
@@ -1434,7 +1437,7 @@ impl StudioView {
                             .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).font_family(mandara_ui::fonts::fonts(cx).mono.clone()).overflow_hidden().text_ellipsis().whitespace_nowrap().child(apps::exec_program(&e.exec))),
                     )
                     .children(remove)
-                    .child(div().id(SharedString::from(format!("autostart-{}", e.id))).cursor_pointer().child(switch(enabled, p)).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    .child(super::keyboard::switch_role(div().id(SharedString::from(format!("autostart-{}", e.id))), e.name.clone(), enabled).cursor_pointer().child(switch(enabled, p)).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         let r = apps::set_autostart_enabled(&id, !enabled).map_err(|e| format!("{e:#}"));
                         let s = st(cx);
                         if let Err(e) = r {

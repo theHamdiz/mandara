@@ -20,6 +20,13 @@ impl Picks {
         picks
     }
 
+    /// The picks Window mode starts with. Nothing is picked, so hovering
+    /// previews only the window under the pointer, unless the overlay was
+    /// opened on the focused window and that selection is still untouched.
+    pub(super) fn on_switch(selection: Option<Rect>, preselected: Option<Rect>, windows: &[(String, Rect)]) -> Self {
+        Self::from_selection(selection.filter(|r| preselected == Some(*r)), windows)
+    }
+
     pub(super) fn candidate(&self, hover: impl FnOnce() -> Option<Rect>) -> Option<Rect> {
         if self.cleared { None } else { self.bounds.or_else(hover) }
     }
@@ -113,6 +120,31 @@ mod tests {
         assert_eq!(picks.candidate(|| Some(left)), None);
         picks.toggle(right);
         assert_eq!(picks.candidate(|| Some(left)), Some(right));
+    }
+
+    #[test]
+    fn window_mode_starts_empty_unless_opened_on_the_focused_window() {
+        let editor = Rect::from_points((0., 0.), (40., 50.));
+        let terminal = Rect::from_points((60., 0.), (100., 50.));
+        let windows = [(String::new(), editor), (String::new(), terminal)];
+        // A remembered region that happens to match the editor exactly
+        // (it was last captured through `screenshot window`) is not a pick.
+        let fresh = Picks::on_switch(Some(editor), None, &windows);
+        assert!(fresh.windows.is_empty());
+        assert_eq!(fresh.candidate(|| Some(terminal)), Some(terminal));
+        let mut picks = fresh;
+        picks.toggle(terminal);
+        assert_eq!(picks.windows, [terminal]);
+        picks.toggle(editor);
+        assert_eq!(picks.bounds, Some(Rect::from_points((0., 0.), (100., 50.))));
+        picks.toggle(terminal);
+        assert_eq!(picks.windows, [editor]);
+        // Opened on the focused window: that untouched selection is picked.
+        let focused = Picks::on_switch(Some(editor), Some(editor), &windows);
+        assert_eq!(focused.windows, [editor]);
+        // Moved or resized since, it is not.
+        let moved = Rect::from_points((1., 0.), (40., 50.));
+        assert!(Picks::on_switch(Some(moved), Some(editor), &windows).windows.is_empty());
     }
 
     #[test]

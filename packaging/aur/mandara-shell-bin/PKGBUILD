@@ -10,6 +10,7 @@ license=('GPL-3.0-or-later')
 depends=('fontconfig' 'freetype2' 'gcc-libs' 'glibc' 'libxkbcommon' 'pam' 'vulkan-icd-loader' 'wayland')
 optdepends=('xdg-desktop-portal: open links and follow the system appearance'
             'pipewire-pulse: sound controls, per-app volume and the visualizer'
+            'pipewire-audio: the equalizer plugin (filter-chain)'
             'noto-fonts: Arabic and fallback glyphs'
             'inter-font: the default interface font'
             'greetd: Mandara Login as your login manager'

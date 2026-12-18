@@ -932,6 +932,14 @@ pub fn in_section(section: Section) -> impl Iterator<Item = &'static Setting> {
     settings().iter().filter(move |s| s.section == section)
 }
 
+/// The bar clock's "Date in the bar": what the clock widget shows, like its
+/// "Show seconds", so it never waits behind Date, time & location (the
+/// clock's own settings always offer turning the date off, #260).
+const BAR_SHOW_DATE: &str = "/datetime/bar_show_date";
+
+/// Motion's accessibility switches: they never wait behind the plugin.
+pub const MOTION_ACCESSIBILITY: [&str; 3] = ["/motion/follow_system", "/motion/intensity", "/motion/reduce_motion"];
+
 /// The opt-in plugin a setting belongs to: its rows show only while that
 /// plugin is on (Wallhaven's search options, the cursor settings).
 pub fn required_plugin(path: &str) -> Option<&'static str> {
@@ -949,6 +957,25 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
         Some(mandara_ui::plugins::gpui_universe::ID)
     } else if compositor_page_path(path) {
         Some(mandara_ui::plugins::compositor::ID)
+    } else if path.starts_with("/privacy/") {
+        // Offline mode (`/general/offline`) stays reachable while Privacy
+        // center is off: it is a safety switch.
+        Some(mandara_ui::plugins::privacy_center::ID)
+    } else if path.starts_with("/switcher/") {
+        Some(mandara_ui::plugins::window_switcher::ID)
+    } else if path.starts_with("/typography/") {
+        Some(mandara_ui::plugins::typography::ID)
+    } else if path.starts_with("/integrations/") {
+        // The app themes (Compositor borders matched above).
+        Some(mandara_ui::plugins::app_templates::ID)
+    } else if path.starts_with("/datetime/") && path != BAR_SHOW_DATE {
+        // The clock's formats (the 24-hour clock and week start stay with
+        // General, the bar clock's seconds and date with the bar clock;
+        // location, weather and calendar events with theirs).
+        Some(mandara_ui::plugins::date_time::ID)
+    } else if path.starts_with("/motion/") && !MOTION_ACCESSIBILITY.contains(&path) {
+        // The accessibility switches stay reachable while Motion is off.
+        Some(mandara_ui::plugins::motion::ID)
     } else {
         None
     }
@@ -4365,7 +4392,7 @@ fn build() -> Vec<Setting> {
             tk("Presentation mode"),
             "/plugins/settings/presentation/auto_screen_share",
             tk("Start when sharing the screen"),
-            tk("Turn on while an app shares your screen, and off again when sharing stops"),
+            tk("Turn on while an app shares your screen, and off again when sharing stops. Applies to shares that start after it's on and the shell is running"),
             Toggle,
             Value::from(false),
         ),
@@ -4729,6 +4756,14 @@ fn build() -> Vec<Setting> {
         s(
             Templates,
             tk("App themes"),
+            "/theme/desktop_colors",
+            tk("Desktop colors"),
+            tk("Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off."),
+            Toggle,
+        ),
+        s(
+            Templates,
+            tk("App themes"),
             "/integrations/ghostty",
             "Ghostty",
             tk("Terminal colors follow the theme"),
@@ -5019,6 +5054,43 @@ pub fn choice_value(raw: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_theme_rows_belong_to_app_templates_but_borders_stay_compositor() {
+        use mandara_ui::plugins::app_templates::ID;
+        for path in ["/integrations/ghostty", "/integrations/gtk4", "/integrations/kitty"] {
+            assert_eq!(super::required_plugin(path), Some(ID), "{path}");
+        }
+        assert_eq!(super::required_plugin("/integrations/compositor_borders"), Some(mandara_ui::plugins::compositor::ID));
+    }
+
+    #[test]
+    fn clock_formats_belong_to_date_time_but_shared_rows_stay() {
+        use mandara_ui::plugins::date_time::ID;
+        for path in ["/datetime/bar_time_format", "/datetime/leading_zero_12h"] {
+            assert_eq!(super::required_plugin(path), Some(ID), "{path}");
+        }
+        // Every other date and calendar format waits for the plugin.
+        for s in super::settings().iter().filter(|s| s.path.starts_with("/datetime/") && s.path != super::BAR_SHOW_DATE) {
+            assert_eq!(super::required_plugin(s.path), Some(ID), "{}", s.path);
+        }
+        // The bar clock's seconds and date belong to the bar clock.
+        for path in ["/bar/show_seconds", super::BAR_SHOW_DATE, "/general/clock_24h", "/general/week_start", "/location/name", "/weather/enabled", "/calendar/enabled"] {
+            assert_eq!(super::required_plugin(path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn motion_rows_belong_to_the_motion_plugin_but_accessibility_stays() {
+        use mandara_ui::plugins::motion::ID;
+        for path in ["/motion/preset_desktop", "/motion/choreography/entrance", "/motion/surfaces/bar"] {
+            assert_eq!(super::required_plugin(path), Some(ID), "{path}");
+        }
+        for path in super::MOTION_ACCESSIBILITY {
+            assert_eq!(super::required_plugin(path), None, "{path}");
+        }
+        assert_eq!(super::required_plugin("/dock/motion/hover"), None, "the dock's own animations");
+    }
+
     #[test]
     fn compositor_rows_belong_to_the_compositor_plugin_but_input_stays() {
         use mandara_ui::plugins::compositor::ID;

@@ -457,6 +457,16 @@ fn plugin_line(id: &str) -> String {
         crate::plugins::wallpaper_generator::ID => "studio wallpaper".into(),
         crate::plugins::gpui_universe::ID => "studio gpui-universe".into(),
         crate::plugins::compositor::ID => "studio compositor".into(),
+        crate::plugins::privacy_center::ID => "studio privacy".into(),
+        crate::plugins::window_switcher::ID => "studio window-switcher".into(),
+        crate::plugins::profiles::ID => "studio profiles".into(),
+        crate::plugins::performance::ID => "studio performance".into(),
+        crate::plugins::maintenance::ID => "studio maintenance".into(),
+        crate::plugins::typography::ID => "studio typography".into(),
+        crate::plugins::motion::ID => "studio motion".into(),
+        crate::plugins::app_templates::ID => "studio templates".into(),
+        crate::plugins::date_time::ID => "studio date".into(),
+        crate::plugins::shortcuts::ID => "studio keyboard-shortcuts".into(),
         "quick-settings" => "sidebar open".into(),
         "keyboard-layout" | "workspaces" | "active-window" => format!("studio plugins/{id}"),
         _ => format!("panel open {id}"),
@@ -794,7 +804,11 @@ const PLUGIN_SYNONYMS: &[(&str, &str)] = &[
     (crate::plugins::radio::ID, RADIO_WORDS),
     (crate::plugins::sudoku::ID, GAME_WORDS),
     (crate::plugins::tiles::ID, GAME_WORDS),
+    (crate::plugins::equalizer::ID, EQUALIZER_WORDS),
 ];
+
+/// Words people type for the equalizer.
+const EQUALIZER_WORDS: &str = "eq equaliser bass treble boost tone sound audio presets loudness vocal night headphones speakers";
 
 /// Words people type for a feed reader.
 const FEEDS_WORDS: &str =
@@ -856,8 +870,8 @@ const RADIO_WORDS: &str =
 /// Words people type for a game.
 const GAME_WORDS: &str = "game games puzzle puzzles play number numbers tiles";
 /// Opt-in plugins the launcher offers to switch on when they're off and
-/// searched for (the games: nobody guesses they ship).
-const OFFER_WHEN_OFF: &[&str] = &[crate::plugins::sudoku::ID, crate::plugins::tiles::ID];
+/// searched for (the games and the equalizer: nobody guesses they ship).
+const OFFER_WHEN_OFF: &[&str] = &[crate::plugins::sudoku::ID, crate::plugins::tiles::ID, crate::plugins::equalizer::ID];
 
 fn build_index(cx: &App) -> Vec<Item> {
     let cfg = config(cx).read(cx).snapshot();
@@ -1374,6 +1388,7 @@ const OUTPUT_COMMANDS: &[&str] = &[
     "diagnostics memory",
     "diagnostics views",
     "drives list",
+    "equalizer presets",
     "info",
     "language list",
     "media status",
@@ -4949,6 +4964,34 @@ mod tests {
     }
 
     #[test]
+    fn the_equalizer_is_offered_when_off_and_opens_when_on() {
+        let (registry, mut cfg, _) = fixture();
+        let id = crate::plugins::equalizer::ID;
+        cfg.plugins.enabled.retain(|p| p != id);
+        let describe_all = |index: &[Item], q: &str| -> Vec<String> {
+            search(q, &[], index)
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Entry(e) => Some(describe(&plan(&Item::Entry(e.clone()), q))),
+                    _ => None,
+                })
+                .collect()
+        };
+        // Off (as shipped): searching for it, or a word for it, offers it.
+        let index = build_index_with(&registry, &cfg);
+        for q in ["equalizer", "bass", "eq"] {
+            assert!(describe_all(&index, q).iter().any(|d| d.contains("plugins enable equalizer")), "{q}");
+        }
+        // On: its panel and its commands, its status shown in place.
+        cfg.plugins.enabled.push(id.to_string());
+        cfg.plugins.disabled.retain(|p| p != id);
+        let index = build_index_with(&registry, &cfg);
+        let found = describe_all(&index, "equalizer");
+        assert!(found.iter().any(|d| d.contains("panel open equalizer")), "{found:?}");
+        assert!(found.iter().any(|d| d.contains("equalizer toggle")), "{found:?}");
+    }
+
+    #[test]
     fn the_games_are_found_by_name_and_offered_when_off() {
         let (registry, mut cfg, _) = fixture();
         let label_of = |index: &[Item], q: &str| match search(q, &[], index).first() {
@@ -5248,6 +5291,16 @@ mod tests {
             plugin_line(crate::plugins::compositor::ID),
             "studio compositor"
         );
+        assert_eq!(plugin_line(crate::plugins::privacy_center::ID), "studio privacy");
+        assert_eq!(plugin_line(crate::plugins::window_switcher::ID), "studio window-switcher");
+        assert_eq!(plugin_line(crate::plugins::profiles::ID), "studio profiles");
+        assert_eq!(plugin_line(crate::plugins::performance::ID), "studio performance");
+        assert_eq!(plugin_line(crate::plugins::maintenance::ID), "studio maintenance");
+        assert_eq!(plugin_line(crate::plugins::typography::ID), "studio typography");
+        assert_eq!(plugin_line(crate::plugins::motion::ID), "studio motion");
+        assert_eq!(plugin_line(crate::plugins::app_templates::ID), "studio templates");
+        assert_eq!(plugin_line(crate::plugins::date_time::ID), "studio date");
+        assert_eq!(plugin_line(crate::plugins::shortcuts::ID), "studio keyboard-shortcuts");
         // Plugins with a panel keep opening it.
         assert_eq!(plugin_line("media"), "panel open media");
     }

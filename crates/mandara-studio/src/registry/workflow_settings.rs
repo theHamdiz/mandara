@@ -265,6 +265,7 @@ pub fn entries() -> Vec<Setting> {
         s(WindowSwitcher, SWITCHER, "/switcher/max_columns", tk("Previews per row"), tk("More windows wrap onto further rows"), slider(2.0, 10.0, 1.0, "")),
         s(WindowSwitcher, SWITCHER, "/switcher/demo", tk("Try it"), tk("Shows the switcher for three seconds without taking the keyboard"), Command { button: tk("Preview"), args: &["switcher", "demo"] }),
         s(WindowSwitcher, SWITCHER_LIST, "/switcher/current_workspace", tk("This workspace only"), tk("Only windows on the focused workspace or tags"), Toggle),
+        s(WindowSwitcher, SWITCHER_LIST, "/switcher/group_by_workspace", tk("Group by workspace"), tk("A labelled section per workspace, in order; `mandara msg switcher open --grouped` opens this view on its own"), Toggle),
         s(WindowSwitcher, SWITCHER_LIST, "/switcher/all_outputs", tk("All displays"), tk("Off: only windows on the focused display"), Toggle),
         s(WindowSwitcher, SWITCHER_LIST, "/switcher/include_minimized", tk("Minimized windows"), tk("List minimized windows too (switching restores them)"), Toggle),
         s(WindowSwitcher, SWITCHER_LIST, "/switcher/group_by_app", tk("One entry per app"), tk("Only each app's most recent window"), Toggle),

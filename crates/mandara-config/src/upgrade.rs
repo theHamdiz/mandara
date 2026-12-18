@@ -57,6 +57,16 @@
 //!   the style does now ([`crate::bar_styles::upgrade`]), recorded so
 //!   picking another preset puts them back.
 //!
+//! * **`[integrations.app_themes] sources`** — app templates used to be
+//!   fetched from their upstream servers each time the catalog opened. They
+//!   now ship inside Mandara, so a source exactly as older versions saved
+//!   the default reads the built-in catalog of the same name instead,
+//!   keeping its id, name, enabled templates and approvals. This one
+//!   happens as the source is read ([`crate::app_themes::CatalogSource`]),
+//!   not here, and is never written back: the file keeps the old form, so
+//!   an older version still reads it. A source pinned to another commit or
+//!   with any URL of its own keeps its server.
+//!
 //! The upgrade is idempotent and runs in memory; the next write persists it.
 
 use crate::ShellConfig;
@@ -265,6 +275,25 @@ disabled = ["notes"]
         upgrade(&mut d);
         assert_eq!(d.dock.pinned, ShellConfig::default().dock.pinned);
         assert_eq!(d.dock.pinned.iter().filter(|p| *p == LAUNCHER_PIN).count(), 1);
+    }
+
+    #[test]
+    fn a_saved_config_with_upstream_template_servers_loads_the_built_in_catalogs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[integrations.app_themes]\nenabled = [\"community:bat\"]\n[[integrations.app_themes.sources]]\nid = \"community\"\nname = \"Community templates\"\nkind = \"index\"\nindex_url = \"https://api.noctalia.dev/templates\"\nfiles_url = \"https://api.noctalia.dev/templates/{app}/{file}\"\n").unwrap();
+        let mut store = crate::store::ConfigStore::open(&path).unwrap();
+        let themes = &store.get().integrations.app_themes;
+        assert_eq!(themes.sources[0].builtin_catalog(), Some("community"));
+        assert_eq!(themes.enabled, ["community:bat"]);
+        // A save keeps the form an older version reads (it knows no
+        // `kind = "builtin"` and would drop the whole table).
+        store.update(|cfg| cfg.integrations.app_themes.run_hooks = false);
+        store.flush().unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("\"builtin") && saved.contains("index_url = \"https://api.noctalia.dev/templates\""), "{saved}");
+        let again = crate::store::ConfigStore::open(&path).unwrap();
+        assert_eq!(again.get().integrations.app_themes.sources, store.get().integrations.app_themes.sources);
     }
 
     #[test]

@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mandara_config::alerts::NotificationsConfig;
@@ -117,6 +118,50 @@ pub enum AutoDnd {
     QuietHours,
 }
 
+/// The shell's current wish for one automatic do-not-disturb reason, shared
+/// with the service. [`NotificationCommand::Auto`] applies what it says
+/// when the service gets to the command, not what it said when the command
+/// was queued: a command that waited behind others never applies a value
+/// the shell no longer wants (a late "on" hiding popups after a share
+/// ended, a late "off" letting them through during one). The service
+/// records the value it applied, for the sender's answer.
+#[derive(Clone, Debug, Default)]
+pub struct AutoWish(Arc<AutoWishCell>);
+
+#[derive(Debug, Default)]
+struct AutoWishCell {
+    wanted: AtomicBool,
+    applied: AtomicBool,
+}
+
+impl AutoWish {
+    /// The shell's wish changed (also while a command is on its way).
+    pub fn set(&self, on: bool) {
+        self.0.wanted.store(on, Ordering::Release);
+    }
+
+    pub fn wanted(&self) -> bool {
+        self.0.wanted.load(Ordering::Acquire)
+    }
+
+    /// What the service applied for the last `Auto` carrying this wish;
+    /// read once that command was answered.
+    pub fn applied(&self) -> bool {
+        self.0.applied.load(Ordering::Acquire)
+    }
+
+    fn record(&self, on: bool) {
+        self.0.applied.store(on, Ordering::Release);
+    }
+}
+
+/// The same shared wish.
+impl PartialEq for AutoWish {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct NotificationsState {
     /// `true` once the bus name is owned.
@@ -160,8 +205,9 @@ pub enum NotificationCommand {
     SetDnd(bool),
     /// Do not disturb until this Unix time.
     DndUntil(i64),
-    /// Automatic do not disturb for `reason` on / off.
-    Auto(AutoDnd, bool),
+    /// Automatic do not disturb for `reason`, on or off as the wish says
+    /// when the command is applied.
+    Auto(AutoDnd, AutoWish),
     MarkAllRead,
     /// The notification list opened or closed (see `list_open`).
     ListOpen(bool),
@@ -361,6 +407,17 @@ fn truncate_history(items: &mut Vec<Notification>, max: usize) {
         kept += 1;
         kept <= max
     });
+}
+
+/// Applies the shell's current wish for `reason` (read now, however long
+/// the command waited) and records what was applied.
+fn apply_auto(st: &mut NotificationsState, reason: AutoDnd, wish: &AutoWish, allow_critical: bool) {
+    let on = wish.wanted();
+    set_reason(&mut st.auto_dnd, reason, on);
+    if on {
+        hide_popups(&mut st.items, allow_critical);
+    }
+    wish.record(on);
 }
 
 fn set_reason(list: &mut Vec<AutoDnd>, reason: AutoDnd, on: bool) {
@@ -936,11 +993,8 @@ pub fn spawn_notification_service() -> NotificationService {
                             let _ = house_tx.try_send(());
                             Ok(format!("do not disturb until {until}"))
                         }
-                        NotificationCommand::Auto(reason, on) => {
-                            set_reason(&mut st.auto_dnd, reason, on);
-                            if on {
-                                hide_popups(&mut st.items, allow_critical);
-                            }
+                        NotificationCommand::Auto(reason, wish) => {
+                            apply_auto(&mut st, reason, &wish, allow_critical);
                             Ok(format!("automatic do not disturb {}", if st.auto_dnd.is_empty() { "off" } else { "on" }))
                         }
                         NotificationCommand::MarkAllRead => {
@@ -1005,6 +1059,37 @@ mod tests {
         assert!(!st.quiet());
         let auto = NotificationsState { auto_dnd: vec![AutoDnd::ScreenShare], ..Default::default() };
         assert!(auto.quiet());
+    }
+
+    #[test]
+    fn a_queued_auto_command_applies_the_wish_current_when_it_runs() {
+        let mut transient = note(1, false, true);
+        transient.transient = true;
+        let mut st = NotificationsState { items: vec![transient, note(2, false, true)], ..Default::default() };
+        // The shell wanted quiet when it queued the command; the share ended
+        // before the service got to it: nothing is hidden or dropped.
+        let wish = AutoWish::default();
+        wish.set(true);
+        let queued = NotificationCommand::Auto(AutoDnd::ScreenShare, wish.clone());
+        wish.set(false);
+        let NotificationCommand::Auto(reason, carried) = queued else { unreachable!("built above") };
+        apply_auto(&mut st, reason, &carried, false);
+        assert!(st.auto_dnd.is_empty());
+        assert_eq!(st.items.iter().filter(|n| n.popup).count(), 2, "the transient popup survives");
+        assert!(!wish.applied(), "the answer reports what was applied");
+        // The reverse: queued as "off" during a share that started again.
+        st.auto_dnd = vec![AutoDnd::ScreenShare];
+        wish.set(false);
+        let queued = NotificationCommand::Auto(AutoDnd::ScreenShare, wish.clone());
+        wish.set(true);
+        let NotificationCommand::Auto(reason, carried) = queued else { unreachable!("built above") };
+        apply_auto(&mut st, reason, &carried, false);
+        assert_eq!(st.auto_dnd, vec![AutoDnd::ScreenShare], "quiet stays on during the share");
+        assert!(st.items.iter().all(|n| !n.popup) && st.items.len() == 1);
+        assert!(wish.applied());
+        // Equal wishes are the same shared cell.
+        assert_eq!(wish, wish.clone());
+        assert_ne!(wish, AutoWish::default());
     }
 
     #[test]

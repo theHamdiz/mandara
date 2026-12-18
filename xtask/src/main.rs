@@ -2,7 +2,7 @@
 //!
 //! - `status [--json]`: every component with its version and whether its
 //!   content changed since that version was recorded.
-//! - `bump [--dry-run] [--commit] [--tag] [--init]`: gives every changed
+//! - `bump [--dry-run] [--commit] [--tag] [--init] [--refresh-templates]`: gives every changed
 //!   component a new semantic version (Conventional Commits since its last
 //!   tag decide patch / minor / major), records the new hashes in
 //!   `versions.toml`, refreshes `Cargo.lock`, and optionally commits and tags
@@ -10,6 +10,9 @@
 //!   With `$GITHUB_OUTPUT` set it reports `released`, `version` and `tag`.
 //!   A shell release also releases `CHANGELOG.md`'s Unreleased notes as the
 //!   new version (commit subjects fill in when nobody wrote any).
+//!   `--refresh-templates` refreshes the app templates' snapshot (`templates
+//!   sync --keep-on-failure`) once a shell release is happening, so it ships in the
+//!   release commit; the snapshot itself never makes a component changed.
 //! - `verify`: fails if any component changed without a bump.
 //! - `changelog [VERSION]`: a release's notes from `CHANGELOG.md` as
 //!   Markdown (the GitHub release body); the shell's version by default.
@@ -50,6 +53,9 @@
 //!   first (see [`prune`]).
 //! - `bootstrap [--check]`: refreshes the download script's translated
 //!   messages and public release keys (see [`bootstrap`]).
+//! - `templates sync [--check | --pinned] [--keep-on-failure]`: the app
+//!   templates built into Mandara, snapshotted from their upstream
+//!   repositories (see [`templates`]).
 
 mod art;
 mod banners;
@@ -68,6 +74,7 @@ mod prune;
 mod release_key;
 mod resource_check;
 mod sandbox;
+mod templates;
 #[cfg(test)]
 mod bootstrap_tests;
 #[cfg(test)]
@@ -250,6 +257,13 @@ fn bump(args: &[String]) -> Result<()> {
     if dry {
         println!("(dry run — nothing written)");
         return Ok(());
+    }
+    if flag(args, "--refresh-templates") && bumped.iter().any(|(name, _, _)| name == "mandara-app") {
+        // A shell release is happening: it ships the newest app templates, in its
+        // own commit. The snapshot is left out of the content hashes
+        // (`manifest::UNHASHED`), so upstream moving never decided this
+        // release, and recording the hashes below needs no second pass.
+        templates::templates(&["sync".to_string(), "--keep-on-failure".to_string()])?;
     }
     if !bumped.is_empty() || init {
         // Refresh Cargo.lock for the new workspace versions (offline).
@@ -586,8 +600,9 @@ fn main() {
         Some("mosaic") => mosaic::mosaic(rest),
         Some("prune") => prune::prune(rest),
         Some("release-key") => release_key::release_key(rest),
+        Some("templates") => templates::templates(rest),
         _ => {
-            eprintln!("usage: cargo xtask <status [--json] | bump [--dry-run] [--commit] [--tag] [--init] | verify | changelog [VERSION] | dist --target <triple> [--bin PATH] [--variant NAME] [--out DIR] | plugins [--out DIR] | checksums [--out DIR] | build [--target <triple>] [--variant NAME] [--profile P] [--features F] [--no-default-features] [--out DIR] [--no-readme] | art [--check | --compose [--only ID] [--out DIR] | --calligraphy] | banners [--check] | bootstrap [--check] | delta --old BIN --new BIN --out PATCH | apply-delta --old BIN --patch PATCH --out BIN [--sha256 HEX] | update-part --target <triple> [--variant NAME] [--out DIR] [--previous OLD.tar.gz] | plugin-delta --new ARCHIVE [--old ARCHIVE] --out DIR | langpacks [--version V | --bin PATH] [--dir DIR] [--out DIR] | resource-check BIN [config.toml] | nix-runner <prepare | report> | sandbox <up | down | shot | matte | msg | pointer | studio | shell | audio | notify | env> … | mosaic OUT.png --cols N [--width PX] [--gap PX] [--radius PX] [--theme dark|light] TILE… | prune [--max-gib N] [--watch MINUTES] [--dir PATH]… [--cargo-cache] [--dry-run] | release-key <new [--repo OWNER/NAME] [--secret NAME] [--backup PATH] [--force] | sign FILE [--env NAME]>>");
+            eprintln!("usage: cargo xtask <status [--json] | bump [--dry-run] [--commit] [--tag] [--init] [--refresh-templates] | verify | changelog [VERSION] | dist --target <triple> [--bin PATH] [--variant NAME] [--out DIR] | plugins [--out DIR] | checksums [--out DIR] | build [--target <triple>] [--variant NAME] [--profile P] [--features F] [--no-default-features] [--out DIR] [--no-readme] | art [--check | --compose [--only ID] [--out DIR] | --calligraphy] | banners [--check] | bootstrap [--check] | delta --old BIN --new BIN --out PATCH | apply-delta --old BIN --patch PATCH --out BIN [--sha256 HEX] | update-part --target <triple> [--variant NAME] [--out DIR] [--previous OLD.tar.gz] | plugin-delta --new ARCHIVE [--old ARCHIVE] --out DIR | langpacks [--version V | --bin PATH] [--dir DIR] [--out DIR] | resource-check BIN [config.toml] | nix-runner <prepare | report> | sandbox <up | down | shot | matte | msg | pointer | studio | shell | audio | notify | env> … | mosaic OUT.png --cols N [--width PX] [--gap PX] [--radius PX] [--theme dark|light] TILE… | prune [--max-gib N] [--watch MINUTES] [--dir PATH]… [--cargo-cache] [--dry-run] | release-key <new [--repo OWNER/NAME] [--secret NAME] [--backup PATH] [--force] | sign FILE [--env NAME]> | templates sync [--check | --pinned] [--keep-on-failure]>");
             std::process::exit(EXIT_USAGE);
         }
     };

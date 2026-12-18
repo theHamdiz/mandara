@@ -1,5 +1,9 @@
 //! Studio → Typography: a live specimen of the four families (each drawn
 //! in its own face, at the chosen weight and scale) over the settings.
+//! The page belongs to the Typography plugin; while it is off the page
+//! offers it over the specimen of the fonts still in use. The Fontconfig
+//! permission handoff stays either way: `fonts sync` is core, runs with
+//! the plugin off, and sends you here when Fontconfig needs permission.
 
 use std::ffi::OsString;
 
@@ -222,7 +226,7 @@ impl StudioView {
         self.fontconfig_diag.as_ref().map_or((None, false), FontconfigDiagState::current)
     }
 
-    pub(super) fn typography_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn typography_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
         let fonts = mandara_ui::fonts::fonts(cx);
         let weight = FontWeight(f32::from(cfg.typography.weight));
         let tiles = [
@@ -268,18 +272,26 @@ impl StudioView {
                 .into_any_element()
         });
         // Straight under the page title: the families' own fold follows.
-        let specimen = fit.render(cards);
-        let rows = self.rows(registry::in_section(Section::Typography), cfg, p, cx);
-        let (notice, in_home) = self.ensure_fontconfig_diag(cfg, cx);
-        let banner = self.fontconfig_notice_card(notice, in_home, cfg, p, cx);
-        div()
-            .row()
-            .flex_col()
-            .gap(px(GROUP_SECTION_GAP_PX))
-            .child(specimen)
-            .when_some(banner, |el, card| el.child(card))
-            .child(rows)
-            .into_any_element()
+        let mut specimen = Some(fit.render(cards));
+        let on = mandara_ui::plugins::typography::on_in(&cfg.plugins, cx);
+        let mut page = div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX));
+        for part in parts(on) {
+            let el = match part {
+                Part::Offer => Some(self.plugin_gate(mandara_ui::plugins::typography::ID, &TYPOGRAPHY_GATE, p, window, cx)),
+                // Off: the fonts keep applying, so show them under the offer.
+                Part::Specimen if !on => specimen.take().map(|s| {
+                    grouped::section(grouped::header(t("In use"), Some(t("The shell keeps drawing with these while Typography is off.").into()), Vec::new(), p), s).into_any_element()
+                }),
+                Part::Specimen => specimen.take(),
+                Part::Handoff => {
+                    let (notice, in_home) = self.ensure_fontconfig_diag(cfg, cx);
+                    self.fontconfig_notice_card(notice, in_home, cfg, p, cx)
+                }
+                Part::Settings => Some(self.rows(registry::in_section(Section::Typography), cfg, p, cx)),
+            };
+            page = page.children(el);
+        }
+        page.into_any_element()
     }
 
     fn fontconfig_notice_card(&mut self, notice: Option<FontconfigNotice>, in_home: bool, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -473,13 +485,58 @@ impl StudioView {
     }
 }
 
+/// The page's parts, top to bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The plugin's offer, while it is off.
+    Offer,
+    /// The four families in their own faces.
+    Specimen,
+    /// Fontconfig's permission card, when it needs one, and the outcome
+    /// of the last authorization.
+    Handoff,
+    /// The settings, while the plugin is on.
+    Settings,
+}
+
+/// With Typography off the settings wait behind its offer, but the
+/// Fontconfig handoff stays: `fonts sync` is core, runs with the plugin
+/// off, and its error sends you to this page to grant permission.
+fn parts(on: bool) -> &'static [Part] {
+    if on { &[Part::Specimen, Part::Handoff, Part::Settings] } else { &[Part::Offer, Part::Handoff, Part::Specimen] }
+}
+
 /// The specimen line follows the text scale within its setting's range.
 const SCALE_MIN: f32 = 0.75;
 const SCALE_MAX: f32 = 1.5;
 
+const TYPOGRAPHY_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        mandara_i18n::tk("Lets you choose the interface, display, Arabic and monospace fonts, their size and weight"),
+        mandara_i18n::tk("Syncs your fonts to GTK, Qt and fontconfig when System font sync is on"),
+    ],
+    wont: &[mandara_i18n::tk("Change the fonts in use when you switch it off")],
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `fonts sync` keeps working with Typography off and, when Fontconfig
+    /// is owned by root, sends you to Studio → Typography to authorize it:
+    /// the page must still offer that there.
+    #[test]
+    fn the_fontconfig_handoff_stays_while_typography_is_off() {
+        assert!(parts(false).contains(&Part::Handoff));
+        assert!(parts(true).contains(&Part::Handoff));
+        assert!(!parts(false).contains(&Part::Settings), "the settings wait behind the offer");
+        assert_eq!(parts(false)[0], Part::Offer);
+        assert!(!parts(true).contains(&Part::Offer));
+        let notice = FontconfigNotice { access: FontconfigAccess::OwnedByRoot { path: "/home/u/.config/fontconfig".into() }, need: FontconfigNeed::Apply };
+        assert!(fontconfig_notice_copy(&notice, true).is_some_and(|(_, _, action, can)| can && !action.is_empty()), "with a button to grant it");
+        let restore = FontconfigNotice { need: FontconfigNeed::Restore, ..notice };
+        assert!(fontconfig_notice_copy(&restore, true).is_some_and(|(_, _, action, can)| can && !action.is_empty()));
+    }
 
     #[test]
     fn fontconfig_diag_state_discards_stale_results() {

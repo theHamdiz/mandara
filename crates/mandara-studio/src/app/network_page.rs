@@ -375,8 +375,7 @@ impl StudioView {
                                     })),
                             )
                             .child(
-                                div()
-                                    .id(SharedString::from(format!("{key}-switch")))
+                                super::keyboard::switch_role(div().id(SharedString::from(format!("{key}-switch"))), v.name.clone(), on)
                                     .cursor_pointer()
                                     .when(working, |el| el.opacity(ALPHA_50))
                                     .child(switch(on, p))
@@ -603,8 +602,7 @@ impl StudioView {
                                 .child(stepper(format!("{key}-up"), "plus", PRIORITY_STEP, u2, cx)),
                         )
                         .child(
-                            div()
-                                .id(SharedString::from(format!("{key}-auto")))
+                            super::keyboard::switch_role(div().id(SharedString::from(format!("{key}-auto"))), t("Auto-join"), auto)
                                 .row()
                                 .items_center()
                                 .gap(px(SPACE_6_PX))
@@ -755,8 +753,7 @@ impl StudioView {
             Some(Ok(s)) => s,
         };
         let powered = status.powered;
-        let power = div()
-            .id("bt-power")
+        let power = super::keyboard::switch_role(div().id("bt-power"), t("Bluetooth"), powered)
             .row()
             .items_center()
             .gap(px(SPACE_8_PX))
