@@ -2332,8 +2332,19 @@ mod tests {
         // A start of a self-managed install sweeps (here nothing is wanted).
         let late = staging(&format!(".{}.l4te00.new", AGENT.binary), true);
         let record = dir.path().join("record.json");
-        assert_eq!(restore_missing_with(&record, "0.54.0", &exe, Ownership::SelfManaged, Wanted::NONE, &|_, _| true, &|_| Ok(())), []);
-        assert!(!late.exists());
+        // The start never waits for the folder, and a child another test
+        // spawns can hold a copy of a lock taken above for a moment before
+        // it starts its program: a start then sweeps nothing, as when an
+        // install runs, and a later one does. (Nothing wanted: a start
+        // records nothing, so it can run again.)
+        let swept = (0..100).any(|_| {
+            assert_eq!(restore_missing_with(&record, "0.54.0", &exe, Ownership::SelfManaged, Wanted::NONE, &|_, _| true, &|_| Ok(())), []);
+            !late.exists() || {
+                std::thread::sleep(Duration::from_millis(10));
+                false
+            }
+        });
+        assert!(swept, "a start sweeps");
         // An update holds the files it stages: they are never swept.
         let staged = stage(&agent, b"\x7fELF agent").unwrap();
         staged.as_file().set_modified(long_ago).unwrap();
