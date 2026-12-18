@@ -81,7 +81,7 @@ mandara msg look rename corniche-dusk-custom Evening      # look duplicate <id>,
 mandara msg motion preset tide              # motion presets lists them all with how each feels and the one in use (docs/motion.md)
 mandara msg bar position left               # top|bottom|left|right (left/right = the side bar)
 mandara msg bar layout hairline             # edge-frame|glass-pills|island|hairline|micro|notch|next
-mandara msg bar style expressive            # expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar: a style preset's look (your items stay, fitted to it: a rail takes the workspaces off the bar, System monitor adds its meters); none puts back the plain bar and your items
+mandara msg bar style expressive            # expressive|tile-dock|rail|segmented|system-monitor|stanley-bridge|pharos-beam|raml-tram|taskbar|montaza-pier: a style preset's look (your items stay, fitted to it: a rail takes the workspaces off the bar, System monitor adds its meters); none puts back the plain bar and your items
 mandara msg bar hide                        # put the bar away and free its space until bar show (bar toggle flips it; not saved)
 mandara msg bar display resources sparkline # a plugin's bar item: its icon or a live chip (resources: rings|icon|numbers|sparkline|chart; notifications: icon|latest; network: icon|name|signal|both; bluetooth: icon|name|battery); no style shows the current one, no plugin lists all four
 mandara msg bars list                       # every bar: id, name, edge, on/off, item count; the first in order is the primary
@@ -119,6 +119,8 @@ mandara msg wallpaper slideshow transition grow 1500   # desktop|fade|wipe|grow|
 mandara msg wallpaper slideshow option per-display on   # on-start|pause-fullscreen|pause-battery|pause-locked|subfolders|per-display on|off|toggle
 mandara msg wallpaper output DP-1 ~/Pictures/side.jpg   # per-display wallpaper (clear to remove)
 mandara msg wallpaper set ~/Pictures/Wallpapers/tide.webm  # AV1 video wallpapers (.webm, .mkv, .ivf) loop on the desktop
+mandara msg wallpaper set ~/Videos/beach.mp4                # other videos are converted to AV1 once with ffmpeg ("converting": true); an error says why one can't play
+mandara msg wallpaper current                               # path, video, drawing, match_colors, converting ({path, progress} or null)
 mandara msg wallpaper render-preview /tmp/desktop.png 3840x2160@1.5   # the desktop canvas offscreen (same painters as the live one)
 mandara msg depth status                   # depth effect: mode (hand-tuned | model), current mask, model install, last model run
 mandara msg depth download                 # the depth model (27 MB, checksum-verified) for the model mode
@@ -345,7 +347,7 @@ These run directly (not through `msg`); see [login-manager.md](login-manager.md)
 
 ```bash
 mandara greeter list                       # the active login screen and every choice (Mandara Login is the default)
-mandara greeter use tuigreet --dry-run     # use <name> [--apply] [--install] [--compositor cage|niri|hyprland]; needs sudo to switch; --install first adds what it lacks (greeter, greetd, cage) with your package manager
+mandara greeter use tuigreet --dry-run     # use <name> [--apply] [--install] [--compositor cage|niri|hyprland]; needs sudo to switch; --install first adds what it lacks (greeter, greetd, cage) with your package manager; `use mandara --apply --refresh-only` only updates an active Mandara Login (no login-manager switch, login compositor config kept)
 sudo mandara greeter restore latest        # undo a switch from its backup (--apply: the display manager too)
 sudo mandara greeter keyring-unlock --apply  # unlock GNOME Keyring / KWallet at a password login (--remove undoes it)
 sudo mandara greeter power-rule --apply     # FreeBSD: the login screen's power buttons through ConsoleKit2, a polkit rule for greetd's user alone (--remove undoes it)

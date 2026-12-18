@@ -123,7 +123,7 @@ and tick off tasks where they sit.
    kitty, foot, Alacritty, btop, Cava, tmux, Zellij, Spicetify, Helium,
    Celluloid and Rufin. Light and dark follow your desktop's color-scheme
    preference both ways. [App setup](docs/app-themes.md)
-5. **Room for your own style.** 19 bar presets, six bar layouts on any edge,
+5. **Room for your own style.** 20 bar presets, six bar layouts on any edge,
    one-click Looks, per-monitor widgets and a [boot look](docs/boot-look.md)
    for GRUB, Limine, rEFInd and Plymouth.
 6. **Made to extend.** 90 built-in plugins, your own in sandboxed WebAssembly,
@@ -162,7 +162,7 @@ and tick off tasks where they sit.
     <img src="docs/screenshots/looks-light.webp" alt="The six Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (an Arabic clock over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
   </picture>
   <br/>
-  <sub>Looks, one click each: the bar, widgets, colours and fonts change together. Nineteen ship (one on every bar style, a Windows 11-style and a macOS-style desktop, a cel-shaded comic one); change one and it is kept as a look of your own, to export and share.</sub>
+  <sub>Looks, one click each: the bar, widgets, colours and fonts change together. Twenty ship (one on every bar style, a Windows 11-style and a macOS-style desktop, a cel-shaded comic one); change one and it is kept as a look of your own, to export and share.</sub>
 </p>
 
 <table>

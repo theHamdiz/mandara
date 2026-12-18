@@ -242,8 +242,9 @@ impl<T: Transport> Conversation<T> {
     pub fn start(&mut self, cmd: Vec<String>, env: Vec<String>) -> Result<(), String> {
         match self.transport.roundtrip(&Request::StartSession { cmd, env }) {
             Ok(Response::Success) => {
+                // The login screen paints the console itself right before it
+                // exits (`crate::console`), after fading to its colour.
                 self.active = false;
-                clear_console();
                 Ok(())
             }
             Ok(Response::Error { description, .. }) => {
@@ -344,15 +345,6 @@ pub fn wipe(s: &mut String) {
     // SAFETY: zero bytes are valid UTF-8.
     wipe_bytes(unsafe { s.as_bytes_mut() });
     s.clear();
-}
-
-/// Blanks the login VT and hides its cursor when `/dev/tty` is a real
-/// console VT. Escape sequences only (no `KD_GRAPHICS`): the session's
-/// [`crate::handoff`] wrapper enters graphics mode after greetd resets the
-/// VT to text. Mock login tests on a pty are a no-op so they don't clear a
-/// developer's terminal or hide the cursor.
-fn clear_console() {
-    let _ = crate::handoff::blank_console_if_vt();
 }
 
 #[cfg(test)]

@@ -82,6 +82,7 @@ pub mod slideshow;
 mod renderer_process;
 mod wallpaper_playback;
 pub mod wallpaper;
+pub mod wallpaper_convert;
 pub mod wallpaper_fill;
 pub mod wallpaper_shader;
 pub mod markdown;

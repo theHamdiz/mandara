@@ -29,6 +29,7 @@ mod ipc;
 mod plugin_relay;
 mod journal;
 mod logging;
+mod login_refresh;
 mod setup_cli;
 mod supervisor;
 mod surfaces;
@@ -218,6 +219,9 @@ fn main() -> Result<()> {
 
 fn run() -> Result<()> {
     alloc::init();
+    // Signing out, rebooting or powering off leaves the console in the
+    // login screen's colour (read from /etc/mandara/greeter.toml only then).
+    mandara_services::vt::set_fill_source(mandara_greeter::console::system_fill);
     if mandara_services::app_themes::firefox::launched(std::env::args().skip(1)) {
         return mandara_services::app_themes::firefox::host();
     }
@@ -239,16 +243,19 @@ fn run() -> Result<()> {
     use tracing_subscriber::util::SubscriberInitExt as _;
     let long = Box::leak(mandara_version::long_version().into_boxed_str()) as &'static str;
     let journal = journal::Journal::connect(long);
-    let route = logging::route(logging::stderr_is_vt(), journal.is_some());
+    let route = logging::route(logging::stderr_is_vt(), logging::stderr_is_journal(), journal.is_some());
     logging::subscriber(
         std::io::stderr,
         journal,
         tracing_subscriber::EnvFilter::try_from_default_env()
             .unwrap_or_else(|_| "info,naga=warn,wgpu=warn,wgpu_hal=error,blade=warn".into()),
         route,
+        logging::stderr_colours(),
     )
         .init();
     mandara_plugins::install_panic_hook();
+    // Plugins' `settings:` changes stay inside the numbers Studio offers.
+    mandara_plugins::settings_scope::register_number_ranges(mandara_studio::registry::number_range);
     // A write past RLIMIT_FSIZE (e.g. a large screencopy buffer under a
     // restrictive ulimit) must fail with EFBIG, not kill the shell.
     // SAFETY: setting a signal disposition to SIG_IGN has no preconditions.
@@ -513,7 +520,9 @@ fn run_shell() -> Result<()> {
     let outputs = std::thread::Builder::new().name("mandara-outputs".into()).spawn(mandara_core::query_outputs).context("spawning the output query")?;
     let store = ConfigStore::open_default().context("opening config")?;
     tracing::info!("config: {} (allocator: {})", store.path().display(), alloc::NAME);
-    let repaired = store.repaired().cloned();
+    // Announced once: a value kept in the file is met on every start, and a
+    // setup check or Studio may have opened the file (and kept its copy) first.
+    let repaired = store.repaired().filter(|repaired| !repaired.announced()).cloned();
     alloc::start_upkeep();
     // A new Studio icon reaches installs the updater only swapped the binary of.
     let _ = std::thread::Builder::new().name("mandara-icon".into()).spawn(|| {
@@ -561,6 +570,8 @@ fn run_shell() -> Result<()> {
             })
             .detach();
         }
+        // Mandara Login still on an older copy: offered once per version.
+        login_refresh::start();
         mandara_ui::hub::init_hub(cx);
         cx.set_global(mandara_ui::overlays::Outputs(outputs.clone()));
         mandara_ui::overlays::init_overlays(cx);
@@ -634,6 +645,10 @@ fn run_shell() -> Result<()> {
                 // foreground task proves the UI thread is running.
                 if ipc::is_watchdog(&args) {
                     let _ = reply.try_send(WireResponse::ok(serde_json::Value::from("alive")));
+                    continue;
+                }
+                if ipc::skip_when_abandoned(&args, &reply) {
+                    tracing::debug!("dropping an IPC request nobody waits for: {}", args.first().map_or("", String::as_str));
                     continue;
                 }
                 let output = cx.update(|cx| {
@@ -801,6 +816,10 @@ fn run_studio(section: Option<String>) -> Result<()> {
             let response = ipc::send(&pid_sock, &["info".to_string()]).ok().filter(|r| r.ok);
             pid_alive.store(response.is_some(), Ordering::Relaxed);
             response?.data?.get("pid")?.as_u64().map(|p| p as u32)
+        })));
+        let info_sock = shell_sock.clone();
+        cx.set_global(mandara_studio::ShellInfo(Arc::new(move || {
+            ipc::send(&info_sock, &["info".to_string()]).ok().filter(|r| r.ok)?.data
         })));
 
         let ipc_sock = shell_sock.clone();

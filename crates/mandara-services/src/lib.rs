@@ -125,6 +125,7 @@ pub mod toplevels;
 pub mod translator;
 pub mod tray;
 pub mod updates;
+pub mod video_convert;
 pub mod uptime;
 pub mod vpointer;
 pub mod vt;

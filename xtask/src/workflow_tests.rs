@@ -267,19 +267,52 @@ fn nix_checks_and_cache_contain_builders_and_preserve_failure_diagnostics() {
     }
 }
 
+/// The Nix jobs GitHub starts for `event`: the `(channel, archive)` pairs of
+/// the matrix's `include`, which is either a plain list or one
+/// `fromJSON(github.event_name == 'pull_request' && '<json>' || '<json>')`.
+fn nix_jobs(matrix: &serde_yaml_ng::Value, event: &str) -> Vec<(String, String)> {
+    let pairs = |entries: &[serde_json::Value]| -> Vec<(String, String)> {
+        entries
+            .iter()
+            .map(|entry| (entry["channel"].as_str().unwrap().to_owned(), entry["archive"].as_str().unwrap().to_owned()))
+            .collect()
+    };
+    if let Some(list) = matrix["include"].as_sequence() {
+        let json: Vec<serde_json::Value> = list.iter().map(|entry| serde_json::to_value(entry).unwrap()).collect();
+        return pairs(&json);
+    }
+    let expression = matrix["include"].as_str().expect("matrix include is a list or one expression");
+    let inner = expression
+        .trim()
+        .strip_prefix("${{ fromJSON(github.event_name == 'pull_request' && '")
+        .and_then(|rest| rest.strip_suffix("') }}"))
+        .expect("the include chooses its list by whether the event is a pull request");
+    let (when_pr, otherwise) = inner.split_once("' || '").expect("one list for pull requests, one for everything else");
+    let chosen = if event == "pull_request" { when_pr } else { otherwise };
+    let list: Vec<serde_json::Value> = serde_json::from_str(chosen).unwrap();
+    pairs(&list)
+}
+
 #[test]
 fn nix_builds_cover_stable_unstable_and_the_previous_reported_release() {
     let workflow = std::fs::read_to_string(crate::root().join(".github/workflows/ci.yml")).unwrap();
     let workflow: serde_yaml_ng::Value = serde_yaml_ng::from_str(&workflow).unwrap();
     let job = &workflow["jobs"]["nix"];
-    let channels = job["strategy"]["matrix"]["include"].as_sequence().unwrap();
-    for channel in ["nixos-26.05", "nixos-unstable", "nixos-25.11"] {
-        assert!(
-            channels
-                .iter()
-                .any(|value| value["channel"].as_str() == Some(channel))
-        );
-    }
+    let matrix = &job["strategy"]["matrix"];
+    assert!(
+        matrix["exclude"].is_null() && matrix["channel"].is_null(),
+        "with an `include` beside a base matrix or an `exclude`, GitHub adds back every include entry no job matches"
+    );
+    // Pull requests build the stable channel only; main and manual runs build all three.
+    let stable = vec![("nixos-26.05".to_owned(), "tar.zst".to_owned())];
+    let every = vec![
+        ("nixos-26.05".to_owned(), "tar.zst".to_owned()),
+        ("nixos-unstable".to_owned(), "tar.zst".to_owned()),
+        ("nixos-25.11".to_owned(), "tar.xz".to_owned()),
+    ];
+    assert_eq!(nix_jobs(matrix, "pull_request"), stable);
+    assert_eq!(nix_jobs(matrix, "push"), every);
+    assert_eq!(nix_jobs(matrix, "workflow_dispatch"), every);
     for step in job["steps"].as_sequence().unwrap() {
         if let Some(run) = step["run"].as_str()
             && (run.contains("nix build") || run.contains("nix flake check"))
