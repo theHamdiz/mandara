@@ -20,6 +20,7 @@ use mandara_ui::state::{config, update_config};
 use serde_json::Value;
 
 mod agent_page;
+mod companion_card;
 pub(crate) mod auth_page;
 mod depth_model_row;
 mod maint_page;
@@ -47,6 +48,7 @@ mod page_tabs;
 mod plugin_credentials;
 mod plugin_pool;
 mod plugin_updates;
+mod skwir_row;
 mod popover;
 mod sidebar_tabs_page;
 mod time_card;
@@ -106,6 +108,7 @@ pub(crate) mod power_page;
 mod profiles_page;
 #[cfg(test)]
 mod settings_audit;
+mod shell_declined;
 mod sounds_page;
 mod stash_edges;
 mod studio_frame;
@@ -152,6 +155,9 @@ pub struct StudioView {
     agent_page: Option<Entity<agent_page::AgentPage>>,
     motion_preview: Option<Entity<motion_page::Preview>>,
     section: Section,
+    /// A plugin's whole Studio page shown in place of `section`'s:
+    /// `(plugin id, page id)` (`[[studio-pages]]`, listed in Extend).
+    plugin_page: Option<(String, String)>,
     bars_tab: registry::bars::BarsTab,
     /// The bar the Bars page edits (`None`: the primary).
     selected_bar: Option<String>,
@@ -302,6 +308,8 @@ impl StudioView {
             cx.notify();
         })
         .detach();
+        cx.observe_global::<mandara_ui::state::ShellDeclined>(|_, cx| cx.notify())
+            .detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
             .detach();
         profiles_page::track_history(cx);
@@ -365,6 +373,7 @@ impl StudioView {
             agent_page: None,
             motion_preview: None,
             section: Section::Home,
+            plugin_page: None,
             bars_tab: Default::default(),
             selected_bar: None,
             displays_bar: None,
@@ -448,6 +457,7 @@ impl StudioView {
     /// (the content scroller is shared: a page must not inherit the last
     /// one's offset, which left short pages "stuck" at their bottom).
     pub fn show(&mut self, section: Section, cx: &mut Context<Self>) {
+        self.leave_plugin_page();
         let (section, tab) = auth_page::navigation(section, self.auth_tab);
         if self.auth_tab != tab && section == Section::LoginScreen {
             self.content_scroll
@@ -560,13 +570,67 @@ impl StudioView {
                 mandara_services::memory::request_trim();
             });
         }
-        self.section = section;
+        self.set_section(section);
         self.query.clear();
         self.search.update(cx, |f, _| f.value.clear());
         // Choosing a page normally resets the Displays target; the Bars
         // page's link sets it again after this call.
         self.displays_bar = None;
         cx.notify();
+    }
+
+    /// Leaves a plugin's page for Studio's own, at the top. Every way to a
+    /// section goes through here: [`Self::show`] and [`Self::set_section`].
+    fn leave_plugin_page(&mut self) {
+        if self.plugin_page.take().is_some() {
+            self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        }
+    }
+
+    /// Sets the section for deep links that keep the page's own state
+    /// (a Plugins tab, a Power part), leaving a plugin's page first. Never
+    /// assign `section` elsewhere (a test checks it).
+    pub(crate) fn set_section(&mut self, section: Section) {
+        self.leave_plugin_page();
+        self.section = section;
+    }
+
+    /// Shows plugin `plugin`'s Studio page `page`
+    /// (`mandara studio plugin-page/<plugin>/<page>`, or its sidebar row).
+    /// Leaving for Home first releases what the current page held.
+    pub fn show_plugin_page(&mut self, plugin: &str, page: &str, cx: &mut Context<Self>) {
+        let offered = mandara_ui::plugins::external::studio_pages(cx).iter().any(|pg| pg.plugin == plugin && pg.id == page);
+        if !offered {
+            return;
+        }
+        if self.section != Section::Home {
+            self.show(Section::Home, cx);
+        }
+        self.plugin_page = Some((plugin.to_string(), page.to_string()));
+        self.query.clear();
+        self.search.update(cx, |f, _| f.value.clear());
+        self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        cx.notify();
+    }
+
+    /// The plugin page being shown, while its plugin still offers it:
+    /// `(title, subtitle, the plugin's view)`. The title names the plugin
+    /// before the page ("Moon Phase › Sky") and the subtitle says who
+    /// added it, so a plugin's page never passes for one of Studio's. A
+    /// page whose plugin was switched off or removed is left for the
+    /// section's own page.
+    fn plugin_page_body(&mut self, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> Option<(String, SharedString, AnyElement)> {
+        let (plugin, page) = self.plugin_page.as_ref()?;
+        let pages = mandara_ui::plugins::external::studio_pages(cx);
+        let Some(page) = pages.iter().find(|pg| pg.plugin == plugin.as_str() && pg.id == page.as_str()) else {
+            self.plugin_page = None;
+            return None;
+        };
+        let width = grid::PageMetrics::of(window, cx).column_w;
+        let title = tf("{plugin} › {page}", &[("plugin", &page.plugin_name), ("page", &page.title)]);
+        let by = SharedString::from(tf("Added by the {plugin} plugin", &[("plugin", &page.plugin_name)]));
+        let view = mandara_ui::plugins::external::studio_tab_view(&page.plugin, &page.id, width, p, window, cx);
+        Some((title, by, view))
     }
 
     /// Opens the search results for `query` (`mandara studio search/<text>`,
@@ -2710,7 +2774,10 @@ impl StudioView {
                 .child(icon(icon_name, ICON_13_PX, if danger { p.urgent_coral } else { p.on_surface_variant }))
                 .child(label)
                 .on_click(move |_, _, cx| {
-                    if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
+                    if args == ["restart"] {
+                        // It restarts reading what it declined from the file.
+                        shell_declined::restart_shell(cx);
+                    } else if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
                         ipc.fire(args.iter().map(|a| a.to_string()).collect());
                     }
                 })
@@ -2854,6 +2921,8 @@ impl Render for StudioView {
 
         // The folds of this frame's page, counted as the body builds them.
         self.fold_keys.clear();
+        // A plugin's page says who added it where Studio's say what they are for.
+        let mut plugin_subtitle: Option<SharedString> = None;
         let (title, body) = if !self.query.is_empty() {
             let q = self.query.clone();
             // Only rows that will show: a match owned by a plugin that is
@@ -2878,6 +2947,9 @@ impl Render for StudioView {
                     .into_any_element()
             };
             (tf("Results for “{query}”", &[("query", &q)]), body)
+        } else if let Some((title, by, body)) = self.plugin_page_body(&p, window, cx) {
+            plugin_subtitle = Some(by);
+            (title, body)
         } else {
             let body = match self.section {
                 Section::AiShellAgent => self.agent_page(&cfg, &p, cx),
@@ -2995,7 +3067,7 @@ impl Render for StudioView {
         let subtitle = self
             .query
             .is_empty()
-            .then(|| SharedString::from(tr(self.section.subtitle())));
+            .then(|| plugin_subtitle.unwrap_or_else(|| SharedString::from(tr(self.section.subtitle()))));
         let titlebar = client_controls.then(|| {
             studio_frame::titlebar(
                 studio_frame.as_ref(),
@@ -3024,6 +3096,7 @@ impl Render for StudioView {
             }
         }
         let folds_toolbar = self.fold_toolbar(&p, cx);
+        let shell_declined = shell_declined::notice(&p, cx);
         let content_bar = mandara_ui::scrollbar::keyed_state("studio-content");
         // The Compositor tab fills the window (no page scroll) only while
         // Keyboard shortcuts is on; off, the page is the plugin's offer and
@@ -3104,6 +3177,7 @@ impl Render for StudioView {
                                 .child(e),
                         )
                     })
+                    .children(shell_declined)
                     .child(body),
             );
         // The page's overlay scroll bar (it fills the content's place).

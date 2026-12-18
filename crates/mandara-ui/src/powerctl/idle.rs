@@ -18,7 +18,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
-use mandara_config::power::{HookEvent, IdleConfig};
+use mandara_config::power::{HookEvent, IdleBehavior, IdleConfig};
 use mandara_i18n::{t, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginRegistry};
 use mandara_services::hooks;
@@ -40,7 +40,7 @@ const SECS_PER_MINUTE: u64 = 60;
 const MAX_KEEP_AWAKE_MIN: i64 = 24 * 60;
 /// Preview fade length when `idle.fade_s` is 0.
 const PREVIEW_FADE: Duration = Duration::from_secs(4);
-/// Ids of custom behaviours start here (`Stage::id`).
+/// Ids of custom behaviours start here ([`timer_id`]).
 const CUSTOM_BASE: u32 = 100;
 /// First wait before reconnecting the idle client after a failure; it
 /// doubles per consecutive failure up to `RETRY_MAX`.
@@ -64,31 +64,41 @@ pub enum Stage {
     Custom(usize),
 }
 
-impl Stage {
-    pub fn id(self) -> u32 {
-        match self {
-            Stage::Status => 1,
-            Stage::Fade => 2,
-            Stage::Lock => 3,
-            Stage::ScreensOff => 4,
-            Stage::Suspend => 5,
-            Stage::LockedScreensOff => 6,
-            Stage::Custom(i) => CUSTOM_BASE + u32::try_from(i).unwrap_or(u32::MAX - CUSTOM_BASE),
+/// The id of a stage's timer. A custom behaviour's stands for its place and
+/// all of it (what it runs, when and on which power source): an event of a
+/// timer armed for an earlier list, delivered after the list changed, names
+/// no behaviour of the new one, so it never runs what took that place.
+fn timer_id(stage: Stage, behaviors: &[IdleBehavior]) -> u32 {
+    use std::hash::{Hash as _, Hasher as _};
+    match stage {
+        Stage::Status => 1,
+        Stage::Fade => 2,
+        Stage::Lock => 3,
+        Stage::ScreensOff => 4,
+        Stage::Suspend => 5,
+        Stage::LockedScreensOff => 6,
+        Stage::Custom(i) => {
+            let mut hasher = std::hash::DefaultHasher::new();
+            (i, behaviors.get(i)).hash(&mut hasher);
+            let spread = hasher.finish() % u64::from(u32::MAX - CUSTOM_BASE);
+            CUSTOM_BASE + u32::try_from(spread).unwrap_or_default()
         }
     }
+}
 
-    pub fn from_id(id: u32) -> Option<Stage> {
-        Some(match id {
-            1 => Stage::Status,
-            2 => Stage::Fade,
-            3 => Stage::Lock,
-            4 => Stage::ScreensOff,
-            5 => Stage::Suspend,
-            6 => Stage::LockedScreensOff,
-            n if n >= CUSTOM_BASE => Stage::Custom((n - CUSTOM_BASE) as usize),
-            _ => return None,
-        })
-    }
+/// The behaviour a custom timer `id` was armed for, while the list still
+/// holds it unchanged at `index`.
+fn armed_behavior(cfg: &IdleConfig, index: usize, id: u32) -> Option<&IdleBehavior> {
+    cfg.behaviors.get(index).filter(|_| timer_id(Stage::Custom(index), &cfg.behaviors) == id)
+}
+
+/// The behaviour whose command a custom timer `id` runs when it fires: the
+/// one it was armed for, if it still applies now (idle and the behaviour
+/// switched on, on this power source).
+fn fires(cfg: &IdleConfig, index: usize, id: u32, on_battery: bool) -> Option<&IdleBehavior> {
+    armed_behavior(cfg, index, id).filter(|b| {
+        cfg.enabled && b.enabled && !b.command.trim().is_empty() && b.power.applies(on_battery)
+    })
 }
 
 /// Why idle actions are held back right now.
@@ -123,7 +133,7 @@ pub fn plan(
         out.push((
             stage,
             IdleTimer {
-                id: stage.id(),
+                id: timer_id(stage, &cfg.behaviors),
                 timeout,
                 ignore_inhibitors,
             },
@@ -280,6 +290,12 @@ impl IdleManager {
         .detach();
     }
 
+    /// The stage an armed timer `id` stands for: none for one no longer
+    /// armed (its event was already queued when the timers changed).
+    fn stage(&self, id: u32) -> Option<Stage> {
+        self.armed.iter().find(|(_, timer)| timer.id == id).map(|(stage, _)| *stage)
+    }
+
     fn on_event(&mut self, event: IdleEvent, cx: &mut Context<Self>) {
         let cfg = config(cx).read(cx).snapshot();
         match event {
@@ -312,7 +328,7 @@ impl IdleManager {
                 }
             }
             IdleEvent::Idled(id)
-                if Stage::from_id(id).is_some_and(|s| s != Stage::Status)
+                if self.stage(id).is_some_and(|s| s != Stage::Status)
                     && !self.idle_announced =>
             {
                 // `idle` hooks: once the first real stage is reached.
@@ -321,7 +337,7 @@ impl IdleManager {
                     HookEvent::Idle,
                     &[(
                         "stage",
-                        serde_json::to_value(Stage::from_id(id))
+                        serde_json::to_value(self.stage(id))
                             .ok()
                             .and_then(|v| v.as_str().map(str::to_string))
                             .unwrap_or_default(),
@@ -330,7 +346,7 @@ impl IdleManager {
                 self.on_event(IdleEvent::Idled(id), cx);
                 return;
             }
-            IdleEvent::Idled(id) => match Stage::from_id(id) {
+            IdleEvent::Idled(id) => match self.stage(id) {
                 Some(Stage::Status) => self.idle_since = Some(Instant::now() - STATUS_PROBE),
                 Some(Stage::Fade) => {
                     let t = cfg.idle.timeouts(super::battery::on_battery(cx));
@@ -360,7 +376,7 @@ impl IdleManager {
                     // The overlay has done its job; where the compositor cannot
                     // switch outputs off it would otherwise stay up.
                     dim::stop(cx);
-                    if Stage::from_id(id) == Some(Stage::LockedScreensOff)
+                    if self.stage(id) == Some(Stage::LockedScreensOff)
                         && !crate::lock::is_locked()
                     {
                         return;
@@ -376,7 +392,9 @@ impl IdleManager {
                     });
                 }
                 Some(Stage::Custom(i)) => {
-                    if let Some(b) = cfg.idle.behaviors.get(i) {
+                    // Checked again now: the power source may have changed
+                    // since the timers were armed.
+                    if let Some(b) = fires(&cfg.idle, i, id, super::battery::on_battery(cx)) {
                         run_behavior(&b.command, &b.name, "idle", cfg.hooks.timeout_s);
                     }
                 }
@@ -388,16 +406,15 @@ impl IdleManager {
                     self.idle_announced = false;
                     hooks::emit(HookEvent::Resumed, &[]);
                 }
-                match Stage::from_id(id) {
+                match self.stage(id) {
                     Some(Stage::Status) => self.idle_since = None,
                     Some(Stage::ScreensOff) | Some(Stage::LockedScreensOff) if self.screens_off => {
                         self.set_screens(true, cx)
                     }
+                    // The counterpart of a command that ran: only the
+                    // behaviour it was armed for, unchanged.
                     Some(Stage::Custom(i)) => {
-                        if let Some(b) = cfg
-                            .idle
-                            .behaviors
-                            .get(i)
+                        if let Some(b) = armed_behavior(&cfg.idle, i, id)
                             .filter(|b| !b.resume_command.trim().is_empty())
                         {
                             run_behavior(&b.resume_command, &b.name, "resume", cfg.hooks.timeout_s);
@@ -821,7 +838,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_behaviours_respect_source_and_ids_round_trip() {
+    fn custom_behaviours_respect_source_and_ids_are_distinct() {
         let mut c = cfg();
         c.fade_s = 0;
         c.behaviors.push(IdleBehavior {
@@ -847,16 +864,52 @@ mod tests {
                 .iter()
                 .any(|(s, t)| *s == Stage::Custom(0) && t.timeout.as_secs() == 60)
         );
-        for s in [
+        let ids: std::collections::BTreeSet<u32> = [
             Stage::Status,
             Stage::Fade,
             Stage::Lock,
             Stage::ScreensOff,
             Stage::Suspend,
             Stage::LockedScreensOff,
-            Stage::Custom(3),
-        ] {
-            assert_eq!(Stage::from_id(s.id()), Some(s));
-        }
+            Stage::Custom(0),
+            Stage::Custom(1),
+        ]
+        .into_iter()
+        .map(|s| timer_id(s, &c.behaviors))
+        .collect();
+        assert_eq!(ids.len(), 8, "every timer its own id");
+    }
+
+    /// A timer armed for a behaviour that is gone or changed (recovery left
+    /// one out and the next moved into its place) runs nothing; one still
+    /// armed runs only while its behaviour applies.
+    #[test]
+    fn a_timer_runs_only_the_behaviour_it_was_armed_for() {
+        let behavior = |name: &str, command: &str, power: PowerSource| IdleBehavior {
+            name: name.into(),
+            timeout_s: 60,
+            command: command.into(),
+            power,
+            ..Default::default()
+        };
+        let mut c = cfg();
+        c.behaviors = vec![behavior("lock", "loginctl lock-session", PowerSource::Any), behavior("sleep", "systemctl suspend", PowerSource::Ac)];
+        let first = timer_id(Stage::Custom(0), &c.behaviors);
+        let second = timer_id(Stage::Custom(1), &c.behaviors);
+        assert_eq!(fires(&c, 0, first, true).map(|b| b.name.as_str()), Some("lock"));
+        assert_eq!(fires(&c, 1, second, false).map(|b| b.name.as_str()), Some("sleep"));
+        assert!(fires(&c, 1, second, true).is_none(), "on battery now");
+        let mut off = c.clone();
+        off.behaviors[1].enabled = false;
+        assert!(fires(&off, 1, timer_id(Stage::Custom(1), &off.behaviors), false).is_none(), "switched off");
+        // The first left out: the second moves into its place.
+        let mut moved = c.clone();
+        moved.behaviors.remove(0);
+        assert!(fires(&moved, 0, first, false).is_none());
+        assert!(armed_behavior(&moved, 0, first).is_none(), "nor its resume command");
+        // The same place, another command.
+        let mut changed = c.clone();
+        changed.behaviors[0].command = "systemctl poweroff".into();
+        assert!(fires(&changed, 0, first, false).is_none());
     }
 }

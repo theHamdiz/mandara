@@ -16,8 +16,12 @@
 //! * `wallpaper.live`: a project played as a live wallpaper by a renderer
 //!   the host knows, starts and stops itself ([`live`]).
 //! * `notifications.send`, `net:<host>` (HTTPS to that host only, off the
-//!   UI thread, two at a time) and `plugins.call:<id>` (run on the next
-//!   tick, so two plugins can never call into each other re-entrantly).
+//!   UI thread, two at a time), `net.images` (pictures from any public
+//!   HTTPS host, the same queue and rules) and `plugins.call:<id>` (run on
+//!   the next tick, so two plugins can never call into each other
+//!   re-entrantly).
+//! * `settings:<pointer>`: the appearance settings granted, read now and
+//!   changed in one config update a tick ([`settings`]).
 //! * `windows.*`, `workspaces.*`, `system.read`, `osd.show` and
 //!   `theme.control` through the shell's own documented commands (the same
 //!   JSON `mandara msg` returns), never a command line the plugin wrote.
@@ -47,6 +51,7 @@ mod budget;
 mod files;
 mod queue;
 pub mod relay;
+pub mod settings;
 
 /// Most items one page of a listing returns.
 pub const MAX_PAGE: usize = 60;
@@ -99,6 +104,8 @@ const MAX_WORKSPACE: u64 = 32;
 struct NetJob {
     plugin: String,
     id: u64,
+    /// `net:<host>` or `net.images`: checked again before and after.
+    capability: Capability,
     host: String,
     url: String,
     method: String,
@@ -114,19 +121,48 @@ enum NetAnswer { Reply(String), Image { status: u16, path: PathBuf } }
 fn fetch_net(job: &NetJob) -> Result<NetAnswer, String> {
     use mandara_services::plugin_net as net;
     match job.operation {
-        NetOperation::Text => net::fetch(&job.host, &job.url, &job.method, job.body.as_deref()).map(|r| NetAnswer::Reply(json!({"status":r.status,"body":r.body}).to_string())),
-        NetOperation::Binary => net::fetch_bytes(&job.host, &job.url, &job.method, job.body.as_deref(), net::MAX_BINARY_BYTES)
+        NetOperation::Text => net::fetch(&job.plugin, &job.host, &job.url, &job.method, job.body.as_deref()).and_then(|r| text_reply(r.status, &r.body)).map(NetAnswer::Reply),
+        NetOperation::Binary => net::fetch_bytes(&job.plugin, &job.host, &job.url, &job.method, job.body.as_deref(), net::MAX_BINARY_BYTES)
             .map(|r| NetAnswer::Reply(json!({"status":r.status,"encoding":"base64","body":net::encode_bytes(&r.body)}).to_string())),
         NetOperation::Image => {
             if !matches!(job.method.as_str(), "" | "GET" | "get") || job.body.as_ref().is_some_and(|b| !b.is_empty()) {
                 return Err("image downloads use GET without a body".into());
             }
-            let response = net::fetch_bytes(&job.host, &job.url, "GET", None, net::MAX_IMAGE_BYTES)?;
-            if !(200..300).contains(&response.status) { return Err(format!("image download returned HTTP {}", response.status)); }
-            let path = net::images::store(&response.body)?;
-            Ok(NetAnswer::Image { status: response.status, path })
+            let fetched = (|| {
+                let response = net::fetch_bytes(&job.plugin, &job.host, &job.url, "GET", None, net::MAX_IMAGE_BYTES)?;
+                if !(200..300).contains(&response.status) { return Err(format!("image download returned HTTP {}", response.status)); }
+                let path = net::images::store(&response.body)?;
+                Ok(NetAnswer::Image { status: response.status, path })
+            })();
+            // `net.images` may name any public host: every failure to fetch
+            // one (the lookup, the connection, the HTTP status, a file that
+            // isn't a picture) reads the same, so a plugin can't learn which
+            // names lead into your network (or don't resolve) from the
+            // errors. A granted `net:` host keeps the reason.
+            fetched.map_err(|e| public_image_error(&job.capability, e))
         }
     }
+}
+
+/// A picture's failure as the plugin sees it: always
+/// [`PUBLIC_IMAGE_FAILED`](mandara_services::plugin_net::PUBLIC_IMAGE_FAILED)
+/// for `net.images`, the reason for a granted `net:` host.
+fn public_image_error(capability: &Capability, error: String) -> String {
+    if *capability == Capability::NetImages { mandara_services::plugin_net::PUBLIC_IMAGE_FAILED.to_string() } else { error }
+}
+
+/// A text response as its reply, `{status, body}`. The body is at most
+/// [`MAX_RESPONSE_BYTES`](mandara_services::plugin_net::MAX_RESPONSE_BYTES),
+/// but JSON escapes a control character in six bytes: a body that would
+/// pass the reply limit once escaped is refused with that reason (before
+/// any escaped copy is made), never cut.
+fn text_reply(status: u16, body: &str) -> Result<String, String> {
+    const ENVELOPE: usize = 64;
+    let escaped = mandara_services::plugin_net::json_text_len(body);
+    if escaped + ENVELOPE > mandara_plugins::extension::MAX_REPLY_BYTES {
+        return Err(format!("the response is {escaped} bytes once escaped as JSON text, more than a reply's {} (fetch-binary takes it as base64)", mandara_plugins::extension::MAX_REPLY_BYTES));
+    }
+    Ok(json!({"status":status,"body":body}).to_string())
 }
 
 /// The context of `replies` events (they aren't tied to one surface).
@@ -307,9 +343,22 @@ fn run(plugin: &str, r: &Request, cx: &mut App) -> Option<Result<Value, String>>
         (Capability::Notify, "send") => notify(plugin, &r.payload, cx),
         (Capability::Net(host), "fetch" | "fetch-binary" | "fetch-image") => {
             let operation = match op { "fetch-binary" => NetOperation::Binary, "fetch-image" => NetOperation::Image, _ => NetOperation::Text };
-            queue_net(NetJob { plugin: plugin.to_string(), id: r.id, host: host.clone(), url: text(&r.payload, "url"), method: text(&r.payload, "method"), body: r.payload.get("body").and_then(Value::as_str).map(str::to_string), operation }, cx);
+            queue_net(NetJob { plugin: plugin.to_string(), id: r.id, capability: r.capability.clone(), host: host.clone(), url: text(&r.payload, "url"), method: text(&r.payload, "method"), body: r.payload.get("body").and_then(Value::as_str).map(str::to_string), operation }, cx);
             return None;
         }
+        (Capability::NetImages, "fetch-image") => {
+            // Any public host: its name is checked here and its addresses
+            // when it is fetched, like a granted host's.
+            let url = text(&r.payload, "url");
+            match mandara_services::plugin_net::check_public_url(&url) {
+                Ok(host) => {
+                    queue_net(NetJob { plugin: plugin.to_string(), id: r.id, capability: Capability::NetImages, host, url, method: text(&r.payload, "method"), body: r.payload.get("body").and_then(Value::as_str).map(str::to_string), operation: NetOperation::Image }, cx);
+                    return None;
+                }
+                Err(e) => Err(e),
+            }
+        }
+        (Capability::Settings(scope), _) => return settings::run(plugin, scope, r, cx),
         (Capability::Call(callee), _) => {
             // Next tick: the callee may call back without re-entering.
             let (caller, callee, op, payload, id) = (plugin.to_string(), callee.clone(), op.to_string(), r.payload.clone(), r.id);
@@ -688,7 +737,9 @@ fn apply_wallpaper(plugin: &str, payload: &serde_json::Map<String, Value>, cx: &
         return Err("that picture can't be used as a wallpaper".into());
     }
     let name = file_name(&entry.path);
-    crate::wallpaper::apply(entry.path, cx);
+    // A video is checked, and converted when it needs it (a refusal is a
+    // notification, as from the picker).
+    crate::wallpaper_convert::choose(entry.path, cx);
     Ok(json!({ "applied": name }))
 }
 
@@ -745,14 +796,14 @@ fn pump_net(cx: &mut App) {
         let Some(job) = job else { return };
         // Still allowed and still wanted? A revoked grant or a cancelled
         // request must not reach the network (a POST has effects).
-        let allowed = live_access(&job.plugin, cx).is_some_and(|a| a.allows(&Capability::Net(job.host.clone())));
+        let allowed = live_access(&job.plugin, cx).is_some_and(|a| a.allows(&job.capability));
         let open = loaded(&job.plugin).is_some_and(|p| p.borrow().as_ref().is_some_and(|p| p.is_open(job.id)));
         if !allowed || !open {
             NET_QUEUE.with(|q| q.borrow_mut().complete());
             continue;
         }
         let (tx, rx) = async_channel::bounded(1);
-        let (plugin, id, host) = (job.plugin.clone(), job.id, job.host.clone());
+        let (plugin, id, host, capability) = (job.plugin.clone(), job.id, job.host.clone(), job.capability.clone());
         let spawned = std::thread::Builder::new().name("mandara-plugin-net".into()).spawn(move || {
             let _ = tx.send_blocking(fetch_net(&job));
         });
@@ -765,12 +816,12 @@ fn pump_net(cx: &mut App) {
             let answer = rx.recv().await.unwrap_or_else(|_| Err("the request stopped".into()));
             cx.update(|cx| {
                 NET_QUEUE.with(|q| q.borrow_mut().complete());
-                let allowed = live_access(&plugin, cx).is_some_and(|a| a.allows(&Capability::Net(host.clone())));
+                let allowed = live_access(&plugin, cx).is_some_and(|a| a.allows(&capability));
                 let open = loaded(&plugin).is_some_and(|p| p.borrow().as_ref().is_some_and(|p| p.is_open(id)));
                 if allowed && open {
                     match answer {
                         Ok(NetAnswer::Reply(reply)) => deliver_raw(&plugin, id, Ok(reply), cx),
-                        Ok(NetAnswer::Image { status, path }) => match issue(&plugin, path, ImageOrigin::Network(host)) {
+                        Ok(NetAnswer::Image { status, path }) => match issue(&plugin, path, if capability == Capability::NetImages { ImageOrigin::PublicWeb } else { ImageOrigin::Network(host) }) {
                             Some(image) => deliver(&plugin, id, Ok(json!({"status":status,"image":image})), cx),
                             None => deliver(&plugin, id, Err("no image handles are left".into()), cx),
                         },
@@ -919,6 +970,7 @@ pub(super) fn stop(plugin: &str, ids: &[u64], cx: &mut App) {
     }
     files::stop(plugin, Some(ids));
     relay::stop(plugin, Some(ids));
+    settings::stop(plugin, Some(ids));
     MEDIA_SUBS.with(|s| {
         let mut s = s.borrow_mut();
         if let Some(list) = s.get_mut(plugin) {
@@ -946,6 +998,7 @@ pub(super) fn stop(plugin: &str, ids: &[u64], cx: &mut App) {
 pub(super) fn forget(plugin: &str, cx: &mut App) {
     files::stop(plugin, None);
     relay::stop(plugin, None);
+    settings::stop(plugin, None);
     super::launcher_updates::all(cx);
     MEDIA_SUBS.with(|s| s.borrow_mut().remove(plugin));
     EVENT_SUBS.with(|s| s.borrow_mut().remove(plugin));
@@ -968,6 +1021,17 @@ fn release_watch_if_idle(_cx: &mut App) {
 mod tests {
     use super::*;
 
+    /// A `net.images` fetch that fails says only that it failed (here: a
+    /// local address), while a granted host's says why.
+    #[test]
+    fn public_picture_failures_all_read_the_same() {
+        let job = |capability: Capability| NetJob { plugin: "p".into(), id: 1, capability, host: "127.0.0.1".into(), url: "https://127.0.0.1/a.png".into(), method: String::new(), body: None, operation: NetOperation::Image };
+        let public = fetch_net(&job(Capability::NetImages)).err();
+        assert_eq!(public.as_deref(), Some(mandara_services::plugin_net::PUBLIC_IMAGE_FAILED));
+        let granted = fetch_net(&job(Capability::Net("127.0.0.1".into()))).err();
+        assert!(granted.is_some_and(|e| e != mandara_services::plugin_net::PUBLIC_IMAGE_FAILED));
+    }
+
     #[test]
     fn pages_are_bounded() {
         let map = |v: Value| v.as_object().cloned().unwrap();
@@ -989,6 +1053,32 @@ mod tests {
         let names: Vec<String> = images_in(&dir, &dir).iter().map(|p| file_name(p)).collect();
         assert_eq!(names, ["A.jpg", "b.png", "c.webp"]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A 1 MiB text response fits a reply whole; one whose escapes would
+    /// pass the reply limit gets its own reason, never the broker's
+    /// generic "reply too large" (and never a cut body).
+    #[test]
+    fn text_replies_account_for_json_escapes() {
+        use mandara_services::plugin_net::MAX_RESPONSE_BYTES;
+        let ordinary = "line of text, \"quoted\"\n".repeat(MAX_RESPONSE_BYTES / 23);
+        let reply = text_reply(200, &ordinary).unwrap();
+        assert!(reply.len() <= mandara_plugins::extension::MAX_REPLY_BYTES);
+        assert_eq!(serde_json::from_str::<Value>(&reply).unwrap()["body"], ordinary);
+        let controls = "\u{1}".repeat(MAX_RESPONSE_BYTES);
+        assert!(text_reply(200, &controls).unwrap_err().contains("fetch-binary"));
+    }
+
+    /// Every failure to fetch a public picture reads the same; a granted
+    /// host keeps its reason.
+    #[test]
+    fn public_picture_failures_read_the_same() {
+        let public = mandara_plugins::extension::Capability::NetImages;
+        for why in ["image download returned HTTP 404", "only PNG, JPEG and WebP thumbnails are supported", "nas.lan points at a local or private address"] {
+            assert_eq!(public_image_error(&public, why.into()), mandara_services::plugin_net::PUBLIC_IMAGE_FAILED);
+        }
+        let granted = mandara_plugins::extension::Capability::Net("api.example.com".into());
+        assert_eq!(public_image_error(&granted, "image download returned HTTP 404".into()), "image download returned HTTP 404");
     }
 
     #[test]

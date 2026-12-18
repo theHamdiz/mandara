@@ -45,7 +45,7 @@ fn efivar(root: &Path, name: &str, value: &str) {
 }
 
 fn plymouth(root: &Path, current: &str, initramfs: &str) {
-    exe(root, "/usr/bin/plymouth-set-default-theme", "#!/bin/sh\n");
+    exe(root, "/usr/bin/plymouth-set-default-theme", "");
     for t in ["spinner", "bgrt", current] {
         file(root, &format!("/usr/share/plymouth/themes/{t}/{t}.plymouth"), "[Plymouth Theme]\nModuleName=two-step\n");
     }
@@ -76,7 +76,7 @@ fn plymouth(root: &Path, current: &str, initramfs: &str) {
 pub(crate) fn arch_grub(root: &Path, uefi: bool) {
     file(root, "/etc/os-release", "NAME=\"Arch Linux\"\nID=arch\nPRETTY_NAME=\"Arch Linux\"\n");
     file(root, "/etc/default/grub", ARCH_GRUB);
-    exe(root, "/usr/bin/grub-mkconfig", "#!/bin/sh\n. \"${sysconfdir}/default/grub\"\n");
+    exe(root, "/usr/bin/grub-mkconfig", ". \"${sysconfdir}/default/grub\"\n");
     exe(root, "/usr/bin/grub-script-check", "");
     exe(root, "/usr/bin/grub-mkfont", "");
     file(root, "/boot/grub/grub.cfg", GRUB_CFG);
@@ -96,9 +96,9 @@ pub(crate) fn debian_grub(root: &Path, uefi: bool) {
     file(root, "/etc/os-release", "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nID=debian\n");
     file(root, "/etc/default/grub", DEBIAN_GRUB);
     file(root, "/etc/default/grub.d/init-select.cfg", "# init-select\n");
-    exe(root, "/usr/sbin/grub-mkconfig", "#!/bin/sh\nfor x in ${sysconfdir}/default/grub.d/*.cfg ; do\n  if [ -e \"${x}\" ]; then . \"${x}\"; fi\ndone\n");
+    exe(root, "/usr/sbin/grub-mkconfig", "for x in ${sysconfdir}/default/grub.d/*.cfg ; do\n  if [ -e \"${x}\" ]; then . \"${x}\"; fi\ndone\n");
     exe(root, "/usr/bin/grub-script-check", "");
-    exe(root, "/usr/sbin/update-grub", "#!/bin/sh\nexec grub-mkconfig -o /boot/grub/grub.cfg \"$@\"\n");
+    exe(root, "/usr/sbin/update-grub", "exec grub-mkconfig -o /boot/grub/grub.cfg \"$@\"\n");
     file(root, "/boot/grub/grub.cfg", GRUB_CFG);
     plymouth(root, "spinner", "update-initramfs");
     if uefi {
@@ -115,7 +115,7 @@ pub(crate) fn debian_grub(root: &Path, uefi: bool) {
 pub(crate) fn fedora_grub(root: &Path) {
     file(root, "/etc/os-release", "NAME=\"Fedora Linux\"\nID=fedora\nPRETTY_NAME=\"Fedora Linux 43\"\n");
     file(root, "/etc/default/grub", FEDORA_GRUB);
-    exe(root, "/usr/sbin/grub2-mkconfig", "#!/bin/sh\n");
+    exe(root, "/usr/sbin/grub2-mkconfig", "");
     exe(root, "/usr/bin/grub2-script-check", "");
     file(root, "/boot/grub2/grub.cfg", "insmod blscfg\nblscfg\n");
     dir(root, "/sys/firmware/efi");
@@ -129,7 +129,7 @@ pub(crate) fn fedora_grub(root: &Path) {
 pub(crate) fn opensuse_grub(root: &Path) {
     file(root, "/etc/os-release", "NAME=\"openSUSE Tumbleweed\"\nID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n");
     file(root, "/etc/default/grub", "GRUB_DISTRIBUTOR=\nGRUB_DEFAULT=saved\nGRUB_TIMEOUT=8\nGRUB_TERMINAL=\"gfxterm\"\nGRUB_GFXMODE=\"auto\"\nGRUB_THEME=/boot/grub2/themes/openSUSE/theme.txt\n");
-    exe(root, "/usr/sbin/grub2-mkconfig", "#!/bin/sh\n");
+    exe(root, "/usr/sbin/grub2-mkconfig", "");
     exe(root, "/usr/bin/grub2-script-check", "");
     file(root, "/boot/grub2/grub.cfg", GRUB_CFG);
     mounts(root, &[("/", "btrfs")]);
@@ -281,7 +281,6 @@ fn parsers() {
     assert_eq!(boot_current("Timeout: 1\n"), None);
     assert_eq!(Loader::classify("\\EFI\\opensuse\\shim.efi"), Some(Loader::Grub));
     assert_eq!(Loader::classify("Windows Boot Manager"), None);
-    assert_eq!(unescape_mount("/mnt/my\\040disk"), "/mnt/my disk");
     assert_eq!(ini_get("[Daemon]\nTheme=bgrt\n[Other]\nTheme=x\n", "daemon", "theme").as_deref(), Some("bgrt"));
     let c = limine_candidates(Path::new("/boot"), Some("\\EFI\\limine\\limine_x64.efi"));
     assert_eq!(c.first().map(PathBuf::as_path), Some(Path::new("/boot/EFI/limine/limine.conf")));

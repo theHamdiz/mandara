@@ -424,14 +424,23 @@ fn button_preview(preview: &Preview) -> gpui::Div {
             .inset_0(),
         )
     } else {
-        button
-            .rounded(px(buttons::radius_at_scale(
-                style.button_design,
-                DIM_34_PX,
-                0.0,
-                style.radius_scale,
-            )))
-            .bg(p.primary.hsla())
+        use mandara_ui::components::surfaces::Surface as _;
+        let corners = buttons::corners_at_scale(
+            style.button_design,
+            DIM_34_PX,
+            0.0,
+            style.radius_scale,
+            false,
+            mandara_ui::bidi::rtl(),
+        );
+        let button = button.with_corners(corners);
+        if style.button_design == ButtonDesign::Glass {
+            button
+                .bg(buttons::glass_fill(p.primary, 0.0))
+                .shadow(buttons::glass_rim(p.is_dark))
+        } else {
+            button.bg(p.primary.hsla())
+        }
     };
     button
         .child(mandara_ui::icons::icon("check", ICON_14_PX, p.on_primary))

@@ -391,16 +391,57 @@ pub fn display_manager(root: &SysRoot) -> Option<String> {
 }
 
 /// Which known greeter a greetd command runs. Wrappers (`cage -s --`,
-/// `env`, a kiosk config path) are looked through; any mention of
-/// `mandara` means Mandara Login.
+/// `env`, the handoff) are looked through; Mandara Login is the Mandara
+/// program running `greeter`, or a compositor started with Mandara's own
+/// login config ([`runs_mandara`]).
 pub fn greeter_in_command(command: &str) -> Option<&'static str> {
-    if command.contains(MANDARA) {
+    if runs_mandara(command) {
         return Some(MANDARA);
     }
     command.split_whitespace().find_map(|tok| {
         let base = tok.rsplit('/').next().unwrap_or(tok);
         MANAGERS.iter().find(|m| m.kind == Kind::GreetdGreeter && m.binaries.contains(&base)).map(|m| m.id)
     })
+}
+
+/// Program names Mandara Login runs as: the installed copy
+/// (`mandara-greeter`) and `mandara` itself (older commands).
+const MANDARA_PROGRAMS: [&str; 2] = ["mandara", "mandara-greeter"];
+
+/// Whether a greetd command runs Mandara Login: the Mandara program's
+/// `greeter` subcommand (inside cage, `env` and other wrappers, current or
+/// older commands), or a kiosk compositor given Mandara's login config,
+/// which starts it. A Mandara path elsewhere (an environment value such as
+/// `XDG_CONFIG_HOME=/etc/mandara`) doesn't count, and the handoff counts by
+/// what it runs.
+pub fn runs_mandara(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().map(|w| w.trim_matches(|c| c == '"' || c == '\'')).collect();
+    runs_mandara_in(&words)
+}
+
+fn runs_mandara_in(words: &[&str]) -> bool {
+    let configs = [crate::install::NIRI_GREETER_KDL, crate::install::HYPRLAND_GREETER_CONF, crate::install::HYPRLAND_GREETER_LUA];
+    for (i, word) in words.iter().enumerate() {
+        // `--config=<path>` names a config; `KEY=value` is an environment value.
+        if let Some((key, value)) = word.split_once('=') {
+            if key.starts_with('-') && configs.contains(&value) {
+                return true;
+            }
+            continue;
+        }
+        if configs.contains(word) {
+            return true;
+        }
+        let base = word.rsplit('/').next().unwrap_or(word);
+        if MANDARA_PROGRAMS.contains(&base) && words.get(i + 1) == Some(&"greeter") {
+            if words.get(i + 2) == Some(&"handoff") {
+                let rest = &words[i + 3..];
+                return runs_mandara_in(rest.strip_prefix(&["--"][..]).unwrap_or(rest));
+            }
+            return true;
+        }
+    }
+    false
 }
 
 /// The manager whose unit is `dm` (`gdm3` → GDM, `ly@tty2` → Ly).
@@ -768,6 +809,12 @@ pub struct SwitchPlan {
     /// `undo[i]` reverses `commands[i]` (worked out before they run).
     pub undo: Vec<Vec<String>>,
     pub already_active: bool,
+    /// greetd's console drop-in ([`crate::console_unit`]): in place while
+    /// Mandara Login is the greeter, gone otherwise.
+    pub console: Option<crate::console_unit::Change>,
+    /// Only refresh Mandara Login where it is still the login screen
+    /// ([`Self::refresh_only`]): never switch display managers.
+    pub refresh_only: bool,
     /// Validation failures: the plan refuses to run while any are set.
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
@@ -776,6 +823,12 @@ pub struct SwitchPlan {
 impl SwitchPlan {
     /// Plans switching `root` to the login manager `id`.
     pub fn build(root: &SysRoot, id: &str, kiosk: Kiosk, exe: PathBuf) -> Result<SwitchPlan, String> {
+        Self::build_with(root, id, kiosk, exe, &mandara_config::admin::same_contents)
+    }
+
+    /// [`Self::build`] with how two binaries are compared: the up-to-date
+    /// check remembers it ([`crate::same_copy`]); `--apply` reads both.
+    pub fn build_with(root: &SysRoot, id: &str, kiosk: Kiosk, exe: PathBuf, same_contents: &dyn Fn(&Path, &Path) -> bool) -> Result<SwitchPlan, String> {
         let target = find(id).ok_or_else(|| {
             let ids: Vec<&str> = MANAGERS.iter().map(|m| m.id).collect();
             format!("unknown login manager {id:?} (one of: {})", ids.join(", "))
@@ -849,6 +902,9 @@ impl SwitchPlan {
             warnings.push(format!("display-manager.service points to `{dm}`, which isn't a login manager Mandara knows; check before applying."));
         }
         let exe_path = exe.clone();
+        // Kept in step even when the login screen is already active: an
+        // update brings an older Mandara Login up to date.
+        let console = crate::console_unit::plan(root, target.is_mandara());
         Ok(SwitchPlan {
             target,
             kiosk,
@@ -857,15 +913,31 @@ impl SwitchPlan {
             greeter_user,
             // An upgrade refreshes an outdated installed copy even when
             // Mandara Login is already the login screen.
-            install_mandara: target.is_mandara() && (!already_active || !mandara_config::admin::same_contents(&exe_path, &root.path(INSTALLED_EXE))),
+            install_mandara: target.is_mandara() && (!already_active || !same_contents(&exe_path, &root.path(INSTALLED_EXE))),
             writes,
             new_unit,
             commands: if already_active { Vec::new() } else { commands },
             undo: if already_active { Vec::new() } else { undo },
             already_active,
+            console,
+            refresh_only: false,
             errors,
             warnings,
         })
+    }
+
+    /// Narrows the plan to an update's refresh of Mandara Login: no service
+    /// changes, and the login compositor's own config files are kept when
+    /// they exist (an update replaces the binary, greetd's command and the
+    /// console drop-in, not the person's compositor settings). When it runs,
+    /// it first checks that Mandara Login still is the login screen, and
+    /// otherwise changes nothing ([`Self::perform`]).
+    pub fn refresh_only(mut self, root: &SysRoot) -> SwitchPlan {
+        self.refresh_only = true;
+        self.commands.clear();
+        self.undo.clear();
+        self.writes.retain(|w| w.path == GREETD_CONFIG || std::fs::symlink_metadata(root.path(&w.path)).is_err());
+        self
     }
 
     pub fn describe(&self) -> String {
@@ -877,17 +949,25 @@ impl SwitchPlan {
             Kind::DisplayManager => "display manager",
         };
         let _ = writeln!(s, "  Target: {} ({what})", self.target.name);
-        if self.already_active && self.install_mandara {
+        if self.already_active && (self.install_mandara || self.console.is_some()) {
             let _ = writeln!(s, "\n  {} is already the login screen; its installed copy is {OUTDATED}:", self.target.name);
-            let _ = writeln!(s, "    install  {INSTALLED_EXE} (copy of {})", self.exe.display());
+            if self.install_mandara {
+                let _ = writeln!(s, "    install  {INSTALLED_EXE} (copy of {})", self.exe.display());
+            }
+            if let Some(c) = &self.console {
+                let _ = writeln!(s, "    {:<8} {}", c.verb(), crate::console_unit::DROPIN);
+            }
         } else if self.already_active {
             let _ = writeln!(s, "\n  {} is already the login screen; nothing to change.", self.target.name);
         } else {
-            if self.install_mandara || !self.writes.is_empty() {
+            if self.install_mandara || !self.writes.is_empty() || self.console.is_some() {
                 let _ = writeln!(s, "\n  Files (each one backed up first to {BACKUP_DIR}/<timestamp>/):");
             }
             if self.install_mandara {
                 let _ = writeln!(s, "    install  {INSTALLED_EXE} (copy of {}), media folders, state dir", self.exe.display());
+            }
+            if let Some(c) = &self.console {
+                let _ = writeln!(s, "    {:<8} {} (greetd's console)", c.verb(), crate::console_unit::DROPIN);
             }
             for w in &self.writes {
                 let verb = if w.previous.is_some() { "update" } else { "create" };
@@ -910,7 +990,13 @@ impl SwitchPlan {
                 }
             }
             let _ = writeln!(s, "\n  {TAKES_EFFECT}");
-            let _ = writeln!(s, "  Undo: sudo mandara greeter restore latest");
+            // `restore latest` passes over a refresh's backup (it undoes the
+            // last switch): a refresh is undone by its own id.
+            if self.refresh_only {
+                let _ = writeln!(s, "  Undo: sudo mandara greeter restore <id> (the id is printed when it is done)");
+            } else {
+                let _ = writeln!(s, "  Undo: sudo mandara greeter restore latest");
+            }
         }
         for e in &self.errors {
             let _ = writeln!(s, "\n  error: {e}");
@@ -923,27 +1009,64 @@ impl SwitchPlan {
 
     /// Performs the plan as root: backup, files, then (with `apply`) the
     /// service commands. Any failure rolls back what was done.
-    pub fn execute(&self, root: &SysRoot, apply: bool, runner: &mut dyn Runner) -> Result<String, String> {
+    pub fn execute(&self, root: &SysRoot, apply: bool, runner: &mut dyn Runner) -> Result<Applied, String> {
         if !self.errors.is_empty() {
             return Err(format!("{}\n(nothing was changed)", self.errors.join("\n")));
         }
         if !crate::install::is_root() {
             return Err("not running as root: re-run with sudo (or from Studio) to switch (nothing was changed)".into());
         }
-        self.perform(root, apply, runner)
+        self.perform_outcome(root, apply, runner)
     }
 
-    /// [`Self::execute`] without the root check (tests use fixture roots).
+    /// [`Self::execute`] without the root check, as text (tests use fixture
+    /// roots).
+    #[cfg(test)]
     pub(crate) fn perform(&self, root: &SysRoot, apply: bool, runner: &mut dyn Runner) -> Result<String, String> {
+        self.perform_outcome(root, apply, runner).map(Applied::into_text)
+    }
+
+    /// [`Self::execute`] without the root check. Holds the switch lock
+    /// throughout, so two switches, restores or refreshes never interleave.
+    pub(crate) fn perform_outcome(&self, root: &SysRoot, apply: bool, runner: &mut dyn Runner) -> Result<Applied, String> {
         if !self.errors.is_empty() {
             return Err(format!("{}\n(nothing was changed)", self.errors.join("\n")));
         }
+        let _lock = switch_lock(root)?;
+        // Checked as root under the lock, right before anything changes: a
+        // refresh never turns into a switch when someone picked another
+        // login screen.
+        if self.refresh_only && !mandara_selected(root) {
+            return Ok(Applied::Skipped("Mandara Login is no longer the login screen; nothing changed.".into()));
+        }
+        // A file changed since the plan was made (another switch finished
+        // meanwhile): this plan would undo it.
+        let console_now = self.console.as_ref().map(|c| (crate::console_unit::DROPIN, &c.previous));
+        let writes_now = self.writes.iter().map(|w| (w.path.as_str(), &w.previous));
+        if let Some((path, _)) = writes_now.chain(console_now).find(|(path, previous)| root.read(path) != **previous) {
+            return Err(format!("{path} changed while this was being prepared (another login screen change?): nothing was changed, try again"));
+        }
         if self.already_active {
-            if self.install_mandara {
-                let log = install_runtime(root.base(), &self.exe, &self.greeter_user)?;
-                return Ok(format!("{}\n{} is already the login screen; its installed copy was refreshed.", log.iter().map(|l| format!("✓ {l}")).collect::<Vec<_>>().join("\n"), self.target.name));
+            let mut log = if self.install_mandara { install_runtime(root.base(), &self.exe, &self.greeter_user)? } else { Vec::new() };
+            if let Some(c) = &self.console {
+                log.push(crate::console_unit::apply(root, c)?);
             }
-            return Ok(format!("{} is already the login screen; nothing changed.", self.target.name));
+            // systemd reads the drop-in at its next reload: reloaded on
+            // every applied refresh while it is there, so one that was
+            // written without `--apply`, or whose reload failed, still
+            // reaches systemd.
+            if apply
+                && (self.console.is_some() || self.target.is_mandara() && crate::console_unit::installed(root))
+                && let Some(reload) = crate::console_unit::reload_command(root)
+            {
+                runner.run(&reload)?;
+            }
+            if self.install_mandara || self.console.is_some() {
+                // An update's refresh: no backup, so `greeter restore latest`
+                // still undoes the switch that made this the login screen.
+                return Ok(Applied::Done(format!("{}\n{} is already the login screen; its installed copy was refreshed.", log.iter().map(|l| format!("✓ {l}")).collect::<Vec<_>>().join("\n"), self.target.name)));
+            }
+            return Ok(Applied::Done(format!("{} is already the login screen; nothing changed.", self.target.name)));
         }
         let manifest = Manifest {
             created: chrono::Local::now().to_rfc3339(),
@@ -954,8 +1077,12 @@ impl SwitchPlan {
             undo: self.undo.iter().rev().cloned().collect(),
             files: Vec::new(),
             left_groups: Vec::new(),
+            refresh: self.refresh_only,
         };
-        let mut backup = Backup::create(root, manifest, &self.writes)?;
+        // The console drop-in is backed up with the switch, so restoring it
+        // puts back (or removes) the drop-in too.
+        let console_write = self.console.as_ref().map(|c| FileWrite { path: crate::console_unit::DROPIN.into(), contents: c.contents.clone().unwrap_or_default(), previous: c.previous.clone() });
+        let mut backup = Backup::create(root, manifest, &[self.writes.as_slice(), console_write.as_slice()].concat())?;
         let mut log = vec![format!("backed up to {}", backup.logical_dir())];
         // How many service commands ran (rollback undoes those).
         let mut done = 0;
@@ -971,10 +1098,18 @@ impl SwitchPlan {
                 write_atomic(&p, &w.contents)?;
                 log.push(format!("wrote {}", w.path));
             }
+            if let Some(c) = &self.console {
+                log.push(crate::console_unit::apply(root, c)?);
+            }
             if apply {
                 for c in &self.commands {
                     runner.run(c)?;
                     done += 1;
+                }
+                if self.console.is_some()
+                    && let Some(reload) = crate::console_unit::reload_command(root)
+                {
+                    runner.run(&reload)?;
                 }
             }
             Ok(())
@@ -1007,8 +1142,52 @@ impl SwitchPlan {
             let _ = writeln!(s, "\n{} is now the login screen. {TAKES_EFFECT}", self.target.name);
         }
         let _ = write!(s, "Undo: sudo mandara greeter restore {}", backup.id);
-        Ok(s)
+        Ok(Applied::Done(s))
     }
+}
+
+/// What carrying out a [`SwitchPlan`] did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Applied {
+    /// It ran; what it did.
+    Done(String),
+    /// A refresh found another login screen chosen and changed nothing.
+    Skipped(String),
+}
+
+impl Applied {
+    pub fn into_text(self) -> String {
+        match self {
+            Applied::Done(text) | Applied::Skipped(text) => text,
+        }
+    }
+}
+
+/// The lock every switch, restore and refresh holds while it checks and
+/// changes the login screen's files.
+const SWITCH_LOCK: &str = "/var/lib/mandara-greeter-switch.lock";
+
+/// Takes [`SWITCH_LOCK`] under `root`, waiting for another holder; released
+/// when the file closes.
+fn switch_lock(root: &SysRoot) -> Result<std::fs::File, String> {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let path = root.path(SWITCH_LOCK);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    }
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // SAFETY: flock on a file this function owns.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return Err(format!("{}: {}", path.display(), std::io::Error::last_os_error()));
+    }
+    Ok(file)
+}
+
+/// Whether greetd is `root`'s display manager and runs Mandara Login.
+pub fn mandara_selected(root: &SysRoot) -> bool {
+    let d = detect(root);
+    d.display_manager.as_deref() == Some(GREETD) && d.active == Some(MANDARA)
 }
 
 pub(crate) fn write_atomic(path: &Path, contents: &str) -> Result<(), String> {
@@ -1051,6 +1230,11 @@ pub struct Manifest {
     /// adds them back; it shows the command instead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_groups: Vec<LeftGroup>,
+    /// Made by an update's refresh (`--refresh-only`), not a switch:
+    /// `restore latest` passes over it, so it still undoes the last switch.
+    /// `restore <id>` can still use it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refresh: bool,
 }
 
 /// A user the change took out of a group.
@@ -1285,21 +1469,57 @@ pub struct RestorePlan {
     /// didn't exist), read when the plan was made.
     copies: Vec<Option<String>>,
     pub commands: Vec<Vec<String>>,
+    /// What the plan was made against: the backups there were, the display
+    /// manager and the current contents of every file it puts back.
+    /// [`Self::perform`] refuses when any of it changed before it got the
+    /// lock.
+    seen: Seen,
+}
+
+/// See [`RestorePlan::seen`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Seen {
+    backups: Vec<String>,
+    display_manager: Option<String>,
+    files: Vec<Option<String>>,
+}
+
+impl Seen {
+    fn now(root: &SysRoot, manifest: &Manifest) -> Seen {
+        Seen { backups: backups(root), display_manager: display_manager(root), files: manifest.files.iter().map(|f| root.read(&f.path)).collect() }
+    }
 }
 
 impl RestorePlan {
     pub fn build(root: &SysRoot, which: &str) -> Result<RestorePlan, String> {
         let all = backup_dirs(root);
-        let found = if which == "latest" { all.last() } else { all.iter().find(|(i, _)| i == which) };
-        let Some((id, dir)) = found.cloned() else {
+        let missing = || {
             let ids: Vec<&str> = all.iter().map(|(i, _)| i.as_str()).collect();
-            return Err(if all.is_empty() { format!("no switch backups in {BACKUP_DIR}") } else { format!("no backup {which:?}; available: {}", ids.join(", ")) });
+            if all.is_empty() { format!("no switch backups in {BACKUP_DIR}") } else { format!("no backup {which:?}; available: {}", ids.join(", ")) }
         };
         // Read whole now, through checked handles: the old folder sits in
         // the greeter user's own state folder, and nothing it swaps in
         // after this point is ever read.
-        let base = dir.parent().ok_or_else(|| format!("backup {id}: no folder"))?;
-        let (manifest, copies) = read_backup(base, &id)?;
+        let read = |(id, dir): &(String, PathBuf)| -> Result<(String, Manifest, Vec<Option<String>>), String> {
+            let base = dir.parent().ok_or_else(|| format!("backup {id}: no folder"))?;
+            let (manifest, copies) = read_backup(base, id)?;
+            Ok((id.clone(), manifest, copies))
+        };
+        let (id, manifest, copies) = if which == "latest" {
+            // The newest one an update's refresh didn't make: `latest`
+            // undoes the last switch.
+            let mut newest = None;
+            for entry in all.iter().rev() {
+                let backup = read(entry)?;
+                if !backup.1.refresh {
+                    newest = Some(backup);
+                    break;
+                }
+            }
+            newest.ok_or_else(missing)?
+        } else {
+            read(all.iter().find(|(i, _)| i == which).ok_or_else(missing)?)?
+        };
         let mut commands = Vec::new();
         // The units the switch moved between, as a switch records them.
         let recorded = [&manifest.previous_unit, &manifest.new_unit];
@@ -1324,7 +1544,8 @@ impl RestorePlan {
                 commands.push(service_command(root, "enable", u));
             }
         }
-        Ok(RestorePlan { id, manifest, copies, commands })
+        let seen = Seen::now(root, &manifest);
+        Ok(RestorePlan { id, manifest, copies, commands, seen })
     }
 
     pub fn describe(&self) -> String {
@@ -1333,6 +1554,8 @@ impl RestorePlan {
             let _ = writeln!(s, "  Undoes a `greeter keyring-unlock` change.");
         } else if self.manifest.target == crate::power_rule::BACKUP_TARGET {
             let _ = writeln!(s, "  Undoes a `greeter power-rule` change.");
+        } else if self.manifest.refresh {
+            let _ = writeln!(s, "  Undoes an update's refresh of {}.", find(&self.manifest.target).map_or(self.manifest.target.as_str(), |m| m.name));
         } else {
             let _ = writeln!(s, "  Undoes the switch to {}.", find(&self.manifest.target).map_or(self.manifest.target.as_str(), |m| m.name));
         }
@@ -1373,6 +1596,12 @@ impl RestorePlan {
     }
 
     pub(crate) fn perform(&self, root: &SysRoot, apply: bool, runner: &mut dyn Runner) -> Result<String, String> {
+        let _lock = switch_lock(root)?;
+        // A switch (or another restore) that finished while this waited:
+        // putting this backup back would undo it.
+        if Seen::now(root, &self.manifest) != self.seen {
+            return Err("the login screen changed while this was being prepared (another switch or restore?): nothing was changed, try again".into());
+        }
         let mut log = put_back(root, &self.manifest, &self.copies)?;
         if apply {
             for c in &self.commands {
@@ -1381,6 +1610,37 @@ impl RestorePlan {
             if !self.commands.is_empty() {
                 log.push("display manager switched back".into());
             }
+        }
+        // greetd's console drop-in, after the files and services are back
+        // and never in their way: a problem with it is reported at the end.
+        let mut console_problems = Vec::new();
+        let switch = self.manifest.target != crate::keyring_pam::BACKUP_TARGET && self.manifest.target != crate::power_rule::BACKUP_TARGET;
+        // The backup itself put the drop-in back or removed it.
+        let mut console_changed = self.manifest.files.iter().any(|f| f.path == crate::console_unit::DROPIN);
+        if switch {
+            // Back to another login screen: the drop-in (perhaps written by
+            // a later update, so not in this backup) goes too.
+            let mandara = GreetdConfig::read(root).command.as_deref().and_then(greeter_in_command) == Some(MANDARA);
+            if !mandara && let Some(change) = crate::console_unit::plan(root, false) {
+                match crate::console_unit::apply(root, &change) {
+                    Ok(line) => {
+                        log.push(line);
+                        console_changed = true;
+                    }
+                    Err(e) => console_problems.push(e),
+                }
+            }
+        }
+        if console_changed
+            && apply
+            && let Some(reload) = crate::console_unit::reload_command(root)
+            && let Err(e) = runner.run(&reload)
+        {
+            console_problems.push(e);
+        }
+        if !console_problems.is_empty() {
+            let done: String = log.iter().map(|l| format!("✓ {l}\n")).collect();
+            return Err(format!("{done}Restored, but greetd's console drop-in needs a hand ({}): check {} and run `systemctl daemon-reload`", console_problems.join("; "), crate::console_unit::DROPIN));
         }
         let mut s: String = log.iter().map(|l| format!("✓ {l}\n")).collect();
         if !apply && !self.commands.is_empty() {

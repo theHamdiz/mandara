@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use mandara_config::{ShellConfig, patch::ConfigPatch};
+use mandara_ui::state::{Delivery, Queued};
 
 /// One coalesced request waits while the previous delivery is in flight.
 const PENDING_CONFIGS: usize = 1;
@@ -28,7 +29,7 @@ struct Request {
     /// by a later one: on at `before` and at `after`, so the patch between
     /// them doesn't show the off. The shell restarts them instead.
     cycled: Vec<String>,
-    reply: async_channel::Sender<bool>,
+    reply: async_channel::Sender<Delivery>,
 }
 
 pub struct Mirror {
@@ -52,9 +53,9 @@ impl Mirror {
             .spawn(move || {
                 let deliver = |patch: ConfigPatch| {
                     let Ok(json) = serde_json::to_string(&patch) else {
-                        return Delivery::Lost;
+                        return Answer::Lost;
                     };
-                    delivery(crate::ipc::send(&socket, &["config".into(), "patch".into(), json]))
+                    answer(crate::ipc::send(&socket, &["config".into(), "patch".into(), json]))
                 };
                 forward(receiver, &worker_pending, &worker_alive, deliver, std::thread::park_timeout);
             })?;
@@ -67,13 +68,11 @@ impl Mirror {
         })
     }
 
-    /// Known offline: save locally while still trying to reconnect. Otherwise
-    /// wait for the shell's reply before trusting it to save these edits.
-    pub fn queue(
-        &self,
-        mut before: Arc<ShellConfig>,
-        after: Arc<ShellConfig>,
-    ) -> Option<async_channel::Receiver<bool>> {
+    /// Known offline: save locally while still trying to reconnect (the
+    /// reply still says what a shell that answers after all left out).
+    /// Otherwise wait for the shell's reply before trusting it to save these
+    /// edits. `None` once the worker is gone.
+    pub fn queue(&self, mut before: Arc<ShellConfig>, after: Arc<ShellConfig>) -> Option<Queued> {
         let wait = self.alive.load(Ordering::Relaxed);
         let (reply, received) = async_channel::bounded(1);
         let mut slot = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -97,16 +96,20 @@ impl Mirror {
         if let Some(worker) = &self.worker {
             worker.unpark();
         }
-        wait.then_some(received)
+        Some(Queued {
+            reply: received,
+            offline: !wait,
+        })
     }
 }
 
 /// What became of one patch sent to the shell.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Delivery {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Answer {
     /// Applied. `restarts`: the reply lists what the shell restarted, so it
     /// reads restarts; an older shell applies the edits and leaves it out.
-    Taken { restarts: bool },
+    /// `delivered`: whether it applied every setting, or left some out.
+    Taken { restarts: bool, delivered: Delivery },
     /// The shell answered no: busy, late, or the edit didn't apply. It
     /// says nothing about what the shell can read.
     Refused,
@@ -115,16 +118,58 @@ enum Delivery {
 }
 
 /// What the shell's answer to a patch says became of it.
-fn delivery(reply: Result<crate::ipc::WireResponse>) -> Delivery {
+fn answer(reply: Result<crate::ipc::WireResponse>) -> Answer {
     match reply {
-        Ok(reply) if reply.ok => Delivery::Taken { restarts: ConfigPatch::reads_restarts(reply.data.as_ref()) },
-        Ok(_) => Delivery::Refused,
-        Err(_) => Delivery::Lost,
+        Ok(reply) if reply.ok => Answer::Taken {
+            restarts: ConfigPatch::reads_restarts(reply.data.as_ref()),
+            delivered: delivery(reply.data.as_ref()),
+        },
+        Ok(_) => Answer::Refused,
+        Err(_) => Answer::Lost,
+    }
+}
+/// What the shell's reply to `config patch` says: applied whole, or all
+/// but the settings it lists as rejected (an older shell can't read them).
+fn delivery(data: Option<&serde_json::Value>) -> Delivery {
+    let rejected: Vec<String> = data
+        .and_then(|data| data.get("rejected"))
+        .and_then(serde_json::Value::as_array)
+        .map(|settings| {
+            settings
+                .iter()
+                .filter_map(|setting| setting.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if rejected.is_empty() {
+        Delivery::Applied(Vec::new())
+    } else {
+        Delivery::Partial {
+            applied: Vec::new(),
+            declined: rejected,
+        }
     }
 }
 
+/// `delivered` naming what the shell applied: every setting of the patch
+/// (`settings`) but those it declined.
+fn with_applied(delivered: Delivery, mut settings: Vec<String>) -> Delivery {
+    match delivered {
+        Delivery::Applied(_) => Delivery::Applied(settings),
+        Delivery::Partial { declined, .. } => {
+            settings.retain(|setting| !declined.contains(setting));
+            Delivery::Partial {
+                applied: settings,
+                declined,
+            }
+        }
+        Delivery::Failed => Delivery::Failed,
+    }
+}
+
+
 /// What Studio knows of the running shell's restarts, only ever from a
-/// patch it applied ([`Delivery::Taken`]).
+/// patch it applied ([`Answer::Taken`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Restarts {
     /// Nothing taken yet from this shell (or it went away since).
@@ -140,7 +185,7 @@ fn forward(
     receiver: async_channel::Receiver<()>,
     pending: &Pending,
     alive: &AtomicBool,
-    mut deliver: impl FnMut(ConfigPatch) -> Delivery,
+    mut deliver: impl FnMut(ConfigPatch) -> Answer,
     mut pause: impl FnMut(Duration),
 ) {
     // Plugins switched off and back on whose restart no shell took yet.
@@ -185,7 +230,12 @@ fn forward(
             Some(request) => patch(request),
             None => Some(ConfigPatch::default()),
         };
+        // The settings the request's edits change, which its reply names.
+        let mut settings = Vec::new();
         let outcome = planned.map(|mut patch| {
+            if request.is_some() {
+                settings = patch.settings().collect();
+            }
             if shell != Restarts::Ignored {
                 for id in &owed {
                     patch.restart(id);
@@ -193,16 +243,21 @@ fn forward(
             }
             deliver(patch)
         });
-        let ok = matches!(outcome, Some(Delivery::Taken { .. }));
+        let ok = matches!(outcome, Some(Answer::Taken { .. }));
+        // Not taken: Studio saves the edits itself.
+        let reply = match &outcome {
+            Some(Answer::Taken { delivered, .. }) => with_applied(delivered.clone(), settings),
+            _ => Delivery::Failed,
+        };
         match outcome {
-            Some(Delivery::Taken { restarts }) => {
+            Some(Answer::Taken { restarts, .. }) => {
                 shell = if restarts { Restarts::Read } else { Restarts::Ignored };
                 owed.clear();
                 retry = RESTART_RETRY_FIRST;
             }
             // Perhaps another shell answers next time.
-            Some(Delivery::Lost) => shell = Restarts::Unknown,
-            Some(Delivery::Refused) | None => {}
+            Some(Answer::Lost) => shell = Restarts::Unknown,
+            Some(Answer::Refused) | None => {}
         }
         if shell == Restarts::Ignored {
             // An older shell restarts nothing: nothing is owed or retried.
@@ -210,7 +265,7 @@ fn forward(
         }
         alive.store(ok, Ordering::Relaxed);
         if let Some(request) = request {
-            let _ = request.reply.try_send(ok);
+            let _ = request.reply.try_send(reply);
         }
     }
 }
@@ -281,20 +336,33 @@ mod tests {
         mirror: &Mirror,
         before: &ShellConfig,
         after: &ShellConfig,
-    ) -> Option<async_channel::Receiver<bool>> {
-        mirror.queue(Arc::new(before.clone()), Arc::new(after.clone()))
+    ) -> Option<async_channel::Receiver<Delivery>> {
+        mirror
+            .queue(Arc::new(before.clone()), Arc::new(after.clone()))
+            .map(|queued| queued.reply)
+    }
+
+    /// Whether the shell took the edits (Studio leaves saving them to it).
+    fn applied(delivered: Delivery) -> bool {
+        delivered != Delivery::Failed
+    }
+
+    /// The answer of a shell that took a patch whole; `restarts`: one that
+    /// reads restarts.
+    fn taken(restarts: bool) -> Answer {
+        Answer::Taken { restarts, delivered: Delivery::Applied(Vec::new()) }
     }
 
     /// Runs the delivery loop without pausing between retries.
     fn fwd(requests: async_channel::Receiver<()>, mirror: &Mirror, mut deliver: impl FnMut(ConfigPatch) -> bool) {
-        forward(requests, &mirror.pending, &mirror.alive, |patch| if deliver(patch) { Delivery::Taken { restarts: true } } else { Delivery::Lost }, |_| {});
+        forward(requests, &mirror.pending, &mirror.alive, |patch| if deliver(patch) { taken(true) } else { Answer::Lost }, |_| {});
     }
 
     /// [`forward`] for a test that leaves the queue open: closed if the
     /// worker still runs after `BOUND`, so one that stops retrying (or
     /// waits for an edit that never comes) fails the test instead of
     /// hanging it.
-    fn forward_bounded(requests: async_channel::Receiver<()>, mirror: &Mirror, deliver: impl FnMut(ConfigPatch) -> Delivery + Send) {
+    fn forward_bounded(requests: async_channel::Receiver<()>, mirror: &Mirror, deliver: impl FnMut(ConfigPatch) -> Answer + Send) {
         const BOUND: Duration = Duration::from_secs(10);
         let (done, finished) = std::sync::mpsc::channel();
         std::thread::scope(|s| {
@@ -333,7 +401,7 @@ mod tests {
         mirror.requests.close();
         fwd(requests, &mirror, |_| false);
         assert_eq!(
-            reply.recv_blocking(),
+            reply.recv_blocking().map(applied),
             Ok(false),
             "Studio must persist this edit itself"
         );
@@ -362,7 +430,7 @@ mod tests {
             true
         });
         assert_eq!(sent, [c]);
-        assert_eq!(latest.recv_blocking(), Ok(true));
+        assert_eq!(latest.recv_blocking().map(applied), Ok(true));
     }
 
     #[test]
@@ -401,7 +469,7 @@ mod tests {
             assert_eq!(delivered.plugins.grants["workshop"].generation, 3);
             true
         });
-        assert_eq!(reply.recv_blocking(), Ok(true));
+        assert_eq!(reply.recv_blocking().map(applied), Ok(true));
     }
 
     /// The shell end of a patch: it applies the edits, then, if it reads
@@ -417,12 +485,12 @@ mod tests {
             Self { config: config.clone(), reads_restarts: true, restarted: Vec::new() }
         }
 
-        fn take(&mut self, patch: &ConfigPatch) -> Delivery {
+        fn take(&mut self, patch: &ConfigPatch) -> Answer {
             self.config = patch.apply(&self.config).unwrap();
             if self.reads_restarts {
                 self.restarted.extend(patch.restarts().iter().filter(|id| !off(&self.config, id)).cloned());
             }
-            Delivery::Taken { restarts: self.reads_restarts }
+            taken(self.reads_restarts)
         }
     }
 
@@ -460,7 +528,7 @@ mod tests {
         assert!(!super::off(&shell.config, id), "still on, its switch never written");
         assert_eq!(shell.config.plugins, on.plugins);
         assert_eq!(shell.config.bar().height, 41.0, "with the other edits");
-        assert_eq!(reply.recv_blocking(), Ok(true));
+        assert_eq!(reply.recv_blocking().map(applied), Ok(true));
     }
 
     /// An opt-in plugin switched on, off and on again while the first edit
@@ -484,7 +552,7 @@ mod tests {
         forward(requests, &mirror.pending, &mirror.alive, |patch| shell.take(&patch), |_| {});
         assert_eq!(state(&shell.config, id), (true, false), "switched on");
         assert!(shell.restarted.is_empty(), "nothing was running to restart");
-        assert_eq!(reply.recv_blocking(), Ok(true));
+        assert_eq!(reply.recv_blocking().map(applied), Ok(true));
     }
 
     /// An opt-in plugin switched off and back on, then dropped from the
@@ -580,7 +648,7 @@ mod tests {
         for other in ["window-switcher", "calendar"] {
             assert_eq!(state(&shell.config, other), (false, true), "{other} stays off");
         }
-        assert_eq!(reply.recv_blocking(), Ok(true));
+        assert_eq!(reply.recv_blocking().map(applied), Ok(true));
     }
 
     /// The shell switches the plugin off itself before Studio's restart
@@ -599,7 +667,7 @@ mod tests {
                 // Lost on the way; meanwhile the user switches it off in
                 // the shell.
                 mandara_plugins::lifecycle::set_enabled(&mut shell.config, "screen-time", "Screen time", false, None).unwrap();
-                return Delivery::Lost;
+                return Answer::Lost;
             }
             assert!(patch.restarts().contains(&"screen-time".to_string()));
             mirror.requests.close();
@@ -623,7 +691,7 @@ mod tests {
         forward_bounded(requests, &mirror, |patch| {
             calls += 1;
             match calls {
-                1 => Delivery::Refused,
+                1 => Answer::Refused,
                 2 => {
                     // The retry: the restart, and nothing that could move
                     // a switch the shell holds.
@@ -646,7 +714,7 @@ mod tests {
         assert_eq!(calls, 3);
         assert_eq!(retried.unwrap().restarts(), ["screen-time"]);
         assert_eq!(shell.restarted, ["screen-time", "screen-time"], "one restart per cycle, still restarts");
-        assert_eq!(first.recv_blocking(), Ok(false), "Studio saves the refused edit itself");
+        assert_eq!(first.recv_blocking().map(applied), Ok(false), "Studio saves the refused edit itself");
         assert!(mirror.alive.load(Ordering::Relaxed));
     }
 
@@ -686,7 +754,7 @@ mod tests {
                 }
                 // A cycle: nothing beyond the final lists. Then the shell
                 // goes away…
-                4 => Delivery::Lost,
+                4 => Answer::Lost,
                 // …and its successor is asked for the restart.
                 _ => {
                     mirror.requests.close();
@@ -699,10 +767,10 @@ mod tests {
         assert!(patches[..4].iter().all(|p| p.restarts().is_empty() || std::ptr::eq(p, &patches[0])), "after the first, an older shell gets no restarts");
         assert_eq!(patches[4].restarts(), ["screen-time"]);
         assert_eq!(patches[4].apply(&back).unwrap(), back, "the restart alone");
-        assert_eq!(first.recv_blocking(), Ok(true));
-        assert_eq!(later[0].recv_blocking(), Ok(true));
-        assert_eq!(later[1].recv_blocking(), Ok(true));
-        assert_eq!(later[2].recv_blocking(), Ok(false));
+        assert_eq!(first.recv_blocking().map(applied), Ok(true));
+        assert_eq!(later[0].recv_blocking().map(applied), Ok(true));
+        assert_eq!(later[1].recv_blocking().map(applied), Ok(true));
+        assert_eq!(later[2].recv_blocking().map(applied), Ok(false));
         // The real switch-off went as whole lists, as an older shell reads.
         let whole = ConfigPatch::between(&back, &off).unwrap().apply(&before).unwrap();
         assert_eq!(patches[1].apply(&before).unwrap().plugins, whole.plugins);
@@ -716,11 +784,11 @@ mod tests {
     /// refusal (busy, late, full) or no answer says nothing.
     #[test]
     fn only_an_applied_answer_classifies_the_shell() {
-        let answer = |ok: bool, data: Option<serde_json::Value>| Ok(crate::ipc::WireResponse { ok, data, error: None });
-        assert_eq!(delivery(answer(true, Some(ConfigPatch::applied(&[])))), Delivery::Taken { restarts: true });
-        assert_eq!(delivery(answer(true, Some(serde_json::json!({ "applied": true })))), Delivery::Taken { restarts: false }, "an older shell");
-        assert_eq!(delivery(answer(false, None)), Delivery::Refused);
-        assert_eq!(delivery(Err(anyhow::anyhow!("connection refused"))), Delivery::Lost);
+        let reply = |ok: bool, data: Option<serde_json::Value>| Ok(crate::ipc::WireResponse { ok, data, error: None });
+        assert_eq!(answer(reply(true, Some(ConfigPatch::applied(&[], &[])))), taken(true));
+        assert_eq!(answer(reply(true, Some(serde_json::json!({ "applied": true })))), taken(false), "an older shell");
+        assert_eq!(answer(reply(false, None)), Answer::Refused);
+        assert_eq!(answer(Err(anyhow::anyhow!("connection refused"))), Answer::Lost);
     }
 
     /// A wake-up whose request an earlier one already took (an edit
@@ -733,7 +801,7 @@ mod tests {
         let mut calls = 0;
         forward(requests, &mirror.pending, &mirror.alive, |_| {
             calls += 1;
-            Delivery::Taken { restarts: true }
+            taken(true)
         }, |_| {});
         assert_eq!(calls, 0);
     }
@@ -764,7 +832,7 @@ mod tests {
                     queue(&mirror, &off, &back);
                     return shell.take(&patch);
                 }
-                Delivery::Refused
+                Answer::Refused
             }, |_| {
                 pauses += 1;
                 mirror.requests.close();
@@ -793,14 +861,80 @@ mod tests {
             true
         });
         assert_eq!(delivered, c);
-        assert_eq!(first.recv_blocking(), Ok(true));
-        assert_eq!(latest.unwrap().recv_blocking(), Ok(true));
+        assert_eq!(first.recv_blocking().map(applied), Ok(true));
+        assert_eq!(latest.unwrap().recv_blocking().map(applied), Ok(true));
+    }
+
+    /// An older shell applies what it can read and names the rest; Studio
+    /// hears which settings, so it saves them itself and says so.
+    #[test]
+    fn a_partial_apply_names_the_settings_the_shell_left_out() {
+        let applied = serde_json::json!({"applied": true});
+        assert_eq!(delivery(Some(&applied)), Delivery::Applied(Vec::new()));
+        assert_eq!(delivery(None), Delivery::Applied(Vec::new()));
+        let partial = serde_json::json!({"applied": "partial", "rejected": ["bars.main.layout"]});
+        assert_eq!(
+            delivery(Some(&partial)),
+            Delivery::Partial {
+                applied: Vec::new(),
+                declined: vec!["bars.main.layout".into()]
+            }
+        );
+        let (mirror, requests) = fixture(true);
+        let a = ShellConfig::default();
+        let mut b = a.clone();
+        b.bar_mut().height = 37.0;
+        b.theme.mode = mandara_config::ThemeMode::Light;
+        let settings: Vec<String> = ConfigPatch::between(&a, &b).unwrap().settings().collect();
+        assert_eq!(settings.len(), 2, "{settings:?}");
+        let reply = queue(&mirror, &a, &b).unwrap();
+        mirror.requests.close();
+        let declined = serde_json::json!({"applied": "partial", "rejected": [settings[0]]});
+        forward(requests, &mirror.pending, &mirror.alive, |_| Answer::Taken { restarts: true, delivered: delivery(Some(&declined)) }, |_| {});
+        // Studio also hears what the shell did apply, so a setting it
+        // declined before and applies now leaves the notice.
+        assert_eq!(
+            reply.recv_blocking(),
+            Ok(Delivery::Partial {
+                applied: vec![settings[1].clone()],
+                declined: vec![settings[0].clone()]
+            })
+        );
+        assert!(mirror.alive.load(Ordering::Relaxed), "the shell is still there");
+        let (mirror, requests) = fixture(true);
+        let reply = queue(&mirror, &a, &b).unwrap();
+        mirror.requests.close();
+        forward(requests, &mirror.pending, &mirror.alive, |_| Answer::Taken { restarts: true, delivered: delivery(Some(&applied)) }, |_| {});
+        assert_eq!(reply.recv_blocking(), Ok(Delivery::Applied(settings)));
+    }
+
+    /// Queued while the shell seemed gone, an edit a returning shell takes
+    /// only in part still names what it left out.
+    #[test]
+    fn a_shell_back_from_offline_still_names_what_it_left_out() {
+        let (mirror, requests) = fixture(false);
+        let a = ShellConfig::default();
+        let mut b = a.clone();
+        b.bar_mut().height = 37.0;
+        let queued = mirror.queue(Arc::new(a), Arc::new(b)).unwrap();
+        assert!(queued.offline);
+        mirror.requests.close();
+        let declined = serde_json::json!({"applied": "partial", "rejected": ["bars.main.height"]});
+        forward(requests, &mirror.pending, &mirror.alive, |_| Answer::Taken { restarts: true, delivered: delivery(Some(&declined)) }, |_| {});
+        assert_eq!(
+            queued.reply.recv_blocking(),
+            Ok(Delivery::Partial {
+                applied: Vec::new(),
+                declined: vec!["bars.main.height".into()]
+            })
+        );
     }
 
     #[test]
     fn offline_studio_saves_immediately_and_can_reconnect() {
         let (mirror, requests) = fixture(false);
-        assert!(queue(&mirror, &ShellConfig::default(), &ShellConfig::default()).is_none());
+        let queued = mirror.queue(Arc::default(), Arc::default()).unwrap();
+        assert!(queued.offline, "Studio saves this edit itself at once");
         mirror.requests.close();
         fwd(requests, &mirror, |_| true);
         assert!(mirror.alive.load(Ordering::Relaxed));
