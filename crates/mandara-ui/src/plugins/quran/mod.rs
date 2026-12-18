@@ -279,6 +279,9 @@ pub(crate) struct Model {
     pub meaning_error: Option<String>,
     /// A load is running.
     pending: bool,
+    /// The `quran load` reads of the saved files: one lands only while it
+    /// is the latest and no removal came after it.
+    saved_loads: SavedLoads,
     /// The edition the last load was for (`Some(None)`: Arabic only), so a
     /// failure isn't retried in a loop.
     tried: Option<Option<String>>,
@@ -321,6 +324,7 @@ pub(crate) fn model(cx: &mut App) -> Shared {
         progress: None,
         meaning_error: None,
         pending: false,
+        saved_loads: SavedLoads::default(),
         tried: None,
         tried_offline: false,
         state: State::load(&state::path()),
@@ -582,6 +586,31 @@ fn loads_saved(data: &Data, pending: bool) -> bool {
     !pending && !matches!(data, Data::Ready(_))
 }
 
+/// Hands out a ticket to each `quran load` read of the saved files and
+/// takes them all back on a removal, so a read still on its way when the
+/// files are removed (or a newer read starts) never brings the book back.
+#[derive(Default)]
+struct SavedLoads(u64);
+
+impl SavedLoads {
+    /// A ticket for a read starting now; any earlier one stops counting.
+    fn start(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(1);
+        self.0
+    }
+
+    /// The files are removed: no read under way may land.
+    fn call_off(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+    }
+
+    /// Whether the read holding `ticket` may land, with `data` loaded now
+    /// and `pending` whether an ordinary load runs.
+    fn lands(&self, ticket: u64, data: &Data, pending: bool) -> bool {
+        self.0 == ticket && loads_saved(data, pending)
+    }
+}
+
 /// What `quran load` makes of the saved files: the text, with the meaning
 /// saved for `edition` (else why it is missing), or nothing.
 fn saved_book(text: Option<Quran>, meaning: Option<Translation>, edition: Option<&str>) -> Option<(Book, Option<String>)> {
@@ -601,6 +630,7 @@ fn load_command(cx: &mut App) -> Output {
         let _ = tx.try_send(Ok(status_json(&shared).to_string()));
         return Output::Pending(rx);
     }
+    let ticket = shared.borrow_mut().saved_loads.start();
     let want = wanted_edition(cx);
     let edition = want.clone();
     let task = cx.background_spawn(async move { saved_book(store::load_text(), edition.as_deref().and_then(store::load_meaning), edition.as_deref()) });
@@ -609,7 +639,7 @@ fn load_command(cx: &mut App) -> Output {
         cx.update(|cx| {
             if let Some((book, meaning_error)) = saved {
                 let mut m = shared.borrow_mut();
-                if loads_saved(&m.data, m.pending) {
+                if m.saved_loads.lands(ticket, &m.data, m.pending) {
                     m.data = Data::Ready(Arc::new(book));
                     m.meaning_error = meaning_error;
                     m.tried = Some(want);
@@ -631,6 +661,7 @@ fn remove_command(cx: &mut App) -> Output {
     {
         let mut m = shared.borrow_mut();
         m.data = Data::Removed;
+        m.saved_loads.call_off();
         m.progress = None;
         m.tried = None;
     }
@@ -1342,6 +1373,25 @@ mod tests {
         assert_eq!((book.edition(), missing), (Some("en.sahih"), None));
         assert!(saved_book(Some(tiny()), None, None).is_some_and(|(_, missing)| missing.is_none()), "Arabic only");
         assert!(saved_book(None, None, Some("en.sahih")).is_none(), "nothing saved, nothing loaded");
+    }
+
+    /// A `quran remove` after a `quran load` started takes the read back:
+    /// it doesn't bring the removed book back, though the state it finds
+    /// (Removed) is one a load fills. A load started after the removal
+    /// still lands, and only the newest of two reads does.
+    #[test]
+    fn a_removal_calls_off_a_saved_load_still_on_its_way() {
+        let mut loads = SavedLoads::default();
+        let read = loads.start();
+        assert!(loads.lands(read, &Data::Idle, false));
+        loads.call_off();
+        assert!(!loads.lands(read, &Data::Removed, false), "removed after the read began");
+        let again = loads.start();
+        assert!(loads.lands(again, &Data::Removed, false), "a load after the removal reads what is left");
+        assert!(!loads.lands(again, &Data::Removed, true), "a running load reads the files itself");
+        let newer = loads.start();
+        assert!(!loads.lands(again, &Data::Idle, false));
+        assert!(loads.lands(newer, &Data::Idle, false));
     }
 
     /// Warm views reuse resolved settings; language and config edits still take effect.
