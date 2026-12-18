@@ -10,8 +10,8 @@ Every Look's slower animations now settle in about a third of a second;
 searching Files, File manager or Folders in the launcher finds skwir, in
 your language too; the resource check no longer passes on a reading it
 could not take; a burst of notifications always ends on the newest one;
-searching in the launcher takes less work; and Mandara wakes the processor
-less often while idle.
+searching in the launcher takes less work; Mandara wakes the processor less
+often while idle; and the desktop shows up sooner after you log in.
 
 ### New
 
@@ -43,6 +43,8 @@ less often while idle.
 - **Fewer wakeups while idle.** Watching Caps Lock, Num Lock and the
   keyboard backlight for the on-screen displays wakes the processor far
   less often.
+- **Quicker first start after boot.** Mandara reads the installed fonts in
+  parallel, so with many fonts the wallpaper and the bar appear sooner.
 
 ### Fixed
 
