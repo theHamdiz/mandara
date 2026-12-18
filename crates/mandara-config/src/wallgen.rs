@@ -2,7 +2,7 @@
 //! (Studio → Wallpaper → Generator).
 //!
 //! The current recipe is kept as the engine's own TOML table
-//! (`mandara_wallgen::Recipe`); the plugin parses and sanitizes it, so this
+//! (`mandara_wallgen_model::Recipe`); the plugin parses and sanitizes it, so this
 //! crate needs no engine dependency. Everything else is typed here: output
 //! size and format, where files go, the opt-in schedule and video loops.
 //!
@@ -36,7 +36,7 @@ pub mod defaults {
     pub const CUSTOM_H_PX: u32 = 2160;
     pub const CUSTOM_SIDE_RANGE_PX: (u32, u32) = (640, 16384);
     /// Largest custom area, px: 8K (7680 × 4320). Bounds the encoder's
-    /// memory (about 1 GiB); equals `mandara_wallgen::MAX_PIXELS`.
+    /// memory (about 1 GiB); equals `mandara_wallgen_model::MAX_PIXELS`.
     pub const CUSTOM_MAX_PIXELS: u64 = 7680 * 4320;
     /// Video loops: length, frame rate and quality (0 smallest – 100 best).
     pub const VIDEO_SECONDS: f32 = 10.0;

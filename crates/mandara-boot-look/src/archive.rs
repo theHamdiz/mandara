@@ -59,10 +59,7 @@ pub fn kept(rel: &Path) -> bool {
     !lower.starts_with('.') && Path::new(&lower).extension().and_then(|e| e.to_str()).is_some_and(|e| KEEP_EXT.contains(&e))
 }
 
-/// A plain relative path (no root, no `..`).
-pub fn safe_relative(rel: &Path) -> bool {
-    !rel.as_os_str().is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
-}
+pub use mandara_services::boot::safe_relative;
 
 struct Budget {
     limits: Limits,
@@ -112,7 +109,7 @@ fn tar_stream(path: &Path) -> Result<Box<dyn Read + Send>, String> {
     let n = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)).map_err(|e| e.to_string())?;
     let head = &head[..n];
     if head.starts_with(GZIP_MAGIC) || head.starts_with(XZ_MAGIC) || head.starts_with(ZSTD_MAGIC) {
-        return crate::app_install::archive::tar_reader(path, crate::app_install::detect::Format::TarGz);
+        return mandara_services::app_install::archive::tar_reader(path, mandara_services::app_install::detect::Format::TarGz);
     }
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     if head.starts_with(BZIP2_MAGIC) {

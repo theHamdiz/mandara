@@ -297,10 +297,18 @@ Thank you!
 
 ## Local shell commands
 
-Enable **Studio → AI Shell Agent**, download its models, then type
-`!dark mode` in any launcher look. Review the command and press Enter.
+Open **Studio → AI Shell Agent**, turn on **Enable natural language shell
+control** (it is off until you do), install its companion (`mandara-agent`,
+a separate download that keeps the main binary small) and its models, then
+type `!dark mode` in any launcher look. Review the command and press Enter.
 Inference runs offline on your CPU; its worker exits when finished or closed.
-[Setup and model sizes](docs/command-agent.md).
+[Setup and model sizes](docs/command-agent.md) ·
+[Companions](docs/command-agent.md#companions). The wallpaper generator
+(`mandara-wallgen`) and Boot look (`mandara-boot-look`) are companions too,
+installed from their Studio pages. Updating from 0.55 or earlier, where
+they were built in, Mandara installs the ones the features you use need
+when the new version first starts
+([details](docs/install.md#updating-from-055-or-earlier)).
 
 ## License
 

@@ -2,6 +2,10 @@
 //! words → request → job runner → files on disk, then the `list` /
 //! `remix` / prune paths and the picker's listing, all against a temporary
 //! wallpaper folder. Sizes stay tiny so the suite runs in seconds.
+//!
+//! The pixels come from the real `mandara-wallgen` companion, built beside
+//! this test (`cargo test --workspace` builds it; alone, run
+//! `cargo build -p mandara-wallgen` first).
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -9,12 +13,36 @@ use std::time::Duration;
 
 use mandara_config::wallgen::{WallgenKind, WallgenSettings};
 use mandara_ui::plugins::wallpaper_generator::{self as wg, Inputs, cli, jobs, model};
-use mandara_wallgen::{PaletteSpec, Recipe, Style};
+use mandara_wallgen_model::{PaletteSpec, Recipe, Style};
 
 /// Longest a tiny job may take before the test gives up.
 const JOB_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Puts the companion built in this target folder beside this test's own
+/// executable, where the shell looks for companions (never anywhere else).
+fn companion() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // This test runs from below target/<profile>, where the binary is.
+        let exe = std::env::current_exe().unwrap();
+        let binary = mandara_services::self_update::companions::WALLGEN.binary;
+        let built = exe.ancestors().skip(1).map(|d| d.join(binary)).find(|p| p.is_file()).unwrap_or_else(|| panic!("{binary} is not built beside {}: run `cargo build -p mandara-wallgen` (or test the workspace)", exe.display()));
+        let beside = exe.with_file_name(binary);
+        if beside == built {
+            return;
+        }
+        // A fresh link each run, so a rebuilt companion is the one tested.
+        let staged = exe.with_file_name(format!("{binary}.{}.new", std::process::id()));
+        let _ = std::fs::remove_file(&staged);
+        if std::fs::hard_link(&built, &staged).is_err() {
+            std::fs::copy(&built, &staged).unwrap_or_else(|e| panic!("copying {} beside {}: {e}", built.display(), exe.display()));
+        }
+        std::fs::rename(&staged, &beside).unwrap_or_else(|e| panic!("placing {}: {e}", beside.display()));
+    });
+}
+
 fn inputs(wallpapers: &Path) -> Inputs {
+    companion();
     let mut settings = WallgenSettings::default();
     // A recipe of our own, so "the current recipe" is recognisable.
     model::store_recipe(&mut settings, &Recipe::random(Some(Style::Corniche), 11));
@@ -59,7 +87,7 @@ fn a_still_is_written_with_its_sidecar_size_and_format() {
     assert_eq!(done.file.bytes, std::fs::metadata(&done.file.path).unwrap().len());
     assert!(!f.request.apply, "--no-apply");
     // The sidecar carries the exact recipe: the settings' current one.
-    let recipe = mandara_wallgen::recipe_for(&done.file.path).unwrap();
+    let recipe = mandara_wallgen_model::recipe_for(&done.file.path).unwrap();
     assert_eq!(recipe, model::recipe(&i.settings, true));
     // JSON for the command reply.
     let json = done.json();
@@ -84,7 +112,7 @@ fn every_format_and_flag_reaches_the_file() {
         assert_eq!(done.file.path.extension().unwrap(), ext);
         let decoded = image::open(&done.file.path).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (64, 36));
-        let r = mandara_wallgen::recipe_for(&done.file.path).unwrap();
+        let r = mandara_wallgen_model::recipe_for(&done.file.path).unwrap();
         assert_eq!((r.style, r.seed, r.light, r.palette.clone()), (Style::Aurora, 42, true, PaletteSpec::Named("nord".into())));
     }
     // Lossless (the default) writes whichever exact file is smaller, named by
@@ -98,7 +126,7 @@ fn every_format_and_flag_reaches_the_file() {
     assert_eq!(image::open(&done.file.path).unwrap().to_rgb8(), image::open(&fresh.file.path).unwrap().to_rgb8());
     // The live theme as a palette.
     let f = generate(&runner, &i, "random --size 48x27 --palette theme", jobs::Origin::Manual);
-    assert_eq!(mandara_wallgen::recipe_for(&f.result.unwrap().file.path).unwrap().palette, i.theme_palette);
+    assert_eq!(mandara_wallgen_model::recipe_for(&f.result.unwrap().file.path).unwrap().palette, i.theme_palette);
     // Size classes resolve like the setting (the display is 16:9 here).
     let g = cli::parse_generate(&words("--size display")).unwrap();
     let jobs::Output::Still(o) = wg::build_request(&i, &g, jobs::Origin::Manual).unwrap().output else { panic!() };
@@ -128,25 +156,67 @@ fn a_tiny_video_loop_encodes_through_the_runner() {
     assert_eq!((clip.width, clip.height), (64, 36));
 }
 
+/// What a generation left in `dir` (its output folder).
+fn left_in(dir: &Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(dir.join("Generated")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default()
+}
+
+/// A long loop: cancelling it waits for nothing.
+fn long_loop(i: &Inputs) -> jobs::Request {
+    let g = cli::parse_generate(&words("dunes --video --seconds 60 --fps 60 --size 640x360")).unwrap();
+    wg::build_request(i, &g, jobs::Origin::Manual).unwrap()
+}
+
+/// Cancelling a loop the companion is writing stops it at once and takes
+/// away the partial file it had started.
 #[test]
-fn cancel_stops_a_loop_and_leaves_nothing() {
+fn cancel_stops_a_running_loop_and_removes_its_partial_file() {
     let dir = tempfile::tempdir().unwrap();
     let i = inputs(dir.path());
     let runner = jobs::JobRunner::default();
-    let g = cli::parse_generate(&words("dunes --video --seconds 60 --fps 60 --size 640x360")).unwrap();
-    let request = wg::build_request(&i, &g, jobs::Origin::Manual).unwrap();
+    let request = long_loop(&i);
     let (tx, rx) = mpsc::channel();
     runner.start(request.clone(), move |f| tx.send(f).unwrap()).unwrap();
     assert!(runner.busy());
     assert!(runner.start(request, |_| {}).is_err(), "one job at a time");
-    assert!(runner.status().running.is_some());
+    // Started: its partial loop (`.<name>.tmp-<pid>`) is being written.
+    let started = std::time::Instant::now();
+    let partial = loop {
+        if let Some(p) = left_in(dir.path()).into_iter().find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().contains(".tmp-"))) {
+            break p;
+        }
+        assert!(started.elapsed() < JOB_TIMEOUT, "the companion never started writing");
+        assert!(runner.busy(), "the loop ended before it was cancelled");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let cancelled = std::time::Instant::now();
     assert!(runner.cancel());
     let f = rx.recv_timeout(JOB_TIMEOUT).unwrap();
+    assert!(cancelled.elapsed() < Duration::from_secs(10), "the companion is killed, not waited for");
     assert!(f.result.is_err(), "cancelled");
-    assert!(!runner.busy());
-    assert!(!runner.cancel(), "nothing left to cancel");
-    let left: Vec<_> = std::fs::read_dir(dir.path().join("Generated")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
-    assert!(left.iter().all(|p| !mandara_media::is_video(p)), "no partial loop: {left:?}");
+    assert!(!runner.busy() && !runner.cancel(), "nothing left to cancel");
+    assert!(!partial.exists(), "the partial loop is removed: {partial:?}");
+    let left = left_in(dir.path());
+    assert!(left.is_empty(), "no partial loop: {left:?}");
+}
+
+/// Cancelling at once, before the companion wrote anything, leaves nothing.
+#[test]
+fn cancel_right_after_starting_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let i = inputs(dir.path());
+    let runner = jobs::JobRunner::default();
+    let (tx, rx) = mpsc::channel();
+    runner.start(long_loop(&i), move |f| tx.send(f).unwrap()).unwrap();
+    assert!(runner.status().running.is_some());
+    let cancelled = std::time::Instant::now();
+    assert!(runner.cancel());
+    let f = rx.recv_timeout(JOB_TIMEOUT).unwrap();
+    assert!(cancelled.elapsed() < Duration::from_secs(10), "the companion is killed, not waited for");
+    assert!(f.result.is_err(), "cancelled");
+    assert!(!runner.busy() && !runner.cancel());
+    let left = left_in(dir.path());
+    assert!(left.is_empty(), "no partial loop: {left:?}");
 }
 
 #[test]

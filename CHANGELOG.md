@@ -6,7 +6,48 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Looks and motion presets feel quicker: their slower animations now settle in about a third of a second.
+The AI Shell Agent, the wallpaper generator and Boot look become optional
+companion programs, so Mandara itself gets smaller; the wallpaper picker
+gains two layouts, Rays and Arc; Studio's Components presets double to ten,
+each with its own personality, from glossy glass to fine hairlines and soft
+sunken wells; MangoWM's overview settings in Studio now change the
+overview you open; and every Look's slower animations now settle in about
+a third of a second.
+
+### New
+
+- **Two new wallpaper picker layouts: Rays and Arc.** Rays fans your
+  wallpapers out from a hub at the top of the screen in long wedges, the
+  focused one widest and pointing straight down, and turns the fan as you
+  move. Arc lines them up as tilted cards along a gentle curve at the
+  bottom, under a large preview, over the focused wallpaper softly blurred.
+  Both work with the keyboard, the scroll wheel and the mouse, filter as
+  you type, and keep Wallhaven, Match colors and Generate. A click picks
+  the wedge or tilted card exactly where it is drawn, End and Home glide
+  over the last few wallpapers instead of spinning past blank ones, and on
+  a small screen at the largest size Arc's cards shrink so its preview
+  keeps its room; on a very small screen Arc leaves the preview out and the
+  focused card is the one you click. The thin dark lines between rays
+  aren't part of either ray, a ray or card still loading shows its shape,
+  and Arc's preview applies the wallpaper it is showing, nothing before
+  its picture appears; its thumbnail stays until the sharper picture has
+  loaded. Without the preview, Arc's cards show their video and generated
+  badges. Long names under Arc's cards are cut short to fit, the rays at
+  the edges glide in instead of popping up, and at small sizes the fan
+  reaches all the way to its sides, as Arc's cards do on very wide
+  screens. Pick one in Studio → Wallpaper →
+  Picker → Layout. (#325)
+- **Ten component presets instead of five.** Studio → Themes → Components
+  adds Glass (glossy pills with a rim of light and a thin rail), Hairline
+  (fine lines: underlined fields, tabs, a slim switch), Soft touch (raised
+  buttons and knobs over sunken fields and cards), Playful (leaf-shaped
+  buttons, bouncy toggles and dotted meters) and Blocks (square buttons and
+  switches, steps and crisp corners). They bring new designs you can also
+  pick one by one: Glass and Leaf buttons, Slim and Squared toggles,
+  Underline and Inset text fields, Tabs for choices, Dots and Thin rail
+  progress, and Inset cards. Each preset tile now shows its card corners
+  and style too. Classic stays the default, so nothing changes until you
+  pick one. (#326)
 
 ### Improved
 
@@ -18,6 +59,198 @@ Looks and motion presets feel quicker: their slower animations now settle in abo
   Snap window animations and the dock's minimize answer are quicker too. If
   you were on one of those presets, it moves to the new pace by itself, once;
   your own tuning, and the spring in your own Looks, stays as it is.
+- **A smaller Mandara, with the AI agent as an optional companion.** The
+  on-device AI Shell Agent now runs in its own program, `mandara-agent`,
+  installed beside Mandara only when you want it: open Studio → AI Shell
+  Agent and press Install (or run `mandara companion install agent`). It is
+  always the same version as Mandara, updates and rolls back with it, and
+  the Arch, Debian, Fedora and Nix packages include it. Without it, the
+  launcher's `!` row tells you where to install it. Updates, installs and
+  rollbacks take turns, a rollback only puts back the agent that came with
+  the version it restores, and the update card tells you when the agent
+  couldn't follow an update and how to fix it. The installer switches
+  Mandara and the agent together and puts Mandara back if the agent can't
+  be written, an agent you remove while an update downloads it stays
+  removed, and every companion message speaks your language. An update
+  that a rollback or another update overtakes says so instead of
+  reporting success, an install that something else changed meanwhile
+  stops before it touches anything, and uninstalling also removes the
+  agent's rollback copy. A rollback never puts back an agent that didn't
+  come with the version it restores, and says so instead, and removing the
+  agent from a Studio window opened before an update leaves the new
+  version's agent alone. An install stopped between putting Mandara and
+  the agent in place is undone by the next install or uninstall, so the
+  two always match. The agent always lives right beside the `mandara`
+  it belongs to, so Mandara, Studio and the terminal always agree on which
+  agent that is, and nothing outside Mandara's own folder can stand in for
+  it. A Mandara still running after an update or rollback refuses an agent
+  of another version and asks for a restart. An update offer shown before
+  another update finished never replaces the newer Mandara, and an update
+  keeps its rollback copy before it switches, so one stopped after
+  switching still rolls back to exactly the version it replaced (and one
+  stopped before changed nothing), and installing the agent first settles
+  an update that stopped halfway, so its rollback copy is never lost. Reinstalling an
+  agent you can't run fixes it, even one another account owns, and
+  removing the agent can't leave a copy a rollback would bring back. An
+  agent left behind on another version shows in Studio as needing an
+  update before use, and the docs say to reopen Studio first to fix it. Installing a local build
+  checks that the agent built beside it answers for that version before
+  anything is replaced, so an older agent never replaces a working one,
+  and running the install from the very Mandara a stopped install left in
+  place still installs that Mandara. An install that can't clean up after
+  itself keeps what the next one needs to undo it, one that can't be
+  undone says why, an agent that is a link is recognized and kept as a
+  link, and a Mandara that is a link to another folder no longer blocks an
+  install that replaces it. Undoing a stopped first install no longer
+  loses the agent it was bringing, never removes a file that took a saved
+  copy's place, and never waits on a pipe beside the binary; saved copies
+  reach the disk before anything is switched, and an update's agent step
+  settles a stopped update first, so an earlier rollback copy is never
+  mistaken for the update's own. An install or update whose folder can't
+  be saved to disk for certain says so and keeps what the next one needs
+  to settle it (an update still brings the agent along), the agent's rollback copy is saved before the new agent
+  goes in, nothing an install or update reads waits on a pipe, a folder
+  where the agent should be (or a link to nowhere) is reported instead of
+  passing silently, an agent that went in but whose folder couldn't be
+  saved to disk is reported as installed, not as kept, and the install
+  tells you how to bring back an agent it had to undo, or how to install
+  the shell alone beside an agent from another build, with that Mandara's
+  own path, quoted so a folder with spaces works. Every command it tells
+  you to run to fix the agent names the Mandara it belongs to in the same
+  way, an update that couldn't bring the agent along no longer guesses
+  which version is left, and a rollback to a version from before the
+  agent says the agent stays unused until the next update instead of
+  suggesting a command that version doesn't have. Uninstalling waits for
+  an install or update in progress before it quits Mandara, a dry run
+  quits nothing, and Mandara is never removed while something else is
+  writing it. Installing from source installs exactly the build whose
+  version it checked, even if another build finishes meanwhile, also on
+  systems whose temporary folder can't run programs, and a build that
+  doesn't say its version stops the install instead of going in without
+  one. The copies it runs from that an install stopped halfway leaves in
+  the build folder are cleared by the next install from it (never the
+  copies of one running beside it, even one just starting), and the
+  commands it suggests keep a checkout folder with spaces in one piece. A
+  Mandara folder whose name isn't valid text is still named exactly in
+  those commands. (#320)
+- **The wallpaper generator and Boot look move into companions too.**
+  Pictures and video loops are now made by `mandara-wallgen`, and Boot
+  look's detection, theme downloads, your image and every boot change by
+  `mandara-boot-look`: each runs only while it works, so its memory ends
+  with it. Install them on their Studio pages (Wallpaper → Generator and
+  Themes → Boot) or with `mandara companion install wallgen` and
+  `mandara companion install boot-look`; packages include them, and
+  updates keep them in step. Boot changes still show their plan first and
+  ask for your approval; the part that runs as an administrator is now a
+  root-owned copy of the Boot look companion. Each companion's `--help`
+  is in your language. (#321)
+- **Updating keeps every feature you use.** Coming from 0.55 or earlier,
+  where the AI Shell Agent, the wallpaper generator and Boot look were
+  built in, the new version's first start installs the companions the
+  features you use need, quietly and from the same signed release, when
+  Mandara installed itself; if that fails, one notification says why and
+  offers Install, and a package install is asked to update its package.
+  Nothing is downloaded for a feature you don't use (a generator
+  schedule left on while its plugin is off counts as unused, since it
+  never runs then). Later updates add a
+  missing companion a feature you use needs too, download companions
+  before Mandara itself is replaced and then put them in place together,
+  and every message about a companion sends you to its own Studio page.
+  A notice that couldn't be shown is shown at the next start instead of
+  being lost, its Install button stays after its popup times out and
+  still works after Mandara restarts, the Install button answers only
+  Mandara's own notification and only installs a companion a feature you
+  use still needs, and the
+  half-written companion files an update cut off by a crash or power cut
+  leaves are tidied away by the next update or start. (#321)
+- **Companions clean up after themselves.** When a picture, a video loop
+  or a theme download is cancelled, runs out of time or fails, the
+  companion and everything it started stop at once, and its half-written
+  files are removed. A companion stops with Studio or the shell too, and
+  the next run clears the hidden partial files it left; a picture or loop
+  stopped in its last moment is kept whole with its recipe, never half
+  written, and a new picture never takes the name of one already there.
+  Studio's Boot galleries draw at most
+  two theme pictures at a time and stop the ones you no longer need, a
+  second boot change is refused while the first still runs, and when a
+  companion fails, the message now says why in its own words, in your
+  language. If Mandara stops waiting for a boot change you approved, it
+  says the change is still finishing instead of reporting a failure:
+  Studio keeps following it and shows its result, and `mandara msg boot
+  status` lists recent changes and how they ended. One you never approved
+  is withdrawn, and nothing changes. A preview, size estimate or
+  thumbnail that failed can be tried again with Try again (until then the
+  last good preview stays marked out of date), and changing an option
+  while your image is drawn now draws that image again. Boot theme
+  folders are replaced whole or not at all, a stage left half replaced
+  is finished before anything reads it, `boot status` still lists your
+  backups and changes when detection fails, and paths in any encoding
+  reach Studio intact. (#321)
+
+### Fixed
+
+- **MangoWM overview settings now change the overview you actually
+  open.** MangoWM has two overviews: the classic one, which its hot area
+  and `toggleoverview` open, and the workspace overview. Studio's gap,
+  scroll and dimming settings only ever reached the workspace overview,
+  so changing them left the classic one untouched. Studio → Compositor →
+  MangoWM now also has **Overview card gap** and **Overview edge gap** for
+  the classic overview, both checked by MangoWM itself before they are
+  written. (#324)
+- **The Slices and Carousel wallpaper pickers click and frame what you
+  see.** A click on a slanted slice picks the slice drawn there, not one
+  whose box only reaches under it, and a click picks a wallpaper only when
+  you press and release on that same wallpaper, even if typing changed the
+  list in between. End, Home and Page keys glide over the last few
+  wallpapers instead of showing an empty screen on the way, slices keep the
+  framing of the wallpaper whatever their size, and on a small screen at a
+  large size the Carousel's side cards are no longer bigger than the
+  focused one and its controls stay on screen. In every picker layout a
+  right-click on a wallpaper no longer closes the picker, letting go of the
+  mouse over the controls never applies the wallpaper behind them, and a
+  card keeps its placeholder until its picture has loaded. A picture that
+  could not be saved, for example because the disk was full, is tried again
+  a few times, then again a minute later or when you reopen the picker,
+  even while you leave the picker alone, instead of staying blank until
+  Mandara restarts. The cache cleanup no longer removes pictures that are
+  still being saved, however long saving one pauses, which made them late.
+  A cached thumbnail that is damaged is made again from the wallpaper
+  instead of leaving its card blank, also when two pictures repair it at
+  once, and it shows again wherever it was drawn. A press beside Arc's
+  cards as the picker opens closes it instead of landing on a card not
+  shown yet, and a Wallhaven download that
+  finishes late never changes which wallpaper a click on the Arc preview
+  applies. A slice keeps the same
+  brightness while its sharper picture fades in, also as the picker opens
+  and closes. A wallpaper whose file name holds a line break is named on
+  one line, so a click on its name never closes the picker. A cache
+  cleanup only reloads the pictures it removed, a long jump in Slices
+  makes the large picture it heads for after the slices on screen, a
+  slice gliding into place picks where its picture is drawn, and a click
+  on Carousel cards that overlap picks the one in front, or the one behind
+  where it shows through a rounded corner. A picture just saved is never
+  removed by its own cache cleanup, even with the clock set back. A press
+  in a Carousel card's rounded corner, or in the corner of Arc's preview,
+  reaches the card behind it or closes the picker instead of being lost or
+  applying the wallpaper, and the pointer shows a hand only where a click
+  picks. A video that isn't converted yet shows its first frame in Slices
+  and Arc too, sharp at every size, also when its thumbnail is made again, and
+  a repaired thumbnail of a picture with transparency matches the one
+  first made. (#325)
+- **Turned text draws in full and in the right order.** Text turned into
+  view from just outside its box, also in a tall line, is no longer cut
+  away, and it sits in the right place between what is drawn before and
+  after it, pictures included. (#325)
+
+### Under the hood
+
+- **Companion tests need nothing but Rust.** The tests that start pretend
+  companions and catalog helpers now run Mandara's own test program in a
+  fixture mode instead of writing shell scripts. (#320)
+- **Steadier toggle tests.** The checks on the new toggle and check box
+  corners now pass the corner setting in themselves, so tests that change
+  that setting at the same time can no longer make them fail now and
+  then. (#326)
 
 ## 0.55.0 — 2026-12-18
 

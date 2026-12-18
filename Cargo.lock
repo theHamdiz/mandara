@@ -4162,6 +4162,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
+name = "mandara-agent"
+version = "0.53.1"
+dependencies = [
+ "anyhow",
+ "candle-core",
+ "candle-nn",
+ "candle-transformers",
+ "half",
+ "libc",
+ "llguidance",
+ "mandara-config",
+ "mandara-services",
+ "mandara-version",
+ "memmap2",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokenizers 0.21.4",
+ "toktrie_hf_tokenizers",
+ "tracing",
+ "tract-onnx",
+]
+
+[[package]]
 name = "mandara-app"
 version = "0.55.0"
 dependencies = [
@@ -4191,6 +4215,39 @@ dependencies = [
  "tikv-jemallocator",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "mandara-av1"
+version = "0.53.1"
+dependencies = [
+ "mandara-i18n",
+ "rav1e",
+]
+
+[[package]]
+name = "mandara-boot-look"
+version = "0.53.1"
+dependencies = [
+ "bzip2",
+ "flate2",
+ "image",
+ "libc",
+ "mandara-config",
+ "mandara-i18n",
+ "mandara-services",
+ "mandara-theme",
+ "mandara-version",
+ "resvg",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "tiny-skia",
+ "ureq",
+ "zip",
 ]
 
 [[package]]
@@ -4387,9 +4444,6 @@ dependencies = [
  "base64 0.23.1",
  "blocking",
  "bzip2",
- "candle-core",
- "candle-nn",
- "candle-transformers",
  "cbc",
  "chrono",
  "chrono-tz",
@@ -4401,7 +4455,6 @@ dependencies = [
  "fontdb",
  "futures",
  "getrandom 0.4.3",
- "half",
  "hkdf",
  "hmac",
  "hound",
@@ -4409,8 +4462,8 @@ dependencies = [
  "image",
  "lewton",
  "libc",
- "llguidance",
  "lzma-rs",
+ "mandara-av1",
  "mandara-compositor",
  "mandara-config",
  "mandara-delta",
@@ -4418,8 +4471,8 @@ dependencies = [
  "mandara-install",
  "mandara-theme",
  "mandara-version",
+ "mandara-wallgen-model",
  "md-5",
- "memmap2",
  "num-bigint-dig",
  "oo7",
  "palette",
@@ -4427,9 +4480,7 @@ dependencies = [
  "pulseaudio",
  "pure-onnx-ocr",
  "qrcodegen",
- "rav1e",
  "regex",
- "resvg",
  "rqrr",
  "rustfft",
  "rustix",
@@ -4445,8 +4496,6 @@ dependencies = [
  "tar",
  "tempfile",
  "tiny-skia",
- "tokenizers 0.21.4",
- "toktrie_hf_tokenizers",
  "toml 1.2.0+spec-1.1.0",
  "toml_edit 0.25.18+spec-1.1.0",
  "tracing",
@@ -4487,7 +4536,7 @@ dependencies = [
  "mandara-theme",
  "mandara-ui",
  "mandara-version",
- "mandara-wallgen",
+ "mandara-wallgen-model",
  "notify",
  "nucleo-matcher",
  "qrcodegen",
@@ -4547,7 +4596,7 @@ dependencies = [
  "mandara-plugins",
  "mandara-services",
  "mandara-theme",
- "mandara-wallgen",
+ "mandara-wallgen-model",
  "notify",
  "nucleo-matcher",
  "png 0.18.1",
@@ -4572,6 +4621,8 @@ dependencies = [
 name = "mandara-version"
 version = "0.4.5"
 dependencies = [
+ "serde",
+ "serde_json",
  "sha2",
  "toml 1.2.0+spec-1.1.0",
 ]
@@ -4581,12 +4632,26 @@ name = "mandara-wallgen"
 version = "0.50.0"
 dependencies = [
  "image",
+ "libc",
+ "mandara-av1",
  "mandara-i18n",
  "mandara-media",
- "mandara-services",
+ "mandara-version",
+ "mandara-wallgen-model",
  "mandara-webp",
  "palette",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "mandara-wallgen-model"
+version = "0.53.1"
+dependencies = [
+ "mandara-i18n",
+ "mandara-version",
  "serde",
+ "serde_json",
  "tempfile",
  "toml 1.2.0+spec-1.1.0",
 ]

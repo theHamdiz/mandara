@@ -1,8 +1,9 @@
 //! The job runner: one generation at a time on its own thread, with
 //! progress and cancel shared through atomics so the UI only reads them.
-//! Stills render and encode in one engine call (no partial progress, and
-//! a cancel lands when the file is written: it is then removed); video
-//! loops report every frame and stop at the next one.
+//! The pixels come from the `mandara-wallgen` companion
+//! ([`mandara_services::wallgen`]): stills render and encode in one request
+//! (no partial progress), video loops report every frame, and a cancel
+//! stops the companion at once and removes what it was writing.
 //!
 //! No GUI types: the plugin's entity wraps a [`JobRunner`] and turns
 //! [`Finished`] results into wallpapers, the tests drive it directly.
@@ -13,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
 use mandara_i18n::t;
-use mandara_wallgen::{Generated, OutputOptions, Recipe, VideoOptions};
+use mandara_wallgen_model::{Generated, OutputOptions, Recipe, VideoOptions};
 use serde_json::{Value, json};
 
 /// Progress is shared as permille (atomics hold integers).
@@ -108,22 +109,12 @@ impl Done {
 pub fn run(req: &Request, progress: &dyn Fn(f32), cancel: &AtomicBool) -> Result<Done, String> {
     let started = Instant::now();
     let file = match &req.output {
-        Output::Still(options) => {
-            progress(0.0);
-            let file = mandara_wallgen::save(&req.recipe, options)?;
-            if cancel.load(Ordering::Relaxed) {
-                let _ = std::fs::remove_file(&file.path);
-                let _ = std::fs::remove_file(&file.recipe_path);
-                return Err(t("Cancelled").into());
-            }
-            progress(1.0);
-            file
-        }
-        Output::Video { options, dir } => mandara_wallgen::render_video(&req.recipe, options, dir, progress, cancel)?,
+        Output::Still(options) => mandara_services::wallgen::save(&req.recipe, options, progress, cancel)?,
+        Output::Video { options, dir } => mandara_services::wallgen::render_video(&req.recipe, options, dir, progress, cancel)?,
     };
     let pruned = match req.keep {
         // The new file is the newest, so it always survives.
-        Some(keep) if keep > 0 => mandara_wallgen::prune(req.dir(), keep).unwrap_or_else(|e| {
+        Some(keep) if keep > 0 => mandara_wallgen_model::prune(req.dir(), keep).unwrap_or_else(|e| {
             tracing::warn!("wallpaper generator: pruning: {e}");
             Vec::new()
         }),
@@ -201,9 +192,14 @@ pub struct JobRunner {
 }
 
 impl JobRunner {
-    /// Starts `request` unless a job is running (the error says so).
+    /// Starts `request` unless a job is running or the `mandara-wallgen`
+    /// companion isn't installed (the error says so).
     /// `on_done` runs on the job thread when it ends.
     pub fn start(&self, request: Request, on_done: impl FnOnce(Finished) + Send + 'static) -> Result<u64, String> {
+        // Said at once (with where to install it) when the companion is missing.
+        if !mandara_services::wallgen::available() {
+            return Err(mandara_services::wallgen::missing_message());
+        }
         let mut state = self.state.lock().map_err(|e| e.to_string())?;
         if state.running.is_some() {
             return Err(t("A wallpaper is already being generated").into());
@@ -239,7 +235,7 @@ impl JobRunner {
         let state = self.state.lock();
         match state.ok().and_then(|s| s.running.clone()) {
             Some(r) => {
-                r.cancel.store(true, Ordering::Relaxed);
+                r.cancel.store(true, Ordering::Release);
                 true
             }
             None => false,
