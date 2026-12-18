@@ -230,6 +230,7 @@ pub fn init_hub(cx: &mut App) -> Entity<Hub> {
     crate::wallpaper::init_theme_sync(cx);
     crate::wallpaper::init_login_share(cx);
     crate::state::init_app_theme_sync(cx);
+    crate::state::init_desktop_colors(cx);
     crate::font_sync::init_font_sync(cx);
     crate::theme_auto::init(cx);
     crate::state::init_language(cx);
@@ -293,6 +294,7 @@ pub fn init_hub(cx: &mut App) -> Entity<Hub> {
     crate::plugins::sound_themes::init(cx);
     crate::toasts::init(cx);
     crate::update_watch::init(cx);
+    crate::companion_restore::init(cx);
     crate::night_light::init(cx);
     crate::plugins::displays::init(cx);
     hub

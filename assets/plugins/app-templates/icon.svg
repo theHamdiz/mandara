@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>App templates</title>
+  <defs>
+    <linearGradient id="tile" x1="64" y1="40" x2="448" y2="496" gradientUnits="userSpaceOnUse"><stop stop-color="#337C8A"/><stop offset="1" stop-color="#163E57"/></linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(98 48) rotate(45) scale(440 354)" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rim" x1="76" y1="28" x2="446" y2="482" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".72"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".24"/></linearGradient>
+    <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
+  <g clip-path="url(#tile-clip)"><path d="M-28 324C126 476 349 518 544 274v238H-28z" fill="#FFFFFF" opacity=".045"/></g>
+  <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
+  <path d="M196 208l-34-28m154 28 34-28m-94 154v37" stroke="#FFD58A" stroke-width="15" stroke-linecap="round"/>
+  <rect x="76" y="91" width="142" height="118" rx="24" fill="#FFF2D5" fill-opacity=".08" stroke="#FFF2D5" stroke-width="17"/>
+  <path d="M99 124h95m-95 28h55" stroke="#FFF2D5" stroke-width="11" stroke-linecap="round" opacity=".76"/>
+  <rect x="294" y="91" width="142" height="118" rx="24" fill="#FFF2D5" fill-opacity=".08" stroke="#FFF2D5" stroke-width="17"/>
+  <path d="M317 124h95m-95 28h55" stroke="#FFF2D5" stroke-width="11" stroke-linecap="round" opacity=".76"/>
+  <rect x="186" y="339" width="140" height="112" rx="24" fill="#FFF2D5" fill-opacity=".08" stroke="#FFF2D5" stroke-width="17"/>
+  <path d="M210 371h92m-92 28h55" stroke="#FFF2D5" stroke-width="11" stroke-linecap="round" opacity=".76"/>
+  <circle cx="256" cy="255" r="78" fill="#174756" stroke="#FFD58A" stroke-width="22"/>
+  <circle cx="225" cy="239" r="17" fill="#FFF2D5"/>
+  <circle cx="279" cy="226" r="17" fill="#FFD58A"/>
+  <circle cx="276" cy="278" r="17" fill="#75D9CA"/>
+</svg>

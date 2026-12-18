@@ -772,7 +772,7 @@ fn notify(plugin: &str, payload: &serde_json::Map<String, Value>, cx: &mut App) 
     if summary.is_empty() {
         return Err("`title` is needed".into());
     }
-    let app = discovered(plugin).map(|d| d.name).unwrap_or_else(|| plugin.to_string());
+    let app = discovered(plugin).map(|d| d.name.clone()).unwrap_or_else(|| plugin.to_string());
     let service = hub(cx).read(cx).notification_service.clone().ok_or("notifications are unavailable")?;
     service.send(mandara_services::notifications::NotificationCommand::PostUrgent { app, icon: String::new(), summary, body: clipped(&text(payload, "body")), urgency: mandara_services::notifications::Urgency::Normal });
     Ok(json!({ "sent": true }))

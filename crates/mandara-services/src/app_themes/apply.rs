@@ -167,18 +167,8 @@ pub fn sync(
     let mut report = Report::default();
     let mut post_hooks = super::post_hooks::Hooks::new(cancel);
     let mut ledger = Ledger::read(&locations.ledger())?;
-    let mut applied: Applied = match read_text(&locations.applied()) {
-        Ok(text) => serde_json::from_str(&text).context("reading applied app themes")?,
-        Err(error) if super::file_io::absent(&locations.applied(), &error) =>
-        {
-            Applied::default()
-        }
-        Err(error) => return Err(error),
-    };
-    let mut enabled: BTreeSet<&str> = config.enabled.iter().map(String::as_str).collect();
-    if config.user.values().any(|entry| entry.enabled) {
-        enabled.insert("user");
-    }
+    let mut applied = read_applied(locations)?;
+    let enabled = enabled_packages(config);
     let retired = applied
         .entries
         .keys()
@@ -312,6 +302,129 @@ pub fn sync(
     report.files.sort();
     report.files.dedup();
     Ok(report)
+}
+
+/// Undoes the applied entries of `templates` (ids as `theme apps disable`
+/// takes them, `source:app`) that are no longer enabled, and writes nothing
+/// else: every other entry stays exactly as it is, even one switched off
+/// whose undo is still waiting, and entries still enabled keep their files
+/// even if the palette changed since. `theme apps disable` uses it while
+/// the App templates plugin is off, so a template can always be undone.
+pub fn retire_disabled(
+    config: &AppThemesConfig,
+    templates: &[String],
+    locations: &Locations,
+    cancel: &AtomicBool,
+    superseded: &dyn Fn() -> bool,
+) -> Result<Report> {
+    config.validate()?;
+    let mut report = still_on(config, templates);
+    if !super::file_io::present(&locations.applied())? {
+        return Ok(report);
+    }
+    let mut applied = read_applied(locations)?;
+    let enabled = enabled_packages(config);
+    let retired: Vec<String> = applied
+        .entries
+        .keys()
+        .filter(|id| {
+            id.split_once('/').is_some_and(|(package, entry)| {
+                templates.iter().any(|template| names(template, package, entry))
+                    && (!enabled.contains(package) || (package == "user" && !config.user.get(entry).is_some_and(|template| template.enabled)))
+            })
+        })
+        .cloned()
+        .collect();
+    // Nothing of these is applied any more: the records stay untouched.
+    if retired.is_empty() {
+        return Ok(report);
+    }
+    let mut post_hooks = super::post_hooks::Hooks::new(cancel);
+    let mut ledger = Ledger::read(&locations.ledger())?;
+    ApplyContext {
+        locations,
+        hooks: config.run_hooks,
+        cancel,
+        ledger: &mut ledger,
+        report: &mut report,
+        applied: &mut applied,
+        post_hooks: &mut post_hooks,
+    }
+    .retire(retired, superseded);
+    post_hooks.barrier(&mut report);
+    ledger.store(&locations.ledger())?;
+    store_applied(&locations.applied(), &applied)?;
+    report.errors.extend(ledger.take_errors());
+    report.files.sort();
+    report.files.dedup();
+    Ok(report)
+}
+
+/// Why a template named for undoing was left applied (translated where it
+/// is shown).
+pub const STILL_ON: &str = mandara_i18n::tk("It was switched back on, so it was not undone");
+
+/// The templates of `templates` switched back on in `config` since they were
+/// named for undoing, as errors ([`STILL_ON`]): they stay as they are, and
+/// their callers hear so rather than a success.
+pub fn still_on(config: &AppThemesConfig, templates: &[String]) -> Report {
+    let mut report = Report::default();
+    for template in templates.iter().filter(|template| switched_on(config, template)) {
+        report.errors.insert(template.clone(), STILL_ON.into());
+    }
+    report
+}
+
+/// Whether template `template` (`source:app`) is switched on in `config`.
+pub fn switched_on(config: &AppThemesConfig, template: &str) -> bool {
+    match template.split_once(':') {
+        Some(("user", app)) => config.user.get(app).is_some_and(|entry| entry.enabled),
+        _ => config.enabled.iter().any(|enabled| enabled == template),
+    }
+}
+
+/// Names, for [`retire_disabled`], every applied template that is switched
+/// off: the undos a shell that stopped before finishing them (or one left
+/// waiting while setup commands were off) still owes. Never a template id,
+/// which is always `source:app`.
+pub const EVERY_SWITCHED_OFF: &str = "*";
+
+/// Whether `template` (`source:app`) names the applied entry `package/entry`:
+/// one of your own templates is its own entry, a catalog template owns
+/// every entry of its package, and [`EVERY_SWITCHED_OFF`] names them all.
+fn names(template: &str, package: &str, entry: &str) -> bool {
+    if template == EVERY_SWITCHED_OFF {
+        return true;
+    }
+    match template.split_once(':') {
+        Some(("user", app)) => package == "user" && entry == app,
+        _ => package == template,
+    }
+}
+
+/// Whether anything may be applied: the undo records exist (or can't be
+/// told absent). A cheap check before any undo is owed.
+pub fn may_have_applied(locations: &Locations) -> bool {
+    !matches!(std::fs::symlink_metadata(locations.applied()), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// The undo records of what is applied (none yet: empty).
+fn read_applied(locations: &Locations) -> Result<Applied> {
+    match read_text(&locations.applied()) {
+        Ok(text) => serde_json::from_str(&text).context("reading applied app themes"),
+        Err(error) if super::file_io::absent(&locations.applied(), &error) => Ok(Applied::default()),
+        Err(error) => Err(error),
+    }
+}
+
+/// The enabled packages: catalog ids, and `user` while one of your own
+/// templates is on.
+fn enabled_packages(config: &AppThemesConfig) -> BTreeSet<&str> {
+    let mut enabled: BTreeSet<&str> = config.enabled.iter().map(String::as_str).collect();
+    if config.user.values().any(|entry| entry.enabled) {
+        enabled.insert("user");
+    }
+    enabled
 }
 
 struct ApplyContext<'a, 'cancel> {
@@ -603,7 +716,7 @@ impl ApplyContext<'_, '_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use mandara_theme::templates::custom::Paths;
 
@@ -616,7 +729,7 @@ mod tests {
             state: root.join("state"),
         }
     }
-    fn theme() -> Theme {
+    pub(in crate::app_themes) fn theme() -> Theme {
         Theme {
             palette: mandara_theme::engine::default_palette(true),
             other: mandara_theme::engine::default_palette(false),
@@ -635,6 +748,77 @@ mod tests {
         assert!(sync(&AppThemesConfig::default(), &theme(), &locations, &AtomicBool::new(false), &||false).is_err());
         assert_eq!(std::fs::read_link(locations.applied()).unwrap(), target);
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn retiring_only_undoes_the_disabled_template_and_writes_nothing_else() {
+        let root = tempfile::tempdir().unwrap();
+        let locations = locations(root.path());
+        let (off, stale, kept) = (locations.home.join("off.css"), locations.home.join("stale.css"), locations.home.join("kept.css"));
+        std::fs::write(&off, "mine").unwrap();
+        std::fs::write(&stale, "also mine").unwrap();
+        let entry = |path: &Path| Template { enabled: true, content: Some("themed".into()), output_path: Paths::One(path.into()), ..Default::default() };
+        let mut config = AppThemesConfig { user: [("off".into(), entry(&off)), ("stale".into(), entry(&stale)), ("kept".into(), entry(&kept))].into(), ..Default::default() };
+        let cancel = AtomicBool::new(false);
+        assert!(sync(&config, &theme(), &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&off).unwrap(), "themed");
+        // `stale` was switched off too, but its undo is still waiting (an
+        // interrupted or failed cleanup). `theme apps disable user:off`
+        // with App templates off undoes `off` alone: `stale` keeps its
+        // files and its undo record, and the template that changed is not
+        // rewritten.
+        config.user.get_mut("off").unwrap().enabled = false;
+        config.user.get_mut("stale").unwrap().enabled = false;
+        config.user.get_mut("kept").unwrap().content = Some("rethemed".into());
+        let report = retire_disabled(&config, &["user:off".into()], &locations, &cancel, &|| false).unwrap();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(std::fs::read_to_string(&off).unwrap(), "mine", "the named template is undone");
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), "themed", "another switched-off template is left alone");
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "themed", "nothing else is written");
+        let applied = read_applied(&locations).unwrap();
+        assert!(!applied.entries.contains_key("user/off"));
+        assert!(applied.entries.contains_key("user/stale") && applied.entries.contains_key("user/kept"));
+        // Naming a template still enabled undoes nothing, and says so.
+        let report = retire_disabled(&config, &["user:kept".into()], &locations, &cancel, &|| false).unwrap();
+        assert!(report.files.is_empty());
+        assert_eq!(report.errors.get("user:kept").map(String::as_str), Some(STILL_ON));
+        assert!(read_applied(&locations).unwrap().entries.contains_key("user/kept"));
+        // Its own name undoes the waiting one.
+        assert!(retire_disabled(&config, &["user:stale".into()], &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), "also mine");
+        // Naming one already undone, while another stays applied, rewrites
+        // no record: a full disk can't fail an undo with nothing to undo.
+        use std::os::unix::fs::MetadataExt as _;
+        let inodes = || [locations.applied(), locations.ledger()].map(|file| std::fs::metadata(file).map(|m| m.ino()).ok());
+        let before = inodes();
+        assert!(before[0].is_some() && may_have_applied(&locations));
+        assert!(retire_disabled(&config, &["user:off".into()], &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(inodes(), before, "the records are left as they are");
+        // Every switched-off template owed an undo: none left, and one still
+        // on keeps its files.
+        let every = [EVERY_SWITCHED_OFF.to_string()];
+        assert!(retire_disabled(&config, &every, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert_eq!(inodes(), before);
+        config.user.get_mut("kept").unwrap().enabled = false;
+        assert!(retire_disabled(&config, &every, &locations, &cancel, &|| false).unwrap().errors.is_empty());
+        assert!(!kept.exists() && read_applied(&locations).unwrap().entries.is_empty(), "owed, so undone");
+        // Nothing applied: nothing to do.
+        let empty = tempfile::tempdir().unwrap();
+        assert!(!may_have_applied(&super::tests::locations(empty.path())));
+        assert!(retire_disabled(&config, &["user:off".into()], &super::tests::locations(empty.path()), &cancel, &|| false).unwrap().files.is_empty());
+    }
+
+    #[test]
+    fn a_disabled_id_names_its_own_entries_only() {
+        assert!(names("user:off", "user", "off"));
+        assert!(!names("user:off", "user", "kept"));
+        assert!(names("community:bat", "community:bat", "bat"));
+        assert!(names("community:bat", "community:bat", "extra"), "a catalog template owns every entry of its package");
+        assert!(!names("community:bat", "community:rofi", "bat"));
+        assert!(!names("community:bat", "user", "bat"));
+        assert!(!names("user:bat", "community:bat", "bat"));
+        assert!(names(EVERY_SWITCHED_OFF, "community:bat", "bat") && names(EVERY_SWITCHED_OFF, "user", "bat"));
+        assert!(!switched_on(&AppThemesConfig::default(), EVERY_SWITCHED_OFF), "never a template of its own");
     }
 
     #[test]

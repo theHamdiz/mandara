@@ -70,15 +70,15 @@ impl StudioView {
         for c in asks {
             let name = c.to_string();
             let on = granted.contains(&name);
-            let what = match (&c, c.target()) {
-                (Capability::Settings(pointer), _) => tf(c.describe(), &[("setting", &setting_label(pointer))]),
-                (_, Some((key, value))) => tf(c.describe(), &[(key, &value)]),
-                (_, None) => tr(c.describe()).to_string(),
+            let what: SharedString = match (&c, c.target()) {
+                (Capability::Settings(pointer), _) => tf(c.describe(), &[("setting", &setting_label(pointer))]).into(),
+                (_, Some((key, value))) => tf(c.describe(), &[(key, &value)]).into(),
+                (_, None) => tr(c.describe()).into(),
             };
             let (id, cap) = (m.id.clone(), name.clone());
             let (key_id, key_cap) = (id.clone(), cap.clone());
-            let row = div()
-                .id(SharedString::from(format!("plugin-grant-{}-{name}", m.id)))
+            // Named for assistive technology by what it grants.
+            let row = super::keyboard::switch_role(div().id(SharedString::from(format!("plugin-grant-{}-{name}", m.id))), what.clone(), on)
                 .focusable().tab_index(0)
                 .px(px(SPACE_14_PX))
                 .py(px(SPACE_12_PX))
