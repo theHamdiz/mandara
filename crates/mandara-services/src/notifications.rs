@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mandara_config::alerts::NotificationsConfig;
@@ -80,6 +81,11 @@ pub struct Notification {
     /// Repeats folded into this one (`dedupe`).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub repeats: u32,
+    /// Posted by the shell itself ([`NotificationCommand::PostActions`]),
+    /// never by another app over D-Bus: its actions are the shell's to
+    /// answer. A replacement or a repeat folded in carries the newer post's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -112,6 +118,50 @@ pub enum AutoDnd {
     QuietHours,
 }
 
+/// The shell's current wish for one automatic do-not-disturb reason, shared
+/// with the service. [`NotificationCommand::Auto`] applies what it says
+/// when the service gets to the command, not what it said when the command
+/// was queued: a command that waited behind others never applies a value
+/// the shell no longer wants (a late "on" hiding popups after a share
+/// ended, a late "off" letting them through during one). The service
+/// records the value it applied, for the sender's answer.
+#[derive(Clone, Debug, Default)]
+pub struct AutoWish(Arc<AutoWishCell>);
+
+#[derive(Debug, Default)]
+struct AutoWishCell {
+    wanted: AtomicBool,
+    applied: AtomicBool,
+}
+
+impl AutoWish {
+    /// The shell's wish changed (also while a command is on its way).
+    pub fn set(&self, on: bool) {
+        self.0.wanted.store(on, Ordering::Release);
+    }
+
+    pub fn wanted(&self) -> bool {
+        self.0.wanted.load(Ordering::Acquire)
+    }
+
+    /// What the service applied for the last `Auto` carrying this wish;
+    /// read once that command was answered.
+    pub fn applied(&self) -> bool {
+        self.0.applied.load(Ordering::Acquire)
+    }
+
+    fn record(&self, on: bool) {
+        self.0.applied.store(on, Ordering::Release);
+    }
+}
+
+/// The same shared wish.
+impl PartialEq for AutoWish {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct NotificationsState {
     /// `true` once the bus name is owned.
@@ -129,6 +179,9 @@ pub struct NotificationsState {
     pub items: Vec<Notification>,
     /// The latest notification that wants a sound.
     pub chime: Option<Chime>,
+    /// The saved history is in: `false` only in the empty state a client
+    /// holds before the service's first snapshot reaches it.
+    pub loaded: bool,
 }
 
 impl NotificationsState {
@@ -152,8 +205,9 @@ pub enum NotificationCommand {
     SetDnd(bool),
     /// Do not disturb until this Unix time.
     DndUntil(i64),
-    /// Automatic do not disturb for `reason` on / off.
-    Auto(AutoDnd, bool),
+    /// Automatic do not disturb for `reason`, on or off as the wish says
+    /// when the command is applied.
+    Auto(AutoDnd, AutoWish),
     MarkAllRead,
     /// The notification list opened or closed (see `list_open`).
     ListOpen(bool),
@@ -355,6 +409,17 @@ fn truncate_history(items: &mut Vec<Notification>, max: usize) {
     });
 }
 
+/// Applies the shell's current wish for `reason` (read now, however long
+/// the command waited) and records what was applied.
+fn apply_auto(st: &mut NotificationsState, reason: AutoDnd, wish: &AutoWish, allow_critical: bool) {
+    let on = wish.wanted();
+    set_reason(&mut st.auto_dnd, reason, on);
+    if on {
+        hide_popups(&mut st.items, allow_critical);
+    }
+    wish.record(on);
+}
+
 fn set_reason(list: &mut Vec<AutoDnd>, reason: AutoDnd, on: bool) {
     let has = list.contains(&reason);
     if on && !has {
@@ -540,6 +605,8 @@ impl Server {
             resident: hint_bool(&hints, "resident"),
             progress,
             repeats: 0,
+            // Another app's, whatever it claims to be.
+            own: false,
         };
         let draft = Draft {
             n,
@@ -573,6 +640,41 @@ impl Server {
 /// Very small markup stripper (`<b>`, `<i>`, `<a href>`…) and entity decoder.
 pub fn strip_markup(s: &str) -> String {
     parse_markup(s).0
+}
+
+/// A notification the shell posts itself with action buttons
+/// ([`NotificationCommand::PostActions`]): its own, so the shell answers
+/// its actions.
+fn shell_post(app: String, icon: String, summary: String, body: String, actions: Vec<(String, String)>) -> Notification {
+    Notification {
+        app_name: app,
+        icon,
+        summary,
+        body,
+        actions,
+        own: true,
+        timestamp: chrono::Local::now().timestamp(),
+        expire_timeout: EXPIRE_DEFAULT,
+        popup: true,
+        ..Default::default()
+    }
+}
+
+/// Notification `id`'s popup timed out: a transient one goes; another
+/// stays in the history without its popup. An app's buttons and inline
+/// reply go with it (NotificationClosed ends the sender's interest, so they
+/// could no longer answer); the shell's own keep theirs, which the shell
+/// still answers.
+fn expire(items: &mut Vec<Notification>, id: u32) {
+    let transient = items.iter().any(|n| n.id == id && n.transient);
+    if transient {
+        items.retain(|n| n.id != id);
+    } else if let Some(n) = items.iter_mut().find(|n| n.id == id) {
+        n.popup = false;
+        if !n.own {
+            n.actions.clear();
+        }
+    }
 }
 
 /// Reads the saved history (popups are not restored).
@@ -706,7 +808,7 @@ pub fn spawn_notification_service() -> NotificationService {
         let next = history.iter().map(|n| n.id).max().unwrap_or(0);
         let (persist, persist_rx) = async_channel::bounded(1);
         let shared = Arc::new(Shared {
-            state: Mutex::new(NotificationsState { items: history, ..Default::default() }),
+            state: Mutex::new(NotificationsState { items: history, loaded: true, ..Default::default() }),
             policy: Mutex::new(Policy::default()),
             next_id: Mutex::new(next),
             chimes: Mutex::new(0),
@@ -797,18 +899,7 @@ pub fn spawn_notification_service() -> NotificationService {
                     continue;
                 }
                 NotificationCommand::PostActions { app, icon, summary, body, actions } => {
-                    let n = Notification {
-                        app_name: app,
-                        icon,
-                        summary,
-                        body,
-                        actions,
-                        timestamp: chrono::Local::now().timestamp(),
-                        expire_timeout: EXPIRE_DEFAULT,
-                        popup: true,
-                        ..Default::default()
-                    };
-                    let id = shared.insert(Draft { n, transient_hint: false, suppress_sound: false, sound: None }, 0);
+                    let id = shared.insert(Draft { n: shell_post(app, icon, summary, body, actions), transient_hint: false, suppress_sound: false, sound: None }, 0);
                     reply(&r, Ok(format!("posted {id}")));
                     continue;
                 }
@@ -902,11 +993,8 @@ pub fn spawn_notification_service() -> NotificationService {
                             let _ = house_tx.try_send(());
                             Ok(format!("do not disturb until {until}"))
                         }
-                        NotificationCommand::Auto(reason, on) => {
-                            set_reason(&mut st.auto_dnd, reason, on);
-                            if on {
-                                hide_popups(&mut st.items, allow_critical);
-                            }
+                        NotificationCommand::Auto(reason, wish) => {
+                            apply_auto(&mut st, reason, &wish, allow_critical);
                             Ok(format!("automatic do not disturb {}", if st.auto_dnd.is_empty() { "off" } else { "on" }))
                         }
                         NotificationCommand::MarkAllRead => {
@@ -925,15 +1013,7 @@ pub fn spawn_notification_service() -> NotificationService {
                             Ok(format!("list {}", if open { "open" } else { "closed" }))
                         }
                         NotificationCommand::Expire(id) => {
-                            let transient = st.items.iter().any(|n| n.id == id && n.transient);
-                            if transient {
-                                st.items.retain(|n| n.id != id);
-                            } else if let Some(n) = st.items.iter_mut().find(|n| n.id == id) {
-                                n.popup = false;
-                                // NotificationClosed ends the sender's interest:
-                                // its buttons and inline reply could no longer answer.
-                                n.actions.clear();
-                            }
+                            expire(&mut st.items, id);
                             closed.push((id, EXPIRED));
                             Ok("expired".into())
                         }
@@ -1003,6 +1083,37 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_auto_command_applies_the_wish_current_when_it_runs() {
+        let mut transient = note(1, false, true);
+        transient.transient = true;
+        let mut st = NotificationsState { items: vec![transient, note(2, false, true)], ..Default::default() };
+        // The shell wanted quiet when it queued the command; the share ended
+        // before the service got to it: nothing is hidden or dropped.
+        let wish = AutoWish::default();
+        wish.set(true);
+        let queued = NotificationCommand::Auto(AutoDnd::ScreenShare, wish.clone());
+        wish.set(false);
+        let NotificationCommand::Auto(reason, carried) = queued else { unreachable!("built above") };
+        apply_auto(&mut st, reason, &carried, false);
+        assert!(st.auto_dnd.is_empty());
+        assert_eq!(st.items.iter().filter(|n| n.popup).count(), 2, "the transient popup survives");
+        assert!(!wish.applied(), "the answer reports what was applied");
+        // The reverse: queued as "off" during a share that started again.
+        st.auto_dnd = vec![AutoDnd::ScreenShare];
+        wish.set(false);
+        let queued = NotificationCommand::Auto(AutoDnd::ScreenShare, wish.clone());
+        wish.set(true);
+        let NotificationCommand::Auto(reason, carried) = queued else { unreachable!("built above") };
+        apply_auto(&mut st, reason, &carried, false);
+        assert_eq!(st.auto_dnd, vec![AutoDnd::ScreenShare], "quiet stays on during the share");
+        assert!(st.items.iter().all(|n| !n.popup) && st.items.len() == 1);
+        assert!(wish.applied());
+        // Equal wishes are the same shared cell.
+        assert_eq!(wish, wish.clone());
+        assert_ne!(wish, AutoWish::default());
+    }
+
+    #[test]
     fn history_truncation_spares_live_popups() {
         let mut items = vec![note(5, false, true), note(4, false, false), note(3, false, false), note(2, false, true), note(1, false, false)];
         truncate_history(&mut items, 1);
@@ -1053,5 +1164,62 @@ mod tests {
         let items: Vec<Notification> = serde_json::from_str(old).unwrap();
         assert_eq!(items[0].display_ms, 0);
         assert!(!items[0].transient && items[0].markup.is_empty());
+        assert!(!items[0].own, "an entry saved before the mark is no one's own");
+    }
+
+    /// A service state for tests: nothing listens to its updates.
+    fn shared(dedupe: bool) -> Server {
+        let (updates, _) = async_channel::bounded(1);
+        let (persist, _) = async_channel::bounded(1);
+        let mut policy = Policy::default();
+        policy.cfg.dedupe = dedupe;
+        Server { shared: Arc::new(Shared { state: Mutex::new(NotificationsState::default()), policy: Mutex::new(policy), next_id: Mutex::new(0), chimes: Mutex::new(0), updates, persist, takeover: Mutex::new(None) }) }
+    }
+
+    /// Another app's notification over D-Bus, `replaces` one or not.
+    fn from_app(server: &Server, replaces: u32, summary: &str) -> u32 {
+        futures::executor::block_on(server.notify("Mandara updates".into(), replaces, String::new(), summary.into(), "b".into(), vec!["mandara.companion-install:agent".into(), "Open".into()], HashMap::new(), -1))
+    }
+
+    fn own(server: &Server, id: u32) -> bool {
+        server.shared.state.lock().items.iter().find(|n| n.id == id).expect("kept").own
+    }
+
+    /// Only the shell's own posts are its own: never a D-Bus app's, also
+    /// one replacing the shell's or folded into it as a repeat, and a
+    /// repeat carries the newer post's mark.
+    #[test]
+    fn only_the_shells_posts_are_its_own() {
+        let server = shared(false);
+        let posted = |s: &Server, summary: &str| s.shared.insert(Draft { n: shell_post("Mandara updates".into(), String::new(), summary.into(), "b".into(), vec![("k".into(), "Install".into())]), transient_hint: false, suppress_sound: false, sound: None }, 0);
+        let mine = posted(&server, "s");
+        assert!(own(&server, mine), "the shell's post");
+        let theirs = from_app(&server, 0, "s");
+        assert!(!own(&server, theirs), "an app's, whatever it calls itself");
+        assert_eq!(from_app(&server, mine, "s"), mine);
+        assert!(!own(&server, mine), "replaced by an app: no longer the shell's");
+        // A repeat folded in takes the newer post's mark, either way.
+        let server = shared(true);
+        let mine = posted(&server, "s");
+        assert_eq!(from_app(&server, 0, "s"), mine, "folded in");
+        assert!(!own(&server, mine));
+        assert_eq!(posted(&server, "s"), mine);
+        assert!(own(&server, mine));
+    }
+
+    /// A popup timing out keeps the shell's own buttons (it still answers
+    /// them) and drops an app's.
+    #[test]
+    fn an_expired_popup_keeps_only_the_shells_buttons() {
+        let button = || vec![("k".to_string(), "Install".to_string())];
+        let mut items = vec![
+            Notification { id: 1, own: true, popup: true, actions: button(), ..Default::default() },
+            Notification { id: 2, popup: true, actions: button(), ..Default::default() },
+        ];
+        expire(&mut items, 1);
+        expire(&mut items, 2);
+        assert!(items.iter().all(|n| !n.popup));
+        assert_eq!(items[0].actions, button(), "the shell's own");
+        assert!(items[1].actions.is_empty(), "an app's");
     }
 }

@@ -690,7 +690,7 @@ pub const LOOKS: [LookDef; 20] = [
     LookDef {
         id: "antoniadis-garden",
         name: "Antoniadis Garden",
-        blurb: "An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and slow, drifting motion.",
+        blurb: "An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and gentle, drifting motion.",
         seed: (0.66, 0.1, 118.0),
         variant: SchemeVariant::Fidelity,
         dark: false,

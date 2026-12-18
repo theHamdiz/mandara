@@ -7,8 +7,11 @@
 //!   expanded with contrast guarantees.
 //! * [`material`] — CAM16/HCT wallpaper quantization and Material 3 schemes.
 //! * [`ThemeEngine`] — source resolution and 450 ms OKLCH crossfades.
+//! * [`desktop_colors`] — `$XDG_RUNTIME_DIR/desktop-colors.toml` for apps
+//!   that draw their own controls.
 
 pub mod color;
+pub mod desktop_colors;
 pub mod engine;
 pub mod material;
 pub mod catalog;

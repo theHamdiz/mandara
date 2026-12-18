@@ -1,7 +1,11 @@
 //! Studio → Performance → Diagnostics: a live frame-time graph of the
 //! shell (from `diagnostics frames`) and a memory profiler (`diagnostics
 //! memory`: heap / file-mapped / shared, GPU memory and busy time from the
-//! DRM fdinfo, caches and plugins). Polled only while the page is open.
+//! DRM fdinfo, caches and plugins). Polled only while the page is open
+//! and the Performance plugin is on; the readings are let go as soon as
+//! either stops. Switching the plugin off ends the polling session at once
+//! (`plugin_release`), so a reading still on its way is dropped, even if
+//! the plugin is switched straight back on.
 
 use mandara_ui::bidi::Bidi as _;
 use std::rc::Rc;
@@ -48,6 +52,9 @@ const KIB_PER_GIB: f64 = KIB_PER_MIB * 1024.0;
 #[derive(Default)]
 struct Diagnostics {
     polling: bool,
+    /// The polling loop's session, bumped by [`Diagnostics::release`]: a
+    /// loop from an older session keeps nothing and stops.
+    session: u64,
     /// Shared with the render (cloning the `Rc` per frame, not the JSON).
     frames: Option<Rc<Result<Value, String>>>,
     memory: Option<Rc<Value>>,
@@ -56,6 +63,59 @@ struct Diagnostics {
     gpu_busy: Option<f32>,
 }
 impl Global for Diagnostics {}
+
+impl Diagnostics {
+    /// The poll stopped (page hidden or Performance switched off): drop the
+    /// frames, the memory profile and the GPU sample, so the next visit
+    /// starts afresh instead of keeping them while nothing shows them.
+    fn release(&mut self) {
+        *self = Self { session: self.session.wrapping_add(1), ..Self::default() };
+    }
+
+    /// Starts a polling session; `None` while one already runs.
+    fn begin(&mut self) -> Option<u64> {
+        (!std::mem::replace(&mut self.polling, true)).then_some(self.session)
+    }
+
+    /// Whether `session` is still the running one.
+    fn current(&self, session: u64) -> bool {
+        self.polling && self.session == session
+    }
+
+    /// Keeps one poll's results from `session`, read at `now`. `None` when
+    /// the session ended meanwhile (the results are dropped); otherwise
+    /// whether anything changed.
+    fn commit(&mut self, session: u64, frames: Option<Result<Value, String>>, memory: Option<Value>, now: Instant) -> Option<bool> {
+        if !self.current(session) {
+            return None;
+        }
+        // Re-render only when something changed: an idle shell reports the
+        // same frames on every poll.
+        let mut changed = self.frames.as_deref() != frames.as_ref();
+        if changed {
+            self.frames = frames.map(Rc::new);
+        }
+        if let Some(m) = memory {
+            changed = true;
+            let total: u64 = m.get("gpu_engine_ns").and_then(Value::as_object).map(|o| o.values().filter_map(Value::as_u64).sum()).unwrap_or(0);
+            if let Some((at, prev)) = self.engine
+                && total >= prev
+            {
+                let secs = now.duration_since(at).as_secs_f64().max(MIN_GPU_SAMPLE_SECS);
+                self.gpu_busy = Some(((total - prev) as f64 / NS_PER_S / secs * PERCENT).clamp(0.0, PERCENT) as f32);
+            }
+            self.engine = (total > 0).then_some((now, total));
+            self.memory = Some(Rc::new(m));
+        }
+        Some(changed)
+    }
+}
+
+/// Whether the diagnostics keep polling: only while the Performance plugin
+/// is on and its page shows.
+fn keep_polling(plugin_on: bool, section: Section, searching: bool, visible: bool) -> bool {
+    plugin_on && super::activity::visible_page(section, &[Section::Performance], searching, visible)
+}
 
 fn state(cx: &mut App) -> &mut Diagnostics {
     cx.default_global::<Diagnostics>()
@@ -70,17 +130,40 @@ fn mib(kib: f64) -> String {
 }
 
 impl StudioView {
-    fn ensure_diagnostics(window: AnyWindowHandle, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut state(cx).polling, true) {
-            return;
+    /// Performance was switched off or removed: end the polling session and
+    /// let go of the frames, memory profile and GPU sample at once, not when
+    /// the loop next looks. A poll still on its way lands in the ended
+    /// session and is dropped. The shared CPU and memory sampler ends too,
+    /// unless Home, which keeps its own sample, is the page showing: then
+    /// only Performance's view of its history goes.
+    pub(super) fn release_performance(&mut self, cx: &mut Context<Self>) {
+        if cx.has_global::<Diagnostics>() {
+            cx.global_mut::<Diagnostics>().release();
         }
+        if super::activity::visible_page(self.section, &[Section::Home], !self.query.is_empty(), true) {
+            // Home's CPU trend stays; Performance's history goes.
+            self.perf.update(cx, |m, _| m.forget_for_performance());
+        } else {
+            self.perf.update(cx, |m, _| m.end_session());
+        }
+    }
+
+    fn ensure_diagnostics(window: AnyWindowHandle, cx: &mut Context<Self>) {
+        let Some(session) = state(cx).begin() else {
+            return;
+        };
         cx.spawn(async move |this, cx| {
             let mut tick = 0u32;
             loop {
+                // Ended from outside (Performance switched off): a newer
+                // session owns the state now, so leave it untouched.
+                if !cx.update(|cx| state(cx).current(session)) {
+                    return;
+                }
                 let visible = cx.update_window(window, |_, window, _| window.is_visible()).unwrap_or(false);
-                let on_page = this.update(cx, |view, _| super::activity::visible_page(view.section, &[Section::Performance], !view.query.is_empty(), visible)).unwrap_or(false);
+                let on_page = this.update(cx, |view, cx| keep_polling(super::performance_on(cx), view.section, !view.query.is_empty(), visible)).unwrap_or(false);
                 if !on_page {
-                    let _ = this.update(cx, |_, cx| state(cx).polling = false);
+                    cx.update(|cx| state(cx).release());
                     return;
                 }
                 let frames = this.update(cx, |_, cx| crate::perf::query(&["diagnostics", "frames"], cx)).ok().flatten();
@@ -94,31 +177,29 @@ impl StudioView {
                     Some(task) => task.await.ok(),
                     None => None,
                 };
-                let _ = this.update(cx, |_, cx| {
-                    let st = state(cx);
-                    // Re-render only when something changed: an idle shell
-                    // reports the same frames on every poll.
-                    let mut changed = st.frames.as_deref() != frames.as_ref();
-                    if changed {
-                        st.frames = frames.map(Rc::new);
-                    }
-                    if let Some(m) = memory {
-                        changed = true;
-                        let total: u64 = m.get("gpu_engine_ns").and_then(Value::as_object).map(|o| o.values().filter_map(Value::as_u64).sum()).unwrap_or(0);
-                        let now = Instant::now();
-                        if let Some((at, prev)) = st.engine
-                            && total >= prev
-                        {
-                            let secs = now.duration_since(at).as_secs_f64().max(MIN_GPU_SAMPLE_SECS);
-                            st.gpu_busy = Some(((total - prev) as f64 / NS_PER_S / secs * PERCENT).clamp(0.0, PERCENT) as f32);
-                        }
-                        st.engine = (total > 0).then_some((now, total));
-                        st.memory = Some(Rc::new(m));
-                    }
-                    if changed {
+                let committed = this.update(cx, |_, cx| {
+                    let changed = state(cx).commit(session, frames, memory, Instant::now());
+                    if changed == Some(true) {
                         cx.notify();
                     }
+                    changed.is_some()
                 });
+                match committed {
+                    Ok(true) => {}
+                    // The session ended while this poll ran (Performance
+                    // was switched off): a newer one owns the state.
+                    Ok(false) => return,
+                    // The view is gone: let go, so the next one polls.
+                    Err(_) => {
+                        cx.update(|cx| {
+                            let st = state(cx);
+                            if st.current(session) {
+                                st.release();
+                            }
+                        });
+                        return;
+                    }
+                }
                 cx.background_executor().timer(POLL).await;
             }
         })
@@ -281,5 +362,59 @@ impl StudioView {
             }
         };
         div().row().flex_col().gap(px(SPACE_14_PX)).child(frame_card).child(memory_card).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polling_stops_when_the_plugin_is_switched_off_on_the_page() {
+        assert!(keep_polling(true, Section::Performance, false, true));
+        assert!(!keep_polling(false, Section::Performance, false, true), "switched off while the page shows");
+        assert!(!keep_polling(true, Section::Home, false, true));
+        assert!(!keep_polling(true, Section::Performance, true, true), "search results");
+        assert!(!keep_polling(true, Section::Performance, false, false), "hidden window");
+    }
+
+    #[test]
+    fn stopping_lets_go_of_every_reading() {
+        let mut d = Diagnostics {
+            polling: true,
+            session: 3,
+            frames: Some(Rc::new(Ok(serde_json::json!({ "frames": [] })))),
+            memory: Some(Rc::new(serde_json::json!({ "gpu_engine_ns": {} }))),
+            engine: Some((Instant::now(), 7)),
+            gpu_busy: Some(12.0),
+        };
+        d.release();
+        assert!(!d.polling && d.frames.is_none() && d.memory.is_none() && d.engine.is_none() && d.gpu_busy.is_none());
+        assert_eq!(d.session, 4, "the stopped loop's session is over");
+    }
+
+    #[test]
+    fn a_poll_in_flight_when_performance_goes_off_is_dropped_even_if_it_comes_back_on() {
+        let frames = || Some(Ok(serde_json::json!({ "frames": [{ "build_ms": 0.2 }] })));
+        let memory = || Some(serde_json::json!({ "gpu_engine_ns": { "gfx": 1_000 } }));
+        let mut d = Diagnostics::default();
+        let first = d.begin().expect("the page starts polling");
+        assert!(d.begin().is_none(), "one loop at a time");
+        assert_eq!(d.commit(first, frames(), memory(), Instant::now()), Some(true));
+        // Performance is switched off while the next poll is on its way.
+        d.release();
+        assert_eq!(d.commit(first, frames(), memory(), Instant::now()), None, "the ended session keeps nothing");
+        assert!(d.frames.is_none() && d.memory.is_none() && d.engine.is_none() && d.gpu_busy.is_none());
+        // Switched straight back on before the old loop looked again: the
+        // page starts a new session, and the old one still keeps nothing.
+        let second = d.begin().expect("the page polls again");
+        assert_ne!(first, second);
+        assert!(!d.current(first) && d.current(second));
+        assert_eq!(d.commit(first, frames(), memory(), Instant::now()), None);
+        assert!(d.frames.is_none() && d.memory.is_none() && d.engine.is_none(), "no reading from before the switch-off");
+        assert_eq!(d.commit(second, frames(), memory(), Instant::now()), Some(true));
+        assert!(d.frames.is_some() && d.memory.is_some());
+        // An idle shell reporting the same frames changes nothing.
+        assert_eq!(d.commit(second, frames(), None, Instant::now()), Some(false));
     }
 }

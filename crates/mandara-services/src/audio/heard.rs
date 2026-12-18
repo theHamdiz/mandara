@@ -48,11 +48,14 @@ pub struct SinkFacts {
 impl SinkFacts {
     pub fn of(s: &protocol::SinkInfo) -> Self {
         let p = |k: &str| raw_prop(&s.props, k);
-        let virtual_sink = p("node.virtual").as_deref() == Some("true") || p("factory.name").as_deref() == Some(NULL_SINK_FACTORY);
+        // Mandara's equalizer: volume and mute belong to the device it
+        // plays to, which its linked stream leads to.
+        let equalizer = is_equalizer(&s.props);
+        let virtual_sink = equalizer || p("node.virtual").as_deref() == Some("true") || p("factory.name").as_deref() == Some(NULL_SINK_FACTORY);
         Self {
             index: s.index,
             name: s.name.to_string_lossy().into_owned(),
-            volume_ignored: p("factory.name").as_deref() == Some(NULL_SINK_FACTORY) && p("monitor.channel-volumes").as_deref() != Some("true"),
+            volume_ignored: equalizer || (p("factory.name").as_deref() == Some(NULL_SINK_FACTORY) && p("monitor.channel-volumes").as_deref() != Some("true")),
             virtual_sink,
             running: s.state == protocol::SinkState::Running,
             link_group: p("node.link-group"),
@@ -66,6 +69,12 @@ impl SinkFacts {
 pub struct StreamFacts {
     pub sink: u32,
     pub link_group: Option<String>,
+}
+
+/// Whether a sink or stream is one of Mandara's equalizer's own nodes
+/// (`mandara.equalizer = true`, see `crate::equalizer::conf`).
+pub fn is_equalizer(props: &protocol::Props) -> bool {
+    raw_prop(props, crate::equalizer::conf::MARKER).as_deref() == Some("true")
 }
 
 /// Any property by its full key (the crate's [`protocol::Prop`] names only
@@ -143,6 +152,19 @@ mod tests {
 
     fn easy_effects() -> SinkFacts {
         SinkFacts { index: 1874, name: "easyeffects_sink".into(), volume_ignored: true, virtual_sink: true, link_group: Some("ee_sink_group".into()), easy_effects: true, ..Default::default() }
+    }
+
+    #[test]
+    fn the_equalizer_hands_volume_to_the_device_it_plays_to() {
+        let mut info = protocol::SinkInfo { index: 90, name: c"mandara_equalizer".into(), ..Default::default() };
+        info.props.set_bytes(c"node.link-group", b"filter-chain-7-21\0");
+        assert!(!SinkFacts::of(&info).volume_ignored, "unmarked: an ordinary sink");
+        info.props.set_bytes(c"mandara.equalizer", b"true\0");
+        let eq = SinkFacts::of(&info);
+        assert!(eq.volume_ignored && eq.virtual_sink && is_equalizer(&info.props));
+        let sinks = [card(1, USB, false), card(2, HDMI, true), eq];
+        let streams = [StreamFacts { sink: 1, link_group: Some("filter-chain-7-21".into()) }];
+        assert_eq!(heard("mandara_equalizer", &sinks, &streams, None), USB, "its linked stream leads to the device");
     }
 
     #[test]

@@ -659,7 +659,7 @@ pub fn register(r: &mut PluginRegistry) {
         .example("theme wallpaper vibrant 1"),
     );
     r.command(
-        core,
+        super::app_templates::ID,
         CommandSpec::new_output(
             "theme export",
             mandara_i18n::tk(
@@ -767,6 +767,23 @@ pub fn register(r: &mut PluginRegistry) {
                 .choices(&["light", "dark", "toggle"]),
         )
         .example("theme mode toggle"),
+    );
+    r.command(
+        core,
+        CommandSpec::new(
+            "theme desktop-colors",
+            mandara_i18n::tk("Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/desktop-colors.toml), or stop and remove the file"),
+            |a, cx| {
+                let next = switch(a.get(0), config(cx).read(cx).get().theme.desktop_colors)?;
+                update_config(cx, |c| c.theme.desktop_colors = next);
+                Ok(json!({ "desktop_colors": next }))
+            },
+        )
+        .arg(
+            ArgSpec::optional("state", ArgKind::Enum, mandara_i18n::tk("on, off or toggle (default)"))
+                .choices(&["on", "off", "toggle"]),
+        )
+        .example("theme desktop-colors off"),
     );
 
     r.command(
@@ -1526,7 +1543,7 @@ pub fn register(r: &mut PluginRegistry) {
     );
 
     r.command(
-        core,
+        super::motion::ID,
         CommandSpec::new("motion presets", mandara_i18n::tk("List the motion presets, how each feels and which one is in use"), |_, cx| {
             let current = config(cx).read(cx).get().motion.preset();
             let presets: Vec<_> = mandara_config::motion::Preset::ALL
@@ -1537,7 +1554,7 @@ pub fn register(r: &mut PluginRegistry) {
         }),
     );
     r.command(
-        core,
+        super::motion::ID,
         CommandSpec::new("motion preset", mandara_i18n::tk("Apply a motion preset: its spring and choreography (accessibility and surface speeds stay yours)"), |a, cx| {
             let id = a.str(0)?;
             let preset = mandara_config::motion::Preset::from_id(id).ok_or_else(|| format!("no motion preset {id:?} (see motion presets)"))?;
@@ -1691,11 +1708,11 @@ pub fn register(r: &mut PluginRegistry) {
                     }
                 }
                 update_config(cx, |c| *c = applied.config);
-                Ok(if applied.rejected.is_empty() {
-                    json!({ "applied": true })
-                } else {
-                    json!({ "applied": "partial", "rejected": applied.rejected })
-                })
+                // After the edits: a plugin they switched off isn't
+                // restarted. `restarted` tells Studio this shell reads
+                // restarts (an older one leaves it out).
+                let restarted = crate::plugins::lifecycle::restart(patch.restarts(), cx);
+                Ok(mandara_config::patch::ConfigPatch::applied(&restarted, &applied.rejected))
             },
         )
         .arg(ArgSpec::required(

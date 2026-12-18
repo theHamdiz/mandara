@@ -1,7 +1,8 @@
 //! Studio → Audio & media: per-app volume mixer, output / input device
 //! pickers (PulseAudio protocol, pure Rust; works on PipeWire) and the
 //! media panel's visualizer style with a live preview, plus the shell's
-//! global "Mute all sound" switch. Devices can be
+//! global "Mute all sound" switch, and the equalizer (when its plugin is
+//! on, [`super::equalizer_card`]). Devices can be
 //! renamed and hidden (`[audio]`), apps sent to their own output
 //! (`[[audio.routes]]`), media players ignored (`[media]`), and shell
 //! sounds (`[sounds]`) previewed.
@@ -218,6 +219,8 @@ impl StudioView {
     pub(super) fn audio_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         Self::ensure_mixer(cx);
         let mixer = state(cx).mixer.clone();
+        let outputs = mixer.as_ref().and_then(|m| m.as_ref().ok()).map(|m| m.outputs.clone()).unwrap_or_default();
+        let equalizer = self.equalizer_card(cfg, &outputs, p, cx);
         let body: AnyElement = match mixer {
             None => card(p).child(div().text_color(p.on_surface_variant.hsla()).child(t("Reading audio devices…"))).into_any_element(),
             Some(Err(e)) => super::grouped::notice("volume-off", p.warning_amber, t("The audio server isn't reachable"), tf("PipeWire (pipewire-pulse) or PulseAudio must be running: {error}", &[("error", &e)]), p),
@@ -256,6 +259,7 @@ impl StudioView {
             .flex_col()
             .gap(px(GROUP_SECTION_GAP_PX))
             .child(body)
+            .child(equalizer)
             .child(volume)
             .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t("Visualizer preview"), p)).child(preview))
             .child(rows)
@@ -461,8 +465,8 @@ impl StudioView {
         let tint = if on { p.urgent_coral } else { p.on_surface_variant };
         card(p)
             .child(
-                div()
-                    .id("audio-mute-all")
+                super::keyboard::key_row(super::keyboard::switch_role(div().id("audio-mute-all"), t("Mute all sound"), on), p)
+                    .rounded(px(RADIUS_12_PX))
                     .row()
                     .items_center()
                     .gap(px(SPACE_14_PX))

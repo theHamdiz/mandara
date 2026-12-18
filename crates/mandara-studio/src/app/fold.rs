@@ -74,8 +74,11 @@ impl StudioView {
         self.fold_keys.push((key.clone(), first_group));
         let open = self.fold_open(&key);
         let toggle_key = key.clone();
-        let header = div()
-            .id(SharedString::from(format!("fold-{key}")))
+        // A tab stop: Space or Enter opens and closes it, so the settings
+        // inside are reachable from the keyboard.
+        let header = super::keyboard::key_target(div().id(SharedString::from(format!("fold-{key}"))), p)
+            .role(gpui::Role::Button)
+            .aria_expanded(open)
             .min_h(px(DIM_52_PX))
             .px(px(SPACE_18_PX))
             .py(px(SPACE_12_PX))
@@ -155,7 +158,7 @@ impl StudioView {
                 .text_size(px(TEXT_12_5_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(if enabled { p.on_surface.hsla() } else { p.on_surface_variant.with_alpha(ALPHA_50).hsla() })
-                .when(enabled, |el| el.cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
+                .when(enabled, |el| super::keyboard::key_target(el, p).cursor_pointer().hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla())))
                 .child(icon(glyph, ICON_14_PX, if enabled { p.on_surface_variant } else { p.on_surface_variant.with_alpha(ALPHA_50) }))
                 .child(label)
         };
