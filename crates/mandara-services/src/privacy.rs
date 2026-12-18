@@ -590,15 +590,18 @@ fn camera_inotify(w: &Writer, scan: &dyn Fn(&Writer)) -> Result<(), String> {
 //   expiry, and so does a close that expects no reply. That is how
 //   libportal and GDBus clients cancel a picker, so their cancelled
 //   requests stay in the table until `REQUEST_TTL` (an hour): never shown
-//   as sharing, but each holding one of its app's
-//   `MAX_REQUESTS_PER_APP` places until then. A close the portal
+//   as sharing, and the first to go whenever a new request needs their
+//   place (see below). A close the portal
 //   completed before it answered the `Start` was about the predicted path:
 //   it ends the request only if the reply names that path.
 // - The portal restarting (or leaving) ends every session it held; an app
 //   leaving ends its own.
-// - Pending requests are bounded per app (one app's pile drops only its own
+// - Pending requests are bounded per app (one app's pile drops only its own:
+//   a request it closed without waiting for the answer first, else its
 //   oldest) and overall (a full table first forgets requests unanswered for
-//   `REQUEST_TTL`, then refuses new ones instead of evicting another app's).
+//   `REQUEST_TTL`, then any app's closed-without-an-answer request, then
+//   the newcomer's own oldest, and only then refuses a new one instead of
+//   evicting another app's live request).
 //   The same expiry also runs on its own deadline, however busy the bus.
 //
 // A share that started before the watcher did is not seen: the bus offers
@@ -630,6 +633,11 @@ struct Pending {
     /// The portal closed the object on the predicted path before it
     /// answered the `Start`: the request ends if its reply names that path.
     closed: bool,
+    /// Its creator closed it without asking for an answer, so nothing will
+    /// say whether the close worked. It stays for the grant a refused
+    /// close can still be followed by, but gives up its place before any
+    /// live request does ([`Portal::make_room`]).
+    abandoned: bool,
     at: Instant,
 }
 
@@ -772,21 +780,34 @@ impl Portal {
         }
     }
 
-    /// Room for one more pending `Start` of `sender`: forgotten requests go
-    /// first, then its own oldest; another app's live ones never do.
+    /// Room for one more pending `Start` of `sender`. Forgotten requests
+    /// go first. At its own limit, `sender` gives up a request it closed
+    /// without an answer ([`Pending::abandoned`]), else its oldest. A full
+    /// table then gives up any app's closed-without-an-answer request,
+    /// else `sender`'s own oldest; another app's live ones never go.
     /// `false` when the table is full of other apps' live requests.
     fn make_room(&mut self, sender: &str, now: Instant) -> bool {
         if self.pending.len() >= MAX_REQUESTS {
             self.expire(now);
         }
-        let own = self.pending.iter().filter(|p| p.sender == sender).count();
-        if (own >= MAX_REQUESTS_PER_APP || (self.pending.len() >= MAX_REQUESTS && own > 0))
-            && let Some(i) = self.pending.iter().position(|p| p.sender == sender)
-        {
+        let own = |p: &Pending| p.sender == sender;
+        if self.pending.iter().filter(|p| own(p)).count() >= MAX_REQUESTS_PER_APP {
+            let i = self.pending.iter().position(|p| own(p) && p.abandoned).or_else(|| self.pending.iter().position(own));
+            self.forget(i);
+        }
+        if self.pending.len() >= MAX_REQUESTS {
+            let i = self.pending.iter().position(|p| p.abandoned).or_else(|| self.pending.iter().position(own));
+            self.forget(i);
+        }
+        self.pending.len() < MAX_REQUESTS
+    }
+
+    /// Drops the pending request at `i`, if any, and what it leaves behind.
+    fn forget(&mut self, i: Option<usize>) {
+        if let Some(i) = i {
             self.pending.remove(i);
             self.tidy();
         }
-        self.pending.len() < MAX_REQUESTS
     }
 
     /// Applies one message seen now; `true` when the active apps changed.
@@ -815,7 +836,7 @@ impl Portal {
                     }
                     path = None;
                 }
-                self.pending.push(Pending { sender: sender.clone(), session: session.clone(), serial: Some(serial), path, closing: [None; MAX_CLOSES], closed: false, at: now });
+                self.pending.push(Pending { sender: sender.clone(), session: session.clone(), serial: Some(serial), path, closing: [None; MAX_CLOSES], closed: false, abandoned: false, at: now });
                 self.sessions.entry(session).or_insert(Session { sender, app, active: false });
             }
             PortalEvent::Reply { sender, destination, serial, answer } => {
@@ -865,6 +886,7 @@ impl Portal {
                         if !predicted {
                             p.closing = [None; MAX_CLOSES];
                             p.closed = false;
+                            p.abandoned = false;
                         }
                         p.path = Some(handle);
                     }
@@ -894,12 +916,17 @@ impl Portal {
                 // Only its creator closes it, and only the portal's reply
                 // says whether it did: until then the request stands. A
                 // close expecting no reply never says, so the request waits
-                // for its answer or expiry.
-                if !reply || !bare || !self.addressed_to_portal(&destination) {
+                // for its answer or expiry, as the first to give up its
+                // place.
+                if !bare || !self.addressed_to_portal(&destination) {
                     return false;
                 }
                 let Some(p) = self.pending.iter_mut().find(|p| p.sender == sender && p.path.as_ref() == Some(&path)) else { return false };
-                p.follow_close(serial);
+                if reply {
+                    p.follow_close(serial);
+                } else {
+                    p.abandoned = true;
+                }
             }
             PortalEvent::Close { sender, destination, path, bare } => {
                 let creator = self.sessions.get(&path).is_some_and(|s| s.sender == sender);
@@ -1591,6 +1618,107 @@ mod tests {
         assert!(p.apply_at(response(OWNER, late, "r", PORTAL_OK), later));
         assert_eq!(p.active(), vec![app(late)]);
         assert_eq!(p.sessions.len(), 1, "the forgotten requests' sessions went with them");
+    }
+
+    /// A no-reply close to the portal for `who`'s request `token`.
+    fn close_unanswered(who: &str, token: &str, serial: u32) -> PortalEvent {
+        PortalEvent::RequestClose { sender: who.into(), destination: PORTAL_NAME.into(), serial, path: request_path(who, token), reply: false, bare: true }
+    }
+
+    /// `who` starts a picker on `token` and the portal names its request.
+    fn picker(p: &mut Portal, who: &str, token: &str, serial: u32) {
+        p.apply(start_call(who, &session(who, token), Some(token), serial));
+        p.apply(reply(OWNER, who, serial, Some(&request_path(who, token))));
+    }
+
+    /// Pickers closed without waiting for an answer stay for a grant, but
+    /// never cost a live request its place: at the app's own limit they go
+    /// first.
+    #[test]
+    fn pickers_closed_without_an_answer_give_way_to_live_ones() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        // A live picker, the app's oldest, then seven it closed unanswered.
+        picker(&mut p, APP, "live", 1);
+        for i in 1..MAX_REQUESTS_PER_APP as u32 {
+            picker(&mut p, APP, &format!("c{i}"), 10 * i);
+            p.apply(close_unanswered(APP, &format!("c{i}"), 10 * i + 1));
+        }
+        assert_eq!(p.pending.iter().filter(|q| q.abandoned).count(), MAX_REQUESTS_PER_APP - 1);
+        // A new Start is admitted, and a closed picker made way for it…
+        picker(&mut p, APP, "new", 500);
+        assert_eq!(p.pending.len(), MAX_REQUESTS_PER_APP);
+        assert_eq!(p.pending.iter().filter(|q| q.abandoned).count(), MAX_REQUESTS_PER_APP - 2);
+        // …so both live pickers' grants still share the screen.
+        assert!(p.apply(response(OWNER, APP, "live", PORTAL_OK)));
+        p.apply(response(OWNER, APP, "new", PORTAL_OK));
+        assert_eq!(p.sessions.values().filter(|s| s.active).count(), 2);
+        // Eight closed unanswered, then a new one: admitted all the same,
+        // and a closed picker that is granted after all still shows.
+        let mut p = Portal::new(Some(OWNER.into()));
+        for i in 0..MAX_REQUESTS_PER_APP as u32 {
+            picker(&mut p, APP, &format!("c{i}"), 10 * i + 1);
+            p.apply(close_unanswered(APP, &format!("c{i}"), 10 * i + 2));
+        }
+        picker(&mut p, APP, "new", 500);
+        assert!(p.pending.iter().any(|q| q.path == Some(request_path(APP, "new")) && !q.abandoned));
+        assert_eq!(p.pending.len(), MAX_REQUESTS_PER_APP);
+        assert!(p.apply(response(OWNER, APP, &format!("c{}", MAX_REQUESTS_PER_APP - 1), PORTAL_OK)));
+    }
+
+    /// The shared limit treats them the same: a newcomer takes a closed
+    /// picker's place, from any app, rather than being refused.
+    #[test]
+    fn a_full_table_gives_up_closed_pickers_before_refusing() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        for a in 0..MAX_REQUESTS / MAX_REQUESTS_PER_APP {
+            let who = format!(":2.{a}");
+            for i in 0..MAX_REQUESTS_PER_APP as u32 {
+                picker(&mut p, &who, &format!("r{i}"), 10 * i + 1);
+                // Every app keeps its oldest picker live; the last app
+                // closes the rest without waiting for an answer.
+                if a == MAX_REQUESTS / MAX_REQUESTS_PER_APP - 1 && i > 0 {
+                    p.apply(close_unanswered(&who, &format!("r{i}"), 10 * i + 2));
+                }
+            }
+        }
+        assert_eq!(p.pending.len(), MAX_REQUESTS);
+        let closed = MAX_REQUESTS_PER_APP - 1;
+        assert_eq!(p.pending.iter().filter(|q| q.abandoned).count(), closed);
+        // Each newcomer is admitted in a closed picker's place…
+        for n in 0..closed {
+            let late = format!(":3.{n}");
+            picker(&mut p, &late, "r", 1);
+            assert!(p.pending.iter().any(|q| q.sender == late), "newcomer {n} admitted");
+            assert_eq!(p.pending.len(), MAX_REQUESTS);
+        }
+        // …while every live picker stayed. With no closed one left, the
+        // table refuses again rather than evict…
+        assert!(p.pending.iter().all(|q| !q.abandoned));
+        p.apply(start_call(":4.0", &session(":4.0", "r"), Some("r"), 1));
+        assert!(p.pending.iter().all(|q| q.sender != ":4.0"));
+        // …and the oldest live picker's grant is still seen.
+        assert!(p.apply(response(OWNER, ":2.0", "r0", PORTAL_OK)));
+    }
+
+    /// Only its creator's bare close to the portal marks a request, and a
+    /// close sent to a path the portal then didn't use is about no request.
+    #[test]
+    fn only_its_creators_unanswered_close_marks_a_request() {
+        let mut p = Portal::new(Some(OWNER.into()));
+        picker(&mut p, APP, "r1", 1);
+        p.apply(PortalEvent::RequestClose { sender: ROGUE.into(), destination: PORTAL_NAME.into(), serial: 2, path: request_path(APP, "r1"), reply: false, bare: true });
+        p.apply(PortalEvent::RequestClose { sender: APP.into(), destination: ":1.77".into(), serial: 3, path: request_path(APP, "r1"), reply: false, bare: true });
+        p.apply(PortalEvent::RequestClose { sender: APP.into(), destination: PORTAL_NAME.into(), serial: 4, path: request_path(APP, "r1"), reply: false, bare: false });
+        assert!(!p.pending[0].abandoned);
+        p.apply(close_unanswered(APP, "r1", 5));
+        assert!(p.pending[0].abandoned);
+        // Closed on its predicted path before the portal named another.
+        let mut p = Portal::new(Some(OWNER.into()));
+        p.apply(start_call(APP, &session(APP, "s"), Some("r2"), 1));
+        p.apply(close_unanswered(APP, "r2", 2));
+        assert!(p.pending[0].abandoned);
+        p.apply(reply(OWNER, APP, 1, Some(&request_path(APP, "other"))));
+        assert!(!p.pending[0].abandoned, "the close was about another path");
     }
 
     #[test]
