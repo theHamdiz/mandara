@@ -11583,3 +11583,4 @@
 "{binary} · local build beside {path}" = "{binary} · {path} 옆의 로컬 빌드"
 "{binary} · {file} · SHA-256 verified" = "{binary} · {file} · SHA-256 확인됨"
 "{file} has no {binary}" = "{file}에 {binary}이(가) 없습니다"
+"{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)" = "{path}가 버전을 알려 주지 않아 아무것도 설치하지 않았습니다 — 실행: (cd {checkout} && cargo xtask build --no-readme)"
