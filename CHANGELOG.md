@@ -6,6 +6,70 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Every Look's slower animations now settle in about a third of a second;
+searching Files, File manager or Folders in the launcher finds skwir, in
+your language too; the resource check no longer passes on a reading it
+could not take; a burst of notifications always ends on the newest one;
+searching in the launcher takes less work; Mandara wakes the processor less
+often while idle; the desktop shows up sooner after you log in; the media
+controls keep up when a player freezes; and setup works with more Hyprland
+configs.
+
+### New
+
+- **Files finds skwir.** With the skwir file manager installed, typing
+  *Files*, *File manager* or *Folders* in the launcher ranks it alongside
+  apps with that exact name (one you open more often can still come
+  first), in every launcher look, in English and in the language you use
+  Mandara in, even where skwir's own entry isn't translated. An open
+  launcher picks up your language's words as soon as its translations
+  finish downloading. Keep another file manager? Switch it off with
+  *Find apps by everyday words* in Studio → Launcher → Search & results,
+  or `mandara msg launcher synonyms off`; skwir then answers only to its
+  own name, keywords and desktop id (`org.skwir.skwir`). Studio → Applications → Defaults offers skwir
+  for folders like any other file manager, and nothing changes when it
+  isn't installed. (#373)
+
+### Improved
+
+- **Brisker animations in every Look.** The Default, Smooth, Bouncy, Corniche
+  tide, Felucca drift, Mercury and Raindrop motion presets, and the Looks that
+  use them, now settle in about 0.3 s instead of up to half a second, with the
+  same feel: Smooth still never bounces, Bouncy and Raindrop still swing past
+  and back, and Felucca stays the gentlest. The Swell, Drift, Liquid, Drop and
+  Snap window animations and the dock's minimize answer are quicker too. If
+  you were on one of those presets, it moves to the new pace by itself, once;
+  your own tuning, and the spring in your own Looks, stays as it is.
+- **Quicker launcher search.** Ranking the results no longer repeats the
+  same work for every comparison, which helps with many apps installed.
+- **Fewer wakeups while idle.** Watching Caps Lock, Num Lock and the
+  keyboard backlight for the on-screen displays wakes the processor far
+  less often.
+- **Quicker first start after boot.** Mandara reads the installed fonts in
+  parallel, so with many fonts the wallpaper and the bar appear sooner.
+
+### Fixed
+
+- **The newest notification shows in a burst.** When many changed at once
+  while the desktop was busy, the last change could stay hidden until the
+  next notification.
+- **One frozen media player no longer stops the others.** A player that
+  doesn't answer, or that sends a flood of changes at once, could leave
+  the media controls stuck on an old track. A silent player is now left out
+  for a while, and album art that failed to load is tried again.
+- **`mandara setup` on a Hyprland config split into files.** Files loaded
+  with `require("./config.d/binds")` are found as Hyprland finds them, with
+  or without `.lua` or as a folder's `init.lua`, shortcuts included. One
+  that can't be found is skipped with a warning instead of stopping setup.
+
+### Under the hood
+
+- **Stricter `cargo xtask resource-check`.** A value it can't read, or a
+  shell that exits while it is measured, now fails the check, and it prints
+  the idle wakeups per second.
+
+## 0.56.0 — 2026-12-18
+
 The AI Shell Agent, the wallpaper generator and Boot look become optional
 companion programs, so Mandara itself gets smaller; the wallpaper picker
 gains two layouts, Rays and Arc; Studio's Components presets double to ten,
@@ -15,16 +79,6 @@ you open; apps that draw their own controls, such as skwir, now wear your
 colors, light or dark, and follow every change; and more of Studio's pages
 are now built-in plugins, on by default, that you can switch off in
 Studio → Plugins without losing a setting.
-Searching Files, File manager or Folders in the launcher finds skwir, in
-your language too. Every Look's slower animations now settle in about a
-third of a second.
-The resource check no longer passes on a reading it could not take.
-A burst of notifications always ends on the newest one.
-Searching in the launcher takes less work.
-Mandara wakes the processor less often while idle.
-The desktop shows up sooner after you log in.
-The media controls keep up when a player freezes.
-Setup works with more Hyprland configs.
 
 ### New
 
@@ -304,29 +358,9 @@ Setup works with more Hyprland configs.
   gather under "Other" instead of going missing. Prefer to keep Alt+Tab
   as it is? Bind a key to `mandara msg switcher open --grouped` for the
   grouped view on its own. (#377)
-- **Files finds skwir.** With the skwir file manager installed, typing
-  *Files*, *File manager* or *Folders* in the launcher ranks it alongside
-  apps with that exact name (one you open more often can still come
-  first), in every launcher look, in English and in the language you use
-  Mandara in, even where skwir's own entry isn't translated. An open
-  launcher picks up your language's words as soon as its translations
-  finish downloading. Keep another file manager? Switch it off with
-  *Find apps by everyday words* in Studio → Launcher → Search & results,
-  or `mandara msg launcher synonyms off`; skwir then answers only to its
-  own name, keywords and desktop id (`org.skwir.skwir`). Studio → Applications → Defaults offers skwir
-  for folders like any other file manager, and nothing changes when it
-  isn't installed. (#373)
 
 ### Improved
 
-- **Brisker animations in every Look.** The Default, Smooth, Bouncy, Corniche
-  tide, Felucca drift, Mercury and Raindrop motion presets, and the Looks that
-  use them, now settle in about 0.3 s instead of up to half a second, with the
-  same feel: Smooth still never bounces, Bouncy and Raindrop still swing past
-  and back, and Felucca stays the gentlest. The Swell, Drift, Liquid, Drop and
-  Snap window animations and the dock's minimize answer are quicker too. If
-  you were on one of those presets, it moves to the new pace by itself, once;
-  your own tuning, and the spring in your own Looks, stays as it is.
 - **A smaller Mandara, with the AI agent as an optional companion.** The
   on-device AI Shell Agent now runs in its own program, `mandara-agent`,
   installed beside Mandara only when you want it: open Studio → AI Shell
@@ -525,13 +559,6 @@ Setup works with more Hyprland configs.
   once it has drawn your avatar presets. Studio also hands memory freed
   after you leave a page back to the system on the shell's schedule, so
   GPUI Universe leaves about 1 MiB behind instead of about 4. (#323)
-- **Quicker launcher search.** Ranking the results no longer repeats the
-  same work for every comparison, which helps with many apps installed.
-- **Fewer wakeups while idle.** Watching Caps Lock, Num Lock and the
-  keyboard backlight for the on-screen displays wakes the processor far
-  less often.
-- **Quicker first start after boot.** Mandara reads the installed fonts in
-  parallel, so with many fonts the wallpaper and the bar appear sooner.
 
 ### Fixed
 
@@ -618,17 +645,6 @@ Setup works with more Hyprland configs.
   one is offered, and name the format when a compositor offers one Mandara
   can't read. Thanks to @kayshan1 for the diagnosis and the fix it was
   built on. (#368)
-- **The newest notification shows in a burst.** When many changed at once
-  while the desktop was busy, the last change could stay hidden until the
-  next notification.
-- **One frozen media player no longer stops the others.** A player that
-  doesn't answer, or that sends a flood of changes at once, could leave
-  the media controls stuck on an old track. A silent player is now left out
-  for a while, and album art that failed to load is tried again.
-- **`mandara setup` on a Hyprland config split into files.** Files loaded
-  with `require("./config.d/binds")` are found as Hyprland finds them, with
-  or without `.lua` or as a folder's `init.lua`, shortcuts included. One
-  that can't be found is skipped with a warning instead of stopping setup.
 
 ### Under the hood
 
@@ -654,9 +670,6 @@ Setup works with more Hyprland configs.
   that fails halfway puts the previous files back, and fails the release
   if it can't. Tests check templates on fixtures of their own, so a
   refreshed snapshot never fails the release's tests. (#337)
-- **Stricter `cargo xtask resource-check`.** A value it can't read, or a
-  shell that exits while it is measured, now fails the check, and it prints
-  the idle wakeups per second.
 
 ## 0.55.0 — 2026-12-18
 
