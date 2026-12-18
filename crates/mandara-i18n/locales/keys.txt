@@ -273,6 +273,7 @@ A reader for RSS, Atom and JSON feeds: one timeline, folders, saved articles, se
 A ring of icons around the pointer, or the classic list
 A round knob on the end of the fill that stretches into a pill while you hold it
 A rounded field with an accent edge while you type
+A rounded slab floating clear of every edge, its items on fine outlined chips
 A rounded surface around its children
 A rounded track with the fill over it
 A rounded-rectangle track and knob, crisp square check boxes
@@ -650,6 +651,7 @@ An install that was stopped halfway was undone first, which changed {path}; run 
 An install that was stopped halfway was undone, so Mandara and its companions match again: {paths}
 An interactive card — its own settings are with the cards.
 An island per group
+An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and slow, drifting motion.
 An outline that thickens while focused, with the hint floating into it
 An outlined track whose small thumb grows and shows a check when on
 An update is already running
@@ -1227,6 +1229,7 @@ Can't reach systemd
 Can't read {path}: {error}
 Can't read {reference}: try `bukhari 1` or `muslim 2699a`
 Can't stop now
+Can't use {name} as the wallpaper
 Cancel
 Cancel Mandara's active storage operation or review
 Cancel an install job (rootless installs roll back)
@@ -1448,6 +1451,7 @@ Choose an operation for this filesystem. Each action is reviewed before administ
 Choose another…
 Choose at most 32 source folders, using absolute paths.
 Choose displays
+Choose it again to make it your wallpaper.
 Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
 Choose matching login and lock designs in Studio.
 Choose one ayah to copy as an image
@@ -1730,6 +1734,10 @@ Control external monitors
 Control the focus timer
 Controller
 Conversations with Maya Angelou
+Converting this video to AV1 for your wallpaper. It plays once it's ready; your current wallpaper stays until then.
+Converting {name} for your wallpaper
+Converting {name}…
+Converting {name}… {percent}%
 Cookie
 Cooler, quieter, longer
 Copied
@@ -3700,6 +3708,7 @@ Install apps by dropping AppImages, Flatpaks, archives or packages on the dock o
 Install apps from files (AppImage, Flatpak, .tar.gz/.zip, .deb/.rpm/…): shows the confirmation on screen unless --yes; --dry-run prints the plan
 Install app…
 Install cursor themes from an archive or folder, or from an https:// link (no checksum exists for those: pass --unverified)
+Install ffmpeg (with SVT-AV1 or libaom) and Mandara converts it for you, or convert it yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm
 Install from link
 Install gnome-keyring or KeePassXC (Secret Service) · {error}
 Install icon themes from an archive or folder, or from an https:// link (no checksum exists for those: pass --unverified)
@@ -3814,6 +3823,7 @@ It can talk to other apps and services directly
 It can use your SSH or GPG keys
 It can't be stopped now: packages are being installed
 It comes from your daily collections once one is downloaded
+It couldn't apply {settings}, so it keeps their current values for now. Studio saved them to your settings file, which the shell reads again when it restarts.
 It crashes or runs past its time budget: {error}
 It draws the wallpaper's subject over the desktop clock; switch the depth effect off in Studio → Wallpaper instead
 It fails to start: {error}
@@ -3831,6 +3841,7 @@ It lost its connection to the compositor ({error}). Turn night light off and on 
 It moves only while the desktop shows, a few frames a second.
 It never
 It opens apps and runs Mandara's commands, including the one that turns plugins back on
+It plays as your wallpaper now.
 It plays: {details}
 It poses as Mandara's built-in {plugin} plugin
 It reads Linux's socket tables in /proc/net, which FreeBSD doesn't have; sockstat(1) lists FreeBSD's
@@ -4244,6 +4255,7 @@ Load a tray item's menu and print its entries with ids
 Load it now with `sudo modprobe i2c-dev`, and at every boot with `echo i2c-dev | sudo tee /etc/modules-load.d/i2c-dev.conf`.
 Load more
 Load pictures
+Load pictures from any public website (those sites see which pictures it asks for)
 Load settings from an exported file (the current ones are backed up first)
 Load snapshots with administrator approval
 Load the site's icon
@@ -4465,6 +4477,8 @@ Mandara asks for Wi-Fi, VPN and mobile passwords NetworkManager needs (restart t
 Mandara asks for your administrator password, backs up greetd's PAM file and changes only its own marked lines.
 Mandara asks for your keyring password when an app needs a saved secret (gnome-keyring / Secret Service). Skipped while another prompter, such as GNOME Shell, is running
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
+Mandara can't play {name}: {reason}
+Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.
 Mandara can't set this on Sway
 Mandara can't set window animations on this compositor yet
 Mandara can't tell which bootloader starts this machine ({why}), so the menu can't be changed safely. The splash still can.
@@ -4488,6 +4502,7 @@ Mandara looks for plugins in these folders, in this order. Each plugin is a sub-
 Mandara makes no network requests of its own: weather, lyrics, album art, Wallhaven, the plugin marketplace, public IP, update news and downloads stay off
 Mandara manages users through AccountsService (accounts-daemon): {error}
 Mandara paints the desktop background (replaces swww / awww / swaybg)
+Mandara plays AV1 video, so it converts this clip once with ffmpeg. Your wallpaper stays until it's ready.
 Mandara plugins
 Mandara plugins are Rust crates compiled to sandboxed WebAssembly components. Everything below is read from this system and this build of Mandara.
 Mandara presets
@@ -4740,6 +4755,7 @@ Monocle
 Monospace
 Monospace font
 Monospace labels, crisp frames and phosphor-green accents.
+Montaza Pier
 Montaza Twilight
 Montaza twilight
 Month
@@ -5288,7 +5304,7 @@ No verse or hadith {reference} in Jannah
 No visible volumes
 No volume matching "{query}"
 No wallpaper yet
-No wallpapers in {folder} yet: add images or AV1 videos (.webm, .mkv, .ivf), or pick another folder.
+No wallpapers in {folder} yet: add images or videos (AV1 .webm, .mkv and .ivf play directly; .mp4 and .mov are converted with ffmpeg), or pick another folder.
 No wallpapers to show
 No widgets match “{query}”
 No widgets yet.
@@ -6045,6 +6061,7 @@ Plugin format
 Plugin guide
 Plugin permissions changed. Try again.
 Plugin releases changed. Check for updates again.
+Plugin settings requests as JSON
 Plugin settings: {name}
 Plugin widget
 Plugins
@@ -6334,6 +6351,7 @@ Read Claude Code's logs
 Read a selected Btrfs mount with administrator approval
 Read a setting by JSON pointer (whole config when omitted)
 Read an installed app's native sandbox grants
+Read and change {setting}
 Read files inside folders you choose for it
 Read it, build it, fork it
 Read local snapshots
@@ -6817,6 +6835,7 @@ Run an event's hooks now with MANDARA_TEST=1 and report the results
 Run any script that comes with a theme
 Run anything after some idle time, and something else when you're back. Commands run directly, without a shell — write sh -c '…' for pipes.
 Run anything that comes with a theme
+Run approved plugin settings requests from Studio
 Run checks
 Run event hooks
 Run git fetch in one repository (by folder name or path) and return its new state
@@ -7209,6 +7228,7 @@ Setting types
 Settings
 Settings and data this app may have left in your home folder. Only what you tick moves to the Trash; nothing is deleted, and the app's removal doesn't depend on it.
 Settings in Studio
+Settings permissions reach appearance only: never apps, commands, files, web addresses, plugins, shortcuts or security settings. Changing one needs a click in the plugin.
 Settings:        mandara studio
 Settings: {title}
 Setup
@@ -8230,6 +8250,7 @@ The compositor's shortcut checker could not run. No files were changed.
 The connection icon, or a chip with the network's name and / or its Wi-Fi signal
 The connection to the station dropped
 The contract (WIT)
+The conversion was cancelled
 The corner family of cards in panels, the sidebar and Studio; Corner roundness still sets their size
 The corner family of cards; Corner roundness still sets their size
 The cover as a screen of dots
@@ -8365,7 +8386,11 @@ The local agent could not compile this command
 The location you add here is public and allows weather requests on this screen. Studio previews do not contact the weather service.
 The lock screen did not confirm that the session is locked
 The lock screen's text
+The login screen is up to date
 The login screen isn't allowed to do this ({error}). See {doc}
+The login screen runs an older copy of Mandara
+The login screen wasn't updated
+The login screen wasn't updated: {reason}
 The main menu is see-through glass with solid cards on it
 The main menu opens from the bar only
 The managed compositor file has changed. Run Config doctor before editing shortcuts.
@@ -8471,6 +8496,7 @@ The running compositor could not be identified safely.
 The running job (progress, time), the last result and the schedule
 The running kernel was replaced
 The running or last system update: phase, progress, recent log lines and summary
+The running shell is older than Studio
 The sages were not ashamed to find themselves convinced; for they knew, being wise, that their knowledge was not infinite.
 The same as a grid of tiles
 The same message from the same app replaces the earlier one with a ×2 badge
@@ -9229,7 +9255,10 @@ Update
 Update all
 Update cancelled
 Update installed
+Update it from Login & Lock Screens → Login.
 Update it from Studio → Plugins.
+Update it so signing in and out stays smooth. Your password is asked once.
+Update login screen
 Update now
 Update template
 Update the system in Mandara, with progress and Mandara's password dialog (system, AUR and Flatpak, or one)
@@ -9243,6 +9272,7 @@ Updates install as small binary patches against the version you have, checked by
 Updates: Studio → About → Update now
 Updating Flatpak apps
 Updating Mandara…
+Updating the login screen…
 Updating…
 Upload
 Upload in the bar
@@ -9824,6 +9854,8 @@ Your devices, within reach
 Your distribution's colours and emblem on a dark, rounded menu
 Your dock's apps, or any apps and links, as tiles
 Your feeds
+Your ffmpeg can't read this clip's video: some systems' ffmpeg leaves out H.264 and HEVC. Install the full ffmpeg (on Fedora, RPM Fusion's: sudo dnf swap ffmpeg-free ffmpeg --allowerasing), or convert the clip elsewhere: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm
+Your ffmpeg has no AV1 encoder: install one with SVT-AV1 or libaom, or convert the clip yourself: ffmpeg -i clip.mp4 -c:v libsvtav1 -crf 34 -an clip.webm
 Your first favourite
 Your graphics card can't encode this with GPU Screen Recorder
 Your graphics card doesn't report this
@@ -10068,6 +10100,8 @@ expected a port between 1 and 65535
 expected a unit name
 fades out over the last {n} s
 failed
+ffmpeg could not convert it: {reason}
+ffmpeg wrote nothing
 folder name or path of the repository
 folder path, name or index
 folder to write into (made if missing)
@@ -10110,7 +10144,7 @@ icon name or image path
 id must be a number (see `clipboard list`)
 id must be a number (see `window list`)
 image file
-image, or AV1 video (.webm, .mkv, .ivf)
+image or video (AV1 plays directly; MP4, MOV and other codecs are converted once with ffmpeg)
 in Diogenes Laërtius
 in Plato's Cratylus
 in {span}
@@ -10616,6 +10650,7 @@ your default
 {count} s
 {count} selected
 {count} sessions
+{count} settings on the {page} page
 {count} shortcuts
 {count} staged
 {count} stars
@@ -10753,6 +10788,8 @@ your default
 {name} is back up
 {name} is down
 {name} is idle — start something to see it here
+{name} is ready
+{name} isn't AV1 video, so Mandara can't play it directly. {fix}
 {name} isn't installed — Install & use adds it (package {package})
 {name} now points to another repository ({page}). Mandara doesn't follow moved plugins; install it again from its new home if you trust it.
 {name} won't be able to sign in any more. This can't be undone.
@@ -10825,6 +10862,7 @@ your default
 {page} is back to its defaults — Undo is under Recent changes
 {path} (companion: {title})
 {path} already exists, so no command is added
+{path} can't be read
 {path} changed after it was checked (an update finished there), so it wasn't installed; run the install again
 {path} changed while its companions were updating
 {path} couldn't be put back ({error}); the file it replaced is kept at {kept}
@@ -10884,6 +10922,7 @@ your default
 {plugin} settings
 {plugin} was removed. Restore it in Studio → Plugins or with `mandara msg plugins restore {id}`
 {plugin} {version} is available
+{plugin} › {page}
 {plugin}: turn on in Plugins
 {prayer} in {minutes} min
 {prayer} in {span}
@@ -10902,7 +10941,7 @@ your default
 {running} of {count} running
 {running} running · {finished} finished
 {seconds}s timer
-{settings} fell back to their defaults. Your original file is kept as {file}.
+{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}.
 {setting} must be a number
 {size} MB
 {size} in {secs} s · first byte {ms} ms

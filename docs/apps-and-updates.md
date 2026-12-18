@@ -270,11 +270,12 @@ NixOS updates through its own configuration, so on NixOS the panel manages
 - **The login screen updates with `mandara update apply`.** If Mandara Login
   is already your login screen, that command re-invokes the just-installed
   binary to refresh the login copy (so root copies that image, with one
-  authorization prompt per version). Studio → About → **Update now** installs
-  the shell and language packs but does not refresh Mandara Login; run
-  `mandara update apply` (or `sudo mandara greeter use mandara --apply`) for
-  that. A per-version stamp claimed before elevation keeps a repeated apply
-  from prompting again while a refresh is in flight or done; a failed refresh
+  authorization prompt per version). Studio → About → **Update now** refreshes
+  it the same way; by hand, run
+  `sudo mandara greeter use mandara --apply --refresh-only`, which never
+  switches login managers or replaces the login compositor's config. A
+  per-version stamp claimed before elevation keeps a repeated apply from
+  prompting again while a refresh is in flight or done; a failed refresh
   clears the stamp so the next `mandara update apply` retries even when the
   shell is already up to date. A fresh install still sets it up through
   `mandara install`.

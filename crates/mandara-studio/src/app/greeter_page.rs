@@ -47,6 +47,7 @@ use super::StudioView;
 use super::choice::{ChoiceItem, GREETER_CHOICE, placed};
 use crate::tokens::*;
 
+mod login_copy;
 pub(super) mod look_thumb;
 mod manager;
 
@@ -185,6 +186,8 @@ pub struct GreeterPage {
     themes: Option<Rc<[(mandara_theme::catalog::ThemeDef, MandaraPalette)]>>,
     /// Login manager tab: detection, pending plan, running switch.
     manager: manager::ManagerState,
+    /// Whether the login screen runs an older copy of Mandara.
+    login_copy: login_copy::LoginCopy,
 }
 
 /// The page's tabs and controls, cached: preview frames re-render the page
@@ -282,7 +285,7 @@ pub(super) fn release(cx: &mut gpui::App) {
     }
     let busy = cx.try_global::<PageHandle>().is_some_and(|h| {
         let page = h.0.read(cx);
-        page.applying || page.dirty || page.manager.busy()
+        page.applying || page.dirty || page.manager.busy() || page.login_copy.busy()
     });
     if !busy && let Some(handle) = cx.try_global::<PageHandle>().map(|h| h.0.clone()) {
         // Its pictures leave the atlas too (called outside window updates).
@@ -320,6 +323,9 @@ impl GreeterPage {
         let controls = cx.new(|cx| GreeterControls::new(page, cx));
         // The active login manager (plain file reads, off the UI thread).
         manager::spawn_detection(cx);
+        // Whether the login screen runs an older copy (reads /etc and both
+        // binaries, off the UI thread).
+        login_copy::spawn_check(cx);
         Self {
             draft,
             preview,
@@ -340,6 +346,7 @@ impl GreeterPage {
             save_soon: None,
             themes: None,
             manager: manager::ManagerState::detecting(),
+            login_copy: login_copy::LoginCopy::remembered(),
         }
     }
 
@@ -1309,6 +1316,7 @@ impl Render for GreeterPage {
             }))
             .child(canvas(move |b, _, _| width.set(f32::from(b.size.width)), |_, _, _, _| {}).absolute().top_0().left_0().w_full().h(px(1.0)))
             .child(top)
+            .children(self.login_copy_row(&p, cx))
             .child(self.controls.clone().cached(StyleRefinement::default().w_full().flex_1().min_h(px(0.0))))
     }
 }

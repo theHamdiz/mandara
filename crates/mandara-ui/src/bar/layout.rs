@@ -1650,6 +1650,27 @@ mod tests {
     }
 
     #[test]
+    fn montaza_pier_floats_clear_of_every_edge_and_panels_pour_out_of_it() {
+        use mandara_config::bar_styles::BarStyle;
+        let m = styled(BarStyle::MontazaPier);
+        assert!(m.floating_frame, "the pier is the edge frame's floating form");
+        assert!(m.side_gap > mandara_config::defaults::BAR_SIDE_GAP_PX && m.edge_gap > 0.0);
+        let g = compute(&m, 1920.0, [300.0, 200.0, 260.0]);
+        assert_eq!(
+            g.backdrop,
+            rect(m.side_gap, m.edge_gap, 1920.0 - m.side_gap * 2.0, m.height),
+            "clear of the top edge and of both sides"
+        );
+        for chip in g.pills {
+            assert!(x_of(&chip) >= m.side_gap && x_of(&chip) + w_of(&chip) <= 1920.0 - m.side_gap);
+        }
+        assert_eq!(exclusive_zone(&m), m.edge_gap + m.height);
+        let d = dashboard_rect(&m, g.pills[2], size(px(420.0), px(520.0)), 1920.0, FREE);
+        assert_eq!(y_of(&d), m.edge_gap + m.height, "panels pour out of the slab");
+        assert!(x_of(&d) + w_of(&d) <= 1920.0 - m.side_gap);
+    }
+
+    #[test]
     fn center_zone_alignment() {
         let mut cfg = ShellConfig::default();
         let content = [300.0, 100.0, 400.0];
