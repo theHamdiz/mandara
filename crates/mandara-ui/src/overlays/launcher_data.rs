@@ -44,6 +44,18 @@ impl CatalogRequest {
             synonyms: config.launcher.app_synonyms,
         }
     }
+
+    /// Re-keys the request for `language`, the language translations use
+    /// now: a pack that loads after the launcher keyed its catalog (which
+    /// then fell back to English) brings its translated names and synonyms.
+    /// `true` when the key changed and the catalog needs reading again.
+    pub(super) fn follow_language(&mut self, language: mandara_i18n::Lang) -> bool {
+        if self.language == language {
+            return false;
+        }
+        self.language = language;
+        true
+    }
 }
 
 #[derive(Default)]
@@ -175,6 +187,28 @@ mod tests {
         let without = read(off);
         assert!(without.iter().all(|a| a.synonyms.is_empty()));
         assert_eq!(without.iter().find(|a| a.id == "org.skwir.skwir").unwrap().keywords, "files folders ", "its own keywords stay");
+    }
+
+    #[test]
+    fn a_language_pack_that_loads_later_rekeys_the_catalog() {
+        use mandara_i18n::Lang;
+        let root = tempfile::tempdir().unwrap();
+        let applications = root.path().join("applications");
+        std::fs::create_dir(&applications).unwrap();
+        std::fs::write(applications.join("org.skwir.skwir.desktop"), "[Desktop Entry]\nType=Application\nName=skwir\nExec=skwir %f\n").unwrap();
+        // Russian chosen, its pack not in yet: translations use English.
+        let mut key = mandara_i18n::with_language(Some(Lang::En), || CatalogRequest::new(&ShellConfig::default(), &[]));
+        let english = key.clone();
+        assert!(!key.follow_language(Lang::En), "the same language keeps the catalog");
+        assert!(key == english);
+        // The pack loads: a new key, so the launcher reads its apps again.
+        assert!(key.follow_language(Lang::Ru));
+        assert!(key != english, "the loaded language is part of the key");
+        assert!(!key.follow_language(Lang::Ru), "re-keyed once");
+        let read = |request: CatalogRequest| read_catalog_from(request, |language, theme| apps::discover_in_for(&[root.path().to_path_buf()], language, theme)).apps;
+        assert!(!read(english)[0].synonym_is("файлы"), "English only before the pack");
+        let skwir = &read(key)[0];
+        assert!(skwir.synonym_is("файлы") && skwir.synonym_is("files"), "{}", skwir.synonyms);
     }
 
     #[test]

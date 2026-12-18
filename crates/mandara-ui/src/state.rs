@@ -806,6 +806,15 @@ fn app_theme_key(palette: &mandara_theme::MandaraPalette, integrations: &mandara
     (palette.clone(), integrations.clone())
 }
 
+/// The language translations use ([`mandara_i18n::language`]) as language
+/// packs last left it: it changes when the chosen language's pack loads
+/// after it was chosen (until then lookups fall back to English). Views keyed
+/// by that language observe it to re-key; the launcher's app catalog does,
+/// for its translated names and synonyms. A `general.locale` edit reaches
+/// views through the config instead.
+pub(crate) struct InterfaceLanguage(mandara_i18n::Lang);
+impl gpui::Global for InterfaceLanguage {}
+
 /// Keeps the interface language in step with `general.locale` (shell and
 /// Studio). Views re-render on config changes, so text follows at once.
 ///
@@ -835,10 +844,19 @@ fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
     // The font fallback chain follows the language (Urdu's Nastaliq, the
     // CJK / Bengali / Devanagari / Telugu faces).
     crate::fonts::sync_fallbacks(&last_arabic, cx);
+    cx.set_global(InterfaceLanguage(mandara_i18n::language()));
     let packs = langpacks::subscribe();
     cx.spawn(async move |cx| {
         while packs.recv().await.is_ok() {
-            cx.update(|cx| cx.refresh_windows());
+            cx.update(|cx| {
+                // Nudges coalesce, so whichever arrives reads the language
+                // translations use now; observers hear only a real change.
+                let now = mandara_i18n::language();
+                if cx.try_global::<InterfaceLanguage>().is_none_or(|known| known.0 != now) {
+                    cx.set_global(InterfaceLanguage(now));
+                }
+                cx.refresh_windows();
+            });
         }
     })
     .detach();

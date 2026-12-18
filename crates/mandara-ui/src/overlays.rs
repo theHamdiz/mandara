@@ -2876,6 +2876,15 @@ impl LauncherView {
             }
         })
         .detach();
+        // The chosen language's pack loaded after this catalog was keyed
+        // (in English): read it again for the translated names and synonyms.
+        // The catalog observer above refilters once it arrives.
+        cx.observe_global::<crate::state::InterfaceLanguage>(|this, cx| {
+            if !this.released && this.catalog_key.follow_language(mandara_i18n::language()) {
+                AppCatalog::refresh_for_view(cx, this.catalog_key.clone(), launcher_data::read_catalog);
+            }
+        })
+        .detach();
         // Removed without its last frame (a crash of the close animation,
         // an output unplugged): still free the icons it decoded.
         cx.on_release(|this: &mut Self, cx| this.forget_decoded(cx))

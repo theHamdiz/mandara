@@ -49,13 +49,15 @@ launcher finds skwir, in your language too.
   and style too. Classic stays the default, so nothing changes until you
   pick one. (#326)
 - **Files finds skwir.** With the skwir file manager installed, typing
-  *Files*, *File manager* or *Folders* in the launcher ranks it like an
-  app with that name, so it comes up first, in every launcher look, in
-  English and in the language you use Mandara in, even where skwir's own
-  entry isn't translated. Keep another file manager? Switch it off with
+  *Files*, *File manager* or *Folders* in the launcher ranks it alongside
+  apps with that exact name (one you open more often can still come
+  first), in every launcher look, in English and in the language you use
+  Mandara in, even where skwir's own entry isn't translated. An open
+  launcher picks up your language's words as soon as its translations
+  finish downloading. Keep another file manager? Switch it off with
   *Find apps by everyday words* in Studio → Launcher → Search & results,
   or `mandara msg launcher synonyms off`; skwir then answers only to its
-  own name and keywords. Studio → Applications → Defaults offers skwir
+  own name, keywords and desktop id (`org.skwir.skwir`). Studio → Applications → Defaults offers skwir
   for folders like any other file manager, and nothing changes when it
   isn't installed. (#373)
 

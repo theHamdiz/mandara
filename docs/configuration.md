@@ -1565,15 +1565,18 @@ app_synonyms = true          # Mandara's everyday words for some apps (Files fin
 Some apps answer to everyday words Mandara gives them, in English and in
 the language you use Mandara in, next to their own name and desktop-entry
 keywords. Today that is skwir (`org.skwir.skwir`, Mandara's Files app):
-*Files*, *File manager* and *Folders* find it, and a whole word ranks it
-like an app with that name, in every launcher look. The words come from Mandara's
-translations, so they work even where skwir's own entry isn't translated.
-Nothing is added for apps that aren't installed.
+*Files*, *File manager* and *Folders* find it, and typing a whole one of
+them (`files`, `file manager`, `folders`, not just `file`) ranks it like an
+app with that exact name, in every launcher look. The words come from
+Mandara's translations, so they work even where skwir's own entry isn't
+translated, and an open launcher picks up your language's words once its
+translations finish downloading. Nothing is added for apps that aren't
+installed.
 
 With `app_synonyms = false` (Studio → Launcher → Search & results → *Find
 apps by everyday words*, or `mandara msg launcher synonyms off`), apps match
-only their own names and keywords; skwir still answers to `skwir` and to
-the keywords its desktop entry lists. The launcher's app list refreshes as
+only their own names, keywords and desktop ids; skwir still answers to
+`skwir`, to the keywords its desktop entry lists and to `org.skwir.skwir`. The launcher's app list refreshes as
 soon as the setting changes.
 
 ## Sidebar tabs
