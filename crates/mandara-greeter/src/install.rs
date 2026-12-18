@@ -244,6 +244,8 @@ pub struct InstallPlan {
     pub commands: Vec<Vec<String>>,
     /// `undo[i]` reverses `commands[i]` (worked out before they run).
     pub undo: Vec<Vec<String>>,
+    /// greetd's console drop-in ([`crate::console_unit`]).
+    pub console: Option<crate::console_unit::Change>,
     pub warnings: Vec<String>,
 }
 
@@ -282,7 +284,8 @@ impl InstallPlan {
         {
             warnings.push(format!("display-manager.service points to `{dm}`, which isn't a display manager this installer knows; check before applying."));
         }
-        InstallPlan { kiosk, exe, greeter_user: user, existing, new_config, current_dm, commands, undo, warnings }
+        let console = crate::console_unit::plan(&root, true);
+        InstallPlan { kiosk, exe, greeter_user: user, existing, new_config, current_dm, commands, undo, console, warnings }
     }
 
     pub fn describe(&self) -> String {
@@ -296,6 +299,10 @@ impl InstallPlan {
         let mut n = 6;
         if let Some((path, _)) = self.kiosk.config_file() {
             let _ = writeln!(s, "  {n}. Write {path} ({} as the greeter's compositor)", self.kiosk.program());
+            n += 1;
+        }
+        if self.console.is_some() {
+            let _ = writeln!(s, "  {n}. Write {} (greetd's console stays empty, without a cursor, in the login screen's colour)", crate::console_unit::DROPIN);
             n += 1;
         }
         match &self.existing {
@@ -393,6 +400,10 @@ impl InstallPlan {
         }
         write_tracked(&config, &self.new_config, written)?;
         println!("✓ wrote {GREETD_CONFIG}");
+        if let Some(text) = self.console.as_ref().and_then(|c| c.contents.as_deref()) {
+            write_tracked(&under(root, crate::console_unit::DROPIN), text, written)?;
+            println!("✓ wrote {}", crate::console_unit::DROPIN);
+        }
         // Services.
         if self.commands.is_empty() {
             println!("\ngreetd is already enabled; Mandara Login appears at the next greetd start (reboot).");
@@ -665,6 +676,8 @@ fn run_switch(commands: &[Vec<String>], undo: &[Vec<String>], runner: &mut dyn R
 pub struct UninstallPlan {
     pub backup: Option<PathBuf>,
     pub ours: bool,
+    /// greetd's console drop-in, when Mandara's is there.
+    pub console: Option<crate::console_unit::Change>,
     pub previous_dm: Option<String>,
     pub commands: Vec<Vec<String>>,
     /// `undo[i]` reverses `commands[i]`.
@@ -687,7 +700,8 @@ impl UninstallPlan {
                 undo.push(undo_command(&root, verb, unit));
             }
         }
-        UninstallPlan { backup, ours, previous_dm, commands, undo }
+        let console = crate::console_unit::plan(&SysRoot::system(), false);
+        UninstallPlan { backup, ours, previous_dm, commands, undo, console }
     }
 
     pub fn describe(&self) -> String {
@@ -704,6 +718,9 @@ impl UninstallPlan {
             }
         }
         let _ = writeln!(s, "  2. Remove {INSTALLED_EXE}, {NIRI_GREETER_KDL}, {HYPRLAND_GREETER_CONF}, {HYPRLAND_GREETER_LUA} and the language packs in {SYSTEM_LOCALES}/mandara/locales");
+        if self.console.is_some() {
+            let _ = writeln!(s, "     and greetd's console drop-in {}", crate::console_unit::DROPIN);
+        }
         let _ = writeln!(s, "     (kept: {}, /usr/share/mandara/login, {STATE_DIR})", crate::config::SYSTEM_CONFIG);
         match &self.previous_dm {
             Some(dm) => {
@@ -723,24 +740,40 @@ impl UninstallPlan {
         if !is_root() {
             return Err("not running as root: re-run with sudo to uninstall (nothing was changed)".into());
         }
+        self.perform(&SysRoot::system(), apply, &mut SystemRunner)
+    }
+
+    /// [`Self::execute`] under `root` (tests use fixture roots). The
+    /// previous display manager comes back even when greetd's console
+    /// drop-in can't be removed: that is reported at the end instead.
+    pub(crate) fn perform(&self, root: &SysRoot, apply: bool, runner: &mut dyn Runner) -> Result<(), String> {
+        let config = root.path(GREETD_CONFIG);
         if let Some(b) = &self.backup {
-            std::fs::rename(b, GREETD_CONFIG).map_err(|e| format!("restoring {}: {e}", b.display()))?;
+            std::fs::rename(b, &config).map_err(|e| format!("restoring {}: {e}", b.display()))?;
             println!("✓ restored {GREETD_CONFIG}");
         } else if self.ours {
-            std::fs::remove_file(GREETD_CONFIG).map_err(|e| format!("{GREETD_CONFIG}: {e}"))?;
+            std::fs::remove_file(&config).map_err(|e| format!("{GREETD_CONFIG}: {e}"))?;
             println!("✓ removed {GREETD_CONFIG}");
         }
         for f in [INSTALLED_EXE, NIRI_GREETER_KDL, HYPRLAND_GREETER_CONF, HYPRLAND_GREETER_LUA] {
-            if std::fs::remove_file(f).is_ok() {
+            if std::fs::remove_file(root.path(f)).is_ok() {
                 println!("✓ removed {f}");
             }
         }
-        let locales = Path::new(SYSTEM_LOCALES).join(mandara_i18n::packs::DIR);
+        let console_failed = match self.console.as_ref().map(|change| crate::console_unit::apply(root, change)) {
+            Some(Ok(line)) => {
+                println!("✓ {line}");
+                None
+            }
+            Some(Err(e)) => Some(e),
+            None => None,
+        };
+        let locales = root.path(SYSTEM_LOCALES).join(mandara_i18n::packs::DIR);
         if std::fs::remove_dir_all(&locales).is_ok() {
             println!("✓ removed {}", locales.display());
         }
         if apply && !self.commands.is_empty() {
-            run_switch(&self.commands, &self.undo, &mut SystemRunner)?;
+            run_switch(&self.commands, &self.undo, runner)?;
             println!("\nDone; {} returns at the next boot.", self.previous_dm.as_deref().unwrap_or("your display manager"));
         } else if !self.commands.is_empty() {
             println!("\nTo switch back at the next boot run:");
@@ -748,7 +781,11 @@ impl UninstallPlan {
                 println!("    sudo {}", c.join(" "));
             }
         }
-        Ok(())
+        match console_failed {
+            // Harmless where it stays: its `-` prefix never stops greetd.
+            Some(e) => Err(format!("everything else was done, but greetd's console drop-in is still there ({e}); remove {} yourself", crate::console_unit::DROPIN)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -788,6 +825,22 @@ mod tests {
         assert_eq!(t["default_session"]["command"].as_str(), Some(Kiosk::Cage.command().as_str()));
         assert_eq!(t["default_session"]["user"].as_str(), Some("greeter"));
         assert_eq!(t["initial_session"]["command"].as_str(), Some("sway"));
+    }
+
+    /// All three login compositors start through the handoff, and the
+    /// command greetd ran before it existed (the one an update replaces)
+    /// counts as outdated, so updates migrate it.
+    #[test]
+    fn every_login_compositor_starts_through_the_handoff() {
+        let handoff = format!("{INSTALLED_EXE} greeter handoff -- ");
+        for kiosk in [Kiosk::Cage, Kiosk::Niri, Kiosk::Hyprland] {
+            let command = kiosk.command();
+            assert!(command.starts_with(&handoff), "{command}");
+            assert!(!kiosk.outdated_command(&command), "{command}");
+            assert!(kiosk.outdated_command(command.strip_prefix(&handoff).unwrap()), "{command} without the handoff");
+            assert_eq!(Kiosk::in_command(&command), Some(kiosk));
+        }
+        assert!(Kiosk::Cage.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")), "the October command");
     }
 
     #[test]
@@ -930,6 +983,7 @@ mod tests {
             current_dm: Some("sddm".into()),
             commands: vec![cmd("disable", "sddm.service"), cmd("enable", "greetd.service")],
             undo: vec![cmd("enable", "sddm.service"), cmd("disable", "greetd.service")],
+            console: Some(crate::console_unit::Change { contents: Some(crate::console_unit::contents()), previous: None }),
             warnings: Vec::new(),
         }
     }
@@ -953,6 +1007,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&config).unwrap(), original, "the greetd config is back");
         assert!(!under(root, &format!("{GREETD_CONFIG}.{BACKUP_SUFFIX}")).exists(), "the backup this run made is gone");
         assert!(!under(root, NIRI_GREETER_KDL).exists(), "the kiosk file this run made is gone");
+        assert!(!under(root, crate::console_unit::DROPIN).exists(), "the console drop-in this run made is gone");
     }
 
     #[test]
@@ -965,9 +1020,33 @@ mod tests {
         assert_eq!(runner.ran, ["systemctl disable sddm.service", "systemctl enable greetd.service"]);
         assert_eq!(std::fs::read_to_string(under(root, GREETD_CONFIG)).unwrap(), plan.new_config);
         assert!(under(root, NIRI_GREETER_KDL).is_file());
+        assert_eq!(std::fs::read_to_string(under(root, crate::console_unit::DROPIN)).unwrap(), crate::console_unit::contents(), "greetd blanks its console");
         assert_eq!(read_previous_dm(root).as_deref(), Some("sddm"));
         assert!(previous_dm_path(root).starts_with(under(root, BACKUP_DIR)), "recorded where only root writes");
         assert!(!under(root, STATE_DIR).join(PREVIOUS_DM_FILE).exists(), "not in the greeter-owned folder");
+    }
+
+    /// A drop-in that can't be removed never keeps the previous display
+    /// manager from coming back; it is reported after.
+    #[test]
+    fn uninstall_restores_the_old_manager_even_when_the_drop_in_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = SysRoot::at(dir.path());
+        // A non-empty folder where the drop-in is: removing it fails.
+        std::fs::create_dir_all(root.path(crate::console_unit::DROPIN).join("stuck")).unwrap();
+        let commands = vec![vec!["systemctl".to_string(), "disable".into(), "greetd.service".into()], vec!["systemctl".to_string(), "enable".into(), "sddm.service".into()]];
+        let plan = UninstallPlan {
+            backup: None,
+            ours: false,
+            console: Some(crate::console_unit::Change { contents: None, previous: Some(crate::console_unit::contents()) }),
+            previous_dm: Some("sddm".into()),
+            undo: commands.iter().rev().cloned().collect(),
+            commands,
+        };
+        let mut runner = ScriptedRunner { ran: Vec::new(), fail_on: None };
+        let err = plan.perform(&root, true, &mut runner).unwrap_err();
+        assert_eq!(runner.ran, ["systemctl disable greetd.service", "systemctl enable sddm.service"], "the old manager is back");
+        assert!(err.contains("everything else was done") && err.contains(crate::console_unit::DROPIN), "{err}");
     }
 
     #[test]

@@ -121,9 +121,11 @@ and tick off tasks where they sit.
 4. **Colours that belong together.** Hand-tuned themes or a palette from your
    wallpaper, optionally shared with Ghostty, GTK 3/4, Qt 5/6, Kvantum, Zed,
    kitty, foot, Alacritty, btop, Cava, tmux, Zellij, Spicetify, Helium,
-   Celluloid and Rufin. Light and dark follow your desktop's color-scheme
-   preference both ways. [App setup](docs/app-themes.md)
-5. **Room for your own style.** 19 bar presets, six bar layouts on any edge,
+   Celluloid and Rufin, and with apps such as skwir that read
+   [desktop colors](docs/app-themes.md#desktop-colors-for-every-app). Light
+   and dark follow your desktop's color-scheme preference both ways.
+   [App setup](docs/app-themes.md)
+5. **Room for your own style.** 20 bar presets, six bar layouts on any edge,
    one-click Looks, per-monitor widgets and a [boot look](docs/boot-look.md)
    for GRUB, Limine, rEFInd and Plymouth.
 6. **Made to extend.** 95 built-in plugins, your own in sandboxed WebAssembly,
@@ -162,7 +164,7 @@ and tick off tasks where they sit.
     <img src="docs/screenshots/looks-light.webp" alt="The six Looks, each on a wallpaper of its own: Corniche Dusk (glass pills and a headline clock over a rose sunset), Pharos Ink (a hairline bar over ink contours), Montaza Crimson (an Arabic clock over a red and amber glow), Qaitbay Forest (a giant stacked clock over green hills), Anfushi Wave (a glowing wave over layered sea) and Night Frame (a side bar framing the northern lights), in dark mode or light mode to match your page" width="100%"/>
   </picture>
   <br/>
-  <sub>Looks, one click each: the bar, widgets, colours and fonts change together. Nineteen ship (one on every bar style, a Windows 11-style and a macOS-style desktop, a cel-shaded comic one); change one and it is kept as a look of your own, to export and share.</sub>
+  <sub>Looks, one click each: the bar, widgets, colours and fonts change together. Twenty ship (one on every bar style, a Windows 11-style and a macOS-style desktop, a cel-shaded comic one); change one and it is kept as a look of your own, to export and share.</sub>
 </p>
 
 <table>
@@ -234,6 +236,11 @@ Solus**. Pass installer options after the final `sh`, for example
 `--compositor kwin --no-greeter`. If PATH changes, open a new terminal;
 Studio is always in your application menu.
 
+The installer also sets up [skwir](https://github.com/skwir-org/skwir) as
+your Files app, verified against its release checksums, and Studio → About
+keeps it up to date with Mandara. Skip it with `--no-skwir`, or switch it
+off later. [Files app](docs/install.md#files-app-skwir).
+
 **Image-based systems** — Bazzite, Silverblue, Kinoite, Bluefin, Aurora,
 Aeon, Kalpa and Vanilla OS — use the same command. Mandara goes in your home
 folder; missing system packages use one approved `rpm-ostree`,
@@ -292,10 +299,18 @@ Thank you!
 
 ## Local shell commands
 
-Enable **Studio → AI Shell Agent**, download its models, then type
-`!dark mode` in any launcher look. Review the command and press Enter.
+Open **Studio → AI Shell Agent**, turn on **Enable natural language shell
+control** (it is off until you do), install its companion (`mandara-agent`,
+a separate download that keeps the main binary small) and its models, then
+type `!dark mode` in any launcher look. Review the command and press Enter.
 Inference runs offline on your CPU; its worker exits when finished or closed.
-[Setup and model sizes](docs/command-agent.md).
+[Setup and model sizes](docs/command-agent.md) ·
+[Companions](docs/command-agent.md#companions). The wallpaper generator
+(`mandara-wallgen`) and Boot look (`mandara-boot-look`) are companions too,
+installed from their Studio pages. Updating from 0.55 or earlier, where
+they were built in, Mandara installs the ones the features you use need
+when the new version first starts
+([details](docs/install.md#updating-from-055-or-earlier)).
 
 ## License
 

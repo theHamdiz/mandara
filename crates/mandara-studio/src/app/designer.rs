@@ -530,6 +530,14 @@ const PRESETS: &[Preset] = &[
         BarPosition::Bottom,
         48.0,
     ),
+    styled(
+        tk("Montaza Pier"),
+        tk("A rounded slab floating clear of every edge, its items on fine outlined chips"),
+        BarStyle::MontazaPier,
+        BarLayout::MinimalEdge,
+        BarPosition::Top,
+        40.0,
+    ),
 ];
 
 /// The bar preset's name for a style (translation key), for notes that
@@ -1734,7 +1742,7 @@ mod tests {
         );
         assert_ne!(monitor.4, classic.4, "a different shape language");
         let names: Vec<&str> = PRESETS.iter().map(|p| p.name).collect();
-        for name in ["Stanley Bridge", "Pharos Beam", "Raml Tram"] {
+        for name in ["Stanley Bridge", "Pharos Beam", "Raml Tram", "Montaza Pier"] {
             assert!(names.contains(&name), "{name} has a card");
         }
     }

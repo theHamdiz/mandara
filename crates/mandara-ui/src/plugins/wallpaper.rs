@@ -65,34 +65,52 @@ pub fn register(r: &mut PluginRegistry) {
         CommandSpec::new("wallpaper current", mandara_i18n::tk("The wallpaper Mandara is drawing"), |_, cx| {
             let w = &config(cx).read(cx).get().wallpaper;
             let video = w.path.as_deref().is_some_and(mandara_media::is_video);
-            Ok(json!({ "path": w.path, "video": video, "drawing": w.enabled, "match_colors": w.match_colors }))
+            Ok(json!({ "path": w.path, "video": video, "drawing": w.enabled, "match_colors": w.match_colors, "converting": crate::wallpaper_convert::status_json(cx) }))
         }),
     );
     r.command(
         ID,
-        CommandSpec::new("wallpaper set", mandara_i18n::tk("Set the wallpaper from an image or video path"), |a, cx| {
+        CommandSpec::new_output("wallpaper set", mandara_i18n::tk("Set the wallpaper from an image or video path"), |a, cx| {
             let path = mandara_config::paths::expand_tilde(&a.rest(0));
             if !path.is_file() {
-                return Err(format!("no such image: {}", path.display()));
+                return Err(format!("no such file: {}", path.display()));
             }
-            apply(path.clone(), cx);
-            Ok(json!({ "path": path }))
+            // A video the player can't read is converted first (the
+            // current wallpaper stays meanwhile), or refused with why.
+            let (tx, rx) = async_channel::bounded(1);
+            crate::wallpaper_convert::request(path, cx, move |result, _| {
+                let _ = tx.try_send(result.map(|v| v.to_string()));
+            });
+            Ok(Output::Pending(rx))
         })
-        .arg(ArgSpec::required("path", ArgKind::String, mandara_i18n::tk("image, or AV1 video (.webm, .mkv, .ivf)")))
+        .arg(ArgSpec::required("path", ArgKind::String, mandara_i18n::tk("image or video (AV1 plays directly; MP4, MOV and other codecs are converted once with ffmpeg)")))
         .example("wallpaper set ~/Pictures/Wallpapers/dunes.jpg")
         .example("wallpaper set ~/Pictures/Wallpapers/tide.webm"),
     );
     r.command(
         ID,
-        CommandSpec::new("wallpaper random", mandara_i18n::tk("Pick a random image or video from the wallpaper folder"), |_, cx| {
-            let all = list(&directory(cx));
-            if all.is_empty() {
-                return Err(format!("no images in {}", directory(cx).display()));
-            }
+        CommandSpec::new_output("wallpaper random", mandara_i18n::tk("Pick a random image or video from the wallpaper folder"), |_, cx| {
+            let dir = directory(cx);
             let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as usize).unwrap_or(0);
-            let path = all[n % all.len()].clone();
-            apply(path.clone(), cx);
-            Ok(json!({ "path": path }))
+            // Off the UI thread: videos still to convert are skipped, so
+            // the pick always shows.
+            let task = cx.background_executor().spawn(async move {
+                let all: Vec<_> = list(&dir).into_iter().filter(|p| crate::wallpaper_convert::shows_now(p)).collect();
+                if all.is_empty() { Err(format!("no images in {}", dir.display())) } else { Ok(all[n % all.len()].clone()) }
+            });
+            let (tx, rx) = async_channel::bounded(1);
+            cx.spawn(async move |cx| {
+                let picked = task.await;
+                cx.update(|cx| {
+                    let reply = picked.map(|path| {
+                        apply(path.clone(), cx);
+                        json!({ "path": path }).to_string()
+                    });
+                    let _ = tx.try_send(reply);
+                });
+            })
+            .detach();
+            Ok(Output::Pending(rx))
         }),
     );
     r.command(

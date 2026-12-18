@@ -128,6 +128,8 @@ fn path_deps(manifest: &Path) -> Vec<String> {
 
 /// Folder of standalone tools (outside the workspace) that are components.
 const TOOLS_DIR: &str = "tools";
+/// The shell's own package, whose version is Mandara's.
+const SHELL_PACKAGE: &str = "mandara-app";
 
 /// Every component in the workspace at `root`, sorted by name.
 pub fn discover(root: &Path) -> Vec<Component> {
@@ -148,6 +150,13 @@ pub fn discover(root: &Path) -> Vec<Component> {
             Kind::Library
         };
         out.push(Component { version: manifest_version(&manifest, &wv), deps: path_deps(&manifest), name, kind, manifests: vec![dir.join("Cargo.toml")], dir });
+    }
+    // Companions ship with the shell at its version: a change to one is a
+    // change to the shell, so its content hash and bump cover them.
+    if let Some(shell) = out.iter_mut().find(|c| c.name == SHELL_PACKAGE) {
+        shell.deps.extend(crate::companions::ALL.iter().map(|c| c.package.to_string()));
+        shell.deps.sort();
+        shell.deps.dedup();
     }
     // Tools outside the workspace (own lock file) that workspace crates
     // depend on by path: tools/<name>/Cargo.toml.
@@ -457,6 +466,17 @@ mod tests {
         assert_eq!(dirs, [PathBuf::from("crates/mandara-app"), PathBuf::from("crates/mandara-services"), PathBuf::from("tools/mandara-delta")]);
         assert_eq!(closure_dirs("mandara-studio", &comps), [PathBuf::from("crates/mandara-studio")]);
         assert!(closure_dirs("missing", &comps).is_empty());
+    }
+
+    #[test]
+    fn companions_are_part_of_the_shell() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let comps = discover(&root);
+        let shell = dep_closure(SHELL_PACKAGE, &comps);
+        for c in crate::companions::ALL {
+            assert!(comps.iter().any(|k| k.name == c.package && k.kind == Kind::Binary), "{} is a workspace binary", c.package);
+            assert!(shell.contains(c.package), "a change to {} must bump the shell", c.package);
+        }
     }
 
     /// A linked worktree's `.git` is a file: the build script watches the
