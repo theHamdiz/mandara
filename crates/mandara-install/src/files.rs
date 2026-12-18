@@ -19,6 +19,12 @@ pub const PLUGIN_DIRS: &[&str] = &["mandara/plugins", "mandara/plugins-dev"];
 /// The compositor drop-ins Mandara generates (`~/.config/mandara/generated/`).
 pub const GENERATED_DIR: &str = "mandara/generated";
 pub const GENERATED_DROPINS: &[&str] = &["mango.conf", "hyprland.conf", "niri.kdl", "hyprland.lua", "umbriel.toml", "sway.conf", "river.conf", "kwin.conf"];
+/// skwir, Mandara's Files app, below the data folder: Mandara's own copy
+/// on a home-folder install (`mandara update skwir`).
+pub const SKWIR_DIR: &str = "mandara/apps/skwir";
+/// In [`SKWIR_DIR`]: which release Mandara installed there, written last,
+/// so its presence means a complete copy.
+pub const SKWIR_SOURCE_FILE: &str = ".mandara-source";
 /// Plasma's XDG autostart entry, distinct from Studio's launcher.
 pub const KWIN_AUTOSTART_FILE: &str = "org.mandara.shell.desktop";
 /// Ownership contract shared with the KWin setup writer.
@@ -68,6 +74,11 @@ impl Paths {
 
     pub fn generated(&self) -> PathBuf {
         self.config_dir.join(GENERATED_DIR)
+    }
+
+    /// Mandara's own copy of skwir.
+    pub fn skwir(&self) -> PathBuf {
+        self.data_dir.join(SKWIR_DIR)
     }
 }
 
