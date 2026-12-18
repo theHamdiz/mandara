@@ -704,7 +704,57 @@ pub fn parse(text: &str) -> Result<UserLook> {
             bail!("{path}: this value doesn't fit");
         }
     }
+    let mut look = look;
+    upgrade_motion(&mut look, parent);
     Ok(look)
+}
+
+/// The spring fields of `[motion]` a Look owns.
+const SPRING_KEYS: [&str; 4] = ["stiffness", "damping", "mass", "speed"];
+
+/// A Look saved while the motion presets were slower may hold, over its
+/// parent's, a preset's earlier spring ([`crate::motion::Preset::legacy_values`]).
+/// It moves to that preset's current spring, written over the parent's
+/// current one, as `[motion]` does on upgrade ([`crate::upgrade`]). Any
+/// other values are yours and stay.
+fn upgrade_motion(look: &mut UserLook, parent: &LookDef) {
+    let Some(preset) = parent.motion else { return };
+    let Some(Value::Table(own)) = look.settings.get_mut("motion") else { return };
+    // The motion this Look applied when it was saved: the parent's preset
+    // as it was, with the Look's own values over it.
+    let was = preset.legacy_values().unwrap_or_else(|| preset.values());
+    let mut m = crate::motion::MotionConfig {
+        stiffness: was.stiffness,
+        damping: was.damping,
+        mass: was.mass,
+        speed: was.speed,
+        choreography: was.choreography,
+        ..Default::default()
+    };
+    for (key, field) in SPRING_KEYS.into_iter().zip([&mut m.stiffness, &mut m.damping, &mut m.mass, &mut m.speed]) {
+        if let Some(v) = own.get(key).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))) {
+            *field = v as f32;
+        }
+    }
+    if m.upgrade_preset().is_none() {
+        return;
+    }
+    let now = preset.values();
+    for (key, value, parent_value) in [
+        ("stiffness", m.stiffness, now.stiffness),
+        ("damping", m.damping, now.damping),
+        ("mass", m.mass, now.mass),
+        ("speed", m.speed, now.speed),
+    ] {
+        if value == parent_value {
+            own.remove(key);
+        } else if let Ok(v) = Value::try_from(value) {
+            own.insert(key.into(), v);
+        }
+    }
+    if own.is_empty() {
+        look.settings.remove("motion");
+    }
 }
 
 /// An imported Look's own id and name: a fresh id, and a numbered name

@@ -640,7 +640,7 @@ An include path is too long.
 An install finishing without a notification
 An interactive card — its own settings are with the cards.
 An island per group
-An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and slow, drifting motion.
+An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and gentle, drifting motion.
 An outline that thickens while focused, with the hint floating into it
 An outlined track whose small thumb grows and shows a check when on
 An update is already running
@@ -2348,7 +2348,7 @@ Drawing vs filling
 Draws the cursor in software: fixes an invisible or flickering cursor on some GPUs (Hyprland, Umbriel)
 Draws the wallpaper's subject over the desktop clock and widgets: hand-tuned, or with a small depth model downloaded on demand
 Drift in on a slant
-Drift: a slow, eased glide
+Drift: a soft, eased glide
 DriftWM has no bookmark for this place
 DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there.
 DriftWM reported an error: {error}
@@ -3297,7 +3297,7 @@ Heap & buffers
 Hear about desktop changes
 Heavier springs move more slowly
 Heavy
-Heavy and unhurried: surfaces glide in on a slant, content trailing like a sail
+Heavy and gentle: surfaces glide in on a slant, content trailing like a sail
 Height
 Height in the center
 Height of each cell in the bar's task light
@@ -7484,7 +7484,6 @@ Slides out with tabs and cards
 Slideshow
 Slideshow transition
 Slow
-Slow and silky, with no bounce
 Slow and steady wins the race.
 Slowest build
 Small
@@ -7509,6 +7508,7 @@ Snug
 Soap bubbles drifting up while the desktop shows
 Soft
 Soft and round: a big thumb, circular check boxes, filled radio buttons
+Soft and silky, with no bounce
 Soft color fields blending into one another
 Soft elevation under panels and popups
 Soft elevation under the dock

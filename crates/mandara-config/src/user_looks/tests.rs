@@ -435,3 +435,29 @@ fn a_look_that_changes_the_bar_reads_back_from_its_file() {
         assert!(parse(&broken).is_err(), "{bad}");
     }
 }
+
+/// A Look saved while the presets were slower, holding a preset's earlier
+/// spring over its parent's, applies that preset's current spring.
+#[test]
+fn a_look_saved_on_an_earlier_preset_spring_gets_its_new_pace() {
+    use crate::motion::Preset;
+    let old = |motion: &str| format!("format = 1\nid = \"x\"\nname = \"X\"\nparent = \"cupertino\"\n[settings.motion]\n{motion}\n");
+    // Cupertino (Smooth) with Bouncy's earlier spring: mass and speed were
+    // Smooth's too, so they weren't written.
+    let look = parse(&old("stiffness = 280.0\ndamping = 16.0")).unwrap();
+    let applied = looks::find("cupertino").unwrap().apply_layered(&ShellConfig::default(), LookOptions::default(), Some(&look.delta()), &look.id);
+    assert_eq!(applied.motion.preset(), Some(Preset::Bouncy));
+    assert_eq!(applied.motion.choreography, Preset::Bouncy.values().choreography);
+    // Read again, it's the same Look: nothing reads as customized.
+    assert_eq!(parse(&look.to_text().unwrap()).unwrap(), look);
+    let mut cfg = applied;
+    cfg.looks.print.clear();
+    assert!(matches!(customized(&cfg, Some(&look)), Customized::Restamp(_)), "only restamped, never changed");
+    // Your own spring stays as you set it.
+    let mine = parse(&old("stiffness = 300.0\ndamping = 16.0")).unwrap();
+    let motion = mine.settings["motion"].as_table().unwrap();
+    assert_eq!((motion["stiffness"].as_float(), motion["damping"].as_float()), (Some(300.0), Some(16.0)));
+    // A parent preset's own earlier spring follows the parent.
+    let parent_old = parse(&old("stiffness = 180.0\ndamping = 28.0")).unwrap();
+    assert!(!parent_old.settings.contains_key("motion"), "nothing over the parent any more");
+}

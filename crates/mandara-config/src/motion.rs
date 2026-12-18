@@ -135,7 +135,7 @@ impl Default for MotionConfig {
             damping: defaults::SPRING_DAMPING,
             mass: defaults::SPRING_MASS,
             reduce_motion: false,
-            speed: 1.0,
+            speed: defaults::SPRING_SPEED,
             follow_system: false,
             intensity: 1.0,
             surfaces: SurfaceMotion::default(),
@@ -236,12 +236,12 @@ impl Preset {
         match self {
             Self::Default => tk("Mandara's balanced spring with a soft landing"),
             Self::Snappy => tk("Quick and firm, settling almost at once"),
-            Self::Smooth => tk("Slow and silky, with no bounce"),
+            Self::Smooth => tk("Soft and silky, with no bounce"),
             Self::Bouncy => tk("Playful springs that swing past and back"),
             Self::Subtle => tk("Brisk and calm, barely any overshoot"),
             Self::Tide => tk("Everything rises like a swell, lists rolling in wave after wave"),
             Self::Lighthouse => tk("A quick beam sweeps across, lighting each row in turn"),
-            Self::Felucca => tk("Heavy and unhurried: surfaces glide in on a slant, content trailing like a sail"),
+            Self::Felucca => tk("Heavy and gentle: surfaces glide in on a slant, content trailing like a sail"),
             Self::Magnetic => tk("Pulled into place with one crisp tick past and back"),
             Self::Mercury => tk("Liquid metal: shapes stretch as they travel and round off at rest"),
             Self::Raindrop => tk("Drops in from above and lands with an elastic bounce"),
@@ -249,26 +249,52 @@ impl Preset {
     }
 
     /// Stiffness, damping, mass, playback speed and choreography for each feel.
+    /// Every one settles within 2 % in about 0.3 s or less (Felucca, the
+    /// heaviest, in about 0.35 s); `mandara-ui` checks this with the real
+    /// spring solver.
     pub fn values(self) -> PresetValues {
         match self {
             Self::Default => PresetValues::of(&MotionConfig::default()),
             Self::Snappy => PresetValues::spring(420.0, 36.0, 1.0, 1.3),
-            Self::Smooth => PresetValues::spring(180.0, 28.0, 1.0, 1.0),
-            Self::Bouncy => PresetValues::spring(280.0, 16.0, 1.0, 1.0),
+            // ζ ≈ 1.04: no bounce, just quicker.
+            Self::Smooth => PresetValues::spring(460.0, 44.8, 1.0, 1.0),
+            // ζ ≈ 0.48: the same swing past and back, shorter and faster.
+            Self::Bouncy => PresetValues::spring(810.0, 27.2, 1.0, 1.0),
             Self::Subtle => PresetValues::spring(280.0, 34.0, 1.0, 1.4),
-            // ζ ≈ 0.77 with a little extra mass: a long swell that crests once.
-            Self::Tide => PresetValues::spring(200.0, 24.0, 1.2, 1.0).with(Entrance::Rise, 0.55, 0.0, 0.4),
+            // ζ ≈ 0.77 with a little extra mass: a swell that crests once.
+            Self::Tide => PresetValues::spring(390.0, 33.5, 1.2, 1.0).with(Entrance::Rise, 0.55, 0.0, 0.4),
             // ζ ≈ 0.82 and fast: the cascade is the beam, not a bounce.
             Self::Lighthouse => PresetValues::spring(480.0, 36.0, 1.0, 1.15).with(Entrance::Sweep, 0.8, 0.0, 0.0),
-            // ζ ≈ 0.79 with a heavy hull: slow travel and deep parallax.
-            Self::Felucca => PresetValues::spring(130.0, 22.0, 1.5, 0.9).with(Entrance::Drift, 0.2, 0.0, 0.8),
+            // ζ ≈ 0.85 with a heavy hull: the gentlest travel, the slowest
+            // preset, and deep parallax.
+            Self::Felucca => PresetValues::spring(280.0, 35.0, 1.5, 0.9).with(Entrance::Drift, 0.2, 0.0, 0.8),
             // ζ ≈ 0.55 at high stiffness: a fast pull and one short tick.
             Self::Magnetic => PresetValues::spring(640.0, 28.0, 1.0, 1.1).with(Entrance::Anchor, 0.0, 0.3, 0.0),
-            // ζ ≈ 0.55 at the default pace, with strong stretch.
-            Self::Mercury => PresetValues::spring(300.0, 19.0, 1.0, 1.0).with(Entrance::Anchor, 0.15, 0.9, 0.2),
+            // ζ ≈ 0.55, with strong stretch.
+            Self::Mercury => PresetValues::spring(500.0, 24.5, 1.0, 1.0).with(Entrance::Anchor, 0.15, 0.9, 0.2),
             // ζ ≈ 0.41: the drop lands past its rest and bounces back.
-            Self::Raindrop => PresetValues::spring(340.0, 15.0, 1.0, 1.0).with(Entrance::Drop, 0.35, 0.4, 0.0),
+            Self::Raindrop => PresetValues::spring(870.0, 24.0, 1.0, 1.0).with(Entrance::Drop, 0.35, 0.4, 0.0),
         }
+    }
+
+    /// What a preset wrote in earlier releases, when it differs from
+    /// [`Self::values`]: those settled in up to half a second.
+    pub fn legacy_values(self) -> Option<PresetValues> {
+        Some(match self {
+            Self::Default => PresetValues::spring(280.0, 24.0, 1.0, 1.0),
+            Self::Smooth => PresetValues::spring(180.0, 28.0, 1.0, 1.0),
+            Self::Bouncy => PresetValues::spring(280.0, 16.0, 1.0, 1.0),
+            Self::Tide => PresetValues::spring(200.0, 24.0, 1.2, 1.0).with(Entrance::Rise, 0.55, 0.0, 0.4),
+            Self::Felucca => PresetValues::spring(130.0, 22.0, 1.5, 0.9).with(Entrance::Drift, 0.2, 0.0, 0.8),
+            Self::Mercury => PresetValues::spring(300.0, 19.0, 1.0, 1.0).with(Entrance::Anchor, 0.15, 0.9, 0.2),
+            Self::Raindrop => PresetValues::spring(340.0, 15.0, 1.0, 1.0).with(Entrance::Drop, 0.35, 0.4, 0.0),
+            Self::Snappy | Self::Subtle | Self::Lighthouse | Self::Magnetic => return None,
+        })
+    }
+
+    /// The preset whose earlier values are exactly `v`.
+    pub fn from_legacy(v: &PresetValues) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.legacy_values().as_ref() == Some(v))
     }
 
     /// The dock animations that match the preset's personality, or `None`
@@ -372,6 +398,16 @@ impl MotionConfig {
     pub fn preset(&self) -> Option<Preset> {
         let current = PresetValues::of(self);
         Preset::ALL.into_iter().find(|p| p.values() == current)
+    }
+
+    /// A `[motion]` still exactly on a preset's earlier values
+    /// ([`Preset::legacy_values`]) takes that preset's current ones, so
+    /// it keeps its feel at the new pace; any other tuning is yours and
+    /// stays. Returns the preset it moved to.
+    pub fn upgrade_preset(&mut self) -> Option<Preset> {
+        let p = Preset::from_legacy(&PresetValues::of(self))?;
+        p.apply(self);
+        Some(p)
     }
 }
 
@@ -512,6 +548,77 @@ mod tests {
         }
         let old: MotionConfig = toml::from_str("stiffness = 300.0\n").unwrap();
         assert!(old.preset_desktop && !old.preset_windows);
+    }
+
+    /// The presets whose numbers changed when they got quicker.
+    const QUICKENED: [Preset; 7] = [Preset::Default, Preset::Smooth, Preset::Bouncy, Preset::Tide, Preset::Felucca, Preset::Mercury, Preset::Raindrop];
+
+    #[test]
+    fn earlier_preset_values_load_as_the_current_ones() {
+        for p in Preset::ALL {
+            assert_eq!(p.legacy_values().is_some(), QUICKENED.contains(&p), "{p:?}");
+        }
+        for p in QUICKENED {
+            let old = p.legacy_values().unwrap();
+            // Every legacy tuple is one preset's, and none is a current one,
+            // so upgrading is idempotent and never lands on another preset.
+            assert_eq!(Preset::from_legacy(&old), Some(p));
+            for q in Preset::ALL {
+                assert_ne!(q.values(), old, "{q:?} now writes {p:?}'s earlier values");
+            }
+            // Your accessibility and surface choices ride along untouched.
+            let mut m = MotionConfig { reduce_motion: true, follow_system: true, intensity: 0.4, ..MotionConfig::default() };
+            m.surfaces.dock = 0.0;
+            (m.stiffness, m.damping, m.mass, m.speed, m.choreography) = (old.stiffness, old.damping, old.mass, old.speed, old.choreography);
+            assert_eq!(m.preset(), None, "{p:?}'s earlier values read as custom until upgraded");
+            assert_eq!(m.upgrade_preset(), Some(p));
+            assert_eq!(m.preset(), Some(p));
+            assert!(m.reduce_motion && m.follow_system && m.intensity == 0.4 && m.surfaces.dock == 0.0);
+            assert_eq!(m.upgrade_preset(), None, "upgrading twice changes nothing");
+            assert_eq!(m.preset(), Some(p));
+        }
+        // A file an earlier release wrote, every key explicit.
+        let mut old: MotionConfig = toml::from_str("stiffness = 180.0\ndamping = 28.0\nmass = 1.0\nreduce_motion = false\nspeed = 1.0\n").unwrap();
+        assert_eq!(old.upgrade_preset(), Some(Preset::Smooth));
+        assert_eq!(PresetValues::of(&old), Preset::Smooth.values());
+        let mut old: MotionConfig = toml::from_str("stiffness = 130.0\ndamping = 22.0\nmass = 1.5\nspeed = 0.9\n[choreography]\nentrance = \"drift\"\nstagger = 0.2\nparallax = 0.8\n").unwrap();
+        assert_eq!(old.upgrade_preset(), Some(Preset::Felucca));
+        assert_eq!(old.choreography, Preset::Felucca.values().choreography);
+        // The shipped spring as written before: its new pace.
+        let mut old: MotionConfig = toml::from_str("stiffness = 280.0\ndamping = 24.0\nmass = 1.0\nspeed = 1.0\n").unwrap();
+        assert_eq!(old.upgrade_preset(), Some(Preset::Default));
+        assert_eq!(old, MotionConfig::default());
+    }
+
+    #[test]
+    fn custom_motion_is_never_upgraded() {
+        let near = |p: Preset, edit: fn(&mut MotionConfig)| {
+            let old = p.legacy_values().unwrap();
+            let mut m = MotionConfig::default();
+            (m.stiffness, m.damping, m.mass, m.speed, m.choreography) = (old.stiffness, old.damping, old.mass, old.speed, old.choreography);
+            edit(&mut m);
+            let kept = m;
+            assert_eq!(m.upgrade_preset(), None, "{p:?}");
+            assert_eq!(m, kept, "{p:?}: custom tuning stays as it is");
+        };
+        for p in QUICKENED {
+            near(p, |m| m.stiffness += 1.0);
+            near(p, |m| m.damping -= 0.5);
+            near(p, |m| m.mass = 2.0);
+            near(p, |m| m.speed = 1.75);
+            near(p, |m| m.choreography.stagger = 0.9);
+            near(p, |m| m.choreography.entrance = Entrance::Sweep);
+        }
+        // Unchanged presets and the current values stay as they are.
+        for p in Preset::ALL {
+            let mut m = MotionConfig::default();
+            p.apply(&mut m);
+            assert_eq!(m.upgrade_preset(), None, "{p:?}");
+            assert_eq!(m.preset(), Some(p));
+        }
+        let mut m: MotionConfig = serde_json::from_str(r#"{"stiffness":321,"speed":2}"#).unwrap();
+        assert_eq!(m.upgrade_preset(), None);
+        assert_eq!((m.stiffness, m.speed), (321.0, 2.0));
     }
 
     #[test]

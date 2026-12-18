@@ -43,6 +43,9 @@ pub mod defaults {
     pub const SPRING_STIFFNESS: f32 = 280.0;
     pub const SPRING_DAMPING: f32 = 24.0;
     pub const SPRING_MASS: f32 = 1.0;
+    /// Playback speed of the shipped spring: settles within 2 % in about
+    /// 0.3 s with the same shape (earlier releases played it at 1.0).
+    pub const SPRING_SPEED: f32 = 1.2;
     /// Wallpaper picker: magnification of the focused thumbnail.
     pub const WALLPAPER_PICKER_FOCUS: f32 = 2.6;
     /// Desktop clock position as fractions of the screen.
