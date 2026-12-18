@@ -792,6 +792,42 @@ pub fn backup_now(reason: &str) -> Result<PathBuf, String> {
 /// [`backup_now`] against `roots`. Two backups in the same second get
 /// distinct folders.
 pub fn backup_in(roots: &Roots, reason: &str) -> Result<PathBuf, String> {
+    let dest = copy_in(roots, reason)?;
+    prune_in(roots);
+    Ok(dest)
+}
+
+/// A backup for a change that may still be called off (an import that
+/// lands later): nothing older is pruned until [`settle_backup`] says
+/// whether it is kept.
+pub fn backup_pending(reason: &str) -> Result<PathBuf, String> {
+    copy_in(&Roots::user(), reason)
+}
+
+/// Keeps or discards a [`backup_pending`] copy: kept, older backups past
+/// the limit are pruned as for any backup; discarded (the change was
+/// called off), the copy goes and the backups are as they were before it.
+pub fn settle_backup(backup: &Path, kept: bool) {
+    settle_backup_in(&Roots::user(), backup, kept);
+}
+
+/// [`settle_backup`] against `roots`.
+pub fn settle_backup_in(roots: &Roots, backup: &Path, kept: bool) {
+    if kept {
+        prune_in(roots);
+    } else if backup.starts_with(roots.backups())
+        && let Err(error) = std::fs::remove_dir_all(backup)
+    {
+        tracing::warn!("removing unused backup {}: {error}", backup.display());
+    }
+}
+
+fn prune_in(roots: &Roots) {
+    mandara_config::profiles::prune_backups(&roots.backups(), mandara_config::profiles::MAX_BACKUPS);
+}
+
+/// Copies the config folder into a new timestamped backup folder.
+fn copy_in(roots: &Roots, reason: &str) -> Result<PathBuf, String> {
     let stem = format!("{}-{reason}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
     let mut dest = roots.backups().join(&stem);
     let mut n = 1;
@@ -810,10 +846,6 @@ pub fn backup_in(roots: &Roots, reason: &str) -> Result<PathBuf, String> {
     } else {
         std::fs::create_dir_all(&dest).map_err(|e| e.to_string())?;
     }
-    mandara_config::profiles::prune_backups(
-        &roots.backups(),
-        mandara_config::profiles::MAX_BACKUPS,
-    );
     Ok(dest)
 }
 
@@ -1185,6 +1217,35 @@ mod tests {
         let still: mandara_config::ShellConfig =
             toml::from_str(&std::fs::read_to_string(roots.config_file()).unwrap()).unwrap();
         assert_eq!(still.bar().height, 29.0);
+    }
+
+    /// A backup made for an import that is then called off goes again and
+    /// prunes nothing: the restore points are as they were. One that is
+    /// kept prunes past the limit like any backup.
+    #[test]
+    fn an_unused_pending_backup_leaves_the_restore_points_as_they_were() {
+        let (_dir, roots) = sandbox();
+        write(&roots.config_file(), "");
+        let limit = mandara_config::profiles::MAX_BACKUPS;
+        for n in 0..limit {
+            std::fs::create_dir_all(roots.backups().join(format!("20260101-0000{n:02}-manual"))).unwrap();
+        }
+        let before = backups_in(&roots);
+        assert_eq!(before.len(), limit);
+        let unused = copy_in(&roots, "before-import").unwrap();
+        assert!(unused.join("config.toml").is_file());
+        settle_backup_in(&roots, &unused, false);
+        assert_eq!(backups_in(&roots), before, "nothing pruned, nothing left over");
+        let kept = copy_in(&roots, "before-import").unwrap();
+        settle_backup_in(&roots, &kept, true);
+        let after = backups_in(&roots);
+        assert_eq!(after.len(), limit);
+        assert_eq!(after[0], kept);
+        assert!(!after.contains(before.last().unwrap()), "the oldest made way");
+        // Only a folder among the backups is ever removed.
+        let elsewhere = roots.config.clone();
+        settle_backup_in(&roots, &elsewhere, false);
+        assert!(elsewhere.is_dir());
     }
 
     #[test]

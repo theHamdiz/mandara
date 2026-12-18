@@ -552,6 +552,10 @@ impl StudioView {
                     Section::Desktop => desktop_page::release(cx),
                     _ => {}
                 }
+                // A plugin's offer is drawn only by the page that shows it
+                // (Profiles, Notifications, Window Switcher…): its cover goes,
+                // and a load still on its way is dropped when it arrives.
+                plugin_gate::release(cx);
                 if covers {
                     store_page::covers_release(cx);
                 }
@@ -2974,7 +2978,7 @@ impl Render for StudioView {
                 Section::Network => self.network_page(&cfg, &p, cx),
                 Section::Input => self.input_page(&cfg, &p, cx),
                 Section::Applications => self.apps_page(&cfg, &p, window, cx),
-                Section::Profiles => self.profiles_page(&cfg, &p, cx),
+                Section::Profiles => self.profiles_page(&cfg, &p, window, cx),
                 Section::Power => self.power_page(&cfg, &p, cx),
                 Section::Displays => self.displays_page(&cfg, &p, cx),
                 Section::Maintenance => self.maintenance(&p, cx),

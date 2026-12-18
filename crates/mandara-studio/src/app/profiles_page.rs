@@ -11,6 +11,11 @@
 //! * **Reset a page** — put one Studio page's settings back to defaults.
 //! * **Support report** — versions, compositor and a redacted config in one
 //!   text file for bug reports.
+//!
+//! The page belongs to the Profiles & backups plugin
+//! (`mandara_ui::plugins::profiles`). While it is off nothing is recorded,
+//! the kept changes and the cached profile list are released and the page
+//! offers the plugin, with "Reset a page" still below it.
 
 use mandara_ui::bidi::Bidi as _;
 use std::collections::{HashMap, VecDeque};
@@ -94,8 +99,22 @@ struct History {
     last: Option<Arc<ShellConfig>>,
     /// The next change is an undo (not recorded).
     undoing: bool,
+    /// How many times Profiles & backups was switched off (or removed). An
+    /// import confirmed before a switch-off is dropped when it lands, even
+    /// if the plugin is back on by then.
+    offs: u64,
 }
 impl Global for History {}
+
+impl History {
+    /// Notes a config change that leaves Profiles & backups `on` (`was_on`
+    /// before it).
+    fn saw(&mut self, was_on: bool, on: bool) {
+        if was_on && !on {
+            self.offs = self.offs.wrapping_add(1);
+        }
+    }
+}
 
 #[derive(Default)]
 struct ProfilesStudio {
@@ -136,10 +155,31 @@ pub(super) fn track_history(cx: &mut Context<StudioView>) {
     cx.default_global::<History>().last = Some(store.read(cx).snapshot());
     cx.observe(&store, |_, store, cx| {
         let now = store.read(cx).snapshot();
+        let on = plugin_on(&now.plugins, cx);
+        let was_on = cx
+            .try_global::<History>()
+            .and_then(|h| h.last.as_ref())
+            .is_some_and(|prev| plugin_on(&prev.plugins, cx));
         let h = cx.default_global::<History>();
+        h.saw(was_on, on);
         let Some(prev) = h.last.replace(now.clone()) else {
             return;
         };
+        if !on {
+            // Switched off: nothing to undo later, so keep no copies.
+            h.changes = VecDeque::new();
+            h.undoing = false;
+            if cx.has_global::<ProfilesStudio>() {
+                let s = cx.global_mut::<ProfilesStudio>();
+                s.profiles = None;
+                s.sensitive = Vec::new();
+                // A note from before can promise an Undo that is gone now.
+                if was_on {
+                    s.note = None;
+                }
+            }
+            return;
+        }
         if Arc::ptr_eq(&prev, &now) || *prev == *now {
             return;
         }
@@ -161,6 +201,43 @@ pub(super) fn track_history(cx: &mut Context<StudioView>) {
         }
     })
     .detach();
+}
+
+/// Whether the Profiles & backups plugin is on (its registry's word).
+pub(super) fn plugin_on(plugins: &mandara_config::PluginsConfig, cx: &App) -> bool {
+    cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::profiles::on(plugins), |r| r.is_enabled(mandara_ui::plugins::profiles::ID, plugins))
+}
+
+/// Whether an import confirmed when Profiles & backups had been switched
+/// off `offs_then` times may land now: the plugin is `on` and was not
+/// switched off in between (off and on again still calls it off).
+fn import_admitted(on: bool, offs_then: u64, offs_now: u64) -> bool {
+    on && offs_then == offs_now
+}
+
+/// Puts an `admitted` import (see [`import_admitted`]) in place of `c`.
+/// The live config has the last word on plugins, applied once, here: their
+/// permissions, switches and removals, and the place of one restored or
+/// moved while the file was read ([`profiles::keep_plugin_authority`]).
+/// Called off, the import is dropped: Undo no longer records, so it could
+/// replace an edit made since with no way back.
+fn apply_import(c: &mut ShellConfig, mut next: ShellConfig, admitted: bool) -> bool {
+    if !admitted {
+        return false;
+    }
+    profiles::keep_plugin_authority(&mut next, c);
+    *c = next;
+    true
+}
+
+/// What a page reset says. Undo is offered only while Profiles & backups
+/// is on (`recorded`): switched off, Studio keeps no history to undo it.
+fn reset_note(page: &str, recorded: bool) -> String {
+    if recorded {
+        tf("{page} is back to its defaults — Undo is under Recent changes", &[("page", &page)])
+    } else {
+        tf("{page} is back to its defaults", &[("page", &page)])
+    }
 }
 
 /// Restores the config from before change `i` (dropping it and newer ones).
@@ -358,8 +435,30 @@ impl StudioView {
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let section = |title: &'static str, caption: Option<&'static str>, body: AnyElement| {
+            grouped::section(
+                grouped::header(title, caption.map(SharedString::from), Vec::new(), p),
+                body,
+            )
+        };
+        if !plugin_on(&cfg.plugins, cx) {
+            // Off: the offer, then the one recovery tool that never waits
+            // for a plugin.
+            let gate = self.plugin_gate(mandara_ui::plugins::profiles::ID, &PROFILES_GATE, p, window, cx);
+            let note_el = st(cx).note.clone().map(|(text, error)| note(&text, error, p));
+            let reset = self.prof_reset(cfg, p, cx);
+            return div()
+                .row()
+                .flex_col()
+                .gap(px(GROUP_SECTION_GAP_PX))
+                .child(gate)
+                .children(note_el)
+                .child(section(t("Reset a page"), Some(t("Puts one page back to its defaults. Click twice to confirm.")), reset))
+                .into_any_element();
+        }
         if st(cx).profiles.is_none() {
             st(cx).profiles = Some(profiles::list());
         }
@@ -371,12 +470,6 @@ impl StudioView {
         let saved = self.prof_profiles(p, cx);
         let transfer = self.prof_transfer(p, cx);
         let reset = self.prof_reset(cfg, p, cx);
-        let section = |title: &'static str, caption: Option<&'static str>, body: AnyElement| {
-            grouped::section(
-                grouped::header(title, caption.map(SharedString::from), Vec::new(), p),
-                body,
-            )
-        };
         div()
             .row()
             .flex_col()
@@ -720,7 +813,7 @@ impl StudioView {
             let path = mandara_config::paths::expand_tilde(&raw);
             // Reading the file and copying the config folder are disk work:
             // off the UI thread, which only applies the result.
-            let current = config(cx).read(cx).snapshot();
+            let offs = cx.default_global::<History>().offs;
             cx.spawn(async move |this, cx| {
                 let result = cx
                     .background_executor()
@@ -730,29 +823,32 @@ impl StudioView {
                             profiles::IMPORT_MAX_BYTES,
                         )
                         .map_err(|e| format!("{}: {e}", path.display()))?;
-                        let next =
-                            profiles::import_text(&text, &current).map_err(|e| format!("{e:#}"))?;
-                        let backup = crate::maintenance::backup_now("before-import")?;
+                        let next = profiles::parse_import(&text).map_err(|e| format!("{e:#}"))?;
+                        // Nothing older is pruned until the import lands.
+                        let backup = crate::maintenance::backup_pending("before-import")?;
                         Ok::<_, String>((next, backup))
                     })
                     .await;
                 this.update(cx, |_, cx| {
                     match result {
                         Ok((next, backup)) => {
-                            // Permissions can have changed while this ran: keep the live ones.
+                            // Profiles & backups switched off or removed
+                            // while this ran (even if on again): dropped,
+                            // and so is its backup.
+                            let on = plugin_on(&config(cx).read(cx).snapshot().plugins, cx);
+                            let on = import_admitted(on, offs, cx.default_global::<History>().offs);
                             update_config(cx, move |c| {
-                                let mut next = next;
-                                profiles::keep_plugin_authority(&mut next, c);
-                                *c = next;
+                                apply_import(c, next, on);
                             });
-                            form::clear("import-path", cx);
-                            st(cx).note = Some((
-                                tf(
-                                    "Imported — the previous settings are in {folder}",
-                                    &[("folder", &backup.display())],
-                                ),
-                                false,
-                            ));
+                            let settled = backup.clone();
+                            cx.background_executor().spawn(async move { crate::maintenance::settle_backup(&settled, on) }).detach();
+                            let note = if on {
+                                form::clear("import-path", cx);
+                                (tf("Imported — the previous settings are in {folder}", &[("folder", &backup.display())]), false)
+                            } else {
+                                (t("Not imported — Profiles & backups was switched off").into(), true)
+                            };
+                            st(cx).note = Some(note);
                         }
                         Err(e) => st(cx).note = Some((e, true)),
                     }
@@ -913,15 +1009,10 @@ impl StudioView {
                         }
                         if Self::prof_arm(&key, cx) {
                             let cfg = config(cx).read(cx).snapshot();
+                            let recorded = plugin_on(&cfg.plugins, cx);
                             let next = reset_section(&cfg, section);
                             update_config(cx, move |c| *c = next);
-                            st(cx).note = Some((
-                                tf(
-                                    "{page} is back to its defaults — Undo is under Recent changes",
-                                    &[("page", &section.label())],
-                                ),
-                                false,
-                            ));
+                            st(cx).note = Some((reset_note(&section.label(), recorded), false));
                         }
                         cx.notify();
                     }))
@@ -935,9 +1026,84 @@ impl StudioView {
     }
 }
 
+const PROFILES_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        mandara_i18n::tk("Keeps your recent changes in Studio so you can undo any of them"),
+        mandara_i18n::tk("Saves setups as profiles you can switch between, and exports or imports your settings"),
+    ],
+    wont: &[mandara_i18n::tk("Delete your saved profiles, or stop you resetting a page or backing up from the terminal")],
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reset while Profiles & backups is off is still reported, but
+    /// without the Undo that the switched-off history can't give.
+    #[test]
+    fn a_reset_offers_undo_only_while_changes_are_kept() {
+        assert!(reset_note("Input", true).contains("Undo"));
+        let off = reset_note("Input", false);
+        assert!(off.contains("Input") && !off.contains("Undo"), "{off}");
+    }
+
+    /// An import confirmed, then Profiles & backups switched off before it
+    /// lands, leaves the settings (and an edit made meanwhile) as they are.
+    #[test]
+    fn an_import_landing_after_profiles_is_off_is_dropped() {
+        let mut next = ShellConfig::default();
+        next.bar_mut().height = 30.0;
+        let mut live = ShellConfig::default();
+        live.bar_mut().height = 27.0;
+        live.plugins.disabled.push(mandara_ui::plugins::profiles::ID.to_string());
+        let before = live.clone();
+        let on = mandara_ui::plugins::profiles::on(&live.plugins);
+        assert!(!apply_import(&mut live, next.clone(), on));
+        assert_eq!(live, before, "the edit made meanwhile stays");
+
+        let mut live = ShellConfig::default();
+        live.bar_mut().height = 27.0;
+        let on = mandara_ui::plugins::profiles::on(&live.plugins);
+        assert!(apply_import(&mut live, next, on));
+        assert_eq!(live.bar().height, 30.0, "still on: the import lands");
+    }
+
+    /// The file's layout lands with this machine's word on plugins, taken
+    /// from the live config at landing: a plugin removed meanwhile stays
+    /// removed and out of the bar.
+    #[test]
+    fn an_import_lands_with_the_live_plugin_state() {
+        let mut live = ShellConfig::default();
+        assert!(!live.plugin_places("clock").is_empty(), "fixture: the clock sits on the bar");
+        let places = live.take_plugin_places("clock");
+        live.plugins.removed_places.insert("clock".into(), places);
+        live.plugins.disabled.push("clock".into());
+        live.plugins.removed.push("clock".into());
+        let mut next = ShellConfig::default();
+        next.bar_mut().height = 30.0;
+        assert!(apply_import(&mut live, next, true));
+        assert_eq!(live.bar().height, 30.0);
+        assert!(live.plugins.is_removed("clock"));
+        assert!(live.plugin_places("clock").is_empty());
+    }
+
+    /// Switching Profiles & backups off calls off an import confirmed
+    /// before, even when it is back on by the time the import lands.
+    #[test]
+    fn off_and_on_again_still_calls_off_a_pending_import() {
+        let mut history = History::default();
+        history.saw(true, true);
+        let confirmed = history.offs;
+        assert!(import_admitted(true, confirmed, history.offs), "nothing happened");
+        history.saw(false, false);
+        history.saw(false, true);
+        assert!(import_admitted(true, confirmed, history.offs), "switched on is no switch-off");
+        history.saw(true, false);
+        history.saw(false, true);
+        assert!(!import_admitted(true, confirmed, history.offs), "off, then on again");
+        assert!(import_admitted(true, history.offs, history.offs), "an import confirmed since lands");
+        assert!(!import_admitted(false, history.offs, history.offs), "off now");
+    }
 
     #[test]
     fn section_reset_touches_only_that_section() {

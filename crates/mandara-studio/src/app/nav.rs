@@ -876,6 +876,25 @@ impl StudioView {
 
     /// Recent changes (newest first, with Undo) and the saved profiles.
     fn home_recent(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        let on = super::profiles_page::plugin_on(&mandara_ui::state::config(cx).read(cx).get().plugins, cx);
+        if !on {
+            // Profiles & backups is off: no history is kept, so say so and
+            // point at the page that offers it.
+            let open = button("home-profiles", Section::Profiles.icon(), Section::Profiles.label(), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show(Section::Profiles, cx)));
+            return widget(p)
+                .child(widget_head("clock", t("Recent changes"), Vec::new(), p))
+                .child(
+                    div()
+                        .flex_1()
+                        .row()
+                        .flex_col()
+                        .gap(px(SPACE_3_PX))
+                        .child(div().text_size(px(TEXT_13_PX)).font_weight(NAV_STRONG).child(t("Recent changes are off")))
+                        .child(div().text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Turn on Profiles & backups to undo edits and switch between saved setups.")))),
+                )
+                .child(div().row().child(open))
+                .into_any_element();
+        }
         let (changes, total) = super::profiles_page::recent_changes(HOME_RECENT_SHOWN, cx);
         let names = super::profiles_page::profile_names(cx);
         let undo = (total > 0).then(|| button("home-undo", "undo", t("Undo"), false, p).on_click(|_, _, cx| super::profiles_page::undo_last(cx)).into_any_element());
