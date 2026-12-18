@@ -10,10 +10,21 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{App, ImgResourceLoader, Resource, Window};
+use gpui::{App, ImageSource, ImgResourceLoader, Resource, Window};
 
 fn resource(path: &Path) -> Resource {
     Resource::Path(Arc::from(path))
+}
+
+/// `path` as the source of an `img`, and whether GPUI has it decoded, so
+/// that an `img` of it paints this frame: until its load finishes an `img`
+/// paints nothing, and a failed load never paints. Views that stand
+/// something in for a picture until it shows ask this, not whether its
+/// file exists. Never starts a decode (the `img` does).
+pub fn picture(path: &Path, cx: &App) -> (ImageSource, bool) {
+    let resource = resource(path);
+    let loaded = matches!(cx.loaded_asset::<ImgResourceLoader>(&resource), Some(Ok(_)));
+    (ImageSource::Resource(resource), loaded)
 }
 
 /// Drops `path`'s decoded image from GPUI's asset cache and its texture
@@ -26,6 +37,19 @@ pub fn evict_path(path: &Path, window: &mut Window, cx: &mut App) {
         cx.drop_image(image, Some(window));
     }
     cx.remove_asset::<ImgResourceLoader>(&resource);
+}
+
+/// Forgets `path`'s load if it failed (its file was missing or unreadable
+/// then), so the next `img(path)` reads the file again. A loaded, pending
+/// or never-started load is left alone: no decode starts, nothing shown is
+/// dropped. Returns whether a failed load was forgotten.
+pub fn forget_failed(path: &Path, cx: &mut App) -> bool {
+    let resource = resource(path);
+    let failed = matches!(cx.loaded_asset::<ImgResourceLoader>(&resource), Some(Err(_)));
+    if failed {
+        cx.remove_asset::<ImgResourceLoader>(&resource);
+    }
+    failed
 }
 
 /// Like [`evict_path`] for code without a window: the decoded copy and its

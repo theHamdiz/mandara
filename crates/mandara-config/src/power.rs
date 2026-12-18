@@ -152,7 +152,7 @@ impl PowerSource {
 
 /// A custom idle behaviour: run `command` after `timeout_s` idle seconds
 /// and `resume_command` when you come back.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IdleBehavior {
     pub name: String,

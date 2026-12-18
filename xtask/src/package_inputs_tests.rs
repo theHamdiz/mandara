@@ -151,3 +151,24 @@ fn distribution_language_inputs_keep_versioned_payloads_out_of_uploads() {
     std::fs::rename(flat, misplaced).unwrap();
     package_contract(temp.path(), &manifest, &workflow, version).unwrap();
 }
+
+/// deb and rpm ship every companion executable beside `mandara`, built
+/// where the shell is (`cargo xtask build` builds both).
+#[test]
+fn distribution_packages_ship_every_companion_beside_the_shell() {
+    let root = crate::root();
+    let manifest: toml::Value = toml::from_str(&std::fs::read_to_string(root.join("crates/mandara-app/Cargo.toml")).unwrap()).unwrap();
+    let metadata = &manifest["package"]["metadata"];
+    let deb: Vec<(&str, &str)> = metadata["deb"]["assets"].as_array().unwrap().iter().filter_map(|a| Some((a.get(0)?.as_str()?, a.get(1)?.as_str()?))).collect();
+    let rpm: Vec<(&str, &str)> = metadata["generate-rpm"]["assets"].as_array().unwrap().iter().filter_map(|a| Some((a["source"].as_str()?, a["dest"].as_str()?))).collect();
+    for binary in std::iter::once("mandara").chain(mandara_version::companions::ALL.iter().map(|c| c.binary)) {
+        let built = format!("target/release/{binary}");
+        assert!(deb.contains(&(built.as_str(), "usr/bin/")), "the .deb doesn't ship {binary}");
+        assert!(rpm.contains(&(built.as_str(), format!("/usr/bin/{binary}").as_str())), "the .rpm doesn't ship {binary}");
+    }
+    // The companion's third-party notices travel with it.
+    for (source, _) in deb.iter().chain(&rpm).filter(|(s, _)| s.ends_with(".LICENSE")) {
+        assert!(root.join("crates/mandara-app").join(source).is_file(), "{source} is missing");
+    }
+    assert!(deb.iter().any(|(s, _)| s.ends_with("gemma.LICENSE")) && rpm.iter().any(|(s, _)| s.ends_with("gemma.LICENSE")));
+}

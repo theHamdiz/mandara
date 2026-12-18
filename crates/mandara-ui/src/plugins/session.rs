@@ -157,7 +157,7 @@ pub fn register(r: &mut PluginRegistry) {
         CommandSpec::new_output(
             "session run",
             mandara_i18n::tk("Lock, log out, sleep, hibernate, restart or shut down"),
-            |a, _| {
+            |a, cx| {
                 let id = a.str(0)?;
                 let action =
                     SessionAction::from_id(id).ok_or_else(|| format!("unknown action {id:?}"))?;
@@ -166,7 +166,18 @@ pub fn register(r: &mut PluginRegistry) {
                         "`{id}` ends the session; repeat as `session run {id} confirm`"
                     ));
                 }
-                run_off_thread(action, SessionAction::run)
+                if !action.ends_session() {
+                    return run_off_thread(action, SessionAction::run);
+                }
+                // Like the session menu: the screens fade to the console's
+                // colour before the session ends.
+                let cover = crate::powerctl::session_fade::cover(cx);
+                run_off_thread(action, move |action| {
+                    cover.fade();
+                    let result = action.run();
+                    cover.finished(result.is_ok());
+                    result
+                })
             },
         )
         .arg(

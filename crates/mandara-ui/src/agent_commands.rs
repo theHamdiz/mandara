@@ -13,10 +13,13 @@ pub(crate) fn register(registry: &mut PluginRegistry) {
             Ok(json!({"cancellation_requested":true}))
         }),
     );
-    registry.command("core",CommandSpec::new_output("agent status",tk("Agent worker activity and installed model files"),|_,_| {
+    registry.command("core",CommandSpec::new_output("agent status",tk("Agent companion, worker activity and installed model files"),|_,_| {
         let (tx,rx)=async_channel::bounded(1);
         mandara_services::runtime::spawn("agent-status",async move {
-            let status=mandara_services::runtime::unblock(|| json!({"active_requests":agent::active_requests(),"models":agent::models::ALL.map(|m| json!({"id":m.id,"installed":m.installed(),"bytes":m.download_size()}))})).await;
+            let status=mandara_services::runtime::unblock(|| {
+                let companion = mandara_services::self_update::companions::status(&mandara_services::self_update::companions::AGENT);
+                json!({"companion":companion,"active_requests":agent::active_requests(),"models":agent::models::ALL.map(|m| json!({"id":m.id,"installed":m.installed(),"bytes":m.download_size()}))})
+            }).await;
             let _=tx.send(Ok(status.to_string())).await;
         });
         Ok(rx.into())
