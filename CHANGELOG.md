@@ -11,9 +11,10 @@ companion programs, so Mandara itself gets smaller; the wallpaper picker
 gains two layouts, Rays and Arc; Studio's Components presets double to ten,
 each with its own personality, from glossy glass to fine hairlines and soft
 sunken wells; MangoWM's overview settings in Studio now change the overview
-you open; and more of Studio's pages are now built-in plugins, on by
-default, that you can switch off in Studio → Plugins without losing a
-setting.
+you open; apps that draw their own controls, such as skwir, now wear your
+colors, light or dark, and follow every change; and more of Studio's pages
+are now built-in plugins, on by default, that you can switch off in
+Studio → Plugins without losing a setting.
 
 ### New
 
@@ -49,6 +50,13 @@ setting.
   progress, and Inset cards. Each preset tile now shows its card corners
   and style too. Classic stays the default, so nothing changes until you
   pick one. (#326)
+- **Your colors in apps that draw their own controls.** The shell now
+  writes its palette to `desktop-colors.toml` in your session's runtime
+  folder, so apps such as skwir wear your theme, light or dark, and follow
+  every change. Text stays readable, the file disappears when Mandara
+  stops or you log out, and you can switch it off in Studio → Templates →
+  Mandara apps → Desktop colors or with
+  `mandara msg theme desktop-colors off`. For #397.
 - **Privacy center is a plugin.** Studio → Privacy now belongs to the
   Privacy center plugin, on by default. Its page starts with what shows
   your privacy indicators, with the Privacy chip's switch right there and
@@ -513,6 +521,7 @@ Mandara can't show now says so instead of failing quietly.
 - A login screen restore that waited for another switch to finish stops
   instead of undoing it, and switching away from Mandara Login reloads
   systemd once its leftover console setting is removed.
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,

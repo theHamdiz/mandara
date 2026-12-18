@@ -4733,6 +4733,14 @@ fn build() -> Vec<Setting> {
         s(
             Templates,
             tk("App themes"),
+            "/theme/desktop_colors",
+            tk("Desktop colors"),
+            tk("Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off."),
+            Toggle,
+        ),
+        s(
+            Templates,
+            tk("App themes"),
             "/integrations/ghostty",
             "Ghostty",
             tk("Terminal colors follow the theme"),

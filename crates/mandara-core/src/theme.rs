@@ -43,6 +43,7 @@ pub fn init_theme(
         },
     });
     if wallpaper {
+        let ticket = entity.update(cx, |engine, _| engine.begin_resolve(&source, dark));
         let job = cx.background_executor().spawn({
             let source = source.clone();
             async move { source.resolve(dark) }
@@ -51,14 +52,21 @@ pub fn init_theme(
         cx.spawn(async move |cx| match job.await {
             Ok(resolved) => {
                 engine.update(cx, |engine, cx| {
-                    // A config change while this ran has its own resolve under way.
-                    if *engine.source() == source && engine.is_dark() == dark {
-                        engine.apply_resolved(source, dark, resolved, Instant::now());
+                    // Unless a config change while this ran asked for another theme.
+                    if engine.apply_resolved_for(ticket, resolved, Instant::now()) {
                         cx.notify();
                     }
                 });
             }
-            Err(err) => tracing::warn!("wallpaper theme failed ({err:#}); keeping Mandara Corniche"),
+            Err(err) => {
+                tracing::warn!("wallpaper theme failed ({err:#}); keeping Mandara Corniche");
+                engine.update(cx, |engine, cx| {
+                    // Unless a newer wallpaper is being read meanwhile.
+                    if engine.keep_fallback(ticket) {
+                        cx.notify();
+                    }
+                });
+            }
         })
         .detach();
     }

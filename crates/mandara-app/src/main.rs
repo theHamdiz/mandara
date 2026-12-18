@@ -372,7 +372,16 @@ fn run() -> Result<()> {
         Some(Cmd::Uninstall(args)) => {
             mandara_install::uninstall(args, &mandara_greeter::install_probe::InstallerProbe).map_err(anyhow::Error::msg)
         }
-        Some(Cmd::Run) => run_shell(),
+        // A shell that cannot be the instance tells its supervisor so.
+        Some(Cmd::Run) => run_shell().inspect_err(|error| {
+            if let Some(code) = supervisor::exit_code_for(error) {
+                tracing::error!("{error:#}");
+                // As `main` returning the error would print it, which
+                // `exit` skips: a text console routes logs to the journal.
+                eprintln!("Error: {error:?}");
+                std::process::exit(code);
+            }
+        }),
         Some(Cmd::RendererWorker { program, args }) => {
             mandara_services::renderer_worker::run(&program, &args)?;
             Ok(())
@@ -511,7 +520,7 @@ fn build_registry() -> PluginRegistry {
 
 fn run_shell() -> Result<()> {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        anyhow::bail!("Mandara Shell requires a Wayland session (WAYLAND_DISPLAY is not set)");
+        return Err(supervisor::NotTheInstance::NoWaylandSession.into());
     }
     // The output query is a Wayland round trip of its own: run it while
     // the config is read and the IPC socket bound. The plugin registry
