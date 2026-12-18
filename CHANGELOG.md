@@ -104,11 +104,29 @@ the overview you open.
   companions and catalog helpers now run Mandara's own test program in a
   fixture mode instead of writing shell scripts. (#320)
 
+## 0.55.0 — 2026-12-18
+
+skwir, a fast file manager, now installs with Mandara as your Files app and
+stays up to date from Studio → About.
+
+### New
+
+- **skwir is your Files app.** `mandara install` now sets up skwir, a fast
+  file manager, from its latest release, checked against its published
+  checksums, and Studio → About keeps it up to date alongside Mandara.
+  Already have skwir, or installed Mandara with a package manager? Then
+  Mandara uses what you have and leaves updates to your package manager.
+  Don't want it? Skip it with `--no-skwir` or switch it off in Studio →
+  About. For #398.
+
 ## 0.54.0 — 2026-12-18
 
-Plugins can now offer theme switchers and bar tuners, whole Studio pages
-and pictures from anywhere on the web, with larger downloads, each behind a
-permission you grant.
+Plugins can offer theme switchers, bar tuners, whole Studio pages and
+pictures from the web, each behind a permission you grant. Montaza Pier
+and Antoniadis Garden bring a twentieth bar preset and Look, MP4 and VP9
+clips work as video wallpapers, signing in and out no longer flashes the
+text console, and settings from a newer Mandara no longer get in the way
+after going back a version.
 
 ### New
 
@@ -148,25 +166,6 @@ permission you grant.
   ones used most recently. Every plugin that already works keeps working.
   (#322)
 
-### Under the hood
-
-- **Plugin pictures decode within a fixed memory budget.** A plugin's
-  pictures now ask the decoder itself to refuse anything that would need
-  more than the largest picture Mandara shows, colour profile included,
-  instead of relying on the size a file claims. A plugin's web request
-  gives up on a name lookup that hangs within its usual 10 seconds (and one
-  plugin's stalled lookups can't hold up the others), and a plugin waiting
-  on many large replies now gets an answer for each one rather than
-  silence. (#322)
-A twentieth bar preset: Montaza Pier floats the bar clear of every edge.
-A twentieth bar preset: Montaza Pier floats the bar clear of every edge,
-and a Look of yours that changes the bar opens again.
-A twentieth bar preset and a twentieth Look: Montaza Pier floats the bar
-clear of every edge, and Antoniadis Garden builds an olive desktop on it;
-a Look of yours that changes the bar opens again.
-
-### New
-
 - **Montaza Pier, a twentieth bar preset.** Studio → Bars → Bar now offers
   a bar that touches no edge at all: a rounded slab floating below the top
   of the screen and clear of both sides, on a soft shadow, its items on
@@ -186,6 +185,7 @@ a Look of yours that changes the bar opens again.
   pier saved in the same change that leaves the pier (an inset set since
   wins). A Look of yours that uses the pier gives back the side gap of
   the bar it lands on, not the one its author had (#338).
+
 - **Antoniadis Garden, a twentieth Look.** Studio → Themes and
   `mandara msg look apply antoniadis-garden` bring an olive garden in
   daylight, named after Alexandria's Antoniadis Garden: the Montaza Pier bar
@@ -195,12 +195,22 @@ a Look of yours that changes the bar opens again.
   launcher and notifications at the top centre. It is as much at home in
   dark mode as in light (#339).
 
+### Improved
+
+- **MP4 and VP9 video wallpapers.** Choose an MP4, MOV or M4V, or a WebM
+  in VP9, VP8 or H.264, and Mandara converts it once to AV1 in the
+  background with your system's ffmpeg, then plays it. Your current
+  wallpaper stays until it's ready; the picker shows the progress and a
+  notification says when it's done. `mandara install` now offers ffmpeg as
+  an optional package. (#371)
+
 ### Fixed
 
 - **Your saved Looks that change the bar open again.** A Look you saved
   or imported that changed anything on the bar (its position, its
   outline, the pier) failed to load and was left out of Studio's list.
   It loads now (#338).
+
 - **Desktop widgets keep the font you chose at every weight.** A font that
   ships only a few weights (Amiri, Bangers) used for desktop widgets or the
   lock screen no longer turns into a different font where the text is
@@ -208,8 +218,6 @@ a Look of yours that changes the bar opens again.
   it now uses its own nearest weight (#339).
 Going back to an older Mandara, or updating while the shell runs, no
 longer costs you settings.
-
-### Fixed
 
 - **Settings from a newer Mandara no longer get in the way.** After going
   back to an older version, or while a freshly updated Studio talks to a
@@ -231,36 +239,13 @@ longer costs you settings.
 Mandara's builds and releases no longer depend on Docker Hub letting
 GitHub's runners pull images, and checks on pull requests finish sooner.
 
-### Under the hood
-
-- **Builds no longer stall on Docker Hub.** The Alpine and Arch Linux
-  containers that build and check Mandara now come from the public mirror
-  of Docker's official images, so a busy Docker Hub no longer fails a
-  build or a release.
-- **Pull request checks finish sooner.** A pull request now builds the Nix
-  package against the current stable NixOS only; every push to main, and so
-  every release, still builds it against stable, unstable and the previous
-  release.
-Video wallpapers play from MP4, MOV and VP9 files too, and a wallpaper
-Mandara can't show now says so instead of failing quietly.
-
-### Improved
-
-- **MP4 and VP9 video wallpapers.** Choose an MP4, MOV or M4V, or a WebM
-  in VP9, VP8 or H.264, and Mandara converts it once to AV1 in the
-  background with your system's ffmpeg, then plays it. Your current
-  wallpaper stays until it's ready; the picker shows the progress and a
-  notification says when it's done. `mandara install` now offers ffmpeg as
-  an optional package. (#371)
-
-### Fixed
-
 - **Video wallpapers that didn't play now say why.** Setting a video
   Mandara couldn't play used to leave the old wallpaper, or a blank grey
   desktop after a restart, with no message. Now the picker, Studio and
   `mandara msg wallpaper set` explain what's wrong and how to fix it (for
   example, installing ffmpeg), and a wallpaper the desktop can't show is
   reported once with a notification. (#371)
+
 - **Clips your ffmpeg can't read say what to install.** Some systems'
   ffmpeg leaves out H.264 and HEVC (Fedora's ffmpeg-free, for one), so
   converting a phone clip failed with ffmpeg's own error. Mandara now says
@@ -269,13 +254,12 @@ Signing in, signing out, restarting and shutting down stay smooth and
 quiet: no more text console between screens, and updates keep the login
 screen current.
 
-### Fixed
-
 - **Signing in and out no longer flashes the text console.** Between Mandara
   Login and your desktop, and when you sign out, restart or shut down, the
   screen now fades to the login screen's own colour instead of showing
   terminal text or a blinking cursor, on MangoWM, Niri, Hyprland, Umbriel
   and every other compositor.
+
 - **Updates now keep the login screen current.** Update now in Studio, like
   `mandara update apply`, brings Mandara Login up to the new version too
   (with one password prompt). If that didn't happen, Studio → Login & Lock
@@ -283,21 +267,49 @@ screen current.
 
 ### Under the hood
 
+- **Plugin pictures decode within a fixed memory budget.** A plugin's
+  pictures now ask the decoder itself to refuse anything that would need
+  more than the largest picture Mandara shows, colour profile included,
+  instead of relying on the size a file claims. A plugin's web request
+  gives up on a name lookup that hangs within its usual 10 seconds (and one
+  plugin's stalled lookups can't hold up the others), and a plugin waiting
+  on many large replies now gets an answer for each one rather than
+  silence. (#322)
+A twentieth bar preset: Montaza Pier floats the bar clear of every edge.
+A twentieth bar preset: Montaza Pier floats the bar clear of every edge,
+and a Look of yours that changes the bar opens again.
+A twentieth bar preset and a twentieth Look: Montaza Pier floats the bar
+clear of every edge, and Antoniadis Garden builds an olive desktop on it;
+a Look of yours that changes the bar opens again.
+
+- **Builds no longer stall on Docker Hub.** The Alpine and Arch Linux
+  containers that build and check Mandara now come from the public mirror
+  of Docker's official images, so a busy Docker Hub no longer fails a
+  build or a release.
+
+- **Pull request checks finish sooner.** A pull request now builds the Nix
+  package against the current stable NixOS only; every push to main, and so
+  every release, still builds it against stable, unstable and the previous
+  release.
+Video wallpapers play from MP4, MOV and VP9 files too, and a wallpaper
+Mandara can't show now says so instead of failing quietly.
+
 - The login screen's compositor and your session now log to the journal
   (`journalctl -t mandara-greeter`, `journalctl -t mandara-session`) instead
   of being discarded. A journal that is slow to answer when you sign in no
   longer delays it (that output is dropped instead). Once connected, output
   goes to the journal like any service's, so a journal that stops reading
   later can still hold it up.
+
 - Refreshing the login screen after an update never switches login
   managers, never undoes a switch made meanwhile, and never replaces your
   login compositor's settings; `greeter restore latest` still undoes your
   last switch, not a refresh. To refresh it by hand, run
   `sudo mandara greeter use mandara --apply --refresh-only`.
+
 - A login screen restore that waited for another switch to finish stops
   instead of undoing it, and switching away from Mandara Login reloads
   systemd once its leftover console setting is removed.
-
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,
