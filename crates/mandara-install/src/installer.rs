@@ -292,8 +292,10 @@ pub struct Installer<'a> {
     /// A source build's private copies (shell and companions), in a 0700
     /// folder under the build's own `target/`: it holds executables, so it
     /// can run them where a temporary folder may be mounted noexec. Removed
-    /// with the installer.
-    build_copies: Option<TempDir>,
+    /// with the installer; locked by it meanwhile, so the next install from
+    /// that checkout removes only folders an interrupted one left behind
+    /// ([`sweep_stale_copies`]).
+    build_copies: Option<(TempDir, registry::FolderLock)>,
     /// The running binary, copied before an undo could change its path
     /// ([`Self::keep_this`]): what "this binary" installs.
     kept: Option<Kept>,
@@ -1213,23 +1215,28 @@ impl<'a> Installer<'a> {
         let built = self.run(Cmd::new(&build).cwd(&src).env("PATH", path_env)).is_some_and(|o| o.success);
         let built_exe = src.join("target/release").join(files::BINARY);
         if !built || !built_exe.is_file() {
-            return Err(format!("build failed — run: (cd {} && cargo xtask build --no-readme)", src.display()));
+            return Err(format!("build failed — run: (cd {} && cargo xtask build --no-readme)", registry::shell_word(&src)));
         }
         // Copied out of the build folder before anything is read from them:
         // the version, the identity checked and the files installed are
         // then the same build's, whatever another build writes there
         // meanwhile. The copies stay on the build's own filesystem, where
         // programs run (a temporary folder may be mounted noexec).
+        // Folders an interrupted install left there (no other install's:
+        // each holds its own locked) go first.
         let target = built_exe.parent().and_then(Path::parent).unwrap_or(&src);
+        // SAFETY: geteuid has no preconditions.
+        sweep_stale_copies(target, unsafe { libc::geteuid() });
         let copies = TempDir::new_in(target).map_err(|e| format!("{}: {e}", target.display()))?;
         let tmp = copies.path().to_path_buf();
-        self.build_copies = Some(copies);
+        let held = registry::lock_folder(&tmp, Duration::ZERO).map_err(|e| lock_error(&e))?;
+        self.build_copies = Some((copies, held));
         let exe = copy_out(&built_exe, &tmp)?;
         let mut companions = Vec::new();
         for c in wanted {
             let built = built_exe.with_file_name(c.binary);
             if !built.is_file() {
-                return Err(tf("the build made no {binary} — run: (cd {path} && cargo xtask build --no-readme)", &[("binary", &c.binary), ("path", &src.display())]));
+                return Err(tf("the build made no {binary} — run: (cd {path} && cargo xtask build --no-readme)", &[("binary", &c.binary), ("path", &registry::shell_word(&src))]));
             }
             companions.push((c, copy_out(&built, &tmp)?));
         }
@@ -1237,7 +1244,7 @@ impl<'a> Installer<'a> {
         // `mandara <version> …`: without it the packs and the companions'
         // handshake would be checked against no version at all.
         let Some(built_version) = built_version(&version) else {
-            return Err(tf("{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)", &[("path", &built_exe.display()), ("checkout", &src.display())]));
+            return Err(tf("{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)", &[("path", &built_exe.display()), ("checkout", &registry::shell_word(&src))]));
         };
         let fingerprint = version.split_whitespace().skip_while(|w| *w != "fingerprint").nth(1).map(|f| format!("fingerprint {f}")).unwrap_or_else(|| "built".into());
         self.say(Level::Ok, format!("target/release/mandara ({fingerprint})"));
@@ -2328,6 +2335,37 @@ fn freebsd_exe(pid: i32) -> Option<PathBuf> {
     }
     buf.truncate(len.saturating_sub(1));
     Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+}
+
+/// Removes the private copies folders under a build's `target` that an
+/// install stopped before it could clean up left behind (a few hundred MiB
+/// each): only real folders (never a link, never followed) owned by `uid`
+/// whose lock no running install holds. Best effort: one that can't be
+/// removed stays for the next.
+fn sweep_stale_copies(target: &Path, uid: u32) {
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+    let Ok(entries) = std::fs::read_dir(target) else { return };
+    for entry in entries.flatten() {
+        if !entry.file_name().as_encoded_bytes().starts_with(crate::host::TEMP_PREFIX.as_bytes()) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(seen) = std::fs::symlink_metadata(&path) else { continue };
+        if !seen.file_type().is_dir() || seen.uid() != uid {
+            continue;
+        }
+        // Opened without following a link, then checked to be the folder
+        // looked at; locked only if no install holds it.
+        let Ok(dir) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(&path) else { continue };
+        let Ok(opened) = dir.metadata() else { continue };
+        if (opened.dev(), opened.ino()) != (seen.dev(), seen.ino()) || dir.try_lock().is_err() {
+            continue;
+        }
+        let still = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir() && (m.dev(), m.ino()) == (seen.dev(), seen.ino()));
+        if still {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
 }
 
 /// The version in a shell's `--version` answer (`mandara <version> …`),

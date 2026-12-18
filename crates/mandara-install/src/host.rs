@@ -625,6 +625,9 @@ impl Drop for RawMode {
     }
 }
 
+/// How every [`TempDir`]'s name starts.
+pub const TEMP_PREFIX: &str = "mandara-install.";
+
 /// A private temporary folder (mode 0700, a random unique name, retried on
 /// collision), removed on drop.
 pub struct TempDir(tempfile::TempDir);
@@ -642,7 +645,7 @@ impl TempDir {
         // install scratch must stay owner-only from creation, with no window
         // where another local user can traverse it.
         tempfile::Builder::new()
-            .prefix("mandara-install.")
+            .prefix(TEMP_PREFIX)
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in(dir)
             .map(TempDir)
