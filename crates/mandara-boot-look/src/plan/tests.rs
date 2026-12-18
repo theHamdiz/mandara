@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use super::*;
-use crate::boot::detect::tests::{arch_grub, cachyos_limine, debian_grub, detect_in, fedora_grub, opensuse_grub, refind};
+use crate::detect::tests::{arch_grub, cachyos_limine, debian_grub, detect_in, fedora_grub, opensuse_grub, refind};
 
 /// A staged GRUB theme folder.
 pub(crate) fn grub_stage(dir: &Path, name: &str) -> Staged {
@@ -94,7 +94,7 @@ fn refusals_are_clear_and_change_nothing() {
     // An older Fedora with the whole menu on the ESP.
     let (_d, det) = detect_in(|r| {
         fedora_grub(r);
-        crate::boot::detect::tests::file(r, "/boot/efi/EFI/fedora/grub.cfg", &"menuentry 'F' { }\n".repeat(400));
+        crate::detect::tests::file(r, "/boot/efi/EFI/fedora/grub.cfg", &"menuentry 'F' { }\n".repeat(400));
     });
     assert!(build(&det, &menu, None).unwrap_err().contains("older layout"));
     // A Limine machine gets no GRUB theme, and Limine options need Limine.
@@ -107,13 +107,13 @@ fn refusals_are_clear_and_change_nothing() {
     assert!(build(&grub, &Request::MenuTheme { theme: theme.clone(), gfxmode: Some("1920x1080; rm".into()) }, None).is_err());
     assert!(build(&grub, &Request::MenuTheme { theme: Staged { dir: "relative".into(), ..theme.clone() }, gfxmode: None }, None).is_err());
     // A FreeBSD answer.
-    assert!(build(&crate::boot::detect::Detection::unsupported(), &menu, None).unwrap_err().contains("FreeBSD"));
+    assert!(build(&crate::detect::Detection::unsupported(), &menu, None).unwrap_err().contains("FreeBSD"));
     // systemd-boot has nothing to theme.
     let (_d, det) = detect_in(|r| {
-        crate::boot::detect::tests::file(r, "/etc/os-release", "ID=arch\n");
+        crate::detect::tests::file(r, "/etc/os-release", "ID=arch\n");
         std::fs::create_dir_all(r.join("sys/firmware/efi")).unwrap();
-        crate::boot::detect::tests::file(r, "/proc/self/mountinfo", "20 1 0:1 / /efi rw - vfat /dev/sda1 rw\n");
-        crate::boot::detect::tests::file(r, "/efi/loader/loader.conf", "timeout 3\n");
+        crate::detect::tests::file(r, "/proc/self/mountinfo", "20 1 0:1 / /efi rw - vfat /dev/sda1 rw\n");
+        crate::detect::tests::file(r, "/efi/loader/loader.conf", "timeout 3\n");
     });
     assert!(build(&det, &menu, None).unwrap_err().contains("systemd-boot"));
 }
@@ -138,7 +138,7 @@ fn limine_plans_options_wallpaper_and_enrolment() {
     // A shadowing config: refused.
     let (_d, det) = detect_in(|r| {
         cachyos_limine(r, false);
-        crate::boot::detect::tests::file(r, "/boot/EFI/limine/limine.conf", "timeout: 1\n");
+        crate::detect::tests::file(r, "/boot/EFI/limine/limine.conf", "timeout: 1\n");
     });
     assert!(build(&det, &Request::LimineStyle { style: LimineStyle { backdrop: Some("000000".into()), ..Default::default() } }, None).unwrap_err().contains("before"));
 }
@@ -173,8 +173,8 @@ fn splash_notes_explain_why_it_may_not_show() {
     let req = Request::Splash { theme: SplashChoice::Staged(plymouth_stage(stage.path(), "mandara-splash")) };
     let (_d, det) = detect_in(|r| {
         arch_grub(r, false);
-        crate::boot::detect::tests::file(r, "/etc/mkinitcpio.conf", "HOOKS=(base udev autodetect block filesystems)\n");
-        crate::boot::detect::tests::file(r, "/proc/cmdline", "root=/dev/sda2 rw\n");
+        crate::detect::tests::file(r, "/etc/mkinitcpio.conf", "HOOKS=(base udev autodetect block filesystems)\n");
+        crate::detect::tests::file(r, "/proc/cmdline", "root=/dev/sda2 rw\n");
     });
     let plan = build(&det, &req, None).unwrap();
     assert_eq!(plan.notes, [Note::PlymouthNotInInitramfs, Note::NoSplashOnCmdline]);
@@ -225,7 +225,7 @@ fn a_theme_gets_the_graphical_terminal_and_keeps_serial_output() {
     let keys = |text: &str| {
         let (_d, det) = detect_in(|r| {
             arch_grub(r, false);
-            crate::boot::detect::tests::file(r, "/etc/default/grub", text);
+            crate::detect::tests::file(r, "/etc/default/grub", text);
         });
         let plan = build(&det, &Request::MenuTheme { theme: theme.clone(), gfxmode: None }, None).unwrap();
         plan.steps.iter().find_map(|s| match s { Step::GrubKeys { keys, .. } => Some(keys.clone()), _ => None }).unwrap()

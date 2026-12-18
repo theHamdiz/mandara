@@ -38,7 +38,7 @@ their linked Hugging Face repositories; model weights are not included in
 Mandara's binary or source distribution.
 
 The bounded Gemma GGUF adapter in
-`crates/mandara-services/src/command_agent/gemma.rs` derives from Hugging Face
+`crates/mandara-agent/src/gemma.rs` (shipped in the `mandara-agent` companion) derives from Hugging Face
 Candle 0.11.1 under Apache-2.0; the adjacent `gemma.LICENSE` preserves its license.
 It shares quantized embeddings and rotary tables, bounds context, and corrects
 chunked attention masks and the activation used by Gemma 3.

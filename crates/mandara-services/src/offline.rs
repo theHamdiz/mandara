@@ -40,7 +40,8 @@ fn from_file() -> bool {
     {
         return value;
     }
-    let value = std::fs::read_to_string(&path).ok().and_then(|text| toml::from_str::<mandara_config::ShellConfig>(&text).ok()).is_some_and(|cfg| cfg.general.offline);
+    // A value elsewhere in the file this version can't read doesn't hide this one.
+    let value = std::fs::read_to_string(&path).ok().and_then(|text| mandara_config::salvage::salvage(&text, None).ok()).is_some_and(|read| read.config.general.offline);
     *cache = Some((mtime, value));
     value
 }

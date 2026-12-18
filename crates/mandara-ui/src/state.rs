@@ -274,14 +274,184 @@ pub fn open_studio_at(section: Option<String>, cx: &mut App) {
 
 /// Forwards every config change to another process (Studio → shell).
 /// Acknowledges actual delivery; a failed or closed reply falls back to a
-/// local save. `None` means the other process is already known to be offline.
+/// local save. `None` means nothing forwards changes any more.
 #[derive(Clone)]
 pub struct ConfigMirror(pub std::rc::Rc<dyn Fn(
             std::sync::Arc<ShellConfig>,
             std::sync::Arc<ShellConfig>,
-        ) -> Option<async_channel::Receiver<bool>>,
+        ) -> Option<Queued>,
     >);
 impl Global for ConfigMirror {}
+
+/// A change handed to [`ConfigMirror`].
+pub struct Queued {
+    /// How the other process took it.
+    pub reply: async_channel::Receiver<Delivery>,
+    /// The other process is known to be offline: the change is saved here
+    /// at once, and the reply (when it answers after all) still says what
+    /// it applied and what it left out.
+    pub offline: bool,
+}
+
+/// How the other process took a forwarded change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    /// Applied whole (these settings, as dotted paths); that process saves it.
+    Applied(Vec<String>),
+    /// Applied `applied` but not `declined`, which it can't read (a shell
+    /// older than this Studio). Those keep their current value there, so this
+    /// process saves the change itself.
+    Partial { applied: Vec<String>, declined: Vec<String> },
+    /// Not delivered: this process saves the change itself.
+    Failed,
+}
+
+/// Settings the running shell couldn't apply this session (see
+/// [`Delivery::Partial`]), until it restarts from Studio or later applies
+/// them (a newer shell, or a value it knows). Studio shows them.
+#[derive(Clone, Default)]
+pub struct ShellDeclined(pub std::rc::Rc<[String]>);
+impl Global for ShellDeclined {}
+
+/// Adds `settings` to [`ShellDeclined`] (each once).
+fn shell_declined(settings: Vec<String>, cx: &mut App) {
+    let known = cx.try_global::<ShellDeclined>().map(|declined| declined.0.clone()).unwrap_or_default();
+    if settings.iter().all(|setting| known.contains(setting)) {
+        return;
+    }
+    let mut all = known.to_vec();
+    for setting in settings {
+        if !all.contains(&setting) {
+            tracing::warn!("the running shell couldn't apply {setting}; Studio saves it instead");
+            all.push(setting);
+        }
+    }
+    cx.set_global(ShellDeclined(all.into()));
+}
+
+/// Settings the shell declined that no save has written yet, by ticket.
+/// The notice shows them once a save that started after they were held
+/// succeeds (Studio's own, or a retry), and a reply to a later change that
+/// applied them clears them meanwhile, as it would on the notice.
+#[derive(Default)]
+struct DeclinedWaiting {
+    next: u64,
+    waiting: Vec<(u64, Vec<String>)>,
+    /// Advances with every report of declined settings, repeats included,
+    /// so a restart can tell whether a shell declined anything since.
+    generation: u64,
+}
+impl Global for DeclinedWaiting {}
+
+impl DeclinedWaiting {
+    /// Holds `settings` until a save written after this releases them.
+    fn hold(&mut self, settings: Vec<String>) {
+        self.waiting.push((self.next, settings));
+        self.next += 1;
+        self.generation += 1;
+    }
+
+    /// The tickets held now: a save queued after this has their edits.
+    fn tickets(&self) -> Vec<u64> {
+        self.waiting.iter().map(|(ticket, _)| *ticket).collect()
+    }
+
+    /// Forgets what `applied` covers (see [`still_declined`]), and a
+    /// ticket with nothing left, which no save need wait for.
+    fn applied(&mut self, applied: &[String]) {
+        self.waiting.retain_mut(|(_, settings)| {
+            if let Some(left) = still_declined(settings, applied) {
+                *settings = left;
+            }
+            !settings.is_empty()
+        });
+    }
+
+    /// What is left of the settings held with `tickets`, now saved.
+    fn release(&mut self, tickets: &[u64]) -> Vec<String> {
+        let mut released = Vec::new();
+        self.waiting.retain_mut(|(ticket, settings)| {
+            let saved = tickets.contains(ticket);
+            if saved {
+                released.append(settings);
+            }
+            !saved
+        });
+        released
+    }
+}
+
+/// [`DeclinedWaiting::tickets`] of this process.
+fn waiting_tickets(cx: &App) -> Vec<u64> {
+    cx.try_global::<DeclinedWaiting>().map(DeclinedWaiting::tickets).unwrap_or_default()
+}
+
+/// A save queued when `tickets` were held is on disk: what they declined
+/// goes on the notice, and a later failing save is news again.
+fn on_saved(tickets: &[u64], cx: &mut App) {
+    SAVE_FAILING.store(false, std::sync::atomic::Ordering::Relaxed);
+    if tickets.is_empty() {
+        return;
+    }
+    let declined = cx.default_global::<DeclinedWaiting>().release(tickets);
+    shell_declined(declined, cx);
+}
+
+/// Whether a shell declined settings that no save has written yet: a
+/// restart then has to wait for Studio's save.
+pub fn declined_waiting(cx: &App) -> bool {
+    cx.try_global::<DeclinedWaiting>().is_some_and(|waiting| !waiting.waiting.is_empty())
+}
+
+/// Whether the notice names settings the running shell declined.
+pub fn declined_shown(cx: &App) -> bool {
+    cx.try_global::<ShellDeclined>().is_some_and(|declined| !declined.0.is_empty())
+}
+
+/// Counts reports of declined settings; see [`clear_shell_declined`].
+pub fn declined_generation(cx: &App) -> u64 {
+    cx.try_global::<DeclinedWaiting>().map_or(0, |waiting| waiting.generation)
+}
+
+/// Forgets the declined settings the shell has now applied: it read the
+/// setting itself, or a whole list or section around it.
+fn shell_applied(applied: &[String], cx: &mut App) {
+    if declined_waiting(cx) {
+        cx.global_mut::<DeclinedWaiting>().applied(applied);
+    }
+    let Some(declined) = cx.try_global::<ShellDeclined>().filter(|declined| !declined.0.is_empty()) else {
+        return;
+    };
+    if let Some(left) = still_declined(&declined.0, applied) {
+        cx.set_global(ShellDeclined(left.into()));
+    }
+}
+
+/// `declined` without the settings `applied` covers, or `None` when it
+/// covers none of them.
+fn still_declined(declined: &[String], applied: &[String]) -> Option<Vec<String>> {
+    let covers = |setting: &str| {
+        applied.iter().any(|done| {
+            setting
+                .strip_prefix(done.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '[']))
+        })
+    };
+    declined
+        .iter()
+        .any(|setting| covers(setting))
+        .then(|| declined.iter().filter(|setting| !covers(setting)).cloned().collect())
+}
+
+/// Forgets [`ShellDeclined`]: a shell restarted into this version, which
+/// reads them from the saved file. Unless a shell declined something since
+/// `generation` ([`declined_generation`], taken before the restart): the
+/// new one may have, and still runs with its previous value.
+pub fn clear_shell_declined(generation: u64, cx: &mut App) {
+    if declined_generation(cx) == generation && declined_shown(cx) {
+        cx.set_global(ShellDeclined::default());
+    }
+}
 
 #[derive(Clone)]
 pub struct GlobalShell(pub Entity<ShellState>);
@@ -331,13 +501,34 @@ fn finish_save(saved: mandara_config::store::Saved, cx: &mut App) -> Result<(), 
     Ok(())
 }
 
+/// How many times [`save_now`] asks again when a newer save took its place.
+const SAVE_NOW_TRIES: usize = 3;
+
+/// Saves the pending preferences now, off the UI thread: resolves once
+/// they are on disk, or with why they aren't.
+pub fn save_now(cx: &mut App) -> gpui::Task<Result<(), String>> {
+    cx.spawn(async move |cx| {
+        for _ in 0..SAVE_NOW_TRIES {
+            match save_once(cx).await {
+                Saving::Done => return Ok(()),
+                Saving::Failed(error) => return Err(error),
+                // A newer save took its place: this one ends once that's written.
+                Saving::Superseded => {}
+            }
+        }
+        Err("other saves kept replacing this one".to_string())
+    })
+}
+
 /// Saves pending preferences before handing over to another shell process.
 pub fn flush_config(cx: &mut App) -> Result<(), String> {
-    let Some(reply) = queue_save(cx) else {
-        return Ok(());
-    };
-    let saved = reply.recv_blocking().map_err(|error| error.to_string())??;
-    finish_save(saved, cx)
+    let tickets = waiting_tickets(cx);
+    if let Some(reply) = queue_save(cx) {
+        let saved = reply.recv_blocking().map_err(|error| error.to_string())??;
+        finish_save(saved, cx)?;
+    }
+    on_saved(&tickets, cx);
+    Ok(())
 }
 
 /// Mutates the shared config in memory (instantly visible to every surface)
@@ -359,15 +550,33 @@ pub fn update_config(cx: &mut App, f: impl FnOnce(&mut ShellConfig)) {
     let after = config.read(cx).snapshot();
     crate::plugins::external::config_changed(&before, &after, cx);
     sync_theme_from_config(cx);
-    let delivery = cx.try_global::<ConfigMirror>().cloned().and_then(|mirror| (mirror.0)(before, config.read(cx).snapshot()));
-    if let Some(delivery) = delivery {
+    let queued = cx.try_global::<ConfigMirror>().cloned().and_then(|mirror| (mirror.0)(before, config.read(cx).snapshot()));
+    if let Some(Queued { reply, offline }) = queued {
+        if offline {
+            schedule_flush(cx);
+        }
         // Delivery is independent of the save debounce. A later successful
         // edit must not discard an earlier failed delivery's local save.
         // The mirror closes superseded pending replies, keeping at most
         // one in-flight and one pending delivery waiter.
-        cx.spawn(async move |cx| {
-            if delivery.recv().await == Ok(false) {
-                cx.update(schedule_flush);
+        cx.spawn(async move |cx| match reply.recv().await {
+            Ok(Delivery::Applied(applied)) => cx.update(|cx| shell_applied(&applied, cx)),
+            Err(_) => {}
+            Ok(Delivery::Failed) => cx.update(schedule_flush),
+            // The shell kept its own values for these: save the change
+            // here, so the file has it for the shell's next start. Studio
+            // says so once the file has it.
+            Ok(Delivery::Partial { applied, declined }) => {
+                cx.update(|cx| {
+                    shell_applied(&applied, cx);
+                    cx.default_global::<DeclinedWaiting>().hold(declined);
+                });
+                // The notice names them once a save has them: this one, or
+                // a retry, and you hear if saving keeps failing.
+                if let Err(error) = cx.update(save_now).await {
+                    tracing::warn!("saving what the running shell couldn't apply: {error}");
+                    cx.update(schedule_flush);
+                }
             }
         })
         .detach();
@@ -394,9 +603,14 @@ enum Saving {
 }
 
 async fn save_once(cx: &mut gpui::AsyncApp) -> Saving {
-    let Some(reply) = cx.update(queue_save) else { return Saving::Done };
+    // Held before this save is queued: their edits are in it.
+    let (tickets, reply) = cx.update(|cx| (waiting_tickets(cx), queue_save(cx)));
+    let Some(reply) = reply else {
+        cx.update(|cx| on_saved(&tickets, cx));
+        return Saving::Done;
+    };
     match reply.recv().await {
-        Ok(Ok(saved)) => match cx.update(|cx| finish_save(saved, cx)) {
+        Ok(Ok(saved)) => match cx.update(|cx| finish_save(saved, cx).map(|()| on_saved(&tickets, cx))) {
             Ok(()) => Saving::Done,
             Err(error) => Saving::Failed(error),
         },
@@ -416,10 +630,7 @@ fn schedule_flush(cx: &mut App) {
                     cx.background_executor().timer(delay).await;
                 }
                 match save_once(cx).await {
-                    Saving::Done => {
-                        SAVE_FAILING.store(false, std::sync::atomic::Ordering::Relaxed);
-                        return;
-                    }
+                    Saving::Done => return,
                     Saving::Superseded => return,
                     Saving::Failed(error) => {
                         tracing::error!("failed to persist config: {error}");
@@ -443,25 +654,48 @@ fn schedule_flush(cx: &mut App) {
 /// Tells the person about a problem with their settings file in a
 /// notification; a click opens Studio's Maintenance page, where the config
 /// check and its repair are.
-fn notify_with_studio(summary: &str, body: &str, cx: &mut App) {
-    let clicked = mandara_services::desktop_notify::post_with_action(t("Mandara Shell"), "dialog-warning", summary, body, t("Open Studio"));
+/// Returns whether the notification server took it (see
+/// [`mandara_services::desktop_notify::Posted::accepted`]).
+fn notify_with_studio(summary: &str, body: &str, cx: &mut App) -> async_channel::Receiver<bool> {
+    let mandara_services::desktop_notify::Posted { accepted, clicked } =
+        mandara_services::desktop_notify::post_with_action_confirmed(t("Mandara Shell"), "dialog-warning", summary, body, t("Open Studio"));
     cx.spawn(async move |cx| {
         if clicked.recv().await == Ok(true) {
             cx.update(|cx| open_studio_at(Some("maintenance".into()), cx));
         }
     })
     .detach();
+    accepted
 }
 
 /// Says that opening the config file reset some of its settings
 /// (`ConfigStore::repaired`), and where the original file is kept.
 pub fn announce_repaired_config(repaired: &mandara_config::Repaired, cx: &mut App) {
     let file = repaired.backup.display().to_string();
-    notify_with_studio(
+    let accepted = notify_with_studio(
         t("Some of your settings were reset"),
-        &tf("{settings} fell back to their defaults. Your original file is kept as {file}.", &[("settings", &repaired.dropped.join(", ")), ("file", &file)]),
+        &tf("{settings} use their defaults for now and stay in your file as written. A copy of the file is kept as {file}.", &[("settings", &repaired.dropped.join(", ")), ("file", &file)]),
         cx,
     );
+    // Told once: a setup check or Studio may have made the copy first. Only
+    // once the notification was posted: without a notification server the
+    // next start tells you instead.
+    let repaired = repaired.clone();
+    cx.background_executor()
+        .spawn(once_posted(accepted, move || {
+            if let Err(error) = repaired.mark_announced() {
+                tracing::warn!("{}: {error}", repaired.backup.display());
+            }
+        }))
+        .detach();
+}
+
+/// Runs `then` once the notification server accepted a notification, and
+/// never when it couldn't be posted.
+async fn once_posted(accepted: async_channel::Receiver<bool>, then: impl FnOnce()) {
+    if accepted.recv().await == Ok(true) {
+        then();
+    }
 }
 
 /// Re-reads the config file after an external edit and applies it.
@@ -519,23 +753,39 @@ pub fn sync_theme_from_config(cx: &mut App) {
     });
 
     let source = cfg.theme.source.clone();
-    if *theme.read(cx).source() == source && theme.read(cx).is_dark() == dark {
+    // Shown already, or being read: an unrelated edit restarts nothing, but
+    // going back to a wallpaper still being read after picking another asks
+    // for it again.
+    if theme.read(cx).is_heading_for(&source, dark) {
         return;
     }
     match &source {
         ThemeSource::Wallpaper { .. } => {
+            let ticket = theme.update(cx, |engine, _| engine.begin_resolve(&source, dark));
             let task = cx.background_executor().spawn({
                 let source = source.clone();
                 async move { source.resolve(dark) }
             });
             cx.spawn(async move |cx| match task.await {
                 Ok(resolved) => {
+                    // Unless a newer theme was asked for while this ran.
                     theme.update(cx, |engine, cx| {
-                        engine.apply_resolved(source, dark, resolved, Instant::now());
-                        cx.notify();
+                        if engine.apply_resolved_for(ticket, resolved, Instant::now()) {
+                            cx.notify();
+                        }
                     });
                 }
-                Err(err) => tracing::error!("wallpaper theme failed: {err:#}"),
+                Err(err) => {
+                    tracing::error!("wallpaper theme failed: {err:#}");
+                    // A shell that started on a wallpaper which never resolved
+                    // keeps the fallback it shows, unless a newer wallpaper
+                    // is being read meanwhile.
+                    theme.update(cx, |engine, cx| {
+                        if engine.keep_fallback(ticket) {
+                            cx.notify();
+                        }
+                    });
+                }
             })
             .detach();
         }
@@ -565,6 +815,8 @@ pub use app_themes::{
     app_theme_status, app_theme_targets, export_app_themes, export_app_themes_report,
     export_app_themes_disabling, init_app_theme_sync, stop_app_theme_exports,
     };
+mod desktop_colors;
+pub use desktop_colors::init_desktop_colors;
 
 #[cfg(test)]
 fn app_theme_key(palette: &mandara_theme::MandaraPalette, integrations: &mandara_config::IntegrationsConfig) -> (
@@ -640,6 +892,86 @@ fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The notice forgets a setting once the shell applies it (a restarted,
+    /// newer shell, or a value the old one knows), or applies the whole list
+    /// or section around it; a neighbouring setting doesn't count.
+    #[test]
+    fn a_setting_the_shell_applies_later_is_no_longer_declined() {
+        let declined = ["bars.main.layout".to_string(), "desktop.widgets.items[clock-1].face".to_string()];
+        let still = |applied: &[&str]| still_declined(&declined, &applied.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(still(&[]), None);
+        assert_eq!(still(&["bars.main.height", "bars.main.layout_gap", "bars.mai"]), None, "only that setting or what holds it");
+        assert_eq!(still(&["bars.main.layout"]), Some(vec![declined[1].clone()]));
+        assert_eq!(still(&["bars.main"]), Some(vec![declined[1].clone()]));
+        assert_eq!(still(&["desktop.widgets.items[clock-1]"]), Some(vec![declined[0].clone()]));
+        assert_eq!(still(&["bars", "desktop.widgets"]), Some(Vec::new()));
+    }
+
+    /// A change the shell declined and a later one it applied, in that
+    /// order: the later reply clears the setting while the first save is
+    /// still running, so the notice never shows it.
+    #[test]
+    fn a_later_reply_clears_a_setting_whose_save_is_still_running() {
+        let mut waiting = DeclinedWaiting::default();
+        waiting.hold(vec!["bars.main.layout".into(), "studio".into()]);
+        let first = waiting.tickets();
+        waiting.hold(vec!["studio".into()]);
+        waiting.applied(&["bars.main.layout".into()]);
+        assert_eq!(waiting.release(&first), ["studio"]);
+        assert!(waiting.release(&first).is_empty(), "released once");
+        let second = waiting.tickets();
+        waiting.hold(vec!["bars.main.layout".into()]);
+        waiting.applied(&["bars".into()]);
+        assert_eq!(waiting.tickets(), second, "nothing left to wait for on the third");
+        assert_eq!(waiting.release(&waiting.tickets()), ["studio"]);
+        assert!(waiting.tickets().is_empty());
+        assert_eq!(second.len(), 1);
+        // Everything it held applied: no restart waits for a save.
+        waiting.hold(vec!["bars.main.layout".into()]);
+        waiting.applied(&["bars".into()]);
+        assert!(waiting.waiting.is_empty());
+    }
+
+    /// The repair notice counts as told only once it was posted.
+    #[test]
+    fn a_notice_that_couldnt_be_posted_is_not_told() {
+        let told = std::cell::Cell::new(0);
+        let (tx, accepted) = async_channel::bounded(1);
+        drop(tx);
+        mandara_services::runtime::block_on(once_posted(accepted, || told.set(told.get() + 1)));
+        assert_eq!(told.get(), 0, "no notification server");
+        let (tx, accepted) = async_channel::bounded(1);
+        tx.try_send(true).unwrap();
+        mandara_services::runtime::block_on(once_posted(accepted, || told.set(told.get() + 1)));
+        assert_eq!(told.get(), 1);
+    }
+
+    /// A save releases only what was held when it was queued: a setting
+    /// declined meanwhile waits for a save that has it, through retries.
+    #[test]
+    fn a_save_announces_only_what_it_wrote() {
+        let mut waiting = DeclinedWaiting::default();
+        waiting.hold(vec!["bars.main.layout".into()]);
+        let queued = waiting.tickets();
+        waiting.hold(vec!["studio".into()]);
+        assert_eq!(waiting.release(&queued), ["bars.main.layout"]);
+        // The save for `studio` failed: it waits for the retry.
+        assert_eq!(waiting.tickets().len(), 1);
+        let retry = waiting.tickets();
+        assert_eq!(waiting.release(&retry), ["studio"]);
+    }
+
+    /// Every report advances the count, a repeat of the same setting too:
+    /// a restart clears the notice only when nothing came in since.
+    #[test]
+    fn every_decline_counts_for_a_restart() {
+        let mut waiting = DeclinedWaiting::default();
+        waiting.hold(vec!["studio".into()]);
+        let before = waiting.generation;
+        waiting.hold(vec!["studio".into()]);
+        assert_ne!(waiting.generation, before);
+    }
 
     #[test]
     fn app_themes_are_rewritten_when_an_app_is_switched_on_or_off() {
