@@ -612,6 +612,41 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .first ol { display: flex; flex-direction: column; gap: 12px; counter-reset: first; }
 .first li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 12px; border-top: 1px solid var(--rim); color: var(--muted); font-size: 15px; }
 
+/* Support: one card per wallet, each with its coin, a scannable code on
+   white (scanners want dark on light in every theme), the address with a
+   copy button, and a link that opens a wallet. */
+.wallets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.wallet {
+  --coin: var(--accent);
+  display: flex; flex-direction: column; gap: 18px; padding: clamp(20px, 2.4vw, 28px);
+  border-radius: var(--r-xl); border: 1px solid var(--rim);
+  background: color-mix(in oklab, var(--coin) 10%, var(--tile));
+  transition: border-radius 320ms var(--spring), transform 240ms var(--ease);
+}
+.wallet:hover { border-radius: var(--r-m); transform: translateY(-2px); }
+.wallet-bitcoin { --coin: #f7931a; }
+.wallet-ethereum { --coin: #627eea; }
+.wallet-solana { --coin: #9945ff; }
+.wallet-bnb { --coin: #f0b90b; }
+.wallet-head { display: flex; align-items: center; gap: 14px; }
+.wallet-coin { width: 44px; height: 44px; flex: none; }
+.wallet-head h3 { font-size: 22px; font-weight: 650; letter-spacing: -.02em; }
+.wallet-head p { color: var(--muted); font-size: 13.5px; line-height: 1.4; }
+.wallet-qr {
+  width: 100%; max-width: 220px; aspect-ratio: 1; align-self: center;
+  padding: 10px; border-radius: var(--r-m); background: #fff; shape-rendering: crispEdges;
+  box-shadow: 0 0 0 1px var(--rim);
+}
+.wallet-address { display: flex; flex-direction: column; gap: 10px; }
+.wallet-address code {
+  display: block; padding: 12px 14px; border-radius: 14px; background: var(--ground); border: 1px solid var(--rim);
+  color: var(--ink); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; user-select: all;
+}
+.wallet-address .command-copy-controls { justify-content: space-between; }
+.wallet-address .command-copy-button { min-height: 44px; }
+.wallet-open { margin-top: auto; min-height: 48px; background: color-mix(in oklab, var(--coin) 26%, var(--soft)); color: var(--ink); }
+.wallets-note { margin-top: 18px; color: var(--muted); font-size: 14px; }
+
 /* Questions: all open, two columns. */
 .questions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px clamp(32px, 5vw, 80px); }
 .question { padding-top: 20px; border-top: 1px solid var(--rim); }
@@ -673,6 +708,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 /* ── Smaller screens ──────────────────────────────────────────────────── */
 
 @media (max-width: 1080px) {
+  .wallets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
   .hero { grid-template-columns: minmax(0, 1fr); min-height: 0; padding-top: 120px; }
   .hero-visual { padding: 24px 8px 36px 20px; }
   .section-head { grid-template-columns: minmax(0, 1fr); }
@@ -713,6 +750,8 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
    on top; the page links (scrolling, fading at the edge) beside a
    three-icon scheme switch below. */
 @media (max-width: 600px) {
+  .wallets { grid-template-columns: minmax(0, 1fr); }
+
   .topbar { top: 10px; }
   .island { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "brand social" "links scheme"; row-gap: 6px; column-gap: 8px; padding: 8px; border-radius: 26px; }
   .brand { grid-area: brand; padding-left: 4px; font-size: 17px; }

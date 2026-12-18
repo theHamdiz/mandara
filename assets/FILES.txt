@@ -35,6 +35,10 @@ assets/brand/mandara-symbolic.svg
 assets/catalog.json
 assets/css/pages.css
 assets/css/site.css
+assets/donate/bitcoin-qr.svg
+assets/donate/bnb-qr.svg
+assets/donate/ethereum-qr.svg
+assets/donate/solana-qr.svg
 assets/fonts/OFL.txt
 assets/fonts/alexandria.woff2
 assets/fonts/bangers/OFL.txt

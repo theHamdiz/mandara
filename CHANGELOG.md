@@ -584,6 +584,9 @@ Studio → Plugins without losing a setting.
 
 ### Under the hood
 
+- **Donate crypto.** The website and README now list Bitcoin, Ethereum,
+  Solana and BNB addresses for supporting Mandara, each with a QR code and
+  a copy button; on the website each also opens in your wallet.
 - **Companion tests need nothing but Rust.** The tests that start pretend
   companions and catalog helpers now run Mandara's own test program in a
   fixture mode instead of writing shell scripts. (#320)

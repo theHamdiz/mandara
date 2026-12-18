@@ -132,7 +132,7 @@ fn copy_feedback_is_a_polite_status_that_repeats_and_keeps_blocked_instructions(
     assert!(click.contains(r#"announce(current, "Copied to clipboard.", SUCCESS_MS)"#));
     assert!(
         click.contains(
-            r#"announce(current, "Copy blocked. Select and copy the command manually.", 0)"#
+            r#"announce(current, `Copy blocked. Select and copy the ${what} manually.`, 0)"#
         ),
         "blocked instructions never expire"
     );
@@ -360,6 +360,16 @@ fn homepage_links_resolve_and_pictures_reserve_their_space() {
             );
             if let Some(id) = value.strip_prefix('#') {
                 assert!(ids.contains(id), "missing section: {id}");
+            } else if let Some(wallet) = ["bitcoin:", "ethereum:", "solana:"]
+                .into_iter()
+                .find(|scheme| value.starts_with(scheme))
+            {
+                // A donation link opens the visitor's wallet on one address.
+                let address = &value[wallet.len()..];
+                assert!(
+                    !address.is_empty() && address.chars().all(|c| c.is_ascii_alphanumeric() || c == '@'),
+                    "{value}: a bare wallet address"
+                );
             } else if value.contains("://") {
                 assert!(value.starts_with("https://"), "{value}");
             } else if attribute.name() != "data-src" {
