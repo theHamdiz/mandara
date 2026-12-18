@@ -1,7 +1,7 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell-bin
-pkgver=0.53.0
+pkgver=0.55.0
 pkgrel=1
 pkgdesc="GPU-accelerated, design-first Wayland desktop shell for MangoWM, Niri and Hyprland, written in Rust"
 arch=('x86_64' 'aarch64')
@@ -20,15 +20,17 @@ optdepends=('xdg-desktop-portal: open links and follow the system appearance'
             'power-profiles-daemon: power profiles'
             'geoclue: location for weather and prayer times'
             'networkmanager: the Network panel'
-            'sound-theme-freedesktop: shell sounds')
+            'sound-theme-freedesktop: shell sounds'
+            'ffmpeg: play MP4 and VP9 video wallpapers (converted to AV1 once)'
+            "skwir: Mandara's Files app")
 provides=('mandara-shell' 'mandara')
 conflicts=('mandara' 'mandara-shell' 'mandara-shell-git')
 backup=('etc/pam.d/mandara-lock')
 options=('!strip' '!debug')
 source_x86_64=("$url/releases/download/v$pkgver/mandara-$pkgver-x86_64-linux-gnu.tar.gz")
 source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-gnu.tar.gz")
-sha256sums_x86_64=('33505ee8f541c38f44364e0afbf8109870bb403cdc7ad4d49e7149bf4b4377f6')
-sha256sums_aarch64=('3a6065860845df1b2807d57d5b3f3d9e4abfa8ab49a5a5232a311d23864320e3')
+sha256sums_x86_64=('804bd26e44f803b32f80d1115bcfc0daf72684edd35531c5fbd6f748d8c38513')
+sha256sums_aarch64=('79376e15bb656a740993be774e23f7d3ee0679d624a77c64ded12fc7063dc7b2')
 
 package() {
   cd "mandara-$pkgver-$CARCH-linux-gnu"

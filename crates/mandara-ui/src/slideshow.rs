@@ -171,6 +171,15 @@ fn list_pool(spec: &PoolSpec) -> Result<Vec<PathBuf>, String> {
             picked
         }
     };
+    // A video that still needs converting would leave the desktop as it
+    // was: the slideshow skips it (setting it once converts it).
+    images.retain(|p| crate::wallpaper_convert::shows_now(p));
+    if images.is_empty() {
+        return Err(match &spec.folder {
+            Some(dir) => mandara_i18n::tf("No images in {folder}", &[("folder", &dir.display())]),
+            None => mandara_i18n::t("The slideshow playlist is empty").to_string(),
+        });
+    }
     if spec.newest {
         newest_first(&mut images);
     }

@@ -32,7 +32,7 @@ use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 use mandara_config::wallgen::{ScheduleMode, WALLGEN_ID, WallgenKind, WallgenSettings, WallgenSize};
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginManifest, PluginRegistry};
-use mandara_wallgen::{COMMON_PARAMS, PaletteSpec, Recipe, Style};
+use mandara_wallgen_model::{COMMON_PARAMS, PaletteSpec, Recipe, Style};
 use serde_json::{Value, json};
 
 use crate::state::{config, update_config};
@@ -434,7 +434,7 @@ fn recipe_json(r: &Recipe) -> Value {
     })
 }
 
-fn spec_json(s: &mandara_wallgen::ParamSpec) -> Value {
+fn spec_json(s: &mandara_wallgen_model::ParamSpec) -> Value {
     json!({ "key": s.key, "label": tr(s.label), "min": s.min, "max": s.max, "step": s.step, "default": s.default, "unit": s.unit })
 }
 
@@ -449,7 +449,7 @@ pub fn styles_json() -> Value {
 
 /// `wallgen palettes`.
 pub fn palettes_json() -> Value {
-    let list: Vec<Value> = mandara_wallgen::palettes().iter().map(|p| json!({ "id": p.id, "label": tr(p.label), "colors": p.colors })).collect();
+    let list: Vec<Value> = mandara_wallgen_model::palettes().iter().map(|p| json!({ "id": p.id, "label": tr(p.label), "colors": p.colors })).collect();
     json!({ "palettes": list, "also": ["theme", "#rrggbb,#rrggbb,…"] })
 }
 
@@ -464,7 +464,7 @@ pub fn list_json(dir: &Path, limit: usize) -> Value {
 
 /// `wallgen remix`: the recipe of a generated file.
 pub fn remix_recipe(path: &Path) -> Result<Recipe, String> {
-    mandara_wallgen::recipe_for(path).ok_or_else(|| tf("{path} wasn't made by the wallpaper generator", &[("path", &path.display())]))
+    mandara_wallgen_model::recipe_for(path).ok_or_else(|| tf("{path} wasn't made by the wallpaper generator", &[("path", &path.display())]))
 }
 
 fn status_json(cx: &mut App) -> Value {
@@ -679,7 +679,7 @@ pub fn remix_in_studio(path: &Path, cx: &mut App) -> Result<(), String> {
 mod tests {
     use super::*;
     use mandara_config::wallgen::{WallgenFormat, WallgenTone};
-    use mandara_wallgen::{Format, Resolution};
+    use mandara_wallgen_model::{Format, Resolution};
 
     fn inputs(dir: &Path) -> Inputs {
         Inputs {

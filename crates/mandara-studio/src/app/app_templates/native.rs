@@ -3,7 +3,9 @@
 //!
 //! Every app is off until switched on: nothing is written to another app's
 //! files before that, and switching one off takes back what Mandara changed
-//! (`mandara_theme::templates::Ledger`). Each tile's chevron discloses where
+//! (`mandara_theme::templates::Ledger`). Desktop colors, first, is on by
+//! default: it writes only the session's own runtime file, read by any app
+//! that wants it, and removes it when switched off. Each tile's chevron discloses where
 //! the theme goes and how to select it in the app (the registry entry's
 //! help text); Kvantum's also holds "Use the Kvantum theme". The
 //! `/integrations/*` registry entries stay the source of labels and help,
@@ -30,14 +32,18 @@ use crate::app::themes_page::section_head;
 use crate::registry;
 use crate::tokens::*;
 
-/// One themeable app: its `[integrations]` switch, its product name (a
-/// brand, the same in every language; the registry label with its details
-/// shows in the disclosure) and glyph.
+/// One themeable app: its switch, its product name (a brand, the same in
+/// every language, except [`DESKTOP_COLORS`]'s; the registry label with its
+/// details shows in the disclosure) and glyph.
 struct AppTile {
     path: &'static str,
     name: &'static str,
     icon: &'static str,
 }
+
+/// Desktop colors: not one app's theme but the palette for every app that
+/// draws its own controls. Its name is a `tk` string, shown translated.
+const DESKTOP_COLORS: AppTile = AppTile { path: "/theme/desktop_colors", name: tk("Desktop colors"), icon: "palette" };
 
 /// `kvantum_apply`: a sub-switch inside Kvantum's disclosure.
 const KVANTUM_PATH: &str = "/integrations/kvantum";
@@ -45,6 +51,7 @@ const KVANTUM_APPLY_PATH: &str = "/integrations/kvantum_apply";
 
 /// The apps by kind, in display order (`tk` titles).
 const GROUPS: &[(&str, &[AppTile])] = &[
+    (tk("Every app"), &[DESKTOP_COLORS]),
     (
         tk("Desktop toolkits"),
         &[
@@ -129,7 +136,14 @@ impl StudioView {
             let (items, details): (Vec<AnyElement>, Vec<Option<AnyElement>>) = tiles.iter().filter_map(|tile| self.app_tile(tile, cfg, p, cx)).unzip();
             // Disclosed details span the whole column under the group's
             // tiles, so the grid itself stays one even line of tiles.
-            col = col.child(div().row().flex_col().gap(px(SPACE_8_PX)).child(group_title(tr(title), p)).child(fit.render(items)).children(details.into_iter().flatten()));
+            // Desktop colors' translated name is longer than a product
+            // name, so its tile spans the column.
+            let tiles: AnyElement = if tiles.iter().any(|tile| tile.path == DESKTOP_COLORS.path) {
+                div().row().flex_col().gap(px(SPACE_8_PX)).children(items).into_any_element()
+            } else {
+                fit.render(items)
+            };
+            col = col.child(div().row().flex_col().gap(px(SPACE_8_PX)).child(group_title(tr(title), p)).child(tiles).children(details.into_iter().flatten()));
         }
         col.into_any_element()
     }
@@ -196,7 +210,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_10_PX))
             .child(glyph)
-            .child(div().flex_1().min_w(px(0.0)).truncate().text_start().text_size(px(TEXT_13_5_PX)).font_weight(FontWeight::MEDIUM).child(tile.name))
+            .child(div().flex_1().min_w(px(0.0)).truncate().text_start().text_size(px(TEXT_13_5_PX)).font_weight(FontWeight::MEDIUM).child(if tile.path == DESKTOP_COLORS.path { SharedString::from(tr(tile.name)) } else { SharedString::new_static(tile.name) }))
             .child(chevron)
             .child(toggle);
         let detail = open.then(|| {
@@ -264,6 +278,7 @@ mod tests {
         assert_eq!(unique.len(), tiled.len(), "no app twice");
         // Every native app switch in this section is a tile (Kvantum's
         // sits inside Kvantum's tile).
+        assert!(tiled.contains(&DESKTOP_COLORS.path), "desktop colors have a tile");
         for s in registry::in_section(registry::Section::Templates).filter(|s| s.path.starts_with("/integrations/")) {
             assert!(s.path == KVANTUM_APPLY_PATH || tiled.contains(&s.path), "{} has no tile", s.path);
         }

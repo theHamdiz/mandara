@@ -32,6 +32,7 @@ use mandara_i18n::{t, tf, tr};
 use mandara_plugins::PluginRegistry;
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
+use mandara_ui::plugins::external::StudioPage;
 use mandara_ui::state::update_config;
 
 use super::compositor_page::{badge, button, card};
@@ -97,6 +98,101 @@ const HOME_PROFILES_SHOWN: usize = 3;
 /// since the Arabic UI font has no semibold cut (synthesized bold smears
 /// small Arabic text).
 const NAV_STRONG: FontWeight = FontWeight::MEDIUM;
+/// The widest share of a plugin page's sidebar row its plugin's name takes
+/// (the page's title keeps the rest).
+const PLUGIN_NAME_MAX_SHARE: f32 = 0.45;
+
+/// One stop of the sidebar's keyboard walk: a Studio page, or a plugin's
+/// page (plugin id, page id) where the sidebar lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum NavStop {
+    Section(Section),
+    Page(SharedString, SharedString),
+}
+
+/// The sidebar's order: Home, each group's pages, and after Extend's own
+/// pages the plugins' `pages`.
+pub(super) fn nav_stops(pages: &[StudioPage]) -> Vec<NavStop> {
+    let mut out = vec![NavStop::Section(Section::Home)];
+    for group in NavGroup::ALL {
+        out.extend(group.sections().iter().copied().map(NavStop::Section));
+        if group == NavGroup::Extend {
+            out.extend(pages.iter().map(|p| NavStop::Page(p.plugin.clone(), p.id.clone())));
+        }
+    }
+    out
+}
+
+/// Whether the sidebar lists a group's rows whole: when it isn't
+/// collapsed, while searching, and always in the rail (which has no
+/// headers to open a group with). `StudioView::nav` draws with it and
+/// [`nav_row`] counts with it.
+fn group_open(collapsed: bool, rail: bool, searching: bool) -> bool {
+    searching || rail || !collapsed
+}
+
+/// Where Studio is now, as the sidebar draws it.
+struct NavNow<'a> {
+    section: Section,
+    plugin_page: Option<&'a (String, String)>,
+    rail: bool,
+    searching: bool,
+}
+
+/// Index of `target`'s row among the sidebar scroller's children: the
+/// spacer, the search, Home, then a header (or the rail's gap) per group
+/// followed by the rows it lists ([`group_open`]; a closed group lists only
+/// the page you're on), Extend's own, then the plugins' `pages`.
+fn nav_row(target: &NavStop, pages: &[StudioPage], now: &NavNow, collapsed: impl Fn(NavGroup) -> bool) -> usize {
+    // Top spacer, search field, Home.
+    const LEADING_ROWS: usize = 3;
+    let mut i = LEADING_ROWS;
+    if *target == NavStop::Section(Section::Home) {
+        return i - 1;
+    }
+    for g in NavGroup::ALL {
+        let open = group_open(collapsed(g), now.rail, now.searching);
+        i += 1;
+        for s in g.sections() {
+            let this = NavStop::Section(*s) == *target;
+            if open || *s == now.section || this {
+                if this {
+                    return i;
+                }
+                i += 1;
+            }
+        }
+        if g == NavGroup::Extend {
+            if let NavStop::Page(plugin, page) = target {
+                // A closed group shows only the page you're on.
+                let at = pages.iter().position(|p| p.plugin == *plugin && p.id == *page).unwrap_or(0);
+                return i + if open { at } else { 0 };
+            }
+            i += plugin_rows(pages, now.plugin_page, open, now.searching);
+        }
+    }
+    i
+}
+
+/// Whether the sidebar lists plugin page `page`: never while searching
+/// (search covers Studio's settings), in an open Extend group, and in a
+/// collapsed one only when it is the page on screen (`current`).
+fn plugin_row_shown(page: &StudioPage, current: Option<&(String, String)>, open: bool, searching: bool) -> bool {
+    let shown = current.is_some_and(|(pl, pg)| page.plugin == pl.as_str() && page.id == pg.as_str());
+    !searching && (open || shown)
+}
+
+/// The element id of plugin page `page`'s sidebar row: `/` is in neither
+/// id, so two pairs never share one (and with it GPUI's press state).
+fn plugin_row_id(plugin: &str, page: &str) -> SharedString {
+    SharedString::from(format!("nav-plugin/{plugin}/{page}"))
+}
+
+/// How many plugin page rows the sidebar lists ([`plugin_row_shown`]).
+fn plugin_rows(pages: &[StudioPage], current: Option<&(String, String)>, open: bool, searching: bool) -> usize {
+    pages.iter().filter(|page| plugin_row_shown(page, current, open, searching)).count()
+}
+
 /// The settings Home offers directly (config paths in the registry).
 pub(super) const QUICK_SETTINGS: &[&str] = &["/theme/mode", "/bar/layout", "/night_light/enabled", "/motion/reduce_motion", "/theme/adjustments/high_contrast"];
 
@@ -129,37 +225,30 @@ impl StudioView {
         }
     }
 
-    /// Moves `delta` sections along the sidebar order (wrapping).
+    /// Moves `delta` pages along the sidebar order (wrapping), plugins'
+    /// pages included where the sidebar lists them.
     fn step_section(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let order: Vec<Section> = registry::nav_order().collect();
-        let at = order.iter().position(|s| *s == self.section).unwrap_or(0) as isize;
-        let next = (at + delta).rem_euclid(order.len() as isize) as usize;
-        self.show(order[next], cx);
-        self.nav_scroll.scroll_to_item(self.nav_row_index(order[next]));
+        let pages = mandara_ui::plugins::external::studio_pages(cx);
+        let order = nav_stops(&pages);
+        let here = match &self.plugin_page {
+            Some((plugin, page)) => NavStop::Page(plugin.as_str().into(), page.as_str().into()),
+            None => NavStop::Section(self.section),
+        };
+        let at = order.iter().position(|s| *s == here).unwrap_or(0) as isize;
+        let next = &order[(at + delta).rem_euclid(order.len() as isize) as usize];
+        match next {
+            NavStop::Section(section) => self.show(*section, cx),
+            NavStop::Page(plugin, page) => self.show_plugin_page(plugin, page, cx),
+        }
+        self.nav_scroll.scroll_to_item(self.nav_row_index(next, &pages));
     }
 
-    /// Index of `section`'s row among the scroller's children (for
-    /// scroll-into-view): the spacer, the search, Home, then a header
-    /// per group followed by its visible rows.
-    fn nav_row_index(&self, section: Section) -> usize {
-        // Top spacer, search field, Home.
-        const LEADING_ROWS: usize = 3;
-        let mut i = LEADING_ROWS;
-        if section == Section::Home {
-            return i - 1;
-        }
-        for g in NavGroup::ALL {
-            i += 1;
-            for s in g.sections() {
-                if !self.ui.is_collapsed(g) || *s == self.section || *s == section {
-                    if *s == section {
-                        return i;
-                    }
-                    i += 1;
-                }
-            }
-        }
-        i
+    /// Index of `target`'s row among the scroller's children (for
+    /// scroll-into-view), counted as the sidebar draws its rows
+    /// ([`nav_row`]) from where Studio is now.
+    fn nav_row_index(&self, target: &NavStop, pages: &[StudioPage]) -> usize {
+        let now = NavNow { section: self.section, plugin_page: self.plugin_page.as_ref(), rail: self.rail, searching: !self.query.is_empty() };
+        nav_row(target, pages, &now, |g| self.ui.is_collapsed(g))
     }
 
     /// After Tab: scrolls the page so the control it reached shows, once a
@@ -265,10 +354,13 @@ impl StudioView {
             "end" => {
                 let last = registry::nav_order().last().unwrap_or(Section::Home);
                 self.show(last, cx);
-                self.nav_scroll.scroll_to_item(self.nav_row_index(last));
+                let pages = mandara_ui::plugins::external::studio_pages(cx);
+                self.nav_scroll.scroll_to_item(self.nav_row_index(&NavStop::Section(last), &pages));
             }
             "left" | "right" | "enter" | "space" => {
-                let Some(group) = self.section.group() else { return false };
+                // A plugin's page sits in Extend (the section under it is
+                // Home, which has no group).
+                let Some(group) = (if self.plugin_page.is_some() { Some(NavGroup::Extend) } else { self.section.group() }) else { return false };
                 let collapse = match k.key.as_str() {
                     "enter" | "space" => !self.ui.is_collapsed(group),
                     "left" => !rtl,
@@ -285,7 +377,7 @@ impl StudioView {
     fn nav_item(&self, section: Section, rail: bool, frame: Option<&mandara_config::studio::StudioFrame>, hits: Option<&HashMap<Section, usize>>, focused: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let item_h = frame.map_or(NAV_ITEM_H_PX, |f| f.nav_height);
         let item_radius = frame.map_or(RADIUS_9_PX, |f| f.nav_radius);
-        let active = section == self.section && self.query.is_empty();
+        let active = section == self.section && self.query.is_empty() && self.plugin_page.is_none();
         let rtl = mandara_i18n::language().is_rtl();
         let count = hits.map(|h| h.get(&section).copied().unwrap_or(0));
         div()
@@ -335,6 +427,51 @@ impl StudioView {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.nav_focus.focus(window, cx);
                 this.show(section, cx);
+            }))
+            .into_any_element()
+    }
+
+    /// A plugin's whole Studio page in the sidebar (after Extend's own
+    /// pages): its icon and title like a page of Studio's, and the plugin's
+    /// name after it in a quiet caption (in the rail, a small plug on the
+    /// icon), so it never passes for one of Studio's pages.
+    fn plugin_nav_item(&self, page: &StudioPage, rail: bool, frame: Option<&mandara_config::studio::StudioFrame>, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        let item_h = frame.map_or(NAV_ITEM_H_PX, |f| f.nav_height);
+        let item_radius = frame.map_or(RADIUS_9_PX, |f| f.nav_radius);
+        let active = self.query.is_empty() && self.plugin_page.as_ref().is_some_and(|(pl, pg)| page.plugin == pl.as_str() && page.id == pg.as_str());
+        let rtl = mandara_i18n::language().is_rtl();
+        let (plugin_id, page_id) = (page.plugin.clone(), page.id.clone());
+        div()
+            .id(plugin_row_id(&page.plugin, &page.id))
+            .relative()
+            .h(px(item_h))
+            .flex_none()
+            .when(rail, |el| el.w(px(DIM_44_PX)).justify_center())
+            .when(!rail, |el| el.px(px(SPACE_10_PX)))
+            .rounded(px(item_radius))
+            .row()
+            .items_center()
+            .gap(px(SPACE_10_PX))
+            .cursor_pointer()
+            .when(active, |el| el.bg(p.primary_container.hsla()).text_color(p.primary.lighten(if p.is_dark { NAV_ACTIVE_LIGHTEN_DARK } else { NAV_ACTIVE_LIGHTEN_LIGHT }).hsla()))
+            .when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla())))
+            .child(icon(page.icon, NAV_ICON_PX, if active { p.primary } else { p.on_surface_variant }))
+            .when(rail, |el| el.child(div().absolute().right(px(SPACE_4_PX)).bottom(px(SPACE_4_PX)).child(icon("plug", ICON_10_PX, p.on_surface_variant))))
+            .when(!rail, |el| {
+                el.child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .when(rtl, |el| el.text_right())
+                        .font_weight(if active { NAV_STRONG } else { FontWeight::NORMAL })
+                        .child(page.title.clone()),
+                )
+                .child(div().min_w(px(0.0)).max_w(gpui::relative(PLUGIN_NAME_MAX_SHARE)).truncate().text_size(px(TEXT_11_PX)).text_color(p.on_surface_variant.hsla()).child(page.plugin_name.clone()))
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.nav_focus.focus(window, cx);
+                this.show_plugin_page(&plugin_id, &page_id, cx);
             }))
             .into_any_element()
     }
@@ -393,12 +530,21 @@ impl StudioView {
             .child(div().flex_none().when(!rail, |el| el.pb(px(SPACE_10_PX)).child(self.search.clone())))
             .child(self.nav_item(Section::Home, rail, frame, hits.as_ref(), focused, p, cx));
         for group in NavGroup::ALL {
-            let open = searching || rail || !self.ui.is_collapsed(group);
+            let open = group_open(self.ui.is_collapsed(group), rail, searching);
             nav = nav.child(if rail { div().h(px(NAV_GROUP_GAP_PX)).flex_none().into_any_element() } else { self.nav_header(group, open, searching, p, cx) });
             for section in group.sections().iter().copied() {
                 // A collapsed group still shows the page you're on.
                 if open || section == self.section {
                     nav = nav.child(self.nav_item(section, rail, frame, hits.as_ref(), focused, p, cx));
+                }
+            }
+            // Pages switched-on plugins add, after Extend's own (never
+            // while searching: search covers Studio's settings).
+            if group == NavGroup::Extend {
+                for page in mandara_ui::plugins::external::studio_pages(cx).iter() {
+                    if plugin_row_shown(page, self.plugin_page.as_ref(), open, searching) {
+                        nav = nav.child(self.plugin_nav_item(page, rail, frame, p, cx));
+                    }
                 }
             }
         }
@@ -969,5 +1115,112 @@ mod tests {
         assert!(search_hits(query, &cfg, Some(&plugins)).get(&Section::WindowSwitcher).is_some_and(|&n| n > 0));
         mandara_plugins::lifecycle::set_enabled(&mut cfg, mandara_ui::plugins::window_switcher::ID, "Window switcher", false, None).unwrap();
         assert_eq!(search_hits(query, &cfg, Some(&plugins)).get(&Section::WindowSwitcher), None);
+    }
+
+    fn page(plugin: &str, id: &str) -> StudioPage {
+        StudioPage { plugin: plugin.to_string().into(), plugin_name: "Moon Phase".into(), id: id.to_string().into(), icon: "moon", title: "Sky".into() }
+    }
+
+    /// The keyboard walk reaches plugins' pages where the sidebar lists
+    /// them (after Extend's own pages) and moves on from them in order.
+    #[test]
+    fn the_keyboard_walk_includes_plugin_pages_after_extend() {
+        let pages = [page("moon-phase", "sky"), page("moon-phase", "stars")];
+        let order = nav_stops(&pages);
+        assert_eq!(order.len(), registry::nav_order().count() + pages.len());
+        let last_extend = *NavGroup::Extend.sections().last().unwrap();
+        let at = order.iter().position(|s| *s == NavStop::Section(last_extend)).unwrap();
+        assert_eq!(order[at + 1], NavStop::Page("moon-phase".into(), "sky".into()));
+        assert_eq!(order[at + 2], NavStop::Page("moon-phase".into(), "stars".into()));
+        assert_eq!(order[at + 3], NavStop::Section(NavGroup::Mandara.sections()[0]), "then on to the next group");
+        assert_eq!(nav_stops(&[]).iter().filter_map(|s| match s { NavStop::Section(s) => Some(*s), NavStop::Page(..) => None }).collect::<Vec<_>>(), registry::nav_order().collect::<Vec<_>>());
+    }
+
+    /// Plugin page rows are counted from where Studio is now: leaving the
+    /// one page a collapsed Extend showed leaves no row behind, so the
+    /// scroll target below it doesn't shift by a stale row.
+    #[test]
+    fn plugin_rows_follow_the_current_page_and_group() {
+        let pages = [page("moon-phase", "sky"), page("moon-phase", "stars")];
+        let on = ("moon-phase".to_string(), "stars".to_string());
+        assert_eq!(plugin_rows(&pages, Some(&on), false, false), 1, "a collapsed group shows the page on screen");
+        assert_eq!(plugin_rows(&pages, None, false, false), 0, "and nothing once you leave it");
+        assert_eq!(plugin_rows(&pages, None, true, false), 2);
+        assert_eq!(plugin_rows(&pages, Some(&on), true, true), 0, "never while searching");
+    }
+
+    /// The scroll target is counted as the sidebar draws: in the rail every
+    /// group lists its rows whole (a collapsed Extend included, with its
+    /// plugin pages), and so does a search.
+    #[test]
+    fn row_indices_follow_the_rail_and_search_like_the_sidebar() {
+        let pages = [page("moon-phase", "sky"), page("moon-phase", "stars")];
+        let extend_collapsed = |g: NavGroup| g == NavGroup::Extend;
+        let last = *NavGroup::Mandara.sections().last().unwrap();
+        let end = NavStop::Section(last);
+        let now = |rail, searching| NavNow { section: Section::Home, plugin_page: None, rail, searching };
+        // Every row the sidebar draws before the last page, as it draws them.
+        let drawn = |rail: bool, searching: bool| {
+            let mut rows = 3;
+            for g in NavGroup::ALL {
+                let open = group_open(extend_collapsed(g), rail, searching);
+                rows += 1 + if open { g.sections().len() } else { 0 };
+                if g == NavGroup::Extend {
+                    rows += pages.iter().filter(|p| plugin_row_shown(p, None, open, searching)).count();
+                }
+            }
+            rows - 1
+        };
+        for (rail, searching) in [(true, false), (false, false), (false, true)] {
+            assert_eq!(nav_row(&end, &pages, &now(rail, searching), extend_collapsed), drawn(rail, searching), "rail {rail}, searching {searching}");
+        }
+        assert_eq!(nav_row(&end, &pages, &now(true, false), extend_collapsed), nav_row(&end, &pages, &now(false, false), extend_collapsed) + NavGroup::Extend.sections().len() + pages.len(), "the rail lists a collapsed Extend whole");
+        let stars = NavStop::Page("moon-phase".into(), "stars".into());
+        assert_eq!(nav_row(&stars, &pages, &now(true, false), extend_collapsed), nav_row(&NavStop::Page("moon-phase".into(), "sky".into()), &pages, &now(true, false), extend_collapsed) + 1);
+    }
+
+    /// Two plugin pages never share a row id, whatever `-` their ids hold.
+    #[test]
+    fn plugin_row_ids_are_unambiguous() {
+        assert_ne!(plugin_row_id("a-b", "c"), plugin_row_id("a", "b-c"));
+        assert_eq!(plugin_row_id("moon-phase", "sky"), plugin_row_id("moon-phase", "sky"));
+    }
+
+    /// A plugin page can't take the name of a page or group of Studio's:
+    /// the plugins' list of reserved names covers the sidebar.
+    #[test]
+    fn plugin_pages_cannot_take_a_studio_page_name() {
+        use mandara_plugins::extension::{RESERVED_PAGE_TITLES, check_page_title};
+        for name in Section::ALL.iter().map(|s| s.title()).chain(NavGroup::ALL.iter().map(|g| g.title())) {
+            assert!(RESERVED_PAGE_TITLES.contains(&name), "`{name}` must be reserved for Studio");
+            assert!(check_page_title(&name.to_uppercase()).is_err());
+        }
+    }
+
+    /// Every way to a Studio page leaves a plugin's page: the section is
+    /// assigned only in `set_section` (which leaves it first), so a deep
+    /// link can't leave a plugin page on screen under another page's name.
+    #[test]
+    fn the_section_changes_only_through_the_helper_that_leaves_plugin_pages() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![root.join("app.rs")];
+        files.extend(std::fs::read_dir(root.join("app")).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "rs")));
+        // Spelled in two parts so this test doesn't find itself.
+        let needle = [".section", " = "].concat();
+        let mut assignments = Vec::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (n, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                if code.contains(&needle) {
+                    assignments.push(format!("{}:{}", file.file_name().unwrap().to_string_lossy(), n + 1));
+                }
+            }
+        }
+        assert_eq!(assignments.len(), 1, "only set_section assigns the section: {assignments:?}");
+        let app = std::fs::read_to_string(root.join("app.rs")).unwrap();
+        let helper = &app[app.find("pub(crate) fn set_section").unwrap()..];
+        let body = &helper[..helper.find("\n    }\n").unwrap()];
+        assert!(body.contains("self.leave_plugin_page();") && body.contains(&format!("self{needle}section;")));
     }
 }
