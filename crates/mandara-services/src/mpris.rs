@@ -528,18 +528,36 @@ async fn snapshot(
         }
     }
     let bus = followed.clone()?;
-    if writable.as_ref().is_none_or(|(b, _)| *b != bus) {
-        let xml = match zbus::fdo::IntrospectableProxy::builder(conn).destination(bus.clone()).and_then(|b| b.path(MPRIS_PATH)) {
-            Ok(b) => match b.cache_properties(zbus::proxy::CacheProperties::No).build().await {
-                Ok(proxy) => proxy.introspect().await.unwrap_or_default(),
-                Err(_) => String::new(),
-            },
-            Err(_) => String::new(),
-        };
-        *writable = Some((bus.clone(), volume_writable(&xml)));
-    }
-    let volume_writable = writable.as_ref().is_some_and(|(_, w)| *w);
+    let volume_writable = match writable {
+        Some((b, w)) if *b == bus => *w,
+        _ => {
+            let answer = introspect(conn, &bus).await;
+            remember_writable(writable, &bus, answer.as_deref())
+        }
+    };
     read_state(conn, &bus, art, art_ready, volume_writable).await.ok()
+}
+
+/// The player's introspection, or `None` when it failed or didn't answer
+/// within the call timeout.
+async fn introspect(conn: &Connection, bus: &str) -> Option<String> {
+    let builder = zbus::fdo::IntrospectableProxy::builder(conn).destination(bus).and_then(|b| b.path(MPRIS_PATH)).ok()?;
+    let proxy = builder.cache_properties(zbus::proxy::CacheProperties::No).build().await.ok()?;
+    proxy.introspect().await.ok()
+}
+
+/// Whether `bus` declares `Volume` writable, by its introspection `answer`,
+/// which `cache` keeps for the next reads. No answer (a timeout or an
+/// error) counts as not writable for this read only and isn't kept, so a
+/// player that was slow once is asked again rather than losing its volume
+/// control until Mandara follows another player.
+fn remember_writable(cache: &mut Option<(String, bool)>, bus: &str, answer: Option<&str>) -> bool {
+    let Some(xml) = answer else {
+        return false;
+    };
+    let writable = volume_writable(xml);
+    *cache = Some((bus.to_owned(), writable));
+    writable
 }
 
 /// Whether introspection `xml` declares the player interface's `Volume`
@@ -863,6 +881,18 @@ mod tests {
         assert!(!volume_writable(&RW_VOLUME.replace("org.mpris.MediaPlayer2.Player", "org.example.Other")), "only the player interface's");
         assert!(!volume_writable(""), "no answer");
         assert!(volume_writable("<interface name='org.mpris.MediaPlayer2.Player'><property access='readwrite' name='Volume' type='d'/></interface>"), "single quotes");
+    }
+
+    #[test]
+    fn only_an_introspection_answer_is_remembered() {
+        let mut cache = None;
+        assert!(!remember_writable(&mut cache, GOOD, None), "no answer: not writable for now");
+        assert_eq!(cache, None, "no answer: asked again on the next read");
+        assert!(remember_writable(&mut cache, GOOD, Some(RW_VOLUME)));
+        assert_eq!(cache, Some((GOOD.to_owned(), true)));
+        let read_only = RW_VOLUME.replace(r#"access="readwrite""#, r#"access="read""#);
+        assert!(!remember_writable(&mut cache, FROZEN, Some(&read_only)));
+        assert_eq!(cache, Some((FROZEN.to_owned(), false)), "a read-only answer is kept");
     }
 
     #[test]
