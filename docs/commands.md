@@ -65,6 +65,7 @@ mandara msg panel open media
 mandara msg panel capture media             # copy a visible docked or floating panel as PNG
 mandara msg theme set mandara-corniche      # theme list, current, next, mode toggle, wallpaper, seeds, export
 mandara msg theme mode toggle
+mandara msg theme desktop-colors off        # on|off|toggle: the palette in $XDG_RUNTIME_DIR/desktop-colors.toml for apps that draw their own controls
 mandara msg look apply corniche-dusk        # built-in or yours; look list; look restore brings back your own setup
 mandara msg studio look list               # Studio's independent window designs
 mandara msg studio look apply cupertino-glass # changes Studio only

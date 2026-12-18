@@ -799,6 +799,8 @@ pub use app_themes::{
     app_theme_status, app_theme_targets, export_app_themes, export_app_themes_report,
     init_app_theme_sync,
     };
+mod desktop_colors;
+pub use desktop_colors::init_desktop_colors;
 
 #[cfg(test)]
 fn app_theme_key(palette: &mandara_theme::MandaraPalette, integrations: &mandara_config::IntegrationsConfig) -> (

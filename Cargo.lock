@@ -4512,6 +4512,7 @@ dependencies = [
  "approx",
  "dirs",
  "image",
+ "libc",
  "mandara-media",
  "material-colors",
  "minijinja",

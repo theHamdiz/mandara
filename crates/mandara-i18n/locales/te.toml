@@ -11353,3 +11353,7 @@
 "{app}, Mandara's Files app" = "{app}, Mandara ఫైళ్ల యాప్"
 "{file} doesn't match skwir's SHA256SUMS, so it wasn't installed" = "{file} skwir SHA256SUMSతో సరిపోలడం లేదు, కాబట్టి స్థాపించలేదు"
 "{file} isn't listed in skwir's SHA256SUMS, so it wasn't installed" = "{file} skwir SHA256SUMSలో లేదు, కాబట్టి స్థాపించలేదు"
+"Desktop colors" = "డెస్క్‌టాప్ రంగులు"
+"Every app" = "ప్రతి యాప్"
+"Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off." = "skwir లాంటి తమ నియంత్రణలను తామే గీసే యాప్‌లు మీ పాలెట్‌ను ధరిస్తాయి. Mandara దాన్ని మీ సెషన్ రన్‌టైమ్ ఫోల్డర్‌లోని desktop-colors.toml లో రాస్తుంది, ఆపివేసినప్పుడు తొలగిస్తుంది."
+"Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/desktop-colors.toml), or stop and remove the file" = "తమ నియంత్రణలను తామే గీసే యాప్‌ల కోసం పాలెట్ రాయండి ($XDG_RUNTIME_DIR/desktop-colors.toml), లేదా ఆపి ఫైల్‌ను తొలగించండి"
