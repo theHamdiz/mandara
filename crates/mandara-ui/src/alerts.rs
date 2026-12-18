@@ -37,7 +37,13 @@ pub struct Privacy {
     /// Screen sharing shows (`Watch::screen_shown`); otherwise the screen
     /// is watched only for do not disturb, which stays silent.
     screen_shown: bool,
+    /// The microphone and the camera are watched for the indicators now
+    /// (`[microphone, camera]`).
+    devices_watched: [bool; 2],
 }
+
+/// One notice: `(icon, started, apps)`.
+type Notice = (&'static str, bool, String);
 
 impl Privacy {
     /// What the chip, the panel, `privacy status` and the notices show: a
@@ -62,24 +68,49 @@ impl Privacy {
         self.state.screen_in_use
     }
 
-    /// Shows or hides screen sharing, returning what was shown before and
-    /// after: revealing a share that is already running announces it, so
-    /// its "stopped" notice later has a start.
-    fn show_screen(&mut self, shown: bool) -> (PrivacyState, PrivacyState) {
+    /// Follows a configuration change: whether the screen shows, and
+    /// whether the microphone and camera are watched. Returns whether
+    /// what shows changed, and the notices to raise. Revealing a share
+    /// that is already running announces it, so its "stopped" notice later
+    /// has a start. Hiding one raises nothing: the share may well still
+    /// run, and only its watcher can say it ended.
+    fn reconfigure(&mut self, screen_shown: bool, devices_watched: [bool; 2]) -> (bool, Vec<Notice>) {
         let before = self.shown();
-        self.screen_shown = shown;
-        (before, self.shown())
+        self.screen_shown = screen_shown;
+        self.devices_watched = devices_watched;
+        let after = self.shown();
+        (before != after, notices(&before, &after, [false; 3]))
+    }
+
+    /// Applies `state` from the monitor of `generation` (`None` for a
+    /// replaced monitor's), returning the notices to raise and whether
+    /// the screen's use for do not disturb changed.
+    fn receive(&mut self, generation: u64, state: PrivacyState) -> Option<(Vec<Notice>, bool)> {
+        let before = self.shown();
+        let prev = self.accept(generation, state)?;
+        Some((notices(&before, &self.shown(), self.released()), prev.screen_in_use != self.state.screen_in_use))
+    }
+
+    /// Per list (`[microphone, camera, screen]`), whether one emptied now
+    /// means its watcher saw the use end. A device that is no longer
+    /// watched (or a screen no longer shown) had its list withdrawn by a
+    /// configuration change: it raises no "released" or "stopped" notice.
+    fn released(&self) -> [bool; 3] {
+        let [microphone, camera] = self.devices_watched;
+        [microphone, camera, self.screen_shown]
     }
 }
 
-/// The notices between two shown states: `(icon, started, apps)` for each
-/// device that started or stopped being used.
-fn notices(before: &PrivacyState, after: &PrivacyState) -> Vec<(&'static str, bool, String)> {
+/// The notices between two shown states: one for each device that started
+/// being used, and for each that stopped where `released` (per list, see
+/// [`Privacy::released`]) says its end was seen.
+fn notices(before: &PrivacyState, after: &PrivacyState, released: [bool; 3]) -> Vec<Notice> {
     let mut out = Vec::new();
-    for (icon, before, after) in [("mic", &before.microphone, &after.microphone), ("camera", &before.camera, &after.camera), ("monitor", &before.screen_share, &after.screen_share)] {
+    let lists = [("mic", &before.microphone, &after.microphone), ("camera", &before.camera, &after.camera), ("monitor", &before.screen_share, &after.screen_share)];
+    for ((icon, before, after), released) in lists.into_iter().zip(released) {
         match (before.is_empty(), after.is_empty()) {
             (true, false) => out.push((icon, true, names(after))),
-            (false, true) => out.push((icon, false, names(before))),
+            (false, true) if released => out.push((icon, false, names(before))),
             _ => {}
         }
     }
@@ -242,14 +273,15 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
     let watch = crate::plugins::privacy_center::Watch::of(indicators_on, presenting, cfg);
     let monitor = watch.monitor(&cfg.privacy);
     let want = monitor.is_some();
+    let devices = watch.devices_watched(&cfg.privacy);
     let mut shown = None;
     let start = entity.update(cx, |p, _| {
-        let (before, after) = p.show_screen(watch.screen_shown(&cfg.privacy));
+        let reconfigured = p.reconfigure(watch.screen_shown(&cfg.privacy), devices);
         match (&mut p.monitor, monitor) {
             (Some(m), Some(monitor)) => {
                 // Still watching: only the screen can have appeared or
                 // gone (the devices' own changes arrive as states).
-                shown = Some((before, after));
+                shown = Some(reconfigured);
                 m.configure(&monitor);
                 None
             }
@@ -270,11 +302,11 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
             }
         }
     });
-    if let Some((before, after)) = shown
-        && before != after
+    if let Some((changed, notices)) = shown
+        && changed
     {
         entity.update(cx, |_, cx| cx.notify());
-        show_notices(&before, &after, cx);
+        show_notices(notices, cx);
         hub(cx).update(cx, |hub, cx| {
             hub.mark_changed(crate::hub::Domains::PRIVACY);
             cx.notify();
@@ -294,18 +326,17 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
                 let alive = cx.update(|cx| {
                     let Some(entity) = weak.upgrade() else { return false };
                     // A replaced monitor's receiver stops here.
-                    let Some((before, after, screen_moved)) = entity.update(cx, |p, cx| {
-                        let before = p.shown();
-                        let prev = p.accept(generation, std::mem::take(&mut state))?;
+                    let Some((notices, screen_moved)) = entity.update(cx, |p, cx| {
+                        let received = p.receive(generation, std::mem::take(&mut state))?;
                         cx.notify();
-                        Some((before, p.shown(), prev.screen_in_use != p.state.screen_in_use))
+                        Some(received)
                     }) else {
                         return false;
                     };
                     if screen_moved {
                         sync_auto_dnd(cx);
                     }
-                    show_notices(&before, &after, cx);
+                    show_notices(notices, cx);
                     // Plugin views (the bar chip) re-render on hub changes.
                     hub(cx).update(cx, |hub, cx| {
                         hub.mark_changed(crate::hub::Domains::PRIVACY);
@@ -324,8 +355,8 @@ fn configure_privacy(cfg: &ShellConfig, cx: &mut App) {
 
 /// OSDs for what started or stopped being shown (a screen watched only
 /// for do not disturb is never shown, so it raises none).
-fn show_notices(before: &PrivacyState, after: &PrivacyState, cx: &mut App) {
-    for (icon, started, apps) in notices(before, after) {
+fn show_notices(notices: Vec<Notice>, cx: &mut App) {
+    for (icon, started, apps) in notices {
         let title = match (icon, started) {
             ("mic", true) => t("Microphone in use"),
             ("mic", false) => t("Microphone released"),
@@ -546,7 +577,7 @@ fn login_sound(cx: &mut App) {
 
 /// Installs the glue. Call after the hub and the OSD exist.
 pub fn init(cx: &mut App) {
-    let privacy = cx.new(|_| Privacy { state: PrivacyState::default(), monitor: None, generation: 0, screen_shown: false });
+    let privacy = cx.new(|_| Privacy { state: PrivacyState::default(), monitor: None, generation: 0, screen_shown: false, devices_watched: [false; 2] });
     cx.set_global(GlobalPrivacy(privacy));
     cx.set_global(Routes(None));
     let cfg = config(cx).read(cx).snapshot();
@@ -789,7 +820,7 @@ mod tests {
 
     #[test]
     fn a_replaced_monitors_states_are_dropped() {
-        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 1, screen_shown: true };
+        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 1, screen_shown: true, devices_watched: [true; 2] };
         let using = PrivacyState { microphone: vec![app("Call")], ..Default::default() };
         assert_eq!(p.accept(1, using.clone()), Some(PrivacyState::default()));
         // Switched off and on again: the new monitor (generation 3) has
@@ -807,7 +838,7 @@ mod tests {
     #[test]
     fn a_screen_watched_only_for_do_not_disturb_is_not_shown() {
         let sharing = PrivacyState { microphone: vec![app("Call")], screen_share: vec![app("Meet")], screen_in_use: true, ..Default::default() };
-        let mut p = Privacy { state: sharing.clone(), monitor: None, generation: 0, screen_shown: false };
+        let mut p = Privacy { state: sharing.clone(), monitor: None, generation: 0, screen_shown: false, devices_watched: [true; 2] };
         // The chip, the panel and `privacy status` leave the screen out…
         assert_eq!(p.shown(), PrivacyState { microphone: vec![app("Call")], screen_in_use: true, ..Default::default() });
         // …while do not disturb still sees it.
@@ -820,46 +851,57 @@ mod tests {
     fn a_share_from_a_never_reported_app_still_starts_do_not_disturb() {
         // The monitor left the ignored app out of the list, not out of use.
         let ignored = PrivacyState { screen_in_use: true, ..Default::default() };
-        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 0, screen_shown: true };
-        let before = p.shown();
-        let prev = p.accept(0, ignored).unwrap();
+        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 0, screen_shown: true, devices_watched: [true; 2] };
+        let (notices, screen_moved) = p.receive(0, ignored).unwrap();
         // Nothing shows and no notice is raised…
-        assert!(notices(&before, &p.shown()).is_empty());
+        assert!(notices.is_empty());
         assert!(p.shown().screen_share.is_empty());
-        // …but do not disturb sees the share start (the receiver's change
-        // check compares the same value).
+        // …but do not disturb sees the share start.
         assert!(p.sharing_for_dnd());
-        assert_ne!(prev.screen_in_use, p.state.screen_in_use);
+        assert!(screen_moved);
     }
 
     #[test]
-    fn a_running_share_revealed_or_hidden_gets_its_notice() {
-        let sharing = PrivacyState { screen_share: vec![app("Meet")], ..Default::default() };
+    fn a_running_share_revealed_is_announced_and_hidden_silently() {
+        let sharing = PrivacyState { screen_share: vec![app("Meet")], screen_in_use: true, ..Default::default() };
         // Do not disturb alone watches a running share: nothing shows, and
         // its states raise no notices.
-        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 0, screen_shown: false };
-        let before = p.shown();
-        p.accept(0, sharing.clone());
-        assert!(notices(&before, &p.shown()).is_empty());
+        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 0, screen_shown: false, devices_watched: [false; 2] };
+        assert_eq!(p.receive(0, sharing.clone()), Some((vec![], true)));
         // Presentation mode starts following the screen: the running share
         // is announced, though the monitor's state didn't change…
-        let (before, after) = p.show_screen(true);
-        assert_eq!(notices(&before, &after), vec![("monitor", true, "Meet".to_string())]);
-        // …so the "stopped" notice that follows has its start.
-        let before = p.shown();
-        p.accept(0, PrivacyState::default());
-        assert_eq!(notices(&before, &p.shown()), vec![("monitor", false, "Meet".to_string())]);
-        // Hidden again while sharing: the screen leaves the indicators, as a
-        // device switched off does.
-        p.accept(0, sharing);
-        let (before, after) = p.show_screen(false);
-        assert_eq!(notices(&before, &after), vec![("monitor", false, "Meet".to_string())]);
+        assert_eq!(p.reconfigure(true, [false; 2]), (true, vec![("monitor", true, "Meet".to_string())]));
+        // …so the "stopped" notice the portal's confirmed end brings has
+        // its start.
+        assert_eq!(p.receive(0, PrivacyState::default()), Some((vec![("monitor", false, "Meet".to_string())], true)));
+        // Privacy center switched off mid-share, with Notifications still
+        // watching the screen: the share leaves the indicators, but it is
+        // still running, so nothing says it stopped…
+        p.receive(0, sharing.clone());
+        assert_eq!(p.reconfigure(false, [false; 2]), (true, vec![]));
+        assert!(p.shown().screen_share.is_empty());
+        assert!(p.sharing_for_dnd(), "do not disturb still sees it");
+        // …and its later real end, unseen, raises nothing either.
+        assert_eq!(p.receive(0, PrivacyState::default()), Some((vec![], true)));
         // Unchanged, or nothing shared: no notice.
-        let (before, after) = p.show_screen(false);
-        assert!(notices(&before, &after).is_empty());
-        p.accept(0, PrivacyState::default());
-        let (before, after) = p.show_screen(true);
-        assert!(notices(&before, &after).is_empty());
+        assert_eq!(p.reconfigure(false, [false; 2]), (false, vec![]));
+        assert_eq!(p.reconfigure(true, [false; 2]), (false, vec![]));
+    }
+
+    #[test]
+    fn a_device_switched_off_mid_use_is_withdrawn_not_released() {
+        let using = PrivacyState { microphone: vec![app("Call")], camera: vec![app("Cam")], ..Default::default() };
+        let mut p = Privacy { state: PrivacyState::default(), monitor: None, generation: 0, screen_shown: false, devices_watched: [true; 2] };
+        let (notices, _) = p.receive(0, using.clone()).unwrap();
+        assert_eq!(notices, vec![("mic", true, "Call".to_string()), ("camera", true, "Cam".to_string())]);
+        // The microphone stops being watched (Privacy center off, or its
+        // switch): the monitor's clear withdraws it without a "released".
+        assert_eq!(p.reconfigure(false, [false, true]), (false, vec![]));
+        let (notices, _) = p.receive(0, PrivacyState { camera: vec![app("Cam")], ..Default::default() }).unwrap();
+        assert!(notices.is_empty());
+        // A camera still watched that its watcher sees released says so.
+        let (notices, _) = p.receive(0, PrivacyState::default()).unwrap();
+        assert_eq!(notices, vec![("camera", false, "Cam".to_string())]);
     }
 
     #[test]

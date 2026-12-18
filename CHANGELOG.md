@@ -50,7 +50,13 @@ can switch off in Studio → Plugins without losing a setting.
   new one. A share is still seen when it's granted after all, even if
   the app tried to close its picker first and the close failed, came
   before the portal had set the picker up, or didn't wait for an answer;
-  a picker the portal confirms closed frees its place at once. When the notification service applies do not disturb, it uses the
+  a picker the portal confirms closed frees its place at once. A picker an
+  app closed without waiting for an answer is the first to give up its
+  place, so it can no longer push out a picker that's still open or get a
+  new share turned away. Switching Privacy center off during a share, while
+  Notifications still watch the screen, hides the share without saying it
+  stopped, and a microphone or camera that stops being watched while in use
+  is no longer announced as released. When the notification service applies do not disturb, it uses the
   newest sharing state the shell has seen rather than the one from when the
   change was sent, so a share that ends just as it starts can't hide your
   popups afterwards, or let them through during the next share. The shell

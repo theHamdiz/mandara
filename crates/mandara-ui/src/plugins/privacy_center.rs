@@ -86,6 +86,13 @@ impl Watch {
         }
     }
 
+    /// Whether the microphone and the camera are watched (`[microphone,
+    /// camera]`): only ever for the indicators, never for the screen's
+    /// followers. One that stops being watched is withdrawn, not released.
+    pub fn devices_watched(&self, privacy: &PrivacyConfig) -> [bool; 2] {
+        [self.indicators && privacy.microphone, self.indicators && privacy.camera]
+    }
+
     /// The indicators watch the screen themselves.
     pub fn indicators_watch_screen(&self, privacy: &PrivacyConfig) -> bool {
         self.indicators && privacy.screen_share
@@ -183,6 +190,20 @@ mod tests {
         let no_screen = PrivacyConfig { screen_share: false, ..privacy.clone() };
         assert!(!Watch::new(true, false, true, &no_screen).screen_shown(&no_screen));
         assert!(Watch::new(true, true, true, &no_screen).screen_shown(&no_screen));
+    }
+
+    #[test]
+    fn only_the_indicators_watch_the_microphone_and_camera() {
+        let privacy = PrivacyConfig { microphone: true, camera: false, ..PrivacyConfig::default() };
+        assert_eq!(Watch::new(true, false, false, &privacy).devices_watched(&privacy), [true, false]);
+        let both = PrivacyConfig { camera: true, ..privacy.clone() };
+        assert_eq!(Watch::new(true, false, false, &both).devices_watched(&both), [true, true]);
+        let camera = PrivacyConfig { microphone: false, ..both.clone() };
+        assert_eq!(Watch::new(true, false, false, &camera).devices_watched(&camera), [false, true]);
+        // Privacy center off, the screen still followed: neither is.
+        for (presentation, dnd) in [(true, false), (false, true), (false, false)] {
+            assert_eq!(Watch::new(false, presentation, dnd, &both).devices_watched(&both), [false, false]);
+        }
     }
 
     /// Only the new opt-in has the screen watched for do not disturb: not
