@@ -960,6 +960,9 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
         Some(mandara_ui::plugins::window_switcher::ID)
     } else if path.starts_with("/typography/") {
         Some(mandara_ui::plugins::typography::ID)
+    } else if path.starts_with("/integrations/") {
+        // The app themes (Compositor borders matched above).
+        Some(mandara_ui::plugins::app_templates::ID)
     } else if path.starts_with("/motion/") && !MOTION_ACCESSIBILITY.contains(&path) {
         // The accessibility switches stay reachable while Motion is off.
         Some(mandara_ui::plugins::motion::ID)
@@ -5041,6 +5044,15 @@ pub fn choice_value(raw: &str) -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_theme_rows_belong_to_app_templates_but_borders_stay_compositor() {
+        use mandara_ui::plugins::app_templates::ID;
+        for path in ["/integrations/ghostty", "/integrations/gtk4", "/integrations/kitty"] {
+            assert_eq!(super::required_plugin(path), Some(ID), "{path}");
+        }
+        assert_eq!(super::required_plugin("/integrations/compositor_borders"), Some(mandara_ui::plugins::compositor::ID));
+    }
+
     #[test]
     fn motion_rows_belong_to_the_motion_plugin_but_accessibility_stays() {
         use mandara_ui::plugins::motion::ID;

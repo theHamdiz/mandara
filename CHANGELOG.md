@@ -215,6 +215,33 @@ Studio → Plugins without losing a setting.
   with Restart shell, which restarts only that shell: one that took its
   place meanwhile is asked again instead. Mandara now has 97 built-in
   plugins. (#333)
+- **App templates is a plugin.** Studio → Templates now belongs to the
+  App templates plugin, on by default, with its setup switch and Apply
+  button grouped at the top of the page. Switched off, Mandara stops
+  writing your palette into other apps, which keep the colours they
+  already have: an update already waiting or under way stops before its
+  next app, never between one app's files (a template or setup command
+  already running finishes). `mandara msg theme apps disable` still undoes
+  the template you name, and only that one, by your settings as the undo
+  starts: a template you switched back on meanwhile is left applied, and
+  the command says so (its `enabled` now tells which), and setup commands
+  you switched off meanwhile don't run. If App templates comes back on
+  first, its export does the undo and the command reports how that went.
+  An undo the shell didn't get to finish, or one left waiting for setup
+  commands, is done when the shell next starts or when you allow commands
+  again. Repeating the command for a template already undone no longer
+  rewrites Mandara's records, and while 128 different templates already
+  wait to be undone, another one is refused as busy rather than queued
+  (one already waiting is still taken). With App templates off and
+  nothing ever applied, the shell starts nothing for it at all. Turning off
+  a built-in app theme (such as GTK) takes back its files once App
+  templates is on again. Clicking "Run template setup commands" itself
+  now flips it too. Screen readers hear the name of every switch on
+  the page, and of the remaining Studio switches (Network, Bluetooth,
+  Applications' autostart, the Users editor and a plugin's permission
+  switches) too, and the Locked switch on your own account no longer
+  offers an action it can't take. Mandara now has 98
+  built-in plugins. (#334)
 
 ### Improved
 
@@ -425,8 +452,8 @@ Studio → Plugins without losing a setting.
 - **Only bar plugins in the bar designer.** Studio's bar designer no
   longer offers plugins that have nothing to show in a bar, such as
   Profiles & backups, Privacy center, Window switcher, Boot look, Sound
-  themes, GPUI Universe, Performance, Maintenance, Typography and
-  Motion. (#329, #330, #331, #332, #333)
+  themes, GPUI Universe, Performance, Maintenance, Typography, Motion
+  and App templates. (#329, #330, #331, #332, #333, #334)
 
 ### Under the hood
 

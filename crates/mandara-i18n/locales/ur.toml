@@ -11481,6 +11481,17 @@
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "بند کرنے پر ڈیسک ٹاپ کی حرکت بدلنا، یا رسائی کے سوئچ چھپانا"
 "The running shell predates the Motion plugin" = "چلتا ہوا شیل موشن پلگ اِن سے پرانا ہے"
 "It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "موشن بند ہونے پر بھی یہ موشن پری سیٹ کمانڈز کا جواب دیتا ہے۔ اسے اپ ڈیٹ کرنے کے لیے شیل دوبارہ شروع کریں۔"
+
+# ── App templates plugin ──────────────────────────────────────
+"App templates" = "ایپ ٹیمپلیٹس"
+"Your palette in other apps, with a catalog of templates" = "دوسری ایپس میں آپ کا پیلیٹ، ٹیمپلیٹس کی فہرست کے ساتھ"
+"Imported templates can run app setup commands. Check their instructions before switching them on." = "درآمد شدہ ٹیمپلیٹس ایپ سیٹ اپ کمانڈز چلا سکتے ہیں۔ آن کرنے سے پہلے ان کی ہدایات دیکھ لیں۔"
+"Theme changes use installed files without downloading again." = "تھیم کی تبدیلیاں دوبارہ ڈاؤن لوڈ کیے بغیر نصب شدہ فائلیں استعمال کرتی ہیں۔"
+"Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "پیلیٹ بدلنے پر GTK، Qt، ٹرمینلز اور آپ کی چنی ایپس کو اسی پیلیٹ میں رکھتا ہے"
+"Lets you browse and review app templates, write your own and edit their sources" = "ایپ ٹیمپلیٹس دیکھنے اور جانچنے، اپنے لکھنے اور ان کے ماخذ میں ترمیم کرنے دیتا ہے"
+"Undo the colours apps already have, or forget the templates you chose" = "ایپس کے موجودہ رنگ واپس لینا، یا آپ کے چنے ٹیمپلیٹس بھول جانا"
+"App templates was switched off" = "ایپ ٹیمپلیٹس بند کر دیے گئے"
+"It was switched back on, so it was not undone" = "اسے دوبارہ آن کیا گیا، اس لیے واپس نہیں کیا گیا"
 "Overview card gap" = "جائزہ کارڈز کا فاصلہ"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "کلاسک جائزے میں ونڈو کارڈز کے درمیان فاصلہ، جسے MangoWM کا ہاٹ ایریا بھی کھولتا ہے (خالی رکھیں تو MangoWM کی قدر)"
 "Overview edge gap" = "جائزہ کناروں کا فاصلہ"

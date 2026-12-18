@@ -159,8 +159,7 @@ impl StudioView {
         let focus = p.primary.hsla();
         let toggle = {
             let setting = setting.clone();
-            div()
-                .id(SharedString::from(format!("app-theme-{path}")))
+            super::super::keyboard::switch_role(div().id(SharedString::from(format!("app-theme-{path}"))), t(setting.label), on)
                 .cursor_pointer()
                 .flex_none()
                 .focusable()
@@ -236,8 +235,7 @@ impl StudioView {
                         .gap(px(SPACE_10_PX))
                         .child(div().flex_1().min_w(px(0.0)).row().flex_col().gap(px(SPACE_3_PX)).child(div().text_size(px(TEXT_12_5_PX)).font_weight(FontWeight::MEDIUM).child(tr(apply.label))).child(div().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tr(apply.help)))))
                         .child(
-                            div()
-                                .id("app-theme-kvantum-apply")
+                            super::super::keyboard::switch_role(div().id("app-theme-kvantum-apply"), t(apply.label), applied)
                                 .cursor_pointer()
                                 .flex_none()
                                 .focusable()

@@ -942,6 +942,10 @@ that draws its own controls can read ([details](app-themes.md#desktop-colors-for
 install or update individual templates and write your own TOML there.
 Setup commands are a separate opt-in. Results and errors
 appear on the page; [App themes](app-themes.md) explains setup and restoration.
+The page belongs to the App templates plugin (on by default): switched off,
+Mandara stops writing app themes (an Apply already under way stops before its
+next app or template), apps keep the colours they already have, and the page
+offers the plugin.
 
 **Displays** shares its Keep/Revert countdown with shell commands. Applying a
 draft keeps unrelated changes made while the page was open. Kept arrangements

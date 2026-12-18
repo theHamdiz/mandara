@@ -1437,7 +1437,7 @@ impl StudioView {
                             .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).font_family(mandara_ui::fonts::fonts(cx).mono.clone()).overflow_hidden().text_ellipsis().whitespace_nowrap().child(apps::exec_program(&e.exec))),
                     )
                     .children(remove)
-                    .child(div().id(SharedString::from(format!("autostart-{}", e.id))).cursor_pointer().child(switch(enabled, p)).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    .child(super::keyboard::switch_role(div().id(SharedString::from(format!("autostart-{}", e.id))), e.name.clone(), enabled).cursor_pointer().child(switch(enabled, p)).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         let r = apps::set_autostart_enabled(&id, !enabled).map_err(|e| format!("{e:#}"));
                         let s = st(cx);
                         if let Err(e) = r {

@@ -11379,6 +11379,17 @@
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Đổi cách màn hình chuyển động khi bạn tắt nó, hay ẩn các công tắc trợ năng"
 "The running shell predates the Motion plugin" = "Shell đang chạy cũ hơn plugin Chuyển động"
 "It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Nó vẫn trả lời các lệnh cài đặt sẵn chuyển động khi Chuyển động đang tắt. Hãy khởi động lại shell để cập nhật."
+
+# ── App templates plugin ──────────────────────────────────────
+"App templates" = "Mẫu ứng dụng"
+"Your palette in other apps, with a catalog of templates" = "Bảng màu của bạn trong các ứng dụng khác, kèm danh mục mẫu"
+"Imported templates can run app setup commands. Check their instructions before switching them on." = "Mẫu đã nhập có thể chạy lệnh thiết lập ứng dụng. Hãy xem hướng dẫn của chúng trước khi bật."
+"Theme changes use installed files without downloading again." = "Thay đổi chủ đề dùng tệp đã cài mà không tải lại."
+"Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Giữ GTK, Qt, terminal và các ứng dụng bạn chọn theo bảng màu khi nó thay đổi"
+"Lets you browse and review app templates, write your own and edit their sources" = "Cho bạn duyệt và xem xét mẫu ứng dụng, tự viết mẫu và sửa nguồn của chúng"
+"Undo the colours apps already have, or forget the templates you chose" = "Hoàn tác màu mà ứng dụng đang có, hay quên các mẫu bạn đã chọn"
+"App templates was switched off" = "Mẫu ứng dụng đã bị tắt"
+"It was switched back on, so it was not undone" = "Mẫu đã được bật lại nên không được hoàn tác"
 "Overview card gap" = "Khoảng cách thẻ tổng quan"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Khoảng cách giữa các thẻ cửa sổ trong tổng quan cổ điển, cũng được mở bằng vùng nóng của MangoWM (để trống giữ giá trị của MangoWM)"
 "Overview edge gap" = "Lề tổng quan"

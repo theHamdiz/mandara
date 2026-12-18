@@ -11481,6 +11481,17 @@
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Mengubah gerak desktop saat Anda mematikannya, atau menyembunyikan sakelar aksesibilitas"
 "The running shell predates the Motion plugin" = "Shell yang berjalan lebih lama dari plugin Gerakan"
 "It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Shell masih menjawab perintah preset gerakan saat Gerakan mati. Mulai ulang shell untuk memperbaruinya."
+
+# ── App templates plugin ──────────────────────────────────────
+"App templates" = "Templat aplikasi"
+"Your palette in other apps, with a catalog of templates" = "Palet Anda di aplikasi lain, dengan katalog templat"
+"Imported templates can run app setup commands. Check their instructions before switching them on." = "Templat yang diimpor dapat menjalankan perintah penyiapan aplikasi. Periksa petunjuknya sebelum mengaktifkannya."
+"Theme changes use installed files without downloading again." = "Perubahan tema memakai berkas terpasang tanpa mengunduh ulang."
+"Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Menjaga GTK, Qt, terminal, dan aplikasi pilihan Anda tetap mengikuti palet saat berubah"
+"Lets you browse and review app templates, write your own and edit their sources" = "Memungkinkan Anda menjelajah dan meninjau templat, menulis milik Anda, dan menyunting sumbernya"
+"Undo the colours apps already have, or forget the templates you chose" = "Membatalkan warna yang sudah dimiliki aplikasi, atau melupakan templat pilihan Anda"
+"App templates was switched off" = "Templat aplikasi dimatikan"
+"It was switched back on, so it was not undone" = "Templat dinyalakan lagi, jadi tidak dibatalkan"
 "Overview card gap" = "Jarak kartu ringkasan"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Jarak antar kartu jendela di ringkasan klasik, yang juga dibuka oleh area panas MangoWM (kosong mempertahankan nilai MangoWM)"
 "Overview edge gap" = "Jarak tepi ringkasan"

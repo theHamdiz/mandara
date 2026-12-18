@@ -10,6 +10,24 @@ dark variant of your GTK 3 theme when it is installed, and the dark-theme
 switch already present in your GTK `settings.ini` files. When the desktop's
 preference changes elsewhere, the shell follows. Apps with an appearance
 setting of their own keep it.
+
+All of this belongs to the **App templates** plugin, on by default. Switched
+off or removed in Studio → Plugins, Mandara writes no more app themes and the
+`theme export` and `theme apps …` commands are refused, except `theme apps
+disable`: undoing a template always works, and with the plugin off it runs
+only the undo of the template you name (with its undo command when setup
+commands are allowed as the undo starts), writing no other theme. Every
+applied template that is switched off is undone the same way when the shell
+next starts and when you allow setup commands again, so an undo the shell
+didn't finish, or one left waiting while setup commands were off, is still
+done; templates still switched on are left as they are. An update already waiting when you switch it off is
+dropped, and one under way stops before its next app or template (never
+between one app's files); a template already being applied finishes, with
+its setup command. Built-in app themes switched off (`integrations.*`)
+while the plugin is off keep their files until it is back on; its first
+update then takes them back. The files already
+written stay, so every app keeps its current colours, and your choices are
+kept for when you turn it back on.
 The apps themselves are optional and installed separately; Mandara's installer
 does not install or launch them.
 

@@ -11379,6 +11379,17 @@
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Kubadilisha jinsi eneo-kazi linavyosonga unapokizima, au kuficha swichi za ufikivu"
 "The running shell predates the Motion plugin" = "Ganda linaloendeshwa ni la zamani kuliko programu-jalizi ya Mwendo"
 "It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Bado linajibu amri za mipangilio ya mwendo wakati Mwendo umezimwa. Anzisha upya ganda ili kulisasisha."
+
+# ── App templates plugin ──────────────────────────────────────
+"App templates" = "Violezo vya programu"
+"Your palette in other apps, with a catalog of templates" = "Paleti yako katika programu nyingine, pamoja na katalogi ya violezo"
+"Imported templates can run app setup commands. Check their instructions before switching them on." = "Violezo vilivyoingizwa vinaweza kuendesha amri za kusanidi programu. Kagua maelekezo yake kabla ya kuviwasha."
+"Theme changes use installed files without downloading again." = "Mabadiliko ya mandhari hutumia faili zilizosakinishwa bila kupakua tena."
+"Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Huweka GTK, Qt, vituo na programu unazochagua katika paleti yako inapobadilika"
+"Lets you browse and review app templates, write your own and edit their sources" = "Hukuruhusu kuvinjari na kukagua violezo, kuandika vyako na kuhariri vyanzo vyake"
+"Undo the colours apps already have, or forget the templates you chose" = "Kutengua rangi ambazo programu tayari zinazo, au kusahau violezo ulivyochagua"
+"App templates was switched off" = "Violezo vya programu vimezimwa"
+"It was switched back on, so it was not undone" = "Kiliwashwa tena, kwa hivyo hakikutenduliwa"
 "Overview card gap" = "Pengo la kadi za muhtasari"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Pengo kati ya kadi za madirisha katika muhtasari wa kawaida, ambao eneo motomoto la MangoWM pia hufungua (tupu huhifadhi thamani ya MangoWM)"
 "Overview edge gap" = "Pengo la kingo za muhtasari"

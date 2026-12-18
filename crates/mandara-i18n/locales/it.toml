@@ -11380,6 +11380,17 @@
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Cambiare come si muove il desktop quando lo spegni, né nascondere gli interruttori di accessibilità"
 "The running shell predates the Motion plugin" = "La shell in esecuzione è precedente al plugin Movimento"
 "It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Risponde ancora ai comandi dei preset di movimento con Movimento disattivato. Riavvia la shell per aggiornarla."
+
+# ── App templates plugin ──────────────────────────────────────
+"App templates" = "Modelli per le app"
+"Your palette in other apps, with a catalog of templates" = "La tua tavolozza nelle altre app, con un catalogo di modelli"
+"Imported templates can run app setup commands. Check their instructions before switching them on." = "I modelli importati possono eseguire comandi di configurazione. Controlla le istruzioni prima di attivarli."
+"Theme changes use installed files without downloading again." = "I cambi di tema usano i file installati senza scaricare di nuovo."
+"Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Mantiene GTK, Qt, i terminali e le app scelte nella tua tavolozza quando cambia"
+"Lets you browse and review app templates, write your own and edit their sources" = "Ti permette di sfogliare e rivedere i modelli, scriverne di tuoi e modificarne le fonti"
+"Undo the colours apps already have, or forget the templates you chose" = "Annullare i colori che le app hanno già, né dimenticare i modelli scelti"
+"App templates was switched off" = "I modelli delle app sono stati disattivati"
+"It was switched back on, so it was not undone" = "È stato riattivato, quindi non è stato annullato"
 "Overview card gap" = "Spazio tra le schede della panoramica"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Spazio tra le schede delle finestre nella panoramica classica, che si apre anche dall’angolo attivo di MangoWM (vuoto mantiene il valore di MangoWM)"
 "Overview edge gap" = "Margine della panoramica"

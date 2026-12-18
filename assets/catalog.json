@@ -848,5 +848,13 @@
     "motif": "waves",
     "angle": -6,
     "panel": null
+  },
+  {
+    "id": "app-templates",
+    "name": "App templates",
+    "palette": "corniche",
+    "motif": "tiles",
+    "angle": 3,
+    "panel": null
   }
 ]

@@ -11719,6 +11719,17 @@
 "Change how the desktop moves when you switch it off, or hide the accessibility switches" = "Beim Ausschalten ändern, wie sich der Desktop bewegt, oder die Barrierefreiheits-Schalter verbergen"
 "The running shell predates the Motion plugin" = "Die laufende Shell ist älter als das Bewegungs-Plugin"
 "It still answers the motion preset commands while Motion is off. Restart the shell to update it." = "Sie beantwortet die Bewegungsvorlagen-Befehle weiterhin, während Bewegung aus ist. Starten Sie die Shell neu, um sie zu aktualisieren."
+
+# ── App templates plugin ──────────────────────────────────────
+"App templates" = "App-Vorlagen"
+"Your palette in other apps, with a catalog of templates" = "Ihre Palette in anderen Apps, mit einem Vorlagenkatalog"
+"Imported templates can run app setup commands. Check their instructions before switching them on." = "Importierte Vorlagen können Einrichtungsbefehle ausführen. Prüfen Sie ihre Anleitung, bevor Sie sie einschalten."
+"Theme changes use installed files without downloading again." = "Themenwechsel nutzen installierte Dateien, ohne erneut herunterzuladen."
+"Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes" = "Hält GTK, Qt, Terminals und Ihre gewählten Apps in Ihrer Palette, wenn sie sich ändert"
+"Lets you browse and review app templates, write your own and edit their sources" = "Sie durchsuchen und prüfen App-Vorlagen, schreiben eigene und bearbeiten ihre Quellen"
+"Undo the colours apps already have, or forget the templates you chose" = "Die Farben zurücknehmen, die Apps schon haben, oder Ihre gewählten Vorlagen vergessen"
+"App templates was switched off" = "App-Vorlagen wurde ausgeschaltet"
+"It was switched back on, so it was not undone" = "Sie wurde wieder eingeschaltet und daher nicht rückgängig gemacht"
 "Overview card gap" = "Kartenabstand der Übersicht"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Abstand zwischen den Fensterkarten der klassischen Übersicht, die auch MangoWMs Hot Area öffnet (leer behält den MangoWM-Wert)"
 "Overview edge gap" = "Randabstand der Übersicht"

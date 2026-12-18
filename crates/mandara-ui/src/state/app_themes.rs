@@ -1,14 +1,42 @@
-//! Debounce theme exports without retaining configuration on animation frames.
+//! Debounce theme exports without retaining configuration on animation frames;
+//! nothing is exported while the App templates plugin is off.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{App, Global, Task};
+use gpui::{App, AppContext as _, Global, Task};
 use mandara_services::app_themes::worker::{Inputs, Worker};
 
-struct AppThemeWorker(Worker);
+/// The worker, and its last status as shown ([`Shown`]).
+#[derive(Default)]
+struct AppThemeWorker(Worker, RefCell<Option<Shown>>);
 impl Global for AppThemeWorker {}
+
+type Report = std::sync::Arc<mandara_services::app_themes::apply::Report>;
+
+/// A status as the worker left it, the language it was shown in, and what
+/// was shown: Studio redraws the App templates page often, and a held
+/// error is translated once, not on every frame.
+struct Shown {
+    raw: Report,
+    lang: mandara_i18n::Lang,
+    shown: Report,
+}
+
+/// `raw` as shown in `lang`, from `cache` while neither changed.
+fn shown(cache: &RefCell<Option<Shown>>, raw: Report, lang: mandara_i18n::Lang) -> Report {
+    let mut cache = cache.borrow_mut();
+    if let Some(last) = cache.as_ref()
+        && std::sync::Arc::ptr_eq(&last.raw, &raw)
+        && last.lang == lang
+    {
+        return last.shown.clone();
+    }
+    let shown = localized(raw.clone());
+    *cache = Some(Shown { raw, lang, shown: shown.clone() });
+    shown
+}
 
 /// A theme crossfade or slider drag writes once after it settles.
 const SETTLE_MILLIS: u64 = 600;
@@ -36,6 +64,8 @@ fn inputs(palette: mandara_theme::MandaraPalette, cx: &App) -> Inputs {
         integrations: cfg.integrations.clone(),
         font_family: cfg.typography.ui_font.clone(),
         image,
+        undo_only: None,
+        retire: Vec::new(),
     }
 }
 
@@ -54,8 +84,24 @@ fn image(cfg: &mandara_config::ShellConfig, dark: bool) -> &std::path::Path {
 
 pub fn app_theme_status(cx: &App) -> std::sync::Arc<mandara_services::app_themes::apply::Report> {
     cx.try_global::<AppThemeWorker>()
-        .map(|worker| worker.0.status())
+        .map(|worker| shown(&worker.1, worker.0.status(), mandara_i18n::language()))
         .unwrap_or_default()
+}
+
+/// `report` with the worker's own messages (a switch-off, a template
+/// switched back on) in the shell's language; untouched (no copy) when it
+/// holds none.
+fn localized(report: std::sync::Arc<mandara_services::app_themes::apply::Report>) -> std::sync::Arc<mandara_services::app_themes::apply::Report> {
+    use mandara_services::app_themes::{apply::STILL_ON, worker::STOPPED};
+    let ours = |error: &String| error == STOPPED || error == STILL_ON;
+    if !report.errors.values().any(ours) {
+        return report;
+    }
+    let mut report = (*report).clone();
+    for error in report.errors.values_mut().filter(|error| ours(error)) {
+        *error = mandara_i18n::t(if *error == STOPPED { STOPPED } else { STILL_ON }).into();
+    }
+    std::sync::Arc::new(report)
 }
 
 pub fn export_app_themes_report(
@@ -65,18 +111,133 @@ pub fn export_app_themes_report(
     submit(palette, true, cx)
 }
 
+/// Undoes app template `template` (`source:app`), which was just switched
+/// off: `theme apps disable`. While App templates is on, every app theme
+/// is exported as it is undone; with it off when this is submitted (or
+/// switched off before the export undid it), the template is undone alone
+/// and no app theme is written.
+pub fn export_app_themes_disabling(
+    template: String,
+    cx: &mut App,
+) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
+    let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+    let inputs = Inputs { retire: vec![template], ..inputs(palette, cx) };
+    submit_inputs(inputs, true, cx)
+}
+
+/// The undos a shell that stopped before finishing them still owes, with
+/// App templates off: every applied template that is switched off is
+/// undone ([`EVERY_SWITCHED_OFF`]), nothing else is written. With the
+/// plugin on, its next export does the same.
+///
+/// [`EVERY_SWITCHED_OFF`]: mandara_services::app_themes::apply::EVERY_SWITCHED_OFF
+///
+/// Nothing ever applied (no undo records, checked off the UI thread) owes
+/// nothing, and no worker starts for it; one started for these undos goes
+/// once they are done, if App templates is still off and nothing else
+/// waits.
+fn reconcile_app_themes(cx: &mut App) {
+    use mandara_services::app_themes::{apply, paths::Locations};
+    let applied = cx.background_spawn(async { Locations::current().is_ok_and(|locations| apply::may_have_applied(&locations)) });
+    cx.spawn(async move |cx| {
+        if !applied.await {
+            return;
+        }
+        let off = |cx: &App| !crate::plugins::app_templates::on_in(&super::config(cx).read(cx).get().plugins, cx);
+        let reply = cx.update(|cx| {
+            // Back on meanwhile: its export does the undos.
+            off(cx).then(|| {
+                let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
+                let undo = vec![apply::EVERY_SWITCHED_OFF.to_string()];
+                let inputs = Inputs { undo_only: Some(undo), ..inputs(palette, cx) };
+                submit_inputs(inputs, true, cx)
+            })
+        });
+        let Some(reply) = reply else { return };
+        reply.await;
+        cx.update(|cx| {
+            if off(cx) && cx.try_global::<AppThemeWorker>().is_some_and(|worker| worker.0.idle()) {
+                cx.remove_global::<AppThemeWorker>();
+            }
+        });
+    })
+    .detach();
+}
+
+/// Whether App templates, off, owes the undos [`reconcile_app_themes`]
+/// does: as the shell starts (a `theme apps disable` the last one didn't
+/// finish), and when setup commands are allowed again (an undo left
+/// waiting for them). `hooks_then`: whether they were allowed when last
+/// seen off, `None` when it was on.
+fn owes_undos(startup: bool, hooks_then: Option<bool>, hooks: bool) -> bool {
+    startup || (hooks && hooks_then == Some(false))
+}
+
+/// App templates was switched off: the app-theme exports queued or under
+/// way stop writing ([`Worker::stop_exports`]); `theme apps disable` undos
+/// carry on, and what the stopped ones were to undo is undone by the
+/// integrations as they are now.
+pub fn stop_app_theme_exports(cx: &App) {
+    if let Some(worker) = cx.try_global::<AppThemeWorker>() {
+        worker.0.stop_exports(&super::config(cx).read(cx).get().integrations);
+    }
+}
+
+/// Whether App templates is on, and how often it has been switched off
+/// (`plugins.switch_offs`, kept by the config store).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Plugin {
+    on: bool,
+    offs: u64,
+}
+
+impl Plugin {
+    fn of(plugins: &mandara_config::PluginsConfig, cx: &App) -> Self {
+        Self {
+            on: crate::plugins::app_templates::on_in(plugins, cx),
+            offs: plugins.switch_offs(crate::plugins::app_templates::ID),
+        }
+    }
+
+    /// Whether App templates was switched off between `self` and `now`: on
+    /// then and off now, or its count moved (off and straight back on
+    /// before the observer ran, from the terminal or a profile).
+    fn switched_off(self, now: Self) -> bool {
+        (self.on && !now.on) || self.offs != now.offs
+    }
+}
+
 fn submit(
     palette: mandara_theme::MandaraPalette,
     force: bool,
     cx: &mut App,
 ) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
+    let inputs = inputs(palette, cx);
+    submit_inputs(inputs, force, cx)
+}
+
+fn submit_inputs(
+    inputs: Inputs,
+    force: bool,
+    cx: &mut App,
+) -> Task<std::sync::Arc<mandara_services::app_themes::apply::Report>> {
+    // Decided as it is submitted, not when a command was admitted: work a
+    // command deferred never exports once App templates is off.
+    let on = crate::plugins::app_templates::on_in(&super::config(cx).read(cx).get().plugins, cx);
+    let Some(inputs) = inputs.admitted(on) else {
+        return Task::ready(localized(std::sync::Arc::new(mandara_services::app_themes::apply::Report {
+            errors: [("export".into(), mandara_services::app_themes::worker::STOPPED.into())].into(),
+            ..Default::default()
+        })));
+    };
     if cx.try_global::<AppThemeWorker>().is_none() {
-        cx.set_global(AppThemeWorker(Default::default()));
+        cx.set_global(AppThemeWorker::default());
     }
-    let reply = cx
-        .global::<AppThemeWorker>()
-        .0
-        .submit(inputs(palette, cx), force);
+    let worker = &cx.global::<AppThemeWorker>().0;
+    // An undo reads the settings as they are when it starts: these at
+    // least, or newer ones the observer passes on.
+    worker.settings(&super::config(cx).read(cx).get().integrations.app_themes);
+    let reply = worker.submit(inputs, force);
     cx.spawn(async move |cx| {
         let report = reply.recv().await.unwrap_or_else(|_| {
             std::sync::Arc::new(mandara_services::app_themes::apply::Report {
@@ -89,7 +250,7 @@ fn submit(
             })
         });
         cx.update(|cx| cx.refresh_windows());
-        report
+        localized(report)
     })
 }
 
@@ -104,9 +265,38 @@ pub fn export_app_themes(
 pub fn init_app_theme_sync(cx: &mut App) {
     let mut last: Option<Inputs> = None;
     let pending: Rc<RefCell<Option<Task<()>>>> = Rc::default();
+    let mut seen = Plugin::of(&super::config(cx).read(cx).get().plugins, cx);
+    let mut startup = true;
+    let mut hooks_then: Option<bool> = None;
     let on_change = Rc::new(RefCell::new(move |cx: &mut App| {
         let store = super::config(cx);
         let cfg = store.read(cx).get();
+        let now = Plugin::of(&cfg.plugins, cx);
+        let startup = std::mem::replace(&mut startup, false);
+        if let Some(worker) = cx.try_global::<AppThemeWorker>() {
+            worker.0.settings(&cfg.integrations.app_themes);
+        }
+        if std::mem::replace(&mut seen, now).switched_off(now) {
+            // Stop what was queued or under way before the switch-off,
+            // even when App templates is already back on: a fresh export
+            // below then starts from the current palette.
+            last = None;
+            *pending.borrow_mut() = None;
+            stop_app_theme_exports(cx);
+        }
+        if !now.on {
+            // App templates is off: write nothing more (the files already
+            // written stay), and export afresh once it is back on. Only
+            // the undos of templates switched off are still owed.
+            last = None;
+            *pending.borrow_mut() = None;
+            let hooks = cfg.integrations.app_themes.run_hooks;
+            if owes_undos(startup, hooks_then.replace(hooks), hooks) {
+                reconcile_app_themes(cx);
+            }
+            return;
+        }
+        hooks_then = None;
         let engine = mandara_core::theme_entity(cx);
         let engine = engine.read(cx);
         if last.as_ref().is_some_and(|last| {
@@ -123,8 +313,16 @@ pub fn init_app_theme_sync(cx: &mut App) {
         *pending.borrow_mut() = Some(cx.spawn(async move |cx| {
             cx.background_executor().timer(SETTLE).await;
             let task = cx.update(|cx| {
-                export_app_themes(mandara_core::theme_entity(cx).read(cx).target().clone(), cx)
+                // Never export for an App templates the observer hasn't
+                // seen go off yet.
+                let plugins = &super::config(cx).read(cx).get().plugins;
+                crate::plugins::app_templates::on_in(plugins, cx).then(|| {
+                    export_app_themes(mandara_core::theme_entity(cx).read(cx).target().clone(), cx)
+                })
             });
+            let Some(task) = task else {
+                return;
+            };
             let files = task.await;
             cx.update(|cx| crate::powerctl::hooks::templates_rendered(&files, cx));
         }));
@@ -139,4 +337,52 @@ pub fn init_app_theme_sync(cx: &mut App) {
         (on_change.borrow_mut())(cx)
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Plugin;
+
+    /// A status holding a switch-off is translated once per status and
+    /// language, not on every Studio frame.
+    #[test]
+    fn a_held_status_is_translated_once() {
+        use mandara_services::app_themes::{apply::Report, worker::STOPPED};
+        let cache = std::cell::RefCell::default();
+        let raw = std::sync::Arc::new(Report { errors: [("export".into(), STOPPED.into())].into(), ..Default::default() });
+        let first = super::shown(&cache, raw.clone(), mandara_i18n::Lang::En);
+        assert!(!std::sync::Arc::ptr_eq(&first, &raw), "translated");
+        assert!(std::sync::Arc::ptr_eq(&first, &super::shown(&cache, raw.clone(), mandara_i18n::Lang::En)), "the same frame after frame");
+        assert!(!std::sync::Arc::ptr_eq(&first, &super::shown(&cache, raw.clone(), mandara_i18n::Lang::Fr)), "a new language translates again");
+        let next = std::sync::Arc::new((*raw).clone());
+        assert!(!std::sync::Arc::ptr_eq(&first, &super::shown(&cache, next, mandara_i18n::Lang::Fr)), "a new status too");
+        let clean = std::sync::Arc::new(Report::default());
+        assert!(std::sync::Arc::ptr_eq(&clean, &super::shown(&cache, clean.clone(), mandara_i18n::Lang::Fr)), "nothing to translate: no copy");
+    }
+
+    /// Off, the undos a stopped shell or disallowed setup commands left
+    /// are done as the shell starts and when commands are allowed again,
+    /// not on every change while off, nor at a switch-off.
+    #[test]
+    fn undos_are_owed_at_startup_and_when_commands_come_back() {
+        use super::owes_undos;
+        assert!(owes_undos(true, None, false) && owes_undos(true, None, true));
+        assert!(!owes_undos(false, None, true), "a switch-off undoes what it stopped, nothing more");
+        assert!(!owes_undos(false, Some(true), true) && !owes_undos(false, Some(false), false));
+        assert!(owes_undos(false, Some(false), true), "commands allowed again");
+        assert!(!owes_undos(false, Some(true), false), "commands switched off");
+    }
+
+    #[test]
+    fn a_switch_off_is_seen_even_when_it_is_back_on() {
+        let on = Plugin { on: true, offs: 0 };
+        assert!(!on.switched_off(on));
+        assert!(on.switched_off(Plugin { on: false, offs: 1 }));
+        // Off and straight back on before the observer ran.
+        assert!(on.switched_off(Plugin { on: true, offs: 1 }));
+        // Staying off, or coming back on, is no new switch-off.
+        let off = Plugin { on: false, offs: 1 };
+        assert!(!off.switched_off(off));
+        assert!(!off.switched_off(Plugin { on: true, offs: 1 }));
+    }
 }

@@ -1,4 +1,7 @@
-//! Imported app templates and the user's own template document.
+//! Imported app templates and the user's own template document. The page
+//! belongs to the App templates plugin: while it is off the page offers
+//! it, loads no catalog and keeps no template state (released the moment
+//! it goes off, `plugin_release`).
 
 mod native;
 mod review;
@@ -33,21 +36,6 @@ fn button(id: impl Into<SharedString>, icon: &'static str, label: impl Into<Shar
         .focusable()
         .tab_index(0)
         .focus(move |style| style.border_2().border_color(focus))
-}
-
-/// A setting rendered with Studio's shared switch, as in Settings: a label in
-/// reading order followed by the small toggle, never a filled action button.
-fn switch(id: impl Into<SharedString>, label: impl Into<SharedString>, on: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
-    let focus = p.primary.hsla();
-    layout::controls_row()
-        .id(id.into())
-        .cursor_pointer()
-        .focusable()
-        .tab_index(0)
-        .focus(move |style| style.border_2().border_color(focus))
-        .items_center()
-        .child(div().text_size(px(TEXT_12_PX)).child(Into::<SharedString>::into(label)))
-        .child(mandara_ui::plugins::network::switch(on, p))
 }
 
 struct Job {
@@ -212,9 +200,22 @@ fn editor_document(cfg: mandara_config::app_themes::AppThemesConfig) -> anyhow::
 }
 
 impl StudioView {
+    /// App templates was switched off or removed: drop the catalog, the
+    /// editors and any job (dropping it cancels it). Nothing loads again
+    /// while it is off.
+    pub(super) fn release_app_templates(&mut self, cx: &mut Context<Self>) {
+        self.app_templates = Default::default();
+        // An Apply already sent stops writing too.
+        mandara_ui::state::stop_app_theme_exports(cx);
+    }
+
     /// Entering the Templates page opens the catalog straight away, so there
     /// is no browse step left to discover.
     pub(super) fn enter_templates(&mut self, cx: &mut Context<Self>) {
+        let plugins = &mandara_ui::state::config(cx).read(cx).get().plugins;
+        if !mandara_ui::plugins::app_templates::on_in(plugins, cx) {
+            return;
+        }
         if !self.app_templates.loaded {
             self.load_app_templates(false, cx);
         }
@@ -350,32 +351,42 @@ impl StudioView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if !mandara_ui::plugins::app_templates::on_in(&cfg.plugins, cx) {
+            // Off: the page keeps no catalog, editors or jobs (released
+            // when it went off); the apps keep the colours already written.
+            return self.plugin_gate(mandara_ui::plugins::app_templates::ID, &TEMPLATES_GATE, p, window, cx);
+        }
         let panel = self.app_templates.panel;
         let tabs = self.template_panel_bar(panel, p, window, cx);
         let mut content = div().flex().flex_col().gap(px(SPACE_12_PX));
-        content = content.child(
-            layout::controls_row()
-                .items_center()
-                .child(
-                    switch(
-                        "app-templates-hooks",
-                        t("Run template setup commands"),
-                        cfg.integrations.app_themes.run_hooks,
-                        p,
-                    )
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                        update_config(cx, |config| {
-                            config.integrations.app_themes.run_hooks =
-                                !config.integrations.app_themes.run_hooks
-                        });
-                    })),
-                )
-                .child(div().flex_1())
-                .child(
+        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
+        // The page's own controls: one grouped inset, hairline between.
+        // The whole row is the switch: its title flips it too, one tab stop.
+        let hooks_on = cfg.integrations.app_themes.run_hooks;
+        let hooks = super::keyboard::key_target(super::keyboard::switch_role(div().id("app-templates-hooks"), t("Run template setup commands"), hooks_on), p)
+            .w_full()
+            .cursor_pointer()
+            .child(
+                super::grouped::row(Some("terminal"), t("Run template setup commands"))
+                    .caption(t("Imported templates can run app setup commands. Check their instructions before switching them on."))
+                    .wrap()
+                    .trailing(div().flex_none().child(mandara_ui::plugins::network::switch(hooks_on, p)))
+                    .render(self.stack_rows, mono.clone(), p),
+            )
+            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                update_config(cx, |config| {
+                    config.integrations.app_themes.run_hooks = !config.integrations.app_themes.run_hooks
+                });
+            }))
+            .into_any_element();
+        content = content.child(super::grouped::group(vec![hooks, super::grouped::row(Some("palette"), t("Apply app themes now"))
+            .caption(t("Theme changes use installed files without downloading again."))
+            .wrap()
+            .trailing(
                     button(
                         "app-templates-apply",
                         "check",
-                        t("Apply app themes now"),
+                        t("Apply"),
                         false,
                         p,
                     )
@@ -412,8 +423,8 @@ impl StudioView {
                         });
                         cx.notify();
                     })),
-                ),
-        );
+                )
+            .render(self.stack_rows, mono, p)], false, p));
         let status = mandara_ui::state::app_theme_status(cx);
         let automatic_error = (!status.errors.is_empty()).then(|| {
             status
@@ -481,9 +492,7 @@ impl StudioView {
                     .cloned()
                     .collect();
                 content = content.child(self.template_category_bar(&rows, p, cx));
-                content = content.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t(
-                    "Imported templates can run app setup commands. Check their instructions before switching them on. Theme changes use installed files without downloading again.",
-                )));
+                // The setup-commands caption above says what the old note here did.
                 if self.app_templates.busy {
                     content = content.child(div().text_size(px(TEXT_12_PX)).child(t("Loading…")));
                 }
@@ -508,8 +517,7 @@ impl StudioView {
                         let switch = {
                             let id = id.clone();
                             let entry = entry.clone();
-                            div()
-                                .id(SharedString::from(format!("app-template-switch-{id}")))
+                            super::keyboard::switch_role(div().id(SharedString::from(format!("app-template-switch-{id}"))), entry.name.clone(), on)
                                 .cursor_pointer()
                                 .flex_none()
                                 .focusable()
@@ -626,7 +634,7 @@ impl StudioView {
                 }
             }
         }
-        div().row().flex_col().gap(px(SPACE_22_PX)).child(tabs).child(content).into_any_element()
+        div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(tabs).child(content).into_any_element()
     }
 
     fn load_app_templates(&mut self, refresh: bool, cx: &mut Context<Self>) {
@@ -898,6 +906,14 @@ impl StudioView {
         self.app_templates.editor = Some(field);
     }
 }
+
+const TEMPLATES_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        tk("Keeps GTK, Qt, terminals and the apps you choose in your palette as it changes"),
+        tk("Lets you browse and review app templates, write your own and edit their sources"),
+    ],
+    wont: &[tk("Undo the colours apps already have, or forget the templates you chose")],
+};
 
 #[cfg(test)]
 mod tests {
