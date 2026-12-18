@@ -37,13 +37,15 @@
 //!    [`mandara_version::companions`]).
 //!
 //! Only installs Mandara made itself are replaced ([`install::Install`]).
-//! Marketplace plugins use the same machinery ([`plugins`]).
+//! Marketplace plugins use the same machinery ([`plugins`]), and skwir,
+//! Mandara's Files app, its own folder swap ([`skwir`]).
 
 pub mod companions;
 pub mod fetch;
 pub mod install;
 pub mod langpacks;
 pub mod plugins;
+pub mod skwir;
 mod processes;
 
 use std::path::{Path, PathBuf};
@@ -450,8 +452,8 @@ pub struct ApplyReport {
     /// Why the patch wasn't used, when it fell back to the full archive.
     pub fallback: Option<String>,
     pub dry_run: bool,
-    /// The companions updated (or added) with the shell (empty for plugins
-    /// and dry runs).
+    /// The companions updated (or added) with the shell (empty for plugins,
+    /// skwir and dry runs).
     pub companions: Vec<companions::CompanionUpdate>,
     /// The new version is in place but its folder couldn't be saved to disk
     /// for certain, so the update isn't complete (translated; the next

@@ -48,6 +48,7 @@ mod page_tabs;
 mod plugin_credentials;
 mod plugin_pool;
 mod plugin_updates;
+mod skwir_row;
 mod popover;
 mod sidebar_tabs_page;
 mod time_card;

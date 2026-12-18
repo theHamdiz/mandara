@@ -1,7 +1,8 @@
 //! Studio → About → "Mandara updates": the shell's update card. Binary
 //! patches are the main update method (a few MB instead of the whole
 //! release); the full download is the automatic fallback. Logic in
-//! `mandara_services::self_update`; plugin updates in [`super::plugin_updates`].
+//! `mandara_services::self_update`; plugin updates in [`super::plugin_updates`],
+//! skwir (Mandara's Files app) in [`super::skwir_row`].
 
 use mandara_ui::bidi::Bidi as _;
 use std::sync::{Arc, Mutex};
@@ -12,7 +13,7 @@ use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement,
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tr};
-use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Install, Method, Progress, UpdateInfo, companions, install, plugins};
+use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Install, Method, Progress, UpdateInfo, companions, install, plugins, skwir};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
 
@@ -66,6 +67,8 @@ pub struct Updates {
     pub(super) plugin_message: Option<(bool, String)>,
     plugin_apply_revision: u64,
     failed_during_check: Vec<String>,
+    /// skwir, Mandara's Files app ([`super::skwir_row`]).
+    pub(super) skwir: super::skwir_row::SkwirCard,
     /// About → What's new: the release shown open (the running one first).
     pub(super) whats_new: Option<String>,
     /// About → What's new: the newest releases, parsed on About's first
@@ -268,9 +271,16 @@ impl StudioView {
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot().updates.clone();
         let interval = cfg.interval();
         let with_plugins = cfg.plugins;
-        let task = cx.background_executor().spawn(async move { (su::check(force, interval), if with_plugins { Some(plugins::check_all(force, interval)) } else { None }) });
+        let with_skwir = mandara_ui::state::config(cx).read(cx).get().apps.skwir;
+        let task = cx.background_executor().spawn(async move {
+            let shell = su::check(force, interval);
+            let plugins = if with_plugins { Some(plugins::check_all(force, interval)) } else { None };
+            // Switched off, packaged or left to another copy: no request.
+            let skwir = skwir::check(&skwir::status(with_skwir), force, interval);
+            (shell, plugins, skwir)
+        });
         cx.spawn(async move |this, cx| {
-            let (shell, plugin_result) = task.await;
+            let (shell, plugin_result, skwir_result) = task.await;
             let _ = this.update(cx, |view, cx| {
                 view.updates.checking = false;
                 match shell {
@@ -284,6 +294,7 @@ impl StudioView {
                     None => {}
                 }
                 view.updates.failed_during_check = Vec::new();
+                view.updates.skwir.checked(skwir_result);
                 cx.notify();
             });
         })
@@ -515,6 +526,7 @@ impl StudioView {
             .child(mandara_ui::bidi::paragraph(t("Updates install as small binary patches against the version you have, checked byte for byte. If a patch can't be used, Mandara falls back to the full download automatically. Mandara's own plugins are built in and update with the shell.")));
 
         let plugin_banner = self.plugin_updates_banner(p, cx);
+        let skwir_banner = self.skwir_banner(cfg.apps.skwir, p, cx);
         let settings = self.rows_plain(registry::in_section(Section::About), self.page.column_w - 2.0 * SPACE_20_PX, cfg, p, cx);
 
         div()
@@ -542,6 +554,7 @@ impl StudioView {
                     .child(actions)
                     .child(method)
                     .children(plugin_banner)
+                    .children(skwir_banner)
                     .child(settings),
             )
             .into_any_element()
