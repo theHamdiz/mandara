@@ -544,6 +544,14 @@ Studio → Plugins without losing a setting.
   themes, GPUI Universe, Performance, Maintenance, Typography, Motion,
   App templates, Date, time & location and Keyboard shortcuts. (#329,
   #330, #331, #332, #333, #334, #335, #336)
+- **Window mode starts with nothing picked.** Switching a fresh region
+  capture to Window mode could quietly include the window you had focused
+  (often your editor), because the region it remembered from your last
+  capture matched that window exactly. Window mode now starts empty:
+  hovering previews only the window under the pointer, and a window is
+  included only when you click it. `screenshot window` with editing after
+  still starts on the focused window. Thanks to @ZeLzzzz for the report.
+  (#360)
 
 ### Under the hood
 
