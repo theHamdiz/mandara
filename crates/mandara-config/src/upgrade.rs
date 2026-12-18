@@ -156,6 +156,19 @@ fn upgrade_motion(cfg: &mut ShellConfig) -> bool {
     true
 }
 
+/// A file read again while `base` (read from it before) is in use: the
+/// upgrade ran in memory only, so the file may still lack
+/// `presets_version` (nothing writes 0). It has been read by this version,
+/// and an earlier spring edited into it since is yours, so it keeps
+/// `base`'s version, for `[motion]` and for `[studio.motion]`.
+pub(crate) fn keep_motion_version(cfg: &mut ShellConfig, base: &ShellConfig) {
+    let keep = |m: &mut crate::motion::MotionConfig, base: &crate::motion::MotionConfig| m.presets_version = m.presets_version.max(base.presets_version);
+    keep(&mut cfg.motion, &base.motion);
+    if let (Some(studio), Some(was)) = (cfg.studio.as_deref_mut(), base.studio.as_deref()) {
+        keep(&mut studio.motion, &was.motion);
+    }
+}
+
 /// The motion an applied Look set and the one it found
 /// ([`crate::looks::SettingUndo`]), each moved to its preset's current
 /// values when it is on a preset's earlier ones. `before` is `[motion]` as
@@ -640,5 +653,22 @@ disabled = ["notes"]
         assert_eq!(read.looks.settings, cfg.looks.settings);
         let back = crate::looks::find("pharos-ink").unwrap().apply(&read, Default::default());
         assert_eq!(back.motion, slow);
+    }
+
+    /// Read again by the Mandara that already read it, a file without the
+    /// version (the upgrade ran in memory) holds your edits, not an earlier
+    /// release's values: `[motion]` and `[studio.motion]` both stay.
+    #[test]
+    fn a_file_read_again_keeps_the_version_it_was_read_with() {
+        use crate::motion::{MotionConfig, Preset};
+        let base = ShellConfig { studio: Some(Box::default()), ..Default::default() };
+        let mut file = base.clone();
+        file.motion = legacy_motion(Preset::Default);
+        file.studio.as_deref_mut().unwrap().motion = legacy_motion(Preset::Smooth);
+        let edited = file.clone();
+        keep_motion_version(&mut file, &base);
+        upgrade(&mut file);
+        assert_eq!(MotionConfig { presets_version: 0, ..file.motion }, edited.motion);
+        assert_eq!(MotionConfig { presets_version: 0, ..file.studio.unwrap().motion }, edited.studio.unwrap().motion);
     }
 }
