@@ -135,7 +135,7 @@ overview you open.
   ask for your approval; the part that runs as an administrator is now a
   root-owned copy of the Boot look companion. Each companion's `--help`
   is in your language. (#321)
-- **Updating keeps every feature you use.** Coming from 0.53 or earlier,
+- **Updating keeps every feature you use.** Coming from 0.55 or earlier,
   where the AI Shell Agent, the wallpaper generator and Boot look were
   built in, the new version's first start installs the companions the
   features you use need, quietly and from the same signed release, when

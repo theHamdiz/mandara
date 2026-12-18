@@ -188,7 +188,7 @@ Mandara.
   or its companions changed since it started. When putting a file back
   fails, the error names every file concerned and where the replaced one
   is kept.
-- **Updating from 0.53 or earlier:** those versions had the agent, the
+- **Updating from 0.55 or earlier:** those versions had the agent, the
   wallpaper generator and Boot look built in, so their updater installs the
   new Mandara without companions. The first time each new version starts,
   Mandara looks for the companions the features you use need (the same

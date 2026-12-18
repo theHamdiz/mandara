@@ -180,9 +180,9 @@ plain file: a link finds its companions beside its target, so there (and
 when you asked for the agent with `--companion agent`) building the
 matching `mandara-agent` is the only way on.
 
-### Updating from 0.53 or earlier
+### Updating from 0.55 or earlier
 
-Up to 0.53, the AI Shell Agent, the wallpaper generator and Boot look were
+Up to 0.55, the AI Shell Agent, the wallpaper generator and Boot look were
 built into `mandara`. They now live in companions, so the update itself
 brings only the new `mandara`. The first time the new version starts, it
 looks for the companions the features you use need: the agent when it is
