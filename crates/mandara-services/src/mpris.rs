@@ -532,30 +532,59 @@ async fn snapshot(
         Some((b, w)) if *b == bus => *w,
         _ => {
             let answer = introspect(conn, &bus).await;
-            remember_writable(writable, &bus, answer.as_deref())
+            remember_writable(writable, &bus, &answer)
         }
     };
     read_state(conn, &bus, art, art_ready, volume_writable).await.ok()
 }
 
-/// The player's introspection, or `None` when it failed or didn't answer
-/// within the call timeout.
-async fn introspect(conn: &Connection, bus: &str) -> Option<String> {
-    let builder = zbus::fdo::IntrospectableProxy::builder(conn).destination(bus).and_then(|b| b.path(MPRIS_PATH)).ok()?;
-    let proxy = builder.cache_properties(zbus::proxy::CacheProperties::No).build().await.ok()?;
-    proxy.introspect().await.ok()
+/// What a player's introspection came back with.
+#[derive(Debug, PartialEq)]
+enum Introspection {
+    /// Its XML.
+    Answer(String),
+    /// A definite error reply (no such method or object, access denied):
+    /// it won't change by asking again, so `Volume` counts as read-only.
+    Refused,
+    /// No reply in time, or the connection failed: asked again next read.
+    NoAnswer,
+}
+
+impl Introspection {
+    fn of(reply: zbus::fdo::Result<String>) -> Self {
+        use zbus::fdo::Error as E;
+        match reply {
+            Ok(xml) => Self::Answer(xml),
+            // The call timeout (an I/O `TimedOut`), a broken connection, or
+            // the bus giving up waiting for the reply.
+            Err(E::ZBus(zbus::Error::InputOutput(_)) | E::IOError(_) | E::NoReply(_) | E::TimedOut(_) | E::Timeout(_) | E::Disconnected(_)) => Self::NoAnswer,
+            Err(_) => Self::Refused,
+        }
+    }
+}
+
+/// The player's introspection.
+async fn introspect(conn: &Connection, bus: &str) -> Introspection {
+    let Ok(builder) = zbus::fdo::IntrospectableProxy::builder(conn).destination(bus).and_then(|b| b.path(MPRIS_PATH)) else {
+        return Introspection::Refused;
+    };
+    match builder.cache_properties(zbus::proxy::CacheProperties::No).build().await {
+        Ok(proxy) => Introspection::of(proxy.introspect().await),
+        Err(error) => Introspection::of(Err(error.into())),
+    }
 }
 
 /// Whether `bus` declares `Volume` writable, by its introspection `answer`,
-/// which `cache` keeps for the next reads. No answer (a timeout or an
-/// error) counts as not writable for this read only and isn't kept, so a
-/// player that was slow once is asked again rather than losing its volume
-/// control until Mandara follows another player.
-fn remember_writable(cache: &mut Option<(String, bool)>, bus: &str, answer: Option<&str>) -> bool {
-    let Some(xml) = answer else {
-        return false;
+/// which `cache` keeps for the next reads, a refusal as read-only. No answer
+/// (a timeout or an I/O error) counts as not writable for this read only
+/// and isn't kept, so a player that was slow once is asked again rather
+/// than losing its volume control until Mandara follows another player.
+fn remember_writable(cache: &mut Option<(String, bool)>, bus: &str, answer: &Introspection) -> bool {
+    let writable = match answer {
+        Introspection::Answer(xml) => volume_writable(xml),
+        Introspection::Refused => false,
+        Introspection::NoAnswer => return false,
     };
-    let writable = volume_writable(xml);
     *cache = Some((bus.to_owned(), writable));
     writable
 }
@@ -885,13 +914,22 @@ mod tests {
 
     #[test]
     fn only_an_introspection_answer_is_remembered() {
+        use zbus::fdo::Error as E;
+        let timed_out = || E::ZBus(zbus::Error::InputOutput(std::sync::Arc::new(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out"))));
+        assert_eq!(Introspection::of(Err(timed_out())), Introspection::NoAnswer, "the call timeout");
+        assert_eq!(Introspection::of(Err(E::NoReply(String::new()))), Introspection::NoAnswer, "the bus gave up waiting");
+        for refusal in [E::UnknownMethod(String::new()), E::UnknownObject(String::new()), E::AccessDenied(String::new())] {
+            assert_eq!(Introspection::of(Err(refusal)), Introspection::Refused);
+        }
         let mut cache = None;
-        assert!(!remember_writable(&mut cache, GOOD, None), "no answer: not writable for now");
+        assert!(!remember_writable(&mut cache, GOOD, &Introspection::of(Err(timed_out()))), "no answer: not writable for now");
         assert_eq!(cache, None, "no answer: asked again on the next read");
-        assert!(remember_writable(&mut cache, GOOD, Some(RW_VOLUME)));
+        assert!(!remember_writable(&mut cache, GOOD, &Introspection::of(Err(E::UnknownMethod(String::new())))));
+        assert_eq!(cache, Some((GOOD.to_owned(), false)), "a refusal is kept, as read-only: asked once");
+        assert!(remember_writable(&mut cache, GOOD, &Introspection::Answer(RW_VOLUME.to_owned())));
         assert_eq!(cache, Some((GOOD.to_owned(), true)));
         let read_only = RW_VOLUME.replace(r#"access="readwrite""#, r#"access="read""#);
-        assert!(!remember_writable(&mut cache, FROZEN, Some(&read_only)));
+        assert!(!remember_writable(&mut cache, FROZEN, &Introspection::Answer(read_only)));
         assert_eq!(cache, Some((FROZEN.to_owned(), false)), "a read-only answer is kept");
     }
 
