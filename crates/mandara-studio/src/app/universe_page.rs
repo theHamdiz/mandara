@@ -62,15 +62,6 @@ const CARD_BODY_H_PX: f32 = SPACE_14_PX * 2.0
     + SPACE_8_PX
     + ACTION_BLOCK_H_PX;
 
-/// Rows of cards built beyond the ones on screen, above and below, so a
-/// fast scroll never shows a gap before the next frame fills it.
-const OVERSCAN_ROWS: usize = 2;
-/// Rows built before the grid's place on the page is known (its first
-/// frame): enough to fill a tall window.
-const FIRST_FRAME_ROWS: usize = 6;
-/// A grid that moved less than this since it was measured keeps its rows.
-const MEASURE_EPSILON_PX: f32 = 0.5;
-
 /// The page while the `gpui-universe` plugin is off or removed.
 pub(super) const GATE: Gate = Gate {
     will: &[
@@ -92,6 +83,8 @@ pub(super) struct Universe {
     /// Where the card grid starts in the page's scrolled content, as last
     /// measured (`None` until it has been drawn once).
     pub grid_top: Rc<Cell<Option<f32>>>,
+    /// The cards' keyboard focus: handles for the built cards only.
+    pub grid_focus: grid::GridFocus,
     pub loading: bool,
     pub error: Option<String>,
     pub started: bool,
@@ -110,6 +103,7 @@ impl Default for Universe {
             hay: Vec::new(),
             categories: Vec::new(),
             grid_top: Rc::default(),
+            grid_focus: grid::GridFocus::default(),
             loading: false,
             error: None,
             started: false,
@@ -205,48 +199,23 @@ pub(super) fn matches(
     matches_terms(project, &haystack(project), &terms(query), category, pictures_only)
 }
 
-/// Where an element drawn at `drawn_y` (window coordinates) sits in a scroll
-/// area's content: the area starts at `area_y`, and its content is shifted
-/// by `offset_y` (zero at the top, negative once scrolled down).
-pub(super) fn grid_top(drawn_y: f32, area_y: f32, offset_y: f32) -> f32 {
-    drawn_y - (area_y + offset_y)
-}
-
-/// The rows of a grid to build: the ones that overlap the viewport, plus
-/// [`OVERSCAN_ROWS`] either side. `grid_top` is the grid's place in the
-/// scrolled content (`None` before it was first drawn), `scrolled` how far
-/// the page is scrolled down, `viewport_h` the visible height and `row_h`
-/// one row and its gap.
-///
-/// The offset may be stale: when a filter shortened the page since the last
-/// layout, GPUI clamps it only during this frame's layout. So it is clamped
-/// here first to the furthest the grid (`grid_h` tall) can be scrolled,
-/// which keeps its last rows built instead of an empty range.
-pub(super) fn visible_rows(
-    grid_top: Option<f32>,
-    scrolled: f32,
-    viewport_h: f32,
-    row_h: f32,
-    grid_h: f32,
-    rows: usize,
-) -> std::ops::Range<usize> {
-    let Some(top) = grid_top.filter(|_| row_h > 0.0 && viewport_h > 0.0) else {
-        return 0..rows.min(FIRST_FRAME_ROWS);
-    };
-    let scrolled = scrolled.min((top + grid_h - viewport_h).max(0.0));
-    let from = ((scrolled - top) / row_h).floor().max(0.0) as usize;
-    let to = ((scrolled + viewport_h - top) / row_h).ceil().max(0.0) as usize;
-    let first = from.saturating_sub(OVERSCAN_ROWS).min(rows);
-    let last = to.saturating_add(OVERSCAN_ROWS).min(rows).max(first);
-    first..last
-}
-
-/// The cards to build for a row range: `[first, last)` into the `len`
-/// projects shown, both clamped so the slice is always valid.
-pub(super) fn item_span(rows: &std::ops::Range<usize>, cols: usize, len: usize) -> (usize, usize) {
-    let last = rows.end.saturating_mul(cols).min(len);
-    let first = rows.start.saturating_mul(cols).min(last);
-    (first, last)
+impl Universe {
+    /// The page was left: the catalog goes (late results are rejected by
+    /// generation) with the cards' focus handles. The category stays.
+    pub(super) fn leave(&mut self) {
+        self.started = false;
+        self.loading = false;
+        self.generation = self.generation.wrapping_add(1);
+        self.projects.clear();
+        self.hay.clear();
+        self.categories.clear();
+        self.grid_top.set(None);
+        self.grid_focus = grid::GridFocus::default();
+        self.error = None;
+        self.query.clear();
+        self.search = None;
+        self.with_picture = true;
+    }
 }
 
 impl StudioView {
@@ -532,68 +501,28 @@ impl StudioView {
                 .into_any_element()
         } else {
             let fit = grid::fit(column, CARD_GRID);
-            let cols = fit.cols.max(1);
-            let rows = shown.len().div_ceil(cols);
-            let row_h = card_height(fit.card_w) + fit.gap;
-            let grid_h = (rows as f32 * row_h - fit.gap).max(0.0);
-            let scroll = &self.content_scroll;
-            let viewport_h = f32::from(scroll.bounds().size.height);
-            let scrolled = -f32::from(scroll.offset().y);
-            let range = visible_rows(
+            let rows = fit.virtual_rows(
+                shown.len(),
+                card_height(fit.card_w),
                 self.universe.grid_top.get(),
-                scrolled,
-                viewport_h,
-                row_h,
-                grid_h,
-                rows,
+                &self.content_scroll,
+                &self.universe.grid_focus,
+                window,
             );
-            let (first, last) = item_span(&range, cols, shown.len());
             // Only the rows on screen (and a few either side) are built:
             // every card is the same height, so the rest is empty space.
-            let cards = shown[first..last]
-                .iter()
-                .enumerate()
-                .map(|(offset, project)| project_card(first + offset, project, fit.card_w, p));
-            let measured = self.universe.grid_top.clone();
-            let handle = self.content_scroll.clone();
-            let view = cx.entity().downgrade();
-            // The rows above were picked from the scroll offset before this
-            // frame's layout. When layout moved the grid or clamped the
-            // offset (a filter shortened the page), the rows built are not
-            // the rows on screen: build them again next frame. Notifying
-            // during prepaint is ignored, so it waits for the frame's end.
-            let picked = (range.clone(), scrolled, viewport_h);
-            let measure = canvas(
-                move |bounds, window, _| {
-                    let top = grid_top(
-                        f32::from(bounds.origin.y),
-                        f32::from(handle.bounds().origin.y),
-                        f32::from(handle.offset().y),
-                    );
-                    let moved = measured.get().is_none_or(|old| (old - top).abs() > MEASURE_EPSILON_PX);
-                    if moved {
-                        measured.set(Some(top));
-                    }
-                    let now_scrolled = -f32::from(handle.offset().y);
-                    let now_viewport = f32::from(handle.bounds().size.height);
-                    let (range, scrolled, viewport_h) = &picked;
-                    let resized = (now_viewport - viewport_h).abs() > MEASURE_EPSILON_PX;
-                    let clamped = (now_scrolled - scrolled).abs() > MEASURE_EPSILON_PX
-                        && visible_rows(Some(top), now_scrolled, now_viewport, row_h, grid_h, rows) != *range;
-                    let stale = moved || resized || clamped;
-                    if stale {
-                        let view = view.clone();
-                        window.on_next_frame(move |_, cx| {
-                            let _ = view.update(cx, |_, cx| cx.notify());
-                        });
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full();
+            let focus = self.universe.grid_focus.clone();
+            let mut card = |at: usize| shown.get(at).map(|project| project_card(at, project, fit.card_w, &focus, p, cx));
+            let cards: Vec<AnyElement> = (rows.first..rows.last).filter_map(&mut card).collect();
+            let kept: Vec<(usize, AnyElement)> = rows.kept.clone().filter_map(|at| Some((at, card(at)?))).collect();
+            let grid = rows.render(
+                &fit,
+                cards,
+                kept,
+                self.universe.grid_top.clone(),
+                self.content_scroll.clone(),
+                cx.entity().downgrade(),
+            );
             div()
                 .row()
                 .flex_col()
@@ -608,15 +537,7 @@ impl StudioView {
                             &[("count", &shown.len().to_string())],
                         )),
                 )
-                .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .h(px(grid_h))
-                        .pt(px(range.start as f32 * row_h))
-                        .child(fit.render(cards))
-                        .child(measure),
-                )
+                .child(grid)
                 .into_any_element()
         };
 
@@ -634,9 +555,19 @@ fn project_card(
     index: usize,
     project: &UniverseProject,
     width: f32,
+    focus: &grid::GridFocus,
     p: &MandaraPalette,
+    cx: &mut App,
 ) -> AnyElement {
     let banner_h = banner_height(width);
+    // Each action Tab reaches, by its place on the card.
+    let ring = p.primary.hsla();
+    let mut slot = 0u8;
+    let mut focusable = |button: gpui::Stateful<gpui::Div>, cx: &mut App| {
+        let handle = focus.handle(index, slot, cx);
+        slot += 1;
+        button.track_focus(&handle).focus(move |style| style.border_2().border_color(ring))
+    };
     let card_h = card_height(width);
     // The screenshot, else (missing, or failing to load) the icon.
     let banner_urls = [project.screenshot.as_str(), project.icon.as_str()];
@@ -647,24 +578,24 @@ fn project_card(
     if repo.starts_with("https://") {
         let href = repo.clone();
         buttons.push(
-            action_button(
+            focusable(action_button(
                 SharedString::from(format!("universe-repo-{index}")),
                 "github",
                 t("Visit repository"),
                 p,
-            )
+            ), cx)
             .on_click(move |_, _, _| open_url(href.clone()))
             .into_any_element(),
         );
     }
     if let Some(href) = issues {
         buttons.push(
-            action_button(
+            focusable(action_button(
                 SharedString::from(format!("universe-issue-{index}")),
                 "alert",
                 t("File an issue"),
                 p,
-            )
+            ), cx)
             .on_click(move |_, _, _| open_url(href.clone()))
             .into_any_element(),
         );
@@ -672,12 +603,12 @@ fn project_card(
     if site.starts_with("https://") {
         let href = site.clone();
         buttons.push(
-            action_button(
+            focusable(action_button(
                 SharedString::from(format!("universe-site-{index}")),
                 "external",
                 t("Visit website"),
                 p,
-            )
+            ), cx)
             .on_click(move |_, _, _| open_url(href.clone()))
             .into_any_element(),
         );
@@ -966,6 +897,20 @@ fn open_url(url: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::grid::{FIRST_FRAME_ROWS, grid_top, item_span, visible_rows};
+
+    /// Leaving the page lets go of the cards' focus with the catalog, not
+    /// only on the next visit's render.
+    #[test]
+    fn leaving_the_page_lets_go_of_the_cards_focus() {
+        let mut universe = Universe { projects: vec![sample()], started: true, category: "Apps".into(), ..Universe::default() };
+        let kept = universe.grid_focus.clone();
+        assert_eq!(kept.gained(Some((3, 0))), Some(3));
+        universe.leave();
+        assert!(universe.projects.is_empty() && !universe.started);
+        assert_eq!(universe.grid_focus.gained(Some((3, 0))), Some(3), "a fresh focus state, nothing kept from the visit");
+        assert_eq!(universe.category, "Apps");
+    }
 
     fn sample() -> UniverseProject {
         UniverseProject {
