@@ -691,7 +691,11 @@ for the format and cache behavior.
 It appears in Studio → Plugins within a second, no restart needed.
 Studio → Plugins → **Develop** shows these folders resolved on your system,
 the format and contract of your build, and a **Validate** list explaining
-exactly why a plugin didn't load.
+exactly why a plugin didn't load. A plugin whose `id` is a built-in
+plugin's (such as `clock` or `privacy-center`) never loads, even while
+the built-in is off: Validate lists it from any of these folders and asks
+you to give it another `id` in its `plugin.toml`, and the shell's log says
+so once.
 
 → **[The plugin guide](../PLUGINS.md)**: quick start, the WIT API, views,
 settings, translations and a GitHub Actions release workflow.

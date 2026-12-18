@@ -68,7 +68,11 @@ can switch off in Studio → Plugins without losing a setting.
   say that they apply to shares that start while they're on and the shell
   is running. Offline mode stays where it is and keeps its setting, so
   switching the plugin off never takes Mandara back online. Mandara now
-  has 91 built-in plugins. (#327)
+  has 91 built-in plugins. A plugin you installed yourself whose id is now
+  a built-in plugin's (like `privacy-center`) still can't load, but no
+  longer goes missing without a word: Studio → Plugins → Develop →
+  Validate lists it, wherever it is installed, with the rename it needs,
+  and the shell's log says so once. (#327)
 
 ## 0.53.1 — 2026-12-16
 
