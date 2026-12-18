@@ -525,10 +525,11 @@ pub fn fix_in(
     match id {
         CheckId::Config => {
             let backup = backup_in(roots, "before-repair")?;
-            // Keep whatever still parses, value by value; defaults for the rest.
-            let text = std::fs::read_to_string(roots.config_file()).unwrap_or_default();
-            let (cfg, dropped) = mandara_config::profiles::salvage(&text);
-            write_config_in(roots, &cfg)?;
+            // Keep whatever still parses, value by value; defaults for the
+            // rest. Read under the replacement's lock, so a save landing
+            // after the backup (another program's switch-off among them)
+            // is repaired with the rest, not overwritten.
+            let dropped = mandara_config::store::rewrite_file(&roots.config_file(), mandara_config::profiles::salvage).map_err(|e| format!("{e:#}"))?;
             let message = if dropped.is_empty() {
                 tf(
                     "Config rewritten (old copy in {folder})",
@@ -779,10 +780,6 @@ fn walkdir_ttf(root: &Path) -> Result<Vec<PathBuf>, String> {
     walk(root, &mut out)?;
     out.sort();
     Ok(out)
-}
-
-fn write_config_in(roots: &Roots, cfg: &mandara_config::ShellConfig) -> Result<(), String> {
-    mandara_config::store::replace_file(&roots.config_file(), cfg).map_err(|e| format!("{e:#}"))
 }
 
 /// Replaces the config with `cfg`, keeping the live file's plugin
@@ -1073,7 +1070,7 @@ mod tests {
         );
         write(
             &roots.config_file(),
-            "[bar]\nheight = 31.0\nlayout = \"sideways\"\n[general]\nclock_24h = false\n",
+            "[bar]\nheight = 31.0\nlayout = \"sideways\"\n[general]\nclock_24h = false\n[plugins.switch_offs]\nmaintenance = 7\n",
         );
         assert!(matches!(
             check_in(&roots, CheckId::Config, &[]),
@@ -1088,6 +1085,7 @@ mod tests {
         fixed.migrate_legacy();
         assert_eq!(fixed.bar().height, 31.0, "good values survive the repair");
         assert!(!fixed.general.clock_24h);
+        assert_eq!(fixed.plugins.switch_offs("maintenance"), 7, "the file's switch-off marks too");
         // The broken original is kept in a backup.
         let backup = backups_in(&roots).into_iter().next().unwrap();
         assert!(

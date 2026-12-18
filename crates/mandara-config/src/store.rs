@@ -9,6 +9,7 @@
 mod publication;
 pub use publication::{PublishedWriteError, published_stamp};
 
+use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
@@ -533,7 +534,7 @@ pub fn parse_text(text: &str) -> Result<ShellConfig> {
 /// so it can't interleave with one, the new text is read back through
 /// [`parse_text`] and written.
 pub fn replace_file(path: &Path, config: &ShellConfig) -> Result<()> {
-    replace(path, config, false)
+    replace_with(path, |_| (Cow::Borrowed(config), ()))
 }
 
 /// [`replace_file`] keeping the plugin switch-off counts of the file it
@@ -543,10 +544,39 @@ pub fn replace_file(path: &Path, config: &ShellConfig) -> Result<()> {
 /// switch-off another process saves meanwhile (a save between the read and
 /// the write fails the stale-write check).
 pub fn replace_file_keeping_switch_offs(path: &Path, config: &ShellConfig) -> Result<()> {
-    replace(path, config, true)
+    replace_with(path, |target| {
+        let live = fs::read_to_string(target)
+            .ok()
+            .and_then(|text| parse_text(&text).ok())
+            .map(|live| live.plugins.switch_offs)
+            .unwrap_or_default();
+        if live == config.plugins.switch_offs {
+            (Cow::Borrowed(config), ())
+        } else {
+            let mut with = config.clone();
+            with.plugins.switch_offs = live;
+            (Cow::Owned(with), ())
+        }
+    })
 }
 
-fn replace(path: &Path, config: &ShellConfig, keep_switch_offs: bool) -> Result<()> {
+/// [`replace_file`] with a config `rewrite` builds from the text the file
+/// holds, read under the same lock (empty when it can't be read), and
+/// what else `rewrite` returns. A repair reads the file it replaces this
+/// way, so a save that lands after an earlier look at the file (another
+/// process's switch-off among them) is repaired with the rest instead of
+/// overwritten, and one landing after this read fails the stale-write
+/// check.
+pub fn rewrite_file<T>(path: &Path, rewrite: impl FnOnce(&str) -> (ShellConfig, T)) -> Result<T> {
+    replace_with(path, |target| {
+        let (config, out) = rewrite(&fs::read_to_string(target).unwrap_or_default());
+        (Cow::Owned(config), out)
+    })
+}
+
+/// Replaces the file at `path` under its lock with the config `make` gives
+/// for the file's real path (read there, under the lock, if it needs to).
+fn replace_with<'a, T>(path: &Path, make: impl FnOnce(&Path) -> (Cow<'a, ShellConfig>, T)) -> Result<T> {
     let target = symlink_target(path);
     let target = target.canonicalize().unwrap_or(target);
     if let Some(parent) = target.parent() {
@@ -554,31 +584,14 @@ fn replace(path: &Path, config: &ShellConfig, keep_switch_offs: bool) -> Result<
     }
     let lock = mandara_theme::templates::WriteLock::new(&target)?;
     let before = mandara_theme::templates::FileStamp::at(lock.target())?;
-    let kept;
-    let config = if keep_switch_offs {
-        let live = fs::read_to_string(lock.target())
-            .ok()
-            .and_then(|text| parse_text(&text).ok())
-            .map(|live| live.plugins.switch_offs)
-            .unwrap_or_default();
-        if live == config.plugins.switch_offs {
-            config
-        } else {
-            let mut with = config.clone();
-            with.plugins.switch_offs = live;
-            kept = with;
-            &kept
-        }
-    } else {
-        config
-    };
+    let (config, out) = make(lock.target());
     let contents = format!(
         "{HEADER}{}",
-        toml::to_string_pretty(config).context("serializing config")?
+        toml::to_string_pretty(config.as_ref()).context("serializing config")?
     );
     parse_text(&contents).context("the new config would not load")?;
     write_atomic_checked(&lock, before, contents.as_bytes())?;
-    Ok(())
+    Ok(out)
 }
 
 /// The values in `text` that no [`ShellConfig`] field holds: what is in the
@@ -1373,6 +1386,34 @@ mod tests {
         assert_eq!(replaced.get().bar().height, 29.0, "the rest is replaced");
         replace_file(&path, &stale).unwrap();
         assert_eq!(ConfigStore::open(&path).unwrap().get().plugins.switch_offs, stale.plugins.switch_offs, "a plain replacement writes what it is given");
+    }
+
+    /// A rewrite (repair) builds on the file as it is under the lock, not
+    /// on an earlier read: a switch-off saved after that read stays.
+    #[test]
+    fn a_rewrite_builds_on_the_file_it_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut other = ConfigStore::open(&path).unwrap();
+        other.flush().unwrap();
+        let earlier = fs::read_to_string(&path).unwrap();
+        cycle(&mut other, "maintenance");
+        other.flush().unwrap();
+        let read = rewrite_file(&path, |text| {
+            let mut config = parse_text(text).unwrap();
+            config.bar_mut().height = 29.0;
+            (config, text.to_owned())
+        })
+        .unwrap();
+        assert_ne!(read, earlier, "the file as the other writer left it");
+        let rewritten = ConfigStore::open(&path).unwrap();
+        assert_eq!(mark(&rewritten), mark(&other));
+        assert!(mark(&rewritten) > 0);
+        assert_eq!(rewritten.get().bar().height, 29.0);
+        // A file that can't be read gives the rewrite nothing to build on.
+        let missing = dir.path().join("missing/config.toml");
+        assert_eq!(rewrite_file(&missing, |text| (ShellConfig::default(), text.to_owned())).unwrap(), "");
+        assert!(missing.exists());
     }
 
     #[test]

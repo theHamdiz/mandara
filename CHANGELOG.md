@@ -139,8 +139,8 @@ can switch off in Studio → Plugins without losing a setting.
   Switching it off and straight back on from the terminal still lets go
   of the old results, even with unsaved changes in Studio, a switch-off
   saved by another program meanwhile or the same plugin switched off and
-  on in Studio at that moment, while a factory reset or a restored
-  backup leaves a running job alone. Downloaded models and your backups stay where they
+  on in Studio at that moment, while a factory reset, a restored backup
+  or a config repair leaves a running job alone. Downloaded models and your backups stay where they
   are. Mandara now has 95 built-in plugins. (#331)
 
 ### Improved
