@@ -307,10 +307,12 @@ impl ThemeEngine {
     /// Resolves synchronously and crossfades. Prefer
     /// [`ThemeSource::resolve`] on a background thread for wallpapers.
     pub fn set_source(&mut self, source: ThemeSource, dark: bool, now: Instant) -> anyhow::Result<()> {
-        // Any background resolve still under way is superseded.
+        let resolved = source.resolve(dark)?;
+        // Applied: any background resolve still under way is superseded. A
+        // source that failed to resolve changes nothing, so that resolve
+        // still lands.
         self.resolve_ticket += 1;
         self.requested = None;
-        let resolved = source.resolve(dark)?;
         self.apply_resolved(source, dark, resolved, now);
         Ok(())
     }
@@ -601,5 +603,24 @@ mod tests {
         assert!(!engine.apply_resolved_for(pending, colours("mandara-obsidian", true), t0));
         assert!(!engine.keep_fallback(pending));
         assert_eq!(engine.source(), &preset);
+    }
+
+    #[test]
+    fn a_theme_that_fails_to_resolve_leaves_the_resolve_under_way() {
+        let t0 = Instant::now();
+        let w = wallpaper("w");
+        let unknown = ThemeSource::Preset { preset: "no-such-preset".into() };
+        let mut engine = ThemeEngine::provisional(w.clone(), true, PaletteAdjustments::default());
+        let startup = engine.begin_resolve(&w, true);
+        assert!(engine.set_source(unknown, true, t0).is_err());
+        assert!(engine.is_heading_for(&w, true), "still reading W");
+        assert!(engine.apply_resolved_for(startup, colours("montaza-twilight", true), t0));
+        assert_eq!(engine.source(), &w);
+        // Or its failure still settles on the fallback.
+        let mut engine = ThemeEngine::provisional(w.clone(), true, PaletteAdjustments::default());
+        let startup = engine.begin_resolve(&w, true);
+        assert!(engine.set_source(ThemeSource::Preset { preset: "no-such-preset".into() }, true, t0).is_err());
+        assert!(engine.keep_fallback(startup));
+        assert!(engine.is_resolved());
     }
 }
