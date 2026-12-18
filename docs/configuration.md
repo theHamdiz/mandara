@@ -519,12 +519,17 @@ windows cover the desktop (the audio visualizer and the depth clock's
 audio ring included), though never while the session is locked or the
 screens are off. Many compositors stop sending frame callbacks to a
 covered desktop; there the widgets keep moving at a reduced rate, at
-most about 10 frames a second. Off, the default, they hold their last
-frame and the spectrum tap stops, which is what saves the GPU while they
-can't be seen.
-Live wallpapers ([Video wallpapers](#video-wallpapers)) and the online
-feeds (`GitHub`, exchange rates, AI usage, games) pause under windows
-either way.
+most about 10 frames a second, except on the GPU wallpaper
+(`MANDARA_WALLPAPER_RENDERER=gpui`), which can't wake itself without a
+callback yet and holds their last frame on those compositors. Off, the
+default, they hold their last frame and the spectrum tap stops, which is
+what saves the GPU while they can't be seen.
+The setting doesn't change a live wallpaper's own pause rule
+([Video wallpapers](#video-wallpapers)): `wallpaper.video.pause_when =
+"covered"`, the default, pauses it under windows, `"fullscreen"` only
+under a fullscreen one, and `"never"` keeps it playing behind them. The
+online feeds (`GitHub`, exchange rates, AI usage, games) pause under
+windows either way.
 
 The clock `face` values also include `word`, `split-flap`, `nixie` and
 `binary`. Date widgets accept `layout = "ticket"`, `"perpetual"` or
