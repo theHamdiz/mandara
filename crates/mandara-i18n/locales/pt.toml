@@ -11422,3 +11422,4 @@
 "{binary} · local build beside {path}" = "{binary} · compilação local ao lado de {path}"
 "{binary} · {file} · SHA-256 verified" = "{binary} · {file} · SHA-256 verificado"
 "{file} has no {binary}" = "{file} não contém {binary}"
+"{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)" = "{path} não informou sua versão, então nada foi instalado — execute: (cd {checkout} && cargo xtask build --no-readme)"

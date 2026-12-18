@@ -11766,3 +11766,4 @@
 "{binary} · local build beside {path}" = "{binary} · {path} の隣のローカルビルド"
 "{binary} · {file} · SHA-256 verified" = "{binary} · {file} · SHA-256 検証済み"
 "{file} has no {binary}" = "{file} に {binary} がありません"
+"{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)" = "{path} がバージョンを返さなかったため、何もインストールしませんでした — 実行: (cd {checkout} && cargo xtask build --no-readme)"

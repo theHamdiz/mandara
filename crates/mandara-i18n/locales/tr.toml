@@ -11764,3 +11764,4 @@
 "{binary} · local build beside {path}" = "{binary} · {path} yanında yerel derleme"
 "{binary} · {file} · SHA-256 verified" = "{binary} · {file} · SHA-256 doğrulandı"
 "{file} has no {binary}" = "{file} içinde {binary} yok"
+"{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)" = "{path} sürümünü bildirmedi, bu yüzden hiçbir şey kurulmadı — çalıştırın: (cd {checkout} && cargo xtask build --no-readme)"

@@ -10855,6 +10855,7 @@ your default
 {path} couldn't be put back ({error}); the file it replaced is kept at {kept}
 {path} couldn't be removed again ({error})
 {path} didn't say its version, so nothing was installed beside it
+{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)
 {path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`)
 {path} doesn't answer as the {title} of Mandara {version} ({problem}), so nothing was changed; build it again with `cargo build --release -p {package}` (or `cargo xtask build`), or first remove the installed one with `{command}`
 {path} in the archive doesn't match update.json

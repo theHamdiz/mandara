@@ -11767,3 +11767,4 @@
 "{binary} · local build beside {path}" = "{binary} · {path} के पास स्थानीय बिल्ड"
 "{binary} · {file} · SHA-256 verified" = "{binary} · {file} · SHA-256 सत्यापित"
 "{file} has no {binary}" = "{file} में कोई {binary} नहीं है"
+"{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)" = "{path} ने अपना संस्करण नहीं बताया, इसलिए कुछ भी इंस्टॉल नहीं किया गया — चलाएँ: (cd {checkout} && cargo xtask build --no-readme)"

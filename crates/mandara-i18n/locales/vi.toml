@@ -11423,3 +11423,4 @@
 "{binary} · local build beside {path}" = "{binary} · bản dựng cục bộ cạnh {path}"
 "{binary} · {file} · SHA-256 verified" = "{binary} · {file} · đã xác minh SHA-256"
 "{file} has no {binary}" = "{file} không có {binary}"
+"{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)" = "{path} không cho biết phiên bản của nó, nên không có gì được cài đặt — hãy chạy: (cd {checkout} && cargo xtask build --no-readme)"

@@ -289,6 +289,11 @@ pub struct Installer<'a> {
     paths: Paths,
     privilege: Privilege,
     tmp: Option<TempDir>,
+    /// A source build's private copies (shell and companions), in a 0700
+    /// folder under the build's own `target/`: it holds executables, so it
+    /// can run them where a temporary folder may be mounted noexec. Removed
+    /// with the installer.
+    build_copies: Option<TempDir>,
     /// The running binary, copied before an undo could change its path
     /// ([`Self::keep_this`]): what "this binary" installs.
     kept: Option<Kept>,
@@ -338,7 +343,7 @@ impl<'a> Installer<'a> {
         let prefix = args.prefix.as_deref().map(|p| facts.cwd.join(p));
         let paths = Paths::new(prefix.as_deref(), &facts.home, xdg);
         let privilege = Privilege::detect(facts.is_root, |p| host.has_program(p));
-        Installer { host, probe, facts, args, paths, privilege, tmp: None, kept: None, synced: false, setup: None, layer: Layer::default(), root_files_skipped: false, undone: Vec::new() }
+        Installer { host, probe, facts, args, paths, privilege, tmp: None, build_copies: None, kept: None, synced: false, setup: None, layer: Layer::default(), root_files_skipped: false, undone: Vec::new() }
     }
 
     pub fn paths(&self) -> &Paths {
@@ -928,7 +933,7 @@ impl<'a> Installer<'a> {
         let shell = self.paths.binary();
         let plain = shell.symlink_metadata().is_ok_and(|m| m.is_file());
         let asked = self.args.companion.iter().any(|id| id == c.id);
-        (plain && !asked && self.companion_path(c).is_file()).then(|| format!("{} {} remove {}", registry::shell_word(&shell.to_string_lossy()), registry::COMPANION_SUBCOMMAND, c.id))
+        (plain && !asked && self.companion_path(c).is_file()).then(|| format!("{} {} remove {}", registry::shell_word(shell), registry::COMPANION_SUBCOMMAND, c.id))
     }
 
     /// Companions for the running binary: a local build's from beside it,
@@ -1213,8 +1218,12 @@ impl<'a> Installer<'a> {
         // Copied out of the build folder before anything is read from them:
         // the version, the identity checked and the files installed are
         // then the same build's, whatever another build writes there
-        // meanwhile.
-        let tmp = self.tmp()?;
+        // meanwhile. The copies stay on the build's own filesystem, where
+        // programs run (a temporary folder may be mounted noexec).
+        let target = built_exe.parent().and_then(Path::parent).unwrap_or(&src);
+        let copies = TempDir::new_in(target).map_err(|e| format!("{}: {e}", target.display()))?;
+        let tmp = copies.path().to_path_buf();
+        self.build_copies = Some(copies);
         let exe = copy_out(&built_exe, &tmp)?;
         let mut companions = Vec::new();
         for c in wanted {
@@ -1224,14 +1233,18 @@ impl<'a> Installer<'a> {
             }
             companions.push((c, copy_out(&built, &tmp)?));
         }
-        let version = self.run(Cmd::new(&[exe.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).map(|o| o.stdout).unwrap_or_default();
+        let version = self.run(Cmd::new(&[exe.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).filter(|o| o.success).map(|o| o.stdout).unwrap_or_default();
+        // `mandara <version> …`: without it the packs and the companions'
+        // handshake would be checked against no version at all.
+        let Some(built_version) = built_version(&version) else {
+            return Err(tf("{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)", &[("path", &built_exe.display()), ("checkout", &src.display())]));
+        };
         let fingerprint = version.split_whitespace().skip_while(|w| *w != "fingerprint").nth(1).map(|f| format!("fingerprint {f}")).unwrap_or_else(|| "built".into());
         self.say(Level::Ok, format!("target/release/mandara ({fingerprint})"));
         let packaging = src.join("packaging");
         let desktop = std::fs::read_to_string(packaging.join(files::DESKTOP_FILE)).unwrap_or_else(|_| files::DESKTOP_ENTRY.to_string());
         let icon = std::fs::read(packaging.join(files::ICON_FILE)).unwrap_or_else(|_| files::ICON_SVG.to_vec());
         // The packs, compiled from the same sources for the built version.
-        let built_version = version.split_whitespace().nth(1).unwrap_or_default().to_string();
         let catalogs = src.join("crates/mandara-i18n/locales");
         let greeter_catalogs = src.join("crates/mandara-greeter/locales");
         let packs = Lang::ALL.into_iter().filter(|l| *l != Lang::En).map(|l| mandara_i18n::bundle::compile_files(l, &built_version, &catalogs, &greeter_catalogs).map(|bytes| (l, bytes))).collect::<Result<Vec<_>, _>>()?;
@@ -2317,7 +2330,13 @@ fn freebsd_exe(pid: i32) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
 }
 
-/// Writes `bytes` as an executable file.
+/// The version in a shell's `--version` answer (`mandara <version> …`),
+/// when it is one (starts with a digit).
+fn built_version(answer: &str) -> Option<String> {
+    let mut words = answer.split_whitespace();
+    (words.next() == Some(files::BINARY)).then(|| words.next()).flatten().filter(|v| v.starts_with(|c: char| c.is_ascii_digit())).map(str::to_string)
+}
+
 /// A copy of the built executable `src` in `dir`, under its own name:
 /// read from the very file opened ([`files::open_regular`]: never waited
 /// on), written executable.
@@ -2330,6 +2349,7 @@ fn copy_out(src: &Path, dir: &Path) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
+/// Writes `bytes` as an executable file.
 fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(path, bytes).and_then(|_| std::fs::set_permissions(path, std::fs::Permissions::from_mode(MODE_EXECUTABLE))).map_err(|e| format!("{}: {e}", path.display()))

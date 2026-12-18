@@ -11764,3 +11764,4 @@
 "{binary} · local build beside {path}" = "{binary} · локальная сборка рядом с {path}"
 "{binary} · {file} · SHA-256 verified" = "{binary} · {file} · SHA-256 проверен"
 "{file} has no {binary}" = "в {file} нет {binary}"
+"{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)" = "{path} не сообщил свою версию, поэтому ничего не установлено — выполните: (cd {checkout} && cargo xtask build --no-readme)"
