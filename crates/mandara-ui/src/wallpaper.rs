@@ -1516,12 +1516,14 @@ fn visualizers_listen(cfg: &mandara_config::ShellConfig, audio: impl FnOnce() ->
         && (visible() || crate::backdrop::live_while_covered(cfg, held))
 }
 
-/// The depth clock's audio ring listens to the spectrum: it is on, sound
-/// plays, and the desktop is in sight, or widgets keep animating while
-/// covered ([`crate::backdrop::live_while_covered`], as the software
-/// renderer's ring does).
-fn ring_listens(cfg: &mandara_config::ShellConfig, audio: impl FnOnce() -> bool, visible: impl FnOnce() -> bool, held: impl FnOnce() -> bool) -> bool {
-    cfg.wallpaper.audio_ring && audio() && (visible() || crate::backdrop::live_while_covered(cfg, held))
+/// The depth clock's audio ring listens to the spectrum: the clock is
+/// `shown`, the ring is on, sound plays, and the desktop is in sight, or
+/// widgets keep animating while covered
+/// ([`crate::backdrop::live_while_covered`], as the software renderer's
+/// ring does). Every caller says whether its clock shows, so no path keeps
+/// the tap open for a ring that isn't drawn.
+fn ring_listens(cfg: &mandara_config::ShellConfig, shown: bool, audio: impl FnOnce() -> bool, visible: impl FnOnce() -> bool, held: impl FnOnce() -> bool) -> bool {
+    shown && cfg.wallpaper.audio_ring && audio() && (visible() || crate::backdrop::live_while_covered(cfg, held))
 }
 
 fn clock_visible(cfg: &mandara_config::ShellConfig, monitor: Option<&str>, editing: bool, enabled: bool) -> bool {
@@ -1837,7 +1839,8 @@ impl WallpaperView {
         };
         // The ring listens only while sound plays and the desktop shows, or
         // while widgets keep animating under windows.
-        let want = ring_listens(cfg, || Self::audio_playing(cx), || self.desktop_visible(cx), || crate::backdrop::session_held(cx));
+        // `clock_layer` builds the clock it draws.
+        let want = ring_listens(cfg, true, || Self::audio_playing(cx), || self.desktop_visible(cx), || crate::backdrop::session_held(cx));
         let bands = if tap_owned {
             bands.filter(|_| want)
         } else {
@@ -1906,7 +1909,7 @@ impl Render for WallpaperView {
             // may listen; otherwise let clock_layer open it for the ring alone.
             let spectrum = if show_clock || paint_widgets {
                 let want_vis = paint_widgets && visualizers_listen(&cfg, || Self::audio_playing(cx), || self.desktop_visible(cx), || crate::backdrop::session_held(cx));
-                let keep_ring = show_clock && ring_listens(&cfg, || Self::audio_playing(cx), || self.desktop_visible(cx), || crate::backdrop::session_held(cx));
+                let keep_ring = ring_listens(&cfg, show_clock, || Self::audio_playing(cx), || self.desktop_visible(cx), || crate::backdrop::session_held(cx));
                 crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx)
             } else {
                 None
@@ -2030,7 +2033,7 @@ impl Render for WallpaperView {
         // One SpectrumTap request per frame: the audio ring and painted
         // visualizers share it; a lone `false` would clear the other.
         let want_vis = visualizers_listen(&cfg, || Self::audio_playing(cx), || self.desktop_visible(cx), || crate::backdrop::session_held(cx));
-        let keep_ring = ring_listens(&cfg, || Self::audio_playing(cx), || self.desktop_visible(cx), || crate::backdrop::session_held(cx));
+        let keep_ring = ring_listens(&cfg, clock, || Self::audio_playing(cx), || self.desktop_visible(cx), || crate::backdrop::session_held(cx));
         let spectrum = crate::plugins::panel_fx::SpectrumTap::bands(&self.tap, want_vis || keep_ring, cx);
         let bands = spectrum.map(|b| b.to_vec()).unwrap_or_default();
         let (clock_el, pill_el) = match clock.then(|| self.clock_layer(&cfg, spectrum, true, window, cx)) {
@@ -4582,14 +4585,16 @@ mod tests {
         let mut cfg = mandara_config::ShellConfig::default();
         let (sound, covered, seen, held, free) = (|| true, || false, || true, || true, || false);
         cfg.wallpaper.audio_ring = false;
-        assert!(!ring_listens(&cfg, sound, seen, free), "ring off");
+        assert!(!ring_listens(&cfg, true, sound, seen, free), "ring off");
         cfg.wallpaper.audio_ring = true;
-        assert!(ring_listens(&cfg, sound, seen, free));
-        assert!(!ring_listens(&cfg, || false, seen, free), "silence");
-        assert!(!ring_listens(&cfg, sound, covered, free), "covered, setting off");
+        assert!(ring_listens(&cfg, true, sound, seen, free));
+        assert!(!ring_listens(&cfg, false, sound, seen, free), "no clock shown, no ring to feed");
+        assert!(!ring_listens(&cfg, true, || false, seen, free), "silence");
+        assert!(!ring_listens(&cfg, true, sound, covered, free), "covered, setting off");
         cfg.desktop.widgets.animate_while_covered = true;
-        assert!(ring_listens(&cfg, sound, covered, free), "covered, setting on");
-        assert!(!ring_listens(&cfg, sound, covered, held), "locked or screens off");
+        assert!(ring_listens(&cfg, true, sound, covered, free), "covered, setting on");
+        assert!(!ring_listens(&cfg, false, sound, covered, free), "covered, no clock shown");
+        assert!(!ring_listens(&cfg, true, sound, covered, held), "locked or screens off");
     }
 
     /// A plugin picture's one full decode is bounded by the decoder's own

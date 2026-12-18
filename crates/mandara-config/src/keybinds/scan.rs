@@ -133,7 +133,7 @@ pub fn scan_roots_in(
         return hyprland::scan(&queue, environment);
     }
     let root = queue.first().cloned().unwrap_or_default();
-    let lua = crate::compositor::lua_root(target, &root);
+    let mut lua = false;
     queue.reverse();
     let mut total_bytes = 0;
     let mut total_bindings = 0;
@@ -160,6 +160,9 @@ pub fn scan_roots_in(
                 mandara_i18n::t("The shortcut configuration includes too many files.")
             );
             let source = read(&file)?;
+            if file == root {
+                lua = crate::compositor::lua_root(target, &root, &source);
+            }
             total_bytes += source.len();
             ensure!(
                 total_bytes <= MAX_TOTAL_BYTES,
