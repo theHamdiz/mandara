@@ -179,6 +179,12 @@ impl PerfMonitor {
         self.shell.range(skip..)
     }
 
+    /// The newest reading Performance's page may show (see
+    /// [`Self::performance_history`]); Home uses [`Self::latest`].
+    pub fn performance_latest(&self) -> Option<Usage> {
+        self.performance_history().next_back().copied()
+    }
+
     /// Average shell CPU over Performance's history.
     pub fn average_cpu(&self) -> f32 {
         let history = self.performance_history();
@@ -226,7 +232,8 @@ impl PerfMonitor {
     /// nothing older than the newest reading, nor a reading that was still
     /// on its way.
     pub(crate) fn forget_for_performance(&mut self) {
-        self.performance_from = self.taken.saturating_sub(1);
+        // Never backward: a reading already left out stays out.
+        self.performance_from = self.performance_from.max(self.taken.saturating_sub(1));
         self.cutoffs = self.cutoffs.wrapping_add(1);
     }
 
@@ -549,6 +556,43 @@ mod tests {
         m.record_read(reading(6), m.cutoffs());
         assert_eq!(m.performance_history().copied().collect::<Vec<_>>(), [reading(6)], "only what was read since");
         assert_eq!(m.peak_rss(), reading(6).rss_mib);
+    }
+
+    /// A reading left out at one switch-off stays out through the next
+    /// on/off cycle, before any new reading lands.
+    #[test]
+    fn a_reading_left_out_stays_out_after_another_switch_off() {
+        let mut m = PerfMonitor::default();
+        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        for i in 0..5 {
+            m.record_read(reading(i), m.cutoffs());
+        }
+        let in_flight = m.cutoffs();
+        m.forget_for_performance();
+        m.record_read(reading(90), in_flight);
+        m.forget_for_performance();
+        assert_eq!(m.performance_history().count(), 0, "the crossing reading doesn't come back");
+        assert_eq!((m.peak_rss(), m.peak_vram(), m.average_cpu()), (0.0, 0.0, 0.0));
+        m.record_read(reading(6), m.cutoffs());
+        assert_eq!(m.performance_history().copied().collect::<Vec<_>>(), [reading(6)]);
+    }
+
+    /// Performance's figures come from the newest reading it may show, not
+    /// from one only Home's trend has.
+    #[test]
+    fn performance_figures_skip_a_reading_left_out() {
+        let mut m = PerfMonitor::default();
+        let reading = |i: usize| Usage { cpu: i as f32, rss_mib: 100.0 + i as f32, threads: 1, vram_mib: Some(50.0 + i as f32) };
+        assert_eq!(m.performance_latest(), None);
+        m.record_read(reading(1), m.cutoffs());
+        assert_eq!(m.performance_latest(), Some(reading(1)));
+        let in_flight = m.cutoffs();
+        m.forget_for_performance();
+        m.record_read(reading(90), in_flight);
+        assert_eq!(m.latest(), Some(reading(90)), "Home shows it");
+        assert_eq!(m.performance_latest(), None, "Performance waits for its own");
+        m.record_read(reading(2), m.cutoffs());
+        assert_eq!(m.performance_latest(), Some(reading(2)));
     }
 
     #[test]
