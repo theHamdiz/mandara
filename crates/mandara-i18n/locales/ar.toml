@@ -11770,3 +11770,4 @@
 "{binary} · local build beside {path}" = "‏{binary} · بناء محلي بجانب {path}"
 "{binary} · {file} · SHA-256 verified" = "‏{binary} · {file} · تم التحقق من SHA-256"
 "{file} has no {binary}" = "لا يحتوي {file} على {binary}"
+"{path} didn't say its version, so nothing was installed — run: (cd {checkout} && cargo xtask build --no-readme)" = "لم يُعلن {path} عن إصداره، لذا لم يُثبَّت شيء — شغّل: (cd {checkout} && cargo xtask build --no-readme)"

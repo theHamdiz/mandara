@@ -51,6 +51,8 @@ struct FakeHost {
     /// `<path> --version` is answered `mandara <version>`, the version
     /// after the last `@` in the file's bytes.
     version_by_bytes: bool,
+    /// What any `<path> --version` answers.
+    version_answer: Option<String>,
     /// Commands whose captured stdout was longer than their bound.
     truncated: HashSet<String>,
     /// Commands that can't be run (or time out): this error.
@@ -70,6 +72,9 @@ struct FakeHost {
     on_say: Vec<(String, Box<dyn FnMut()>)>,
     /// Run once when exactly this command (argv joined by spaces) runs.
     on_run: Vec<(String, Box<dyn FnMut()>)>,
+    /// Programs this says yes to can't be started (a folder mounted
+    /// noexec): permission denied.
+    noexec: Option<Box<dyn Fn(&Path) -> bool>>,
 }
 
 impl FakeHost {
@@ -112,6 +117,9 @@ impl Host for FakeHost {
         if let Some(kind) = self.run_errors.get(&cmd.display()) {
             return Err((*kind).into());
         }
+        if self.noexec.as_ref().is_some_and(|noexec| cmd.argv.first().is_some_and(|p| noexec(Path::new(p)))) {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
         let code = self.codes.get(&cmd.display()).copied();
         let handshake = || {
             let asked = cmd.argv.get(1).is_some_and(|a| a == registry::INFO_FLAG);
@@ -123,6 +131,7 @@ impl Host for FakeHost {
             let at = bytes.iter().rposition(|b| *b == b'@')?;
             Some(format!("mandara {}\n", String::from_utf8_lossy(&bytes[at + 1..]).trim()))
         };
+        let version = || version().or_else(|| cmd.argv.get(1).is_some_and(|a| a == "--version").then(|| self.version_answer.clone()).flatten());
         let stdout = if cmd.io == crate::host::Io::Capture { self.stdout.get(&cmd.display()).cloned().or_else(handshake).or_else(version).unwrap_or_default() } else { String::new() };
         let failed_once = self.failing_once.remove(&cmd.display());
         Ok(Output { success: !failed_once && !self.failing.contains(&cmd.display()) && code.is_none(), code, stdout, truncated: self.truncated.contains(&cmd.display()), ..Default::default() })
@@ -1291,16 +1300,71 @@ fn a_source_build_installs_the_build_whose_version_it_read() {
         std::os::unix::fs::symlink(workspace.join(catalogs), checkout.join(catalogs)).unwrap();
     }
     let facts = Facts { exe_checkout: Some(checkout.clone()), ..f.facts(Family::Arch) };
-    let mut host = FakeHost { version_by_bytes: true, ..FakeHost::with(&["pacman", "sudo"]) };
+    // The system's temporary folder is mounted noexec; the fixture's own
+    // folders stand for ordinary ones.
+    let fixture = f.dir.path().to_path_buf();
+    let noexec: Box<dyn Fn(&Path) -> bool> = Box::new(move |p| p.starts_with(std::env::temp_dir()) && !p.starts_with(&fixture));
+    let mut host = FakeHost { version_by_bytes: true, noexec: Some(noexec), ..FakeHost::with(&["pacman", "sudo"]) };
     host.stdout.insert("rustc --version".into(), format!("rustc {MIN_RUST} (test)"));
     // Another build finishes right after this one was looked at.
     let rebuilt = built.clone();
-    host.on_say.push(("target/release/mandara (built)".into(), Box::new(move || std::fs::write(&rebuilt, b"\x7fELF build B @9.9.9").unwrap())));
+    // … and the private copies are owner-only meanwhile.
+    let modes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = modes.clone();
+    let target_dir = checkout.join("target");
+    host.on_say.push((
+        "target/release/mandara (built)".into(),
+        Box::new(move || {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::write(&rebuilt, b"\x7fELF build B @9.9.9").unwrap();
+            for e in std::fs::read_dir(&target_dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("mandara-install.")) {
+                seen.borrow_mut().push(e.metadata().unwrap().permissions().mode() & 0o777);
+            }
+        }),
+    ));
     run(&mut host, &FakeProbe::default(), facts, InstallArgs { from_source: true, yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap_or_else(|e| panic!("{e}\n{}", host.text()));
     let bin = f.home().join(".local/bin/mandara");
     assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF build A @1.2.3", "{}", host.text());
     assert!(host.text().contains(&format!("{} (1.2.3)", bin.display())), "{}", host.text());
     assert_eq!(std::fs::read(&built).unwrap(), b"\x7fELF build B @9.9.9", "the build folder is left as it is");
+    // Its version was asked of the private copy beside the build, which
+    // is gone once the install is done.
+    let target = checkout.join("target");
+    assert!(host.ran.iter().any(|c| c.argv.get(1).is_some_and(|a| a == "--version") && Path::new(&c.argv[0]).parent().is_some_and(|d| d.parent() == Some(target.as_path()))), "{:?}", host.ran.iter().map(Cmd::display).collect::<Vec<_>>());
+    let left: Vec<_> = std::fs::read_dir(&target).unwrap().flatten().map(|e| e.file_name()).filter(|n| n.to_string_lossy().starts_with("mandara-install.")).collect();
+    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(*modes.borrow(), [0o700]);
+}
+
+/// A build that doesn't say its version (or says something else) installs
+/// nothing: the language packs and the companions' handshake need it.
+#[test]
+fn a_source_build_that_doesnt_say_its_version_installs_nothing() {
+    for answer in [None, Some("mandara"), Some("mandara (fingerprint x)"), Some("other 1.2.3")] {
+        let f = Fixture::new();
+        let checkout = f.dir.path().join("checkout");
+        let built = checkout.join("target/release/mandara");
+        std::fs::create_dir_all(built.parent().unwrap()).unwrap();
+        std::fs::write(&built, b"\x7fELF build").unwrap();
+        let facts = Facts { exe_checkout: Some(checkout.clone()), ..f.facts(Family::Arch) };
+        let mut host = FakeHost::with(&["pacman", "sudo"]);
+        host.stdout.insert("rustc --version".into(), format!("rustc {MIN_RUST} (test)"));
+        if let Some(answer) = answer {
+            // Whatever the private copy is called, it says this.
+            host.version_answer = Some(answer.into());
+        }
+        let error = run(&mut host, &FakeProbe::default(), facts, InstallArgs { from_source: true, yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap_err();
+        assert!(error.contains(&format!("{} didn't say its version, so nothing was installed", built.display())), "{answer:?}: {error}");
+        assert!(!f.home().join(".local/bin/mandara").exists(), "{answer:?}");
+    }
+}
+
+#[test]
+fn a_built_version_is_the_second_word_of_mandaras_answer() {
+    assert_eq!(super::built_version("mandara 1.2.3 (fingerprint abc)\n").as_deref(), Some("1.2.3"));
+    for answer in ["", "mandara", "mandara (fingerprint abc)", "other 1.2.3", "mandara-agent 1.2.3"] {
+        assert_eq!(super::built_version(answer), None, "{answer:?}");
+    }
 }
 
 /// Uninstall undoes an install stopped halfway under its own lock, then
