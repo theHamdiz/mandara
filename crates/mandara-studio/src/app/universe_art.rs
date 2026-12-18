@@ -242,11 +242,13 @@ impl<T: Clone> ArtCache<T> {
     /// pictures to free. Downloads still running finish into nothing.
     pub fn clear(&mut self) -> Vec<T> {
         self.visit = self.visit.wrapping_add(1);
-        self.queue.clear();
+        // The storage goes too: a long scroll grew both well past what the
+        // next visit's first screen needs.
+        self.queue = VecDeque::new();
         self.bytes = 0;
-        self.slots
-            .drain()
-            .filter_map(|(_, slot)| match slot.state {
+        std::mem::take(&mut self.slots)
+            .into_values()
+            .filter_map(|slot| match slot.state {
                 State::Ready(image, _) => Some(image),
                 _ => None,
             })
@@ -403,6 +405,23 @@ mod tests {
         assert!(cache.clear().is_empty());
         assert_eq!(cache.finish(&j.key, visit, Outcome::Decoded(7, 10), now), vec![7]);
         assert_eq!(cache.shown("late", now), Shown::Pending);
+        assert_eq!(cache.bytes(), 0);
+    }
+
+    #[test]
+    fn leaving_hands_back_the_pictures_and_the_storage() {
+        let now = Instant::now();
+        let mut cache: ArtCache<u32> = ArtCache::default();
+        for n in 0..40 {
+            let key = format!("p{n}");
+            cache.want(job(&key), now);
+        }
+        let j = cache.next_job().expect("a download starts");
+        assert_eq!(cache.finish(&j.key, cache.visit, Outcome::Decoded(1, 10), now), Vec::<u32>::new());
+        assert!(cache.slots.capacity() >= 40 && cache.queue.capacity() >= 39);
+        assert_eq!(cache.clear(), vec![1], "the decoded picture comes back to be dropped");
+        assert_eq!(cache.slots.capacity(), 0, "no slot storage stays behind");
+        assert_eq!(cache.queue.capacity(), 0, "no queue storage stays behind");
         assert_eq!(cache.bytes(), 0);
     }
 }

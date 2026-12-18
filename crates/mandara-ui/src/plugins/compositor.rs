@@ -359,6 +359,14 @@ fn shortcuts_manage(cfg: &mandara_config::ShellConfig) -> bool {
     cfg.effective_compositor().manage && on(&cfg.plugins)
 }
 
+/// The Keyboard shortcuts plugin as this shell sees it. A native Save or
+/// Undo from Studio checks it after its waits, so a switch-off Studio has
+/// not read yet (or an off and back on) still stops it before it writes.
+fn shortcuts_editing(plugins: &mandara_config::PluginsConfig) -> mandara_services::shortcuts::Editing {
+    use crate::plugins::shortcuts;
+    mandara_services::shortcuts::Editing { on: shortcuts::on(plugins), switch_offs: plugins.switch_offs(shortcuts::ID) }
+}
+
 /// What a command's `compositor` argument takes: every compositor's id.
 const COMPOSITOR_NAMES: [&str; Target::ALL.len()] = {
     let mut names = [""; Target::ALL.len()];
@@ -581,6 +589,7 @@ pub fn register(r: &mut PluginRegistry) {
                     target,
                     manage: shortcuts_manage(&config),
                     keybinds: effective.keybinds.clone(),
+                    editing: Some(shortcuts_editing(&config.plugins)),
                 })
                 .map_err(|error| error.to_string())
             },
@@ -789,6 +798,25 @@ mod tests {
         let mut manual = ShellConfig::default();
         manual.compositor.manage = false;
         assert!(!shortcuts_manage(&manual));
+    }
+
+    /// The shell tells Studio's native save worker whether Keyboard
+    /// shortcuts is on and how often it went off, independent of this
+    /// (Compositor) plugin's own switch.
+    #[test]
+    fn the_shortcuts_state_reports_the_keyboard_shortcuts_plugin() {
+        use crate::plugins::shortcuts;
+        let mut cfg = ShellConfig::default();
+        assert_eq!(super::shortcuts_editing(&cfg.plugins), mandara_services::shortcuts::Editing { on: true, switch_offs: 0 });
+        cfg.plugins.disabled.push(ID.into());
+        assert!(super::shortcuts_editing(&cfg.plugins).on, "the Compositor plugin is a different switch");
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap();
+        store.update(|c| mandara_plugins::lifecycle::set_enabled(c, shortcuts::ID, shortcuts::ID, false, None).unwrap());
+        let off = super::shortcuts_editing(&store.get().plugins);
+        assert!(!off.on && off.switch_offs > 0);
+        store.update(|c| mandara_plugins::lifecycle::set_enabled(c, shortcuts::ID, shortcuts::ID, true, None).unwrap());
+        assert_eq!(super::shortcuts_editing(&store.get().plugins), mandara_services::shortcuts::Editing { on: true, switch_offs: off.switch_offs }, "off and on again still counts");
     }
 
     #[test]

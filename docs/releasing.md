@@ -21,7 +21,10 @@ The content hash (SHA-256, 128 bits) covers:
 
 So a change to `mandara-core` changes the hash of everything built on it: if a
 component's build changed, its version changes. A component whose dependencies
-and sources are untouched keeps its version.
+and sources are untouched keeps its version. One folder is left out of the
+hashes: the app templates' snapshot (`crates/mandara-services/data/app-templates`),
+which a shell release refreshes itself (`bump --refresh-templates`), so upstream
+moving never starts a release.
 
 ```bash
 cargo xtask status          # versions, hashes, what changed and the bump it gets
@@ -159,8 +162,14 @@ Every push and pull request runs:
 
 On every push to `main` (not on its own `chore(release)` commits):
 
-1. **Version:** `cargo xtask bump --commit --tag` and `cargo xtask verify`,
-   then the release commit and tags are pushed. When the shell's version
+1. **Version:** `cargo xtask bump --commit --tag --refresh-templates` and
+   `cargo xtask verify`, then the release commit and tags are pushed. When
+   the shell is being released, the bump first refreshes the app templates
+   built into Mandara from their upstream repositories, so the release
+   commit carries the newest snapshot; the snapshot is left out of the
+   content hashes, so upstream moving never starts a release by itself, and
+   when GitHub can't be reached or the catalog can't be built it warns and
+   keeps the committed snapshot. When the shell's version
    changes, the bump also turns `CHANGELOG.md`'s **Unreleased** notes into
    the new version's entry (dated today) and starts a fresh Unreleased
    section. If nobody wrote notes, the release's commit subjects fill a
@@ -525,7 +534,9 @@ What the idle shell may cost, how to measure it, and what keeps it there.
 throw-away headless MangoWM session (3840 × 2160 at 1.5, its own runtime
 dir and session bus, a dead system bus), lets it settle for 3 minutes and
 fails when resident or anonymous memory, the thread count or idle CPU is
-over budget, or when a Vulkan renderer also loaded the OpenGL driver.
+over budget or can't be read, when the shell exits while it is measured,
+or when a Vulkan renderer also loaded the OpenGL driver. It also prints
+the idle wakeups per second, which have no budget yet.
 
 Measured on 2026-10-28 that way on the development machine (RX 9070 XT,
 RADV), with copies of the real config, notes, to-dos and clipboard history,

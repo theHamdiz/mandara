@@ -11,15 +11,35 @@ use std::time::Duration;
 use mandara_i18n::tf;
 use rav1e::prelude::*;
 
-/// Converts a raw screencopy frame (BGRx / RGBx byte order) to BT.709
+/// How one source pixel lies in memory: 32-bit B,G,R,x / R,G,B,x or packed
+/// 24-bit B,G,R / R,G,B.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Packing {
+    /// Bytes per pixel: 4 or 3.
+    pub bytes: u8,
+    /// Memory order is B,G,R (`true`) or R,G,B (`false`).
+    pub bgr: bool,
+}
+
+impl Packing {
+    /// B,G,R,x in memory.
+    pub const BGRX: Self = Self { bytes: 4, bgr: true };
+    /// R,G,B,x in memory.
+    pub const RGBX: Self = Self { bytes: 4, bgr: false };
+    /// Packed R,G,B in memory.
+    pub const RGB: Self = Self { bytes: 3, bgr: false };
+}
+
+/// Converts a raw frame (as `packing` says) to BT.709
 /// limited-range YUV 4:2:0 at `dw × dh` (`dw`, `dh` even), averaging a 2×2
 /// sample of each source box when shrinking. One pass, split into bands of
 /// two luma rows across all cores.
 #[allow(clippy::too_many_arguments)]
-pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, bgr: bool, y_invert: bool, dw: u32, dh: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, packing: Packing, y_invert: bool, dw: u32, dh: u32) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let (sw, sh, stride, dw, dh) = (sw as usize, sh as usize, stride as usize, dw as usize, dh as usize);
     let (cw, ch) = (dw / 2, dh / 2);
-    let (ri, bi) = if bgr { (2, 0) } else { (0, 2) };
+    let (ri, bi) = if packing.bgr { (2, 0) } else { (0, 2) };
+    let bpp = usize::from(packing.bytes);
     let mut yp = vec![0u8; dw * dh];
     let mut up = vec![0u8; cw * ch];
     let mut vp = vec![0u8; cw * ch];
@@ -28,7 +48,7 @@ pub fn to_yuv420(data: &[u8], sw: u32, sh: u32, stride: u32, bgr: bool, y_invert
         .map(|x| {
             let a = x * sw / dw;
             let b = ((x + 1) * sw / dw).max(a + 1).min(sw);
-            (a * 4, ((a + b) / 2).min(sw - 1) * 4)
+            (a * bpp, ((a + b) / 2).min(sw - 1) * bpp)
         })
         .collect();
     let row_of = |y: usize| -> (usize, usize) {
@@ -276,8 +296,7 @@ impl VideoSink {
     /// Pushes a packed RGB frame (`width × height × 3` bytes, sRGB).
     pub fn push_rgb(&mut self, rgb: &[u8], at: Duration) -> Result<(), String> {
         let (w, h) = (self.width, self.height);
-        let rgbx: Vec<u8> = rgb.as_chunks::<3>().0.iter().flat_map(|p| [p[0], p[1], p[2], 0]).collect();
-        let (y, u, v) = to_yuv420(&rgbx, w, h, w * 4, false, false, w, h);
+        let (y, u, v) = to_yuv420(rgb, w, h, w * 3, Packing::RGB, false, w, h);
         self.push_yuv420(&y, &u, &v, at)
     }
 
@@ -482,7 +501,7 @@ mod tests {
     #[test]
     fn yuv_of_gray_is_neutral() {
         let data = vec![128u8; 4 * 4 * 4];
-        let (y, u, v) = to_yuv420(&data, 4, 4, 16, true, false, 4, 4);
+        let (y, u, v) = to_yuv420(&data, 4, 4, 16, Packing::BGRX, false, 4, 4);
         assert!(y.iter().all(|&l| (l as i32 - 126).abs() <= 2), "{y:?}");
         assert!(u.iter().chain(&v).all(|&c| (c as i32 - 128).abs() <= 1));
     }
@@ -496,7 +515,7 @@ mod tests {
         let mut mux = WebmWriter::create(&path, w, h, &ctx.container_sequence_header()).unwrap();
         for i in 0..10u8 {
             let data = vec![i * 20; (w * h * 4) as usize];
-            let (y, u, v) = to_yuv420(&data, w, h, w * 4, true, false, w, h);
+            let (y, u, v) = to_yuv420(&data, w, h, w * 4, Packing::BGRX, false, w, h);
             let mut f = ctx.new_frame();
             f.planes[0].copy_from_raw_u8(&y, w as usize, 1);
             f.planes[1].copy_from_raw_u8(&u, (w / 2) as usize, 1);

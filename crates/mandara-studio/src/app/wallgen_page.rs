@@ -1105,8 +1105,8 @@ impl StudioView {
                     })),
             )
             .child(
-                div()
-                    .id("wallgen-apply")
+                super::keyboard::key_row(super::keyboard::switch_role(div().id("wallgen-apply"), t("Set as wallpaper"), apply), p)
+                    .rounded(px(RADIUS_9_PX))
                     .row()
                     .items_center()
                     .gap(px(SPACE_10_PX))
@@ -1718,8 +1718,8 @@ impl StudioView {
                 if secs == 0 { t("Next wallpaper: due now (shortly after the shell starts)").to_string() } else { tf("Next wallpaper {when}", &[("when", &in_label(secs))]) }
             }
         };
-        let header = div()
-            .id("wallgen-schedule-toggle")
+        let header = super::keyboard::key_row(super::keyboard::switch_role(div().id("wallgen-schedule-toggle"), t("Schedule"), on), p)
+            .rounded(px(RADIUS_12_PX))
             .row()
             .items_center()
             .gap(px(SPACE_12_PX))
@@ -1788,7 +1788,7 @@ impl StudioView {
             .child(line(tk("Keep the newest"), div().row().flex_wrap().gap(px(SPACE_6_PX)).children(keep).into_any_element()))
             .child(line(
                 tk("Set as wallpaper"),
-                div().id("wallgen-schedule-apply").row().items_center().gap(px(SPACE_10_PX)).cursor_pointer().child(form::switch(apply, p)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("Each new one replaces the current wallpaper"))).on_click(|_: &ClickEvent, _, cx| {
+                super::keyboard::key_row(super::keyboard::switch_role(div().id("wallgen-schedule-apply"), t("Set as wallpaper"), apply), p).rounded(px(RADIUS_9_PX)).row().items_center().gap(px(SPACE_10_PX)).cursor_pointer().child(form::switch(apply, p)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("Each new one replaces the current wallpaper"))).on_click(|_: &ClickEvent, _, cx| {
                         wg::update_settings(cx, |s| s.schedule.apply = !s.schedule.apply)
                     }).into_any_element(),
             ));

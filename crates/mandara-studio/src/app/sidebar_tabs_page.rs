@@ -23,6 +23,7 @@ use mandara_ui::sidebar_tabs::{TAB_ICONS, offers_card, tab_label, turn_on};
 use mandara_ui::state::update_config;
 
 use super::designer::{DragChip, Lane, place};
+use super::plugin_pool::{Menu, MenuFor};
 use super::{StudioView, plugin_tile};
 use crate::text_field::TextField;
 use crate::tokens::*;
@@ -209,8 +210,9 @@ impl StudioView {
     }
 
     /// The picker row of one widget.
-    fn widget_row(&self, m: &mandara_plugins::PluginManifest, tab: usize, on_tab: bool, enabled: bool, scale: f32, p: &MandaraPalette) -> AnyElement {
+    fn widget_row(&self, m: &mandara_plugins::PluginManifest, tab: usize, on_tab: bool, enabled: bool, scale: f32, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let id = m.id.clone();
+        let (menu_id, menu_name) = (m.id.clone(), m.display_name().to_string());
         let (label, color) = if on_tab {
             (t("Added"), p.on_surface_variant)
         } else if enabled {
@@ -227,6 +229,12 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_10_PX))
             .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_5).hsla()))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                let at = e.position();
+                let menu = Menu { id: menu_id.clone(), name: menu_name.clone(), from: Lane::Tab(tab), kind: MenuFor::Pool, at: (f32::from(at.x), f32::from(at.y)) };
+                this.open_plugin_menu(menu, cx);
+            }))
             .when(!on_tab, |el| el.cursor_grab().on_drag(drag, |chip, _, _, cx| cx.new(|_| chip.clone())))
             .child(plugin_tile(m, DIM_34_PX, enabled, scale, p))
             .child(
@@ -252,6 +260,7 @@ impl StudioView {
                     .text_color(color.hsla())
                     .when(!on_tab, |el| {
                         el.cursor_pointer().bg(p.primary.with_alpha(ALPHA_12).hsla()).hover(|s| s.bg(p.primary.with_alpha(ALPHA_20).hsla())).on_click(move |_, _, cx| {
+                            cx.stop_propagation();
                             let id = id.clone();
                             update_config(cx, move |c| {
                                 if c.sidebar.add_card(tab, &id, None).is_ok() {
@@ -387,7 +396,7 @@ impl StudioView {
             .map(|m| (m.clone(), registry.is_enabled(&m.id, &cfg.plugins) && !cfg.plugins.is_removed(&m.id)))
             .collect();
         widgets.sort_by_key(|(m, _)| m.display_name().to_lowercase());
-        let picks: Vec<AnyElement> = widgets.iter().map(|(m, on)| self.widget_row(m, sel, tab.cards.contains(&m.id), *on, scale, p)).collect();
+        let picks: Vec<AnyElement> = widgets.iter().map(|(m, on)| self.widget_row(m, sel, tab.cards.contains(&m.id), *on, scale, p, cx)).collect();
         let empty = picks.is_empty();
         let picker = div()
             .p(px(SPACE_10_PX))
@@ -406,6 +415,8 @@ impl StudioView {
                 mandara_ui::scrollbar::with_scrollbar(list, &scroll, &bar, p)
             })
             .when(empty, |el| el.child(div().p(px(SPACE_8_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(tf("No widgets match “{query}”", &[("query", &query)]))));
+        // (The side bars' designer, on the same page, draws its own items' menu.)
+        let menu = if self.tab_menu_open() { self.plugin_menu(cfg, p, window, cx) } else { None };
         let detail = div().flex_1().min_w(px(0.0)).row().flex_col().gap(px(SPACE_10_PX)).child(head).children(icon_grid).child(lane).child(picker);
         div()
             .row()
@@ -421,6 +432,7 @@ impl StudioView {
                     .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Make tabs, name them, give them an icon and put any widget on any of them. The open sidebar follows at once.")))),
             )
             .child(div().row().when(self.stack_rows, |el| el.flex_col()).gap(px(SPACE_12_PX)).items_start().child(list).child(detail))
+            .children(menu)
             .into_any_element()
     }
 }

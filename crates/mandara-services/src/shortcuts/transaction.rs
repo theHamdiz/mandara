@@ -10,7 +10,7 @@ use mandara_i18n::t;
 use mandara_theme::templates::WriteLock;
 use std::path::Path;
 
-use super::{Preferences, Session};
+use super::{Preferences, Session, Ticket};
 
 pub(super) trait Backend {
     fn validate(&self, path: &Path, body: &str) -> Result<()>;
@@ -20,18 +20,27 @@ pub(super) trait Backend {
     fn version(&self) -> Option<(u32, u32)>;
 }
 
+/// The running shell's word on a save: its preferences when the save began,
+/// how to read them again, and the request's [`Ticket`].
+#[derive(Clone, Copy)]
+pub(super) struct Live<'a> {
+    pub initial: &'a Preferences,
+    pub preferences: &'a dyn Fn() -> Result<Preferences>,
+    pub ticket: &'a Ticket,
+}
+
 pub(super) struct DocumentGuard<'a> {
     pub session: &'a Session,
     pub destination: &'a Path,
     pub backend: &'a dyn Backend,
-    pub initial: &'a Preferences,
-    pub preferences: &'a dyn Fn() -> Result<Preferences>,
+    pub live: Live<'a>,
 }
 
 impl DocumentGuard<'_> {
-    pub fn fresh(&self) -> Result<()> {
+    pub fn fresh(&self) -> Result<Preferences> {
+        let now = (self.live.preferences)()?;
         ensure!(
-            (self.preferences)()? == *self.initial,
+            now.same_bindings(self.live.initial),
             "{}",
             t("Mandara's shortcuts changed while saving. Refresh the list and try again.")
         );
@@ -46,7 +55,18 @@ impl DocumentGuard<'_> {
                 );
             }
         }
-        Ok(())
+        Ok(now)
+    }
+
+    /// The last check before the first write or backup, after every wait:
+    /// still fresh, and Keyboard shortcuts wasn't switched off meanwhile (by
+    /// the shell's word, or by the config file when the shell is older than
+    /// the plugin). Past it the transaction finishes as one unit (see
+    /// [`Ticket`]).
+    pub fn begin(&self) -> Result<()> {
+        self.live.ticket.live()?;
+        let now = self.fresh()?;
+        self.live.ticket.admit_last(&now, || mandara_config::plugin_switches::on_disk(&mandara_config::paths::config_file(), super::ticket::PLUGIN_ID))
     }
 }
 
@@ -56,6 +76,9 @@ impl BatchValidator for DocumentGuard<'_> {
     }
     fn before(&self) -> LiveCheck {
         self.backend.check()
+    }
+    fn begin(&self) -> Result<()> {
+        DocumentGuard::begin(self)
     }
     fn after(&self) -> LiveCheck {
         self.backend.check()
@@ -72,10 +95,10 @@ impl BatchValidator for DocumentGuard<'_> {
 pub(super) fn apply(
     session: &Session,
     edit: &PreparedEdit,
-    initial: &Preferences,
-    preferences: &dyn Fn() -> Result<Preferences>,
+    live: Live<'_>,
     backend: &dyn Backend,
 ) -> Result<()> {
+    let initial = live.initial;
     let generated = companion(session)?.unwrap_or_default();
     let companion = (!generated.as_os_str().is_empty()).then_some(generated.as_path());
     let (native, generated_lock) = WriteLock::pair(&edit.id.file, companion)?;
@@ -127,10 +150,9 @@ pub(super) fn apply(
         session,
         destination: &edit.id.target,
         backend,
-        initial,
-        preferences,
+        live,
     };
-    guard.fresh()?;
+    guard.begin()?;
     let native_edit = FileEdit {
         lock: &native,
         before: &edit.original,
@@ -258,6 +280,17 @@ mod tests {
     use mandara_config::compositor::Target;
     use std::{fs, os::unix::fs::symlink};
 
+    /// The shell's word that never changes, under a ticket nobody stops.
+    macro_rules! live {
+        ($initial:ident) => {
+            Live {
+                initial: &$initial,
+                preferences: &|| Ok($initial.clone()),
+                ticket: &super::super::Stops::default().ticket(0),
+            }
+        };
+    }
+
     struct UnusedBackend;
     impl Backend for UnusedBackend {
         fn validate(&self, _: &Path, _: &str) -> Result<()> {
@@ -329,6 +362,136 @@ mod tests {
         .unwrap();
     }
 
+    /// CodeRabbit #356: a Save waiting for the shared compositor lock when
+    /// Keyboard shortcuts goes off stops as soon as it gets the lock.
+    #[test]
+    fn a_save_waiting_on_the_compositor_lock_stops_when_switched_off() {
+        isolated_transaction("shortcuts::transaction::tests::lock_wait_runs_in_private_environment");
+    }
+
+    /// CodeRabbit #356: a MangoWM Save (native file and Mandara's drop-in)
+    /// waiting on the checker when the plugin goes off writes nothing.
+    #[test]
+    fn a_switch_off_while_a_mango_save_waits_writes_nothing() {
+        isolated_transaction("shortcuts::transaction::tests::stopped_mango_transaction_runs_in_private_environment");
+    }
+
+    /// CodeRabbit #356: a shell older than the plugin reports nothing, yet
+    /// can switch it off. A Save still waiting on the checker then reads
+    /// the switch from the config file at its last check and writes nothing.
+    #[test]
+    fn an_older_shells_switch_off_stops_a_waiting_save() {
+        isolated_transaction("shortcuts::transaction::tests::older_shell_switch_off_runs_in_private_environment");
+    }
+
+    fn private_root() -> std::path::PathBuf {
+        let root = std::path::PathBuf::from(std::env::var_os("MANDARA_ISOLATED_SHORTCUT_TEST").expect("run through the isolated parent"));
+        assert_eq!(fs::read_to_string(root.join(".mandara-shortcut-test")).unwrap(), "isolated shortcut transaction\n");
+        assert!(std::env::var_os("WAYLAND_DISPLAY").is_none());
+        assert_eq!(std::env::var_os("HOME").unwrap(), root.as_os_str());
+        root
+    }
+
+    #[test]
+    #[ignore = "launched by the parent test with private paths and no display"]
+    fn lock_wait_runs_in_private_environment() {
+        let root = private_root();
+        assert!(mandara_config::paths::config_dir().starts_with(&root), "the lock is private");
+        let stops = super::super::Stops::default();
+        let ticket = stops.ticket(0);
+        let held = mandara_config::compositor_theme::lock().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            let _ = send.send(());
+            super::super::load_recovered(&ticket, Path::new("unused")).map(drop).map_err(|error| error.to_string())
+        });
+        receive.recv().unwrap();
+        stops.stop();
+        drop(held);
+        let error = waiter.join().unwrap().unwrap_err();
+        assert_eq!(error, t(super::super::SWITCHED_OFF).to_string());
+        let fresh = stops.ticket(0);
+        // No compositor runs here, so it goes on to fail loading the session.
+        let error = super::super::load_recovered(&fresh, Path::new("unused")).map(drop).unwrap_err();
+        assert!(!fresh.refused() && error.to_string() != t(super::super::SWITCHED_OFF), "a request made after the switch-off proceeds");
+    }
+
+    #[test]
+    #[ignore = "launched by the parent test with private paths and no display"]
+    fn stopped_mango_transaction_runs_in_private_environment() {
+        stopped_mango_transaction(Some(super::super::Editing { on: true, switch_offs: 0 }), |stops| stops.stop());
+    }
+
+    #[test]
+    #[ignore = "launched by the parent test with private paths and no display"]
+    fn older_shell_switch_off_runs_in_private_environment() {
+        // The older shell writes the switch-off; it tells nobody.
+        stopped_mango_transaction(None, |_| {
+            let mut store = mandara_config::ConfigStore::open_default().unwrap();
+            store.update(|c| c.plugins.disabled.push(super::super::PLUGIN_ID.into()));
+            store.flush().unwrap();
+        });
+    }
+
+    /// A MangoWM save whose checker run sees `switch_off` happen.
+    fn stopped_mango_transaction(editing: Option<super::super::Editing>, switch_off: fn(&super::super::Stops)) {
+        struct StopsOnCheck<'a>(&'a super::super::Stops, fn(&super::super::Stops));
+        impl Backend for StopsOnCheck<'_> {
+            fn validate(&self, _: &Path, _: &str) -> Result<()> {
+                Ok(())
+            }
+            fn check(&self) -> LiveCheck {
+                (self.1)(self.0);
+                Ok(()).into()
+            }
+            fn apply(&self) -> Result<()> {
+                panic!("nothing is applied after a switch-off")
+            }
+            fn restore(&self) -> Result<()> {
+                Ok(())
+            }
+            fn version(&self) -> Option<(u32, u32)> {
+                None
+            }
+        }
+        fn listing(directory: &Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+            let mut files: Vec<_> = fs::read_dir(directory).unwrap().filter_map(|entry| {
+                let entry = entry.unwrap();
+                entry.file_type().unwrap().is_file().then(|| (entry.file_name(), fs::read(entry.path()).unwrap()))
+            }).collect();
+            files.sort();
+            files
+        }
+        let root = private_root();
+        let generated = root.join("config/mandara/generated/mango.conf");
+        fs::create_dir_all(generated.parent().unwrap()).unwrap();
+        let file = root.join("config.conf");
+        fs::write(&file, format!("source={}\nbind=SUPER,Q,killclient\n", generated.display())).unwrap();
+        let config = CompositorConfig {
+            autostart: false,
+            keybinds: vec![compositor::Keybind::new(&["super"], "space", compositor::BindAction::Mandara("launcher toggle".into()))],
+            ..Default::default()
+        };
+        let managed = ManagedConfig { config: &config, borders: None, existing_chords: Default::default(), mandara_bin: "mandara".into(), version: None, user_autostarts: true };
+        fs::write(&generated, compositor::emit(Target::Mango, &managed).text).unwrap();
+        let session = Session { target: Target::Mango, root: file.clone(), scan: keybinds::scan_from(Target::Mango, &file), environment: Default::default(), primary_mod_is_alt: false };
+        assert!(session.scan.errors.is_empty(), "{:?}", session.scan.errors);
+        assert_eq!(session.scan.generated.len(), 1, "the drop-in is part of the transaction");
+        let source = &session.scan.sources[0];
+        let values = source.bindings[0].fields.iter().map(|field| if field.label == "Key" { "W".into() } else { field.value.clone() }).collect::<Vec<_>>();
+        let edit = keybinds::prepare(Target::Mango, &source.binding_id(0).unwrap(), &values).unwrap();
+        let (native_before, generated_before) = (listing(&root), listing(generated.parent().unwrap()));
+        let initial = Preferences { target: Target::Mango, manage: true, keybinds: config.keybinds.clone(), editing };
+        let stops = super::super::Stops::default();
+        let ticket = stops.ticket(0);
+        let live = Live { initial: &initial, preferences: &|| Ok(initial.clone()), ticket: &ticket };
+        let error = apply(&session, &edit, live, &StopsOnCheck(&stops, switch_off)).unwrap_err();
+        assert_eq!(format!("{error:#}"), t(super::super::SWITCHED_OFF).to_string());
+        assert!(ticket.refused());
+        assert_eq!(listing(&root), native_before, "the native file is untouched, with no backup or journal");
+        assert_eq!(listing(generated.parent().unwrap()), generated_before, "so is the drop-in");
+    }
+
     #[test]
     fn generated_bindings_preserve_non_overlapping_mango_modes() {
         isolated_transaction(
@@ -365,14 +528,14 @@ mod tests {
         let managed = ManagedConfig { config: &config, borders: None, existing_chords: Default::default(), mandara_bin: mandara_compositor::backend::mandara_binary(), version: None, user_autostarts: true };
         let before = format!("{}-- personal tail\n", compositor::emit_hyprland_lua(&managed).text);
         fs::write(&actual, &before).unwrap();
-        let initial = Preferences { target: Target::Hyprland, manage: true, keybinds: config.keybinds.clone() };
+        let initial = Preferences { target: Target::Hyprland, manage: true, keybinds: config.keybinds.clone(), editing: None };
         let scan = || Session { target: Target::Hyprland, root: file.clone(), scan: keybinds::scan_from(Target::Hyprland, &file), environment: Default::default(), primary_mod_is_alt: false };
         let session = scan();
         assert!(session.scan.errors.is_empty(), "{:?}", session.scan.errors);
         let source = &session.scan.sources[0];
         let values = source.bindings[0].fields.iter().map(|field| if field.label == "Shortcut" { "\"SUPER + W\"".into() } else { field.value.clone() }).collect::<Vec<_>>();
         let edit = keybinds::prepare(Target::Hyprland, &source.binding_id(0).unwrap(), &values).unwrap();
-        apply(&session, &edit, &initial, &|| Ok(initial.clone()), &NoopBackend).unwrap();
+        apply(&session, &edit, live!(initial), &NoopBackend).unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), original.replace("SUPER + Q", "SUPER + W"));
         assert_eq!(fs::read_link(&generated).unwrap(), actual);
         let after = fs::read_to_string(&actual).unwrap();
@@ -381,7 +544,7 @@ mod tests {
         assert!(after.ends_with("-- personal tail\n"));
         let undo = edit.undo().unwrap();
         let edit = keybinds::prepare(Target::Hyprland, &undo.id, &undo.values).unwrap();
-        apply(&scan(), &edit, &initial, &|| Ok(initial.clone()), &NoopBackend).unwrap();
+        apply(&scan(), &edit, live!(initial), &NoopBackend).unwrap();
         assert_eq!(fs::read_to_string(file).unwrap(), original);
         assert_eq!(fs::read_to_string(actual).unwrap(), before);
     }
@@ -430,6 +593,7 @@ mod tests {
             target: Target::Mango,
             manage: true,
             keybinds: config.keybinds.clone(),
+            editing: None,
         };
         let session = Session {
             target: Target::Mango,
@@ -457,8 +621,7 @@ mod tests {
         apply(
             &session,
             &edit,
-            &initial,
-            &|| Ok(initial.clone()),
+            live!(initial),
             &NoopBackend,
         )
         .unwrap();
@@ -533,6 +696,7 @@ mod tests {
                 target: Target::Niri,
                 manage: true,
                 keybinds: config.keybinds.clone(),
+                editing: None,
             };
             let session = Session {
                 target: Target::Niri,
@@ -572,8 +736,7 @@ mod tests {
             apply(
                 &session,
                 &edit,
-                &initial,
-                &|| Ok(initial.clone()),
+                live!(initial),
                 &NoopBackend,
             )
             .unwrap();
@@ -652,14 +815,14 @@ mod tests {
             target: Target::Mango,
             manage: false,
             keybinds: Vec::new(),
+            editing: None,
         };
         fs::write(&companion, vec![b'x'; keybinds::MAX_FILE_BYTES + 1]).unwrap();
         assert!(
             apply(
                 &session,
                 &edit,
-                &initial,
-                &|| Ok(initial.clone()),
+                live!(initial),
                 &UnusedBackend
             )
             .is_err()
@@ -678,8 +841,7 @@ mod tests {
                 apply(
                     &session,
                     &edit,
-                    &initial,
-                    &|| Ok(initial.clone()),
+                    live!(initial),
                     &UnusedBackend,
                 )
                 .is_err(),

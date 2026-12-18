@@ -753,23 +753,39 @@ pub fn sync_theme_from_config(cx: &mut App) {
     });
 
     let source = cfg.theme.source.clone();
-    if *theme.read(cx).source() == source && theme.read(cx).is_dark() == dark {
+    // Shown already, or being read: an unrelated edit restarts nothing, but
+    // going back to a wallpaper still being read after picking another asks
+    // for it again.
+    if theme.read(cx).is_heading_for(&source, dark) {
         return;
     }
     match &source {
         ThemeSource::Wallpaper { .. } => {
+            let ticket = theme.update(cx, |engine, _| engine.begin_resolve(&source, dark));
             let task = cx.background_executor().spawn({
                 let source = source.clone();
                 async move { source.resolve(dark) }
             });
             cx.spawn(async move |cx| match task.await {
                 Ok(resolved) => {
+                    // Unless a newer theme was asked for while this ran.
                     theme.update(cx, |engine, cx| {
-                        engine.apply_resolved(source, dark, resolved, Instant::now());
-                        cx.notify();
+                        if engine.apply_resolved_for(ticket, resolved, Instant::now()) {
+                            cx.notify();
+                        }
                     });
                 }
-                Err(err) => tracing::error!("wallpaper theme failed: {err:#}"),
+                Err(err) => {
+                    tracing::error!("wallpaper theme failed: {err:#}");
+                    // A shell that started on a wallpaper which never resolved
+                    // keeps the fallback it shows, unless a newer wallpaper
+                    // is being read meanwhile.
+                    theme.update(cx, |engine, cx| {
+                        if engine.keep_fallback(ticket) {
+                            cx.notify();
+                        }
+                    });
+                }
             })
             .detach();
         }
@@ -797,14 +813,25 @@ pub fn init_state(config_store: ConfigStore, cx: &mut App) -> (Entity<ConfigStor
 mod app_themes;
 pub use app_themes::{
     app_theme_status, app_theme_targets, export_app_themes, export_app_themes_report,
-    init_app_theme_sync,
+    export_app_themes_disabling, init_app_theme_sync, stop_app_theme_exports,
     };
+mod desktop_colors;
+pub use desktop_colors::init_desktop_colors;
 
 #[cfg(test)]
 fn app_theme_key(palette: &mandara_theme::MandaraPalette, integrations: &mandara_config::IntegrationsConfig) -> (
     mandara_theme::MandaraPalette, mandara_config::IntegrationsConfig) {
     (palette.clone(), integrations.clone())
 }
+
+/// The language translations use ([`mandara_i18n::language`]) as language
+/// packs last left it: it changes when the chosen language's pack loads
+/// after it was chosen (until then lookups fall back to English). Views keyed
+/// by that language observe it to re-key; the launcher's app catalog does,
+/// for its translated names and synonyms. A `general.locale` edit reaches
+/// views through the config instead.
+pub(crate) struct InterfaceLanguage(mandara_i18n::Lang);
+impl gpui::Global for InterfaceLanguage {}
 
 /// Keeps the interface language in step with `general.locale` (shell and
 /// Studio). Views re-render on config changes, so text follows at once.
@@ -835,10 +862,19 @@ fn init_language_with_font(cx: &mut App, arabic: fn(&ShellConfig) -> &str) {
     // The font fallback chain follows the language (Urdu's Nastaliq, the
     // CJK / Bengali / Devanagari / Telugu faces).
     crate::fonts::sync_fallbacks(&last_arabic, cx);
+    cx.set_global(InterfaceLanguage(mandara_i18n::language()));
     let packs = langpacks::subscribe();
     cx.spawn(async move |cx| {
         while packs.recv().await.is_ok() {
-            cx.update(|cx| cx.refresh_windows());
+            cx.update(|cx| {
+                // Nudges coalesce, so whichever arrives reads the language
+                // translations use now; observers hear only a real change.
+                let now = mandara_i18n::language();
+                if cx.try_global::<InterfaceLanguage>().is_none_or(|known| known.0 != now) {
+                    cx.set_global(InterfaceLanguage(now));
+                }
+                cx.refresh_windows();
+            });
         }
     })
     .detach();

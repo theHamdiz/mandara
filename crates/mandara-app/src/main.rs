@@ -372,7 +372,16 @@ fn run() -> Result<()> {
         Some(Cmd::Uninstall(args)) => {
             mandara_install::uninstall(args, &mandara_greeter::install_probe::InstallerProbe).map_err(anyhow::Error::msg)
         }
-        Some(Cmd::Run) => run_shell(),
+        // A shell that cannot be the instance tells its supervisor so.
+        Some(Cmd::Run) => run_shell().inspect_err(|error| {
+            if let Some(code) = supervisor::exit_code_for(error) {
+                tracing::error!("{error:#}");
+                // As `main` returning the error would print it, which
+                // `exit` skips: a text console routes logs to the journal.
+                eprintln!("Error: {error:?}");
+                std::process::exit(code);
+            }
+        }),
         Some(Cmd::RendererWorker { program, args }) => {
             mandara_services::renderer_worker::run(&program, &args)?;
             Ok(())
@@ -511,8 +520,15 @@ fn build_registry() -> PluginRegistry {
 
 fn run_shell() -> Result<()> {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        anyhow::bail!("Mandara Shell requires a Wayland session (WAYLAND_DISPLAY is not set)");
+        return Err(supervisor::NotTheInstance::NoWaylandSession.into());
     }
+    // Creating the GPUI platform reads every font, one at a time, which is
+    // slow right after boot. Readers that start here, detached and before
+    // `application()` caps the CPUs, bring the files into the page cache
+    // while the config, plugins and outputs load, and nothing waits for
+    // them, so a start with the fonts already cached doesn't wait. Studio
+    // doesn't start them: it opens after the shell has read every font.
+    mandara_services::system_fonts::warm();
     // The output query is a Wayland round trip of its own: run it while
     // the config is read and the IPC socket bound. The plugin registry
     // (including third-party discovery) is built here too, before the GPUI
@@ -770,6 +786,10 @@ fn run_studio(section: Option<String>) -> Result<()> {
 
     let store = ConfigStore::open_default().context("opening config")?;
     let watcher = store.watch(CONFIG_WATCH_DEBOUNCE).context("watching config")?;
+    // Studio hands heavy pages back when you leave them, and some of that
+    // memory is freed after the page's own trim ran: the periodic check
+    // returns it too, as it does for the shell.
+    alloc::start_upkeep();
     let shell_sock = paths::ipc_socket();
     // Whether the shell answers decides who saves the config. Asked off the
     // startup path (a hung shell would otherwise hold the window back for the
@@ -784,10 +804,11 @@ fn run_studio(section: Option<String>) -> Result<()> {
         })?;
     }
 
-    let mirror = config_mirror::Mirror::start(shell_sock.clone(), shell_alive.clone())?;
+    let registry = build_registry();
+    let on_by_default = registry.manifests().filter(|m| m.enabled_by_default).map(|m| m.id.clone()).collect();
+    let mirror = config_mirror::Mirror::start(shell_sock.clone(), shell_alive.clone(), on_by_default)?;
 
     let studio_ui = mandara_studio::ui_state::load();
-    let registry = build_registry();
 
     application().with_assets(MandaraAssets).run(move |cx: &mut App| {
         mandara_core::set_build_info(cx, build_info());

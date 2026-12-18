@@ -294,6 +294,9 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
     {
         settings.remove("theme");
     }
+    if parent.motion.is_some() {
+        pin_spring(&mut settings, &projection(cfg));
+    }
     // The Look's widgets: those it placed that you left as they were.
     let kept: Vec<DesktopWidget> = cfg
         .desktop
@@ -704,7 +707,70 @@ pub fn parse(text: &str) -> Result<UserLook> {
             bail!("{path}: this value doesn't fit");
         }
     }
+    let mut look = look;
+    upgrade_motion(&mut look, parent);
     Ok(look)
+}
+
+/// The spring fields of `[motion]` a Look owns.
+const SPRING_KEYS: [&str; 4] = ["stiffness", "damping", "mass", "speed"];
+
+/// Writes every spring field of `full`'s `[motion]` into `settings` when
+/// it holds any: a Look over a preset keeps the whole spring it was saved
+/// with, so it plays the same however that preset is tuned later (and in
+/// older releases). Only Looks from before the presets got quicker hold
+/// part of one ([`upgrade_motion`]).
+fn pin_spring(settings: &mut Table, full: &Table) {
+    let (Some(Value::Table(own)), Some(Value::Table(all))) = (settings.get_mut("motion"), full.get("motion")) else {
+        return;
+    };
+    if !SPRING_KEYS.iter().any(|k| own.contains_key(*k)) {
+        return;
+    }
+    for key in SPRING_KEYS {
+        if let Some(v) = all.get(key) {
+            own.insert(key.into(), v.clone());
+        }
+    }
+}
+
+/// A Look saved before the presets got quicker holds, of its spring, only
+/// the values that differed from its parent's preset as it was then
+/// ([`crate::motion::Preset::legacy_values`]). The ones it left out are
+/// pinned to those, so it plays the spring it was saved with, and a spring
+/// that is exactly a preset's earlier one takes that preset's current
+/// values, as `[motion]` does on upgrade ([`crate::upgrade`]). A Look
+/// written since holds all of its spring or none ([`pin_spring`]), and
+/// stays as it is.
+fn upgrade_motion(look: &mut UserLook, parent: &LookDef) {
+    let Some(preset) = parent.motion else { return };
+    let Some(Value::Table(own)) = look.settings.get_mut("motion") else { return };
+    let held = SPRING_KEYS.iter().filter(|k| own.contains_key(**k)).count();
+    if held == 0 || held == SPRING_KEYS.len() {
+        return;
+    }
+    let was = preset.legacy_values().unwrap_or_else(|| preset.values());
+    let mut m = crate::motion::MotionConfig::default();
+    (m.stiffness, m.damping, m.mass, m.speed, m.choreography) = (was.stiffness, was.damping, was.mass, was.speed, was.choreography);
+    for (key, field) in SPRING_KEYS.into_iter().zip([&mut m.stiffness, &mut m.damping, &mut m.mass, &mut m.speed]) {
+        if let Some(v) = own.get(key).and_then(|v| v.as_float().or_else(|| v.as_integer().map(|i| i as f64))) {
+            *field = v as f32;
+        }
+    }
+    m.upgrade_preset();
+    let now = preset.values();
+    let spring = [("stiffness", m.stiffness, now.stiffness), ("damping", m.damping, now.damping), ("mass", m.mass, now.mass), ("speed", m.speed, now.speed)];
+    let follows = spring.iter().all(|(_, value, parent_value)| value == parent_value);
+    for (key, value, _) in spring {
+        if follows {
+            own.remove(key);
+        } else if let Ok(v) = Value::try_from(value) {
+            own.insert(key.into(), v);
+        }
+    }
+    if own.is_empty() {
+        look.settings.remove("motion");
+    }
 }
 
 /// An imported Look's own id and name: a fresh id, and a numbered name
