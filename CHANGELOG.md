@@ -190,6 +190,21 @@ Studio → Plugins without losing a setting.
   on in Studio at that moment, while a factory reset, a restored backup
   or a config repair leaves a running job alone. Downloaded models and your backups stay where they
   are. Mandara now has 95 built-in plugins. (#331)
+- **Typography is a plugin.** Studio → Typography now belongs to the
+  Typography plugin, on by default. Switching it off never changes a
+  font: the shell keeps your choices and the page shows them under the
+  plugin's offer, while automatic System font sync to your other apps
+  stops, even a sync already on its way (after the group of apps it is
+  on), so it never puts back fonts you changed since (`mandara msg fonts
+  sync` still syncs them when you ask). Fonts it set in a group it never
+  reached are still put back when you turn sync off, even if it stopped
+  mid-write (in a Flatpak app's fonts too), and a restore that has
+  started finishes. Families long enough to make a Fontconfig file over
+  4 MiB get no file, and one that size an older Mandara wrote is still
+  put back, while any other that large is refused without being read. If Fontconfig needs
+  your permission, the page still offers to grant it while the plugin
+  is off. Mandara now has 96 built-in
+  plugins. (#332)
 
 ### Improved
 
@@ -400,7 +415,8 @@ Studio → Plugins without losing a setting.
 - **Only bar plugins in the bar designer.** Studio's bar designer no
   longer offers plugins that have nothing to show in a bar, such as
   Profiles & backups, Privacy center, Window switcher, Boot look, Sound
-  themes, GPUI Universe, Performance and Maintenance. (#329, #330, #331)
+  themes, GPUI Universe, Performance, Maintenance and Typography. (#329,
+  #330, #331, #332)
 
 ### Under the hood
 

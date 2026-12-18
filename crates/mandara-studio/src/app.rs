@@ -3032,7 +3032,7 @@ impl Render for StudioView {
                 // The wallpaper on the desktop first, then tabs
                 // (wallpaper_page.rs).
                 Section::Wallpaper => self.wallpaper_page(&cfg, &p, window, cx),
-                Section::Typography => self.typography_page(&cfg, &p, cx),
+                Section::Typography => self.typography_page(&cfg, &p, window, cx),
                 section => self.rows(registry::in_section(section), &cfg, &p, cx),
             };
             (self.section.label(), body)

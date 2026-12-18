@@ -86,6 +86,7 @@ pub mod ci;
 pub mod crashes;
 pub mod tailscale;
 pub mod local_ai;
+pub mod typography;
 pub mod uptime;
 pub mod share;
 pub mod keybinds;
@@ -201,6 +202,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     privacy_center::register(registry);
     performance::register(registry);
     maintenance::register(registry);
+    typography::register(registry);
     profiles::register(registry);
     app_permissions::register(registry);
     backups::register(registry);

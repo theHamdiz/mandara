@@ -832,5 +832,13 @@
     "motif": "package",
     "angle": -5,
     "panel": null
+  },
+  {
+    "id": "typography",
+    "name": "Typography",
+    "palette": "twilight",
+    "motif": "paper",
+    "angle": 4,
+    "panel": null
   }
 ]

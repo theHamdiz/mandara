@@ -462,6 +462,7 @@ fn plugin_line(id: &str) -> String {
         crate::plugins::profiles::ID => "studio profiles".into(),
         crate::plugins::performance::ID => "studio performance".into(),
         crate::plugins::maintenance::ID => "studio maintenance".into(),
+        crate::plugins::typography::ID => "studio typography".into(),
         "quick-settings" => "sidebar open".into(),
         "keyboard-layout" | "workspaces" | "active-window" => format!("studio plugins/{id}"),
         _ => format!("panel open {id}"),
@@ -5239,6 +5240,7 @@ mod tests {
         assert_eq!(plugin_line(crate::plugins::profiles::ID), "studio profiles");
         assert_eq!(plugin_line(crate::plugins::performance::ID), "studio performance");
         assert_eq!(plugin_line(crate::plugins::maintenance::ID), "studio maintenance");
+        assert_eq!(plugin_line(crate::plugins::typography::ID), "studio typography");
         // Plugins with a panel keep opening it.
         assert_eq!(plugin_line("media"), "panel open media");
     }
