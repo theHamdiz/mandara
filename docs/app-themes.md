@@ -68,9 +68,10 @@ Desktop colors**, `theme.desktop_colors` in the config, or
 - **When it goes.** Switching it off removes the file, and apps go back to
   their own colors. So does stopping Mandara: `mandara msg quit`, logging
   out or `systemctl --user stop`, since `mandara` tidies up after the shell
-  it runs. A `mandara run` you started yourself and then killed leaves the
-  file until the runtime folder is cleared at logout. With `XDG_RUNTIME_DIR`
-  unset, nothing is written. Only the shell writes the file; Mandara removes
+  it runs (a second `mandara`, refused while one already runs, leaves the
+  running shell's file alone). A `mandara run` you started yourself and
+  then killed leaves the file until the runtime folder is cleared at
+  logout. With `XDG_RUNTIME_DIR` unset, nothing is written. Only the shell writes the file; Mandara removes
   only a file that still starts with its own `version` and `name` lines, and
   leaves a symbolic link or anything but a plain file at that path alone.
 
