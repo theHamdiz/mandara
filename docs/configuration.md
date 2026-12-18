@@ -158,9 +158,9 @@ Colors are opaque `#rrggbb`; `selection` is left out. `text` and
 `accent_text` reach 4.5:1 on their ground: when a palette falls short, only
 their lightness moves, and only in this file. The file is written whole
 (a temporary file in the same folder, synced, then renamed), mode `0600`,
-when the shell starts (once its theme is ready: a wallpaper's colors are read
-first) and when its settled palette changes, and only when its bytes changed;
-while Mandara runs, a write or removal that fails is tried again for about a
+afresh when the shell starts (once its theme is ready: a wallpaper's colors
+are read first), then whenever its settled palette changes, and only when the
+bytes differ; while Mandara runs, a write or removal that fails is tried again for about a
 minute, then with the next change (on quit, one more try). `false` removes it, as does stopping Mandara (`mandara msg quit`, logout,
 `systemctl --user stop mandara.service`: `mandara` removes it once the shell it runs has
 stopped); a `mandara run` started by hand and killed by a signal leaves it

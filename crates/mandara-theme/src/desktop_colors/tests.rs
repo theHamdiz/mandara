@@ -282,7 +282,7 @@ fn readers_never_see_part_of_a_file() {
         })
     };
     // The reader is reading before the rewrites start…
-    while reads.load(Ordering::Relaxed) == 0 {
+    while reads.load(Ordering::Relaxed) == 0 && !reader.is_finished() {
         std::thread::yield_now();
     }
     // …and keeps reading while they run: at least 400 rewrites, and on
@@ -290,12 +290,18 @@ fn readers_never_see_part_of_a_file() {
     let before = reads.load(Ordering::Relaxed);
     let mut rewrites = 0_u32;
     while rewrites < 400 || reads.load(Ordering::Relaxed) < before + 100 {
+        // A reader that failed has stopped: report its failure at once.
+        if reader.is_finished() {
+            break;
+        }
         write_atomic(dir.path(), if rewrites.is_multiple_of(2) { &light } else { &dark }).unwrap();
         rewrites += 1;
         assert!(rewrites < 1_000_000, "the reader stopped reading");
     }
     stop.store(true, Ordering::Relaxed);
-    reader.join().unwrap();
+    if let Err(panic) = reader.join() {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 #[test]
