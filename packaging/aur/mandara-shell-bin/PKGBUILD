@@ -1,7 +1,7 @@
 # Maintainer: Ahmad Hamdi <ahmad dot hamdi dot emara at gmail dot com>
 
 pkgname=mandara-shell-bin
-pkgver=0.55.0
+pkgver=0.56.0
 pkgrel=1
 pkgdesc="GPU-accelerated, design-first Wayland desktop shell for MangoWM, Niri and Hyprland, written in Rust"
 arch=('x86_64' 'aarch64')
@@ -10,7 +10,6 @@ license=('GPL-3.0-or-later')
 depends=('fontconfig' 'freetype2' 'gcc-libs' 'glibc' 'libxkbcommon' 'pam' 'vulkan-icd-loader' 'wayland')
 optdepends=('xdg-desktop-portal: open links and follow the system appearance'
             'pipewire-pulse: sound controls, per-app volume and the visualizer'
-            'pipewire-audio: the equalizer plugin (filter-chain)'
             'noto-fonts: Arabic and fallback glyphs'
             'inter-font: the default interface font'
             'greetd: Mandara Login as your login manager'
@@ -27,10 +26,18 @@ provides=('mandara-shell' 'mandara')
 conflicts=('mandara' 'mandara-shell' 'mandara-shell-git')
 backup=('etc/pam.d/mandara-lock')
 options=('!strip' '!debug')
-source_x86_64=("$url/releases/download/v$pkgver/mandara-$pkgver-x86_64-linux-gnu.tar.gz")
-source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-gnu.tar.gz")
-sha256sums_x86_64=('804bd26e44f803b32f80d1115bcfc0daf72684edd35531c5fbd6f748d8c38513')
-sha256sums_aarch64=('79376e15bb656a740993be774e23f7d3ee0679d624a77c64ded12fc7063dc7b2')
+# The shell, then its companions (mandara-agent: the on-device AI agent;
+# mandara-wallgen: the wallpaper generator; mandara-boot-look: Boot look).
+source_x86_64=("$url/releases/download/v$pkgver/mandara-$pkgver-x86_64-linux-gnu.tar.gz"
+               "$url/releases/download/v$pkgver/mandara-agent-$pkgver-x86_64-linux-gnu.tar.gz"
+               "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-x86_64-linux-gnu.tar.gz"
+               "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-x86_64-linux-gnu.tar.gz")
+source_aarch64=("$url/releases/download/v$pkgver/mandara-$pkgver-aarch64-linux-gnu.tar.gz"
+                "$url/releases/download/v$pkgver/mandara-agent-$pkgver-aarch64-linux-gnu.tar.gz"
+                "$url/releases/download/v$pkgver/mandara-wallgen-$pkgver-aarch64-linux-gnu.tar.gz"
+                "$url/releases/download/v$pkgver/mandara-boot-look-$pkgver-aarch64-linux-gnu.tar.gz")
+sha256sums_x86_64=('d436aa4cb526088359bddfec619c298d53b0fdb912b8f193a491f4278b7f18dc' '492a59a48058fec61f81fbca40dba09581438beedc1e0e9461f844a1069b95fd' '0a7d03db4d546c250ced0eb4ec4dd7db6ffa9422fc1905b5c5d0a7115ad31797' '6face12b91327abdd12e2928bb109854f7e4ebb4e997e4c16604914993923cef')
+sha256sums_aarch64=('b5133cd8b696b204f4a13149751fa88d30b15ae40a690b39ebe6d6eeeb468a4b' '78eb7fe9b49e6340a1453aaee8a8ccae20076c99ea9e0602ee5904e18b402c5b' 'a570f4ab17df8d9b3a178a644b07c24bf357f8410b5a29d8088fdb6b21de9680' 'cea3bc50be6a069c311b6c8450ccf1a7e94240f7b9d52a177abfe136465f3697')
 
 package() {
   cd "mandara-$pkgver-$CARCH-linux-gnu"
@@ -43,4 +50,9 @@ package() {
   cp -r --no-preserve=ownership share/mandara/locales "$pkgdir/usr/share/mandara/"
   install -Dm644 README.md PLUGINS.md -t "$pkgdir/usr/share/doc/$pkgname/"
   install -Dm644 LICENSE.md COPYRIGHT.md -t "$pkgdir/usr/share/licenses/$pkgname/"
+  cd "$srcdir/mandara-agent-$pkgver-$CARCH-linux-gnu"
+  install -Dm755 bin/mandara-agent "$pkgdir/usr/bin/mandara-agent"
+  install -Dm644 licenses/gemma.LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm755 "$srcdir/mandara-wallgen-$pkgver-$CARCH-linux-gnu/bin/mandara-wallgen" "$pkgdir/usr/bin/mandara-wallgen"
+  install -Dm755 "$srcdir/mandara-boot-look-$pkgver-$CARCH-linux-gnu/bin/mandara-boot-look" "$pkgdir/usr/bin/mandara-boot-look"
 }
