@@ -479,8 +479,13 @@ fn read_mixer(p: &mut Pulse) -> Result<Mixer, String> {
     let sinks: protocol::SinkInfoList = p.request(Command::GetSinkInfoList)?;
     let sources: protocol::SourceInfoList = p.request(Command::GetSourceInfoList)?;
     let global = mute::MuteState::load(&mute::state_path());
+    // The equalizer is a step on the way to an output, not an output or an
+    // app: while it is the default, the device it plays to is shown as the
+    // default instead.
+    let equalizer_out = default_sink.as_ref().and_then(|d| sinks.iter().find(|s| s.name == *d)).filter(|s| heard::is_equalizer(&s.props)).and_then(|_| inputs.iter().find(|i| heard::is_equalizer(&i.props))).map(|i| i.sink_index);
     let streams = inputs
         .into_iter()
+        .filter(|s| !heard::is_equalizer(&s.props))
         .map(|s| {
             let app = prop(&s.props, protocol::Prop::ApplicationName).unwrap_or_else(|| s.name.to_string_lossy().into_owned());
             Stream {
@@ -501,9 +506,10 @@ fn read_mixer(p: &mut Pulse) -> Result<Mixer, String> {
         .collect();
     let outputs = sinks
         .into_iter()
+        .filter(|s| !heard::is_equalizer(&s.props))
         .map(|s| Device {
             index: s.index,
-            is_default: default_sink.as_ref() == Some(&s.name),
+            is_default: equalizer_out.map_or(default_sink.as_ref() == Some(&s.name), |i| i == s.index),
             description: s.description.as_ref().map(|d| d.to_string_lossy().into_owned()).unwrap_or_else(|| s.name.to_string_lossy().into_owned()),
             name: s.name.to_string_lossy().into_owned(),
             volume: linear(&s.cvolume),
@@ -523,6 +529,34 @@ fn read_mixer(p: &mut Pulse) -> Result<Mixer, String> {
         })
         .collect();
     Ok(Mixer { streams, outputs, inputs, all_muted: global.enabled })
+}
+
+/// The default output and every sink, for the equalizer's routing.
+pub(crate) fn equalizer_snapshot() -> Result<crate::equalizer::route::Snapshot, String> {
+    let mut p = Pulse::connect("Mandara Equalizer")?;
+    let (default, _) = p.defaults()?;
+    let sinks: protocol::SinkInfoList = p.request(Command::GetSinkInfoList)?;
+    let sinks = sinks
+        .iter()
+        .map(|s| crate::equalizer::route::Sink {
+            name: s.name.to_string_lossy().into_owned(),
+            description: text(&s.description),
+            equalizer: heard::is_equalizer(&s.props),
+            object_id: heard::raw_prop(&s.props, "object.id").and_then(|id| id.parse().ok()),
+            priority: heard::raw_prop(&s.props, "priority.session").and_then(|p| p.parse().ok()).unwrap_or(0),
+        })
+        .collect();
+    Ok(crate::equalizer::route::Snapshot { default: default.map(|d| d.to_string_lossy().into_owned()), sinks })
+}
+
+/// How many apps' streams play to the equalizer's sink (its own stream
+/// excluded); 0 when it has none.
+pub(crate) fn streams_on_equalizer() -> Result<usize, String> {
+    let mut p = Pulse::connect("Mandara Equalizer")?;
+    let sinks: protocol::SinkInfoList = p.request(Command::GetSinkInfoList)?;
+    let Some(sink) = sinks.iter().find(|s| heard::is_equalizer(&s.props)).map(|s| s.index) else { return Ok(0) };
+    let inputs: protocol::SinkInputInfoList = p.request(Command::GetSinkInputInfoList)?;
+    Ok(inputs.iter().filter(|i| i.sink_index == sink && !heard::is_equalizer(&i.props)).count())
 }
 
 /// Application streams plus output / input devices, read once.

@@ -1,7 +1,7 @@
 [package]
 name = "xtask"
 description = "Mandara dev and release tooling: versioning, fingerprinted builds, packaging, checksums, resource budget, headless demo sandbox"
-version = "0.47.0"
+version = "0.47.1"
 edition.workspace = true
 license.workspace = true
 publish = false
@@ -36,6 +36,23 @@ toml = { workspace = true, features = ["display"] }
 # `cargo xtask delta` / `update-part` / `plugin-delta`: binary patches and
 # update.json (bidiff + zstd encoder; the shell links only the apply side).
 mandara-delta = { workspace = true, features = ["create", "sign"] }
+# `cargo xtask templates sync`: downloads the upstream template catalogs
+# (the shell's own HTTPS client) and packs them with the reference zstd
+# encoder mandara-delta already links. The shell reads them with ruzstd,
+# so `verify` decodes with ruzstd too (the same version: one copy in the
+# lock tree).
+ureq.workspace = true
+zstd = { version = "0.14", default-features = false }
+ruzstd = "0.9"
+# The shell's own template-manifest reader (`mandara-services`'
+# `app_themes/manifest.rs`, included by path) checks the snapshot the way
+# the shell reads it; `toml_edit` drops what wasn't bundled from the
+# official manifest without rewriting the rest. Both crates are pure Rust
+# (xkbcommon is loaded at run time, never linked). The website tests check
+# its Look palettes and keybind browser against them too.
+mandara-config.workspace = true
+mandara-theme.workspace = true
+toml_edit.workspace = true
 # `cargo xtask resource-check` / `sandbox`: process control and /proc
 # (kill, setsid, rlimits, parent-death signal, clock ticks).
 rustix.workspace = true
@@ -53,10 +70,6 @@ tempfile.workspace = true
 libc.workspace = true
 # Workflow contract tests inspect effective YAML inputs and environment scopes.
 serde_yaml_ng = "0.10"
-# The website's Look palettes and keybind browser are checked against (and
-# regenerated from) the shell's own Looks, theme engine and default keybinds.
-mandara-config.workspace = true
-mandara-theme.workspace = true
 
 [lints]
 workspace = true

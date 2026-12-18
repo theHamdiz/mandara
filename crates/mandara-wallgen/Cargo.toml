@@ -1,25 +1,38 @@
 [package]
 name = "mandara-wallgen"
-description = "Procedural wallpaper engine for Mandara Shell: twelve resolution-independent styles, OKLab palettes, compact lossless output and seamless AV1 video loops"
-version = "0.49.0"
+description = "Mandara Shell's procedural wallpaper engine, a companion executable: twelve resolution-independent styles, OKLab palettes, compact lossless output and seamless AV1 video loops, started by the shell for each picture"
+version = "0.50.0"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
+[[bin]]
+name = "mandara-wallgen"
+path = "src/main.rs"
+
 [dependencies]
+# Recipes, styles, palettes, files and the request/event types, shared with
+# the shell (which links only that crate, never this engine).
+mandara-wallgen-model.workspace = true
+mandara-version.workspace = true
 mandara-i18n.workspace = true
 mandara-webp.workspace = true
-# The shared AV1 + WebM frame sink (recording.rs) for video loops.
-mandara-services.workspace = true
+# The shared AV1 + WebM frame sink for video loops (not the shell's services).
+mandara-av1.workspace = true
 image.workspace = true
 palette.workspace = true
-serde.workspace = true
-toml = { workspace = true, features = ["display"] }
+serde_json.workspace = true
+libc.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 # Proves written videos demux and decode (pure-Rust rav1d pipeline).
 mandara-media.workspace = true
+
+[build-dependencies]
+# build.rs reads the glibc version to decide on packed relocations, as the
+# shell's does.
+libc.workspace = true
 
 [lints]
 workspace = true

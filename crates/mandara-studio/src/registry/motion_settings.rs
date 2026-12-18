@@ -56,7 +56,7 @@ const WINDOW_STYLES: &[(&str, &str)] = &[
     ("fade", tk("Fade")),
     ("swell", tk("Swell: rise from below")),
     ("beam", tk("Beam: a quick sideways sweep")),
-    ("drift", tk("Drift: a slow, eased glide")),
+    ("drift", tk("Drift: a soft, eased glide")),
     ("snap", tk("Snap: zoom past and back")),
     ("liquid", tk("Liquid: a springy zoom")),
     ("drop", tk("Drop: fall in and bounce")),

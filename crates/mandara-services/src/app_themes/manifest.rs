@@ -34,6 +34,30 @@ pub struct Manifest {
 
 pub use mandara_config::app_themes::valid_id;
 
+/// The most apps one catalog lists. `cargo xtask templates sync` includes
+/// this file and holds the built-in catalogs to the same bound, so it never
+/// ships a catalog the shell refuses.
+pub const MAX_APPS: usize = 512;
+
+/// One app of a shared manifest (the official catalog): its
+/// `[catalog.<id>]`, the templates that belong to it (`<id>` and
+/// `<id>_*`) and the folder its files live in (the first component of its
+/// first input path, or its id).
+pub struct App {
+    pub id: String,
+    pub metadata: Metadata,
+    pub manifest: Manifest,
+    pub folder: String,
+}
+
+impl App {
+    /// What the catalog itself requires of an app: an id and a folder that
+    /// are also directory names.
+    pub fn valid(&self) -> bool {
+        valid_id(&self.id) && valid_id(&self.folder)
+    }
+}
+
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self> {
         ensure!(
@@ -57,6 +81,40 @@ impl Manifest {
         let manifest: Self = toml::from_str(text)?;
         manifest.validate()?;
         Ok(manifest)
+    }
+
+    /// The apps of a shared manifest, by id. The shell lists these and
+    /// `cargo xtask templates sync` checks them against the folders it
+    /// bundles, so both read the manifest the same way.
+    pub fn apps(&self) -> impl Iterator<Item = App> + '_ {
+        self.catalog.iter().map(|(id, metadata)| {
+            let prefix = format!("{id}_");
+            let templates: BTreeMap<_, _> = self
+                .templates
+                .iter()
+                .filter(|(key, _)| *key == id || key.starts_with(&prefix))
+                .map(|(key, entry)| (key.clone(), entry.clone()))
+                .collect();
+            let folder = templates
+                .values()
+                .find_map(|template| {
+                    template.input_path.components().find_map(|part| match part {
+                        std::path::Component::Normal(name) => name.to_str().map(str::to_string),
+                        _ => None,
+                    })
+                })
+                .unwrap_or_else(|| id.clone());
+            App {
+                id: id.clone(),
+                metadata: metadata.clone(),
+                manifest: Manifest {
+                    config: self.config.clone(),
+                    catalog: BTreeMap::from([(id.clone(), metadata.clone())]),
+                    templates,
+                },
+                folder,
+            }
+        })
     }
 
     fn validate(&self) -> Result<()> {

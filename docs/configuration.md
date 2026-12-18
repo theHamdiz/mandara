@@ -35,13 +35,21 @@ load (in memory; the next write saves it), never losing what it had on:
 |---|---|---|
 | `[plugins] defaults_version = 1` | 0.2 | Fifteen built-ins became opt-in (containers, services, drives, updates, process hunter, authenticator, soundscapes, world clock, network speed, color picker, Pomodoro, notes, to-do, privacy, app installer) and Wallhaven and cursor themes became the opt-in `wallhaven` and `cursors` plugins. A config without the key keeps each of these on (written into `enabled`) unless it had switched it off or removed it; `wallhaven` is on when the old `wallpaper.wallhaven` was, `cursors` when any `compositor.input.cursor.*` was set. |
 | `[integrations] version = 1` | 0.2 | Every app theme (and compositor borders) is off by default. A table still exactly at the 0.1 defaults is recorded as off and the files 0.1 wrote stay as they were; a table you had changed keeps every value. Compositor borders keep their value (they live in Mandara's own drop-in). |
+| `[integrations.app_themes] sources` | 0.54 | The community and official template catalogs ship inside Mandara. A source exactly as older versions saved the default reads the built-in catalog with the same id and name, so enabled templates stay enabled and keep working as installed; the first update of one from the built-in catalog needs a fresh review. The file keeps that form, so an older version still reads it. A source pinned to another commit or with any address of its own, and sources you added elsewhere, are unchanged. |
 
 `[plugins] enabled` lists opt-in plugins you switched on, `disabled` the
 ones you switched off; a plugin in neither follows its default. Exports
 (`config export --changes-only`) keep these version keys, and imports of
 older exports are upgraded the same way. An import (and applying a profile)
-never changes `[plugins]` `grants`, `enabled` or `disabled`: those stay as
-they are on this machine, and permissions are given in Studio → Plugins.
+never changes `[plugins]` `grants`, `enabled`, `disabled`, `switch_offs`,
+`removed` or `removed_places`: those stay as they are on this machine, and
+permissions are given in Studio → Plugins. `switch_offs` marks each
+plugin's latest switch-off or removal with its time (Mandara keeps it, so
+Studio notices a switch-off it never saw, such as `plugins disable` and
+`enable` from the terminal in quick succession, even while it switches the
+same plugin itself); it only grows, and a config without it starts at zero. A plugin you removed stays removed and out of
+the bar and sidebar even when the imported layout shows it; Restore puts it
+back where you had it, or else where that layout had it.
 
 **A file Mandara can only partly read.** When `config.toml` has a value this
 version can't read (a typo, or a setting from a newer version after a
@@ -127,9 +135,52 @@ first), and records what it did in
 `~/.config/mandara/generated/app-themes.toml`. Switched off, it takes back
 exactly that: the line or block goes, files it created go if you didn't edit
 them, replaced files come back from their backup, and Kvantum's link and
-selection are undone. `mandara msg config get <pointer>` and
+selection are undone. Writing and taking back belong to the **App
+templates** plugin: switched off while that plugin is off, an app keeps its
+files until App templates is back on, and its first update then takes them
+back (and updates the apps still on). `mandara msg config get <pointer>` and
 `mandara msg config set <pointer> <value>` reach the same keys as JSON
 pointers (for example `/plugins/settings/resources/refresh_ms`).
+
+### Desktop colors (`[theme] desktop_colors`)
+
+`desktop_colors = true` (the default) has the shell write its palette to
+`$XDG_RUNTIME_DIR/desktop-colors.toml` for apps that draw their own controls,
+in the [desktop-colors format](https://github.com/skwir-org/skwir/blob/main/docs/desktop-colors.md),
+version 1: `version = 1`, `name = "Mandara"` and one `[dark]` or `[light]`
+table for the look in use. The keys map onto the palette as follows:
+
+| Key | Palette color |
+|---|---|
+| `background` | `surface_base` |
+| `chrome` | `surface_container` |
+| `sidebar` | `surface_container_low` |
+| `text` | `on_surface` |
+| `text_muted` | `on_surface_variant` |
+| `border` | `outline` |
+| `accent` | `primary` |
+| `accent_text` | `on_primary` |
+| `error` | `urgent_coral` |
+| `warning` | `warning_amber` |
+| `success` | `success_emerald` |
+| `terminal` | the 16 ANSI colors of Mandara's terminal themes |
+
+Colors are opaque `#rrggbb`; `selection` is left out. `text` and
+`accent_text` reach 4.5:1 on their ground: when a palette falls short, only
+their lightness moves, and only in this file. The file is written whole
+(a temporary file in the same folder, synced, then renamed), mode `0600`,
+afresh when the shell starts (once its theme is ready: a wallpaper's colors
+are read first), then whenever its settled palette changes, and only when the
+bytes differ; while Mandara runs, a write or removal that fails is tried again for about a
+minute, then with the next change (on quit, one more try). `false` removes it, as does stopping Mandara (`mandara msg quit`, logout,
+`systemctl --user stop mandara.service`: `mandara` removes it once the shell it runs has
+stopped); a `mandara run` started by hand and killed by a signal leaves it
+until the runtime folder is cleared at logout. Only a file that still starts
+with Mandara's `version` and `name` lines is removed. Nothing is written when
+`XDG_RUNTIME_DIR` is unset or not a directory, and a symbolic link or anything
+but a plain file at that path is left alone. Studio and
+the other Mandara programs never write it. See also
+[App themes](app-themes.md#desktop-colors-for-every-app).
 
 ### Custom keyboard shortcuts
 
@@ -142,9 +193,19 @@ The **Compositor** tab edits existing native bindings from the compositor
 running this session, including supported included files. Select a row and
 edit its individual values; changes wait for **Save**. Mandara preserves the
 rest of the file, comments and symlinks, takes a timestamped backup, checks
-the edit and offers **Undo**. Files changed since the scan must be refreshed
+the edit and offers **Undo** (an edit that applied but whose transaction
+record couldn't be removed reports that error instead, with no **Undo**).
+Files changed since the scan must be refreshed
 before saving. Bindings built by executable code stay read-only; scanning
-never runs your configuration scripts. See [Studio's shortcut editor](studio.md#system).
+never runs your configuration scripts. Switching the Keyboard shortcuts
+plugin off (or off and back on) stops a **Save** or **Undo** that is still
+waiting to write, and nothing of it is written; one already writing is
+published completely or rolled back, and its **Undo** still works once the
+plugin is back on. If a file can't be put back, the transaction record is
+kept and the next save or undo puts it back first (even one the switch-off
+stops); its error, with the backup, reaches you even after the plugin went
+off. On River, a save patches the mapping's line in `init` the same way and
+then applies it live. See [Studio's shortcut editor](studio.md#system).
 
 Discovery follows the compositor's launch arguments and environment, including
 Niri's `NIRI_CONFIG`, Sway's reported active file and labwc's merged config
@@ -169,9 +230,9 @@ in their native modes rather than treating every mode as active together.
 Repeated MangoWM includes are read in their current mode; recursive includes
 stop the save with an explanation.
 When several modes load Mandara's managed file, conflicts in each mode are kept.
-For River, this editor applies selected mappings live through `riverctl map`
-and `riverctl unmap`, with Undo. It leaves `init` unchanged. Scanning and
-validation never execute the program.
+For River, this editor patches the selected mapping's line in `init` (with a
+backup and Undo) and applies it live through `riverctl map` and
+`riverctl unmap`. Scanning and validation never execute the program.
 If a River mapping's mode, modifiers or key cannot be resolved, other edits
 are locked too: the editor cannot safely displace an unknown live mapping.
 Shell control flow, sourced scripts and startup programs can hide further
@@ -233,8 +294,8 @@ Use the Studio picker or `studio look apply` to save its complete recipe.
 and a 450 ms transition. `style` starts with Classic components;
 `typography` uses Inter, Alexandria (including Arabic) and CaskaydiaCove Nerd
 Font Mono at weight 400; `typography.sync` (system font sync) is off by default;
-`motion` starts at stiffness 280, damping 24 and mass 1, with reduced motion
-off. These tables reuse the shell's named choices and control ranges.
+`motion` starts at stiffness 280, damping 24 and mass 1, played at speed 1.2,
+with reduced motion off. These tables reuse the shell's named choices and control ranges.
 
 Frame measurements are logical pixels. Studio clamps hand-edited values to
 these ranges:
@@ -268,7 +329,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 
 | Page | Settings |
 |---|---|
-| Themes | **looks** — six one-click looks and *Restore my look* (`looks.*`, see [Looks](#looks)); light / dark / automatic and its schedule (`theme.*`), **Match the desktop** (`theme.sync_system`, on by default: the shell's light / dark becomes the desktop's color-scheme preference, the light or dark variant of your GTK 3 theme when installed, and `gtk-application-prefer-dark-theme` where your GTK settings files already set it; a change of that preference made elsewhere switches the shell), palette tuning (`theme.adjustments`), theme crossfade (`theme.transition_ms`), icons (`appearance.*`), corner roundness, shadows, borders, backdrop dim; under **Components**, the **slider design** of the thick volume, brightness and mixer sliders (`style.slider_design` = `classic`, the default: the fill, a small gap, an upright handle, another gap and the rest of the track ending in a stop dot; `continuous`: one track with a short grip inside the fill's end; `pill`: a round knob on the fill's end that stretches into a pill while held; `wavy`: the classic layout with a gentle wave along the fill that flows only while you drag; `segmented`: ten rounded steps that fill in turn; thin sliders always keep the classic look); the other **component designs**, each `classic` by default: `style.button_design` (`classic`, `square`, `expressive`, `cut`, `elevated`), `style.toggle_design` (`classic`, `material`, `expressive`, `round`), `style.input_design` (`classic`, `filled`, `outlined`, `pill`), `style.chip_design` (`classic`, `material`, `connected`), `style.progress_design` (`classic`, `material`, `wavy`, `segmented`; bars, meters and progress rings, always at their classic size), `style.surface_corners` (`rounded`, `asymmetric`, `square`, `squircle`, `cut`; `style.radius_scale` still sets the size; squircle and cut cards clip their contents to the rounded rectangle inside their shape) and `style.card_style` (`tonal`, `raised` — no shadow while `style.shadows` is off —, `outlined`); the Components **presets** write these and `style.slider_design` together (`looks.keep_components`: picking a look keeps your designs instead of applying the look's); and the **slider handle** (`style.slider_handle` = `line`: the upright handle between a slider's fill and its track, with a small gap on each side and a stop dot at the track's end, or the grip of the continuous design; `none`: the fill's rounded end alone; the pill and segmented designs ignore it) (`style.*`); the theme; **other apps** — the app theming switches, all off by default (`integrations.*`, see [App theming](#app-theming-integrations)); **cursor** (the opt-in `cursors` plugin) — theme, size, hide while typing / when idle, Hyprland's software cursor and hide on touch (`compositor.input.cursor.theme`, `.size`, `.hide_when_typing`, `.hide_after_secs`, `.no_hardware_cursors`, `.hide_on_touch`; themes Mandara downloaded are listed in `~/.local/share/mandara/cursor-themes.json`) |
+| Themes | **looks** — six one-click looks and *Restore my look* (`looks.*`, see [Looks](#looks)); light / dark / automatic and its schedule (`theme.*`), **Match the desktop** (`theme.sync_system`, on by default: the shell's light / dark becomes the desktop's color-scheme preference, the light or dark variant of your GTK 3 theme when installed, and `gtk-application-prefer-dark-theme` where your GTK settings files already set it; a change of that preference made elsewhere switches the shell), **Desktop colors** (`theme.desktop_colors`, on by default, under Templates → Mandara apps: the palette written to `$XDG_RUNTIME_DIR/desktop-colors.toml` for apps that draw their own controls, see [Desktop colors](#desktop-colors-theme-desktop_colors)), palette tuning (`theme.adjustments`), theme crossfade (`theme.transition_ms`), icons (`appearance.*`), corner roundness, shadows, borders, backdrop dim; under **Components**, the **slider design** of the thick volume, brightness and mixer sliders (`style.slider_design` = `classic`, the default: the fill, a small gap, an upright handle, another gap and the rest of the track ending in a stop dot; `continuous`: one track with a short grip inside the fill's end; `pill`: a round knob on the fill's end that stretches into a pill while held; `wavy`: the classic layout with a gentle wave along the fill that flows only while you drag; `segmented`: ten rounded steps that fill in turn; thin sliders always keep the classic look); the other **component designs**, each `classic` by default: `style.button_design` (`classic`, `square`, `expressive`, `cut`, `elevated`, `glass`, `leaf`), `style.toggle_design` (`classic`, `material`, `expressive`, `round`, `slim`, `tile` — *Squared* in Studio), `style.input_design` (`classic`, `filled`, `outlined`, `pill`, `underline`, `inset`), `style.chip_design` (`classic`, `material`, `connected`, `tabs`), `style.progress_design` (`classic`, `material`, `wavy`, `segmented`, `dots`, `rail` — *Thin rail* in Studio; bars, meters and progress rings, always at their classic size), `style.surface_corners` (`rounded`, `asymmetric`, `square`, `squircle`, `cut`; `style.radius_scale` still sets the size; squircle and cut cards clip their contents to the rounded rectangle inside their shape) and `style.card_style` (`tonal`, `raised` — no shadow while `style.shadows` is off —, `outlined`, `inset`); the ten Components **presets** (Classic, Material You, Expressive, Minimal, Brutalist soft, Glass, Hairline, Soft touch, Playful, Blocks) write these and `style.slider_design` together (`looks.keep_components`: picking a look keeps your designs instead of applying the look's); and the **slider handle** (`style.slider_handle` = `line`: the upright handle between a slider's fill and its track, with a small gap on each side and a stop dot at the track's end, or the grip of the continuous design; `none`: the fill's rounded end alone; the pill and segmented designs ignore it) (`style.*`); the theme; **other apps** — the app theming switches, all off by default (`integrations.*`, see [App theming](#app-theming-integrations)); **cursor** (the opt-in `cursors` plugin) — theme, size, hide while typing / when idle, Hyprland's software cursor and hide on touch (`compositor.input.cursor.theme`, `.size`, `.hide_when_typing`, `.hide_after_secs`, `.no_hardware_cursors`, `.hide_on_touch`; themes Mandara downloaded are listed in `~/.local/share/mandara/cursor-themes.json`) |
 | Wallpaper | folder, picker style / size / focus / names, fill and colour, transitions, random transition each change (`wallpaper.random_transition`), crossfade (`wallpaper.crossfade_ms`), light / dark and per-display variants, depth effect (`wallpaper.depth_effect`) and how its subject is found: `wallpaper.depth.mode` (`hand-tuned` or `model`), `auto_split`, `split` (0.05–0.95, model mode) (`wallpaper.*`); video wallpapers: pause behind windows / on battery, frame-rate limit, first frame only (`wallpaper.video.*`, see [Video wallpapers](#video-wallpapers)); the slideshow (`wallpaper.slideshow.*`, see [Wallpaper slideshow](#wallpaper-slideshow)) |
 | Desktop | clocks (24 faces, including depth, analog, word, split-flap, glass-tube and binary), system monitor, gauges, meters and thermals, weather, world clock, countdown, progress, to-do, sticky note, focus timer, quote, notebook tabs, calendars, sun / moon / globe, profile, shortcuts, toggles, sliders, palette, desk cat, bubbles, photo frame, sticker, six media layouts, machine card, screen time, prayer times, search, at a glance, GitHub, exchange rates, AI usage, games, decorations, plane visualizer, per-widget plate shape, outline, shadow, header, frame, rotation and mirror, alignment, font, numerals, calendar and language, show / hide them all (`desktop.widgets.*`, see [Desktop widgets](#desktop-widgets)); desktop cards and visualizers (`cards.*`, `visualizers.*`); the right-click menu: ring or list, items and their order, custom programs, size, labels, gesture, glass and animation (`desktop.menu.*`, see [Desktop menu](#desktop-menu)) |
 | Typography | interface / display / Arabic / monospace fonts, text scale, weight (`typography.*`); opt-in **system font sync** (`typography.sync.enabled` plus `fontconfig` / `gtk` / `qt` / `kde` / `browsers`) pushes those families to the desktop and restores Mandara's writes when turned off |
@@ -281,7 +342,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Bars | **Bar**: layout and appearance (`bar.*`); **Sidebars**: what each side edge holds, then the left/right plugin bars (`side_bars.*`) and the sidebar panel's widget tabs, cards and appearance (`sidebar.*`, `sidebar.look.*`); **Drop-down panels**: geometry, material, main menu and animation (`panels.*`, `bar.panel_radius`); **Edges & corners**: hover triggers (`edges.*`, `sidebar.hover_reveal`), hot corners (`hot_corners.*`) and rounded screen corners (`screen_corners.*`) |
 | Dock | layout (position, size — default 56 px, magnification, `dock.spring_feel` = `crisp` / `fluid` / `taut` / `off`), behaviour (auto-hide, delays, slide speed, bounces, `dock.click_behavior` = `focus-cycle` / `minimize-restore`, minimize into icon; window geometry is checked periodically only for Smart hiding), apps (`pinned` order — `"@launcher"` is the launcher button, at any position; it replaces 0.22's `launcher_button` / `launcher_at_end`, which are moved into `pinned` once — running, recent apps, indicators, badges), stacks (`[[dock.stacks]]` path / view / sort / display, `stack_items`, `fan_items`, `stack_names`), the Applications folder (`[dock.applications]` enabled / view / order / icon_size; replaces 0.1's `applications_slot`), Trash, the now-playing chip (`dock.media_chip`), appearance (freestanding icons, `dock.auto_squircle`, opacity, tint, radius, padding, spacing, shadow, rim; `dock.material` = `classic`, the default, or `liquid`, with `dock.gloss` and `dock.refraction`, 0–1; grain under `[dock.grain]`, see [Surface grain](#surface-grain); `dock.separator_style` = `line` or `space`), indicators (`dock.indicator` = `dots`, `dot`, `bar`, `glow` or `none`), name labels (`dock.tooltip_style` = `pill` or `material`, `dock.tooltip_delay_ms`, 0–1000, 0 by default), the hover lift (`dock.hover_lift`, 0–16 px, with `[dock.motion] hover`) — every number clamped to `mandara_config::dock::ranges` (`dock.*`) |
 | Launcher | ready-made looks ([Launcher looks](#launcher-looks)), style (classic / beacon), placement (`launcher.look.position`, see [Launcher placement](#launcher-placement)), align to the launcher button, width / height when attached and in the center, layout, grid columns and icon size, category chips, grouped results, keyboard hints, Beacon bar width and height, dim, results (`launcher.max_results`), providers and prefixes, ranking half-life and recent count, launching (`launcher.launch.*`, including `running_apps = "focus"` or `"launch"`) |
-| Window switcher | style, previews, scope, thumbnail width, columns (`switcher.*`); screen time retention, idle and limits (`screen_time.*`) |
+| Window switcher | style, previews, scope, grouping by workspace (`switcher.group_by_workspace`, off by default), thumbnail width, columns (`switcher.*`); screen time retention, idle and limits (`screen_time.*`) |
 | Notifications | position, width, scale, opacity, joined to the bar (`notifications.joined`, off by default), timeouts per urgency, maximum visible, history size and age, do not disturb, quiet hours, rules (`notifications.*`) |
 | On-screen displays | kinds, hold time, scale, opacity, offsets (`osd.*`) |
 
@@ -294,8 +355,8 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Network & Bluetooth | `network.*` (`network.secret_agent`, on by default: Mandara asks for the Wi-Fi, 802.1X, VPN and mobile passwords NetworkManager needs; restart the shell to apply), `bluetooth.*` |
 | Power & idle | idle stages per power source, lock grace, battery alert levels (`power.low_percent`, `power.critical_percent`, `power.peripheral_low_percent` — also the coral mark of the battery OSD and the Bluetooth device rings), power profiles, session menu (its entries, the edge dock, grid or cards style — `session_menu.style` = `dock`, `grid` or `cards`, the cards lined up by `session_menu.cards_layout` = `row`, the default, or `column`, both centred and wrapping when they don't fit —, and where the dock opens: `session_menu.position` = `side`, the default, opposite the sidebar; `left`; `right`; `top`; `bottom`. At the bar, the menu joins an edge-frame bar or opens as a card beside a floating bar; away from the bar, it opens from the screen edge. Around the Notch bar, the background dim follows its rounded ends and shoulders, keeping the bar bright without leaving bright wallpaper at the screen corners. A bottom dock keeps it in a card above the dock), hooks (`idle.*`, `power.*`, `session_menu.*`, `hooks.*`) |
 | Date, time & location | formats, the clock panel's calendar (week numbers, `weekend` days, `hijri_dates`, `eastern_numerals`), calendars (refresh, reminders, agenda days), location, weather refresh (`datetime.*`, `calendar.*`, `location.*`, `weather.*`) |
-| Applications | default and preferred apps, autostart (`apps.*`) |
-| Compositor | the generated drop-in (`compositor.manage`), window look, effects, rules, tags and layouts (`compositor.*`), border colours (`integrations.compositor_borders`); on MangoWM, which overview the shell opens (`compositor.mango_overview.style` = `classic`, the default packed-card overview, or a MangoWM 0.19+ workspace overview: `workspace-all`, `workspace-occupied`, `workspace-scroll-all`, `workspace-scroll-occupied`) and optional workspace-overview visuals (`gap`, `scroll_direction`, `focused_dim_opacity`, `unfocused_dim_opacity` — written only when set); the Config doctor's start-up notification about new problems in your compositor config (`compositor.doctor_notify`, on by default) |
+| Applications | default and preferred apps, autostart (`apps.*`); `apps.skwir` (on by default; shown in About → Updates) installs and updates skwir, Mandara's Files app, on a home-folder install ([details](install.md#files-app-skwir)) |
+| Compositor | the generated drop-in (`compositor.manage`), window look, effects, rules, tags and layouts (`compositor.*`), border colours (`integrations.compositor_borders`); on MangoWM, which overview the shell opens (`compositor.mango_overview.style` = `classic`, the default packed-card overview, or a MangoWM 0.19+ workspace overview: `workspace-all`, `workspace-occupied`, `workspace-scroll-all`, `workspace-scroll-occupied`) and optional overview visuals, written only when set: the classic overview's `gap_inner` and `gap_outer` (MangoWM's `overview_gap_inner` / `overview_gap_outer`, also used by its hot area and overcircle) and the workspace overview's `gap`, `scroll_direction`, `focused_dim_opacity` and `unfocused_dim_opacity`; the Config doctor's start-up notification about new problems in your compositor config (`compositor.doctor_notify`, on by default) |
 
 ### Security & accounts
 
@@ -322,6 +383,7 @@ fixed:
 | Workspaces (`workspaces`) | `labels` (`auto`: the number or a name of up to two characters, `number`, `dots`), `app_icons` (the apps' icons on each pill), `hide_empty` (only tags / workspaces with windows, plus the active and urgent ones) | auto, on, off |
 | Active window (`active-window`) | `show` (`app-and-title`, `app`, `title`), `max_width` (120–720 px) | app and title, 420 px |
 | Audio (`audio`) | `bar_level` (the volume beside the speaker icon) | on |
+| Equalizer (`equalizer`, opt-in) | `on`, `preset` (a built-in id such as `bass-boost`, `custom` or one of your names), `auto_preamp`, `custom` (`gains`: ten dB values, `preamp`), `presets` (`[[…presets]]` with `name`, `gains`, `preamp`; up to 64), `devices` (output node name → preset; up to 64); see [Equalizer](plugins.md#equalizer) | off, `flat`, on, flat, none, none |
 | Power (`power`) | `bar_percent` (the charge beside the battery icon) | on |
 | Screenshot (`screenshot`) | `toolbar_position` (`top`, `bottom`; the toolbar's arrow button or M flips it live), `toolbar_scale` (0.75–1.5 ×, also its hint strip), `escape` (`close`: Esc closes snipping, or `toolbar`: keep the idle toolbar), `countdown` ("Capture in N s" and `--delay` without a number, 1–10 s) | top, 1 ×, close, 3 s |
 | Screen recorder (`screenshot`, `record_*`) | `record_backend` (`auto`, `gpu-screen-recorder`, `wf-recorder`, `builtin`), `record_source` (`screen`, `region`, `window`: what `record start` and shortcuts take), `record_monitor` (an output name; empty = the focused display), `record_resolution` (`native`, `1080p`, `1440p`, `4k`: a limit, never upscaled), `record_fps` (24, 30, 60, 90, 120), `record_codec` (`h264`, `hevc`, `av1`), `record_quality` (`low`, `medium`, `high`, `custom`), `record_bitrate` (custom quality, 1000–150000 kbit/s), `record_container` (`mp4`, `mkv`, `webm`), `record_width` (the built-in encoder's width limit, 640–3840 px), `record_audio` (`none`, `system`, `mic`, `both`), `record_audio_output` / `record_audio_input` (device names; empty = the default), `record_countdown` (0, 3, 5, 10 s), `record_directory`, `record_filename` (strftime), `record_open_folder` | auto, screen, focused, native, 30, H.264, high, 12000, MP4, 1600 px, none, default, 0 s, Videos/Recordings, `Recording_%Y-%m-%d_%H-%M-%S`, off |
@@ -1555,6 +1617,30 @@ type_in_overview = false     # typing in Niri's or Umbriel's overview opens the 
   first, never the visible ones), and every icon and thumbnail it decoded
   is freed when it closes. Nothing runs while it is closed.
 
+## Launcher app synonyms
+
+```toml
+[launcher]
+app_synonyms = true          # Mandara's everyday words for some apps (Files finds skwir)
+```
+
+Some apps answer to everyday words Mandara gives them, in English and in
+the language you use Mandara in, next to their own name and desktop-entry
+keywords. Today that is skwir (`org.skwir.skwir`, Mandara's Files app):
+*Files*, *File manager* and *Folders* find it, and typing a whole one of
+them (`files`, `file manager`, `folders`, not just `file`) ranks it like an
+app with that exact name, in every launcher look. The words come from
+Mandara's translations, so they work even where skwir's own entry isn't
+translated, and an open launcher picks up your language's words once its
+translations finish downloading. Nothing is added for apps that aren't
+installed.
+
+With `app_synonyms = false` (Studio → Launcher → Search & results → *Find
+apps by everyday words*, or `mandara msg launcher synonyms off`), apps match
+only their own names, keywords and desktop ids; skwir still answers to
+`skwir`, to the keywords its desktop entry lists and to `org.skwir.skwir`. The launcher's app list refreshes as
+soon as the setting changes.
+
 ## Sidebar tabs
 
 ```toml
@@ -1667,6 +1753,12 @@ map records the reviewed revision and destinations for catalog entries; revision
 command or destination changes require another review. All applications
 start disabled; `run_hooks` controls commands for entries you explicitly enable.
 Installed templates follow palette and font changes without network access.
+The default `sources` are the two catalogs built into Mandara; the file
+writes them in the form older versions read (`kind = "index"` and
+`"manifest"` at their old upstream addresses, which Mandara reads as the
+built-in catalogs and never fetches), and Studio's Template sources shows
+them as `kind = "builtin"`. A source you add is an HTTPS catalog
+(`kind = "index"` or `"manifest"`).
 See [App themes](app-themes.md#more-apps-and-your-own-templates) for the document
 format and setup controls.
 

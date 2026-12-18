@@ -1,0 +1,14 @@
+[package]
+name = "mandara-av1"
+description = "Pure-Rust AV1 + WebM frame sink for Mandara Shell: BT.709 YUV conversion, rav1e encoding and a small WebM muxer"
+version = "0.53.1"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+mandara-i18n.workspace = true
+rav1e.workspace = true
+
+[lints]
+workspace = true

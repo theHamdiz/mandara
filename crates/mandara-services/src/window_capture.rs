@@ -5,6 +5,7 @@
 
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::os::fd::AsFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
@@ -21,8 +22,6 @@ const BATCH_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Windows copied at the same time (each holds a full-size buffer until it
 /// is downscaled).
 const CONCURRENT: usize = 2;
-/// Bytes per pixel of the 32-bit shm formats used.
-const BYTES_PER_PX: u32 = 4;
 
 /// A window to capture, identified the way both window lists report it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,21 +161,40 @@ struct Copy {
     file: std::fs::File,
     width: u32,
     height: u32,
+    stride: u32,
     format: wl_shm::Format,
     buffer: wl_buffer::WlBuffer,
     pool: wl_shm_pool::WlShmPool,
     frame: frame::ExtImageCopyCaptureFrameV1,
 }
 
-fn pick_format(formats: &[wl_shm::Format]) -> Option<wl_shm::Format> {
-    [wl_shm::Format::Xrgb8888, wl_shm::Format::Argb8888, wl_shm::Format::Xbgr8888, wl_shm::Format::Abgr8888].into_iter().find(|f| formats.contains(f))
+/// The opaque 32-bit formats first, then the alpha ones, then packed 24-bit
+/// (some drivers offer only `Bgr888`).
+const FORMAT_PREFERENCE: [wl_shm::Format; 6] = [
+    wl_shm::Format::Xrgb8888,
+    wl_shm::Format::Argb8888,
+    wl_shm::Format::Xbgr8888,
+    wl_shm::Format::Abgr8888,
+    wl_shm::Format::Bgr888,
+    wl_shm::Format::Rgb888,
+];
+
+fn pick_format(formats: &[wl_shm::Format]) -> Result<(wl_shm::Format, crate::screencopy::PixelLayout)> {
+    match FORMAT_PREFERENCE.into_iter().filter(|f| formats.contains(f)).find_map(|f| crate::screencopy::PixelLayout::of(f).map(|layout| (f, layout))) {
+        Some(chosen) => Ok(chosen),
+        None => match formats.first() {
+            Some(format) => bail!("unsupported window capture shm format {format:?}"),
+            None => bail!("the compositor offered no shared-memory window capture format"),
+        },
+    }
 }
 
 fn start_copy(shm: &wl_shm::WlShm, s: &session::ExtImageCopyCaptureSessionV1, job: &Job, index: usize, qh: &QueueHandle<State>) -> Result<Copy> {
     let (width, height) = job.size.context("no buffer size")?;
-    let format = pick_format(&job.formats).context("no usable shm format")?;
-    let stride = width * BYTES_PER_PX;
-    let len = stride as u64 * u64::from(height);
+    let (format, layout) = pick_format(&job.formats)?;
+    let stride = width.checked_mul(u32::from(layout.bytes)).context("window capture row overflow")?;
+    let len = u64::from(stride) * u64::from(height);
+    anyhow::ensure!(width > 0 && height > 0 && len <= i32::MAX as u64, "invalid window capture dimensions: {width}x{height}");
     let fd = rustix::fs::memfd_create("mandara-window-capture", rustix::fs::MemfdFlags::CLOEXEC)?;
     let file = std::fs::File::from(fd);
     file.set_len(len)?;
@@ -186,20 +204,21 @@ fn start_copy(shm: &wl_shm::WlShm, s: &session::ExtImageCopyCaptureSessionV1, jo
     frame.attach_buffer(&buffer);
     frame.damage_buffer(0, 0, width as i32, height as i32);
     frame.capture();
-    Ok(Copy { file, width, height, format, buffer, pool, frame })
+    Ok(Copy { file, width, height, stride, format, buffer, pool, frame })
 }
 
 /// Read a completed shm frame, release its Wayland resources and fit the owned pixels to the preview limit.
 fn finish_copy(mut c: Copy, max: (u32, u32)) -> Result<image::RgbaImage> {
-    let stride = c.width * BYTES_PER_PX;
-    let mut data = vec![0u8; (stride * c.height) as usize];
+    // Room for the RGBA result too, so a 24-bit frame grows in place
+    // (zeroed pages past the frame cost nothing until written).
+    let len = c.stride as usize * c.height as usize;
+    let mut data = vec![0u8; len.max(c.width as usize * c.height as usize * crate::screencopy::RGBA_BYTES)];
     c.file.seek(SeekFrom::Start(0))?;
-    c.file.read_exact(&mut data)?;
+    c.file.read_exact(&mut data[..len])?;
     c.frame.destroy();
     c.buffer.destroy();
     c.pool.destroy();
-    let rgba = crate::screencopy::to_rgba(c.format, c.width, c.height, stride, &data, false)?;
-    drop(data);
+    let rgba = crate::screencopy::to_rgba_owned(c.format, c.width, c.height, c.stride, data, false)?;
     let full = image::RgbaImage::from_raw(c.width, c.height, rgba).context("bad frame size")?;
     Ok(fit_image(full, max))
 }
@@ -213,7 +232,15 @@ fn fit_image(full: image::RgbaImage, max: (u32, u32)) -> image::RgbaImage {
 /// Captures thumbnails (each fitting `max_w × max_h` physical pixels) of
 /// `targets`, handing each successful frame to `on_ready` as soon as it is made.
 /// Ownership moves to the consumer; the batch retains no completed pixels.
-pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, mut on_ready: impl FnMut(usize, image::RgbaImage)) -> Result<()> {
+///
+/// The batch stops early, starting no further capture and copying no
+/// further pixels, once `cancel` is set (checked before each window) or
+/// `on_ready` returns `false` (nobody takes the frames any more).
+pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, cancel: &AtomicBool, mut on_ready: impl FnMut(usize, image::RgbaImage) -> bool) -> Result<()> {
+    let cancelled = || cancel.load(Ordering::Acquire);
+    if cancelled() {
+        return Ok(());
+    }
     let conn = Connection::connect_to_env().context("connecting to Wayland")?;
     let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
     let qh = queue.handle();
@@ -231,9 +258,14 @@ pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, 
     let deadline = Instant::now() + BATCH_TIMEOUT;
     // Process in small waves so only a few full-size buffers exist at once.
     let wanted: Vec<(usize, usize)> = matches.iter().enumerate().filter_map(|(t, m)| m.map(|i| (t, i))).collect();
+    let mut stopped = false;
     for wave in wanted.chunks(CONCURRENT) {
         let mut sessions = Vec::new();
         for (t, listed_index) in wave {
+            if cancelled() {
+                stopped = true;
+                break;
+            }
             let index = state.jobs.len();
             state.jobs.push(Job::default());
             let src = sources.create_source(&state.listed[*listed_index].0, &qh, ());
@@ -241,7 +273,7 @@ pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, 
             sessions.push((*t, index, src, s, None::<Copy>));
         }
         loop {
-            if Instant::now() > deadline {
+            if Instant::now() > deadline || cancelled() {
                 break;
             }
             queue.roundtrip(&mut state)?;
@@ -262,11 +294,13 @@ pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, 
             }
         }
         for (t, index, src, s, copy) in sessions {
-            if state.jobs[index].phase == Phase::Ready
+            stopped |= cancelled();
+            if !stopped
+                && state.jobs[index].phase == Phase::Ready
                 && let Some(c) = copy
             {
                 match finish_copy(c, max) {
-                    Ok(img) => on_ready(t, img),
+                    Ok(img) => stopped = !on_ready(t, img),
                     Err(err) => tracing::debug!("window capture: {err:#}"),
                 }
             } else if let Some(c) = copy {
@@ -276,6 +310,9 @@ pub fn capture_windows(targets: &[Target], max: (u32, u32), paint_cursor: bool, 
             }
             s.destroy();
             src.destroy();
+        }
+        if stopped {
+            break;
         }
     }
     for (h, _) in &state.listed {
@@ -313,6 +350,34 @@ mod tests {
         let resized = fit_image(small, (100, 100));
         assert_eq!(resized.dimensions(), (100, 50));
         assert!(resized.pixels().all(|pixel| pixel.0 == [31, 82, 173, 255]));
+    }
+
+    /// 32-bit formats win over packed 24-bit ones whatever order the session
+    /// lists them in; a session offering only 24-bit (some drivers) still
+    /// captures, and one with nothing readable names what it offered.
+    #[test]
+    fn formats_prefer_32_bit_and_fall_back_to_24_bit() {
+        use wl_shm::Format::{Abgr8888, Bgr888, Rgb565, Rgb888, Xrgb8888};
+        assert_eq!(pick_format(&[Bgr888, Abgr8888]).unwrap().0, Abgr8888);
+        assert_eq!(pick_format(&[Abgr8888, Xrgb8888]).unwrap().0, Xrgb8888);
+        let (format, layout) = pick_format(&[Rgb565, Rgb888, Bgr888]).unwrap();
+        assert_eq!((format, layout.bytes), (Bgr888, 3));
+        assert!(pick_format(&[Rgb565]).unwrap_err().to_string().contains("Rgb565"));
+        assert!(pick_format(&[]).is_err());
+    }
+
+    /// A batch cancelled before it starts (the switcher's plugin was
+    /// switched off) opens no Wayland connection and copies nothing.
+    #[test]
+    fn a_cancelled_batch_captures_nothing() {
+        let mut delivered = 0;
+        let cancel = AtomicBool::new(true);
+        let result = capture_windows(&[target("no-such-app.mandara-test", "")], (64, 64), false, &cancel, |_, _| {
+            delivered += 1;
+            true
+        });
+        assert!(result.is_ok(), "stopping is not a failure: {result:?}");
+        assert_eq!(delivered, 0);
     }
 
     #[test]

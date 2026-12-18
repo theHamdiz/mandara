@@ -1,4 +1,5 @@
-//! App styling commands share Studio's catalog and template worker.
+//! App styling commands share Studio's catalog and template worker; they
+//! belong to the App templates plugin.
 
 use gpui::App;
 use mandara_i18n::tk;
@@ -33,7 +34,7 @@ fn id(words: &[String]) -> Result<(&str, &str), String> {
 
 pub(super) fn register(registry: &mut PluginRegistry) {
     registry.command(
-        "core",
+        crate::plugins::app_templates::ID,
         CommandSpec::new_output(
             "theme apps catalog",
             tk("Browse available app templates; pass refresh to update the catalog"),
@@ -72,7 +73,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
         .example("theme apps catalog"),
     );
     registry.command(
-        "core",
+        crate::plugins::app_templates::ID,
         CommandSpec::new_output("theme apps enable", tk("Review an app template; pass its approval token to enable it"), |arguments, cx| {
             let (source, app) = id(&arguments.0)?;
             if source == "user" {
@@ -129,12 +130,14 @@ pub(super) fn register(registry: &mut PluginRegistry) {
         .example("theme apps enable community:bat"),
     );
     registry.command(
-        "core",
+        crate::plugins::app_templates::ID,
         CommandSpec::new_output(
             "theme apps disable",
             tk("Disable an app template and undo its managed changes"),
             |arguments, cx| {
                 let (source, app) = id(&arguments.0)?;
+                // Undoing always works: with App templates off only the
+                // undo runs, and no app theme is written.
                 update_config(cx, |config| {
                     if source == "user" {
                         if let Some(entry) = config.integrations.app_themes.user.get_mut(app) {
@@ -145,16 +148,16 @@ pub(super) fn register(registry: &mut PluginRegistry) {
                     }
                 });
                 let qualified = arguments.0[0].clone();
+                // Whether the plugin is on is read as the request is
+                // submitted: off, the undo covers this template alone; on,
+                // the export undoes it (or, should a switch-off stop that
+                // export, an undo of it alone).
+                let template = qualified.clone();
                 let task = cx.spawn(async move |cx| {
-                    let report = cx
-                        .update(|cx| {
-                            crate::state::export_app_themes_report(
-                                mandara_core::theme_entity(cx).read(cx).target().clone(),
-                                cx,
-                            )
-                        })
-                        .await;
-                    Ok(json!({"id":qualified,"enabled":false,"result":report}))
+                    let report = cx.update(|cx| crate::state::export_app_themes_disabling(template, cx)).await;
+                    // As it is now: switched back on meanwhile, it stayed.
+                    let enabled = cx.update(|cx| mandara_services::app_themes::apply::switched_on(&config(cx).read(cx).get().integrations.app_themes, &qualified));
+                    Ok(json!({"id":qualified,"enabled":enabled,"result":report}))
                 });
                 Ok(pending(task, cx))
             },
@@ -164,10 +167,11 @@ pub(super) fn register(registry: &mut PluginRegistry) {
             ArgKind::String,
             tk("source:app template id"),
         ))
-        .example("theme apps disable community:bat"),
+        .example("theme apps disable community:bat")
+        .works_when_off(),
     );
     registry.command(
-        "core",
+        crate::plugins::app_templates::ID,
         CommandSpec::new_output(
             "theme apps import",
             tk("Import a local app-template document without enabling new entries"),
@@ -207,7 +211,7 @@ pub(super) fn register(registry: &mut PluginRegistry) {
         .example("theme apps import ~/themes/apps.toml"),
     );
     registry.command(
-        "core",
+        crate::plugins::app_templates::ID,
         CommandSpec::new("theme apps status", tk("Show the last app-theme export and any setup errors"), |_, cx| {
             Ok(json!({"enabled":config(cx).read(cx).get().integrations.app_themes.enabled,"result":crate::state::app_theme_status(cx)}))
         })

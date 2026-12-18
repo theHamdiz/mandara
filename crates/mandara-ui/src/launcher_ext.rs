@@ -1019,6 +1019,20 @@ pub fn register(r: &mut mandara_plugins::PluginRegistry) {
     }));
     r.command(
         OWNER,
+        CommandSpec::new("launcher synonyms", tk("Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)"), |a, cx| {
+            let current = crate::state::config(cx).read(cx).get().launcher.app_synonyms;
+            let on = crate::slideshow::switch(a.str(0)?, current)?;
+            if on != current {
+                crate::state::update_config(cx, |c| c.launcher.app_synonyms = on);
+            }
+            let apps: Vec<&str> = crate::apps::APP_SYNONYMS.iter().map(|(id, _)| *id).collect();
+            Ok(json!({ "app_synonyms": on, "apps": apps }))
+        })
+        .arg(ArgSpec::required("state", ArgKind::Enum, tk("on, off or toggle")).choices(&["on", "off", "toggle"]))
+        .example("launcher synonyms off"),
+    );
+    r.command(
+        OWNER,
         CommandSpec::new("launcher emoji", tk("Find emoji by English or Arabic name"), |a, _| {
             let rows: Vec<serde_json::Value> = search_emoji(&a.rest(0), PROVIDER_LIMIT).into_iter().map(|e| json!({ "emoji": e.glyph, "name": e.name, "arabic": e.arabic })).collect();
             Ok(json!(rows))

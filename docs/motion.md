@@ -6,14 +6,14 @@ anything, click it to use it.
 
 | Preset | How it feels | What it sets |
 | --- | --- | --- |
-| **Default** | Mandara's balanced spring with a soft landing | The shipped spring |
+| **Default** | Mandara's balanced spring with a soft landing | The shipped spring, played 1.2× |
 | **Snappy** | Quick and firm, settling almost at once | Stiff, well damped, played 1.3× faster |
-| **Smooth** | Slow and silky, with no bounce | Soft and fully damped |
+| **Smooth** | Soft and silky, with no bounce | Fully damped |
 | **Bouncy** | Playful springs that swing past and back | Lightly damped |
 | **Subtle** | Brisk and calm, barely any overshoot | Well damped, played 1.4× faster |
-| **Corniche tide** | Everything rises like a swell, lists rolling in wave after wave | A slow swell (a little extra mass); content rises from below, a strong cascade, some parallax |
+| **Corniche tide** | Everything rises like a swell, lists rolling in wave after wave | A rolling swell (a little extra mass); content rises from below, a strong cascade, some parallax |
 | **Lighthouse sweep** | A quick beam sweeps across, lighting each row in turn | A fast, firm spring; content sweeps in from the side where reading starts, with the longest cascade |
-| **Felucca drift** | Heavy and unhurried: surfaces glide in on a slant, content trailing like a sail | A heavy, slow spring played at 0.9×; content drifts in on a slant from the side where reading ends, with deep parallax |
+| **Felucca drift** | Heavy and gentle: surfaces glide in on a slant, content trailing like a sail | The heaviest spring, played at 0.9×; content drifts in on a slant from the side where reading ends, with deep parallax |
 | **Magnetic** | Pulled into place with one crisp tick past and back | A very stiff, lightly damped spring: a fast pull and one short overshoot, with a little stretch |
 | **Mercury** | Liquid metal: shapes stretch as they travel and round off at rest | A lively spring with strong liquid stretch, a light cascade and parallax |
 | **Raindrop** | Drops in from above and lands with an elastic bounce | The bounciest spring; content drops in from above and lands past its rest, with a cascade and some stretch |
@@ -23,6 +23,19 @@ choreography below) and nothing else: reduce motion, follow system
 preference, motion intensity and the per-surface speeds stay yours. Editing
 any of its values afterwards shows **Custom**, and your existing tuning is
 preserved on upgrade.
+
+Every preset settles in about 0.3 s (Felucca drift, the heaviest, in about
+0.35 s), and the last item of a cascade lands within 0.4 s. In earlier releases the
+Default, Smooth, Bouncy, Corniche tide, Felucca drift, Mercury and Raindrop
+springs took up to half a second; a `[motion]` table (or Studio's own) written
+by an earlier release on one of those presets exactly moves to its quicker
+values, once: the next save records `presets_version = 1`.
+Anything you tuned yourself stays as it is, and so do those earlier values if
+you set them again in Studio. Editing the file by hand back to one of them
+before Mandara has saved it once moves it again; add `presets_version = 1`
+under `[motion]` with your edit to keep it. Your own Looks keep the spring
+they were saved with: a Look that changes any of its spring now saves all of
+it.
 
 The six choreographed presets reach further when you let them. Under
 **Presets**, *Presets style the dock and wallpaper* (on by default) also sets
@@ -35,6 +48,16 @@ classic presets change only `[motion]`. The two switches are
 lists them (with the one in use) and `mandara msg motion preset tide` applies
 one by its id: `default`, `snappy`, `smooth`, `bouncy`, `subtle`, `tide`,
 `lighthouse`, `felucca`, `magnetic`, `mercury` or `raindrop`.
+The presets and these commands belong to the Motion plugin (on by
+default). Switched off, the motion you chose keeps applying, the preset
+commands are refused, and Studio → Motion shows the plugin's offer above
+the rows Motion doesn't own: the accessibility switches (follow the system,
+intensity, reduce motion), the [dock's animations](#dock) and the [window
+animation](#windows) style and speed. A shell still running from before
+Motion was a plugin (Studio updated, the shell not yet restarted) keeps
+answering the preset commands; Studio → Motion says so and offers
+**Restart shell**. It restarts only that shell: if another shell has
+taken its place meanwhile, Studio asks that one instead.
 
 The live preview slides a dot and brings in a row of tiles with your current
 spring and choreography, or with the preset under the pointer. **Replay**
@@ -122,7 +145,7 @@ parallax = 0.4
 **Window animations** (the *Windows* group) sets how windows open, close,
 move and switch workspaces: *Your compositor's own* (the default: Mandara
 writes nothing), *Fade*, *Swell* (rise from below), *Beam* (a quick sideways
-sweep), *Drift* (a slow, eased glide), *Snap* (zoom past and back),
+sweep), *Drift* (a soft, eased glide), *Snap* (zoom past and back),
 *Liquid* (a springy zoom) or *Drop* (fall in and bounce). **Window animation
 speed** plays the style faster or slower (0.25× to 3×).
 

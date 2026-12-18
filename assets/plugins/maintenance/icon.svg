@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Maintenance</title>
+  <defs>
+    <linearGradient id="tile" x1="64" y1="40" x2="448" y2="496" gradientUnits="userSpaceOnUse"><stop stop-color="#3E7890"/><stop offset="1" stop-color="#173D52"/></linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(98 48) rotate(45) scale(440 354)" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rim" x1="76" y1="28" x2="446" y2="482" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".72"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".24"/></linearGradient>
+    <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
+  <g clip-path="url(#tile-clip)"><path d="M-28 324C126 476 349 518 544 274v238H-28z" fill="#FFFFFF" opacity=".045"/></g>
+  <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
+  <path d="M164 348l151-151" stroke="#FFF2D5" stroke-width="30" stroke-linecap="round"/>
+  <path d="M292 169a54 54 0 0 1 70-67l-35 35 34 34 36-35a54 54 0 0 1-69 70l-21-21" fill="#FFF2D5" fill-opacity=".10" stroke="#FFF2D5" stroke-width="18" stroke-linejoin="round"/>
+  <path d="M190 189l151 151" stroke="#FFD58A" stroke-width="17" stroke-linecap="round"/>
+  <rect x="151" y="133" width="45" height="106" rx="20" transform="rotate(-45 173.5 186)" fill="#FFD58A" stroke="#FFF2D5" stroke-width="10"/>
+  <circle cx="376" cy="370" r="45" fill="#173D52" stroke="#FFF2D5" stroke-width="15"/>
+  <path d="M355 370l15 16 30-35" stroke="#FFD58A" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
