@@ -245,8 +245,7 @@ pub fn snapshot_paths(
 /// place for one, the place `next` gave it is remembered instead, so
 /// restoring puts it back where the applied settings wanted it. A plugin
 /// `next` lists as removed that `current` doesn't goes back to the place
-/// `next` remembers for it, so it never ends up on but nowhere (also when
-/// this runs again on a result whose plugin was restored meanwhile).
+/// `next` remembers for it, so it never ends up on but nowhere.
 pub fn keep_plugin_authority(next: &mut ShellConfig, current: &ShellConfig) {
     let live = &current.plugins;
     next.plugins.grants = live.grants.clone();
@@ -780,6 +779,18 @@ fn fill_import_grain(table: &mut Table) {
 /// stay as in `current` ([`keep_plugin_authority`]); permissions are given
 /// in Studio → Plugins as usual.
 pub fn import_text(text: &str, current: &ShellConfig) -> Result<ShellConfig> {
+    let mut cfg = parse_import(text)?;
+    keep_plugin_authority(&mut cfg, current);
+    Ok(cfg)
+}
+
+/// The settings an exported file holds, read and upgraded but with the
+/// file's own word on plugins: [`import_text`] without the
+/// [`keep_plugin_authority`] step. Studio reads the file off the UI thread
+/// with this and applies the plugin state once, against the live config,
+/// when the import lands (a plugin restored or moved meanwhile keeps the
+/// place it has then).
+pub fn parse_import(text: &str) -> Result<ShellConfig> {
     let table: Table = toml::from_str(text).context("not a TOML file")?;
     if contains_redacted(&table) {
         bail!(
@@ -793,7 +804,6 @@ pub fn import_text(text: &str, current: &ShellConfig) -> Result<ShellConfig> {
         .context("the file is not a Mandara config")?;
     cfg.migrate_legacy();
     crate::upgrade::upgrade(&mut cfg);
-    keep_plugin_authority(&mut cfg, current);
     Ok(cfg)
 }
 
@@ -1089,28 +1099,45 @@ mod tests {
         assert_eq!(next.plugins.removed_places["clock"], kept);
     }
 
-    /// A plugin restored while an import ran is on when it finishes, so it
-    /// keeps a place: the one it had before, not none.
+    /// A plugin restored and moved while Studio read a file lands where a
+    /// terminal import run then would put it: where the file has it, never
+    /// back in the slot it had when it was removed. Studio applies the
+    /// plugin state once, against the live config, when the import lands.
     #[test]
-    fn a_pending_import_puts_a_plugin_restored_meanwhile_back_in_place() {
-        let (text, _) = export_text(&tweaked(), ExportOptions::default()).unwrap();
+    fn a_pending_import_places_a_plugin_restored_meanwhile_as_the_file_does() {
+        let mut shared = tweaked();
+        shared.take_plugin_places("clock");
+        shared.bar_mut().right.push("clock".into());
+        let from_file = shared.plugin_places("clock");
+        let (text, _) = export_text(&shared, ExportOptions::default()).unwrap();
         let mut start = ShellConfig::default();
-        let before = start.plugin_places("clock");
-        assert!(!before.is_empty(), "fixture: the clock sits on the bar");
+        let removed_from = start.plugin_places("clock");
+        assert!(!removed_from.is_empty(), "fixture: the clock sits on the bar");
+        assert_ne!(removed_from, from_file);
         remove(&mut start, "clock", true);
-        let imported = import_text(&text, &start).unwrap();
-        assert!(imported.plugin_places("clock").is_empty(), "removed when the import began");
+        // Restored, then moved, while the file was read.
         let mut live = start.clone();
         live.plugins.removed.retain(|id| id != "clock");
         live.plugins.disabled.retain(|id| id != "clock");
         let place = live.plugins.removed_places.remove("clock").unwrap();
         live.put_plugin_places("clock", &place);
-        let mut done = imported;
+        live.take_plugin_places("clock");
+        live.bar_mut().left.push("clock".into());
+        let mut done = parse_import(&text).unwrap();
         keep_plugin_authority(&mut done, &live);
+        assert_eq!(done, import_text(&text, &live).unwrap(), "as from the terminal");
         assert!(!done.plugins.is_removed("clock"));
-        assert_eq!(done.plugin_places("clock"), before);
+        assert_eq!(done.plugin_places("clock"), from_file);
         assert!(!done.plugins.removed_places.contains_key("clock"));
         assert_eq!(done.bar().height, 28.0);
+        // A file that removed a plugin still in use puts it back where the
+        // file remembers it, never on but nowhere.
+        let mut removing = shared.clone();
+        remove(&mut removing, "clock", true);
+        let (text, _) = export_text(&removing, ExportOptions::default()).unwrap();
+        let done = import_text(&text, &ShellConfig::default()).unwrap();
+        assert!(!done.plugins.is_removed("clock"));
+        assert_eq!(done.plugin_places("clock"), from_file);
     }
 
     /// An import that finishes after a plugin was removed keeps the
@@ -1119,10 +1146,10 @@ mod tests {
     fn a_pending_import_keeps_a_removal_made_while_it_ran() {
         let (text, _) = export_text(&tweaked(), ExportOptions::default()).unwrap();
         let start = ShellConfig::default();
-        let imported = import_text(&text, &start).unwrap();
+        let imported = parse_import(&text).unwrap();
         let mut unchanged = imported.clone();
         keep_plugin_authority(&mut unchanged, &start);
-        assert_eq!(unchanged, imported);
+        assert_eq!(unchanged, import_text(&text, &start).unwrap());
         let mut live = start.clone();
         remove(&mut live, "profiles", true);
         remove(&mut live, "clock", true);

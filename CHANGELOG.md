@@ -105,7 +105,11 @@ can switch off in Studio → Plugins without losing a setting.
   always works. Applying a profile or importing settings can't switch the
   plugin off, so it never costs you the Undo for that very change, and an
   import still being read when you switch the plugin off is dropped
-  instead of replacing settings you can no longer undo.
+  instead of replacing settings you can no longer undo, even when you
+  switch it back on before the import finishes. A dropped import takes
+  its backup with it, so your older backups stay as they were, and
+  `config import` from the terminal saves edits that haven't reached the
+  disk yet before it backs up your settings.
   Mandara now has 93 built-in plugins. (#329)
 
 ### Improved
@@ -131,9 +135,10 @@ can switch off in Studio → Plugins without losing a setting.
   settings no longer removes a plugin, brings back one you removed or
   forgets where it sat, even when the import finishes after you removed
   it. A removed plugin also stays off the bar when the new layout shows
-  it, and Restore puts it back where you had it, even when you restore it
-  while an import is still running. A plugin the imported settings had
-  removed but you still use keeps a place too. (#329)
+  it, and Restore puts it back where you had it. A plugin you restore or
+  move while an import is still running ends up where the imported
+  settings put it, as when you import afterwards. A plugin the imported
+  settings had removed but you still use keeps a place too. (#329)
 - **Only bar plugins in the bar designer.** Studio's bar designer no
   longer offers plugins that have nothing to show in a bar, such as
   Profiles & backups, Privacy center, Window switcher, Boot look, Sound
