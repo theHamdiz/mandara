@@ -82,6 +82,11 @@ pub const SETUP_CONFLICTS: i32 = 10;
 pub const SETUP_PREREQUISITE: i32 = 12;
 /// A compositor availability probe failed; no configuration error is implied.
 pub const SETUP_AVAILABILITY: i32 = 13;
+/// skwir's only Linux build: x86-64 with glibc.
+const SKWIR_ARCH: &str = "x86_64";
+const SKWIR_LIBC: &str = "gnu";
+/// skwir's program, when your system installed it.
+const SKWIR_PROGRAM: &str = "skwir";
 /// The quiet log level for the setup commands the installer runs.
 const SETUP_LOG: (&str, &str) = ("RUST_LOG", "warn");
 
@@ -267,6 +272,7 @@ pub struct Installer<'a> {
 struct SetupChoices {
     autostart: bool,
     greeter: bool,
+    skwir: bool,
 }
 
 /// What a row of the setup screen does.
@@ -275,6 +281,7 @@ enum Choice {
     Compositor,
     Autostart,
     Greeter,
+    Skwir,
     Install,
 }
 
@@ -468,6 +475,7 @@ impl<'a> Installer<'a> {
         self.greeter(&bin);
         self.lock_hint();
         self.i2c();
+        self.skwir(&bin);
         self.image_packages();
         if running {
             self.restart(&bin);
@@ -1113,6 +1121,8 @@ impl<'a> Installer<'a> {
         self.admin_helper(exe);
         self.greeter(exe);
         self.i2c();
+        let bin = self.paths.binary();
+        self.skwir(&bin);
         self.image_packages();
         Ok(())
     }
@@ -1188,6 +1198,7 @@ impl<'a> Installer<'a> {
         let mut compositor: Option<String> = self.args.compositor.clone();
         let mut autostart = !self.args.no_autostart;
         let mut greeter = !self.args.no_greeter;
+        let mut skwir = self.skwir_offered();
         loop {
             let (mut rows, mut choices) = (Vec::new(), Vec::new());
             if self.args.compositor.is_none() {
@@ -1201,6 +1212,10 @@ impl<'a> Installer<'a> {
             if !self.args.no_greeter {
                 rows.push(Row::new(t("Login screen"), if greeter { "Mandara Login" } else { t("keep yours") }));
                 choices.push(Choice::Greeter);
+            }
+            if self.skwir_offered() {
+                rows.push(Row::new(t("Files app (skwir)"), yes_no(skwir)));
+                choices.push(Choice::Skwir);
             }
             let install = choices.len();
             rows.push(Row::new(t("Install"), ""));
@@ -1217,6 +1232,7 @@ impl<'a> Installer<'a> {
                 }
                 Choice::Autostart => autostart = !autostart,
                 Choice::Greeter => greeter = !greeter,
+                Choice::Skwir => skwir = !skwir,
                 Choice::Install => break,
             }
         }
@@ -1225,7 +1241,7 @@ impl<'a> Installer<'a> {
         if self.args.compositor.is_none() {
             self.args.compositor = compositor;
         }
-        self.setup = Some(SetupChoices { autostart, greeter });
+        self.setup = Some(SetupChoices { autostart, greeter, skwir });
         Ok(true)
     }
 
@@ -1621,6 +1637,49 @@ impl<'a> Installer<'a> {
         }
     }
 
+    // ── skwir, the Files app ────────────────────────────────────────────
+
+    /// skwir publishes its Linux build for x86-64 with glibc only, and
+    /// `--no-skwir` leaves it out.
+    fn skwir_offered(&self) -> bool {
+        !self.args.no_skwir && self.skwir_builds()
+    }
+
+    fn skwir_builds(&self) -> bool {
+        self.facts.family != Family::FreeBSD && self.facts.arch == SKWIR_ARCH && self.facts.libc == SKWIR_LIBC
+    }
+
+    /// skwir, Mandara's Files app: the installed binary downloads its
+    /// latest release, checks it against its SHA256SUMS and installs it in
+    /// the data folder (`mandara update skwir apply`, the same code Studio's
+    /// Update now runs). A skwir your system installed is used as it is.
+    /// Never fails the install.
+    fn skwir(&mut self, bin: &Path) {
+        if !self.skwir_builds() {
+            return;
+        }
+        if self.args.no_skwir || self.setup.is_some_and(|s| !s.skwir) {
+            self.say(Level::Detail, t("Files app: skipped. Install skwir later from Studio → About."));
+            return;
+        }
+        self.say(Level::Step, t("Files app"));
+        if self.has(SKWIR_PROGRAM) {
+            self.say(Level::Ok, t("Using the skwir already installed"));
+            return;
+        }
+        let exe = bin.to_string_lossy().into_owned();
+        let cmd = Cmd::new(&[exe.as_str(), "update", "skwir", "apply"]).io(Io::Inherit);
+        if self.dry() {
+            self.say(Level::Detail, format!("would run: {}", cmd.display()));
+            return;
+        }
+        if self.run(cmd).is_some_and(|o| o.success) {
+            self.say(Level::Ok, tf("skwir is in {path}", &[("path", &self.paths.skwir().display())]));
+        } else {
+            self.say(Level::Warn, t("skwir wasn't installed. Install it later from Studio → About, or with `mandara update skwir apply`."));
+        }
+    }
+
     /// Restarts the running shell (one [`Self::shell_runs`] found running
     /// this installation) on the new binary.
     fn restart(&mut self, bin: &Path) {
@@ -1676,6 +1735,18 @@ impl<'a> Installer<'a> {
                 self.say(Level::Detail, format!("would run: {exe} msg quit"));
             } else {
                 self.run(Cmd::new(&[exe.as_str(), "msg", "quit"]).io(Io::Quiet));
+            }
+        }
+        // Mandara's copy of skwir is removed only when you say so.
+        let skwir = self.paths.skwir();
+        if skwir.is_dir() && bin.is_file() && self.ask(&tf("Also remove skwir, the Files app Mandara installed in {path}?", &[("path", &skwir.display())]), false) {
+            let cmd = Cmd::new(&[bin.to_string_lossy().as_ref(), "update", "skwir", "remove"]);
+            if self.dry() {
+                self.say(Level::Detail, format!("would run: {}", cmd.display()));
+            } else if self.run(cmd).is_some_and(|o| o.success) {
+                self.say(Level::Ok, t("skwir was removed"));
+            } else {
+                self.say(Level::Warn, tf("Could not remove skwir. Remove {path} yourself.", &[("path", &skwir.display())]));
             }
         }
         for f in [bin, self.paths.desktop_entry(), self.paths.icon()] {
