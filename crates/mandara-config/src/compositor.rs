@@ -3476,13 +3476,11 @@ pub(crate) fn included_files_bounded_in(
             continue;
         }
         let path = if target == Target::Hyprland {
-            let found = environment
-                .expand(raw.trim())
-                .and_then(|raw| environment.resolve(file, &raw))
-                .ok()
-                .and_then(|path| lua_file(load, &path));
+            // A path that can't be expanded stops the scan, as elsewhere:
+            // its shortcuts would be missing from a scan that looks done.
+            let written = environment.resolve(file, &environment.expand(raw.trim())?)?;
             // One missing file (or a glob) must not stop setup.
-            let Some(path) = found else {
+            let Some(path) = lua_file(load, &written) else {
                 if !optional {
                     tracing::warn!("skipped include \"{raw}\": file not found");
                 }
@@ -6910,6 +6908,19 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         let files = crate::conflicts::config_files_from(Target::Hyprland, &main);
         assert!(files.contains(&d.join("parts/keys.lua")), "{files:?}");
         assert!(!files.contains(&d.join("parts/parts/keys.lua")), "{files:?}");
+    }
+
+    /// Only a missing file is skipped: an include path that can't even be
+    /// expanded fails the checked scan rather than leaving its shortcuts out.
+    #[test]
+    fn hyprland_unresolvable_require_fails_the_checked_scan() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("hyprland.lua");
+        let long = "a".repeat(include_env::MAX_PATH_BYTES + 1);
+        std::fs::write(&main, format!("require(\"./{long}\")\n")).unwrap();
+        assert!(existing_chords_checked(Target::Hyprland, &main).is_err());
+        std::fs::write(&main, "require(\"./missing\")\n").unwrap();
+        assert!(existing_chords_checked(Target::Hyprland, &main).unwrap().is_empty());
     }
 
     /// What sway 1.12 loaded for each line (`sway --validate --verbose`,
