@@ -219,7 +219,13 @@ overview you open.
   slice gliding into place picks where its picture is drawn, and a click
   on Carousel cards that overlap picks the one in front, or the one behind
   where it shows through a rounded corner. A picture just saved is never
-  removed by its own cache cleanup, even with the clock set back. (#325)
+  removed by its own cache cleanup, even with the clock set back. A press
+  in a Carousel card's rounded corner, or in the corner of Arc's preview,
+  reaches the card behind it or closes the picker instead of being lost or
+  applying the wallpaper. A video that isn't converted yet shows its first
+  frame in Slices and Arc too, also when its thumbnail is made again, and
+  a repaired thumbnail of a picture with transparency matches the one
+  first made. (#325)
 - **Turned text draws in full and in the right order.** Text turned into
   view from just outside its box, also in a tall line, is no longer cut
   away, and it sits in the right place between what is drawn before and
