@@ -134,6 +134,17 @@ fn thumbnail_framed_region(src: (u32, u32), w: u32, h: u32) -> (u32, u32, u32, u
     (tx + x, ty + y, cw, ch)
 }
 
+/// The smallest size of the thumbnail's shape that covers `w × h`: a
+/// picture of the part of a wallpaper its thumbnail shows, large enough
+/// for a [`cover`] of it at `w × h` to need no scaling up.
+fn thumbnail_shaped_cover(w: u32, h: u32) -> (u32, u32) {
+    let (w, h) = (u64::from(w.max(1)), u64::from(h.max(1)));
+    let (tw, th) = (u64::from(THUMB_W), u64::from(THUMB_H));
+    let fw = w.max((h * tw).div_ceil(th));
+    let fh = h.max((fw * th).div_ceil(tw));
+    (fw as u32, fh as u32)
+}
+
 /// Whether a `w × h` [`cover`] of a `src`-sized wallpaper shows nothing the
 /// thumbnail cut away: then a cover of the thumbnail frames it the same.
 fn thumbnail_frames(src: (u32, u32), w: u32, h: u32) -> bool {
@@ -195,7 +206,16 @@ pub fn fit_within(img: &image::DynamicImage, max_w: u32, max_h: u32) -> image::D
 }
 
 pub(crate) fn save_jpeg(img: &image::DynamicImage, out: &Path, quality: u8) -> Result<(), String> {
-    cache::write(out, |writer| image::codecs::jpeg::JpegEncoder::new_with_quality(writer, quality).encode_image(&img.to_rgb8()).map_err(|e| e.to_string()))
+    // Already RGB: encoded as it is; otherwise one RGB copy to encode.
+    let converted;
+    let rgb = match img.as_rgb8() {
+        Some(rgb) => rgb,
+        None => {
+            converted = img.to_rgb8();
+            &converted
+        }
+    };
+    cache::write(out, |writer| image::codecs::jpeg::JpegEncoder::new_with_quality(writer, quality).encode_image(rgb).map_err(|e| e.to_string()))
 }
 
 /// A picker thumbnail (cached); a video's comes from its first frame.
@@ -217,8 +237,8 @@ pub fn thumbnail_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
 /// alpha channel isn't kept, so pixels returned without going through
 /// the file are the same picture).
 fn made_thumbnail(path: &Path) -> Result<image::DynamicImage, String> {
-    let thumb = covered_still(path, THUMB_W, THUMB_H)?;
-    Ok(image::DynamicImage::ImageRgb8(thumb.to_rgb8()))
+    // An RGB picture (a video's frame) is moved, not copied.
+    Ok(image::DynamicImage::ImageRgb8(covered_still(path, THUMB_W, THUMB_H)?.into_rgb8()))
 }
 
 /// `path` covered to exactly `w × h` ([`cover`]): decoded natively, or,
@@ -937,13 +957,16 @@ fn picker_image_counted(path: &Path, w: u32, h: u32, framing: Framing, cache: &P
                 };
                 shrink_region(&src, region, w, h)
             }
-            // A video native decoding can't read yet: framed as the
-            // wallpaper, its first frame at this size; framed as the
-            // thumbnail, the thumbnail (no sharper frame of that crop).
+            // A video native decoding can't read yet: its first frame,
+            // framed as the wallpaper at this size, or as the thumbnail
+            // from a frame of the thumbnail's shape that covers this size
+            // (as sharp, never the small thumbnail scaled up).
             Err(e) => match framing {
                 Framing::Wallpaper => video_frame(path, w, h, e)?,
-                Framing::Thumbnail if mandara_media::is_video(path) => cover(&decoded_thumbnail(path, cache)?, w, h),
-                Framing::Thumbnail => return Err(e),
+                Framing::Thumbnail => {
+                    let (fw, fh) = thumbnail_shaped_cover(w, h);
+                    cover(&video_frame(path, fw, fh, e)?, w, h)
+                }
             },
         }
     };
@@ -2335,6 +2358,10 @@ pub struct PickerView {
     /// Arc and Slices: whether the pointer is over a card or slice (it
     /// shows the hand there).
     over_item: bool,
+    /// Arc: whether the pointer is over the preview as painted (it shows
+    /// the hand there, not in the corners its rounding cuts away, where a
+    /// press closes the picker).
+    over_preview: bool,
 }
 
 /// Which wallpaper a press was on. Listeners act on the frame that was
@@ -2458,6 +2485,7 @@ impl PickerView {
             captions: HashMap::new(),
             presses: Presses::default(),
             over_item: false,
+            over_preview: false,
         };
         // A picker removed without its outro (its output went away) still
         // lets go of its images.
@@ -3874,7 +3902,14 @@ impl PickerView {
                             .child(icon("check", CURRENT_GLYPH, f.palette.on_primary)),
                     )
                 })
-                .when(target.is_some(), |el| el.cursor_pointer())
+                .when(target.is_some() && self.over_preview, |el| el.cursor_pointer())
+                .on_mouse_move(cx.listener(move |this, e: &gpui::MouseMoveEvent, _, cx| {
+                    let over = on_preview(e.position);
+                    if over != this.over_preview {
+                        this.over_preview = over;
+                        cx.notify();
+                    }
+                }))
                 // A press of any button on the painted preview stays inside
                 // the picker even before a picture shows; only a release on
                 // the same wallpaper applies it. Only the wallpaper this
@@ -5582,6 +5617,53 @@ mod tests {
         // A wallpaper-framed cover at any size comes from a frame that size.
         let framed = covered_still(&src, 300, 500).unwrap();
         assert_eq!((framed.width(), framed.height()), (300, 500));
+    }
+
+    /// Framed as its thumbnail and larger than it, an unconverted video's
+    /// picture comes from a frame that large, as sharp as the clip, never
+    /// the small thumbnail scaled up (a large picture with no more in it),
+    /// and shows the same part of the clip. Skipped without ffmpeg.
+    #[test]
+    fn an_unconverted_videos_large_thumbnail_framing_is_sharp() {
+        let Some(ffmpeg) = mandara_services::video_convert::ffmpeg() else {
+            eprintln!("skipped: no ffmpeg");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (src, cache) = (dir.path().join("clip.mp4"), dir.path().join("cache"));
+        let made = std::process::Command::new(ffmpeg)
+            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1200:rate=5", "-t", "0.4", "-c:v", "mpeg4", "-q:v", "2", "-y"])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (w, h) = (1440, 900);
+        let out = picker_image_in(&src, w, h, Framing::Thumbnail, &cache).unwrap();
+        let sharp = image::open(out).unwrap().to_luma8();
+        assert_eq!(sharp.dimensions(), (w, h));
+        let upscaled = cover(&decoded_thumbnail(&src, &cache).unwrap(), w, h).to_luma8();
+        // Detail: how much neighbouring pixels differ.
+        let detail = |img: &image::GrayImage| img.rows().map(|row| row.collect::<Vec<_>>().windows(2).map(|p| u64::from(p[0][0].abs_diff(p[1][0]))).sum::<u64>()).sum::<u64>();
+        let (a, b) = (detail(&sharp), detail(&upscaled));
+        assert!(a * 10 > b * 13, "sharper than the thumbnail scaled up: {a} vs {b}");
+        // The same part of the clip: alike once both are small.
+        let small = |img: image::GrayImage| image::imageops::thumbnail(&img, 72, 45);
+        let (x, y) = (small(sharp), small(upscaled));
+        let off = x.pixels().zip(y.pixels()).map(|(p, q)| u64::from(p[0].abs_diff(q[0]))).sum::<u64>() / (72 * 45);
+        assert!(off < 12, "the thumbnail's framing: {off}");
+    }
+
+    /// The smallest box of the thumbnail's shape covering a size covers it
+    /// and is no larger than needed.
+    #[test]
+    fn a_thumbnail_shaped_cover_is_the_smallest_that_covers() {
+        for (w, h) in [(1440, 900), (2000, 1250), (300, 1000), (2048, 300), (1, 1), (721, 451)] {
+            let (fw, fh) = thumbnail_shaped_cover(w, h);
+            assert!(fw >= w && fh >= h, "{w}x{h}: {fw}x{fh}");
+            assert!((fw as f32 / fh as f32 - THUMB_W as f32 / THUMB_H as f32).abs() < 0.02 || fw.min(fh) < 8, "{w}x{h}: {fw}x{fh} keeps the shape");
+            assert!(fw == w || fh <= h + 1, "{w}x{h}: {fw}x{fh} is no larger than needed");
+        }
+        assert_eq!(thumbnail_shaped_cover(1440, 900), (1440, 900));
     }
 
     /// Jobs repairing the same damaged thumbnail while it is damaged again

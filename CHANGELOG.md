@@ -119,7 +119,8 @@ overview you open.
   systems whose temporary folder can't run programs, and a build that
   doesn't say its version stops the install instead of going in without
   one. The copies it runs from that an install stopped halfway leaves in
-  the build folder are cleared by the next install from it, and the
+  the build folder are cleared by the next install from it (never the
+  copies of one running beside it, even one just starting), and the
   commands it suggests keep a checkout folder with spaces in one piece. A
   Mandara folder whose name isn't valid text is still named exactly in
   those commands. (#320)
@@ -222,8 +223,9 @@ overview you open.
   removed by its own cache cleanup, even with the clock set back. A press
   in a Carousel card's rounded corner, or in the corner of Arc's preview,
   reaches the card behind it or closes the picker instead of being lost or
-  applying the wallpaper. A video that isn't converted yet shows its first
-  frame in Slices and Arc too, also when its thumbnail is made again, and
+  applying the wallpaper, and the pointer shows a hand only where a click
+  picks. A video that isn't converted yet shows its first frame in Slices
+  and Arc too, sharp at every size, also when its thumbnail is made again, and
   a repaired thumbnail of a picture with transparency matches the one
   first made. (#325)
 - **Turned text draws in full and in the right order.** Text turned into
