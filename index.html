@@ -211,7 +211,7 @@
     <section class="section looks" id="looks" aria-labelledby="looks-title">
       <header class="section-head">
         <h2 id="looks-title" class="display-2"><span class="d-heavy">Pick a</span> <em class="wave">Look.</em></h2>
-        <p>Nineteen desktops, most named for Alexandria’s coast. Each sets the bar, its own widgets, type and colours in one click, and your own widgets and bar items stay. Choose one and this page wears its palette too.</p>
+        <p>Twenty desktops, most named for Alexandria’s coast. Each sets the bar, its own widgets, type and colours in one click, and your own widgets and bar items stay. Choose one and this page wears its palette too.</p>
       </header>
       <fieldset class="looks-picker">
         <legend class="visually-hidden">Looks</legend>
@@ -219,7 +219,7 @@
           <div class="looks-tools" hidden="hidden">
             <input class="looks-search" type="search" placeholder="Find a Look…" aria-label="Search Looks by name or description" aria-controls="look-options" autocomplete="off" />
             <div class="looks-nav">
-              <p class="looks-count" role="status" aria-live="polite">19 Looks</p>
+              <p class="looks-count" role="status" aria-live="polite">20 Looks</p>
               <button class="look-step" type="button" data-look-step="-1" aria-label="Previous Look">←</button>
               <button class="look-step" type="button" data-look-step="1" aria-label="Next Look">→</button>
               <button class="looks-clear" type="button" data-look-clear="true" disabled="disabled">Clear search</button>
@@ -245,6 +245,7 @@
             <label class="look-choice" for="look-library-desk" data-look="library-desk"><input class="look-input" type="radio" name="look" id="look-library-desk" value="library-desk" /><span class="swatches" aria-hidden="true"><i style="background: #dcc66e"></i><i style="background: #d1c6a1"></i><i style="background: #544600"></i></span><span class="look-name">Library Desk</span></label>
             <label class="look-choice" for="look-ink-rush" data-look="ink-rush"><input class="look-input" type="radio" name="look" id="look-ink-rush" value="ink-rush" /><span class="swatches" aria-hidden="true"><i style="background: #ffb68c"></i><i style="background: #edbe92"></i><i style="background: #753400"></i></span><span class="look-name">Ink Rush</span></label>
             <label class="look-choice" for="look-zen" data-look="zen"><input class="look-input" type="radio" name="look" id="look-zen" value="zen" /><span class="swatches" aria-hidden="true"><i style="background: #f7bb71"></i><i style="background: #dfc2a2"></i><i style="background: #653e00"></i></span><span class="look-name">Zen</span></label>
+            <label class="look-choice" for="look-antoniadis-garden" data-look="antoniadis-garden"><input class="look-input" type="radio" name="look" id="look-antoniadis-garden" value="antoniadis-garden" /><span class="swatches" aria-hidden="true"><i style="background: #bfce7e"></i><i style="background: #c4caa4"></i><i style="background: #8d9b51"></i></span><span class="look-name">Antoniadis Garden</span></label>
             <p class="looks-empty" hidden="hidden">No Looks match. Try another name or clear your search.</p>
           </div>
           <div class="looks-note">
@@ -387,6 +388,13 @@
             </picture>
             <figcaption class="look-caption"><span class="look-blurb">Nothing in the way: one tiny pill that hides until you touch the top edge, hot corners and a word clock.</span> <code>mandara msg look apply zen</code></figcaption>
           </figure>
+          <figure class="look look-antoniadis-garden">
+            <picture>
+              <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/look-antoniadis-garden-light.webp" />
+              <img src="docs/screenshots/look-antoniadis-garden.webp" width="1920" height="1080" loading="lazy" decoding="async" alt="Antoniadis Garden: an olive desktop with a bar floating clear of every edge, a giant serif day numeral with the month across it, and a music card." />
+            </picture>
+            <figcaption class="look-caption"><span class="look-blurb">An olive garden in daylight: a pier of outlined chips floating clear of every edge, a serif day numeral and slow, drifting motion.</span> <code>mandara msg look apply antoniadis-garden</code></figcaption>
+          </figure>
         </div>
       </fieldset>
       <script type="application/json" id="look-palettes">{"default":"mandara-corniche","palettes":{
@@ -409,7 +417,8 @@
 "sea-glass":{"name":"Sea Glass","dark":{"ground":"#091515","tile":"#152222","tile-2":"#1f2c2c","soft":"#004f50","on-soft":"#d7e5e5","ink":"#d7e5e5","muted":"#b8cac9","accent":"#00dddd","on-accent":"#003737","second":"#a2ced9","on-second":"#091515","third":"#97ceec","on-third":"#091515"},"light":{"ground":"#eefcfb","tile":"#e2f1f0","tile-2":"#ddebea","soft":"#00fbfc","on-soft":"#111e1e","ink":"#111e1e","muted":"#394a4a","accent":"#006a6a","on-accent":"#ffffff","second":"#3a656e","on-second":"#eefcfb","third":"#2a657f","on-third":"#eefcfb"}},
 "library-desk":{"name":"Library Desk","dark":{"ground":"#15130b","tile":"#221f17","tile-2":"#2d2a21","soft":"#544600","on-soft":"#e9e2d4","ink":"#e9e2d4","muted":"#cdc6b4","accent":"#dcc66e","on-accent":"#3a3000","second":"#d1c6a1","on-second":"#15130b","third":"#aad0b3","on-third":"#15130b"},"light":{"ground":"#fff9ee","tile":"#f4eddf","tile-2":"#eee7da","soft":"#f9e287","on-soft":"#1e1b13","ink":"#1e1b13","muted":"#4b4739","accent":"#6e5e0e","on-accent":"#ffffff","second":"#665e40","on-second":"#fff9ee","third":"#43664e","on-third":"#fff9ee"}},
 "ink-rush":{"name":"Ink Rush","dark":{"ground":"#1d1009","tile":"#2b1c14","tile-2":"#36271e","soft":"#753400","on-soft":"#f8ddd0","ink":"#f8ddd0","muted":"#dec1b1","accent":"#ffb68c","on-accent":"#532200","second":"#edbe92","on-second":"#1d1009","third":"#ecbf78","on-third":"#1d1009"},"light":{"ground":"#fff8f5","tile":"#ffeae0","tile-2":"#fee3d6","soft":"#ffdbc9","on-soft":"#261811","ink":"#261811","muted":"#574237","accent":"#9a4600","on-accent":"#ffffff","second":"#7b5733","on-second":"#fff8f5","third":"#7a581b","on-third":"#fff8f5"}},
-"zen":{"name":"Zen","dark":{"ground":"#18120c","tile":"#251e17","tile-2":"#302921","soft":"#653e00","on-soft":"#eee0d4","ink":"#eee0d4","muted":"#d4c4b5","accent":"#f7bb71","on-accent":"#472a00","second":"#dfc2a2","on-second":"#18120c","third":"#bbcd9e","on-third":"#18120c"},"light":{"ground":"#fff8f4","tile":"#f9ece0","tile-2":"#f3e6da","soft":"#ffddb7","on-soft":"#211a13","ink":"#211a13","muted":"#504539","accent":"#825513","on-accent":"#ffffff","second":"#715a41","on-second":"#fff8f4","third":"#54643d","on-third":"#fff8f4"}}
+"zen":{"name":"Zen","dark":{"ground":"#18120c","tile":"#251e17","tile-2":"#302921","soft":"#653e00","on-soft":"#eee0d4","ink":"#eee0d4","muted":"#d4c4b5","accent":"#f7bb71","on-accent":"#472a00","second":"#dfc2a2","on-second":"#18120c","third":"#bbcd9e","on-third":"#18120c"},"light":{"ground":"#fff8f4","tile":"#f9ece0","tile-2":"#f3e6da","soft":"#ffddb7","on-soft":"#211a13","ink":"#211a13","muted":"#504539","accent":"#825513","on-accent":"#ffffff","second":"#715a41","on-second":"#fff8f4","third":"#54643d","on-third":"#fff8f4"}},
+"antoniadis-garden":{"name":"Antoniadis Garden","dark":{"ground":"#13140f","tile":"#1f201a","tile-2":"#2a2a24","soft":"#8d9b51","on-soft":"#13140f","ink":"#e4e3d9","muted":"#c7c8b6","accent":"#bfce7e","on-accent":"#2b3400","second":"#c4caa4","on-second":"#13140f","third":"#e9b5ef","on-third":"#13140f"},"light":{"ground":"#fcf9f0","tile":"#f0eee5","tile-2":"#eae8df","soft":"#8d9b51","on-soft":"#1b1c16","ink":"#1b1c16","muted":"#46483b","accent":"#576420","on-accent":"#ffffff","second":"#5c6142","on-second":"#fcf9f0","third":"#7a4f82","on-third":"#fcf9f0"}}
 }}</script>
     </section>
 

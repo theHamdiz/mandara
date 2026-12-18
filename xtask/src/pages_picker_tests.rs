@@ -115,9 +115,9 @@ window.addEventListener('load', () => {
   const select = value => document.querySelector('.look-input[value="' + value + '"]').click();
   const preview = value => getComputedStyle(document.querySelector('.look-' + value)).display !== 'none';
   try {
-    assert(shown().length === 19, 'initial catalogue');
-    select('zen');
-    assert(active() === 'zen' && preview('zen') && !preview('corniche-dusk'), 'native selection and preview');
+    assert(shown().length === 20, 'initial catalogue');
+    select('antoniadis-garden');
+    assert(active() === 'antoniadis-garden' && preview('antoniadis-garden') && !preview('corniche-dusk'), 'native selection and preview');
     const tools = document.querySelector('.looks-tools');
     if (document.documentElement.classList.contains('js')) {
       assert(!tools.hidden, 'search controls ready');
@@ -126,7 +126,7 @@ window.addEventListener('load', () => {
       next.click();
       assert(active() === 'corniche-dusk', 'next wraps');
       previous.click();
-      assert(active() === 'zen', 'previous wraps');
+      assert(active() === 'antoniadis-garden', 'previous wraps');
       const search = document.querySelector('.looks-search');
       const height = document.querySelector('.look-options').clientHeight;
       const filter = value => { search.value = value; search.dispatchEvent(new Event('input')); };
@@ -135,7 +135,7 @@ window.addEventListener('load', () => {
       const reset = document.querySelector('[data-look-reset]');
       reset.focus();
       reset.click();
-      assert(active() === 'zen' && document.activeElement === search, 'reset focuses visible search when the checked radio is filtered out');
+      assert(active() === 'antoniadis-garden' && document.activeElement === search, 'reset focuses visible search when the checked radio is filtered out');
       next.click();
       assert(active() === 'sea-glass' && preview('sea-glass'), 'select filtered result');
       document.querySelector('[data-scheme="dark"]').click();
@@ -148,8 +148,8 @@ window.addEventListener('load', () => {
       assert(document.querySelector('.look-options').clientHeight === height, 'search keeps the browser height');
       assert(previous.disabled && next.disabled && active() === 'sea-glass', 'empty search preserves selection');
       document.querySelector('[data-look-clear]').click();
-      assert(shown().length === 19 && !next.disabled && active() === 'sea-glass', 'clear preserves selection');
-      document.querySelector('#look-zen').focus();
+      assert(shown().length === 20 && !next.disabled && active() === 'sea-glass', 'clear preserves selection');
+      document.querySelector('#look-antoniadis-garden').focus();
       assert(document.querySelector('.look-options').scrollTop > 0, 'focus reaches the final choice');
       document.querySelector('[data-look-reset]').click();
       assert(document.querySelector('[data-look-reset]').hidden, 'page palette resets');

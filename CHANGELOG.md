@@ -61,6 +61,9 @@ permission you grant.
 A twentieth bar preset: Montaza Pier floats the bar clear of every edge.
 A twentieth bar preset: Montaza Pier floats the bar clear of every edge,
 and a Look of yours that changes the bar opens again.
+A twentieth bar preset and a twentieth Look: Montaza Pier floats the bar
+clear of every edge, and Antoniadis Garden builds an olive desktop on it;
+a Look of yours that changes the bar opens again.
 
 ### New
 
@@ -83,6 +86,14 @@ and a Look of yours that changes the bar opens again.
   pier saved in the same change that leaves the pier (an inset set since
   wins). A Look of yours that uses the pier gives back the side gap of
   the bar it lands on, not the one its author had (#338).
+- **Antoniadis Garden, a twentieth Look.** Studio → Themes and
+  `mandara msg look apply antoniadis-garden` bring an olive garden in
+  daylight, named after Alexandria's Antoniadis Garden: the Montaza Pier bar
+  floating clear of every edge, a giant day numeral with the month across
+  it in the serif Amiri face (Studio → Maintenance downloads it), the music
+  card, Material You controls, the slow Felucca drift motion, the Grid
+  launcher and notifications at the top centre. It is as much at home in
+  dark mode as in light (#339).
 
 ### Fixed
 
@@ -90,6 +101,11 @@ and a Look of yours that changes the bar opens again.
   or imported that changed anything on the bar (its position, its
   outline, the pier) failed to load and was left out of Studio's list.
   It loads now (#338).
+- **Desktop widgets keep the font you chose at every weight.** A font that
+  ships only a few weights (Amiri, Bangers) used for desktop widgets or the
+  lock screen no longer turns into a different font where the text is
+  heavier or lighter than those weights, such as a clock's big numerals:
+  it now uses its own nearest weight (#339).
 
 ## 0.53.1 — 2026-12-16
 

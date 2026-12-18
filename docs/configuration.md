@@ -1241,6 +1241,7 @@ vertical positions that were never recorded.
 | `library-desk` | the *Productive* bar at the bottom (tasks, notes, focus timer), minimal clock, calendar, light | Minimal |
 | `ink-rush` | a cel-shaded comic desktop: `[style.ink]` outlines, hard shadows and halftone, inked widget plates, the dock, bouncy motion, light | Expressive |
 | `zen` | one tiny auto-hiding pill, hot corners (launcher, notifications, overview, session), word clock | Minimal |
+| `antoniadis-garden` | an olive garden: the *Montaza Pier* style floating clear of every edge, a day-numeral clock in the serif Amiri face, now-playing card, drifting motion, the Grid launcher, notifications top centre, light | Material You |
 
 The looks that name another app's desktop carry no logos, fonts or
 artwork of theirs: they are arrangements of Mandara's own bar styles,
