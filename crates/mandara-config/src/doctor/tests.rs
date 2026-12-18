@@ -167,6 +167,9 @@ const MANGO: &[(&str, &[Expect])] = &[
             Some("blur_optimizedx"),
         )],
     ),
+    // Every overview option Mandara writes (issue #324): MangoWM accepts
+    // them all, so the drop-in carries no diagnostic.
+    ("overview/config", &[]),
 ];
 
 const NIRI: &[(&str, &[Expect])] = &[

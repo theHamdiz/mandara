@@ -3111,6 +3111,7 @@ Gap between sidebar cards
 Gap between the buttons
 Gap between the cells of the task light
 Gap between the dock and the screen edge
+Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)
 Gap between workspace preview cards (MangoWM 0.19+; unset keeps MangoWM's value)
 Gap to the bar
 Gap to windows
@@ -5745,6 +5746,8 @@ Overlay
 Override
 Override the unit for wind
 Overview
+Overview card gap
+Overview edge gap
 Ovid
 Own systemd scope per app
 Owned by another user
@@ -7554,6 +7557,7 @@ Space above and below each item's content
 Space between a floating bar and its panels
 Space between a panel's edge and its content (unset: none for the edge frame, a little for floating styles)
 Space between a separate side bar and the screen edge, and around the groups at its ends
+Space between the classic overview's cards and the screen edges (unset keeps MangoWM's value)
 Space between the items and the bar's long edges; larger turns items into tiles on the bar
 Space between the left bar's items and its long edges (unset: Item size)
 Space between the right bar's items and its long edges (unset: Item size)
