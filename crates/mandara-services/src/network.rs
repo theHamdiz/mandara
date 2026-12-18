@@ -39,6 +39,9 @@ const DEVICE_TYPE_WIFI: u32 = 2;
 /// `NM80211ApFlags`: the AP requires privacy (WEP or better).
 #[cfg(not(target_os = "freebsd"))]
 const AP_FLAG_PRIVACY: u32 = 0x1;
+/// `NM80211ApSecurityFlags`: the AP takes a WPA/WPA2 pre-shared key.
+#[cfg(not(target_os = "freebsd"))]
+const AP_SEC_KEY_MGMT_PSK: u32 = 0x100;
 /// `NMState` bounds: CONNECTING (40) up to, not including, CONNECTED_LOCAL (50);
 /// CONNECTED_GLOBAL is 70.
 #[cfg(not(target_os = "freebsd"))]
@@ -206,20 +209,84 @@ async fn wifi_device(conn: &Connection) -> Result<Option<OwnedObjectPath>> {
     Ok(devices(conn).await?.into_iter().find(|(_, k)| *k == DEVICE_TYPE_WIFI).map(|(p, _)| p))
 }
 
-/// One access point, read with a single `GetAll` round trip.
+/// One access point, read with a single `GetAll` round trip, and whether it
+/// takes a WPA pre-shared key.
 #[cfg(not(target_os = "freebsd"))]
-async fn read_ap(conn: &Connection, path: &str) -> Result<AccessPoint> {
+async fn read_ap(conn: &Connection, path: &str) -> Result<(AccessPoint, bool)> {
     let props = proxy(conn, NM, path, PROPERTIES_IFACE).await?;
     let all: HashMap<String, zbus::zvariant::OwnedValue> = props.call("GetAll", &(AP_IFACE,)).await?;
     let get_u32 = |key: &str| all.get(key).and_then(|v| u32::try_from(v).ok()).unwrap_or(0);
     let ssid: Vec<u8> = all.get("Ssid").and_then(|v| v.try_clone().ok()).and_then(|v| Vec::<u8>::try_from(v).ok()).unwrap_or_default();
-    Ok(AccessPoint {
+    let ap = AccessPoint {
         ssid: ssid_from_bytes(&ssid),
         strength: all.get("Strength").and_then(|v| u8::try_from(v).ok()).unwrap_or(0),
         secured: get_u32("Flags") & AP_FLAG_PRIVACY != 0 || get_u32("WpaFlags") != 0 || get_u32("RsnFlags") != 0,
         active: false,
         frequency_mhz: get_u32("Frequency"),
-    })
+    };
+    Ok((ap, (get_u32("WpaFlags") | get_u32("RsnFlags")) & AP_SEC_KEY_MGMT_PSK != 0))
+}
+
+/// A visible access point of the network being joined.
+#[cfg(not(target_os = "freebsd"))]
+#[derive(Clone, Debug, PartialEq)]
+struct Candidate<P> {
+    path: P,
+    strength: u8,
+    secured: bool,
+    /// Takes a WPA/WPA2 pre-shared key (`wpa-psk`).
+    psk: bool,
+}
+
+/// Every visible access point broadcasting `ssid`.
+#[cfg(not(target_os = "freebsd"))]
+async fn candidates(conn: &Connection, dev: &OwnedObjectPath, ssid: &str) -> Vec<Candidate<OwnedObjectPath>> {
+    let Ok(wifi) = proxy(conn, NM, dev.as_str(), "org.freedesktop.NetworkManager.Device.Wireless").await else { return Vec::new() };
+    let paths: Vec<OwnedObjectPath> = wifi.call("GetAllAccessPoints", &()).await.unwrap_or_default();
+    let mut found = Vec::new();
+    for path in paths {
+        if let Ok((ap, psk)) = read_ap(conn, path.as_str()).await
+            && ap.ssid == ssid
+        {
+            found.push(Candidate { path, strength: ap.strength, secured: ap.secured, psk });
+        }
+    }
+    found
+}
+
+/// The access point a new profile joins. With a password Mandara writes
+/// `wpa-psk`, so only access points taking a pre-shared key qualify (none:
+/// NetworkManager picks). Without one, secured access points win over open
+/// ones sharing the name (an open twin of a secured network is how traffic
+/// gets intercepted), then the strongest.
+#[cfg(not(target_os = "freebsd"))]
+fn pick_ap<P>(aps: Vec<Candidate<P>>, with_psk: bool) -> Option<Candidate<P>> {
+    let any_secured = aps.iter().any(|a| a.secured);
+    aps.into_iter().filter(|a| if with_psk { a.psk } else { a.secured == any_secured }).max_by_key(|a| a.strength)
+}
+
+/// The saved profile to activate, of those for the network (`true`:
+/// secured). A secured one always goes to NetworkManager, whatever the scan
+/// shows: it joins only an access point with that security, so an open twin
+/// can't downgrade it, and a hidden or unscanned real one still gets its
+/// chance. An open one only when nothing for this name is saved as secured
+/// nor in range as secured: a profile without security can't join a
+/// secured network (NetworkManager fails it before asking for a password;
+/// earlier versions saved such profiles), and never joins an open twin of a
+/// secured network.
+#[cfg(not(target_os = "freebsd"))]
+fn saved_profile<P, A>(profiles: Vec<(P, bool)>, aps: &[Candidate<A>]) -> Option<P> {
+    let open_ok = !aps.iter().any(|a| a.secured);
+    let mut pick = None;
+    for (path, secured) in profiles {
+        if secured {
+            return Some(path);
+        }
+        if open_ok && pick.is_none() {
+            pick = Some(path);
+        }
+    }
+    pick
 }
 
 /// What a machine with no primary connection shows: connecting only while a
@@ -277,7 +344,7 @@ async fn read_state(conn: &Connection) -> Result<NetworkState> {
         let aps: Vec<OwnedObjectPath> = wifi.call("GetAllAccessPoints", &()).await.unwrap_or_default();
         let mut by_ssid: HashMap<String, AccessPoint> = HashMap::new();
         for path in aps {
-            let Ok(mut ap) = read_ap(conn, path.as_str()).await else { continue };
+            let Ok((mut ap, _)) = read_ap(conn, path.as_str()).await else { continue };
             if ap.ssid.is_empty() {
                 continue;
             }
@@ -320,24 +387,35 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
         }
         NetworkCommand::Connect { ssid, password } => {
             let dev = wifi_device(conn).await?.ok_or_else(|| anyhow::anyhow!(mandara_i18n::t("No Wi-Fi device")))?;
-            // Reuse a saved profile for this SSID if one exists.
+            let aps = candidates(conn, &dev, &ssid).await;
+            // Reuse a saved profile for this SSID if one fits the network.
             let settings = proxy(conn, NM, "/org/freedesktop/NetworkManager/Settings", "org.freedesktop.NetworkManager.Settings").await?;
             let saved: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
+            let mut profiles = Vec::new();
             for path in saved {
-                let c = proxy(conn, NM, path.as_str(), "org.freedesktop.NetworkManager.Settings.Connection").await?;
-                let cfg: HashMap<String, HashMap<String, zbus::zvariant::OwnedValue>> = c.call("GetSettings", &()).await?;
+                // A profile restricted to another account (or gone since the
+                // listing) can't be read: it isn't this user's, so skip it.
+                let Ok(c) = proxy(conn, NM, path.as_str(), "org.freedesktop.NetworkManager.Settings.Connection").await else { continue };
+                let Ok(cfg) = c.call::<_, _, HashMap<String, HashMap<String, zbus::zvariant::OwnedValue>>>("GetSettings", &()).await else { continue };
                 let matches = cfg
                     .get("802-11-wireless")
                     .and_then(|w| w.get("ssid"))
                     .and_then(|v| Vec::<u8>::try_from(v.try_clone().ok()?).ok())
                     .is_some_and(|bytes| ssid_from_bytes(&bytes) == ssid);
-                if matches && password.is_none() {
-                    let root = OwnedObjectPath::try_from("/")?;
-                    let _: OwnedObjectPath = nm.call("ActivateConnection", &(path, dev.clone(), root)).await?;
-                    return Ok(format!("activating saved profile for {ssid}"));
+                if matches {
+                    profiles.push((path, cfg.contains_key("802-11-wireless-security")));
                 }
             }
-            // New connection: NetworkManager fills in the rest from the AP.
+            if password.is_none()
+                && let Some(path) = saved_profile(profiles, &aps)
+            {
+                let root = OwnedObjectPath::try_from("/")?;
+                let _: OwnedObjectPath = nm.call("ActivateConnection", &(path, dev.clone(), root)).await?;
+                return Ok(format!("activating saved profile for {ssid}"));
+            }
+            // New connection: NetworkManager fills in the rest (the security
+            // type, then asks a secret agent for the password) from the access
+            // point. Without one it can only guess a hidden open network.
             let mut wireless: HashMap<&str, Value<'_>> = HashMap::new();
             wireless.insert("ssid", Value::from(ssid.as_bytes().to_vec()));
             let mut conn_settings: HashMap<&str, HashMap<&str, Value<'_>>> = HashMap::new();
@@ -348,8 +426,11 @@ async fn execute(conn: &Connection, command: NetworkCommand) -> Result<String> {
                 sec.insert("psk", Value::from(psk.as_str()));
                 conn_settings.insert("802-11-wireless-security", sec);
             }
-            let root = OwnedObjectPath::try_from("/")?;
-            let _: (OwnedObjectPath, OwnedObjectPath) = nm.call("AddAndActivateConnection", &(conn_settings, dev, root)).await?;
+            let specific = match pick_ap(aps, password.is_some()) {
+                Some(ap) => ap.path,
+                None => OwnedObjectPath::try_from("/")?,
+            };
+            let _: (OwnedObjectPath, OwnedObjectPath) = nm.call("AddAndActivateConnection", &(conn_settings, dev, specific)).await?;
             Ok(format!("connecting to {ssid}"))
         }
     }
@@ -370,6 +451,47 @@ mod tests {
         assert_eq!(strength_tier(5), 0);
         assert_eq!(strength_tier(65), 3);
         assert_eq!(strength_tier(100), 4);
+    }
+
+    fn ap(path: &'static str, strength: u8, secured: bool, psk: bool) -> Candidate<&'static str> {
+        Candidate { path, strength, secured, psk }
+    }
+
+    /// A saved open profile (what joining a secured network without its
+    /// access point left behind) is not reused for a secured network, and
+    /// never wins over a profile saved as secured.
+    #[test]
+    fn saved_profiles_never_downgrade_a_secured_network() {
+        let wpa = [ap("a", 60, true, true)];
+        let open = [ap("b", 90, false, false)];
+        let both = [wpa[0].clone(), open[0].clone()];
+        let none: [Candidate<&str>; 0] = [];
+        // Open twin in range, secured and open profiles saved, either order.
+        assert_eq!(saved_profile(vec![("open", false), ("wpa", true)], &open), Some("wpa"));
+        assert_eq!(saved_profile(vec![("wpa", true), ("open", false)], &open), Some("wpa"));
+        // A secured profile goes to NetworkManager whatever the scan shows.
+        for aps in [&wpa[..], &open, &both, &none] {
+            assert_eq!(saved_profile(vec![("wpa", true)], aps), Some("wpa"));
+        }
+        assert_eq!(saved_profile(vec![("open", false)], &wpa), None, "open profile, WPA network");
+        assert_eq!(saved_profile(vec![("open", false)], &both), None, "open profile, secured one in range");
+        assert_eq!(saved_profile(vec![("open", false)], &open), Some("open"));
+        assert_eq!(saved_profile(vec![("open", false)], &none), Some("open"), "network out of sight");
+        assert_eq!(saved_profile(Vec::<(&str, bool)>::new(), &wpa), None);
+    }
+
+    #[test]
+    fn new_networks_join_a_compatible_access_point() {
+        // An open twin, even stronger, never wins over a secured network.
+        let twin = vec![ap("wpa", 60, true, true), ap("open", 90, false, false), ap("wpa2", 70, true, true)];
+        assert_eq!(pick_ap(twin, false).map(|a| a.path), Some("wpa2"));
+        // A typed password is a WPA pre-shared key: an SAE-only access
+        // point can't take it, however strong.
+        let mixed = vec![ap("psk", 50, true, true), ap("sae", 90, true, false)];
+        assert_eq!(pick_ap(mixed, true).map(|a| a.path), Some("psk"));
+        assert_eq!(pick_ap(vec![ap("sae", 90, true, false)], true), None, "none fits: NetworkManager decides");
+        assert_eq!(pick_ap(vec![ap("o1", 30, false, false), ap("o2", 80, false, false)], false).map(|a| a.path), Some("o2"));
+        assert_eq!(pick_ap(Vec::<Candidate<&str>>::new(), false), None);
     }
 
     #[test]

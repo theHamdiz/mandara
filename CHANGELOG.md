@@ -13,7 +13,8 @@ could not take; a burst of notifications always ends on the newest one;
 searching in the launcher takes less work; Mandara wakes the processor less
 often while idle; the desktop shows up sooner after you log in; the media
 controls keep up when a player freezes; setup works with more Hyprland
-configs; and plugins open their settings where you click them.
+configs; plugins open their settings where you click them; and clicking a
+secured Wi-Fi network in the network panel asks for its password again.
 
 ### New
 
@@ -64,6 +65,12 @@ configs; and plugins open their settings where you click them.
   with `require("./config.d/binds")` are found as Hyprland finds them, with
   or without `.lua` or as a folder's `init.lua`, shortcuts included. One
   that can't be found is skipped with a warning instead of stopping setup.
+- **Secured Wi-Fi networks ask for their password.** Clicking a network
+  you hadn't joined before saved it as a hidden open network, which then
+  failed at once without asking for a password, on every click. Mandara
+  now joins through one of the network's access points, so the password
+  dialog opens, and passes over such broken saved networks. A network you
+  saved as secured is never joined through an open one of the same name.
 
 ### Under the hood
 
