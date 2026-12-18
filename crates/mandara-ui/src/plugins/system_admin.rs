@@ -99,8 +99,10 @@ pub fn init(cx: &mut App) {
     init_autostart(cx);
 }
 
-/// Reconcile BlueZ after sleep, then apply the user's reconnect preference.
+/// Reconcile BlueZ after sleep, then apply the user's reconnect preference;
+/// the equalizer checks its devices again.
 pub fn after_resume(cx: &mut App) {
+    super::equalizer::after_resume(cx);
     if let Some(s) = hub(cx).read(cx).bluetooth_service.clone() {
         s.send(BluetoothCommand::Refresh);
         if config(cx).read(cx).get().bluetooth.auto_connect {

@@ -272,6 +272,10 @@ mandara msg osd volume                # osd show <title> [--icon x] [--level 0-1
 mandara msg sounds preview screenshot # play <event>, status, themes, enable on|off
 mandara msg audio output next         # audio devices, volume up|down|set, mute, mic mute, streams, stream volume
 mandara msg audio mute-all toggle     # on|off|toggle|status: every output and app; off restores your own mutes
+mandara msg equalizer on              # on|off|toggle|status (opt-in plugin: plugins enable equalizer)
+mandara msg equalizer preset night    # presets (list with gains), band <1-10> <dB>, preamp auto|<dB>, device own|shared
+mandara msg equalizer save Desk       # save the curve you hear; rename <name> --to <new>, delete <name>
+mandara msg equalizer export Desk     # to Downloads, or --to <folder|file>; import <file.equalizer.toml>
 mandara msg privacy status            # who uses the microphone, camera or screen
 mandara msg tray menu "Input Method"  # tray status|activate|secondary|scroll
 mandara msg soundscapes preset corniche-night   # play|pause|toggle|status, volume <layer|master> <0-100>, sleep <min|off>

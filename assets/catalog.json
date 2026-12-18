@@ -872,5 +872,13 @@
     "motif": "frame",
     "angle": 5,
     "panel": null
+  },
+  {
+    "id": "equalizer",
+    "name": "Equalizer",
+    "palette": "twilight",
+    "motif": "bars",
+    "angle": -5,
+    "panel": null
   }
 ]

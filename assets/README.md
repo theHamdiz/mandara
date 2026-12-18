@@ -29,7 +29,7 @@ clean. Pass `--check` in CI when a browser is available to catch stale exports.
 
 ## Plugins
 
-The 100 artwork entries below cover 99 of Mandara’s 100 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
+The 101 artwork entries below cover 100 of Mandara’s 101 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
 
 | Preview | Files | Notes |
 | --- | --- | --- |
@@ -133,6 +133,7 @@ The 100 artwork entries below cover 99 of Mandara’s 100 built-in plugins and t
 | <img src="plugins/app-templates/icon.png" width="40" alt="App templates icon"> <img src="plugins/app-templates/cover.png" width="128" alt="App templates cover"> | **App templates** · [SVG](plugins/app-templates/icon.svg) · [256 PNG](plugins/app-templates/icon.png) · [Cover](plugins/app-templates/cover.png) | Corniche · illustration |
 | <img src="plugins/date-time/icon.png" width="40" alt="Date, time & location icon"> <img src="plugins/date-time/cover.png" width="128" alt="Date, time & location cover"> | **Date, time & location** · [SVG](plugins/date-time/icon.svg) · [256 PNG](plugins/date-time/icon.png) · [Cover](plugins/date-time/cover.png) | Twilight · illustration |
 | <img src="plugins/shortcuts/icon.png" width="40" alt="Keyboard shortcuts icon"> <img src="plugins/shortcuts/cover.png" width="128" alt="Keyboard shortcuts cover"> | **Keyboard shortcuts** · [SVG](plugins/shortcuts/icon.svg) · [256 PNG](plugins/shortcuts/icon.png) · [Cover](plugins/shortcuts/cover.png) | Obsidian · illustration |
+| <img src="plugins/equalizer/icon.png" width="40" alt="Equalizer icon"> <img src="plugins/equalizer/cover.png" width="128" alt="Equalizer cover"> | **Equalizer** · [SVG](plugins/equalizer/icon.svg) · [256 PNG](plugins/equalizer/icon.png) · [Cover](plugins/equalizer/cover.png) | Twilight · sliders and bars · placeholder |
 
 ## Launcher alternatives
 

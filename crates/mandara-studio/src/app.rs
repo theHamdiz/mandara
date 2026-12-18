@@ -77,6 +77,7 @@ mod diagnostics_page;
 mod display_control;
 mod displays_page;
 mod dock_page;
+mod equalizer_card;
 mod form;
 mod frame_meter;
 pub(crate) mod grid;
@@ -489,6 +490,9 @@ impl StudioView {
             self.motion_preview = None;
             if section == Section::Maintenance {
                 self.maint.invalidate();
+            }
+            if section == Section::Audio {
+                equalizer_card::visited(cx);
             }
             self.content_scroll
                 .set_offset(gpui::point(px(0.0), px(0.0)));

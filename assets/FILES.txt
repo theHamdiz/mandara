@@ -163,6 +163,9 @@ assets/plugins/dock/icon.svg
 assets/plugins/drives/cover.png
 assets/plugins/drives/icon.png
 assets/plugins/drives/icon.svg
+assets/plugins/equalizer/cover.png
+assets/plugins/equalizer/icon.png
+assets/plugins/equalizer/icon.svg
 assets/plugins/feeds/cover.png
 assets/plugins/feeds/icon.png
 assets/plugins/feeds/icon.svg

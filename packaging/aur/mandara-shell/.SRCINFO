@@ -19,6 +19,7 @@ pkgbase = mandara-shell
 	depends = wayland
 	optdepends = xdg-desktop-portal: open links and follow the system appearance
 	optdepends = pipewire-pulse: sound controls, per-app volume and the visualizer
+	optdepends = pipewire-audio: the equalizer plugin (filter-chain)
 	optdepends = noto-fonts: Arabic and fallback glyphs
 	optdepends = inter-font: the default interface font
 	optdepends = greetd: Mandara Login as your login manager
