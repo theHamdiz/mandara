@@ -131,21 +131,23 @@ pub(super) fn update_warnings(r: &ApplyReport) -> Vec<String> {
     r.incomplete.iter().cloned().chain(companion_failures(r)).collect()
 }
 
-/// One line per companion that stayed on its previous version while the
-/// shell updated, or that a feature in use needed and couldn't be added,
-/// with how to repair it on the new release on its own Studio page, or
-/// that is in place but isn't surely on disk yet (translated). The shell update itself stands; the CLI prints the same.
+/// One line per companion this update couldn't update, or that a feature
+/// in use needed and couldn't be added, with how to repair it on its own
+/// Studio page or with the command that installs it beside the shell that
+/// was updated (what is there now isn't claimed: another update may have
+/// changed it meanwhile), or that is in place but isn't surely on disk yet
+/// (translated). The shell update itself stands; the CLI prints the same.
 pub(super) fn companion_failures(r: &ApplyReport) -> Vec<String> {
     r.companions
         .iter()
         .filter_map(|c| {
             let Some(error) = c.error.as_deref() else { return c.incomplete.clone() };
             let page = companions::find(c.id).map_or(c.title, companions::studio_page);
-            let args: &[(&str, &dyn std::fmt::Display)] = &[("title", &tr(c.title)), ("error", &error), ("page", &tr(page)), ("id", &c.id)];
+            let args: &[(&str, &dyn std::fmt::Display)] = &[("title", &tr(c.title)), ("error", &error), ("page", &tr(page)), ("command", &c.command)];
             Some(if c.added {
-                tf("The {title} couldn't be added with this update ({error}). Reopen Studio and install it in Studio → {page}, or run `mandara companion install {id}`.", args)
+                tf("The {title} couldn't be added with this update ({error}). Reopen Studio and install it in Studio → {page}, or run `{command}`.", args)
             } else {
-                tf("The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again in Studio → {page}, or run `mandara companion install {id}`.", args)
+                tf("This update couldn't update the {title} ({error}). Reopen Studio and install it again in Studio → {page}, or run `{command}`.", args)
             })
         })
         .collect()
@@ -624,7 +626,8 @@ mod tests {
     #[test]
     fn companion_failures_are_shown_apart_from_the_shell_update() {
         use mandara_services::self_update::companions::{AGENT, BOOT_LOOK, CompanionUpdate, WALLGEN};
-        let update = |c: &companions::Companion, added: bool| CompanionUpdate { id: c.id, title: c.title, added, error: None, incomplete: None };
+        let shell = std::path::Path::new("/opt/my demo/bin/mandara");
+        let update = |c: &companions::Companion, added: bool| CompanionUpdate { id: c.id, title: c.title, added, error: None, incomplete: None, command: mandara_version::companions::install_command(shell, c.id) };
         let mut report = ApplyReport { method: Method::Full, version: "0.54.0".into(), downloaded: 1, full_size: 1, fallback: None, dry_run: false, companions: vec![update(&AGENT, false), update(&WALLGEN, false), update(&BOOT_LOOK, true)], incomplete: None };
         assert!(companion_failures(&report).is_empty());
         // In place but not surely on disk: said as it is.
@@ -635,11 +638,13 @@ mod tests {
             c.error = Some("network error".into());
         }
         let lines = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || companion_failures(&report));
-        // Each one sends you to its own page.
+        // Each one sends you to its own page, with the command for the
+        // shell that was updated; nothing claimed about what is installed
+        // now.
         assert!(matches!(lines.as_slice(), [agent, wallgen, boot]
-            if agent.contains("AI Shell Agent") && agent.contains("Studio → AI Shell Agent") && agent.contains("network error") && agent.contains("mandara companion install agent")
-            && wallgen.contains("Studio → Wallpaper → Generator") && wallgen.contains("mandara companion install wallgen") && !wallgen.contains("AI Shell Agent")
-            && boot.contains("couldn't be added") && boot.contains("Studio → Themes → Boot") && boot.contains("mandara companion install boot-look")), "{lines:?}");
+            if agent.contains("AI Shell Agent") && agent.contains("Studio → AI Shell Agent") && agent.contains("network error") && agent.contains("`'/opt/my demo/bin/mandara' companion install agent`") && !agent.contains("previous version")
+            && wallgen.contains("Studio → Wallpaper → Generator") && wallgen.contains("`'/opt/my demo/bin/mandara' companion install wallgen`") && !wallgen.contains("AI Shell Agent")
+            && boot.contains("couldn't be added") && boot.contains("Studio → Themes → Boot") && boot.contains("`'/opt/my demo/bin/mandara' companion install boot-look`")), "{lines:?}");
         assert!(mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || describe(&report)).starts_with("Updated to 0.54.0"));
         // An update not surely on disk says so first, then the companions.
         report.incomplete = Some("the update isn't complete".into());

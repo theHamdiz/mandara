@@ -205,7 +205,9 @@ pub fn main(args: UpdateArgs) -> Result<()> {
                     eprintln!("{incomplete}");
                 }
                 // Companions beside the shell follow it to the same version;
-                // one that couldn't keeps its previous copy.
+                // for one this update couldn't update, the command that
+                // installs it beside this very shell (what is there now
+                // isn't claimed: another update may have changed it).
                 for c in &report.companions {
                     let title = mandara_i18n::tr(c.title);
                     match (&c.error, c.added) {
@@ -220,8 +222,8 @@ pub fn main(args: UpdateArgs) -> Result<()> {
                                 eprintln!("{incomplete}");
                             }
                         }
-                        (Some(e), false) => eprintln!("{}", mandara_i18n::tf("Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`", &[("title", &title), ("error", e), ("id", &c.id)])),
-                        (Some(e), true) => eprintln!("{}", mandara_i18n::tf("Warning: the {title}, which a feature you use needs, couldn't be added ({error}); run `mandara companion install {id}`", &[("title", &title), ("error", e), ("id", &c.id)])),
+                        (Some(e), false) => eprintln!("{}", mandara_i18n::tf("Warning: this update couldn't update the {title} ({error}); run `{command}`", &[("title", &title), ("error", e), ("command", &c.command)])),
+                        (Some(e), true) => eprintln!("{}", mandara_i18n::tf("Warning: the {title}, which a feature you use needs, couldn't be added ({error}); run `{command}`", &[("title", &title), ("error", e), ("command", &c.command)])),
                     }
                 }
                 // The new version's language packs, so it starts translated

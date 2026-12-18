@@ -488,7 +488,7 @@ fn self_update_and_plugin_updates_end_to_end() {
     let notes = install::rollback(&exe).unwrap();
     assert_eq!(std::fs::read(&exe).unwrap(), old_bin);
     assert_eq!(std::fs::read(&agent_path).unwrap(), new_agent);
-    assert!(matches!(notes.as_slice(), [n] if n.contains("mandara companion install agent")), "{notes:?}");
+    assert!(matches!(notes.as_slice(), [n] if n.contains(&mandara_version::companions::install_command(&exe, agent.id))), "{notes:?}");
     std::fs::write(&agent_path, &old_agent).unwrap();
     // A dry run never touches the companion.
     let plan = su::apply(&info, &exe, ApplyOptions { dry_run: true, full_only: true, ..Default::default() }, &|_| {}).unwrap();
@@ -501,6 +501,8 @@ fn self_update_and_plugin_updates_end_to_end() {
     let report = su::apply(&info, &exe, ApplyOptions { full_only: true, ..Default::default() }, &|_| {}).unwrap();
     assert_eq!(report.method, Method::Full);
     assert!(matches!(report.companions.as_slice(), [c] if c.id == agent.id && c.error.is_some()));
+    // Its repair command names this very shell, whatever comes first on PATH.
+    assert_eq!(report.companions[0].command, mandara_version::companions::install_command(&exe, agent.id));
     assert_eq!(std::fs::read(&exe).unwrap(), new_bin);
     assert_eq!(std::fs::read(&agent_path).unwrap(), old_agent);
     assert!(!install::backup_path(&agent_path).exists());

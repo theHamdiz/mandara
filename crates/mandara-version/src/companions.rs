@@ -359,6 +359,29 @@ pub fn remove_companion(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The subcommand of the shell that installs, lists and removes
+/// companions (`mandara companion …`).
+pub const COMPANION_SUBCOMMAND: &str = "companion";
+
+/// `s` as one POSIX shell word, so a path with spaces (or quotes) pasted
+/// into a terminal stays one argument: single-quoted when it needs any
+/// quoting.
+pub fn shell_word(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+=:,@%".contains(c)) {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+}
+
+/// The command that installs the companion `id` beside the shell at
+/// `shell_exe`: that very executable, as one shell word. A bare `mandara`
+/// would reach whichever Mandara comes first on `PATH`, and companions are
+/// installed beside the shell that runs the command.
+pub fn install_command(shell_exe: &Path, id: &str) -> String {
+    format!("{} {COMPANION_SUBCOMMAND} install {id}", shell_word(&shell_exe.to_string_lossy()))
+}
+
 /// A path's bytes as lowercase hex, so every path (newlines and all) fits
 /// on one line of a record ([`decode_path`] reads it back).
 pub fn encode_path(path: &Path) -> String {
@@ -402,6 +425,16 @@ fn json_string(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The repair command names the very shell it is for, quoted only
+    /// when it has to be, so pasting it never reaches another install.
+    #[test]
+    fn install_commands_name_the_shell_as_one_word() {
+        assert_eq!(install_command(Path::new("/opt/demo/bin/mandara"), "agent"), "/opt/demo/bin/mandara companion install agent");
+        assert_eq!(install_command(Path::new("/home/a b/bin/mandara"), "agent"), "'/home/a b/bin/mandara' companion install agent");
+        assert_eq!(install_command(Path::new("/it's/mandara"), "agent"), "'/it'\\''s/mandara' companion install agent");
+        assert_eq!(shell_word(""), "''");
+    }
 
     #[test]
     fn companions_are_unique_and_named_after_the_shell() {
