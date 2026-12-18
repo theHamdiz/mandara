@@ -5,7 +5,7 @@
 //! (ring meters, battery) that encode live values.
 
 use std::borrow::Cow;
-use std::f32::consts::{FRAC_PI_2, TAU};
+use std::f32::consts::TAU;
 
 use gpui::{
     AssetSource, Bounds, IntoElement, ParentElement as _, PathBuilder, Pixels, SharedString, Styled, Window, canvas, div,
@@ -118,6 +118,8 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "lock-open" => r#"<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.8"/><path d="M8 10.5V7a4 4 0 0 1 7.7-1.5"/>"#.into(),
         "camera" => r#"<path d="M3.5 8.5a2 2 0 0 1 2-2h2.2l1.6-2.5h5.4l1.6 2.5h2.2a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/>"#.into(),
         "globe" => r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>"#.into(),
+        // Three upright faders at different levels (the equalizer).
+        "equalizer" => r#"<path d="M6 4v9M6 16v4M12 4v2.5M12 9.5V20M18 4v6M18 13v7"/><rect x="4" y="13" width="4" height="3" rx="1.2"/><rect x="10" y="6.5" width="4" height="3" rx="1.2"/><rect x="16" y="10" width="4" height="3" rx="1.2"/>"#.into(),
         "sliders" => r#"<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>"#.into(),
         "crosshair" => r#"<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>"#.into(),
         "text-scan" => r#"<path d="M3 8V5.5A2.5 2.5 0 0 1 5.5 3H8M16 3h2.5A2.5 2.5 0 0 1 21 5.5V8M21 16v2.5a2.5 2.5 0 0 1-2.5 2.5H16M8 21H5.5A2.5 2.5 0 0 1 3 18.5V16"/><path d="M8 8.5h8M12 8.5v7.5"/>"#.into(),
@@ -254,7 +256,7 @@ pub const ICON_NAMES: &[&str] = &[
     "calendar", "grid", "search", "bell", "coffee", "window", "sidebar", "headphones", "check", "chevron-right", "chevron-left",
     "chevron-down", "chevron-up", "refresh", "translate", "camera", "clipboard", "crop", "monitor", "trash", "timer", "pin", "pin-off", "close", "plus", "note", "quote",
     "list-check", "circle", "skip", "cloud", "cloud-sun", "cloud-moon", "rain", "snow", "fog", "bolt", "droplet", "wind",
-    "sunset", "thermometer", "image", "minus", "maximize", "arrow", "undo", "pointer", "keyboard", "text-scan", "crosshair", "sliders", "globe",
+    "sunset", "thermometer", "image", "minus", "maximize", "arrow", "undo", "pointer", "keyboard", "text-scan", "crosshair", "sliders", "equalizer", "globe",
     "eject", "usb", "box", "package", "gauge", "leaf", "download", "server", "terminal", "battery", "plug", "external", "github", "discord", "rss", "folder",
     "stop", "heart", "alert", "zap",
     "eyedropper", "waves", "arrow-down", "arrow-up", "shield", "copy", "clock", "flame",
@@ -306,35 +308,58 @@ pub fn ring(value: f32, diameter: f32, stroke: f32, color: Color, track: Color) 
 }
 
 /// [`ring`] in `design`: Classic's track with the arc over it, Material's
-/// arc and track with a gap between them, Wavy's arc as a wave, or
-/// Segmented's twelve steps ([`crate::components::progress::ring_arcs`]).
+/// arc and track with a gap between them, Wavy's arc as a wave,
+/// Segmented's twelve steps, Dots' sixteen dots or Rail's fill over a
+/// hairline ring ([`paint_ring`]).
 pub fn ring_as(design: crate::components::ProgressDesign, value: f32, diameter: f32, stroke: f32, color: Color, track: Color) -> impl IntoElement {
-    use crate::components::progress::{ArcKind, ring_arcs};
-    let value = value.clamp(0.0, 1.0);
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            if design == crate::components::ProgressDesign::Classic {
-                stroke_arc(window, bounds, stroke, 0.0, TAU, track);
-                if value > 0.005 {
-                    stroke_arc(window, bounds, stroke, -FRAC_PI_2, TAU * value, color);
-                }
-                return;
-            }
-            // The wave swings inside the stroke band: a thinner line.
-            let thin = stroke * WAVE_STROKE_SHARE;
-            for arc in ring_arcs(design, value) {
-                match arc.kind {
-                    ArcKind::Track => stroke_arc(window, bounds, stroke, arc.from, arc.sweep, track),
-                    ArcKind::Fill => stroke_arc(window, bounds, stroke, arc.from, arc.sweep, color),
-                    ArcKind::Wave => stroke_wave(window, bounds, stroke, thin, arc.from, arc.sweep, color),
-                }
-            }
-        },
-    )
-    .size(px(diameter))
-    .flex_none()
+    canvas(|_, _, _| {}, move |bounds, _, window, _| paint_ring(window, bounds, design, value, stroke, color, track))
+        .size(px(diameter))
+        .flex_none()
 }
+
+/// Paints a progress ring in `design` at `value` into `bounds`: a `stroke`
+/// thick band, the value in `color` over the `track` colour. Every ring in
+/// the shell paints through here, so each design draws the same wherever
+/// it appears ([`crate::components::progress::ring_marks`]).
+pub(crate) fn paint_ring(window: &mut Window, bounds: Bounds<Pixels>, design: crate::components::ProgressDesign, value: f32, stroke: f32, color: Color, track: Color) {
+    use crate::components::progress::{ArcKind, RING_DOTS, RingMark, rail_ink, ring_marks};
+    let size = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+    let r = (size - stroke) / 2.0;
+    let c = (f32::from(bounds.origin.x) + size / 2.0, f32::from(bounds.origin.y) + size / 2.0);
+    // The wave swings inside the stroke band: a thinner line.
+    let thin = stroke * WAVE_STROKE_SHARE;
+    // A dot is as wide as the stroke, never so wide that neighbours touch
+    // on a small ring.
+    let d = stroke.min(TAU * r / RING_DOTS as f32 * RING_DOT_ROOM);
+    for mark in ring_marks(design, value) {
+        match mark {
+            RingMark::Arc(arc) => match arc.kind {
+                ArcKind::Track => stroke_arc(window, bounds, stroke, arc.from, arc.sweep, track),
+                ArcKind::Fill => stroke_arc(window, bounds, stroke, arc.from, arc.sweep, color),
+                ArcKind::Wave => stroke_wave(window, bounds, stroke, thin, arc.from, arc.sweep, color),
+                ArcKind::Hairline => hairline_ring(window, bounds, stroke, rail_ink(track)),
+            },
+            RingMark::Dot { angle, lit } => {
+                let dot = Bounds::new(point(px(c.0 + r * angle.cos() - d / 2.0), px(c.1 + r * angle.sin() - d / 2.0)), gpui::size(px(d), px(d)));
+                window.paint_subpixel_quad(gpui::fill(dot, if lit { color } else { track }.hsla()).corner_radii(px(d / 2.0)));
+            }
+        }
+    }
+}
+
+/// A whole hairline ring on the mid line of a ring whose stroke is `band`
+/// thick: one SDF quad's border, so it is round and smooth at any size.
+fn hairline_ring(window: &mut Window, bounds: Bounds<Pixels>, band: f32, color: Color) {
+    let size = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+    let width = crate::components::progress::rail(band);
+    let inset = (band - width) / 2.0;
+    let side = (size - 2.0 * inset).max(0.0);
+    let ring = Bounds::new(point(bounds.origin.x + px(inset), bounds.origin.y + px(inset)), gpui::size(px(side), px(side)));
+    window.paint_quad(gpui::quad(ring, gpui::Corners::all(px(side / 2.0)), gpui::transparent_black(), px(width), color.hsla(), gpui::BorderStyle::Solid));
+}
+
+/// The share of a ring dot's room along the ring it may fill.
+const RING_DOT_ROOM: f32 = 0.62;
 
 /// The wavy ring's line as a share of the ring's stroke.
 const WAVE_STROKE_SHARE: f32 = 0.6;

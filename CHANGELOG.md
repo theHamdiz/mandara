@@ -6,13 +6,648 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The AI Shell Agent, the wallpaper generator and Boot look become optional
+companion programs, so Mandara itself gets smaller; the wallpaper picker
+gains two layouts, Rays and Arc; Studio's Components presets double to ten,
+each with its own personality, from glossy glass to fine hairlines and soft
+sunken wells; MangoWM's overview settings in Studio now change the overview
+you open; apps that draw their own controls, such as skwir, now wear your
+colors, light or dark, and follow every change; and more of Studio's pages
+are now built-in plugins, on by default, that you can switch off in
+Studio → Plugins without losing a setting.
+Searching Files, File manager or Folders in the launcher finds skwir, in
+your language too. Every Look's slower animations now settle in about a
+third of a second.
 The resource check no longer passes on a reading it could not take.
+
+### New
+
+- **Two new wallpaper picker layouts: Rays and Arc.** Rays fans your
+  wallpapers out from a hub at the top of the screen in long wedges, the
+  focused one widest and pointing straight down, and turns the fan as you
+  move. Arc lines them up as tilted cards along a gentle curve at the
+  bottom, under a large preview, over the focused wallpaper softly blurred.
+  Both work with the keyboard, the scroll wheel and the mouse, filter as
+  you type, and keep Wallhaven, Match colors and Generate. A click picks
+  the wedge or tilted card exactly where it is drawn, End and Home glide
+  over the last few wallpapers instead of spinning past blank ones, and on
+  a small screen at the largest size Arc's cards shrink so its preview
+  keeps its room; on a very small screen Arc leaves the preview out and the
+  focused card is the one you click. The thin dark lines between rays
+  aren't part of either ray, a ray or card still loading shows its shape,
+  and Arc's preview applies the wallpaper it is showing, nothing before
+  its picture appears; its thumbnail stays until the sharper picture has
+  loaded. Without the preview, Arc's cards show their video and generated
+  badges. Long names under Arc's cards are cut short to fit, the rays at
+  the edges glide in instead of popping up, and at small sizes the fan
+  reaches all the way to its sides, as Arc's cards do on very wide
+  screens. Pick one in Studio → Wallpaper →
+  Picker → Layout. (#325)
+- **Ten component presets instead of five.** Studio → Themes → Components
+  adds Glass (glossy pills with a rim of light and a thin rail), Hairline
+  (fine lines: underlined fields, tabs, a slim switch), Soft touch (raised
+  buttons and knobs over sunken fields and cards), Playful (leaf-shaped
+  buttons, bouncy toggles and dotted meters) and Blocks (square buttons and
+  switches, steps and crisp corners). They bring new designs you can also
+  pick one by one: Glass and Leaf buttons, Slim and Squared toggles,
+  Underline and Inset text fields, Tabs for choices, Dots and Thin rail
+  progress, and Inset cards. Each preset tile now shows its card corners
+  and style too. Classic stays the default, so nothing changes until you
+  pick one. (#326)
+- **Your colors in apps that draw their own controls.** The shell now
+  writes its palette to `desktop-colors.toml` in your session's runtime
+  folder, so apps such as skwir wear your theme, light or dark, and follow
+  every change. Text stays readable, the file disappears when Mandara
+  stops or you log out, and you can switch it off in Studio → Templates →
+  Mandara apps → Desktop colors or with
+  `mandara msg theme desktop-colors off`. For #397.
+- **A ten-band equalizer, with nothing else to install (#376).** The new
+  Equalizer plugin (opt-in, in Studio → Plugins) shapes everything you
+  hear through PipeWire itself. Pick Flat, Bass boost, Vocal, Night,
+  Treble boost, Loudness or Laptop speakers, move the bands to make your
+  own, and save, rename, import or export them as small preset files. Give
+  your headphones and your speakers their own presets, and the curve
+  follows when you switch. The bar panel shows the response curve, and an
+  automatic preamp keeps boosts from clipping. It's also in Studio → Audio
+  & Media, in the launcher, and in `mandara msg equalizer on|off|toggle|preset|status`.
+  Off, nothing runs at all.
+- **Privacy center is a plugin.** Studio → Privacy now belongs to the
+  Privacy center plugin, on by default. Its page starts with what shows
+  your privacy indicators, with the Privacy chip's switch right there and
+  a note when the chip isn't on your bar. Switched off, Mandara stops
+  watching your microphone and camera, and your screen too unless
+  Presentation mode is set to follow screen sharing (then sharing still
+  shows its notice) or you switch on Notifications' new "Watch for screen
+  sharing" (then sharing is still watched, quietly, so do not disturb
+  starts for any app that shares your screen). That switch is off until
+  you turn it on, also after an upgrade or when applying an older
+  profile. "While sharing the screen" keeps its place and value: it
+  quiets for Mandara's recorder and for any sharing that is watched. The
+  page says which of these still watches, its indicators line says
+  whether anything is watched at all, and the plugin's details list what
+  it reaches (the sound server, the process list and the screen-sharing
+  portal). When the running shell is older than Privacy center, Studio
+  says so and offers to restart it, instead of showing a switch that
+  wouldn't stop the watching there. Switching the plugin off and on again
+  quickly no longer leaves the indicators showing a device as free while
+  it's in use, or announces it as released. Screen sharing is believed
+  only from the desktop portal itself and from the app that started the
+  share, so another app can no longer fake a share to silence your
+  notifications or end a real one to show them on the shared screen, and a
+  restarted portal starts from scratch. Turning on Presentation mode's
+  screen-sharing switch during a share now announces it, so its "stopped"
+  notice has a start, and a share that starts and stops in a blink can't
+  leave do not disturb stuck on or off: when the notification service
+  can't be reached, Mandara keeps trying, waiting longer each time, until
+  it can. Shares from apps that don't name their request are seen too, and
+  a share from an app on the "Never report" list still turns on do not
+  disturb, while staying out of the indicators. A screen-sharing request
+  can no longer be pushed out by requests from another bus connection
+  (each connection has its own allowance, so a request is only turned
+  away when dozens of connections are all waiting at once), and requests
+  nobody answered
+  are forgotten after an hour even on a busy system, so they can't block a
+  new one. A share is still seen when it's granted after all, even if
+  the app tried to close its picker first and the close failed, came
+  before the portal had set the picker up, or didn't wait for an answer;
+  a picker the portal confirms closed frees its place at once. A picker an
+  app closed without waiting for an answer is the first to give up its
+  place, so it can no longer push out a picker that's still open or get a
+  new share turned away. Switching Privacy center off during a share, while
+  Notifications still watch the screen, hides the share without saying it
+  stopped, and a microphone or camera that stops being watched while in use
+  is no longer announced as released. When the notification service applies do not disturb, it uses the
+  newest sharing state the shell has seen rather than the one from when the
+  change was sent, so a share that ends just as it starts can't hide your
+  popups afterwards, or let them through during the next share. The shell
+  hears about a share a moment after it starts, and while the notification
+  service can't be reached it tries again after up to 30 seconds, so a
+  popup in that time can still show. If the camera or microphone watcher can't start,
+  its indicator clears and Mandara tries again the next time you change a
+  privacy setting. The screen-sharing settings now
+  say that they apply to shares that start while they're on and the shell
+  is running. Offline mode stays where it is and keeps its setting, so
+  switching the plugin off never takes Mandara back online. Mandara now
+  has 91 built-in plugins. A plugin you installed yourself whose id is now
+  a built-in plugin's (like `privacy-center`) still can't load, but no
+  longer goes missing without a word: Studio → Plugins → Develop →
+  Validate lists it, wherever it is installed, with the rename it needs,
+  and the shell's log says so once. (#327)
+- **Window switcher is a plugin.** Alt+Tab and Studio → Window Switcher
+  now belong to the Window switcher plugin, on by default. Switched off,
+  an open switcher closes, its saved previews are let go and Alt+Tab stays
+  bound but opens nothing (the page's offer says so), while your Alt+Tab
+  binding and switcher settings stay put for
+  when you switch it back on. Switching it off also stops any previews
+  still being copied and ignores keys the closing switcher still gets,
+  and switching it off and straight back on from Studio restarts it in
+  the shell: the old switcher closes and its previews go, without writing
+  the switch, so a plugin you switched off in the shell meanwhile stays
+  off. Backups and App permissions, switched off and straight back on,
+  carry on as they were, so a backup can't run twice, and a plugin you
+  have to switch on yourself that you switch on, off and on again quickly
+  ends up on. A restart the shell didn't take, because it was busy or away, is
+  sent again until it does. A shell older than this Studio gets the plugin
+  lists as before, and with Window switcher off, Studio → Window Switcher
+  says such a shell still opens the switcher on Alt+Tab and offers Restart
+  shell, instead of promising Alt+Tab opens nothing. That Restart shell,
+  like Privacy's, restarts only the shell it warned about: if another
+  shell took its place meanwhile, or the shell updated itself, Studio asks
+  that one instead. Screen time keeps its place on the page,
+  now in tidy grouped sections. Mandara now has 92 built-in plugins. (#328)
+- **Profiles & backups is a plugin.** Studio → Profiles & Backups now
+  belongs to the Profiles & backups plugin, on by default. Switched off,
+  Studio stops keeping your recent changes and lets go of the copies it
+  held for Undo, `profile …` commands wait for the plugin and Home says
+  so. Your saved profiles stay where they are, Reset a page stays on the
+  page (it says the page is back to its defaults, without offering an
+  Undo it couldn't give), and backing up or resetting from the terminal
+  always works. Applying a profile or importing settings can't switch the
+  plugin off, so it never costs you the Undo for that very change, and an
+  import still being read when you switch the plugin off is dropped
+  instead of replacing settings you can no longer undo, even when you
+  switch it back on before the import finishes. A dropped import takes
+  its backup with it, so your older backups stay as they were, and
+  `config import` from the terminal saves edits that haven't reached the
+  disk yet before it backs up your settings.
+  Mandara now has 93 built-in plugins. (#329)
+- **Performance is a plugin.** Studio → Performance now belongs to the
+  Performance plugin, on by default, and reads as three tidy sections:
+  the shell's live figures, Studio's own usage, and Restart or Quit.
+  Switched off, even while you're on the page, it stops measuring at once
+  and lets go of its graphs (a reading still on its way is thrown away,
+  even if you switch it straight back on, and Home's Shell status keeps
+  its last figure instead of blinking "Not running"; switched off while
+  Home shows, Home keeps its CPU trend but Performance, back on, graphs
+  nothing older than that last figure, nor a reading still on its way),
+  then offers the plugin, while Restart and Quit stay right there and
+  `diagnostics …` keeps answering for bug reports. Mandara now has 94
+  built-in plugins. (#330)
+- **Maintenance is a plugin.** Studio → Maintenance now belongs to the
+  Maintenance plugin, on by default. Switched off, opening the page no
+  longer checks your installation or measures caches, Studio lets go of
+  the last results right away, and the page offers
+  the plugin, with Back up now and Factory reset still right below it,
+  along with what the last backup or reset did (or why it failed). A
+  repair, download or removal still running finishes the step it's on,
+  then stops and says so (a Hadith library download is handed to the
+  Hadith plugin as it starts, and goes on in its panel); a step that
+  changed files still tells the plugin that uses them (a removed Qur'an
+  download leaves the Qur'an panel too).
+  A Qur'an download stopped after its text keeps the text, the Qur'an
+  panel reads it without downloading anything, and Studio offers Resume
+  for the meaning. A check already running when it goes off finishes in
+  the background and its results are dropped.
+  Switching it off and straight back on from the terminal still lets go
+  of the old results, even with unsaved changes in Studio, a switch-off
+  saved by another program meanwhile or the same plugin switched off and
+  on in Studio at that moment, while a factory reset, a restored backup
+  or a config repair leaves a running job alone. Downloaded models and your backups stay where they
+  are. Mandara now has 95 built-in plugins. (#331)
+- **Typography is a plugin.** Studio → Typography now belongs to the
+  Typography plugin, on by default. Switching it off never changes a
+  font: the shell keeps your choices and the page shows them under the
+  plugin's offer, while automatic System font sync to your other apps
+  stops, even a sync already on its way (after the group of apps it is
+  on), so it never puts back fonts you changed since (`mandara msg fonts
+  sync` still syncs them when you ask). Fonts it set in a group it never
+  reached are still put back when you turn sync off, even if it stopped
+  mid-write (in a Flatpak app's fonts too), and a restore that has
+  started finishes. Families long enough to make a Fontconfig file over
+  4 MiB get no file, and one that size an older Mandara wrote is still
+  put back, while any other that large is refused without being read. If Fontconfig needs
+  your permission, the page still offers to grant it while the plugin
+  is off. Mandara now has 96 built-in
+  plugins. (#332)
+- **Motion is a plugin.** Studio → Motion now belongs to the Motion
+  plugin, on by default, and its presets sit in a cleaner grouped layout.
+  Switching it off never changes how your desktop moves: what you chose
+  keeps applying, the preset commands stop, and the accessibility
+  switches, the dock's animations and the window animation style and
+  speed stay right on the page. A shell still running from before the
+  update keeps answering the preset commands, and the page says so,
+  with Restart shell, which restarts only that shell: one that took its
+  place meanwhile is asked again instead. Mandara now has 97 built-in
+  plugins. (#333)
+- **App templates is a plugin.** Studio → Templates now belongs to the
+  App templates plugin, on by default, with its setup switch and Apply
+  button grouped at the top of the page. Switched off, Mandara stops
+  writing your palette into other apps, which keep the colours they
+  already have: an update already waiting or under way stops before its
+  next app, never between one app's files (a template or setup command
+  already running finishes). `mandara msg theme apps disable` still undoes
+  the template you name, and only that one, by your settings as the undo
+  starts: a template you switched back on meanwhile is left applied, and
+  the command says so (its `enabled` now tells which), and setup commands
+  you switched off meanwhile don't run. If App templates comes back on
+  first, its export does the undo and the command reports how that went.
+  An undo the shell didn't get to finish, or one left waiting for setup
+  commands, is done when the shell next starts or when you allow commands
+  again. Repeating the command for a template already undone no longer
+  rewrites Mandara's records, and while 128 different templates already
+  wait to be undone, another one is refused as busy rather than queued
+  (one already waiting is still taken). With App templates off and
+  nothing ever applied, the shell starts nothing for it at all. Turning off
+  a built-in app theme (such as GTK) takes back its files once App
+  templates is on again. Clicking "Run template setup commands" itself
+  now flips it too. Screen readers hear the name of every switch on
+  the page, and of the remaining Studio switches (Network, Bluetooth,
+  Applications' autostart, the Users editor and a plugin's permission
+  switches) too, and the Locked switch on your own account no longer
+  offers an action it can't take. Mandara now has 98
+  built-in plugins. (#334)
+- **Date, time & location is a plugin.** The clock side of Studio → Date,
+  Time & Location now belongs to the Date, time & location plugin, on by
+  default. Switching it off never changes your clock: the formats and
+  time zone keep applying, and the bar clock's Show seconds and Date in
+  the bar stay, while the system clock controls, the formats, week
+  numbers, weekend, Hijri dates, Eastern Arabic numerals and the `time`
+  commands wait for the plugin. The Clock plugin's settings still list the
+  bar clock's formats and calendar options while it's on. Your location,
+  weather, week start and calendar events stay on the page. A time zone
+  or network time change still waiting for your password when you switch
+  it off isn't lost: switch it back on while it is still waiting and
+  Studio shows it waiting, then its result (one that finished meanwhile
+  isn't shown; the card reads the clock afresh). Switched off, its
+  settings offer it instead of an empty list, and its details say it
+  sets the system clock (asking for your password) and looks up your
+  location's time zone online, once: switched off and back on while that
+  lookup is on its way, the card waits for its answer instead of asking
+  again. Mandara now has 99 built-in plugins. (#335)
+- **Keyboard shortcuts is a plugin.** Studio → Keyboard Shortcuts now
+  belongs to the Keyboard shortcuts plugin, on by default, and Mandara's
+  shortcuts sit in one tidy grouped list. Switching it off never removes
+  or stops a shortcut; only the editing waits for the plugin, and an
+  edit you hadn't saved is let go at once. A compositor shortcut Save
+  or Undo still waiting to write when you switch it off, in Studio or
+  from the terminal, now writes nothing of its own, even if you switch it
+  straight back on or the running shell is older than the plugin; one
+  already writing is published whole or rolled back and can still be
+  undone once the plugin is back on. A change a crash or a failed
+  rollback left half done is still put back first, and a failure after
+  the switch-off still reaches you as a notification. The
+  shortcuts cheatsheet stays its own plugin. Mandara now has 100
+  built-in plugins. (#336)
+- **The window switcher can group your windows by workspace.** Turn on
+  "Group by workspace" in Studio → Window Switcher and every window
+  sits in a labelled section for its workspace, in order, with the one
+  you're on marked and each monitor's name shown when you have several.
+  Alt+Tab and the arrow keys still move one window at a time, straight
+  through the sections. On MangoWM a window on several tags is listed
+  once, under its lowest one, and windows your compositor can't place
+  gather under "Other" instead of going missing. Prefer to keep Alt+Tab
+  as it is? Bind a key to `mandara msg switcher open --grouped` for the
+  grouped view on its own. (#377)
+- **Files finds skwir.** With the skwir file manager installed, typing
+  *Files*, *File manager* or *Folders* in the launcher ranks it alongside
+  apps with that exact name (one you open more often can still come
+  first), in every launcher look, in English and in the language you use
+  Mandara in, even where skwir's own entry isn't translated. An open
+  launcher picks up your language's words as soon as its translations
+  finish downloading. Keep another file manager? Switch it off with
+  *Find apps by everyday words* in Studio → Launcher → Search & results,
+  or `mandara msg launcher synonyms off`; skwir then answers only to its
+  own name, keywords and desktop id (`org.skwir.skwir`). Studio → Applications → Defaults offers skwir
+  for folders like any other file manager, and nothing changes when it
+  isn't installed. (#373)
+
+### Improved
+
+- **Brisker animations in every Look.** The Default, Smooth, Bouncy, Corniche
+  tide, Felucca drift, Mercury and Raindrop motion presets, and the Looks that
+  use them, now settle in about 0.3 s instead of up to half a second, with the
+  same feel: Smooth still never bounces, Bouncy and Raindrop still swing past
+  and back, and Felucca stays the gentlest. The Swell, Drift, Liquid, Drop and
+  Snap window animations and the dock's minimize answer are quicker too. If
+  you were on one of those presets, it moves to the new pace by itself, once;
+  your own tuning, and the spring in your own Looks, stays as it is.
+- **A smaller Mandara, with the AI agent as an optional companion.** The
+  on-device AI Shell Agent now runs in its own program, `mandara-agent`,
+  installed beside Mandara only when you want it: open Studio → AI Shell
+  Agent and press Install (or run `mandara companion install agent`). It is
+  always the same version as Mandara, updates and rolls back with it, and
+  the Arch, Debian, Fedora and Nix packages include it. Without it, the
+  launcher's `!` row tells you where to install it. Updates, installs and
+  rollbacks take turns, a rollback only puts back the agent that came with
+  the version it restores, and the update card tells you when the agent
+  couldn't follow an update and how to fix it. The installer switches
+  Mandara and the agent together and puts Mandara back if the agent can't
+  be written, an agent you remove while an update downloads it stays
+  removed, and every companion message speaks your language. An update
+  that a rollback or another update overtakes says so instead of
+  reporting success, an install that something else changed meanwhile
+  stops before it touches anything, and uninstalling also removes the
+  agent's rollback copy. A rollback never puts back an agent that didn't
+  come with the version it restores, and says so instead, and removing the
+  agent from a Studio window opened before an update leaves the new
+  version's agent alone. An install stopped between putting Mandara and
+  the agent in place is undone by the next install or uninstall, so the
+  two always match. The agent always lives right beside the `mandara`
+  it belongs to, so Mandara, Studio and the terminal always agree on which
+  agent that is, and nothing outside Mandara's own folder can stand in for
+  it. A Mandara still running after an update or rollback refuses an agent
+  of another version and asks for a restart. An update offer shown before
+  another update finished never replaces the newer Mandara, and an update
+  keeps its rollback copy before it switches, so one stopped after
+  switching still rolls back to exactly the version it replaced (and one
+  stopped before changed nothing), and installing the agent first settles
+  an update that stopped halfway, so its rollback copy is never lost. Reinstalling an
+  agent you can't run fixes it, even one another account owns, and
+  removing the agent can't leave a copy a rollback would bring back. An
+  agent left behind on another version shows in Studio as needing an
+  update before use, and the docs say to reopen Studio first to fix it. Installing a local build
+  checks that the agent built beside it answers for that version before
+  anything is replaced, so an older agent never replaces a working one,
+  and running the install from the very Mandara a stopped install left in
+  place still installs that Mandara. An install that can't clean up after
+  itself keeps what the next one needs to undo it, one that can't be
+  undone says why, an agent that is a link is recognized and kept as a
+  link, and a Mandara that is a link to another folder no longer blocks an
+  install that replaces it. Undoing a stopped first install no longer
+  loses the agent it was bringing, never removes a file that took a saved
+  copy's place, and never waits on a pipe beside the binary; saved copies
+  reach the disk before anything is switched, and an update's agent step
+  settles a stopped update first, so an earlier rollback copy is never
+  mistaken for the update's own. An install or update whose folder can't
+  be saved to disk for certain says so and keeps what the next one needs
+  to settle it (an update still brings the agent along), the agent's rollback copy is saved before the new agent
+  goes in, nothing an install or update reads waits on a pipe, a folder
+  where the agent should be (or a link to nowhere) is reported instead of
+  passing silently, an agent that went in but whose folder couldn't be
+  saved to disk is reported as installed, not as kept, and the install
+  tells you how to bring back an agent it had to undo, or how to install
+  the shell alone beside an agent from another build, with that Mandara's
+  own path, quoted so a folder with spaces works. Every command it tells
+  you to run to fix the agent names the Mandara it belongs to in the same
+  way, an update that couldn't bring the agent along no longer guesses
+  which version is left, and a rollback to a version from before the
+  agent says the agent stays unused until the next update instead of
+  suggesting a command that version doesn't have. Uninstalling waits for
+  an install or update in progress before it quits Mandara, a dry run
+  quits nothing, and Mandara is never removed while something else is
+  writing it. Installing from source installs exactly the build whose
+  version it checked, even if another build finishes meanwhile, also on
+  systems whose temporary folder can't run programs, and a build that
+  doesn't say its version stops the install instead of going in without
+  one. The copies it runs from that an install stopped halfway leaves in
+  the build folder are cleared by the next install from it (never the
+  copies of one running beside it, even one just starting), and the
+  commands it suggests keep a checkout folder with spaces in one piece. A
+  Mandara folder whose name isn't valid text is still named exactly in
+  those commands. (#320)
+- **The wallpaper generator and Boot look move into companions too.**
+  Pictures and video loops are now made by `mandara-wallgen`, and Boot
+  look's detection, theme downloads, your image and every boot change by
+  `mandara-boot-look`: each runs only while it works, so its memory ends
+  with it. Install them on their Studio pages (Wallpaper → Generator and
+  Themes → Boot) or with `mandara companion install wallgen` and
+  `mandara companion install boot-look`; packages include them, and
+  updates keep them in step. Boot changes still show their plan first and
+  ask for your approval; the part that runs as an administrator is now a
+  root-owned copy of the Boot look companion. Each companion's `--help`
+  is in your language. (#321)
+- **Updating keeps every feature you use.** Coming from 0.55 or earlier,
+  where the AI Shell Agent, the wallpaper generator and Boot look were
+  built in, the new version's first start installs the companions the
+  features you use need, quietly and from the same signed release, when
+  Mandara installed itself; if that fails, one notification says why and
+  offers Install, and a package install is asked to update its package.
+  Nothing is downloaded for a feature you don't use (a generator
+  schedule left on while its plugin is off counts as unused, since it
+  never runs then). Later updates add a
+  missing companion a feature you use needs too, download companions
+  before Mandara itself is replaced and then put them in place together,
+  and every message about a companion sends you to its own Studio page.
+  A notice that couldn't be shown is shown at the next start instead of
+  being lost, its Install button stays after its popup times out and
+  still works after Mandara restarts, the Install button answers only
+  Mandara's own notification and only installs a companion a feature you
+  use still needs, and the
+  half-written companion files an update cut off by a crash or power cut
+  leaves are tidied away by the next update or start. (#321)
+- **Companions clean up after themselves.** When a picture, a video loop
+  or a theme download is cancelled, runs out of time or fails, the
+  companion and everything it started stop at once, and its half-written
+  files are removed. A companion stops with Studio or the shell too, and
+  the next run clears the hidden partial files it left; a picture or loop
+  stopped in its last moment is kept whole with its recipe, never half
+  written, and a new picture never takes the name of one already there.
+  Studio's Boot galleries draw at most
+  two theme pictures at a time and stop the ones you no longer need, a
+  second boot change is refused while the first still runs, and when a
+  companion fails, the message now says why in its own words, in your
+  language. If Mandara stops waiting for a boot change you approved, it
+  says the change is still finishing instead of reporting a failure:
+  Studio keeps following it and shows its result, and `mandara msg boot
+  status` lists recent changes and how they ended. One you never approved
+  is withdrawn, and nothing changes. A preview, size estimate or
+  thumbnail that failed can be tried again with Try again (until then the
+  last good preview stays marked out of date), and changing an option
+  while your image is drawn now draws that image again. Boot theme
+  folders are replaced whole or not at all, a stage left half replaced
+  is finished before anything reads it, `boot status` still lists your
+  backups and changes when detection fails, and paths in any encoding
+  reach Studio intact. (#321)
+- **Studio from the keyboard.** Tab now reaches the switches, choices,
+  buttons, sliders and section headers on Studio's settings pages, right
+  from when Studio opens, with a ring showing where you are and the page
+  scrolling to keep it in view: Space or Enter flips a switch, presses a
+  button or opens a section, and the arrow keys, Page Up/Down, Home and
+  End move a slider. While a dialog is open, Tab moves between its
+  buttons (Boot's review, removing an app, the Users dialogs, the Stash
+  edge question, which Escape answers with "Keep the catcher"), showing
+  the ring there too, and stays out of the page behind it. Screen readers
+  hear the name of each switch. A slider whose range starts between its steps, such as
+  Lyrics rows (3 to 9), now reaches every value by keyboard or by
+  dragging, and Home and End go right to its ends, even when the end
+  isn't a whole number of steps away. Searching for a setting of a plugin that's off now
+  says nothing matches instead of showing an empty page. (#328)
+- **A switched-off plugin's settings offer it back.** While a plugin is
+  off or removed, the settings it gates leave its settings in Studio →
+  Plugins, and its count no longer includes them: the settings offer
+  Turn on (or Restore) above anything that still applies, instead of rows
+  that change nothing or an empty list. This covers Compositor, Privacy
+  center, Window switcher, Typography, App templates, Motion, Date, time
+  & location, Wallhaven, Cursor themes and Sound themes. (#335)
+- **App templates come with Mandara.** The community and official app
+  templates in Studio → Templates now ship inside Mandara, compressed, so
+  the catalog opens instantly, works offline and never contacts another
+  server. Each release carries the newest templates, with their sources
+  and licences noted. Templates you already enabled keep working as
+  installed. Nothing is approved for you: the first time you update one
+  from the built-in catalog, it asks for a fresh review. Catalogs you
+  added yourself keep downloading as before, and so does a catalog you
+  pinned to another commit or pointed at another address. Your config
+  file keeps the two built-in catalogs in the form older versions read,
+  so going back to one keeps your catalogs, enabled templates and
+  approvals. Only templates that can be installed are listed, and
+  cancelling an install leaves the previous one in place. (#337)
+- **Tidier, lighter template cards.** Every card in Studio → Templates is
+  now the same height, with long names and app lists ending in an
+  ellipsis, so the rows line up. Only the cards on screen are drawn, so
+  the catalog scrolls smoothly and Studio stays small. Leaving the page,
+  or switching App templates off, lets go of the whole catalog. Tab walks
+  through every card, scrolling each one into view, and a card keeps its
+  focus while you scroll away. The project cards in Studio → Universe
+  work the same way, and Tab now reaches their buttons too. (#341)
+- **A lighter shell and Studio.** The window switcher no longer copies
+  every window preview each time it draws. Leaving Studio → Compositor,
+  hiding Studio or switching the Compositor plugin off now lets go of the
+  window list, outputs, drop-in preview and Config doctor reports at once;
+  coming back shows the same tab and tag. Studio → GPUI Universe hands
+  back its pictures, catalog and their storage the moment you leave, and
+  its picture cache on disk now keeps at most 384 MiB, room for the whole
+  catalog, dropping the pictures used longest ago. Fonts load only the weights and styles on
+  screen instead of every face of a family, so fewer font files are read
+  into memory. The main menu draws its wallpaper and cover from small
+  copies made at the size shown, and lets go of them when it closes,
+  instead of keeping the full-size pictures; and Wallpaper depth builds
+  its cut-out without a second screen-sized copy of your wallpaper. Tray
+  icons, the media player's app icon and Resources' top apps are decoded
+  at the size they're drawn. Chinese and Japanese punctuation (、，。) now
+  comes straight from your CJK font: before, finding a font for it read
+  more than 150 font files into memory, where now about ten are opened.
+  Notification app icons are drawn from a copy at their size instead of
+  one twice the icon's own canvas, and a plugin picture that changes,
+  such as an album cover, lets go of the one it replaced, as does a
+  window that closes, such as a floating panel docked again. A custom
+  keyboard layout label is worked out once per layout, in the
+  background, instead of reading the system's list of layouts into the
+  shell for good; the Sound panel stops copying its app rows on every
+  frame; a dock stack's photo previews decode three at a time and stay
+  gone once the stack closes; and Studio lets go of the system font list
+  once it has drawn your avatar presets. Studio also hands memory freed
+  after you leave a page back to the system on the shell's schedule, so
+  GPUI Universe leaves about 1 MiB behind instead of about 4. (#323)
+
+### Fixed
+
+- **MangoWM overview settings now change the overview you actually
+  open.** MangoWM has two overviews: the classic one, which its hot area
+  and `toggleoverview` open, and the workspace overview. Studio's gap,
+  scroll and dimming settings only ever reached the workspace overview,
+  so changing them left the classic one untouched. Studio → Compositor →
+  MangoWM now also has **Overview card gap** and **Overview edge gap** for
+  the classic overview, both checked by MangoWM itself before they are
+  written. (#324)
+- **The Slices and Carousel wallpaper pickers click and frame what you
+  see.** A click on a slanted slice picks the slice drawn there, not one
+  whose box only reaches under it, and a click picks a wallpaper only when
+  you press and release on that same wallpaper, even if typing changed the
+  list in between. End, Home and Page keys glide over the last few
+  wallpapers instead of showing an empty screen on the way, slices keep the
+  framing of the wallpaper whatever their size, and on a small screen at a
+  large size the Carousel's side cards are no longer bigger than the
+  focused one and its controls stay on screen. In every picker layout a
+  right-click on a wallpaper no longer closes the picker, letting go of the
+  mouse over the controls never applies the wallpaper behind them, and a
+  card keeps its placeholder until its picture has loaded. A picture that
+  could not be saved, for example because the disk was full, is tried again
+  a few times, then again a minute later or when you reopen the picker,
+  even while you leave the picker alone, instead of staying blank until
+  Mandara restarts. The cache cleanup no longer removes pictures that are
+  still being saved, however long saving one pauses, which made them late.
+  A cached thumbnail that is damaged is made again from the wallpaper
+  instead of leaving its card blank, also when two pictures repair it at
+  once, and it shows again wherever it was drawn. A press beside Arc's
+  cards as the picker opens closes it instead of landing on a card not
+  shown yet, and a Wallhaven download that
+  finishes late never changes which wallpaper a click on the Arc preview
+  applies. A slice keeps the same
+  brightness while its sharper picture fades in, also as the picker opens
+  and closes. A wallpaper whose file name holds a line break is named on
+  one line, so a click on its name never closes the picker. A cache
+  cleanup only reloads the pictures it removed, a long jump in Slices
+  makes the large picture it heads for after the slices on screen, a
+  slice gliding into place picks where its picture is drawn, and a click
+  on Carousel cards that overlap picks the one in front, or the one behind
+  where it shows through a rounded corner. A picture just saved is never
+  removed by its own cache cleanup, even with the clock set back. A press
+  in a Carousel card's rounded corner, or in the corner of Arc's preview,
+  reaches the card behind it or closes the picker instead of being lost or
+  applying the wallpaper, and the pointer shows a hand only where a click
+  picks. A video that isn't converted yet shows its first frame in Slices
+  and Arc too, sharp at every size, also when its thumbnail is made again, and
+  a repaired thumbnail of a picture with transparency matches the one
+  first made. (#325)
+- **Turned text draws in full and in the right order.** Text turned into
+  view from just outside its box, also in a tall line, is no longer cut
+  away, and it sits in the right place between what is drawn before and
+  after it, pictures included. (#325)
+- **Removed plugins stay removed.** Applying a profile or importing
+  settings no longer removes a plugin, brings back one you removed or
+  forgets where it sat, even when the import finishes after you removed
+  it. A removed plugin also stays off the bar when the new layout shows
+  it, and Restore puts it back where you had it. A plugin you restore or
+  move while an import is still running ends up where the imported
+  settings put it, as when you import afterwards. A plugin the imported
+  settings had removed but you still use keeps a place too. (#329)
+- **Only bar plugins in the bar designer.** Studio's bar designer no
+  longer offers plugins that have nothing to show in a bar, such as
+  Profiles & backups, Privacy center, Window switcher, Boot look, Sound
+  themes, GPUI Universe, Performance, Maintenance, Typography, Motion,
+  App templates, Date, time & location and Keyboard shortcuts. (#329,
+  #330, #331, #332, #333, #334, #335, #336)
+- **Window mode starts with nothing picked.** Switching a fresh region
+  capture to Window mode could quietly include the window you had focused
+  (often your editor), because the region it remembered from your last
+  capture matched that window exactly. Window mode now starts empty:
+  hovering previews only the window under the pointer, and a window is
+  included only when you click it. `screenshot window` with editing after
+  still starts on the focused window. Thanks to @ZeLzzzz for the report.
+  (#360)
+- **Screenshots work when the compositor offers only 24-bit frames.** On
+  some setups, such as MangoWM with the proprietary NVIDIA driver, every
+  screenshot failed with "invalid capture dimensions" because the screen
+  arrived in a 24-bit format Mandara didn't read. Screenshots, the color
+  picker, panel captures, window previews and screen recordings now read
+  24-bit frames with the right colors, still prefer a 32-bit frame when
+  one is offered, and name the format when a compositor offers one Mandara
+  can't read. Thanks to @kayshan1 for the diagnosis and the fix it was
+  built on. (#368)
 
 ### Under the hood
 
+- **Companion tests need nothing but Rust.** The tests that start pretend
+  companions and catalog helpers now run Mandara's own test program in a
+  fixture mode instead of writing shell scripts. (#320)
+- **Steadier toggle tests.** The checks on the new toggle and check box
+  corners now pass the corner setting in themselves, so tests that change
+  that setting at the same time can no longer make them fail now and
+  then. (#326)
+- `cargo xtask templates sync` snapshots the template catalogs into a
+  reproducible bundle (`--check` reports whether they moved, `--pinned`
+  rebuilds the recorded commits). Every shell release refreshes it in the
+  release commit, and the snapshot alone never starts a release; a
+  template that can't be bundled (a file too large included) is left out
+  with a warning, along with its entry in the official list, while a
+  preview picture too large to bundle costs only itself; if GitHub can't
+  be reached or the catalog can't be built, the last snapshot ships.
+  Screenshots are left out by the same rule the installer uses. The
+  snapshot is read back with Mandara's own template reader and
+  decompressor before it's kept, and `--check` reads the official list
+  too, so a release never ships a catalog Mandara would refuse. A write
+  that fails halfway puts the previous files back, and fails the release
+  if it can't. Tests check templates on fixtures of their own, so a
+  refreshed snapshot never fails the release's tests. (#337)
 - **Stricter `cargo xtask resource-check`.** A value it can't read, or a
   shell that exits while it is measured, now fails the check, and it prints
   the idle wakeups per second.
+
+## 0.55.0 — 2026-12-18
+
+skwir, a fast file manager, now installs with Mandara as your Files app and
+stays up to date from Studio → About.
+
+### New
+
+- **skwir is your Files app.** `mandara install` now sets up skwir, a fast
+  file manager, from its latest release, checked against its published
+  checksums, and Studio → About keeps it up to date alongside Mandara.
+  Already have skwir, or installed Mandara with a package manager? Then
+  Mandara uses what you have and leaves updates to your package manager.
+  Don't want it? Skip it with `--no-skwir` or switch it off in Studio →
+  About. For #398.
 
 ## 0.54.0 — 2026-12-18
 
@@ -205,6 +840,7 @@ Mandara can't show now says so instead of failing quietly.
 - A login screen restore that waited for another switch to finish stops
   instead of undoing it, and switching away from Mandara Login reloads
   systemd once its leftover console setting is removed.
+
 ## 0.53.1 — 2026-12-16
 
 The network panel joins secured networks: Mandara now asks for Wi-Fi,

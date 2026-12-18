@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 /// `[apps]`: apps Mandara itself launches (terminal for updates and
 /// "open in terminal", file manager for drives / downloads, browser for
 /// links). Empty = detect.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppsConfig {
     /// Desktop id or command (`com.mitchellh.ghostty`, `kitty`).
@@ -36,6 +36,18 @@ pub struct AppsConfig {
     /// by default: compositor configs often start the same apps
     /// (`exec-once`), which would then run twice.
     pub run_autostart: bool,
+    /// skwir, Mandara's Files app: on a home-folder install, Mandara
+    /// installs it from skwir's latest release and keeps it up to date with
+    /// the other update checks. Off: no checks and no updates (an installed
+    /// copy stays until you remove it). A packaged Mandara or a skwir your
+    /// system installed is always left to the package manager.
+    pub skwir: bool,
+}
+
+impl Default for AppsConfig {
+    fn default() -> Self {
+        Self { terminal: String::new(), file_manager: String::new(), browser: String::new(), id_map: Vec::new(), run_autostart: false, skwir: true }
+    }
 }
 
 /// `pattern` (an app id; `*` matches any run of characters) → `desktop`
@@ -683,6 +695,39 @@ mod tests {
         let fresh = dir.path().join("new/mimeapps.list");
         set_default_at(&fresh, category("files").unwrap(), "thunar.desktop").unwrap();
         assert_eq!(default_for(&fresh, "inode/directory").as_deref(), Some("thunar.desktop"));
+    }
+
+    /// skwir's own desktop entries (v0.9.3): the app, and its file viewer.
+    const SKWIR: &str = "[Desktop Entry]\nType=Application\nName=skwir\nGenericName=File Manager\nComment=Browse, find and organize your files\nExec=skwir %f\nIcon=org.skwir.skwir\nTerminal=false\nStartupNotify=true\nStartupWMClass=org.skwir.skwir\nCategories=System;FileTools;FileManager;\nMimeType=inode/directory;\nKeywords=files;folders;browser;tags;search;\n";
+    const SKWIR_VIEW: &str = "[Desktop Entry]\nType=Application\nName=skwir view\nGenericName=File Viewer\nExec=skwir view %F\nIcon=org.skwir.skwir\nNoDisplay=true\nCategories=Utility;Viewer;\nMimeType=application/octet-stream;\n";
+
+    #[test]
+    fn skwir_is_offered_and_set_as_the_file_manager() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps = dir.path().join("applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        let files = category("files").unwrap();
+        std::fs::write(apps.join("org.gnome.Nautilus.desktop"), "[Desktop Entry]\nName=Files\nExec=nautilus %U\nCategories=GNOME;Utility;Core;FileManager;\nMimeType=inode/directory;\n").unwrap();
+        // Not installed: nothing about skwir is offered.
+        let before = desktop_entries_in(std::slice::from_ref(&apps));
+        assert_eq!(candidates(&before, files).iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["org.gnome.Nautilus.desktop"]);
+        std::fs::write(apps.join("org.skwir.skwir.desktop"), SKWIR).unwrap();
+        std::fs::write(apps.join("org.skwir.skwir.view.desktop"), SKWIR_VIEW).unwrap();
+        let entries = desktop_entries_in(std::slice::from_ref(&apps));
+        let offered: Vec<&str> = candidates(&entries, files).iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(offered, ["org.gnome.Nautilus.desktop", "org.skwir.skwir.desktop"], "the viewer opens files, not folders");
+        let skwir = entries.iter().find(|e| e.id == "org.skwir.skwir.desktop").unwrap();
+        assert_eq!((skwir.name.as_str(), exec_program(&skwir.exec).as_str()), ("skwir", "skwir"));
+        assert!(skwir.categories.iter().any(|c| c == "FileManager"));
+        // Choosing it sets folders the same way as any other file manager.
+        let list = dir.path().join("mimeapps.list");
+        set_default_at(&list, files, &skwir.id).unwrap();
+        assert_eq!(default_for(&list, "inode/directory").as_deref(), Some("org.skwir.skwir.desktop"));
+        assert_eq!(std::fs::read_to_string(&list).unwrap(), "[Default Applications]\ninode/directory=org.skwir.skwir.desktop;\n");
+        // No other category offers it.
+        for other in APP_CATEGORIES.iter().filter(|c| c.id != "files") {
+            assert!(candidates(&entries, other).iter().all(|e| !e.id.starts_with("org.skwir.")), "{}", other.id);
+        }
     }
 
     #[test]

@@ -20,6 +20,8 @@ toml = { workspace = true, features = ["display"] }
 dirs.workspace = true
 minijinja.workspace = true
 tempfile.workspace = true
+# O_NOFOLLOW for the desktop-colors file.
+libc.workspace = true
 
 [dev-dependencies]
 approx.workspace = true

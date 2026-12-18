@@ -1,4 +1,4 @@
-//! Catalog network work is explicit, cancellable between requests and serialized.
+//! Catalog work is explicit, cancellable between requests and files, and serialized.
 
 use std::path::PathBuf;
 use std::sync::{
@@ -37,11 +37,12 @@ struct Fetch {
 }
 impl Transport for Fetch {
     fn get(&self, url: &str, limit: u64) -> anyhow::Result<Vec<u8>> {
-        anyhow::ensure!(
-            !self.cancel.load(Ordering::Acquire),
-            "catalog request was cancelled"
-        );
+        anyhow::ensure!(!self.cancelled(), "catalog request was cancelled");
         self.http.get(url, limit)
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
     }
 }
 

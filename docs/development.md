@@ -334,8 +334,10 @@ eval "$(cargo xtask sandbox env)"                 # the sandbox env for manual c
   setup from a fixture tree instead of the real system when
   `MANDARA_BOOT_FIXTURE=/abs/path` is set (`sandbox up` passes it
   through), so Studio → Themes → Boot can show a GRUB, Limine or rEFInd
-  layout; the root side (`mandara boot-admin`) and release builds always
-  look at the real system.
+  layout; the root side (`mandara-boot-look admin`) and release builds
+  always look at the real system. Build the companion first
+  (`cargo build -p mandara-boot-look`; the sandbox finds it beside
+  `mandara`).
 - **Matte:** `matte` cuts out the open surfaces as a transparent PNG. It
   shoots once over a black wallpaper and once over a white one, then
   difference-mattes the pair. Give it a region (physical pixels) that leaves

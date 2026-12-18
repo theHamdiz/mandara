@@ -1124,9 +1124,10 @@ impl StudioView {
         let mut rows: Vec<Row> = Vec::new();
         // Validate is the author's workbench: only `plugins-dev`. Installed
         // marketplace plugins stay on Community / Installed, not here as
-        // if they were example projects under development.
-        for report in self.local.reports.iter().filter(|r| r.source == Source::Development) {
-            for (dir, inspection) in &report.entries {
+        // if they were example projects under development, unless a
+        // built-in id keeps one from loading.
+        for report in &self.local.reports {
+            for (dir, inspection) in report.entries.iter().filter(|(_, i)| validated(report.source, found_id(i), builtin)) {
                 let folder = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 let mut row = Row { dir: dir.clone(), title: folder.clone(), subtitle: display_dir(dir), status: ("check", t("Ready"), p.primary), detail: None, detail_is_error: false, problems: Vec::new(), plugin: None, icon_path: None };
                 match inspection {
@@ -1599,9 +1600,52 @@ fn error_box(text: &str, p: &MandaraPalette, mono: &SharedString) -> Div {
         .child(text.to_string())
 }
 
+/// The id of the plugin an entry holds, if it holds one.
+fn found_id(inspection: &Inspection) -> Option<&str> {
+    match inspection {
+        Inspection::Found { plugin, .. } => Some(&plugin.id),
+        _ => None,
+    }
+}
+
+/// Whether Validate lists a folder entry from `source` holding plugin
+/// `found` (if any): everything in `plugins-dev`, and elsewhere a plugin
+/// whose id a built-in plugin has, so one installed or shipped system-wide
+/// that a built-in displaces (even while the built-in is off) says so and
+/// asks to be renamed instead of vanishing.
+fn validated(source: Source, found: Option<&str>, builtin: impl Fn(&str) -> bool) -> bool {
+    source == Source::Development || found.is_some_and(builtin)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plugin a built-in id displaces shows on Validate wherever it is
+    /// installed, with the rename it needs; other installed plugins stay on
+    /// their own pages.
+    #[test]
+    fn validate_lists_every_plugin_a_built_in_id_displaces() {
+        let builtin = |id: &str| matches!(id, "motion" | "privacy-center");
+        for source in [Source::Installed, Source::System] {
+            assert!(validated(source, Some("motion"), builtin), "{source:?}");
+            assert!(!validated(source, Some("moon-phase"), builtin), "{source:?}");
+            assert!(!validated(source, None, builtin), "a shadowed or broken folder there stays off Validate");
+        }
+        assert!(validated(Source::Development, Some("moon-phase"), builtin));
+        assert!(validated(Source::Development, None, builtin));
+        // Read from real folders: only the displacing id's entry is listed.
+        let root = tempfile::tempdir().unwrap();
+        for (folder, id) in [("pc", Some("privacy-center")), ("moon", Some("moon-phase")), ("notes", None)] {
+            std::fs::create_dir_all(root.path().join(folder)).unwrap();
+            if let Some(id) = id {
+                std::fs::write(root.path().join(folder).join("plugin.toml"), format!("id = \"{id}\"\nname = \"X\"\n")).unwrap();
+            }
+        }
+        let reports = mandara_plugins::wasm::inspect(&[(root.path().to_path_buf(), Source::Installed)]);
+        let listed: Vec<_> = reports[0].entries.iter().filter(|(_, i)| validated(reports[0].source, found_id(i), builtin)).map(|(dir, _)| dir.file_name().unwrap().to_owned()).collect();
+        assert_eq!(listed, ["pc"]);
+    }
 
     #[test]
     fn runtime_snapshots_keep_errors_and_ignore_bundled_plugins() {

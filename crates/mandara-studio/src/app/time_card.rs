@@ -59,41 +59,185 @@ pub(super) fn matching<'a>(zones: &'a [String], query: &str) -> Vec<&'a str> {
     hits
 }
 
+/// Studio's own time zone lookup by coordinates, kept outside the card: a
+/// card switched off and back on while one is on its way waits for it (and
+/// then reads its answer) instead of sending the same coordinates again.
+struct Lookup {
+    /// The coordinates asked for, while the answer is on its way.
+    asking: Option<(i64, i64)>,
+    /// The last answer, for its coordinates.
+    answer: Option<((i64, i64), String)>,
+}
+
+static LOOKUP: std::sync::Mutex<Lookup> = std::sync::Mutex::new(Lookup { asking: None, answer: None });
+
+impl Lookup {
+    /// The zone already looked up for `key`.
+    fn known(&self, key: (i64, i64)) -> Option<String> {
+        self.answer.as_ref().filter(|(k, _)| *k == key).map(|(_, zone)| zone.clone())
+    }
+
+    /// Whether to send a lookup now: none is on its way.
+    fn begin(&mut self, key: (i64, i64)) -> bool {
+        if self.asking.is_some() {
+            return false;
+        }
+        self.asking = Some(key);
+        true
+    }
+
+    /// The lookup for `key` came back, with `zone` when it is one.
+    fn finish(&mut self, key: (i64, i64), zone: Option<String>) {
+        self.asking = None;
+        if let Some(zone) = zone {
+            self.answer = Some((key, zone));
+        }
+    }
+}
+
+fn lookup() -> std::sync::MutexGuard<'static, Lookup> {
+    LOOKUP.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 pub(super) struct TimeCard {
     status: Option<Result<TimeStatus, String>>,
     zones: Vec<String>,
     picking: bool,
     search: Option<Entity<TextField>>,
     query: String,
-    busy: bool,
+    /// The last change's outcome (while one runs, the card shows it
+    /// waiting instead: [`changing`]).
     message: Option<(bool, String)>,
-    /// The shared location's time zone looked up here (by coordinates).
-    looked_up: Option<((i64, i64), String)>,
-    looking: bool,
+    /// Clock reads in flight: only the newest may show its status.
+    reads: Reads,
 }
 
-struct CardHandle(Entity<TimeCard>);
+/// Orders the card's clock reads: a read started earlier (the card's first,
+/// say) can finish after the one a finished change started, and must not
+/// put the old time zone or network-time switch back.
+#[derive(Default)]
+struct Reads {
+    latest: u64,
+}
 
-impl Global for CardHandle {}
+impl Reads {
+    /// A new read; earlier ones are stale.
+    fn begin(&mut self) -> u64 {
+        self.latest = self.latest.wrapping_add(1);
+        self.latest
+    }
+
+    /// Whether read `read` is the newest started.
+    fn newest(&self, read: u64) -> bool {
+        read == self.latest
+    }
+}
+
+/// The system clock's card and the change it started, if one is still
+/// running (at most one per Studio process). The change lives here, not in
+/// the card: switching Date, time & location off releases the card while
+/// polkit may still be asking, and a card made meanwhile must show the
+/// change waiting, refuse a second one and get its result and a refresh.
+/// Generic over the card so the bookkeeping is tested without a window.
+struct Slot<C> {
+    card: Option<C>,
+    changing: bool,
+}
+
+impl<C: Clone> Slot<C> {
+    /// Starts a change, unless one is running already.
+    fn begin(&mut self) -> bool {
+        !std::mem::replace(&mut self.changing, true)
+    }
+
+    /// The change finished: the card to tell (the current one, whichever
+    /// card started it).
+    fn finish(&mut self) -> Option<C> {
+        self.changing = false;
+        self.card.clone()
+    }
+
+    /// Nothing left to keep: no card and no change running.
+    fn is_empty(&self) -> bool {
+        self.card.is_none() && !self.changing
+    }
+}
+
+struct Clock(Slot<Entity<TimeCard>>);
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self(Slot { card: None, changing: false })
+    }
+}
+
+impl Global for Clock {}
+
+/// Whether a system clock change is still running (any card's).
+fn changing(cx: &gpui::App) -> bool {
+    cx.try_global::<Clock>().is_some_and(|c| c.0.changing)
+}
+
+/// Updates the slot, dropping it once it keeps nothing.
+fn update_slot<R>(cx: &mut gpui::App, f: impl FnOnce(&mut Slot<Entity<TimeCard>>) -> R) -> R {
+    let slot = &mut cx.default_global::<Clock>().0;
+    let out = f(slot);
+    if slot.is_empty() {
+        cx.remove_global::<Clock>();
+    }
+    out
+}
 
 /// The card for the Date, time & location page (one per Studio process).
 pub(super) fn element(cx: &mut Context<StudioView>) -> AnyElement {
-    let card = match cx.try_global::<CardHandle>() {
-        Some(h) => h.0.clone(),
+    let card = match cx.try_global::<Clock>().and_then(|c| c.0.card.clone()) {
+        Some(card) => card,
         None => {
             let card = cx.new(TimeCard::new);
-            cx.set_global(CardHandle(card.clone()));
+            cx.default_global::<Clock>().0.card = Some(card.clone());
             card
         }
     };
     card.into_any_element()
 }
 
+/// Drops the card and its time zone list (the Date, time & location
+/// plugin is off). A change still running is kept until it finishes.
+pub(super) fn release(cx: &mut gpui::App) {
+    if cx.has_global::<Clock>() {
+        update_slot(cx, |slot| slot.card = None);
+    }
+}
+
+/// A change finished: tells the current card, if there is one, and has it
+/// read the clock again. Nothing of the change is kept.
+fn finish(done: String, result: Result<(), String>, cx: &mut gpui::App) {
+    let card = if cx.has_global::<Clock>() { update_slot(cx, Slot::finish) } else { None };
+    if let Some(card) = card {
+        card.update(cx, |this, cx| {
+            this.message = Some(match result {
+                Ok(()) => (true, done),
+                Err(e) => (false, e),
+            });
+            this.refresh(cx);
+            cx.notify();
+        });
+    }
+}
+
 impl TimeCard {
     fn new(cx: &mut Context<Self>) -> Self {
-        let mut card = Self { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), busy: false, message: None, looked_up: None, looking: false };
+        let mut card = Self { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), message: None, reads: Reads::default() };
         card.refresh(cx);
         card
+    }
+
+    /// Read `read` finished: its status shows unless a newer read started
+    /// since (an older read finishing late keeps the newer status).
+    fn read_done(&mut self, read: u64, status: Result<TimeStatus, String>) {
+        if self.reads.newest(read) {
+            self.status = Some(status);
+        }
     }
 
     /// Reads the clock (and, once, the zone list) off the UI thread.
@@ -106,11 +250,12 @@ impl TimeCard {
             return cx.notify();
         }
         let need_zones = self.zones.is_empty();
+        let read = self.reads.begin();
         let task = cx.background_executor().spawn(async move { mandara_services::runtime::block_on(async { (timedate::status().await, if need_zones { timedate::zones().await.ok() } else { None }) }) });
         cx.spawn(async move |this, cx| {
             let (status, zones) = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.status = Some(status);
+                this.read_done(read, status);
                 if let Some(zones) = zones {
                     this.zones = zones;
                 }
@@ -120,29 +265,24 @@ impl TimeCard {
         .detach();
     }
 
-    /// Runs a change (it asks for your password), then reads the clock again.
+    /// Runs a change (it asks for your password), then reads the clock
+    /// again. One at a time, across cards ([`Slot`]).
     fn change(&mut self, done: String, job: impl std::future::Future<Output = Result<(), String>> + Send + 'static, cx: &mut Context<Self>) {
-        if self.busy {
+        if changing(cx) {
             return;
         }
         if demo() {
             self.message = Some((true, t("Dry run: nothing was changed.").to_string()));
             return cx.notify();
         }
-        self.busy = true;
-        self.message = Some((true, t("Waiting for authorization…").to_string()));
+        update_slot(cx, Slot::begin);
+        self.message = None;
         let task = cx.background_executor().spawn(async move { mandara_services::runtime::block_on(job) });
-        cx.spawn(async move |this, cx| {
+        // The result goes to whichever card is current then (`finish`),
+        // not to this one, which may be released by then.
+        cx.spawn(async move |_, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                this.message = Some(match result {
-                    Ok(()) => (true, done),
-                    Err(e) => (false, e),
-                });
-                this.refresh(cx);
-                cx.notify();
-            });
+            cx.update(|cx| finish(done, result, cx));
         })
         .detach();
         cx.notify();
@@ -171,32 +311,34 @@ impl TimeCard {
         }
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
         let key = coord_key(cfg.location.latitude, cfg.location.longitude);
-        if let Some((k, zone)) = &self.looked_up
-            && *k == key
-        {
-            return zone.clone();
+        if let Some(zone) = lookup().known(key) {
+            return zone;
         }
-        if !self.looking && cfg.weather.enabled && !mandara_services::offline::is_offline() {
-            self.looking = true;
+        if cfg.weather.enabled && !mandara_services::offline::is_offline() && lookup().begin(key) {
             let (lat, lon) = (cfg.location.latitude, cfg.location.longitude);
             let task = cx.background_executor().spawn(async move { mandara_services::weather::timezone_at(lat, lon) });
+            // Lands even if this card is gone by then: the answer is kept
+            // and saved for the shell, and a card shown again reads it.
             cx.spawn(async move |this, cx| {
                 let result = task.await;
-                let _ = this.update(cx, |this, cx| {
-                    this.looking = false;
-                    match result {
-                        Ok(zone) if timedate::is_zone(&zone) => {
-                            this.looked_up = Some((key, zone.clone()));
-                            mandara_ui::state::update_config(cx, move |c| {
-                                if c.location.timezone.is_empty() && coord_key(c.location.latitude, c.location.longitude) == key {
-                                    c.location.timezone = zone;
-                                }
-                            });
-                        }
-                        Ok(_) => {}
-                        Err(e) => tracing::info!("time zone lookup: {e}"),
+                let zone = match result {
+                    Ok(zone) if timedate::is_zone(&zone) => Some(zone),
+                    Ok(_) => None,
+                    Err(e) => {
+                        tracing::info!("time zone lookup: {e}");
+                        None
                     }
-                    cx.notify();
+                };
+                lookup().finish(key, zone.clone());
+                cx.update(|cx| {
+                    if let Some(zone) = zone {
+                        mandara_ui::state::update_config(cx, move |c| {
+                            if c.location.timezone.is_empty() && coord_key(c.location.latitude, c.location.longitude) == key {
+                                c.location.timezone = zone;
+                            }
+                        });
+                    }
+                    let _ = this.update(cx, |_, cx| cx.notify());
                 });
             })
             .detach();
@@ -359,7 +501,7 @@ impl Render for TimeCard {
                     (true, false, _) => (t("Off: the clock keeps its own time"), false),
                 };
                 let ntp = s.ntp;
-                let toggle = s.can_ntp.then(|| div().id("time-ntp").cursor_pointer().child(super::form::switch(ntp, &p)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_ntp(!ntp, cx))).into_any_element());
+                let toggle = s.can_ntp.then(|| super::keyboard::switch("time-ntp", t("Set time automatically"), ntp, &p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.set_ntp(!ntp, cx))).into_any_element());
                 rows.push(Self::entry(&p, "clock", t("Set time automatically").to_string(), sub.to_string(), ok, toggle));
             }
         }
@@ -371,13 +513,46 @@ impl Render for TimeCard {
             .child(super::grouped::header(t("System clock"), None, vec![refresh.into_any_element()], &p))
             .children(banner)
             .child(super::grouped::group(rows, true, &p))
-            .when_some(self.message.clone(), |el, (ok, text)| el.child(div().px(px(SPACE_6_PX)).text_size(px(TEXT_12_PX)).text_color(if ok { p.on_surface_variant.hsla() } else { p.urgent_coral.hsla() }).child(text)))
+            .when_some(if changing(cx) { Some((true, t("Waiting for authorization…").to_string())) } else { self.message.clone() }, |el, (ok, text)| el.child(div().px(px(SPACE_6_PX)).text_size(px(TEXT_12_PX)).text_color(if ok { p.on_surface_variant.hsla() } else { p.urgent_coral.hsla() }).child(text)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The card's first read and the one a finished change starts can
+    /// finish in either order: only the later-started one shows.
+    #[test]
+    fn only_the_newest_clock_read_shows() {
+        let mut card = TimeCard { status: None, zones: Vec::new(), picking: false, search: None, query: String::new(), message: None, reads: Reads::default() };
+        let zone = |timezone: &str| TimeStatus { timezone: timezone.into(), ntp: true, can_ntp: true, synced: true };
+        let first = card.reads.begin();
+        let after_change = card.reads.begin();
+        card.read_done(after_change, Ok(zone("Africa/Cairo")));
+        card.read_done(first, Ok(zone("Europe/Berlin")));
+        assert_eq!(card.status.and_then(Result::ok).map(|s| s.timezone).as_deref(), Some("Africa/Cairo"), "the card's first read finished late");
+    }
+
+    /// A card switched off and back on while a lookup is on its way sends
+    /// no second one, and reads the answer when it lands.
+    #[test]
+    fn a_recreated_card_waits_for_the_lookup_on_its_way() {
+        let mut lookup = Lookup { asking: None, answer: None };
+        let cairo = coord_key(30.04, 31.24);
+        assert!(lookup.begin(cairo), "the first card asks");
+        assert!(!lookup.begin(cairo), "the card shown again doesn't");
+        assert!(!lookup.begin(coord_key(52.52, 13.40)), "one at a time");
+        assert_eq!(lookup.known(cairo), None);
+        lookup.finish(cairo, Some("Africa/Cairo".into()));
+        assert_eq!(lookup.known(cairo).as_deref(), Some("Africa/Cairo"));
+        assert_eq!(lookup.known(coord_key(52.52, 13.40)), None, "another place");
+        // A failed lookup may be tried again; the answer stays.
+        assert!(lookup.begin(cairo));
+        lookup.finish(cairo, None);
+        assert_eq!(lookup.known(cairo).as_deref(), Some("Africa/Cairo"));
+        assert!(lookup.begin(cairo));
+    }
 
     #[test]
     fn search_prefers_the_city_and_ignores_case() {
@@ -389,5 +564,25 @@ mod tests {
         assert_eq!(matching(&zones, "new york").len(), 0);
         assert!(matching(&zones, "  ").is_empty());
         assert_eq!(coord_key(31.2, 29.92), (3120, 2992));
+    }
+
+    /// Date, time & location switched off and on while a change waits for
+    /// polkit: the new card can't start a second change, and the result
+    /// goes to it, not to the released card. Nothing stays afterwards.
+    #[test]
+    fn a_change_outlives_its_released_card() {
+        let mut slot = Slot { card: Some("first"), changing: false };
+        assert!(slot.begin(), "the first change starts");
+        assert!(!slot.begin(), "one at a time");
+        slot.card = None; // released
+        assert!(!slot.is_empty(), "the running change is kept");
+        slot.card = Some("second"); // switched back on
+        assert!(slot.changing, "the new card shows it waiting");
+        assert!(!slot.begin(), "and can't start another");
+        assert_eq!(slot.finish(), Some("second"), "the result reaches the current card");
+        assert!(slot.begin(), "a new change may start once it finished");
+        slot.card = None;
+        assert_eq!(slot.finish(), None, "finished with no card: nothing to tell");
+        assert!(slot.is_empty(), "and nothing kept");
     }
 }

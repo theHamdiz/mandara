@@ -279,6 +279,9 @@ pub(crate) struct Model {
     pub meaning_error: Option<String>,
     /// A load is running.
     pending: bool,
+    /// The `quran load` reads of the saved files: one lands only while it
+    /// is the latest and no removal came after it.
+    saved_loads: SavedLoads,
     /// The edition the last load was for (`Some(None)`: Arabic only), so a
     /// failure isn't retried in a loop.
     tried: Option<Option<String>>,
@@ -321,6 +324,7 @@ pub(crate) fn model(cx: &mut App) -> Shared {
         progress: None,
         meaning_error: None,
         pending: false,
+        saved_loads: SavedLoads::default(),
         tried: None,
         tried_offline: false,
         state: State::load(&state::path()),
@@ -575,6 +579,81 @@ fn download_command(cx: &mut App) -> Output {
     Output::Pending(rx)
 }
 
+/// Whether `quran load` reads the saved files: only while nothing is
+/// loaded and no load runs (a running load reads them itself, and a loaded
+/// book already holds the text a stopped download saved).
+fn loads_saved(data: &Data, pending: bool) -> bool {
+    !pending && !matches!(data, Data::Ready(_))
+}
+
+/// Hands out a ticket to each `quran load` read of the saved files and
+/// takes them all back on a removal, so a read still on its way when the
+/// files are removed (or a newer read starts) never brings the book back.
+#[derive(Default)]
+struct SavedLoads(u64);
+
+impl SavedLoads {
+    /// A ticket for a read starting now; any earlier one stops counting.
+    fn start(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(1);
+        self.0
+    }
+
+    /// The files are removed: no read under way may land.
+    fn call_off(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+    }
+
+    /// Whether the read holding `ticket` may land, with `data` loaded now
+    /// and `pending` whether an ordinary load runs.
+    fn lands(&self, ticket: u64, data: &Data, pending: bool) -> bool {
+        self.0 == ticket && loads_saved(data, pending)
+    }
+}
+
+/// What `quran load` makes of the saved files: the text, with the meaning
+/// saved for `edition` (else why it is missing), or nothing.
+fn saved_book(text: Option<Quran>, meaning: Option<Translation>, edition: Option<&str>) -> Option<(Book, Option<String>)> {
+    let missing = (edition.is_some() && meaning.is_none()).then(|| t("The meaning isn't downloaded yet").to_string());
+    Some((Book::new(text?, meaning), missing))
+}
+
+/// Loads what is saved and downloads nothing: for `quran load`, which
+/// Studio sends when Maintenance was switched off part-way through its
+/// download, so a plugin left removed (or never loaded) reads the text now
+/// saved. It counts as tried, so the missing meaning waits until asked for
+/// (the panel's retry, Studio's Resume or `quran download`).
+fn load_command(cx: &mut App) -> Output {
+    let shared = model(cx);
+    let (tx, rx) = async_channel::bounded::<Result<String, String>>(1);
+    if !loads_saved(&shared.borrow().data, shared.borrow().pending) {
+        let _ = tx.try_send(Ok(status_json(&shared).to_string()));
+        return Output::Pending(rx);
+    }
+    let ticket = shared.borrow_mut().saved_loads.start();
+    let want = wanted_edition(cx);
+    let edition = want.clone();
+    let task = cx.background_spawn(async move { saved_book(store::load_text(), edition.as_deref().and_then(store::load_meaning), edition.as_deref()) });
+    cx.spawn(async move |cx| {
+        let saved = task.await;
+        cx.update(|cx| {
+            if let Some((book, meaning_error)) = saved {
+                let mut m = shared.borrow_mut();
+                if m.saved_loads.lands(ticket, &m.data, m.pending) {
+                    m.data = Data::Ready(Arc::new(book));
+                    m.meaning_error = meaning_error;
+                    m.tried = Some(want);
+                    m.tried_offline = mandara_services::offline::is_offline();
+                }
+            }
+            changed(&shared, cx);
+            let _ = tx.try_send(Ok(status_json(&shared).to_string()));
+        });
+    })
+    .detach();
+    Output::Pending(rx)
+}
+
 /// Removes every download (stopping a recitation first).
 fn remove_command(cx: &mut App) -> Output {
     let shared = model(cx);
@@ -582,6 +661,7 @@ fn remove_command(cx: &mut App) -> Output {
     {
         let mut m = shared.borrow_mut();
         m.data = Data::Removed;
+        m.saved_loads.call_off();
         m.progress = None;
         m.tried = None;
     }
@@ -1188,6 +1268,7 @@ fn register_commands(r: &mut PluginRegistry) {
     );
     cmd(CommandSpec::new_output("quran download", tk("Download the Qur'an and the meaning in your language now (or load them); waits until done"), |_, cx| Ok(download_command(cx))));
     cmd(CommandSpec::new_output("quran status", tk("What is downloaded and loaded, its size, the khatm and the recitation"), |_, cx| Ok(status_command(cx))));
+    cmd(CommandSpec::new_output("quran load", tk("Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`"), |_, cx| Ok(load_command(cx))));
     cmd(CommandSpec::new_output("quran remove", tk("Remove the downloaded text, meanings and cached recitations"), |_, cx| Ok(remove_command(cx))));
     cmd(
         CommandSpec::new_output("quran editions", tk("The translations available in your language (for Studio's translation setting)"), |_, cx| {
@@ -1268,6 +1349,50 @@ pub(crate) fn surah_title(book: &Book, n: u16) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tiny() -> Quran {
+        serde_json::from_value(json!({"format":1,"edition":"quran-uthmani","bismillah":"","surahs":[{"number":1,"name":"الفاتحة","transliteration":"Al-Fatihah","meaning":"The Opening","revelation":"makki","ayahs":1,"first":1}],"ayahs":[{"text":"كلمة","juz":1,"page":1,"hizb_quarter":1,"sajda":false}],"juz_starts":[{"surah":1,"ayah":1}]})).unwrap()
+    }
+
+    /// `quran load` (sent by Studio when its download stopped part-way)
+    /// brings a removed, failed or idle plugin to the saved text, and the
+    /// saved meaning when there is one; it never replaces a loaded book or
+    /// races a running load, and with no text saved it changes nothing.
+    #[test]
+    fn loading_what_is_saved_reads_the_text_without_its_missing_meaning() {
+        for data in [Data::Removed, Data::Idle, Data::Failed("x".into()), Data::Offline, Data::Working] {
+            assert!(loads_saved(&data, false));
+            assert!(!loads_saved(&data, true), "a running load reads the files itself");
+        }
+        let (book, missing) = saved_book(Some(tiny()), None, Some("en.sahih")).expect("the text is saved");
+        assert!(book.meaning.is_none());
+        assert!(missing.is_some(), "the meaning waits, and the panel offers it");
+        assert!(!loads_saved(&Data::Ready(Arc::new(book)), false));
+        let meaning = Translation { edition: "en.sahih".into(), name: "n".into(), language: "en".into(), rtl: false, texts: vec!["m".into()] };
+        let (book, missing) = saved_book(Some(tiny()), Some(meaning), Some("en.sahih")).unwrap();
+        assert_eq!((book.edition(), missing), (Some("en.sahih"), None));
+        assert!(saved_book(Some(tiny()), None, None).is_some_and(|(_, missing)| missing.is_none()), "Arabic only");
+        assert!(saved_book(None, None, Some("en.sahih")).is_none(), "nothing saved, nothing loaded");
+    }
+
+    /// A `quran remove` after a `quran load` started takes the read back:
+    /// it doesn't bring the removed book back, though the state it finds
+    /// (Removed) is one a load fills. A load started after the removal
+    /// still lands, and only the newest of two reads does.
+    #[test]
+    fn a_removal_calls_off_a_saved_load_still_on_its_way() {
+        let mut loads = SavedLoads::default();
+        let read = loads.start();
+        assert!(loads.lands(read, &Data::Idle, false));
+        loads.call_off();
+        assert!(!loads.lands(read, &Data::Removed, false), "removed after the read began");
+        let again = loads.start();
+        assert!(loads.lands(again, &Data::Removed, false), "a load after the removal reads what is left");
+        assert!(!loads.lands(again, &Data::Removed, true), "a running load reads the files itself");
+        let newer = loads.start();
+        assert!(!loads.lands(again, &Data::Idle, false));
+        assert!(loads.lands(newer, &Data::Idle, false));
+    }
 
     /// Warm views reuse resolved settings; language and config edits still take effect.
     #[test]

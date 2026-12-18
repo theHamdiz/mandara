@@ -21,7 +21,10 @@ The content hash (SHA-256, 128 bits) covers:
 
 So a change to `mandara-core` changes the hash of everything built on it: if a
 component's build changed, its version changes. A component whose dependencies
-and sources are untouched keeps its version.
+and sources are untouched keeps its version. One folder is left out of the
+hashes: the app templates' snapshot (`crates/mandara-services/data/app-templates`),
+which a shell release refreshes itself (`bump --refresh-templates`), so upstream
+moving never starts a release.
 
 ```bash
 cargo xtask status          # versions, hashes, what changed and the bump it gets
@@ -146,15 +149,27 @@ Every push and pull request runs:
 - **Installer**: the installer is the binary (`crates/mandara-install`); its
   unit tests (argument parsing, per-family dry-run plans, package-manager
   argv, SHA-256 checks, desktop entry, uninstall) run with the workspace
-  tests, then `mandara install --dry-run --no-deps --yes` walks every step
-  on the runner.
+  tests, then `mandara install --dry-run --no-deps --yes --companion agent
+  --companion wallgen --companion boot-look` walks every step on the runner.
+- **Companions**: the test and musl jobs run `<companion> --companion-info`
+  for `mandara-agent`, `mandara-wallgen` and `mandara-boot-look`, and the Nix
+  job checks each in `result/bin/`; xtask tests fail if the shell's own
+  dependency graph ever links the agent's inference runtime (Candle,
+  llguidance, the tokenizers), the wallpaper generator's renderer
+  (`mandara-wallgen`) or Boot look's engine (`mandara-boot-look`) again.
 
 ## Release (`.github/workflows/release.yml`)
 
 On every push to `main` (not on its own `chore(release)` commits):
 
-1. **Version:** `cargo xtask bump --commit --tag` and `cargo xtask verify`,
-   then the release commit and tags are pushed. When the shell's version
+1. **Version:** `cargo xtask bump --commit --tag --refresh-templates` and
+   `cargo xtask verify`, then the release commit and tags are pushed. When
+   the shell is being released, the bump first refreshes the app templates
+   built into Mandara from their upstream repositories, so the release
+   commit carries the newest snapshot; the snapshot is left out of the
+   content hashes, so upstream moving never starts a release by itself, and
+   when GitHub can't be reached or the catalog can't be built it warns and
+   keeps the committed snapshot. When the shell's version
    changes, the bump also turns `CHANGELOG.md`'s **Unreleased** notes into
    the new version's entry (dated today) and starts a fresh Unreleased
    section. If nobody wrote notes, the release's commit subjects fill a
@@ -169,6 +184,8 @@ On every push to `main` (not on its own `chore(release)` commits):
    | `mandara-<v>-x86_64-linux-gnu.tar.gz` | any x86_64 |
    | `mandara-<v>-x86_64-linux-gnu-x86-64-v3.tar.gz` | x86_64 with AVX2 (Haswell, Zen and later) |
    | `mandara-<v>-aarch64-linux-gnu.tar.gz` | ARM64 |
+   | `mandara-agent-<v>-<target>[-<variant>].tar.gz` | the AI agent [companion](command-agent.md#companions) for each build above: `bin/mandara-agent` and its licence notices (the main tarball never contains it) |
+   | `mandara-wallgen-<v>-<target>[-<variant>].tar.gz`, `mandara-boot-look-<v>-<target>[-<variant>].tar.gz` | the wallpaper generator and Boot look companions, the same way (`bin/mandara-wallgen`, `bin/mandara-boot-look`) |
    | `mandara_<v>-1_amd64.deb`, `mandara_<v>-1_arm64.deb` | Debian, Ubuntu |
    | `mandara-<v>-1.x86_64.rpm`, `mandara-<v>-1.aarch64.rpm` | Fedora, openSUSE |
    | `PKGBUILD` | Arch (`mandara-shell-bin`, the same recipe as the AUR package) |
@@ -176,7 +193,7 @@ On every push to `main` (not on its own `chore(release)` commits):
    | `mandara-<v>-<target>[-<variant>].build.toml` | build manifest: source fingerprint, toolchain, binary SHA-256, lines of code |
    | `mandara-<old>-to-<v>-<target>[-<variant>].patch.zst` | delta update from each of the last five releases (see below) |
    | `mandara-<v>-<code>.mlang`, `mandara-<v>-<code>.mlang.zst` | language packs, one per language (see [Language packs](#language-packs)); the `.zst` is what the shell downloads |
-   | `update.json` | update manifest: per target the tarball, `bin/mandara` and patches, with SHA-256s and sizes; `locales`: the language packs |
+   | `update.json` | update manifest: per target the tarball, `bin/mandara` and patches, with SHA-256s and sizes; `companions`: per companion and target its archive and binary; `locales`: the language packs |
    | `SHA256SUMS` | checksums of everything |
    | `SHA256SUMS.sig` | Ed25519 signature of `SHA256SUMS` by the release key (see [Signed releases](#signed-releases)) |
 
@@ -318,7 +335,10 @@ part lists the full download only. The updater takes the patch whose
 releases still updates by patch; anything older takes the full download.
 The publish job merges the parts with `jq` into `update.json`, and patches
 and manifest go into `SHA256SUMS` and the provenance attestation like
-every other artifact. Each extra patch adds about a minute to a build job.
+every other artifact. Each part also lists the target's companion archives
+(`companions`, merged per id): companions have no patches; the updater
+downloads them whole after the shell and checks them against `update.json`
+and `SHA256SUMS`. Builds older than companions ignore the field. Each extra patch adds about a minute to a build job.
 
 ```json
 {
@@ -328,6 +348,15 @@ every other artifact. Each extra patch adds about a minute to a build job.
       "archive": { "file": "mandara-0.2.0-x86_64-linux-gnu-x86-64-v3.tar.gz", "sha256": "…", "size": 41958862 },
       "binary": { "path": "bin/mandara", "sha256": "…", "size": 103729296 },
       "patches": [ { "from": "0.1.9", "from_sha256": "…", "file": "mandara-0.1.9-to-0.2.0-x86_64-linux-gnu-x86-64-v3.patch.zst", "sha256": "…", "size": 7223906 } ]
+    }
+  },
+  "companions": {
+    "agent": {
+      "x86_64-linux-gnu-x86-64-v3": {
+        "archive": { "file": "mandara-agent-0.2.0-x86_64-linux-gnu-x86-64-v3.tar.gz", "sha256": "…", "size": 9123456 },
+        "binary": { "path": "bin/mandara-agent", "sha256": "…", "size": 21345678 },
+        "patches": []
+      }
     }
   },
   "locales": {
@@ -833,6 +862,15 @@ matching binary (other architectures). `--from-source` builds with
 verified, when Rust is missing). `MANDARA_RELEASE_BASE=<url>` (with
 `--version`) installs from a mirror. `--dry-run` prints every step and
 changes nothing.
+
+`--companion agent` (or `wallgen`, `boot-look`; repeatable) also installs a
+[companion](command-agent.md#companions) beside `~/.local/bin/mandara`: from
+the same release as the shell (its own archive, checked against the signed
+`SHA256SUMS`), from beside a local build, or built with `--from-source`
+(`cargo xtask build`; without companions it passes `--no-companions`).
+A built companion must answer as itself for the shell's version before
+anything is replaced. Companions already installed are kept at the
+shell's version; `mandara uninstall` removes them.
 
 Every release also carries version-less copies of the tarballs
 (`mandara-<target>.tar.gz`), so

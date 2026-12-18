@@ -130,15 +130,23 @@ pub fn user_mask_path(wallpaper: &Path) -> Option<PathBuf> {
 
 /// Alpha of a mask image: its alpha channel when it has real transparency,
 /// else its luminance (a grayscale matte).
+/// An RGBA mask is read in place and a grayscale one is moved, not copied.
 pub fn load_alpha(path: &Path) -> Result<GrayImage, String> {
     let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if img.color().has_alpha() {
-        let rgba = img.to_rgba8();
+        let converted;
+        let rgba = match img.as_rgba8() {
+            Some(rgba) => rgba,
+            None => {
+                converted = img.to_rgba8();
+                &converted
+            }
+        };
         if rgba.pixels().any(|p| p.0[3] < 250) {
             return Ok(GrayImage::from_fn(rgba.width(), rgba.height(), |x, y| image::Luma([rgba.get_pixel(x, y).0[3]])));
         }
     }
-    Ok(img.to_luma8())
+    Ok(img.into_luma8())
 }
 
 fn write_mask(alpha: &GrayImage, out: &Path) -> Result<(), String> {
@@ -275,7 +283,9 @@ pub fn align(alpha: &GrayImage, size: (u32, u32), cropped: bool) -> GrayImage {
 /// straight BGRA (what GPUI's `RenderImage` expects), plus a small copy of
 /// the aligned alpha for [`coverage`] queries.
 pub fn cutout(display: &Path, source: &Path, mask: &Path) -> Result<CutoutImage, String> {
-    let shown = image::open(display).map_err(|e| format!("{}: {e}", display.display()))?.to_rgb8();
+    // Moved, not copied: the display copy is a JPEG, already RGB (a copy was
+    // a second screen-sized buffer at start-up and on every wallpaper change).
+    let shown = image::open(display).map_err(|e| format!("{}: {e}", display.display()))?.into_rgb8();
     let alpha = align(&load_alpha(mask)?, (shown.width(), shown.height()), display != source);
     let small = image::imageops::thumbnail(&alpha, COVERAGE_MAP_W, (COVERAGE_MAP_W * alpha.height() / alpha.width().max(1)).max(1));
     // Only the subject's pixels differ from the wallpaper drawn beneath, so
@@ -575,6 +585,28 @@ mod tests {
         // Aligned to a centre-cropped display copy.
         let aligned = align(&m, (2, 4), true);
         assert_eq!((aligned.width(), aligned.height()), (2, 4));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn owned_decodes_match_the_copying_conversions() {
+        let dir = std::env::temp_dir().join(format!("mandara-depth-owned-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rgb = image::RgbImage::from_fn(5, 3, |x, y| image::Rgb([x as u8 * 40, y as u8 * 70, 9]));
+        let jpeg = dir.join("w.jpg");
+        rgb.save(&jpeg).unwrap();
+        let decoded = image::open(&jpeg).unwrap();
+        assert_eq!(decoded.to_rgb8(), image::open(&jpeg).unwrap().into_rgb8(), "the cut-out reads the same pixels");
+        // Opaque RGBA and grayscale mattes: the luminance, as before.
+        for (name, img) in [
+            ("opaque.png", DynamicImage::ImageRgba8(RgbaImage::from_fn(4, 4, |x, y| image::Rgba([x as u8 * 60, y as u8 * 30, 200, 255])))),
+            ("gray.png", DynamicImage::ImageLuma8(GrayImage::from_fn(4, 4, |x, y| image::Luma([(x * 50 + y) as u8])))),
+            ("rgb.png", DynamicImage::ImageRgb8(image::RgbImage::from_fn(4, 4, |x, _| image::Rgb([x as u8 * 60, 10, 90])))),
+        ] {
+            let path = dir.join(name);
+            img.save(&path).unwrap();
+            assert_eq!(load_alpha(&path).unwrap(), image::open(&path).unwrap().to_luma8(), "{name}");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 
