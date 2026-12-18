@@ -143,14 +143,26 @@ pub fn tool() -> Result<(PathBuf, Encoder), ConvertError> {
 /// yet), scaled and cropped to fill exactly `width` × `height`, as 8-bit
 /// RGB rows: the size drawn, whatever the clip's shape or bit depth, with
 /// no image to encode or decode. Blocking.
-pub fn frame(source: &Path, (width, height): (u32, u32)) -> Result<Vec<u8>, ConvertError> {
+pub fn frame(source: &Path, size: (u32, u32)) -> Result<Vec<u8>, ConvertError> {
+    frame_within(source, size, size)
+}
+
+/// [`frame`] scaled and cropped to fill `fill`, of which only the middle
+/// `width` × `height` (no larger) comes out: the part of that framing
+/// drawn, exactly as cropping [`frame`]`(source, fill)` would give it
+/// (both crops are ffmpeg's), with no larger frame read.
+pub fn frame_within(source: &Path, fill: (u32, u32), (width, height): (u32, u32)) -> Result<Vec<u8>, ConvertError> {
     let ffmpeg = ffmpeg().ok_or(ConvertError::NoFfmpeg)?;
+    let (fw, fh) = (fill.0.max(width), fill.1.max(height));
     let size = width as usize * height as usize * 3;
+    // The middle of the fill, at whole pixels, cut once in RGB (a cut of
+    // the subsampled picture could only start at an even pixel).
+    let middle = if (fw, fh) == (width, height) { String::new() } else { format!(",format=rgb24,crop={width}:{height}:{}:{}", (fw - width) / 2, (fh - height) / 2) };
     let mut grab = Command::new(ffmpeg);
     grab.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
         .arg(input(source))
         .args(["-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn", "-vf"])
-        .arg(format!("scale=w={width}:h={height}:force_original_aspect_ratio=increase,crop={width}:{height}"))
+        .arg(format!("scale=w={fw}:h={fh}:force_original_aspect_ratio=increase,crop={fw}:{fh}{middle}"))
         .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
     let rgb = query(grab, size, size)?;
     if rgb.len() == size { Ok(rgb) } else { Err(ConvertError::Failed(t("ffmpeg wrote nothing").to_string())) }
@@ -415,6 +427,16 @@ mod tests {
         let rgb = frame(&src, (1000, 600)).unwrap();
         assert_eq!(rgb.len(), 1000 * 600 * 3);
         assert_eq!(rgb.capacity(), rgb.len());
+        // Only the middle of a larger framing: that size, nothing more read,
+        // and exactly the middle of the larger frame (odd margins too).
+        let (fill, (w, h)) = ((1000, 600), (333, 597));
+        let middle = frame_within(&src, fill, (w, h)).unwrap();
+        assert_eq!(middle.len(), (w * h * 3) as usize);
+        assert_eq!(middle.capacity(), middle.len());
+        let (x, y) = ((fill.0 - w) / 2, (fill.1 - h) / 2);
+        let row = |r: u32| (((y + r) * fill.0 + x) * 3) as usize;
+        let cut: Vec<u8> = (0..h).flat_map(|r| rgb[row(r)..row(r) + (w * 3) as usize].iter().copied()).collect();
+        assert!(middle == cut, "the middle of the larger frame");
     }
 
     /// (skipped otherwise): a native MPEG-4 Part 2 MP4 becomes an AV1 WebM.
