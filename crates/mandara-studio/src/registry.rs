@@ -949,6 +949,10 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
         Some(mandara_ui::plugins::gpui_universe::ID)
     } else if compositor_page_path(path) {
         Some(mandara_ui::plugins::compositor::ID)
+    } else if path.starts_with("/privacy/") {
+        // Offline mode (`/general/offline`) stays reachable while Privacy
+        // center is off: it is a safety switch.
+        Some(mandara_ui::plugins::privacy_center::ID)
     } else {
         None
     }
@@ -4365,7 +4369,7 @@ fn build() -> Vec<Setting> {
             tk("Presentation mode"),
             "/plugins/settings/presentation/auto_screen_share",
             tk("Start when sharing the screen"),
-            tk("Turn on while an app shares your screen, and off again when sharing stops"),
+            tk("Turn on while an app shares your screen, and off again when sharing stops. Applies to shares that start after it's on and the shell is running"),
             Toggle,
             Value::from(false),
         ),

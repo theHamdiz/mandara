@@ -10,9 +10,11 @@ The AI Shell Agent, the wallpaper generator and Boot look become optional
 companion programs, so Mandara itself gets smaller; the wallpaper picker
 gains two layouts, Rays and Arc; Studio's Components presets double to ten,
 each with its own personality, from glossy glass to fine hairlines and soft
-sunken wells; MangoWM's overview settings in Studio now change the
-overview you open; and apps that draw their own controls, such as skwir,
-now wear your colors, light or dark, and follow every change.
+sunken wells; MangoWM's overview settings in Studio now change the overview
+you open; apps that draw their own controls, such as skwir, now wear your
+colors, light or dark, and follow every change; and more of Studio's pages
+are now built-in plugins, on by default, that you can switch off in
+Studio → Plugins without losing a setting.
 
 ### New
 
@@ -55,6 +57,68 @@ now wear your colors, light or dark, and follow every change.
   stops or you log out, and you can switch it off in Studio → Templates →
   Mandara apps → Desktop colors or with
   `mandara msg theme desktop-colors off`. For #397.
+- **Privacy center is a plugin.** Studio → Privacy now belongs to the
+  Privacy center plugin, on by default. Its page starts with what shows
+  your privacy indicators, with the Privacy chip's switch right there and
+  a note when the chip isn't on your bar. Switched off, Mandara stops
+  watching your microphone and camera, and your screen too unless
+  Presentation mode is set to follow screen sharing (then sharing still
+  shows its notice) or you switch on Notifications' new "Watch for screen
+  sharing" (then sharing is still watched, quietly, so do not disturb
+  starts for any app that shares your screen). That switch is off until
+  you turn it on, also after an upgrade or when applying an older
+  profile. "While sharing the screen" keeps its place and value: it
+  quiets for Mandara's recorder and for any sharing that is watched. The
+  page says which of these still watches, its indicators line says
+  whether anything is watched at all, and the plugin's details list what
+  it reaches (the sound server, the process list and the screen-sharing
+  portal). When the running shell is older than Privacy center, Studio
+  says so and offers to restart it, instead of showing a switch that
+  wouldn't stop the watching there. Switching the plugin off and on again
+  quickly no longer leaves the indicators showing a device as free while
+  it's in use, or announces it as released. Screen sharing is believed
+  only from the desktop portal itself and from the app that started the
+  share, so another app can no longer fake a share to silence your
+  notifications or end a real one to show them on the shared screen, and a
+  restarted portal starts from scratch. Turning on Presentation mode's
+  screen-sharing switch during a share now announces it, so its "stopped"
+  notice has a start, and a share that starts and stops in a blink can't
+  leave do not disturb stuck on or off: when the notification service
+  can't be reached, Mandara keeps trying, waiting longer each time, until
+  it can. Shares from apps that don't name their request are seen too, and
+  a share from an app on the "Never report" list still turns on do not
+  disturb, while staying out of the indicators. A screen-sharing request
+  can no longer be pushed out by requests from another bus connection
+  (each connection has its own allowance, so a request is only turned
+  away when dozens of connections are all waiting at once), and requests
+  nobody answered
+  are forgotten after an hour even on a busy system, so they can't block a
+  new one. A share is still seen when it's granted after all, even if
+  the app tried to close its picker first and the close failed, came
+  before the portal had set the picker up, or didn't wait for an answer;
+  a picker the portal confirms closed frees its place at once. A picker an
+  app closed without waiting for an answer is the first to give up its
+  place, so it can no longer push out a picker that's still open or get a
+  new share turned away. Switching Privacy center off during a share, while
+  Notifications still watch the screen, hides the share without saying it
+  stopped, and a microphone or camera that stops being watched while in use
+  is no longer announced as released. When the notification service applies do not disturb, it uses the
+  newest sharing state the shell has seen rather than the one from when the
+  change was sent, so a share that ends just as it starts can't hide your
+  popups afterwards, or let them through during the next share. The shell
+  hears about a share a moment after it starts, and while the notification
+  service can't be reached it tries again after up to 30 seconds, so a
+  popup in that time can still show. If the camera or microphone watcher can't start,
+  its indicator clears and Mandara tries again the next time you change a
+  privacy setting. The screen-sharing settings now
+  say that they apply to shares that start while they're on and the shell
+  is running. Offline mode stays where it is and keeps its setting, so
+  switching the plugin off never takes Mandara back online. Mandara now
+  has 91 built-in plugins. A plugin you installed yourself whose id is now
+  a built-in plugin's (like `privacy-center`) still can't load, but no
+  longer goes missing without a word: Studio → Plugins → Develop →
+  Validate lists it, wherever it is installed, with the rename it needs,
+  and the shell's log says so once. (#327)
 
 ### Improved
 

@@ -235,6 +235,9 @@ assets/plugins/prayer-times/icon.svg
 assets/plugins/presentation/cover.png
 assets/plugins/presentation/icon.png
 assets/plugins/presentation/icon.svg
+assets/plugins/privacy-center/cover.png
+assets/plugins/privacy-center/icon.png
+assets/plugins/privacy-center/icon.svg
 assets/plugins/privacy/cover.png
 assets/plugins/privacy/icon.png
 assets/plugins/privacy/icon.svg

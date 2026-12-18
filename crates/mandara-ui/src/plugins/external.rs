@@ -1194,12 +1194,35 @@ fn is_builtin(r: &PluginRegistry, id: &str) -> bool {
     r.get(id).is_some_and(|f| f.manifest.origin == PluginOrigin::Builtin)
 }
 
+thread_local! {
+    /// Plugin folders already reported for having a built-in plugin's id.
+    static DISPLACED: RefCell<std::collections::HashSet<std::path::PathBuf>> = RefCell::new(std::collections::HashSet::new());
+}
+
+/// Whether plugin `d` is skipped because a built-in plugin has its id
+/// (built-ins can't be replaced, even while switched off: their commands,
+/// pages and switches go by that id). Says so in the log once per folder
+/// and run, with the fix; Studio → Plugins → Local → Validate shows it too.
+fn displaced(r: &PluginRegistry, d: &Discovered) -> bool {
+    if !is_builtin(r, &d.id) {
+        return false;
+    }
+    if first_report(&d.dir) {
+        tracing::warn!("plugin `{}` at {} has the id of a built-in plugin, so it isn't loaded, even while the built-in is off: give it another `id` in its plugin.toml", d.id, d.dir.display());
+    }
+    true
+}
+
+/// `true` the first time `dir` is reported this run.
+fn first_report(dir: &std::path::Path) -> bool {
+    DISPLACED.with(|seen| seen.borrow_mut().insert(dir.to_path_buf()))
+}
+
 /// Registers every discovered plugin. Development plugins start enabled;
 /// installed and system ones are opt-in (Studio → Plugins).
 pub fn register(r: &mut PluginRegistry) {
     for (d, print) in scan() {
-        if is_builtin(r, &d.id) {
-            tracing::warn!("plugin `{}` at {} clashes with a built-in id; skipped", d.id, d.dir.display());
+        if displaced(r, &d) {
             continue;
         }
         PRINTS.with(|p| p.borrow_mut().insert(d.id.clone(), print));
@@ -1240,7 +1263,7 @@ fn apply_scan(found: Vec<(Discovered, u64)>, cx: &mut App) -> Vec<String> {
             changes.push(format!("removed {id}"));
         }
         for (d, print) in found {
-            if is_builtin(r, &d.id) {
+            if displaced(r, &d) {
                 continue;
             }
             let known = PRINTS.with(|p| p.borrow().get(&d.id).copied());
@@ -1441,6 +1464,16 @@ mod tests {
         after.plugins.grants.insert("demo".into(), Default::default());
         assert_eq!(before.plugins.settings, after.plugins.settings);
         assert_ne!(before.plugins.grants, after.plugins.grants);
+    }
+
+    /// A plugin a built-in id displaces is reported once per folder, not on
+    /// every hot reload.
+    #[test]
+    fn a_displaced_plugin_is_reported_once_per_folder() {
+        let dir = std::path::Path::new("/nonexistent/plugins/motion");
+        assert!(super::first_report(dir));
+        assert!(!super::first_report(dir), "a hot reload stays quiet");
+        assert!(super::first_report(std::path::Path::new("/nonexistent/plugins/motion-copy")), "another folder is its own report");
     }
 
     /// A snapshot whose every write failed is kept and offered again, until

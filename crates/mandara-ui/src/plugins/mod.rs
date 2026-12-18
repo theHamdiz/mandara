@@ -40,6 +40,7 @@ pub mod pomodoro;
 pub mod sudoku;
 pub mod tiles;
 pub mod privacy;
+pub mod privacy_center;
 pub mod prayer;
 pub mod processes;
 pub mod quick_settings;
@@ -193,6 +194,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     main_menu::register(registry);
     notifications::register(registry);
     privacy::register(registry);
+    privacy_center::register(registry);
     app_permissions::register(registry);
     backups::register(registry);
     crate::alerts::register(registry);
