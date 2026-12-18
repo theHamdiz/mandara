@@ -130,8 +130,10 @@ can switch off in Studio → Plugins without losing a setting.
   the plugin, with Back up now and Factory reset still right below it,
   along with what the last backup or reset did (or why it failed). A
   repair, download or removal still running finishes the step it's on,
-  then stops and says so; a step that changed files still tells the plugin
-  that uses them (a removed Qur'an download leaves the Qur'an panel too).
+  then stops and says so (a Hadith library download is handed to the
+  Hadith plugin as it starts, and goes on in its panel); a step that
+  changed files still tells the plugin that uses them (a removed Qur'an
+  download leaves the Qur'an panel too).
   A Qur'an download stopped after its text keeps the text, the Qur'an
   panel reads it without downloading anything, and Studio offers Resume
   for the meaning. A check already running when it goes off finishes in
