@@ -151,7 +151,10 @@ can switch off in Studio → Plugins without losing a setting.
   stops, even a sync already on its way (after the group of apps it is
   on), so it never puts back fonts you changed since (`mandara msg fonts
   sync` still syncs them when you ask). Fonts it set in a group it never
-  reached are still put back when you turn sync off. If Fontconfig needs
+  reached are still put back when you turn sync off, even if it stopped
+  mid-write, and a restore that has started finishes. Families long
+  enough to make a Fontconfig file over 4 MiB get no file, and one that
+  size an older Mandara wrote is still put back. If Fontconfig needs
   your permission, the page still offers to grant it while the plugin
   is off. Mandara now has 96 built-in
   plugins. (#332)

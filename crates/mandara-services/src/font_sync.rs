@@ -27,6 +27,10 @@ const FLATPAK_PREFIX: &str = "flatpak:";
 const DIGEST_PREFIX: &str = "sha256:";
 /// Maximum bytes read from a single fontconfig or record file.
 const MAX_TEXT_FILE_BYTES: u64 = 4 * 1024 * 1024;
+/// Most bytes of a Fontconfig drop-in larger than [`MAX_TEXT_FILE_BYTES`]
+/// that are hashed (in fixed memory) to tell whether Mandara wrote it: an
+/// older build could write one that large, and it must still restore.
+const MAX_DIGEST_BYTES: u64 = 256 * 1024 * 1024;
 /// How long font-sync waits on an advisory cross-process record lock.
 const LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// Polling step while waiting for another process holding the font-sync lock.
@@ -417,6 +421,134 @@ fn read_regular_text(path: &Path) -> Result<Option<String>, String> {
     Ok(Some(text))
 }
 
+/// A Fontconfig drop-in as a bounded reader sees it: its text, or only its
+/// digest when it is larger than [`MAX_TEXT_FILE_BYTES`].
+enum Plain {
+    Text(String),
+    Large { sha256: String },
+}
+
+impl Plain {
+    fn disk(&self) -> Disk<'_> {
+        match self {
+            Self::Text(text) => Disk::Text(text),
+            Self::Large { sha256 } => Disk::Sha256(sha256),
+        }
+    }
+
+    /// The text, or why there is none.
+    fn text(self, label: &Path) -> Result<String, String> {
+        match self {
+            Self::Text(text) => Ok(text),
+            Self::Large { .. } => Err(format!("{}: file exceeds maximum size", label.display())),
+        }
+    }
+}
+
+/// What a Fontconfig file holds, to compare against what Mandara wrote.
+#[derive(Clone, Copy)]
+enum Disk<'a> {
+    Text(&'a str),
+    /// A file too large to read whole: its SHA-256, in hex.
+    Sha256(&'a str),
+}
+
+impl Disk<'_> {
+    /// Whether the file holds exactly `text`.
+    fn holds(self, text: &str) -> bool {
+        match self {
+            Self::Text(disk) => disk == text,
+            Self::Sha256(hex) => sha256_hex(text.as_bytes()) == hex,
+        }
+    }
+
+    /// Whether the file's SHA-256 is `hex`.
+    fn has_digest(self, hex: &str) -> bool {
+        match self {
+            Self::Text(disk) => sha256_hex(disk.as_bytes()) == hex,
+            Self::Sha256(disk) => disk == hex,
+        }
+    }
+
+    /// The file's digest as `Before::written` keeps it.
+    fn tag(self) -> String {
+        match self {
+            Self::Text(disk) => digest_tag(disk),
+            Self::Sha256(hex) => format!("{DIGEST_PREFIX}{hex}"),
+        }
+    }
+}
+
+/// Reads the regular file behind `file` (`len` bytes by its metadata): its
+/// text up to [`MAX_TEXT_FILE_BYTES`], else its SHA-256 streamed in fixed
+/// memory up to [`MAX_DIGEST_BYTES`] (past that, an error).
+fn plain_from(file: std::fs::File, len: u64, label: &Path) -> Result<Plain, String> {
+    use std::io::Read as _;
+
+    if len <= MAX_TEXT_FILE_BYTES {
+        let mut text = String::new();
+        file.take(MAX_TEXT_FILE_BYTES + 1)
+            .read_to_string(&mut text)
+            .map_err(|e| format!("{}: {e}", label.display()))?;
+        return Ok(Plain::Text(text));
+    }
+    let mut hasher = sha2::Sha256::new();
+    let mut reader = file.take(MAX_DIGEST_BYTES + 1);
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = reader.read(&mut buf).map_err(|e| format!("{}: {e}", label.display()))?;
+        if n == 0 {
+            break;
+        }
+        total = total.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+        if total > MAX_DIGEST_BYTES {
+            return Err(format!("{}: file exceeds maximum size", label.display()));
+        }
+        hasher.update(&buf[..n]);
+    }
+    let mut sha256 = String::with_capacity(64);
+    for b in hasher.finalize() {
+        use std::fmt::Write as _;
+        let _ = write!(sha256, "{b:02x}");
+    }
+    Ok(Plain::Large { sha256 })
+}
+
+/// [`read_regular_text`] for a Fontconfig drop-in, which an older build may
+/// have written larger than the text cap: such a file comes back as its
+/// digest, so restore can still tell it is Mandara's.
+fn read_plain(path: &Path) -> Result<Option<Plain>, String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!("{}: symlink not allowed", path.display()));
+            }
+            if !meta.is_file() {
+                return Err(format!("{}: not a regular file", path.display()));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    }
+    let file = match std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let meta = file.metadata().map_err(|e| format!("{}: {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("{}: not a regular file", path.display()));
+    }
+    plain_from(file, meta.len(), path).map(Some)
+}
+
 /// The ownership record; `Ok(None)` only when there is none. An unreadable
 /// or corrupt record is an error, so its saved originals are never dropped.
 fn load(path: &Path) -> Result<Option<Record>, String> {
@@ -601,20 +733,17 @@ fn legacy_fontconfig_body(f: &Families) -> String {
     )
 }
 
-fn matches_written_fontconfig(written: Option<&str>, on_disk: &str, applied: Option<&Families>) -> bool {
+fn matches_written_fontconfig(written: Option<&str>, on_disk: Disk<'_>, applied: Option<&Families>) -> bool {
     match written {
-        Some(expected) => {
-            if let Some(hex) = expected.strip_prefix(DIGEST_PREFIX) {
-                sha256_hex(on_disk.as_bytes()) == hex
-            } else {
-                on_disk == expected
-            }
-        }
-        None => applied.is_some_and(|f| on_disk == fontconfig_body(f) || on_disk == legacy_fontconfig_body(f)),
+        Some(expected) => match expected.strip_prefix(DIGEST_PREFIX) {
+            Some(hex) => on_disk.has_digest(hex),
+            None => on_disk.holds(expected),
+        },
+        None => applied.is_some_and(|f| on_disk.holds(&fontconfig_body(f)) || on_disk.holds(&legacy_fontconfig_body(f))),
     }
 }
 
-fn matches_before_fontconfig(before: &Before, on_disk: &str, applied: Option<&Families>) -> bool {
+fn matches_before_fontconfig(before: &Before, on_disk: Disk<'_>, applied: Option<&Families>) -> bool {
     before
         .pending_written
         .as_deref()
@@ -644,6 +773,26 @@ fn set_written_in_mem(record: &mut Record, target: &str, value: &str) -> bool {
     }
 }
 
+/// Notes in memory that `value` is about to be written to recorded `target`
+/// (`pending_written`), unless Mandara's last write there was `value`
+/// already. Persisted before the write, it lets restore recognise the
+/// target either way when the write is interrupted before
+/// [`set_written_in_mem`] records it. An earlier note that `holds` says is
+/// there now (a write that landed but was never recorded) becomes Mandara's
+/// last write first. Returns `true` if the record changed. A note whose
+/// write then fails stays: restore only ever accepts it as Mandara's.
+fn stage_in_mem(record: &mut Record, target: &str, value: &str, holds: impl Fn(&str) -> bool) -> bool {
+    let Some(before) = record.before.iter_mut().find(|b| b.target == target) else { return false };
+    if before.written.as_deref() == Some(value) || before.pending_written.as_deref() == Some(value) {
+        return false;
+    }
+    if let Some(landed) = before.pending_written.take().filter(|pending| holds(pending)) {
+        before.written = Some(landed);
+    }
+    before.pending_written = Some(value.into());
+    true
+}
+
 /// Records that `target` now holds `value` from Mandara; persists the
 /// record when that changed what it says.
 fn mark_written(env: &ApplyEnv, record: &mut Record, target: &str, value: &str) -> Result<(), String> {
@@ -659,6 +808,8 @@ fn mark_written(env: &ApplyEnv, record: &mut Record, target: &str, value: &str) 
 enum JournalOp {
     Remember { before: Before },
     Written { target: String, written: String },
+    /// `pending` is about to be written to `target` (see [`stage_in_mem`]).
+    Stage { target: String, pending: String },
     Forget { target: String },
 }
 
@@ -791,6 +942,11 @@ fn replay_journal_text(record: &mut Record, journal_text: &str) -> bool {
                     b.pending_written = None;
                 }
             }
+            JournalOp::Stage { target, pending } => {
+                if let Some(b) = record.before.iter_mut().find(|b| b.target == target) {
+                    b.pending_written = Some(pending);
+                }
+            }
             JournalOp::Forget { target } => {
                 record.before.retain(|b| b.target != target);
             }
@@ -865,10 +1021,14 @@ fn apply_ini(env: &ApplyEnv, record: &mut Record, report: &mut Report, w: IniWri
     let needs_write = previous.as_deref() != Some(w.value.as_str());
     remember(record, &target, w.group, previous, current.is_none());
     if needs_write {
-        if !already_recorded
+        // A new entry, or the value about to land staged as Mandara's
+        // (see `stage_in_mem`), is saved before the write.
+        if (!already_recorded || stage_in_mem(record, &target, &w.value, |pending| ini_get(&text, w.section, w.key).as_deref() == Some(pending)))
             && let Err(err) = checkpoint(env, record)
         {
-            record.before.retain(|b| b.target != target);
+            if !already_recorded {
+                record.before.retain(|b| b.target != target);
+            }
             return Err(err);
         }
         let next = ini_set(&text, w.section, w.key, Some(&w.value));
@@ -900,6 +1060,9 @@ fn apply_gsettings(env: &ApplyEnv, gs: &dyn FontGsettings, record: &mut Record, 
     };
     let already_recorded = record.before.iter().any(|b| b.target == target);
     remember(record, &target, "gtk", Some(previous.clone()), false);
+    if already_recorded && previous != value {
+        stage_in_mem(record, &target, value, |pending| pending == previous);
+    }
     if let Err(err) = checkpoint(env, record) {
         if !already_recorded {
             record.before.retain(|b| b.target != target);
@@ -986,9 +1149,17 @@ fn apply_fontconfig_at(
 ) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
 
-    let current = read_regular_text(path)?;
-    let needs_write = current.as_deref() != Some(body);
     let already_recorded = record.before.iter().any(|b| b.target == target);
+    // A drop-in too large to read whole (an older build's) is replaced only
+    // when the record already keeps its original.
+    let (current, large) = match read_plain(path)? {
+        None => (None, None),
+        Some(Plain::Text(text)) => (Some(text), None),
+        Some(Plain::Large { sha256 }) if already_recorded => (None, Some(sha256)),
+        Some(Plain::Large { .. }) => return Err(format!("{}: file exceeds maximum size", path.display())),
+    };
+    let on_disk = current.as_deref().map(Disk::Text).or(large.as_deref().map(Disk::Sha256));
+    let needs_write = large.is_some() || current.as_deref() != Some(body);
     let adopted_mandara = current.as_deref().is_some_and(|s| s.contains(FONTCONFIG_MARKER));
     let created = current.is_none() || adopted_mandara;
     let previous = if adopted_mandara { None } else { current.clone() };
@@ -1048,6 +1219,16 @@ fn apply_fontconfig_at(
         }
     }
 
+    // Owned before it lands: a write interrupted before its record update
+    // still restores, the old and the new body both recognised as ours.
+    if already_recorded && needs_write && stage_in_mem(record, target, body_digest, |pending| on_disk.is_some_and(|disk| matches_written_fontconfig(Some(pending), disk, None))) {
+        let staged = match journal.as_deref_mut() {
+            Some(j) => j.append(JournalOp::Stage { target: target.into(), pending: body_digest.into() }),
+            None => checkpoint(env, record),
+        };
+        staged?;
+    }
+
     if needs_write {
         if let Err(err) = write(path, body) {
             if !already_recorded {
@@ -1064,7 +1245,7 @@ fn apply_fontconfig_at(
             }
             return Err(err);
         }
-        if current.is_none() {
+        if current.is_none() && large.is_none() {
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(FONTCONFIG_DROPIN_MODE));
         }
         report.changed.push(target.into());
@@ -1098,6 +1279,13 @@ fn apply_fontconfig_at(
 
 fn apply_fontconfig(env: &ApplyEnv, record: &mut Record, report: &mut Report, families: &Families, errors: &mut Vec<String>, host_fontconfig_failed: &mut bool) {
     let body = fontconfig_body(families);
+    // Never write a drop-in restore couldn't read back whole: such families
+    // (a name repeated into megabytes) get no drop-in, host or Flatpak.
+    if u64::try_from(body.len()).unwrap_or(u64::MAX) > MAX_TEXT_FILE_BYTES {
+        *host_fontconfig_failed = true;
+        errors.push(format!("{}: the drop-in for these families would exceed the maximum size", env.config.join(FONTCONFIG_REL).display()));
+        return;
+    }
     let body_digest = digest_tag(&body);
     if let Err(err) = apply_fontconfig_at(env, record, report, None, FONTCONFIG_REL, &env.config.join(FONTCONFIG_REL), &body, &body_digest) {
         *host_fontconfig_failed = true;
@@ -1163,8 +1351,8 @@ pub fn apply_checked(families: &Families, targets: Targets, env: &ApplyEnv, gset
 }
 
 /// Same as [`apply_checked`], but asks `stop` before it starts, once it
-/// holds the record lock and before each target group (fontconfig, GTK,
-/// Qt, KDE). Once `stop` says yes, no further group is written: the
+/// holds the record lock, before restoring the groups no longer selected
+/// and before each target group (fontconfig, GTK, Qt, KDE). Once `stop` says yes, no further group is written: the
 /// groups already written stay, each write already in the record, the
 /// same state a group that failed leaves, so a later apply or restore
 /// picks up from there. A group is never stopped halfway (GTK 3 and 4
@@ -1205,6 +1393,12 @@ pub fn apply_checked_until(families: &Families, targets: Targets, env: &ApplyEnv
     };
     let off: Vec<String> = record.before.iter().map(|b| b.group.clone()).filter(|g| !keep(g)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
     if !off.is_empty() {
+        // Switched off while this apply got ready: the deselected groups
+        // keep their record for a later restore, like the groups below,
+        // and nothing changes. A restore that starts runs to its end.
+        if stop() {
+            return Ok(report);
+        }
         match restore_groups_inner(env, gsettings, &mut record, Some(&off)) {
             Ok(partial) => {
                 report.changed.extend(partial.changed);
@@ -1376,7 +1570,7 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                 }
             };
             let mandara = before.written.clone().or_else(|| applied.as_ref().map(|f| expected_gsettings(&key, f).unwrap_or_default()));
-            if mandara.as_ref() == Some(&now) {
+            if mandara.as_ref() == Some(&now) || before.pending_written.as_ref() == Some(&now) {
                 match previous {
                     Some(ref old) if gsettings.set(&key, old) => {
                         report.changed.push(target);
@@ -1401,9 +1595,10 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
             let is_host_fc = before.target == FONTCONFIG_REL;
             // Like pinning: a plain, bounded file only. A sandboxed app can
             // put a symlink or a pipe at its own drop-in, and this runs under
-            // the record lock every other font job waits on.
-            let now = match read_regular_text(&path) {
-                Ok(Some(text)) => text,
+            // the record lock every other font job waits on. One too large
+            // to read (an older build's) is compared by its digest.
+            let now = match read_plain(&path) {
+                Ok(Some(plain)) => plain,
                 Ok(None) => {
                     pending.remove(idx);
                     continue;
@@ -1417,9 +1612,9 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
                     continue;
                 }
             };
-            let matches_ours = matches_before_fontconfig(before, &now, applied.as_ref());
+            let matches_ours = matches_before_fontconfig(before, now.disk(), applied.as_ref());
             if !matches_ours {
-                if !before.created && before.value.as_deref() == Some(now.as_str()) {
+                if !before.created && before.value.as_deref().is_some_and(|old| now.disk().holds(old)) {
                     // Already matches the recorded original (e.g. restored via `fonts-admin`).
                     report.changed.push(before.target.clone());
                     pending.remove(idx);
@@ -1483,7 +1678,8 @@ fn restore_groups_inner(env: &ApplyEnv, gsettings: &dyn FontGsettings, record: &
         };
         let now = ini_get(&text, section, key);
         let expected = before.written.clone().or_else(|| applied.as_ref().and_then(|f| expected_ini(rel, key, f)));
-        if now != expected {
+        let staged = now.is_some() && now == before.pending_written;
+        if now != expected && !staged {
             report.kept.push(before.target.clone());
             keep.push(pending.remove(idx));
             continue;
@@ -1560,11 +1756,11 @@ fn pin_ownership(env: &ApplyEnv, before: &mut [Before], old: Option<&Families>, 
         } else if let Some((rel, _, key)) = ini_meta(&entry.target) {
             expected_ini(rel, key, old)
         } else if let Some(path) = fontconfig_target_path(env, &entry.target) {
-            read_regular_text(&path)
+            read_plain(&path)
                 .ok()
                 .flatten()
-                .filter(|disk| matches_written_fontconfig(None, disk, Some(old)))
-                .map(|disk| digest_tag(&disk))
+                .filter(|disk| matches_written_fontconfig(None, disk.disk(), Some(old)))
+                .map(|disk| disk.disk().tag())
         } else {
             None
         };
@@ -1755,7 +1951,7 @@ fn recorded_fontconfig_ownership(rec: Option<&Record>, on_disk: Option<&str>) ->
     let rec = rec?;
     let before = rec.before.iter().find(|b| b.target == FONTCONFIG_REL)?;
     Some(match on_disk {
-        Some(disk) => matches_before_fontconfig(before, disk, rec.families.as_ref()),
+        Some(disk) => matches_before_fontconfig(before, Disk::Text(disk), rec.families.as_ref()),
         None => true,
     })
 }
@@ -2136,6 +2332,23 @@ pub mod admin {
         Ok(Some(text))
     }
 
+    /// [`read_file_pinned`] for the Fontconfig drop-in, which may be larger
+    /// than the text cap: such a file comes back as its digest
+    /// ([`super::read_plain`]).
+    fn read_plain_pinned(parent_fd: &OwnedFd, name: &OsStr, label: &Path, invoker_uid: u32) -> Result<Option<Plain>, String> {
+        let fd = match fd_at::open_at(parent_fd, name, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
+            Ok(fd) => fd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(map_open_at_err(e, label, false)),
+        };
+        let st = fd_at::fstat(&fd, label)?;
+        if !fd_at::is_reg(&st) {
+            return Err(format!("{} exists and is not a regular file", label.display()));
+        }
+        verify_owner(&st, invoker_uid, label)?;
+        plain_from(std::fs::File::from(fd), u64::try_from(st.st_size).unwrap_or(0), label).map(Some)
+    }
+
     fn resolve_pinned_cfg_dir(invoker: &Invoker, requested: Option<&Path>, create: bool) -> Result<Option<(PathBuf, OwnedFd)>, String> {
         let canon_home = std::fs::canonicalize(&invoker.home).map_err(|e| format!("{}: {e}", invoker.home.display()))?;
         let target = match requested {
@@ -2293,7 +2506,7 @@ pub mod admin {
         Ok(())
     }
 
-    pub(super) fn stage_fontconfig_before(pre_rec: &mut Record, existing: Option<&str>, new_digest: &str) {
+    pub(super) fn stage_fontconfig_before(pre_rec: &mut Record, existing: Option<Disk<'_>>, new_digest: &str) {
         if let Some(before) = pre_rec.before.iter_mut().find(|b| b.target == FONTCONFIG_REL) {
             if let Some(pending) = before.pending_written.take()
                 && existing.is_some_and(|disk| matches_written_fontconfig(Some(pending.as_str()), disk, pre_rec.families.as_ref()))
@@ -2308,7 +2521,7 @@ pub mod admin {
                 group: "fontconfig".into(),
                 value: None,
                 created: true,
-                written: existing.map(digest_tag),
+                written: existing.map(Disk::tag),
                 pending_written: Some(new_digest.to_string()),
             });
         }
@@ -2328,17 +2541,22 @@ pub mod admin {
         let (conf_d_fd, conf_d_st) = ensure_dir_pinned(&fc_fd, OsStr::new("conf.d"), &conf_d_path, invoker)?;
         let dropin_path = conf_d_path.join(DROPIN_NAME);
 
-        let existing = read_file_pinned(&conf_d_fd, OsStr::new(DROPIN_NAME), &dropin_path, invoker.uid)?;
+        let body = fontconfig_body(families);
+        // Never write a drop-in a later restore couldn't read back.
+        if u64::try_from(body.len()).unwrap_or(u64::MAX) > MAX_TEXT_FILE_BYTES {
+            return Err(format!("{}: the drop-in for these families would exceed the maximum size", dropin_path.display()));
+        }
+        let existing = read_plain_pinned(&conf_d_fd, OsStr::new(DROPIN_NAME), &dropin_path, invoker.uid)?;
         let orig_rec = read_pinned_record_in_gen(&gen_fd, &gen_path, invoker.uid)?;
 
-        if let Some(existing_text) = existing.as_deref() {
+        if let Some(existing) = existing.as_ref() {
             if let Some(rec) = orig_rec.as_ref()
                 && let Some(before) = rec.before.iter().find(|b| b.target == FONTCONFIG_REL)
             {
-                if !matches_before_fontconfig(before, existing_text, rec.families.as_ref()) {
+                if !matches_before_fontconfig(before, existing.disk(), rec.families.as_ref()) {
                     return Err(format!("{} was modified outside Mandara; leaving it untouched", dropin_path.display()));
                 }
-            } else if !existing_text.contains(FONTCONFIG_MARKER) {
+            } else if !matches!(existing, Plain::Text(text) if text.contains(FONTCONFIG_MARKER)) {
                 return Err(format!(
                     "{} already exists and was not created by Mandara; leaving it untouched",
                     dropin_path.display()
@@ -2346,9 +2564,9 @@ pub mod admin {
             }
         }
 
-        let body = fontconfig_body(families);
         let new_digest = digest_tag(&body);
-        if existing.as_deref() == Some(body.as_str())
+        let holds_body = matches!(&existing, Some(Plain::Text(text)) if *text == body);
+        if holds_body
             && orig_rec.as_ref().is_some_and(|rec| {
                 rec.before.iter().any(|b| {
                     b.target == FONTCONFIG_REL && b.written.as_deref() == Some(new_digest.as_str()) && b.pending_written.is_none()
@@ -2362,10 +2580,10 @@ pub mod admin {
         if pre_rec.families.is_none() {
             pre_rec.families = Some(families.clone());
         }
-        stage_fontconfig_before(&mut pre_rec, existing.as_deref(), &new_digest);
+        stage_fontconfig_before(&mut pre_rec, existing.as_ref().map(Plain::disk), &new_digest);
         write_pinned_record(&gen_fd, &gen_path, gen_st.st_uid, invoker, &mut pre_rec)?;
 
-        if existing.as_deref() != Some(body.as_str())
+        if !holds_body
             && let Err(err) = write_file_pinned(&conf_d_fd, &conf_d_path, conf_d_st.st_uid, invoker, body.as_bytes())
         {
             let mut rollback = orig_rec.unwrap_or_default();
@@ -2406,7 +2624,7 @@ pub mod admin {
             return Ok(());
         };
         let dropin_path = conf_d_path.join(DROPIN_NAME);
-        let Some(on_disk) = read_file_pinned(&conf_d_fd, OsStr::new(DROPIN_NAME), &dropin_path, invoker.uid)? else {
+        let Some(on_disk) = read_plain_pinned(&conf_d_fd, OsStr::new(DROPIN_NAME), &dropin_path, invoker.uid)? else {
             if let (Some((gen_path, gen_fd, gen_st)), Some(rec)) = (gen_dir.as_ref(), record.as_mut())
                 && rec.before.iter().any(|b| b.target == FONTCONFIG_REL)
             {
@@ -2422,9 +2640,9 @@ pub mod admin {
         if let Some(rec) = record.as_mut()
             && let Some(before) = rec.before.iter().find(|b| b.target == FONTCONFIG_REL).cloned()
         {
-            let matched = matches_before_fontconfig(&before, &on_disk, rec.families.as_ref());
+            let matched = matches_before_fontconfig(&before, on_disk.disk(), rec.families.as_ref());
             if !matched {
-                if !before.created && before.value.as_deref() == Some(on_disk.as_str()) {
+                if !before.created && before.value.as_deref().is_some_and(|old| on_disk.disk().holds(old)) {
                     rec.before.retain(|b| b.target != FONTCONFIG_REL);
                     if rec.before.is_empty() {
                         rec.families = None;
@@ -2454,7 +2672,7 @@ pub mod admin {
             return Ok(());
         }
 
-        if !on_disk.contains(FONTCONFIG_MARKER) {
+        if !on_disk.text(&dropin_path)?.contains(FONTCONFIG_MARKER) {
             return Err(format!("{} was not written by Mandara; leaving it untouched", dropin_path.display()));
         }
         fd_at::unlink_at(&conf_d_fd, OsStr::new(DROPIN_NAME), 0).map_err(|e| format!("{}: {e}", dropin_path.display()))?;
@@ -2649,6 +2867,183 @@ mod tests {
         assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Old 10"));
         assert!(!fc.exists());
         assert!(!active(&env));
+    }
+
+    /// A write cut short after pinning (the process gone between the write
+    /// and its record update) still restores: the value about to land is
+    /// saved as Mandara's before each overwrite, for INI files, gsettings
+    /// and the Fontconfig drop-in alike, beside the pinned old value.
+    #[test]
+    fn a_write_cut_short_after_pinning_still_restores() {
+        use std::os::unix::fs::PermissionsExt as _;
+        // Root writes through a read-only folder, so the cut can't be staged.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let cfg = &env.config;
+        let old = families();
+        let next = Families { ui: "Noto Sans".into(), display: "Noto Serif".into(), arabic: "Noto Naskh Arabic".into(), mono: "Noto Sans Mono".into() };
+        let gtk = cfg.join("gtk-3.0");
+        std::fs::create_dir_all(&gtk).unwrap();
+        std::fs::write(gtk.join("settings.ini"), format!("[Settings]\ngtk-font-name={}\n", old.gtk_ui())).unwrap();
+        let fc = cfg.join(FONTCONFIG_REL);
+        write(&fc, &fontconfig_body(&old)).unwrap();
+        let gs = FakeGs::default();
+        gs.0.borrow_mut().insert("font-name".into(), old.gtk_ui());
+        let entry = |target: &str, group: &str, value: Option<&str>, created: bool| Before { target: target.into(), group: group.into(), value: value.map(Into::into), created, written: None, pending_written: None };
+        let mut record = Record {
+            tx_id: 0,
+            families: Some(old.clone()),
+            before: vec![
+                entry(FONTCONFIG_REL, "fontconfig", None, true),
+                entry("gtk-3.0/settings.ini::gtk-font-name", "gtk", Some("Old 10"), false),
+                entry("gsettings:font-name", "gtk", Some("Old 10"), false),
+            ],
+        };
+        persist_record(&env, &mut record).unwrap();
+
+        // Every write fails where it would land: the folders are read-only
+        // and gsettings refuses.
+        let read_only = |dir: &Path, mode| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        let conf_d = fc.parent().unwrap().to_path_buf();
+        read_only(&gtk, 0o500);
+        read_only(&conf_d, 0o500);
+        let targets = Targets { fontconfig: true, gtk: true, qt: false, kde: false, browsers: false };
+        assert!(apply(&next, targets, &env, &FailSetGs(FakeGs(RefCell::new(gs.0.borrow().clone())))).is_err());
+        read_only(&gtk, 0o700);
+        read_only(&conf_d, 0o700);
+        let saved = load(&env.record).unwrap().unwrap();
+        for b in saved.before.iter().filter(|b| b.target != "gtk-4.0/settings.ini::gtk-font-name") {
+            assert!(b.written.is_some(), "the old value pinned: {}", b.target);
+            assert!(b.pending_written.is_some(), "the new one staged: {}", b.target);
+        }
+
+        // The writes had landed after all.
+        std::fs::write(gtk.join("settings.ini"), format!("[Settings]\ngtk-font-name={}\n", next.gtk_ui())).unwrap();
+        write(&fc, &fontconfig_body(&next)).unwrap();
+        gs.0.borrow_mut().insert("font-name".into(), next.gtk_ui());
+        // Another apply is cut short before it writes anything: the staged
+        // value it finds on disk becomes Mandara's last write.
+        let third = Families { ui: "Cairo".into(), ..next.clone() };
+        read_only(&gtk, 0o500);
+        read_only(&conf_d, 0o500);
+        assert!(apply(&third, targets, &env, &FailSetGs(FakeGs(RefCell::new(gs.0.borrow().clone())))).is_err());
+        read_only(&gtk, 0o700);
+        read_only(&conf_d, 0o700);
+        // Restore still knows what is there.
+        let back = restore(&env, &gs).unwrap();
+        assert!(back.kept.is_empty(), "nothing taken for the user's own: {:?}", back.kept);
+        assert_eq!(std::fs::read_to_string(gtk.join("settings.ini")).unwrap(), "[Settings]\ngtk-font-name=Old 10\n");
+        assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Old 10"));
+        assert!(!fc.exists());
+        assert!(!active(&env));
+    }
+
+    /// Typography switched off while an apply gets ready: the groups no
+    /// longer selected aren't restored by it, and stay owned for a later
+    /// restore.
+    #[test]
+    fn a_stop_before_restoring_deselected_groups_leaves_them_owned() {
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let cfg = &env.config;
+        std::fs::create_dir_all(cfg.join("gtk-3.0")).unwrap();
+        std::fs::write(cfg.join("gtk-3.0/settings.ini"), "[Settings]\ngtk-font-name=Old 10\n").unwrap();
+        let gs = FakeGs::default();
+        gs.0.borrow_mut().insert("font-name".into(), "Old 10".into());
+        let both = Targets { fontconfig: true, gtk: true, qt: false, kde: false, browsers: false };
+        apply(&families(), both, &env, &gs).unwrap();
+        let fonts_only = Targets { gtk: false, ..both };
+
+        // Asked before it starts and once it holds the lock, then switched off.
+        let asked = std::cell::Cell::new(0);
+        let stop = || {
+            asked.set(asked.get() + 1);
+            asked.get() > 2
+        };
+        apply_checked_until(&families(), fonts_only, &env, &gs, &stop).unwrap();
+        assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Inter 11"), "GTK not restored");
+        assert!(load(&env.record).unwrap().unwrap().before.iter().any(|b| b.group == "gtk"));
+
+        apply(&families(), fonts_only, &env, &gs).unwrap();
+        assert_eq!(gs_value(&gs, "font-name").as_deref(), Some("Old 10"));
+        assert_eq!(std::fs::read_to_string(cfg.join("gtk-3.0/settings.ini")).unwrap(), "[Settings]\ngtk-font-name=Old 10\n");
+    }
+
+    /// Families long enough to make a Fontconfig drop-in past the read cap
+    /// get none, and one that large an older build wrote still restores,
+    /// by its digest or by the record's families.
+    #[test]
+    fn a_drop_in_too_large_to_read_is_never_written_and_still_restores() {
+        let root = tempfile::tempdir().unwrap();
+        let env = ApplyEnv::under(root.path());
+        let fc = env.config.join(FONTCONFIG_REL);
+        let gs = FakeGs::default();
+        // A name escaped five-fold into the XML: the record still fits.
+        let huge = Families { ui: "&".repeat(1024 * 1024), ..families() };
+        let fonts = Targets { fontconfig: true, gtk: false, qt: false, kde: false, browsers: false };
+        let err = apply_checked(&huge, fonts, &env, &gs).unwrap_err();
+        assert!(err.host_fontconfig_failed);
+        assert!(!fc.exists());
+
+        let body = fontconfig_body(&huge);
+        assert!(u64::try_from(body.len()).unwrap() > MAX_TEXT_FILE_BYTES);
+        for written in [Some(digest_tag(&body)), None] {
+            write(&fc, &body).unwrap();
+            let mut record = Record {
+                tx_id: 0,
+                families: Some(huge.clone()),
+                before: vec![Before { target: FONTCONFIG_REL.into(), group: "fontconfig".into(), value: None, created: true, written: written.clone(), pending_written: None }],
+            };
+            persist_record(&env, &mut record).unwrap();
+            let back = restore(&env, &gs).unwrap();
+            assert!(back.kept.is_empty(), "{written:?}");
+            assert!(!fc.exists(), "{written:?}");
+            assert!(!active(&env));
+        }
+        // Someone else's file that large is left alone.
+        for written in [Some(digest_tag(&body)), None] {
+            write(&fc, &body.replace("Mandara", "Mandarb")).unwrap();
+            let mut record = Record {
+                tx_id: 0,
+                families: Some(huge.clone()),
+                before: vec![Before { target: FONTCONFIG_REL.into(), group: "fontconfig".into(), value: None, created: true, written: written.clone(), pending_written: None }],
+            };
+            persist_record(&env, &mut record).unwrap();
+            assert_eq!(restore(&env, &gs).unwrap().kept, [FONTCONFIG_REL], "{written:?}");
+            assert!(fc.exists());
+        }
+        // A recorded one that large is replaced by a new apply.
+        write(&fc, &body).unwrap();
+        let mut record = Record {
+            tx_id: 0,
+            families: Some(huge.clone()),
+            before: vec![Before { target: FONTCONFIG_REL.into(), group: "fontconfig".into(), value: None, created: true, written: Some(digest_tag(&body)), pending_written: None }],
+        };
+        persist_record(&env, &mut record).unwrap();
+        apply(&families(), fonts, &env, &gs).unwrap();
+        assert_eq!(std::fs::read_to_string(&fc).unwrap(), fontconfig_body(&families()));
+        restore(&env, &gs).unwrap();
+        assert!(!fc.exists());
+
+        // The administrator helper: the same refusal, the same restore.
+        let home = root.path().join("home");
+        let cfg_dir = home.join(".config");
+        std::fs::create_dir_all(&cfg_dir).unwrap();
+        let env = ApplyEnv { config: cfg_dir.clone(), record: cfg_dir.join("mandara/generated").join(RECORD_FILE), flatpak_apps: None };
+        let invoker = admin::Invoker { uid: unsafe { libc::geteuid() }, gid: unsafe { libc::getegid() }, home };
+        assert!(admin::apply_for_invoker(&invoker, Some(&cfg_dir), &huge).is_err());
+        let fc = cfg_dir.join(FONTCONFIG_REL);
+        assert!(!fc.exists());
+        admin::apply_for_invoker(&invoker, Some(&cfg_dir), &families()).unwrap();
+        write(&fc, &body).unwrap();
+        let mut record = load(&env.record).unwrap().unwrap();
+        record.before.iter_mut().find(|b| b.target == FONTCONFIG_REL).unwrap().written = Some(digest_tag(&body));
+        persist_record(&env, &mut record).unwrap();
+        admin::restore_for_invoker(&invoker, Some(&cfg_dir)).unwrap();
+        assert!(!fc.exists());
     }
 
     /// Pinning reads a Fontconfig drop-in only as a plain file: a symlink
@@ -2890,7 +3285,7 @@ mod tests {
         let record = load(&env.record).unwrap().expect("record");
         let fc = record.before.iter().find(|b| b.target == FONTCONFIG_REL).unwrap();
         assert!(fc.written.as_deref().is_some_and(|w| w.starts_with(DIGEST_PREFIX)));
-        assert!(matches_written_fontconfig(fc.written.as_deref(), &fontconfig_body(&moved), None));
+        assert!(matches_written_fontconfig(fc.written.as_deref(), Disk::Text(&fontconfig_body(&moved)), None));
     }
 
     #[test]
@@ -3760,7 +4155,7 @@ mod tests {
                 pending_written: Some(dig_b.clone()),
             }],
         };
-        admin::stage_fontconfig_before(&mut rec_stage, Some(&body_b), &dig_c);
+        admin::stage_fontconfig_before(&mut rec_stage, Some(Disk::Text(&body_b)), &dig_c);
         assert_eq!(rec_stage.before[0].written.as_deref(), Some(dig_b.as_str()));
         assert_eq!(rec_stage.before[0].pending_written.as_deref(), Some(dig_c.as_str()));
         assert_eq!(rec_stage.before[0].value.as_deref(), Some("<fontconfig><!-- custom --></fontconfig>"));
