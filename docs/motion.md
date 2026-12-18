@@ -29,10 +29,13 @@ Every preset settles in about 0.3 s (Felucca drift, the heaviest, in about
 Default, Smooth, Bouncy, Corniche tide, Felucca drift, Mercury and Raindrop
 springs took up to half a second; a `[motion]` table (or Studio's own) written
 by an earlier release on one of those presets exactly moves to its quicker
-values, once: it then records `presets_version = 1`.
+values, once: the next save records `presets_version = 1`.
 Anything you tuned yourself stays as it is, and so do those earlier values if
-you set them again. Your own Looks keep the spring they were saved with: a
-Look that changes any of its spring now saves all of it.
+you set them again in Studio. Editing the file by hand back to one of them
+before Mandara has saved it once moves it again; add `presets_version = 1`
+under `[motion]` with your edit to keep it. Your own Looks keep the spring
+they were saved with: a Look that changes any of its spring now saves all of
+it.
 
 The six choreographed presets reach further when you let them. Under
 **Presets**, *Presets style the dock and wallpaper* (on by default) also sets

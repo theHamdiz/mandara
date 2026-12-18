@@ -927,9 +927,6 @@ fn parse_contained(bytes: &[u8], base: Option<&ShellConfig>) -> Result<Read> {
     let mut cfg = salvaged.config;
     cfg.migrate_legacy();
     crate::desktop_widgets::migrate(&mut cfg);
-    if let Some(base) = base {
-        crate::upgrade::keep_motion_version(&mut cfg, base);
-    }
     crate::upgrade::upgrade(&mut cfg);
     cfg.integrations.app_themes.validate()?;
     Ok(Read {
@@ -1914,25 +1911,6 @@ mod tests {
 
     /// The file watcher applies a newer Studio's save, all but the value
     /// this version can't read, which keeps the value in use.
-    #[test]
-    fn the_shipped_spring_slowed_by_hand_stays_slow() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("config.toml");
-        // An earlier release's file on the shipped spring: it moves once,
-        // in memory, and the file isn't rewritten for it.
-        fs::write(&path, "[motion]\nstiffness = 280.0\ndamping = 24.0\nmass = 1.0\nspeed = 1.0\n").unwrap();
-        let mut store = ConfigStore::open(&path).unwrap();
-        assert_eq!(store.get().motion.speed, crate::schema::defaults::SPRING_SPEED);
-        assert!(!fs::read_to_string(&path).unwrap().contains("presets_version"));
-        // You want the old pace back and edit the file: it stays yours.
-        fs::write(&path, "[motion]\nspeed = 1.0\n").unwrap();
-        assert_eq!(store.reload_from_disk().unwrap(), ReloadOutcome::Changed);
-        assert_eq!(store.get().motion.speed, 1.0);
-        let read = store.reload_request().read().unwrap();
-        store.finish_reload(read).unwrap();
-        assert_eq!(store.get().motion.speed, 1.0);
-    }
-
     #[test]
     fn a_reload_applies_everything_but_the_newer_value() {
         let root = tempfile::tempdir().unwrap();
