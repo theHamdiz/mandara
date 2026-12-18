@@ -103,7 +103,8 @@ can switch off in Studio → Plugins without losing a setting.
   the ring there too, and stays out of the page behind it. Screen readers
   hear the name of each switch. A slider whose range starts between its steps, such as
   Lyrics rows (3 to 9), now reaches every value by keyboard or by
-  dragging, and Home goes right to its start. Searching for a setting of a plugin that's off now
+  dragging, and Home and End go right to its ends, even when the end
+  isn't a whole number of steps away. Searching for a setting of a plugin that's off now
   says nothing matches instead of showing an empty page. (#328)
 
 ## 0.53.1 — 2026-12-16

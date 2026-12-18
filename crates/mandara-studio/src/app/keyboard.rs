@@ -86,14 +86,16 @@ pub(super) fn reveal_offset(offset: f32, max: f32, viewport: (f32, f32), target:
 /// A setting slider's next value for `key` (`None`: not a slider key).
 /// Right and Up raise it (Left in right-to-left languages, where the
 /// slider is mirrored), Page Up/Down move a tenth of the range, Home and
-/// End go to the ends. Values snap to `step` within `min..=max`.
+/// End go to the ends, exactly. Moves snap to `step` within `min..=max`.
 pub(super) fn slider_key(key: &str, rtl: bool, value: f64, (min, max, step): (f64, f64, f64)) -> Option<f64> {
     let page = (((max - min) * SLIDER_PAGE_SHARE) / step).round().max(1.0) * step;
     let raise = if rtl { "left" } else { "right" };
     let lower = if rtl { "right" } else { "left" };
     let next = match key {
-        "home" => min,
-        "end" => max,
+        // The ends themselves, even off the step grid (0 to 10 in steps
+        // of 3 ends at 10, not 9).
+        "home" => return Some(min),
+        "end" => return Some(max),
         "up" => value + step,
         "down" => value - step,
         "pageup" => value + page,
@@ -170,6 +172,23 @@ mod tests {
         assert_eq!(slider_key("right", false, 5.0, rows), Some(7.0));
         assert_eq!(slider_key("left", false, 5.0, rows), Some(3.0));
         assert_eq!(snap(6.2, rows), 7.0, "half way rounds up to the next odd value");
+    }
+
+    /// A range whose maximum is off the step grid: End reaches it, also
+    /// from the value before it, and never lowers a slider already there.
+    #[test]
+    fn home_and_end_reach_the_ends_off_the_grid() {
+        let range = (0.0, 10.0, 3.0);
+        assert_eq!(slider_key("end", false, 0.0, range), Some(10.0));
+        assert_eq!(slider_key("end", false, 9.0, range), Some(10.0));
+        assert_eq!(slider_key("end", false, 10.0, range), Some(10.0), "already at the end");
+        assert_eq!(slider_key("home", false, 10.0, range), Some(0.0));
+        let start_off_grid = (0.5, 10.0, 3.0);
+        assert_eq!(slider_key("home", false, 9.5, start_off_grid), Some(0.5));
+        assert_eq!(slider_key("end", false, 0.5, start_off_grid), Some(10.0));
+        // Relative moves still snap from the minimum.
+        assert_eq!(slider_key("right", false, 6.0, range), Some(9.0));
+        assert_eq!(slider_key("right", false, 9.0, range), Some(10.0));
     }
 
     #[test]
