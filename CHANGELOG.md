@@ -9,7 +9,8 @@ About → What's new shows it too.
 Every Look's slower animations now settle in about a third of a second;
 searching Files, File manager or Folders in the launcher finds skwir, in
 your language too; the resource check no longer passes on a reading it
-could not take; and a burst of notifications always ends on the newest one.
+could not take; a burst of notifications always ends on the newest one; and
+searching in the launcher takes less work.
 
 ### New
 
@@ -36,6 +37,8 @@ could not take; and a burst of notifications always ends on the newest one.
   Snap window animations and the dock's minimize answer are quicker too. If
   you were on one of those presets, it moves to the new pace by itself, once;
   your own tuning, and the spring in your own Looks, stays as it is.
+- **Quicker launcher search.** Ranking the results no longer repeats the
+  same work for every comparison, which helps with many apps installed.
 
 ### Fixed
 

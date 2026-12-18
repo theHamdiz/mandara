@@ -2105,7 +2105,7 @@ fn rank(found: Vec<Item>, q: &str) -> Vec<Item> {
 /// [`rank`], with frecency deciding within a tier (before fuzzy order).
 fn rank_with(mut found: Vec<Item>, q: &str, usage: &UsageSnapshot) -> Vec<Item> {
     let q = q.trim().to_lowercase();
-    found.sort_by_key(|i| {
+    found.sort_by_cached_key(|i| {
         let (name, line) = item_names(i);
         let line = (!line.is_empty()).then_some(line);
         let tier = if name == q
