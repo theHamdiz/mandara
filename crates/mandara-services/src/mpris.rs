@@ -376,8 +376,11 @@ async fn follow(
     // Every wake-up (signal, art ready, tick or command) re-reads the state;
     // a tick while playing, only the position.
     loop {
+        // Taken on every pass: a tick with no player must not make a later
+        // signal read only the position.
+        let tick_only = std::mem::take(&mut ticked) && read_at.elapsed() < RESYNC_IDLE;
         let moved = match &last {
-            Some(s) if std::mem::take(&mut ticked) && read_at.elapsed() < RESYNC_IDLE => reposition(conn, s).await,
+            Some(s) if tick_only => reposition(conn, s).await,
             _ => None,
         };
         let state = if moved.is_some() {
