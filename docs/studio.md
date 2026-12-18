@@ -933,7 +933,9 @@ searchable catalog with every match in one list; its page tabs (the same
 underlined bar as Themes, Desktop and Login & Lock) move between
 **Mandara apps**, the catalog, **Your templates** and **Template sources**, with
 the selected editor directly below them. Native app switches live under **Mandara
-apps**; install or update individual templates and write your own TOML there.
+apps**, led by **Desktop colors** (on by default), the palette file every app
+that draws its own controls can read ([details](app-themes.md#desktop-colors-for-every-app));
+install or update individual templates and write your own TOML there.
 Setup commands are a separate opt-in. Results and errors
 appear on the page; [App themes](app-themes.md) explains setup and restoration.
 

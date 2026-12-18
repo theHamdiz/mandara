@@ -768,6 +768,23 @@ pub fn register(r: &mut PluginRegistry) {
         )
         .example("theme mode toggle"),
     );
+    r.command(
+        core,
+        CommandSpec::new(
+            "theme desktop-colors",
+            mandara_i18n::tk("Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/desktop-colors.toml), or stop and remove the file"),
+            |a, cx| {
+                let next = switch(a.get(0), config(cx).read(cx).get().theme.desktop_colors)?;
+                update_config(cx, |c| c.theme.desktop_colors = next);
+                Ok(json!({ "desktop_colors": next }))
+            },
+        )
+        .arg(
+            ArgSpec::optional("state", ArgKind::Enum, mandara_i18n::tk("on, off or toggle (default)"))
+                .choices(&["on", "off", "toggle"]),
+        )
+        .example("theme desktop-colors off"),
+    );
 
     r.command(
         core,

@@ -11856,3 +11856,7 @@
 "{app}, Mandara's Files app" = "{app}, die Dateien-App von Mandara"
 "{file} doesn't match skwir's SHA256SUMS, so it wasn't installed" = "{file} stimmt nicht mit den SHA256SUMS von skwir überein und wurde daher nicht installiert"
 "{file} isn't listed in skwir's SHA256SUMS, so it wasn't installed" = "{file} steht nicht in den SHA256SUMS von skwir und wurde daher nicht installiert"
+"Desktop colors" = "Desktop-Farben"
+"Every app" = "Jede App"
+"Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off." = "Apps, die ihre Bedienelemente selbst zeichnen, wie skwir, tragen deine Palette. Mandara schreibt sie in desktop-colors.toml im Laufzeitordner deiner Sitzung und entfernt die Datei, wenn du es ausschaltest."
+"Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/desktop-colors.toml), or stop and remove the file" = "Die Palette für Apps schreiben, die ihre Bedienelemente selbst zeichnen ($XDG_RUNTIME_DIR/desktop-colors.toml), oder damit aufhören und die Datei entfernen"

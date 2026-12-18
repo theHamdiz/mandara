@@ -121,8 +121,10 @@ and tick off tasks where they sit.
 4. **Colours that belong together.** Hand-tuned themes or a palette from your
    wallpaper, optionally shared with Ghostty, GTK 3/4, Qt 5/6, Kvantum, Zed,
    kitty, foot, Alacritty, btop, Cava, tmux, Zellij, Spicetify, Helium,
-   Celluloid and Rufin. Light and dark follow your desktop's color-scheme
-   preference both ways. [App setup](docs/app-themes.md)
+   Celluloid and Rufin, and with apps such as skwir that read
+   [desktop colors](docs/app-themes.md#desktop-colors-for-every-app). Light
+   and dark follow your desktop's color-scheme preference both ways.
+   [App setup](docs/app-themes.md)
 5. **Room for your own style.** 20 bar presets, six bar layouts on any edge,
    one-click Looks, per-monitor widgets and a [boot look](docs/boot-look.md)
    for GRUB, Limine, rEFInd and Plymouth.

@@ -777,6 +777,7 @@ Apps started when you log in
 Apps that aren't running fade to this
 Apps that crash show up here
 Apps that crashed this week, from systemd-coredump, with reports and a debugger a click away
+Apps that draw their own controls, such as skwir, wear your palette. Mandara writes it to desktop-colors.toml in your session's runtime folder and removes it when switched off.
 Apps that support the system tray appear here
 Apps using the microphone, camera or screen right now
 Apps using your microphone, camera or screen show up here
@@ -2138,6 +2139,7 @@ Desk cat
 Desktop
 Desktop cards & visualizers
 Desktop clocks
+Desktop colors
 Desktop decorations
 Desktop follows
 Desktop fun
@@ -2582,6 +2584,7 @@ Events
 Events come from Studio → Calendar.
 Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]
 Every
+Every app
 Every app as a large icon in a card in the middle of the screen, with category chips
 Every app icon in the launcher sits on one shape, so they read as a set; Theme's own keeps each icon as drawn. The dock draws freestanding icons.
 Every app with a launcher entry, and where it came from. Uninstalling uses that app's own package manager and always shows what will happen first. Drop an AppImage, Flatpak, archive or package here to install it.
@@ -9804,6 +9807,7 @@ Write or paste a template document. Use content for an inline template, or input
 Write rules, binds and colors to ~/.config/mandara/generated
 Write the current display arrangement to the compositor drop-in so it survives restarts
 Write the current palette to Ghostty, GTK, Qt, Zed, Fuzzel and btop theme files
+Write the palette for apps that draw their own controls ($XDG_RUNTIME_DIR/desktop-colors.toml), or stop and remove the file
 Write the settings to a file (changes = only values that differ from the defaults)
 Writes Mandara.colors and selects it in Plasma (kdeglobals); open apps reload
 Writes a mandara scheme and points qt6ct / qt5ct at it so Qt apps use Mandara colours

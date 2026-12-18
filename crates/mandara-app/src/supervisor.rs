@@ -6,18 +6,53 @@
 //! [`ipc::WATCHDOG_COMMAND`]) and kills a shell that misses several probes in
 //! a row, which then restarts like any other crash. Shutdown asks the shell to
 //! stop with `SIGTERM` and kills it if it has not exited within
-//! [`SHUTDOWN_GRACE`].
+//! [`SHUTDOWN_GRACE`]. Once the shell has stopped for good, the supervisor
+//! removes the desktop colors file it left (see [`tidy_after`]).
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use mandara_config::{ConfigStore, paths};
+use mandara_theme::desktop_colors;
 
 use crate::ipc;
 
 /// Exit code a shell uses to ask its supervisor for an immediate restart.
 pub const RESTART_CODE: i32 = 75;
+/// Exit code of a `mandara run` that could not be the session's shell
+/// ([`NotTheInstance`]): another instance holds the IPC socket, or there is
+/// no Wayland session. Such a shell wrote nothing; nothing else in Mandara
+/// exits with this code.
+pub const NOT_THE_INSTANCE_CODE: i32 = 76;
+
+/// Why a starting `mandara run` cannot be the session's shell. It exits
+/// with [`NOT_THE_INSTANCE_CODE`] (see [`exit_code_for`]).
+#[derive(Debug)]
+pub enum NotTheInstance {
+    /// Another instance answers on this IPC socket.
+    AnotherInstance(std::path::PathBuf),
+    /// `WAYLAND_DISPLAY` is not set.
+    NoWaylandSession,
+}
+
+impl std::fmt::Display for NotTheInstance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AnotherInstance(socket) => write!(f, "another Mandara instance is already running ({})", socket.display()),
+            Self::NoWaylandSession => f.write_str("Mandara Shell requires a Wayland session (WAYLAND_DISPLAY is not set)"),
+        }
+    }
+}
+
+impl std::error::Error for NotTheInstance {}
+
+/// The exit code `mandara run` ends with for `error`: [`NOT_THE_INSTANCE_CODE`]
+/// when it could not be the session's shell, `None` (the usual failure)
+/// otherwise.
+pub fn exit_code_for(error: &anyhow::Error) -> Option<i32> {
+    error.downcast_ref::<NotTheInstance>().map(|_| NOT_THE_INSTANCE_CODE)
+}
 /// Crashes are counted over this window…
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
 /// …and supervision gives up after more than this many in it.
@@ -215,6 +250,118 @@ fn sleep_unless_stopped(duration: Duration, stop: &std::sync::atomic::AtomicBool
 /// clean exit (`mandara msg quit`) ends supervision; too many crashes in a
 /// short time stop restarts so a broken build can't spin forever.
 pub fn supervise() -> Result<()> {
+    let socket = paths::ipc_socket();
+    let runtime_dir = mandara_theme::desktop_colors::runtime_dir();
+    let supervision = || {
+        let mut ownership = Ownership::default();
+        let ended = run_until_stopped(&mut ownership, runtime_dir.as_deref());
+        Supervised { ended, owned: ownership.owned, left: ownership.left }
+    };
+    tidy_after(runtime_dir.as_deref(), supervision, || another_instance(&socket))
+}
+
+/// How supervision ended.
+struct Supervised {
+    ended: Result<()>,
+    /// Whether one of its shells could have written the file (see
+    /// [`Ownership`]).
+    owned: bool,
+    /// The file as its last shell left it (see [`Ownership::left`]).
+    left: Option<desktop_colors::Stamp>,
+}
+
+/// Whether any shell of this supervisor ran as the session's instance: one
+/// that answered the watchdog, or ended any way but with
+/// [`NOT_THE_INSTANCE_CODE`] (a crash, a signal, a quit). A shell refused as
+/// a second instance, or started without a Wayland session, wrote nothing.
+#[derive(Debug, Default)]
+struct Ownership {
+    owned: bool,
+    /// The file as it was the moment the last shell was reaped: the one it
+    /// left, however recently it wrote it. `None` when there was none, or
+    /// when that shell was refused (the file is the running instance's).
+    left: Option<desktop_colors::Stamp>,
+}
+
+impl Ownership {
+    fn answered(&mut self, probe: Probe) {
+        self.owned |= probe == Probe::Answered;
+    }
+
+    /// A shell ended with `status`, leaving the file stamped `left`.
+    fn exited(&mut self, status: std::process::ExitStatus, left: Option<desktop_colors::Stamp>) {
+        let refused = status.code() == Some(NOT_THE_INSTANCE_CODE);
+        self.owned |= !refused;
+        self.left = if refused { None } else { left };
+    }
+}
+
+/// The stamp of the file in `runtime_dir` now; `None` when there is no file
+/// or it cannot be looked at (then nothing is removed).
+fn left_in(runtime_dir: Option<&std::path::Path>) -> Option<desktop_colors::Stamp> {
+    desktop_colors::stamp(runtime_dir?).ok().flatten()
+}
+
+/// Whether a Mandara shell answers on `socket`: the same test a starting
+/// shell uses to refuse to be a second instance.
+fn another_instance(socket: &std::path::Path) -> bool {
+    another_instance_within(socket, INSTANCE_CHECK_TIMEOUT)
+}
+
+/// How long the check before removal waits for a connection.
+const INSTANCE_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// [`another_instance`], bounded: connecting to a socket whose owner has
+/// stopped accepting can block, so the connection is tried on its own thread.
+/// When it cannot tell in `timeout`, it says yes, and the file is kept.
+fn another_instance_within(socket: &std::path::Path, timeout: Duration) -> bool {
+    let socket = socket.to_path_buf();
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new().name("mandara-instance-check".into()).spawn(move || {
+        let _ = tx.send(std::os::unix::net::UnixStream::connect(&socket).is_ok());
+    });
+    if spawned.is_err() {
+        return true;
+    }
+    rx.recv_timeout(timeout).unwrap_or(true)
+}
+
+/// Runs `supervision` to its end, then removes the desktop colors file from
+/// `runtime_dir` when one of its shells could have written it (see
+/// [`Supervised::owned`]), no other instance runs now (`instance_running`)
+/// and the file is still the one its last shell left ([`Supervised::left`]):
+/// a successor's write, even of the same bytes, is a new file and stays.
+/// Supervision ends only once no shell
+/// will run again, and a shell stopped with `SIGTERM` (logout,
+/// `systemctl --user stop`) or killed never got to remove the file itself.
+/// Between restarts the file stays: the next shell finds it in place. A
+/// second supervisor whose shells were all refused leaves the running
+/// instance's file alone.
+fn tidy_after(runtime_dir: Option<&std::path::Path>, supervision: impl FnOnce() -> Supervised, instance_running: impl FnOnce() -> bool) -> Result<()> {
+    use desktop_colors::Outcome;
+    let Supervised { ended, owned, left } = supervision();
+    let Some(dir) = runtime_dir else { return ended };
+    if !owned {
+        return ended;
+    }
+    if instance_running() {
+        tracing::info!("another Mandara instance is running; {} stays", desktop_colors::FILE_NAME);
+        return ended;
+    }
+    // The shell left no file of its own.
+    let Some(left) = left else { return ended };
+    match desktop_colors::remove_if_unchanged(dir, left) {
+        Ok(Outcome::Removed) => tracing::info!("removed {} after the shell stopped", desktop_colors::FILE_NAME),
+        Ok(Outcome::Kept) => tracing::info!("{} was written after the shell stopped; it stays", desktop_colors::FILE_NAME),
+        Ok(_) => {}
+        Err(error) => tracing::warn!("{}: {error}", dir.join(desktop_colors::FILE_NAME).display()),
+    }
+    ended
+}
+
+/// The restart loop of [`supervise`]: returns once no shell will run again.
+/// Records in `ownership` how its shells answered and ended.
+fn run_until_stopped(ownership: &mut Ownership, runtime_dir: Option<&std::path::Path>) -> Result<()> {
     use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
     use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
@@ -309,6 +456,7 @@ pub fn supervise() -> Result<()> {
             }
             let socket = socket.clone();
             let probe = prober.probe(PROBE_TIMEOUT, move || probe_socket(&socket));
+            ownership.answered(probe);
             match watchdog.observe(probe, Instant::now()) {
                 Verdict::Alive => {}
                 Verdict::Missed(misses) => tracing::warn!("Mandara did not answer the watchdog ({misses} of {MAX_MISSES})"),
@@ -328,6 +476,7 @@ pub fn supervise() -> Result<()> {
             }
         };
         CHILD.store(0, Ordering::SeqCst);
+        ownership.exited(status, left_in(runtime_dir));
         if STOP.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -511,5 +660,249 @@ mod tests {
         let begun = Instant::now();
         sleep_unless_stopped(Duration::from_millis(50), &go);
         assert!(begun.elapsed() >= Duration::from_millis(50));
+    }
+
+    /// The file as a shell writes it, `preset`'s colours.
+    fn write_colors(dir: &std::path::Path, preset: &str) -> std::path::PathBuf {
+        let palette = mandara_theme::catalog::find(preset).unwrap().palette(true);
+        desktop_colors::write_atomic(dir, &desktop_colors::render(&palette)).unwrap();
+        dir.join(desktop_colors::FILE_NAME)
+    }
+
+    /// The file the shell wrote, the moment before it ended.
+    fn desktop_colors_in(dir: &std::path::Path) -> std::path::PathBuf {
+        write_colors(dir, "mandara-corniche")
+    }
+
+    #[test]
+    fn a_file_written_after_supervision_ended_is_a_successors() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = desktop_colors_in(dir.path());
+        // A successor bound the socket after the check, then wrote its file.
+        let successor_writes = || {
+            write_colors(dir.path(), "montaza-twilight");
+            false
+        };
+        tidy_after(Some(dir.path()), || ran(dir.path(), Ok(())), successor_writes).unwrap();
+        assert!(file.is_file(), "the successor's file stays");
+        // The same colours, written again: still a new file, and it stays.
+        let successor_writes_the_same = || {
+            write_colors(dir.path(), "mandara-corniche");
+            false
+        };
+        desktop_colors_in(dir.path());
+        tidy_after(Some(dir.path()), || ran(dir.path(), Ok(())), successor_writes_the_same).unwrap();
+        assert!(file.is_file(), "the successor's identical file stays");
+    }
+
+    #[test]
+    fn a_file_the_shell_wrote_just_before_it_was_killed_still_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        // The shell wrote, and was killed in the same instant: its file's
+        // time is no earlier than the end of supervision (a coarse clock
+        // can even put it after).
+        let supervision = || {
+            let file = desktop_colors_in(dir.path());
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(1)).unwrap();
+            let mut ownership = Ownership::default();
+            ownership.exited(killed(libc::SIGKILL), left_in(Some(dir.path())));
+            Supervised { ended: Ok(()), owned: ownership.owned, left: ownership.left }
+        };
+        tidy_after(Some(dir.path()), supervision, || false).unwrap();
+        assert!(!dir.path().join(desktop_colors::FILE_NAME).exists(), "its own file goes, however recent");
+    }
+
+    #[test]
+    fn the_file_is_stamped_as_each_shell_leaves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ownership = Ownership::default();
+        ownership.exited(exit(1), left_in(Some(dir.path())));
+        assert_eq!(ownership.left, None, "no file yet");
+        desktop_colors_in(dir.path());
+        let first = left_in(Some(dir.path()));
+        assert!(first.is_some());
+        ownership.exited(exit(1), first);
+        assert_eq!(ownership.left, first);
+        // A later shell's write is another stamp.
+        write_colors(dir.path(), "montaza-twilight");
+        let second = left_in(Some(dir.path()));
+        assert_ne!(second, first);
+        ownership.exited(killed(libc::SIGTERM), second);
+        assert_eq!(ownership.left, second);
+        // A refused shell's file is the running instance's: none is ours.
+        ownership.exited(exit(NOT_THE_INSTANCE_CODE), second);
+        assert_eq!(ownership.left, None);
+        assert!(ownership.owned, "an earlier shell still ran");
+        assert_eq!(left_in(None), None, "no runtime folder");
+    }
+
+    #[test]
+    fn an_instance_that_does_not_accept_in_time_counts_as_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("mandara.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        use std::os::fd::AsRawFd as _;
+        // A backlog of none, never accepted: one connection waits in the
+        // queue, and the next connect blocks.
+        // SAFETY: listen(2) on a socket this test owns.
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let _queued = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        let started = Instant::now();
+        assert!(another_instance_within(&socket, Duration::from_millis(200)), "unsure: the file is kept");
+        assert!(started.elapsed() < Duration::from_secs(2), "bounded");
+        // A plain answer comes at once.
+        drop(listener);
+        assert!(!another_instance_within(&socket, Duration::from_secs(5)));
+    }
+
+    /// Supervision of a shell that ran as the instance, ending now.
+    fn ran(dir: &std::path::Path, ended: Result<()>) -> Supervised {
+        Supervised { ended, owned: true, left: left_in(Some(dir)) }
+    }
+
+    #[test]
+    fn the_desktop_colors_file_goes_once_supervision_ends_however_it_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = desktop_colors_in(dir.path());
+        let mut ran_shell = false;
+        let supervision = || {
+            assert!(file.is_file(), "still there while the shell runs");
+            ran_shell = true;
+            ran(dir.path(), Ok(()))
+        };
+        tidy_after(Some(dir.path()), supervision, || false).unwrap();
+        assert!(ran_shell);
+        assert!(!file.exists(), "removed after a stop");
+        // Supervision that failed (a crash loop) is reported as it was.
+        let file = desktop_colors_in(dir.path());
+        let ended = tidy_after(Some(dir.path()), || ran(dir.path(), Err(anyhow::anyhow!("shell crash loop"))), || false);
+        assert_eq!(ended.unwrap_err().to_string(), "shell crash loop");
+        assert!(!file.exists(), "removed after a crash loop too");
+        // Nothing there, or no runtime folder: nothing to do.
+        tidy_after(Some(dir.path()), || ran(dir.path(), Ok(())), || false).unwrap();
+        tidy_after(None, || ran(dir.path(), Ok(())), || false).unwrap();
+    }
+
+    /// How a shell ended: `exit(code)`, or killed by `signal`.
+    fn exit(code: i32) -> std::process::ExitStatus {
+        use std::os::unix::process::ExitStatusExt as _;
+        std::process::ExitStatus::from_raw(code << 8)
+    }
+
+    fn killed(signal: i32) -> std::process::ExitStatus {
+        use std::os::unix::process::ExitStatusExt as _;
+        std::process::ExitStatus::from_raw(signal)
+    }
+
+    /// Supervision whose shells ended with `exits`, never answering a probe.
+    fn ended_with(dir: &std::path::Path, exits: &[std::process::ExitStatus]) -> Supervised {
+        let mut ownership = Ownership::default();
+        for &status in exits {
+            ownership.exited(status, left_in(Some(dir)));
+        }
+        Supervised { ended: Err(anyhow::anyhow!("shell crash loop")), owned: ownership.owned, left: ownership.left }
+    }
+
+    #[test]
+    fn a_shell_that_could_not_be_the_instance_exits_with_its_own_code() {
+        let socket = std::path::PathBuf::from("/run/user/1000/mandara.sock");
+        let another = anyhow::Error::from(NotTheInstance::AnotherInstance(socket));
+        assert_eq!(another.to_string(), "another Mandara instance is already running (/run/user/1000/mandara.sock)");
+        assert_eq!(exit_code_for(&another), Some(NOT_THE_INSTANCE_CODE));
+        assert_eq!(exit_code_for(&another.context("starting the shell")), Some(NOT_THE_INSTANCE_CODE));
+        let no_wayland = anyhow::Error::from(NotTheInstance::NoWaylandSession);
+        assert_eq!(no_wayland.to_string(), "Mandara Shell requires a Wayland session (WAYLAND_DISPLAY is not set)");
+        assert_eq!(exit_code_for(&no_wayland), Some(NOT_THE_INSTANCE_CODE));
+        assert_eq!(exit_code_for(&anyhow::anyhow!("opening config")), None, "any other failure exits as usual");
+        // Distinct from every other code the supervisor reads.
+        assert_ne!(NOT_THE_INSTANCE_CODE, RESTART_CODE);
+        assert!(![0, 1, 101].contains(&NOT_THE_INSTANCE_CODE));
+    }
+
+    #[test]
+    fn a_shell_owns_the_session_unless_it_was_refused() {
+        let mut ownership = Ownership::default();
+        ownership.answered(Probe::Silent);
+        ownership.exited(exit(NOT_THE_INSTANCE_CODE), None);
+        assert!(!ownership.owned, "refused, never answered");
+        ownership.answered(Probe::Answered);
+        assert!(ownership.owned, "answered the watchdog");
+        for status in [exit(0), exit(1), exit(101), exit(RESTART_CODE), killed(libc::SIGSEGV), killed(libc::SIGKILL), killed(libc::SIGTERM)] {
+            let mut ownership = Ownership::default();
+            ownership.exited(status, None);
+            assert!(ownership.owned, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn a_fast_crash_loop_still_removes_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = desktop_colors_in(dir.path());
+        // Each shell wrote the file and crashed before the first probe.
+        let crashes = [exit(1), killed(libc::SIGSEGV), exit(101), exit(1), exit(1), exit(1), exit(1)];
+        let ended = tidy_after(Some(dir.path()), || ended_with(dir.path(), &crashes), || false);
+        assert!(ended.is_err());
+        assert!(!file.exists(), "a shell that ran wrote it, so it goes");
+        // Stopped by a signal within its first seconds: the same.
+        let file = desktop_colors_in(dir.path());
+        tidy_after(Some(dir.path()), || ended_with(dir.path(), &[killed(libc::SIGTERM)]), || false).unwrap_err();
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_supervisor_whose_shells_were_all_refused_leaves_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = desktop_colors_in(dir.path());
+        let written = std::fs::read(&file).unwrap();
+        let refused = [exit(NOT_THE_INSTANCE_CODE); 7];
+        // Even with nobody answering on the socket by now.
+        tidy_after(Some(dir.path()), || ended_with(dir.path(), &refused), || false).unwrap_err();
+        assert_eq!(std::fs::read(&file).unwrap(), written);
+    }
+
+    #[test]
+    fn a_second_supervisor_leaves_the_running_instances_file_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = desktop_colors_in(dir.path());
+        let written = std::fs::read(&file).unwrap();
+        // The running instance holds the socket.
+        let socket = dir.path().join("mandara.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(another_instance(&socket));
+        // Every shell of the second supervisor was refused, so none answered
+        // the watchdog; it gave up after its crash loop.
+        let refused = || Supervised { ended: Err(anyhow::anyhow!("shell crash loop")), owned: false, left: left_in(Some(dir.path())) };
+        let ended = tidy_after(Some(dir.path()), refused, || another_instance(&socket));
+        assert_eq!(ended.unwrap_err().to_string(), "shell crash loop");
+        assert_eq!(std::fs::read(&file).unwrap(), written, "the live shell's file stays");
+        // Refused, with auto-restart off: still left alone, even with no one
+        // answering any more.
+        tidy_after(Some(dir.path()), || Supervised { ended: Ok(()), owned: false, left: left_in(Some(dir.path())) }, || false).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), written);
+        // A shell that ran, while another instance answers now: left alone.
+        tidy_after(Some(dir.path()), || ran(dir.path(), Ok(())), || another_instance(&socket)).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), written);
+        // Once that instance has gone (its socket file stale), the file goes.
+        drop(listener);
+        assert!(!another_instance(&socket), "a stale socket answers nobody");
+        tidy_after(Some(dir.path()), || ran(dir.path(), Ok(())), || another_instance(&socket)).unwrap();
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_desktop_colors_file_that_is_not_mandaras_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(mandara_theme::desktop_colors::FILE_NAME);
+        std::fs::write(&file, "version = 1\nname = \"Another desktop\"\n").unwrap();
+        tidy_after(Some(dir.path()), || ran(dir.path(), Ok(())), || false).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "version = 1\nname = \"Another desktop\"\n");
+        std::fs::remove_file(&file).unwrap();
+        let elsewhere = dir.path().join("elsewhere.toml");
+        desktop_colors_in(dir.path());
+        std::fs::rename(&file, &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+        tidy_after(Some(dir.path()), || ran(dir.path(), Ok(())), || false).unwrap();
+        assert!(std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink(), "a link is never followed");
+        assert!(elsewhere.is_file());
     }
 }
