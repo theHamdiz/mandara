@@ -651,11 +651,15 @@ impl StudioView {
     /// doesn't answer yet (restarting) is asked again after a pause.
     fn ask_shell_as(&mut self, which: Gated, generation: u64, retries: u32, cx: &mut Context<Self>) {
         let id = which.id();
-        let Some(task) = crate::perf::query_map(&["plugins", "list"], cx, move |list| shell_support(list, id)) else {
-            which.slot(self).finish(generation, ShellSupport::Unknown);
+        // Which shell answers first, then what it has: a warning belongs to
+        // that process, not to whatever shell runs when it's clicked.
+        let Some(who) = crate::perf::query_map(&["info"], cx, |info| shell_id(info, proc_started)) else {
+            which.slot(self).finish_from(generation, ShellSupport::Unknown, None);
             return;
         };
         cx.spawn(async move |this, cx| {
+            let shell = who.await;
+            let Ok(Some(task)) = this.update(cx, |_, cx| crate::perf::query_map(&["plugins", "list"], cx, move |list| shell_support(list, id))) else { return };
             let support = task.await;
             if support == ShellSupport::Unknown && retries > 0 {
                 cx.background_executor().timer(SHELL_RECHECK).await;
@@ -667,7 +671,7 @@ impl StudioView {
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                if which.slot(this).finish(generation, support) {
+                if which.slot(this).finish_from(generation, support, shell) {
                     cx.notify();
                 }
             });
@@ -677,18 +681,39 @@ impl StudioView {
 
     /// Restarts the shell from an outdated-shell notice, then asks again
     /// once it had time to come back (a few times while it is still down).
+    /// Only the shell the notice is about is restarted: when another one
+    /// answers now (replaced while the page stayed open), Studio asks it
+    /// instead and the notice goes if it knows the plugin.
     pub(super) fn restart_shell_for(&mut self, which: Gated, cx: &mut Context<Self>) {
-        if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
-            ipc.fire(vec!["restart".into()]);
-        }
-        let generation = which.slot(self).begin();
-        cx.notify();
+        let asked = which.slot(self).generation;
+        let Some(who) = crate::perf::query_map(&["info"], cx, |info| shell_id(info, proc_started)) else { return };
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SHELL_RECHECK).await;
+            let now = who.await;
             let _ = this.update(cx, |this, cx| {
-                if which.slot(this).current(generation) {
-                    this.ask_shell_as(which, generation, RESTART_RETRIES, cx);
+                let slot = which.slot(this);
+                // Clicked twice, or the page was left meanwhile.
+                if !slot.current(asked) {
+                    return;
                 }
+                if !slot.restarts(now) {
+                    this.ask_shell(which, cx);
+                    cx.notify();
+                    return;
+                }
+                if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
+                    ipc.fire(vec!["restart".into()]);
+                }
+                let generation = which.slot(this).begin();
+                cx.notify();
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SHELL_RECHECK).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if which.slot(this).current(generation) {
+                            this.ask_shell_as(which, generation, RESTART_RETRIES, cx);
+                        }
+                    });
+                })
+                .detach();
             });
         })
         .detach();
@@ -754,6 +779,35 @@ pub(super) enum ShellSupport {
 pub(super) struct ShellPlugin {
     state: ShellSupport,
     generation: u64,
+    /// The shell process that gave `state`.
+    shell: Option<ShellId>,
+}
+
+/// A running shell process: its pid and, where `/proc` says, when it
+/// started (a new shell may get an old one's pid).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ShellId {
+    pid: u32,
+    started: Option<u64>,
+}
+
+/// The shell behind an `info` answer, with `started` telling when a pid
+/// started.
+fn shell_id(info: Result<serde_json::Value, String>, started: impl FnOnce(u32) -> Option<u64>) -> Option<ShellId> {
+    let pid = u32::try_from(info.ok()?.get("pid")?.as_u64()?).ok()?;
+    Some(ShellId { pid, started: started(pid) })
+}
+
+/// When process `pid` started, in clock ticks after boot.
+fn proc_started(pid: u32) -> Option<u64> {
+    stat_started(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// The start time in a `/proc/<pid>/stat` line (its 22nd field). The
+/// command name, field 2, may hold spaces and parentheses, so fields are
+/// counted after its last `)`.
+fn stat_started(stat: &str) -> Option<u64> {
+    stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
 }
 
 impl ShellPlugin {
@@ -779,13 +833,27 @@ impl ShellPlugin {
         self.generation == generation
     }
 
-    /// Records the answer to question `generation`; `false` when stale.
-    fn finish(&mut self, generation: u64, state: ShellSupport) -> bool {
+    /// Records `shell`'s answer to question `generation`; `false` when
+    /// stale.
+    fn finish_from(&mut self, generation: u64, state: ShellSupport, shell: Option<ShellId>) -> bool {
         let current = self.generation == generation;
         if current {
             self.state = state;
+            self.shell = shell;
         }
         current
+    }
+
+    /// [`Self::finish_from`] by a shell not told apart.
+    #[cfg(test)]
+    fn finish(&mut self, generation: u64, state: ShellSupport) -> bool {
+        self.finish_from(generation, state, None)
+    }
+
+    /// Whether a restart from the notice reaches the shell it is about:
+    /// the one answering `now` is the one that lacked the plugin.
+    fn restarts(&self, now: Option<ShellId>) -> bool {
+        self.lacks() && now.is_some() && self.shell == now
     }
 
     /// Leaving the page: the next visit asks again.
@@ -877,6 +945,37 @@ mod tests {
         assert!(!alt_tab(switcher_gate(true)));
         assert_eq!(switcher_gate(true).will, switcher_gate(false).will);
         assert_eq!(switcher_gate(true).wont.len(), switcher_gate(false).wont.len() - 1);
+    }
+
+    /// The notice's Restart shell reaches only the shell that lacked the
+    /// plugin: one replaced meanwhile (another pid, or the same pid started
+    /// later) or none answering is never restarted for it.
+    #[test]
+    fn a_restart_reaches_only_the_shell_the_notice_is_about() {
+        let info = |pid: u64| Ok(serde_json::json!({ "pid": pid, "version": "0.53.1" }));
+        let old = shell_id(info(41), |pid| (pid == 41).then_some(900));
+        assert_eq!(old, Some(ShellId { pid: 41, started: Some(900) }));
+        assert_eq!(shell_id(Err("connection refused".into()), |_| Some(1)), None);
+        assert_eq!(shell_id(Ok(serde_json::json!({})), |_| Some(1)), None);
+        let mut shell = ShellPlugin::default();
+        let asked = shell.begin();
+        assert!(shell.finish_from(asked, ShellSupport::Lacks, old));
+        assert!(shell.restarts(old));
+        assert!(!shell.restarts(shell_id(info(42), |_| Some(900))), "another shell");
+        assert!(!shell.restarts(shell_id(info(41), |_| Some(901))), "the pid again, a later process");
+        assert!(!shell.restarts(None), "none answering");
+        assert!(shell.finish_from(asked, ShellSupport::Has, old) && !shell.restarts(old), "nothing to restart for");
+        // An answer from a shell that couldn't be told apart restarts nothing.
+        let unknown = shell.begin();
+        assert!(shell.finish_from(unknown, ShellSupport::Lacks, None) && shell.lacks());
+        assert!(!shell.restarts(None));
+        assert!(shell.finish_from(unknown, ShellSupport::Lacks, old));
+        // `/proc/<pid>/stat`: the start time after a name with spaces and `)`.
+        let stat = "4242 (mandara (x) y) S 1 4242 4242 0 -1 4194560 100 0 0 0 5 3 0 0 20 0 9 0 777123 1000 50";
+        assert_eq!(stat_started(stat), Some(777_123));
+        assert_eq!(stat_started("4242 (short"), None);
+        #[cfg(target_os = "linux")]
+        assert!(proc_started(std::process::id()).is_some());
     }
 
     #[test]
