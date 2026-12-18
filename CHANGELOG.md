@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.56.0 — 2026-12-18
+
 The AI Shell Agent, the wallpaper generator and Boot look become optional
 companion programs, so Mandara itself gets smaller; the wallpaper picker
 gains two layouts, Rays and Arc; Studio's Components presets double to ten,
