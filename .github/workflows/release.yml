@@ -668,7 +668,7 @@ jobs:
 
           Or download the tarball for your CPU, `tar xf` it and run `./mandara-*/bin/mandara install`.
 
-          The AI Shell Agent, the wallpaper generator and Boot look live in optional companion programs beside `mandara`. A Mandara that updates itself installs the ones the features you use need when the new version first starts (updating from 0.53 or earlier, where they were built in, included). Otherwise install them on their Mandara Studio pages (**AI Shell Agent**, **Wallpaper → Generator**, **Themes → Boot**), with `mandara companion install agent|wallgen|boot-look`, or through your Mandara package, which includes them.
+          The AI Shell Agent, the wallpaper generator and Boot look live in optional companion programs beside `mandara`. A Mandara that updates itself installs the ones the features you use need when the new version first starts (updating from 0.55 or earlier, where they were built in, included). Otherwise install them on their Mandara Studio pages (**AI Shell Agent**, **Wallpaper → Generator**, **Themes → Boot**), with `mandara companion install agent|wallgen|boot-look`, or through your Mandara package, which includes them.
 
           **Already on Mandara?** Open Mandara Studio (click the grid button at the start of the bar, or press Super+Space, and search for "Studio"), go to **About** and press **Update now**. It downloads a small patch and restarts the shell for you. Mandara also tells you with a notification when a new version is out.
           EOF
