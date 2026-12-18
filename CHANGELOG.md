@@ -118,8 +118,11 @@ overview you open.
   version it checked, even if another build finishes meanwhile, also on
   systems whose temporary folder can't run programs, and a build that
   doesn't say its version stops the install instead of going in without
-  one. A Mandara folder whose name isn't valid text is still named
-  exactly in those commands. (#320)
+  one. The copies it runs from that an install stopped halfway leaves in
+  the build folder are cleared by the next install from it, and the
+  commands it suggests keep a checkout folder with spaces in one piece. A
+  Mandara folder whose name isn't valid text is still named exactly in
+  those commands. (#320)
 - **The wallpaper generator and Boot look move into companions too.**
   Pictures and video loops are now made by `mandara-wallgen`, and Boot
   look's detection, theme downloads, your image and every boot change by

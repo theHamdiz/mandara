@@ -1293,6 +1293,11 @@ fn a_source_build_installs_the_build_whose_version_it_read() {
     let built = checkout.join("target/release/mandara");
     std::fs::create_dir_all(built.parent().unwrap()).unwrap();
     std::fs::write(&built, b"\x7fELF build A @1.2.3").unwrap();
+    // An earlier install from this checkout was stopped before it cleaned
+    // up its private copies.
+    let stale = checkout.join("target/mandara-install.stopped");
+    std::fs::create_dir(&stale).unwrap();
+    std::fs::write(stale.join("mandara"), b"\x7fELF build 0").unwrap();
     // The language packs compile from the checkout's catalogs.
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for catalogs in ["crates/mandara-i18n/locales", "crates/mandara-greeter/locales"] {
@@ -1320,6 +1325,10 @@ fn a_source_build_installs_the_build_whose_version_it_read() {
             for e in std::fs::read_dir(&target_dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("mandara-install.")) {
                 seen.borrow_mut().push(e.metadata().unwrap().permissions().mode() & 0o777);
             }
+            // Another install from this checkout sweeping now leaves this
+            // one's copies alone (it holds their lock).
+            // SAFETY: geteuid has no preconditions.
+            super::sweep_stale_copies(&target_dir, unsafe { libc::geteuid() });
         }),
     ));
     run(&mut host, &FakeProbe::default(), facts, InstallArgs { from_source: true, yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap_or_else(|e| panic!("{e}\n{}", host.text()));
@@ -1328,7 +1337,7 @@ fn a_source_build_installs_the_build_whose_version_it_read() {
     assert!(host.text().contains(&format!("{} (1.2.3)", bin.display())), "{}", host.text());
     assert_eq!(std::fs::read(&built).unwrap(), b"\x7fELF build B @9.9.9", "the build folder is left as it is");
     // Its version was asked of the private copy beside the build, which
-    // is gone once the install is done.
+    // is gone once the install is done, as is the stopped install's.
     let target = checkout.join("target");
     assert!(host.ran.iter().any(|c| c.argv.get(1).is_some_and(|a| a == "--version") && Path::new(&c.argv[0]).parent().is_some_and(|d| d.parent() == Some(target.as_path()))), "{:?}", host.ran.iter().map(Cmd::display).collect::<Vec<_>>());
     let left: Vec<_> = std::fs::read_dir(&target).unwrap().flatten().map(|e| e.file_name()).filter(|n| n.to_string_lossy().starts_with("mandara-install.")).collect();
@@ -1342,7 +1351,7 @@ fn a_source_build_installs_the_build_whose_version_it_read() {
 fn a_source_build_that_doesnt_say_its_version_installs_nothing() {
     for answer in [None, Some("mandara"), Some("mandara (fingerprint x)"), Some("other 1.2.3")] {
         let f = Fixture::new();
-        let checkout = f.dir.path().join("checkout");
+        let checkout = f.dir.path().join("check out");
         let built = checkout.join("target/release/mandara");
         std::fs::create_dir_all(built.parent().unwrap()).unwrap();
         std::fs::write(&built, b"\x7fELF build").unwrap();
@@ -1355,8 +1364,57 @@ fn a_source_build_that_doesnt_say_its_version_installs_nothing() {
         }
         let error = run(&mut host, &FakeProbe::default(), facts, InstallArgs { from_source: true, yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap_err();
         assert!(error.contains(&format!("{} didn't say its version, so nothing was installed", built.display())), "{answer:?}: {error}");
+        // The command pastes as is: the checkout is one shell word.
+        assert!(error.contains(&format!("(cd '{}' && cargo xtask build --no-readme)", checkout.display())), "{answer:?}: {error}");
         assert!(!f.home().join(".local/bin/mandara").exists(), "{answer:?}");
     }
+    // A build that made no shell says so the same way.
+    let f = Fixture::new();
+    let checkout = f.dir.path().join("check out");
+    std::fs::create_dir_all(&checkout).unwrap();
+    let facts = Facts { exe_checkout: Some(checkout.clone()), ..f.facts(Family::Arch) };
+    let mut host = FakeHost::with(&["pacman", "sudo"]);
+    host.stdout.insert("rustc --version".into(), format!("rustc {MIN_RUST} (test)"));
+    let error = run(&mut host, &FakeProbe::default(), facts, InstallArgs { from_source: true, yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap_err();
+    assert_eq!(error, format!("build failed — run: (cd '{}' && cargo xtask build --no-readme)", checkout.display()));
+}
+
+/// Private copies folders a stopped install left under a build's `target`
+/// go; a running install's (locked), a link (never followed), anything
+/// that isn't a folder and another user's stay.
+#[test]
+fn only_stale_copies_folders_of_this_user_are_swept() {
+    use std::os::unix::fs::MetadataExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let folder = |name: &str| {
+        let d = target.join(name);
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(d.join("mandara"), b"copy").unwrap();
+        d
+    };
+    let stale = folder("mandara-install.stopped");
+    let running = folder("mandara-install.running");
+    let _held = registry::lock_folder(&running, std::time::Duration::ZERO).unwrap();
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("keep"), b"keep").unwrap();
+    let link = target.join("mandara-install.link");
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+    let file = target.join("mandara-install.file");
+    std::fs::write(&file, b"file").unwrap();
+    let release = folder("release");
+    let uid = std::fs::metadata(&stale).unwrap().uid();
+    // Another user's folders: nothing goes.
+    super::sweep_stale_copies(&target, uid.wrapping_add(1));
+    assert!(stale.is_dir());
+    // This user's: only the stopped install's.
+    super::sweep_stale_copies(&target, uid);
+    assert!(!stale.exists());
+    assert!(running.join("mandara").is_file(), "a running install keeps its copies");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink() && elsewhere.join("keep").is_file(), "a link and what it points at stay");
+    assert!(file.is_file() && release.join("mandara").is_file());
 }
 
 #[test]
