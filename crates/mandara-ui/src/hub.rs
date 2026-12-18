@@ -294,6 +294,7 @@ pub fn init_hub(cx: &mut App) -> Entity<Hub> {
     crate::plugins::sound_themes::init(cx);
     crate::toasts::init(cx);
     crate::update_watch::init(cx);
+    crate::companion_restore::init(cx);
     crate::night_light::init(cx);
     crate::plugins::displays::init(cx);
     hub

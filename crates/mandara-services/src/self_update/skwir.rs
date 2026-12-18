@@ -410,7 +410,9 @@ pub fn apply(u: &SkwirUpdate, layout: &Layout, progress: &dyn Fn(Progress)) -> R
     out.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;
     install_locked(&path, &sums, &u.release, layout, progress)?;
     forget_check();
-    Ok(ApplyReport { method: Method::Full, version: u.release.version.clone(), downloaded, full_size: total, fallback: None, dry_run: false })
+    // skwir brings no companions, and a swap that couldn't be saved to disk
+    // for certain failed above: nothing is left incomplete.
+    Ok(ApplyReport { method: Method::Full, version: u.release.version.clone(), downloaded, full_size: total, fallback: None, dry_run: false, companions: Vec::new(), incomplete: None })
 }
 
 /// SHA-256 of the file at `path`, read in chunks.

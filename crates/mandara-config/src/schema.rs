@@ -2132,6 +2132,12 @@ pub enum PickerStyle {
     Slices,
     /// Floating cards; the focused one large in the middle.
     Carousel,
+    /// Long wedges fanning out from a hub at the top centre, the focused
+    /// one widest, pointing straight down.
+    Rays,
+    /// Tilted cards along a shallow arc at the bottom under a large
+    /// preview, over the focused wallpaper blurred.
+    Arc,
 }
 
 /// The app launcher overlay.
@@ -2529,6 +2535,24 @@ mod units_tests {
             cfg.launch_options().terminal.is_empty(),
             "unset everywhere: $TERMINAL / detection decide"
         );
+    }
+}
+
+#[cfg(test)]
+mod picker_style_tests {
+    use super::*;
+
+    /// Every picker layout has a stable name in the config file, and an
+    /// existing file without one keeps Slices.
+    #[test]
+    fn picker_styles_load_by_name() {
+        for (name, style) in [("slices", PickerStyle::Slices), ("carousel", PickerStyle::Carousel), ("rays", PickerStyle::Rays), ("arc", PickerStyle::Arc)] {
+            let c: WallpaperConfig = toml::from_str(&format!("picker_style = \"{name}\"")).unwrap();
+            assert_eq!(c.picker_style, style);
+            assert!(toml::to_string(&c).unwrap().contains(&format!("picker_style = \"{name}\"")));
+        }
+        let c: WallpaperConfig = toml::from_str("").unwrap();
+        assert_eq!(c.picker_style, PickerStyle::Slices);
     }
 }
 

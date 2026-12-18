@@ -133,11 +133,15 @@ fn describe(r: &ApplyReport) -> String {
 
 /// The languages the config (shell, plugins, widgets) and the login screen
 /// speak, read without creating anything.
-fn languages_in_use() -> Vec<mandara_i18n::Lang> {
+/// The shell's config (the defaults when it has none or can't be read).
+fn shell_config() -> mandara_config::ShellConfig {
     let path = mandara_config::paths::config_file();
-    let cfg = if path.exists() { mandara_config::ConfigStore::open(path).map(|s| s.get().clone()).unwrap_or_default() } else { mandara_config::ShellConfig::default() };
+    if path.exists() { mandara_config::ConfigStore::open(path).map(|s| s.get().clone()).unwrap_or_default() } else { mandara_config::ShellConfig::default() }
+}
+
+fn languages_in_use(cfg: &mandara_config::ShellConfig) -> Vec<mandara_i18n::Lang> {
     let greeter = mandara_greeter::config::GreeterConfig::load_from(std::path::Path::new(mandara_greeter::config::SYSTEM_CONFIG)).map(|c| c.lang());
-    su::langpacks::languages_in_use(&cfg, greeter)
+    su::langpacks::languages_in_use(cfg, greeter)
 }
 
 fn restart_shell(exe: &std::path::Path) {
@@ -207,16 +211,46 @@ pub fn main(args: UpdateArgs) -> Result<()> {
                 return Ok(());
             }
             let old_size = su::binary_size(Some(&exe));
-            let report = su::apply(&info, &exe, ApplyOptions { full_only: full, dry_run }, &print_progress).map_err(anyhow::Error::msg)?;
+            let cfg = shell_config();
+            // A companion a feature in use needs comes with the update when
+            // it is missing (an update from a version that had it built in).
+            let wanted = su::companions::wanted_by(&cfg);
+            let report = su::apply(&info, &exe, ApplyOptions { full_only: full, dry_run, wanted }, &print_progress).map_err(anyhow::Error::msg)?;
             println!("{}", describe(&report));
             if let Some(change) = old_size.and_then(|size| info.size_change(size)) {
                 println!("{}", su::size_change_text(change));
             }
             if !dry_run {
                 println!("installed {} (previous version kept as {})", exe.display(), install::backup_path(&exe).display());
+                // In place but not surely on disk: said, and the rest goes on.
+                if let Some(incomplete) = &report.incomplete {
+                    eprintln!("{incomplete}");
+                }
+                // Companions beside the shell follow it to the same version;
+                // for one this update couldn't update, the command that
+                // installs it beside this very shell (what is there now
+                // isn't claimed: another update may have changed it).
+                for c in &report.companions {
+                    let title = mandara_i18n::tr(c.title);
+                    match (&c.error, c.added) {
+                        (None, added) => {
+                            if added {
+                                println!("{}", mandara_i18n::tf("Added the {title} ({version}), which a feature you use needs", &[("title", &title), ("version", &report.version)]));
+                            } else {
+                                println!("{}", mandara_i18n::tf("Updated the {title} to {version}", &[("title", &title), ("version", &report.version)]));
+                            }
+                            // In place, but not surely on disk yet.
+                            if let Some(incomplete) = &c.incomplete {
+                                eprintln!("{incomplete}");
+                            }
+                        }
+                        (Some(e), false) => eprintln!("{}", mandara_i18n::tf("Warning: this update couldn't update the {title} ({error}); run `{command}`", &[("title", &title), ("error", e), ("command", &c.command)])),
+                        (Some(e), true) => eprintln!("{}", mandara_i18n::tf("Warning: the {title}, which a feature you use needs, couldn't be added ({error}); run `{command}`", &[("title", &title), ("error", e), ("command", &c.command)])),
+                    }
+                }
                 // The new version's language packs, so it starts translated
                 // (what fails here downloads when it starts).
-                let packs = su::langpacks::prepare_update(&info.latest, &languages_in_use(), &print_progress);
+                let packs = su::langpacks::prepare_update(&info.latest, &languages_in_use(&cfg), &print_progress);
                 if !packs.installed.is_empty() {
                     println!("languages for {}: {}", info.latest, packs.installed.iter().map(|l| l.code()).collect::<Vec<_>>().join(", "));
                 }
@@ -238,8 +272,11 @@ pub fn main(args: UpdateArgs) -> Result<()> {
         Action::Rollback { no_restart, force_dev } => {
             let install = install::detect();
             let exe = install.updatable(force_dev).map_err(anyhow::Error::msg)?.to_path_buf();
-            install::rollback(&exe).map_err(anyhow::Error::msg)?;
+            let notes = install::rollback(&exe).map_err(anyhow::Error::msg)?;
             println!("restored the previous version of {}", exe.display());
+            for note in notes {
+                eprintln!("{}", mandara_i18n::tf("Warning: {note}", &[("note", &note)]));
+            }
             if !no_restart {
                 restart_shell(&exe);
             }
@@ -347,7 +384,7 @@ fn plugins_main(action: PluginAction) -> Result<()> {
             }
             let check = vetting_check();
             for u in chosen {
-                let report = plugins::apply(u, ApplyOptions { full_only: full, dry_run }, &Vetting { check: &check, force }, &print_progress).map_err(anyhow::Error::msg)?;
+                let report = plugins::apply(u, ApplyOptions { full_only: full, dry_run, ..Default::default() }, &Vetting { check: &check, force }, &print_progress).map_err(anyhow::Error::msg)?;
                 println!("{}: {}", u.id, describe(&report));
             }
             Ok(())

@@ -5,50 +5,43 @@
 //! nothing changes that wasn't shown first, backed up, checked by the
 //! tool's own checker and undoable in one step.
 //!
-//! * [`detect`] reads, without changing anything, which bootloader this
-//!   machine boots with (the Boot Loader Interface's `LoaderInfo`, then the
-//!   firmware's `BootCurrent`, then the installed configs), where each
-//!   tool keeps its files, and how the initramfs is rebuilt.
-//! * [`catalog`] pins popular themes to their authors' release or commit
-//!   archives by SHA-256; [`archive`] unpacks them with pure-Rust readers
-//!   that refuse unsafe paths and keep only theme files (images, fonts,
-//!   theme descriptions): nothing in an archive is ever run.
-//! * [`image`] turns your SVG or PNG into a Plymouth splash, a GRUB theme
-//!   and a Limine wallpaper; [`theme`] checks every theme before use.
-//! * [`plan`] turns a [`plan::Request`] into the exact files and commands
-//!   (shown to you first); [`helper`] is the root side (`mandara
-//!   boot-admin`), which detects the system again with admin rights,
-//!   rebuilds the plan, refuses when it differs from the one you approved,
-//!   backs up every file it changes to [`BACKUP_DIR`], runs the tools'
-//!   own checkers before replacing anything and rolls back on failure. It
-//!   copies a staged theme only from a folder owned by the account that
-//!   asked, read without following links, and writes a config that is
-//!   itself a symlink through the link.
-//!   [`helper::restore`] undoes an apply.
-//! * [`stage`] is the user side: downloads, imports and generated themes
-//!   are prepared in Mandara's cache, never in system folders.
+//! The work happens in the `mandara-boot-look` companion
+//! ([`mandara_version::companions::BOOT_LOOK`]), so the shell and Studio
+//! link none of it: it detects the bootloader (read-only), downloads the
+//! pinned [`catalog`] themes and unpacks them with pure-Rust readers that
+//! keep only theme files, draws "Use my image", builds the [`plan`] you
+//! approve, and is the root side: run through pkexec from a root-owned
+//! copy (`mandara_config::admin::BOOT_LOOK_EXE`), it detects the system
+//! again, rebuilds the plan, refuses when it differs from the one you
+//! approved, backs up every file it changes to [`BACKUP_DIR`], runs the
+//! tools' own checkers before replacing anything and rolls back on
+//! failure. [`client`] starts it ([`protocol`]); this module keeps what
+//! both sides share.
 //!
-//! FreeBSD's loader is out of scope: [`detect`] reports it as unsupported.
+//! FreeBSD's loader is out of scope: detection reports it as unsupported.
 
-pub mod archive;
 pub mod catalog;
+pub mod client;
 pub mod detect;
-pub mod edit;
 pub mod helper;
 pub mod image;
 pub mod plan;
+pub mod protocol;
 pub mod stage;
 pub mod theme;
-#[cfg(test)]
-mod vm_tests;
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// Root-owned state: backups and the record of installed themes.
 pub const STATE_DIR: &str = "/var/lib/mandara-boot";
 /// One folder per apply, each with a `record.json` (readable by everyone,
 /// so Studio can offer Restore) and the backed-up files (root only).
 pub const BACKUP_DIR: &str = "/var/lib/mandara-boot/backups";
+/// What the root side notes about each apply or restore it runs, one
+/// `<operation>.json` each (readable by everyone): a caller that stopped
+/// waiting learns from it whether the change is still running or how it
+/// ended ([`helper::operation`]).
+pub const OPERATIONS_DIR: &str = "/var/lib/mandara-boot/operations";
 /// Staged themes are copied here (root-owned) and checked again before use.
 pub const INCOMING_DIR: &str = "/var/lib/mandara-boot/incoming";
 /// The theme folders Mandara installed (the only ones it replaces or
@@ -104,6 +97,11 @@ pub fn valid_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 64 && !name.starts_with(['.', '-']) && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+/// A plain relative path (no root, no `..`).
+pub fn safe_relative(rel: &Path) -> bool {
+    !rel.as_os_str().is_empty() && rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
 /// Lower-case hex SHA-256 of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     use sha2::Digest as _;
@@ -136,5 +134,13 @@ mod tests {
         assert_eq!(sys.system_path(Path::new("/tmp/fx/boot/grub")), Path::new("/boot/grub"));
         assert!(Sys::real().is_real() && !sys.is_real());
         assert_eq!(Sys::real().path("/boot"), Path::new("/boot"));
+    }
+
+    #[test]
+    fn relative_paths_stay_inside() {
+        assert!(safe_relative(Path::new("theme/theme.conf")) && safe_relative(Path::new("./a")));
+        for bad in ["", "/etc/passwd", "../x", "a/../../b"] {
+            assert!(!safe_relative(Path::new(bad)), "{bad}");
+        }
     }
 }

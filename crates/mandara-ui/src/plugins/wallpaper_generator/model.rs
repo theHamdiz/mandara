@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use mandara_config::wallgen::{WallgenFormat, WallgenSettings, WallgenSize};
 use mandara_theme::MandaraPalette;
-use mandara_wallgen::{Format, OutputOptions, PaletteSpec, Recipe, Resolution, Style, VideoOptions};
+use mandara_wallgen_model::{Format, OutputOptions, PaletteSpec, Recipe, Resolution, Style, VideoOptions};
 
 /// The recipe shown before the user has made one: the first gallery style
 /// in the signature Corniche palette, at a fixed layout.
@@ -110,7 +110,7 @@ pub fn video_options(settings: &WallgenSettings, display: Option<(u32, u32)>) ->
 /// engine orders them from deepest to brightest itself).
 pub fn theme_palette(p: &MandaraPalette) -> PaletteSpec {
     let colors = [p.surface_dim, p.surface_container_high, p.primary_container, p.primary, p.secondary, p.tertiary, p.accent_gradient_end];
-    PaletteSpec::Theme(colors.iter().map(|c| format!("#{}", c.to_hex_rgb_bare())).take(mandara_wallgen::MAX_STOPS).collect())
+    PaletteSpec::Theme(colors.iter().map(|c| format!("#{}", c.to_hex_rgb_bare())).take(mandara_wallgen_model::MAX_STOPS).collect())
 }
 
 /// A seed that differs between calls.
@@ -168,7 +168,7 @@ pub fn library(dir: &Path, limit: usize) -> Vec<Entry> {
             if hidden || !path.is_file() || !crate::wallpaper::is_wallpaper(&path) {
                 return None;
             }
-            let recipe = mandara_wallgen::recipe_for(&path)?;
+            let recipe = mandara_wallgen_model::recipe_for(&path)?;
             let meta = e.metadata().ok()?;
             Some(Entry { video: mandara_media::is_video(&path), bytes: meta.len(), modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), recipe, path })
         })
@@ -189,7 +189,7 @@ pub fn generated_among(paths: &[PathBuf]) -> std::collections::HashSet<PathBuf> 
         let names = sidecars.entry(dir).or_insert_with(|| {
             std::fs::read_dir(dir).map(|e| e.flatten().map(|e| e.file_name()).filter(|n| n.to_string_lossy().ends_with(SIDECAR_SUFFIX)).collect()).unwrap_or_default()
         });
-        if let Some(name) = mandara_wallgen::sidecar_path(p).file_name()
+        if let Some(name) = mandara_wallgen_model::sidecar_path(p).file_name()
             && names.contains(name)
         {
             out.insert(p.clone());
@@ -203,11 +203,11 @@ const SIDECAR_SUFFIX: &str = ".recipe.toml";
 
 /// Deletes a generated wallpaper and its sidecar (refusing other files).
 pub fn delete(path: &Path) -> Result<(), String> {
-    if !mandara_wallgen::is_generated(path) {
+    if !mandara_wallgen_model::is_generated(path) {
         return Err(mandara_i18n::tf("{path} wasn't made by the wallpaper generator", &[("path", &path.display())]));
     }
     std::fs::remove_file(path).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(mandara_wallgen::sidecar_path(path));
+    let _ = std::fs::remove_file(mandara_wallgen_model::sidecar_path(path));
     Ok(())
 }
 
@@ -230,6 +230,19 @@ pub fn human_bytes(bytes: u64) -> String {
 mod tests {
     use super::*;
     use mandara_config::wallgen::WallgenTone;
+
+    /// A generated file as the companion writes it (a few bytes standing in
+    /// for the picture, and its recipe sidecar), without rendering.
+    fn made(recipe: &Recipe, opts: &OutputOptions) -> mandara_wallgen_model::Generated {
+        use mandara_wallgen_model::output;
+        let (width, height) = opts.resolution.size();
+        let stem = opts.name.clone().unwrap_or_else(|| output::default_stem(recipe, width, height));
+        std::fs::create_dir_all(&opts.dir).unwrap();
+        let path = output::unique_path(&opts.dir, &stem, opts.format.extension());
+        output::write_atomic(&path, b"picture").unwrap();
+        let recipe_path = output::write_sidecar(&path, recipe, width, height, "image", "test").unwrap();
+        mandara_wallgen_model::Generated { path, recipe_path, width, height, bytes: 7 }
+    }
 
     #[test]
     fn recipes_round_trip_through_settings() {
@@ -313,9 +326,9 @@ mod tests {
 
     #[test]
     fn custom_size_budget_matches_the_engine() {
-        assert_eq!(mandara_config::wallgen::defaults::CUSTOM_MAX_PIXELS, mandara_wallgen::MAX_PIXELS);
+        assert_eq!(mandara_config::wallgen::defaults::CUSTOM_MAX_PIXELS, mandara_wallgen_model::MAX_PIXELS);
         let (w, h) = resolution(WallgenSize::Custom, (16384, 16384), None).size();
-        assert!(u64::from(w) * u64::from(h) <= mandara_wallgen::MAX_PIXELS);
+        assert!(u64::from(w) * u64::from(h) <= mandara_wallgen_model::MAX_PIXELS);
     }
 
     #[test]
@@ -323,11 +336,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("photo.jpg"), b"not ours").unwrap();
         let opts = |name: &str| OutputOptions { resolution: Resolution::Custom { width: 32, height: 18 }, format: Format::Png, dir: dir.path().to_path_buf(), name: Some(name.into()) };
-        let a = mandara_wallgen::save(&Recipe::new(Style::Mesh, 1), &opts("a")).unwrap();
+        let a = made(&Recipe::new(Style::Mesh, 1), &opts("a"));
         // Distinct modification times.
         let old = SystemTime::now() - std::time::Duration::from_secs(60);
         std::fs::File::options().write(true).open(&a.path).unwrap().set_modified(old).unwrap();
-        let b = mandara_wallgen::save(&Recipe::new(Style::Bokeh, 2), &opts("b")).unwrap();
+        let b = made(&Recipe::new(Style::Bokeh, 2), &opts("b"));
         let items = library(dir.path(), 10);
         assert_eq!(items.iter().map(|e| e.path.clone()).collect::<Vec<_>>(), vec![b.path.clone(), a.path.clone()]);
         assert_eq!(items[0].recipe.style, Style::Bokeh);
@@ -347,7 +360,7 @@ mod tests {
         std::fs::write(wallpapers.path().join("beach.jpg"), b"x").unwrap();
         let out = WallgenSettings::default().output_dir(wallpapers.path());
         let opts = OutputOptions { resolution: Resolution::Custom { width: 32, height: 18 }, format: Format::WebpLossless, dir: out.clone(), name: None };
-        let made = mandara_wallgen::save(&Recipe::new(Style::Dunes, 3), &opts).unwrap();
+        let made = made(&Recipe::new(Style::Dunes, 3), &opts);
         let listed = crate::wallpaper::list(wallpapers.path());
         assert!(listed.contains(&made.path), "the picker scans the Generated sub-folder: {listed:?}");
         assert!(!listed.iter().any(|p| p.to_string_lossy().ends_with(SIDECAR_SUFFIX)), "sidecars stay hidden");

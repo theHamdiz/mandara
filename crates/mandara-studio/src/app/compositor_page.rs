@@ -170,7 +170,7 @@ pub(super) fn button(
 ) -> Stateful<Div> {
     button_as(
         mandara_ui::style::button_design(),
-        id,
+        Into::<SharedString>::into(id),
         icon_name,
         label,
         filled,
@@ -179,9 +179,11 @@ pub(super) fn button(
 }
 
 /// [`button`] in `design` (the Components previews draw every design).
+/// `id` is the button's own: the press of a morphing design is tracked by
+/// it, so buttons drawn side by side need different ones.
 pub(super) fn button_as(
     design: mandara_ui::components::ButtonDesign,
-    id: impl Into<SharedString>,
+    id: impl Into<gpui::ElementId>,
     icon_name: &'static str,
     label: impl Into<SharedString>,
     filled: bool,
@@ -192,7 +194,7 @@ pub(super) fn button_as(
     } else {
         (p.surface_container_high, p.on_surface)
     };
-    let id: gpui::ElementId = id.into().into();
+    let id: gpui::ElementId = id.into();
     let el = div().id(id.clone()).h(px(DIM_34_PX)).px(px(SPACE_14_PX));
     let el = if design == mandara_ui::components::ButtonDesign::Classic {
         el.rounded_full()
@@ -233,7 +235,8 @@ pub(super) fn chip(
 }
 
 /// [`chip`] in `design`: Material's outlined filter chip (a check and a
-/// tint when chosen), or an outlined pill (Connected).
+/// tint when chosen), an outlined pill (Connected), or a label with a bar
+/// under it when chosen (Tabs).
 pub(super) fn chip_as(
     design: mandara_ui::components::ChipDesign,
     id: impl Into<SharedString>,
@@ -264,6 +267,22 @@ pub(super) fn chip_as(
                 el.bg(p.surface_container_high.hsla())
                     .text_color(p.on_surface_variant.hsla())
                     .hover(|s| s.bg(p.primary.with_alpha(ALPHA_12).hsla()))
+            })
+            .child(label.into());
+    }
+    if design == ChipDesign::Tabs {
+        // A label; the chosen one in the accent over its bar.
+        return el
+            .relative()
+            .rounded_t(px(RADIUS_10_PX))
+            .when(active, |el| {
+                el.text_color(p.primary.hsla())
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(chips::tab_bar(p.primary))
+            })
+            .when(!active, |el| {
+                el.text_color(p.on_surface_variant.hsla())
+                    .hover(|s| s.bg(p.primary.with_alpha(ALPHA_8).hsla()))
             })
             .child(label.into());
     }

@@ -78,9 +78,21 @@ pub struct InstallArgs {
     /// doesn't match this binary.
     #[arg(long, help = mandara_i18n::t("Install this binary even when its published checksum is unavailable or doesn't match."))]
     pub no_verify: bool,
+    /// Also install a companion beside `mandara`, the same version
+    /// (repeatable): `agent`, the on-device AI agent (`mandara-agent`);
+    /// `wallgen`, the wallpaper generator (`mandara-wallgen`); `boot-look`,
+    /// Boot look (`mandara-boot-look`).
+    /// Companions already installed are always kept in step.
+    #[arg(long = "companion", value_name = "ID", value_parser = clap::builder::PossibleValuesParser::new(companion_ids()))]
+    pub companion: Vec<String>,
     /// Remove Mandara instead (same as `mandara uninstall`).
     #[arg(long)]
     pub uninstall: bool,
+}
+
+/// The ids `--companion` accepts.
+fn companion_ids() -> Vec<&'static str> {
+    mandara_version::companions::ALL.iter().map(|c| c.id).collect()
 }
 
 #[derive(Args, Debug, Clone, Default, PartialEq, Eq)]
@@ -189,6 +201,15 @@ mod tests {
         assert!(install(&["--version", "1.0.0", "--latest"]).is_err());
         assert!(install(&["--bogus"]).is_err());
         assert!(install(&["--prefix"]).is_err());
+    }
+
+    #[test]
+    fn companions_are_repeatable_and_checked() {
+        assert_eq!(install(&["--companion", "agent"]).unwrap().companion, ["agent"]);
+        assert_eq!(install(&["--companion=agent", "--companion", "agent"]).unwrap().companion, ["agent", "agent"]);
+        assert!(install(&["--companion", "nope"]).is_err());
+        assert!(install(&["--companion"]).is_err());
+        assert!(install(&[]).unwrap().companion.is_empty());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Every component design computes its frames without allocating: the cut
-//! corners' rows, the progress designs' pieces and wave dots, the switch
-//! thumb, check box and radio geometry, the button morph and the connected
-//! and card corners are fixed arrays, iterators and plain numbers turned
+//! corners' rows, the progress designs' pieces, wave and ring dots, the
+//! switch thumb, check box and radio geometry, the button morph and leaf,
+//! the tab bar and the connected and card corners are fixed arrays, iterators and plain numbers turned
 //! straight into bounds.
 
 use std::hint::black_box;
@@ -26,6 +26,9 @@ fn frame(t: f32, w: f32, scale: f32, rtl: bool) -> f32 {
     let mut sum = 0.0;
     for design in ButtonDesign::ALL {
         sum += buttons::radius(design, 34.0, t) + buttons::icon_radius(design, 32.0, t);
+        // The leaf's corners, mirrored right to left.
+        let c = buttons::corners_at_scale(design, 34.0, t, scale, false, rtl);
+        sum += f32::from(c.top_left) + f32::from(c.bottom_left);
     }
     for row in cut::rows(34.0, buttons::cut(34.0), scale) {
         sum += row.y + row.inset;
@@ -33,11 +36,12 @@ fn frame(t: f32, w: f32, scale: f32, rtl: bool) -> f32 {
     for (x, y, ew, eh) in cut::edges(w, 34.0, buttons::cut(34.0), 1.0) {
         sum += x + y + ew + eh;
     }
-    for design in [ToggleDesign::Material, ToggleDesign::Expressive, ToggleDesign::Round] {
+    for design in ToggleDesign::ALL.into_iter().filter(|d| *d != ToggleDesign::Classic) {
         let th = toggles::thumb(design, t);
-        sum += th.x + th.w + toggles::check_radius(design, 18.0, t) + toggles::radio_dot(design, 18.0, t);
+        let (track, knob) = toggles::switch_radii(design, th.h);
+        sum += th.x + th.w + toggles::check_radius(design, 18.0, t) + toggles::radio_dot(design, 18.0, t) + track + knob;
     }
-    for design in [ProgressDesign::Material, ProgressDesign::Wavy, ProgressDesign::Segmented] {
+    for design in ProgressDesign::ALL.into_iter().filter(|d| *d != ProgressDesign::Classic) {
         for piece in progress::pieces(design, w, 6.0, t.clamp(0.0, 1.0)) {
             let b = piece.bounds(point(px(2.0), px(3.0)), w, rtl);
             sum += f32::from(b.origin.x) + f32::from(piece.corners(rtl).top_left);
@@ -60,11 +64,17 @@ fn frame(t: f32, w: f32, scale: f32, rtl: bool) -> f32 {
             }
         }
     }
+    // Every ring design's marks, as every ring painter draws them.
     for design in ProgressDesign::ALL {
-        for arc in progress::ring_arcs(design, t.clamp(0.0, 1.0)) {
-            sum += arc.from + arc.sweep;
+        for mark in progress::ring_marks(design, t.clamp(0.0, 1.0)) {
+            sum += match mark {
+                progress::RingMark::Arc(arc) => arc.from + arc.sweep,
+                progress::RingMark::Dot { angle, lit } => angle + f32::from(u8::from(lit)),
+            };
         }
     }
+    let (bar_start, bar_end) = chips::tab_bar_span(w / 3.0);
+    sum += bar_start + bar_end;
     sum
 }
 
