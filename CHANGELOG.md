@@ -6,6 +6,19 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Every Look's slower animations now settle in about a third of a second.
+
+### Improved
+
+- **Brisker animations in every Look.** The Default, Smooth, Bouncy, Corniche
+  tide, Felucca drift, Mercury and Raindrop motion presets, and the Looks that
+  use them, now settle in about 0.3 s instead of up to half a second, with the
+  same feel: Smooth still never bounces, Bouncy and Raindrop still swing past
+  and back, and Felucca stays the gentlest. The Swell, Drift, Liquid, Drop and
+  Snap window animations and the dock's minimize answer are quicker too. If
+  you were on one of those presets, it moves to the new pace by itself, once;
+  your own tuning, and the spring in your own Looks, stays as it is.
+
 ## 0.56.0 — 2026-12-18
 
 The AI Shell Agent, the wallpaper generator and Boot look become optional
