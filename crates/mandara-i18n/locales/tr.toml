@@ -11664,3 +11664,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "Bir sayfayı varsayılanlarına döndürür. Onaylamak için iki kez tıklayın."
 "Recent changes are off" = "Son değişiklikler kapalı"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Düzenlemeleri geri almak ve kayıtlı düzenler arasında geçmek için Profiller ve yedekler'i açın."
+"saving the current settings before the backup: {error}" = "yedeklemeden önce geçerli ayarlar kaydediliyor: {error}"

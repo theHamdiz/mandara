@@ -11324,3 +11324,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "एक पेज त्याच्या डीफॉल्टवर परत आणते. पुष्टी करण्यासाठी दोनदा क्लिक करा."
 "Recent changes are off" = "अलीकडील बदल बंद आहेत"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "संपादने पूर्ववत करण्यासाठी आणि जतन केलेल्या सेटअपमध्ये बदलण्यासाठी प्रोफाइल आणि बॅकअप सुरू करा."
+"saving the current settings before the backup: {error}" = "बॅकअपपूर्वी सध्याच्या सेटिंग्ज जतन करणे: {error}"

@@ -11424,3 +11424,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "یک صفحه را به پیش‌فرض‌هایش برمی‌گرداند. برای تأیید دو بار کلیک کنید."
 "Recent changes are off" = "تغییرات اخیر خاموش است"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "نمایه‌ها و پشتیبان‌ها را روشن کنید تا ویرایش‌ها را واگرد کنید و بین چیدمان‌های ذخیره‌شده جابه‌جا شوید."
+"saving the current settings before the backup: {error}" = "ذخیرهٔ تنظیمات فعلی پیش از پشتیبان‌گیری: {error}"

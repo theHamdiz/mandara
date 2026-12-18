@@ -11666,3 +11666,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "1 ページを既定値に戻します。確認のため 2 回クリックしてください。"
 "Recent changes are off" = "最近の変更はオフです"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "プロファイルとバックアップをオンにすると、編集を元に戻したり保存した構成を切り替えたりできます。"
+"saving the current settings before the backup: {error}" = "バックアップ前に現在の設定を保存中: {error}"

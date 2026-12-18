@@ -11424,3 +11424,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "Mengembalikan satu halaman ke bawaannya. Klik dua kali untuk mengonfirmasi."
 "Recent changes are off" = "Perubahan terbaru nonaktif"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Aktifkan Profil & cadangan untuk mengurungkan suntingan dan beralih antar pengaturan tersimpan."
+"saving the current settings before the backup: {error}" = "menyimpan pengaturan saat ini sebelum pencadangan: {error}"

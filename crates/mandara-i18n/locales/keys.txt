@@ -10297,6 +10297,7 @@ running
 s
 s idle
 sampling…
+saving the current settings before the backup: {error}
 scheme style
 score hidden
 screen edge

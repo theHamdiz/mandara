@@ -11323,3 +11323,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "Đưa một trang về mặc định. Nhấp hai lần để xác nhận."
 "Recent changes are off" = "Thay đổi gần đây đang tắt"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Bật Hồ sơ & sao lưu để hoàn tác chỉnh sửa và chuyển giữa các thiết lập đã lưu."
+"saving the current settings before the backup: {error}" = "lưu cài đặt hiện tại trước khi sao lưu: {error}"

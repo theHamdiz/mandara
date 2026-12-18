@@ -865,10 +865,14 @@ fn register_profiles(r: &mut PluginRegistry) {
         CommandSpec::new("config import", tk("Load settings from an exported file (the current ones are backed up first)"), |a, cx| {
             let path = mandara_config::paths::expand_tilde(a.str(0)?);
             let text = mandara_config::store::read_to_string_capped(&path, profiles::IMPORT_MAX_BYTES).map_err(|e| format!("{}: {e}", path.display()))?;
-            let current = config(cx).read(cx).snapshot();
-            let next = profiles::import_text(&text, &current).map_err(err)?;
-            let backup = profiles::backup_config_dir(&stamp(), "before-import").map_err(err)?;
-            update_config(cx, |c| *c = next);
+            let backup = import_settings(
+                cx,
+                &text,
+                crate::state::flush_config,
+                |cx| config(cx).read(cx).snapshot(),
+                || profiles::backup_config_dir(&stamp(), "before-import").map_err(err),
+                |cx, next| update_config(cx, |c| *c = next),
+            )?;
             Ok(json!({ "imported": path, "backup": backup }))
         })
         .arg(ArgSpec::required("file", ArgKind::String, tk("an exported settings file"))),
@@ -887,9 +891,69 @@ fn register_profiles(r: &mut PluginRegistry) {
     );
 }
 
+/// `config import`: the settings in `text` replace the live ones once
+/// those are backed up. Edits not saved yet are saved first, so the backup
+/// of the folder holds the settings the import replaces.
+fn import_settings<C>(
+    cx: &mut C,
+    text: &str,
+    flush: impl FnOnce(&mut C) -> Result<(), String>,
+    live: impl FnOnce(&mut C) -> std::sync::Arc<mandara_config::ShellConfig>,
+    backup: impl FnOnce() -> Result<std::path::PathBuf, String>,
+    apply: impl FnOnce(&mut C, mandara_config::ShellConfig),
+) -> Result<std::path::PathBuf, String> {
+    flush(cx).map_err(|e| tf("saving the current settings before the backup: {error}", &[("error", &e)]))?;
+    let next = profiles::import_text(text, &live(cx)).map_err(err)?;
+    let backup = backup()?;
+    apply(cx, next);
+    Ok(backup)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A terminal import saves pending edits before it backs the folder
+    /// up, then replaces the settings; one it can't save first, or a file
+    /// it can't read, changes nothing.
+    #[test]
+    fn a_terminal_import_backs_up_the_edits_not_saved_yet() {
+        let mut shared = mandara_config::ShellConfig::default();
+        shared.bar_mut().height = 31.0;
+        let (text, _) = profiles::export_text(&shared, profiles::ExportOptions::default()).unwrap();
+        let live = std::sync::Arc::new(mandara_config::ShellConfig::default());
+        let run = |text: &str, flushed: Result<(), String>| {
+            let log = std::cell::RefCell::new(Vec::<String>::new());
+            let mut cx = 0u8;
+            let result = import_settings(
+                &mut cx,
+                text,
+                |_| {
+                    log.borrow_mut().push("save".into());
+                    flushed
+                },
+                |_| {
+                    log.borrow_mut().push("read".into());
+                    live.clone()
+                },
+                || {
+                    log.borrow_mut().push("backup".into());
+                    Ok("backup".into())
+                },
+                |_, next| log.borrow_mut().push(format!("import {}", next.bar().height)),
+            );
+            (result, log.into_inner())
+        };
+        let (result, log) = run(&text, Ok(()));
+        assert_eq!(result.unwrap(), std::path::PathBuf::from("backup"));
+        assert_eq!(log, ["save", "read", "backup", "import 31"]);
+        let (result, log) = run(&text, Err("disk full".into()));
+        assert!(result.unwrap_err().contains("disk full"));
+        assert_eq!(log, ["save"], "not backed up, not imported");
+        let (result, log) = run("not toml [", Ok(()));
+        assert!(result.is_err());
+        assert_eq!(log, ["save", "read"]);
+    }
 
     #[test]
     fn connection_notices_need_a_baseline_per_service() {

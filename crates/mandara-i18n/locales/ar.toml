@@ -11668,3 +11668,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "يعيد صفحة واحدة إلى قيمها الافتراضية. انقر مرتين للتأكيد."
 "Recent changes are off" = "التغييرات الأخيرة متوقفة"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "شغّل الملفات الشخصية والنسخ الاحتياطية للتراجع عن التعديلات والتبديل بين الإعدادات المحفوظة."
+"saving the current settings before the backup: {error}" = "حفظ الإعدادات الحالية قبل النسخ الاحتياطي: {error}"

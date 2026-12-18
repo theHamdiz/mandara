@@ -11324,3 +11324,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "ఒక పేజీని డిఫాల్ట్‌లకు తిరిగి తెస్తుంది. నిర్ధారించడానికి రెండుసార్లు క్లిక్ చేయండి."
 "Recent changes are off" = "ఇటీవలి మార్పులు ఆఫ్‌లో ఉన్నాయి"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "సవరణలను రద్దు చేయడానికి, సేవ్ చేసిన సెటప్‌ల మధ్య మారడానికి ప్రొఫైల్‌లు & బ్యాకప్‌లను ఆన్ చేయండి."
+"saving the current settings before the backup: {error}" = "బ్యాకప్‌కు ముందు ప్రస్తుత సెట్టింగ్‌లను సేవ్ చేయడం: {error}"

@@ -11425,3 +11425,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "একটি পৃষ্ঠাকে ডিফল্টে ফেরায়। নিশ্চিত করতে দুবার ক্লিক করুন।"
 "Recent changes are off" = "সাম্প্রতিক পরিবর্তন বন্ধ"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "সম্পাদনা পূর্বাবস্থায় ফেরাতে আর সংরক্ষিত সেটআপের মধ্যে বদলাতে প্রোফাইল ও ব্যাকআপ চালু করুন।"
+"saving the current settings before the backup: {error}" = "ব্যাকআপের আগে বর্তমান সেটিংস সংরক্ষণ: {error}"

@@ -11423,3 +11423,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "한 페이지를 기본값으로 되돌립니다. 확인하려면 두 번 클릭하세요."
 "Recent changes are off" = "최근 변경이 꺼져 있습니다"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "프로필 및 백업을 켜면 편집을 실행 취소하고 저장된 구성 간에 전환할 수 있습니다."
+"saving the current settings before the backup: {error}" = "백업 전에 현재 설정 저장: {error}"

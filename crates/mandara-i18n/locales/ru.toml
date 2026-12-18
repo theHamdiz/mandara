@@ -11664,3 +11664,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "Возвращает одной странице значения по умолчанию. Нажмите дважды для подтверждения."
 "Recent changes are off" = "Недавние изменения отключены"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Включите «Профили и резервные копии», чтобы отменять правки и переключаться между сохранёнными наборами."
+"saving the current settings before the backup: {error}" = "сохранение текущих настроек перед резервным копированием: {error}"

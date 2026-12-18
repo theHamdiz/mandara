@@ -11324,3 +11324,4 @@
 "Puts one page back to its defaults. Click twice to confirm." = "Riporta una pagina ai valori predefiniti. Fai clic due volte per confermare."
 "Recent changes are off" = "Le modifiche recenti sono disattivate"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Attiva Profili e backup per annullare le modifiche e passare tra configurazioni salvate."
+"saving the current settings before the backup: {error}" = "salvataggio delle impostazioni attuali prima del backup: {error}"
