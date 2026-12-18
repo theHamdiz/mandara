@@ -169,6 +169,27 @@ Studio → Plugins without losing a setting.
   then offers the plugin, while Restart and Quit stay right there and
   `diagnostics …` keeps answering for bug reports. Mandara now has 94
   built-in plugins. (#330)
+- **Maintenance is a plugin.** Studio → Maintenance now belongs to the
+  Maintenance plugin, on by default. Switched off, opening the page no
+  longer checks your installation or measures caches, Studio lets go of
+  the last results right away, and the page offers
+  the plugin, with Back up now and Factory reset still right below it,
+  along with what the last backup or reset did (or why it failed). A
+  repair, download or removal still running finishes the step it's on,
+  then stops and says so (a Hadith library download is handed to the
+  Hadith plugin as it starts, and goes on in its panel); a step that
+  changed files still tells the plugin that uses them (a removed Qur'an
+  download leaves the Qur'an panel too).
+  A Qur'an download stopped after its text keeps the text, the Qur'an
+  panel reads it without downloading anything, and Studio offers Resume
+  for the meaning. A check already running when it goes off finishes in
+  the background and its results are dropped.
+  Switching it off and straight back on from the terminal still lets go
+  of the old results, even with unsaved changes in Studio, a switch-off
+  saved by another program meanwhile or the same plugin switched off and
+  on in Studio at that moment, while a factory reset, a restored backup
+  or a config repair leaves a running job alone. Downloaded models and your backups stay where they
+  are. Mandara now has 95 built-in plugins. (#331)
 
 ### Improved
 
@@ -379,7 +400,7 @@ Studio → Plugins without losing a setting.
 - **Only bar plugins in the bar designer.** Studio's bar designer no
   longer offers plugins that have nothing to show in a bar, such as
   Profiles & backups, Privacy center, Window switcher, Boot look, Sound
-  themes, GPUI Universe and Performance. (#329, #330)
+  themes, GPUI Universe, Performance and Maintenance. (#329, #330, #331)
 
 ### Under the hood
 

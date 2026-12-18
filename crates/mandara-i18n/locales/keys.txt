@@ -1410,6 +1410,7 @@ Checking…
 Checks
 Checks with GRUB's, Limine's and Plymouth's own tools before anything is replaced, and rolls back if a step fails
 Checks your compositor config with the compositor's own checker and offers fixes, each backed up
+Checks your installation when you open this page, and repairs what it can safely
 Chemistry
 Cherish your children
 Children side by side, gap apart
@@ -2347,6 +2348,7 @@ Downloading…
 Downloading… {done} of {total} MB
 Downloads
 Downloads only pinned themes from their authors, checked against a checksum; nothing in them is ever run
+Downloads optional models and data, and clears caches you no longer need
 Downloads the boot themes you pick from their authors' GitHub archives, checked against a pinned checksum
 Downloads the cursor themes you pick from their GitHub releases
 Downloads the feeds you follow and their pictures
@@ -3324,6 +3326,7 @@ Healing of Souls
 Health
 Health & repair: mandara studio maintenance
 Health checks
+Health checks with repairs, downloads, caches and backups
 Health checks, downloads, caches and backups
 Heap & buffers
 Hear about desktop changes
@@ -4289,6 +4292,7 @@ Load pictures
 Load pictures from any public website (those sites see which pictures it asks for)
 Load settings from an exported file (the current ones are backed up first)
 Load snapshots with administrator approval
+Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`
 Load the site's icon
 Loaded
 Loaded and initialized in {ms} ms · bar {bar} · panel {panel} · sidebar {sidebar}
@@ -4460,6 +4464,7 @@ Main menu in the bar's gaps
 Mains
 Mains power
 Maintenance
+Maintenance was switched off, so the job stopped after its current step
 Make
 Make a GRUB font from the theme's own font
 Make a bar the primary one global features and `/bar` settings use
@@ -6874,6 +6879,7 @@ Rules
 Rumi
 Run
 Run Mandara's interface commands (open panels, control media and volume, post notifications)
+Run a check while it's off, or keep you from backing up or resetting
 Run a command a third-party plugin offers (its [[commands]]), for shortcuts, hooks and agents
 Run a command when something happens. Event details arrive as environment variables (MANDARA_EVENT, MANDARA_WALLPAPER, MANDARA_BATTERY_PERCENT…), never inside the command line. Before-logout, restart, shutdown and sleep hooks finish before the action.
 Run a download speed test against speed.cloudflare.com
@@ -8457,6 +8463,7 @@ The meaning couldn't be loaded
 The meaning in your language
 The meaning in your language under the Arabic (English where the collection has none in yours). Off: Arabic only
 The meaning in your language under the Arabic; the Qur'an's is downloaded once from Tanzil (api.alquran.cloud). Off: Arabic only
+The meaning isn't downloaded yet
 The meaning {edition} is incomplete
 The menu a right-click on empty desktop opens: a ring of icons around the pointer, or the classic list.
 The menu has its most custom items

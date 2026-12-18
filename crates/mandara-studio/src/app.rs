@@ -2979,7 +2979,7 @@ impl Render for StudioView {
                 Section::Profiles => self.profiles_page(&cfg, &p, window, cx),
                 Section::Power => self.power_page(&cfg, &p, cx),
                 Section::Displays => self.displays_page(&cfg, &p, cx),
-                Section::Maintenance => self.maintenance(&p, cx),
+                Section::Maintenance => self.maintenance(&p, window, cx),
                 Section::LoginScreen | Section::LockScreen => self.auth_page(&cfg, &p, window, cx),
                 Section::Users => {
                     if let Some(scope) = users_page::dialog_open(cx) {

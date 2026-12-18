@@ -824,5 +824,13 @@
     "motif": "radar",
     "angle": 6,
     "panel": null
+  },
+  {
+    "id": "maintenance",
+    "name": "Maintenance",
+    "palette": "corniche",
+    "motif": "package",
+    "angle": -5,
+    "panel": null
   }
 ]

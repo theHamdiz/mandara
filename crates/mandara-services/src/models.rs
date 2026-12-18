@@ -9,10 +9,16 @@
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use mandara_i18n::{tf, tk, tr};
 use serde::Serialize;
+
+/// The error of a download stopped through its stop flag
+/// ([`Model::download_until`], `quran::store::ensure_until`), so the caller
+/// can tell it from a failure (English key; translate with `tr`).
+pub const STOPPED: &str = tk("Stopped");
 
 /// Connect timeout for model downloads (network safety bound).
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -152,8 +158,19 @@ impl Model {
     /// Downloads missing / damaged files. `progress(done, total)` is called
     /// as bytes arrive (total is the model's known size).
     pub fn download(&self, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+        self.download_until(&AtomicBool::new(false), progress)
+    }
+
+    /// [`Model::download`] that stops once `stop` is set, with [`STOPPED`]:
+    /// it checks between chunks, drops the half-written `*.part` file and
+    /// keeps the files already completed (each is renamed into place whole).
+    pub fn download_until(&self, stop: &AtomicBool, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
+        if stop.load(Ordering::Acquire) {
+            return Err(STOPPED.into());
+        }
         if crate::command_agent::models::ALL.iter().any(|m| m.id == self.id) {
-            return crate::command_agent::models::download(self, &std::sync::atomic::AtomicBool::new(false), progress).map_err(|e| e.to_string());
+            // Its downloader resumes its `*.part` file next time.
+            return crate::command_agent::models::download(self, stop, progress).map_err(|e| if stop.load(Ordering::Acquire) { STOPPED.into() } else { e.to_string() });
         }
         crate::offline::check()?;
         let dir = self.dir();
@@ -180,6 +197,11 @@ impl Model {
             let mut got = 0u64;
             let mut hasher = <sha2::Sha256 as sha2::Digest>::new();
             loop {
+                if stop.load(Ordering::Acquire) {
+                    drop(out);
+                    let _ = std::fs::remove_file(&part);
+                    return Err(STOPPED.into());
+                }
                 let n = reader.read(&mut buf).map_err(|e| tf("Downloading {file}: {error}", &[("file", &f.name), ("error", &e)]))?;
                 if n == 0 {
                     break;
@@ -251,6 +273,14 @@ mod tests {
         // On-demand models are pinned: a size and a checksum per file.
         for m in MODELS.iter().filter(|m| m.on_demand) {
             assert!(m.files.iter().all(|f| f.sha256.len() == 64 && f.size > 0), "{}", m.id);
+        }
+    }
+
+    #[test]
+    fn a_stopped_download_touches_nothing() {
+        let stop = AtomicBool::new(true);
+        for m in MODELS {
+            assert_eq!(m.download_until(&stop, &|_, _| panic!("no progress")), Err(STOPPED.to_string()), "{}", m.id);
         }
     }
 

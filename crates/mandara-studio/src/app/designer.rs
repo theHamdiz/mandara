@@ -246,6 +246,7 @@ const NO_BAR: &[&str] = &[
     mandara_ui::plugins::window_switcher::ID,
     mandara_ui::plugins::profiles::ID,
     mandara_ui::plugins::performance::ID,
+    mandara_ui::plugins::maintenance::ID,
 ];
 
 /// Desktop-only families and service plugins have no bar view. A missing
@@ -1449,6 +1450,7 @@ mod tests {
             "wallpaper-generator",
             "wallpaper-depth",
             "performance",
+            "maintenance",
         ] {
             assert!(!bar_capable(id), "{id}");
             let mut c = bar();

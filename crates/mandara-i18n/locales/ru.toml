@@ -11698,6 +11698,15 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Показывает ЦП, память и видеопамять оболочки в реальном времени, рядом — потребление Studio"
 "Graphs frame times and memory from the shell while this page is open" = "Строит графики времени кадров и памяти оболочки, пока открыта эта страница"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "Что-либо измерять, пока он выключен, или мешать перезапуску или выходу из оболочки"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "Проверки с исправлением, загрузки, кэши и резервные копии"
+"Checks your installation when you open this page, and repairs what it can safely" = "Проверяет установку при открытии этой страницы и безопасно исправляет то, что может"
+"Downloads optional models and data, and clears caches you no longer need" = "Загружает необязательные модели и данные и очищает ненужные кэши"
+"Run a check while it's off, or keep you from backing up or resetting" = "Запускать проверки, пока он выключен, или мешать резервному копированию и сбросу"
+"Maintenance was switched off, so the job stopped after its current step" = "Обслуживание выключено, поэтому задача остановилась после текущего шага"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Загрузить скачанный Коран с диска, ничего не скачивая; недостающее ждёт `quran download`"
+"The meaning isn't downloaded yet" = "Смысловой перевод ещё не скачан"
 "Overview card gap" = "Зазор карточек обзора"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Зазор между карточками окон в классическом обзоре, который открывает и горячая зона MangoWM (пусто — значение MangoWM)"
 "Overview edge gap" = "Отступ обзора от краёв"

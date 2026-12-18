@@ -4,9 +4,16 @@
 //!
 //! Studio calls [`StudioView::release_switched_off`] on every config
 //! change. Each first-party plugin whose Studio page keeps state while it
-//! is on has one entry in [`RELEASES`]; its release runs once per on → off
-//! change. While the plugin stays off its page keeps nothing (it shows the
-//! plugin's offer and starts no job), so nothing needs releasing again.
+//! is on has one entry in [`RELEASES`]; its release runs once per
+//! switch-off. While the plugin stays off its page keeps nothing (it shows
+//! the plugin's offer and starts no job), so nothing needs releasing again.
+//!
+//! A switch-off is seen two ways: the plugin was on at the last check and
+//! is off now, or its switch-off count (`plugins.switch_offs`, kept by the
+//! config store) moved. The count catches what the on/off bits can't: a
+//! plugin switched off and straight back on from the terminal before
+//! Studio read the config in between. A release must therefore also be
+//! safe while the plugin is on again; the page then starts afresh.
 
 use gpui::{App, Context};
 use mandara_config::PluginsConfig;
@@ -17,14 +24,20 @@ use super::StudioView;
 type Release = fn(&mut StudioView, &mut Context<StudioView>);
 
 /// Each plugin whose page keeps state, and how to let go of it.
-const RELEASES: [(&str, Release); 1] = [(mandara_ui::plugins::performance::ID, StudioView::release_performance)];
+const RELEASES: [(&str, Release); 2] = [
+    (mandara_ui::plugins::performance::ID, StudioView::release_performance),
+    (mandara_ui::plugins::maintenance::ID, StudioView::release_maintenance),
+];
 
 const _: () = assert!(RELEASES.len() <= u32::BITS as usize, "one bit per entry");
 
 /// Which [`RELEASES`] plugins were on at the last check (bit `i` for
-/// entry `i`).
+/// entry `i`), and how often each had been switched off.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Seen(u32);
+pub(super) struct Seen {
+    on: u32,
+    offs: [u64; RELEASES.len()],
+}
 
 impl Seen {
     /// What is on now.
@@ -33,12 +46,24 @@ impl Seen {
     }
 
     fn of(plugins: &PluginsConfig, registry: Option<&PluginRegistry>) -> Self {
-        Self(RELEASES.iter().enumerate().filter(|(_, (id, _))| enabled(id, plugins, registry)).fold(0, |bits, (i, _)| bits | 1 << i))
+        let mut seen = Self::default();
+        for (i, (id, _)) in RELEASES.iter().enumerate() {
+            if enabled(id, plugins, registry) {
+                seen.on |= 1 << i;
+            }
+            seen.offs[i] = plugins.switch_offs(id);
+        }
+        seen
     }
 
-    /// The entries that were on in `self` and are off in `now`.
+    /// The entries switched off between `self` and `now`: on then and off
+    /// now, or switched off (and maybe back on) in between. Only a count
+    /// that grew means a switch-off: Factory reset and Restore keep the
+    /// live counts, but a config written another way (by hand, or by an
+    /// older Mandara) may lower them while the plugin stays on.
     fn switched_off(self, now: Self) -> u32 {
-        self.0 & !now.0
+        let counted = self.offs.iter().zip(now.offs).enumerate().filter(|(_, (then, now))| *now > **then).fold(0, |bits, (i, _)| bits | 1 << i);
+        (self.on & !now.on) | counted
     }
 }
 
@@ -102,5 +127,48 @@ mod tests {
         // Another plugin going off releases none of these pages.
         plugins.disabled.push("weather".into());
         assert_eq!(on.switched_off(Seen::of(&plugins, Some(&r))), 0);
+    }
+
+    /// `mandara msg plugins disable …` then `enable` from the terminal,
+    /// both done before Studio reads the config: on at both reads, yet the
+    /// page still lets go of what it kept from before the switch-off.
+    #[test]
+    fn an_off_and_on_studio_never_saw_still_releases_the_page() {
+        let r = registry();
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap();
+        let studio_read = Seen::of(&shell.get().plugins, Some(&r));
+        for (i, (id, _)) in RELEASES.iter().enumerate() {
+            let before = Seen::of(&shell.get().plugins, Some(&r));
+            shell.update(|c| mandara_plugins::lifecycle::set_enabled(c, id, id, false, None).unwrap());
+            shell.update(|c| mandara_plugins::lifecycle::set_enabled(c, id, id, true, None).unwrap());
+            let after = Seen::of(&shell.get().plugins, Some(&r));
+            assert_eq!(before.on & 1 << i, after.on & 1 << i, "{id} is on at both reads");
+            assert_eq!(before.switched_off(after), 1 << i, "{id} alone is released");
+            assert_eq!(after.switched_off(after), 0, "and only once");
+        }
+        let all = (1 << RELEASES.len()) - 1;
+        assert_eq!(studio_read.switched_off(Seen::of(&shell.get().plugins, Some(&r))), all, "one read after all of them releases each");
+    }
+
+    /// Factory reset and Restore write a config whose counts are lower (or
+    /// gone) while the plugins stay on: no switch-off, nothing released.
+    #[test]
+    fn a_reset_or_restored_config_lowering_the_counts_releases_nothing() {
+        let r = registry();
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap();
+        for (id, _) in RELEASES {
+            shell.update(|c| mandara_plugins::lifecycle::set_enabled(c, id, id, false, None).unwrap());
+            shell.update(|c| mandara_plugins::lifecycle::set_enabled(c, id, id, true, None).unwrap());
+        }
+        let counted = Seen::of(&shell.get().plugins, Some(&r));
+        let reset = Seen::of(&mandara_config::ShellConfig::default().plugins, Some(&r));
+        assert_eq!(counted.on, reset.on, "on in both");
+        assert_eq!(counted.switched_off(reset), 0);
+        // Counting goes on from there: the next switch-off is seen.
+        let mut plugins = mandara_config::ShellConfig::default().plugins;
+        plugins.switch_offs.insert(RELEASES[0].0.into(), 1);
+        assert_eq!(reset.switched_off(Seen::of(&plugins, Some(&r))), 1);
     }
 }

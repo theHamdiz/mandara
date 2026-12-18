@@ -11459,6 +11459,15 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Menampilkan CPU, memori, dan memori video shell secara langsung, dengan penggunaan Studio di sampingnya"
 "Graphs frame times and memory from the shell while this page is open" = "Menggambar grafik waktu bingkai dan memori dari shell selama halaman ini terbuka"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "Mengambil sampel apa pun saat nonaktif, atau menghalangi Anda memulai ulang atau keluar dari shell"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "Pemeriksaan kesehatan dengan perbaikan, unduhan, cache, dan cadangan"
+"Checks your installation when you open this page, and repairs what it can safely" = "Memeriksa instalasi Anda saat halaman ini dibuka, dan memperbaiki yang aman untuk diperbaiki"
+"Downloads optional models and data, and clears caches you no longer need" = "Mengunduh model dan data opsional, serta membersihkan cache yang tidak lagi diperlukan"
+"Run a check while it's off, or keep you from backing up or resetting" = "Menjalankan pemeriksaan saat nonaktif, atau menghalangi Anda mencadangkan atau mengatur ulang"
+"Maintenance was switched off, so the job stopped after its current step" = "Pemeliharaan dimatikan, jadi tugas berhenti setelah langkahnya saat ini"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Muat Al-Qur'an yang sudah diunduh dari disk, tanpa mengunduh apa pun; yang belum ada menunggu `quran download`"
+"The meaning isn't downloaded yet" = "Maknanya belum diunduh"
 "Overview card gap" = "Jarak kartu ringkasan"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Jarak antar kartu jendela di ringkasan klasik, yang juga dibuka oleh area panas MangoWM (kosong mempertahankan nilai MangoWM)"
 "Overview edge gap" = "Jarak tepi ringkasan"

@@ -11356,6 +11356,15 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Mostra ao vivo a CPU, a memória e a memória de vídeo do shell, com o uso do Studio ao lado"
 "Graphs frame times and memory from the shell while this page is open" = "Mostra gráficos de tempos de quadro e memória do shell enquanto esta página está aberta"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "Medir qualquer coisa enquanto desligado, nem impedir que você reinicie ou feche o shell"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "Verificações com reparos, downloads, caches e backups"
+"Checks your installation when you open this page, and repairs what it can safely" = "Verifica sua instalação ao abrir esta página e repara o que pode com segurança"
+"Downloads optional models and data, and clears caches you no longer need" = "Baixa modelos e dados opcionais, e limpa caches de que você não precisa mais"
+"Run a check while it's off, or keep you from backing up or resetting" = "Rodar uma verificação enquanto desligado, nem impedir que você faça backup ou redefina"
+"Maintenance was switched off, so the job stopped after its current step" = "Manutenção foi desativada, então a tarefa parou após a etapa atual"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Carregar do disco o Alcorão baixado, sem baixar nada; o que falta espera por `quran download`"
+"The meaning isn't downloaded yet" = "O significado ainda não foi baixado"
 "Overview card gap" = "Espaço entre cartões da visão geral"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Espaço entre os cartões de janelas da visão geral clássica, que o canto ativo do MangoWM também abre (vazio mantém o valor do MangoWM)"
 "Overview edge gap" = "Margem da visão geral"

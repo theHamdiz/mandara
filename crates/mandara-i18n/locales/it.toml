@@ -11358,6 +11358,15 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Mostra in tempo reale CPU, memoria e memoria video della shell, con l'uso di Studio accanto"
 "Graphs frame times and memory from the shell while this page is open" = "Traccia tempi dei fotogrammi e memoria della shell mentre questa pagina è aperta"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "Campionare qualcosa mentre è spento, né impedirti di riavviare o chiudere la shell"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "Controlli con riparazioni, download, cache e backup"
+"Checks your installation when you open this page, and repairs what it can safely" = "Controlla l'installazione quando apri questa pagina e ripara ciò che può in sicurezza"
+"Downloads optional models and data, and clears caches you no longer need" = "Scarica modelli e dati facoltativi e svuota le cache che non servono più"
+"Run a check while it's off, or keep you from backing up or resetting" = "Eseguire un controllo mentre è spento, né impedirti di fare backup o ripristinare"
+"Maintenance was switched off, so the job stopped after its current step" = "Manutenzione è stata disattivata, quindi l'attività si è fermata dopo il passaggio in corso"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Carica dal disco il Corano scaricato, senza scaricare nulla; ciò che manca attende `quran download`"
+"The meaning isn't downloaded yet" = "Il significato non è ancora scaricato"
 "Overview card gap" = "Spazio tra le schede della panoramica"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Spazio tra le schede delle finestre nella panoramica classica, che si apre anche dall’angolo attivo di MangoWM (vuoto mantiene il valore di MangoWM)"
 "Overview edge gap" = "Margine della panoramica"

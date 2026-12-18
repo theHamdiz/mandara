@@ -108,12 +108,21 @@ impl Global for History {}
 
 impl History {
     /// Notes a config change that leaves Profiles & backups `on` (`was_on`
-    /// before it).
-    fn saw(&mut self, was_on: bool, on: bool) {
-        if was_on && !on {
+    /// before it). `counted`: the store's switch-off count for it grew,
+    /// which also catches an off and on from the terminal that reached
+    /// Studio as one reload (on before and after).
+    fn saw(&mut self, was_on: bool, on: bool, counted: bool) {
+        if (was_on && !on) || counted {
             self.offs = self.offs.wrapping_add(1);
         }
     }
+}
+
+/// Whether the config store counted a switch-off of Profiles & backups
+/// between `prev` and `now` (`plugins.switch_offs`).
+fn counted_off(prev: Option<&ShellConfig>, now: &ShellConfig) -> bool {
+    let id = mandara_ui::plugins::profiles::ID;
+    prev.is_some_and(|prev| now.plugins.switch_offs(id) > prev.plugins.switch_offs(id))
 }
 
 #[derive(Default)]
@@ -156,12 +165,11 @@ pub(super) fn track_history(cx: &mut Context<StudioView>) {
     cx.observe(&store, |_, store, cx| {
         let now = store.read(cx).snapshot();
         let on = plugin_on(&now.plugins, cx);
-        let was_on = cx
-            .try_global::<History>()
-            .and_then(|h| h.last.as_ref())
-            .is_some_and(|prev| plugin_on(&prev.plugins, cx));
+        let prev = cx.try_global::<History>().and_then(|h| h.last.clone());
+        let was_on = prev.as_ref().is_some_and(|prev| plugin_on(&prev.plugins, cx));
+        let counted = counted_off(prev.as_deref(), &now);
         let h = cx.default_global::<History>();
-        h.saw(was_on, on);
+        h.saw(was_on, on, counted);
         let Some(prev) = h.last.replace(now.clone()) else {
             return;
         };
@@ -1092,17 +1100,33 @@ mod tests {
     #[test]
     fn off_and_on_again_still_calls_off_a_pending_import() {
         let mut history = History::default();
-        history.saw(true, true);
+        history.saw(true, true, false);
         let confirmed = history.offs;
         assert!(import_admitted(true, confirmed, history.offs), "nothing happened");
-        history.saw(false, false);
-        history.saw(false, true);
+        history.saw(false, false, false);
+        history.saw(false, true, false);
         assert!(import_admitted(true, confirmed, history.offs), "switched on is no switch-off");
-        history.saw(true, false);
-        history.saw(false, true);
+        history.saw(true, false, true);
+        history.saw(false, true, false);
         assert!(!import_admitted(true, confirmed, history.offs), "off, then on again");
+        assert_eq!(history.offs, confirmed + 1, "one switch-off, counted once");
         assert!(import_admitted(true, history.offs, history.offs), "an import confirmed since lands");
         assert!(!import_admitted(false, history.offs, history.offs), "off now");
+        // Off and on from the terminal, both before Studio reloads: on at
+        // both reads, but the store counted the switch-off.
+        let id = mandara_ui::plugins::profiles::ID;
+        let dir = tempfile::tempdir().unwrap();
+        let mut shell = mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap();
+        let before = shell.get().clone();
+        assert!(!counted_off(Some(&before), &before));
+        shell.update(|c| mandara_plugins::lifecycle::set_enabled(c, id, id, false, None).unwrap());
+        shell.update(|c| mandara_plugins::lifecycle::set_enabled(c, id, id, true, None).unwrap());
+        let after = shell.get().clone();
+        assert!(mandara_ui::plugins::profiles::on(&after.plugins));
+        let confirmed = history.offs;
+        history.saw(true, true, counted_off(Some(&before), &after));
+        assert!(!import_admitted(true, confirmed, history.offs), "a switch-off Studio never saw");
+        assert!(!counted_off(None, &after), "nothing to compare at the first read");
     }
 
     #[test]

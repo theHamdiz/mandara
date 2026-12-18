@@ -11699,6 +11699,15 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Affiche en direct le processeur, la mémoire et la mémoire vidéo du shell, avec l'usage de Studio à côté"
 "Graphs frame times and memory from the shell while this page is open" = "Trace les temps d'image et la mémoire du shell tant que cette page est ouverte"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "Échantillonner quoi que ce soit quand il est désactivé, ni vous empêcher de redémarrer ou de quitter le shell"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "Vérifications avec réparations, téléchargements, caches et sauvegardes"
+"Checks your installation when you open this page, and repairs what it can safely" = "Vérifie votre installation à l'ouverture de cette page et répare ce qu'il peut sans risque"
+"Downloads optional models and data, and clears caches you no longer need" = "Télécharge des modèles et données facultatifs, et vide les caches dont vous n'avez plus besoin"
+"Run a check while it's off, or keep you from backing up or resetting" = "Lancer une vérification quand il est désactivé, ni vous empêcher de sauvegarder ou de réinitialiser"
+"Maintenance was switched off, so the job stopped after its current step" = "Maintenance a été désactivé : la tâche s'est arrêtée après son étape en cours"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Charger depuis le disque le Coran téléchargé, sans rien télécharger ; ce qui manque attend `quran download`"
+"The meaning isn't downloaded yet" = "Le sens n'est pas encore téléchargé"
 "Overview card gap" = "Écart entre les cartes de l’aperçu"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Écart entre les cartes de fenêtres de l’aperçu classique, que le coin actif de MangoWM ouvre aussi (vide conserve la valeur de MangoWM)"
 "Overview edge gap" = "Marge de l’aperçu"

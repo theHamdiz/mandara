@@ -11701,6 +11701,15 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "शेल का CPU, मेमोरी और वीडियो मेमोरी लाइव दिखाता है, साथ में Studio का अपना उपयोग"
 "Graphs frame times and memory from the shell while this page is open" = "यह पेज खुला रहने तक शेल से फ़्रेम समय और मेमोरी का ग्राफ़ दिखाता है"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "बंद रहते हुए कुछ भी मापना, या शेल को रीस्टार्ट या बंद करने से रोकना"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "मरम्मत के साथ स्वास्थ्य जाँच, डाउनलोड, कैश और बैकअप"
+"Checks your installation when you open this page, and repairs what it can safely" = "यह पेज खोलने पर आपका इंस्टॉलेशन जाँचता है, और जो सुरक्षित रूप से हो सके उसकी मरम्मत करता है"
+"Downloads optional models and data, and clears caches you no longer need" = "वैकल्पिक मॉडल और डेटा डाउनलोड करता है, और अनावश्यक कैश साफ़ करता है"
+"Run a check while it's off, or keep you from backing up or resetting" = "बंद रहते हुए कोई जाँच चलाना, या बैकअप या रीसेट करने से रोकना"
+"Maintenance was switched off, so the job stopped after its current step" = "रखरखाव बंद कर दिया गया, इसलिए काम अपने मौजूदा चरण के बाद रुक गया"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "डाउनलोड की गई क़ुरआन डिस्क से लोड करें, कुछ भी डाउनलोड किए बिना; जो बाकी है वह `quran download` की प्रतीक्षा करता है"
+"The meaning isn't downloaded yet" = "अर्थ अभी डाउनलोड नहीं हुआ है"
 "Overview card gap" = "ओवरव्यू कार्ड अंतराल"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "क्लासिक ओवरव्यू में विंडो कार्डों के बीच अंतराल, जिसे MangoWM का हॉट एरिया भी खोलता है (खाली = MangoWM का मान)"
 "Overview edge gap" = "ओवरव्यू किनारा अंतराल"

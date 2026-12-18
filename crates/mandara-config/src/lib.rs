@@ -35,6 +35,7 @@ pub mod outputs;
 pub mod patch;
 pub mod paths;
 mod plugin_grants;
+mod plugin_switches;
 pub mod power;
 pub mod preauth;
 pub mod profiles;

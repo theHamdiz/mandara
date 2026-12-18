@@ -11693,6 +11693,15 @@
 "Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Muestra en vivo la CPU, la memoria y la memoria de vídeo del shell, con el uso de Studio al lado"
 "Graphs frame times and memory from the shell while this page is open" = "Grafica tiempos de fotograma y memoria del shell mientras esta página está abierta"
 "Sample anything while it's off, or keep you from restarting or quitting the shell" = "Tomar muestras mientras está desactivado, ni impedirte reiniciar o cerrar el shell"
+
+# ── Maintenance plugin ────────────────────────────────────────
+"Health checks with repairs, downloads, caches and backups" = "Comprobaciones con reparaciones, descargas, cachés y copias de seguridad"
+"Checks your installation when you open this page, and repairs what it can safely" = "Revisa tu instalación al abrir esta página y repara lo que puede con seguridad"
+"Downloads optional models and data, and clears caches you no longer need" = "Descarga modelos y datos opcionales, y vacía las cachés que ya no necesitas"
+"Run a check while it's off, or keep you from backing up or resetting" = "Hacer comprobaciones mientras está desactivado, ni impedirte hacer copias o restablecer"
+"Maintenance was switched off, so the job stopped after its current step" = "Mantenimiento se desactivó, así que la tarea se detuvo tras su paso actual"
+"Load the downloaded Qur'an from disk, downloading nothing; what is missing waits for `quran download`" = "Cargar desde el disco el Corán descargado, sin descargar nada; lo que falta espera a `quran download`"
+"The meaning isn't downloaded yet" = "El significado aún no está descargado"
 "Overview card gap" = "Hueco entre tarjetas de la vista general"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Hueco entre las tarjetas de ventana de la vista general clásica, que también abre la esquina activa de MangoWM (vacío conserva el valor de MangoWM)"
 "Overview edge gap" = "Hueco de bordes de la vista general"
