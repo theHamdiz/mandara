@@ -7,9 +7,17 @@ use serde_json::Value;
 
 /// Fields are patched individually. Named list entries are addressed by their
 /// stable identity, so an old slider edit cannot recreate a removed widget.
+/// The field of the shell's answer that lists the plugins it restarted.
+const RESTARTED: &str = "restarted";
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConfigPatch {
     edits: Vec<Edit>,
+    /// Plugins the shell restarts once the edits are in ([`Self::restart`]).
+    /// They change no setting, so a build without them reads the edits
+    /// alone, and their reply says nothing of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    restart: Vec<String>,
     /// Side gaps a bar style moved, worked out again where the patch lands
     /// (a build that doesn't know them applies the edits as before).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -245,6 +253,41 @@ impl ConfigPatch {
         Ok(next)
     }
 
+    /// Asks the shell to restart plugin `id`, as switching it off and
+    /// straight back on would, without writing its switch: if it is on
+    /// when the patch arrives, what it holds is released and it carries
+    /// on; if it is off (switched off meanwhile), nothing happens. Doing it
+    /// twice is doing it once.
+    pub fn restart(&mut self, id: &str) {
+        if !self.restart.iter().any(|r| r == id) {
+            self.restart.push(id.into());
+        }
+    }
+
+    /// The plugins it restarts, each once.
+    pub fn restarts(&self) -> &[String] {
+        &self.restart
+    }
+
+    /// The shell's answer once a patch is applied: `restarted` lists the
+    /// plugins it restarted (a build that predates restarts answers without
+    /// it), and `rejected` the settings it couldn't read
+    /// ([`Self::apply_contained`]), which keep their current value.
+    pub fn applied(restarted: &[String], rejected: &[String]) -> Value {
+        if rejected.is_empty() {
+            serde_json::json!({ "applied": true, RESTARTED: restarted })
+        } else {
+            serde_json::json!({ "applied": "partial", "rejected": rejected, RESTARTED: restarted })
+        }
+    }
+
+    /// Whether `answer`, to a patch the shell applied, comes from a shell
+    /// that reads restarts. Only such an answer tells (a refusal says
+    /// nothing about what the shell can read).
+    pub fn reads_restarts(answer: Option<&Value>) -> bool {
+        answer.is_some_and(|answer| answer.get(RESTARTED).is_some())
+    }
+
     /// Applies every edit this version can read and leaves the others out:
     /// a value it doesn't know (a choice a newer Studio added), or one that
     /// doesn't fit its setting, keeps that setting's current value. A patch
@@ -331,7 +374,7 @@ impl ConfigPatch {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.edits.is_empty()
+        self.edits.is_empty() && self.restart.is_empty()
     }
 
     /// The settings this patch changes, as dotted paths (the names
@@ -407,6 +450,9 @@ impl ConfigPatch {
                 }
             });
             self.edits.push(edit);
+        }
+        for id in newer.restart {
+            self.restart(&id);
         }
     }
 
@@ -640,6 +686,51 @@ fn at<'a>(mut value: &'a mut Value, path: &[Part]) -> Result<Option<&'a mut Valu
 mod tests {
     use super::*;
     use crate::desktop_widgets::{DesktopWidget, MonitorWidget, WidgetKind};
+
+    /// A restart changes no setting and goes over the wire once; a build
+    /// that predates it reads the edits and nothing else.
+    #[test]
+    fn a_restart_changes_no_setting_and_older_builds_skip_it() {
+        let mut shell = ShellConfig::default();
+        shell.plugins.disabled = vec!["window-switcher".into()];
+        let mut patch = ConfigPatch::default();
+        patch.restart("window-switcher");
+        patch.restart("window-switcher");
+        assert!(!patch.is_empty());
+        assert_eq!(patch.restarts(), ["window-switcher"]);
+        // Switched off in the shell meanwhile: it stays off.
+        assert_eq!(patch.apply(&shell).unwrap(), shell);
+        let wire = serde_json::to_string(&patch).unwrap();
+        let back: ConfigPatch = serde_json::from_str(&wire).unwrap();
+        assert_eq!(back.restarts(), ["window-switcher"]);
+        // An older build's patch is its edits alone and ignores the rest.
+        #[derive(Deserialize)]
+        struct Older {
+            edits: Vec<Edit>,
+        }
+        let mut taller = shell.clone();
+        taller.bar_mut().height = 41.0;
+        let mut both = ConfigPatch::between(&shell, &taller).unwrap();
+        both.restart("window-switcher");
+        let older: Older = serde_json::from_str(&serde_json::to_string(&both).unwrap()).unwrap();
+        assert_eq!(older.edits.len(), 1);
+        // Merged into an earlier patch, each plugin still restarts once.
+        let mut first = ConfigPatch::default();
+        first.restart("stash");
+        first.extend(both.clone());
+        assert_eq!(first.restarts(), ["stash", "window-switcher"]);
+        first.extend(both);
+        assert_eq!(first.restarts(), ["stash", "window-switcher"]);
+        assert_eq!(first.apply(&shell).unwrap(), taller);
+        // The shell's answer says whether it read them; an older shell's
+        // (or none) doesn't.
+        assert!(ConfigPatch::reads_restarts(Some(&ConfigPatch::applied(&[], &[]))));
+        assert!(ConfigPatch::reads_restarts(Some(&ConfigPatch::applied(&["stash".into()], &["bars.main.layout".into()]))));
+        assert!(!ConfigPatch::reads_restarts(Some(&serde_json::json!({ "applied": true }))));
+        assert!(!ConfigPatch::reads_restarts(None));
+        // Nothing asked: nothing on the wire.
+        assert!(!serde_json::to_string(&ConfigPatch::default()).unwrap().contains("restart"));
+    }
 
     #[test]
     fn renaming_a_profile_preserves_concurrent_output_edits() {

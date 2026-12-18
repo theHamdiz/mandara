@@ -41,6 +41,10 @@ use super::{StudioView, grid};
 use crate::registry::{self, Control, NavGroup, Section, Setting};
 use crate::tokens::*;
 
+/// Frames Tab waits for the focused control's place before giving up on
+/// scrolling to it (one to draw it, a spare for a page still settling).
+pub(super) const REVEAL_FRAMES: u8 = 3;
+
 /// The active section's label is lifted off its container (darker in light mode).
 const NAV_ACTIVE_LIGHTEN_DARK: f32 = 0.1;
 const NAV_ACTIVE_LIGHTEN_LIGHT: f32 = -0.05;
@@ -192,12 +196,12 @@ fn plugin_rows(pages: &[StudioPage], current: Option<&(String, String)>, open: b
 /// The settings Home offers directly (config paths in the registry).
 pub(super) const QUICK_SETTINGS: &[&str] = &["/theme/mode", "/bar/layout", "/night_light/enabled", "/motion/reduce_motion", "/theme/adjustments/high_contrast"];
 
-/// Matching settings and pages per section for a search query.
-fn search_hits(query: &str) -> HashMap<Section, usize> {
+/// Matching settings and pages per section for a search query; settings
+/// of a plugin that is off don't count, as the page doesn't show them.
+fn search_hits(query: &str, cfg: &ShellConfig, plugins: Option<&PluginRegistry>) -> HashMap<Section, usize> {
     let mut hits: HashMap<Section, usize> = HashMap::new();
-    let all = registry::settings();
-    for &i in registry::search(query).iter() {
-        *hits.entry(all[usize::from(i)].section).or_default() += 1;
+    for setting in super::search_hits(query, cfg, plugins) {
+        *hits.entry(setting.section).or_default() += 1;
     }
     for (_, section) in super::form::matching_pages(&query.trim().to_lowercase()) {
         hits.entry(section).or_insert(1);
@@ -247,6 +251,48 @@ impl StudioView {
         nav_row(target, pages, &now, |g| self.ui.is_collapsed(g))
     }
 
+    /// After Tab: scrolls the page so the control it reached shows, once a
+    /// drawn frame says where that is. Controls outside the page (title
+    /// bar, sidebar) leave it where it is.
+    pub(super) fn reveal_focused(&mut self, window: &mut Window) {
+        if self.reveal_focus == 0 {
+            return;
+        }
+        self.reveal_focus -= 1;
+        let Some((target, clip)) = window.focused_bounds() else {
+            if self.reveal_focus > 0 {
+                window.request_animation_frame();
+            }
+            return;
+        };
+        self.reveal_focus = 0;
+        let viewport = self.content_scroll.bounds();
+        // Inside the page its parents clip it to the page's viewport (to
+        // nothing when a clipping card is scrolled right out of it).
+        let within = |inner: gpui::Bounds<gpui::Pixels>| {
+            inner.origin.x >= viewport.origin.x - px(1.0)
+                && inner.bottom_right().x <= viewport.bottom_right().x + px(1.0)
+        };
+        let clipped_out = clip.size.width <= px(0.0) || clip.size.height <= px(0.0);
+        let in_page = within(target)
+            && (clipped_out
+                || (within(clip)
+                    && clip.origin.y >= viewport.origin.y - px(1.0)
+                    && clip.bottom_right().y <= viewport.bottom_right().y + px(1.0)));
+        if !in_page {
+            return;
+        }
+        let offset = self.content_scroll.offset();
+        if let Some(y) = super::keyboard::reveal_offset(
+            offset.y.into(),
+            self.content_scroll.max_offset().y.into(),
+            (viewport.top().into(), viewport.bottom().into()),
+            (target.top().into(), target.bottom().into()),
+        ) {
+            self.content_scroll.set_offset(gpui::point(offset.x, px(y)));
+        }
+    }
+
     /// Studio-wide keys (bubbled from wherever focus is); returns whether
     /// the key was used.
     pub(super) fn nav_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -269,11 +315,36 @@ impl StudioView {
             "pageup" if m.control => self.step_section(-1, cx),
             // Tab walks the page's tab stops (cards and chips that set a
             // `tab_index`, such as Themes → Cursor's gallery).
-            "tab" if !m.control && !m.alt && !m.platform => {
+            // Not while a dialog is over the page: focus would land on a
+            // control under its scrim.
+            "tab" if !m.control && !m.alt && !m.platform && !self.overlay_open => {
                 if m.shift {
                     window.focus_prev(cx);
                 } else {
                     window.focus_next(cx);
+                }
+                // Scrolled into view once a frame shows where it landed.
+                self.reveal_focus = REVEAL_FRAMES;
+            }
+            // A page's dialog: Tab walks its controls and wraps, skipping
+            // the page's under the scrim. Nothing there to reach: focus
+            // stays where it was.
+            "tab" if !m.control && !m.alt && !m.platform && self.dialog_tab_scope.is_some() => {
+                let Some(scope) = self.dialog_tab_scope.clone() else { return false };
+                let start = window.focused(cx);
+                let reached = tab_within(TAB_STOPS_MAX, || {
+                    if m.shift {
+                        window.focus_prev(cx);
+                    } else {
+                        window.focus_next(cx);
+                    }
+                    scope.contains_focused(window, cx)
+                });
+                if !reached {
+                    match start {
+                        Some(handle) => window.focus(&handle, cx),
+                        None => window.blur(cx),
+                    }
                 }
             }
             _ if !nav_focused || m.control || m.alt || m.platform => return false,
@@ -434,7 +505,10 @@ impl StudioView {
     pub(super) fn nav(&mut self, rail: bool, frame: Option<&mandara_config::studio::StudioFrame>, window: &mut Window, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let focused = self.nav_focus.is_focused(window);
         let searching = !self.query.is_empty();
-        let hits = searching.then(|| search_hits(&self.query));
+        let hits = searching.then(|| {
+            let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+            search_hits(&self.query, &cfg, cx.try_global::<PluginRegistry>())
+        });
         let mut nav = super::studio_frame::sidebar(div(), frame, p)
             .id("studio-nav")
             .track_focus(&self.nav_focus)
@@ -961,9 +1035,68 @@ fn quick_icon(path: &str) -> &'static str {
     }
 }
 
+/// Tab stops a dialog walk passes at most before giving up: far more than
+/// any Studio page draws.
+const TAB_STOPS_MAX: usize = 1024;
+
+/// Steps focus with `step` (which says whether focus is now inside the
+/// dialog) until it is, at most `limit` times. Tab stops are a ring, so
+/// from the page under a dialog this lands on the dialog's first control
+/// (its last with Shift), and from a dialog's control on the next one.
+fn tab_within(limit: usize, mut step: impl FnMut() -> bool) -> bool {
+    (0..limit).any(|_| step())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tab in a page dialog over a ring of tab stops: page controls
+    /// (`false`) around the dialog's two buttons (`true`).
+    #[test]
+    fn tab_reaches_a_page_dialogs_buttons_and_never_the_page() {
+        let ring = [false, false, true, true, false];
+        let walk = |start: usize, back: bool, presses: usize| {
+            let mut at = start;
+            for _ in 0..presses {
+                assert!(tab_within(TAB_STOPS_MAX, || {
+                    at = if back { (at + ring.len() - 1) % ring.len() } else { (at + 1) % ring.len() };
+                    ring[at]
+                }));
+            }
+            at
+        };
+        // From the control under the scrim to the first button, the
+        // second, and round to the first again.
+        assert_eq!(walk(0, false, 1), 2);
+        assert_eq!(walk(0, false, 2), 3);
+        assert_eq!(walk(0, false, 3), 2);
+        // Shift-Tab: the last button first, then wrapping inside.
+        assert_eq!(walk(0, true, 1), 3);
+        assert_eq!(walk(0, true, 2), 2);
+        assert_eq!(walk(0, true, 3), 3);
+        // A dialog with no tab stops is never left for the page: the
+        // walk gives up, and the caller puts focus back.
+        let mut steps = 0;
+        assert!(!tab_within(TAB_STOPS_MAX, || {
+            steps += 1;
+            false
+        }));
+        assert_eq!(steps, TAB_STOPS_MAX);
+    }
+
+    /// The sidebar's per-page counts agree with the page: a setting of a
+    /// plugin that is off is neither shown nor counted (#328).
+    #[test]
+    fn sidebar_counts_skip_rows_of_plugins_that_are_off() {
+        let mut plugins = PluginRegistry::default();
+        mandara_ui::plugins::register_builtin(&mut plugins);
+        let mut cfg = ShellConfig::default();
+        let query = "Switch on release";
+        assert!(search_hits(query, &cfg, Some(&plugins)).get(&Section::WindowSwitcher).is_some_and(|&n| n > 0));
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, mandara_ui::plugins::window_switcher::ID, "Window switcher", false, None).unwrap();
+        assert_eq!(search_hits(query, &cfg, Some(&plugins)).get(&Section::WindowSwitcher), None);
+    }
 
     fn page(plugin: &str, id: &str) -> StudioPage {
         StudioPage { plugin: plugin.to_string().into(), plugin_name: "Moon Phase".into(), id: id.to_string().into(), icon: "moon", title: "Sky".into() }

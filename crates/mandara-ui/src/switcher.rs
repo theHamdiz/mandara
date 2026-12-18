@@ -42,8 +42,9 @@ use crate::dismiss::{FocusSettle, Origin};
 use crate::plugins::panel_fx::{elevation, readable, rim, wash, WASH_SOFT};
 use crate::state::config;
 
-/// Command owner (shared with the window commands).
-pub const OWNER: &str = crate::windows::OWNER;
+/// Command owner: the Window switcher plugin (the window commands stay
+/// with `crate::windows::OWNER`, which has no switch).
+pub const OWNER: &str = crate::plugins::window_switcher::ID;
 /// Preview aspect ratio (height / width).
 const THUMB_ASPECT: f32 = 10.0 / 16.0;
 /// Card padding, gap between cards and panel padding, logical px.
@@ -118,12 +119,53 @@ const DEFAULT_SCALE: f32 = 2.0;
 
 /// Previews by window id, kept between openings (refreshed on each).
 #[derive(Default)]
-struct Thumbs(HashMap<u64, Arc<RenderImage>>);
+struct Thumbs {
+    images: HashMap<u64, Arc<RenderImage>>,
+    /// Bumped by [`Thumbs::release`]: a capture started before it is stale.
+    generation: u64,
+    /// The running capture batch's stop flag (its producer checks it
+    /// before each window).
+    batch: Option<Arc<AtomicBool>>,
+}
 impl Global for Thumbs {}
 
 impl Thumbs {
     fn retain_live(&mut self, live: &[Toplevel]) {
-        self.0.retain(|id, _| live.iter().any(|window| window.id == *id));
+        self.images.retain(|id, _| live.iter().any(|window| window.id == *id));
+    }
+
+    /// Drops every preview (and the map's storage) and makes captures
+    /// still on their way stale.
+    fn release(&mut self) {
+        self.images = HashMap::new();
+        self.generation = self.generation.wrapping_add(1);
+        self.stop_batch();
+    }
+
+    /// Stops the batch still capturing (a newer one replaces it) and
+    /// returns the stop flag of the next one.
+    fn start_batch(&mut self) -> Arc<AtomicBool> {
+        self.stop_batch();
+        let flag = Arc::new(AtomicBool::new(false));
+        self.batch = Some(flag.clone());
+        flag
+    }
+
+    /// Tells the running batch, if any, to start no further capture.
+    fn stop_batch(&mut self) {
+        if let Some(flag) = self.batch.take() {
+            flag.store(true, Ordering::Release);
+        }
+    }
+
+    /// Keeps `image` from a capture started at `generation`; a stale one
+    /// (released since) is dropped. Whether it was kept.
+    fn keep(&mut self, generation: u64, id: u64, image: Arc<RenderImage>) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        self.images.insert(id, image);
+        true
     }
 }
 
@@ -560,6 +602,9 @@ impl SwitcherView {
     /// already over, so the card it is on is selected when travel first
     /// qualifies.
     fn pointer_at(&mut self, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        if !self.takes_input() {
+            return;
+        }
         match self.pointer_origin {
             None => self.pointer_origin = Some(at),
             Some(origin) if !self.pointer_moved && travelled(origin, at) => {
@@ -621,24 +666,37 @@ impl SwitcherView {
         cx.notify();
     }
 
+    /// A press on the scrim cancels, unless the switcher is already closing.
+    fn pressed_outside(&mut self, cx: &mut Context<Self>) {
+        if self.takes_input() {
+            self.cancel(cx);
+        }
+    }
+
+    /// Whether input still acts: not once the switcher is closing (a switch
+    /// was made, it was cancelled or its plugin was switched off). The outro
+    /// only animates.
+    fn takes_input(&self) -> bool {
+        !self.closing
+    }
+
     fn on_key(&mut self, e: &KeyDownEvent, cx: &mut Context<Self>) {
         let k = &e.keystroke;
-        match k.key.as_str() {
-            "tab" if k.modifiers.shift => self.step(-1, cx),
-            "tab" | "right" | "down" | "l" | "j" => self.step(1, cx),
-            "left" | "up" | "h" | "k" => self.step(-1, cx),
-            "home" => {
+        let Some(act) = key_act(&k.key, k.modifiers.shift, self.takes_input()) else { return };
+        match act {
+            KeyAct::Step(delta) => self.step(delta, cx),
+            KeyAct::First => {
                 self.selected = 0;
                 cx.notify();
             }
-            "end" => {
+            KeyAct::Last => {
                 self.selected = self.list.len().saturating_sub(1);
                 cx.notify();
             }
-            "enter" | "space" => self.commit(cx),
-            "escape" => self.cancel(cx),
+            KeyAct::Commit => self.commit(cx),
+            KeyAct::Cancel => self.cancel(cx),
             // Close the selected window without leaving the switcher.
-            "q" | "w" => {
+            KeyAct::CloseWindow => {
                 if let Some(t) = self.list.get(self.selected) {
                     crate::windows::close(t.id, cx);
                     self.list.remove(self.selected);
@@ -651,13 +709,43 @@ impl SwitcherView {
                     cx.notify();
                 }
             }
-            _ => {}
         }
     }
 
     fn on_modifiers(&mut self, e: &ModifiersChangedEvent, cx: &mut Context<Self>) {
         self.judge(holding(&e.modifiers), cx);
     }
+}
+
+/// What a key does in the switcher.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum KeyAct {
+    Step(isize),
+    First,
+    Last,
+    Commit,
+    Cancel,
+    /// Asks the compositor to close the selected window.
+    CloseWindow,
+}
+
+/// What `key` does, or nothing; nothing at all once the switcher no longer
+/// `takes_input` (see [`SwitcherView::takes_input`]).
+fn key_act(key: &str, shift: bool, takes_input: bool) -> Option<KeyAct> {
+    if !takes_input {
+        return None;
+    }
+    Some(match key {
+        "tab" if shift => KeyAct::Step(-1),
+        "tab" | "right" | "down" | "l" | "j" => KeyAct::Step(1),
+        "left" | "up" | "h" | "k" => KeyAct::Step(-1),
+        "home" => KeyAct::First,
+        "end" => KeyAct::Last,
+        "enter" | "space" => KeyAct::Commit,
+        "escape" => KeyAct::Cancel,
+        "q" | "w" => KeyAct::CloseWindow,
+        _ => return None,
+    })
 }
 
 /// A switching modifier (not Shift, which only reverses) is down.
@@ -684,8 +772,12 @@ fn render_image(mut rgba: image::RgbaImage) -> Arc<RenderImage> {
 }
 
 /// Copies fresh previews of `list` in the background; each lands in
-/// [`Thumbs`] and re-renders the overlay.
+/// [`Thumbs`] and re-renders the overlay. Switching the plugin off stops
+/// the batch before its next window, and captures finishing after the
+/// previews were released are dropped; a newer batch replaces this one.
 fn capture_previews(list: &[Toplevel], scale: f32, cursor: bool, cx: &mut App) {
+    let thumbs = cx.default_global::<Thumbs>();
+    let (generation, stop) = (thumbs.generation, thumbs.start_batch());
     let targets: Vec<mandara_services::window_capture::Target> = list.iter().map(|t| mandara_services::window_capture::Target { app_id: t.app_id.clone(), title: t.title.clone() }).collect();
     let ids: Vec<u64> = list.iter().map(|t| t.id).collect();
     let w = (config(cx).read(cx).get().switcher.thumbnail_width * scale).min(THUMB_MAX_PHYSICAL_W).round() as u32;
@@ -694,8 +786,9 @@ fn capture_previews(list: &[Toplevel], scale: f32, cursor: bool, cx: &mut App) {
     std::thread::Builder::new()
         .name("mandara-switcher-previews".into())
         .spawn(move || {
-            let result = mandara_services::window_capture::capture_windows(&targets, max, cursor, |i, img| {
-                let _ = tx.send_blocking((ids[i], render_image(img)));
+            // Nobody listening (the overlay's receiver stopped): stop.
+            let result = mandara_services::window_capture::capture_windows(&targets, max, cursor, &stop, |i, img| {
+                !tx.is_closed() && tx.send_blocking((ids[i], render_image(img))).is_ok()
             });
             if let Err(err) = result {
                 tracing::debug!("switcher previews: {err:#}");
@@ -704,14 +797,24 @@ fn capture_previews(list: &[Toplevel], scale: f32, cursor: bool, cx: &mut App) {
         .ok();
     cx.spawn(async move |cx| {
         while let Ok((id, image)) = rx.recv().await {
-            cx.update(|cx| {
+            let current = cx.update(|cx| {
+                // Switched off since: keep nothing, and stop listening.
+                if crate::plugins::lifecycle::off_reason(OWNER, cx).is_some() {
+                    return false;
+                }
                 let live = crate::windows::windows(cx).is_some_and(|windows| windows.read(cx).list().iter().any(|window| window.id == id));
-                if !live { return; }
-                cx.default_global::<Thumbs>().0.insert(id, image);
+                if !live { return true; }
+                if !cx.default_global::<Thumbs>().keep(generation, id, image) {
+                    return false;
+                }
                 if let Some(h) = cx.try_global::<Switcher>().and_then(|s| s.handle) {
                     let _ = h.update(cx, |_, _, cx| cx.notify());
                 }
+                true
             });
+            if !current {
+                break;
+            }
         }
     })
     .detach();
@@ -730,8 +833,27 @@ fn surface(mode: Mode, cx: &App) -> gpui::WindowOptions {
     spec.window_options()
 }
 
+/// Closes an open switcher and drops the previews and switch history kept
+/// between openings (the Window switcher plugin was switched off).
+pub fn stop(cx: &mut App) {
+    if is_open(cx) {
+        let _ = with_view(cx, |v, cx| v.cancel(cx));
+    }
+    if cx.has_global::<Thumbs>() {
+        cx.global_mut::<Thumbs>().release();
+    }
+    if cx.has_global::<Switcher>() {
+        let switcher = cx.global_mut::<Switcher>();
+        switcher.switches.clear();
+        switcher.switches.shrink_to_fit();
+    }
+}
+
 /// Opens the switcher (or moves its selection when open).
 pub fn show(mode: Mode, forward: bool, cx: &mut App) -> Result<serde_json::Value, String> {
+    if let Some(off) = crate::plugins::lifecycle::off_reason(OWNER, cx) {
+        return Err(off);
+    }
     let cfg = config(cx).read(cx).get().switcher.clone();
     if !cfg.enabled {
         return Err(t("The window switcher is turned off (Studio → Window switcher)").to_string());
@@ -778,7 +900,7 @@ pub fn show(mode: Mode, forward: bool, cx: &mut App) -> Result<serde_json::Value
     if cfg.previews && cfg.style == SwitcherStyle::Carousel {
         // Drop previews of windows that are gone.
         let live: Vec<u64> = windows.read(cx).list().iter().map(|t| t.id).collect();
-        cx.default_global::<Thumbs>().0.retain(|id, _| live.contains(id));
+        cx.default_global::<Thumbs>().images.retain(|id, _| live.contains(id));
         capture_previews(&list, LAST_SCALE.with(|s| s.get()), false, cx);
     }
     let n = list.len();
@@ -909,7 +1031,7 @@ impl Render for SwitcherView {
         let p = self.open.value().clamp(0.0, 1.0);
         let scale = OPEN_SCALE_FROM + (1.0 - OPEN_SCALE_FROM) * p;
         let accent = readable(palette.primary, &palette);
-        let thumbs = cx.try_global::<Thumbs>().map(|t| t.0.clone()).unwrap_or_default();
+        let thumbs = cx.try_global::<Thumbs>().map(|t| t.images.clone()).unwrap_or_default();
         // Full-colour app icons read best at switcher sizes.
         let monochrome = false;
         LAST_SCALE.with(|s| s.set(window.scale_factor()));
@@ -972,6 +1094,9 @@ impl Render for SwitcherView {
                     .opacity(if selected || !t.minimized { 1.0 } else { MINIMIZED_ALPHA })
                     .child(body)
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if !this.takes_input() {
+                            return;
+                        }
                         if *hovered {
                             this.hovered = Some(i);
                         } else if this.hovered == Some(i) {
@@ -983,8 +1108,10 @@ impl Render for SwitcherView {
                         }
                     }))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.selected = i;
-                        this.commit(cx);
+                        if this.takes_input() {
+                            this.selected = i;
+                            this.commit(cx);
+                        }
                     }))
                     .into_any_element(),
             );
@@ -1049,7 +1176,11 @@ impl Render for SwitcherView {
             // it, and hand the gesture to the pointer.
             .id("switcher-panel")
             .occlude()
-            .on_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, _| this.hold.pointer_pressed()))
+            .on_any_mouse_down(cx.listener(|this, _: &gpui::MouseDownEvent, _, _| {
+                if this.takes_input() {
+                    this.hold.pointer_pressed();
+                }
+            }))
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, _, cx| this.pointer_at(e.position, cx)))
             .child(
                 div()
@@ -1078,9 +1209,9 @@ impl Render for SwitcherView {
                     .absolute()
                     .inset_0()
                     .bg(gpui::black().opacity(SCRIM_ALPHA * p))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.cancel(cx)))
-                    .on_mouse_down(MouseButton::Right, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.cancel(cx)))
-                    .on_mouse_down(MouseButton::Middle, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.cancel(cx))),
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.pressed_outside(cx)))
+                    .on_mouse_down(MouseButton::Right, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.pressed_outside(cx)))
+                    .on_mouse_down(MouseButton::Middle, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.pressed_outside(cx))),
             )
             .child(panel)
     }
@@ -1099,13 +1230,61 @@ mod tests {
         let kept = render_image(image::RgbaImage::new(2, 2));
         let closed = render_image(image::RgbaImage::new(2, 2));
         let weak = Arc::downgrade(&closed);
-        let mut thumbs = Thumbs(HashMap::from([(1, kept.clone()), (2, closed)]));
+        let mut thumbs = Thumbs { images: HashMap::from([(1, kept.clone()), (2, closed)]), ..Thumbs::default() };
         thumbs.retain_live(&[win(1, "terminal", "DP-1")]);
         assert!(weak.upgrade().is_none());
-        assert_eq!(thumbs.0.len(), 1);
-        assert!(Arc::ptr_eq(&thumbs.0[&1], &kept));
+        assert_eq!(thumbs.images.len(), 1);
+        assert!(Arc::ptr_eq(&thumbs.images[&1], &kept));
         thumbs.retain_live(&[]);
-        assert!(thumbs.0.is_empty());
+        assert!(thumbs.images.is_empty());
+    }
+
+    /// Once the switcher is closing (its plugin was switched off, or a
+    /// switch was made), no key acts: Q / W can no longer close the
+    /// selected window during the outro (#328).
+    #[test]
+    fn a_closing_switcher_takes_no_keys() {
+        assert_eq!(key_act("q", false, true), Some(KeyAct::CloseWindow));
+        assert_eq!(key_act("tab", true, true), Some(KeyAct::Step(-1)));
+        assert_eq!(key_act("x", false, true), None);
+        for key in ["q", "w", "tab", "right", "left", "home", "end", "enter", "space", "escape", "j", "k"] {
+            for shift in [false, true] {
+                assert_eq!(key_act(key, shift, false), None, "{key} acts while closing");
+            }
+        }
+    }
+
+    /// Switching the plugin off stops the running capture batch before its
+    /// next window, and a new opening replaces an older batch (#328).
+    #[test]
+    fn a_release_or_a_newer_batch_stops_the_running_capture() {
+        let mut thumbs = Thumbs::default();
+        let first = thumbs.start_batch();
+        assert!(!first.load(Ordering::Acquire));
+        let second = thumbs.start_batch();
+        assert!(first.load(Ordering::Acquire), "a newer batch replaces the older one");
+        assert!(!second.load(Ordering::Acquire));
+        thumbs.release();
+        assert!(second.load(Ordering::Acquire), "switched off: no further window is captured");
+        assert!(thumbs.batch.is_none());
+    }
+
+    #[test]
+    fn captures_landing_after_a_release_are_dropped() {
+        let mut thumbs = Thumbs::default();
+        let started = thumbs.generation;
+        assert!(thumbs.keep(started, 1, render_image(image::RgbaImage::new(2, 2))));
+        // The plugin is switched off while a capture is still running.
+        thumbs.release();
+        assert!(thumbs.images.is_empty() && thumbs.images.capacity() == 0);
+        let late = render_image(image::RgbaImage::new(2, 2));
+        let weak = Arc::downgrade(&late);
+        assert!(!thumbs.keep(started, 2, late), "a capture from before the release is stale");
+        assert!(thumbs.images.is_empty(), "the late preview doesn't refill the released cache");
+        assert!(weak.upgrade().is_none(), "and its pixels are freed");
+        // A capture started after the release (the plugin is back) lands.
+        assert!(thumbs.keep(thumbs.generation, 3, render_image(image::RgbaImage::new(2, 2))));
+        assert_eq!(thumbs.images.len(), 1);
     }
 
     #[test]

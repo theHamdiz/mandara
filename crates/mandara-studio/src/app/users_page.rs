@@ -256,6 +256,9 @@ pub struct UsersPage {
     running: usize,
     /// Demo dialog still to open ([`DEMO_DIALOG_ENV`]).
     demo_dialog: Option<String>,
+    /// Tracked by the open dialog's scrim: Studio's Tab walks only the
+    /// controls inside it.
+    dialog_scope: gpui::FocusHandle,
 }
 
 struct PageHandle(Entity<UsersPage>);
@@ -272,6 +275,26 @@ pub(super) fn element(cx: &mut Context<StudioView>) -> AnyElement {
         }
     };
     page.into_any_element()
+}
+
+/// The scope of the dialog the page shows (an editor, the add form, a
+/// delete confirmation or the photo editor), if one can show: one about a
+/// user who is gone draws nothing, so Tab must not be kept in it.
+pub(super) fn dialog_open(cx: &App) -> Option<gpui::FocusHandle> {
+    cx.try_global::<PageHandle>().and_then(|h| {
+        let page = h.0.read(cx);
+        let about = [page.editor.as_ref().map(|e| e.uid), page.deleting.as_ref().map(|d| d.uid), page.avatar.as_ref().map(|a| a.uid)];
+        dialog_shows(&page.users, about, page.adding.is_some()).then(|| page.dialog_scope.clone())
+    })
+}
+
+/// Whether a dialog draws: the add form, or one `about` a listed user.
+fn dialog_shows(users: &[UserAccount], about: [Option<u64>; 3], adding: bool) -> bool {
+    adding || about.into_iter().flatten().any(|uid| listed(users, uid))
+}
+
+fn listed(users: &[UserAccount], uid: u64) -> bool {
+    users.iter().any(|u| u.uid == uid)
 }
 
 /// A text field whose every keystroke / commit reaches the page.
@@ -341,6 +364,7 @@ impl UsersPage {
             stale: false,
             running: 0,
             demo_dialog: if demo { std::env::var(DEMO_DIALOG_ENV).ok() } else { None },
+            dialog_scope: cx.focus_handle(),
         };
         page.reload(cx);
         page
@@ -374,6 +398,17 @@ impl UsersPage {
                     Ok(users) => {
                         page.users = users;
                         page.load = Load::Ready;
+                        // A user deleted elsewhere takes its editor, delete
+                        // confirmation and photo editor with it.
+                        if page.editor.as_ref().is_some_and(|e| !listed(&page.users, e.uid)) {
+                            page.editor = None;
+                        }
+                        if page.deleting.as_ref().is_some_and(|d| !listed(&page.users, d.uid)) {
+                            page.deleting = None;
+                        }
+                        if page.avatar.as_ref().is_some_and(|a| !listed(&page.users, a.uid)) {
+                            page.avatar = None;
+                        }
                     }
                     Err(e) => page.load = Load::Failed(error_text(&e)),
                 }
@@ -1041,6 +1076,7 @@ impl UsersPage {
             anchored().position(point(px(0.0), px(0.0))).child(
                 div()
                     .id(SharedString::from(format!("{id}-scrim")))
+                    .track_focus(&self.dialog_scope)
                     .occlude()
                     .w(viewport.width)
                     .h(viewport.height)
@@ -1069,8 +1105,7 @@ impl UsersPage {
                                     .pb(px(SPACE_10_PX))
                                     .child(div().flex_1().text_size(px(TEXT_17_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
                                     .child(
-                                        div()
-                                            .id(SharedString::from(format!("{id}-close")))
+                                        super::keyboard::key_target(div().id(SharedString::from(format!("{id}-close"))), p)
                                             .size(px(DIM_30_PX))
                                             .rounded_full()
                                             .row()
@@ -1278,8 +1313,7 @@ impl UsersPage {
             );
 
         let body = div().row().flex_col().gap(px(SPACE_12_PX)).child(top).child(profile).child(account).child(password).into_any_element();
-        let delete_btn = div()
-            .id("edit-delete")
+        let delete_btn = super::keyboard::key_target(div().id("edit-delete"), p)
             .h(px(DIM_34_PX))
             .px(px(SPACE_14_PX))
             .rounded_full()
@@ -1305,7 +1339,7 @@ impl UsersPage {
             .items_center()
             .child(delete_btn)
             .child(div().flex_1())
-            .child(button("edit-done", "check", t("Done"), true, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(super::keyboard::key_target_in(button("edit-done", "check", t("Done"), true, p), p.on_primary).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.editor = None;
                 cx.notify();
             })))
@@ -1404,11 +1438,11 @@ impl UsersPage {
             .items_center()
             .gap(px(SPACE_10_PX))
             .child(div().flex_1())
-            .child(button("add-cancel", "close", t("Cancel"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(super::keyboard::key_target(button("add-cancel", "close", t("Cancel"), false, p), p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.adding = None;
                 cx.notify();
             })))
-            .child(button("add-create", "user-plus", t("Create user"), true, p).when(!ready, |el| el.opacity(ALPHA_45)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .child(super::keyboard::key_target_in(button("add-create", "user-plus", t("Create user"), true, p), p.on_primary).when(!ready, |el| el.opacity(ALPHA_45)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if ready {
                     this.create(cx);
                 }
@@ -1472,13 +1506,12 @@ impl UsersPage {
             .items_center()
             .gap(px(SPACE_10_PX))
             .child(div().flex_1())
-            .child(button("delete-cancel", "close", t("Cancel"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(super::keyboard::key_target(button("delete-cancel", "close", t("Cancel"), false, p), p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.deleting = None;
                 cx.notify();
             })))
             .child(
-                div()
-                    .id("delete-confirm")
+                super::keyboard::key_target_in(div().id("delete-confirm"), Color::from_rgba8(u8::MAX, u8::MAX, u8::MAX, u8::MAX))
                     .h(px(DIM_34_PX))
                     .px(px(SPACE_16_PX))
                     .rounded_full()
@@ -1668,7 +1701,7 @@ impl UsersPage {
                                         }
                                     })))
                                     .when(has_photo, |el| {
-                                        el.child(button("avatar-remove", "trash", t("Remove photo"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        el.child(super::keyboard::key_target(button("avatar-remove", "trash", t("Remove photo"), false, p), p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                             if let Some(ed) = this.avatar.as_mut() {
                                                 ed.choice = AvatarChoice::Remove;
                                             }
@@ -1690,11 +1723,11 @@ impl UsersPage {
             .items_center()
             .gap(px(SPACE_10_PX))
             .child(div().flex_1())
-            .child(button("avatar-cancel", "close", t("Cancel"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(super::keyboard::key_target(button("avatar-cancel", "close", t("Cancel"), false, p), p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.avatar = None;
                 cx.notify();
             })))
-            .child(button("avatar-save", "check", t("Save photo"), true, p).when(!changed, |el| el.opacity(ALPHA_45)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .child(super::keyboard::key_target_in(button("avatar-save", "check", t("Save photo"), true, p), p.on_primary).when(!changed, |el| el.opacity(ALPHA_45)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 if changed {
                     this.save_avatar(cx);
                 }
@@ -1770,6 +1803,19 @@ mod tests {
         assert_eq!(last_login(now - 3 * HOUR), "Signed in 3 h ago");
         assert_eq!(last_login(now - 2 * DAY), "Signed in 2 d ago");
         assert!(last_login(now - 90 * DAY).starts_with("Last signed in on "));
+    }
+
+    /// A dialog about a user deleted elsewhere draws nothing, so it holds
+    /// no Tab scope; the add form is about nobody and always does.
+    #[test]
+    fn only_a_dialog_that_draws_holds_tab() {
+        let users = vec![UserAccount { uid: 1000, ..UserAccount::default() }];
+        assert!(dialog_shows(&users, [Some(1000), None, None], false));
+        assert!(dialog_shows(&users, [None, Some(1000), None], false));
+        assert!(dialog_shows(&users, [None, None, Some(1000)], false));
+        assert!(!dialog_shows(&users, [Some(1001), Some(1001), Some(1001)], false), "the user is gone");
+        assert!(dialog_shows(&users, [Some(1001), None, None], true), "the add form still shows");
+        assert!(!dialog_shows(&users, [None, None, None], false));
     }
 
     #[test]

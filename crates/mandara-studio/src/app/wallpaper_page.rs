@@ -1022,12 +1022,7 @@ impl StudioView {
         };
         let can_back = reply.as_ref().and_then(|v| v["can_go_back"].as_bool()).unwrap_or(false);
         let on = s.enabled;
-        let switch = div()
-            .id("wp-slideshow-switch")
-            .flex_none()
-            .cursor_pointer()
-            .tab_index(0)
-            .child(form::switch(on, p))
+        let switch = super::keyboard::switch("wp-slideshow-switch", t("Slideshow"), on, p)
             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| update_config(cx, |c| c.wallpaper.slideshow.enabled = !c.wallpaper.slideshow.enabled)));
         let head = div()
             .row()

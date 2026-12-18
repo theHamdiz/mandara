@@ -65,7 +65,7 @@ pub(crate) const PLUGIN_CATEGORIES: &[(&str, &[&str])] = &[
     (tk("Media & capture"), &["media", "radio", "screenshot", "color-picker", "soundscapes", "share"]),
     (tk("Look & feel"), &["wallpaper", "wallpaper-depth", "wallpaper-generator", "wallhaven", "cursors", "icon-themes", "boot-look"]),
     (tk("Desktop widgets"), &["desktop-clocks", "desktop-monitor", "desktop-decorations", "desktop-visualizers", "desktop-now-playing", "desktop-calendar", "desktop-weather", "desktop-world-clock", "desktop-countdown", "desktop-productivity", "desktop-sky", "desktop-identity", "desktop-fun", "desktop-info"]),
-    (tk("Productivity"), &["todo", "notes", "stash", "translator", "pomodoro", "authenticator", "screen-time", "keybinds", "breaks", "presentation"]),
+    (tk("Productivity"), &["todo", "notes", "stash", "translator", "pomodoro", "authenticator", "screen-time", "window-switcher", "keybinds", "breaks", "presentation"]),
     (tk("Everyday info"), &["weather", "feeds", "reddit", "prayer-times", "jannah", "quran", "hadith", "world-clock", "net-speed"]),
     (tk("Games"), &["sudoku", "2048"]),
     (tk("Third-party"), &[]),
@@ -1801,11 +1801,7 @@ impl StudioView {
                         // no switch.
                         locked.chip(p)
                     } else {
-                        div()
-                            .id(SharedString::from(format!("plugin-{id}")))
-                            .flex_none()
-                            .cursor_pointer()
-                            .child(mandara_ui::plugins::network::switch(enabled, p))
+                        super::keyboard::switch(SharedString::from(format!("plugin-{id}")), m.display_name(), enabled, p)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 cx.stop_propagation();
                                 let action = if enabled { Action::Disable } else { Action::Enable };

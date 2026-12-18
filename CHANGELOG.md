@@ -119,6 +119,28 @@ Studio → Plugins without losing a setting.
   longer goes missing without a word: Studio → Plugins → Develop →
   Validate lists it, wherever it is installed, with the rename it needs,
   and the shell's log says so once. (#327)
+- **Window switcher is a plugin.** Alt+Tab and Studio → Window Switcher
+  now belong to the Window switcher plugin, on by default. Switched off,
+  an open switcher closes, its saved previews are let go and Alt+Tab stays
+  bound but opens nothing (the page's offer says so), while your Alt+Tab
+  binding and switcher settings stay put for
+  when you switch it back on. Switching it off also stops any previews
+  still being copied and ignores keys the closing switcher still gets,
+  and switching it off and straight back on from Studio restarts it in
+  the shell: the old switcher closes and its previews go, without writing
+  the switch, so a plugin you switched off in the shell meanwhile stays
+  off. Backups and App permissions, switched off and straight back on,
+  carry on as they were, so a backup can't run twice, and a plugin you
+  have to switch on yourself that you switch on, off and on again quickly
+  ends up on. A restart the shell didn't take, because it was busy or away, is
+  sent again until it does. A shell older than this Studio gets the plugin
+  lists as before, and with Window switcher off, Studio → Window Switcher
+  says such a shell still opens the switcher on Alt+Tab and offers Restart
+  shell, instead of promising Alt+Tab opens nothing. That Restart shell,
+  like Privacy's, restarts only the shell it warned about: if another
+  shell took its place meanwhile, or the shell updated itself, Studio asks
+  that one instead. Screen time keeps its place on the page,
+  now in tidy grouped sections. Mandara now has 92 built-in plugins. (#328)
 
 ### Improved
 
@@ -249,6 +271,20 @@ Studio → Plugins without losing a setting.
   is finished before anything reads it, `boot status` still lists your
   backups and changes when detection fails, and paths in any encoding
   reach Studio intact. (#321)
+- **Studio from the keyboard.** Tab now reaches the switches, choices,
+  buttons, sliders and section headers on Studio's settings pages, right
+  from when Studio opens, with a ring showing where you are and the page
+  scrolling to keep it in view: Space or Enter flips a switch, presses a
+  button or opens a section, and the arrow keys, Page Up/Down, Home and
+  End move a slider. While a dialog is open, Tab moves between its
+  buttons (Boot's review, removing an app, the Users dialogs, the Stash
+  edge question, which Escape answers with "Keep the catcher"), showing
+  the ring there too, and stays out of the page behind it. Screen readers
+  hear the name of each switch. A slider whose range starts between its steps, such as
+  Lyrics rows (3 to 9), now reaches every value by keyboard or by
+  dragging, and Home and End go right to its ends, even when the end
+  isn't a whole number of steps away. Searching for a setting of a plugin that's off now
+  says nothing matches instead of showing an empty page. (#328)
 
 ### Fixed
 

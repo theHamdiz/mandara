@@ -1412,7 +1412,7 @@ impl StudioView {
         // knows it (Studio → Privacy says the same).
         let privacy_center = builtin && m.id == mandara_ui::plugins::privacy_center::ID;
         if privacy_center && self.privacy_shell.unasked() {
-            self.ask_privacy_shell(cx);
+            self.ask_shell(super::notifications_page::Gated::Privacy, cx);
         }
         let outdated_shell = privacy_center && self.privacy_shell.lacks();
         let (origin_label, origin_color) = origin(m, p);

@@ -1708,11 +1708,11 @@ pub fn register(r: &mut PluginRegistry) {
                     }
                 }
                 update_config(cx, |c| *c = applied.config);
-                Ok(if applied.rejected.is_empty() {
-                    json!({ "applied": true })
-                } else {
-                    json!({ "applied": "partial", "rejected": applied.rejected })
-                })
+                // After the edits: a plugin they switched off isn't
+                // restarted. `restarted` tells Studio this shell reads
+                // restarts (an older one leaves it out).
+                let restarted = crate::plugins::lifecycle::restart(patch.restarts(), cx);
+                Ok(mandara_config::patch::ConfigPatch::applied(&restarted, &applied.rejected))
             },
         )
         .arg(ArgSpec::required(

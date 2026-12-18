@@ -29,7 +29,7 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 </tr>
 </table>
 
-The 91 first-party plugins (52 of them ship switched off, marked *opt-in*):
+The 92 first-party plugins (52 of them ship switched off, marked *opt-in*):
 
 | Plugin | What it does |
 |---|---|
@@ -86,6 +86,7 @@ The 91 first-party plugins (52 of them ship switched off, marked *opt-in*):
 | **Dock** | A macOS-style dock: pinned, running and recent apps, stacks and the Trash, with magnification and auto-hide *(opt-in)* |
 | **App installer** | Install apps by dropping AppImages, Flatpaks, archives or packages on the dock or Studio | *(opt-in)*
 | **Screen time** | How long you spend in each app, per day, with limits *(opt-in)* |
+| **Window switcher** | Alt+Tab between your windows with live previews, and Studio → Window Switcher. Switched off or removed, an open switcher closes, its kept previews are dropped and `switcher …` is refused, so Alt+Tab opens nothing; your Alt+Tab binding and switcher settings stay as they are, and `window …` commands keep working. Screen time shares the page and is unaffected |
 | **Cursor themes** | Install, preview and apply cursor themes, live, with size and hiding options *(opt-in)* |
 | **Icon themes** | Install, preview and apply icon themes, live, from a curated gallery or your own files *(opt-in)* |
 | **Boot look** | Restyle the boot menu (GRUB, Limine, rEFInd) and the boot splash (Plymouth) with popular themes or your own SVG or picture: a plan first, your approval, backups, the tools' own checkers and one-step restore ([Boot look](boot-look.md)) *(opt-in)* |

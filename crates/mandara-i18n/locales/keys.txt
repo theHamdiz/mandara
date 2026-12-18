@@ -607,6 +607,7 @@ Alt+Shift
 Alt+Space
 Alt+Tab and screen time
 Alt+Tab runs `mandara msg switcher next`, Alt+Shift+Tab `switcher prev`
+Alt-Tab between your windows, with live previews
 Alt-Tab window switcher: next / prev open it or move the selection (releasing Alt switches); commit, cancel; open stays until Enter; demo previews without grabbing the keyboard
 AltGr
 Although the world is full of suffering, it is full also of the overcoming of it.
@@ -720,7 +721,6 @@ App names
 App permissions
 App permissions are available for Flatpak apps on Linux.
 App permissions supports up to 512 installed Flatpak apps.
-App reminders
 App templates and their sources
 App theme files
 App themes
@@ -1324,6 +1324,7 @@ Change wallpaper
 Change wallpapers only between the two times below
 Change wallpapers only between two times of day, or always (off)
 Change wallpaper…
+Change your Alt+Tab binding or forget your switcher settings when you switch it off
 Change your cursor until you pick one
 Change your icons until you pick a theme
 Change your station
@@ -3870,6 +3871,7 @@ It reads Linux's socket tables in /proc/net, which FreeBSD doesn't have; socksta
 It runs commands without being asked ({command})
 It runs the program directly with its arguments, never through a shell. Quote an argument that holds spaces.
 It shows nothing: its bar item, panel, sidebar card, desktop widgets, Studio tabs and launcher results are all empty
+It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it.
 It's Mandara's {example} example, republished unchanged
 It's the unchanged plugin template (still named {name})
 It's time for {prayer}
@@ -4147,6 +4149,7 @@ Let your love for the Qur'an grow; that love is itself a way.
 Let your neighbours feel safe from your words and your hands.
 Let your word be true, even when it costs you something.
 Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched
+Lets you choose its style, which windows it lists and how a switch ends
 Lets you choose which devices are watched and which apps are never reported
 Letter spacing
 Letter to Joë Bousquet, 1942
@@ -5679,6 +5682,7 @@ Open in terminal
 Open in the reader
 Open link
 Open notes as preview
+Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on
 Open on hover
 Open or close the main menu
 Open or close the shortcuts cheatsheet (bind this to a key yourself)
@@ -5743,6 +5747,7 @@ Opening…
 Opens drives and folders from Mandara; empty uses your default
 Opens files and links
 Opens links from Mandara; empty uses your default
+Opens on Alt+Tab with live previews of your windows, most recent first
 Opens on the first entry
 Opens on “{entry}”
 Opens the launcher
@@ -8540,6 +8545,7 @@ The running kernel was replaced
 The running or last system update: phase, progress, recent log lines and summary
 The running shell is older than Studio
 The running shell predates Privacy center
+The running shell predates the Window switcher plugin
 The sages were not ashamed to find themselves convinced; for they knew, being wise, that their knowledge was not infinite.
 The same as a grid of tiles
 The same message from the same app replaces the earlier one with a ×2 badge

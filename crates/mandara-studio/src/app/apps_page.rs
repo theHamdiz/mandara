@@ -392,6 +392,9 @@ impl StudioView {
             AppsTab::Launching => self.apps_launching_tab(cfg, p, cx),
         };
         let modal = self.apps_uninstall_modal(p, window, cx);
+        if modal.is_some() {
+            self.page_dialog = Some(self.page_dialog_scope.clone());
+        }
         div().row().flex_col().gap(px(SPACE_22_PX)).child(bar).children(note_el).child(body).children(modal).into_any_element()
     }
 
@@ -1113,7 +1116,7 @@ impl StudioView {
             .items_center()
             .gap(px(SPACE_10_PX))
             .child(div().flex_1())
-            .child(button("uninstall-cancel", "close", t("Cancel"), false, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+            .child(super::keyboard::key_target(button("uninstall-cancel", "close", t("Cancel"), false, p), p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                 let s = st(cx);
                 if !s.uninstall.as_ref().is_some_and(|u| u.running) {
                     s.uninstall = None;
@@ -1121,8 +1124,7 @@ impl StudioView {
                 cx.notify();
             })))
             .child(
-                div()
-                    .id("uninstall-confirm")
+                super::keyboard::key_target_in(div().id("uninstall-confirm"), Color::from_rgba8(u8::MAX, u8::MAX, u8::MAX, u8::MAX))
                     .h(px(DIM_34_PX))
                     .px(px(SPACE_16_PX))
                     .rounded_full()
@@ -1143,6 +1145,7 @@ impl StudioView {
                 anchored().position(point(px(0.0), px(0.0))).child(
                     div()
                         .id("uninstall-scrim")
+                        .track_focus(&self.page_dialog_scope)
                         .occlude()
                         .w(viewport.width)
                         .h(viewport.height)
