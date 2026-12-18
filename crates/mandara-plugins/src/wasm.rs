@@ -805,8 +805,6 @@ fn default_entry() -> String {
 /// Longest accepted plugin id.
 pub const MAX_ID_LEN: usize = 64;
 
-/// Plugin ids: 1–64 lowercase ASCII letters, digits, `-` and `_` (the
-/// marketplace refuses anything else).
 /// Whether an event comes from the person's own input in the host (a
 /// click or key press in the plugin's view, a launcher result they chose):
 /// only then may the plugin do what needs a gesture
@@ -820,6 +818,8 @@ pub enum Activation {
     Automatic,
 }
 
+/// Plugin ids: 1–64 lowercase ASCII letters, digits, `-` and `_` (the
+/// marketplace refuses anything else).
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID_LEN && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
