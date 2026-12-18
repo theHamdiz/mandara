@@ -266,8 +266,10 @@ fn action_label(action: CriticalAction) -> &'static str {
 }
 
 /// Carries out the critical action (dry runs only log).
-fn run_action(action: CriticalAction, cfg: &ShellConfig) {
+fn run_action(action: CriticalAction, cfg: &ShellConfig, cx: &mut App) {
     let mode = cfg.idle.suspend_mode;
+    // Shutting down fades the screens to the console's colour first.
+    let cover = (action == CriticalAction::Shutdown && !mandara_services::sleep::dry_run()).then(|| super::session_fade::cover(cx));
     std::thread::spawn(move || {
         let result = match action {
             CriticalAction::Nothing => Ok(()),
@@ -279,7 +281,14 @@ fn run_action(action: CriticalAction, cfg: &ShellConfig) {
                     tracing::info!("dry run: shut down (critical battery)");
                     Ok(())
                 } else {
-                    mandara_services::SessionAction::Shutdown.run()
+                    if let Some(cover) = &cover {
+                        cover.fade();
+                    }
+                    let result = mandara_services::SessionAction::Shutdown.run();
+                    if let Some(cover) = cover {
+                        cover.finished(result.is_ok());
+                    }
+                    result
                 }
             }
         };
@@ -336,7 +345,7 @@ impl PowerPolicy {
                                 // The setting as it is now: switching to
                                 // "Nothing" during the countdown cancels.
                                 if let Some(now) = action_when_due(&cfg.power) {
-                                    run_action(now, &cfg);
+                                    run_action(now, &cfg, cx);
                                 }
                             }
                         });

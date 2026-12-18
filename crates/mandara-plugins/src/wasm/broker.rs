@@ -47,6 +47,8 @@ pub enum ImageOrigin {
     File(PathBuf),
     /// A downloaded image from exactly the HTTPS host the person granted.
     Network(String),
+    /// A downloaded image from any public HTTPS host (`net.images`).
+    PublicWeb,
     /// The playing track's cover (`media.read`).
     MediaArt,
 }
@@ -60,6 +62,7 @@ impl ImageOrigin {
             Self::Folder(_) | Self::Project(_) => Some(Capability::Folders),
             Self::Directory(_) | Self::File(_) => Some(Capability::FilesRead),
             Self::Network(host) => Some(Capability::Net(host.clone())),
+            Self::PublicWeb => Some(Capability::NetImages),
             Self::MediaArt => Some(Capability::MediaRead),
         }
     }
@@ -139,6 +142,17 @@ pub struct Broker {
     images: VecDeque<(u64, ImageEntry)>,
 }
 
+/// The answer a large waiting result gives up for newer ones when the
+/// plugin's replies outgrow [`extension::MAX_INBOX_BYTES`].
+pub const DROPPED_REPLY: &str = "reply dropped: too many large replies waiting";
+
+/// Bytes a waiting result holds.
+fn result_bytes(result: &Result<String, String>) -> usize {
+    match result {
+        Ok(body) | Err(body) => body.len(),
+    }
+}
+
 /// The next id from `counter`, or `None` when it is spent: the counter
 /// stops at its last value instead of wrapping (a wrapped id could match a
 /// request still waiting).
@@ -173,8 +187,34 @@ impl Broker {
 
     fn invalidated(&mut self, id: u64, capability: Capability) {
         if self.inbox.iter().any(|reply| reply.id == id) { return; }
-        if self.inbox.len() >= extension::MAX_INBOX { self.inbox.pop_front(); }
-        self.inbox.push_back(Waiting { id, result: Err(mandara_i18n::t("Plugin permissions changed. Try again.").to_string()), capability, also: None, invalidated: true });
+        self.push_inbox(Waiting { id, result: Err(mandara_i18n::t("Plugin permissions changed. Try again.").to_string()), capability, also: None, invalidated: true });
+    }
+
+    /// Queues a result for the plugin: past [`extension::MAX_INBOX`]
+    /// results the oldest goes; past [`extension::MAX_INBOX_BYTES`] bytes
+    /// the oldest large ones are answered with [`DROPPED_REPLY`] instead.
+    fn push_inbox(&mut self, waiting: Waiting) {
+        if self.inbox.len() >= extension::MAX_INBOX {
+            self.inbox.pop_front();
+        }
+        let id = waiting.id;
+        self.inbox.push_back(waiting);
+        self.trim_inbox(id);
+    }
+
+    /// Replaces the oldest large results (never `keep`'s) with
+    /// [`DROPPED_REPLY`] until their bytes fit: every request is still
+    /// answered, the plugin just learns it should ask again.
+    /// Results this small aren't counted (at most [`extension::MAX_INBOX`]
+    /// of them wait).
+    fn trim_inbox(&mut self, keep: u64) {
+        let large = |w: &Waiting| result_bytes(&w.result) > DROPPED_REPLY.len();
+        let mut total: usize = self.inbox.iter().filter(|w| large(w)).map(|w| result_bytes(&w.result)).sum();
+        while total > extension::MAX_INBOX_BYTES {
+            let Some(waiting) = self.inbox.iter_mut().find(|w| w.id != keep && large(w)) else { break };
+            total -= result_bytes(&waiting.result);
+            waiting.result = Err(DROPPED_REPLY.into());
+        }
     }
     /// A fresh id from one counter for the whole process (requests and
     /// image handles alike): a reloaded plugin never reuses an id, so a late
@@ -207,6 +247,16 @@ impl Broker {
                 Err(e) => return Err(format!("the payload isn't JSON: {e}")),
             },
         };
+        match &capability {
+            // The scope and the setting are checked here first, and again by
+            // the shell against the live config before anything is read or
+            // written.
+            Capability::Settings(scope) => {
+                crate::settings_scope::Request::parse(scope, &operation, &payload)?;
+            }
+            Capability::NetImages if !payload.get("url").is_some_and(serde_json::Value::is_string) => return Err("`url` (an https:// address) is needed".into()),
+            _ => {}
+        }
         if capability == Capability::Events {
             let topic = payload.get("topic").and_then(serde_json::Value::as_str).unwrap_or_default();
             let Some((_, needs)) = extension::EVENT_TOPICS.iter().find(|(t, _)| *t == topic) else {
@@ -281,12 +331,10 @@ impl Broker {
         };
         if subscription && let Some(slot) = self.inbox.iter_mut().find(|w| w.id == id) {
             slot.result = result;
+            self.trim_inbox(id);
             return true;
         }
-        if self.inbox.len() >= extension::MAX_INBOX {
-            self.inbox.pop_front();
-        }
-        self.inbox.push_back(Waiting { id, result, capability, also, invalidated: false });
+        self.push_inbox(Waiting { id, result, capability, also, invalidated: false });
         true
     }
 
@@ -481,6 +529,41 @@ mod tests {
         assert!(b.deliver(&a, next, Ok("{}".into())));
         b.close_where(&Access::new(&["media.read".into(), "media.control".into()], &["media.control".into()]));
         assert_eq!(b.take_replies().iter().map(|(id, _)| *id).collect::<Vec<_>>(), [next], "the media.read answer never reaches the plugin");
+    }
+
+    #[test]
+    fn replies_are_bounded_in_bytes_as_well_as_count() {
+        let mut b = Broker::default();
+        let a = Access::new(&["net:api.example.com".into()], &["net:api.example.com".into()]);
+        let big = "x".repeat(extension::MAX_REPLY_BYTES);
+        let ids: Vec<u64> = (0..3).map(|_| b.submit(&a, false, "net:api.example.com", "fetch-binary".into(), "{}").unwrap()).collect();
+        b.take_requests();
+        for id in &ids {
+            assert!(b.deliver(&a, *id, Ok(big.clone())), "a reply at the limit is delivered whole, never cut");
+        }
+        let replies = b.take_replies();
+        assert_eq!(replies.iter().map(|(id, _)| *id).collect::<Vec<_>>(), ids, "every request is answered");
+        assert_eq!(replies[0].1, Err(DROPPED_REPLY.to_string()), "the oldest gave up its bytes to keep the inbox within them");
+        assert!(replies[1..].iter().all(|(_, r)| r.as_ref().is_ok_and(|body| body.len() == extension::MAX_REPLY_BYTES)));
+    }
+
+    #[test]
+    fn settings_requests_are_checked_against_their_scope_and_need_a_gesture_to_change() {
+        let declared = ["settings:/style".to_string(), "settings:/bar/height".into(), "net.images".into()];
+        let a = Access::new(&declared, &declared);
+        let mut b = Broker::default();
+        assert!(b.submit(&a, false, "settings:/style", "get".into(), r#"{"pointer":"/style/radius_scale"}"#).is_ok());
+        assert!(b.submit(&a, false, "settings:/style", "set".into(), r#"{"pointer":"/style/radius_scale","value":1.2}"#).unwrap_err().contains("click"));
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"pointer":"/style/radius_scale","value":1.2}"#).is_ok());
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"pointer":"/theme/mode","value":"dark"}"#).unwrap_err().contains("outside"));
+        assert!(b.submit(&a, true, "settings:/bar/height", "set".into(), r#"{"pointer":"/bar/middle_click/command","value":"x"}"#).is_err());
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"pointer":"/style/card_style","value":"/etc/passwd"}"#).unwrap_err().contains("paths"));
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"pointer":"/style/radius_scale"}"#).unwrap_err().contains("value"));
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"changes":[{"pointer":"/style/radius_scale","value":1.2},{"pointer":"/style/shadows","value":false}]}"#).is_ok(), "one gesture, one batch");
+        assert!(b.submit(&a, true, "settings:/style", "set".into(), r#"{"changes":[{"pointer":"/style/shadows","value":false},{"pointer":"/theme/mode","value":"dark"}]}"#).unwrap_err().contains("outside"));
+        assert!(b.submit(&a, true, "settings:/plugins", "get".into(), r#"{"pointer":"/plugins/grants"}"#).is_err(), "no such capability can even be named");
+        assert!(b.submit(&a, false, "net.images", "fetch-image".into(), "{}").unwrap_err().contains("url"));
+        assert!(b.submit(&a, false, "net.images", "fetch-image".into(), r#"{"url":"https://cdn.example.org/a.png"}"#).is_ok());
     }
 
     #[test]

@@ -14,8 +14,10 @@
 //!
 //! Elevation: **Tonal** (the default) is the card as it always was;
 //! **Raised** adds a soft shadow (only while `style.shadows` is on);
-//! **Outlined** trades the specular rim for a fine outline. Panels and
-//! popups keep `style.shadows` and `style.borders`.
+//! **Outlined** trades the specular rim for a fine outline; **Inset** sinks
+//! the card into its panel, a deeper fill with a soft inner shade along its
+//! top (cut and squircle cards, drawn row by row, keep the deeper fill
+//! alone). Panels and popups keep `style.shadows` and `style.borders`.
 //!
 //! Children stay clipped to the card's shape: GPUI's rounded content masks
 //! take a radius per corner.
@@ -46,6 +48,45 @@ const SQUIRCLE_MAX_PX: f32 = 44.0;
 const CUT_SHARE: f32 = 0.6;
 /// The outlined card's edge.
 const OUTLINE_PX: f32 = 1.0;
+/// The inset card: how far its fill sinks toward the dimmest surface, and
+/// its inner shade (alpha on a dark and a light theme, offset and blur,
+/// px) and the faint light along its bottom edge (alpha on a dark and a
+/// light theme).
+const INSET_SINK: f32 = 0.5;
+const INSET_SHADE_ALPHA: (f32, f32) = (0.5, 0.14);
+const INSET_SHADE_PX: (f32, f32) = (2.0, 7.0);
+const INSET_LIGHT_ALPHA: (f32, f32) = (0.05, 0.7);
+/// The inset card's bottom light: a 1 px line, barely softened.
+const INSET_LIGHT_PX: (f32, f32) = (1.0, 0.5);
+
+/// How far below `c` a well's floor lies when the palette's dimmest
+/// surface is no darker than `c` (OKLCH lightness; light palettes).
+const INSET_FLOOR_DROP: f32 = 0.1;
+
+/// The inset card's fill: `c` sunk toward the palette's dimmest surface.
+pub fn sunk(c: Color, palette: &MandaraPalette) -> Color {
+    sink(c, palette, INSET_SINK)
+}
+
+/// `c` moved `share` of the way down to a well's floor: the palette's
+/// dimmest surface, or a step darker than `c` when that surface is not
+/// darker (as on some light palettes), so a well always reads as sunk.
+pub fn sink(c: Color, palette: &MandaraPalette, share: f32) -> Color {
+    let floor = if palette.surface_dim.lightness() < c.lightness() { palette.surface_dim } else { c.lighten(-INSET_FLOOR_DROP) };
+    c.mix(floor.with_alpha(c.alpha()), share)
+}
+
+/// The inset card's edge: an inner shade along the top and a faint light
+/// along the bottom, as inset SDF shadows that follow its corners.
+pub fn inset_well(palette: &MandaraPalette) -> Vec<BoxShadow> {
+    let pick = |(d, l): (f32, f32)| if palette.is_dark { d } else { l };
+    let shade = palette.surface_dim.mix(Color::oklch(0.0, 0.0, 0.0), 0.5).with_alpha(pick(INSET_SHADE_ALPHA));
+    let light = Color::oklch(1.0, 0.0, 0.0).with_alpha(pick(INSET_LIGHT_ALPHA));
+    vec![
+        BoxShadow { color: shade.hsla(), offset: gpui::point(px(0.0), px(INSET_SHADE_PX.0)), blur_radius: px(INSET_SHADE_PX.1), spread_radius: px(0.0), inset: true },
+        BoxShadow { color: light.hsla(), offset: gpui::point(px(0.0), px(-INSET_LIGHT_PX.0)), blur_radius: px(INSET_LIGHT_PX.1), spread_radius: px(0.0), inset: true },
+    ]
+}
 
 /// The drawn corner of a card whose (already scaled) radius is `r` in a
 /// family drawn row by row ([`super::cut`]); `None` for the families the
@@ -139,6 +180,7 @@ pub trait Surface: Styled + Sized {
                 if shadows.is_empty() { self } else { self.shadow(shadows) }
             }
             CardStyle::Outlined => self.border_1().border_color(palette.outline.with_alpha(OUTLINE_ALPHA).hsla()),
+            CardStyle::Inset => self.shadow(inset_well(palette)),
         }
     }
 }
@@ -185,6 +227,8 @@ pub trait CardSurface: Surface + ParentElement {
     /// drawn shape escapes that clip ([`gpui::Window::with_outer_content_mask`]).
     #[doc(hidden)]
     fn card_surface_with(self, family: SurfaceCorners, style: CardStyle, r: f32, fill: Fill, rim: Vec<BoxShadow>, palette: &MandaraPalette, clipped: bool, ornament: bool) -> Self {
+        // An inset card sits deeper than its panel.
+        let fill = if style == CardStyle::Inset { Fill(sunk(fill.0, palette), fill.1.map(|c| sunk(c, palette))) } else { fill };
         let Some(corner) = shaped(family, r) else {
             let el = self.surface_corners_as(family, r);
             let el = match fill {
@@ -254,6 +298,25 @@ mod tests {
             assert_eq!(corners(family, 18.0, false), Corners::all(px(corner.inscribed_radius())));
         }
         assert!(shaped(SurfaceCorners::Rounded, 18.0).is_none() && shaped(SurfaceCorners::Asymmetric, 18.0).is_none());
+    }
+
+    /// An inset card is darker than the fill it was given, keeps its alpha,
+    /// and is shaded from the top inside its edge, in both themes.
+    #[test]
+    fn inset_cards_sink_into_their_panel() {
+        for dark in [false, true] {
+            let p = mandara_theme::engine::default_palette(dark);
+            let c = p.surface_container;
+            assert!(sunk(c, &p).lightness() < c.lightness(), "dark {dark}");
+            assert_eq!(sunk(c.with_alpha(0.5), &p).alpha(), 0.5);
+            // Even over the palette's dimmest surface (or anything darker)
+            // a well still sinks.
+            assert!(sunk(p.surface_dim, &p).lightness() < p.surface_dim.lightness(), "dark {dark}");
+            assert!(sink(p.surface_container_high, &p, 0.55).lightness() < p.surface_container_high.lightness(), "dark {dark}");
+            let well = inset_well(&p);
+            assert!(well.iter().all(|s| s.inset));
+            assert!(well[0].offset.y > px(0.0), "the shade falls from the top");
+        }
     }
 
     /// A clipping card (kit's `card`, `glass_card`) clips its children to
