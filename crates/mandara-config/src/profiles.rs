@@ -765,62 +765,24 @@ pub fn import_text(text: &str, current: &ShellConfig) -> Result<ShellConfig> {
 pub const IMPORT_MAX_BYTES: u64 = 4 << 20;
 
 /// Parses a damaged `config.toml`, keeping every value that still fits:
-/// whole sections first, then a broken section key by key. Returns the
-/// config and the dotted paths that were dropped (defaults used instead).
-/// Text that isn't TOML at all salvages nothing.
+/// each value this version can't read is contained to its own setting,
+/// however deep it sits (see [`crate::salvage`]). Returns the config and
+/// the dotted paths that were dropped (defaults used instead). Text that
+/// isn't TOML at all salvages nothing.
 pub fn salvage(text: &str) -> (ShellConfig, Vec<String>) {
-    if let Ok(cfg) = toml::from_str::<ShellConfig>(text) {
-        return (cfg, Vec::new());
-    }
-    let Ok(found) = toml::from_str::<Table>(text) else {
+    let Ok(salvaged) = crate::salvage::salvage(text, None) else {
         return (ShellConfig::default(), vec![String::from("<file>")]);
     };
-    // Every section has its own defaults, so a trial holds just the section
-    // under test: deserializing it costs that section, not the whole config.
-    let fits = |section: &str, value: &Value| {
-        Value::Table(Table::from_iter([(section.to_string(), value.clone())]))
-            .try_into::<ShellConfig>()
-            .is_ok()
-    };
-    let mut defaults = to_table(&ShellConfig::default()).unwrap_or_default();
-    // A damaged file is an existing config: omitted grain keeps the older look.
-    if let Ok(grain) = Value::try_from(crate::grain::absent_surfaces()) {
-        defaults.insert("grain".into(), grain);
+    let mut cfg = salvaged.config;
+    if salvaged.repairs.is_empty() {
+        return (cfg, Vec::new());
     }
-    if let Some(Value::Table(dock)) = defaults.get_mut("dock")
-        && let Ok(grain) = Value::try_from(crate::grain::absent())
-    {
-        dock.insert("grain".into(), grain);
-    }
-    let mut out = defaults.clone();
-    let mut dropped = Vec::new();
-    for (section, value) in found {
-        if fits(&section, &value) {
-            out.insert(section, value);
-            continue;
-        }
-        // Keep the section's good keys on top of its defaults.
-        let Value::Table(keys) = value else {
-            dropped.push(section);
-            continue;
-        };
-        let mut kept = match defaults.get(&section) {
-            Some(Value::Table(base)) => base.clone(),
-            _ => Table::new(),
-        };
-        for (key, v) in keys {
-            let mut trial = kept.clone();
-            trial.insert(key.clone(), v);
-            if fits(&section, &Value::Table(trial.clone())) {
-                kept = trial;
-            } else {
-                dropped.push(format!("{section}.{key}"));
-            }
-        }
-        out.insert(section, Value::Table(kept));
-    }
-    let mut cfg: ShellConfig = Value::Table(out).try_into().unwrap_or_default();
     cfg.migrate_legacy();
+    let dropped = salvaged
+        .repairs
+        .iter()
+        .map(crate::salvage::Repair::path)
+        .collect();
     (cfg, dropped)
 }
 

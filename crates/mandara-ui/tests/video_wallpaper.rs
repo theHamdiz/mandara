@@ -27,13 +27,67 @@ fn the_library_lists_videos_with_images() {
     let dir = tempfile::tempdir().unwrap();
     let sub = dir.path().join("loops");
     std::fs::create_dir_all(&sub).unwrap();
-    for name in ["b.jpg", "a.WEBM", "notes.txt", "clip.mp4"] {
+    for name in ["b.jpg", "a.WEBM", "notes.txt", "clip.mp4", "e.MOV"] {
         std::fs::write(dir.path().join(name), b"x").unwrap();
     }
     std::fs::write(sub.join("c.ivf"), b"x").unwrap();
     std::fs::write(sub.join("d.mkv"), b"x").unwrap();
     let names: Vec<String> = list(dir.path()).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
-    assert_eq!(names, ["a.WEBM", "b.jpg", "c.ivf", "d.mkv"], "AV1 containers listed, other videos not");
+    assert_eq!(names, ["a.WEBM", "b.jpg", "c.ivf", "clip.mp4", "d.mkv", "e.MOV"], "MP4 and MOV are listed too: they are converted when chosen");
+}
+
+/// Setting a wallpaper checks it first: pictures and AV1 clips show at
+/// once, other videos are converted when ffmpeg can, and anything else is
+/// refused with a reason (never a silently unchanged desktop).
+#[test]
+fn setting_a_video_says_what_it_needs() {
+    use mandara_services::video_convert::ConvertError;
+    use mandara_ui::wallpaper_convert::{Verdict, shows_now, verdict_with};
+    let dir = tempfile::tempdir().unwrap();
+    let have = || Ok(());
+    let picture = dir.path().join("dunes.png");
+    image::RgbImage::new(4, 4).save(&picture).unwrap();
+    let av1 = clip(dir.path(), "tide.webm");
+    assert_eq!(verdict_with(&picture, have), Verdict::Ready);
+    assert_eq!(verdict_with(&av1, have), Verdict::Ready);
+    assert!(shows_now(&picture) && shows_now(&av1));
+
+    let mp4 = dir.path().join("beach.mp4");
+    std::fs::write(&mp4, b"\0\0\0\x18ftypmp42").unwrap();
+    assert!(!shows_now(&mp4), "the slideshow and Surprise me skip it");
+    assert_eq!(verdict_with(&mp4, have), Verdict::Convert);
+    // Without ffmpeg (or an AV1 encoder) it is refused, saying how to fix it.
+    for missing in [ConvertError::NoFfmpeg, ConvertError::NoEncoder] {
+        let Verdict::Refuse(why) = verdict_with(&mp4, || Err(missing.clone())) else { panic!("{missing:?}: not refused") };
+        assert!(why.contains("beach.mp4") && why.contains("ffmpeg"), "{why}");
+    }
+    // Damaged and missing files are refused without asking for ffmpeg.
+    let bad = dir.path().join("bad.webm");
+    std::fs::write(&bad, b"not a video").unwrap();
+    let never = || -> Result<(), ConvertError> { panic!("ffmpeg isn't needed to refuse a damaged file") };
+    assert!(matches!(verdict_with(&bad, never), Verdict::Refuse(why) if why.contains("bad.webm")));
+    assert!(matches!(verdict_with(&dir.path().join("gone.mp4"), never), Verdict::Refuse(_)));
+}
+
+/// A video not converted yet still gets a picker thumbnail, from ffmpeg
+/// (skipped when ffmpeg isn't installed).
+#[test]
+fn unconverted_videos_get_thumbnails_from_ffmpeg() {
+    let Some(ffmpeg) = mandara_services::video_convert::ffmpeg() else {
+        eprintln!("skipped: no ffmpeg");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mp4 = dir.path().join("beach.mp4");
+    let made = std::process::Command::new(ffmpeg)
+        .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=blue:size=96x64:rate=5", "-t", "1", "-c:v", "mpeg4", "-y"])
+        .arg(&mp4)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let thumb = thumbnail_in(&mp4, &dir.path().join("cache")).unwrap();
+    let px = image::open(&thumb).unwrap().to_rgb8().get_pixel(10, 10).0;
+    assert!(px[2] > 150 && px[0] < 80, "the clip's blue frame, got {px:?}");
 }
 
 #[test]

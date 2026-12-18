@@ -290,6 +290,19 @@ pub fn read_line_bounded(stream: &UnixStream, max: usize, budget: Duration) -> R
     String::from_utf8(line).context("request is not valid UTF-8")
 }
 
+/// What a client hears when the shell didn't answer in time. The request
+/// stays queued for the shell's UI thread; one that must not run late
+/// ([`skip_when_abandoned`]) is dropped there unstarted.
+pub const NO_ANSWER_IN_TIME: &str = "the shell did not answer in time";
+
+/// Whether the shell drops `args` unstarted once nobody waits for its
+/// answer any more (the client was told [`NO_ANSWER_IN_TIME`]): plugin
+/// settings, whose plugin is told the outcome is unknown and must not see
+/// them land long after.
+pub fn skip_when_abandoned(args: &[String], reply: &async_channel::Sender<WireResponse>) -> bool {
+    reply.is_closed() && matches!((args.first().map(String::as_str), args.get(1).map(String::as_str)), (Some("plugins"), Some("settings")))
+}
+
 /// Waits for the shell's answer, at most `timeout`.
 fn wait_reply(rx: &async_channel::Receiver<WireResponse>, timeout: Duration) -> WireResponse {
     use futures::future::{Either, select};
@@ -299,7 +312,7 @@ fn wait_reply(rx: &async_channel::Receiver<WireResponse>, timeout: Duration) -> 
         match select(reply, deadline).await {
             Either::Left((Ok(response), _)) => response,
             Either::Left((Err(_), _)) => WireResponse::err("no reply"),
-            Either::Right(_) => WireResponse::err("the shell did not answer in time"),
+            Either::Right(_) => WireResponse::err(NO_ANSWER_IN_TIME),
         }
     })
 }

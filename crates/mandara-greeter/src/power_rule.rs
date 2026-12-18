@@ -314,7 +314,7 @@ impl PowerRulePlan {
         if root.read(RULE_PATH) != self.previous {
             return Err(format!("{RULE_PATH} changed since the plan was made; run it again (nothing was changed)"));
         }
-        let manifest = Manifest { created: chrono::Local::now().to_rfc3339(), target: BACKUP_TARGET.into(), previous_unit: None, new_unit: None, units_switched: false, undo: Vec::new(), files: Vec::new(), left_groups: Vec::new() };
+        let manifest = Manifest { created: chrono::Local::now().to_rfc3339(), target: BACKUP_TARGET.into(), previous_unit: None, new_unit: None, units_switched: false, undo: Vec::new(), files: Vec::new(), left_groups: Vec::new(), refresh: false };
         let writes: Vec<FileWrite> = if self.rule_changes() { vec![FileWrite { path: RULE_PATH.into(), contents: self.contents.clone().unwrap_or_default(), previous: self.previous.clone() }] } else { Vec::new() };
         let mut backup = Backup::create(root, manifest, &writes)?;
         let mut log = vec![format!("backed up to {}", backup.logical_dir())];

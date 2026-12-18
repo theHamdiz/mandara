@@ -133,7 +133,8 @@ fn unmanaged(target: Target, cfg: &ShellConfig) -> Option<String> {
 fn config_in(roots: &Roots) -> ShellConfig {
     std::fs::read_to_string(roots.config_file())
         .ok()
-        .and_then(|text| mandara_config::store::parse_text(&text).ok())
+        .and_then(|text| mandara_config::store::parse_text_contained(&text).ok())
+        .map(|(config, _)| config)
         .unwrap_or_default()
 }
 
@@ -358,13 +359,22 @@ pub fn check_in(roots: &Roots, id: CheckId, installed_fonts: &[String]) -> Healt
                     Health::Warn(t("No config file yet — defaults are in use").into())
                 }
                 Err(e) => Health::Broken(format!("{}: {e}", path.display())),
-                // As the store reads it, so "OK" means the shell loads it.
+                // As the store reads it, so "OK" means the shell reads it
+                // whole. A value it can't read (a typo, or one a newer
+                // version wrote) is still named: the rest of the file reads
+                // (whether the shell can keep its copy is said at start).
                 Ok(text) => match mandara_config::store::parse_text(&text) {
                     Ok(_) => Health::Ok(path.display().to_string()),
-                    Err(e) => Health::Broken(tf(
-                        "Doesn't parse: {error}",
-                        &[("error", &format!("{e:#}"))],
-                    )),
+                    Err(e) => match mandara_config::store::parse_text_contained(&text) {
+                        Ok((_, unread)) if !unread.is_empty() => Health::Warn(tf(
+                            "Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.",
+                            &[("settings", &unread.join(", ")), ("error", &format!("{e:#}"))],
+                        )),
+                        _ => Health::Broken(tf(
+                            "Doesn't parse: {error}",
+                            &[("error", &format!("{e:#}"))],
+                        )),
+                    },
                 },
             }
         }
@@ -1017,10 +1027,11 @@ mod tests {
             &roots.config_file(),
             "[bar]\nheight = 31.0\nlayout = \"sideways\"\n[general]\nclock_24h = false\n",
         );
-        assert!(matches!(
-            check_in(&roots, CheckId::Config, &[]),
-            Health::Broken(_)
-        ));
+        // The shell loads everything else; the check still names the value.
+        match check_in(&roots, CheckId::Config, &[]) {
+            Health::Warn(message) => assert!(message.contains("bar.layout"), "{message}"),
+            other => panic!("expected a warning naming the value, got {other:?}"),
+        }
         let (message, followups) = fix_in(&roots, CheckId::Config, &[], &no_progress).unwrap();
         assert!(message.contains("bar.layout"), "{message}");
         assert_eq!(followups, vec![cmd(&["config", "reload"])]);
@@ -1037,6 +1048,12 @@ mod tests {
                 .unwrap()
                 .contains("sideways")
         );
+        // Text that isn't TOML is still broken as a whole.
+        write(&roots.config_file(), "not = [toml");
+        assert!(matches!(
+            check_in(&roots, CheckId::Config, &[]),
+            Health::Broken(_)
+        ));
     }
 
     #[test]

@@ -288,6 +288,30 @@ DesktopNames=niri
         assert!(s.env().contains(&"XDG_SESSION_TYPE=x11".to_string()));
     }
 
+    /// Every compositor's session (and every X session) starts through the
+    /// handoff, which keeps the console blank until it takes the screen.
+    #[test]
+    fn every_compositor_session_goes_through_the_handoff() {
+        let wayland = [
+            ("mango", "Exec=mango"),
+            ("niri", "Exec=niri --session"),
+            ("hyprland", "Exec=Hyprland"),
+            ("hyprland-uwsm", "Exec=start-hyprland"),
+            ("umbriel", "Exec=umbriel-session"),
+            ("sway", "Exec=sway --unsupported-gpu"),
+            ("labwc", "Exec=labwc"),
+            ("custom", "Exec=env WLR_RENDERER=vulkan /opt/wm/start %U"),
+        ];
+        for (id, exec) in wayland {
+            let s = parse_desktop(id, &format!("[Desktop Entry]\nName={id}\n{exec}\n"), SessionKind::Wayland, "en", &|_| true).unwrap();
+            let cmd = s.command();
+            assert_eq!(cmd[1..4], ["greeter", "handoff", "--"], "{id}: {cmd:?}");
+            assert_eq!(cmd[4..], s.exec[..], "{id}: the session runs unchanged after the handoff");
+        }
+        let x = parse_desktop("i3", "[Desktop Entry]\nName=i3\nExec=i3\n", SessionKind::X11, "en", &|_| true).unwrap();
+        assert_eq!(x.command()[1..], ["greeter", "handoff", "--", "startx", "/usr/bin/env", "i3"]);
+    }
+
     #[test]
     fn skips_hidden_and_missing_tryexec() {
         let hidden = "[Desktop Entry]\nName=A\nExec=a\nNoDisplay=true\n";

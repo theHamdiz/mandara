@@ -29,6 +29,7 @@ pkgbase = mandara-shell
 	optdepends = geoclue: location for weather and prayer times
 	optdepends = networkmanager: the Network panel
 	optdepends = sound-theme-freedesktop: shell sounds
+	optdepends = ffmpeg: play MP4 and VP9 video wallpapers (converted to AV1 once)
 	provides = mandara
 	conflicts = mandara
 	conflicts = mandara-shell-bin

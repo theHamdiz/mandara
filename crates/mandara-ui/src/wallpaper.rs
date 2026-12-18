@@ -54,8 +54,9 @@ const POSTER_QUALITY: u8 = 95;
 
 // ── Library ──────────────────────────────────────────────────────────────
 
-/// Whether `path` is a wallpaper the library lists: an image, or an AV1
-/// video clip (`.webm`, `.mkv`, `.ivf`).
+/// Whether `path` is a wallpaper the library lists: an image, or a video
+/// (AV1 `.webm`, `.mkv`, `.ivf` play directly; MP4, MOV and other codecs
+/// are converted first: [`crate::wallpaper_convert`]).
 pub fn is_wallpaper(path: &Path) -> bool {
     path.extension().and_then(|x| x.to_str()).is_some_and(|x| EXTENSIONS.contains(&x.to_ascii_lowercase().as_str())) || mandara_media::is_video(path)
 }
@@ -165,8 +166,20 @@ pub fn thumbnail_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     if out.exists() {
         return Ok(out);
     }
-    let img = open_still(path)?;
-    save_jpeg(&cover(&img, THUMB_W, THUMB_H), &out, THUMB_QUALITY)?;
+    let thumb = match open_still(path) {
+        Ok(img) => cover(&img, THUMB_W, THUMB_H),
+        // A video not converted yet: its first frame through ffmpeg, so
+        // the picker shows it (choosing it converts it). ffmpeg makes it
+        // at the thumbnail's size.
+        Err(e) if mandara_media::is_video(path) => {
+            let Ok(Some(rgb)) = mandara_services::video_convert::frame(path, (THUMB_W, THUMB_H)).map(|rgb| image::RgbImage::from_raw(THUMB_W, THUMB_H, rgb)) else {
+                return Err(e);
+            };
+            image::DynamicImage::ImageRgb8(rgb)
+        }
+        Err(e) => return Err(e),
+    };
+    save_jpeg(&thumb, &out, THUMB_QUALITY)?;
     Ok(out)
 }
 
@@ -231,6 +244,9 @@ pub enum Frost {
     Unavailable,
 }
 
+/// Frosted copies that could not be made (not retried until forgotten).
+static FROST_FAILED: std::sync::Mutex<Option<HashSet<PathBuf>>> = std::sync::Mutex::new(None);
+
 /// A small, heavily blurred copy of `path` for frosted glass (the main
 /// menu): its cached file when it exists, else made once in the background
 /// (callers redraw shortly and ask again).
@@ -238,7 +254,6 @@ pub fn frosted(path: &Path) -> Frost {
     use std::collections::HashSet;
     use std::sync::Mutex;
     static MAKING: Mutex<Option<PathBuf>> = Mutex::new(None);
-    static FAILED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
     let mut h = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut h);
     std::fs::metadata(path).and_then(|m| m.modified()).ok().hash(&mut h);
@@ -246,7 +261,7 @@ pub fn frosted(path: &Path) -> Frost {
     if out.is_file() {
         return Frost::Ready(out);
     }
-    if FAILED.lock().ok().is_some_and(|f| f.as_ref().is_some_and(|f| f.contains(&out))) {
+    if FROST_FAILED.lock().ok().is_some_and(|f| f.as_ref().is_some_and(|f| f.contains(&out))) {
         return Frost::Unavailable;
     }
     let Ok(mut making) = MAKING.lock() else { return Frost::Unavailable };
@@ -263,7 +278,7 @@ pub fn frosted(path: &Path) -> Frost {
         })();
         if let Err(e) = made {
             tracing::debug!("frosted wallpaper: {e}");
-            if let Ok(mut f) = FAILED.lock() {
+            if let Ok(mut f) = FROST_FAILED.lock() {
                 f.get_or_insert_with(HashSet::new).insert(out.clone());
             }
         }
@@ -348,12 +363,31 @@ pub fn still_in(path: &Path, cache: &Path) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+/// Videos whose poster [`still_ready`] already tried to make.
+static TRIED: std::sync::Mutex<Option<HashSet<PathBuf>>> = std::sync::Mutex::new(None);
+
+/// A video's converted copy now exists ([`crate::wallpaper_convert`]):
+/// forget the poster and thumbnails that failed before it did, so they are
+/// made from the copy.
+pub(crate) fn forget_failures(path: &Path, cx: &mut App) {
+    if let Some(tried) = TRIED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+        tried.remove(path);
+    }
+    // Keyed by output file: all are forgotten (each is one retry at most).
+    *FROST_FAILED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    if let Some(thumbs) = cx.try_global::<GlobalThumbnails>().map(|g| g.0.clone()) {
+        thumbs.update(cx, |t, cx| {
+            t.forget(path);
+            cx.notify();
+        });
+    }
+}
+
 /// [`still`] for the UI thread, which must never decode video: the image
 /// itself, or a video's poster when it is already cached. A missing poster is
 /// generated once on a background thread (shown from the next render on); a
 /// video that cannot be decoded is remembered and not tried again.
 pub fn still_ready(path: &Path) -> Option<PathBuf> {
-    static TRIED: std::sync::Mutex<Option<HashSet<PathBuf>>> = std::sync::Mutex::new(None);
     if !mandara_media::is_video(path) {
         return Some(path.to_path_buf());
     }
@@ -496,6 +530,47 @@ pub const FIT_STEP: u32 = 16;
 /// allocated (a tiny, highly compressed file can't expand into gigabytes).
 pub const FIT_MAX_SOURCE_PIXELS: u64 = 40_000_000;
 pub const FIT_MAX_SOURCE_SIDE: u32 = 12_000;
+/// Most bytes the pixels of the one transient full decode behind a [`fit`]
+/// may take: the largest allowed picture at 8-bit RGBA (160 MB). The
+/// decoder refuses a picture needing more (16-bit colour at that size)
+/// before allocating its pixels, whatever its header claimed when it was
+/// checked.
+pub const FIT_MAX_DECODE_BYTES: u64 = FIT_MAX_SOURCE_PIXELS * 4;
+/// Most bytes the decoder may keep beside the pixels while it decodes:
+/// a colour profile, text chunks and its own buffers (a PNG drops a
+/// profile past it). Counted apart from the pixels, so the two together
+/// never pass `FIT_MAX_DECODE_BYTES + FIT_MAX_METADATA_BYTES`.
+pub const FIT_MAX_METADATA_BYTES: u64 = 8 * 1024 * 1024;
+
+/// A reader for `path` whose decoder keeps at most `metadata` bytes beside
+/// the pixels (a PNG drops a colour profile past it) and refuses a side
+/// past [`FIT_MAX_SOURCE_SIDE`].
+fn bounded_reader(path: &Path, metadata: u64) -> Result<image::ImageReader<std::io::BufReader<std::fs::File>>, String> {
+    let mut reader = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(FIT_MAX_SOURCE_SIDE);
+    limits.max_image_height = Some(FIT_MAX_SOURCE_SIDE);
+    limits.max_alloc = Some(metadata);
+    reader.limits(limits);
+    Ok(reader)
+}
+
+/// Decodes `path` within one budget: no side past [`FIT_MAX_SOURCE_SIDE`],
+/// at most `metadata` bytes for what the decoder reads before and beside
+/// the pixels (a PNG's colour profile and text), and at most `pixels` for
+/// the pixels. (The image crate gives a decoder and the pixel buffer each
+/// the whole limit, so a large profile could sit beside full-size pixels.)
+fn decode_bounded(path: &Path, pixels: u64, metadata: u64) -> Result<image::DynamicImage, String> {
+    use image::ImageDecoder as _;
+    let failed = |e: image::ImageError| format!("{}: {e}", path.display());
+    let decoder = bounded_reader(path, metadata)?.into_decoder().map_err(failed)?;
+    let needed = decoder.total_bytes();
+    if needed > pixels {
+        return Err(format!("{}: the picture needs {needed} bytes, more than {pixels}", path.display()));
+    }
+    image::DynamicImage::from_decoder(decoder).map_err(failed)
+}
+
 /// Byte budget of the `plugin-images` cache: plugins can draw one picture
 /// at several sizes, so the oldest copies go past this.
 const FIT_CACHE_BYTES: u64 = 400 * 1024 * 1024;
@@ -519,13 +594,15 @@ pub fn fit(path: &Path, w: u32, h: u32) -> Result<PathBuf, String> {
     if png.exists() {
         return Ok(png);
     }
-    if !mandara_media::is_video(path) {
+    let src = if mandara_media::is_video(path) {
+        open_still(path)?
+    } else {
         let (sw, sh) = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| e.to_string())?.into_dimensions().map_err(|e| e.to_string())?;
         if sw > FIT_MAX_SOURCE_SIDE || sh > FIT_MAX_SOURCE_SIDE || u64::from(sw) * u64::from(sh) > FIT_MAX_SOURCE_PIXELS {
             return Err(format!("{}: {sw}×{sh} is too large to show", path.display()));
         }
-    }
-    let src = open_still(path)?;
+        std::sync::Arc::new(decode_bounded(path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES)?)
+    };
     let out = cover(&src, w, h);
     drop(src);
     if out.color().has_alpha() {
@@ -582,6 +659,13 @@ impl Thumbnails {
     /// Whether `job` failed (an unreadable or corrupt file).
     pub fn failed_job(&self, job: &Job) -> bool {
         self.failed.contains(job)
+    }
+
+    /// Forgets every result for `path` (it changed: a video was converted),
+    /// so the next request makes it again.
+    pub fn forget(&mut self, path: &Path) {
+        self.ready.retain(|job, _| job.0 != path);
+        self.failed.retain(|job| job.0 != path);
     }
 
     /// Queues plain thumbnails (most important last).
@@ -683,7 +767,10 @@ pub fn thumbnails(cx: &mut App) -> Entity<Thumbnails> {
 /// see [`reconcile_theme`]).
 pub fn apply(path: PathBuf, cx: &mut App) {
     crate::plugins::external::live::stop_all(cx);
-    update_config(cx, |c| c.wallpaper.path = Some(path));
+    update_config(cx, |c| c.wallpaper.path = Some(path.clone()));
+    // A video still converting for another choice is no longer wanted. Asked
+    // once the config holds `path`, so the clip it replaced isn't in use.
+    crate::wallpaper_convert::applied(&path, cx);
 }
 
 /// Keeps the theme source consistent with `wallpaper.match_colors`:
@@ -1617,6 +1704,8 @@ impl PickerView {
         let thumbs = thumbnails(cx);
         cx.observe(&thumbs, |_, _, cx| cx.notify()).detach();
         cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
+        // A video converting for the wallpaper shows its progress here.
+        cx.observe_global::<crate::wallpaper_convert::Conversions>(|_, cx| cx.notify()).detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         first_frame::guard("wallpaper picker", window, cx, |this| this.first.drawn(), |this, cx| this.close(cx));
@@ -1885,7 +1974,8 @@ impl PickerView {
             cx.notify();
             return;
         }
-        apply(self.all[i].clone(), cx);
+        // Videos are checked (and converted when they need it) first.
+        crate::wallpaper_convert::choose(self.all[i].clone(), cx);
     }
 
     /// Typing in Wallhaven mode searches after a pause.
@@ -2264,6 +2354,20 @@ impl Render for PickerView {
             (Some(e), None) if generator => e.clone(),
             _ => name,
         };
+        // A video converting for the wallpaper (local folder).
+        let converting = crate::wallpaper_convert::running(cx).filter(|_| !online);
+        let problem = crate::wallpaper_convert::problem(cx).filter(|_| !online && converting.is_none());
+        let show_name = cfg.wallpaper.picker_names || converting.is_some() || problem.is_some();
+        let name = match converting {
+            Some((path, progress)) => {
+                let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                match progress {
+                    Some(p) => tf("Converting {name}… {percent}%", &[("name", &file), ("percent", &((p * PERCENT).round() as u32))]),
+                    None => tf("Converting {name}…", &[("name", &file)]),
+                }
+            }
+            None => problem.unwrap_or(name),
+        };
         let match_colors = cfg.wallpaper.match_colors;
         let glass = frame_color(&palette).with_alpha(0.92);
         let pill_btn = |id: &'static str, icon_name: &'static str, label: Option<gpui::SharedString>, on: bool| {
@@ -2320,7 +2424,7 @@ impl Render for PickerView {
                     .truncate()
                     .text_size(px(text::BODY_S))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(if online { name } else if self.all.is_empty() { tf("No images in {directory}", &[("directory", &cfg.wallpaper.directory)]) } else if cfg.wallpaper.picker_names { name } else { String::new() }),
+                    .child(if online { name } else if self.all.is_empty() { tf("No images in {directory}", &[("directory", &cfg.wallpaper.directory)]) } else if show_name { name } else { String::new() }),
             )
             .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(format!("{} / {}", (self.selected + 1).min(self.shown.len()), self.shown.len())))
             .child(div().w(px(1.0)).h(px(18.0)).mx(px(6.0)).bg(palette.on_surface.with_alpha(0.12).hsla()))
@@ -2404,6 +2508,45 @@ impl Render for PickerView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plugin picture's one full decode is bounded by the decoder's own
+    /// allocation limit, not only by the header read before it.
+    #[test]
+    fn plugin_picture_decodes_are_bounded_in_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("p.png");
+        image::RgbaImage::from_pixel(100, 100, image::Rgba([1, 2, 3, 255])).save(&path).unwrap();
+        let image = decode_bounded(&path, 100 * 100 * 4, 64 * 1024).unwrap();
+        assert_eq!((image.width(), image.height()), (100, 100));
+        assert!(decode_bounded(&path, 100 * 100 * 4 - 1, 64 * 1024).is_err(), "one byte short is refused before decoding");
+    }
+
+    /// A PNG's colour profile counts against the metadata budget, not
+    /// beside a full pixel budget: past it the profile is never kept (the
+    /// decoder stops inflating it at the budget), the pixels still decode,
+    /// and a profile within it is kept.
+    #[test]
+    fn png_metadata_and_pixels_share_one_budget() {
+        use image::ImageEncoder as _;
+        let dir = tempfile::tempdir().unwrap();
+        let png = |name: &str, profile: usize| {
+            let path = dir.path().join(name);
+            let mut encoder = image::codecs::png::PngEncoder::new(std::fs::File::create(&path).unwrap());
+            encoder.set_icc_profile(vec![0; profile]).unwrap();
+            encoder.write_image(&[9; 8 * 8 * 4], 8, 8, image::ExtendedColorType::Rgba8).unwrap();
+            path
+        };
+        let (pixels, metadata) = (8 * 8 * 4, 64 * 1024);
+        let profile = |path: &Path| {
+            use image::ImageDecoder as _;
+            bounded_reader(path, metadata).unwrap().into_decoder().unwrap().icc_profile().unwrap().map(|p| p.len())
+        };
+        let (small, huge) = (png("small.png", 4 * 1024), png("huge.png", 1024 * 1024));
+        assert_eq!(profile(&small), Some(4 * 1024));
+        assert_eq!(profile(&huge), None, "a 1 MiB profile is not kept within a 64 KiB budget");
+        assert!(decode_bounded(&small, pixels, metadata).is_ok());
+        assert!(decode_bounded(&huge, pixels, metadata).is_ok(), "the pixels still decode without it");
+    }
 
     /// Large shrinks box-average without a cropped copy; small ones still
     /// resample. Both land exactly on the asked size and keep the colours.
