@@ -11696,6 +11696,12 @@
 "Recent changes are off" = "التغييرات الأخيرة متوقفة"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "شغّل الملفات الشخصية والنسخ الاحتياطية للتراجع عن التعديلات والتبديل بين الإعدادات المحفوظة."
 "saving the current settings before the backup: {error}" = "حفظ الإعدادات الحالية قبل النسخ الاحتياطي: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "المعالج والذاكرة وأزمنة الإطارات مباشرةً للصدفة والاستوديو"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "يعرض معالج الصدفة وذاكرتها وذاكرة الفيديو مباشرةً، مع استهلاك الاستوديو بجانبها"
+"Graphs frame times and memory from the shell while this page is open" = "يرسم أزمنة الإطارات والذاكرة من الصدفة ما دامت هذه الصفحة مفتوحة"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "يأخذ أي عينات وهو متوقف، أو يمنعك من إعادة تشغيل الصدفة أو إنهائها"
 "Overview card gap" = "فراغ بطاقات النظرة العامة"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "الفراغ بين بطاقات النوافذ في النظرة العامة الكلاسيكية، التي تفتحها أيضًا زاوية MangoWM النشطة (بدون قيمة يُبقي إعداد MangoWM)"
 "Overview edge gap" = "فراغ حواف النظرة العامة"

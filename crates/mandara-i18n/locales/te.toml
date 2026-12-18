@@ -11352,6 +11352,12 @@
 "Recent changes are off" = "ఇటీవలి మార్పులు ఆఫ్‌లో ఉన్నాయి"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "సవరణలను రద్దు చేయడానికి, సేవ్ చేసిన సెటప్‌ల మధ్య మారడానికి ప్రొఫైల్‌లు & బ్యాకప్‌లను ఆన్ చేయండి."
 "saving the current settings before the backup: {error}" = "బ్యాకప్‌కు ముందు ప్రస్తుత సెట్టింగ్‌లను సేవ్ చేయడం: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "షెల్ మరియు Studio కోసం లైవ్ CPU, మెమరీ, ఫ్రేమ్ సమయాలు"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "షెల్ CPU, మెమరీ, వీడియో మెమరీని లైవ్‌గా చూపిస్తుంది, పక్కనే Studio స్వంత వినియోగం"
+"Graphs frame times and memory from the shell while this page is open" = "ఈ పేజీ తెరిచి ఉన్నంతసేపు షెల్ నుండి ఫ్రేమ్ సమయాలు, మెమరీని గ్రాఫ్ చేస్తుంది"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "ఆఫ్‌లో ఉన్నప్పుడు ఏదైనా కొలవడం, లేదా షెల్ పునఃప్రారంభం లేదా నిష్క్రమణను ఆపడం"
 "Overview card gap" = "అవలోకన కార్డుల అంతరం"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "క్లాసిక్ అవలోకనంలో విండో కార్డుల మధ్య అంతరం, దీన్ని MangoWM హాట్ ఏరియా కూడా తెరుస్తుంది (ఖాళీ = MangoWM విలువ)"
 "Overview edge gap" = "అవలోకన అంచు అంతరం"

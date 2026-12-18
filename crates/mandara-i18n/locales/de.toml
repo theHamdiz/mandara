@@ -11691,6 +11691,12 @@
 "Recent changes are off" = "Letzte Änderungen sind aus"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Schalten Sie Profile & Sicherungen ein, um Änderungen rückgängig zu machen und zwischen gespeicherten Setups zu wechseln."
 "saving the current settings before the backup: {error}" = "Speichern der aktuellen Einstellungen vor der Sicherung: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "Live-CPU, Speicher und Frame-Zeiten für Shell und Studio"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Zeigt CPU, Speicher und Videospeicher der Shell live, daneben die Nutzung von Studio"
+"Graphs frame times and memory from the shell while this page is open" = "Zeichnet Frame-Zeiten und Speicher der Shell, solange diese Seite offen ist"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "Etwas messen, solange es aus ist, oder Sie daran hindern, die Shell neu zu starten oder zu beenden"
 "Overview card gap" = "Kartenabstand der Übersicht"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Abstand zwischen den Fensterkarten der klassischen Übersicht, die auch MangoWMs Hot Area öffnet (leer behält den MangoWM-Wert)"
 "Overview edge gap" = "Randabstand der Übersicht"

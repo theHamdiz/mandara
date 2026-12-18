@@ -11694,6 +11694,12 @@
 "Recent changes are off" = "最近の変更はオフです"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "プロファイルとバックアップをオンにすると、編集を元に戻したり保存した構成を切り替えたりできます。"
 "saving the current settings before the backup: {error}" = "バックアップ前に現在の設定を保存中: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "シェルと Studio のライブな CPU、メモリ、フレーム時間"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "シェルの CPU、メモリ、ビデオメモリをライブ表示し、Studio 自身の使用量も並べます"
+"Graphs frame times and memory from the shell while this page is open" = "このページを開いている間、シェルのフレーム時間とメモリをグラフにします"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "オフの間に何かを計測したり、シェルの再起動や終了を妨げたりすること"
 "Overview card gap" = "概要カードの間隔"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "クラシック概要のウィンドウカードの間隔。MangoWM のホットエリアもこの概要を開きます（未設定は MangoWM の値）"
 "Overview edge gap" = "概要の端の余白"

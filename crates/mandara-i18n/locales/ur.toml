@@ -11453,6 +11453,12 @@
 "Recent changes are off" = "حالیہ تبدیلیاں بند ہیں"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "ترامیم واپس لینے اور محفوظ سیٹ اپس کے درمیان بدلنے کے لیے پروفائلز اور بیک اپس آن کریں۔"
 "saving the current settings before the backup: {error}" = "بیک اپ سے پہلے موجودہ ترتیبات محفوظ کرنا: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "شیل اور Studio کے لیے براہ راست CPU، میموری اور فریم ٹائم"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "شیل کا CPU، میموری اور ویڈیو میموری براہ راست دکھاتا ہے، ساتھ Studio کا اپنا استعمال"
+"Graphs frame times and memory from the shell while this page is open" = "یہ صفحہ کھلا رہنے تک شیل سے فریم ٹائم اور میموری کا گراف دکھاتا ہے"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "بند ہونے پر کچھ بھی ناپنا، یا شیل کو دوبارہ شروع کرنے یا بند کرنے سے روکنا"
 "Overview card gap" = "جائزہ کارڈز کا فاصلہ"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "کلاسک جائزے میں ونڈو کارڈز کے درمیان فاصلہ، جسے MangoWM کا ہاٹ ایریا بھی کھولتا ہے (خالی رکھیں تو MangoWM کی قدر)"
 "Overview edge gap" = "جائزہ کناروں کا فاصلہ"

@@ -11351,6 +11351,12 @@
 "Recent changes are off" = "Mabadiliko ya karibuni yamezimwa"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Washa Wasifu na nakala rudufu ili kutendua mabadiliko na kubadilisha kati ya mipangilio iliyohifadhiwa."
 "saving the current settings before the backup: {error}" = "kuhifadhi mipangilio ya sasa kabla ya nakala rudufu: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "CPU, kumbukumbu na nyakati za fremu moja kwa moja kwa shell na Studio"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Huonyesha CPU, kumbukumbu na kumbukumbu ya video ya shell moja kwa moja, na matumizi ya Studio kando"
+"Graphs frame times and memory from the shell while this page is open" = "Huchora grafu za nyakati za fremu na kumbukumbu kutoka kwa shell ukurasa huu ukiwa wazi"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "Kupima chochote kikiwa kimezimwa, au kukuzuia kuanzisha upya au kufunga shell"
 "Overview card gap" = "Pengo la kadi za muhtasari"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Pengo kati ya kadi za madirisha katika muhtasari wa kawaida, ambao eneo motomoto la MangoWM pia hufungua (tupu huhifadhi thamani ya MangoWM)"
 "Overview edge gap" = "Pengo la kingo za muhtasari"

@@ -11453,6 +11453,12 @@
 "Recent changes are off" = "Perubahan terbaru nonaktif"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "Aktifkan Profil & cadangan untuk mengurungkan suntingan dan beralih antar pengaturan tersimpan."
 "saving the current settings before the backup: {error}" = "menyimpan pengaturan saat ini sebelum pencadangan: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "CPU, memori, dan waktu bingkai langsung untuk shell dan Studio"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "Menampilkan CPU, memori, dan memori video shell secara langsung, dengan penggunaan Studio di sampingnya"
+"Graphs frame times and memory from the shell while this page is open" = "Menggambar grafik waktu bingkai dan memori dari shell selama halaman ini terbuka"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "Mengambil sampel apa pun saat nonaktif, atau menghalangi Anda memulai ulang atau keluar dari shell"
 "Overview card gap" = "Jarak kartu ringkasan"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "Jarak antar kartu jendela di ringkasan klasik, yang juga dibuka oleh area panas MangoWM (kosong mempertahankan nilai MangoWM)"
 "Overview edge gap" = "Jarak tepi ringkasan"

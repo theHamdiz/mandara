@@ -816,5 +816,13 @@
     "motif": "paper",
     "angle": -3,
     "panel": null
+  },
+  {
+    "id": "performance",
+    "name": "Performance",
+    "palette": "obsidian",
+    "motif": "radar",
+    "angle": 6,
+    "panel": null
   }
 ]

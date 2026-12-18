@@ -11454,6 +11454,12 @@
 "Recent changes are off" = "সাম্প্রতিক পরিবর্তন বন্ধ"
 "Turn on Profiles & backups to undo edits and switch between saved setups." = "সম্পাদনা পূর্বাবস্থায় ফেরাতে আর সংরক্ষিত সেটআপের মধ্যে বদলাতে প্রোফাইল ও ব্যাকআপ চালু করুন।"
 "saving the current settings before the backup: {error}" = "ব্যাকআপের আগে বর্তমান সেটিংস সংরক্ষণ: {error}"
+
+# ── Performance plugin ────────────────────────────────────────
+"Live CPU, memory and frame times for the shell and Studio" = "শেল ও Studio-র লাইভ CPU, মেমরি ও ফ্রেম টাইম"
+"Shows the shell's CPU, memory and video memory live, with Studio's own usage beside it" = "শেলের CPU, মেমরি ও ভিডিও মেমরি লাইভ দেখায়, পাশে Studio-র নিজস্ব ব্যবহার"
+"Graphs frame times and memory from the shell while this page is open" = "এই পৃষ্ঠা খোলা থাকাকালীন শেল থেকে ফ্রেম টাইম ও মেমরির গ্রাফ দেখায়"
+"Sample anything while it's off, or keep you from restarting or quitting the shell" = "বন্ধ থাকাকালীন কিছু নমুনা নেওয়া, বা শেল রিস্টার্ট বা বন্ধ করতে বাধা দেওয়া"
 "Overview card gap" = "ওভারভিউ কার্ডের ফাঁক"
 "Gap between window cards in the classic overview, which MangoWM's hot area also opens (unset keeps MangoWM's value)" = "ক্লাসিক ওভারভিউতে উইন্ডো কার্ডের মধ্যে ফাঁক, যা MangoWM-এর হট এরিয়াও খোলে (খালি রাখলে MangoWM-এর মান)"
 "Overview edge gap" = "ওভারভিউ প্রান্তের ফাঁক"
