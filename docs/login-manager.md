@@ -52,6 +52,26 @@ greeter binary when it's out of date. You can switch back any time with
 Studio → Login & Lock Screens → Login → **Login manager** or `sudo mandara greeter restore
 latest`.
 
+### Updates keep it current
+
+greetd runs Mandara Login's own root-owned copy
+(`/usr/local/lib/mandara/mandara-greeter`), its greetd command and a small
+greetd drop-in, so a new `mandara` alone doesn't reach the login screen.
+Every update brings them along: **Studio → About → Update now** and
+`mandara update apply` both refresh an active, outdated Mandara Login with
+one password prompt, once per version. If you dismiss the prompt, the update
+still installs; Studio → Login & Lock Screens → Login then shows **"The
+login screen runs an older copy of Mandara"** with an **Update login screen**
+button, and the shell offers the same once in a notification. In a
+terminal, `sudo mandara greeter use mandara --apply --refresh-only` does the
+same.
+
+An update's refresh only refreshes: it changes nothing when another login
+screen was chosen in the meantime, never switches login managers, and keeps
+your Niri or Hyprland login compositor settings
+(`/etc/mandara/greeter-niri.kdl`, `/etc/mandara/greeter-hyprland.conf`)
+when they exist.
+
 ## Switch login screens: `greeter list` / `use` / `restore`
 
 ```sh
@@ -117,7 +137,14 @@ Login screen — switch plan
   back if the switch had moved it. It runs only the service commands that
   switch could have written, for its own units. Backups made by older
   releases in `/var/lib/mandara-greeter/backups` still restore when root
-  owns them and nobody else can write them.
+  owns them and nobody else can write them. An update's refresh keeps a
+  backup too, but `restore latest` passes over it and undoes your last
+  switch; restore a refresh by its id. Greetd's console drop-in is tidied
+  last: if that or `systemctl daemon-reload` fails, everything else is
+  already back and the message says what is left.
+* Switches, restores and refreshes take one lock and check that the files
+  they change (and, for a restore, the list of backups) haven't changed
+  since they were planned, so two of them never undo each other.
 * `MANDARA_GREETER_DRY_RUN=1` turns `use` and `restore` (and Studio's
   switch) into plan-only runs.
 
@@ -713,8 +740,9 @@ only read system folders; the demo also reads
 shuffled) with crossfades; a single clip loops seamlessly.
 
 **Format:** AV1 video in WebM / MKV (`.webm`, `.mkv`) or IVF (`.ivf`), 8- or
-10-bit 4:2:0. Audio is ignored (strip it). H.264/HEVC/VP9 are not supported —
-convert them:
+10-bit 4:2:0. Audio is ignored (strip it). H.264/HEVC/VP9 are not supported
+here — the desktop wallpaper converts those for you, but the greeter reads
+these folders as they are, so convert them first:
 
 ```sh
 ffmpeg -i in.mp4 -c:v libsvtav1 -crf 35 -preset 6 -an out.webm
@@ -805,8 +833,9 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
 * **Slow rendering on older graphics hardware** — the login screen can use
   OpenGL without shader storage buffers or compute support. Update Mandara
   through **Studio → About → Update now**, then refresh its separate installed
-  login-screen copy with `sudo mandara greeter use mandara --apply`. Review
-  the printed plan first with `mandara greeter use mandara --dry-run`.
+  login-screen copy with
+  `sudo mandara greeter use mandara --apply --refresh-only`. Review the
+  printed plan first with `mandara greeter use mandara --refresh-only --dry-run`.
   This preserves the current session; the new copy runs at the next login.
   To inspect a
   preview without changing the login screen, run
@@ -817,15 +846,45 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
 * **Black screen / greetd falls back to a text prompt** — check
   `journalctl -u greetd -b`. Make sure `cage` is installed and that
   `/usr/local/lib/mandara/mandara-greeter greeter` exists and is executable.
-* **A TTY/terminal flashes around login, restart or shutdown** — Mandara
-  wraps the login compositor and every Wayland and X11 session with
-  `mandara greeter handoff`, which keeps the login VT in graphics mode until
-  the display takes over. Power actions blank the console before logind
-  switches it back to text. Update Mandara and refresh the installed greeter
-  with `sudo mandara greeter use mandara --apply` so the new handoff is on the
-  path greetd runs. Other login managers and display managers start their own
-  sessions outside this handoff, and kernel shutdown messages after logind
-  are outside the shell's control.
+* **A TTY/terminal flashes around login, sign-out, restart or shutdown** —
+  Mandara keeps the login VT empty, without a cursor and in the login
+  screen's own colour (the solid background colour when
+  `[background] mode = "solid"`, otherwise the chosen look's base colour,
+  read from `/etc/mandara/greeter.toml`) at every step:
+  * greetd's drop-in `/etc/systemd/system/greetd.service.d/50-mandara-console.conf`
+    runs `mandara-greeter greeter prepare-console` before greetd starts, so
+    boot messages are gone before the login compositor comes up;
+  * `mandara greeter handoff` wraps the login compositor (cage, Niri or
+    Hyprland) and every Wayland and X11 session, and paints the console
+    again before the compositor takes the display;
+  * after a successful sign-in the login screen fades to that colour before
+    it hands over (a plain text session gets the normal console back);
+  * signing out, restarting and shutting down fade every screen to that
+    colour and blank the console before the compositor or logind ends the
+    session, on every compositor.
+
+  The drop-in is removed when you switch to another login screen or
+  uninstall Mandara Login. If the flash is still there, the login screen
+  runs an older copy: use **Update login screen** in Studio → Login & Lock
+  Screens → Login (or `sudo mandara greeter use mandara --apply
+  --refresh-only`). Other
+  login managers start their sessions outside this handoff. Kernel messages
+  during boot and after shutdown are the kernel's own; if you want them
+  quieter too, adding `loglevel=3 vt.global_cursor_default=0` to your kernel
+  command line hides most of them and the boot cursor. Mandara never changes
+  kernel parameters or your boot loader for you.
+* **Where did the session's output go?** — the login compositor and your
+  session write to the journal, not the console: `journalctl -b -t
+  mandara-greeter` shows the login screen's compositor, `journalctl -b -t
+  mandara-session` your session's own output, at informational level like
+  a service's output (a line starting with `<3>` and the like keeps its own
+  level). The shell itself logs as `mandara`, each message once. Opening
+  the journal stream at sign-in is limited to a quarter of a second: if the
+  journal doesn't take it in time, the output goes to `/dev/null` instead.
+  Once the stream is open it behaves like any service's output, so a
+  journal that stops reading later can make a program writing a lot of
+  output wait for it (check `systemctl status systemd-journald` if a
+  session hangs that way).
 * **"Calling import-environment without a list of variable names is
   deprecated" at login** — Niri's `niri-session` wrapper still uses the bare
   `systemctl --user import-environment` call. When Mandara Login starts a Niri
@@ -834,7 +893,7 @@ under the field, follow-up prompts (OTP codes, "new password") reuse it.
   `dbus-update-activation-environment --systemd --all` instead; it works under
   `/bin/sh` as well as bash. The packaged wrapper is never edited, so Niri
   updates cannot bring the warning back. Refresh the installed greeter with `sudo mandara
-  greeter use mandara --apply` to get the new handoff. Sessions started by
+  greeter use mandara --apply --refresh-only` to get the new handoff. Sessions started by
   other login managers are outside this handoff.
 * **"GREETD_SOCK is not set"** — `mandara greeter` without `--demo` only runs
   under greetd.

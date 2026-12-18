@@ -40,7 +40,7 @@ impl<R: Read + Seek> IvfDemuxer<R> {
             return Err(invalid("not an IVF file"));
         }
         if &h[8..12] != b"AV01" {
-            return Err(invalid("unsupported IVF codec (only AV1 is supported)"));
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported IVF codec (only AV1 is supported)"));
         }
         let u16_at = |i: usize| u16::from_le_bytes([h[i], h[i + 1]]);
         let u32_at = |i: usize| u32::from_le_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]);

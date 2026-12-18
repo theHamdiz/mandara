@@ -35,6 +35,57 @@ Compositor borders use **Studio → Compositor → Integration → Sync border
 colors**, where the backend supports it. They use Mandara's validated generated
 drop-in, keeping your own compositor settings intact.
 
+## Desktop colors for every app
+
+Apps that draw their own controls, such as [skwir](https://github.com/skwir-org/skwir),
+can wear Mandara's palette without a theme file of their own. While the shell
+runs, it writes `$XDG_RUNTIME_DIR/desktop-colors.toml` (normally
+`/run/user/<uid>/desktop-colors.toml`) in the open
+[desktop-colors format](https://github.com/skwir-org/skwir/blob/main/docs/desktop-colors.md),
+version 1. This is on by default: **Studio → Templates → Mandara apps →
+Desktop colors**, `theme.desktop_colors` in the config, or
+`mandara msg theme desktop-colors on|off|toggle`.
+
+- **What it holds.** `version = 1`, `name = "Mandara"` and one table for the
+  look in use, `[dark]` or `[light]`: `background`, `chrome`, `sidebar`,
+  `text`, `text_muted`, `border`, `accent`, `accent_text`, `error`, `warning`,
+  `success`, and `terminal`, the 16 ANSI colors Mandara's terminal themes use.
+  Colors are opaque `#rrggbb`. `selection` is left out, so apps derive it from
+  the accent.
+- **Readable text.** Text on `background` and `accent_text` on `accent`
+  reach 4.5:1. Every built-in theme already does, in both looks; with your
+  own theme, wallpaper colors or the tuning sliders, Mandara moves the text's
+  lightness as little as needed in this file only.
+- **When it changes.** The shell writes the file when it starts, once its
+  theme is ready (a wallpaper's colors are read first, and until then a file
+  from the last session stays as it is), and again when its palette settles
+  after a change: a theme, light or dark, the
+  wallpaper's colors, the tuning sliders. It writes the whole file to a
+  temporary file in the same folder and renames it into place, so apps never
+  read half of it. Each time the shell starts it writes the file afresh,
+  and after that it writes nothing while the colors are unchanged. While
+  Mandara runs, a write or removal that fails (a full disk) is tried again
+  for about a minute, then with the next change. Once it stops, retries
+  end: on quit a failed removal is tried once more after a moment, and
+  `mandara` makes one last attempt after its shell has stopped. The file belongs to the desktop, as
+  the format says, so Mandara replaces one another desktop left in the
+  same session; it only ever removes its own. Light
+  or dark stays in step with the desktop's color-scheme preference through
+  **Themes → Match the desktop**.
+- **When it goes.** Switching it off removes the file, and apps go back to
+  their own colors. So does stopping Mandara: `mandara msg quit`, logging
+  out or `systemctl --user stop mandara.service`, since `mandara` tidies up after the shell
+  it runs (a second `mandara`, refused while one already runs, leaves the
+  running shell's file alone). A `mandara run` you started yourself and
+  then killed leaves the file until the runtime folder is cleared at
+  logout. So does stopping Mandara with a signal before you have logged in
+  again after updating to this version, since the `mandara` that was
+  already running predates the tidy-up. With `XDG_RUNTIME_DIR` unset, nothing is written. Only the shell writes the file; Mandara removes
+  only a file that still starts with its own `version` and `name` lines, and
+  leaves a symbolic link or anything but a plain file at that path alone.
+  When `mandara` tidies up, it removes only the file its shell left: one
+  written after the shell stopped, by Mandara or by another desktop, stays.
+
 ## GTK apps, including Celluloid and Rufin
 
 The **GTK** switch covers Celluloid and Rufin. In Rufin, choose **System** for

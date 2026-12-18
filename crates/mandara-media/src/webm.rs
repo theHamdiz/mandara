@@ -76,6 +76,11 @@ fn invalid(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
 
+/// A readable file the decoder can't play: it plays once converted to AV1.
+fn unsupported(msg: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::Unsupported, msg.into())
+}
+
 fn be_uint(b: &[u8]) -> u64 {
     b.iter().take(8).fold(0u64, |acc, x| (acc << 8) | *x as u64)
 }
@@ -139,10 +144,10 @@ impl<R: Read + Seek> WebmDemuxer<R> {
             .cloned()
             .ok_or_else(|| {
                 let codecs: Vec<&str> = d.tracks.iter().filter(|t| t.kind == 1).map(|t| t.codec.as_str()).collect();
-                invalid(if codecs.is_empty() { "no video track".to_string() } else { format!("unsupported video codec {} (only AV1 is supported)", codecs.join(", ")) })
+                if codecs.is_empty() { invalid("no video track") } else { unsupported(format!("unsupported video codec {} (only AV1 is supported)", codecs.join(", "))) }
             })?;
         if video.encoded {
-            return Err(invalid("compressed Matroska tracks are not supported"));
+            return Err(unsupported("compressed Matroska tracks are not supported"));
         }
         d.video = Some(video);
         d.rewind()?;
@@ -401,6 +406,36 @@ mod tests {
         assert_eq!(lace(&[2, 1, 2, 9, 8, 8, 7], 1).unwrap(), vec![vec![9], vec![8, 8], vec![7]]);
         // EBML: first size 1, second 1 + (0xBF - 63) = 1 + 0 = 1.
         assert_eq!(lace(&[2, 0x81, 0xBF, 5, 6, 7, 7], 3).unwrap(), vec![vec![5], vec![6], vec![7, 7]]);
+    }
+
+    /// An element with a one-byte size (bodies here are short).
+    fn el(id: &[u8], body: &[u8]) -> Vec<u8> {
+        let mut v = id.to_vec();
+        v.push(0x80 | u8::try_from(body.len()).unwrap());
+        v.extend_from_slice(body);
+        v
+    }
+
+    /// A WebM header with one video track of `codec`, then an empty cluster.
+    fn with_codec(codec: &str) -> Vec<u8> {
+        let entry = [el(&[0xD7], &[1]), el(&[0x83], &[1]), el(&[0x86], codec.as_bytes())].concat();
+        let tracks = el(&[0x16, 0x54, 0xAE, 0x6B], &el(&[0xAE], &entry));
+        let mut file = el(&[0x1A, 0x45, 0xDF, 0xA3], &el(&[0x42, 0x82], b"webm"));
+        // Segment of unknown size (a live stream's), then the tracks.
+        file.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+        file.extend(tracks);
+        file.extend(el(&[0x1F, 0x43, 0xB6, 0x75], &el(&[0xE7], &[0])));
+        file
+    }
+
+    #[test]
+    fn other_codecs_are_unsupported_not_damaged() {
+        for codec in ["V_VP9", "V_VP8", "V_MPEG4/ISO/AVC"] {
+            let Err(e) = WebmDemuxer::new(std::io::Cursor::new(with_codec(codec))) else { panic!("{codec} opened") };
+            assert_eq!(e.kind(), io::ErrorKind::Unsupported, "{codec}: {e}");
+            assert!(e.to_string().contains(codec), "{e}");
+        }
+        assert!(WebmDemuxer::new(std::io::Cursor::new(with_codec("V_AV1"))).is_ok());
     }
 
     #[test]

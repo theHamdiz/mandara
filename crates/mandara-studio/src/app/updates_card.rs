@@ -1,7 +1,8 @@
 //! Studio → About → "Mandara updates": the shell's update card. Binary
 //! patches are the main update method (a few MB instead of the whole
 //! release); the full download is the automatic fallback. Logic in
-//! `mandara_services::self_update`; plugin updates in [`super::plugin_updates`].
+//! `mandara_services::self_update`; plugin updates in [`super::plugin_updates`],
+//! skwir (Mandara's Files app) in [`super::skwir_row`].
 
 use mandara_ui::bidi::Bidi as _;
 use std::sync::{Arc, Mutex};
@@ -11,8 +12,8 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px};
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui;
-use mandara_i18n::{t, tf};
-use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Install, Method, Progress, UpdateInfo, install, plugins};
+use mandara_i18n::{t, tf, tr};
+use mandara_services::self_update::{self as su, ApplyOptions, ApplyReport, Install, Method, Progress, UpdateInfo, companions, install, plugins, skwir};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
 
@@ -38,6 +39,8 @@ pub(super) struct Job {
     pub(super) total: u64,
     /// The new binary is in place (only the language packs remain).
     pub(super) installed: bool,
+    /// How bringing Mandara Login to the new version went.
+    pub(super) login: Option<mandara_greeter::refresh::Outcome>,
     pub(super) result: Option<Result<ApplyReport, String>>,
 }
 
@@ -56,11 +59,16 @@ pub struct Updates {
     error: Option<String>,
     job: Option<JobHandle>,
     outcome: Option<Result<ApplyReport, String>>,
+    /// The update installed but the login screen still runs the older copy
+    /// (the password prompt was refused, or there is no admin helper): why.
+    login_failed: Option<String>,
     pub(super) plugins: Vec<plugins::PluginUpdate>,
     pub(super) plugin_jobs: std::collections::HashMap<String, JobHandle>,
     pub(super) plugin_message: Option<(bool, String)>,
     plugin_apply_revision: u64,
     failed_during_check: Vec<String>,
+    /// skwir, Mandara's Files app ([`super::skwir_row`]).
+    pub(super) skwir: super::skwir_row::SkwirCard,
     /// About → What's new: the release shown open (the running one first).
     pub(super) whats_new: Option<String>,
     /// About → What's new: the newest releases, parsed on About's first
@@ -118,6 +126,36 @@ pub(super) fn describe(r: &ApplyReport) -> String {
     s
 }
 
+/// What the user should know about an update that went in (translated):
+/// that it isn't complete when the new version isn't surely on disk yet,
+/// then each companion that didn't follow it ([`companion_failures`]).
+/// The CLI prints the same.
+pub(super) fn update_warnings(r: &ApplyReport) -> Vec<String> {
+    r.incomplete.iter().cloned().chain(companion_failures(r)).collect()
+}
+
+/// One line per companion this update couldn't update, or that a feature
+/// in use needed and couldn't be added, with how to repair it on its own
+/// Studio page or with the command that installs it beside the shell that
+/// was updated (what is there now isn't claimed: another update may have
+/// changed it meanwhile), or that is in place but isn't surely on disk yet
+/// (translated). The shell update itself stands; the CLI prints the same.
+pub(super) fn companion_failures(r: &ApplyReport) -> Vec<String> {
+    r.companions
+        .iter()
+        .filter_map(|c| {
+            let Some(error) = c.error.as_deref() else { return c.incomplete.clone() };
+            let page = companions::find(c.id).map_or(c.title, companions::studio_page);
+            let args: &[(&str, &dyn std::fmt::Display)] = &[("title", &tr(c.title)), ("error", &error), ("page", &tr(page)), ("command", &c.command)];
+            Some(if c.added {
+                tf("The {title} couldn't be added with this update ({error}). Reopen Studio and install it in Studio → {page}, or run `{command}`.", args)
+            } else {
+                tf("This update couldn't update the {title} ({error}). Reopen Studio and install it again in Studio → {page}, or run `{command}`.", args)
+            })
+        })
+        .collect()
+}
+
 /// A thin progress bar, in the progress design picked under Themes →
 /// Components.
 pub(super) fn progress_bar(done: u64, total: u64, p: &MandaraPalette) -> AnyElement {
@@ -162,23 +200,31 @@ pub(super) fn watch_job(job: JobHandle, cx: &mut Context<StudioView>, done: impl
     .detach();
 }
 
+/// The update's worker: `install` the new binary; only when that worked,
+/// the new version's language `packs`, then Mandara Login's own root-owned
+/// copy (`login`, the same refresh as `mandara update apply`: one password
+/// prompt when Mandara Login is the login screen and runs older code).
+fn install_then_follow(install: impl FnOnce() -> Result<ApplyReport, String>, packs: impl FnOnce(), login: impl FnOnce() -> mandara_greeter::refresh::Outcome) -> (Result<ApplyReport, String>, Option<mandara_greeter::refresh::Outcome>) {
+    let result = install();
+    if result.is_err() {
+        return (result, None);
+    }
+    packs();
+    (result, Some(login()))
+}
+
 /// The login screen's language, when Mandara Login is set up.
 pub(super) fn greeter_language() -> Option<mandara_i18n::Lang> {
     mandara_greeter::config::GreeterConfig::load_from(std::path::Path::new(mandara_greeter::config::SYSTEM_CONFIG)).map(|c| c.lang())
 }
 
 /// Restarts the running shell when it runs the binary just replaced.
-fn restart_shell_if_running(exe: &std::path::Path, cx: &App) {
+fn restart_shell_if_running(exe: &std::path::Path, cx: &mut App) {
     if !install::running_from(exe) {
         return;
     }
-    if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
-        std::thread::spawn(move || {
-            if let Err(err) = (ipc.0)(vec!["restart".into()]) {
-                tracing::warn!("update: restarting the shell failed: {err}");
-            }
-        });
-    }
+    // The new shell reads what the old one couldn't from the saved file.
+    super::shell_declined::restart_shell(cx);
 }
 
 impl StudioView {
@@ -225,9 +271,16 @@ impl StudioView {
         let cfg = mandara_ui::state::config(cx).read(cx).snapshot().updates.clone();
         let interval = cfg.interval();
         let with_plugins = cfg.plugins;
-        let task = cx.background_executor().spawn(async move { (su::check(force, interval), if with_plugins { Some(plugins::check_all(force, interval)) } else { None }) });
+        let with_skwir = mandara_ui::state::config(cx).read(cx).get().apps.skwir;
+        let task = cx.background_executor().spawn(async move {
+            let shell = su::check(force, interval);
+            let plugins = if with_plugins { Some(plugins::check_all(force, interval)) } else { None };
+            // Switched off, packaged or left to another copy: no request.
+            let skwir = skwir::check(&skwir::status(with_skwir), force, interval);
+            (shell, plugins, skwir)
+        });
         cx.spawn(async move |this, cx| {
-            let (shell, plugin_result) = task.await;
+            let (shell, plugin_result, skwir_result) = task.await;
             let _ = this.update(cx, |view, cx| {
                 view.updates.checking = false;
                 match shell {
@@ -241,6 +294,7 @@ impl StudioView {
                     None => {}
                 }
                 view.updates.failed_during_check = Vec::new();
+                view.updates.skwir.checked(skwir_result);
                 cx.notify();
             });
         })
@@ -272,27 +326,43 @@ impl StudioView {
         // in use download before the restart (a failure only means it
         // downloads them when it starts).
         let languages = su::langpacks::languages_in_use(mandara_ui::state::config(cx).read(cx).get(), greeter_language());
+        // A companion a feature in use needs comes with the update when it
+        // is missing (an update from a version that had it built in).
+        let wanted = companions::wanted_by(mandara_ui::state::config(cx).read(cx).get());
         std::thread::spawn(move || {
             let progress = reporter(worker.clone());
-            let result = su::apply(&info, &target, ApplyOptions { full_only, dry_run: false }, &progress);
-            if result.is_ok() {
-                // The binary is in: the card stays full while the packs
-                // (a few hundred KB) come down, saying what it does.
-                let packs_progress = |p: Progress| {
-                    if let Progress::Step(s) = p {
-                        let mut j = lock(&worker);
-                        (j.step, j.done, j.total, j.installed) = (s, 0, 0, true);
+            let (result, login) = install_then_follow(
+                || su::apply(&info, &target, ApplyOptions { full_only, dry_run: false, wanted }, &progress),
+                || {
+                    // The binary is in: the card stays full while the packs
+                    // (a few hundred KB) come down, saying what it does.
+                    let packs_progress = |p: Progress| {
+                        if let Progress::Step(s) = p {
+                            let mut j = lock(&worker);
+                            (j.step, j.done, j.total, j.installed) = (s, 0, 0, true);
+                        }
+                    };
+                    let packs = su::langpacks::prepare_update(&info.latest, &languages, &packs_progress);
+                    for (lang, e) in &packs.failed {
+                        tracing::warn!("update: {} language pack for {}: {e}", lang.code(), info.latest);
                     }
-                };
-                let packs = su::langpacks::prepare_update(&info.latest, &languages, &packs_progress);
-                for (lang, e) in &packs.failed {
-                    tracing::warn!("update: {} language pack for {}: {e}", lang.code(), info.latest);
-                }
-            }
-            lock(&worker).result = Some(result);
+                },
+                || {
+                    lock(&worker).step = t("Updating the login screen…").to_string();
+                    mandara_greeter::refresh::refresh(&target, &info.latest, false)
+                },
+            );
+            let mut j = lock(&worker);
+            j.login = login;
+            j.result = Some(result);
         });
+        let login_job = job.clone();
         watch_job(job, cx, move |view, result, cx| {
             view.updates.job = None;
+            view.updates.login_failed = match lock(&login_job).login.take() {
+                Some(mandara_greeter::refresh::Outcome::Failed(why)) => Some(why),
+                _ => None,
+            };
             if result.is_ok() {
                 // The card shows its success first, then the shell restarts.
                 cx.spawn(async move |_, cx| {
@@ -426,10 +496,14 @@ impl StudioView {
             let j = lock(j);
             (j.total > 0 && !j.installed).then(|| div().text_size(px(TEXT_12_5_PX)).font_weight(FontWeight::MEDIUM).font_features(mandara_ui::fonts::tabular_nums()).child(format!("{} / {}", su::human_size(j.done), su::human_size(j.total))))
         });
+        // The shell's result, then whether it isn't complete and each
+        // companion that didn't follow it.
         let outcome = u.outcome.as_ref().map(|r| match r {
-            Ok(report) => super::form::note(&describe(report), false, p),
+            Ok(report) => div().row().flex_col().gap(px(SPACE_8_PX)).child(super::form::note(&describe(report), false, p)).children(update_warnings(report).iter().map(|f| super::form::note(f, true, p))).into_any_element(),
             Err(e) => super::form::note(e, true, p),
         });
+        // Where to finish it: the Login page offers the same refresh again.
+        let login_note = u.login_failed.as_ref().filter(|_| installed).map(|why| super::form::note(&format!("{} ({why}). {}", t("The login screen runs an older copy of Mandara"), t("Update it from Login & Lock Screens → Login.")), true, p));
         let error = u.error.as_ref().map(|e| super::form::note(e, true, p));
         let blocked_note = blocked.map(|why| {
             div()
@@ -452,6 +526,7 @@ impl StudioView {
             .child(mandara_ui::bidi::paragraph(t("Updates install as small binary patches against the version you have, checked byte for byte. If a patch can't be used, Mandara falls back to the full download automatically. Mandara's own plugins are built in and update with the shell.")));
 
         let plugin_banner = self.plugin_updates_banner(p, cx);
+        let skwir_banner = self.skwir_banner(cfg.apps.skwir, p, cx);
         let settings = self.rows_plain(registry::in_section(Section::About), self.page.column_w - 2.0 * SPACE_20_PX, cfg, p, cx);
 
         div()
@@ -473,11 +548,13 @@ impl StudioView {
                     .children(incoming)
                     .children(progress)
                     .children(outcome)
+                    .children(login_note)
                     .children(error)
                     .children(blocked_note)
                     .child(actions)
                     .child(method)
                     .children(plugin_banner)
+                    .children(skwir_banner)
                     .child(settings),
             )
             .into_any_element()
@@ -492,6 +569,46 @@ pub(super) fn id_for(prefix: &str, id: &str) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn report() -> ApplyReport {
+        ApplyReport { version: "0.53.2".into(), method: Method::Delta, downloaded: 1, full_size: 2, fallback: None, dry_run: false, companions: Vec::new(), incomplete: None }
+    }
+
+    /// Studio's Update now keeps the login screen current, like the CLI,
+    /// and only once the new binary is in.
+    #[test]
+    fn an_installed_update_refreshes_the_login_screen() {
+        use mandara_greeter::refresh::Outcome;
+        let steps = std::cell::RefCell::new(Vec::new());
+        let (result, login) = install_then_follow(
+            || {
+                steps.borrow_mut().push("install");
+                Ok(report())
+            },
+            || steps.borrow_mut().push("packs"),
+            || {
+                steps.borrow_mut().push("login");
+                Outcome::Failed("Request dismissed".into())
+            },
+        );
+        assert!(result.is_ok());
+        assert_eq!(login, Some(Outcome::Failed("Request dismissed".into())));
+        assert_eq!(steps.take(), ["install", "packs", "login"]);
+        let (result, login) = install_then_follow(
+            || {
+                steps.borrow_mut().push("install");
+                Err("no space left".into())
+            },
+            || steps.borrow_mut().push("packs"),
+            || {
+                steps.borrow_mut().push("login");
+                Outcome::Refreshed
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(login, None);
+        assert_eq!(steps.take(), ["install"]);
+    }
 
     #[test]
     fn a_successful_retry_replaces_offers_and_clears_the_previous_error() {
@@ -517,5 +634,34 @@ mod tests {
         updates.plugins_checked(["picker", "other"].map(|id| plugins::PluginUpdate { id: id.into(), ..Default::default() }).into(), started);
         assert_eq!(updates.plugins.iter().map(|plugin| plugin.id.as_str()).collect::<Vec<_>>(), ["other"]);
         assert_eq!(updates.plugin_message, Some((false, "download unavailable".into())));
+    }
+
+    #[test]
+    fn companion_failures_are_shown_apart_from_the_shell_update() {
+        use mandara_services::self_update::companions::{AGENT, BOOT_LOOK, CompanionUpdate, WALLGEN};
+        let shell = std::path::Path::new("/opt/my demo/bin/mandara");
+        let update = |c: &companions::Companion, added: bool| CompanionUpdate { id: c.id, title: c.title, added, error: None, incomplete: None, command: mandara_version::companions::install_command(shell, c.id) };
+        let mut report = ApplyReport { method: Method::Full, version: "0.54.0".into(), downloaded: 1, full_size: 1, fallback: None, dry_run: false, companions: vec![update(&AGENT, false), update(&WALLGEN, false), update(&BOOT_LOOK, true)], incomplete: None };
+        assert!(companion_failures(&report).is_empty());
+        // In place but not surely on disk: said as it is.
+        report.companions[0].incomplete = Some("the agent is in place, but not saved".into());
+        assert_eq!(companion_failures(&report), ["the agent is in place, but not saved"]);
+        report.companions[0].incomplete = None;
+        for c in &mut report.companions {
+            c.error = Some("network error".into());
+        }
+        let lines = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || companion_failures(&report));
+        // Each one sends you to its own page, with the command for the
+        // shell that was updated; nothing claimed about what is installed
+        // now.
+        assert!(matches!(lines.as_slice(), [agent, wallgen, boot]
+            if agent.contains("AI Shell Agent") && agent.contains("Studio → AI Shell Agent") && agent.contains("network error") && agent.contains("`'/opt/my demo/bin/mandara' companion install agent`") && !agent.contains("previous version")
+            && wallgen.contains("Studio → Wallpaper → Generator") && wallgen.contains("`'/opt/my demo/bin/mandara' companion install wallgen`") && !wallgen.contains("AI Shell Agent")
+            && boot.contains("couldn't be added") && boot.contains("Studio → Themes → Boot") && boot.contains("`'/opt/my demo/bin/mandara' companion install boot-look`")), "{lines:?}");
+        assert!(mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || describe(&report)).starts_with("Updated to 0.54.0"));
+        // An update not surely on disk says so first, then the companions.
+        report.incomplete = Some("the update isn't complete".into());
+        let warnings = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || update_warnings(&report));
+        assert!(matches!(warnings.as_slice(), [first, rest @ ..] if first.contains("isn't complete") && rest.len() == 3 && rest.iter().all(|l| l.contains("network error"))), "{warnings:?}");
     }
 }

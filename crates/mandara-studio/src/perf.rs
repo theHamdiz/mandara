@@ -36,6 +36,22 @@ const STAT_THREADS: usize = 17;
 pub struct ShellLink(pub Arc<dyn Fn() -> Option<u32> + Send + Sync>);
 impl Global for ShellLink {}
 
+/// The running shell's `info` reply (over IPC), or `None` when no shell
+/// answers; installed by the app. Called off the UI thread.
+#[derive(Clone)]
+pub struct ShellInfo(pub Arc<dyn Fn() -> Option<serde_json::Value> + Send + Sync>);
+impl Global for ShellInfo {}
+
+/// Which shell process answered `info`: its `instance`, new on every start
+/// (also a restart in place, which keeps the pid), or, from a shell older
+/// than that field, its pid.
+pub(crate) fn shell_identity(info: &serde_json::Value) -> Option<String> {
+    match info.get("instance").and_then(serde_json::Value::as_str) {
+        Some(instance) => Some(format!("instance {instance}")),
+        None => info.get("pid").and_then(serde_json::Value::as_u64).map(|pid| format!("pid {pid}")),
+    }
+}
+
 /// Runs a shell command over IPC (`["restart"]`, `["quit"]`); installed by
 /// the app. Called off the UI thread.
 #[derive(Clone)]

@@ -3279,7 +3279,7 @@ mod tests {
             let first = renderer.core.atlas.get_or_insert_with(key(1), &mut || Ok(Some((device_size(2, 2), Cow::Borrowed(&bytes)))))?.unwrap();
             for pixel in bytes.as_chunks_mut::<4>().0 { *pixel = [255, 0, 0, 255]; }
             let bounds = solid_quad(0.0, 0.0, 8.0, 8.0, gpui::red()).bounds;
-            let sprite = |tile| PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(bounds), corner_radii: Corners::default() };
+            let sprite = |tile| PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(bounds), corner_radii: Corners::default(), transformation: gpui::TransformationMatrix::unit(), clip_planes: Default::default() };
             let mut scene = Scene::default();
             scene.insert_primitive(sprite(first));
             scene.finish();
@@ -3710,13 +3710,223 @@ mod tests {
         let bounds = solid_quad(0.0, 0.0, 64.0, 32.0, gpui::red()).bounds;
         let clip = solid_quad(24.0, 8.0, 24.0, 16.0, gpui::red()).bounds;
         let mut scene = Scene::default();
-        scene.insert_primitive(PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(clip), corner_radii: Corners::default() });
+        scene.insert_primitive(PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(clip), corner_radii: Corners::default(), transformation: gpui::TransformationMatrix::unit(), clip_planes: Default::default() });
         scene.finish();
         let image = renderer.render_scene_to_image(&scene, device_size(64, 32))?;
         assert_pixel(&image, 26, 12, RED);
         assert_pixel(&image, 44, 20, BLUE);
         for (x, y) in [(2, 2), (23, 12), (48, 12), (30, 7), (30, 24), (60, 30)] {
             assert_pixel(&image, x, y, BLACK);
+        }
+        Ok(())
+    }
+
+    /// Mandara patch 22 (with `gpui` patch 16): a glyph turned out of its
+    /// line's upright layer is drawn turned, where the mask lets it show
+    /// although its upright box is mostly outside the mask, and a quad
+    /// painted after the line over the turned glyph's end is drawn over it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn turned_glyphs_are_drawn_and_ordered_where_they_turn() -> anyhow::Result<()> {
+        use gpui::{AtlasKey, FontId, GlyphId, PlatformAtlas, Radians, RenderGlyphParams, ScaledPixels, TransformationMatrix, px};
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        // A solid 40 × 8 glyph (coverage only).
+        let params = RenderGlyphParams { font_id: FontId(7), glyph_id: GlyphId(3), font_size: px(16.0), subpixel_variant: Default::default(), scale_factor: 1.0, is_emoji: false, subpixel_rendering: false, dilation: 0 };
+        let coverage = [255u8].repeat(40 * 8);
+        let tile = renderer.core.atlas.get_or_insert_with(AtlasKey::Glyph(params), &mut || Ok(Some((device_size(40, 8), std::borrow::Cow::Borrowed(&coverage)))))?.unwrap();
+        let bounds = |x: f32, y: f32, w: f32, h: f32| solid_quad(x, y, w, h, gpui::black()).bounds;
+        // The text's mask: y 10–32; the upright line (y 28–36) is mostly
+        // outside it, the glyph turned a quarter around (32, 32) runs from
+        // y 12 to 52.
+        let mask = bounds(0.0, 10.0, 64.0, 22.0);
+        let centre = Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) };
+        let turn = TransformationMatrix::unit().translate(centre).rotate(Radians(std::f32::consts::FRAC_PI_2)).translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mut scene = Scene::default();
+        scene.insert_primitive(solid_quad(0.0, 0.0, 64.0, 64.0, gpui::black()));
+        scene.push_layer(bounds(12.0, 28.0, 40.0, 4.0));
+        scene.insert_primitive(MonochromeSprite { order: 0, pad: 0, tile, bounds: bounds(12.0, 28.0, 40.0, 8.0), content_mask: ContentMask::rect(mask), color: gpui::red(), transformation: turn });
+        scene.pop_layer();
+        scene.insert_primitive(solid_quad(30.0, 14.0, 4.0, 4.0, gpui::blue()));
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        assert_pixel(&image, 32, 16, BLUE);
+        for (x, y) in [(32, 22), (32, 30)] {
+            assert_pixel(&image, x, y, RED);
+        }
+        // Not where it stood upright, and not past the mask.
+        for (x, y) in [(16, 30), (48, 30), (32, 44), (32, 6)] {
+            assert_pixel(&image, x, y, BLACK);
+        }
+        Ok(())
+    }
+
+    /// Mandara patch 22 (with `gpui` patch 16's ordering): a layer and an
+    /// image painted before it share an order when their bounds don't meet.
+    /// A glyph turned out of the layer onto the image is drawn over it, and
+    /// an image the layer paints after the glyph is drawn over the glyph.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn turned_glyphs_go_over_earlier_images_sharing_their_order() -> anyhow::Result<()> {
+        use gpui::{AtlasKey, FontId, GlyphId, ImageId, PlatformAtlas, Radians, RenderGlyphParams, RenderImageParams, ScaledPixels, TransformationMatrix, px};
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let params = RenderGlyphParams { font_id: FontId(7), glyph_id: GlyphId(4), font_size: px(16.0), subpixel_variant: Default::default(), scale_factor: 1.0, is_emoji: false, subpixel_rendering: false, dilation: 0 };
+        let coverage = [255u8].repeat(40 * 8);
+        let glyph = renderer.core.atlas.get_or_insert_with(AtlasKey::Glyph(params), &mut || Ok(Some((device_size(40, 8), std::borrow::Cow::Borrowed(&coverage)))))?.unwrap();
+        // Solid red and solid green images (BGRA).
+        let image = |id: usize, bgra: [u8; 4], renderer: &mut WgpuHeadlessRenderer| -> anyhow::Result<gpui::AtlasTile> {
+            let bytes = bgra.repeat(16 * 16);
+            Ok(renderer.core.atlas.get_or_insert_with(AtlasKey::Image(RenderImageParams { image_id: ImageId(id), frame_index: 0 }), &mut || Ok(Some((device_size(16, 16), std::borrow::Cow::Borrowed(&bytes)))))?.unwrap())
+        };
+        let red = image(21, [0, 0, 255, 255], &mut renderer)?;
+        let green = image(22, [0, 255, 0, 255], &mut renderer)?;
+        let bounds = |x: f32, y: f32, w: f32, h: f32| solid_quad(x, y, w, h, gpui::black()).bounds;
+        let screen = bounds(0.0, 0.0, 64.0, 64.0);
+        let picture = |tile, b| PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds: b, content_mask: ContentMask::rect(screen), corner_radii: Corners::default(), transformation: TransformationMatrix::unit(), clip_planes: Default::default() };
+        let line = bounds(12.0, 28.0, 40.0, 8.0);
+        let turn = TransformationMatrix::unit().translate(Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) }).rotate(Radians(std::f32::consts::FRAC_PI_2)).translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mut scene = Scene::default();
+        // The red image (y 4–16) is clear of the line (y 28–36).
+        scene.insert_primitive(picture(red, bounds(24.0, 4.0, 16.0, 12.0)));
+        scene.push_layer(line);
+        // The blue glyph turned a quarter around (32, 32) runs from y 12
+        // to y 52, over the red image.
+        scene.insert_primitive(MonochromeSprite { order: 0, pad: 0, tile: glyph, bounds: line, content_mask: ContentMask::rect(screen), color: gpui::blue(), transformation: turn });
+        // Painted later in the line: a green image over the glyph's lower end.
+        scene.insert_primitive(picture(green, bounds(28.0, 44.0, 8.0, 8.0)));
+        scene.pop_layer();
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        assert_pixel(&image, 32, 14, BLUE);
+        assert_pixel(&image, 26, 8, RED);
+        assert_pixel(&image, 32, 48, [0, 255, 0, 255]);
+        assert_pixel(&image, 32, 30, BLUE);
+        Ok(())
+    }
+
+    /// Mandara patch 22 (with `gpui` patch 16's text cull), through the
+    /// whole pipeline (real shaping, the line painter, the atlas, the GPU):
+    /// in a line 80 px tall the baseline sits ~46 px below its top. Half a
+    /// turn around (60, 40) carries the glyphs into a mask (x 80–128,
+    /// y 0–50) that the turned line top (y 59–80) misses; they are drawn
+    /// there, and nowhere else.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn turned_text_is_drawn_where_its_baseline_turns() -> anyhow::Result<()> {
+        use gpui::{AppContext as _, ContentMask, IntoElement, PlatformTextSystem as _, Radians, Render, SharedString, SpriteGeometry, Styled as _, TextAlign, TextRun, canvas, fill, font, point, px, size};
+        const IBM_PLEX: &[u8] = include_bytes!("../../../assets/fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
+        struct Turned;
+        impl Render for Turned {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                canvas(|_, _, _| {}, |_, _, window, cx| {
+                    let rect = |x: f32, y: f32, w: f32, h: f32| Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) };
+                    window.paint_quad(fill(rect(0.0, 0.0, 128.0, 96.0), gpui::black()));
+                    let line = window.text_system().shape_line(SharedString::new("HH"), px(16.), &[TextRun { len: 2, font: font("IBM Plex Sans"), color: gpui::red(), ..TextRun::default() }], None);
+                    window.with_content_mask(Some(ContentMask::rect(rect(80.0, 0.0, 48.0, 50.0))), |window| {
+                        window.with_sprite_geometry(SpriteGeometry::rotated(Radians(std::f32::consts::PI), point(px(60.0), px(40.0))), |window| line.paint(point(px(20.0), px(0.0)), px(80.), TextAlign::Left, None, window, cx))
+                    })
+                    .unwrap();
+                })
+                .size_full()
+            }
+        }
+        let text_system = crate::CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        text_system.add_fonts(vec![std::borrow::Cow::Borrowed(IBM_PLEX)])?;
+        let mut cx = gpui::HeadlessAppContext::with_platform(std::sync::Arc::new(text_system), std::sync::Arc::new(()), || Ok(Some(Box::new(WgpuHeadlessRenderer::new()?) as Box<dyn PlatformHeadlessRenderer>)));
+        let window = cx.open_window(size(px(128.0), px(96.0)), |_, cx| cx.new(|_| Turned))?;
+        let scale = cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.scale_factor()
+        })?;
+        let image = cx.capture_screenshot(window.into())?;
+        let red = |x: f32, y: f32| {
+            let [r, g, b, _] = image.get_pixel((x * scale) as u32, (y * scale) as u32).0;
+            r > 128 && g < 96 && b < 96
+        };
+        let count = |x0: f32, x1: f32, y0: f32, y1: f32| {
+            let mut n = 0;
+            let mut y = y0;
+            while y < y1 {
+                let mut x = x0;
+                while x < x1 {
+                    n += usize::from(red(x, y));
+                    x += 0.5;
+                }
+                y += 0.5;
+            }
+            n
+        };
+        assert!(count(80.0, 104.0, 28.0, 50.0) > 40, "the turned glyphs are drawn in the mask");
+        assert_eq!(count(0.0, 80.0, 0.0, 96.0), 0, "nothing left of the mask (the upright line)");
+        assert_eq!(count(80.0, 128.0, 50.0, 96.0), 0, "nothing below the mask");
+        Ok(())
+    }
+
+    /// Mandara patch 22: an image cut along two lines (a wedge) keeps only
+    /// the pixels between them, and a turned image is drawn turned, its
+    /// rounded corners measured in its own frame.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn poly_sprites_are_cut_and_turned() -> anyhow::Result<()> {
+        use gpui::{AtlasKey, ClipPlane, ImageId, PlatformAtlas, Radians, RenderImageParams, ScaledPixels, TransformationMatrix};
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        // Solid red (BGRA).
+        let bytes = [0, 0, 255, 255].repeat(16 * 16);
+        let key = AtlasKey::Image(RenderImageParams { image_id: ImageId(11), frame_index: 0 });
+        let tile = renderer.core.atlas.get_or_insert_with(key, &mut || Ok(Some((device_size(16, 16), std::borrow::Cow::Borrowed(&bytes)))))?.unwrap();
+        let sprite = |bounds: Bounds<ScaledPixels>, corner_radii, transformation, clip_planes| PolychromeSprite { order: 0, pad: 0, tile, grayscale: false.into(), opacity: 1.0, bounds, content_mask: ContentMask::rect(solid_quad(0.0, 0.0, 64.0, 64.0, gpui::red()).bounds), corner_radii, transformation, clip_planes };
+
+        // A wedge with its tip at (32, 0) opening downwards, 45° each side.
+        let tip = Point { x: ScaledPixels(32.0), y: ScaledPixels(0.0) };
+        let cuts = [ClipPlane::through(tip, [1.0, 1.0]), ClipPlane::through(tip, [-1.0, 1.0])];
+        let full = solid_quad(0.0, 0.0, 64.0, 64.0, gpui::red()).bounds;
+        let mut scene = Scene::default();
+        scene.insert_primitive(sprite(full, Corners::default(), TransformationMatrix::unit(), cuts));
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        for (x, y) in [(32, 20), (20, 40), (44, 40), (32, 60)] {
+            assert_pixel(&image, x, y, RED);
+        }
+        for (x, y) in [(4, 20), (60, 20), (10, 8), (54, 8)] {
+            assert_pixel(&image, x, y, BLACK);
+        }
+        assert!((cuts[0].distance(Point { x: ScaledPixels(24.0), y: ScaledPixels(8.0) })).abs() < 1e-4, "the line passes through the tip at 45°");
+
+        // A 40 × 8 bar turned a quarter around its centre stands upright.
+        let bar = solid_quad(12.0, 28.0, 40.0, 8.0, gpui::red()).bounds;
+        let centre = Point { x: ScaledPixels(32.0), y: ScaledPixels(32.0) };
+        let turn = TransformationMatrix::unit().translate(centre).rotate(Radians(std::f32::consts::FRAC_PI_2)).translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mut scene = Scene::default();
+        scene.insert_primitive(sprite(bar, Corners::all(ScaledPixels(4.0)), turn, Default::default()));
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        for (x, y) in [(32, 16), (32, 32), (32, 48)] {
+            assert_pixel(&image, x, y, RED);
+        }
+        for (x, y) in [(16, 32), (48, 32), (32, 10), (32, 54)] {
+            assert_pixel(&image, x, y, BLACK);
+        }
+        // The rounded corners turn with it: the bar's far corners are cut.
+        assert!(image.get_pixel(28, 12).0[0] < 128 && image.get_pixel(35, 51).0[0] < 128, "rounded corners in the image's frame");
+
+        // A 32 × 32 square turned 45° around its centre: a diamond whose
+        // edge |dx| + |dy| = 16√2 crosses pixels, which fade across it. The
+        // pixel whose centre is a quarter pixel outside the edge is partly
+        // drawn (it was not drawn at all when the turned quad was rasterised
+        // as is), the one 0.44 px inside nearly fully, the one 0.97 px
+        // outside not at all.
+        let square = solid_quad(16.0, 16.0, 32.0, 32.0, gpui::red()).bounds;
+        let turn = TransformationMatrix::unit().translate(centre).rotate(Radians(std::f32::consts::FRAC_PI_4)).translate(Point { x: ScaledPixels(-32.0), y: ScaledPixels(-32.0) });
+        let mut scene = Scene::default();
+        scene.insert_primitive(sprite(square, Corners::default(), turn, Default::default()));
+        scene.finish();
+        let image = renderer.render_scene_to_image(&scene, device_size(64, 64))?;
+        let red = |x: u32, y: u32| image.get_pixel(x, y).0[0];
+        assert_pixel(&image, 32, 32, RED);
+        for (outside, inside, beyond) in [((43, 43), (43, 42), (44, 43)), ((20, 20), (20, 21), (19, 20)), ((43, 20), (42, 20), (43, 19)), ((20, 43), (21, 43), (20, 44))] {
+            let (soft, solid, none) = (red(outside.0, outside.1), red(inside.0, inside.1), red(beyond.0, beyond.1));
+            assert!((16..=200).contains(&soft), "the edge fades outside it at {outside:?}: {soft}");
+            assert!(solid > soft && solid >= 200, "just inside is nearly solid at {inside:?}: {solid}");
+            assert!(none <= 8, "a pixel further out stays clear at {beyond:?}: {none}");
         }
         Ok(())
     }
@@ -3838,7 +4048,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<Underline>(), 20 * 4);
         assert_eq!(std::mem::size_of::<MonochromeSprite>(), 32 * 4);
         assert_eq!(std::mem::size_of::<SubpixelSprite>(), 32 * 4);
-        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 28 * 4);
+        assert_eq!(std::mem::size_of::<PolychromeSprite>(), 42 * 4);
     }
 
     #[test]

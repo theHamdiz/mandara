@@ -1,4 +1,5 @@
-//! Mandara's procedural wallpaper engine.
+//! Mandara's procedural wallpaper engine, shipped as the `mandara-wallgen`
+//! companion beside the shell (see [`serve`] for its protocol).
 //!
 //! A [`Recipe`] (style, seed, palette, parameters, light or dark) fully
 //! determines a wallpaper. [`render`] turns it into pixels at any size:
@@ -14,8 +15,10 @@
 //!   shell theme; every blend happens in OKLab.
 //! * Scheduling helpers: [`next_due`] and [`prune`].
 //!
-//! The engine has no UI dependency; the wallpaper-generator plugin and
-//! Studio build on it.
+//! The recipes, styles, palettes and file bookkeeping live in
+//! `mandara-wallgen-model`, which the shell links; this engine is linked
+//! only into the companion, which the wallpaper-generator plugin, the
+//! picker and Studio start for every picture.
 
 mod color;
 mod dither;
@@ -23,25 +26,21 @@ mod fmath;
 mod noise;
 mod output;
 mod palette;
-mod params;
-mod recipe;
 mod render;
-mod resolution;
-mod schedule;
-mod style;
+pub mod serve;
 mod styles;
 mod video;
 
 use image::RgbImage;
+use mandara_wallgen_model::output as files;
+use mandara_wallgen_model::{params, recipe, style};
 
-pub use output::{DEFAULT_JPEG_QUALITY, Format, Generated, OutputOptions, encode, encode_resolved, is_generated, prune, recipe_for, sidecar_path};
-pub use palette::{DEFAULT_PALETTE, MAX_STOPS, MIN_STOPS, NamedPalette, PALETTES, PaletteSpec, named_palette, palettes, parse_hex};
-pub use params::{COMMON_PARAMS, ParamSpec};
-pub use recipe::{RECIPE_VERSION, Recipe};
-pub use resolution::{Resolution, MAX_PIXELS};
-pub use schedule::{is_due, next_due};
-pub use style::Style;
-pub use video::{VideoOptions, render_video};
+pub use mandara_wallgen_model::{COMMON_PARAMS, DEFAULT_JPEG_QUALITY, DEFAULT_PALETTE, Format, Generated, MAX_PIXELS, MAX_STOPS, MIN_STOPS, NamedPalette, OutputOptions, PALETTES, PaletteSpec, ParamSpec, RECIPE_VERSION, Recipe, Resolution, Style, VideoOptions, is_due, is_generated, named_palette, next_due, palettes, parse_hex, protocol, prune, recipe_for, sidecar_path};
+pub use output::{encode, encode_resolved};
+pub use video::{render_video, render_video_announced};
+
+/// Identifies this engine in recipe sidecars.
+pub const ENGINE: &str = concat!("mandara-wallgen ", env!("CARGO_PKG_VERSION"));
 
 /// Renders `recipe` at `width × height` (each at least 1).
 pub fn render(recipe: &Recipe, width: u32, height: u32) -> RgbImage {
@@ -64,14 +63,68 @@ pub fn render_frame(recipe: &Recipe, width: u32, height: u32, t: f32) -> RgbImag
 /// Renders `recipe` at `options.resolution` and writes it to
 /// `options.dir` (atomically), with its recipe sidecar.
 pub fn save(recipe: &Recipe, options: &OutputOptions) -> Result<Generated, String> {
+    save_announced(recipe, options, &|_, _| Ok(()))
+}
+
+/// [`save`], calling `announce` with the file's and its sidecar's paths
+/// once both are in place under a name no other file had
+/// ([`files::publish`]).
+pub fn save_announced(recipe: &Recipe, options: &OutputOptions, announce: &dyn Fn(&std::path::Path, &std::path::Path) -> Result<(), String>) -> Result<Generated, String> {
+    use std::io::Write as _;
     let (width, height) = options.resolution.size();
     let img = render(recipe, width, height);
     // `Lossless` resolves to WebP or PNG here, and names the file by it.
     let (bytes, format) = encode_resolved(&img, options.format)?;
     drop(img);
-    let stem = options.name.clone().unwrap_or_else(|| output::default_stem(recipe, width, height));
-    let path = output::unique_path(&options.dir, &stem, format.extension());
-    output::write_atomic(&path, &bytes).map_err(|e| output::io_error(&path, &e))?;
-    let recipe_path = output::write_sidecar(&path, recipe, width, height, "image")?;
+    let stem = options.name.clone().unwrap_or_else(|| files::default_stem(recipe, width, height));
+    std::fs::create_dir_all(&options.dir).map_err(|e| files::io_error(&files::first_path(&options.dir, &stem, format.extension()), &e))?;
+    let tmp = files::staging_path(&options.dir, &stem, format.extension());
+    let written = std::fs::File::create(&tmp).and_then(|mut f| {
+        f.write_all(&bytes)?;
+        f.sync_all()
+    });
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(files::io_error(&tmp, &e));
+    }
+    let (path, recipe_path) = files::publish(&tmp, &options.dir, &stem, format.extension(), recipe, (width, height), "image", ENGINE, announce)?;
     Ok(Generated { path, recipe_path, width, height, bytes: bytes.len() as u64 })
+}
+
+/// The help, and the message for a call it doesn't understand, in your
+/// language (`LANG`); command names and flags stay as they are typed.
+pub fn usage() -> String {
+    use mandara_i18n::{t, tf};
+    let b = mandara_version::companions::WALLGEN.binary;
+    let rows = [
+        (format!("{b} --companion-info"), t("print the companion's id, version and protocol as JSON")),
+        (format!("{b} --version"), t("print the version")),
+        (format!("{b} serve"), t("serve one request on standard input")),
+    ];
+    let width = rows.iter().map(|(command, _)| command.chars().count()).max().unwrap_or(0);
+    let mut out = tf("{binary}: Mandara's wallpaper generator, started by the shell.", &[("binary", &b)]);
+    out.push_str("\n\n");
+    out.push_str(t("Usage:"));
+    for (command, what) in rows {
+        out.push_str(&format!("\n  {command:<width$}  {what}"));
+    }
+    out.push_str("\n\n");
+    out.push_str(&tf("Install or update it in Mandara Studio → Wallpaper → Generator, or with {command}.", &[("command", &"`mandara companion install wallgen`")]));
+    out
+}
+
+#[cfg(test)]
+mod usage_tests {
+    /// The help comes in your language, with every command and flag as it
+    /// is typed.
+    #[test]
+    fn the_help_is_translated_and_keeps_its_commands() {
+        let english = mandara_i18n::with_language(Some(mandara_i18n::Lang::En), super::usage);
+        let french = mandara_i18n::with_language(Some(mandara_i18n::Lang::Fr), super::usage);
+        assert_ne!(english, french);
+        assert!(english.contains("Usage:") && !french.contains("Usage:"));
+        for typed in ["mandara-wallgen --companion-info", "mandara-wallgen --version", "mandara-wallgen serve", "`mandara companion install wallgen`"] {
+            assert!(english.contains(typed) && french.contains(typed), "{typed}");
+        }
+    }
 }

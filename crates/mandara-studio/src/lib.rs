@@ -19,7 +19,7 @@ mod latest;
 
 pub use agent_catalog::settings_catalog as agent_settings_catalog;
 pub use app::StudioView;
-pub use perf::{QueryError, ShellIpc, ShellLink, ShellQuery};
+pub use perf::{QueryError, ShellInfo, ShellIpc, ShellLink, ShellQuery};
 
 #[derive(Default)]
 struct StudioWindow(Option<WindowHandle<StudioView>>);
@@ -33,6 +33,16 @@ fn plugin_target(target: &str) -> Option<(String, app::plugin_modal::ModalView)>
     let (_, id) = (parts.next().filter(|first| first.eq_ignore_ascii_case("plugins"))?, parts.next().filter(|id| !id.is_empty() && app::plugins_local::PluginsTab::parse(id).is_none())?);
     let view = if parts.next() == Some("settings") { app::plugin_modal::ModalView::Settings } else { app::plugin_modal::ModalView::Detail };
     Some((id.to_string(), view))
+}
+
+/// A plugin's whole Studio page: `plugin-page/<plugin id>/<page id>`, as
+/// its sidebar row and the launcher open it.
+fn plugin_page_target(target: &str) -> Option<(String, String)> {
+    let mut parts = target.split('/');
+    parts.next().filter(|first| first.eq_ignore_ascii_case("plugin-page"))?;
+    let valid = |s: &&str| mandara_plugins::extension::valid_name(s);
+    let (plugin, page) = (parts.next().filter(valid)?, parts.next().filter(valid)?);
+    parts.next().is_none().then(|| (plugin.to_string(), page.to_string()))
 }
 
 /// A Plugins tab to show: `plugins/<discover|installed|updates|marketplace|local>` with an
@@ -216,6 +226,7 @@ fn auth_tab_target(target: &str) -> Option<app::auth_page::AuthTab> {
 /// focuses it.
 pub fn open_at(section: Option<&str>, cx: &mut App) {
     let plugin = section.and_then(plugin_target);
+    let plugin_page = section.and_then(plugin_page_target);
     let tab = section.and_then(tab_target);
     let apps_tab = section.and_then(apps_tab_target);
     let wallpaper_tab = section.and_then(wallpaper_tab_target);
@@ -233,6 +244,7 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
     // `search/<text>` opens the results for that text.
     let search = section.and_then(|t| t.strip_prefix("search/")).filter(|q| !q.trim().is_empty()).map(str::to_string);
     let section = match (&search, &tab) {
+        _ if plugin_page.is_some() => None,
         (Some(_), _) => None,
         (None, Some(_)) => Some(registry::Section::Plugins),
         (None, None) => section.and_then(resolve_section),
@@ -281,6 +293,9 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
         }
         if let Some(q) = &search {
             view.show_search(q, cx);
+        }
+        if let Some((plugin, page)) = &plugin_page {
+            view.show_plugin_page(plugin, page, cx);
         }
     };
     if let Some(handle) = cx.try_global::<StudioWindow>().and_then(|w| w.0)
@@ -428,6 +443,16 @@ mod tests {
         assert_eq!(auth_tab_target("greeter/login"), Some(AuthTab::Login));
         assert_eq!(auth_tab_target("themes/lock"), None);
         assert_eq!(auth_tab_target("greeter/unknown"), None);
+    }
+
+    #[test]
+    fn plugin_page_links_name_a_plugin_and_one_of_its_pages() {
+        assert_eq!(super::plugin_page_target("plugin-page/moon-phase/sky"), Some(("moon-phase".into(), "sky".into())));
+        for bad in ["plugin-page/moon-phase", "plugin-page//sky", "plugin-page/Moon/sky", "plugin-page/moon/../x", "plugin-page/moon/sky/extra", "plugins/moon/sky", "plugin-page"] {
+            assert_eq!(super::plugin_page_target(bad), None, "{bad}");
+        }
+        // Not a section: Studio's own pages never change.
+        assert_eq!(registry::Section::ALL.len(), 34, "plugin pages are never a Section");
     }
 
     #[test]
