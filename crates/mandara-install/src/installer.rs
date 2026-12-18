@@ -928,7 +928,7 @@ impl<'a> Installer<'a> {
         let shell = self.paths.binary();
         let plain = shell.symlink_metadata().is_ok_and(|m| m.is_file());
         let asked = self.args.companion.iter().any(|id| id == c.id);
-        (plain && !asked && self.companion_path(c).is_file()).then(|| format!("{} companion remove {}", shell_word(&shell.to_string_lossy()), c.id))
+        (plain && !asked && self.companion_path(c).is_file()).then(|| format!("{} {} remove {}", registry::shell_word(&shell.to_string_lossy()), registry::COMPANION_SUBCOMMAND, c.id))
     }
 
     /// Companions for the running binary: a local build's from beside it,
@@ -944,8 +944,8 @@ impl<'a> Installer<'a> {
             // worth a warning here.
             let missing: Vec<_> = wanted.into_iter().filter(|c| local && !self.facts.exe.with_file_name(c.binary).is_file()).collect();
             for c in missing {
-                let exe = self.facts.exe.display().to_string();
-                self.say(Level::Warn, format!("{} isn't beside {exe}: a real run would stop; build it with `cargo build --release -p {}`", c.binary, c.package));
+                let line = tf("{binary} isn't beside {path}: a real run would stop; build it with `cargo build --release -p {package}`", &[("binary", &c.binary), ("path", &self.facts.exe.display()), ("package", &c.package)]);
+                self.say(Level::Warn, line);
             }
             return Ok(Vec::new());
         }
@@ -959,15 +959,16 @@ impl<'a> Installer<'a> {
             let beside = kept.unwrap_or_else(|| self.facts.exe.with_file_name(c.binary));
             if local {
                 if !beside.is_file() {
-                    let remove = self.removal_command(c).map(|command| format!(", or first remove the installed one with `{command}`")).unwrap_or_default();
-                    return Err(format!(
-                        "{} isn't beside {}: build it with `cargo build --release -p {}` (or `cargo xtask build`), or install with --from-source{remove}",
-                        c.binary,
-                        self.facts.exe.display(),
-                        c.package
-                    ));
+                    let remove = self.removal_command(c);
+                    let args: &[(&str, &dyn std::fmt::Display)] = &[("binary", &c.binary), ("path", &self.facts.exe.display()), ("package", &c.package), ("command", &remove.as_deref().unwrap_or_default())];
+                    return Err(if remove.is_some() {
+                        tf("{binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source, or first remove the installed one with `{command}`", args)
+                    } else {
+                        tf("{binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source", args)
+                    });
                 }
-                self.say(Level::Ok, format!("{} · local build beside {}", c.binary, self.facts.exe.display()));
+                let line = tf("{binary} · local build beside {path}", &[("binary", &c.binary), ("path", &self.facts.exe.display())]);
+                self.say(Level::Ok, line);
                 out.push((c, beside));
                 continue;
             }
@@ -976,7 +977,7 @@ impl<'a> Installer<'a> {
                 None => {
                     let base = release::release_base(&self.facts.repo, &version, self.facts.mirror.as_deref());
                     let sums = self.release_sums(&base, &version).map_err(|e| match e {
-                        SelfCheck::Verified(why) | SelfCheck::Mismatch(why) | SelfCheck::Unavailable(why) => format!("couldn't check v{version}'s {}: {why}", c.binary),
+                        SelfCheck::Verified(why) | SelfCheck::Mismatch(why) | SelfCheck::Unavailable(why) => tf("couldn't check v{version}'s {binary}: {error}", &[("binary", &c.binary), ("version", &version), ("error", &why)]),
                     })?;
                     release.insert((base, sums)).clone()
                 }
@@ -996,14 +997,15 @@ impl<'a> Installer<'a> {
             .collect();
         let found = names.iter().find_map(|file| self.host.fetch(&format!("{base}/{file}"), MAX_ARCHIVE_BYTES).ok().map(|bytes| (file.clone(), bytes)));
         let Some((file, archive)) = found else {
-            return Err(format!("release v{version} has no {} for {} ({})", c.binary, self.facts.arch, self.facts.libc));
+            return Err(tf("release v{version} has no {binary} for {arch} ({libc})", &[("version", &version), ("binary", &c.binary), ("arch", &self.facts.arch), ("libc", &self.facts.libc)]));
         };
         release::verify_sums(&archive, sums, &file)?;
-        let bin = release::extract(&archive, &c.archive_binary())?.ok_or_else(|| format!("{file} has no {}", c.archive_binary()))?;
+        let bin = release::extract(&archive, &c.archive_binary())?.ok_or_else(|| tf("{file} has no {binary}", &[("file", &file), ("binary", &c.archive_binary())]))?;
         drop(archive);
         let path = self.tmp()?.join(c.binary);
         write_executable(&path, &bin)?;
-        self.say(Level::Ok, format!("{} · {file} · SHA-256 verified", c.binary));
+        let line = tf("{binary} · {file} · SHA-256 verified", &[("binary", &c.binary), ("file", &file)]);
+        self.say(Level::Ok, line);
         Ok(path)
     }
 
@@ -1204,9 +1206,23 @@ impl<'a> Installer<'a> {
             build.push("--no-companions");
         }
         let built = self.run(Cmd::new(&build).cwd(&src).env("PATH", path_env)).is_some_and(|o| o.success);
-        let exe = src.join("target/release").join(files::BINARY);
-        if !built || !exe.is_file() {
+        let built_exe = src.join("target/release").join(files::BINARY);
+        if !built || !built_exe.is_file() {
             return Err(format!("build failed — run: (cd {} && cargo xtask build --no-readme)", src.display()));
+        }
+        // Copied out of the build folder before anything is read from them:
+        // the version, the identity checked and the files installed are
+        // then the same build's, whatever another build writes there
+        // meanwhile.
+        let tmp = self.tmp()?;
+        let exe = copy_out(&built_exe, &tmp)?;
+        let mut companions = Vec::new();
+        for c in wanted {
+            let built = built_exe.with_file_name(c.binary);
+            if !built.is_file() {
+                return Err(tf("the build made no {binary} — run: (cd {path} && cargo xtask build --no-readme)", &[("binary", &c.binary), ("path", &src.display())]));
+            }
+            companions.push((c, copy_out(&built, &tmp)?));
         }
         let version = self.run(Cmd::new(&[exe.to_string_lossy().as_ref(), "--version"]).io(Io::Capture)).map(|o| o.stdout).unwrap_or_default();
         let fingerprint = version.split_whitespace().skip_while(|w| *w != "fingerprint").nth(1).map(|f| format!("fingerprint {f}")).unwrap_or_else(|| "built".into());
@@ -1219,14 +1235,6 @@ impl<'a> Installer<'a> {
         let catalogs = src.join("crates/mandara-i18n/locales");
         let greeter_catalogs = src.join("crates/mandara-greeter/locales");
         let packs = Lang::ALL.into_iter().filter(|l| *l != Lang::En).map(|l| mandara_i18n::bundle::compile_files(l, &built_version, &catalogs, &greeter_catalogs).map(|bytes| (l, bytes))).collect::<Result<Vec<_>, _>>()?;
-        let mut companions = Vec::new();
-        for c in wanted {
-            let built = exe.with_file_name(c.binary);
-            if !built.is_file() {
-                return Err(format!("the build made no {} — run: (cd {} && cargo xtask build --no-readme)", c.binary, src.display()));
-            }
-            companions.push((c, built));
-        }
         let shell_id = registry::identity(&exe);
         Ok(Some(Stage { exe, desktop, icon, packs: (built_version, packs), companions, shell_id, check_companions: true }))
     }
@@ -1304,7 +1312,8 @@ impl<'a> Installer<'a> {
         self.say(Level::Info, format!("would install: {}, {}, {}", bin.display(), desktop.display(), icon.display()));
         for c in self.wanted_companions() {
             let dest = self.companion_path(c);
-            self.say(Level::Info, format!("would install the {} companion: {} (the same version as mandara)", c.id, dest.display()));
+            let line = tf("would install the {id} companion: {path} (the same version as mandara)", &[("id", &c.id), ("path", &dest.display())]);
+            self.say(Level::Info, line);
         }
         let mut setup = String::new();
         if let Some(c) = &self.args.compositor {
@@ -1399,7 +1408,7 @@ impl<'a> Installer<'a> {
             let title = mandara_i18n::tr(c.title);
             match self.companion_problem(c, &dest, &shell_version) {
                 None => self.say(Level::Ok, tf("{path} (companion: {title})", &[("path", &dest.display()), ("title", &title)])),
-                Some(why) => self.say(Level::Warn, tf("The {title} at {path} isn't ready ({problem}); reinstall it with `mandara companion install {id}`", &[("title", &title), ("path", &dest.display()), ("problem", &why), ("id", &c.id)])),
+                Some(why) => self.say(Level::Warn, tf("The {title} at {path} isn't ready ({problem}); reinstall it with `{command}`", &[("title", &title), ("path", &dest.display()), ("problem", &why), ("command", &registry::install_command(&bin, c.id))])),
             }
         }
         drop(lock);
@@ -1443,7 +1452,7 @@ impl<'a> Installer<'a> {
         let bin = self.paths.binary();
         if self.dry() {
             if files::interrupted(&bin) {
-                self.say(Level::Detail, "would undo an install that was stopped halfway");
+                self.say(Level::Detail, t("would undo an install that was stopped halfway"));
             }
             return Ok(());
         }
@@ -2151,14 +2160,6 @@ impl<'a> Installer<'a> {
             self.say(Level::Warn, format!("Mandara Login stays your login screen (its own copy keeps working); to switch back first run: {hint}"));
         }
         let bin = self.paths.binary();
-        let quit = if bin.is_file() { Some(bin.to_string_lossy().into_owned()) } else { self.has(files::BINARY).then(|| files::BINARY.to_string()) };
-        if let Some(exe) = quit {
-            if self.dry() {
-                self.say(Level::Detail, format!("would run: {exe} msg quit"));
-            } else {
-                self.run(Cmd::new(&[exe.as_str(), "msg", "quit"]).io(Io::Quiet));
-            }
-        }
         let companions: Vec<PathBuf> = registry::ALL.iter().map(|c| self.companion_path(c)).collect();
         // The shell and its companions go together, never while an update,
         // a companion install or the installer writes them (the same locks).
@@ -2169,7 +2170,18 @@ impl<'a> Installer<'a> {
         if lock.is_some() {
             self.undo_locked(&bin)?;
         } else if self.dry() && files::interrupted(&bin) {
-            self.say(Level::Detail, "would undo an install that was stopped halfway");
+            self.say(Level::Detail, t("would undo an install that was stopped halfway"));
+        }
+        // Asked to quit only now, with the lock held and a stopped install
+        // undone: an uninstall that can't take the lock leaves the shell
+        // running. A dry run only says it would.
+        let quit = if bin.is_file() { Some(bin.to_string_lossy().into_owned()) } else { self.has(files::BINARY).then(|| files::BINARY.to_string()) };
+        if let Some(exe) = quit {
+            if self.dry() {
+                self.say(Level::Detail, format!("would run: {exe} msg quit"));
+            } else {
+                self.run(Cmd::new(&[exe.as_str(), "msg", "quit"]).io(Io::Quiet));
+            }
         }
         // Companions first, each with its rollback copy: one that can't be
         // removed stops here, with the shell still in place to run the
@@ -2183,9 +2195,12 @@ impl<'a> Installer<'a> {
                 registry::remove_companion(&f).map_err(|e| e.to_string())?;
             }
         }
-        // Then the rest, each tried; every failure is reported.
+        // Then the rest, each tried; every failure is reported. The shell
+        // goes only under the lock: with no folder to lock there was none
+        // to remove, and one an install put there since is that install's.
         let mut failed = Vec::new();
-        for f in [bin, self.paths.desktop_entry(), self.paths.icon()] {
+        let shell = (self.dry() || lock.is_some()).then_some(bin);
+        for f in shell.into_iter().chain([self.paths.desktop_entry(), self.paths.icon()]) {
             if self.dry() {
                 if f.exists() {
                     self.say(Level::Detail, format!("would remove {}", f.display()));
@@ -2303,6 +2318,18 @@ fn freebsd_exe(pid: i32) -> Option<PathBuf> {
 }
 
 /// Writes `bytes` as an executable file.
+/// A copy of the built executable `src` in `dir`, under its own name:
+/// read from the very file opened ([`files::open_regular`]: never waited
+/// on), written executable.
+fn copy_out(src: &Path, dir: &Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let dest = dir.join(src.file_name().unwrap_or_default());
+    let mut from = files::open_regular(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let mut to = std::fs::OpenOptions::new().write(true).create_new(true).mode(MODE_EXECUTABLE).open(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    std::io::copy(&mut from, &mut to).map_err(|e| format!("{}: {e}", dest.display()))?;
+    Ok(dest)
+}
+
 fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(path, bytes).and_then(|_| std::fs::set_permissions(path, std::fs::Permissions::from_mode(MODE_EXECUTABLE))).map_err(|e| format!("{}: {e}", path.display()))
@@ -2371,17 +2398,6 @@ fn compositor_rows(host: &dyn Host, chosen: Option<&str>) -> (Vec<&'static str>,
 /// A yes/no setting as the setup screen shows it.
 fn yes_no(value: bool) -> &'static str {
     if value { t("yes") } else { t("no") }
-}
-
-/// `s` as one POSIX shell word, so a path with spaces (or quotes) pasted
-/// into a terminal stays one argument: single-quoted when it needs any
-/// quoting (as `mandara_config::compositor::shell_quote`).
-fn shell_word(s: &str) -> String {
-    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+=:,@%".contains(c)) {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', "'\\''"))
-    }
 }
 
 #[cfg(test)]

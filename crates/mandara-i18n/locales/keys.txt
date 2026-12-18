@@ -5092,7 +5092,7 @@ No container matches “{query}”
 No container named “{name}”
 No containers yet
 No contributions found for {user}
-No copy of the {title} from the version being restored was kept, so it stays as it is; run `mandara companion install {id}` afterwards
+No copy of the {title} from the version being restored was kept, so it stays as it is; run `{command}` afterwards
 No core file to debug
 No crash report for PID {pid}
 No crashes in the last 7 days
@@ -8589,6 +8589,7 @@ The update stopped with an error. The log shows what the package manager said.
 The upright line between a slider's fill and its track; None shows the fill alone
 The uptime monitor stopped
 The verse or hadith on screen now and today's step
+The version being restored can't use or manage the {title}, so it stays as it is, unused, until Mandara is updated again
 The visualizer listens through PulseAudio or PipeWire; start one to use it
 The volume beside the speaker icon
 The volume, brightness and mixer sliders in the main menu, panels and the sidebar
@@ -8604,12 +8605,11 @@ The world clock holds up to {n} cities
 The world is like a Mask dancing. If you want to see it well, you do not stand in one place.
 The {corner} corner has no action
 The {language} language pack was downloaded but couldn't be loaded
-The {title} at {path} isn't ready ({problem}); reinstall it with `mandara companion install {id}`
+The {title} at {path} isn't ready ({problem}); reinstall it with `{command}`
 The {title} at {path} was installed while this install ran; nothing was changed, so run the install again
 The {title} couldn't be rolled back ({error}); Mandara itself wasn't changed, so run the rollback again
 The {title} was removed while this install ran, so it stays removed
-The {title} wasn't updated and keeps its previous version ({error}). Reopen Studio and install it again under AI Shell Agent, or run `mandara companion install {id}`.
-The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `mandara companion install {id}` afterwards
+The {title}'s previous copy isn't from the version being restored, so it stays as it is; run `{command}` afterwards
 The × on a popup only hides it; it stays in the history
 Their button and mark turn coral
 Their files stay in {home}
@@ -8782,6 +8782,7 @@ This text is too large to send to a phone
 This theme has no sound for that
 This thread is very long; open it on Reddit to read the rest
 This took too long, so Studio stopped waiting for it
+This update couldn't update the {title} ({error}). Reopen Studio and install it again under AI Shell Agent, or run `{command}`.
 This update wasn't checked against Mandara's signature; check for updates again
 This username is already in use
 This version ({version}) isn't recommended: {class}: {reason}
@@ -9468,7 +9469,7 @@ Warn once when the charge drops to this while discharging
 Warn when a mouse, keyboard or headset runs low
 Warning
 Warning before the action
-Warning: the {title} wasn't updated and keeps its previous version ({error}); run `mandara companion install {id}`
+Warning: this update couldn't update the {title} ({error}); run `{command}`
 Warning: {note}
 Wash strength
 Wash with care, then pray two rak'ahs with your whole heart.
@@ -10016,6 +10017,7 @@ coredumpctl isn't installed
 coredumpctl isn't installed, so systemd-coredump isn't collecting crashes
 coredumpctl printed something unexpected: {error}
 could not capture the screen: {error}
+couldn't check v{version}'s {binary}: {error}
 countdown cancelled
 crash in the last 7 days
 crash in the last 7 days · new
@@ -10337,6 +10339,7 @@ recorder not initialised
 redact replaces locations, keys and accounts
 refresh installed catalog metadata
 relay · {region}
+release v{version} has no {binary} for {arch} ({libc})
 reloading
 removing
 removing it would remove essential packages
@@ -10408,6 +10411,7 @@ task text (rest of the line), optionally starting with #List
 text
 text, plus --icon <name> --level <0-100> --on / --off
 that backup doesn't parse: {error}
+the build made no {binary} — run: (cd {path} && cargo xtask build --no-readme)
 the check crashed
 the compositor did not report a focused window geometry
 the compositor returned an unexpected frame size
@@ -10517,6 +10521,8 @@ words in Arabic or in your language, or a reference
 words to look for
 words, then optionally --collection <id> and --grade sahih|hasan|daif
 workspace
+would install the {id} companion: {path} (the same version as mandara)
+would undo an install that was stopped halfway
 wpa_supplicant didn't add the network
 wpa_supplicant isn't running, or its control socket isn't open to you (ctrl_interface_group in wpa_supplicant.conf)
 wpa_supplicant refused {ssid}
@@ -10542,6 +10548,11 @@ your default
 {app} · minimized
 {app}: daily limit reached
 {author}, {work}
+{binary} isn't beside {path}: a real run would stop; build it with `cargo build --release -p {package}`
+{binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source
+{binary} isn't beside {path}: build it with `cargo build --release -p {package}` (or `cargo xtask build`), or install with --from-source, or first remove the installed one with `{command}`
+{binary} · local build beside {path}
+{binary} · {file} · SHA-256 verified
 {bytes} / 8192 bytes
 {call} ms per call, {init} ms for init
 {changed} of {count} changed
@@ -10693,6 +10704,7 @@ your default
 {file} failed verification
 {file} failed verification (sha256 {got})
 {file} has no published checksum; not installing it
+{file} has no {binary}
 {file} is a program, not an app package: move it to ~/.local/bin to use it.
 {file} is in the Trash
 {file} is missing

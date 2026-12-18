@@ -48,6 +48,9 @@ struct FakeHost {
     /// Companion handshakes are answered from the file asked: the version
     /// after its last `@`, or this one's without any ([`local_host`]).
     companion_by_bytes: bool,
+    /// `<path> --version` is answered `mandara <version>`, the version
+    /// after the last `@` in the file's bytes.
+    version_by_bytes: bool,
     /// Commands whose captured stdout was longer than their bound.
     truncated: HashSet<String>,
     /// Commands that can't be run (or time out): this error.
@@ -65,6 +68,8 @@ struct FakeHost {
     /// Run once when exactly this line is said (another party acting at
     /// that moment).
     on_say: Vec<(String, Box<dyn FnMut()>)>,
+    /// Run once when exactly this command (argv joined by spaces) runs.
+    on_run: Vec<(String, Box<dyn FnMut()>)>,
 }
 
 impl FakeHost {
@@ -101,6 +106,9 @@ fn answer_from_bytes(path: &str) -> Option<String> {
 impl Host for FakeHost {
     fn run(&mut self, cmd: &Cmd) -> std::io::Result<Output> {
         self.ran.push(cmd.clone());
+        if let Some(at) = self.on_run.iter().position(|(line, _)| *line == cmd.display()) {
+            (self.on_run.remove(at).1)();
+        }
         if let Some(kind) = self.run_errors.get(&cmd.display()) {
             return Err((*kind).into());
         }
@@ -109,7 +117,13 @@ impl Host for FakeHost {
             let asked = cmd.argv.get(1).is_some_and(|a| a == registry::INFO_FLAG);
             if asked && self.companion_by_bytes { cmd.argv.first().and_then(|p| answer_from_bytes(p)) } else { asked.then(|| self.companion_info.clone()).flatten() }
         };
-        let stdout = if cmd.io == crate::host::Io::Capture { self.stdout.get(&cmd.display()).cloned().or_else(handshake).unwrap_or_default() } else { String::new() };
+        let version = || {
+            let asked = self.version_by_bytes && cmd.argv.get(1).is_some_and(|a| a == "--version");
+            let bytes = asked.then(|| cmd.argv.first().and_then(|p| std::fs::read(p).ok())).flatten()?;
+            let at = bytes.iter().rposition(|b| *b == b'@')?;
+            Some(format!("mandara {}\n", String::from_utf8_lossy(&bytes[at + 1..]).trim()))
+        };
+        let stdout = if cmd.io == crate::host::Io::Capture { self.stdout.get(&cmd.display()).cloned().or_else(handshake).or_else(version).unwrap_or_default() } else { String::new() };
         let failed_once = self.failing_once.remove(&cmd.display());
         Ok(Output { success: !failed_once && !self.failing.contains(&cmd.display()) && code.is_none(), code, stdout, truncated: self.truncated.contains(&cmd.display()), ..Default::default() })
     }
@@ -1075,7 +1089,9 @@ fn companions_come_from_the_same_release_checked_and_beside_the_shell() {
         }
         let answer = &reply;
         run(&mut host, &FakeProbe::default(), Facts { x86_64_v3: true, ..g.facts(Family::Arch) }, args.clone()).unwrap();
-        let warned = host.out.iter().any(|(level, line)| *level == Level::Warn && line.contains(why) && line.contains("mandara companion install agent"));
+        // The repair command names the shell just installed.
+        let repair = format!("`{} companion install agent`", g.home().join(".local/bin/mandara").display());
+        let warned = host.out.iter().any(|(level, line)| *level == Level::Warn && line.contains(why) && line.contains(&repair));
         assert!(warned, "{answer:?}: {}", host.text());
         assert!(!host.text().contains("(companion: AI Shell Agent)"), "{answer:?}");
     }
@@ -1255,6 +1271,36 @@ fn a_switch_stopped_meanwhile_is_undone_under_the_writers_lock() {
     let mut host = local_host();
     run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap();
     assert_eq!((std::fs::read(&bin).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF mandara".to_vec(), b"\x7fELF agent new".to_vec()));
+}
+
+/// A source build is installed from a copy taken out of the build folder
+/// before its version is read: another build replacing the file there
+/// meanwhile changes neither what is installed nor the version it is
+/// checked and reported as.
+#[test]
+fn a_source_build_installs_the_build_whose_version_it_read() {
+    let f = Fixture::new();
+    let checkout = f.dir.path().join("checkout");
+    let built = checkout.join("target/release/mandara");
+    std::fs::create_dir_all(built.parent().unwrap()).unwrap();
+    std::fs::write(&built, b"\x7fELF build A @1.2.3").unwrap();
+    // The language packs compile from the checkout's catalogs.
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for catalogs in ["crates/mandara-i18n/locales", "crates/mandara-greeter/locales"] {
+        std::fs::create_dir_all(checkout.join(catalogs).parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(workspace.join(catalogs), checkout.join(catalogs)).unwrap();
+    }
+    let facts = Facts { exe_checkout: Some(checkout.clone()), ..f.facts(Family::Arch) };
+    let mut host = FakeHost { version_by_bytes: true, ..FakeHost::with(&["pacman", "sudo"]) };
+    host.stdout.insert("rustc --version".into(), format!("rustc {MIN_RUST} (test)"));
+    // Another build finishes right after this one was looked at.
+    let rebuilt = built.clone();
+    host.on_say.push(("target/release/mandara (built)".into(), Box::new(move || std::fs::write(&rebuilt, b"\x7fELF build B @9.9.9").unwrap())));
+    run(&mut host, &FakeProbe::default(), facts, InstallArgs { from_source: true, yes: true, no_deps: true, no_greeter: true, ..Default::default() }).unwrap_or_else(|e| panic!("{e}\n{}", host.text()));
+    let bin = f.home().join(".local/bin/mandara");
+    assert_eq!(std::fs::read(&bin).unwrap(), b"\x7fELF build A @1.2.3", "{}", host.text());
+    assert!(host.text().contains(&format!("{} (1.2.3)", bin.display())), "{}", host.text());
+    assert_eq!(std::fs::read(&built).unwrap(), b"\x7fELF build B @9.9.9", "the build folder is left as it is");
 }
 
 /// Uninstall undoes an install stopped halfway under its own lock, then
@@ -1440,8 +1486,8 @@ fn the_removal_hint_quotes_a_prefix_with_spaces() {
     let mut host = FakeHost { companion_info: Some(registry::AGENT.info_json("0.0.1")), ..FakeHost::with(&["pacman", "sudo"]) };
     let error = run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), args).unwrap_err();
     assert!(error.contains(&format!("`'{}' companion remove agent`", bin.display())), "{error}");
-    assert_eq!(shell_word("/opt/m/bin/mandara"), "/opt/m/bin/mandara");
-    assert_eq!(shell_word("/tmp/it's here/mandara"), "'/tmp/it'\\''s here/mandara'");
+    assert_eq!(registry::shell_word("/opt/m/bin/mandara"), "/opt/m/bin/mandara");
+    assert_eq!(registry::shell_word("/tmp/it's here/mandara"), "'/tmp/it'\\''s here/mandara'");
 }
 
 /// An install stopped halfway left this very binary as the installed
@@ -1573,8 +1619,10 @@ fn a_fifo_beside_this_binary_is_never_waited_on() {
         let _ = tx.send((result, host.text()));
     });
     let (result, text) = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|_| {
-        // Lets a waiting open go (it then reads nothing) before failing.
-        drop(std::fs::OpenOptions::new().write(true).open(&agent));
+        // Lets a waiting open go (it then reads nothing) before failing;
+        // never waits itself: with no reader there, the open just fails.
+        use std::os::unix::fs::OpenOptionsExt as _;
+        drop(std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&agent));
         panic!("the install waited on the FIFO beside it");
     });
     result.unwrap_or_else(|e| panic!("{e}\n{text}"));
@@ -1662,10 +1710,14 @@ fn uninstall_waits_for_the_writers_lock() {
     let mut host = FakeHost::default();
     Installer::new(&mut host, &FakeProbe::default(), f.facts(Family::Arch), dry(InstallArgs::default())).uninstall().unwrap();
     assert!(bin.exists());
+    assert!(!host.ran().iter().any(|c| c.ends_with("msg quit")), "a dry run asks nothing to quit: {:?}", host.ran());
     let (tx, rx) = std::sync::mpsc::channel();
+    let (quit_tx, quit_rx) = std::sync::mpsc::channel();
+    let quit = format!("{} msg quit", bin.display());
     std::thread::scope(|s| {
         s.spawn(|| {
             let mut host = FakeHost::default();
+            host.on_run.push((quit, Box::new(move || quit_tx.send(std::time::Instant::now()).unwrap())));
             Installer::new(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
             tx.send(std::time::Instant::now()).unwrap();
         });
@@ -1673,9 +1725,34 @@ fn uninstall_waits_for_the_writers_lock() {
         assert!(bin.exists(), "nothing is removed while another party writes");
         let released = std::time::Instant::now();
         drop(held);
+        assert!(quit_rx.recv().unwrap() >= released, "the shell is asked to quit only once the lock is taken");
         assert!(rx.recv().unwrap() >= released);
     });
     assert!(!bin.exists());
+}
+
+/// With no folder for the shell, uninstall locks nothing, so it removes no
+/// shell: one an install puts there meanwhile (here while the running
+/// shell is asked to quit) stays, with its agent.
+#[test]
+fn uninstall_never_removes_a_shell_it_couldnt_lock() {
+    let f = Fixture::new();
+    let bin = f.home().join(".local/bin/mandara");
+    let agent = bin.with_file_name("mandara-agent");
+    assert!(!bin.parent().unwrap().exists());
+    let mut host = FakeHost::with(&["mandara"]);
+    let (appears, appears_agent) = (bin.clone(), agent.clone());
+    host.on_run.push((
+        "mandara msg quit".into(),
+        Box::new(move || {
+            std::fs::create_dir_all(appears.parent().unwrap()).unwrap();
+            std::fs::write(&appears, b"\x7fELF installed meanwhile").unwrap();
+            std::fs::write(&appears_agent, b"\x7fELF agent").unwrap();
+        }),
+    ));
+    Installer::new(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs::default()).uninstall().unwrap();
+    assert!(host.ran().contains(&"mandara msg quit".to_string()), "{:?}", host.ran());
+    assert_eq!((std::fs::read(&bin).unwrap(), std::fs::read(&agent).unwrap()), (b"\x7fELF installed meanwhile".to_vec(), b"\x7fELF agent".to_vec()));
 }
 
 /// A relative `--prefix` is resolved against the working folder, so the
