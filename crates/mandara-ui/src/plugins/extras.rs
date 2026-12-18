@@ -99,6 +99,7 @@ pub fn segmented_as(design: crate::components::ChipDesign, id: &'static str, seg
         let hover = wash(WASH_SOFT, palette);
         let n = segments.len();
         let material = design == ChipDesign::Material;
+        let tabs = design == ChipDesign::Tabs;
         let edge = chips::outline(palette);
         let group_r = crate::style::radius(CONTROL_RADIUS_PX).max(CONTROL_H / 2.0);
         return div()
@@ -106,18 +107,28 @@ pub fn segmented_as(design: crate::components::ChipDesign, id: &'static str, seg
             .flex_none()
             .row()
             .items_center()
-            // Material: one outlined group; Connected: buttons a hair apart.
+            // Material: one outlined group; Connected: buttons a hair apart;
+            // Tabs: labels over a hairline.
             .when(material, |el| crate::style::ClipRounded::clip_rounded(el.rounded(px(group_r)).border_1().border_color(edge.hsla())))
+            .when(tabs, |el| el.border_b_1().border_color(chips::tab_line(palette).hsla()))
             .when(!material, |el| el.gap(px(SEG_GAP_PX)))
             .children(segments.into_iter().enumerate().map(move |(i, s)| {
                 let on_click = s.on_click.clone();
                 let place = chips::Place::in_reading_order(i, n, rtl);
-                let corners = if material { chips::group_corners(place, group_r, CONTROL_H) } else { chips::connected_corners(place, s.active, CONTROL_H) };
-                let (fg, bg) = match (material, s.active) {
-                    (true, true) => (accent, Some(chips::chosen(palette))),
-                    (true, false) => (palette.on_surface_variant, None),
-                    (false, true) => (palette.on_primary, Some(palette.primary)),
-                    (false, false) => (palette.on_surface_variant, Some(wash(SEG_TRACK, palette))),
+                let corners = if material {
+                    chips::group_corners(place, group_r, CONTROL_H)
+                } else if tabs {
+                    let r = px(crate::style::radius(SEG_RADIUS_PX));
+                    gpui::Corners { top_left: r, top_right: r, bottom_left: px(0.0), bottom_right: px(0.0) }
+                } else {
+                    chips::connected_corners(place, s.active, CONTROL_H)
+                };
+                let (fg, bg) = match (design, s.active) {
+                    (ChipDesign::Material, true) => (accent, Some(chips::chosen(palette))),
+                    (ChipDesign::Material | ChipDesign::Tabs, false) => (palette.on_surface_variant, None),
+                    (ChipDesign::Tabs, true) => (accent, None),
+                    (_, true) => (palette.on_primary, Some(palette.primary)),
+                    (_, false) => (palette.on_surface_variant, Some(wash(SEG_TRACK, palette))),
                 };
                 // Material marks the chosen option with a check when it has no icon.
                 let glyph = s.icon.or((material && s.active).then_some("check"));
@@ -137,6 +148,7 @@ pub fn segmented_as(design: crate::components::ChipDesign, id: &'static str, seg
                     .text_color(fg.hsla())
                     .when_some(bg, |el, bg| el.bg(bg.hsla()))
                     .when(material && i + 1 < n, |el| if rtl { el.border_l_1().border_color(edge.hsla()) } else { el.border_r_1().border_color(edge.hsla()) })
+                    .when(tabs && s.active, |el| el.relative().child(chips::tab_bar(accent)))
                     .when(!s.active, |el| el.hover(move |st| st.bg(hover.hsla())))
                     .when_some(glyph, |el, name| el.child(icon(name, SMALL_ICON_PX, fg)))
                     .child(s.label);
