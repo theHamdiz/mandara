@@ -102,6 +102,21 @@ pub fn update_part(args: &[String]) -> Result<()> {
     }
     let mut part = Manifest { schema: SCHEMA, name: SHELL_NAME.into(), version: version.clone(), ..Default::default() };
     part.targets.insert(key.clone(), entry);
+    // Companion archives (`cargo xtask dist`): installed and updated whole,
+    // so no patches; their hashes let the shell check what it downloads.
+    for c in mandara_version::companions::ALL {
+        let name = c.archive_name(&version, &key);
+        let path = out.join(&name);
+        if !path.is_file() {
+            println!("no {name}: this release has no {} for {key}", c.binary);
+            continue;
+        }
+        let bytes = read(&path)?;
+        let bin = mandara_delta::archive::extract_file(bytes.as_slice(), &c.archive_binary(), MAX_BINARY).map_err(|e| format!("{name}: {e}"))?.ok_or_else(|| format!("{name} has no {}", c.archive_binary()))?;
+        let (entry, _) = mandara_delta::create::target_entry(c.binary, &version, Some(&key), &(name.clone(), bytes), &c.archive_binary(), &bin, &[])?;
+        part.companions.entry(c.id.to_string()).or_default().insert(key.clone(), entry);
+        println!("{name}: companion {}", c.id);
+    }
     let part_path = out.join(format!("{SHELL_NAME}-{version}-{key}{PART_SUFFIX}"));
     write(&part_path, part.to_json().as_bytes())?;
     println!("{}", part_path.display());

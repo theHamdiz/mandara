@@ -50,9 +50,6 @@ const MODEL_REPLY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 /// Icon and cursor theme downloads can be ~100 MB on a slow link; the
 /// downloader keeps its own connect and body-stall limits.
 const THEME_REPLY_TIMEOUT: Duration = Duration::from_secs(65 * 60);
-/// Boot look downloads themes, waits for your password and rebuilds the
-/// initramfs, which can take minutes.
-const BOOT_REPLY_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Whether `args` is the supervisor's liveness probe.
 pub fn is_watchdog(args: &[String]) -> bool {
@@ -79,7 +76,9 @@ fn reply_timeout(args: &[String]) -> Duration {
         (Some("theme"), Some("apps" | "export")) => THEME_REPLY_TIMEOUT,
         (Some("display"), _) => DISPLAY_REPLY_TIMEOUT,
         (Some("icons" | "cursor"), Some("install" | "import")) => THEME_REPLY_TIMEOUT,
-        (Some("boot"), Some("install" | "import" | "apply" | "restore")) => BOOT_REPLY_TIMEOUT,
+        // Boot look downloads themes, waits for your password and rebuilds
+        // the initramfs; a change still running is answered with its id.
+        (Some("boot"), Some("install" | "import" | "apply" | "restore")) => mandara_services::boot::client::LONGEST_COMMAND + CLIENT_READ_TIMEOUT,
         (Some("agent"), Some("prepare")) => {
             mandara_services::command_agent::INDEX_SETUP_TIMEOUT + CLIENT_READ_TIMEOUT
         }
@@ -197,7 +196,7 @@ impl Drop for Permit {
 pub fn serve(path: &Path) -> Result<async_channel::Receiver<Request>> {
     if path.exists() {
         if UnixStream::connect(path).is_ok() {
-            bail!("another Mandara instance is already running ({})", path.display());
+            return Err(crate::supervisor::NotTheInstance::AnotherInstance(path.to_path_buf()).into());
         }
         std::fs::remove_file(path).with_context(|| format!("removing stale socket {}", path.display()))?;
     }
@@ -290,6 +289,19 @@ pub fn read_line_bounded(stream: &UnixStream, max: usize, budget: Duration) -> R
     String::from_utf8(line).context("request is not valid UTF-8")
 }
 
+/// What a client hears when the shell didn't answer in time. The request
+/// stays queued for the shell's UI thread; one that must not run late
+/// ([`skip_when_abandoned`]) is dropped there unstarted.
+pub const NO_ANSWER_IN_TIME: &str = "the shell did not answer in time";
+
+/// Whether the shell drops `args` unstarted once nobody waits for its
+/// answer any more (the client was told [`NO_ANSWER_IN_TIME`]): plugin
+/// settings, whose plugin is told the outcome is unknown and must not see
+/// them land long after.
+pub fn skip_when_abandoned(args: &[String], reply: &async_channel::Sender<WireResponse>) -> bool {
+    reply.is_closed() && matches!((args.first().map(String::as_str), args.get(1).map(String::as_str)), (Some("plugins"), Some("settings")))
+}
+
 /// Waits for the shell's answer, at most `timeout`.
 fn wait_reply(rx: &async_channel::Receiver<WireResponse>, timeout: Duration) -> WireResponse {
     use futures::future::{Either, select};
@@ -299,7 +311,7 @@ fn wait_reply(rx: &async_channel::Receiver<WireResponse>, timeout: Duration) -> 
         match select(reply, deadline).await {
             Either::Left((Ok(response), _)) => response,
             Either::Left((Err(_), _)) => WireResponse::err("no reply"),
-            Either::Right(_) => WireResponse::err("the shell did not answer in time"),
+            Either::Right(_) => WireResponse::err(NO_ANSWER_IN_TIME),
         }
     })
 }
@@ -369,7 +381,12 @@ mod tests {
             reply_timeout(&words("display confirm")),
             DISPLAY_REPLY_TIMEOUT
         );
-        assert_eq!(reply_timeout(&words("boot apply splash rings")),BOOT_REPLY_TIMEOUT);
+        // A boot change still running past Boot look's own wait is answered
+        // with its id before the caller stops waiting.
+        for command in ["boot apply splash rings", "boot restore latest", "boot install vimix/2k", "boot import logo.svg"] {
+            assert_eq!(reply_timeout(&words(command)), mandara_services::boot::client::LONGEST_COMMAND + CLIENT_READ_TIMEOUT, "{command}");
+            assert!(reply_timeout(&words(command)) > Duration::from_secs(30 * 60 + 2 * 60 + 10), "{command}");
+        }
         assert_eq!(reply_timeout(&words("boot status")),REPLY_TIMEOUT);
         assert_eq!(
             reply_timeout(&words("universe search git")),
@@ -571,5 +588,15 @@ mod tests {
         first.write_all(b"ping\n").unwrap();
         assert_eq!(answer_of(first), WireResponse::ok(json!("pong")));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_instance_is_refused_with_the_supervisors_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("mandara.sock");
+        let _live = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let refused = serve(&socket).expect_err("a live instance answers");
+        assert_eq!(crate::supervisor::exit_code_for(&refused), Some(crate::supervisor::NOT_THE_INSTANCE_CODE));
+        assert!(refused.to_string().starts_with("another Mandara instance is already running"));
     }
 }

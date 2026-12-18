@@ -225,6 +225,10 @@ fn import_refuses_what_a_look_cannot_hold() {
             file("[settings.hot_corners.top_left]\naction = \"command\"\n"),
         ),
         (
+            "the bar's middle click running a command",
+            file("[settings.bar.middle_click]\naction = \"command\"\n"),
+        ),
+        (
             "a command key",
             file("[settings.hot_corners.top_left]\ncommand = \"rm -rf ~\"\n"),
         ),
@@ -315,4 +319,119 @@ fn export_leaves_out_anything_personal() {
         "the wallpaper palette is kept as the flag"
     );
     assert_eq!(back.widgets.map(|w| w.len()), Some(1));
+}
+
+/// A Look of yours that sets Montaza Pier records the receiving bar's own
+/// side gap, as picking the pier does, never the author's: clearing the
+/// style or the next Look gives the receiver's gap back, from the Look as
+/// exported too. A gap the Look sets itself stays.
+#[test]
+fn a_look_that_sets_the_pier_gives_the_receivers_own_gap_back() {
+    use crate::bar_styles::{BarStyle, clear};
+    let pier = BarStyle::MontazaPier.side_gap().unwrap();
+    let mut author = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    author.bar_mut().side_gap = 20.0;
+    BarStyle::MontazaPier.apply(&mut author);
+    let Customized::Changed { parent, delta } = customized(&author, None) else {
+        panic!("customized")
+    };
+    assert!(
+        crate::profiles::get_path(&delta.settings, "bar.style_items").is_none(),
+        "the author's record stays theirs"
+    );
+    let child = UserLook::child(parent, delta, &[], "2026-12-17");
+    // Saved, exported, and imported by another person: the file reads back.
+    let dir = tmp("pier-gap");
+    save_in(&dir, &child).unwrap();
+    assert_eq!(find_in(&dir, &child.id).as_ref(), Some(&child), "your saved Look is listed");
+    let text = export_text_in(&dir, &child.id, "2026-12-17").unwrap();
+    assert!(!text.contains("side_gap_was"), "{text}");
+    let shared = import_in(&dir, &text).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut mine = ShellConfig::default();
+    mine.bar_mut().side_gap = 14.0;
+    for look in [&child, &shared] {
+        let on = look.apply(&mine, LookOptions::default()).unwrap();
+        assert_eq!((on.bar().style, on.bar().side_gap), (Some(BarStyle::MontazaPier), pier));
+        assert_eq!(on.bar().style_items.side_gap_was, Some(14.0), "this bar's own gap");
+        let mut off = on.clone();
+        clear(&mut off);
+        assert_eq!(off.bar().side_gap, 14.0, "clearing the style");
+        let next = corniche().apply(&on, LookOptions::default());
+        assert_eq!(next.bar().side_gap, 14.0, "the next Look");
+        let again = look.apply(&on, LookOptions::default()).unwrap();
+        assert_eq!(again.bar().style_items.side_gap_was, Some(14.0), "applied over itself");
+        assert_eq!(projection(&again), projection(&on));
+    }
+    // A gap the author set on the pier is the author's own, like any gap
+    // they set: the Look leaves the receiver's gap as it is.
+    author.bar_mut().side_gap = 15.0;
+    let Customized::Changed { parent, delta } = customized(&author, None) else {
+        panic!("customized")
+    };
+    let wider = UserLook::child(parent, delta, &[], "2026-12-17");
+    let on = wider.apply(&mine, LookOptions::default()).unwrap();
+    assert_eq!((on.bar().style, on.bar().side_gap), (Some(BarStyle::MontazaPier), 14.0));
+    assert_eq!(on.bar().style_items.side_gap_was, None);
+    let mut off = on.clone();
+    clear(&mut off);
+    assert_eq!(off.bar().side_gap, 14.0);
+    // A styled Look without the pier leaves your gap and records nothing.
+    let styled = looks::LOOKS
+        .iter()
+        .find(|l| l.bar.style().is_some_and(|s| s.side_gap().is_none()))
+        .expect("a styled look");
+    let on = styled.apply(&mine, LookOptions::default());
+    assert_eq!((on.bar().side_gap, on.bar().style_items.side_gap_was), (14.0, None));
+}
+
+/// A Look never makes the bar run a command: a Look of yours still saves and
+/// imports while your middle click runs one, and a file that sets the middle
+/// click to `command` is refused (applying it would run whatever command you
+/// saved there, like a hot corner would).
+#[test]
+fn a_look_never_makes_the_bar_run_your_command() {
+    let mut c = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    c.bar_mut().middle_click.action = crate::desktop::CornerAction::Command;
+    c.bar_mut().middle_click.command = "my-script".into();
+    c.bar_mut().position = crate::BarPosition::Bottom;
+    let Customized::Changed { parent, delta } = customized(&c, None) else {
+        panic!("customized")
+    };
+    let child = UserLook::child(parent, delta, &[], "2026-12-17");
+    let text = child.to_text().unwrap();
+    assert!(!text.contains("command") && !text.contains("middle_click"), "{text}");
+    assert!(parse(&text).is_ok(), "{text}");
+    let held = text.replace(
+        "[settings.bar]\n",
+        "[settings.bar.middle_click]\naction = \"command\"\n\n[settings.bar]\n",
+    );
+    assert!(held.contains("action = \"command\""), "{held}");
+    assert!(parse(&held).is_err(), "{held}");
+}
+
+/// A Look of yours that changes the bar reads back from its file: the
+/// check reads each value where the primary bar is (`bars.<id>`), not under
+/// the portable `bar` name the file uses. A value that doesn't fit is still
+/// refused.
+#[test]
+fn a_look_that_changes_the_bar_reads_back_from_its_file() {
+    let mut c = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    c.bar_mut().position = crate::BarPosition::Bottom;
+    let Customized::Changed { parent, delta } = customized(&c, None) else {
+        panic!("customized")
+    };
+    let child = UserLook::child(parent, delta, &[], "2026-12-17");
+    let text = child.to_text().unwrap();
+    assert!(text.contains("[settings.bar]"), "{text}");
+    assert_eq!(parse(&text).unwrap(), child);
+    let dir = tmp("bar-change");
+    save_in(&dir, &child).unwrap();
+    assert_eq!(list_in(&dir), vec![child.clone()]);
+    let _ = std::fs::remove_dir_all(&dir);
+    // A bar key no version has, or a value it can't hold, is refused.
+    for bad in ["no_such_setting = 3", "height = \"tall\""] {
+        let broken = text.replace("[settings.bar]\n", &format!("[settings.bar]\n{bad}\n"));
+        assert!(parse(&broken).is_err(), "{bad}");
+    }
 }

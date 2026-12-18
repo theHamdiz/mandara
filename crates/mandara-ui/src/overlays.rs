@@ -993,6 +993,18 @@ fn build_index_with(
             &format!("settings preferences studio {keywords}"),
             line(&format!("studio plugins/{}/settings", m.id)),
         ));
+        // Its whole Studio pages (`[[studio-pages]]`).
+        // Named with the plugin, like its sidebar row and header in Studio.
+        for (page, icon, title) in crate::plugins::external::studio_pages_of(&m.id) {
+            out.push(entry(
+                tf("{plugin} › {page}", &[("plugin", &m.display_name()), ("page", &title)]),
+                t("Open in Mandara Studio"),
+                icon,
+                tk("Studio"),
+                &format!("settings preferences studio {keywords} {page}"),
+                line(&format!("studio plugin-page/{}/{page}", m.id)),
+            ));
+        }
     }
     for c in registry.commands.all() {
         if c.path.starts_with("debug ") || HIDDEN_COMMANDS.contains(&c.path) {
@@ -1569,8 +1581,10 @@ fn notify_failure(command: &str, err: String, cx: &mut App) {
 
 /// Runs a command line through the documented command registry; errors
 /// (and pending failures) surface as notifications, and so do the replies of
-/// read-only commands ([`OUTPUT_COMMANDS`], `… status`).
-fn run_command(words: Vec<String>, cx: &mut App) {
+/// read-only commands ([`OUTPUT_COMMANDS`], `… status`). `gesture`: the
+/// person chose it in the launcher just now, so a plugin command or
+/// launcher result it reaches is their gesture.
+fn run_command(words: Vec<String>, gesture: bool, cx: &mut App) {
     let registry = cx
         .global::<mandara_plugins::PluginRegistry>()
         .commands
@@ -1581,9 +1595,17 @@ fn run_command(words: Vec<String>, cx: &mut App) {
     });
     // Run as from inside the shell even when `launcher run` came over IPC:
     // nothing typed into the launcher is a held-modifier gesture.
-    match crate::dismiss::with_origin(crate::dismiss::Origin::InProcess, cx, |cx| {
-        registry.execute(&words, cx)
-    }) {
+    let run = |cx: &mut App| {
+        crate::dismiss::with_origin(crate::dismiss::Origin::InProcess, cx, |cx| {
+            registry.execute(&words, cx)
+        })
+    };
+    let output = if gesture {
+        crate::plugins::external::as_gesture(|| run(cx))
+    } else {
+        run(cx)
+    };
+    match output {
         Ok(mandara_plugins::Output::Pending(rx)) => {
             cx.spawn(async move |cx| {
                 let result = rx.recv().await;
@@ -1799,8 +1821,10 @@ fn after_launcher_closed(cx: &mut App, f: impl FnOnce(&mut App) + 'static) {
 
 /// Carries out an effect (after the launcher started closing).
 /// `force_launch`: Shift/Ctrl+Enter — always start another instance even when
-/// `running_apps = "focus"`. Desktop actions always launch.
-fn execute(effect: Effect, force_launch: bool, cx: &mut App) {
+/// `running_apps = "focus"`. Desktop actions always launch. `gesture`: the
+/// person chose it (a click or Enter in the launcher), not `launcher run`
+/// over IPC or the agent ([`run_command`]).
+fn execute(effect: Effect, force_launch: bool, gesture: bool, cx: &mut App) {
     match effect {
         Effect::Prompt(_) => {}
         Effect::App(app) => {
@@ -1847,7 +1871,7 @@ fn execute(effect: Effect, force_launch: bool, cx: &mut App) {
                 .any(|w| AFTER_CLOSE.iter().any(|l| starts_with_line(w, l)));
             let run = move |cx: &mut App| {
                 for words in lines {
-                    run_command(words, cx);
+                    run_command(words, gesture, cx);
                 }
             };
             if wait {
@@ -2454,12 +2478,13 @@ pub fn run_json(args: &[String], cx: &mut App) -> Result<mandara_plugins::Output
                 Effect::Prompt(_) => {}
                 effect => {
                     launcher_ext::record_use(&usage_key(item), &config(cx).read(cx).snapshot());
-                    // As from the launcher: it closes, then the effect runs.
+                    // As from the launcher: it closes, then the effect runs
+                    // (over IPC, so it is no gesture of the person's).
                     let s = shell(cx);
                     if s.read(cx).launcher_open {
                         s.update(cx, |s, cx| s.set_launcher(false, cx));
                     }
-                    execute(effect, false, cx);
+                    execute(effect, false, false, cx);
                 }
             }
         }
@@ -2492,6 +2517,32 @@ pub fn open_launcher_with(text: String, cx: &mut App) -> bool {
         let _ = h.update(cx, |v, _, cx| v.take_seed(seed, cx));
     }
     true
+}
+
+/// What a launcher does with a plugin update.
+#[derive(Debug, PartialEq)]
+enum PluginUpdate {
+    /// Build the index again (plugins were added, reloaded or removed),
+    /// then refilter.
+    Rebuild,
+    /// Refilter: a plugin it asked has new results.
+    Refilter,
+    /// Closing: nothing is rebuilt now (what it holds may be released),
+    /// but the index is built again if it opens once more.
+    Later,
+    Nothing,
+}
+
+/// [`PluginUpdate`] for an update that `rebuilds` the index or `affects`
+/// a plugin the launcher asked, while it is open or `closing`.
+fn plugin_update(rebuilds: bool, affects: bool, closing: bool) -> PluginUpdate {
+    match (closing, rebuilds, affects) {
+        (true, true, _) => PluginUpdate::Later,
+        (true, false, _) => PluginUpdate::Nothing,
+        (false, true, _) => PluginUpdate::Rebuild,
+        (false, false, true) => PluginUpdate::Refilter,
+        (false, false, false) => PluginUpdate::Nothing,
+    }
 }
 
 pub struct LauncherView {
@@ -2584,6 +2635,9 @@ pub struct LauncherView {
     pictures_observed: bool,
     clock: FrameClock,
     closing: bool,
+    /// Plugins were reloaded while it was closing: the index is built
+    /// again when it opens once more ([`plugin_update`]).
+    index_stale: bool,
     /// Pointer has been inside the drawer (enables leave-to-close).
     entered: bool,
     leave_task: Option<gpui::Task<()>>,
@@ -2671,6 +2725,11 @@ impl LauncherView {
             if !this.closing {
                 this.entered = false;
                 this.leave_task = None;
+                // Plugins reloaded while it closed: what they declare may
+                // have changed, so the index is built again first.
+                if std::mem::take(&mut this.index_stale) {
+                    this.index = build_index(cx);
+                }
                 if let Some(seed) = cx.default_global::<LauncherSeed>().0.take() {
                     this.take_seed(seed, cx);
                 } else if was_closing {
@@ -2772,8 +2831,15 @@ impl LauncherView {
         .detach();
         let plugin_updates = crate::plugins::external::launcher_updates::events(cx);
         cx.subscribe(&plugin_updates, |this, _, change, cx| {
-            if !this.closing && !this.released && change.affects(&this.ctx.plugin_sources) {
-                this.refilter_preserving_selection(cx);
+            let affects = change.affects(&this.ctx.plugin_sources);
+            match plugin_update(change.rebuilds_index(), affects, this.closing || this.released) {
+                PluginUpdate::Rebuild => {
+                    this.index = build_index(cx);
+                    this.refilter_preserving_selection(cx);
+                }
+                PluginUpdate::Refilter => this.refilter_preserving_selection(cx),
+                PluginUpdate::Later => this.index_stale = true,
+                PluginUpdate::Nothing => {}
             }
         })
         .detach();
@@ -2876,6 +2942,7 @@ impl LauncherView {
             pictures_observed: false,
             clock: FrameClock::new(),
             closing: false,
+            index_stale: false,
             entered: false,
             leave_task: None,
             first: FirstFrame::new(expected),
@@ -3280,7 +3347,8 @@ impl LauncherView {
             effect => {
                 launcher_ext::record_use(&usage_key(item), &config(cx).read(cx).snapshot());
                 self.close(cx);
-                execute(effect, force_launch, cx);
+                // Enter or a click: the person's own gesture.
+                execute(effect, force_launch, true, cx);
             }
         }
     }
@@ -4698,6 +4766,22 @@ fn complete_spilled_clipboard_lookup<T>(
 mod tests {
     use super::*;
     use mandara_plugins::PluginRegistry;
+
+    /// A plugin reload while the launcher closes isn't lost: nothing is
+    /// rebuilt then, but the index is built again if it opens once more.
+    #[test]
+    fn a_reload_while_closing_rebuilds_the_index_on_reopening() {
+        assert_eq!(plugin_update(true, false, true), PluginUpdate::Later);
+        assert_eq!(plugin_update(false, true, true), PluginUpdate::Nothing, "a closing launcher never refilters");
+        assert_eq!(plugin_update(true, false, false), PluginUpdate::Rebuild);
+        assert_eq!(plugin_update(false, true, false), PluginUpdate::Refilter);
+        assert_eq!(plugin_update(false, false, false), PluginUpdate::Nothing);
+        // The reopening path builds it again before refiltering.
+        let src = include_str!("overlays.rs");
+        let reopen = &src[src.find("Reopening while the close animation runs revives the surface").unwrap()..];
+        let rebuild = reopen.find("if std::mem::take(&mut this.index_stale)").unwrap();
+        assert!(rebuild < reopen.find("this.take_seed(seed, cx)").unwrap() && rebuild < reopen.find("this.refilter_preserving_selection(cx)").unwrap());
+    }
 
     /// The built-in registry with every plugin switched on.
     fn fixture() -> (PluginRegistry, mandara_config::ShellConfig, Vec<Item>) {

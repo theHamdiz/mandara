@@ -1,11 +1,11 @@
 //! The user side of an end-to-end run in a disposable virtual machine
 //! (never on a real system): stages a theme or an image, detects the
-//! machine, plans and writes the approved request that `mandara
-//! boot-admin apply` then applies as root. Run inside the VM with
-//! `--ignored`:
+//! machine, plans and writes the approved request that `mandara-boot-look
+//! admin apply` then applies as root. Run inside the VM with
+//! `--ignored`, naming the test as the harness lists it:
 //!
 //! ```text
-//! MANDARA_BOOT_VM=menu:vimix/1080p MANDARA_BOOT_VM_OUT=/tmp/req.json <test binary> --ignored boot::vm_tests
+//! MANDARA_BOOT_VM=menu:vimix/1080p MANDARA_BOOT_VM_OUT=/tmp/req.json <test binary> --ignored --exact vm_tests::vm_stage_plan_and_approve
 //! ```
 //!
 //! `MANDARA_BOOT_VM` is `menu:<catalog id>`, `splash:<catalog id>`,
@@ -18,6 +18,20 @@ use super::detect;
 use super::image::Options;
 use super::plan::{self, Approved, LimineStyle, Request, SplashChoice};
 use super::stage::{self, Env};
+
+/// The command in this module's docs runs [`vm_stage_plan_and_approve`]:
+/// it asks for ignored tests (the test is one, and is skipped otherwise)
+/// and names it as the test harness lists it (a filter that matches
+/// nothing runs nothing and still passes).
+#[test]
+fn the_documented_command_selects_the_vm_test() {
+    let path = module_path!().split_once("::").map_or(module_path!(), |(_, rest)| rest);
+    let test = format!("{path}::vm_stage_plan_and_approve");
+    let command: Vec<&str> = include_str!("vm_tests.rs").lines().take_while(|l| l.starts_with("//!")).find(|l| l.contains("<test binary>")).expect("the documented command").split_whitespace().collect();
+    let after_binary = &command[command.iter().position(|w| *w == "binary>").expect("<test binary>") + 1..];
+    assert!(after_binary.contains(&"--ignored"), "{command:?}");
+    assert!(after_binary.windows(2).any(|w| w == ["--exact", test.as_str()]), "{command:?} doesn't name {test}");
+}
 
 #[test]
 #[ignore = "runs inside a disposable VM only"]
