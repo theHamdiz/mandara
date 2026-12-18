@@ -12,7 +12,8 @@ curves from clipping.
 ### New
 
 - **A Rock preset for the equalizer.** Punchy lows and bright highs with
-  slightly lower mids, next to the other built-in presets.
+  slightly lower mids, next to the other built-in presets. A preset of your
+  own already called Rock is kept as "Rock 2".
 
 ### Fixed
 

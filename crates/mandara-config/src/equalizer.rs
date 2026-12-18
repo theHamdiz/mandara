@@ -106,6 +106,9 @@ pub fn clamp_db(v: f32, (lo, hi): (f32, f32)) -> f32 {
 
 /// How many points of the curve [`auto_preamp`] looks at (about 25 an octave).
 const PEAK_POINTS: usize = 256;
+/// How many points [`auto_preamp`] looks at between the neighbours of the
+/// highest one: the true peak can fall between two samples.
+const PEAK_REFINE_POINTS: usize = 64;
 
 /// Clipping protection: minus the curve's highest point, `0` when nothing
 /// is boosted. Neighbouring bands overlap, so that point can be above the
@@ -115,7 +118,15 @@ pub fn auto_preamp(gains: &Gains) -> f32 {
     let gains = gains.map(|g| clamp_db(g, GAIN_RANGE_DB));
     let mut curve = [0.0; PEAK_POINTS];
     response::fill(&gains, 0.0, &mut curve);
-    let peak = curve.into_iter().chain(gains).fold(0.0_f32, f32::max);
+    let bands = response::filters(&gains);
+    let top = (0..PEAK_POINTS).max_by(|&a, &b| curve[a].total_cmp(&curve[b])).unwrap_or(0);
+    let lo = response::frequency(top.saturating_sub(1), PEAK_POINTS);
+    let hi = response::frequency((top + 1).min(PEAK_POINTS - 1), PEAK_POINTS);
+    let between = (0..=PEAK_REFINE_POINTS).map(|k| {
+        let hz = lo * (hi / lo).powf(k as f32 / PEAK_REFINE_POINTS as f32);
+        bands.iter().map(|b| b.gain_db(hz, response::RATE_HZ)).sum::<f32>()
+    });
+    let peak = curve.into_iter().chain(between).chain(gains).fold(0.0_f32, f32::max);
     // Under a hundredth of a dB is rounding noise, not a boost.
     let steps = ((peak - 0.01) / GAIN_STEP_DB).ceil();
     if steps > 0.0 { clamp_db(-steps * GAIN_STEP_DB, PREAMP_RANGE_DB) } else { 0.0 }
@@ -349,6 +360,7 @@ impl EqualizerSettings {
     /// dropped, lists bounded, unknown preset choices back to the default.
     pub fn sanitized(mut self) -> Self {
         self.custom = self.custom.sanitized();
+        self.rename_taken_names();
         let mut seen: Vec<String> = Vec::new();
         self.presets.retain_mut(|p| {
             let Ok(name) = validate_name(&p.name) else { return false };
@@ -371,6 +383,26 @@ impl EqualizerSettings {
             .take(MAX_DEVICES)
             .collect();
         self
+    }
+
+    /// A preset of yours whose name a newer built-in took (Rock) keeps its
+    /// curve under the first free "Name 2", "Name 3"…, and so do the main
+    /// and per-output choices that named it.
+    fn rename_taken_names(&mut self) {
+        for i in 0..self.presets.len() {
+            let old = self.presets[i].name.trim().to_string();
+            if validate_name(&old) != Err(NameError::Reserved) {
+                continue;
+            }
+            let taken = |name: &str| self.presets.iter().any(|p| p.name.trim().eq_ignore_ascii_case(name));
+            let Some(new) = (2..=MAX_PRESETS + 1).map(|n| format!("{old} {n}")).find(|c| validate_name(c).is_ok() && !taken(c)) else { continue };
+            for choice in std::iter::once(&mut self.preset).chain(self.devices.values_mut()) {
+                if choice.trim() == old {
+                    choice.clone_from(&new);
+                }
+            }
+            self.presets[i].name = new;
+        }
     }
 
     /// The preset `name` stands for: a built-in's id or English or shown
@@ -798,12 +830,30 @@ mod tests {
         assert_eq!(auto_preamp(&[0.0, 0.0, 0.0, 0.0, 0.0, 6.0, 0.0, 0.0, 0.0, 0.0]), -6.0, "one band: its gain");
         assert_eq!(auto_preamp(&[6.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]), -6.0, "a shelf: its gain, below 20 Hz");
         assert!((auto_preamp(&[6.0; BAND_COUNT]) + 8.9).abs() < 0.01, "neighbours add up");
+        let close = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 11.4, 11.5, 0.0];
+        let mut dense = [0.0; 20_000];
+        response::fill(&close, auto_preamp(&close), &mut dense);
+        assert!(dense.iter().all(|&db| db <= 0.0), "a peak between two samples is covered too");
         let junk = [f32::NAN, 0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, f32::INFINITY];
         assert_eq!(auto_preamp(&junk), -2.5, "non-numbers are ignored");
         let curve = Curve { gains: [0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0], preamp: -9.0 };
         assert_eq!(preamp_for(&curve, true), -3.0);
         assert_eq!(preamp_for(&curve, false), -9.0, "off: the preset's own");
         assert_eq!(preamp_for(&Curve { preamp: -99.0, ..curve }, false), PREAMP_RANGE_DB.0, "clamped");
+    }
+
+    #[test]
+    fn a_preset_of_yours_named_like_a_new_built_in_is_kept_under_a_free_name() {
+        let gains = [1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let mine = |name: &str| UserPreset { name: name.to_string(), gains, preamp: -4.0 };
+        let mut s = EqualizerSettings { preset: "Rock".to_string(), presets: vec![mine("Rock"), mine("rock 2")], ..Default::default() };
+        s.devices.insert("headphones".to_string(), "Rock".to_string());
+        let s = s.sanitized();
+        let names: Vec<&str> = s.presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Rock 3", "rock 2"], "first free name; nothing dropped");
+        assert_eq!((s.preset.as_str(), s.devices["headphones"].as_str()), ("Rock 3", "Rock 3"));
+        assert_eq!(s.effective(None).0, Curve { gains, preamp: -4.0 }, "its own curve, not the built-in's");
+        assert_eq!(s.clone().sanitized().presets, s.presets, "stable once renamed");
     }
 
     #[test]
