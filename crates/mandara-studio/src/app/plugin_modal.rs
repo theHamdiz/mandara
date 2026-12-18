@@ -1199,6 +1199,29 @@ impl StudioView {
         cx.notify();
     }
 
+    /// Frees the pictures only the modal was keeping, once it is gone:
+    /// leaving a page frees that page's own, so the store's covers go
+    /// unless the Plugins page is underneath, and plugin art unless the page
+    /// underneath draws it too. Deferred past this window update, so they
+    /// leave Studio's atlas as well; then the freed pages go back to the
+    /// system, off the UI thread.
+    fn release_modal_art(&self, cx: &mut Context<Self>) {
+        let covers = self.section != Section::Plugins;
+        let art = !super::shows_plugin_art(self.section);
+        if !covers && !art {
+            return;
+        }
+        cx.defer(move |cx| {
+            if covers {
+                store::covers_release(cx);
+            }
+            if art {
+                mandara_ui::plugin_art::release(cx);
+            }
+            mandara_services::memory::request_trim();
+        });
+    }
+
     /// The modal layer (scrim + card), while one is open or animating out.
     pub(super) fn plugin_modal_layer(
         &mut self,
@@ -1223,13 +1246,7 @@ impl StudioView {
         let a = self.modal.appear.value();
         if !self.modal.open && a <= f32::EPSILON {
             self.modal.target = None;
-            // Leaving the page frees its pictures; the modal's own go here.
-            if self.section != Section::Plugins {
-                cx.defer(store::covers_release);
-            }
-            if !super::shows_plugin_art(self.section) {
-                cx.defer(mandara_ui::plugin_art::release);
-            }
+            self.release_modal_art(cx);
             return None;
         }
         let generation = cx.global::<PluginRegistry>().generation;
@@ -1243,8 +1260,10 @@ impl StudioView {
             Some(m) => m,
             None => {
                 let Some(m) = cx.global::<PluginRegistry>().manifest(&id).cloned() else {
+                    // Removed while it was up (or closing): gone all the same.
                     self.modal.target = None;
                     self.modal.manifest = None;
+                    self.release_modal_art(cx);
                     return None;
                 };
                 let m = std::rc::Rc::new(m);
