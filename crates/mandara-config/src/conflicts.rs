@@ -180,13 +180,16 @@ pub fn config_files_from(target: Target, root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
     let mut stack = vec![root.to_path_buf()];
-    let lua = lua_root(target, root);
+    let mut lua = false;
     while let Some(file) = stack.pop() {
         if !seen.insert(file.clone()) || file == generated || is_generated(&file) || !file.is_file()
         {
             continue;
         }
         let text = std::fs::read_to_string(&file).unwrap_or_default();
+        if file == root {
+            lua = lua_root(target, root, &text);
+        }
         let mut children: Vec<PathBuf> = included_files(target, include_base(lua, root, &file), &text);
         children.reverse();
         out.push(file);

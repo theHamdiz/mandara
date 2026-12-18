@@ -3402,16 +3402,16 @@ fn lua_file(load: Load, path: &Path) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 
-/// Whether the config tree under `root` is Hyprland's Lua config: by its
-/// name, or by its contents when it has no `.lua` extension (Hyprland
-/// takes any file given with `-c`).
-pub(crate) fn lua_root(target: Target, root: &Path) -> bool {
+/// Whether the config tree under `root`, whose contents are `text`, is
+/// Hyprland's Lua config: by its name, or by its contents when it has no
+/// `.lua` extension (Hyprland takes any file given with `-c`). The walks
+/// pass the text they already read, so the root is read once.
+pub(crate) fn lua_root(target: Target, root: &Path, text: &str) -> bool {
     target == Target::Hyprland
-        && (root.extension().is_some_and(|ext| ext == "lua")
-            || crate::keybinds::read_source(root).is_ok_and(|text| {
-                let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-                crate::keybinds::hyprland_lua(&real, &text)
-            }))
+        && (root.extension().is_some_and(|ext| ext == "lua") || {
+            let real = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+            crate::keybinds::hyprland_lua(&real, text)
+        })
 }
 
 /// The file whose folder the relative includes of `file` start from: in a
@@ -6908,6 +6908,14 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         let files = crate::conflicts::config_files_from(Target::Hyprland, &main);
         assert!(files.contains(&d.join("parts/keys.lua")), "{files:?}");
         assert!(!files.contains(&d.join("parts/parts/keys.lua")), "{files:?}");
+        let tree = crate::doctor::config_tree(Target::Hyprland, &main);
+        assert!(tree.contains(&d.join("parts/keys.lua")), "{tree:?}");
+        assert!(!tree.contains(&d.join("parts/parts/keys.lua")), "{tree:?}");
+        // Marker lines: which of the two files the outputs walk read.
+        std::fs::write(d.join("parts/keys.lua"), "monitor = DP-1, preferred, auto, 1\n").unwrap();
+        std::fs::write(d.join("parts/parts/keys.lua"), "monitor = DP-2, preferred, auto, 1\n").unwrap();
+        let outputs = crate::outputs::user_output_rules_from(Target::Hyprland, main);
+        assert_eq!(outputs.into_iter().collect::<Vec<_>>(), ["DP-1"]);
     }
 
     /// Only a missing file is skipped: an include path that can't even be
