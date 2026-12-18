@@ -64,6 +64,8 @@ pub mod polkit;
 pub mod powerctl;
 pub mod plugin_art;
 pub mod plugins;
+#[cfg(test)]
+mod motion_budget;
 pub mod scrollbar;
 pub mod shell;
 pub mod soft_brightness;
