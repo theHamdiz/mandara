@@ -342,9 +342,15 @@ mod tests {
             .map(|queued| queued.reply)
     }
 
-    /// Whether the shell took the edits (Studio leaves saving them to it).
+    /// Whether the shell took the edits whole (Studio leaves saving them to
+    /// it) or not at all; a partial apply fails the test, since none of
+    /// these expect one.
     fn applied(delivered: Delivery) -> bool {
-        delivered != Delivery::Failed
+        match delivered {
+            Delivery::Applied(_) => true,
+            Delivery::Failed => false,
+            partial @ Delivery::Partial { .. } => panic!("unexpected partial apply: {partial:?}"),
+        }
     }
 
     /// The answer of a shell that took a patch whole; `restarts`: one that
