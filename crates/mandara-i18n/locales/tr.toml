@@ -11650,3 +11650,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Alt+Tab ile pencerelerinizin canlı önizlemeleriyle açılır, en yenisi önce"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Stilini, hangi pencereleri listelediğini ve geçişin nasıl bittiğini seçmenizi sağlar"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Kapattığınızda Alt+Tab atamanızı değiştirmek ya da geçiş ayarlarınızı unutmak"
+"The running shell predates the Window switcher plugin" = "Çalışan shell Pencere değiştirici eklentisinden daha eski"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "Pencere değiştirici kapalıyken de Alt+Tab ile değiştiriciyi açar. Güncellemek için shell'i yeniden başlatın."

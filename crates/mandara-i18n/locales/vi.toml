@@ -11309,3 +11309,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Mở bằng Alt+Tab với bản xem trước trực tiếp các cửa sổ, cửa sổ gần nhất trước"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Cho bạn chọn kiểu, những cửa sổ được liệt kê và cách kết thúc một lần chuyển"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Đổi phím Alt+Tab hay quên cài đặt trình chuyển khi bạn tắt nó"
+"The running shell predates the Window switcher plugin" = "Shell đang chạy cũ hơn plugin Trình chuyển cửa sổ"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "Shell vẫn mở trình chuyển bằng Alt+Tab khi Trình chuyển cửa sổ đang tắt. Khởi động lại shell để cập nhật."

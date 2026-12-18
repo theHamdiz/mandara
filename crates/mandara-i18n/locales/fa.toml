@@ -11410,3 +11410,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "با Alt+Tab باز می‌شود و پیش‌نمایش زندهٔ پنجره‌ها را نشان می‌دهد، جدیدترین اول"
 "Lets you choose its style, which windows it lists and how a switch ends" = "به شما امکان می‌دهد سبک آن، پنجره‌های فهرست‌شده و نحوهٔ پایان جابه‌جایی را انتخاب کنید"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "هنگام خاموش کردن، میان‌بر Alt+Tab را تغییر دهد یا تنظیمات جابه‌جاگر را فراموش کند"
+"The running shell predates the Window switcher plugin" = "پوستهٔ در حال اجرا قدیمی‌تر از افزونهٔ تعویض‌گر پنجره است"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "با خاموش بودن تعویض‌گر پنجره، همچنان با Alt+Tab تعویض‌گر را باز می‌کند. برای به‌روزرسانی، پوسته را دوباره راه‌اندازی کنید."

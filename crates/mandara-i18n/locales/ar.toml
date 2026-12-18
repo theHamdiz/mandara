@@ -11654,3 +11654,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "يفتح مع Alt+Tab بمعاينات حية لنوافذك، الأحدث أولًا"
 "Lets you choose its style, which windows it lists and how a switch ends" = "يتيح لك اختيار شكله، والنوافذ التي يعرضها، وكيف ينتهي التبديل"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "يغيّر اختصار Alt+Tab أو ينسى إعدادات المبدّل عند إيقافه"
+"The running shell predates the Window switcher plugin" = "الواجهة العاملة أقدم من إضافة مبدّل النوافذ"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "ما زالت تفتح المبدّل بـ Alt+Tab ومبدّل النوافذ متوقف. أعد تشغيل الواجهة لتحديثها."

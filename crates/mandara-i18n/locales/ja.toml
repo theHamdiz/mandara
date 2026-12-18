@@ -11652,3 +11652,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Alt+Tab でウィンドウのライブプレビューを最近使った順に表示します"
 "Lets you choose its style, which windows it lists and how a switch ends" = "スタイル、表示するウィンドウ、切り替えの確定方法を選べます"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "オフにしたときに Alt+Tab の割り当てを変えたり、切り替えの設定を忘れたりすること"
+"The running shell predates the Window switcher plugin" = "実行中のシェルはウインドウスイッチャー プラグインより古いバージョンです"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "ウインドウスイッチャーがオフでも、Alt+Tab でスイッチャーを開きます。更新するにはシェルを再起動してください。"

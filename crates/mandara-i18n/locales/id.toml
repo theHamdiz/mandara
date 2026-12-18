@@ -11410,3 +11410,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Terbuka dengan Alt+Tab berisi pratinjau langsung jendela Anda, yang terbaru lebih dulu"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Memungkinkan Anda memilih gayanya, jendela yang dicantumkan, dan cara peralihan berakhir"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Mengubah pintasan Alt+Tab atau melupakan pengaturan pengalih saat Anda mematikannya"
+"The running shell predates the Window switcher plugin" = "Shell yang berjalan lebih lama dari plugin Pengalih jendela"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "Shell ini tetap membuka pengalih dengan Alt+Tab saat Pengalih jendela mati. Mulai ulang shell untuk memperbaruinya."

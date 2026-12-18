@@ -11646,3 +11646,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "按 Alt+Tab 打开，按最近使用顺序显示窗口的实时预览"
 "Lets you choose its style, which windows it lists and how a switch ends" = "可选择样式、列出哪些窗口以及切换如何结束"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "关闭时更改 Alt+Tab 绑定或丢弃切换器设置"
+"The running shell predates the Window switcher plugin" = "正在运行的 Shell 早于窗口切换器插件"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "窗口切换器关闭时，它仍会在按 Alt+Tab 时打开切换器。重启 Shell 即可更新。"

@@ -85,7 +85,9 @@ can switch off in Studio → Plugins without losing a setting.
   the switch, so a plugin you switched off in the shell meanwhile stays
   off. A restart the shell didn't take, because it was busy or away, is
   sent again until it does. A shell older than this Studio gets the plugin
-  lists as before. Screen time keeps its place on the page,
+  lists as before, and with Window switcher off, Studio → Window Switcher
+  says such a shell still opens the switcher on Alt+Tab and offers Restart
+  shell, instead of promising Alt+Tab opens nothing. Screen time keeps its place on the page,
   now in tidy grouped sections. Mandara now has 92 built-in plugins. (#328)
 
 ### Improved

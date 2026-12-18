@@ -3815,6 +3815,7 @@ It reads Linux's socket tables in /proc/net, which FreeBSD doesn't have; socksta
 It runs commands without being asked ({command})
 It runs the program directly with its arguments, never through a shell. Quote an argument that holds spaces.
 It shows nothing: its bar item, panel, sidebar card, desktop widgets, Studio tabs and launcher results are all empty
+It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it.
 It's Mandara's {example} example, republished unchanged
 It's the unchanged plugin template (still named {name})
 It's time for {prayer}
@@ -8437,6 +8438,7 @@ The running job (progress, time), the last result and the schedule
 The running kernel was replaced
 The running or last system update: phase, progress, recent log lines and summary
 The running shell predates Privacy center
+The running shell predates the Window switcher plugin
 The sages were not ashamed to find themselves convinced; for they knew, being wise, that their knowledge was not infinite.
 The same as a grid of tiles
 The same message from the same app replaces the earlier one with a ×2 badge

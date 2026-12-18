@@ -11309,3 +11309,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Hufunguka kwa Alt+Tab na muhtasari hai wa madirisha yako, la karibuni kwanza"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Hukuruhusu kuchagua mtindo wake, madirisha yanayoorodheshwa na jinsi ubadilishaji unavyoisha"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Kubadilisha kifungo chako cha Alt+Tab au kusahau mipangilio ya kibadilishaji unapokizima"
+"The running shell predates the Window switcher plugin" = "Ganda linaloendeshwa ni la zamani kuliko programu-jalizi ya Kibadilisha madirisha"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "Bado linafungua kibadilishaji kwa Alt+Tab wakati Kibadilisha madirisha kimezimwa. Anzisha upya ganda ili kulisasisha."

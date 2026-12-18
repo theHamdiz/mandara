@@ -11650,3 +11650,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Открывается по Alt+Tab с живыми превью окон, недавние первыми"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Позволяет выбрать стиль, какие окна показывать и как завершается переключение"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Менять привязку Alt+Tab или забывать настройки переключателя при отключении"
+"The running shell predates the Window switcher plugin" = "Запущенная оболочка старше плагина «Переключатель окон»"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "Она по-прежнему открывает переключатель по Alt+Tab, пока «Переключатель окон» выключен. Перезапустите оболочку, чтобы обновить её."

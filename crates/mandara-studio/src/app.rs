@@ -202,7 +202,9 @@ pub struct StudioView {
     depth_model: depth_model_row::DepthModelRow,
     recorder_row: recorder_row::RecorderRow,
     /// Whether the running shell knows Privacy center (Studio → Privacy).
-    privacy_shell: notifications_page::PrivacyShell,
+    privacy_shell: notifications_page::ShellPlugin,
+    /// Whether it knows Window switcher (Studio → Window Switcher).
+    switcher_shell: notifications_page::ShellPlugin,
     /// About → Mandara updates, and marketplace plugin updates.
     updates: updates_card::Updates,
     about_links: about_links::Links,
@@ -358,7 +360,8 @@ impl StudioView {
             selected_bar: None,
             displays_bar: None,
             recorder_row: recorder_row::RecorderRow::default(),
-            privacy_shell: notifications_page::PrivacyShell::default(),
+            privacy_shell: notifications_page::ShellPlugin::default(),
+            switcher_shell: notifications_page::ShellPlugin::default(),
             search,
             query: String::new(),
             fields: HashMap::new(),
@@ -511,6 +514,7 @@ impl StudioView {
             // The recorder's device and display lists are read afresh.
             self.recorder_row.new_visit();
             self.privacy_shell.release();
+            self.switcher_shell.release();
             plugin_art_cache_clear();
             let leaving = self.section;
             let modal = self.modal.showing();

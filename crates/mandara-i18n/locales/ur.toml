@@ -11410,3 +11410,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Alt+Tab پر آپ کی ونڈوز کے لائیو پیش نظاروں کے ساتھ کھلتا ہے، تازہ ترین پہلے"
 "Lets you choose its style, which windows it lists and how a switch ends" = "اس کا انداز، کون سی ونڈوز دکھائی جائیں اور سوئچ کیسے ختم ہو، یہ چننے دیتا ہے"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "بند کرنے پر آپ کی Alt+Tab بائنڈنگ بدلنا یا سوئچر کی ترتیبات بھول جانا"
+"The running shell predates the Window switcher plugin" = "چلنے والا شیل ونڈو سوئچر پلگ اِن سے پرانا ہے"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "ونڈو سوئچر بند ہونے پر بھی یہ Alt+Tab پر سوئچر کھولتا ہے۔ اسے اپ ڈیٹ کرنے کے لیے شیل ری اسٹارٹ کریں۔"

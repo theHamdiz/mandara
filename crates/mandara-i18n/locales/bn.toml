@@ -11411,3 +11411,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Alt+Tab চাপলে খোলে, আপনার উইন্ডোগুলোর লাইভ প্রিভিউসহ, সাম্প্রতিকটি আগে"
 "Lets you choose its style, which windows it lists and how a switch ends" = "এর ধরন, কোন উইন্ডো দেখাবে আর সুইচ কীভাবে শেষ হবে তা বেছে নিতে দেয়"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "বন্ধ করলে আপনার Alt+Tab বাইন্ডিং বদলায় না বা সুইচার সেটিংস ভোলে না"
+"The running shell predates the Window switcher plugin" = "চলমান শেলটি উইন্ডো সুইচার প্লাগইনের চেয়ে পুরোনো"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "উইন্ডো সুইচার বন্ধ থাকলেও এটি Alt+Tab-এ সুইচার খোলে। হালনাগাদ করতে শেল রিস্টার্ট করুন।"

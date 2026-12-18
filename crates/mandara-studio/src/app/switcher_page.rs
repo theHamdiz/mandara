@@ -17,7 +17,9 @@ use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
 
 use super::StudioView;
+use super::compositor_page::button;
 use super::grouped;
+use super::notifications_page::{Gated, ShellPlugin};
 use super::plugin_gate::Gate;
 use crate::registry::{self, Section, workflow_settings};
 use crate::tokens::*;
@@ -31,13 +33,32 @@ impl StudioView {
         let registry = cx.try_global::<mandara_plugins::PluginRegistry>();
         let switcher_on = registry.is_none_or(|r| r.is_enabled(window_switcher::ID, &cfg.plugins));
         let screen_time_on = registry.is_some_and(|r| r.is_enabled(SCREEN_TIME_ID, &cfg.plugins));
+        let stack = self.stack_rows;
+        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
+        // A shell from before Window switcher was a plugin still opens it on
+        // Alt+Tab: say so rather than promise Alt+Tab opens nothing.
+        if !switcher_on && self.switcher_shell.unasked() {
+            self.ask_shell(Gated::Switcher, cx);
+        }
+        let outdated = switcher_shell_notice(switcher_on, &self.switcher_shell);
+        let notice = outdated.then(|| {
+            let restart = button("switcher-restart-shell", "refresh", t("Restart shell"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.restart_shell_for(Gated::Switcher, cx)));
+            grouped::group(
+                vec![grouped::row(Some("alert"), t("The running shell predates the Window switcher plugin"))
+                    .caption(t("It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it."))
+                    .wrap()
+                    .trailing(restart)
+                    .render(stack, mono.clone(), p)],
+                true,
+                p,
+            )
+        });
         let switcher = if switcher_on {
             self.rows(registry::in_section(Section::WindowSwitcher).filter(|s| s.group != workflow_settings::SCREEN_TIME), cfg, p, cx)
         } else {
-            self.plugin_gate(window_switcher::ID, &SWITCHER_GATE, p, window, cx)
+            let gate = self.plugin_gate(window_switcher::ID, switcher_gate(outdated), p, window, cx);
+            div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).child(gate).children(notice).into_any_element()
         };
-        let stack = self.stack_rows;
-        let mono = mandara_ui::fonts::fonts(cx).mono.clone();
 
         // Screen time: its plugin switch heads its settings, one group
         // instead of a separate card under a second title.
@@ -137,12 +158,33 @@ impl StudioView {
 const SCREEN_TIME_ID: &str = "screen-time";
 
 const SWITCHER_GATE: Gate = Gate {
-    will: &[
-        tk("Opens on Alt+Tab with live previews of your windows, most recent first"),
-        tk("Lets you choose its style, which windows it lists and how a switch ends"),
-    ],
+    will: SWITCHER_WILL,
     wont: &[
-        tk("Change your Alt+Tab binding or forget your switcher settings when you switch it off"),
+        SWITCHER_KEEPS,
         tk("Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on"),
     ],
 };
+
+/// [`SWITCHER_GATE`] in a shell that predates the plugin, which still
+/// opens the switcher on Alt+Tab (the page's notice says so).
+const SWITCHER_GATE_OLDER_SHELL: Gate = Gate { will: SWITCHER_WILL, wont: &[SWITCHER_KEEPS] };
+
+const SWITCHER_WILL: &[&str] = &[
+    tk("Opens on Alt+Tab with live previews of your windows, most recent first"),
+    tk("Lets you choose its style, which windows it lists and how a switch ends"),
+];
+const SWITCHER_KEEPS: &str = tk("Change your Alt+Tab binding or forget your switcher settings when you switch it off");
+
+/// The plugin's offer: in a shell known to predate it, without the
+/// promise that Alt+Tab opens nothing.
+pub(super) fn switcher_gate(older_shell: bool) -> &'static Gate {
+    if older_shell { &SWITCHER_GATE_OLDER_SHELL } else { &SWITCHER_GATE }
+}
+
+/// Whether the page warns that the running shell doesn't enforce Window
+/// switcher's switch: only with the plugin off (on, nothing is promised)
+/// and a shell known to predate it. A shell that didn't answer is not
+/// known to be older.
+pub(super) fn switcher_shell_notice(switcher_on: bool, shell: &ShellPlugin) -> bool {
+    !switcher_on && shell.lacks()
+}

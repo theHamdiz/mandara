@@ -11645,3 +11645,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Se abre con Alt+Tab con vistas previas en vivo de tus ventanas, la más reciente primero"
 "Lets you choose its style, which windows it lists and how a switch ends" = "Te deja elegir su estilo, qué ventanas muestra y cómo termina un cambio"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "Cambiar tu atajo Alt+Tab ni olvidar los ajustes del selector al desactivarlo"
+"The running shell predates the Window switcher plugin" = "El shell en ejecución es anterior al complemento Selector de ventanas"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "Sigue abriendo el selector con Alt+Tab aunque el Selector de ventanas esté desactivado. Reinicia el shell para actualizarlo."

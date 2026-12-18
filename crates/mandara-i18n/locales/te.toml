@@ -11310,3 +11310,5 @@
 "Opens on Alt+Tab with live previews of your windows, most recent first" = "Alt+Tab తో మీ విండోల లైవ్ ప్రివ్యూలతో తెరుచుకుంటుంది, ఇటీవలిది ముందు"
 "Lets you choose its style, which windows it lists and how a switch ends" = "దాని శైలి, ఏ విండోలు చూపాలి, మార్పు ఎలా ముగియాలి అనేవి ఎంచుకోనిస్తుంది"
 "Change your Alt+Tab binding or forget your switcher settings when you switch it off" = "ఆఫ్ చేసినప్పుడు మీ Alt+Tab బైండింగ్ మార్చడం లేదా స్విచర్ సెట్టింగ్‌లు మరచిపోవడం"
+"The running shell predates the Window switcher plugin" = "నడుస్తున్న షెల్ విండో మార్పిడి ప్లగిన్ కంటే పాతది"
+"It still opens the switcher on Alt+Tab while Window switcher is off. Restart the shell to update it." = "విండో మార్పిడి ఆఫ్‌లో ఉన్నా ఇది Alt+Tabతో మార్పిడిని తెరుస్తుంది. నవీకరించడానికి షెల్‌ను పునఃప్రారంభించండి."

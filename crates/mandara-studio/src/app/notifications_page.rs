@@ -505,10 +505,10 @@ impl StudioView {
         // An older running shell doesn't know Privacy center: its switch
         // (and the page's) wouldn't stop the watching there.
         if self.privacy_shell.unasked() {
-            self.ask_privacy_shell(cx);
+            self.ask_shell(Gated::Privacy, cx);
         }
         let outdated = self.privacy_shell.lacks().then(|| {
-            let restart = button("privacy-restart-shell", "refresh", t("Restart shell"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.restart_for_privacy(cx)));
+            let restart = button("privacy-restart-shell", "refresh", t("Restart shell"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.restart_shell_for(Gated::Privacy, cx)));
             grouped::group(
                 vec![grouped::row(Some("alert"), t("The running shell predates Privacy center"))
                     .caption(t("It keeps watching by these settings whatever the switches here say. Restart the shell to update it."))
@@ -640,18 +640,19 @@ impl StudioView {
         rows
     }
 
-    /// Asks the running shell whether it has Privacy center (once per
+    /// Asks the running shell whether it has the `which` plugin (once per
     /// visit; a stale answer is dropped by generation).
-    pub(super) fn ask_privacy_shell(&mut self, cx: &mut Context<Self>) {
-        let generation = self.privacy_shell.begin();
-        self.ask_privacy_shell_as(generation, 0, cx);
+    pub(super) fn ask_shell(&mut self, which: Gated, cx: &mut Context<Self>) {
+        let generation = which.slot(self).begin();
+        self.ask_shell_as(which, generation, 0, cx);
     }
 
     /// Asks as question `generation`; with `retries` left, a shell that
     /// doesn't answer yet (restarting) is asked again after a pause.
-    fn ask_privacy_shell_as(&mut self, generation: u64, retries: u32, cx: &mut Context<Self>) {
-        let Some(task) = crate::perf::query_map(&["plugins", "list"], cx, shell_support) else {
-            self.privacy_shell.finish(generation, ShellSupport::Unknown);
+    fn ask_shell_as(&mut self, which: Gated, generation: u64, retries: u32, cx: &mut Context<Self>) {
+        let id = which.id();
+        let Some(task) = crate::perf::query_map(&["plugins", "list"], cx, move |list| shell_support(list, id)) else {
+            which.slot(self).finish(generation, ShellSupport::Unknown);
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -659,14 +660,14 @@ impl StudioView {
             if support == ShellSupport::Unknown && retries > 0 {
                 cx.background_executor().timer(SHELL_RECHECK).await;
                 let _ = this.update(cx, |this, cx| {
-                    if this.privacy_shell.current(generation) {
-                        this.ask_privacy_shell_as(generation, retries - 1, cx);
+                    if which.slot(this).current(generation) {
+                        this.ask_shell_as(which, generation, retries - 1, cx);
                     }
                 });
                 return;
             }
             let _ = this.update(cx, |this, cx| {
-                if this.privacy_shell.finish(generation, support) {
+                if which.slot(this).finish(generation, support) {
                     cx.notify();
                 }
             });
@@ -674,19 +675,19 @@ impl StudioView {
         .detach();
     }
 
-    /// Restarts the shell from the outdated-shell notice, then asks again
+    /// Restarts the shell from an outdated-shell notice, then asks again
     /// once it had time to come back (a few times while it is still down).
-    fn restart_for_privacy(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn restart_shell_for(&mut self, which: Gated, cx: &mut Context<Self>) {
         if let Some(ipc) = cx.try_global::<crate::perf::ShellIpc>().cloned() {
             ipc.fire(vec!["restart".into()]);
         }
-        let generation = self.privacy_shell.begin();
+        let generation = which.slot(self).begin();
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SHELL_RECHECK).await;
             let _ = this.update(cx, |this, cx| {
-                if this.privacy_shell.current(generation) {
-                    this.ask_privacy_shell_as(generation, RESTART_RETRIES, cx);
+                if which.slot(this).current(generation) {
+                    this.ask_shell_as(which, generation, RESTART_RETRIES, cx);
                 }
             });
         })
@@ -705,7 +706,35 @@ fn indicators_caption(chip_on: bool, watch: &mandara_ui::plugins::privacy_center
     }
 }
 
-/// Whether the running shell knows Privacy center.
+/// A plugin whose switch is enforced by the running shell, so it takes
+/// effect only in a shell that knows the plugin: Studio asks before saying
+/// what switching it off does there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Gated {
+    /// Its switch stops the shell's device and screen watching.
+    Privacy,
+    /// Its switch has the shell refuse Alt+Tab's switcher commands.
+    Switcher,
+}
+
+impl Gated {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Privacy => mandara_ui::plugins::privacy_center::ID,
+            Self::Switcher => mandara_ui::plugins::window_switcher::ID,
+        }
+    }
+
+    /// What Studio knows of the running shell for this plugin.
+    fn slot(self, view: &mut StudioView) -> &mut ShellPlugin {
+        match self {
+            Self::Privacy => &mut view.privacy_shell,
+            Self::Switcher => &mut view.switcher_shell,
+        }
+    }
+}
+
+/// Whether the running shell knows a [`Gated`] plugin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum ShellSupport {
     /// Not asked during this visit.
@@ -713,27 +742,27 @@ pub(super) enum ShellSupport {
     Unasked,
     Asking,
     Has,
-    /// An older shell: its monitor ignores Privacy center's switch.
+    /// An older shell: it ignores the plugin's switch.
     Lacks,
     /// No answer (no shell running, or it failed): nothing to warn about.
     Unknown,
 }
 
-/// The running shell's Privacy center support, asked on Studio → Privacy
-/// and forgotten when the page is left.
+/// The running shell's support for a [`Gated`] plugin, asked on its page
+/// (or its plugin card) and forgotten when the page is left.
 #[derive(Default)]
-pub(super) struct PrivacyShell {
+pub(super) struct ShellPlugin {
     state: ShellSupport,
     generation: u64,
 }
 
-impl PrivacyShell {
+impl ShellPlugin {
     /// Not asked yet during this visit.
     pub(super) fn unasked(&self) -> bool {
         self.state == ShellSupport::Unasked
     }
 
-    /// The running shell is older than Privacy center.
+    /// The running shell is older than the plugin.
     pub(super) fn lacks(&self) -> bool {
         self.state == ShellSupport::Lacks
     }
@@ -766,12 +795,12 @@ impl PrivacyShell {
     }
 }
 
-/// Reads `plugins list`: a shell that registers Privacy center applies its
-/// switch to the monitor; one without it predates it.
-fn shell_support(result: Result<serde_json::Value, String>) -> ShellSupport {
+/// Reads `plugins list`: a shell that registers plugin `id` enforces its
+/// switch; one without it predates it.
+fn shell_support(result: Result<serde_json::Value, String>, id: &str) -> ShellSupport {
     let Ok(list) = result else { return ShellSupport::Unknown };
     let Some(list) = list.as_array() else { return ShellSupport::Unknown };
-    if list.iter().any(|entry| entry.get("id").and_then(serde_json::Value::as_str) == Some(mandara_ui::plugins::privacy_center::ID)) { ShellSupport::Has } else { ShellSupport::Lacks }
+    if list.iter().any(|entry| entry.get("id").and_then(serde_json::Value::as_str) == Some(id)) { ShellSupport::Has } else { ShellSupport::Lacks }
 }
 
 /// How long a restarted shell gets before Studio asks it again.
@@ -793,6 +822,7 @@ const PRIVACY_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
 
 #[cfg(test)]
 mod tests {
+    use super::super::switcher_page::{switcher_gate, switcher_shell_notice};
     use super::*;
 
     #[test]
@@ -813,18 +843,45 @@ mod tests {
 
     #[test]
     fn the_shell_must_list_privacy_center() {
-        let with = serde_json::json!([{ "id": "privacy" }, { "id": mandara_ui::plugins::privacy_center::ID }]);
-        assert_eq!(shell_support(Ok(with)), ShellSupport::Has);
+        let center = Gated::Privacy.id();
+        let with = serde_json::json!([{ "id": "privacy" }, { "id": center }]);
+        assert_eq!(shell_support(Ok(with), center), ShellSupport::Has);
         // An older shell registers the indicators but not the center.
-        assert_eq!(shell_support(Ok(serde_json::json!([{ "id": "privacy" }]))), ShellSupport::Lacks);
+        assert_eq!(shell_support(Ok(serde_json::json!([{ "id": "privacy" }])), center), ShellSupport::Lacks);
         // No shell, or an answer that isn't a list: nothing to warn about.
-        assert_eq!(shell_support(Err("connection refused".into())), ShellSupport::Unknown);
-        assert_eq!(shell_support(Ok(serde_json::json!({}))), ShellSupport::Unknown);
+        assert_eq!(shell_support(Err("connection refused".into()), center), ShellSupport::Unknown);
+        assert_eq!(shell_support(Ok(serde_json::json!({})), center), ShellSupport::Unknown);
+    }
+
+    /// A shell from before Window switcher became a plugin still opens the
+    /// switcher on Alt+Tab with the plugin off: Studio asks for it by its
+    /// own id, and a shell listing other plugins but not it lacks the gate.
+    #[test]
+    fn the_shell_must_list_window_switcher_to_enforce_its_switch() {
+        let switcher = Gated::Switcher.id();
+        assert_eq!(switcher, mandara_ui::plugins::window_switcher::ID);
+        let older = serde_json::json!([{ "id": "windows" }, { "id": Gated::Privacy.id() }]);
+        assert_eq!(shell_support(Ok(older), switcher), ShellSupport::Lacks);
+        assert_eq!(shell_support(Ok(serde_json::json!([{ "id": switcher }])), switcher), ShellSupport::Has);
+        assert_eq!(shell_support(Err("busy".into()), switcher), ShellSupport::Unknown);
+        let mut shell = ShellPlugin::default();
+        let asked = shell.begin();
+        assert!(!switcher_shell_notice(false, &shell), "nothing known yet: no notice");
+        assert!(shell.finish(asked, ShellSupport::Lacks) && shell.lacks());
+        assert!(switcher_shell_notice(false, &shell), "off in an older shell: the notice, not the promise");
+        assert!(!switcher_shell_notice(true, &shell), "on promises nothing");
+        assert!(shell.finish(asked, ShellSupport::Has) && !switcher_shell_notice(false, &shell));
+        // There, the offer drops its Alt+Tab promise and keeps the rest.
+        let alt_tab = |gate: &super::super::plugin_gate::Gate| gate.wont.iter().any(|line| line.starts_with("Open on Alt+Tab"));
+        assert!(alt_tab(switcher_gate(false)));
+        assert!(!alt_tab(switcher_gate(true)));
+        assert_eq!(switcher_gate(true).will, switcher_gate(false).will);
+        assert_eq!(switcher_gate(true).wont.len(), switcher_gate(false).wont.len() - 1);
     }
 
     #[test]
     fn a_stale_shell_answer_is_dropped() {
-        let mut shell = PrivacyShell::default();
+        let mut shell = ShellPlugin::default();
         let first = shell.begin();
         shell.release();
         assert!(!shell.finish(first, ShellSupport::Lacks), "the page was left");
