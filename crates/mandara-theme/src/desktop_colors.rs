@@ -209,6 +209,9 @@ pub enum Outcome {
     Removed,
     /// There was no file to remove.
     Absent,
+    /// The file was left: it was written again since it was stamped (see
+    /// [`remove_if_unchanged`]).
+    Kept,
     /// `XDG_RUNTIME_DIR` is unset or not a directory: nothing was written.
     NoRuntimeDir,
 }
@@ -286,18 +289,111 @@ pub fn write_atomic(dir: &Path, body: &str) -> std::io::Result<()> {
     // rename(2) replaces the directory entry: it never writes through a
     // link that appeared after the check above.
     temporary.persist(&target).map_err(|error| error.error)?;
+    sync_folder(dir)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: the next folder sync on this thread fails (after the rename).
+    static FAIL_NEXT_FOLDER_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test seam: runs between checking the file and unlinking it.
+    static BEFORE_UNLINK: std::cell::RefCell<Option<Box<dyn FnOnce(&Path)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Makes the rename into `dir` durable.
+fn sync_folder(dir: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.replace(false)) {
+        return Err(std::io::Error::from_raw_os_error(libc::EIO));
+    }
     std::fs::File::open(dir)?.sync_all()
+}
+
+/// Whether `dir` is a folder. A path that is missing or not a folder is
+/// `Ok(false)` (no runtime folder); one that cannot be looked at (no
+/// permission to reach it) is an error, to be tried again.
+fn is_folder(dir: &Path) -> std::io::Result<bool> {
+    match std::fs::metadata(dir) {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// One write of the file: every write is a new file renamed into place, so a
+/// later one (Mandara's or another desktop's) has another stamp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    dev: u64,
+    ino: u64,
+    modified: (i64, i64),
+    len: u64,
+}
+
+impl Stamp {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt as _;
+        Self { dev: meta.dev(), ino: meta.ino(), modified: (meta.mtime(), meta.mtime_nsec()), len: meta.len() }
+    }
+}
+
+/// The [`Stamp`] of the regular file at `dir/`[`FILE_NAME`] (never through a
+/// link); `None` when there is none.
+pub fn stamp(dir: &Path) -> std::io::Result<Option<Stamp>> {
+    match std::fs::symlink_metadata(dir.join(FILE_NAME)) {
+        Ok(meta) if meta.file_type().is_file() => Ok(Some(Stamp::of(&meta))),
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Removes `dir/`[`FILE_NAME`] when it is still Mandara's own: a regular
 /// file (never a link) that starts with [`HEADER`]. A file another program
 /// wrote there since is refused and left as it is.
 pub fn remove(dir: &Path) -> std::io::Result<Outcome> {
+    remove_where(dir, None)
+}
+
+/// [`remove`], only while the file is still the write `left` stamped:
+/// written again since (by a newer shell or another desktop), it is
+/// [`Outcome::Kept`].
+pub fn remove_if_unchanged(dir: &Path, left: Stamp) -> std::io::Result<Outcome> {
+    remove_where(dir, Some(left))
+}
+
+fn remove_where(dir: &Path, left: Option<Stamp>) -> std::io::Result<Outcome> {
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
     let target = dir.join(FILE_NAME);
-    match read_head(&target, HEADER.len())? {
-        None => return Ok(Outcome::Absent),
-        Some(head) if head != HEADER.as_bytes() => return Err(refused("was not written by Mandara; it is left alone")),
-        Some(_) => {}
+    if !regular_file_at(&target)? {
+        return Ok(Outcome::Absent);
+    }
+    // The header is read from the file opened here (never through a link),
+    // and the file unlinked only while the path still names that same file:
+    // one put in its place meanwhile (another desktop's) is left alone.
+    let file = match std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&target) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Outcome::Absent),
+        Err(error) => return Err(error),
+    };
+    let checked = file.metadata()?;
+    if left.is_some_and(|left| left != Stamp::of(&checked)) {
+        return Ok(Outcome::Kept);
+    }
+    let mut head = Vec::with_capacity(HEADER.len());
+    (&file).take(HEADER.len() as u64).read_to_end(&mut head)?;
+    if head != HEADER.as_bytes() {
+        return Err(refused("was not written by Mandara; it is left alone"));
+    }
+    #[cfg(test)]
+    if let Some(hook) = BEFORE_UNLINK.with(|hook| hook.borrow_mut().take()) {
+        hook(&target);
+    }
+    match std::fs::symlink_metadata(&target) {
+        Ok(now) if now.dev() == checked.dev() && now.ino() == checked.ino() => {}
+        Ok(_) => return Err(refused("was replaced while it was checked; it is left alone")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Outcome::Absent),
+        Err(error) => return Err(error),
     }
     match std::fs::remove_file(&target) {
         Ok(()) => Ok(Outcome::Removed),
@@ -315,12 +411,15 @@ pub struct Publisher {
     /// The bytes last written or found in place; empty when none are.
     written: String,
     scratch: String,
+    /// A write failed, possibly after its rename: the folder may still
+    /// need syncing before bytes found in place count as written.
+    unsynced: bool,
 }
 
 impl Publisher {
     /// Writes into `dir` (`None`: writes nothing).
     pub fn new(dir: Option<PathBuf>) -> Self {
-        Self { dir, written: String::new(), scratch: String::new() }
+        Self { dir, written: String::new(), scratch: String::new(), unsynced: false }
     }
 
     /// Writes into `$XDG_RUNTIME_DIR`.
@@ -328,24 +427,25 @@ impl Publisher {
         Self::new(runtime_dir())
     }
 
-    /// The folder, when it exists as a directory.
-    fn folder(&self) -> Option<&Path> {
-        self.dir.as_deref().filter(|dir| dir.is_dir())
-    }
-
     /// Renders `p` and writes it when its bytes changed. Blocking: call it
     /// off the UI thread.
     pub fn publish(&mut self, p: &MandaraPalette) -> std::io::Result<Outcome> {
-        let Self { dir, written, scratch } = self;
-        let Some(dir) = dir.as_deref().filter(|dir| dir.is_dir()) else {
+        let Self { dir, written, scratch, unsynced } = self;
+        let Some(dir) = dir.as_deref() else { return Ok(Outcome::NoRuntimeDir) };
+        if !is_folder(dir)? {
             written.clear();
             return Ok(Outcome::NoRuntimeDir);
-        };
+        }
         render_into(p, scratch);
         if scratch == written {
             return Ok(Outcome::Unchanged);
         }
         if written.is_empty() && holds(&dir.join(FILE_NAME), scratch)? {
+            // Bytes a failed write may have renamed into place: finish it.
+            if *unsynced {
+                sync_folder(dir)?;
+                *unsynced = false;
+            }
             std::mem::swap(written, scratch);
             return Ok(Outcome::Unchanged);
         }
@@ -354,8 +454,10 @@ impl Publisher {
             // cannot be synced): what is on disk is unknown now, so the next
             // call reads it again instead of trusting the last write.
             written.clear();
+            *unsynced = true;
             return Err(error);
         }
+        *unsynced = false;
         std::mem::swap(written, scratch);
         Ok(Outcome::Written)
     }
@@ -365,9 +467,10 @@ impl Publisher {
     pub fn withdraw(&mut self) -> std::io::Result<Outcome> {
         self.written = String::new();
         self.scratch = String::new();
-        match self.folder() {
-            Some(dir) => remove(dir),
-            None => Ok(Outcome::NoRuntimeDir),
+        self.unsynced = false;
+        match self.dir.as_deref() {
+            Some(dir) if is_folder(dir)? => remove(dir),
+            _ => Ok(Outcome::NoRuntimeDir),
         }
     }
 }

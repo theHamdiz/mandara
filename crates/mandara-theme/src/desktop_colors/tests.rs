@@ -364,16 +364,71 @@ fn a_write_that_failed_after_the_rename_is_not_trusted() {
     let target = dir.path().join(FILE_NAME);
     let mut publisher = Publisher::new(Some(dir.path().into()));
     assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Written);
-    // Write and search but no read: the rename goes through, syncing the
-    // folder (which opens it) fails.
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o300)).unwrap();
-    let failed = publisher.publish(&corniche(false));
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(failed.is_err());
+    // The rename goes through, syncing the folder fails.
+    FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(true));
+    assert!(publisher.publish(&corniche(false)).is_err_and(|e| !is_refusal(&e)));
     assert_eq!(std::fs::read_to_string(&target).unwrap(), render(&corniche(false)), "the new bytes landed");
     // Back to the first palette: written again, not skipped as unchanged.
     assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Written);
     assert_eq!(std::fs::read_to_string(&target).unwrap(), render(&corniche(true)));
+}
+
+#[test]
+fn the_same_palette_tried_again_finishes_the_sync_it_missed() {
+    let dir = runtime();
+    let mut publisher = Publisher::new(Some(dir.path().into()));
+    FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(true));
+    assert!(publisher.publish(&corniche(true)).is_err());
+    // Tried again, the bytes are in place but the folder was never synced:
+    // the sync runs (and fails here) before they count as written.
+    FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(true));
+    assert!(publisher.publish(&corniche(true)).is_err(), "the missed sync was tried");
+    assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Unchanged, "synced now; no rewrite");
+    FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(true));
+    assert_eq!(publisher.publish(&corniche(true)).unwrap(), Outcome::Unchanged, "done: nothing more to sync");
+    FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(false));
+    // A file left by an earlier run is adopted without a sync.
+    let mut restarted = Publisher::new(Some(dir.path().into()));
+    FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(true));
+    assert_eq!(restarted.publish(&corniche(true)).unwrap(), Outcome::Unchanged);
+    FAIL_NEXT_FOLDER_SYNC.with(|fail| fail.set(false));
+}
+
+#[test]
+fn a_runtime_folder_that_cannot_be_reached_is_a_failure_not_a_missing_folder() {
+    let dir = runtime();
+    // Missing, or not a folder: no runtime folder.
+    let missing = dir.path().join("missing");
+    assert_eq!(Publisher::new(Some(missing.clone())).publish(&corniche(true)).unwrap(), Outcome::NoRuntimeDir);
+    assert_eq!(Publisher::new(Some(missing)).withdraw().unwrap(), Outcome::NoRuntimeDir);
+    let plain = dir.path().join("plain");
+    std::fs::write(&plain, "").unwrap();
+    assert_eq!(Publisher::new(Some(plain.clone())).publish(&corniche(true)).unwrap(), Outcome::NoRuntimeDir);
+    assert_eq!(Publisher::new(Some(plain.join("below"))).publish(&corniche(true)).unwrap(), Outcome::NoRuntimeDir);
+    // A path that cannot be looked at (a loop of links here, whatever the
+    // runner's privileges): an error, to be tried again.
+    let looped = dir.path().join("looped");
+    symlink(&looped, &looped).unwrap();
+    assert!(Publisher::new(Some(looped.clone())).publish(&corniche(true)).is_err_and(|e| !is_refusal(&e)));
+    assert!(Publisher::new(Some(looped)).withdraw().is_err_and(|e| !is_refusal(&e)));
+}
+
+#[test]
+fn a_file_put_in_place_while_it_was_checked_is_not_removed() {
+    let dir = runtime();
+    let target = dir.path().join(FILE_NAME);
+    write_atomic(dir.path(), &render(&corniche(true))).unwrap();
+    // Another desktop renames its file over Mandara's between the header
+    // check and the unlink.
+    let theirs = "version = 1\nname = \"Another desktop\"\n";
+    let staged = dir.path().join("theirs.toml");
+    std::fs::write(&staged, theirs).unwrap();
+    BEFORE_UNLINK.with(|hook| *hook.borrow_mut() = Some(Box::new(move |target: &Path| std::fs::rename(&staged, target).unwrap())));
+    assert!(remove(dir.path()).is_err_and(|e| is_refusal(&e)));
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), theirs, "theirs stays");
+    // Without that, Mandara's own file goes.
+    write_atomic(dir.path(), &render(&corniche(true))).unwrap();
+    assert_eq!(remove(dir.path()).unwrap(), Outcome::Removed);
 }
 
 #[test]

@@ -171,8 +171,11 @@ pub struct ThemeEngine {
     /// stand-in.
     resolved: bool,
     /// The newest background resolve ([`ThemeEngine::begin_resolve`]): only
-    /// its failure may settle on the fallback.
+    /// its result is applied, and only its failure may settle on the
+    /// fallback.
     resolve_ticket: u64,
+    /// The source and look of that resolve while it is under way.
+    requested: Option<(ThemeSource, bool)>,
 }
 
 impl ThemeEngine {
@@ -209,6 +212,7 @@ impl ThemeEngine {
             duration: THEME_TRANSITION,
             resolved: true,
             resolve_ticket: 0,
+            requested: None,
         }
     }
 
@@ -239,11 +243,34 @@ impl ThemeEngine {
         self.resolved
     }
 
-    /// A background resolve of a new source starts: its ticket for
-    /// [`ThemeEngine::keep_fallback`]. A newer resolve supersedes it.
-    pub fn begin_resolve(&mut self) -> u64 {
+    /// A background resolve of `source` in the `dark` look starts: its
+    /// ticket for [`ThemeEngine::apply_resolved_for`] and
+    /// [`ThemeEngine::keep_fallback`]. A newer resolve, or a
+    /// [`ThemeEngine::set_source`], supersedes it.
+    pub fn begin_resolve(&mut self, source: &ThemeSource, dark: bool) -> u64 {
         self.resolve_ticket += 1;
+        self.requested = Some((source.clone(), dark));
         self.resolve_ticket
+    }
+
+    /// Whether the engine shows `source` in the `dark` look, or is resolving
+    /// it now: asking for it again would start nothing new.
+    pub fn is_heading_for(&self, source: &ThemeSource, dark: bool) -> bool {
+        match &self.requested {
+            Some((requested, requested_dark)) => requested == source && *requested_dark == dark,
+            None => self.source == *source && self.dark == dark,
+        }
+    }
+
+    /// The resolve holding `ticket` succeeded: crossfades to it when it is
+    /// still the newest. Whether it was applied.
+    pub fn apply_resolved_for(&mut self, ticket: u64, resolved: ResolvedTheme, now: Instant) -> bool {
+        if ticket != self.resolve_ticket {
+            return false;
+        }
+        let Some((source, dark)) = self.requested.take() else { return false };
+        self.apply_resolved(source, dark, resolved, now);
+        true
     }
 
     /// The resolve holding `ticket` failed. When it is still the newest and
@@ -252,7 +279,11 @@ impl ThemeEngine {
     /// changes nothing while a newer resolve is under way. Whether it
     /// settled.
     pub fn keep_fallback(&mut self, ticket: u64) -> bool {
-        if ticket != self.resolve_ticket || self.resolved {
+        if ticket != self.resolve_ticket {
+            return false;
+        }
+        self.requested = None;
+        if self.resolved {
             return false;
         }
         self.resolved = true;
@@ -276,6 +307,9 @@ impl ThemeEngine {
     /// Resolves synchronously and crossfades. Prefer
     /// [`ThemeSource::resolve`] on a background thread for wallpapers.
     pub fn set_source(&mut self, source: ThemeSource, dark: bool, now: Instant) -> anyhow::Result<()> {
+        // Any background resolve still under way is superseded.
+        self.resolve_ticket += 1;
+        self.requested = None;
         let resolved = source.resolve(dark)?;
         self.apply_resolved(source, dark, resolved, now);
         Ok(())
@@ -479,7 +513,7 @@ mod tests {
         let missing = ThemeSource::Wallpaper { path: "/definitely/not/here.png".into(), variant: SchemeVariant::Vibrant, seed: 0 };
         let mut failed = ThemeEngine::provisional(missing.clone(), false, PaletteAdjustments::default());
         assert!(!failed.is_resolved());
-        let ticket = failed.begin_resolve();
+        let ticket = failed.begin_resolve(&missing, false);
         assert!(failed.keep_fallback(ticket));
         assert!(failed.is_resolved());
         assert!(!failed.keep_fallback(ticket), "settled once");
@@ -493,13 +527,79 @@ mod tests {
     fn a_superseded_failure_does_not_settle_on_the_fallback() {
         let missing = ThemeSource::Wallpaper { path: "/definitely/not/here.png".into(), variant: SchemeVariant::Vibrant, seed: 0 };
         let mut engine = ThemeEngine::provisional(missing, true, PaletteAdjustments::default());
-        let startup = engine.begin_resolve();
-        let second = engine.begin_resolve();
-        let newest = engine.begin_resolve();
+        let startup = engine.begin_resolve(&ThemeSource::default(), true);
+        let second = engine.begin_resolve(&ThemeSource::default(), true);
+        let newest = engine.begin_resolve(&ThemeSource::default(), true);
         assert!(!engine.keep_fallback(startup), "the startup wallpaper was superseded");
         assert!(!engine.keep_fallback(second), "and so was the second");
         assert!(!engine.is_resolved(), "the newest is still under way");
         assert!(engine.keep_fallback(newest), "the newest failed too: the fallback stands");
         assert!(engine.is_resolved());
+    }
+
+    fn wallpaper(name: &str) -> ThemeSource {
+        ThemeSource::Wallpaper { path: format!("/definitely/not/{name}.png").into(), variant: SchemeVariant::Vibrant, seed: 0 }
+    }
+
+    fn colours(preset: &str, dark: bool) -> ResolvedTheme {
+        ThemeSource::Preset { preset: preset.into() }.resolve(dark).unwrap()
+    }
+
+    #[test]
+    fn only_the_newest_resolve_is_applied() {
+        let t0 = Instant::now();
+        let (a, b) = (wallpaper("a"), wallpaper("b"));
+        let mut engine = ThemeEngine::provisional(a.clone(), true, PaletteAdjustments::default());
+        let first = engine.begin_resolve(&a, true);
+        let second = engine.begin_resolve(&b, true);
+        // A finishes after B was asked for: not applied.
+        assert!(!engine.apply_resolved_for(first, colours("montaza-twilight", true), t0));
+        assert!(!engine.is_resolved());
+        assert_eq!(engine.source(), &a, "nothing applied");
+        // B fails: its failure still settles on the fallback.
+        assert!(engine.keep_fallback(second));
+        assert_eq!(engine.target(), &default_palette(true));
+
+        // B succeeds instead: applied as B.
+        let mut engine = ThemeEngine::provisional(a.clone(), true, PaletteAdjustments::default());
+        engine.begin_resolve(&a, true);
+        let second = engine.begin_resolve(&b, true);
+        assert!(engine.apply_resolved_for(second, colours("montaza-twilight", true), t0));
+        assert_eq!(engine.source(), &b);
+        assert!(!engine.apply_resolved_for(second, colours("mandara-obsidian", true), t0), "once");
+    }
+
+    #[test]
+    fn reselecting_the_wallpaper_being_read_asks_for_it_again() {
+        let t0 = Instant::now();
+        let (a, b) = (wallpaper("a"), wallpaper("b"));
+        let mut engine = ThemeEngine::provisional(a.clone(), true, PaletteAdjustments::default());
+        let startup = engine.begin_resolve(&a, true);
+        assert!(engine.is_heading_for(&a, true), "an unrelated edit restarts nothing");
+        assert!(!engine.is_heading_for(&a, false), "the other look is a new request");
+        let second = engine.begin_resolve(&b, true);
+        assert!(engine.is_heading_for(&b, true));
+        // Back to A while B is being read: A is asked for again.
+        assert!(!engine.is_heading_for(&a, true));
+        let again = engine.begin_resolve(&a, true);
+        assert!(!engine.keep_fallback(second), "B's failure no longer counts");
+        assert!(!engine.apply_resolved_for(startup, colours("montaza-twilight", true), t0), "the first read of A was superseded");
+        assert!(engine.apply_resolved_for(again, colours("montaza-twilight", true), t0));
+        assert_eq!(engine.source(), &a);
+        assert!(engine.is_heading_for(&a, true), "shown now");
+    }
+
+    #[test]
+    fn a_theme_set_at_once_supersedes_a_resolve_under_way() {
+        let t0 = Instant::now();
+        let a = wallpaper("a");
+        let preset = ThemeSource::Preset { preset: "montaza-twilight".into() };
+        let mut engine = ThemeEngine::provisional(a.clone(), true, PaletteAdjustments::default());
+        let pending = engine.begin_resolve(&a, true);
+        engine.set_source(preset.clone(), true, t0).unwrap();
+        assert!(engine.is_heading_for(&preset, true));
+        assert!(!engine.apply_resolved_for(pending, colours("mandara-obsidian", true), t0));
+        assert!(!engine.keep_fallback(pending));
+        assert_eq!(engine.source(), &preset);
     }
 }

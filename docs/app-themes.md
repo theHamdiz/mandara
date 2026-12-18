@@ -78,6 +78,8 @@ Desktop colors**, `theme.desktop_colors` in the config, or
   logout. With `XDG_RUNTIME_DIR` unset, nothing is written. Only the shell writes the file; Mandara removes
   only a file that still starts with its own `version` and `name` lines, and
   leaves a symbolic link or anything but a plain file at that path alone.
+  When `mandara` tidies up, it removes only the file its shell left: one
+  written after the shell stopped, by Mandara or by another desktop, stays.
 
 ## GTK apps, including Celluloid and Rufin
 

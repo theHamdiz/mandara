@@ -753,21 +753,26 @@ pub fn sync_theme_from_config(cx: &mut App) {
     });
 
     let source = cfg.theme.source.clone();
-    if *theme.read(cx).source() == source && theme.read(cx).is_dark() == dark {
+    // Shown already, or being read: an unrelated edit restarts nothing, but
+    // going back to a wallpaper still being read after picking another asks
+    // for it again.
+    if theme.read(cx).is_heading_for(&source, dark) {
         return;
     }
     match &source {
         ThemeSource::Wallpaper { .. } => {
-            let ticket = theme.update(cx, |engine, _| engine.begin_resolve());
+            let ticket = theme.update(cx, |engine, _| engine.begin_resolve(&source, dark));
             let task = cx.background_executor().spawn({
                 let source = source.clone();
                 async move { source.resolve(dark) }
             });
             cx.spawn(async move |cx| match task.await {
                 Ok(resolved) => {
+                    // Unless a newer theme was asked for while this ran.
                     theme.update(cx, |engine, cx| {
-                        engine.apply_resolved(source, dark, resolved, Instant::now());
-                        cx.notify();
+                        if engine.apply_resolved_for(ticket, resolved, Instant::now()) {
+                            cx.notify();
+                        }
                     });
                 }
                 Err(err) => {

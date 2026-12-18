@@ -29,6 +29,16 @@ const RETRY_FIRST: Duration = Duration::from_secs(1);
 /// request is dropped, and the next change of palette or switch asks again.
 const RETRIES: u32 = 6;
 
+/// On quit, a failed removal is tried once more after this: GPUI gives quit
+/// handlers 200 ms in all.
+const QUIT_RETRY: Duration = Duration::from_millis(50);
+
+/// Whether removal attempt `attempt` (from 0) on quit, which came to
+/// `step`, is tried again, and after how long.
+fn again_on_quit(step: Step, attempt: u32) -> Option<Duration> {
+    (step == Step::Failed && attempt == 0).then_some(QUIT_RETRY)
+}
+
 /// What the file should hold: a palette, or (`None`) no file at all.
 type Wanted = Option<MandaraPalette>;
 
@@ -222,9 +232,13 @@ pub fn init_desktop_colors(cx: &mut App) {
         if cx.has_global::<DesktopColors>() {
             cx.global_mut::<DesktopColors>().pending = None;
         }
+        let executor = cx.background_executor().clone();
         async move {
-            if let Some(writer) = writer {
-                carry_out(writer, u64::MAX, Arc::new(None), 0).await;
+            let Some(writer) = writer else { return };
+            let mut attempt = 0;
+            while let Some(delay) = again_on_quit(carry_out(writer.clone(), u64::MAX, Arc::new(None), attempt).await, attempt) {
+                executor.timer(delay).await;
+                attempt += 1;
             }
         }
     });
@@ -326,10 +340,10 @@ mod tests {
         let mut writer = Writer { applied: 0, publisher: Publisher::new(Some(empty.path().into())) };
         let (mut last, mut generation) = (None, 0);
         let missing = ThemeSource::Wallpaper { path: "/definitely/not/here.png".into(), variant: SchemeVariant::Vibrant, seed: 0 };
-        let mut engine = ThemeEngine::provisional(missing, false, PaletteAdjustments::default());
+        let mut engine = ThemeEngine::provisional(missing.clone(), false, PaletteAdjustments::default());
         step(&mut writer, &mut last, &mut generation, &engine);
         assert!(!empty.path().join(FILE_NAME).exists(), "nothing yet");
-        let ticket = engine.begin_resolve();
+        let ticket = engine.begin_resolve(&missing, false);
         engine.keep_fallback(ticket);
         step(&mut writer, &mut last, &mut generation, &engine);
         assert_eq!(
@@ -360,7 +374,7 @@ mod tests {
     fn only_a_failure_is_tried_again_and_no_runtime_folder_is_not_done() {
         let error = || Some(Err(std::io::Error::other("no space left on device")));
         assert_eq!(step_of(&error()), Step::Failed);
-        for done in [Outcome::Written, Outcome::Unchanged, Outcome::Removed, Outcome::Absent] {
+        for done in [Outcome::Written, Outcome::Unchanged, Outcome::Removed, Outcome::Absent, Outcome::Kept] {
             assert_eq!(step_of(&Some(Ok(done))), Step::Done, "{done:?}");
         }
         assert_eq!(step_of(&Some(Ok(Outcome::NoRuntimeDir))), Step::NoRuntimeDir);
@@ -369,25 +383,42 @@ mod tests {
 
     #[test]
     fn a_failed_write_or_removal_succeeds_when_tried_again() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let mode = |dir: &std::path::Path, mode: u32| std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join(FILE_NAME);
-        let mut writer = Writer { applied: 0, publisher: Publisher::new(Some(dir.path().into())) };
-        // The folder refuses new files (as a full disk would).
-        mode(dir.path(), 0o500);
+        // A runtime folder that cannot be looked at for now (a loop of links
+        // here: no runner privilege reaches through it) fails, and is tried
+        // again; it is not taken for a missing folder.
+        let root = tempfile::tempdir().unwrap();
+        let (dir, real) = (root.path().join("runtime"), root.path().join("real"));
+        let unreachable = |dir: &std::path::Path| std::os::unix::fs::symlink(dir, dir).unwrap();
+        let reachable = |dir: &std::path::Path| std::fs::remove_file(dir).unwrap();
+        let mut writer = Writer { applied: 0, publisher: Publisher::new(Some(dir.clone())) };
+        unreachable(&dir);
         let wanted = Some(palette(true));
         assert_eq!(step_of(&writer.apply(1, &wanted)), Step::Failed);
-        mode(dir.path(), 0o700);
+        reachable(&dir);
+        std::fs::create_dir(&dir).unwrap();
         assert_eq!(step_of(&writer.apply(1, &wanted)), Step::Done, "the same request, tried again");
+        let target = dir.join(FILE_NAME);
         assert_eq!(std::fs::read_to_string(&target).unwrap(), mandara_theme::desktop_colors::render(&palette(true)));
-        // Switched off while the file cannot be removed.
-        mode(dir.path(), 0o500);
+        // Switched off while the file cannot be reached.
+        std::fs::rename(&dir, &real).unwrap();
+        unreachable(&dir);
         assert_eq!(step_of(&writer.apply(2, &None)), Step::Failed);
-        assert!(target.exists());
-        mode(dir.path(), 0o700);
+        assert!(real.join(FILE_NAME).exists());
+        reachable(&dir);
+        std::fs::rename(&real, &dir).unwrap();
         assert_eq!(step_of(&writer.apply(2, &None)), Step::Done);
         assert!(!target.exists());
+    }
+
+    #[test]
+    fn a_failed_removal_on_quit_is_tried_once_more_within_the_budget() {
+        assert_eq!(again_on_quit(Step::Failed, 0), Some(QUIT_RETRY));
+        assert_eq!(again_on_quit(Step::Failed, 1), None, "only once");
+        for step in [Step::Done, Step::NoRuntimeDir, Step::Superseded, Step::Refused] {
+            assert_eq!(again_on_quit(step, 0), None, "{step:?}");
+        }
+        // Both tries and the wait fit well inside GPUI's quit budget (200 ms).
+        assert!(QUIT_RETRY <= Duration::from_millis(50));
     }
 
     #[test]
