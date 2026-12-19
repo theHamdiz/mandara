@@ -110,9 +110,14 @@ const PEAK_POINTS: usize = 256;
 /// highest one: the true peak can fall between two samples.
 const PEAK_REFINE_POINTS: usize = 64;
 
-/// Sample rates PipeWire commonly runs a graph at. A biquad's curve shifts
-/// a little with the rate, so [`auto_preamp`] covers each of them.
-const PEAK_RATES_HZ: [f32; 5] = [44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000.0];
+/// How far above a whole step [`auto_preamp`] still takes a peak for that
+/// step: float error in the response, not a boost.
+const PEAK_EPSILON_DB: f32 = 1e-4;
+
+/// Sample rates PipeWire runs a graph at, from 32 kHz (the lowest that
+/// holds the 16 kHz band) up. A biquad's curve shifts with the rate, most
+/// at the low ones, so [`auto_preamp`] covers each of them.
+const PEAK_RATES_HZ: [f32; 6] = [32_000.0, 44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000.0];
 
 /// Clipping protection: minus the curve's highest point at any of
 /// [`PEAK_RATES_HZ`], `0` when nothing is boosted. Neighbouring bands
@@ -134,8 +139,8 @@ pub fn auto_preamp(gains: &Gains) -> f32 {
     // The frequencies are the same at every rate: worked out once.
     let hz: [f32; PEAK_POINTS] = std::array::from_fn(|n| response::frequency(n, PEAK_POINTS));
     let peak = PEAK_RATES_HZ.into_iter().map(|rate| peak_at(&gains, &hz, rate)).chain(gains).fold(0.0_f32, f32::max);
-    // Under a hundredth of a dB is rounding noise, not a boost.
-    let steps = ((peak - 0.01) / GAIN_STEP_DB).ceil();
+    // Only float error is forgiven: a real boost of any size is covered.
+    let steps = ((peak - PEAK_EPSILON_DB) / GAIN_STEP_DB).ceil();
     let preamp = if steps > 0.0 { clamp_db(-steps * GAIN_STEP_DB, PREAMP_RANGE_DB) } else { 0.0 };
     LAST.set(Some((key, preamp)));
     preamp
@@ -909,14 +914,22 @@ mod tests {
 
     #[test]
     fn the_preamp_keeps_the_whole_curve_at_or_under_unity() {
-        let full = [[GAIN_RANGE_DB.1; BAND_COUNT], [6.0; BAND_COUNT], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 11.4, 11.5, 0.0]];
+        let full = [
+            [GAIN_RANGE_DB.1; BAND_COUNT],
+            [6.0; BAND_COUNT],
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 11.4, 11.5, 0.0],
+            // A peak a hair above a whole step (+2.909 dB at 192 kHz).
+            [2.0; BAND_COUNT],
+            // Above 0 dB at 32 kHz only, near 3.9 kHz.
+            [6.0, -6.0, -11.8, -11.1, 11.5, -0.9, 8.8, 11.5, -6.0, -6.0],
+        ];
         // The rates in between are covered too.
         for rate in PEAK_RATES_HZ.into_iter().chain([176_400.0]) {
             for gains in BUILTINS.iter().map(|b| b.gains).chain(full) {
                 let preamp = auto_preamp(&gains);
                 let bands = response::filters_at(&gains, rate);
-                let peak = (0..4000).map(|n| preamp + response::total_db(&bands, response::frequency(n, 4000), rate)).fold(f32::MIN, f32::max);
-                assert!(peak <= 0.01, "{gains:?} at {rate} Hz: {peak}");
+                let peak = (0..20_000).map(|n| preamp + response::total_db(&bands, response::frequency(n, 20_000), rate)).fold(f32::MIN, f32::max);
+                assert!(peak <= PEAK_EPSILON_DB, "{gains:?} at {rate} Hz: {peak}");
             }
         }
     }
