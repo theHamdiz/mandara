@@ -20,7 +20,8 @@ curves from clipping.
 - **The automatic preamp covers neighbouring boosts.** Raising two bands
   next to each other lifts the curve between them above either band, so
   the automatic preamp could leave the sound clipping. It now lowers the
-  volume by the curve's real peak.
+  volume by the curve's real peak, at whichever sample rate your sound
+  runs.
 
 ## 0.57.0 — 2026-12-18
 

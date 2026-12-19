@@ -120,28 +120,44 @@ const PEAK_RATES_HZ: [f32; 5] = [44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000
 /// that gain, which a shelf only reaches outside the curve's range.
 /// Rounded up to [`GAIN_STEP_DB`].
 pub fn auto_preamp(gains: &Gains) -> f32 {
+    thread_local! {
+        /// The last answer: the panel asks for it every frame.
+        static LAST: std::cell::Cell<Option<([u32; BAND_COUNT], f32)>> = const { std::cell::Cell::new(None) };
+    }
     let gains = gains.map(|g| clamp_db(g, GAIN_RANGE_DB));
-    let peak = PEAK_RATES_HZ.into_iter().map(|rate| peak_at(&gains, rate)).chain(gains).fold(0.0_f32, f32::max);
+    let key = gains.map(f32::to_bits);
+    if let Some((last, preamp)) = LAST.get()
+        && last == key
+    {
+        return preamp;
+    }
+    // The frequencies are the same at every rate: worked out once.
+    let hz: [f32; PEAK_POINTS] = std::array::from_fn(|n| response::frequency(n, PEAK_POINTS));
+    let peak = PEAK_RATES_HZ.into_iter().map(|rate| peak_at(&gains, &hz, rate)).chain(gains).fold(0.0_f32, f32::max);
     // Under a hundredth of a dB is rounding noise, not a boost.
     let steps = ((peak - 0.01) / GAIN_STEP_DB).ceil();
-    if steps > 0.0 { clamp_db(-steps * GAIN_STEP_DB, PREAMP_RANGE_DB) } else { 0.0 }
+    let preamp = if steps > 0.0 { clamp_db(-steps * GAIN_STEP_DB, PREAMP_RANGE_DB) } else { 0.0 };
+    LAST.set(Some((key, preamp)));
+    preamp
 }
 
-/// The highest point of the curve of `gains` run at `rate`: [`PEAK_POINTS`]
-/// over the audible range, then [`PEAK_REFINE_POINTS`] between the
-/// neighbours of the highest one, where the true peak can fall.
-fn peak_at(gains: &Gains, rate: f32) -> f32 {
-    let bands: [response::Biquad; BAND_COUNT] = std::array::from_fn(|i| {
-        let f = band_filter(i);
-        response::Biquad::new(f, BANDS_HZ[i], f.q(), gains[i], rate)
-    });
-    let at = |hz: f32| bands.iter().map(|b| b.gain_db(hz, rate)).sum::<f32>();
-    let curve: [f32; PEAK_POINTS] = std::array::from_fn(|n| at(response::frequency(n, PEAK_POINTS)));
-    let top = (0..PEAK_POINTS).max_by(|&a, &b| curve[a].total_cmp(&curve[b])).unwrap_or(0);
-    let lo = response::frequency(top.saturating_sub(1), PEAK_POINTS);
-    let hi = response::frequency((top + 1).min(PEAK_POINTS - 1), PEAK_POINTS);
-    let between = (0..=PEAK_REFINE_POINTS).map(|k| at(lo * (hi / lo).powf(k as f32 / PEAK_REFINE_POINTS as f32)));
-    curve.into_iter().chain(between).fold(f32::MIN, f32::max)
+/// The highest point of the curve of `gains` run at `rate`: at the
+/// [`PEAK_POINTS`] frequencies `hz` over the audible range, then
+/// [`PEAK_REFINE_POINTS`] between the neighbours of the highest one, where
+/// the true peak can fall (no allocation).
+fn peak_at(gains: &Gains, hz: &[f32; PEAK_POINTS], rate: f32) -> f32 {
+    let bands = response::filters_at(gains, rate);
+    let at = |hz: f32| response::total_db(&bands, hz, rate);
+    let (mut top, mut peak) = (0, f32::MIN);
+    for (n, &f) in hz.iter().enumerate() {
+        let db = at(f);
+        if db > peak {
+            (top, peak) = (n, db);
+        }
+    }
+    let (lo, hi) = (hz[top.saturating_sub(1)], hz[(top + 1).min(PEAK_POINTS - 1)]);
+    let step = (hi / lo).powf(1.0 / PEAK_REFINE_POINTS as f32);
+    std::iter::successors(Some(lo), |f| Some(f * step)).take(PEAK_REFINE_POINTS + 1).map(at).fold(peak, f32::max)
 }
 
 /// The preamp in effect for `curve`: [`auto_preamp`] when `auto`, else
@@ -773,21 +789,38 @@ pub mod response {
 
         /// Gain at `freq`, dB.
         pub fn gain_db(&self, freq: f32, rate: f32) -> f32 {
+            total_db(std::slice::from_ref(self), freq, rate)
+        }
+
+        /// Power gain (not dB) at the angle whose `[cos w, sin w, cos 2w, sin 2w]` is `at`.
+        fn power(&self, [c1, s1, c2, s2]: [f64; 4]) -> f64 {
             let [b0, b1, b2, a1, a2] = self.0;
-            let w = std::f64::consts::TAU * f64::from(freq) / f64::from(rate);
-            let (s1, c1) = w.sin_cos();
-            let (s2, c2) = (2.0 * w).sin_cos();
             let num = (b0 + b1 * c1 + b2 * c2).powi(2) + (b1 * s1 + b2 * s2).powi(2);
             let den = (1.0 + a1 * c1 + a2 * c2).powi(2) + (a1 * s1 + a2 * s2).powi(2);
-            (10.0 * (num / den.max(f64::MIN_POSITIVE)).log10()) as f32
+            num / den.max(f64::MIN_POSITIVE)
         }
+    }
+
+    /// The gain of `bands` in a row at `freq`, dB: one sine, cosine and
+    /// logarithm for all of them.
+    pub fn total_db(bands: &[Biquad], freq: f32, rate: f32) -> f32 {
+        let w = std::f64::consts::TAU * f64::from(freq) / f64::from(rate);
+        let (s1, c1) = w.sin_cos();
+        let at = [c1, s1, c1 * c1 - s1 * s1, 2.0 * s1 * c1];
+        let power = bands.iter().map(|b| b.power(at)).product::<f64>();
+        (10.0 * power.max(f64::MIN_POSITIVE).log10()) as f32
     }
 
     /// The ten filters of `gains`.
     pub fn filters(gains: &Gains) -> [Biquad; BAND_COUNT] {
+        filters_at(gains, RATE_HZ)
+    }
+
+    /// The ten filters of `gains` as a graph running at `rate` builds them.
+    pub fn filters_at(gains: &Gains, rate: f32) -> [Biquad; BAND_COUNT] {
         std::array::from_fn(|i| {
             let f = band_filter(i);
-            Biquad::new(f, BANDS_HZ[i], f.q(), gains[i], RATE_HZ)
+            Biquad::new(f, BANDS_HZ[i], f.q(), gains[i], rate)
         })
     }
 
@@ -810,7 +843,7 @@ pub mod response {
         let count = out.len();
         for (n, slot) in out.iter_mut().enumerate() {
             let hz = frequency(n, count);
-            *slot = preamp + bands.iter().map(|b| b.gain_db(hz, RATE_HZ)).sum::<f32>();
+            *slot = preamp + total_db(&bands, hz, RATE_HZ);
         }
     }
 }
@@ -876,12 +909,32 @@ mod tests {
 
     #[test]
     fn the_preamp_keeps_the_whole_curve_at_or_under_unity() {
-        let full = [[GAIN_RANGE_DB.1; BAND_COUNT], [6.0; BAND_COUNT]];
-        let mut out = [0.0; 1000];
-        for gains in BUILTINS.iter().map(|b| b.gains).chain(full) {
-            response::fill(&gains, auto_preamp(&gains), &mut out);
-            let peak = out.iter().copied().fold(f32::MIN, f32::max);
-            assert!(peak < 0.02, "{gains:?}: {peak}");
+        let full = [[GAIN_RANGE_DB.1; BAND_COUNT], [6.0; BAND_COUNT], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 11.4, 11.5, 0.0]];
+        // The rates in between are covered too.
+        for rate in PEAK_RATES_HZ.into_iter().chain([176_400.0]) {
+            for gains in BUILTINS.iter().map(|b| b.gains).chain(full) {
+                let preamp = auto_preamp(&gains);
+                let bands = response::filters_at(&gains, rate);
+                let peak = (0..4000).map(|n| preamp + response::total_db(&bands, response::frequency(n, 4000), rate)).fold(f32::MIN, f32::max);
+                assert!(peak <= 0.01, "{gains:?} at {rate} Hz: {peak}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_automatic_preamp_is_remembered_per_curve() {
+        let (a, b) = ([0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5.0]);
+        assert_eq!((auto_preamp(&a), auto_preamp(&a), auto_preamp(&b), auto_preamp(&a)), (-4.0, -4.0, -5.0, -4.0), "a new curve is never answered with the last one's preamp");
+    }
+
+    #[test]
+    fn the_total_of_the_bands_is_the_sum_of_each_band() {
+        let gains = [5.0, -4.0, 3.0, 1.0, -1.0, 6.0, 1.0, -3.0, 4.0, 12.0];
+        let bands = response::filters(&gains);
+        for n in 0..200 {
+            let hz = response::frequency(n, 200);
+            let each: f32 = bands.iter().map(|b| b.gain_db(hz, response::RATE_HZ)).sum();
+            assert!((response::total_db(&bands, hz, response::RATE_HZ) - each).abs() < 1e-3, "{hz} Hz");
         }
     }
 
