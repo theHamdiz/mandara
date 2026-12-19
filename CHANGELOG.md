@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.59.0 — 2026-12-19
+
 skwir, the Files app, now installs only when it's genuinely signed,
 updates by downloading just what changed, opens and saves files for your
 other apps, and runs from a terminal; apps that follow Mandara's colours
