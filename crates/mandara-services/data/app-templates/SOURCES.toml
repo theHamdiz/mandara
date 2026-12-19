@@ -18,18 +18,18 @@ notice = "Each template is the work of its authors in the repository above, bund
 id = "official"
 repository = "https://github.com/noctalia-dev/noctalia"
 path = "assets/templates"
-commit = "0018fbb1cc287f9d1a96d5e678b6e97db536d99b"
+commit = "e344d7085809530770e0abfa2e141aea895b93b5"
 folders = 20
 files = 63
-bytes = 128225
-packed = 28453
+bytes = 128709
+packed = 28555
 notice = "MIT licence, copyright the repository's authors: see LICENSE-official (bundled with the templates as well)."
 
 [[catalog]]
 id = "assets"
 repository = "https://github.com/noctalia-dev/noctalia"
 path = "assets/firefox_theme/css"
-commit = "0018fbb1cc287f9d1a96d5e678b6e97db536d99b"
+commit = "e344d7085809530770e0abfa2e141aea895b93b5"
 folders = 1
 files = 3
 bytes = 8839
