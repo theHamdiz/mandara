@@ -926,6 +926,7 @@
 "text" = "chữ"
 "that backup doesn't parse: {error}" = "bản sao lưu đó không đọc được: {error}"
 "the compositor did not report a focused window geometry" = "trình tổ hợp không báo khung của cửa sổ được chọn"
+"No window is focused" = "Không có cửa sổ nào đang được chọn"
 "the compositor returned an unexpected frame size" = "trình tổ hợp trả về cỡ khung không đúng"
 "the whole config as JSON" = "cả cấu hình dạng JSON"
 "theme id or name (see `theme list`)" = "id hoặc tên chủ đề (xem `theme list`)"

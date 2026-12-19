@@ -933,6 +933,7 @@
 "text" = "النص"
 "that backup doesn't parse: {error}" = "تعذّر تحليل تلك النسخة الاحتياطية: {error}"
 "the compositor did not report a focused window geometry" = "لم يُبلغ المُركِّب عن أبعاد النافذة النشطة"
+"No window is focused" = "لا توجد نافذة نشطة"
 "the compositor returned an unexpected frame size" = "أعاد المُركِّب حجم إطار غير متوقع"
 "the whole config as JSON" = "الإعدادات كاملة بصيغة JSON"
 "theme id or name (see `theme list`)" = "معرّف السمة أو اسمها (راجع `theme list`)"

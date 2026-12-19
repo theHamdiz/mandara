@@ -211,28 +211,14 @@ fn niri_ui_request(shot: &mandara_config::workflow::ScreenshotSettings) -> serde
     serde_json::Value::Object(request)
 }
 
-/// niri's `ScreenshotWindow` action: niri captures the focused window with
-/// its real rectangle. Niri writes PNG itself, so the JPEG / WebP format and
-/// the pipe command don't apply to this capture.
-fn niri_window_request(shot: &mandara_config::workflow::ScreenshotSettings) -> serde_json::Value {
-    let mut request = serde_json::Map::new();
-    request.insert("write_to_disk".into(), shot.save.into());
-    request.insert("show_pointer".into(), shot.cursor.into());
-    if let Some(path) = niri_save_path(shot) {
-        request.insert("path".into(), path.into());
-    }
-    serde_json::Value::Object(request)
-}
-
-/// Hands a window mode to niri's own screenshot UI or action. Niri knows
-/// where its windows are; the dispatch (a socket round trip) and the folder
+/// Hands the window picker to niri's own screenshot UI. Niri knows where
+/// its windows are; the dispatch (a socket round trip) and the folder
 /// creation run off the UI thread, and a failure is both returned to the
-/// caller and reported to the user (the panel drops the result).
-fn niri_window(mode: &str, backend: std::sync::Arc<dyn CompositorBackend>, shot: mandara_config::workflow::ScreenshotSettings, cx: &mut App) -> async_channel::Receiver<Result<String, String>> {
-    let (action, request, done) = match mode {
-        "pick-window" => ("Screenshot", niri_ui_request(&shot), "snipping tool opened".to_string()),
-        _ => ("ScreenshotWindow", niri_window_request(&shot), mandara_i18n::t("Capturing…").to_string()),
-    };
+/// caller and reported to the user (the panel drops the result). Niri then
+/// delivers the capture itself: it always copies it, and saves it to
+/// `path` when Mandara saves, else where its own `screenshot-path` says.
+fn niri_picker(backend: std::sync::Arc<dyn CompositorBackend>, shot: mandara_config::workflow::ScreenshotSettings, cx: &mut App) -> async_channel::Receiver<Result<String, String>> {
+    let (action, request, done) = ("Screenshot", niri_ui_request(&shot), "snipping tool opened".to_string());
     let (tx, rx) = async_channel::bounded(1);
     cx.spawn(async move |cx| {
         let result: Result<String, String> = cx
@@ -259,13 +245,13 @@ fn niri_window(mode: &str, backend: std::sync::Arc<dyn CompositorBackend>, shot:
 /// Performs a capture now. Immediate captures report through a
 /// notification too, so bar clicks get feedback (commands get the result).
 fn capture(mode: &str, cx: &mut App) -> Option<async_channel::Receiver<Result<String, String>>> {
-    // Window modes go to niri's own UI: it knows where the windows are, so
-    // it can highlight and capture one. Mandara's overlay would get no
-    // window rectangles at all on niri.
-    if let Some(backend) = niri_backend(cx)
-        && matches!(mode, "pick-window" | "window")
-    {
-        return Some(niri_window(mode, backend, shot_settings(cx), cx));
+    // The window picker goes to niri's own UI: it knows where the windows
+    // are, so it can highlight one. Mandara's overlay would get no window
+    // rectangles at all on niri. (`window` is captured by niri too, in
+    // `capture_target`, and delivered by Mandara like any capture.)
+    let niri = niri_backend(cx);
+    if mode == "pick-window" && let Some(backend) = niri.clone() {
+        return Some(niri_picker(backend, shot_settings(cx), cx));
     }
     match mode {
         "region" => {
@@ -277,7 +263,8 @@ fn capture(mode: &str, cx: &mut App) -> Option<async_channel::Receiver<Result<St
             None
         }
         // "Edit after capture": open the editor with the window / screen selected.
-        "window" | "screen" if mandara_config::workflow::ScreenshotSettings::from_plugins(&config(cx).read(cx).get().plugins).edit_after => {
+        // (Not on niri, which can't say where the window is.)
+        "window" | "screen" if shot_settings(cx).edit_after && !(mode == "window" && niri.is_some()) => {
             crate::snip::open_editor(if mode == "window" { crate::snip::Preselect::FocusedWindow } else { crate::snip::Preselect::Full }, cx);
             None
         }
@@ -535,24 +522,21 @@ mod tests {
     }
 
     #[test]
-    fn niri_window_request_follows_the_settings() {
+    fn niri_save_path_follows_the_settings() {
         use mandara_config::workflow::{ScreenshotSettings, ShotFormat};
 
         let mut shot = ScreenshotSettings { save: false, cursor: true, ..Default::default() };
-        let request = niri_window_request(&shot);
-        assert_eq!(request["write_to_disk"], false);
-        assert_eq!(request["show_pointer"], true);
-        assert!(request.get("path").is_none(), "nothing is saved, so no path");
+        assert!(niri_save_path(&shot).is_none(), "nothing is saved, so no path");
 
         shot.save = true;
-        let request = niri_window_request(&shot);
-        let path = request["path"].as_str().expect("a saved capture gets a path");
+        let path = niri_save_path(&shot).expect("a saved capture gets a path");
+        let path = path.as_str();
         assert!(path.ends_with(".png"), "{path}");
         assert!(std::path::Path::new(path).is_absolute(), "{path}");
         assert!(path.starts_with(&mandara_services::screenshot::output_dir("").to_string_lossy().to_string()), "{path}");
 
         shot.format = ShotFormat::Jpeg;
-        assert!(niri_window_request(&shot)["path"].as_str().is_some_and(|p| p.ends_with(".png")), "niri only writes PNG, so the name stays .png");
+        assert!(niri_save_path(&shot).is_some_and(|p| p.ends_with(".png")), "niri only writes PNG, so the name stays .png");
     }
 
     #[test]
@@ -560,7 +544,7 @@ mod tests {
         use mandara_config::workflow::ScreenshotSettings;
 
         let shot = ScreenshotSettings { directory: "shots".into(), ..Default::default() };
-        let path = niri_window_request(&shot)["path"].as_str().unwrap_or_default().to_string();
+        let path = niri_save_path(&shot).unwrap_or_default();
         assert!(std::path::Path::new(&path).is_absolute(), "{path}");
         assert!(path.contains("/shots/"), "{path}");
     }

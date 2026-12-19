@@ -6568,6 +6568,7 @@
 "that backup doesn't parse: {error}" = "وہ بیک اپ پارس نہیں ہوتا: {error}"
 "the check crashed" = "چیک کریش ہو گیا"
 "the compositor did not report a focused window geometry" = "کمپوزیٹر نے فوکس والی ونڈو کی جیومیٹری رپورٹ نہیں کی"
+"No window is focused" = "کوئی ونڈو فوکس میں نہیں ہے"
 "the compositor returned an unexpected frame size" = "کمپوزیٹر نے غیر متوقع فریم سائز واپس کیا"
 "the file to share" = "شیئر کرنے کے لیے فائل"
 "the installed copy isn't the published {version} build" = "انسٹال شدہ کاپی شائع شدہ {version} بلڈ نہیں ہے"

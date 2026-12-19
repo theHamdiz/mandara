@@ -919,6 +919,7 @@
 "text" = "texte"
 "that backup doesn't parse: {error}" = "cette sauvegarde est illisible : {error}"
 "the compositor did not report a focused window geometry" = "le compositeur n'a pas indiqué la géométrie de la fenêtre active"
+"No window is focused" = "Aucune fenêtre n’a le focus"
 "the compositor returned an unexpected frame size" = "le compositeur a renvoyé une taille d'image inattendue"
 "the whole config as JSON" = "toute la configuration en JSON"
 "theme id or name (see `theme list`)" = "id ou nom du thème (voir `theme list`)"

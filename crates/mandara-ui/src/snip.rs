@@ -10,6 +10,7 @@
 //! (`session` runs the stages, `flow` holds their rules, `dock` draws the
 //! compact surfaces).
 
+mod by_compositor;
 mod dock;
 mod flow;
 mod grab;
@@ -1231,6 +1232,8 @@ pub fn capture_now(window_only: bool, cx: &mut App) -> async_channel::Receiver<R
 /// Non-interactive capture for commands and the screenshot panel.
 pub(crate) fn capture_target(target: CaptureTarget, cx: &mut App) -> async_channel::Receiver<Result<String, String>> {
     let focus = crate::capture_output::Focus::snapshot(cx);
+    // No position to crop the window by: the compositor captures it.
+    let by_compositor = (target == CaptureTarget::Window && focus.window_geometry().is_none()).then(|| by_compositor::compositor(cx)).flatten();
     let cfg = crate::state::config(cx).read(cx).snapshot();
     let shot = ScreenshotSettings::from_plugins(&cfg.plugins);
     let (save, copy) = (shot.save, shot.copy);
@@ -1238,18 +1241,12 @@ pub(crate) fn capture_target(target: CaptureTarget, cx: &mut App) -> async_chann
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
         let result = mandara_plugins::guard("screenshot", || -> Result<String, String> {
-            let captures = mandara_services::screencopy::capture_all_with(shot.cursor).map_err(|e| format!("{e:#}"))?;
-            captures.first().ok_or(t("no outputs"))?;
-            let image = if target == CaptureTarget::All {
-                mandara_services::screencopy::composite(&captures).map_err(|e| e.to_string())?
+            let image = if let Some(compositor) = &by_compositor {
+                // Niri would take nothing and say nothing.
+                let id = focus.window_id().ok_or(t("No window is focused"))?;
+                by_compositor::capture(&**compositor, Some(id), shot.cursor)?
             } else {
-                let cap = focus.select(&captures).ok_or(t("no outputs"))?;
-                if target == CaptureTarget::Window {
-                    let (x, y, w, h) = focus.window_geometry().ok_or(t("the compositor did not report a focused window geometry"))?;
-                    cap.crop_logical((x - cap.logical.0) as f32, (y - cap.logical.1) as f32, w as f32, h as f32)
-                } else {
-                    cap.to_image()
-                }
+                capture_frame(target, &focus, shot.cursor)?
             };
             let delivered = deliver_with(&image, &shot, save, copy).map(|r| describe(&r));
             if delivered.is_ok() {
@@ -1261,6 +1258,24 @@ pub(crate) fn capture_target(target: CaptureTarget, cx: &mut App) -> async_chann
         let _ = tx.send_blocking(result);
     });
     rx
+}
+
+/// The window, screen or all screens, from a fresh screen capture.
+fn capture_frame(target: CaptureTarget, focus: &crate::capture_output::Focus, cursor: bool) -> Result<image::RgbaImage, String> {
+    let captures = mandara_services::screencopy::capture_all_with(cursor).map_err(|e| format!("{e:#}"))?;
+    captures.first().ok_or(t("no outputs"))?;
+    let image = if target == CaptureTarget::All {
+        mandara_services::screencopy::composite(&captures).map_err(|e| e.to_string())?
+    } else {
+        let cap = focus.select(&captures).ok_or(t("no outputs"))?;
+        if target == CaptureTarget::Window {
+            let (x, y, w, h) = focus.window_geometry().ok_or(t("the compositor did not report a focused window geometry"))?;
+            cap.crop_logical((x - cap.logical.0) as f32, (y - cap.logical.1) as f32, w as f32, h as f32)
+        } else {
+            cap.to_image()
+        }
+    };
+    Ok(image)
 }
 
 #[cfg(test)]

@@ -926,6 +926,7 @@
 "text" = "मजकूर"
 "that backup doesn't parse: {error}" = "तो बॅकअप वाचता आला नाही: {error}"
 "the compositor did not report a focused window geometry" = "कंपोझिटरने फोकस खिडकीची भूमिती दिली नाही"
+"No window is focused" = "कोणतीही विंडो फोकसमध्ये नाही"
 "the compositor returned an unexpected frame size" = "कंपोझिटरने अनपेक्षित फ्रेम माप दिले"
 "the whole config as JSON" = "संपूर्ण कॉन्फिग JSON म्हणून"
 "theme id or name (see `theme list`)" = "थीम id किंवा नाव (`theme list` पहा)"

@@ -5415,6 +5415,7 @@ No wallpapers to show
 No widgets match “{query}”
 No widgets yet.
 No window has focus
+No window is focused
 No window rules yet. Add one, or pick a running window to start from it.
 No window {id}
 No workflow runs yet

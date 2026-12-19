@@ -6568,6 +6568,7 @@
 "that backup doesn't parse: {error}" = "این پشتیبان خوانا نیست: {error}"
 "the check crashed" = "بررسی از کار افتاد"
 "the compositor did not report a focused window geometry" = "کامپوزیتور هندسهٔ پنجرهٔ فعال را گزارش نکرد"
+"No window is focused" = "هیچ پنجره‌ای فعال نیست"
 "the compositor returned an unexpected frame size" = "کامپوزیتور اندازهٔ فریم غیرمنتظره‌ای برگرداند"
 "the file to share" = "فایل برای اشتراک‌گذاری"
 "the installed copy isn't the published {version} build" = "نسخهٔ نصب‌شده همان بیلد منتشرشدهٔ {version} نیست"

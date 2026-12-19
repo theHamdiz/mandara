@@ -52,9 +52,11 @@ cosmic-text = "0.19"
 resvg = { version = "0.46", default-features = false }
 # Feed picture cache file names (already linked by the services crate).
 sha2.workspace = true
+# Niri's window screenshots land in a private folder (already linked by
+# the services crate).
+tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
 # tests/video_wallpaper.rs encodes its AV1 clip in pure Rust.
 rav1e.workspace = true
 usvg = { version = "0.46", default-features = false }

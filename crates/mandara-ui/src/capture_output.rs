@@ -46,6 +46,11 @@ impl Focus {
         Some(captures.swap_remove(index))
     }
 
+    /// The focused window's id.
+    pub(crate) fn window_id(&self) -> Option<u64> {
+        self.window.as_ref().map(|w| w.id)
+    }
+
     /// Layout-space bounds for cropping the focused window.
     pub(crate) fn window_geometry(&self) -> Option<(i32, i32, i32, i32)> {
         self.window.as_ref().and_then(|w| w.geometry)

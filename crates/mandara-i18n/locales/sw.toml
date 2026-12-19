@@ -926,6 +926,7 @@
 "text" = "maandishi"
 "that backup doesn't parse: {error}" = "nakala hiyo haichanganuki: {error}"
 "the compositor did not report a focused window geometry" = "mtungaji haukutoa vipimo vya dirisha lililolengwa"
+"No window is focused" = "Hakuna dirisha lililolengwa"
 "the compositor returned an unexpected frame size" = "mtungaji umerudisha ukubwa wa fremu usiotarajiwa"
 "the whole config as JSON" = "usanidi wote kama JSON"
 "theme id or name (see `theme list`)" = "kitambulisho au jina la mandhari (angalia `theme list`)"
