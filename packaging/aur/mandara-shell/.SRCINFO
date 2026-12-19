@@ -1,6 +1,6 @@
 pkgbase = mandara-shell
 	pkgdesc = GPU-accelerated, design-first Wayland desktop shell for MangoWM, Niri and Hyprland, written in Rust
-	pkgver = 0.59.0
+	pkgver = 0.59.1
 	pkgrel = 1
 	url = https://github.com/theHamdiz/mandara
 	arch = x86_64
@@ -38,7 +38,7 @@ pkgbase = mandara-shell
 	conflicts = mandara-shell-git
 	options = !lto
 	backup = etc/pam.d/mandara-lock
-	source = mandara-shell-0.59.0.tar.gz::https://github.com/theHamdiz/mandara/archive/refs/tags/v0.59.0.tar.gz
-	sha256sums = c1e2df77490fdc8a65fa782e8d61deadfd3a2f53af7503937f9f65d74fa55bc7
+	source = mandara-shell-0.59.1.tar.gz::https://github.com/theHamdiz/mandara/archive/refs/tags/v0.59.1.tar.gz
+	sha256sums = ba520253683e7d5742398f297a87ff694ba29dfb40c9fd94ab5053f1814506cc
 
 pkgname = mandara-shell
