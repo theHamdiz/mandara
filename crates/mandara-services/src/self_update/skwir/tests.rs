@@ -477,10 +477,10 @@ fn a_copy_is_marked_installed_only_once_it_is_on_disk() {
     .unwrap();
     assert_eq!(synced.get(), 1);
     assert_eq!(std::fs::read_to_string(root.join(SOURCE_FILE)).unwrap(), format!("{REPO}\nv1.0.0\n"));
-    assert_eq!(Layout { dir: root.clone(), data_home: dir.path().into() }.installed().as_deref(), Some("1.0.0"));
+    assert_eq!(Layout { dir: root.clone(), ..Layout::under(dir.path()) }.installed().as_deref(), Some("1.0.0"));
     // A failed sync never marks the copy.
     std::fs::remove_file(root.join(SOURCE_FILE)).unwrap();
     assert!(seal(&root, "v1.0.0", &|_| Err(std::io::Error::other("I/O error"))).is_err());
     assert!(!root.join(SOURCE_FILE).exists());
-    assert_eq!(Layout { dir: root, data_home: dir.path().into() }.installed(), None);
+    assert_eq!(Layout { dir: root, ..Layout::under(dir.path()) }.installed(), None);
 }

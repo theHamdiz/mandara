@@ -1,0 +1,5 @@
+# skwir's release keys, copied from skwir-org/skwir tools/release/release-keys.txt
+# (ADR-170): `<algorithm> <hex>` per line. A new key is added there, and
+# here, before the old one is retired.
+ed25519 8fb1cc4d3961351377a5a3d04bb7101cefa9492ae83b55a652ae11aea7e950c4
+slh-dsa-sha2-128s 8d651ddebc7f45879ed9243ce7622922164f1bdd892ff02e490689ca0be493b7

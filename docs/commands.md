@@ -27,8 +27,8 @@ mandara update plugins           # marketplace plugins with a newer release
 mandara update plugins apply [ID] [--full] [--dry-run] [--force]   # --force: a release that fails the compliance check
 mandara update plugins rollback ID
 mandara update skwir             # skwir, Mandara's Files app: what's installed and the latest release (--json)
-mandara update skwir apply       # install or update it (checked against SHA256SUMS; --dry-run)
-mandara update skwir remove      # remove Mandara's copy, its desktop entries and icon
+mandara update skwir apply       # install or update it (signed SHA256SUMS, patch set when there is one; --dry-run)
+mandara update skwir remove      # remove Mandara's copy, its desktop entries, icon, file chooser and PATH links
 ```
 
 Studio → About → Update now does the same with one button. Either way, only

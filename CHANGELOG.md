@@ -6,6 +6,21 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Changed
+
+- **skwir arrives signed and in smaller downloads.** From skwir 0.10.0,
+  Mandara installs a skwir release only when both of its signatures check
+  out (Ed25519 and the post-quantum SLH-DSA). Updates download just the
+  files that changed since your version when skwir publishes them, and the
+  smaller `.tar.zst` otherwise. Mandara's copy also brings skwir's file
+  chooser to apps that use the desktop portal, from your next login (a
+  portals configuration of your own is left alone), puts `skwir` and `skw`
+  in `~/.local/bin`, and restarts skwir's search engine after each update.
+  Removing skwir takes all of that away too.
+- **Apps follow your selection colour.** The desktop colours Mandara shares
+  with apps such as skwir now include `selection` and `selection_text`, so
+  selected files and text match your theme.
+
 ## 0.57.0 — 2026-12-18
 
 Every Look's slower animations now settle in about a third of a second;

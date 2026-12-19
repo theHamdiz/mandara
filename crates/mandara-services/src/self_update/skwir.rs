@@ -4,21 +4,29 @@
 //! 1. **Release tags only.** The newest published release of [`REPO`]
 //!    (never `main`, a draft or a pre-release) that carries
 //!    `skwir-<version>-linux-x86_64.tar.gz` and `SHA256SUMS`.
-//! 2. **Verified.** The tarball is streamed to a file beside the install
+//! 2. **Verified.** From skwir 0.10.0, `SHA256SUMS` must carry both of
+//!    skwir's signatures ([`signed`]); it lists every asset, `update.json`
+//!    included. Each download is streamed to a file beside the install
 //!    (never whole into memory) and checked against its `SHA256SUMS` line
 //!    before anything is extracted. No line, or another hash: refused, and
 //!    the installed copy stays.
-//! 3. **Extracted safely** into a staging folder beside the install: no
+//! 3. **Smallest download first.** An update applies the release's patch
+//!    set from the installed version ([`tree`]: the changed files only,
+//!    checked one by one) when the installed program is that release's;
+//!    anything that fails falls back to the whole tarball, the `.tar.zst`
+//!    when the release has one, else the `.tar.gz`.
+//! 4. **Extracted safely** into a staging folder beside the install: no
 //!    absolute paths, `..`, hard links, devices or links that leave the
 //!    folder; the entry count and the unpacked size are bounded.
 //!    `share/skwir/channel` is removed from the copy, so skwir never checks
 //!    for updates itself and nobody is told twice.
-//! 4. **Swapped whole.** The installed folder is renamed aside, the new one
+//! 5. **Swapped whole.** The installed folder is renamed aside, the new one
 //!    renamed into place (the old one put back if that fails) and the old
 //!    one removed afterwards.
-//! 5. **Integrated.** Its desktop entries (with `Exec` pointing at the
+//! 6. **Integrated.** Its desktop entries (with `Exec` pointing at the
 //!    installed program) and icon go to the user's data folder, so the
-//!    launcher and default apps find it.
+//!    launcher and default apps find it; its file chooser portal, `skwir`
+//!    and `skw` on PATH, and its search engine restarted ([`integrate`]).
 //!
 //! Mandara manages skwir only when `[apps] skwir` is on, on 64-bit glibc
 //! Linux, for a Mandara installed in the home folder, and when no other
@@ -42,7 +50,7 @@ pub const REPO: &str = "skwir-org/skwir";
 /// The program, and the key of its announcements.
 pub const NAME: &str = "skwir";
 /// The platform of the only Linux tarball skwir publishes.
-const PLATFORM: &str = "linux-x86_64";
+pub(crate) const PLATFORM: &str = "linux-x86_64";
 /// The installed program, inside the folder.
 pub const BINARY: &str = "usr/bin/skwir";
 /// Where skwir's packages write how a copy came (skwir's ADR-142): the data
@@ -60,7 +68,7 @@ pub const DESKTOP_ENTRIES: [&str; 2] = ["org.skwir.skwir.desktop", "org.skwir.sk
 const APPLICATIONS: &str = "usr/share/applications";
 /// skwir's icon, in the tarball and below the data folder.
 const ICON: &str = "icons/hicolor/scalable/apps/org.skwir.skwir.svg";
-const TARBALL_SHARE: &str = "usr/share";
+pub(crate) const TARBALL_SHARE: &str = "usr/share";
 /// Marks the desktop entries Mandara wrote (only those are replaced or
 /// removed).
 pub const ENTRY_MARK: &str = "X-Mandara-Bundled=skwir";
@@ -89,6 +97,10 @@ const HASH_CHUNK: usize = 64 << 10;
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 /// The system's data folders when `$XDG_DATA_DIRS` is unset.
 const DEFAULT_DATA_DIRS: &str = "/usr/local/share:/usr/share";
+/// The `.tar.zst` of a release (from skwir 0.10.0).
+const ZST_SUFFIX: &str = ".tar.zst";
+/// A patch set's file name ends so.
+const SET_SUFFIX: &str = ".patch.tar";
 
 /// `skwir-0.9.3-linux-x86_64.tar.gz`.
 pub fn archive_name(version: &str) -> String {
@@ -107,17 +119,26 @@ pub struct Layout {
     pub dir: PathBuf,
     /// `~/.local/share` (`$XDG_DATA_HOME`).
     pub data_home: PathBuf,
+    /// `~/.local/bin` (`$XDG_BIN_HOME`), where `skwir` and `skw` are linked.
+    pub bin_home: PathBuf,
+    /// Where the session reads its portals configuration.
+    pub portals: integrate::Portals,
 }
 
 impl Layout {
     /// The user's.
     pub fn current() -> Layout {
-        Layout::under(&mandara_config::paths::data_home())
+        let data_home = mandara_config::paths::data_home();
+        let bin_home = dirs::executable_dir().unwrap_or_else(|| data_home.parent().unwrap_or(&data_home).join("bin"));
+        Layout { bin_home, portals: integrate::Portals::current(), ..Layout::under(&data_home) }
     }
 
-    /// Below the data folder `data_home`.
+    /// Below the data folder `data_home`, with `bin` and `config` beside
+    /// it and no desktop or system folders (tests and the sandbox).
     pub fn under(data_home: &Path) -> Layout {
-        Layout { dir: data_home.join(mandara_install::files::SKWIR_DIR), data_home: data_home.to_path_buf() }
+        let beside = data_home.parent().unwrap_or(data_home);
+        let portals = integrate::Portals { config_home: beside.join("config"), system: [beside.join("etc"), beside.join("usr/share")], ..Default::default() };
+        Layout { dir: data_home.join(mandara_install::files::SKWIR_DIR), data_home: data_home.to_path_buf(), bin_home: beside.join("bin"), portals }
     }
 
     /// The folder holding [`Layout::dir`] (staging, the swap and the lock
@@ -275,6 +296,22 @@ pub struct Release {
     pub archive: Download,
     /// The release's `SHA256SUMS`.
     pub sums_url: String,
+    /// What else Mandara may download from it: the signatures,
+    /// `update.json`, the `.tar.zst` and the patch sets.
+    #[serde(default)]
+    pub assets: Vec<Download>,
+}
+
+impl Release {
+    /// The asset named `file`.
+    pub fn asset(&self, file: &str) -> Option<&Download> {
+        self.assets.iter().find(|a| a.file == file)
+    }
+}
+
+/// Whether Mandara may download the asset named `name`.
+fn wanted(name: &str) -> bool {
+    [signed::ED25519_SIG, signed::SLH_DSA_SIG, signed::MANIFEST].contains(&name) || (name.starts_with("skwir-") && (name.ends_with(ZST_SUFFIX) || name.ends_with(SET_SUFFIX)))
 }
 
 #[derive(Deserialize)]
@@ -300,7 +337,8 @@ pub fn pick_release(body: &[u8]) -> Result<Option<Release>, String> {
         let file = archive_name(&version.to_string());
         let (url, size) = asset_url(&r.assets, &file)?;
         let (sums_url, _) = asset_url(&r.assets, super::SUMS_FILE)?;
-        Some((version.clone(), Release { tag: r.tag_name, version: version.to_string(), notes_url: r.html_url, archive: Download { file, url, size, sha256: None }, sums_url }))
+        let assets = r.assets.iter().filter(|a| wanted(&a.name)).map(|a| Download { file: a.name.clone(), url: a.browser_download_url.clone(), size: a.size, sha256: None }).collect();
+        Some((version.clone(), Release { tag: r.tag_name, version: version.to_string(), notes_url: r.html_url, archive: Download { file, url, size, sha256: None }, sums_url, assets }))
     });
     Ok(usable.max_by(|a, b| a.0.cmp(&b.0)).map(|(_, release)| release))
 }
@@ -327,9 +365,13 @@ pub struct SkwirUpdate {
 }
 
 impl SkwirUpdate {
-    /// What installing it downloads.
+    /// What installing it downloads: the patch set from the installed
+    /// version when the release has one, else the smallest tarball.
     pub fn download_size(&self) -> u64 {
-        self.release.archive.size
+        let version = &self.release.version;
+        let patch = self.installed.as_deref().and_then(|from| self.release.asset(&format!("{NAME}-{from}-to-{version}-{PLATFORM}{SET_SUFFIX}")));
+        let zst = self.release.asset(&format!("{NAME}-{version}-{PLATFORM}{ZST_SUFFIX}"));
+        patch.or(zst).map_or(self.release.archive.size, |d| d.size)
     }
 }
 
@@ -387,9 +429,12 @@ fn forget_check() {
     let _ = fs::remove_file(cache_path());
 }
 
-/// Installs or updates skwir to `u`'s release: `SHA256SUMS`, then the
-/// tarball (streamed to a file beside the install), then
-/// [`install_archive`]. Any failure keeps the installed copy.
+/// Installs or updates skwir to `u`'s release. `SHA256SUMS` first, with
+/// both of skwir's signatures from 0.10.0, then `update.json` against it.
+/// An installed copy whose program is the release `from` takes the patch
+/// set from it; otherwise, or when the set fails at any step, the smallest
+/// tarball is downloaded and [`install_archive`]d. Any failure keeps the
+/// installed copy.
 pub fn apply(u: &SkwirUpdate, layout: &Layout, progress: &dyn Fn(Progress)) -> Result<ApplyReport, String> {
     if !u.available {
         return Err(tf("skwir {version} is already installed", &[("version", &u.release.version)]));
@@ -399,20 +444,125 @@ pub fn apply(u: &SkwirUpdate, layout: &Layout, progress: &dyn Fn(Progress)) -> R
     let parent = layout.parent();
     let work = tempfile::Builder::new().prefix(WORK_PREFIXES[0]).tempdir_in(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     progress(Progress::Step(t("Checking the download…").to_string()));
-    let sums = fetch::get(&u.release.sums_url, MAX_SUMS_BYTES, &|_| {}).map_err(String::from)?;
-    let sums = String::from_utf8_lossy(&sums);
-    let total = u.release.archive.size;
+    let sums = trusted_sums(&u.release)?;
+    let target = match u.release.asset(signed::MANIFEST) {
+        Some(manifest) => {
+            let bytes = fetch::get(&manifest.url, MAX_JSON_BYTES, &|_| {}).map_err(String::from)?;
+            let path = work.path().join(signed::MANIFEST);
+            write_file(&path, &bytes)?;
+            verify_file(&path, &sums, signed::MANIFEST)?;
+            Some(signed::parse(&bytes, &u.release.version)?)
+        }
+        None => None,
+    };
+    let full = match &target {
+        Some(target) => {
+            let best = target.best_archive();
+            let asset = u.release.asset(&best.file).filter(|_| best.file != u.release.archive.file).unwrap_or(&u.release.archive);
+            Download { sha256: Some(if asset.file == best.file { best.sha256.clone() } else { target.archive.sha256.clone() }), ..asset.clone() }
+        }
+        None => u.release.archive.clone(),
+    };
+    let mut spent = 0;
+    let mut fallback = None;
+    if let Some(patch) = target.as_ref().zip(layout.installed()).and_then(|(target, installed)| target.patch_from(&installed).cloned()) {
+        match patch_update(&patch, &u.release, &sums, layout, work.path(), progress) {
+            Ok(downloaded) => {
+                forget_check();
+                return Ok(ApplyReport { method: Method::Delta, version: u.release.version.clone(), downloaded, full_size: full.size, fallback: None, dry_run: false, companions: Vec::new(), incomplete: None });
+            }
+            Err((reason, downloaded)) => {
+                tracing::warn!("skwir: the patch set from {} wasn't used: {reason}", patch.from);
+                spent = downloaded;
+                fallback = Some(reason);
+            }
+        }
+    }
+    let total = full.size;
     progress(Progress::Step(tf("Downloading skwir {version} ({size})…", &[("version", &u.release.version), ("size", &super::human_size(total))])));
-    let path = work.path().join(&u.release.archive.file);
-    let file = File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut out = BufWriter::new(file);
-    let downloaded = fetch::get_to(&u.release.archive.url, MAX_ARCHIVE_BYTES, DOWNLOAD_TIMEOUT, &mut out, &|done| progress(Progress::Bytes { done, total })).map_err(String::from)?;
-    out.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;
-    install_locked(&path, &sums, &u.release, layout, progress)?;
+    let path = work.path().join(&full.file);
+    let downloaded = download(&full, &path, MAX_ARCHIVE_BYTES, progress)?;
+    if let Some(want) = &full.sha256
+        && sha256_file(&path).map_err(|e| format!("{}: {e}", path.display()))? != *want
+    {
+        return Err(tf("{file} doesn't match skwir's SHA256SUMS, so it wasn't installed", &[("file", &full.file)]));
+    }
+    install_locked(&path, &sums, &full.file, &u.release.tag, layout, progress)?;
     forget_check();
     // skwir brings no companions, and a swap that couldn't be saved to disk
     // for certain failed above: nothing is left incomplete.
-    Ok(ApplyReport { method: Method::Full, version: u.release.version.clone(), downloaded, full_size: total, fallback: None, dry_run: false, companions: Vec::new(), incomplete: None })
+    Ok(ApplyReport { method: Method::Full, version: u.release.version.clone(), downloaded: spent + downloaded, full_size: total, fallback, dry_run: false, companions: Vec::new(), incomplete: None })
+}
+
+/// The release's `SHA256SUMS`, with both of skwir's signatures checked
+/// when the release must carry them ([`signed::checked_sums`]).
+fn trusted_sums(release: &Release) -> Result<String, String> {
+    let sums = fetch::get(&release.sums_url, MAX_SUMS_BYTES, &|_| {}).map_err(String::from)?;
+    let sig = |name: &str| -> Result<Option<Vec<u8>>, String> { release.asset(name).map(|a| fetch::get(&a.url, signed::MAX_SIG_BYTES, &|_| {}).map_err(String::from)).transpose() };
+    let (ed25519, slh_dsa) = (sig(signed::ED25519_SIG)?, sig(signed::SLH_DSA_SIG)?);
+    signed::checked_sums(&release_keys(), &release.version, &sums, ed25519.as_deref(), slh_dsa.as_deref())
+}
+
+/// Keys trusted instead of skwir's (the end-to-end test only).
+static TEST_KEYS: std::sync::OnceLock<signed::Keys> = std::sync::OnceLock::new();
+
+/// Trusts `keys` instead of skwir's release keys, for this process: the
+/// end-to-end test signs its mock releases with keys of its own.
+#[doc(hidden)]
+pub fn trust_keys_for_tests(keys: signed::Keys) {
+    let _ = TEST_KEYS.set(keys);
+}
+
+fn release_keys() -> signed::Keys {
+    TEST_KEYS.get().cloned().unwrap_or_else(signed::Keys::shipped)
+}
+
+/// Streams `asset` to the new file `path`, at most `limit` bytes; the size
+/// must be the published one.
+fn download(asset: &Download, path: &Path, limit: u64, progress: &dyn Fn(Progress)) -> Result<u64, String> {
+    let total = asset.size;
+    let file = File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = BufWriter::new(file);
+    let downloaded = fetch::get_to(&asset.url, limit, DOWNLOAD_TIMEOUT, &mut out, &|done| progress(Progress::Bytes { done, total })).map_err(String::from)?;
+    out.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;
+    if total > 0 && downloaded != total {
+        return Err(tf("{file} doesn't match skwir's SHA256SUMS, so it wasn't installed", &[("file", &asset.file)]));
+    }
+    Ok(downloaded)
+}
+
+/// Updates the installed copy with `patch`: the installed program must be
+/// the release `patch.from`'s, the set must match `update.json` and
+/// `SHA256SUMS`, and the new copy is made beside the installed one
+/// ([`tree::apply`]), then swapped in. `Err` holds why, and what was
+/// downloaded on the way; the installed copy stays.
+fn patch_update(patch: &signed::Patch, release: &Release, sums: &str, layout: &Layout, work: &Path, progress: &dyn Fn(Progress)) -> Result<u64, (String, u64)> {
+    let program = sha256_file(&layout.binary()).map_err(|e| (format!("{}: {e}", layout.binary().display()), 0))?;
+    if program != patch.from_sha256 {
+        return Err((format!("the installed program isn't skwir {}'s", patch.from), 0));
+    }
+    let asset = release.asset(&patch.file).ok_or_else(|| (format!("{} isn't published", patch.file), 0))?;
+    progress(Progress::Step(tf("Downloading the skwir {version} update ({size})…", &[("version", &release.version), ("size", &super::human_size(patch.size))])));
+    let path = work.join(&patch.file);
+    let set = Download { size: patch.size, ..asset.clone() };
+    let downloaded = download(&set, &path, patch.size, progress).map_err(|e| (e, 0))?;
+    let failed = |e: String| (e, downloaded);
+    verify_file(&path, sums, &patch.file).map_err(failed)?;
+    if sha256_file(&path).map_err(|e| failed(e.to_string()))? != patch.sha256 {
+        return Err(failed(tf("{file} doesn't match skwir's SHA256SUMS, so it wasn't installed", &[("file", &patch.file)])));
+    }
+    progress(Progress::Step(t("Updating skwir…").to_string()));
+    let new = work.join("new");
+    // The channel file is gone from Mandara's copy: never made, never read.
+    let expect = tree::Expect { name: NAME, target: PLATFORM, from: &patch.from, to: &release.version, skip: &CHANNEL_FILES };
+    let bytes = |done, total| progress(Progress::Bytes { done, total });
+    tree::apply(&layout.dir, &path, &new, &expect, &LIMITS, &bytes).map_err(failed)?;
+    // Only the set's files are on disk: it was synced as it was made.
+    let made = check_program(&new).and_then(|()| remove_channel(&new)).and_then(|()| seal(&new, &release.tag, &|_| Ok(())));
+    made.and_then(|()| swap(&new, &layout.dir, work)).map_err(failed)?;
+    sync_dir(&layout.parent());
+    finish(layout);
+    Ok(downloaded)
 }
 
 /// SHA-256 of the file at `path`, read in chunks.
@@ -446,12 +596,13 @@ pub fn verify_file(path: &Path, sums: &str, file: &str) -> Result<(), String> {
 /// its desktop entries written. Any failure keeps the installed copy.
 pub fn install_archive(archive: &Path, sums: &str, release: &Release, layout: &Layout, progress: &dyn Fn(Progress)) -> Result<(), String> {
     let _lock = layout.lock()?;
-    install_locked(archive, sums, release, layout, progress)
+    install_locked(archive, sums, &release.archive.file, &release.tag, layout, progress)
 }
 
-/// [`install_archive`], with the install lock held.
-fn install_locked(archive: &Path, sums: &str, release: &Release, layout: &Layout, progress: &dyn Fn(Progress)) -> Result<(), String> {
-    verify_file(archive, sums, &release.archive.file)?;
+/// [`install_archive`] of the asset `file` of the release `tag`, with the
+/// install lock held.
+fn install_locked(archive: &Path, sums: &str, file: &str, tag: &str, layout: &Layout, progress: &dyn Fn(Progress)) -> Result<(), String> {
+    verify_file(archive, sums, file)?;
     progress(Progress::Step(t("Installing skwir…").to_string()));
     let parent = layout.parent();
     let work = tempfile::Builder::new().prefix(WORK_PREFIXES[1]).tempdir_in(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -460,10 +611,22 @@ fn install_locked(archive: &Path, sums: &str, release: &Release, layout: &Layout
     let root = top_folder(&tree)?;
     check_program(&root)?;
     remove_channel(&root)?;
-    seal(&root, &release.tag, &sync_filesystem)?;
+    seal(&root, tag, &sync_filesystem)?;
     swap(&root, &layout.dir, work.path())?;
     sync_dir(&parent);
-    install_entries(layout)
+    finish(layout);
+    Ok(())
+}
+
+/// After a new copy is in place: its desktop entries, icon, file chooser
+/// and PATH links, then the search engine still running the old files is
+/// stopped. A part that fails is logged: the copy itself works.
+fn finish(layout: &Layout) {
+    if let Err(e) = install_entries(layout) {
+        tracing::warn!("skwir: its desktop entries: {e}");
+    }
+    integrate::install(layout, &layout.portals);
+    integrate::stop_daemon(&layout.dir);
 }
 
 /// Removes the work folders interrupted runs left in `dir` (call with the
@@ -541,7 +704,27 @@ fn inside(path: &Path) -> bool {
     path.components().next().is_some() && path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
-/// Extracts the gzip'd tarball at `archive` into the new folder `into`:
+/// How a tarball is compressed, from its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compression {
+    Gzip,
+    /// zstd (pure Rust, a window of at most 128 MiB: skwir's `--long=27`).
+    Zstd,
+}
+
+impl Compression {
+    pub fn of(file: &str) -> Option<Compression> {
+        if file.ends_with(".tar.gz") {
+            Some(Compression::Gzip)
+        } else if file.ends_with(ZST_SUFFIX) {
+            Some(Compression::Zstd)
+        } else {
+            None
+        }
+    }
+}
+
+/// Extracts the tarball at `archive` (gzip or zstd, by its name) into the new folder `into`:
 /// folders, files and symbolic links only. A link must be relative and
 /// never step up (`..`), so every link, and every file written through
 /// one, stays inside `into`. Hard links, devices, FIFOs and sparse files
@@ -549,8 +732,12 @@ fn inside(path: &Path) -> bool {
 /// `limits`.
 pub fn unpack(archive: &Path, into: &Path, limits: &Limits) -> Result<(), String> {
     fs::create_dir(into).map_err(|e| format!("{}: {e}", into.display()))?;
-    let file = File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
-    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(BufReader::new(file)));
+    let file = BufReader::new(File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?);
+    let decoder: Box<dyn std::io::Read> = match Compression::of(&archive.file_name().unwrap_or_default().to_string_lossy()) {
+        Some(Compression::Zstd) => Box::new(ruzstd::decoding::StreamingDecoder::new(file).map_err(|e| format!("{}: {e}", archive.display()))?),
+        _ => Box::new(flate2::read::GzDecoder::new(file)),
+    };
+    let mut tar = tar::Archive::new(decoder);
     tar.set_preserve_permissions(false);
     tar.set_unpack_xattrs(false);
     let mut total = 0u64;
@@ -766,6 +953,8 @@ pub fn remove(layout: &Layout) -> Result<(), String> {
             fs::remove_file(&entry).map_err(|e| format!("{}: {e}", entry.display()))?;
         }
     }
+    integrate::remove(layout, &layout.portals)?;
+    integrate::stop_daemon(&layout.dir);
     let icon = layout.icon();
     if fs::read(&icon).ok().is_some_and(|bytes| fs::read(layout.dir.join(TARBALL_SHARE).join(ICON)).ok().as_deref() == Some(bytes.as_slice())) {
         let _ = fs::remove_file(&icon);
@@ -777,6 +966,10 @@ pub fn remove(layout: &Layout) -> Result<(), String> {
     forget_check();
     Ok(())
 }
+
+pub mod integrate;
+pub mod signed;
+pub mod tree;
 
 #[cfg(test)]
 mod tests;
