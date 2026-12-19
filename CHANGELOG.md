@@ -8,10 +8,25 @@ About → What's new shows it too.
 
 Window screenshots work on Niri: the window picker opens Niri's own
 screenshot UI, which highlights the window you mean, and capturing the
-focused window saves and copies it like any other Mandara screenshot.
+focused window saves and copies it like any other Mandara screenshot. The
+equalizer gains a Rock preset, and its automatic preamp now keeps loud
+curves from clipping.
+
+### New
+
+- **A Rock preset for the equalizer.** Punchy lows and bright highs with
+  slightly lower mids, next to the other built-in presets. A preset of your
+  own already called Rock is kept as "Rock 2" (the first free name), and
+  the outputs that used it follow; commands and skills that name Rock now
+  pick the built-in, so point them at the new name to keep yours.
 
 ### Fixed
 
+- **The automatic preamp covers neighbouring boosts.** Raising two bands
+  next to each other lifts the curve between them above either band, so
+  the automatic preamp could leave the sound clipping. It now lowers the
+  volume by the curve's real peak, at whichever sample rate your sound
+  runs.
 - **Window screenshots on Niri.** Niri doesn't say where its tiled windows
   are, so picking a window did nothing and `screenshot window` failed with
   "the compositor did not report a focused window geometry". The focused
