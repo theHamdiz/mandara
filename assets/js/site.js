@@ -158,18 +158,33 @@
 
   // The film: its sources load only after the page has painted, never with
   // reduced motion until asked, and its controls appear only once it has a
-  // frame. Without a video file the poster stays, as designed.
+  // frame. Without a video file the poster stays, as designed. The controls
+  // are a player's: play or pause, mute or unmute, and full screen.
   const film = document.querySelector(".film");
   const video = film?.querySelector("video");
   if (film && video) {
     const controls = film.querySelector(".film-controls");
     const play = film.querySelector('[data-film="play"]');
     const sound = film.querySelector('[data-film="sound"]');
+    const full = film.querySelector('[data-film="full"]');
+    const name = (button, text) => { button.setAttribute("aria-label", text); button.title = text; };
+    // Full screen takes the whole figure, so the controls come along; where
+    // only the video itself can go full screen (iPhone), it uses its own.
+    const fullElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+    const canFull = Boolean(film.requestFullscreen || film.webkitRequestFullscreen || video.webkitEnterFullscreen);
     const label = () => {
-      play.textContent = video.paused ? "Play" : "Pause";
-      play.setAttribute("aria-pressed", String(!video.paused));
-      sound.textContent = video.muted ? "Sound on" : "Sound off";
-      sound.setAttribute("aria-pressed", String(!video.muted));
+      film.classList.toggle("is-paused", video.paused);
+      film.classList.toggle("is-muted", video.muted);
+      film.classList.toggle("is-full", fullElement() === film);
+      name(play, video.paused ? "Play" : "Pause");
+      name(sound, video.muted ? "Unmute" : "Mute");
+      name(full, fullElement() === film ? "Exit full screen" : "Full screen");
+    };
+    const toggleFull = () => {
+      if (fullElement()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      else if (film.requestFullscreen) film.requestFullscreen().catch(() => {});
+      else if (film.webkitRequestFullscreen) film.webkitRequestFullscreen();
+      else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
     };
     const attach = () => {
       video.poster = video.dataset[isLight() ? "posterLight" : "posterDark"];
@@ -177,15 +192,41 @@
       for (const source of video.querySelectorAll("source[data-src]")) source.src = source.dataset.src;
       video.load();
     };
+    full.hidden = !canFull;
+    // The "Coloured by your wallpaper" chip overlaps the film's lower edge on
+    // narrower screens; the controls sit just above it rather than under it.
+    // Layout offsets, not on-screen boxes, so entrance motion doesn't count.
+    const chip = film.parentElement.querySelector(".hero-chip");
+    const clear = () => {
+      if (!chip || chip.offsetParent !== film.offsetParent) return;
+      const across = chip.offsetLeft < film.offsetLeft + film.offsetWidth && chip.offsetLeft + chip.offsetWidth > film.offsetLeft;
+      const into = film.offsetTop + film.offsetHeight - chip.offsetTop;
+      film.style.setProperty("--film-clear", `${across && into > 0 ? Math.ceil(into) : 0}px`);
+    };
+    if ("ResizeObserver" in window) new ResizeObserver(clear).observe(film);
+    document.fonts?.ready.then(clear);
+    clear();
     video.addEventListener("loadeddata", () => { controls.hidden = false; label(); });
     video.addEventListener("playing", () => { film.classList.add("is-playing"); label(); });
     video.addEventListener("pause", label);
     video.addEventListener("volumechange", label);
+    document.addEventListener("fullscreenchange", label);
+    document.addEventListener("webkitfullscreenchange", label);
     play.addEventListener("click", () => (video.paused ? video.play().catch(() => {}) : video.pause()));
     sound.addEventListener("click", () => {
       video.muted = !video.muted;
       if (!video.muted && video.paused) video.play().catch(() => {});
     });
+    full.addEventListener("click", toggleFull);
+    // As in a player, the controls show while the pointer moves over the
+    // film and rest a moment after it stops or leaves (full screen included).
+    let idle = 0;
+    const rest = () => { window.clearTimeout(idle); film.classList.remove("is-active"); };
+    const wake = () => { window.clearTimeout(idle); film.classList.add("is-active"); idle = window.setTimeout(rest, 2500); };
+    film.addEventListener("pointermove", wake);
+    film.addEventListener("pointerdown", wake);
+    film.addEventListener("pointerleave", rest);
+    video.addEventListener("dblclick", toggleFull);
     // Off screen, the film rests.
     new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting && !video.paused) { video.pause(); film.dataset.rested = "true"; }

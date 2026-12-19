@@ -93,9 +93,19 @@
             <source data-src="assets/video/mandara-promo.webm" type="video/webm" />
             <source data-src="assets/video/mandara-promo.mp4" type="video/mp4" />
           </video>
-          <div class="film-controls" hidden="hidden">
-            <button class="film-button" type="button" data-film="play" aria-pressed="true">Pause</button>
-            <button class="film-button" type="button" data-film="sound" aria-pressed="false">Sound on</button>
+          <div class="film-controls" role="group" aria-label="Film controls" hidden="hidden">
+            <button class="film-button" type="button" data-film="play" aria-label="Pause" title="Pause">
+              <svg class="icon-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /></svg>
+              <svg class="icon-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6a.8.8 0 0 0 1.2.7l10.7-6.8a.8.8 0 0 0 0-1.4L9.2 4.5A.8.8 0 0 0 8 5.2z" /></svg>
+            </button>
+            <button class="film-button" type="button" data-film="sound" aria-label="Unmute" title="Unmute">
+              <svg class="icon-muted" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5v5a1 1 0 0 0 1 1h3.2l4.1 3.6a.9.9 0 0 0 1.5-.7V5.6a.9.9 0 0 0-1.5-.7L7.2 8.5H4a1 1 0 0 0-1 1zM16.3 9.3a.9.9 0 0 1 1.3 0l1.6 1.6 1.6-1.6a.9.9 0 1 1 1.3 1.3L20.5 12l1.6 1.6a.9.9 0 1 1-1.3 1.3l-1.6-1.6-1.6 1.6a.9.9 0 1 1-1.3-1.3l1.6-1.6-1.6-1.3a.9.9 0 0 1 0-1.3z" /></svg>
+              <svg class="icon-sound" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5v5a1 1 0 0 0 1 1h3.2l4.1 3.6a.9.9 0 0 0 1.5-.7V5.6a.9.9 0 0 0-1.5-.7L7.2 8.5H4a1 1 0 0 0-1 1zM15.6 8.4a.9.9 0 0 1 1.3.1 5.6 5.6 0 0 1 0 7 .9.9 0 1 1-1.4-1.1 3.8 3.8 0 0 0 0-4.8.9.9 0 0 1 .1-1.2zM18.4 5.7a.9.9 0 0 1 1.3 0 9.4 9.4 0 0 1 0 12.6.9.9 0 1 1-1.3-1.2 7.6 7.6 0 0 0 0-10.2.9.9 0 0 1 0-1.2z" /></svg>
+            </button>
+            <button class="film-button film-full" type="button" data-film="full" aria-label="Full screen" title="Full screen" hidden="hidden">
+              <svg class="icon-enter" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V5a1 1 0 0 1 1-1h4v2H6v3zM15 4h4a1 1 0 0 1 1 1v4h-2V6h-3zM20 15v4a1 1 0 0 1-1 1h-4v-2h3v-3zM9 20H5a1 1 0 0 1-1-1v-4h2v3h3z" /></svg>
+              <svg class="icon-exit" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h2v5H4V7h3zM15 4h2v3h3v2h-5zM15 15h5v2h-3v3h-2zM4 15h5v5H7v-3H4z" /></svg>
+            </button>
           </div>
         </figure>
         <p class="hero-chip"><span class="chip-shape" aria-hidden="true"><svg viewBox="0 0 100 100"><use href="#shape-burst" /></svg></span> Coloured by your wallpaper</p>
@@ -904,6 +914,14 @@
             <li>Open Studio from the launcher and pick a Look under Themes.</li>
             <li>Right-click the desktop, choose Add widget, and place a clock.</li>
           </ol>
+        </div>
+        <div class="files-app">
+          <div class="files-app-copy">
+            <p class="bsd-kicker">Your Files app</p>
+            <h3 class="display-3">skwir comes along</h3>
+            <p>The installer also sets up <a href="https://skwir.org/">skwir</a>, a fast file manager written in Rust and drawn with GPUI, as Mandara is. It previews documents, photos, videos and music, answers your other apps’ Open and Save dialogs, follows Mandara’s colours, and updates with Mandara from Studio. Leave it out with <code>--no-skwir</code>.</p>
+          </div>
+          <a class="button button-tonal" href="https://skwir.org/">Visit skwir.org</a>
         </div>
       </div>
     </section>
