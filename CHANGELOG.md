@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.58.0 — 2026-12-19
+
 The equalizer gains a Rock preset, and its automatic preamp now keeps loud
 curves from clipping.
 
