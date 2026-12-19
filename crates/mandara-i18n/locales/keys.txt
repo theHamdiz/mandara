@@ -10623,6 +10623,7 @@ skwir publishes its Linux build for 64-bit Intel and AMD systems with glibc only
 skwir was removed
 skwir wasn't installed. Install it later from Studio → About, or with `mandara update skwir apply`.
 skwir {version} is already installed
+skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again.
 skwir {version} isn't signed, so it wasn't installed
 skwir {version}'s signature doesn't match skwir's release key, so it wasn't installed
 skwir's {file} can't be read ({what})

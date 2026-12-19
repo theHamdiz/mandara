@@ -335,12 +335,27 @@ fn skwir_main(action: SkwirAction) -> Result<()> {
         SkwirAction::Apply { dry_run } => {
             if !update.available {
                 println!("skwir {} is up to date", update.release.version);
+                // Its app menu entry, file chooser and PATH links, written
+                // again (how a failed one is retried).
+                if !dry_run && let Some(warning) = skwir::repair(&layout).map_err(anyhow::Error::msg)? {
+                    eprintln!("{warning}");
+                }
             } else if dry_run {
-                println!("would download {} ({}) and install it in {}", update.download().file, su::human_size(update.download_size()), layout.dir.display());
+                let (likely, full) = (update.download(), update.full_download());
+                if likely.file == full.file {
+                    println!("would download {} ({}) and install it in {}", full.file, su::human_size(full.size), layout.dir.display());
+                } else {
+                    // The set applies only if the installed program is the
+                    // release it starts from: known once update.json is read.
+                    println!("would download {} ({}), or {} ({}) if that update doesn't apply, and install it in {}", likely.file, su::human_size(likely.size), full.file, su::human_size(full.size), layout.dir.display());
+                }
             } else {
                 let report = skwir::apply(&update, &layout, &print_progress).map_err(anyhow::Error::msg)?;
                 println!("skwir {}: {}", report.version, describe(&report));
                 println!("installed {}", layout.binary().display());
+                if let Some(warning) = &report.incomplete {
+                    eprintln!("{warning}");
+                }
             }
         }
         SkwirAction::Remove => {}

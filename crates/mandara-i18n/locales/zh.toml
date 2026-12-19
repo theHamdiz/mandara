@@ -12051,6 +12051,7 @@
 "skwir's {file} can't be read ({what})" = "无法读取 skwir 的 {file}（{what}）"
 "Downloading the skwir {version} update ({size})…" = "正在下载 skwir {version} 更新（{size}）…"
 "Updating skwir…" = "正在更新 skwir…"
+"skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again." = "skwir {version} 已安装，但无法添加到应用菜单（{error}）。运行 `mandara update skwir apply` 重试。"
 "skwir is already being installed or updated" = "skwir 正在安装或更新"
 "skwir is in {path}" = "skwir 位于 {path}"
 "skwir is switched off: Mandara doesn't install, check or update it" = "skwir 已关闭：Mandara 不会安装、检查或更新它"

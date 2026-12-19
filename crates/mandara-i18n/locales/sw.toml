@@ -11714,6 +11714,7 @@
 "skwir's {file} can't be read ({what})" = "{file} ya skwir haisomeki ({what})"
 "Downloading the skwir {version} update ({size})…" = "Inapakua sasisho la skwir {version} ({size})…"
 "Updating skwir…" = "Inasasisha skwir…"
+"skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again." = "skwir {version} imesakinishwa, lakini haikuweza kuongezwa kwenye menyu ya programu ({error}). Endesha `mandara update skwir apply` ili kujaribu tena."
 "skwir is already being installed or updated" = "skwir tayari inasakinishwa au kusasishwa"
 "skwir is in {path}" = "skwir iko katika {path}"
 "skwir is switched off: Mandara doesn't install, check or update it" = "skwir imezimwa: Mandara haiisakinishi, haiikagui wala haiisasishi"

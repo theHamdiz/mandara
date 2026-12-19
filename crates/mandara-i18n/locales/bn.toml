@@ -11817,6 +11817,7 @@
 "skwir's {file} can't be read ({what})" = "skwir-এর {file} পড়া যাচ্ছে না ({what})"
 "Downloading the skwir {version} update ({size})…" = "skwir {version}-এর আপডেট ডাউনলোড হচ্ছে ({size})…"
 "Updating skwir…" = "skwir আপডেট হচ্ছে…"
+"skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again." = "skwir {version} ইনস্টল হয়েছে, কিন্তু এটি আপনার অ্যাপ মেনুতে যোগ করা যায়নি ({error})। আবার চেষ্টা করতে `mandara update skwir apply` চালান।"
 "skwir is already being installed or updated" = "skwir ইতিমধ্যে ইনস্টল বা আপডেট হচ্ছে"
 "skwir is in {path}" = "skwir আছে: {path}"
 "skwir is switched off: Mandara doesn't install, check or update it" = "skwir বন্ধ: Mandara এটি ইনস্টল, যাচাই বা আপডেট করে না"

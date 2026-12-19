@@ -520,3 +520,53 @@ fn a_check_saved_without_a_signed_releases_assets_is_asked_again() {
     assert!(still_valid(&saved("0.9.3", Vec::new()), &status), "unsigned releases need nothing more");
     assert!(!still_valid(&saved("0.9.3", Vec::new()), &Status { installed: None, blocked: None }), "for another copy");
 }
+
+/// Makes `dir` (below the copy) read-only with a file in it, as a release
+/// may ship it.
+fn lock_folder(root: &Path, dir: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = root.join(dir);
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("data"), b"x").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o555)).unwrap();
+}
+
+#[test]
+fn copies_with_read_only_folders_are_replaced_and_removed_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    let (path, sums) = published(dir.path(), "1.0.0", &release_tarball("1.0.0", ELF));
+    install_archive(&path, &sums, &release("1.0.0"), &l, &quiet).unwrap();
+    lock_folder(&l.dir, "usr/share/locked");
+    let (path, sums) = published(dir.path(), "1.0.1", &release_tarball("1.0.1", ELF));
+    install_archive(&path, &sums, &release("1.0.1"), &l, &quiet).unwrap();
+    let leftovers = || std::fs::read_dir(l.parent()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != "skwir" && n != ".skwir.lock").collect::<Vec<_>>();
+    assert_eq!(leftovers(), Vec::<String>::new(), "the replaced copy is gone");
+    lock_folder(&l.dir, "usr/share/locked");
+    remove(&l).unwrap();
+    assert!(!l.dir.exists() && leftovers().is_empty(), "removed whole: {:?}", leftovers());
+    // And a run cut short leaves one that the next run clears.
+    let stuck = l.parent().join(format!("{}x", WORK_PREFIXES[1]));
+    lock_folder(&stuck, "tree/usr");
+    clean_leftovers(&l.parent());
+    assert!(!stuck.exists());
+}
+
+#[test]
+fn repair_writes_the_integration_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    assert_eq!(repair(&l), Ok(None), "nothing installed: nothing to do");
+    let (path, sums) = published(dir.path(), "1.0.0", &release_tarball("1.0.0", ELF));
+    install_archive(&path, &sums, &release("1.0.0"), &l, &quiet).unwrap();
+    let entry = l.entry(DESKTOP_ENTRIES[0]);
+    std::fs::remove_file(&entry).unwrap();
+    assert_eq!(repair(&l), Ok(None));
+    assert!(std::fs::read_to_string(&entry).unwrap().contains(ENTRY_MARK));
+    // Unwritable: the copy stays installed, and the warning says how to retry.
+    std::fs::remove_dir_all(entry.parent().unwrap()).unwrap();
+    std::fs::write(entry.parent().unwrap(), b"not a folder").unwrap();
+    let warning = repair(&l).unwrap().unwrap();
+    assert!(warning.contains("1.0.0") && warning.contains("mandara update skwir apply"), "{warning}");
+    assert_eq!(l.installed().as_deref(), Some("1.0.0"));
+}

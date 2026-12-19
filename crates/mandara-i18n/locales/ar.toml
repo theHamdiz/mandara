@@ -12059,6 +12059,7 @@
 "skwir's {file} can't be read ({what})" = "تعذّرت قراءة {file} الخاص بـ skwir ({what})"
 "Downloading the skwir {version} update ({size})…" = "جارٍ تنزيل تحديث skwir {version} ‏({size})…"
 "Updating skwir…" = "جارٍ تحديث skwir…"
+"skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again." = "تم تثبيت skwir {version}، لكن تعذّرت إضافته إلى قائمة التطبيقات ({error}). شغّل `mandara update skwir apply` للمحاولة مجددًا."
 "skwir is already being installed or updated" = "يجري تثبيت skwir أو تحديثه بالفعل"
 "skwir is in {path}" = "skwir موجود في {path}"
 "skwir is switched off: Mandara doesn't install, check or update it" = "skwir متوقف: لا يثبّته Mandara ولا يتحقق منه ولا يحدّثه"

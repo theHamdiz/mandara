@@ -235,8 +235,8 @@ The copy is also set up the way skwir's own package sets it up:
   portal (Flatpak and Snap apps, Firefox, Chromium and others), registered
   in `~/.local/share/xdg-desktop-portal` and `~/.local/share/dbus-1`. To
   make it the one they use, Mandara copies the portals configuration your
-  session reads into `~/.config/xdg-desktop-portal` with only its file
-  chooser line set to skwir; a configuration of your own there is never
+  session reads into `~/.config/xdg-desktop-portal`, for your desktop
+  only, with only its file chooser line set to skwir; a configuration of your own there is never
   changed (add `org.freedesktop.impl.portal.FileChooser=skwir` to its
   `[preferred]` group yourself). It takes effect at your next login.
 - **After each update** Mandara runs `skwird stop`, so skwir's search

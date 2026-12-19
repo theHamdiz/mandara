@@ -12050,6 +12050,7 @@
 "skwir's {file} can't be read ({what})" = "No se puede leer el {file} de skwir ({what})"
 "Downloading the skwir {version} update ({size})…" = "Descargando la actualización de skwir {version} ({size})…"
 "Updating skwir…" = "Actualizando skwir…"
+"skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again." = "skwir {version} está instalado, pero no se pudo añadir a tu menú de aplicaciones ({error}). Ejecuta `mandara update skwir apply` para intentarlo de nuevo."
 "skwir is already being installed or updated" = "skwir ya se está instalando o actualizando"
 "skwir is in {path}" = "skwir está en {path}"
 "skwir is switched off: Mandara doesn't install, check or update it" = "skwir está desactivado: Mandara no lo instala, comprueba ni actualiza"

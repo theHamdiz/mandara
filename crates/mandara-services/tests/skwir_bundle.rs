@@ -352,6 +352,20 @@ fn skwir_installs_verifies_updates_and_stops_when_switched_off() {
     assert_eq!((layout.installed().as_deref(), installed_program()), (Some("1.0.2"), b"\x7fELF skwir 1.0.2".to_vec()));
     assert_eq!(stops(), 3);
 
+    // ── The .tar.zst gone and the set not fitting: the .tar.gz ─────────────
+    let v103 = assets("1.0.3", &log, true, Some(("1.0.2", Some("cd".repeat(32)))));
+    let gz_size = v103[0].1.len() as u64;
+    publish(&routes, &base, &[Published::new("v1.0.3", v103).signed_by(&signer)]);
+    routes.lock().unwrap().remove("/dl/v1.0.3/skwir-1.0.3-linux-x86_64.tar.zst");
+    let update = skwir::check(&home(layout.installed()), true, Duration::ZERO).unwrap().unwrap();
+    let report = skwir::apply(&update, &layout, &quiet).unwrap();
+    assert_eq!(report.method, su::Method::Full);
+    assert!(report.downloaded >= gz_size, "{} < {gz_size}", report.downloaded);
+    let why = report.fallback.unwrap();
+    assert!(why.contains("isn't skwir 1.0.2's") && why.contains(';'), "both reasons: {why}");
+    assert_eq!((layout.installed().as_deref(), installed_program()), (Some("1.0.3"), b"\x7fELF skwir 1.0.3".to_vec()));
+    assert_eq!(stops(), 4);
+
     // ── Switched off, packaged or left to another skwir: no request ────────
     let before = hits.load(Ordering::SeqCst);
     assert_eq!(skwir::status(false).blocked, Some(skwir::Blocked::Off));
@@ -366,5 +380,5 @@ fn skwir_installs_verifies_updates_and_stops_when_switched_off() {
     assert!(!data.join("xdg-desktop-portal/portals/skwir.portal").exists(), "a leftover portal would leave Flatpak apps without a file dialog");
     assert!(!data.join("dbus-1/services/org.freedesktop.impl.portal.desktop.skwir.service").exists() && !chooser.exists());
     assert!(std::fs::symlink_metadata(root.path().join("bin/skwir")).is_err() && std::fs::symlink_metadata(root.path().join("bin/skw")).is_err());
-    assert_eq!(stops(), 4, "and once more on removal");
+    assert_eq!(stops(), 5, "and once more on removal");
 }

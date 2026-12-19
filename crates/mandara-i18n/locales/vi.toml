@@ -11714,6 +11714,7 @@
 "skwir's {file} can't be read ({what})" = "Không đọc được {file} của skwir ({what})"
 "Downloading the skwir {version} update ({size})…" = "Đang tải bản cập nhật skwir {version} ({size})…"
 "Updating skwir…" = "Đang cập nhật skwir…"
+"skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again." = "Đã cài đặt skwir {version}, nhưng không thể thêm vào trình đơn ứng dụng ({error}). Chạy `mandara update skwir apply` để thử lại."
 "skwir is already being installed or updated" = "skwir đang được cài hoặc cập nhật"
 "skwir is in {path}" = "skwir nằm ở {path}"
 "skwir is switched off: Mandara doesn't install, check or update it" = "skwir đang tắt: Mandara không cài, kiểm tra hay cập nhật nó"

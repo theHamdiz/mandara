@@ -126,13 +126,13 @@ fn ours(path: &Path) -> bool {
 }
 
 /// Writes `body` (after [`MARK`]) to `path`, unless a file Mandara didn't
-/// write is there.
-fn write_marked(path: &Path, body: &str) -> Result<(), String> {
+/// write is there: `Ok(false)` then, nothing written.
+fn write_marked(path: &Path, body: &str) -> Result<bool, String> {
     if fs::symlink_metadata(path).is_ok() && !ours(path) {
         tracing::info!("skwir: keeping {}, which Mandara didn't write", path.display());
-        return Ok(());
+        return Ok(false);
     }
-    super::write_file(path, format!("{MARK}\n{body}").as_bytes())
+    super::write_file(path, format!("{MARK}\n{body}").as_bytes()).map(|()| true)
 }
 
 /// Removes `path` when Mandara wrote it.
@@ -241,7 +241,14 @@ pub fn choose_skwir(portals: &Portals, data_home: &Path) -> Result<Chooser, Stri
     };
     let (name, body) = match base {
         Some(base) => {
-            let name = base.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| PORTALS_CONF.to_string());
+            // A generic `portals.conf` is copied for this desktop only: in
+            // your configuration folder it would also override what other
+            // desktops read.
+            let name = match (base.file_name().and_then(|n| n.to_str()), portals.desktops.first()) {
+                (Some(PORTALS_CONF), Some(desktop)) => format!("{desktop}-{PORTALS_CONF}"),
+                (Some(name), _) => name.to_string(),
+                (None, _) => PORTALS_CONF.to_string(),
+            };
             (name, choosing_skwir(&fs::read_to_string(&base).map_err(|e| format!("{}: {e}", base.display()))?))
         }
         None => match portals.desktops.first() {
@@ -254,8 +261,7 @@ pub fn choose_skwir(portals: &Portals, data_home: &Path) -> Result<Chooser, Stri
     if let Some(read) = read.filter(|r| ours(r) && r != &path) {
         remove_marked(&read)?;
     }
-    write_marked(&path, &body)?;
-    Ok(Chooser::Written(path))
+    Ok(if write_marked(&path, &body)? { Chooser::Written(path) } else { Chooser::Yours(path) })
 }
 
 /// Takes Mandara's file chooser choice back: its copies of the portals
@@ -276,10 +282,21 @@ pub fn unchoose_skwir(portals: &Portals) -> Result<(), String> {
 /// the copy in `layout` (the parts that fail are logged; the copy works
 /// without them).
 pub fn install(layout: &Layout, portals: &Portals) {
-    if let Err(e) = install_portal(layout) {
-        tracing::warn!("skwir: registering its file chooser: {e}");
+    match install_portal(layout) {
+        Ok(true) => {}
+        // Not chosen without a portal D-Bus can start: apps would be left
+        // with no file dialog.
+        Ok(false) => tracing::info!("skwir: its file chooser isn't registered, so it isn't chosen"),
+        Err(e) => tracing::warn!("skwir: registering its file chooser: {e}"),
     }
-    match choose_skwir(portals, &layout.data_home) {
+    let registered = ours(&layout.data_home.join(SERVICES).join(PORTAL_SERVICE)) && ours(&layout.data_home.join(PORTALS).join(PORTAL));
+    let chosen = if registered {
+        choose_skwir(portals, &layout.data_home)
+    } else {
+        // Nor left chosen from before.
+        unchoose_skwir(portals).map(|()| Chooser::Nothing)
+    };
+    match chosen {
         Ok(Chooser::Written(path)) => tracing::info!("skwir: the file chooser from the next login ({})", path.display()),
         Ok(Chooser::Yours(path)) => tracing::info!("skwir: {} is yours; add {FILE_CHOOSER}={CHOOSER} to it to choose files with skwir", path.display()),
         Ok(Chooser::Nothing) => tracing::info!("skwir: no portals configuration to name it in"),
@@ -306,16 +323,20 @@ pub fn remove(layout: &Layout, portals: &Portals) -> Result<(), String> {
     Ok(())
 }
 
-fn install_portal(layout: &Layout) -> Result<(), String> {
+/// Registers the copy's portal: its D-Bus service first, then the portal
+/// only once the service is Mandara's (a portal whose service runs
+/// another program, or none, leaves apps without a file dialog). `Ok`
+/// says whether both are Mandara's now.
+fn install_portal(layout: &Layout) -> Result<bool, String> {
     let share = layout.dir.join(super::TARBALL_SHARE);
     let (portal, service) = (share.join(PORTALS).join(PORTAL), share.join(SERVICES).join(PORTAL_SERVICE));
     let (Ok(portal_text), Ok(service_text)) = (fs::read_to_string(&portal), fs::read_to_string(&service)) else {
-        return Ok(());
+        return Ok(false);
     };
     let program = service_word(&layout.binary()).ok_or_else(|| format!("{}: not a path a service can run", layout.binary().display()))?;
-    // The service first: a portal without its service leaves apps with no
-    // dialog.
-    write_marked(&layout.data_home.join(SERVICES).join(PORTAL_SERVICE), &bundled_service(&service_text, &program))?;
+    if !write_marked(&layout.data_home.join(SERVICES).join(PORTAL_SERVICE), &bundled_service(&service_text, &program))? {
+        return Ok(false);
+    }
     write_marked(&layout.data_home.join(PORTALS).join(PORTAL), &portal_text)
 }
 
@@ -439,9 +460,12 @@ mod tests {
 
         // A configuration higher up appears: Mandara's copy follows it.
         put(&root.join("etc").join(PORTALS_DIR).join("portals.conf"), "[preferred]\ndefault=hyprland\n");
-        assert_eq!(choose_skwir(&portals, &data_home), Ok(Chooser::Written(mine.join("portals.conf"))), "the session would read /etc's now");
+        // The session would read /etc's now: copied for this desktop only.
+        assert_eq!(choose_skwir(&portals, &data_home), Ok(Chooser::Written(mine.join("mango-portals.conf"))));
         assert!(!mine.join("wlroots-portals.conf").exists(), "the copy it replaces goes");
-        assert!(fs::read_to_string(mine.join("portals.conf")).unwrap().contains("default=hyprland\n"));
+        assert!(fs::read_to_string(mine.join("mango-portals.conf")).unwrap().contains("default=hyprland\n"));
+        assert_eq!(choose_skwir(&Portals { desktops: Vec::new(), ..portals.clone() }, &data_home), Ok(Chooser::Written(mine.join("portals.conf"))), "no desktop named: the generic name");
+        fs::remove_file(mine.join("portals.conf")).unwrap();
         put(&root.join("xdg").join(PORTALS_DIR).join("mango-portals.conf"), "[preferred]\ndefault=kde\n");
         assert_eq!(choose_skwir(&portals, &data_home), Ok(Chooser::Written(mine.join("mango-portals.conf"))));
         assert!(!mine.join("portals.conf").exists());
@@ -472,11 +496,14 @@ mod tests {
         install(&layout, &layout.portals);
         assert_eq!(fs::read_link(layout.bin_home.join("skwir")).unwrap(), layout.dir.join("skwir"), "again: the same");
 
-        // A service file of yours is never replaced.
+        // A service file of yours is never replaced, and while it's there
+        // skwir is neither registered nor chosen.
         fs::remove_file(&service).unwrap();
+        fs::remove_file(&portal).unwrap();
         put(&service, SERVICE);
         install(&layout, &layout.portals);
         assert_eq!(fs::read_to_string(&service).unwrap(), SERVICE);
+        assert!(!portal.exists() && !conf.exists(), "no portal without Mandara's service, and none chosen");
 
         remove(&layout, &layout.portals).unwrap();
         assert!(!portal.exists() && !conf.exists() && fs::symlink_metadata(layout.bin_home.join("skwir")).is_err());

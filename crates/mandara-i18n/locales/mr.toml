@@ -11715,6 +11715,7 @@
 "skwir's {file} can't be read ({what})" = "skwir ची {file} वाचता येत नाही ({what})"
 "Downloading the skwir {version} update ({size})…" = "skwir {version} चे अद्यतन डाउनलोड होत आहे ({size})…"
 "Updating skwir…" = "skwir अद्यतनित होत आहे…"
+"skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again." = "skwir {version} स्थापित झाले, पण ते तुमच्या ॲप मेनूमध्ये जोडता आले नाही ({error}). पुन्हा प्रयत्न करण्यासाठी `mandara update skwir apply` चालवा."
 "skwir is already being installed or updated" = "skwir आधीच बसवले किंवा अद्यतनित केले जात आहे"
 "skwir is in {path}" = "skwir येथे आहे: {path}"
 "skwir is switched off: Mandara doesn't install, check or update it" = "skwir बंद आहे: Mandara ते बसवत, तपासत किंवा अद्यतनित करत नाही"

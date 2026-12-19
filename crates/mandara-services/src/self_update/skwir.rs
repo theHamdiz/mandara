@@ -375,6 +375,12 @@ impl SkwirUpdate {
         patch.or(zst).unwrap_or(&self.release.archive)
     }
 
+    /// The whole release it falls back to when no patch set applies: the
+    /// `.tar.zst`, else the `.tar.gz`.
+    pub fn full_download(&self) -> &Download {
+        self.release.asset(&format!("{NAME}-{}-{PLATFORM}{ZST_SUFFIX}", self.release.version)).unwrap_or(&self.release.archive)
+    }
+
     /// The size of [`SkwirUpdate::download`].
     pub fn download_size(&self) -> u64 {
         self.download().size
@@ -454,8 +460,7 @@ pub fn apply(u: &SkwirUpdate, layout: &Layout, progress: &dyn Fn(Progress)) -> R
     }
     // Held from the download to the swap: one install at a time.
     let _lock = layout.lock()?;
-    let parent = layout.parent();
-    let work = tempfile::Builder::new().prefix(WORK_PREFIXES[0]).tempdir_in(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    let work = WorkDir::new(&layout.parent(), WORK_PREFIXES[0])?;
     progress(Progress::Step(t("Checking the download…").to_string()));
     let sums = trusted_sums(&u.release)?;
     let target = match u.release.asset(signed::MANIFEST) {
@@ -480,9 +485,9 @@ pub fn apply(u: &SkwirUpdate, layout: &Layout, progress: &dyn Fn(Progress)) -> R
     let mut fallback = None;
     if let Some(patch) = target.as_ref().zip(layout.installed()).and_then(|(target, installed)| target.patch_from(&installed).cloned()) {
         match patch_update(&patch, &u.release, &sums, layout, work.path(), progress) {
-            Ok(downloaded) => {
+            Ok((downloaded, warning)) => {
                 forget_check();
-                return Ok(ApplyReport { method: Method::Delta, version: u.release.version.clone(), downloaded, full_size: full.size, fallback: None, dry_run: false, companions: Vec::new(), incomplete: None });
+                return Ok(ApplyReport { method: Method::Delta, version: u.release.version.clone(), downloaded, full_size: full.size, fallback: None, dry_run: false, companions: Vec::new(), incomplete: warning });
             }
             Err((reason, downloaded)) => {
                 tracing::warn!("skwir: the patch set from {} wasn't used: {reason}", patch.from);
@@ -492,19 +497,42 @@ pub fn apply(u: &SkwirUpdate, layout: &Layout, progress: &dyn Fn(Progress)) -> R
         }
     }
     let total = full.size;
-    progress(Progress::Step(tf("Downloading skwir {version} ({size})…", &[("version", &u.release.version), ("size", &super::human_size(total))])));
-    let path = work.path().join(&full.file);
-    let downloaded = download(&full, &path, MAX_ARCHIVE_BYTES, progress)?;
-    if let Some(want) = &full.sha256
-        && sha256_file(&path).map_err(|e| format!("{}: {e}", path.display()))? != *want
-    {
-        return Err(tf("{file} doesn't match skwir's SHA256SUMS, so it wasn't installed", &[("file", &full.file)]));
-    }
-    install_locked(&path, &sums, &full.file, &u.release.tag, layout, progress)?;
+    let gz = Download { sha256: target.as_ref().map(|t| t.archive.sha256.clone()), ..u.release.archive.clone() };
+    let (downloaded, warning) = match full_install(&full, &sums, &u.release, layout, work.path(), progress) {
+        Ok(done) => done,
+        // The smaller tarball gone from the release, or unreadable: the
+        // `.tar.gz` it was made from, checked the same way.
+        Err((reason, downloaded)) if full.file != gz.file => {
+            tracing::warn!("skwir: {} wasn't used: {reason}", full.file);
+            spent += downloaded;
+            fallback = Some(fallback.map_or(reason.clone(), |f| format!("{f}; {reason}")));
+            full_install(&gz, &sums, &u.release, layout, work.path(), progress).map_err(|(e, _)| e)?
+        }
+        Err((reason, _)) => return Err(reason),
+    };
     forget_check();
-    // skwir brings no companions, and a swap that couldn't be saved to disk
-    // for certain failed above: nothing is left incomplete.
-    Ok(ApplyReport { method: Method::Full, version: u.release.version.clone(), downloaded: spent + downloaded, full_size: total, fallback, dry_run: false, companions: Vec::new(), incomplete: None })
+    // skwir brings no companions; a launcher entry that couldn't be
+    // written is said (the copy itself is installed).
+    Ok(ApplyReport { method: Method::Full, version: u.release.version.clone(), downloaded: spent + downloaded, full_size: total, fallback, dry_run: false, companions: Vec::new(), incomplete: warning })
+}
+
+/// Downloads the tarball `asset` (checked against its SHA-256 when
+/// `update.json` gave one) and installs it. `Ok` holds what was
+/// downloaded and [`finish`]'s warning; `Err`, why, and what was
+/// downloaded on the way.
+fn full_install(asset: &Download, sums: &str, release: &Release, layout: &Layout, work: &Path, progress: &dyn Fn(Progress)) -> Result<(u64, Option<String>), (String, u64)> {
+    progress(Progress::Step(tf("Downloading skwir {version} ({size})…", &[("version", &release.version), ("size", &super::human_size(asset.size))])));
+    let path = work.join(&asset.file);
+    let downloaded = download(asset, &path, MAX_ARCHIVE_BYTES, progress)?;
+    let failed = |e: String| (e, downloaded);
+    if let Some(want) = &asset.sha256
+        && sha256_file(&path).map_err(|e| failed(format!("{}: {e}", path.display())))? != *want
+    {
+        return Err(failed(tf("{file} doesn't match skwir's SHA256SUMS, so it wasn't installed", &[("file", &asset.file)])));
+    }
+    let warning = install_locked(&path, sums, &asset.file, &release.tag, layout, progress).map_err(failed)?;
+    let _ = fs::remove_file(&path);
+    Ok((downloaded, warning))
 }
 
 /// The release's `SHA256SUMS`, with both of skwir's signatures checked
@@ -531,15 +559,21 @@ fn release_keys() -> signed::Keys {
 }
 
 /// Streams `asset` to the new file `path`, at most `limit` bytes; the size
-/// must be the published one.
-fn download(asset: &Download, path: &Path, limit: u64, progress: &dyn Fn(Progress)) -> Result<u64, String> {
+/// must be the published one. `Err` holds why, and the bytes received.
+fn download(asset: &Download, path: &Path, limit: u64, progress: &dyn Fn(Progress)) -> Result<u64, (String, u64)> {
     let total = asset.size;
-    let file = File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let file = File::create(path).map_err(|e| (format!("{}: {e}", path.display()), 0))?;
     let mut out = BufWriter::new(file);
-    let downloaded = fetch::get_to(&asset.url, limit, DOWNLOAD_TIMEOUT, &mut out, &|done| progress(Progress::Bytes { done, total })).map_err(String::from)?;
-    out.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(|e| e.to_string())?;
+    let received = std::cell::Cell::new(0);
+    let got = fetch::get_to(&asset.url, limit, DOWNLOAD_TIMEOUT, &mut out, &|done| {
+        received.set(done);
+        progress(Progress::Bytes { done, total });
+    });
+    let downloaded = got.map_err(|e| (String::from(e), received.get()))?;
+    let failed = |e: String| (e, downloaded);
+    out.into_inner().map_err(|e| failed(e.to_string()))?.sync_all().map_err(|e| failed(e.to_string()))?;
     if total > 0 && downloaded != total {
-        return Err(tf("{file} doesn't match skwir's SHA256SUMS, so it wasn't installed", &[("file", &asset.file)]));
+        return Err(failed(tf("{file} doesn't match skwir's SHA256SUMS, so it wasn't installed", &[("file", &asset.file)])));
     }
     Ok(downloaded)
 }
@@ -549,7 +583,7 @@ fn download(asset: &Download, path: &Path, limit: u64, progress: &dyn Fn(Progres
 /// `SHA256SUMS`, and the new copy is made beside the installed one
 /// ([`tree::apply`]), then swapped in. `Err` holds why, and what was
 /// downloaded on the way; the installed copy stays.
-fn patch_update(patch: &signed::Patch, release: &Release, sums: &str, layout: &Layout, work: &Path, progress: &dyn Fn(Progress)) -> Result<u64, (String, u64)> {
+fn patch_update(patch: &signed::Patch, release: &Release, sums: &str, layout: &Layout, work: &Path, progress: &dyn Fn(Progress)) -> Result<(u64, Option<String>), (String, u64)> {
     let program = sha256_file(&layout.binary()).map_err(|e| (format!("{}: {e}", layout.binary().display()), 0))?;
     if program != patch.from_sha256 {
         return Err((format!("the installed program isn't skwir {}'s", patch.from), 0));
@@ -558,7 +592,7 @@ fn patch_update(patch: &signed::Patch, release: &Release, sums: &str, layout: &L
     progress(Progress::Step(tf("Downloading the skwir {version} update ({size})…", &[("version", &release.version), ("size", &super::human_size(patch.size))])));
     let path = work.join(&patch.file);
     let set = Download { size: patch.size, ..asset.clone() };
-    let downloaded = download(&set, &path, patch.size, progress).map_err(|e| (e, 0))?;
+    let downloaded = download(&set, &path, patch.size, progress)?;
     let failed = |e: String| (e, downloaded);
     verify_file(&path, sums, &patch.file).map_err(failed)?;
     if sha256_file(&path).map_err(|e| failed(e.to_string()))? != patch.sha256 {
@@ -569,13 +603,20 @@ fn patch_update(patch: &signed::Patch, release: &Release, sums: &str, layout: &L
     // The channel file is gone from Mandara's copy: never made, never read.
     let expect = tree::Expect { name: NAME, target: PLATFORM, from: &patch.from, to: &release.version, skip: &CHANNEL_FILES };
     let bytes = |done, total| progress(Progress::Bytes { done, total });
-    tree::apply(&layout.dir, &path, &new, &expect, &LIMITS, &bytes).map_err(failed)?;
     // Only the set's files are on disk: it was synced as it was made.
-    let made = check_program(&new).and_then(|()| remove_channel(&new)).and_then(|()| seal(&new, &release.tag, &|_| Ok(())));
-    made.and_then(|()| swap(&new, &layout.dir, work)).map_err(failed)?;
+    let made = tree::apply(&layout.dir, &path, &new, &expect, &LIMITS, &bytes)
+        .and_then(|()| check_program(&new))
+        .and_then(|()| remove_channel(&new))
+        .and_then(|()| seal(&new, &release.tag, &|_| Ok(())))
+        .and_then(|()| swap(&new, &layout.dir, work));
+    let _ = fs::remove_file(&path);
+    if let Err(e) = made {
+        // Gone before the full download takes its place on disk.
+        remove_tree(&new);
+        return Err(failed(e));
+    }
     sync_dir(&layout.parent());
-    finish(layout);
-    Ok(downloaded)
+    Ok((downloaded, finish(layout, &release.version)))
 }
 
 /// SHA-256 of the file at `path`, read in chunks.
@@ -609,16 +650,17 @@ pub fn verify_file(path: &Path, sums: &str, file: &str) -> Result<(), String> {
 /// its desktop entries written. Any failure keeps the installed copy.
 pub fn install_archive(archive: &Path, sums: &str, release: &Release, layout: &Layout, progress: &dyn Fn(Progress)) -> Result<(), String> {
     let _lock = layout.lock()?;
-    install_locked(archive, sums, &release.archive.file, &release.tag, layout, progress)
+    install_locked(archive, sums, &release.archive.file, &release.tag, layout, progress).map(|_| ())
 }
 
 /// [`install_archive`] of the asset `file` of the release `tag`, with the
 /// install lock held.
-fn install_locked(archive: &Path, sums: &str, file: &str, tag: &str, layout: &Layout, progress: &dyn Fn(Progress)) -> Result<(), String> {
+/// `Ok` holds [`finish`]'s warning.
+fn install_locked(archive: &Path, sums: &str, file: &str, tag: &str, layout: &Layout, progress: &dyn Fn(Progress)) -> Result<Option<String>, String> {
     verify_file(archive, sums, file)?;
     progress(Progress::Step(t("Installing skwir…").to_string()));
     let parent = layout.parent();
-    let work = tempfile::Builder::new().prefix(WORK_PREFIXES[1]).tempdir_in(&parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+    let work = WorkDir::new(&parent, WORK_PREFIXES[1])?;
     let tree = work.path().join("tree");
     unpack(archive, &tree, &LIMITS)?;
     let root = top_folder(&tree)?;
@@ -627,19 +669,85 @@ fn install_locked(archive: &Path, sums: &str, file: &str, tag: &str, layout: &La
     seal(&root, tag, &sync_filesystem)?;
     swap(&root, &layout.dir, work.path())?;
     sync_dir(&parent);
-    finish(layout);
-    Ok(())
+    Ok(finish(layout, tag.trim_start_matches('v')))
 }
 
 /// After a new copy is in place: its desktop entries, icon, file chooser
 /// and PATH links, then the search engine still running the old files is
-/// stopped. A part that fails is logged: the copy itself works.
-fn finish(layout: &Layout) {
-    if let Err(e) = install_entries(layout) {
-        tracing::warn!("skwir: its desktop entries: {e}");
-    }
+/// stopped. The copy itself works whatever fails here: a launcher entry
+/// that couldn't be written is returned as a warning to show (translated,
+/// with how to retry), the rest logged.
+fn finish(layout: &Layout, version: &str) -> Option<String> {
+    let warning = install_entries(layout).err().map(|error| {
+        tracing::warn!("skwir: its desktop entries: {error}");
+        tf("skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again.", &[("version", &version), ("error", &error)])
+    });
     integrate::install(layout, &layout.portals);
     integrate::stop_daemon(&layout.dir);
+    warning
+}
+
+/// Writes the installed copy's desktop entries, icon, file chooser and
+/// PATH links again (`mandara update skwir apply` when skwir is up to
+/// date): `Ok` holds a warning, as [`finish`] does, without stopping the
+/// search engine.
+pub fn repair(layout: &Layout) -> Result<Option<String>, String> {
+    let _lock = layout.lock()?;
+    let Some(version) = layout.installed() else { return Ok(None) };
+    let warning = install_entries(layout).err().map(|error| tf("skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again.", &[("version", &version), ("error", &error)]));
+    integrate::install(layout, &layout.portals);
+    Ok(warning)
+}
+
+/// A work folder beside the install, removed when dropped even where a
+/// copy made in it holds read-only (`555`) folders.
+struct WorkDir(tempfile::TempDir);
+
+impl WorkDir {
+    fn new(parent: &Path, prefix: &str) -> Result<WorkDir, String> {
+        tempfile::Builder::new().prefix(prefix).tempdir_in(parent).map(WorkDir).map_err(|e| format!("{}: {e}", parent.display()))
+    }
+
+    fn path(&self) -> &Path {
+        self.0.path()
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        // Before the folder itself goes (TempDir's own drop, right after).
+        make_removable(self.0.path());
+    }
+}
+
+/// Gives its owner write access to every folder below `root` (never
+/// through a link), so it can be removed: a release may make a folder
+/// `555`, and removal can't empty such a folder.
+fn make_removable(root: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(meta) = fs::symlink_metadata(&dir) else { continue };
+        if !meta.is_dir() {
+            continue;
+        }
+        let mode = meta.permissions().mode();
+        if mode & 0o700 != 0o700 {
+            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(mode | 0o700));
+        }
+        stack.extend(fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
+    }
+}
+
+/// Removes the folder `root` and everything in it, read-only folders
+/// included; a failure is logged.
+fn remove_tree(root: &Path) {
+    make_removable(root);
+    match fs::remove_dir_all(root) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => tracing::warn!("skwir: removing {}: {e}", root.display()),
+    }
 }
 
 /// Removes the work folders interrupted runs left in `dir` (call with the
@@ -651,6 +759,7 @@ fn clean_leftovers(dir: &Path) {
         if !WORK_PREFIXES.iter().any(|p| name.starts_with(p) && name.len() > p.len()) || !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
+        make_removable(&entry.path());
         match fs::remove_dir_all(entry.path()) {
             Ok(()) => tracing::info!("skwir: removed {}, left by an interrupted run", entry.path().display()),
             Err(e) => tracing::warn!("skwir: removing {}: {e}", entry.path().display()),
@@ -851,8 +960,8 @@ pub fn swap(new: &Path, target: &Path, work: &Path) -> Result<(), String> {
         }
         return Err(io(target, e));
     }
-    if had && let Err(e) = fs::remove_dir_all(&previous) {
-        tracing::warn!("skwir: removing the previous copy: {e}");
+    if had {
+        remove_tree(&previous);
     }
     Ok(())
 }
@@ -974,7 +1083,7 @@ pub fn remove(layout: &Layout) -> Result<(), String> {
     }
     // Renamed aside first, so a half-removed folder is never taken for an
     // install.
-    let work = tempfile::Builder::new().prefix(WORK_PREFIXES[2]).tempdir_in(layout.parent()).map_err(|e| e.to_string())?;
+    let work = WorkDir::new(&layout.parent(), WORK_PREFIXES[2])?;
     fs::rename(&layout.dir, work.path().join("previous")).map_err(|e| format!("{}: {e}", layout.dir.display()))?;
     forget_check();
     Ok(())
