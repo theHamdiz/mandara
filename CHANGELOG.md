@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.59.1 — 2026-12-19
+
 The website gets a new film with a proper player, and Mandara's website
 and README now point to skwir, its Files app. Picking a Look now clears
 the desktop first, so its widgets no longer cover or double yours, and the
