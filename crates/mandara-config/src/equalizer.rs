@@ -110,26 +110,38 @@ const PEAK_POINTS: usize = 256;
 /// highest one: the true peak can fall between two samples.
 const PEAK_REFINE_POINTS: usize = 64;
 
-/// Clipping protection: minus the curve's highest point, `0` when nothing
-/// is boosted. Neighbouring bands overlap, so that point can be above the
-/// largest gain; never less than that gain, which a shelf only reaches
-/// outside the curve's range. Rounded up to [`GAIN_STEP_DB`].
+/// Sample rates PipeWire commonly runs a graph at. A biquad's curve shifts
+/// a little with the rate, so [`auto_preamp`] covers each of them.
+const PEAK_RATES_HZ: [f32; 5] = [44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000.0];
+
+/// Clipping protection: minus the curve's highest point at any of
+/// [`PEAK_RATES_HZ`], `0` when nothing is boosted. Neighbouring bands
+/// overlap, so that point can be above the largest gain; never less than
+/// that gain, which a shelf only reaches outside the curve's range.
+/// Rounded up to [`GAIN_STEP_DB`].
 pub fn auto_preamp(gains: &Gains) -> f32 {
     let gains = gains.map(|g| clamp_db(g, GAIN_RANGE_DB));
-    let mut curve = [0.0; PEAK_POINTS];
-    response::fill(&gains, 0.0, &mut curve);
-    let bands = response::filters(&gains);
-    let top = (0..PEAK_POINTS).max_by(|&a, &b| curve[a].total_cmp(&curve[b])).unwrap_or(0);
-    let lo = response::frequency(top.saturating_sub(1), PEAK_POINTS);
-    let hi = response::frequency((top + 1).min(PEAK_POINTS - 1), PEAK_POINTS);
-    let between = (0..=PEAK_REFINE_POINTS).map(|k| {
-        let hz = lo * (hi / lo).powf(k as f32 / PEAK_REFINE_POINTS as f32);
-        bands.iter().map(|b| b.gain_db(hz, response::RATE_HZ)).sum::<f32>()
-    });
-    let peak = curve.into_iter().chain(between).chain(gains).fold(0.0_f32, f32::max);
+    let peak = PEAK_RATES_HZ.into_iter().map(|rate| peak_at(&gains, rate)).chain(gains).fold(0.0_f32, f32::max);
     // Under a hundredth of a dB is rounding noise, not a boost.
     let steps = ((peak - 0.01) / GAIN_STEP_DB).ceil();
     if steps > 0.0 { clamp_db(-steps * GAIN_STEP_DB, PREAMP_RANGE_DB) } else { 0.0 }
+}
+
+/// The highest point of the curve of `gains` run at `rate`: [`PEAK_POINTS`]
+/// over the audible range, then [`PEAK_REFINE_POINTS`] between the
+/// neighbours of the highest one, where the true peak can fall.
+fn peak_at(gains: &Gains, rate: f32) -> f32 {
+    let bands: [response::Biquad; BAND_COUNT] = std::array::from_fn(|i| {
+        let f = band_filter(i);
+        response::Biquad::new(f, BANDS_HZ[i], f.q(), gains[i], rate)
+    });
+    let at = |hz: f32| bands.iter().map(|b| b.gain_db(hz, rate)).sum::<f32>();
+    let curve: [f32; PEAK_POINTS] = std::array::from_fn(|n| at(response::frequency(n, PEAK_POINTS)));
+    let top = (0..PEAK_POINTS).max_by(|&a, &b| curve[a].total_cmp(&curve[b])).unwrap_or(0);
+    let lo = response::frequency(top.saturating_sub(1), PEAK_POINTS);
+    let hi = response::frequency((top + 1).min(PEAK_POINTS - 1), PEAK_POINTS);
+    let between = (0..=PEAK_REFINE_POINTS).map(|k| at(lo * (hi / lo).powf(k as f32 / PEAK_REFINE_POINTS as f32)));
+    curve.into_iter().chain(between).fold(f32::MIN, f32::max)
 }
 
 /// The preamp in effect for `curve`: [`auto_preamp`] when `auto`, else
@@ -397,7 +409,7 @@ impl EqualizerSettings {
             let taken = |name: &str| self.presets.iter().any(|p| p.name.trim().eq_ignore_ascii_case(name));
             let Some(new) = (2..=MAX_PRESETS + 1).map(|n| format!("{old} {n}")).find(|c| validate_name(c).is_ok() && !taken(c)) else { continue };
             for choice in std::iter::once(&mut self.preset).chain(self.devices.values_mut()) {
-                if choice.trim() == old {
+                if choice.trim().eq_ignore_ascii_case(&old) {
                     choice.clone_from(&new);
                 }
             }
@@ -834,6 +846,12 @@ mod tests {
         let mut dense = [0.0; 20_000];
         response::fill(&close, auto_preamp(&close), &mut dense);
         assert!(dense.iter().all(|&db| db <= 0.0), "a peak between two samples is covered too");
+        for rate in PEAK_RATES_HZ {
+            let preamp = auto_preamp(&close);
+            let bands: [response::Biquad; BAND_COUNT] = std::array::from_fn(|i| response::Biquad::new(band_filter(i), BANDS_HZ[i], band_filter(i).q(), close[i], rate));
+            let worst = (0..dense.len()).map(|n| response::frequency(n, dense.len())).map(|hz| preamp + bands.iter().map(|b| b.gain_db(hz, rate)).sum::<f32>()).fold(f32::MIN, f32::max);
+            assert!(worst <= 0.0, "at {rate} Hz too: {worst}");
+        }
         let junk = [f32::NAN, 0.0, 0.0, 0.0, 2.5, 0.0, 0.0, 0.0, 0.0, f32::INFINITY];
         assert_eq!(auto_preamp(&junk), -2.5, "non-numbers are ignored");
         let curve = Curve { gains: [0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0], preamp: -9.0 };
@@ -846,8 +864,8 @@ mod tests {
     fn a_preset_of_yours_named_like_a_new_built_in_is_kept_under_a_free_name() {
         let gains = [1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let mine = |name: &str| UserPreset { name: name.to_string(), gains, preamp: -4.0 };
-        let mut s = EqualizerSettings { preset: "Rock".to_string(), presets: vec![mine("Rock"), mine("rock 2")], ..Default::default() };
-        s.devices.insert("headphones".to_string(), "Rock".to_string());
+        let mut s = EqualizerSettings { preset: "rock".to_string(), presets: vec![mine("Rock"), mine("rock 2")], ..Default::default() };
+        s.devices.insert("headphones".to_string(), "ROCK".to_string());
         let s = s.sanitized();
         let names: Vec<&str> = s.presets.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["Rock 3", "rock 2"], "first free name; nothing dropped");
