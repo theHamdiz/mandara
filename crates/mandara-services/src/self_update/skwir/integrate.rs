@@ -266,16 +266,18 @@ pub fn choose_skwir(portals: &Portals, data_home: &Path) -> Result<Chooser, Stri
 
 /// Takes Mandara's file chooser choice back: its copies of the portals
 /// configuration go, for every desktop (the session may be another than
-/// the one they were written in).
+/// the one they were written in). Every copy is tried; the first error is
+/// said.
 pub fn unchoose_skwir(portals: &Portals) -> Result<(), String> {
     let dir = portals.config_home.join(PORTALS_DIR);
     let Ok(entries) = fs::read_dir(&dir) else { return Ok(()) };
+    let mut first = Ok(());
     for entry in entries.flatten() {
         if entry.file_name().to_str().is_some_and(|name| name.ends_with(PORTALS_CONF)) {
-            remove_marked(&entry.path())?;
+            first = first.and(remove_marked(&entry.path()));
         }
     }
-    Ok(())
+    first
 }
 
 /// The portal, its service, the PATH links and the file chooser choice for
@@ -294,7 +296,10 @@ pub fn install(layout: &Layout, portals: &Portals) {
         choose_skwir(portals, &layout.data_home)
     } else {
         // Nor left chosen or published from before (a portal of yours
-        // stays): both tried, the first error said.
+        // stays): both tried, the first error said. The portal goes even
+        // when the choice can't: xdg-desktop-portal passes over a choice
+        // whose portal is missing for its default, but a portal whose
+        // service isn't Mandara's leaves apps with no file dialog.
         let chooser = unchoose_skwir(portals);
         let portal = remove_marked(&layout.data_home.join(PORTALS).join(PORTAL));
         chooser.and(portal).map(|()| Chooser::Nothing)
@@ -314,9 +319,11 @@ pub fn install(layout: &Layout, portals: &Portals) {
 
 /// Takes back what [`install`] did.
 pub fn remove(layout: &Layout, portals: &Portals) -> Result<(), String> {
+    // The choice first: when it can't go, the portal and its service stay
+    // with it and the copy is kept, so skwir still answers.
+    unchoose_skwir(portals)?;
     remove_marked(&layout.data_home.join(PORTALS).join(PORTAL))?;
     remove_marked(&layout.data_home.join(SERVICES).join(PORTAL_SERVICE))?;
-    unchoose_skwir(portals)?;
     for name in LINKS {
         let dest = layout.bin_home.join(name);
         if fs::read_link(&dest).is_ok_and(|target| target.starts_with(&layout.dir)) {
@@ -518,6 +525,38 @@ mod tests {
         assert!(!portal.exists() && !conf.exists() && fs::symlink_metadata(layout.bin_home.join("skwir")).is_err());
         assert_eq!(fs::read_to_string(&service).unwrap(), SERVICE, "yours stays");
         assert_eq!(fs::read_to_string(&yours).unwrap(), "my own skw");
+    }
+
+    #[test]
+    fn a_choice_that_cant_be_taken_back_keeps_skwir_whole_or_falls_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = installed(tmp.path());
+        let (portal, service) = (layout.data_home.join(PORTALS).join(PORTAL), layout.data_home.join(SERVICES).join(PORTAL_SERVICE));
+        install(&layout, &layout.portals);
+        let dir = layout.portals.config_home.join(PORTALS_DIR);
+        let conf = dir.join("mango-portals.conf");
+        assert!(ours(&portal) && ours(&conf));
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        if fs::write(dir.join("probe"), "").is_ok() {
+            // Root ignores the folder's permissions: nothing to show.
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        // Removing it stops at the choice: portal, service and choice all
+        // stay, so skwir still answers.
+        assert!(remove(&layout, &layout.portals).is_err());
+        assert!(ours(&conf) && ours(&portal) && ours(&service));
+        // Unregistered with the choice stuck: the portal goes anyway (a
+        // choice without its portal falls back to the default one; a
+        // portal without Mandara's service answers nothing).
+        fs::remove_file(&service).unwrap();
+        put(&service, SERVICE);
+        install(&layout, &layout.portals);
+        assert!(ours(&conf) && !portal.exists());
+
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        install(&layout, &layout.portals);
+        assert!(!conf.exists() && !portal.exists(), "taken back once it can be");
     }
 
     #[test]
