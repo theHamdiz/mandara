@@ -17,7 +17,7 @@ and README now point to skwir, its Files app.
   GPU transitions, the launcher and its looks, the desktop menu, the
   sidebar, media, plugins and Studio. Its player has the buttons you know:
   play and pause, mute and unmute, and full screen (or double-click the
-  film).
+  film). Click anywhere on the film or press Space to play or pause it.
 - **skwir on the website and in the README.** The install section now
   introduces skwir, Mandara's Files app, with a link to
   [skwir.org](https://skwir.org/), and the README links skwir's repository
