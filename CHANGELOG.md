@@ -8,8 +8,24 @@ About → What's new shows it too.
 
 Window screenshots work on Niri: the window picker opens Niri's own
 screenshot UI, which highlights the window you mean, and capturing the
-focused window saves and copies it like any other Mandara screenshot. The
-equalizer gains a Rock preset, and its automatic preamp now keeps loud
+focused window saves and copies it like any other Mandara screenshot.
+
+### Fixed
+
+- **Window screenshots on Niri.** Niri doesn't say where its tiled windows
+  are, so picking a window did nothing and `screenshot window` failed with
+  "the compositor did not report a focused window geometry". The focused
+  window is now captured by Niri (25.11 or newer) and then saved, copied,
+  piped and announced by Mandara in your format, folder and file name.
+  Picking a window opens Niri's own screenshot UI instead, which delivers
+  the capture itself: it always copies it, saves it to your Mandara folder
+  as PNG when saving is on and where Niri's `screenshot-path` says when
+  it's off (Ctrl+C there copies without saving), and skips the screenshot
+  pipe.
+
+## 0.58.0 — 2026-12-19
+
+The equalizer gains a Rock preset, and its automatic preamp now keeps loud
 curves from clipping.
 
 ### New
@@ -27,16 +43,6 @@ curves from clipping.
   the automatic preamp could leave the sound clipping. It now lowers the
   volume by the curve's real peak, at whichever sample rate your sound
   runs.
-- **Window screenshots on Niri.** Niri doesn't say where its tiled windows
-  are, so picking a window did nothing and `screenshot window` failed with
-  "the compositor did not report a focused window geometry". The focused
-  window is now captured by Niri (25.11 or newer) and then saved, copied,
-  piped and announced by Mandara in your format, folder and file name.
-  Picking a window opens Niri's own screenshot UI instead, which delivers
-  the capture itself: it always copies it, saves it to your Mandara folder
-  as PNG when saving is on and where Niri's `screenshot-path` says when
-  it's off (Ctrl+C there copies without saving), and skips the screenshot
-  pipe.
 
 ## 0.57.0 — 2026-12-18
 
