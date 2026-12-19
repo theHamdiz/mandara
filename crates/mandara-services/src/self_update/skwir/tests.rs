@@ -492,9 +492,15 @@ fn the_download_named_is_the_one_measured() {
     u.release.archive.size = 300;
     assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.1.0-linux-x86_64.tar.gz", 300));
     u.release.assets.push(asset("skwir-1.1.0-linux-x86_64.tar.zst", 200));
+    u.release.assets.push(asset("skwir-1.0.0-to-1.1.0-linux-x86_64.patch.tar", 30));
+    // Without update.json, apply takes neither: the .tar.gz is what's named.
+    assert_eq!((u.download().file.as_str(), u.full_download().file.as_str()), ("skwir-1.1.0-linux-x86_64.tar.gz", "skwir-1.1.0-linux-x86_64.tar.gz"));
+    u.release.assets.push(asset(signed::MANIFEST, 2));
+    assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.0.0-to-1.1.0-linux-x86_64.patch.tar", 30));
+    assert_eq!(u.full_download().file, "skwir-1.1.0-linux-x86_64.tar.zst");
+    u.release.assets.retain(|a| !a.file.ends_with(SET_SUFFIX));
     assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.1.0-linux-x86_64.tar.zst", 200));
     u.release.assets.push(asset("skwir-1.0.0-to-1.1.0-linux-x86_64.patch.tar", 30));
-    assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.0.0-to-1.1.0-linux-x86_64.patch.tar", 30));
     u.installed = Some("0.9.0".into());
     assert_eq!(u.download_size(), 200, "a set from another version doesn't apply");
 }

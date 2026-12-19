@@ -293,8 +293,11 @@ pub fn install(layout: &Layout, portals: &Portals) {
     let chosen = if registered {
         choose_skwir(portals, &layout.data_home)
     } else {
-        // Nor left chosen from before.
-        unchoose_skwir(portals).map(|()| Chooser::Nothing)
+        // Nor left chosen or published from before (a portal of yours
+        // stays): both tried, the first error said.
+        let chooser = unchoose_skwir(portals);
+        let portal = remove_marked(&layout.data_home.join(PORTALS).join(PORTAL));
+        chooser.and(portal).map(|()| Chooser::Nothing)
     };
     match chosen {
         Ok(Chooser::Written(path)) => tracing::info!("skwir: the file chooser from the next login ({})", path.display()),
@@ -497,13 +500,19 @@ mod tests {
         assert_eq!(fs::read_link(layout.bin_home.join("skwir")).unwrap(), layout.dir.join("skwir"), "again: the same");
 
         // A service file of yours is never replaced, and while it's there
-        // skwir is neither registered nor chosen.
+        // skwir is neither registered nor chosen: Mandara's portal from
+        // before is withdrawn.
         fs::remove_file(&service).unwrap();
-        fs::remove_file(&portal).unwrap();
         put(&service, SERVICE);
+        assert!(ours(&portal) && conf.exists());
         install(&layout, &layout.portals);
         assert_eq!(fs::read_to_string(&service).unwrap(), SERVICE);
         assert!(!portal.exists() && !conf.exists(), "no portal without Mandara's service, and none chosen");
+        // A portal of yours stays, though.
+        put(&portal, "my portal");
+        install(&layout, &layout.portals);
+        assert_eq!(fs::read_to_string(&portal).unwrap(), "my portal");
+        fs::remove_file(&portal).unwrap();
 
         remove(&layout, &layout.portals).unwrap();
         assert!(!portal.exists() && !conf.exists() && fs::symlink_metadata(layout.bin_home.join("skwir")).is_err());

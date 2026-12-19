@@ -370,15 +370,18 @@ impl SkwirUpdate {
     /// tarball (the `.tar.zst`, else the `.tar.gz`).
     pub fn download(&self) -> &Download {
         let version = &self.release.version;
-        let patch = self.installed.as_deref().and_then(|from| self.release.asset(&format!("{NAME}-{from}-to-{version}-{PLATFORM}{SET_SUFFIX}")));
-        let zst = self.release.asset(&format!("{NAME}-{version}-{PLATFORM}{ZST_SUFFIX}"));
-        patch.or(zst).unwrap_or(&self.release.archive)
+        // [`apply`] takes a set only with the release's `update.json`.
+        let signed = self.release.asset(signed::MANIFEST).is_some();
+        let patch = self.installed.as_deref().filter(|_| signed).and_then(|from| self.release.asset(&format!("{NAME}-{from}-to-{version}-{PLATFORM}{SET_SUFFIX}")));
+        patch.unwrap_or_else(|| self.full_download())
     }
 
     /// The whole release it falls back to when no patch set applies: the
-    /// `.tar.zst`, else the `.tar.gz`.
+    /// `.tar.zst` when the release has its `update.json` (which [`apply`]
+    /// needs to take it), else the `.tar.gz`.
     pub fn full_download(&self) -> &Download {
-        self.release.asset(&format!("{NAME}-{}-{PLATFORM}{ZST_SUFFIX}", self.release.version)).unwrap_or(&self.release.archive)
+        let zst = || self.release.asset(&format!("{NAME}-{}-{PLATFORM}{ZST_SUFFIX}", self.release.version));
+        self.release.asset(signed::MANIFEST).and_then(|_| zst()).unwrap_or(&self.release.archive)
     }
 
     /// The size of [`SkwirUpdate::download`].
