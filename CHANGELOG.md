@@ -6,13 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Window screenshots on Niri now open Niri's own screenshot UI, which highlights the window you mean.
+
 ### Fixed
 
 - **Window screenshots on Niri.** Niri doesn't say where its tiled windows
   are, so picking a window did nothing and `screenshot window` failed with
   "the compositor did not report a focused window geometry". Window capture
   now hands off to Niri's own screenshot UI, which highlights the window,
-  and saved captures go to your Mandara screenshot folder.
+  and saved captures go to your Mandara screenshot folder (Niri saves PNG).
 
 ## 0.57.0 — 2026-12-18
 
