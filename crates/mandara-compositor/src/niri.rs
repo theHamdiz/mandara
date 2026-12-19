@@ -333,6 +333,26 @@ pub fn switch_layout_action() -> Value {
 }
 
 /// `(major, minor)` from a niri version string such as `26.04 (abc123)`.
+/// Niri's `ScreenshotWindow` action with a `path`, and its
+/// `ScreenshotCaptured` event, came in 25.11 (`show_pointer` in 26.04;
+/// older niri ignores it).
+const CAPTURES_WINDOWS_SINCE: (u32, u32) = (25, 11);
+/// How long a window capture may take before Mandara gives up on it.
+const CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The action that screenshots window `id` (the focused one when `None`)
+/// to `path`.
+pub fn screenshot_window_action(id: Option<u64>, show_pointer: bool, path: &str) -> Value {
+    json!({ "ScreenshotWindow": { "id": id, "write_to_disk": true, "show_pointer": show_pointer, "path": path } })
+}
+
+/// The path of a `ScreenshotCaptured` event line (`Some(None)`: captured,
+/// not written to disk), `None` for any other event.
+pub fn captured_path(event: &Value) -> Option<Option<PathBuf>> {
+    let captured = event.get("ScreenshotCaptured")?;
+    Some(captured.get("path").and_then(Value::as_str).map(PathBuf::from))
+}
+
 pub fn parse_version(v: &str) -> Option<(u32, u32)> {
     let mut parts = v.trim().split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty());
     Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
@@ -347,6 +367,49 @@ impl CompositorBackend for NiriDriver {
 
     fn kind(&self) -> CompositorKind {
         CompositorKind::Niri
+    }
+
+    fn captures_windows(&self) -> bool {
+        true
+    }
+
+    fn capture_window(&self, id: Option<u64>, show_pointer: bool, path: &Path) -> Result<PathBuf> {
+        // Older niri would save it to its own folder and say nothing, so
+        // nothing is asked of a niri not known to be newer.
+        match self.version() {
+            Some(v) if v >= CAPTURES_WINDOWS_SINCE => {}
+            Some(v) => bail!("niri {}.{} can't save a window screenshot where Mandara asks: niri {}.{} or newer can", v.0, v.1, CAPTURES_WINDOWS_SINCE.0, CAPTURES_WINDOWS_SINCE.1),
+            None => bail!("niri didn't say its version; window screenshots need niri {}.{} or newer", CAPTURES_WINDOWS_SINCE.0, CAPTURES_WINDOWS_SINCE.1),
+        }
+        let target = path.to_str().ok_or_else(|| anyhow!("{} isn't UTF-8", path.display()))?;
+        // Listening first, so the capture's event can't be missed.
+        let stream = UnixStream::connect(&self.socket).with_context(|| format!("connecting {}", self.socket.display()))?;
+        stream.set_read_timeout(Some(CAPTURE_TIMEOUT))?;
+        writeln!(&stream, "\"EventStream\"")?;
+        let mut events = BufReader::new(stream);
+        let mut line = String::new();
+        (&mut events).take(crate::stream::MAX_LINE as u64).read_line(&mut line)?;
+        unwrap_reply(&serde_json::from_str(&line)?, "Handled")?;
+        self.action(screenshot_window_action(id, show_pointer, target))?;
+        let deadline = Instant::now() + CAPTURE_TIMEOUT;
+        while Instant::now() < deadline {
+            line.clear();
+            match (&mut events).take(crate::stream::MAX_LINE as u64).read_line(&mut line) {
+                Ok(0) => bail!("niri closed its event stream before the screenshot was taken"),
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => break,
+                Err(e) => return Err(e).context("waiting for niri's screenshot"),
+            }
+            let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
+            // Anything else is another screenshot taken in niri meanwhile,
+            // a copy-only one (no path) among them: only this path answers.
+            if let Some(Some(written)) = captured_path(&event)
+                && written == path
+            {
+                return Ok(written);
+            }
+        }
+        bail!("niri didn't save the screenshot to {} within {} s", path.display(), CAPTURE_TIMEOUT.as_secs())
     }
 
     fn subscribe_events(&self) -> async_channel::Receiver<CompositorEvent> {
@@ -636,5 +699,73 @@ mod tests {
         let driver = NiriDriver { socket: PathBuf::from("/nonexistent/niri.sock") };
         let err = driver.dispatch_raw("FocusWorkspace", &["not json"]).unwrap_err();
         assert!(err.to_string().contains("must be JSON"), "{err:#}");
+    }
+
+    /// A niri of `version` on a socket in `dir`: answers `Version`,
+    /// `EventStream` and actions, and for `ScreenshotWindow` (recorded
+    /// here) sends an unrelated event and another screenshot's
+    /// `ScreenshotCaptured`, then its own.
+    fn fake_niri(dir: &Path, version: &'static str) -> (NiriDriver, std::sync::mpsc::Receiver<Value>) {
+        let socket = dir.join("niri.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (seen, actions) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut events: Option<UnixStream> = None;
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().unwrap()).read_line(&mut line).unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                match request {
+                    Value::String(r) if r == "Version" => writeln!(stream, "{}", json!({"Ok": {"Version": version}})).unwrap(),
+                    Value::String(r) if r == "EventStream" => {
+                        writeln!(stream, "{}", json!({"Ok": "Handled"})).unwrap();
+                        events = Some(stream);
+                    }
+                    action => {
+                        let path = action["Action"]["ScreenshotWindow"]["path"].clone();
+                        writeln!(stream, "{}", json!({"Ok": "Handled"})).unwrap();
+                        if let Some(events) = events.as_mut() {
+                            writeln!(events, "{}", json!({"WorkspaceActivated": {"id": 1, "focused": true}})).unwrap();
+                            writeln!(events, "{}", json!({"ScreenshotCaptured": {"path": "/elsewhere/other.png"}})).unwrap();
+                            writeln!(events, "{}", json!({"ScreenshotCaptured": {"path": null}})).unwrap();
+                            writeln!(events, "{}", json!({"ScreenshotCaptured": {"path": path}})).unwrap();
+                        }
+                        let _ = seen.send(action);
+                    }
+                }
+            }
+        });
+        (NiriDriver { socket }, actions)
+    }
+
+    #[test]
+    fn niri_screenshots_a_window_to_mandaras_path_and_says_where() {
+        let dir = tempfile::tempdir().unwrap();
+        let (niri, actions) = fake_niri(dir.path(), "26.04.0");
+        assert!(niri.captures_windows());
+        let path = dir.path().join("window.png");
+        assert_eq!(niri.capture_window(Some(7), true, &path).unwrap(), path);
+        assert_eq!(
+            actions.recv().unwrap(),
+            json!({"Action": {"ScreenshotWindow": {"id": 7, "write_to_disk": true, "show_pointer": true, "path": path.to_str().unwrap()}}})
+        );
+    }
+
+    #[test]
+    fn niri_older_than_25_11_is_told_apart_before_anything_is_captured() {
+        let dir = tempfile::tempdir().unwrap();
+        let (niri, actions) = fake_niri(dir.path(), "25.08");
+        let err = niri.capture_window(None, false, &dir.path().join("w.png")).unwrap_err();
+        assert!(err.to_string().contains("25.11 or newer"), "{err:#}");
+        assert!(actions.try_recv().is_err(), "no screenshot was asked for");
+    }
+
+    #[test]
+    fn screenshot_replies_are_read() {
+        assert_eq!(captured_path(&json!({"ScreenshotCaptured": {"path": "/a/b.png"}})), Some(Some(PathBuf::from("/a/b.png"))));
+        assert_eq!(captured_path(&json!({"ScreenshotCaptured": {"path": null}})), Some(None));
+        assert_eq!(captured_path(&json!({"WindowFocusChanged": {"id": 1}})), None);
+        assert_eq!(screenshot_window_action(None, false, "/p.png"), json!({"ScreenshotWindow": {"id": null, "write_to_disk": true, "show_pointer": false, "path": "/p.png"}}));
     }
 }

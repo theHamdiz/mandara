@@ -6,6 +6,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{App, FontWeight, IntoElement, ParentElement, Styled, div, px, size};
+use mandara_compositor::{CompositorBackend, CompositorKind};
 use mandara_core::ToGpui;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
@@ -139,11 +140,15 @@ pub(crate) fn start_delayed(mode: &str, delay: Option<u64>, cx: &mut App) -> Res
     if delay > 0 {
         let (tx, rx) = async_channel::bounded(1);
         let edit_after = mandara_config::workflow::ScreenshotSettings::from_plugins(&config(cx).read(cx).get().plugins).edit_after;
+        // Niri's own screenshot UI knows where its windows are, so window
+        // modes go through the countdown to `capture` (which hands them to
+        // niri) instead of opening Mandara's overlay, which can't see them.
+        let niri = niri_backend(cx).is_some();
         let snip = |mode, preselect, cx: &mut App| crate::snip::begin(mode, false, preselect, delay, None, Some(tx.clone()), cx);
         match mode {
             "region" => snip(crate::snip::SnipMode::Region, crate::snip::Preselect::None, cx),
-            "pick-window" => snip(crate::snip::SnipMode::Window, crate::snip::Preselect::None, cx),
-            "window" | "screen" if edit_after => snip(crate::snip::SnipMode::Region, if mode == "window" { crate::snip::Preselect::FocusedWindow } else { crate::snip::Preselect::Full }, cx),
+            "pick-window" if !niri => snip(crate::snip::SnipMode::Window, crate::snip::Preselect::None, cx),
+            "window" | "screen" if edit_after && !(niri && mode == "window") => snip(crate::snip::SnipMode::Region, if mode == "window" { crate::snip::Preselect::FocusedWindow } else { crate::snip::Preselect::Full }, cx),
             _ => {
                 // A direct capture once the countdown is over (Esc answers
                 // "capture cancelled" instead).
@@ -166,9 +171,88 @@ pub(crate) fn start_delayed(mode: &str, delay: Option<u64>, cx: &mut App) -> Res
     Ok(capture(mode, cx))
 }
 
+/// The shell's screenshot settings.
+fn shot_settings(cx: &App) -> mandara_config::workflow::ScreenshotSettings {
+    mandara_config::workflow::ScreenshotSettings::from_plugins(&config(cx).read(cx).get().plugins)
+}
+
+/// The compositor handle when the running compositor is niri.
+fn niri_backend(cx: &App) -> Option<std::sync::Arc<dyn CompositorBackend>> {
+    let backend = crate::hub::hub(cx).read(cx).compositor.clone()?;
+    (backend.kind() == CompositorKind::Niri).then_some(backend)
+}
+
+/// Where niri should write a saved capture: Mandara's folder and name
+/// pattern, made absolute as niri requires. Niri always writes PNG, so the
+/// file keeps a `.png` name whatever format Mandara saves in.
+fn niri_save_path(shot: &mandara_config::workflow::ScreenshotSettings) -> Option<String> {
+    if !shot.save {
+        return None;
+    }
+    let dir = mandara_services::screenshot::output_dir(&shot.directory);
+    let stem = mandara_services::screenshot::file_stem(&shot.filename, chrono::Local::now());
+    let path = mandara_services::screenshot::unique_path(&dir, &stem, "png");
+    Some(std::path::absolute(&path).unwrap_or(path).to_string_lossy().into_owned())
+}
+
+/// niri's interactive screenshot UI: it knows every window rectangle and
+/// highlights the window under the pointer, which Mandara's overlay cannot
+/// do on niri (its IPC has no tile position for tiled windows).
+///
+/// The action has no write-to-disk control: with saving off, niri still
+/// writes a file when the pick is confirmed (Ctrl+C in its UI only copies),
+/// following its own `screenshot-path` unless `path` is given.
+fn niri_ui_request(shot: &mandara_config::workflow::ScreenshotSettings) -> serde_json::Value {
+    let mut request = serde_json::Map::new();
+    request.insert("show_pointer".into(), shot.cursor.into());
+    if let Some(path) = niri_save_path(shot) {
+        request.insert("path".into(), path.into());
+    }
+    serde_json::Value::Object(request)
+}
+
+/// Hands the window picker to niri's own screenshot UI. Niri knows where
+/// its windows are; the dispatch (a socket round trip) and the folder
+/// creation run off the UI thread, and a failure is both returned to the
+/// caller and reported to the user (the panel drops the result). Niri then
+/// delivers the capture itself: it always copies it, and saves it to
+/// `path` when Mandara saves, else where its own `screenshot-path` says.
+fn niri_picker(backend: std::sync::Arc<dyn CompositorBackend>, shot: mandara_config::workflow::ScreenshotSettings, cx: &mut App) -> async_channel::Receiver<Result<String, String>> {
+    let (action, request, done) = ("Screenshot", niri_ui_request(&shot), "snipping tool opened".to_string());
+    let (tx, rx) = async_channel::bounded(1);
+    cx.spawn(async move |cx| {
+        let result: Result<String, String> = cx
+            .background_executor()
+            .spawn(async move {
+                // niri doesn't create parent folders for an explicit path.
+                if let Some(dir) = request.get("path").and_then(serde_json::Value::as_str).and_then(|p| std::path::Path::new(p).parent()) {
+                    std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+                }
+                backend.dispatch_raw(action, &[&request.to_string()]).map_err(|err| format!("{err:#}"))?;
+                Ok(done)
+            })
+            .await;
+        if let Err(err) = &result {
+            let err = err.clone();
+            cx.update(|cx| crate::snip::report(Err(err), cx));
+        }
+        let _ = tx.send(result).await;
+    })
+    .detach();
+    rx
+}
+
 /// Performs a capture now. Immediate captures report through a
 /// notification too, so bar clicks get feedback (commands get the result).
 fn capture(mode: &str, cx: &mut App) -> Option<async_channel::Receiver<Result<String, String>>> {
+    // The window picker goes to niri's own UI: it knows where the windows
+    // are, so it can highlight one. Mandara's overlay would get no window
+    // rectangles at all on niri. (`window` is captured by niri too, in
+    // `capture_target`, and delivered by Mandara like any capture.)
+    let niri = niri_backend(cx);
+    if mode == "pick-window" && let Some(backend) = niri.clone() {
+        return Some(niri_picker(backend, shot_settings(cx), cx));
+    }
     match mode {
         "region" => {
             crate::snip::open(crate::snip::SnipMode::Region, cx);
@@ -179,7 +263,8 @@ fn capture(mode: &str, cx: &mut App) -> Option<async_channel::Receiver<Result<St
             None
         }
         // "Edit after capture": open the editor with the window / screen selected.
-        "window" | "screen" if mandara_config::workflow::ScreenshotSettings::from_plugins(&config(cx).read(cx).get().plugins).edit_after => {
+        // (Not on niri, which can't say where the window is.)
+        "window" | "screen" if shot_settings(cx).edit_after && !(mode == "window" && niri.is_some()) => {
             crate::snip::open_editor(if mode == "window" { crate::snip::Preselect::FocusedWindow } else { crate::snip::Preselect::Full }, cx);
             None
         }
@@ -434,5 +519,43 @@ mod tests {
         assert_eq!(parse_delay(&words("--delay 999"), 3), Ok(Some(MAX_DELAY_S)));
         assert!(parse_delay(&words("--delay=soon"), 3).is_err());
         assert!(parse_delay(&words("now"), 3).is_err());
+    }
+
+    #[test]
+    fn niri_save_path_follows_the_settings() {
+        use mandara_config::workflow::{ScreenshotSettings, ShotFormat};
+
+        let mut shot = ScreenshotSettings { save: false, cursor: true, ..Default::default() };
+        assert!(niri_save_path(&shot).is_none(), "nothing is saved, so no path");
+
+        shot.save = true;
+        let path = niri_save_path(&shot).expect("a saved capture gets a path");
+        let path = path.as_str();
+        assert!(path.ends_with(".png"), "{path}");
+        assert!(std::path::Path::new(path).is_absolute(), "{path}");
+        assert!(path.starts_with(&mandara_services::screenshot::output_dir("").to_string_lossy().to_string()), "{path}");
+
+        shot.format = ShotFormat::Jpeg;
+        assert!(niri_save_path(&shot).is_some_and(|p| p.ends_with(".png")), "niri only writes PNG, so the name stays .png");
+    }
+
+    #[test]
+    fn niri_paths_are_absolute() {
+        use mandara_config::workflow::ScreenshotSettings;
+
+        let shot = ScreenshotSettings { directory: "shots".into(), ..Default::default() };
+        let path = niri_save_path(&shot).unwrap_or_default();
+        assert!(std::path::Path::new(&path).is_absolute(), "{path}");
+        assert!(path.contains("/shots/"), "{path}");
+    }
+
+    #[test]
+    fn niri_ui_request_paints_the_pointer_when_asked() {
+        use mandara_config::workflow::ScreenshotSettings;
+
+        let shot = ScreenshotSettings { cursor: true, save: false, ..Default::default() };
+        assert_eq!(niri_ui_request(&shot), serde_json::json!({ "show_pointer": true }));
+        assert_eq!(niri_ui_request(&ScreenshotSettings { save: false, ..Default::default() }), serde_json::json!({ "show_pointer": false }));
+        assert!(niri_ui_request(&ScreenshotSettings::default()).get("path").is_some(), "saving carries the destination into the picker");
     }
 }

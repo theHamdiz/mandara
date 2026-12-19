@@ -6567,6 +6567,7 @@
 "that backup doesn't parse: {error}" = "cadangan itu tidak dapat diurai: {error}"
 "the check crashed" = "pemeriksaan mengalami crash"
 "the compositor did not report a focused window geometry" = "compositor tidak melaporkan geometri jendela aktif"
+"No window is focused" = "Tidak ada jendela yang aktif"
 "the compositor returned an unexpected frame size" = "compositor mengembalikan ukuran frame yang tak terduga"
 "the file to share" = "file yang akan dibagikan"
 "the installed copy isn't the published {version} build" = "salinan terpasang bukan build {version} yang diterbitkan"

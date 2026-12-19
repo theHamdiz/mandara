@@ -6568,6 +6568,7 @@
 "that backup doesn't parse: {error}" = "해당 백업을 분석할 수 없습니다: {error}"
 "the check crashed" = "검사가 충돌했습니다"
 "the compositor did not report a focused window geometry" = "컴포지터가 포커스된 창의 위치와 크기를 알려 주지 않았습니다"
+"No window is focused" = "포커스된 창이 없습니다"
 "the compositor returned an unexpected frame size" = "컴포지터가 예상치 못한 프레임 크기를 반환했습니다"
 "the file to share" = "공유할 파일"
 "the installed copy isn't the published {version} build" = "설치된 사본이 게시된 {version} 빌드가 아닙니다"

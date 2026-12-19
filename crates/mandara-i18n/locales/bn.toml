@@ -6568,6 +6568,7 @@
 "that backup doesn't parse: {error}" = "ওই ব্যাকআপটি পার্স করা যায়নি: {error}"
 "the check crashed" = "পরীক্ষাটি ক্র্যাশ করেছে"
 "the compositor did not report a focused window geometry" = "কম্পোজিটর ফোকাসে থাকা উইন্ডোর জ্যামিতি জানায়নি"
+"No window is focused" = "কোনো উইন্ডো ফোকাসে নেই"
 "the compositor returned an unexpected frame size" = "কম্পোজিটর অপ্রত্যাশিত ফ্রেমের আকার ফেরত দিয়েছে"
 "the file to share" = "যে ফাইল শেয়ার করবেন"
 "the installed copy isn't the published {version} build" = "ইনস্টল করা কপিটি প্রকাশিত {version} বিল্ড নয়"

@@ -919,6 +919,7 @@
 "text" = "текст"
 "that backup doesn't parse: {error}" = "эта резервная копия не разбирается: {error}"
 "the compositor did not report a focused window geometry" = "композитор не сообщил геометрию активного окна"
+"No window is focused" = "Нет активного окна"
 "the compositor returned an unexpected frame size" = "композитор вернул неожиданный размер кадра"
 "the whole config as JSON" = "вся конфигурация в формате JSON"
 "theme id or name (see `theme list`)" = "id или название темы (см. `theme list`)"

@@ -144,7 +144,15 @@ The rest of what's built in.
   The layout is preserved: gaps are transparent in PNG and lossless WebP,
   and black in JPEG. Anything covering a selected rectangle is included.
   Starting the timer (**T**) takes a fresh frame and clears the picks. KWin
-  uses its native ScreenShot2 service. Drag a corner or edge handle of a
+  uses its native ScreenShot2 service. Niri doesn't say where its tiled
+  windows are, so there the focused window is captured by Niri (25.11 or
+  newer) and then saved, copied, piped and announced by Mandara as usual
+  (Niri copies it to the clipboard even with Auto-copy off, so it's
+  always copied), without the editor. **Window** opens Niri's own
+  screenshot UI, which delivers the capture itself: it always copies it,
+  saves it to your Mandara folder as PNG when saving is on and where
+  Niri's `screenshot-path` says when it's off (Ctrl+C there copies
+  without saving), and skips the screenshot pipe. Drag a corner or edge handle of a
   region to resize it, or inside it to move it (mouse or finger); a press
   outside starts a new one. Capture tools also offer arrows, boxes and
   circles; copy, save or clipboard-only; **copy text (OCR)**, offline and pure

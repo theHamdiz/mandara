@@ -919,6 +919,7 @@
 "text" = "テキスト"
 "that backup doesn't parse: {error}" = "そのバックアップは解析できません：{error}"
 "the compositor did not report a focused window geometry" = "コンポジターがフォーカス中のウインドウの位置とサイズを報告しませんでした"
+"No window is focused" = "フォーカス中のウインドウがありません"
 "the compositor returned an unexpected frame size" = "コンポジターが予期しないフレームサイズを返しました"
 "the whole config as JSON" = "設定全体（JSON）"
 "theme id or name (see `theme list`)" = "テーマの ID または名前（`theme list` を参照）"

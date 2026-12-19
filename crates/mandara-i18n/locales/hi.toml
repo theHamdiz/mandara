@@ -919,6 +919,7 @@
 "text" = "टेक्स्ट"
 "that backup doesn't parse: {error}" = "वह बैकअप पार्स नहीं होता: {error}"
 "the compositor did not report a focused window geometry" = "कंपोज़िटर ने फ़ोकस विंडो की ज्यामिति नहीं बताई"
+"No window is focused" = "कोई विंडो फ़ोकस में नहीं है"
 "the compositor returned an unexpected frame size" = "कंपोज़िटर ने अनपेक्षित फ़्रेम आकार लौटाया"
 "the whole config as JSON" = "पूरा कॉन्फ़िग JSON के रूप में"
 "theme id or name (see `theme list`)" = "थीम id या नाम (देखें `theme list`)"

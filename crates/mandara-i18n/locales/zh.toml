@@ -919,6 +919,7 @@
 "text" = "文字"
 "that backup doesn't parse: {error}" = "该备份无法解析：{error}"
 "the compositor did not report a focused window geometry" = "合成器未报告聚焦窗口的几何信息"
+"No window is focused" = "没有聚焦的窗口"
 "the compositor returned an unexpected frame size" = "合成器返回了意外的帧尺寸"
 "the whole config as JSON" = "以 JSON 表示的完整配置"
 "theme id or name (see `theme list`)" = "主题 id 或名称（参见 `theme list`）"

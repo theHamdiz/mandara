@@ -926,6 +926,7 @@
 "text" = "metin"
 "that backup doesn't parse: {error}" = "bu yedek ayrıştırılamıyor: {error}"
 "the compositor did not report a focused window geometry" = "compositor odaklı pencere geometrisini bildirmedi"
+"No window is focused" = "Odaklanmış pencere yok"
 "the compositor returned an unexpected frame size" = "compositor beklenmeyen bir kare boyutu döndürdü"
 "the whole config as JSON" = "tüm yapılandırma (JSON)"
 "theme id or name (see `theme list`)" = "tema kimliği veya adı (bkz. `theme list`)"

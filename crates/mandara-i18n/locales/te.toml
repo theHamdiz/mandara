@@ -926,6 +926,7 @@
 "text" = "వచనం"
 "that backup doesn't parse: {error}" = "ఆ బ్యాకప్ పార్స్ కాలేదు: {error}"
 "the compositor did not report a focused window geometry" = "కంపోజిటర్ ఫోకస్ విండో కొలతలు ఇవ్వలేదు"
+"No window is focused" = "ఏ విండో ఫోకస్‌లో లేదు"
 "the compositor returned an unexpected frame size" = "కంపోజిటర్ ఊహించని ఫ్రేమ్ పరిమాణం ఇచ్చింది"
 "the whole config as JSON" = "మొత్తం కాన్ఫిగ్ JSONగా"
 "theme id or name (see `theme list`)" = "థీమ్ id లేదా పేరు (`theme list` చూడండి)"

@@ -43,6 +43,21 @@ pub trait CompositorBackend: Send + Sync {
         self.dispatch_raw("switch_keyboard_layout", &[])
     }
 
+    /// Whether the compositor captures windows itself
+    /// ([`CompositorBackend::capture_window`]): for compositors that report
+    /// no window positions to crop by (Niri, for tiled windows). Makes no
+    /// request, so it can be asked on the UI thread.
+    fn captures_windows(&self) -> bool {
+        false
+    }
+
+    /// Captures window `id` (the focused one when `None`) with the
+    /// compositor's own screenshot, as a PNG at the absolute `path`, and
+    /// returns where it was written.
+    fn capture_window(&self, _id: Option<u64>, _show_pointer: bool, _path: &std::path::Path) -> Result<std::path::PathBuf> {
+        anyhow::bail!("this compositor doesn't capture windows itself")
+    }
+
     /// Closes the compositor's own overview, or moves focus inside it.
     /// Nothing on compositors without one; Niri and Umbriel override it.
     fn overview(&self, _step: OverviewStep) -> Result<()> {
