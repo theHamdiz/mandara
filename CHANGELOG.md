@@ -6,13 +6,22 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The website gets a new film with a proper player, and Mandara's website
+and README now point to skwir, its Files app.
+
 ### Improved
 
 - **A new film on the website.** The homepage now plays *Presenting
   Mandara*, a 2:47 tour with its own soundtrack: the eleven compositors,
   Looks, themes, all twenty bar presets, the wallpaper picker and its ten
   GPU transitions, the launcher and its looks, the desktop menu, the
-  sidebar, media, plugins and Studio. Press *Sound on* to hear it.
+  sidebar, media, plugins and Studio. Its player has the buttons you know:
+  play and pause, mute and unmute, and full screen (or double-click the
+  film).
+- **skwir on the website and in the README.** The install section now
+  introduces skwir, Mandara's Files app, with a link to
+  [skwir.org](https://skwir.org/), and the README links skwir's repository
+  where it first mentions it.
 
 ## 0.59.0 — 2026-12-19
 

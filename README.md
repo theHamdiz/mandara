@@ -122,7 +122,8 @@ and tick off tasks where they sit.
 4. **Colours that belong together.** Hand-tuned themes or a palette from your
    wallpaper, optionally shared with Ghostty, GTK 3/4, Qt 5/6, Kvantum, Zed,
    kitty, foot, Alacritty, btop, Cava, tmux, Zellij, Spicetify, Helium,
-   Celluloid and Rufin, and with apps such as skwir that read
+   Celluloid and Rufin, and with apps such as
+   [skwir](https://github.com/skwir-org/skwir) that read
    [desktop colors](docs/app-themes.md#desktop-colors-for-every-app). Light
    and dark follow your desktop's color-scheme preference both ways.
    [App setup](docs/app-themes.md)

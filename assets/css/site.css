@@ -246,9 +246,35 @@ h1, h2, h3 { text-wrap: balance; }
 .film-poster img, .film-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .film-video { opacity: 0; transition: opacity 600ms var(--ease); }
 .film.is-playing .film-video { opacity: 1; }
-.film-controls { position: absolute; right: 16px; bottom: 16px; display: flex; gap: 8px; }
+.film-controls {
+  position: absolute; inset: auto 0 0 0; display: flex; align-items: center; gap: 8px; padding: 40px 16px calc(16px + var(--film-clear, 0px));
+  background: linear-gradient(to top, rgb(0 0 0 / .42), transparent); transition: opacity 240ms var(--ease);
+}
 .film-controls[hidden] { display: none; }
-.film-button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--glass); color: var(--ink); font-weight: 600; cursor: pointer; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+.film-button {
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--rim); border-radius: 50%;
+  background: var(--glass); color: var(--ink); cursor: pointer; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  transition: background-color 160ms var(--ease), transform 160ms var(--ease);
+}
+.film-button:hover { background: color-mix(in oklab, var(--accent) 22%, var(--glass)); }
+.film-button:active { transform: scale(.94); }
+.film-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.film-button[hidden] { display: none; }
+.film-button svg { grid-area: 1 / 1; width: 22px; height: 22px; fill: currentColor; }
+.film-full { margin-left: auto; }
+.film.is-paused .icon-pause, .film:not(.is-paused) .icon-play,
+.film.is-muted .icon-sound, .film:not(.is-muted) .icon-muted,
+.film.is-full .icon-enter, .film:not(.is-full) .icon-exit { display: none; }
+@media (hover: hover) {
+  .film.is-playing:not(.is-paused):not(.is-active):not(:has(:focus-visible)) .film-controls { opacity: 0; }
+  .film:fullscreen.is-playing:not(.is-paused):not(.is-active):not(:has(:focus-visible)) { cursor: none; }
+}
+.film:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; border: 0; border-radius: 0; background: #000; }
+.film:-webkit-full-screen { width: 100vw; height: 100vh; aspect-ratio: auto; border: 0; border-radius: 0; background: #000; }
+.film:fullscreen .film-video, .film:fullscreen .film-poster img { object-fit: contain; }
+.film:fullscreen .film-controls { padding-bottom: 16px; }
+.film:-webkit-full-screen .film-controls { padding-bottom: 16px; }
+.film:-webkit-full-screen .film-video, .film:-webkit-full-screen .film-poster img { object-fit: contain; }
 .hero-chip {
   position: absolute; right: 8%; bottom: clamp(16px, 2vw, 28px); display: inline-flex; align-items: center; gap: 10px; padding: 10px 18px 10px 10px; border-radius: 999px;
   background: var(--glass); border: 1px solid var(--rim); font-size: 14px; font-weight: 500; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
@@ -611,6 +637,13 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
 .cli dd { color: var(--muted); font-size: 15px; }
 .first ol { display: flex; flex-direction: column; gap: 12px; counter-reset: first; }
 .first li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-top: 12px; border-top: 1px solid var(--rim); color: var(--muted); font-size: 15px; }
+.files-app { grid-column: span 12; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: clamp(20px, 3vw, 36px); border-radius: var(--r-xl); background: color-mix(in oklab, var(--accent) 12%, var(--tile)); border: 1px solid var(--rim); }
+.files-app-copy { display: flex; flex-direction: column; gap: 12px; max-width: 72ch; }
+.files-app .display-3 { margin-top: -6px; }
+.files-app-copy > p:last-child { color: var(--muted); }
+.files-app a:not(.button) { color: color-mix(in oklab, var(--accent) 40%, var(--ink)); }
+.files-app code { font-size: .88em; padding: 1px 6px; border-radius: 6px; background: var(--ground); }
+.files-app .button { flex: none; }
 
 /* Support: one card per wallet, each with its coin, a scannable code on
    white (scanners want dark on light in every theme), the address with a
@@ -723,6 +756,7 @@ kbd { display: inline-flex; align-items: center; justify-content: center; min-wi
   .piece-tags { grid-column: span 12; }
   .piece-clock, .piece-toggle { grid-column: span 6; }
   .install-main, .nix, .bsd, .imm, .cli, .first { grid-column: span 12; }
+  .files-app { flex-direction: column; align-items: flex-start; }
   .foot-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fact-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .fact:nth-child(3) { padding-left: 0; border-left: 0; }
