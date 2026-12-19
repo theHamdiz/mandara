@@ -477,10 +477,102 @@ fn a_copy_is_marked_installed_only_once_it_is_on_disk() {
     .unwrap();
     assert_eq!(synced.get(), 1);
     assert_eq!(std::fs::read_to_string(root.join(SOURCE_FILE)).unwrap(), format!("{REPO}\nv1.0.0\n"));
-    assert_eq!(Layout { dir: root.clone(), data_home: dir.path().into() }.installed().as_deref(), Some("1.0.0"));
+    assert_eq!(Layout { dir: root.clone(), ..Layout::under(dir.path()) }.installed().as_deref(), Some("1.0.0"));
     // A failed sync never marks the copy.
     std::fs::remove_file(root.join(SOURCE_FILE)).unwrap();
     assert!(seal(&root, "v1.0.0", &|_| Err(std::io::Error::other("I/O error"))).is_err());
     assert!(!root.join(SOURCE_FILE).exists());
-    assert_eq!(Layout { dir: root, data_home: dir.path().into() }.installed(), None);
+    assert_eq!(Layout { dir: root, ..Layout::under(dir.path()) }.installed(), None);
+}
+
+#[test]
+fn the_download_named_is_the_one_measured() {
+    let asset = |file: &str, size: u64| Download { file: file.into(), size, ..Default::default() };
+    let mut u = SkwirUpdate { installed: Some("1.0.0".into()), release: release("1.1.0"), available: true, checked_at: 0 };
+    u.release.archive.size = 300;
+    assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.1.0-linux-x86_64.tar.gz", 300));
+    u.release.assets.push(asset("skwir-1.1.0-linux-x86_64.tar.zst", 200));
+    u.release.assets.push(asset("skwir-1.0.0-to-1.1.0-linux-x86_64.patch.tar", 30));
+    // Without update.json, apply takes neither: the .tar.gz is what's named.
+    assert_eq!((u.download().file.as_str(), u.full_download().file.as_str()), ("skwir-1.1.0-linux-x86_64.tar.gz", "skwir-1.1.0-linux-x86_64.tar.gz"));
+    u.release.assets.push(asset(signed::MANIFEST, 2));
+    assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.0.0-to-1.1.0-linux-x86_64.patch.tar", 30));
+    assert_eq!(u.full_download().file, "skwir-1.1.0-linux-x86_64.tar.zst");
+    u.release.assets.retain(|a| !a.file.ends_with(SET_SUFFIX));
+    assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.1.0-linux-x86_64.tar.zst", 200));
+    u.release.assets.push(asset("skwir-1.0.0-to-1.1.0-linux-x86_64.patch.tar", 30));
+    u.installed = Some("0.9.0".into());
+    assert_eq!(u.download_size(), 200, "a set from another version doesn't apply");
+}
+
+#[test]
+fn release_assets_mandara_downloads_are_kept() {
+    for name in ["SHA256SUMS.sig", "SHA256SUMS.slh-dsa-sha2-128s.sig", "update.json", "skwir-1.0.0-linux-x86_64.tar.zst", "skwir-0.9.3-to-1.0.0-linux-x86_64.patch.tar"] {
+        assert!(wanted(name), "{name}");
+    }
+    for name in ["SHA256SUMS", "skwir-1.0.0-macos-arm64.zip", "notes.txt", "other-1.0.0.tar.zst"] {
+        assert!(!wanted(name), "{name}");
+    }
+}
+
+#[test]
+fn a_check_saved_without_a_signed_releases_assets_is_asked_again() {
+    let status = Status { installed: Some("0.9.3".into()), blocked: None };
+    let saved = |version: &str, assets: Vec<Download>| SkwirUpdate { installed: Some("0.9.3".into()), release: Release { assets, ..release(version) }, available: true, checked_at: 0 };
+    // As Mandara 0.57 saved it: no `assets` at all.
+    let old: SkwirUpdate = serde_json::from_value(serde_json::json!({ "installed": "0.9.3", "release": { "tag": "v0.10.0", "version": "0.10.0", "notes_url": "", "archive": { "file": "a", "url": "u", "size": 1 }, "sums_url": "s" }, "available": true, "checked_at": 0 })).unwrap();
+    assert!(old.release.assets.is_empty() && !still_valid(&old, &status));
+    assert!(still_valid(&saved("0.10.0", vec![Download { file: signed::ED25519_SIG.into(), ..Default::default() }]), &status));
+    assert!(still_valid(&saved("0.9.3", Vec::new()), &status), "unsigned releases need nothing more");
+    assert!(!still_valid(&saved("0.9.3", Vec::new()), &Status { installed: None, blocked: None }), "for another copy");
+}
+
+/// Makes `dir` (below the copy) read-only with a file in it, as a release
+/// may ship it.
+fn lock_folder(root: &Path, dir: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = root.join(dir);
+    std::fs::create_dir_all(&path).unwrap();
+    std::fs::write(path.join("data"), b"x").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o555)).unwrap();
+}
+
+#[test]
+fn copies_with_read_only_folders_are_replaced_and_removed_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    let (path, sums) = published(dir.path(), "1.0.0", &release_tarball("1.0.0", ELF));
+    install_archive(&path, &sums, &release("1.0.0"), &l, &quiet).unwrap();
+    lock_folder(&l.dir, "usr/share/locked");
+    let (path, sums) = published(dir.path(), "1.0.1", &release_tarball("1.0.1", ELF));
+    install_archive(&path, &sums, &release("1.0.1"), &l, &quiet).unwrap();
+    let leftovers = || std::fs::read_dir(l.parent()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != "skwir" && n != ".skwir.lock").collect::<Vec<_>>();
+    assert_eq!(leftovers(), Vec::<String>::new(), "the replaced copy is gone");
+    lock_folder(&l.dir, "usr/share/locked");
+    remove(&l).unwrap();
+    assert!(!l.dir.exists() && leftovers().is_empty(), "removed whole: {:?}", leftovers());
+    // And a run cut short leaves one that the next run clears.
+    let stuck = l.parent().join(format!("{}x", WORK_PREFIXES[1]));
+    lock_folder(&stuck, "tree/usr");
+    clean_leftovers(&l.parent());
+    assert!(!stuck.exists());
+}
+
+#[test]
+fn repair_writes_the_integration_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    assert_eq!(repair(&l), Ok(None), "nothing installed: nothing to do");
+    let (path, sums) = published(dir.path(), "1.0.0", &release_tarball("1.0.0", ELF));
+    install_archive(&path, &sums, &release("1.0.0"), &l, &quiet).unwrap();
+    let entry = l.entry(DESKTOP_ENTRIES[0]);
+    std::fs::remove_file(&entry).unwrap();
+    assert_eq!(repair(&l), Ok(None));
+    assert!(std::fs::read_to_string(&entry).unwrap().contains(ENTRY_MARK));
+    // Unwritable: the copy stays installed, and the warning says how to retry.
+    std::fs::remove_dir_all(entry.parent().unwrap()).unwrap();
+    std::fs::write(entry.parent().unwrap(), b"not a folder").unwrap();
+    let warning = repair(&l).unwrap().unwrap();
+    assert!(warning.contains("1.0.0") && warning.contains("mandara update skwir apply"), "{warning}");
+    assert_eq!(l.installed().as_deref(), Some("1.0.0"));
 }

@@ -2362,6 +2362,7 @@ Downloading the full update ({size})…
 Downloading the meaning · {pct}%
 Downloading the recitation · {pct}%
 Downloading the recitation…
+Downloading the skwir {version} update ({size})…
 Downloading the smart update ({size})…
 Downloading {collection}
 Downloading {file}: {error}
@@ -9462,6 +9463,7 @@ Updates install as small binary patches against the version you have, checked by
 Updates: Studio → About → Update now
 Updating Flatpak apps
 Updating Mandara…
+Updating skwir…
 Updating the login screen…
 Updating…
 Upload
@@ -10621,6 +10623,10 @@ skwir publishes its Linux build for 64-bit Intel and AMD systems with glibc only
 skwir was removed
 skwir wasn't installed. Install it later from Studio → About, or with `mandara update skwir apply`.
 skwir {version} is already installed
+skwir {version} is installed, but it couldn't be added to your app menu ({error}). Run `mandara update skwir apply` to try again.
+skwir {version} isn't signed, so it wasn't installed
+skwir {version}'s signature doesn't match skwir's release key, so it wasn't installed
+skwir's {file} can't be read ({what})
 skwir, Mandara's Files app, comes from its latest release into your home folder and updates with Mandara's other checks. Off: Mandara stops checking and updating it, and keeps an installed copy until you remove it. A packaged Mandara, or a skwir your system installed, is left to your package manager
 slash command /{trigger}: unknown action {action} (use url:, mandara: or exec:)
 source:app template id

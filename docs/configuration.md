@@ -160,14 +160,16 @@ table for the look in use. The keys map onto the palette as follows:
 | `border` | `outline` |
 | `accent` | `primary` |
 | `accent_text` | `on_primary` |
+| `selection` | `primary_container` |
+| `selection_text` | `on_surface` |
 | `error` | `urgent_coral` |
 | `warning` | `warning_amber` |
 | `success` | `success_emerald` |
 | `terminal` | the 16 ANSI colors of Mandara's terminal themes |
 
-Colors are opaque `#rrggbb`; `selection` is left out. `text` and
-`accent_text` reach 4.5:1 on their ground: when a palette falls short, only
-their lightness moves, and only in this file. The file is written whole
+Colors are opaque `#rrggbb`. `text`, `accent_text` and `selection_text`
+reach 4.5:1 on their ground: when a palette falls short, only their
+lightness moves, and only in this file. The file is written whole
 (a temporary file in the same folder, synced, then renamed), mode `0600`,
 afresh when the shell starts (once its theme is ready: a wallpaper's colors
 are read first), then whenever its settled palette changes, and only when the
