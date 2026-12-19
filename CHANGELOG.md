@@ -6,7 +6,12 @@ About → What's new shows it too.
 
 ## Unreleased
 
-### Changed
+skwir, the Files app, now installs only when it's genuinely signed,
+updates by downloading just what changed, opens and saves files for your
+other apps, and runs from a terminal; and apps that follow Mandara's
+colours now match its selection colour too.
+
+### Improved
 
 - **skwir arrives signed and in smaller downloads.** From skwir 0.10.0,
   Mandara installs a skwir release only when both of its signatures check
