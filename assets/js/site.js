@@ -212,7 +212,8 @@
     video.addEventListener("volumechange", label);
     document.addEventListener("fullscreenchange", label);
     document.addEventListener("webkitfullscreenchange", label);
-    play.addEventListener("click", () => (video.paused ? video.play().catch(() => {}) : video.pause()));
+    const togglePlay = () => (video.paused ? video.play().catch(() => {}) : video.pause());
+    play.addEventListener("click", togglePlay);
     sound.addEventListener("click", () => {
       video.muted = !video.muted;
       if (!video.muted && video.paused) video.play().catch(() => {});
@@ -227,11 +228,33 @@
     film.addEventListener("pointerdown", wake);
     film.addEventListener("pointerleave", rest);
     video.addEventListener("dblclick", toggleFull);
-    // Off screen, the film rests.
+    // A click anywhere on the film plays or pauses it, as in any player; the
+    // buttons keep their own jobs. A button clicked with the mouse gives its
+    // focus back, so Space afterwards plays or pauses instead of pressing it again.
+    film.addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (button) { if (event.detail > 0) button.blur(); return; }
+      if (!controls.hidden) togglePlay();
+    });
+    // Off screen, the film rests. "seen" is how much of it is on screen.
+    let seen = 0;
     new IntersectionObserver(([entry]) => {
+      seen = entry.intersectionRatio;
       if (!entry.isIntersecting && !video.paused) { video.pause(); film.dataset.rested = "true"; }
       else if (entry.isIntersecting && film.dataset.rested) { delete film.dataset.rested; video.play().catch(() => {}); }
-    }).observe(film);
+    }, { threshold: [0, 0.5] }).observe(film);
+    // Space plays or pauses the film while at least half of it is on screen,
+    // or in full screen, unless something that takes Space itself has focus.
+    const takesSpace = "input, textarea, select, button, a[href], summary, [contenteditable]:not([contenteditable='false']), [role='button'], [role='checkbox'], [role='radio'], [role='switch'], [role='tab'], [role='slider'], [role='menuitem'], [role='option']";
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== " " || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || controls.hidden) return;
+      if (fullElement() !== film && seen < 0.5) return;
+      if (event.target instanceof Element && event.target.closest(takesSpace)) return;
+      event.preventDefault();
+      if (event.repeat) return;
+      togglePlay();
+      wake();
+    });
     const later = () => ("requestIdleCallback" in window ? window.requestIdleCallback(attach, { timeout: 2500 }) : window.setTimeout(attach, 1200));
     if (document.readyState === "complete") later();
     else window.addEventListener("load", later, { once: true });
