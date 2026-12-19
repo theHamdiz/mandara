@@ -17,8 +17,9 @@
 //!   program); the next search starts the new one. skwir itself is never
 //!   signalled: it tells the user it was updated and restarts on request.
 //!
-//! Every file Mandara writes carries [`MARK`] on its first line, and only
-//! such a file is replaced or removed.
+//! Every file Mandara writes carries [`MARK`] on its first line and the
+//! SHA-256 of what follows on its second, and only such a file, unedited,
+//! is replaced or removed: one you changed is yours from then on.
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -122,7 +123,18 @@ impl Portals {
 
 /// Whether the file at `path` is one Mandara wrote for skwir.
 fn ours(path: &Path) -> bool {
-    fs::read_to_string(path).is_ok_and(|text| text.lines().next() == Some(MARK))
+    let Ok(text) = fs::read_to_string(path) else { return false };
+    let Some((mark, rest)) = text.split_once('\n') else { return false };
+    let Some((sum, body)) = rest.split_once('\n') else { return false };
+    mark == MARK && sum.strip_prefix(SUM).is_some_and(|sum| sum == crate::boot::sha256_hex(body.as_bytes()))
+}
+
+/// The second line's start: the SHA-256 of the body follows.
+const SUM: &str = "# sha256 ";
+
+/// `body` as Mandara writes it: [`MARK`], the body's SHA-256, the body.
+fn marked(body: &str) -> String {
+    format!("{MARK}\n{SUM}{}\n{body}", crate::boot::sha256_hex(body.as_bytes()))
 }
 
 /// Writes `body` (after [`MARK`]) to `path`, unless a file Mandara didn't
@@ -132,10 +144,10 @@ fn write_marked(path: &Path, body: &str) -> Result<bool, String> {
         tracing::info!("skwir: keeping {}, which Mandara didn't write", path.display());
         return Ok(false);
     }
-    super::write_file(path, format!("{MARK}\n{body}").as_bytes()).map(|()| true)
+    super::write_file(path, marked(body).as_bytes()).map(|()| true)
 }
 
-/// Removes `path` when Mandara wrote it.
+/// Removes `path` when Mandara wrote it and it wasn't edited since.
 fn remove_marked(path: &Path) -> Result<(), String> {
     if fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) && ours(path) {
         fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -270,12 +282,20 @@ pub fn choose_skwir(portals: &Portals, data_home: &Path) -> Result<Chooser, Stri
 /// said.
 pub fn unchoose_skwir(portals: &Portals) -> Result<(), String> {
     let dir = portals.config_home.join(PORTALS_DIR);
-    let Ok(entries) = fs::read_dir(&dir) else { return Ok(()) };
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        // A folder that can't be listed may still hold a copy the session
+        // reads: not taken back, so said.
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
     let mut first = Ok(());
-    for entry in entries.flatten() {
-        if entry.file_name().to_str().is_some_and(|name| name.ends_with(PORTALS_CONF)) {
-            first = first.and(remove_marked(&entry.path()));
-        }
+    for entry in entries {
+        let removed = entry.map_err(|e| format!("{}: {e}", dir.display())).and_then(|entry| match entry.file_name().to_str() {
+            Some(name) if name.ends_with(PORTALS_CONF) => remove_marked(&entry.path()),
+            _ => Ok(()),
+        });
+        first = first.and(removed);
     }
     first
 }
@@ -319,14 +339,24 @@ pub fn install(layout: &Layout, portals: &Portals) {
 
 /// Takes back what [`install`] did.
 pub fn remove(layout: &Layout, portals: &Portals) -> Result<(), String> {
-    // The choice first: when it can't go, the portal and its service stay
-    // with it and the copy is kept, so skwir still answers.
-    unchoose_skwir(portals)?;
-    remove_marked(&layout.data_home.join(PORTALS).join(PORTAL))?;
+    // The choice first: when it can't go while skwir is registered, the
+    // portal and its service stay with it and the copy is kept, so skwir
+    // still answers. Unregistered, the portal goes anyway (see
+    // [`install`]), and the first error is said.
+    let portal = layout.data_home.join(PORTALS).join(PORTAL);
+    let registered = ours(&layout.data_home.join(SERVICES).join(PORTAL_SERVICE)) && ours(&portal);
+    if let Err(e) = unchoose_skwir(portals) {
+        if !registered && let Err(portal) = remove_marked(&portal) {
+            tracing::warn!("skwir: {portal}");
+        }
+        return Err(e);
+    }
+    remove_marked(&portal)?;
     remove_marked(&layout.data_home.join(SERVICES).join(PORTAL_SERVICE))?;
     for name in LINKS {
         let dest = layout.bin_home.join(name);
-        if fs::read_link(&dest).is_ok_and(|target| target.starts_with(&layout.dir)) {
+        // Only the link Mandara makes: one of yours into the copy stays.
+        if fs::read_link(&dest).is_ok_and(|target| target == layout.dir.join(name)) {
             fs::remove_file(&dest).map_err(|e| format!("{}: {e}", dest.display()))?;
         }
     }
@@ -360,7 +390,6 @@ fn link(layout: &Layout, name: &str) -> Result<(), String> {
     let io = |e: std::io::Error| format!("{}: {e}", dest.display());
     match fs::read_link(&dest) {
         Ok(current) if current == target => return Ok(()),
-        Ok(current) if current.starts_with(&layout.dir) => fs::remove_file(&dest).map_err(io)?,
         _ if fs::symlink_metadata(&dest).is_ok() => {
             tracing::info!("skwir: keeping {}, which Mandara didn't put there", dest.display());
             return Ok(());
@@ -466,7 +495,7 @@ mod tests {
         put(&root.join("share").join(PORTALS_DIR).join("wlroots-portals.conf"), "[preferred]\ndefault=gtk\n");
         assert_eq!(choose_skwir(&portals, &data_home), Ok(Chooser::Written(mine.join("wlroots-portals.conf"))));
         let copy = fs::read_to_string(mine.join("wlroots-portals.conf")).unwrap();
-        assert_eq!(copy, format!("{MARK}\n[preferred]\ndefault=gtk\n{FILE_CHOOSER}=skwir\n"));
+        assert_eq!(copy, marked(&format!("[preferred]\ndefault=gtk\n{FILE_CHOOSER}=skwir\n")));
 
         // A configuration higher up appears: Mandara's copy follows it.
         put(&root.join("etc").join(PORTALS_DIR).join("portals.conf"), "[preferred]\ndefault=hyprland\n");
@@ -497,7 +526,7 @@ mod tests {
         let yours = layout.bin_home.join("skw");
         put(&yours, "my own skw");
         install(&layout, &layout.portals);
-        assert_eq!(fs::read_to_string(&portal).unwrap(), format!("{MARK}\n{PORTAL_TEXT}"));
+        assert_eq!(fs::read_to_string(&portal).unwrap(), marked(PORTAL_TEXT));
         assert!(fs::read_to_string(&service).unwrap().contains(&format!("\nExec={} --portal\n", layout.binary().display())));
         assert_eq!(fs::read_link(layout.bin_home.join("skwir")).unwrap(), layout.dir.join("skwir"));
         assert_eq!(fs::read_to_string(&yours).unwrap(), "my own skw");
@@ -557,6 +586,52 @@ mod tests {
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
         install(&layout, &layout.portals);
         assert!(!conf.exists() && !portal.exists(), "taken back once it can be");
+    }
+
+    #[test]
+    fn an_edited_copy_is_yours_from_then_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = installed(tmp.path());
+        install(&layout, &layout.portals);
+        let conf = layout.portals.config_home.join(PORTALS_DIR).join("mango-portals.conf");
+        let edited = fs::read_to_string(&conf).unwrap().replace("default=*", "default=kde");
+        fs::write(&conf, &edited).unwrap();
+        assert!(!ours(&conf), "the mark stays, the sum no longer matches");
+        install(&layout, &layout.portals);
+        assert_eq!(fs::read_to_string(&conf).unwrap(), edited, "not written again");
+        remove(&layout, &layout.portals).unwrap();
+        assert_eq!(fs::read_to_string(&conf).unwrap(), edited, "nor removed");
+    }
+
+    #[test]
+    fn a_link_of_yours_into_the_copy_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = installed(tmp.path());
+        fs::create_dir_all(&layout.bin_home).unwrap();
+        let mine = layout.dir.join("usr/bin/skwir");
+        symlink(&mine, layout.bin_home.join("skw")).unwrap();
+        install(&layout, &layout.portals);
+        assert_eq!(fs::read_link(layout.bin_home.join("skw")).unwrap(), mine);
+        remove(&layout, &layout.portals).unwrap();
+        assert_eq!(fs::read_link(layout.bin_home.join("skw")).unwrap(), mine);
+        assert!(fs::symlink_metadata(layout.bin_home.join("skwir")).is_err(), "Mandara's own goes");
+    }
+
+    #[test]
+    fn a_portals_folder_that_cant_be_listed_is_said() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = installed(tmp.path());
+        install(&layout, &layout.portals);
+        let dir = layout.portals.config_home.join(PORTALS_DIR);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o311)).unwrap();
+        let listed = fs::read_dir(&dir).is_ok();
+        let result = unchoose_skwir(&layout.portals);
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        if listed {
+            // Root lists it anyway: nothing to show.
+            return;
+        }
+        assert!(result.is_err(), "a copy the session may read isn't known to be gone");
     }
 
     #[test]

@@ -592,6 +592,11 @@ fn patch_update(patch: &signed::Patch, release: &Release, sums: &str, layout: &L
         return Err((format!("the installed program isn't skwir {}'s", patch.from), 0));
     }
     let asset = release.asset(&patch.file).ok_or_else(|| (format!("{} isn't published", patch.file), 0))?;
+    // The release says how large the set is; Mandara bounds it as it
+    // bounds a full archive.
+    if patch.size > MAX_ARCHIVE_BYTES {
+        return Err((format!("{} is larger than {}", patch.file, super::human_size(MAX_ARCHIVE_BYTES)), 0));
+    }
     progress(Progress::Step(tf("Downloading the skwir {version} update ({size})…", &[("version", &release.version), ("size", &super::human_size(patch.size))])));
     let path = work.join(&patch.file);
     let set = Download { size: patch.size, ..asset.clone() };

@@ -98,7 +98,7 @@ fn verify_slh_dsa(keys: &[Vec<u8>], data: &[u8], sig: &[u8]) -> Option<()> {
 }
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
-    if s.is_empty() || !s.len().is_multiple_of(2) {
+    if s.is_empty() || !s.len().is_multiple_of(2) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
@@ -185,6 +185,14 @@ pub fn parse(bytes: &[u8], version: &str) -> Result<Target, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_hex_is_read() {
+        assert_eq!(unhex("0aFf"), Some(vec![0x0a, 0xff]));
+        for bad in ["+1", "0g", "é1", "abc", ""] {
+            assert_eq!(unhex(bad), None, "{bad}");
+        }
+    }
     use slh_dsa::SigningKey;
 
     fn slh_key(seed: u8) -> SigningKey<Sha2_128s> {
