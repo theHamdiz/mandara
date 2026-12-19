@@ -2171,7 +2171,10 @@ impl<'a> Installer<'a> {
             return;
         }
         self.say(Level::Step, t("Files app"));
-        if self.has(SKWIR_PROGRAM) {
+        // Mandara's own copy is on PATH too (`~/.local/bin/skwir`): that one
+        // is updated, not taken for a skwir installed some other way.
+        let ours = self.paths.skwir().join(files::SKWIR_SOURCE_FILE).is_file();
+        if !ours && self.has(SKWIR_PROGRAM) {
             self.say(Level::Ok, t("Using the skwir already installed"));
             return;
         }

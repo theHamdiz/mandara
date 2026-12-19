@@ -105,6 +105,13 @@ hound = "3.5"
 # bipatch + ruzstd), semver ordering (already in the lock tree), and the
 # running build's version.
 mandara-delta.workspace = true
+# skwir's patch sets (self_update/skwir/tree.rs) stream bipatch over files
+# instead of mandara-delta's in-memory apply; the same bipatch 1.0.
+bipatch = "1"
+# skwir signs each release's SHA256SUMS twice from 0.10.0 (its ADR-170):
+# Ed25519 (checked through mandara-delta's ring) and SLH-DSA-SHA2-128s,
+# FIPS 205, checked here (pure Rust; verification only).
+slh-dsa = { version = "0.2", default-features = false }
 semver.workspace = true
 mandara-version.workspace = true
 # System updates (sysupdate/): the installer's distribution families.

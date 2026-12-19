@@ -286,8 +286,11 @@ NixOS updates through its own configuration, so on NixOS the panel manages
   template in [PLUGINS.md](../PLUGINS.md).
 - **The Files app too.** On a home-folder install, skwir (Mandara's Files
   app) shows up in Studio → About with its version and the latest release,
-  and **Update now** installs it: the release's tarball is checked against
-  its `SHA256SUMS`, unpacked safely and swapped in as one folder. It's
+  and **Update now** installs it: from skwir 0.10.0 its `SHA256SUMS` must
+  carry both of skwir's signatures, then only the changed files are
+  downloaded when skwir publishes a patch set from your version (else the
+  whole release), each checked against `SHA256SUMS`, and the new copy is
+  swapped in as one folder. It's
   checked with the plugins, at the same interval, and announced once. A
   packaged Mandara, or a skwir your system installed, is left to your
   package manager ([details](install.md#files-app-skwir)).

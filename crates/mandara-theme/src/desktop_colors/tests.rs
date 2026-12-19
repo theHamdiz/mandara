@@ -74,7 +74,7 @@ fn the_file_carries_version_name_and_the_current_look_only() {
         let (this, other) = if p.is_dark { ("dark", "light") } else { ("light", "dark") };
         assert!(file.contains_key(this) && !file.contains_key(other), "{}: one table, named after the look", p.name);
         assert_eq!(file.len(), 3, "{}: nothing else at the top level", p.name);
-        assert!(!look(&file, &p).contains_key("selection") && !look(&file, &p).contains_key("selection_text"));
+        assert!(look(&file, &p).contains_key("selection") && look(&file, &p).contains_key("selection_text"), "{}: both or neither", p.name);
         assert!(body.len() < MAX_BYTES / 32, "{}: {} bytes is not far below 64 KiB", p.name, body.len());
         assert!(body.len() <= RENDER_CAPACITY && body.capacity() == RENDER_CAPACITY, "{}: one allocation of {RENDER_CAPACITY} bytes holds {}", p.name, body.len());
     }
@@ -95,17 +95,18 @@ fn the_mapping_is_exact() {
             ("error", p.urgent_coral),
             ("warning", p.warning_amber),
             ("success", p.success_emerald),
+            ("selection", p.primary_container),
         ];
         for (key, token) in exact {
             assert_eq!(hex(color(t, key)), hex(token), "{} {key}", p.name);
         }
         // The contrast guard keeps a pair that already reads untouched.
-        for (key, token, ground) in [("text", p.on_surface, p.surface_base), ("accent_text", p.on_primary, p.primary)] {
+        for (key, token, ground) in [("text", p.on_surface, p.surface_base), ("accent_text", p.on_primary, p.primary), ("selection_text", p.on_surface, p.primary_container)] {
             if reads(token, ground) {
                 assert_eq!(hex(color(t, key)), hex(token), "{} {key}", p.name);
             }
         }
-        assert_eq!(t.len(), 12, "{}: eleven colours and the terminal", p.name);
+        assert_eq!(t.len(), 14, "{}: thirteen colours and the terminal", p.name);
     }
 }
 
@@ -121,6 +122,7 @@ fn every_role_maps_to_its_palette_token_by_name() {
     p.outline = Color::hex("#808080");
     p.primary = Color::hex("#a0c8ff");
     p.on_primary = Color::hex("#002040");
+    p.primary_container = Color::hex("#304060");
     p.urgent_coral = Color::hex("#ff6060");
     p.warning_amber = Color::hex("#ffc040");
     p.success_emerald = Color::hex("#40d080");
@@ -135,6 +137,8 @@ fn every_role_maps_to_its_palette_token_by_name() {
         ("border", "#808080"),
         ("accent", "#a0c8ff"),
         ("accent_text", "#002040"),
+        ("selection", "#304060"),
+        ("selection_text", "#f0f0f0"),
         ("error", "#ff6060"),
         ("warning", "#ffc040"),
         ("success", "#40d080"),
@@ -162,8 +166,10 @@ fn assert_reads(p: &MandaraPalette, what: &str) {
     let t = look(&file, p);
     let text = color(t, "text").contrast_ratio(color(t, "background"));
     let accent = color(t, "accent_text").contrast_ratio(color(t, "accent"));
+    let selection = color(t, "selection_text").contrast_ratio(color(t, "selection"));
     assert!(text >= TEXT_CONTRAST, "{what}: text on background {text:.2}");
     assert!(accent >= TEXT_CONTRAST, "{what}: accent_text on accent {accent:.2}");
+    assert!(selection >= TEXT_CONTRAST, "{what}: selection_text on selection {selection:.2}");
 }
 
 #[test]
@@ -192,6 +198,7 @@ fn tuned_and_mid_tone_palettes_still_meet_the_contrast_targets() {
     p.primary = Color::hex("#777777");
     p.on_primary = Color::hex("#808080");
     p.on_surface = p.surface_base.lighten(0.05);
+    p.primary_container = p.surface_base.lighten(0.08);
     let before = p.clone();
     assert_reads(&p, "mid-grey accent and dim text");
     assert_eq!(p, before, "the palette itself never changes");
@@ -199,6 +206,8 @@ fn tuned_and_mid_tone_palettes_still_meet_the_contrast_targets() {
     assert_eq!(roles.accent, p.primary, "the accent is kept");
     assert_ne!(roles.accent_text, p.on_primary);
     assert_ne!(roles.text, p.on_surface);
+    assert_eq!(roles.selection, p.primary_container, "the selection is kept");
+    assert_ne!(roles.selection_text, p.on_surface);
 }
 
 /// The guard reaches the target on any ground, even for text drawn in the

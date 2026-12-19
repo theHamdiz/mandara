@@ -89,7 +89,11 @@ impl StudioView {
             card.job = None;
             card.update = None;
             card.message = Some(match result {
-                Ok(report) => (true, format!("skwir: {}", describe(&report))),
+                Ok(report) => match &report.incomplete {
+                    // Installed, but not in the app menu: said, with how to retry.
+                    Some(warning) => (false, format!("skwir: {} · {warning}", describe(&report))),
+                    None => (true, format!("skwir: {}", describe(&report))),
+                },
                 Err(e) => (false, e),
             });
             let enabled = mandara_ui::state::config(cx).read(cx).get().apps.skwir;

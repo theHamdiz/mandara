@@ -6,9 +6,25 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Window screenshots work on Niri: the window picker opens Niri's own
-screenshot UI, which highlights the window you mean, and capturing the
-focused window saves and copies it like any other Mandara screenshot.
+skwir, the Files app, now installs only when it's genuinely signed,
+updates by downloading just what changed, opens and saves files for your
+other apps, and runs from a terminal; apps that follow Mandara's colours
+now match its selection colour too; and window screenshots work on Niri.
+
+### Improved
+
+- **skwir arrives signed and in smaller downloads.** From skwir 0.10.0,
+  Mandara installs a skwir release only when both of its signatures check
+  out (Ed25519 and the post-quantum SLH-DSA). Updates download just the
+  files that changed since your version when skwir publishes them, and the
+  smaller `.tar.zst` otherwise. Mandara's copy also brings skwir's file
+  chooser to apps that use the desktop portal, from your next login (a
+  portals configuration of your own is left alone), puts `skwir` and `skw`
+  in `~/.local/bin`, and restarts skwir's search engine after each update.
+  Removing skwir takes all of that away too.
+- **Apps follow your selection colour.** The desktop colours Mandara shares
+  with apps such as skwir now include `selection` and `selection_text`, so
+  selected files and text match your theme.
 
 ### Fixed
 
@@ -18,8 +34,8 @@ focused window saves and copies it like any other Mandara screenshot.
   window is now captured by Niri (25.11 or newer) and then saved, copied,
   piped and announced by Mandara in your format, folder and file name
   (Niri copies it to the clipboard even with Auto-copy off, so it's always
-  copied). Picking a window opens Niri's own screenshot UI instead, which delivers
-  the capture itself: it always copies it, saves it to your Mandara folder
+  copied). Picking a window opens Niri's own screenshot UI instead, which
+  delivers the capture itself: it always copies it, saves it to your Mandara folder
   as PNG when saving is on and where Niri's `screenshot-path` says when
   it's off (Ctrl+C there copies without saving), and skips the screenshot
   pipe.

@@ -9,8 +9,9 @@
 //! synced, then renamed over the old one) and only when its bytes change.
 //!
 //! The written file meets the draft's contrast targets even when a palette
-//! (a user theme, a wallpaper or the tuning sliders) does not: `text` and
-//! `accent_text` move in lightness as little as needed, and the palette
+//! (a user theme, a wallpaper or the tuning sliders) does not: `text`,
+//! `accent_text` and `selection_text` move in lightness as little as
+//! needed, and the palette
 //! itself is never changed. Every built-in theme already meets them in both
 //! looks, so for those the file is the palette, key for key.
 
@@ -34,14 +35,15 @@ const HEADER: &str = "version = 1\nname = \"Mandara\"\n";
 /// The format's size limit; a rendered palette stays far below it.
 pub const MAX_BYTES: usize = 64 * 1024;
 /// WCAG contrast the draft asks of text on its ground (`text` on
-/// `background`, `accent_text` on `accent`).
+/// `background`, `accent_text` on `accent`), and Mandara of
+/// `selection_text` on `selection`.
 pub const TEXT_CONTRAST: f32 = 4.5;
 /// Halvings of the lightness interval searched for readable text: steps
 /// of 1/4096, finer than 8-bit colour.
 const CONTRAST_SEARCH_STEPS: u32 = 12;
-/// Every rendered file is under 500 bytes (fixed keys and colour widths):
+/// Every rendered file is about 510 bytes (fixed keys and colour widths):
 /// one allocation holds it.
-const RENDER_CAPACITY: usize = 512;
+const RENDER_CAPACITY: usize = 576;
 /// Prefix of the temporary file renamed over [`FILE_NAME`].
 const TEMP_PREFIX: &str = ".desktop-colors-";
 
@@ -56,6 +58,9 @@ pub struct Roles {
     pub border: Color,
     pub accent: Color,
     pub accent_text: Color,
+    /// A chosen row's ground, as Studio draws one.
+    pub selection: Color,
+    pub selection_text: Color,
     pub error: Color,
     pub warning: Color,
     pub success: Color,
@@ -63,9 +68,9 @@ pub struct Roles {
 }
 
 impl Roles {
-    /// The palette's colours under the format's role names. Only `text`
-    /// and `accent_text` may differ from the palette, and only as far as
-    /// [`TEXT_CONTRAST`] needs.
+    /// The palette's colours under the format's role names. Only `text`,
+    /// `accent_text` and `selection_text` may differ from the palette, and
+    /// only as far as [`TEXT_CONTRAST`] needs.
     pub fn of(p: &MandaraPalette) -> Self {
         Self {
             background: p.surface_base,
@@ -76,6 +81,8 @@ impl Roles {
             border: p.outline,
             accent: p.primary,
             accent_text: readable(p.on_primary, p.primary),
+            selection: p.primary_container,
+            selection_text: readable(p.on_surface, p.primary_container),
             error: p.urgent_coral,
             warning: p.warning_amber,
             success: p.success_emerald,
@@ -84,7 +91,7 @@ impl Roles {
     }
 
     /// `(key, colour)` in the file's order, without the terminal.
-    fn named(&self) -> [(&'static str, Color); 11] {
+    fn named(&self) -> [(&'static str, Color); 13] {
         [
             ("background", self.background),
             ("chrome", self.chrome),
@@ -94,6 +101,8 @@ impl Roles {
             ("border", self.border),
             ("accent", self.accent),
             ("accent_text", self.accent_text),
+            ("selection", self.selection),
+            ("selection_text", self.selection_text),
             ("error", self.error),
             ("warning", self.warning),
             ("success", self.success),

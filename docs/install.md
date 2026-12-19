@@ -214,12 +214,37 @@ build skwir publishes for Linux), `mandara install` downloads skwir's latest
 release (never a pre-release), checks it against the release's
 `SHA256SUMS` and puts it in `~/.local/share/mandara/apps/skwir`, with its
 desktop entry and icon in `~/.local/share`, so the launcher and your default
-apps find it. After that it updates with Mandara: Studio → About shows it
-next to Mandara's own update and checks it at the same interval as plugins,
-and **Update now** installs a new release the same verified way, swapping
-the whole folder at once and keeping the old copy until the new one is in
-place. skwir's own update check is switched off in this copy, so you're
+apps find it. From skwir 0.10.0, `SHA256SUMS` must carry both of skwir's
+signatures (Ed25519 and the post-quantum SLH-DSA), checked against the keys
+built into Mandara; a release without them, or with one that doesn't
+verify, isn't installed. After that it updates with Mandara: Studio → About
+shows it next to Mandara's own update and checks it at the same interval as
+plugins, and **Update now** installs a new release the same verified way.
+An update downloads only the files that changed (skwir's patch set from the
+version you have) when it can, and the whole release otherwise (the smaller
+`.tar.zst` when there is one). Either way the new copy is built beside the
+old one and swapped in at once, the old copy staying until the new one is
+in place. skwir's own update check is switched off in this copy, so you're
 told about each version only once.
+
+The copy is also set up the way skwir's own package sets it up:
+
+- **`skwir` and `skw` in a terminal**, as links in `~/.local/bin` (a file
+  of yours there is left alone).
+- **skwir's file chooser** for apps that open files through the desktop
+  portal (Flatpak and Snap apps, Firefox, Chromium and others), registered
+  in `~/.local/share/xdg-desktop-portal` and `~/.local/share/dbus-1`. To
+  make it the one they use, Mandara copies the portals configuration your
+  session reads into `~/.config/xdg-desktop-portal`, for your desktop
+  only, with only its file chooser line set to skwir; a configuration of your own there is never
+  changed (add `org.freedesktop.impl.portal.FileChooser=skwir` to its
+  `[preferred]` group yourself). It takes effect at your next login.
+- **After each update** Mandara runs `skwird stop`, so skwir's search
+  engine restarts on the new version with the next search. skwir itself
+  offers to restart when it notices it was updated.
+
+Removing the copy takes all of these away too: a file chooser left behind
+would leave Flatpak and Snap apps without an Open or Save dialog.
 
 - **Leave it out:** the Files app row of the setup screen, `--no-skwir`,
   the *Install and update skwir* switch in Studio → About, or
