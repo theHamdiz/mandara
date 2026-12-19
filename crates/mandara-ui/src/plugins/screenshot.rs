@@ -198,6 +198,10 @@ fn niri_save_path(shot: &mandara_config::workflow::ScreenshotSettings) -> Option
 /// niri's interactive screenshot UI: it knows every window rectangle and
 /// highlights the window under the pointer, which Mandara's overlay cannot
 /// do on niri (its IPC has no tile position for tiled windows).
+///
+/// The action has no write-to-disk control: with saving off, niri still
+/// writes a file when the pick is confirmed (Ctrl+C in its UI only copies),
+/// following its own `screenshot-path` unless `path` is given.
 fn niri_ui_request(shot: &mandara_config::workflow::ScreenshotSettings) -> serde_json::Value {
     let mut request = serde_json::Map::new();
     request.insert("show_pointer".into(), shot.cursor.into());
@@ -208,7 +212,8 @@ fn niri_ui_request(shot: &mandara_config::workflow::ScreenshotSettings) -> serde
 }
 
 /// niri's `ScreenshotWindow` action: niri captures the focused window with
-/// its real rectangle.
+/// its real rectangle. Niri writes PNG itself, so the JPEG / WebP format and
+/// the pipe command don't apply to this capture.
 fn niri_window_request(shot: &mandara_config::workflow::ScreenshotSettings) -> serde_json::Value {
     let mut request = serde_json::Map::new();
     request.insert("write_to_disk".into(), shot.save.into());
