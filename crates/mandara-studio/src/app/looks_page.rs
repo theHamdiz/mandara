@@ -1319,7 +1319,7 @@ impl StudioView {
         let head = section_head(
             t("Looks"),
             t(
-                "One click sets the bar, its own desktop widgets, colors, fonts and roundness together; your own widgets and bar items stay. Change anything and it is kept as a look of your own. Your setup is saved first, so you can always go back. Looks never change your wallpaper.",
+                "One click clears the desktop widgets, then sets the bar, its own desktop widgets, colors, fonts and roundness together; your bar items stay. Change anything and it is kept as a look of your own. Your setup is saved first, so you can always go back. Looks never change your wallpaper.",
             ),
             options,
             display,

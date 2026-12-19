@@ -123,25 +123,39 @@ fn a_child_inherits_what_it_did_not_change() {
 }
 
 #[test]
-fn removing_a_look_widget_is_a_customization_and_yours_are_not() {
-    let mut c = corniche().apply(&ShellConfig::default(), LookOptions::default());
-    // A widget of yours: not the Look's business.
-    c.desktop.widgets.add(DesktopWidget {
+fn any_widget_change_is_a_customization_that_records_the_desktop() {
+    let look = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    assert_eq!(customized(&look, None), Customized::No, "untouched");
+    // A widget you add makes it a look of your own, and that look keeps it.
+    let mut added = look.clone();
+    added.desktop.widgets.add(DesktopWidget {
         kind: WidgetKind::Clock(ClockWidget {
             face: ClockFace::Analog,
             ..Default::default()
         }),
         ..Default::default()
     });
-    assert_eq!(customized(&c, None), Customized::No);
-    // Removing the Look's clock is.
-    let clock = c.looks.widgets[0].id.clone();
-    c.desktop.widgets.items.retain(|w| w.id != clock);
-    let Customized::Changed { delta, .. } = customized(&c, None) else {
-        panic!()
+    let Customized::Changed { delta, .. } = customized(&added, None) else {
+        panic!("adding a widget is a change")
     };
-    let kept = delta.widgets.expect("the look's widgets are recorded");
-    assert_eq!(kept.len(), corniche().widgets().len() - 1);
+    let widgets = delta.widgets.clone().expect("the desktop is recorded");
+    assert_eq!(widgets.len(), corniche().widgets().len() + 1);
+    // Applying that look of yours puts exactly that desktop back.
+    let child = UserLook::child(corniche(), delta, &[], "2026-12-19");
+    let back = child.apply(&ShellConfig::default(), LookOptions::default()).unwrap();
+    let prints = |w: &[DesktopWidget]| w.iter().map(crate::looks::widget_print).collect::<Vec<_>>();
+    assert_eq!(prints(&back.desktop.widgets.items), prints(&widgets));
+    // Removing the look's clock is a change too.
+    let mut removed = look.clone();
+    let clock = removed.looks.widgets[0].id.clone();
+    removed.desktop.widgets.items.retain(|w| w.id != clock);
+    let Customized::Changed { delta, .. } = customized(&removed, None) else {
+        panic!("removing a widget is a change")
+    };
+    assert_eq!(
+        delta.widgets.map(|w| w.len()),
+        Some(corniche().widgets().len() - 1)
+    );
 }
 
 #[test]

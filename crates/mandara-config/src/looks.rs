@@ -19,24 +19,27 @@
 //!   out ([`crate::bar_items`]);
 //! * the interface and display fonts, the radius scale and (unless
 //!   `looks.keep_components`) the component designs;
-//! * the desktop widgets **it** adds, recorded in [`LooksState::widgets`];
+//! * the desktop: applying a look clears every desktop widget, then puts
+//!   its own (recorded in [`LooksState::widgets`]), so its widgets never
+//!   cover yours or stand beside copies of them;
 //! * the settings it names on top (dock, motion feel, launcher look,
 //!   notification corner, bar auto-hide, hot corners), recorded in
 //!   [`LooksState::settings`] so the next look puts back what it changed;
 //! * the plugins it switched on or off (recorded, undone the same way).
 //!
 //! Everything else is yours and no look touches it: the wallpaper image,
-//! the desktop widgets you added or changed (ids, places, settings), the
-//! bar items you added (on the bar, the rails and the side bars), the
+//! the bar items you added (on the bar, the rails and the side bars), the
 //! plugins you switched on, the bar's size unless the look carries a bar
-//! style, and every other setting. A look's widget you changed becomes
-//! yours: the next look leaves it where you put it.
+//! style, and every other setting.
 //!
 //! Applying a look from your own setup first saves that setup as the
-//! [`BEFORE_PROFILE`] look profile (exactly [`SNAPSHOT_PATHS`]), so
-//! "Restore my look" — or Studio's profile undo — brings it back. Switching
-//! between looks keeps that first snapshot. Restoring keeps your own
-//! widgets and bar items, including the ones you added while a look was on.
+//! [`BEFORE_PROFILE`] look profile (exactly [`SNAPSHOT_PATHS`], the desktop
+//! included), so "Restore my look" — or Studio's profile undo — brings back
+//! the widgets you had. Switching between looks keeps that first snapshot.
+//! A widget you add, move or remove while a look is on makes it a look of
+//! your own ([`crate::user_looks`]), which records the desktop's widgets
+//! (the kinds a look file may hold). Restoring keeps your bar items,
+//! including the ones you added while a look was on.
 
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
@@ -149,9 +152,8 @@ pub struct LooksState {
     /// The desktop widgets the look added.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub widgets: Vec<OwnedWidget>,
-    /// The look recorded its widgets (set by every look since they stopped
-    /// replacing yours; an older config's look widgets are found by kind
-    /// and place instead).
+    /// The look recorded its widgets (set by every look since they were
+    /// first recorded; kept so older configs read the same).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub widgets_tracked: bool,
     /// The settings it changed on top ([`SettingUndo`]).
@@ -853,7 +855,7 @@ impl LookDef {
     }
 
     /// `cfg` with this look applied (the wallpaper image is never changed;
-    /// your widgets and bar items stay).
+    /// your bar items stay; the desktop holds only the look's widgets).
     pub fn apply(&self, cfg: &ShellConfig, opts: LookOptions) -> ShellConfig {
         self.apply_layered(cfg, opts, None, self.id)
     }
@@ -1010,7 +1012,7 @@ impl LookDef {
         let target = layer
             .and_then(|l| l.widgets.clone())
             .unwrap_or_else(|| self.widgets());
-        let widgets = merge_widgets(&mut c, &prev, target);
+        let widgets = merge_widgets(&mut c, target);
         c.desktop.widgets.migrated = true;
         crate::desktop_widgets::sync_depth_clock(&mut c);
         let wants = self.wants(&placed, &c);
@@ -1127,43 +1129,26 @@ pub fn widget_print(w: &DesktopWidget) -> String {
     )
 }
 
-/// Takes away the previous look's widgets you didn't change, adds
-/// `target` (fresh ids, painted under yours) and returns the new record.
-/// Your widgets are never touched; when the list is full the look's
-/// widgets that don't fit are left out, never yours.
-fn merge_widgets(
-    c: &mut ShellConfig,
-    prev: &LooksState,
-    target: Vec<DesktopWidget>,
-) -> Vec<OwnedWidget> {
-    let legacy = (!prev.widgets_tracked)
-        .then(|| find(&prev.active))
-        .flatten()
-        .map(|l| l.widgets());
+/// Clears the desktop and puts `target` on it (fresh ids) and returns
+/// the new record. The widgets you had are not carried over: the setup
+/// from before your first look is saved ([`before_snapshot`]), and what
+/// you changed while a look was on is kept as a look of your own
+/// ([`crate::user_looks`]), so a new look never lays its widgets over (or
+/// beside copies of) the ones already there.
+fn merge_widgets(c: &mut ShellConfig, target: Vec<DesktopWidget>) -> Vec<OwnedWidget> {
     let list = &mut c.desktop.widgets;
-    list.items.retain(|w| {
-        let recorded = prev
-            .widgets
-            .iter()
-            .any(|o| o.id == w.id && o.print == widget_print(w));
-        // An older config: the look replaced the list, so a widget equal to
-        // one of the active look's own (bar its id) is the look's.
-        let legacy_own = legacy
-            .as_ref()
-            .is_some_and(|own| own.iter().any(|o| widget_print(o) == widget_print(w)));
-        !(recorded || legacy_own)
-    });
+    list.items.clear();
     let mut owned = Vec::new();
-    for (at, mut w) in target.into_iter().enumerate() {
-        if list.items.len() >= crate::desktop_widgets::ranges::MAX_WIDGETS {
-            break;
-        }
+    for mut w in target
+        .into_iter()
+        .take(crate::desktop_widgets::ranges::MAX_WIDGETS)
+    {
         w.id = list.next_id(w.kind.id());
         owned.push(OwnedWidget {
             id: w.id.clone(),
             print: widget_print(&w),
         });
-        list.items.insert(at, w);
+        list.items.push(w);
     }
     owned
 }
@@ -1313,8 +1298,9 @@ pub fn before_snapshot(cfg: &ShellConfig, saved: &str) -> Option<crate::profiles
 /// `cfg` restored from `before` (and no look active). The plugins a look
 /// switched on go off again (`looks.plugins_enabled`, and the other
 /// switches it recorded); plugins you switched on yourself while a look was
-/// applied stay on, and so do your widgets and bar items. The
-/// settings the look set on top go back to what they were.
+/// applied stay on, and so do your bar items. The desktop widgets are the
+/// ones from before your first look. The settings the look set on top go
+/// back to what they were.
 pub fn restore(
     cfg: &ShellConfig,
     before: &crate::profiles::Profile,
@@ -1327,20 +1313,9 @@ pub fn restore(
     // exactly the ones the look made and keep every other one.
     let mut c = crate::profiles::apply(&look_off, before)?;
     undo_plugins(&mut c, &cfg.looks, &[]);
-    // Your widgets: those you have now (the look's own you left as it put
-    // them go); an older look that replaced the list leaves yours in the
-    // snapshot, so those come back too.
-    let mut yours_now = cfg.desktop.widgets.items.clone();
-    let mut probe = LooksState::default();
-    merge_widgets_into(&mut yours_now, &cfg.looks, &mut probe);
-    if !cfg.looks.widgets_tracked {
-        for w in &c.desktop.widgets.items {
-            if !yours_now.iter().any(|y| y.id == w.id) {
-                yours_now.push(w.clone());
-            }
-        }
-    }
-    c.desktop.widgets.items = yours_now;
+    // The desktop comes back from the snapshot exactly as it was: a look
+    // clears the widgets, and what you changed while one was on is kept
+    // as a look of your own.
     crate::desktop_widgets::sync_depth_clock(&mut c);
     // Snapshot positions win even for a hidden rail. Only items added
     // since the snapshot need their current placement merged back in.
@@ -1356,36 +1331,6 @@ pub fn restore(
         ..LooksState::default()
     };
     Ok(c)
-}
-
-/// The widgets of `items` that are yours: the look's own you left as it
-/// put them (and, for an older config, those equal to its own) go.
-fn merge_widgets_into(
-    items: &mut Vec<DesktopWidget>,
-    looks: &LooksState,
-    _scratch: &mut LooksState,
-) {
-    let legacy = (!looks.widgets_tracked)
-        .then(|| find(&looks.active))
-        .flatten()
-        .map(|l| l.widgets());
-    items.retain(|w| {
-        let recorded = looks
-            .widgets
-            .iter()
-            .any(|o| o.id == w.id && o.print == widget_print(w));
-        let legacy_own = legacy
-            .as_ref()
-            .is_some_and(|own| own.iter().any(|o| widget_print(o) == widget_print(w)));
-        !(recorded || legacy_own)
-    });
-}
-
-/// The widgets of `cfg` that are yours (not a look's untouched own).
-pub fn your_widgets(cfg: &ShellConfig) -> Vec<DesktopWidget> {
-    let mut items = cfg.desktop.widgets.items.clone();
-    merge_widgets_into(&mut items, &cfg.looks, &mut LooksState::default());
-    items
 }
 
 /// The widgets of `cfg` the active look placed (and you left as they are).

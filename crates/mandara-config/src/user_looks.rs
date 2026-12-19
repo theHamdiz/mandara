@@ -6,9 +6,10 @@
 //!
 //! A child Look records its built-in **parent** and only what you changed
 //! on top of it ([`Delta`]): the Look-owned settings ([`projection`]) whose
-//! values differ from the parent's, the ones you unset, and — when you
-//! removed one of the parent's desktop widgets — the parent's widgets you
-//! kept. Applying the child applies the parent, then the delta. When a
+//! values differ from the parent's, the ones you unset, and — when the
+//! desktop's widgets differ from the parent's (you added, moved, changed or
+//! removed one) — the desktop's widgets. Applying the child applies the
+//! parent, then the delta. When a
 //! future release improves the parent, every setting you didn't change
 //! follows it. A child is always one step from a built-in Look: a child of
 //! one of your own Looks is recorded against that Look's parent, with the
@@ -33,7 +34,7 @@
 //! ui_font = "Cairo"
 //! ```
 //!
-//! `widgets` (an array of desktop widgets) appears only when the Look's own
+//! `widgets` (an array of desktop widgets) appears only when the desktop's
 //! widgets differ from the parent's.
 //!
 //! # What a file may hold
@@ -132,7 +133,7 @@ pub struct Delta {
     pub settings: Table,
     /// Look-owned settings you unset (dotted paths).
     pub unset: Vec<String>,
-    /// The Look's own desktop widgets, when they differ from the parent's.
+    /// The desktop's widgets, when they differ from the parent's.
     pub widgets: Option<Vec<DesktopWidget>>,
 }
 
@@ -213,19 +214,15 @@ pub fn projection(cfg: &ShellConfig) -> Table {
 }
 
 /// Fingerprint of what the active Look owns in `cfg`: its settings
-/// ([`projection`]) and its widgets still as it placed them.
+/// ([`projection`]) and the desktop's widgets (a Look owns the whole
+/// desktop, so adding, moving or removing any widget is a change to it).
 pub fn owned_print(cfg: &ShellConfig) -> String {
     let mut text = toml::to_string(&projection(cfg)).unwrap_or_default();
-    for w in looks::look_widgets(cfg) {
-        if cfg
-            .looks
-            .widgets
-            .iter()
-            .any(|o| o.id == w.id && o.print == looks::widget_print(&w))
-        {
-            text.push('|');
-            text.push_str(&w.id);
-        }
+    for w in &cfg.desktop.widgets.items {
+        text.push('|');
+        text.push_str(&w.id);
+        text.push(':');
+        text.push_str(&looks::widget_print(w));
     }
     format!("{:016x}", fnv1a(text.as_bytes()))
 }
@@ -263,7 +260,7 @@ fn diff(a: &Table, b: &Table, prefix: &str, set: &mut Table, unset: &mut Vec<Str
 }
 
 /// What `cfg` changes over `parent` applied to it: the Look-owned
-/// settings, and the parent's widgets you kept when you removed some.
+/// settings, and the desktop's widgets when they differ from the parent's.
 pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
     let base = parent.apply(
         cfg,
@@ -297,26 +294,27 @@ pub fn delta_over(parent: &LookDef, cfg: &ShellConfig) -> Delta {
     if parent.motion.is_some() {
         pin_spring(&mut settings, &projection(cfg));
     }
-    // The Look's widgets: those it placed that you left as they were.
-    let kept: Vec<DesktopWidget> = cfg
+    // The desktop's widgets (the kinds a Look file holds), unless they are
+    // still exactly the parent's own.
+    let now: Vec<DesktopWidget> = cfg
         .desktop
         .widgets
         .items
         .iter()
-        .filter(|w| {
-            cfg.looks
-                .widgets
-                .iter()
-                .any(|o| o.id == w.id && o.print == looks::widget_print(w))
-        })
+        .filter(|w| portable_kind(&w.kind))
         .cloned()
+        .map(portable_widget)
         .collect();
-    let all_there = cfg.looks.widgets.len() == kept.len() && cfg.looks.widgets_tracked;
-    let widgets = if all_there {
-        None
-    } else {
-        Some(kept.into_iter().map(portable_widget).collect())
-    };
+    let parents: Vec<String> = base
+        .desktop
+        .widgets
+        .items
+        .iter()
+        .cloned()
+        .map(|w| looks::widget_print(&portable_widget(w)))
+        .collect();
+    let same = now.iter().map(looks::widget_print).eq(parents);
+    let widgets = (!same).then_some(now);
     Delta {
         settings,
         unset,

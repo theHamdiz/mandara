@@ -1364,22 +1364,22 @@ and `theme.adjustments`); the bar — its layout, edge, frame and opacity,
 or a whole bar style with its height and rail — and the items **it** lays
 out; `typography.ui_font` / `display_font`, `style.radius_scale` and its
 **component designs** (one of the Components presets below, written to
-`style.*`; `looks.keep_components = true` keeps yours instead); the desktop
-widgets **it** adds (`looks.widgets`: their ids and fingerprints); the
-settings it names on top — the dock, the motion feel, the launcher look,
+`style.*`; `looks.keep_components = true` keeps yours instead); the
+desktop — applying a look clears every desktop widget and then puts its
+own (`looks.widgets`: their ids and fingerprints), so its widgets never
+cover yours or stand beside copies of them; the settings it names on top — the dock, the motion feel, the launcher look,
 the notification corner, bar auto-hide, hot corners and the ink style —
 recorded in `looks.settings` so the next look puts back what it changed;
 and the plugins it switched on or off. Everything else is yours and no
-look touches it: the wallpaper image, the desktop widgets you added or
-changed (ids, places, settings — a look's widget you move becomes yours
-and stays), your bar items (see *Your items stay* above), the plugins you
+look touches it: the wallpaper image, your bar items (see *Your items
+stay* above), the plugins you
 switched on (only the dock: a look without one — Redmond and the looks
 with a bottom bar — switches it off while it's on, and the next look
 switches it back on), the bar's size unless the look carries a bar style, and
-every other setting. A config written before looks recorded their widgets
-is read safely: widgets equal to the active look's own are its, the rest
-are yours, and *Restore my look* also brings back widgets an older look
-replaced. Designed themes (palette presets such as
+every other setting. Your widgets are not lost: *Restore my look* brings
+back the desktop from before your first look, and a widget you add, move,
+change or remove while a look is on makes it a look of your own, which
+records the desktop's widgets (the portable kinds below). Designed themes (palette presets such as
 Catppuccin) only set colours and carry no component designs: they combine
 with any components. Applying one from your own setup first saves the
 paths it touches as the look profile **Before looks** in
@@ -1453,7 +1453,7 @@ position = "bottom"
 [settings.typography]
 ui_font = "Cairo"
 
-# [[widgets]] …            # only when the look's own widgets differ from the parent's
+# [[widgets]] …            # only when the desktop's widgets differ from the parent's
 ```
 
 **Export and import** (`mandara msg look export <id> [file]`, by default
