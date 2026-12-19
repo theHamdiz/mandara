@@ -25,6 +25,8 @@ static WAKE: Condvar = Condvar::new();
 
 /// Takes ownership of `child` and waits for it in the background.
 pub fn adopt(child: Child) {
+    // The session's open-file limit, not the shell's raised one.
+    crate::fd_limit::restore_for(child.id());
     let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
     state.children.push(child);
     if state.running {

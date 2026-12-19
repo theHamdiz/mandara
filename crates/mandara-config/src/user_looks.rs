@@ -214,11 +214,11 @@ pub fn projection(cfg: &ShellConfig) -> Table {
 }
 
 /// Fingerprint of what the active Look owns in `cfg`: its settings
-/// ([`projection`]) and the desktop's widgets (a Look owns the whole
-/// desktop, so adding, moving or removing any widget is a change to it).
+/// ([`projection`]) and the desktop's widgets of the kinds a Look carries
+/// ([`portable_kind`]: adding, moving or removing one is a change to it).
 pub fn owned_print(cfg: &ShellConfig) -> String {
     let mut text = toml::to_string(&projection(cfg)).unwrap_or_default();
-    for w in &cfg.desktop.widgets.items {
+    for w in cfg.desktop.widgets.items.iter().filter(|w| portable_kind(&w.kind)) {
         text.push('|');
         text.push_str(&w.id);
         text.push(':');
@@ -469,8 +469,10 @@ fn portable_widget(mut w: DesktopWidget) -> DesktopWidget {
     w
 }
 
-/// Widget kinds a Look may carry (no images, no personal data).
-fn portable_kind(kind: &WidgetKind) -> bool {
+/// Widget kinds a Look may carry (no images, no personal data). Applying
+/// a Look replaces these on the desktop and leaves every other kind (notes,
+/// to-dos, photos, weather, plugin cards…) where it is.
+pub fn portable_kind(kind: &WidgetKind) -> bool {
     match kind {
         WidgetKind::Clock(_)
         | WidgetKind::Monitor(_)
@@ -970,6 +972,51 @@ pub fn customized(cfg: &ShellConfig, active: Option<&UserLook>) -> Customized {
     } else {
         Customized::Changed { parent, delta }
     }
+}
+
+/// Before another Look (or *Restore my look*) replaces the desktop, keeps
+/// what you changed while this one was on as a Look of your own, as
+/// Studio's watcher does after a pause, so a quick switch, or one from the
+/// command line, never drops it. `in_place`: the active Look of yours may
+/// take the change itself (Studio: one it made this session); otherwise a
+/// new one is made from it. Returns the Look saved, if any.
+pub fn keep_changes(cfg: &ShellConfig, in_place: bool, created: &str) -> Result<Option<UserLook>> {
+    keep_changes_in(&looks_dir(), cfg, in_place, created)
+}
+
+pub fn keep_changes_in(dir: &Path, cfg: &ShellConfig, in_place: bool, created: &str) -> Result<Option<UserLook>> {
+    let active = if looks::find(&cfg.looks.active).is_some() { None } else { find_in(dir, &cfg.looks.active) };
+    let Customized::Changed { parent, delta } = customized(cfg, active.as_ref()) else {
+        return Ok(None);
+    };
+    let look = match active {
+        Some(mut look) if in_place => {
+            look.set_delta(delta);
+            look
+        }
+        _ if delta.is_empty() => return Ok(None),
+        base => {
+            let taken = list_in(dir);
+            let names: Vec<String> = taken.iter().map(|l| l.name.clone()).collect();
+            let ids: Vec<String> = taken.iter().map(|l| l.id.clone()).collect();
+            let mut look = UserLook::child(parent, delta, &names, created);
+            if let Some(base) = base {
+                // A child of one of yours is named after it.
+                let mut name = format!("{} · Custom", base.name);
+                let mut n = 2;
+                while names.iter().any(|x| x.eq_ignore_ascii_case(&name)) {
+                    name = format!("{} · Custom {n}", base.name);
+                    n += 1;
+                }
+                look.name = name.chars().take(MAX_NAME_CHARS).collect();
+            }
+            look.wallpaper_colors = cfg.looks.wallpaper_colors;
+            look.id = unique_id(&look.name, &ids);
+            look
+        }
+    };
+    save_in(dir, &look)?;
+    Ok(Some(look))
 }
 
 /// Deltas equal up to widget ids (a re-applied Look numbers them afresh).

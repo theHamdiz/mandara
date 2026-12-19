@@ -533,11 +533,14 @@ pub fn launch_with(app: &App, action: Option<&DesktopAction>, options: &mandara_
     let exec = action.map_or(app.exec.as_str(), |a| a.exec.as_str());
     let argv = launch_argv(exec, app.terminal, options);
     let (program, args) = argv.split_first().ok_or_else(|| format!("{} has an empty Exec line", app.name))?;
-    let mut cmd = Command::new(program);
-    cmd.args(args).process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    // The session's own open-file limit, not the shell's raised one.
-    mandara_services::fd_limit::restore_in_child(&mut cmd);
-    let child = cmd.spawn().map_err(|e| format!("launching {}: {e}", app.name))?;
+    let child = Command::new(program)
+        .args(args)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("launching {}: {e}", app.name))?;
     let pid = child.id();
     // Waited for in the background, so it never lingers as a zombie.
     mandara_services::reaper::adopt(child);

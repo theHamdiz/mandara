@@ -273,9 +273,41 @@ fn settle(cfg: &ShellConfig, user: Option<UserLook>, outcome: Customized, print:
 
 // ── Actions ─────────────────────────────────────────────────────────────
 
+/// Keeps what you changed while the active Look was on as a Look of your
+/// own now, not after the watcher's pause, before a switch or a restore
+/// replaces it. `false` when that failed (the note says why): the caller
+/// then leaves your desktop as it is.
+pub(super) fn keep_changes(cfg: &ShellConfig, cx: &mut App) -> bool {
+    let active = cfg.looks.active.clone();
+    let s = st(cx);
+    let in_place = s.session.values().any(|c| *c == active);
+    // A check still waiting would compare against the switched config.
+    s.check += 1;
+    match ul::keep_changes(cfg, in_place, &today()) {
+        Ok(Some(look)) => {
+            let s = st(cx);
+            if !in_place {
+                s.session.insert(active, look.id.clone());
+                s.auto_names.insert(look.id.clone(), look.name.clone());
+            }
+            remember(look, cx);
+            true
+        }
+        Ok(None) => true,
+        Err(err) => {
+            tracing::warn!("looks: keeping your changes failed: {err:#}");
+            st(cx).note = Some((format!("{err:#}"), true));
+            false
+        }
+    }
+}
+
 /// Applies one of your Looks (your setup saved first, as for a built-in).
 pub(super) fn apply(look: &UserLook, cx: &mut App) {
     let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+    if !keep_changes(&cfg, cx) {
+        return;
+    }
     if let Some(before) = looks::before_snapshot(&cfg, &chrono::Local::now().format("%Y-%m-%d %H:%M").to_string())
         && let Err(err) = mandara_config::profiles::save(&before)
     {

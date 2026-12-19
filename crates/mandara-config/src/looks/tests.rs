@@ -418,12 +418,14 @@ fn shown_items(c: &ShellConfig) -> Vec<String> {
         .collect()
 }
 
-/// The look's widgets alone are on the desktop, in its order: none of
-/// what was there before stays, and none of them twice.
+/// Of the kinds a look carries, the look's widgets alone are on the
+/// desktop, in its order: none of what was there before stays, and none of
+/// them twice. (Kinds it can't carry, such as weather, are left alone.)
 fn assert_only_its_widgets(c: &ShellConfig, look: &LookDef, what: &str) {
     let prints = |w: &[DesktopWidget]| w.iter().map(widget_print).collect::<Vec<_>>();
+    let carried: Vec<DesktopWidget> = c.desktop.widgets.items.iter().filter(|w| crate::user_looks::portable_kind(&w.kind)).cloned().collect();
     assert_eq!(
-        prints(&c.desktop.widgets.items),
+        prints(&carried),
         prints(&look.widgets()),
         "{what}: the desktop holds only {}'s widgets",
         look.id
@@ -529,6 +531,27 @@ fn the_next_look_clears_widgets_you_added_or_moved() {
     let pharos = find("pharos-ink").unwrap();
     let next = pharos.apply(&c, LookOptions::default());
     assert_only_its_widgets(&next, pharos, "corniche-dusk → pharos-ink");
+}
+
+/// A look takes away only the kinds a look file holds: a note (and its
+/// place) stays through the next look and through *Restore my look*.
+#[test]
+fn a_look_leaves_widgets_it_cannot_carry() {
+    let mine = yours();
+    let before = before_snapshot(&mine, "2026-12-19 12:00").unwrap();
+    let mut c = find("corniche-dusk").unwrap().apply(&mine, LookOptions::default());
+    let note = c.desktop.widgets.add(DesktopWidget {
+        kind: WidgetKind::Note(Default::default()),
+        ..Default::default()
+    }).unwrap();
+    let pharos = find("pharos-ink").unwrap();
+    let next = pharos.apply(&c, LookOptions::default());
+    let carried: Vec<_> = next.desktop.widgets.items.iter().filter(|w| crate::user_looks::portable_kind(&w.kind)).map(widget_print).collect();
+    let its: Vec<_> = pharos.widgets().iter().map(widget_print).collect();
+    assert_eq!(carried, its, "of the kinds a look carries, only its own");
+    assert!(next.desktop.widgets.items.iter().any(|w| w.id == note), "the note stays");
+    let back = restore(&next, &before).unwrap();
+    assert!(back.desktop.widgets.items.iter().any(|w| w.id == note), "and comes back with Restore");
 }
 
 /// A config from before looks recorded their widgets: its widgets are

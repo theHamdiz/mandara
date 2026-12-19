@@ -716,6 +716,9 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
 
 fn apply_look(look: &'static LookDef, cx: &mut gpui::App) {
     let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+    if !super::looks_yours::keep_changes(&cfg, cx) {
+        return;
+    }
     if let Some(before) = looks::before_snapshot(
         &cfg,
         &chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
@@ -738,6 +741,9 @@ fn restore_look(cx: &mut gpui::App) {
         return;
     };
     let cfg = mandara_ui::state::config(cx).read(cx).snapshot();
+    if !super::looks_yours::keep_changes(&cfg, cx) {
+        return;
+    }
     match looks::restore(&cfg, &before) {
         Ok(next) => update_config(cx, move |c| *c = next),
         Err(err) => tracing::warn!("looks: restore failed: {err:#}"),
@@ -1319,7 +1325,7 @@ impl StudioView {
         let head = section_head(
             t("Looks"),
             t(
-                "One click clears the desktop widgets, then sets the bar, its own desktop widgets, colors, fonts and roundness together; your bar items stay. Change anything and it is kept as a look of your own. Your setup is saved first, so you can always go back. Looks never change your wallpaper.",
+                "One click swaps the desktop's clocks, monitors and cards for its own and sets the bar, colors, fonts and roundness together; your bar items and other widgets stay. Change anything and it is kept as a look of your own. Your setup is saved first, so you can always go back. Looks never change your wallpaper.",
             ),
             options,
             display,

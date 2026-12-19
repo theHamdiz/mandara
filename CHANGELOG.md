@@ -14,12 +14,13 @@ shell no longer stops when it runs short of open files.
 ### Improved
 
 - **A Look starts from a clean desktop.** Picking a Look takes away the
-  desktop widgets that were there and then puts its own, so its widgets no
-  longer land on top of yours or next to copies of them. Your setup from
-  before your first Look comes back with *Restore my look*, and a widget
-  you add, move or remove while a Look is on is kept in a Look of your own
-  (the kinds a Look file can hold: clocks, dates, monitors, progress,
-  visualizers, decorations and its media and calendar cards).
+  clocks, dates, monitors, progress, visualizers, decorations and media
+  and calendar cards that were there and then puts its own, so its widgets
+  no longer land on top of yours or next to copies of them. Notes, to-dos,
+  photos, weather and plugin cards stay where they are. Your setup from
+  before your first Look comes back with *Restore my look*, and what you
+  changed while a Look was on is saved as a Look of your own before the
+  next one goes on, from Studio or from `mandara msg look apply`.
 - **A new film on the website.** The homepage now plays *Presenting
   Mandara*, a 2:47 tour with its own soundtrack: the eleven compositors,
   Looks, themes, all twenty bar presets, the wallpaper picker and its ten
@@ -38,9 +39,10 @@ shell no longer stops when it runs short of open files.
   could restart while you browsed Studio's themes: its open-file limit was
   the session's small default, and at that limit a message from the
   compositor arrived without the file it carries, which ended the shell's
-  connection to the display. The shell now uses the system's full
-  limit, apps you start from it keep the usual one, and the journal notes
-  which kinds of files pile up if the count ever climbs high.
+  connection to the display. The shell now uses the system's full limit,
+  the apps, terminals and links you open from it keep the usual one, and
+  the journal names the kinds of files that pile up if the count ever
+  climbs high.
 
 ## 0.59.0 — 2026-12-19
 

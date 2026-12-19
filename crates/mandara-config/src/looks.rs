@@ -19,16 +19,19 @@
 //!   out ([`crate::bar_items`]);
 //! * the interface and display fonts, the radius scale and (unless
 //!   `looks.keep_components`) the component designs;
-//! * the desktop: applying a look clears every desktop widget, then puts
-//!   its own (recorded in [`LooksState::widgets`]), so its widgets never
-//!   cover yours or stand beside copies of them;
+//! * the desktop's clocks, dates, monitors, progress, visualizers,
+//!   decorations, media and calendar cards (the kinds a look file holds):
+//!   applying a look takes all of them away, then puts its own (recorded
+//!   in [`LooksState::widgets`]), so its widgets never cover yours or stand
+//!   beside copies of them;
 //! * the settings it names on top (dock, motion feel, launcher look,
 //!   notification corner, bar auto-hide, hot corners), recorded in
 //!   [`LooksState::settings`] so the next look puts back what it changed;
 //! * the plugins it switched on or off (recorded, undone the same way).
 //!
 //! Everything else is yours and no look touches it: the wallpaper image,
-//! the bar items you added (on the bar, the rails and the side bars), the
+//! your other widgets (notes, to-dos, photos, weather, plugin cards…), the
+//! bar items you added (on the bar, the rails and the side bars), the
 //! plugins you switched on, the bar's size unless the look carries a bar
 //! style, and every other setting.
 //!
@@ -37,9 +40,10 @@
 //! included), so "Restore my look" — or Studio's profile undo — brings back
 //! the widgets you had. Switching between looks keeps that first snapshot.
 //! A widget you add, move or remove while a look is on makes it a look of
-//! your own ([`crate::user_looks`]), which records the desktop's widgets
-//! (the kinds a look file may hold). Restoring keeps your bar items,
-//! including the ones you added while a look was on.
+//! your own ([`crate::user_looks`]), which records those widgets; Studio
+//! and `mandara msg look apply` / `look restore` keep it before switching.
+//! Restoring keeps your bar items, including the ones you added while a
+//! look was on.
 
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
@@ -855,7 +859,8 @@ impl LookDef {
     }
 
     /// `cfg` with this look applied (the wallpaper image is never changed;
-    /// your bar items stay; the desktop holds only the look's widgets).
+    /// your bar items and widgets of kinds a look doesn't carry stay; of the
+    /// kinds it carries, the desktop holds only its own).
     pub fn apply(&self, cfg: &ShellConfig, opts: LookOptions) -> ShellConfig {
         self.apply_layered(cfg, opts, None, self.id)
     }
@@ -1129,26 +1134,32 @@ pub fn widget_print(w: &DesktopWidget) -> String {
     )
 }
 
-/// Clears the desktop and puts `target` on it (fresh ids) and returns
-/// the new record. The widgets you had are not carried over: the setup
-/// from before your first look is saved ([`before_snapshot`]), and what
-/// you changed while a look was on is kept as a look of your own
-/// ([`crate::user_looks`]), so a new look never lays its widgets over (or
-/// beside copies of) the ones already there.
+/// Takes every widget of the kinds a look carries
+/// ([`crate::user_looks::portable_kind`]: clocks, dates, monitors,
+/// progress, visualizers, decorations, media and calendar cards) off the
+/// desktop, puts `target` there (fresh ids, painted under the rest) and
+/// returns the new record. The widgets you had of those kinds are not
+/// carried over: the setup from before your first look is saved
+/// ([`before_snapshot`]), and what you changed while a look was on is kept
+/// as a look of your own ([`crate::user_looks`]), so a new look never lays
+/// its widgets over (or beside copies of) the ones already there. Kinds a
+/// look file can't hold (notes, to-dos, photos, weather, plugin cards…)
+/// stay where they are.
 fn merge_widgets(c: &mut ShellConfig, target: Vec<DesktopWidget>) -> Vec<OwnedWidget> {
     let list = &mut c.desktop.widgets;
-    list.items.clear();
+    list.items
+        .retain(|w| !crate::user_looks::portable_kind(&w.kind));
     let mut owned = Vec::new();
-    for mut w in target
-        .into_iter()
-        .take(crate::desktop_widgets::ranges::MAX_WIDGETS)
-    {
+    for (at, mut w) in target.into_iter().enumerate() {
+        if list.items.len() >= crate::desktop_widgets::ranges::MAX_WIDGETS {
+            break;
+        }
         w.id = list.next_id(w.kind.id());
         owned.push(OwnedWidget {
             id: w.id.clone(),
             print: widget_print(&w),
         });
-        list.items.push(w);
+        list.items.insert(at, w);
     }
     owned
 }
@@ -1299,8 +1310,9 @@ pub fn before_snapshot(cfg: &ShellConfig, saved: &str) -> Option<crate::profiles
 /// switched on go off again (`looks.plugins_enabled`, and the other
 /// switches it recorded); plugins you switched on yourself while a look was
 /// applied stay on, and so do your bar items. The desktop widgets are the
-/// ones from before your first look. The settings the look set on top go
-/// back to what they were.
+/// ones from before your first look, with the kinds a look never carries
+/// that you added since. The settings the look set on top go back to what
+/// they were.
 pub fn restore(
     cfg: &ShellConfig,
     before: &crate::profiles::Profile,
@@ -1313,9 +1325,17 @@ pub fn restore(
     // exactly the ones the look made and keep every other one.
     let mut c = crate::profiles::apply(&look_off, before)?;
     undo_plugins(&mut c, &cfg.looks, &[]);
-    // The desktop comes back from the snapshot exactly as it was: a look
-    // clears the widgets, and what you changed while one was on is kept
-    // as a look of your own.
+    // The desktop comes back from the snapshot: a look replaced the widgets
+    // of the kinds it carries, and what you changed of those while one was
+    // on is kept as a look of your own. Widgets of the other kinds you
+    // added since (notes, photos…) a look never touched: they stay.
+    for w in &cfg.desktop.widgets.items {
+        if !crate::user_looks::portable_kind(&w.kind)
+            && !c.desktop.widgets.items.iter().any(|x| x.id == w.id)
+        {
+            c.desktop.widgets.items.push(w.clone());
+        }
+    }
     crate::desktop_widgets::sync_depth_clock(&mut c);
     // Snapshot positions win even for a hidden rail. Only items added
     // since the snapshot need their current placement merged back in.

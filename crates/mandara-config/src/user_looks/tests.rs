@@ -158,6 +158,31 @@ fn any_widget_change_is_a_customization_that_records_the_desktop() {
     );
 }
 
+/// A switch (from Studio or the command line) first keeps what you
+/// changed as a look of your own, so it never rests on the watcher's pause.
+#[test]
+fn changes_are_kept_before_a_switch() {
+    let dir = tmp("keep");
+    let look = corniche().apply(&ShellConfig::default(), LookOptions::default());
+    assert_eq!(keep_changes_in(&dir, &look, false, "2026-12-19").unwrap(), None, "untouched");
+    let mut c = look.clone();
+    c.desktop.widgets.add(DesktopWidget {
+        kind: WidgetKind::Clock(ClockWidget { face: ClockFace::Analog, ..Default::default() }),
+        ..Default::default()
+    });
+    let kept = keep_changes_in(&dir, &c, false, "2026-12-19").unwrap().expect("kept");
+    assert_eq!(kept.delta().widgets.map(|w| w.len()), Some(corniche().widgets().len() + 1));
+    assert_eq!(list_in(&dir), vec![kept.clone()]);
+    // On a look of yours made this session, the change goes into it.
+    let mut on_it = c.clone();
+    on_it.looks.active = kept.id.clone();
+    on_it.desktop.widgets.items[0].place.x = 0.4;
+    let again = keep_changes_in(&dir, &on_it, true, "2026-12-19").unwrap().expect("kept");
+    assert_eq!(again.id, kept.id);
+    assert_eq!(list_in(&dir).len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn files_round_trip_and_are_safe() {
     let dir = tmp("roundtrip");
