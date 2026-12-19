@@ -147,7 +147,8 @@ The rest of what's built in.
   uses its native ScreenShot2 service. Niri doesn't say where its tiled
   windows are, so there the focused window is captured by Niri (25.11 or
   newer) and then saved, copied, piped and announced by Mandara as usual
-  (Niri copies it too), without the editor. **Window** opens Niri's own
+  (Niri copies it to the clipboard even with Auto-copy off, so it's
+  always copied), without the editor. **Window** opens Niri's own
   screenshot UI, which delivers the capture itself: it always copies it,
   saves it to your Mandara folder as PNG when saving is on and where
   Niri's `screenshot-path` says when it's off (Ctrl+C there copies

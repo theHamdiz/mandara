@@ -1236,7 +1236,8 @@ pub(crate) fn capture_target(target: CaptureTarget, cx: &mut App) -> async_chann
     let by_compositor = (target == CaptureTarget::Window && focus.window_geometry().is_none()).then(|| by_compositor::compositor(cx)).flatten();
     let cfg = crate::state::config(cx).read(cx).snapshot();
     let shot = ScreenshotSettings::from_plugins(&cfg.plugins);
-    let (save, copy) = (shot.save, shot.copy);
+    // Niri copies its capture whatever Auto-copy says: said as copied.
+    let (save, copy) = (shot.save, shot.copy || by_compositor.is_some());
     let shutter = crate::alerts::deferred_sound(mandara_services::sounds::SoundEvent::Screenshot, cx);
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {

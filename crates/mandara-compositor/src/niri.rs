@@ -374,9 +374,12 @@ impl CompositorBackend for NiriDriver {
     }
 
     fn capture_window(&self, id: Option<u64>, show_pointer: bool, path: &Path) -> Result<PathBuf> {
-        // Older niri would save it to its own folder and say nothing.
-        if let Some(v) = self.version().filter(|&v| v < CAPTURES_WINDOWS_SINCE) {
-            bail!("niri {}.{} can't save a window screenshot where Mandara asks: niri {}.{} or newer can", v.0, v.1, CAPTURES_WINDOWS_SINCE.0, CAPTURES_WINDOWS_SINCE.1);
+        // Older niri would save it to its own folder and say nothing, so
+        // nothing is asked of a niri not known to be newer.
+        match self.version() {
+            Some(v) if v >= CAPTURES_WINDOWS_SINCE => {}
+            Some(v) => bail!("niri {}.{} can't save a window screenshot where Mandara asks: niri {}.{} or newer can", v.0, v.1, CAPTURES_WINDOWS_SINCE.0, CAPTURES_WINDOWS_SINCE.1),
+            None => bail!("niri didn't say its version; window screenshots need niri {}.{} or newer", CAPTURES_WINDOWS_SINCE.0, CAPTURES_WINDOWS_SINCE.1),
         }
         let target = path.to_str().ok_or_else(|| anyhow!("{} isn't UTF-8", path.display()))?;
         // Listening first, so the capture's event can't be missed.
@@ -398,14 +401,15 @@ impl CompositorBackend for NiriDriver {
                 Err(e) => return Err(e).context("waiting for niri's screenshot"),
             }
             let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
-            match captured_path(&event) {
-                Some(Some(written)) if written == path => return Ok(written),
-                // Another screenshot, taken in niri meanwhile.
-                Some(Some(_)) | None => {}
-                Some(None) => bail!("niri took the screenshot but couldn't save it to {}", path.display()),
+            // Anything else is another screenshot taken in niri meanwhile,
+            // a copy-only one (no path) among them: only this path answers.
+            if let Some(Some(written)) = captured_path(&event)
+                && written == path
+            {
+                return Ok(written);
             }
         }
-        bail!("niri didn't take the screenshot within {} s", CAPTURE_TIMEOUT.as_secs())
+        bail!("niri didn't save the screenshot to {} within {} s", path.display(), CAPTURE_TIMEOUT.as_secs())
     }
 
     fn subscribe_events(&self) -> async_channel::Receiver<CompositorEvent> {
@@ -724,6 +728,7 @@ mod tests {
                         if let Some(events) = events.as_mut() {
                             writeln!(events, "{}", json!({"WorkspaceActivated": {"id": 1, "focused": true}})).unwrap();
                             writeln!(events, "{}", json!({"ScreenshotCaptured": {"path": "/elsewhere/other.png"}})).unwrap();
+                            writeln!(events, "{}", json!({"ScreenshotCaptured": {"path": null}})).unwrap();
                             writeln!(events, "{}", json!({"ScreenshotCaptured": {"path": path}})).unwrap();
                         }
                         let _ = seen.send(action);
