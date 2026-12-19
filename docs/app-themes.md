@@ -66,14 +66,15 @@ Desktop colors**, `theme.desktop_colors` in the config, or
 
 - **What it holds.** `version = 1`, `name = "Mandara"` and one table for the
   look in use, `[dark]` or `[light]`: `background`, `chrome`, `sidebar`,
-  `text`, `text_muted`, `border`, `accent`, `accent_text`, `error`, `warning`,
-  `success`, and `terminal`, the 16 ANSI colors Mandara's terminal themes use.
-  Colors are opaque `#rrggbb`. `selection` is left out, so apps derive it from
-  the accent.
-- **Readable text.** Text on `background` and `accent_text` on `accent`
-  reach 4.5:1. Every built-in theme already does, in both looks; with your
-  own theme, wallpaper colors or the tuning sliders, Mandara moves the text's
-  lightness as little as needed in this file only.
+  `text`, `text_muted`, `border`, `accent`, `accent_text`, `selection` and
+  `selection_text` (a chosen row, drawn as Studio draws one), `error`,
+  `warning`, `success`, and `terminal`, the 16 ANSI colors Mandara's terminal
+  themes use. Colors are opaque `#rrggbb`.
+- **Readable text.** Text on `background`, `accent_text` on `accent` and
+  `selection_text` on `selection` reach 4.5:1. Every built-in theme already
+  does, in both looks; with your own theme, wallpaper colors or the tuning
+  sliders, Mandara moves the text's lightness as little as needed in this
+  file only.
 - **When it changes.** The shell writes the file when it starts, once its
   theme is ready (a wallpaper's colors are read first, and until then a file
   from the last session stays as it is), and again when its palette settles
