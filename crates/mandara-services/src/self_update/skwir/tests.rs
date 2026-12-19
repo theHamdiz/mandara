@@ -484,3 +484,39 @@ fn a_copy_is_marked_installed_only_once_it_is_on_disk() {
     assert!(!root.join(SOURCE_FILE).exists());
     assert_eq!(Layout { dir: root, ..Layout::under(dir.path()) }.installed(), None);
 }
+
+#[test]
+fn the_download_named_is_the_one_measured() {
+    let asset = |file: &str, size: u64| Download { file: file.into(), size, ..Default::default() };
+    let mut u = SkwirUpdate { installed: Some("1.0.0".into()), release: release("1.1.0"), available: true, checked_at: 0 };
+    u.release.archive.size = 300;
+    assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.1.0-linux-x86_64.tar.gz", 300));
+    u.release.assets.push(asset("skwir-1.1.0-linux-x86_64.tar.zst", 200));
+    assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.1.0-linux-x86_64.tar.zst", 200));
+    u.release.assets.push(asset("skwir-1.0.0-to-1.1.0-linux-x86_64.patch.tar", 30));
+    assert_eq!((u.download().file.as_str(), u.download_size()), ("skwir-1.0.0-to-1.1.0-linux-x86_64.patch.tar", 30));
+    u.installed = Some("0.9.0".into());
+    assert_eq!(u.download_size(), 200, "a set from another version doesn't apply");
+}
+
+#[test]
+fn release_assets_mandara_downloads_are_kept() {
+    for name in ["SHA256SUMS.sig", "SHA256SUMS.slh-dsa-sha2-128s.sig", "update.json", "skwir-1.0.0-linux-x86_64.tar.zst", "skwir-0.9.3-to-1.0.0-linux-x86_64.patch.tar"] {
+        assert!(wanted(name), "{name}");
+    }
+    for name in ["SHA256SUMS", "skwir-1.0.0-macos-arm64.zip", "notes.txt", "other-1.0.0.tar.zst"] {
+        assert!(!wanted(name), "{name}");
+    }
+}
+
+#[test]
+fn a_check_saved_without_a_signed_releases_assets_is_asked_again() {
+    let status = Status { installed: Some("0.9.3".into()), blocked: None };
+    let saved = |version: &str, assets: Vec<Download>| SkwirUpdate { installed: Some("0.9.3".into()), release: Release { assets, ..release(version) }, available: true, checked_at: 0 };
+    // As Mandara 0.57 saved it: no `assets` at all.
+    let old: SkwirUpdate = serde_json::from_value(serde_json::json!({ "installed": "0.9.3", "release": { "tag": "v0.10.0", "version": "0.10.0", "notes_url": "", "archive": { "file": "a", "url": "u", "size": 1 }, "sums_url": "s" }, "available": true, "checked_at": 0 })).unwrap();
+    assert!(old.release.assets.is_empty() && !still_valid(&old, &status));
+    assert!(still_valid(&saved("0.10.0", vec![Download { file: signed::ED25519_SIG.into(), ..Default::default() }]), &status));
+    assert!(still_valid(&saved("0.9.3", Vec::new()), &status), "unsigned releases need nothing more");
+    assert!(!still_valid(&saved("0.9.3", Vec::new()), &Status { installed: None, blocked: None }), "for another copy");
+}

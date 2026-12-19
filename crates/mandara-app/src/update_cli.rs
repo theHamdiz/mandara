@@ -336,7 +336,7 @@ fn skwir_main(action: SkwirAction) -> Result<()> {
             if !update.available {
                 println!("skwir {} is up to date", update.release.version);
             } else if dry_run {
-                println!("would download {} ({}) and install it in {}", update.release.archive.file, su::human_size(update.download_size()), layout.dir.display());
+                println!("would download {} ({}) and install it in {}", update.download().file, su::human_size(update.download_size()), layout.dir.display());
             } else {
                 let report = skwir::apply(&update, &layout, &print_progress).map_err(anyhow::Error::msg)?;
                 println!("skwir {}: {}", report.version, describe(&report));

@@ -2252,6 +2252,20 @@ fn a_skwir_on_path_is_used_and_other_platforms_get_none() {
 }
 
 #[test]
+fn mandaras_own_skwir_on_path_is_still_updated() {
+    // Mandara links its copy as `~/.local/bin/skwir`: found on PATH, it is
+    // updated, not taken for a skwir installed some other way.
+    let f = Fixture::new();
+    let dir = f.home().join(".local/share/mandara/apps/skwir");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(files::SKWIR_SOURCE_FILE), "skwir-org/skwir\nv1.0.0\n").unwrap();
+    let mut host = FakeHost::with(&["pacman", "sudo", "skwir"]);
+    run(&mut host, &FakeProbe::default(), f.facts(Family::Arch), InstallArgs { yes: true, no_deps: true, ..Default::default() }).unwrap();
+    assert!(host.ran().contains(&skwir_apply(&f)), "{:?}", host.ran());
+    assert!(!host.text().contains("Using the skwir already installed"), "{}", host.text());
+}
+
+#[test]
 fn the_setup_screen_can_leave_skwir_out() {
     let f = Fixture::new();
     let mut host = FakeHost::with(&["pacman", "sudo"]);

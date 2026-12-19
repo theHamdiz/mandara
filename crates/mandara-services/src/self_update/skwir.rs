@@ -365,13 +365,19 @@ pub struct SkwirUpdate {
 }
 
 impl SkwirUpdate {
-    /// What installing it downloads: the patch set from the installed
-    /// version when the release has one, else the smallest tarball.
-    pub fn download_size(&self) -> u64 {
+    /// What installing it most likely downloads: the patch set from the
+    /// installed version when the release has one, else the smallest
+    /// tarball (the `.tar.zst`, else the `.tar.gz`).
+    pub fn download(&self) -> &Download {
         let version = &self.release.version;
         let patch = self.installed.as_deref().and_then(|from| self.release.asset(&format!("{NAME}-{from}-to-{version}-{PLATFORM}{SET_SUFFIX}")));
         let zst = self.release.asset(&format!("{NAME}-{version}-{PLATFORM}{ZST_SUFFIX}"));
-        patch.or(zst).map_or(self.release.archive.size, |d| d.size)
+        patch.or(zst).unwrap_or(&self.release.archive)
+    }
+
+    /// The size of [`SkwirUpdate::download`].
+    pub fn download_size(&self) -> u64 {
+        self.download().size
     }
 }
 
@@ -393,7 +399,14 @@ pub fn cached(status: &Status) -> Option<SkwirUpdate> {
         return None;
     }
     let u: SkwirUpdate = serde_json::from_slice(&fs::read(cache_path()).ok()?).ok()?;
-    (u.installed == status.installed).then_some(u)
+    still_valid(&u, status).then_some(u)
+}
+
+/// Whether the saved answer `u` still holds: for the installed copy, and
+/// not saved by a Mandara that kept no other asset of a signed release
+/// (its signatures unknown, it would read as unsigned).
+fn still_valid(u: &SkwirUpdate, status: &Status) -> bool {
+    u.installed == status.installed && !(u.release.assets.is_empty() && signed::must_be_signed(&u.release.version))
 }
 
 /// Checks for skwir's newest release, unless Mandara leaves skwir alone
