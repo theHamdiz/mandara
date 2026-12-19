@@ -1352,6 +1352,7 @@ pub fn register(r: &mut PluginRegistry) {
             let id = a.str(0)?.to_string();
             let wallpaper_colors = a.get(1) == Some("wallpaper-colors");
             let cfg = config(cx).read(cx).snapshot();
+            let kept = keep_look_changes(&cfg)?;
             let opts = mandara_config::looks::LookOptions { wallpaper_colors };
             let next = match mandara_config::looks::find(&id) {
                 Some(look) => look.apply(&cfg, opts),
@@ -1361,7 +1362,7 @@ pub fn register(r: &mut PluginRegistry) {
                 mandara_config::profiles::save(&before).map_err(|e| format!("saving your setup: {e:#}"))?;
             }
             update_config(cx, move |c| *c = next);
-            Ok(json!({ "applied": id, "restore_profile": mandara_config::looks::BEFORE_PROFILE }))
+            Ok(json!({ "applied": id, "restore_profile": mandara_config::looks::BEFORE_PROFILE, "kept_as": kept }))
         })
         .arg(ArgSpec::required("look", ArgKind::String, mandara_i18n::tk("look id (see look list)")))
         .arg(ArgSpec::optional("colors", ArgKind::Enum, mandara_i18n::tk("palette source")).choices(&["own", "wallpaper-colors"]))
@@ -1534,10 +1535,11 @@ pub fn register(r: &mut PluginRegistry) {
                 let before = mandara_config::profiles::find(mandara_config::looks::BEFORE_PROFILE)
                     .ok_or("no saved setup to restore")?;
                 let cfg = config(cx).read(cx).snapshot();
+                let kept = keep_look_changes(&cfg)?;
                 let next =
                     mandara_config::looks::restore(&cfg, &before).map_err(|e| format!("{e:#}"))?;
                 update_config(cx, move |c| *c = next);
-                Ok(json!({ "restored": true }))
+                Ok(json!({ "restored": true, "kept_as": kept }))
             },
         ),
     );
@@ -2245,4 +2247,13 @@ mod model_job_tests {
             "fc error"
         );
     }
+}
+
+/// What you changed while the active Look was on, kept as a Look of your
+/// own before a switch or a restore replaces it (its id), as Studio does.
+fn keep_look_changes(cfg: &mandara_config::ShellConfig) -> Result<Option<String>, String> {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    mandara_config::user_looks::keep_changes(cfg, false, &today)
+        .map(|look| look.map(|l| l.id))
+        .map_err(|e| format!("keeping your changes as a look of your own: {e:#}"))
 }

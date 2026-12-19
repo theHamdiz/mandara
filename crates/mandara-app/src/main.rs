@@ -522,6 +522,10 @@ fn run_shell() -> Result<()> {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
         return Err(supervisor::NotTheInstance::NoWaylandSession.into());
     }
+    // A session's soft open-file limit (often 1024 or 2048) is far under
+    // the hard one; at it, the kernel drops descriptors a Wayland message
+    // carries and the display connection ends (`fd_limit`).
+    let files = mandara_services::fd_limit::raise();
     // Creating the GPUI platform reads every font, one at a time, which is
     // slow right after boot. Readers that start here, detached and before
     // `application()` caps the CPUs, bring the files into the page cache
@@ -540,6 +544,8 @@ fn run_shell() -> Result<()> {
     // setup check or Studio may have opened the file (and kept its copy) first.
     let repaired = store.repaired().filter(|repaired| !repaired.announced()).cloned();
     alloc::start_upkeep();
+    tracing::info!("open-file limit: {:?} → {:?}", files.from, files.to);
+    mandara_services::fd_limit::watch();
     // A new Studio icon reaches installs the updater only swapped the binary of.
     let _ = std::thread::Builder::new().name("mandara-icon".into()).spawn(|| {
         let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return;

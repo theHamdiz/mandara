@@ -5675,7 +5675,7 @@ One
 One app's screen time over the last seven days
 One button per app
 One centered island that morphs
-One click sets the bar, its own desktop widgets, colors, fonts and roundness together; your own widgets and bar items stay. Change anything and it is kept as a look of your own. Your setup is saved first, so you can always go back. Looks never change your wallpaper.
+One click swaps the desktop's clocks, monitors and cards for its own and sets the bar, colors, fonts and roundness together; your bar items and other widgets stay. Change anything and it is kept as a look of your own. Your setup is saved first, so you can always go back. Looks never change your wallpaper.
 One continuous track with a short grip inside the end of the fill
 One dot
 One entry per app

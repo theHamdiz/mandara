@@ -43,6 +43,7 @@ pub mod desktop_notify;
 pub mod drives;
 pub mod editor;
 pub mod equalizer;
+pub mod fd_limit;
 pub mod feeds;
 pub mod file_chooser;
 mod file_claim;

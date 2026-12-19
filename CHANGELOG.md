@@ -7,10 +7,20 @@ About → What's new shows it too.
 ## Unreleased
 
 The website gets a new film with a proper player, and Mandara's website
-and README now point to skwir, its Files app.
+and README now point to skwir, its Files app. Picking a Look now clears
+the desktop first, so its widgets no longer cover or double yours, and the
+shell no longer stops when it runs short of open files.
 
 ### Improved
 
+- **A Look starts from a clean desktop.** Picking a Look takes away the
+  clocks, dates, monitors, progress, visualizers, decorations and media
+  and calendar cards that were there and then puts its own, so its widgets
+  no longer land on top of yours or next to copies of them. Notes, to-dos,
+  photos, weather and plugin cards stay where they are. Your setup from
+  before your first Look comes back with *Restore my look*, and what you
+  changed while a Look was on is saved as a Look of your own before the
+  next one goes on, from Studio or from `mandara msg look apply`.
 - **A new film on the website.** The homepage now plays *Presenting
   Mandara*, a 2:47 tour with its own soundtrack: the eleven compositors,
   Looks, themes, all twenty bar presets, the wallpaper picker and its ten
@@ -22,6 +32,17 @@ and README now point to skwir, its Files app.
   introduces skwir, Mandara's Files app, with a link to
   [skwir.org](https://skwir.org/), and the README links skwir's repository
   where it first mentions it.
+
+### Fixed
+
+- **The shell no longer stops when it runs short of open files.** It
+  could restart while you browsed Studio's themes: its open-file limit was
+  the session's small default, and at that limit a message from the
+  compositor arrived without the file it carries, which ended the shell's
+  connection to the display. The shell now uses the system's full limit,
+  the apps, terminals and links you open from it keep the usual one, and
+  the journal names the kinds of files that pile up if the count ever
+  climbs high.
 
 ## 0.59.0 — 2026-12-19
 

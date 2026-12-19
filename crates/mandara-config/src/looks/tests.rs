@@ -418,14 +418,25 @@ fn shown_items(c: &ShellConfig) -> Vec<String> {
         .collect()
 }
 
-fn assert_kept(c: &ShellConfig, mine: &ShellConfig, what: &str) {
-    for w in &mine.desktop.widgets.items {
-        assert!(
-            c.desktop.widgets.items.iter().any(|x| x == w),
-            "{what}: your widget {} (id, place, settings) is kept",
-            w.id
-        );
-    }
+/// Of the kinds a look carries, the look's widgets alone are on the
+/// desktop, in its order: none of what was there before stays, and none of
+/// them twice. (Kinds it can't carry, such as weather, are left alone.)
+fn assert_only_its_widgets(c: &ShellConfig, look: &LookDef, what: &str) {
+    let prints = |w: &[DesktopWidget]| w.iter().map(widget_print).collect::<Vec<_>>();
+    let carried: Vec<DesktopWidget> = c.desktop.widgets.items.iter().filter(|w| crate::user_looks::portable_kind(&w.kind)).cloned().collect();
+    assert_eq!(
+        prints(&carried),
+        prints(&look.widgets()),
+        "{what}: the desktop holds only {}'s widgets",
+        look.id
+    );
+    let mut ids: Vec<&str> = c.desktop.widgets.items.iter().map(|w| w.id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), c.desktop.widgets.items.len(), "{what}: ids are unique");
+}
+
+fn assert_kept(c: &ShellConfig, _mine: &ShellConfig, what: &str) {
     for id in ["my-wasm-widget", "net-speed"] {
         assert!(
             shown_items(c).iter().any(|x| x == id),
@@ -448,34 +459,24 @@ fn assert_kept(c: &ShellConfig, mine: &ShellConfig, what: &str) {
 }
 
 #[test]
-fn every_look_and_bar_preset_keeps_your_widgets_items_and_plugins() {
+fn every_look_clears_the_desktop_and_keeps_your_items_and_plugins() {
     let mine = yours();
     for look in &LOOKS {
         let c = look.apply(&mine, LookOptions::default());
         assert_kept(&c, &mine, look.id);
-        // Its own widgets came in too.
-        assert_eq!(
-            c.desktop.widgets.items.len(),
-            mine.desktop.widgets.items.len() + look.widgets().len(),
-            "{}",
-            look.id
-        );
+        // Your widgets went: the look's own are the only ones there.
+        assert_only_its_widgets(&c, look, look.id);
         // Its style, when it carries one, is the bar's.
         assert_eq!(c.bar().style, look.bar.style(), "{}", look.id);
         for id in look.plugins() {
             assert!(on(&c, id), "{}: {id} on", look.id);
         }
-        // From every look to every other one: still yours, nothing piles up.
+        // From every look to every other one (itself too): only the next
+        // look's widgets, nothing piles up or covers another.
         for next in &LOOKS {
             let d = next.apply(&c, LookOptions::default());
             assert_kept(&d, &mine, next.id);
-            assert_eq!(
-                d.desktop.widgets.items.len(),
-                mine.desktop.widgets.items.len() + next.widgets().len(),
-                "{} → {}",
-                look.id,
-                next.id
-            );
+            assert_only_its_widgets(&d, next, &format!("{} → {}", look.id, next.id));
         }
     }
     for style in crate::bar_styles::BarStyle::ALL {
@@ -515,41 +516,46 @@ fn switching_back_and_forth_is_stable() {
 }
 
 #[test]
-fn a_look_widget_you_moved_becomes_yours() {
-    let c = find("corniche-dusk")
+fn the_next_look_clears_widgets_you_added_or_moved() {
+    let mut c = find("corniche-dusk")
         .unwrap()
         .apply(&ShellConfig::default(), LookOptions::default());
-    let mut moved = c.clone();
-    moved.desktop.widgets.items[0].place.x = 0.3;
-    let id = moved.desktop.widgets.items[0].id.clone();
-    let next = find("pharos-ink")
-        .unwrap()
-        .apply(&moved, LookOptions::default());
-    assert!(
-        next.desktop
-            .widgets
-            .items
-            .iter()
-            .any(|w| w.id == id && w.place.x == 0.3),
-        "kept where you put it"
-    );
-    let untouched = find("pharos-ink")
-        .unwrap()
-        .apply(&c, LookOptions::default());
-    assert!(
-        !untouched
-            .desktop
-            .widgets
-            .items
-            .iter()
-            .any(|w| w.place == c.desktop.widgets.items[0].place
-                && w.kind == c.desktop.widgets.items[0].kind),
-        "an untouched look widget goes with its look"
-    );
+    c.desktop.widgets.items[0].place.x = 0.3;
+    c.desktop.widgets.add(DesktopWidget {
+        kind: WidgetKind::Clock(ClockWidget {
+            face: ClockFace::Binary,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let pharos = find("pharos-ink").unwrap();
+    let next = pharos.apply(&c, LookOptions::default());
+    assert_only_its_widgets(&next, pharos, "corniche-dusk → pharos-ink");
 }
 
-/// A config from before looks kept your widgets: the active look's widgets
-/// are recognised by kind and place, yours stay.
+/// A look takes away only the kinds a look file holds: a note (and its
+/// place) stays through the next look and through *Restore my look*.
+#[test]
+fn a_look_leaves_widgets_it_cannot_carry() {
+    let mine = yours();
+    let before = before_snapshot(&mine, "2026-12-19 12:00").unwrap();
+    let mut c = find("corniche-dusk").unwrap().apply(&mine, LookOptions::default());
+    let note = c.desktop.widgets.add(DesktopWidget {
+        kind: WidgetKind::Note(Default::default()),
+        ..Default::default()
+    }).unwrap();
+    let pharos = find("pharos-ink").unwrap();
+    let next = pharos.apply(&c, LookOptions::default());
+    let carried: Vec<_> = next.desktop.widgets.items.iter().filter(|w| crate::user_looks::portable_kind(&w.kind)).map(widget_print).collect();
+    let its: Vec<_> = pharos.widgets().iter().map(widget_print).collect();
+    assert_eq!(carried, its, "of the kinds a look carries, only its own");
+    assert!(next.desktop.widgets.items.iter().any(|w| w.id == note), "the note stays");
+    let back = restore(&next, &before).unwrap();
+    assert!(back.desktop.widgets.items.iter().any(|w| w.id == note), "and comes back with Restore");
+}
+
+/// A config from before looks recorded their widgets: its widgets are
+/// cleared like any other.
 #[test]
 fn an_older_look_config_is_read_safely() {
     let night = find("night-frame").unwrap();
@@ -568,19 +574,11 @@ fn an_older_look_config_is_read_safely() {
     old.desktop.widgets.items = items;
     let wave = find("anfushi-wave").unwrap();
     let next = wave.apply(&old, LookOptions::default());
-    assert!(
-        next.desktop.widgets.items.iter().any(|w| w.id == "clock-9"),
-        "yours stays"
-    );
-    assert_eq!(
-        next.desktop.widgets.items.len(),
-        1 + wave.widgets().len(),
-        "the old look's own went"
-    );
+    assert_only_its_widgets(&next, wave, "an older config");
 }
 
 #[test]
-fn restoring_keeps_what_you_added_during_a_look() {
+fn restoring_brings_back_your_widgets_and_keeps_items_you_added() {
     let mine = yours();
     let before = before_snapshot(&mine, "2026-11-11 12:00").unwrap();
     let mut on_look = find("cupertino")
@@ -595,9 +593,8 @@ fn restoring_keeps_what_you_added_during_a_look() {
     let back = restore(&on_look, &before).unwrap();
     assert_kept(&back, &mine, "restore");
     assert_eq!(
-        back.desktop.widgets.items.len(),
-        mine.desktop.widgets.items.len() + 1,
-        "the widget you added is kept"
+        back.desktop.widgets, mine.desktop.widgets,
+        "the desktop from before the first look, exactly"
     );
     assert!(shown_items(&back).iter().any(|i| i == "color-picker"));
     assert_eq!(
