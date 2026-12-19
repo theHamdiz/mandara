@@ -476,14 +476,15 @@ The **Equalizer** plugin (opt-in) shapes everything you hear with ten bands
 effects app.
 
 - **Presets.** Flat, Bass boost, Vocal, Night (softer lows and highs for
-  late listening), Treble boost, Loudness and Laptop speakers are built in.
+  late listening), Treble boost, Loudness, Rock and Laptop speakers are built
+  in.
   Moving a band on one of them makes it *Custom*; save that as a preset of
   yours, then rename, delete, import or export it. An output can have its
   own preset (headphones and speakers rarely want the same curve), so
   switching outputs switches the curve.
 - **The panel.** On / off, the presets, the response curve of the curve you
   hear, ten upright band sliders and the preamp. *Automatic preamp* (on by
-  default) lowers the level by the largest boost, so a boost never clips;
+  default) lowers the level by the curve's highest point, so a boost never clips;
   switch it off to set the preamp yourself. Right-click the bar icon to
   turn the equalizer on or off.
 - **Studio → Audio & Media → Equalizer** holds the same switches, the

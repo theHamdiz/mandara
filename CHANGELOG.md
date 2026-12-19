@@ -8,8 +8,17 @@ About → What's new shows it too.
 
 skwir, the Files app, now installs only when it's genuinely signed,
 updates by downloading just what changed, opens and saves files for your
-other apps, and runs from a terminal; and apps that follow Mandara's
-colours now match its selection colour too.
+other apps, and runs from a terminal; apps that follow Mandara's colours
+now match its selection colour too; and the equalizer gains a Rock preset,
+with an automatic preamp that keeps loud curves from clipping.
+
+### New
+
+- **A Rock preset for the equalizer.** Punchy lows and bright highs with
+  slightly lower mids, next to the other built-in presets. A preset of your
+  own already called Rock is kept as "Rock 2" (the first free name), and
+  the outputs that used it follow; commands and skills that name Rock now
+  pick the built-in, so point them at the new name to keep yours.
 
 ### Improved
 
@@ -25,6 +34,14 @@ colours now match its selection colour too.
 - **Apps follow your selection colour.** The desktop colours Mandara shares
   with apps such as skwir now include `selection` and `selection_text`, so
   selected files and text match your theme.
+
+### Fixed
+
+- **The automatic preamp covers neighbouring boosts.** Raising two bands
+  next to each other lifts the curve between them above either band, so
+  the automatic preamp could leave the sound clipping. It now lowers the
+  volume by the curve's real peak, at whichever sample rate your sound
+  runs.
 
 ## 0.57.0 — 2026-12-18
 
