@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Improved
+
+- **A new film on the website.** The homepage now plays *Presenting
+  Mandara*, a 2:47 tour with its own soundtrack: the eleven compositors,
+  Looks, themes, all twenty bar presets, the wallpaper picker and its ten
+  GPU transitions, the launcher and its looks, the desktop menu, the
+  sidebar, media, plugins and Studio. Press *Sound on* to hear it.
+
 ## 0.59.0 — 2026-12-19
 
 skwir, the Files app, now installs only when it's genuinely signed,
