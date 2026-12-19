@@ -6,6 +6,12 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Under the hood
+
+- **Newer libraries with security fixes.** The engine that runs third-party
+  plugins and two other libraries move to versions without known
+  vulnerabilities, and Mandara's lockfiles are now checked every week.
+
 ## 0.59.1 — 2026-12-19
 
 The website gets a new film with a proper player, and Mandara's website
