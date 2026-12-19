@@ -13,7 +13,9 @@ curves from clipping.
 
 - **A Rock preset for the equalizer.** Punchy lows and bright highs with
   slightly lower mids, next to the other built-in presets. A preset of your
-  own already called Rock is kept as "Rock 2".
+  own already called Rock is kept as "Rock 2" (the first free name), and
+  the outputs that used it follow; commands and skills that name Rock now
+  pick the built-in, so point them at the new name to keep yours.
 
 ### Fixed
 

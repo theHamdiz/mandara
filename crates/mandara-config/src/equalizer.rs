@@ -106,9 +106,15 @@ pub fn clamp_db(v: f32, (lo, hi): (f32, f32)) -> f32 {
 
 /// How many points of the curve [`auto_preamp`] looks at (about 25 an octave).
 const PEAK_POINTS: usize = 256;
-/// How many points [`auto_preamp`] looks at between the neighbours of the
-/// highest one: the true peak can fall between two samples.
+/// How many points [`auto_preamp`] looks at between the neighbours of each
+/// local maximum: the true peak can fall between two samples.
 const PEAK_REFINE_POINTS: usize = 64;
+
+/// How far below the highest sample a local maximum can sit and still hide
+/// the true peak: far more than the curve can rise between two of the
+/// [`PEAK_POINTS`] samples (checked by a test), so lower maxima are skipped
+/// without missing a peak.
+const PEAK_REFINE_WINDOW_DB: f32 = 0.5;
 
 /// How far above a whole step [`auto_preamp`] still takes a peak for that
 /// step: float error in the response, not a boost.
@@ -148,21 +154,27 @@ pub fn auto_preamp(gains: &Gains) -> f32 {
 
 /// The highest point of the curve of `gains` run at `rate`: at the
 /// [`PEAK_POINTS`] frequencies `hz` over the audible range, then
-/// [`PEAK_REFINE_POINTS`] between the neighbours of the highest one, where
-/// the true peak can fall (no allocation).
+/// [`PEAK_REFINE_POINTS`] between the neighbours of every local maximum
+/// within [`PEAK_REFINE_WINDOW_DB`] of the highest, where the true peak can
+/// fall. Two close peaks can swap places between
+/// samples, so the highest sample alone can point at the wrong one (no
+/// allocation).
 fn peak_at(gains: &Gains, hz: &[f32; PEAK_POINTS], rate: f32) -> f32 {
     let bands = response::filters_at(gains, rate);
     let at = |hz: f32| response::total_db(&bands, hz, rate);
-    let (mut top, mut peak) = (0, f32::MIN);
-    for (n, &f) in hz.iter().enumerate() {
-        let db = at(f);
-        if db > peak {
-            (top, peak) = (n, db);
+    let db: [f32; PEAK_POINTS] = std::array::from_fn(|n| at(hz[n]));
+    let coarse = db.iter().copied().fold(f32::MIN, f32::max);
+    let mut peak = coarse;
+    for n in 0..PEAK_POINTS {
+        let (before, after) = (db[n.saturating_sub(1)], db[(n + 1).min(PEAK_POINTS - 1)]);
+        if db[n] < before || db[n] < after || db[n] < coarse - PEAK_REFINE_WINDOW_DB {
+            continue;
         }
+        let (lo, hi) = (hz[n.saturating_sub(1)], hz[(n + 1).min(PEAK_POINTS - 1)]);
+        let step = (hi / lo).powf(1.0 / PEAK_REFINE_POINTS as f32);
+        peak = std::iter::successors(Some(lo), |f| Some(f * step)).take(PEAK_REFINE_POINTS + 1).map(at).fold(peak, f32::max);
     }
-    let (lo, hi) = (hz[top.saturating_sub(1)], hz[(top + 1).min(PEAK_POINTS - 1)]);
-    let step = (hi / lo).powf(1.0 / PEAK_REFINE_POINTS as f32);
-    std::iter::successors(Some(lo), |f| Some(f * step)).take(PEAK_REFINE_POINTS + 1).map(at).fold(peak, f32::max)
+    peak
 }
 
 /// The preamp in effect for `curve`: [`auto_preamp`] when `auto`, else
@@ -922,6 +934,8 @@ mod tests {
             [2.0; BAND_COUNT],
             // Above 0 dB at 32 kHz only, near 3.9 kHz.
             [6.0, -6.0, -11.8, -11.1, 11.5, -0.9, 8.8, 11.5, -6.0, -6.0],
+            // Two close peaks: the highest sample sits near 242 Hz, the true peak near 128 Hz.
+            [0.0, 0.0, 12.0, 12.0, 0.0, 0.0, 0.0, 0.0, -12.0, 0.0],
         ];
         // The rates in between are covered too.
         for rate in PEAK_RATES_HZ.into_iter().chain([176_400.0]) {
@@ -932,6 +946,25 @@ mod tests {
                 assert!(peak <= PEAK_EPSILON_DB, "{gains:?} at {rate} Hz: {peak}");
             }
         }
+    }
+
+    #[test]
+    fn the_curve_rises_far_less_between_two_samples_than_the_refine_window() {
+        let hz: [f32; PEAK_POINTS] = std::array::from_fn(|n| response::frequency(n, PEAK_POINTS));
+        let extremes = [[GAIN_RANGE_DB.1; BAND_COUNT], [GAIN_RANGE_DB.0; BAND_COUNT], std::array::from_fn(|b| if b % 2 == 0 { GAIN_RANGE_DB.1 } else { GAIN_RANGE_DB.0 })];
+        let mut worst = 0.0_f32;
+        for rate in PEAK_RATES_HZ {
+            for gains in BUILTINS.iter().map(|b| b.gains).chain(extremes) {
+                let bands = response::filters_at(&gains, rate);
+                for pair in hz.windows(2) {
+                    let ends = response::total_db(&bands, pair[0], rate).max(response::total_db(&bands, pair[1], rate));
+                    let step = (pair[1] / pair[0]).powf(1.0 / PEAK_REFINE_POINTS as f32);
+                    let inside = std::iter::successors(Some(pair[0]), |f| Some(f * step)).take(PEAK_REFINE_POINTS).map(|f| response::total_db(&bands, f, rate)).fold(f32::MIN, f32::max);
+                    worst = worst.max(inside - ends);
+                }
+            }
+        }
+        assert!(worst * 4.0 < PEAK_REFINE_WINDOW_DB, "the curve rose {worst} dB between two samples");
     }
 
     #[test]
