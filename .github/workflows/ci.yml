@@ -100,6 +100,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: ./.github/actions/pull-image
+        with:
+          image: public.ecr.aws/docker/library/rust:1-alpine
+
       # The release builds musl tarballs the same way (see release.yml).
       - name: Build in Alpine
         run: |
@@ -253,6 +257,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/pull-image
+        with:
+          image: public.ecr.aws/docker/library/archlinux:latest
       - name: Checker tests in Arch
         run: |
           docker run --rm -v "$PWD:/src" -w /src public.ecr.aws/docker/library/archlinux:latest sh -euc '

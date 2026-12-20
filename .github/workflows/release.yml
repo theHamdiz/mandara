@@ -333,6 +333,10 @@ jobs:
 
       - uses: ./.github/actions/lto-swap
 
+      - uses: ./.github/actions/pull-image
+        with:
+          image: public.ecr.aws/docker/library/rust:1-alpine
+
       # Built inside Alpine so it links musl and Alpine's libraries;
       # dynamically linked (no crt-static) because the Vulkan loader and
       # the Wayland libraries are loaded at run time.
@@ -700,6 +704,9 @@ jobs:
       # recipe gets the version and the tag's checksum. Their .SRCINFO comes
       # from makepkg itself. Committed as "chore(release)", which doesn't
       # start another release.
+      - uses: ./.github/actions/pull-image
+        with:
+          image: public.ecr.aws/docker/library/archlinux:base
       - name: AUR recipes
         run: |
           v="${{ needs.version.outputs.version }}"
@@ -719,7 +726,7 @@ jobs:
           sed -i -E -e "s/^pkgver=.*/pkgver=$v/" -e "s/^pkgrel=.*/pkgrel=1/" \
               -e "s/^sha256sums=.*/sha256sums=('$src')/" \
               packaging/aur/mandara-shell/PKGBUILD
-          docker run --rm -v "$PWD/packaging/aur:/aur" -e HOST_UID="$(id -u)" archlinux:base sh -euc '
+          docker run --rm -v "$PWD/packaging/aur:/aur" -e HOST_UID="$(id -u)" public.ecr.aws/docker/library/archlinux:base sh -euc '
             useradd -m -u "$HOST_UID" builder
             for d in mandara-shell-bin mandara-shell mandara-shell-git; do
               su builder -s /bin/sh -c "cd /aur/$d && makepkg --printsrcinfo > .SRCINFO"
