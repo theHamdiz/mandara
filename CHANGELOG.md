@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.60.0 — 2026-12-20
+
 The Updates widget now also looks after the tools you installed with
 `cargo install`. Window mode in the screenshot tool only offers the
 windows you can see, so hovering one window no longer lights up the whole
