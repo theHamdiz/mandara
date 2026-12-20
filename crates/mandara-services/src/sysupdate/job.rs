@@ -25,7 +25,7 @@ use super::askpass;
 use super::aur::{self, AurHelper};
 use super::helper::{self, CancelSignal, Runner};
 use super::nixos::{self, InputChange, NixAction, Setup};
-use super::parse::Tracker;
+use super::parse::{CARGO_DONE_MAX, Tracker};
 use super::plan::{self, BackendId, Step, StepKind};
 use super::protocol::{self, Mark, Outcome};
 use super::{Failure, FailureKind, Phase};
@@ -834,23 +834,16 @@ impl Worker<'_> {
             if self.job.user_cancel.requested() {
                 return Err(JobOutcome::Cancelled);
             }
-            let mut args = vec!["install".to_string(), target.name.clone()];
-            if target.options.all_features {
-                args.push("--all-features".into());
+            let step = plan::Step::owned(StepKind::Cargo, "cargo", cargo_install_args(target, "--bin"));
+            let result = self.user_step(launcher, &step);
+            if result.is_err() && !target.options.bins.is_empty() {
+                // Cargo records example names in `bins` too; a name that is
+                // not a binary may be an example.
+                let step = plan::Step::owned(StepKind::Cargo, "cargo", cargo_install_args(target, "--example"));
+                self.user_step(launcher, &step)?;
+            } else {
+                result?;
             }
-            if target.options.no_default_features {
-                args.push("--no-default-features".into());
-            }
-            for feature in &target.options.features {
-                args.push("--features".into());
-                args.push(feature.clone());
-            }
-            for bin in &target.options.bins {
-                args.push("--bin".into());
-                args.push(bin.clone());
-            }
-            let step = plan::Step::owned(StepKind::Cargo, "cargo", args);
-            self.user_step(launcher, &step)?;
         }
         Ok(())
     }
@@ -1227,9 +1220,54 @@ pub fn cargo_line(line: &str, t: &mut Tracker) {
         .strip_prefix("Installed package ")
         .or_else(|| l.strip_prefix("Replaced package "));
     if let Some(item) = completed {
-        t.changed += 1;
-        t.set_current(item.trim());
+        let item = item.trim();
+        let fresh = match cargo_package_name(item) {
+            Some(name) if t.cargo_done.len() < CARGO_DONE_MAX => t.cargo_done.insert(name.to_string()),
+            _ => true,
+        };
+        if fresh {
+            t.changed += 1;
+        }
+        t.set_current(item);
     }
+}
+
+/// `cargo install` arguments for one target: always the registry that was
+/// checked, and the recorded build selections; `mode` selects the recorded
+/// names as binaries or as examples.
+fn cargo_install_args(target: &CargoTarget, mode: &str) -> Vec<String> {
+    let mut args = vec!["install".to_string(), target.name.clone(), "--registry".into(), "crates-io".into()];
+    if target.options.all_features {
+        args.push("--all-features".into());
+    }
+    if target.options.no_default_features {
+        args.push("--no-default-features".into());
+    }
+    for feature in &target.options.features {
+        args.push("--features".into());
+        args.push(feature.clone());
+    }
+    if let Some(target_triple) = &target.options.target {
+        args.push("--target".into());
+        args.push(target_triple.clone());
+    }
+    if let Some(profile) = &target.options.profile {
+        args.push("--profile".into());
+        args.push(profile.clone());
+    }
+    for name in &target.options.bins {
+        args.push(mode.into());
+        args.push(name.clone());
+    }
+    args
+}
+
+/// The identity of a completed cargo install: the crate in the last backtick
+/// pair, so both "Installed package" and "Replaced package" map to one name.
+fn cargo_package_name(line: &str) -> Option<&str> {
+    let end = line.rfind('`')?;
+    let start = line[..end].rfind('`')?;
+    line[start + 1..end].split_whitespace().next()
 }
 
 /// The number of user steps a cargo update runs: one for the bulk tool when

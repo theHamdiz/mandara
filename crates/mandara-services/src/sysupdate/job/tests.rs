@@ -323,7 +323,9 @@ fn cargo_lines() {
         cargo_line(l, &mut t);
     }
     assert_eq!(t.changed, 2, "announcements and compiler chatter are not completions");
-    assert_eq!(t.current, "`cargo-edit v0.13.10` with `cargo-edit v0.13.11`");
+    cargo_line("Installed package `bacon v3.27.0`", &mut t);
+    assert_eq!(t.changed, 2, "one resulting package is counted once");
+    assert_eq!(t.current, "`bacon v3.27.0`");
 }
 
 #[test]

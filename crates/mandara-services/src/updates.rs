@@ -77,9 +77,11 @@ const CARGO_MAX_INSTALLS: usize = 500;
 /// Index requests in flight at once: keeps crates.io polite and the check
 /// inside its timeout on a long install list.
 const CARGO_CONCURRENCY: usize = 8;
-/// The two index URLs cargo writes for crates.io in `.crates2.json`;
-/// other registries have no version on crates.io to compare with.
-const CRATES_IO_REGISTRIES: [&str; 2] = [
+/// The index URLs cargo writes for crates.io in `.crates2.json`; sparse
+/// records keep their `sparse+` prefix, git records use the canonical index.
+/// Other registries have no crates.io version to compare with.
+const CRATES_IO_REGISTRIES: [&str; 3] = [
+    "sparse+https://index.crates.io/",
     "registry+sparse+https://index.crates.io/",
     "registry+https://github.com/rust-lang/crates.io-index",
 ];
@@ -155,6 +157,10 @@ pub struct CargoOptions {
     pub no_default_features: bool,
     #[serde(default)]
     pub bins: Vec<String>,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub profile: Option<String>,
 }
 
 /// A crate installed from crates.io with the options it was installed with.
@@ -639,7 +645,7 @@ pub fn parse_crates2(text: &str) -> Result<Vec<InstalledCrate>, String> {
             &[("error", &e)],
         )
     })?;
-    let mut out: std::collections::BTreeMap<String, InstalledCrate> = std::collections::BTreeMap::new();
+    let mut out: Vec<InstalledCrate> = Vec::new();
     for (key, value) in file.installs.into_iter().take(CARGO_MAX_INSTALLS) {
         let Some((head, source)) = key.rsplit_once(" (") else {
             continue;
@@ -659,18 +665,22 @@ pub fn parse_crates2(text: &str) -> Result<Vec<InstalledCrate>, String> {
             version: version.to_string(),
             options: recorded_options(&value),
         };
-        match out.get(name) {
-            None => {
-                out.insert(name.to_string(), item);
+        let overlaps = |entry: &InstalledCrate| {
+            entry.name == name
+                && (entry.options.bins.is_empty()
+                    || item.options.bins.is_empty()
+                    || entry.options.bins.iter().any(|b| item.options.bins.contains(b)))
+        };
+        if let Some(old) = out.iter_mut().find(|entry| overlaps(entry)) {
+            if semver::Version::parse(&old.version).is_ok_and(|o| version > o) {
+                *old = item;
             }
-            Some(old) => {
-                if semver::Version::parse(&old.version).is_ok_and(|o| version > o) {
-                    out.insert(name.to_string(), item);
-                }
-            }
+        } else {
+            out.push(item);
         }
     }
-    Ok(out.into_values().collect())
+    out.sort_by(|a, b| (&a.name, &a.version).cmp(&(&b.name, &b.version)));
+    Ok(out)
 }
 
 /// The install options cargo records in a `.crates2.json` value.
@@ -683,11 +693,14 @@ fn recorded_options(value: &serde_json::Value) -> CargoOptions {
             .unwrap_or_default()
     };
     let flag = |key: &str| value.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let text = |key: &str| value.get(key).and_then(serde_json::Value::as_str).map(str::to_string);
     CargoOptions {
         features: strings("features"),
         all_features: flag("all_features"),
         no_default_features: flag("no_default_features"),
         bins: strings("bins"),
+        target: text("target"),
+        profile: text("profile"),
     }
 }
 
@@ -1303,7 +1316,7 @@ mod tests {
     /// A recorded `.crates2.json`: registry installs (kept), a git install
     /// and a path install (skipped — no registry version), and the same crate
     /// twice at two versions (the newest wins).
-    const CRATES2: &str = r#"{"installs":{"bacon 3.27.0 (registry+https://github.com/rust-lang/crates.io-index)":{"version_req":"=3.27.0","bins":["bacon"]},"cargo-edit 0.13.10 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["cargo-edit"]},"cargo-edit 0.13.11 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["cargo-edit"]},"some-git-tool 9.9.9 (git+https://github.com/example/tool)":{"bins":["x"]},"local-thing 0.1.0 (path+file:///home/user/local)":{"bins":["y"]}}}"#;
+    const CRATES2: &str = r#"{"installs":{"bacon 3.27.0 (registry+https://github.com/rust-lang/crates.io-index)":{"version_req":"=3.27.0","bins":["bacon"]},"cargo-edit 0.13.10 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["cargo-edit"]},"cargo-edit 0.13.11 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["cargo-edit"]},"old-tool 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["tool-a"]},"old-tool 2.0.0 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["tool-b"]},"some-git-tool 9.9.9 (git+https://github.com/example/tool)":{"bins":["x"]},"local-thing 0.1.0 (path+file:///home/user/local)":{"bins":["y"]}}}"#;
 
     #[test]
     fn parses_crates2_registry_installs_only() {
@@ -1311,7 +1324,9 @@ mod tests {
         assert_eq!(installed, vec![
             InstalledCrate { name: "bacon".into(), version: "3.27.0".into(), options: CargoOptions { bins: vec!["bacon".into()], ..CargoOptions::default() } },
             InstalledCrate { name: "cargo-edit".into(), version: "0.13.11".into(), options: CargoOptions { bins: vec!["cargo-edit".into()], ..CargoOptions::default() } },
-        ], "git and path installs are skipped, the newest duplicate wins");
+            InstalledCrate { name: "old-tool".into(), version: "1.0.0".into(), options: CargoOptions { bins: vec!["tool-a".into()], ..CargoOptions::default() } },
+            InstalledCrate { name: "old-tool".into(), version: "2.0.0".into(), options: CargoOptions { bins: vec!["tool-b".into()], ..CargoOptions::default() } },
+        ], "git and path installs are skipped, the newest overlapping duplicate wins, distinct binaries stay");
     }
 
     #[test]
@@ -1325,7 +1340,7 @@ mod tests {
 
     #[test]
     fn parses_crates2_options_and_sparse_crates_io() {
-        let text = r#"{"installs":{"tool 1.0.0 (registry+sparse+https://index.crates.io/)":{"features":["a","b"],"all_features":true,"no_default_features":true,"bins":["tool","tool-helper"]}}}"#;
+        let text = r#"{"installs":{"tool 1.0.0 (sparse+https://index.crates.io/)":{"features":["a","b"],"all_features":true,"no_default_features":true,"bins":["tool","tool-helper"],"target":"x86_64-unknown-linux-musl","profile":"dev"}}}"#;
         assert_eq!(parse_crates2(text).unwrap(), vec![InstalledCrate {
             name: "tool".into(),
             version: "1.0.0".into(),
@@ -1334,6 +1349,8 @@ mod tests {
                 all_features: true,
                 no_default_features: true,
                 bins: vec!["tool".into(), "tool-helper".into()],
+                target: Some("x86_64-unknown-linux-musl".into()),
+                profile: Some("dev".into()),
             },
         }]);
     }

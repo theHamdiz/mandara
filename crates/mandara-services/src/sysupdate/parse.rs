@@ -5,11 +5,15 @@
 //! The parsers never allocate per line except to remember the current
 //! item's name (bounded) and the first package that calls for a restart.
 
+use std::collections::BTreeSet;
+
 use super::Phase;
 use super::plan::StepKind;
 
 /// Longest current-item label kept.
 pub(crate) const CURRENT_MAX: usize = 120;
+/// Distinct cargo completions remembered to count each package once.
+pub const CARGO_DONE_MAX: usize = 500;
 
 /// The running update's progress, as far as the output tells.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,6 +36,8 @@ pub struct Tracker {
     pub current: String,
     /// Packages the update changed (installed, upgraded, replaced).
     pub changed: u32,
+    /// Cargo completions already counted; cargo can report one install twice.
+    pub cargo_done: BTreeSet<String>,
     /// The package manager said there was nothing to do.
     pub nothing_to_do: bool,
     /// A transaction was planned in this step (xbps prints nothing at all
