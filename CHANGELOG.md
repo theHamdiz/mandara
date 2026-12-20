@@ -9,7 +9,14 @@ About → What's new shows it too.
 ## 0.59.3 — 2026-12-20
 
 The libraries Mandara is built on move to versions without known security
-problems.
+problems, and the Russian translation reads more naturally.
+
+### Fixed
+
+- **Russian translations.** Untranslated task-light labels,
+  machine-translated phrases and inconsistent terms around Looks, Studio
+  and the login screen are corrected across the shell and the login
+  screen.
 
 ### Under the hood
 
