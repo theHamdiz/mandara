@@ -6,6 +6,14 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.61.0 — 2026-12-20
+
+The changes in this release, taken from its commit history.
+
+### Changes
+
+- Show a file in its folder with Ctrl+Enter.
+
 ## 0.60.0 — 2026-12-20
 
 The Updates widget now also looks after the tools you installed with
