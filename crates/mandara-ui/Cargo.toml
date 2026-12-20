@@ -62,6 +62,8 @@ rav1e.workspace = true
 usvg = { version = "0.46", default-features = false }
 # examples/polkit_dialog.rs
 gpui_platform.workspace = true
+# tests/event_handler_views.rs parses the sources to find click handlers.
+syn = { version = "2", default-features = false, features = ["full", "parsing", "visit"] }
 
 [lints]
 workspace = true
