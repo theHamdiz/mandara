@@ -1,0 +1,16 @@
+# GitHub's language bar (Linguist). These attributes change only how GitHub
+# counts languages; builds, the installer and the website are untouched.
+
+# The website and the HTML sources of the README artwork are documentation.
+/index.html linguist-documentation
+/_includes/** linguist-documentation
+/assets/css/** linguist-documentation
+/assets/js/** linguist-documentation
+/assets/artwork/** linguist-documentation
+
+# Installer, distribution packaging and the Nix flake deliver the shell; they
+# are not part of it.
+/install.sh linguist-detectable=false
+/packaging/** linguist-detectable=false
+/flake.nix linguist-detectable=false
+/nix/** linguist-detectable=false
