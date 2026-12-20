@@ -35,6 +35,15 @@ pub(crate) fn capture(compositor: &dyn CompositorBackend, id: Option<u64>, point
     Ok(image.into_rgba8())
 }
 
+/// Captures the window the user picks with the pointer, or `None` when the
+/// pick is cancelled. Blocks: call it on a worker.
+pub(crate) fn capture_picked(compositor: &dyn CompositorBackend, pointer: bool) -> Result<Option<image::RgbaImage>, String> {
+    let Some(id) = compositor.pick_window().map_err(|e| format!("{e:#}"))? else {
+        return Ok(None);
+    };
+    capture(compositor, Some(id), pointer).map(Some)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -45,10 +54,11 @@ mod tests {
     use mandara_compositor::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel};
 
     /// Writes a 3×2 PNG where it is asked to, or fails.
-    struct Shooter { asked: Mutex<Option<(Option<u64>, bool, PathBuf)>>, fail: bool }
+    struct Shooter { asked: Mutex<Option<(Option<u64>, bool, PathBuf)>>, fail: bool, picked: Option<u64> }
     impl CompositorBackend for Shooter {
         fn kind(&self) -> CompositorKind { CompositorKind::Niri }
         fn captures_windows(&self) -> bool { true }
+        fn pick_window(&self) -> Result<Option<u64>> { Ok(self.picked) }
         fn capture_window(&self, id: Option<u64>, pointer: bool, path: &Path) -> Result<PathBuf> {
             *self.asked.lock().unwrap() = Some((id, pointer, path.to_path_buf()));
             if self.fail { anyhow::bail!("niri said no"); }
@@ -71,7 +81,7 @@ mod tests {
 
     #[test]
     fn the_compositors_capture_is_read_and_its_folder_removed() {
-        let shooter = Shooter { asked: Mutex::default(), fail: false };
+        let shooter = Shooter { asked: Mutex::default(), fail: false, picked: None };
         let image = capture(&shooter, Some(4), true).unwrap();
         assert_eq!((image.dimensions(), image.get_pixel(2, 1).0), ((3, 2), [1, 2, 3, 255]));
         let (id, pointer, path) = shooter.asked.lock().unwrap().take().unwrap();
@@ -82,9 +92,25 @@ mod tests {
 
     #[test]
     fn a_refused_capture_says_why_and_leaves_nothing() {
-        let shooter = Shooter { asked: Mutex::default(), fail: true };
+        let shooter = Shooter { asked: Mutex::default(), fail: true, picked: None };
         assert_eq!(capture(&shooter, None, false).unwrap_err(), "niri said no");
         let (_, _, path) = shooter.asked.lock().unwrap().take().unwrap();
         assert!(!path.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn a_picked_window_is_captured_by_id() {
+        let shooter = Shooter { asked: Mutex::default(), fail: false, picked: Some(4) };
+        let image = capture_picked(&shooter, true).unwrap().expect("the pick was made");
+        assert_eq!(image.dimensions(), (3, 2));
+        let (id, pointer, _) = shooter.asked.lock().unwrap().take().unwrap();
+        assert_eq!((id, pointer), (Some(4), true));
+    }
+
+    #[test]
+    fn a_cancelled_pick_captures_nothing() {
+        let shooter = Shooter { asked: Mutex::default(), fail: false, picked: None };
+        assert!(capture_picked(&shooter, true).unwrap().is_none());
+        assert!(shooter.asked.lock().unwrap().is_none(), "no capture was asked for");
     }
 }

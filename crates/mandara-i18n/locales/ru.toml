@@ -743,6 +743,7 @@
 "The session thread crashed" = "Сбой потока сеанса"
 "The shell isn't running" = "Оболочка не запущена"
 "The wallpaper Mandara is drawing" = "Обои, которые рисует Mandara"
+"The window pick is still active; the next click ends it" = "Выбор окна всё ещё активен; следующий щелчок завершит его."
 "Their button and mark turn coral" = "Их кнопка и метка становятся коралловыми"
 "Theme" = "Тема"
 "Theme crossfade" = "Плавная смена темы"

@@ -3089,6 +3089,7 @@
 "Networks shown" = "Jaringan yang ditampilkan"
 "The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then." = "Perubahan masih diselesaikan dengan hak administrator. Hasilnya muncul begitu diketahui; jangan mulai perubahan lain sebelum itu."
 "The change stopped before it finished, so how this machine boots isn't known: look at the Boot tab before trying again." = "Perubahan berhenti sebelum selesai, jadi cara mesin ini melakukan boot tidak diketahui: lihat tab Boot sebelum mencoba lagi."
+"The window pick is still active; the next click ends it" = "Pemilihan jendela masih aktif; klik berikutnya mengakhirinya."
 "This request is too large for {binary}" = "Permintaan ini terlalu besar untuk {binary}"
 "The conversion was cancelled" = "Konversi dibatalkan"
 "VPNs shown" = "VPN yang ditampilkan"

@@ -165,6 +165,7 @@
 "The conversion was cancelled" = "أُلغي التحويل"
 "The latest releases in plain words. Run mandara changelog to see every release in a terminal." = "أحدث الإصدارات بكلمات بسيطة. شغّل mandara changelog لترى كل إصدار في الطرفية."
 "The picture behind everything, and how it changes" = "الصورة خلف كل شيء، وكيف تتغيّر"
+"The window pick is still active; the next click ends it" = "اختيار النافذة لا يزال نشطًا؛ النقرة التالية تُنهيه."
 "Themes & looks…" = "السمات والمظاهر…"
 "This installation" = "هذا التثبيت"
 "This request is too large for {binary}" = "هذا الطلب كبير جدًا على {binary}"

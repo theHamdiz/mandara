@@ -8797,6 +8797,7 @@ The weather on the desktop: the temperature, the sky, the place and the days ahe
 The widths Mod+R cycles through (switch-preset-column-width)
 The window is no longer available
 The window list is not available
+The window pick is still active; the next click ends it
 The window switcher is not open
 The window switcher is turned off (Studio → Window switcher)
 The world clock holds up to {n} cities

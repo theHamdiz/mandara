@@ -157,10 +157,28 @@ pub fn deliver_with(img: &image::RgbaImage, opts: &mandara_config::workflow::Scr
         tracing::warn!("screenshot pipe: {err}");
     }
     if copy {
-        copy_png(png)?;
-        result.copied = true;
+        // The pipe is fire-and-forget: its transfer isn't confirmed here,
+        // so only a saved file counts as another delivery.
+        let saved = result.path.is_some();
+        note_copy(&mut result, saved, copy_png(png))?;
     }
     Ok(result)
+}
+
+/// Records a clipboard copy: its failure only fails the delivery when
+/// nothing else was delivered (a saved file or a piped image is kept).
+fn note_copy(result: &mut CaptureResult, delivered: bool, copied: Result<(), String>) -> Result<(), String> {
+    match copied {
+        Ok(()) => {
+            result.copied = true;
+            Ok(())
+        }
+        Err(err) if delivered => {
+            tracing::warn!("screenshot: the clipboard copy failed: {err}");
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// Human summary of a delivery.
@@ -200,6 +218,17 @@ mod tests {
         let r = CaptureResult { path: None, copied: true, width: 3, height: 2 };
         assert_eq!(describe(&r), "3×2 copied to clipboard");
         assert!(screenshot_dir().ends_with("Screenshots"));
+    }
+
+    #[test]
+    fn a_failed_copy_keeps_a_delivered_capture_but_fails_alone() {
+        let mut saved = CaptureResult { path: Some("/a/b.png".into()), copied: false, width: 1, height: 1 };
+        assert_eq!(note_copy(&mut saved, true, Err("no clipboard".into())), Ok(()));
+        assert!(!saved.copied && saved.path.is_some(), "the saved file stands");
+        let mut nothing = CaptureResult { path: None, copied: false, width: 1, height: 1 };
+        assert_eq!(note_copy(&mut nothing, false, Err("no clipboard".into())), Err("no clipboard".into()));
+        assert_eq!(note_copy(&mut nothing, false, Ok(())), Ok(()));
+        assert!(nothing.copied);
     }
 
     #[test]
