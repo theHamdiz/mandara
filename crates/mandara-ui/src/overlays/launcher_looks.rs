@@ -437,18 +437,33 @@ fn tab_hint_label(grid: bool, chips: bool, beacon: bool) -> Option<&'static str>
     if beacon { Some(tk("Focus")) } else if grid && chips { Some(tk("Category")) } else { None }
 }
 
-/// The keyboard hints strip for this state.
-fn hints(grid: bool, chips: bool, beacon: bool, palette: &MandaraPalette) -> AnyElement {
-    let mut row = div().h(px(HINTS_H)).w_full().row().items_center().justify_center().gap(px(HINT_GAP)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla());
-    row = row.child(if grid { hint(&["←", "↑", "↓", "→"], tk("Move"), palette) } else { hint(&["↑", "↓"], tk("Move"), palette) });
-    row = row.child(hint(&["Enter"], tk("Open"), palette));
+/// The keyboard hints of this state, in order: the keys and what they do.
+/// `file`: a file is selected, so Ctrl+Enter shows it in its folder. Outside
+/// Beacon, which is wider, that takes the place of the arrows' hint: with
+/// both, the narrowest list would overflow in most languages.
+fn hint_list(grid: bool, chips: bool, beacon: bool, file: bool) -> Vec<(&'static [&'static str], &'static str)> {
+    let mut list: Vec<(&'static [&'static str], &'static str)> = Vec::new();
+    if beacon || !file {
+        list.push((if grid { &["←", "↑", "↓", "→"] } else { &["↑", "↓"] }, tk("Move")));
+    }
+    list.push((&["Enter"], tk("Open")));
+    if file {
+        list.push((&["Ctrl", "Enter"], tk("Show in folder")));
+    }
     if let Some(label) = tab_hint_label(grid, chips, beacon) {
-        row = row.child(hint(&["Tab"], label, palette));
+        list.push((&["Tab"], label));
     }
     if beacon {
-        row = row.child(hint(&["Ctrl", "1–4"], tk("Modes"), palette));
+        list.push((&["Ctrl", "1–4"], tk("Modes")));
     }
-    row.child(hint(&["Esc"], tk("Close"), palette)).into_any_element()
+    list.push((&["Esc"], tk("Close")));
+    list
+}
+
+/// The keyboard hints strip for this state ([`hint_list`]).
+fn hints(grid: bool, chips: bool, beacon: bool, file: bool, palette: &MandaraPalette) -> AnyElement {
+    let row = div().h(px(HINTS_H)).w_full().row().items_center().justify_center().gap(px(HINT_GAP)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla());
+    row.children(hint_list(grid, chips, beacon, file).into_iter().map(|(keys, what)| hint(keys, what, palette))).into_any_element()
 }
 
 /// A glass surface: the panels' fill (its opacity setting), an even
@@ -531,7 +546,7 @@ impl LauncherView {
                                 .child(title_of(&item)),
                         )
                         .on_hover(hover)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(i, false, cx))),
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(i, super::Press::Plain, cx))),
                 );
             }
             out.push(row.into_any_element());
@@ -924,7 +939,7 @@ impl LauncherView {
                         .flex_col()
                         .opacity(reveal)
                         .child(body)
-                        .when(look.hints, |el| el.child(hints(grid, chips, true, &palette))),
+                        .when(look.hints, |el| el.child(hints(grid, chips, true, self.file_selected(), &palette))),
                 )
                 .into_any_element()
         });
@@ -958,7 +973,13 @@ impl LauncherView {
 
     /// The keyboard hints for the Classic surface.
     pub(super) fn classic_hints(&self, grid: bool, chips: bool, palette: &MandaraPalette) -> AnyElement {
-        hints(grid, chips, false, palette)
+        hints(grid, chips, false, self.file_selected(), palette)
+    }
+
+    /// Whether the selected result is a file, which Ctrl+Enter shows in
+    /// its folder.
+    fn file_selected(&self) -> bool {
+        self.results.get(self.selected).is_some_and(|item| super::file_of(item).is_some())
     }
 }
 
@@ -977,6 +998,19 @@ mod tests {
         for (grid, chips) in [(false, false), (false, true), (true, false)] {
             assert_eq!(tab_hint_label(grid, chips, false), None);
         }
+    }
+
+    /// Ctrl+Enter is hinted only while a file is selected, after Enter;
+    /// outside Beacon it takes the place of the arrows' hint.
+    #[test]
+    fn show_in_folder_is_hinted_only_for_a_file() {
+        let labels = |grid, beacon, file| hint_list(grid, true, beacon, file).into_iter().map(|(_, what)| what).collect::<Vec<_>>();
+        assert_eq!(labels(false, false, false), ["Move", "Open", "Close"]);
+        assert_eq!(labels(false, false, true), ["Open", "Show in folder", "Close"]);
+        assert_eq!(labels(true, false, false), ["Move", "Open", "Category", "Close"]);
+        assert_eq!(labels(true, false, true), ["Open", "Show in folder", "Category", "Close"]);
+        assert_eq!(labels(false, true, false), ["Move", "Open", "Focus", "Modes", "Close"]);
+        assert_eq!(labels(false, true, true), ["Move", "Open", "Show in folder", "Focus", "Modes", "Close"]);
     }
 
     fn app(name: &str, categories: &str) -> Item {

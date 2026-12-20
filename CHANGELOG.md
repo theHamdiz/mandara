@@ -9,7 +9,8 @@ About → What's new shows it too.
 The Updates widget now also looks after the tools you installed with
 `cargo install`. Window mode in the screenshot tool only offers the
 windows you can see, so hovering one window no longer lights up the whole
-screen, and the Russian translation reads more naturally.
+screen, the Russian translation reads more naturally, and the launcher can
+show a file in its folder.
 
 ### New
 
@@ -25,6 +26,10 @@ screen, and the Russian translation reads more naturally.
   Cargo; `updates apply all` updates the system sources only, with Cargo as
   its own command. A **Cargo packages** toggle under Studio → Plugins →
   Updates turns the check on or off.
+- **Show in folder from the launcher.** Press Ctrl+Enter on a file or folder
+  you found to open the folder it is in, with it selected, in the file
+  manager that answers for your desktop. If you have the launcher's keyboard
+  hints on, they show the shortcut while a file is selected.
 
 ### Fixed
 

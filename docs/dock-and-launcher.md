@@ -94,6 +94,11 @@
   Enter opens it. `mandara msg universe search <words>` returns the same
   matches with their links, and `mandara msg universe open <name|link>`
   opens one.
+  On a file or folder, Enter opens it and **Ctrl+Enter shows it in its
+  folder**, selected, in the file manager that answers for your desktop
+  (the `org.freedesktop.FileManager1` service, as browsers use). When none
+  does, the folder opens in your file manager. With keyboard hints on
+  (Beacon shows them), they show the shortcut while a file is selected.
   The empty search field lists what a query can start with, the same in
   every look: `/`, `=`, the AI Shell Agent's `!` while it is switched on
   ([Local shell commands](command-agent.md)), then each provider that is on
