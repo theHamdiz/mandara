@@ -1,7 +1,7 @@
 [package]
 name = "mandara-boot-look"
 description = "Mandara Shell's Boot look engine, a companion executable: bootloader detection, pinned theme downloads and safe unpacking, \"Use my image\" drawing, plans and the pkexec root side with backups and restore"
-version = "0.58.0"
+version = "0.58.1"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

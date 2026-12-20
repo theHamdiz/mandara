@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.61.1 — 2026-12-20
+
 Forgetting a paired phone no longer closes the shell.
 
 ### Fixed
