@@ -11747,3 +11747,5 @@
 "all (default), system, aur, flatpak or cargo" = "सर्व (डीफॉल्ट), system, aur, flatpak किंवा cargo"
 "Updating cargo packages" = "cargo पाकेट्स अपडेट होत आहेत"
 "crates.io could not be reached" = "crates.io पर्यंत पोहोचता आले नाही"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "Mandara मध्ये सिस्टम अपडेट करा, प्रगती आणि Mandara चा पासवर्ड डायलॉगसह (सिस्टम, AUR, Flatpak; Cargo हा वेगळा कार्य आहे)"
+"all (default: system sources), system, aur, flatpak or cargo" = "सर्व (डिफॉल्ट: सिस्टम स्रोत), system, aur, flatpak किंवा cargo"

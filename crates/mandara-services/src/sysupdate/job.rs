@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 use mandara_i18n::t;
 use serde::{Deserialize, Serialize};
 
+use crate::updates::CargoTarget;
+
 use super::askpass;
 use super::aur::{self, AurHelper};
 use super::helper::{self, CancelSignal, Runner};
@@ -58,8 +60,9 @@ pub enum Request {
     /// then (optionally) Flatpak.
     Aur { helper: AurHelper, flatpak: bool },
     /// Only cargo-installed binaries (as you; no password). `packages` are
-    /// the outdated crate names, used when `cargo-install-update` is missing.
-    Cargo { packages: Vec<String> },
+    /// the outdated crates with their recorded install options, used when
+    /// `cargo-install-update` is missing.
+    Cargo { packages: Vec<CargoTarget> },
 }
 
 impl Request {
@@ -89,9 +92,9 @@ impl Request {
         }
     }
 
-    /// The outdated crate names this request updates, when it is the cargo
+    /// The outdated crates this request updates, when it is the cargo
     /// request.
-    pub fn cargo_packages(&self) -> Option<&[String]> {
+    pub fn cargo_packages(&self) -> Option<&[CargoTarget]> {
         match self {
             Request::Cargo { packages } => Some(packages),
             _ => None,
@@ -819,15 +822,34 @@ impl Worker<'_> {
     }
 
     /// The cargo step: `cargo install-update -a` when that tool is installed,
-    /// otherwise `cargo install <name>` per outdated package. Runs as you (no
+    /// otherwise one `cargo install` per outdated crate, preserving the
+    /// features and binaries each crate was installed with. Runs as you (no
     /// password), like Flatpak.
-    fn cargo_step(&mut self, launcher: &dyn Launcher, packages: &[String]) -> Result<(), JobOutcome> {
+    fn cargo_step(&mut self, launcher: &dyn Launcher, packages: &[CargoTarget]) -> Result<(), JobOutcome> {
         if crate::updates::find_program("cargo-install-update").is_some() {
             let step = plan::Step::new(StepKind::Cargo, "cargo", &["install-update", "-a"]);
             return self.user_step(launcher, &step);
         }
-        for name in packages {
-            let step = plan::Step::owned(StepKind::Cargo, "cargo", vec!["install".to_string(), name.clone()]);
+        for target in packages {
+            if self.job.user_cancel.requested() {
+                return Err(JobOutcome::Cancelled);
+            }
+            let mut args = vec!["install".to_string(), target.name.clone()];
+            if target.options.all_features {
+                args.push("--all-features".into());
+            }
+            if target.options.no_default_features {
+                args.push("--no-default-features".into());
+            }
+            for feature in &target.options.features {
+                args.push("--features".into());
+                args.push(feature.clone());
+            }
+            for bin in &target.options.bins {
+                args.push("--bin".into());
+                args.push(bin.clone());
+            }
+            let step = plan::Step::owned(StepKind::Cargo, "cargo", args);
             self.user_step(launcher, &step)?;
         }
         Ok(())
@@ -1188,25 +1210,31 @@ pub fn flatpak_line(line: &str, t: &mut Tracker) {
     }
 }
 
-/// `cargo install` and `cargo install-update` output: "Updating <crate>" per
-/// crate (cargo-install-update), "Installed package `<crate> …`" per crate
-/// (cargo). The registry/index refresh lines are not packages. Best-effort
-/// change counting; a compile log is not a transaction list.
+/// `cargo install` and `cargo install-update` output: "Updating <crate>" is
+/// an announcement before the work, "Installed package …" and
+/// "Replaced package …" are completions. Only a completion is a change; the
+/// announcement just names what is currently being worked on. Registry and
+/// index refresh lines are not packages.
 pub fn cargo_line(line: &str, t: &mut Tracker) {
     let l = line.trim();
-    let package = l
-        .strip_prefix("Updating ")
-        .filter(|r| !r.starts_with("registry") && !r.starts_with("crates.io") && !r.contains("index"))
-        .or_else(|| l.strip_prefix("Installed package ").map(str::trim));
-    if let Some(r) = package {
+    if let Some(rest) = l.strip_prefix("Updating ") {
+        if !rest.starts_with("registry") && !rest.starts_with("crates.io") && !rest.contains("index") {
+            t.set_current(rest);
+        }
+        return;
+    }
+    let completed = l
+        .strip_prefix("Installed package ")
+        .or_else(|| l.strip_prefix("Replaced package "));
+    if let Some(item) = completed {
         t.changed += 1;
-        t.set_current(r);
+        t.set_current(item.trim());
     }
 }
 
 /// The number of user steps a cargo update runs: one for the bulk tool when
 /// it is installed, one per package otherwise.
-fn cargo_step_count(packages: &[String]) -> u32 {
+fn cargo_step_count(packages: &[CargoTarget]) -> u32 {
     if crate::updates::find_program("cargo-install-update").is_some() {
         1
     } else {

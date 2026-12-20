@@ -317,12 +317,22 @@ fn cargo_lines() {
         "Updating bacon",
         "Updating cargo-edit",
         "Installed package `bacon v3.27.0`",
+        "Replaced package `cargo-edit v0.13.10` with `cargo-edit v0.13.11`",
         "   Compiling bacon v3.27.0",
     ] {
         cargo_line(l, &mut t);
     }
-    assert_eq!(t.changed, 3, "the index, the registry and compiler chatter are not packages");
-    assert_eq!(t.current, "`bacon v3.27.0`");
+    assert_eq!(t.changed, 2, "announcements and compiler chatter are not completions");
+    assert_eq!(t.current, "`cargo-edit v0.13.10` with `cargo-edit v0.13.11`");
+}
+
+#[test]
+fn cargo_announcement_without_completion_is_not_a_change() {
+    let mut t = Tracker::default();
+    for l in ["Updating bacon", "   Compiling bacon v3.27.0", "error: could not compile `bacon`"] {
+        cargo_line(l, &mut t);
+    }
+    assert_eq!(t.changed, 0);
 }
 
 fn nix_job(action: NixAction, scenario: Scenario) -> (tempfile::TempDir, Job, Finished) {

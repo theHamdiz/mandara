@@ -108,8 +108,13 @@ the panel. Press **Update all**, or **Update** on one source:
 - **Flatpak** updates afterwards as you (`flatpak update -y
   --noninteractive`), no password needed for your own apps.
 - **Cargo-installed packages** are checked against crates.io and update as
-  you, no password needed: `cargo install-update -a` when that tool is
-  installed, otherwise `cargo install` per outdated crate.
+  you, no password needed: Mandara's own job uses `cargo install-update -a`
+  when that tool is installed, otherwise `cargo install` per outdated crate.
+  **Update all** in the panel includes them; `updates apply all` updates the
+  system sources only — run `updates apply cargo` for Cargo. In a terminal
+  (`updates run cargo` or **Run updates → In a terminal**) Cargo updates need
+  `cargo-install-update`; without it, install the outdated crates with
+  `cargo install` yourself.
 
 | Family | Refresh | Download | Install |
 |---|---|---|---|

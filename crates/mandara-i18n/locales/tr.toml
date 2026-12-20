@@ -12087,3 +12087,5 @@
 "all (default), system, aur, flatpak or cargo" = "tümü (varsayılan), system, aur, flatpak veya cargo"
 "Updating cargo packages" = "cargo paketleri güncelleniyor"
 "crates.io could not be reached" = "crates.io ile bağlantı kurulamadı"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "Sistemi Mandara'da güncelle: ilerleme ve Mandara şifre penceresiyle (sistem, AUR, Flatpak; Cargo ayrı bir iş)"
+"all (default: system sources), system, aur, flatpak or cargo" = "tümü (varsayılan: sistem kaynakları), system, aur, flatpak veya cargo"

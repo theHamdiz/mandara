@@ -11746,3 +11746,5 @@
 "all (default), system, aur, flatpak or cargo" = "tất cả (mặc định), system, aur, flatpak hoặc cargo"
 "Updating cargo packages" = "Đang cập nhật gói cargo"
 "crates.io could not be reached" = "Không thể kết nối crates.io"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "Cập nhật hệ thống trong Mandara, với tiến trình và hộp thoại mật khẩu của Mandara (hệ thống, AUR, Flatpak; Cargo là tác vụ riêng)"
+"all (default: system sources), system, aur, flatpak or cargo" = "tất cả (mặc định: nguồn hệ thống), system, aur, flatpak hoặc cargo"

@@ -12087,3 +12087,5 @@
 "all (default), system, aur, flatpak or cargo" = "все (по умолчанию), system, aur, flatpak или cargo"
 "Updating cargo packages" = "Обновление пакетов cargo"
 "crates.io could not be reached" = "Не удалось связаться с crates.io"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "Обновить систему в Mandara с прогрессом и диалогом пароля Mandara (система, AUR, Flatpak; Cargo — отдельная задача)"
+"all (default: system sources), system, aur, flatpak or cargo" = "все (по умолчанию: системные источники), system, aur, flatpak или cargo"

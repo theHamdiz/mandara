@@ -11847,3 +11847,5 @@
 "all (default), system, aur, flatpak or cargo" = "전체 (기본), system, aur, flatpak 또는 cargo"
 "Updating cargo packages" = "cargo 패키지 업데이트 중"
 "crates.io could not be reached" = "crates.io에 연결할 수 없습니다"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "Mandara에서 시스템 업데이트: 진행 상황과 Mandara 비밀번호 대화상자 표시 (시스템, AUR, Flatpak; Cargo는 별도 작업)"
+"all (default: system sources), system, aur, flatpak or cargo" = "all(기본값: 시스템 소스), system, aur, flatpak 또는 cargo"

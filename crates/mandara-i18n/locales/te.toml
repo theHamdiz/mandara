@@ -11747,3 +11747,5 @@
 "all (default), system, aur, flatpak or cargo" = "అన్నీ (డీఫాల్ట్), system, aur, flatpak లేదా cargo"
 "Updating cargo packages" = "cargo ప్యాకేజీలు నవీకరించబడుతున్నాయి"
 "crates.io could not be reached" = "crates.io కు చేరలేకపోయాం"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "Mandara లో సిస్టమ్ ని అప్ డేట్ చేయండి, పురోగతి మరియు Mandara పాస్ వర్డ్ డయలాగ్ తో (సిస్టమ్, AUR, Flatpak; Cargo విడి పని)"
+"all (default: system sources), system, aur, flatpak or cargo" = "అన్నీ (డిఫాల్ట్: సిస్టమ్ వనరులు), system, aur, flatpak లేదా cargo"

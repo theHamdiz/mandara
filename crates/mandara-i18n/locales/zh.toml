@@ -12083,3 +12083,5 @@
 "all (default), system, aur, flatpak or cargo" = "全部（默认）、system、aur、flatpak 或 cargo"
 "Updating cargo packages" = "正在更新 cargo 包"
 "crates.io could not be reached" = "无法连接 crates.io"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "在 Mandara 中更新系统，显示进度和 Mandara 的密码对话框（系统、AUR、Flatpak；Cargo 是单独的任务）"
+"all (default: system sources), system, aur, flatpak or cargo" = "全部（默认：系统来源）、system、aur、flatpak 或 cargo"

@@ -11848,3 +11848,5 @@
 "all (default), system, aur, flatpak or cargo" = "semua (default), system, aur, flatpak, atau cargo"
 "Updating cargo packages" = "Memperbarui paket cargo"
 "crates.io could not be reached" = "crates.io tidak dapat dijangkau"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "Perbarui sistem di Mandara, dengan progres dan dialog kata sandi Mandara (sistem, AUR, Flatpak; Cargo adalah tugas terpisah)"
+"all (default: system sources), system, aur, flatpak or cargo" = "semua (default: sumber sistem), system, aur, flatpak atau cargo"

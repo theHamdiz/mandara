@@ -12089,3 +12089,5 @@
 "all (default), system, aur, flatpak or cargo" = "すべて (既定), system, aur, flatpak または cargo"
 "Updating cargo packages" = "cargo パッケージを更新中"
 "crates.io could not be reached" = "crates.io に接続できませんでした"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "Mandara でシステムを更新します（進捗と Mandara のパスワードダイアログを表示。対象はシステム・AUR・Flatpak、Cargo は別ジョブです）"
+"all (default: system sources), system, aur, flatpak or cargo" = "all（既定はシステムソース）、system、aur、flatpak または cargo"

@@ -12088,3 +12088,5 @@
 "all (default), system, aur, flatpak or cargo" = "tous (par défaut), system, aur, flatpak ou cargo"
 "Updating cargo packages" = "Mise à jour des paquets cargo"
 "crates.io could not be reached" = "crates.io est inaccessible"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "Mettre à jour le système dans Mandara, avec progression et la boîte de dialogue de mot de passe de Mandara (système, AUR, Flatpak ; Cargo est une tâche distincte)"
+"all (default: system sources), system, aur, flatpak or cargo" = "tout (par défaut : sources système), system, aur, flatpak ou cargo"

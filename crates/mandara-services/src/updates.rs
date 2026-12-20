@@ -77,6 +77,12 @@ const CARGO_MAX_INSTALLS: usize = 500;
 /// Index requests in flight at once: keeps crates.io polite and the check
 /// inside its timeout on a long install list.
 const CARGO_CONCURRENCY: usize = 8;
+/// The two index URLs cargo writes for crates.io in `.crates2.json`;
+/// other registries have no version on crates.io to compare with.
+const CRATES_IO_REGISTRIES: [&str; 2] = [
+    "registry+sparse+https://index.crates.io/",
+    "registry+https://github.com/rust-lang/crates.io-index",
+];
 /// Terminals tried, in order, when none is configured.
 pub const TERMINALS: [&str; 5] = ["ghostty", "kitty", "foot", "alacritty", "wezterm"];
 
@@ -137,6 +143,28 @@ impl SourceKind {
     }
 }
 
+/// Options `cargo install` recorded for a crate: dropping them on update
+/// would silently change which features and binaries the user has.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CargoOptions {
+    #[serde(default)]
+    pub features: Vec<String>,
+    #[serde(default)]
+    pub all_features: bool,
+    #[serde(default)]
+    pub no_default_features: bool,
+    #[serde(default)]
+    pub bins: Vec<String>,
+}
+
+/// A crate installed from crates.io with the options it was installed with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstalledCrate {
+    pub name: String,
+    pub version: String,
+    pub options: CargoOptions,
+}
+
 /// One upgradable package.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Package {
@@ -147,11 +175,19 @@ pub struct Package {
     pub new: String,
     /// Repository, suite or Flatpak branch, when known.
     pub repo: Option<String>,
+    /// Install options recorded for a Cargo-source crate.
+    #[serde(default)]
+    pub cargo: Option<CargoOptions>,
 }
 
 impl Package {
     fn new(name: &str, old: &str, new: &str, repo: Option<&str>) -> Self {
-        Self { name: name.into(), old: old.into(), new: new.into(), repo: repo.filter(|r| !r.is_empty()).map(str::to_string) }
+        Self { name: name.into(), old: old.into(), new: new.into(), repo: repo.filter(|r| !r.is_empty()).map(str::to_string), cargo: None }
+    }
+
+    /// A Cargo-source upgrade carrying the original install options.
+    pub fn cargo(name: &str, old: &str, new: &str, options: CargoOptions) -> Self {
+        Self { name: name.into(), old: old.into(), new: new.into(), repo: None, cargo: Some(options) }
     }
 }
 
@@ -448,7 +484,10 @@ fn check_source(source: &Source) -> SourceReport {
                 Ok(parse_flatpak(&updates, &installed))
             })
         }
-        SourceKind::Cargo => cargo_outdated(),
+        SourceKind::Cargo => cargo_check().map(|check| {
+            report.error = check.partial.then(|| t("crates.io could not be reached").to_string());
+            check.packages
+        }),
     };
     match result {
         Ok(mut pkgs) => {
@@ -584,10 +623,11 @@ pub fn crates2_path() -> Option<PathBuf> {
 }
 
 /// `cargo install`'s record file: `{"installs":{"{name} {version}
-/// (registry+{url})":{…}}}`. Registry installs only — a git or path install
-/// has no registry version to compare; when a name appears twice, the newest
-/// version wins. Bounded by [`CARGO_MAX_INSTALLS`].
-pub fn parse_crates2(text: &str) -> Result<Vec<(String, String)>, String> {
+/// (registry+{url})":{…}}}`. Only crates.io registry installs have a version
+/// here to compare; a git, path or private-registry install has none, and a
+/// same-named crate from another registry is never merged. When a name appears
+/// twice, the newest version wins. Bounded by [`CARGO_MAX_INSTALLS`].
+pub fn parse_crates2(text: &str) -> Result<Vec<InstalledCrate>, String> {
     #[derive(Deserialize)]
     struct File {
         #[serde(default)]
@@ -599,12 +639,13 @@ pub fn parse_crates2(text: &str) -> Result<Vec<(String, String)>, String> {
             &[("error", &e)],
         )
     })?;
-    let mut out: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    for key in file.installs.keys().take(CARGO_MAX_INSTALLS) {
+    let mut out: std::collections::BTreeMap<String, InstalledCrate> = std::collections::BTreeMap::new();
+    for (key, value) in file.installs.into_iter().take(CARGO_MAX_INSTALLS) {
         let Some((head, source)) = key.rsplit_once(" (") else {
             continue;
         };
-        if !source.trim_end_matches(')').starts_with("registry+") {
+        let registry = source.trim_end_matches(')');
+        if !CRATES_IO_REGISTRIES.contains(&registry) {
             continue;
         }
         let Some((name, version)) = head.rsplit_once(' ') else {
@@ -613,24 +654,48 @@ pub fn parse_crates2(text: &str) -> Result<Vec<(String, String)>, String> {
         let Ok(version) = semver::Version::parse(version) else {
             continue;
         };
+        let item = InstalledCrate {
+            name: name.to_string(),
+            version: version.to_string(),
+            options: recorded_options(&value),
+        };
         match out.get(name) {
             None => {
-                out.insert(name.to_string(), version.to_string());
+                out.insert(name.to_string(), item);
             }
             Some(old) => {
-                if semver::Version::parse(old).is_ok_and(|o| version > o) {
-                    out.insert(name.to_string(), version.to_string());
+                if semver::Version::parse(&old.version).is_ok_and(|o| version > o) {
+                    out.insert(name.to_string(), item);
                 }
             }
         }
     }
-    Ok(out.into_iter().collect())
+    Ok(out.into_values().collect())
+}
+
+/// The install options cargo records in a `.crates2.json` value.
+fn recorded_options(value: &serde_json::Value) -> CargoOptions {
+    let strings = |key: &str| -> Vec<String> {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_array)
+            .map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    };
+    let flag = |key: &str| value.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    CargoOptions {
+        features: strings("features"),
+        all_features: flag("all_features"),
+        no_default_features: flag("no_default_features"),
+        bins: strings("bins"),
+    }
 }
 
 /// The crates.io sparse index path of `name`: 1 char `1/n`, 2 `2/n`,
 /// 3 `3/x/n`, 4 and more `xx/yy/n` (the registry's own layout; its names are
 /// ASCII).
 pub fn index_path(name: &str) -> Option<String> {
+    let name = name.to_ascii_lowercase();
     if name.is_empty() || !name.is_ascii() {
         return None;
     }
@@ -683,12 +748,23 @@ fn fetch_index(agent: &ureq::Agent, name: &str) -> Result<Option<String>, ()> {
             .map(Some)
             .ok_or(()),
         Ok(_) => Ok(None),
+        Err(ureq::Error::StatusCode(404)) => Ok(None),
         Err(_) => Err(()),
     }
 }
 
+/// A Cargo check and whether every crate on crates.io was actually read.
+struct CargoCheck {
+    packages: Vec<Package>,
+    partial: bool,
+}
+
 /// The cargo installs with a newer stable version on crates.io (blocking).
 pub fn cargo_outdated() -> Result<Vec<Package>, String> {
+    Ok(cargo_check()?.packages)
+}
+
+fn cargo_check() -> Result<CargoCheck, String> {
     crate::offline::check()?;
     let Some(path) = crates2_path() else {
         return Err(t("No cargo home found (set CARGO_HOME)").to_string());
@@ -701,25 +777,32 @@ pub fn cargo_outdated() -> Result<Vec<Package>, String> {
     })?;
     let installed = parse_crates2(&text)?;
     if installed.is_empty() {
-        return Ok(Vec::new());
+        return Ok(CargoCheck { packages: Vec::new(), partial: false });
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(CHECK_TIMEOUT))
-        .build()
-        .into();
+    let deadline = std::time::Instant::now() + CHECK_TIMEOUT;
     let mut outdated = Vec::new();
     let mut checked = 0usize;
     let mut failed = 0usize;
     for chunk in installed.chunks(CARGO_CONCURRENCY) {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() {
+            failed += chunk.len();
+            continue;
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(remaining))
+            .build()
+            .into();
         let handles: Vec<_> = chunk
             .iter()
-            .map(|(name, _)| {
+            .map(|item| {
                 let agent = agent.clone();
-                let name = name.clone();
+                let name = item.name.clone();
                 std::thread::spawn(move || fetch_index(&agent, &name))
             })
             .collect();
-        for (handle, (name, old)) in handles.into_iter().zip(chunk.iter()) {
+        for (handle, installed_crate) in handles.into_iter().zip(chunk.iter()) {
+            let old = &installed_crate.version;
             match handle.join() {
                 Ok(Ok(Some(body))) => {
                     checked += 1;
@@ -730,7 +813,7 @@ pub fn cargo_outdated() -> Result<Vec<Package>, String> {
                         continue;
                     };
                     if latest > installed {
-                        outdated.push(Package::new(name, old, &latest.to_string(), None));
+                        outdated.push(Package::cargo(&installed_crate.name, old, &latest.to_string(), installed_crate.options.clone()));
                     }
                 }
                 Ok(Ok(None)) => {}
@@ -741,7 +824,22 @@ pub fn cargo_outdated() -> Result<Vec<Package>, String> {
     if checked == 0 && failed > 0 {
         return Err(t("crates.io could not be reached").to_string());
     }
-    Ok(outdated)
+    Ok(CargoCheck { packages: outdated, partial: failed > 0 })
+}
+
+/// A target of a cargo update: the crate name and its recorded options.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CargoTarget {
+    pub name: String,
+    #[serde(flatten)]
+    pub options: CargoOptions,
+}
+
+impl CargoTarget {
+    /// The target for one outdated crate as reported by a check.
+    pub fn from_package(package: &Package) -> Self {
+        Self { name: package.name.clone(), options: package.cargo.clone().unwrap_or_default() }
+    }
 }
 
 /// Checks every detected source (in parallel; blocking — call off the UI
@@ -1210,7 +1308,10 @@ mod tests {
     #[test]
     fn parses_crates2_registry_installs_only() {
         let installed = parse_crates2(CRATES2).unwrap();
-        assert_eq!(installed, vec![("bacon".to_string(), "3.27.0".to_string()), ("cargo-edit".to_string(), "0.13.11".to_string())], "git and path installs are skipped, the newest duplicate wins");
+        assert_eq!(installed, vec![
+            InstalledCrate { name: "bacon".into(), version: "3.27.0".into(), options: CargoOptions { bins: vec!["bacon".into()], ..CargoOptions::default() } },
+            InstalledCrate { name: "cargo-edit".into(), version: "0.13.11".into(), options: CargoOptions { bins: vec!["cargo-edit".into()], ..CargoOptions::default() } },
+        ], "git and path installs are skipped, the newest duplicate wins");
     }
 
     #[test]
@@ -1219,7 +1320,22 @@ mod tests {
         assert!(parse_crates2("").is_err());
         assert!(parse_crates2(r#"{"installs": "nope"}"#).is_err());
         assert_eq!(parse_crates2(r#"{"installs":{}}"#).unwrap(), Vec::new());
-        assert_eq!(parse_crates2(r#"{"installs":{"x 1.0.0 (git+https://e/x)":{"bins":[]},"y (registry+e)":{"bins":[]},"z 1.0.0 (registry+e)":{"bins":[]}}}"#).unwrap(), vec![("z".to_string(), "1.0.0".to_string())]);
+        assert_eq!(parse_crates2(r#"{"installs":{"x 1.0.0 (git+https://e/x)":{"bins":[]},"y (registry+e)":{"bins":[]},"z 1.0.0 (registry+https://packages.example.com/index/)":{"bins":[]}}}"#).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn parses_crates2_options_and_sparse_crates_io() {
+        let text = r#"{"installs":{"tool 1.0.0 (registry+sparse+https://index.crates.io/)":{"features":["a","b"],"all_features":true,"no_default_features":true,"bins":["tool","tool-helper"]}}}"#;
+        assert_eq!(parse_crates2(text).unwrap(), vec![InstalledCrate {
+            name: "tool".into(),
+            version: "1.0.0".into(),
+            options: CargoOptions {
+                features: vec!["a".into(), "b".into()],
+                all_features: true,
+                no_default_features: true,
+                bins: vec!["tool".into(), "tool-helper".into()],
+            },
+        }]);
     }
 
     #[test]
@@ -1230,6 +1346,7 @@ mod tests {
         assert_eq!(index_path("abcd").as_deref(), Some("ab/cd/abcd"));
         assert_eq!(index_path("cargo-edit").as_deref(), Some("ca/rg/cargo-edit"));
         assert_eq!(index_path("serde").as_deref(), Some("se/rd/serde"));
+        assert_eq!(index_path("MyCrate").as_deref(), Some("my/cr/mycrate"));
         assert_eq!(index_path(""), None);
         assert_eq!(index_path("cráte"), None);
     }

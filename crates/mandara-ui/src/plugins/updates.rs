@@ -34,7 +34,7 @@ use mandara_services::sysupdate::aur::AurHelper;
 use mandara_services::sysupdate::job::Request;
 use mandara_services::sysupdate::nixos::{self as nix, NixAction};
 use mandara_services::sysupdate::{self, System};
-use mandara_services::updates::{self, CheckOptions, CheckResult, NewsItem, Package, SourceKind, SourceReport};
+use mandara_services::updates::{self, CargoTarget, CheckOptions, CheckResult, NewsItem, Package, SourceKind, SourceReport};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
@@ -618,7 +618,7 @@ fn source_action(kind: SourceKind, command: &str, system: Option<System>, in_man
 /// update isn't skipped). Cargo alone runs as its own rootless job; mixed
 /// with a package manager it joins the terminal command, which the system
 /// job does not carry.
-fn all_action(kinds: &[SourceKind], cargo_packages: &[String], aur: Option<AurHelper>, system: Option<System>, in_mandara: bool) -> UpdateAction {
+fn all_action(kinds: &[SourceKind], cargo_packages: &[CargoTarget], aur: Option<AurHelper>, system: Option<System>, in_mandara: bool) -> UpdateAction {
     // Cargo-only: its own rootless job updates exactly the outdated crates.
     if kinds == [SourceKind::Cargo] && in_mandara {
         return UpdateAction::Job(Request::Cargo { packages: cargo_packages.to_vec() });
@@ -1259,7 +1259,7 @@ impl View {
             // `source_action`.
             let action = match r.kind {
                 SourceKind::Cargo if s.in_mandara => UpdateAction::Job(Request::Cargo {
-                    packages: r.packages.iter().map(|p| p.name.clone()).collect(),
+                    packages: r.packages.iter().map(CargoTarget::from_package).collect(),
                 }),
                 _ => source_action(r.kind, &r.command, system, s.in_mandara, helper),
             };
@@ -1302,10 +1302,10 @@ impl View {
         // ── Controls: search + update all ────────────────────────────────
         let show_controls = total > 0;
         let kinds: Vec<SourceKind> = reports.iter().filter(|r| !r.packages.is_empty()).map(|r| r.kind).collect();
-        let cargo_packages: Vec<String> = reports
+        let cargo_packages: Vec<CargoTarget> = reports
             .iter()
             .find(|r| r.kind == SourceKind::Cargo)
-            .map(|r| r.packages.iter().map(|p| p.name.clone()).collect())
+            .map(|r| r.packages.iter().map(CargoTarget::from_package).collect())
             .unwrap_or_default();
         let all = all_action(&kinds, &cargo_packages, helper, system, s.in_mandara);
         let controls = div()
@@ -1513,27 +1513,42 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new("updates apply", tk("Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak, Cargo, or one)"), |a, cx| {
-            let what = a.get(0).unwrap_or("all");
-            // Cargo updates run as their own rootless job; the outdated
-            // crates are looked up again so the command works without a
-            // running shell check.
-            let request = if what == "cargo" {
-                let packages = updates::cargo_outdated()?.into_iter().map(|p| p.name).collect();
-                Request::Cargo { packages }
-            } else {
-                let s = settings(cx);
-                let flatpak = s.opts.flatpak && updates::find_program("flatpak").is_some();
-                let aur = updates::aur_helper_preferring(s.aur_helper).filter(|_| s.opts.aur);
-                apply_request(what, sysupdate::current_system(), flatpak, aur)?
-            };
+        CommandSpec::new_output("updates apply", tk("Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)"), |a, cx| {
+            let what = a.get(0).unwrap_or("all").to_string();
+            if what == "cargo" {
+                // The lookup reads files and waits on crates.io: keep it off
+                // the foreground context, then start the job back on it.
+                let (tx, rx) = async_channel::bounded(1);
+                cx.spawn(async move |cx| {
+                    let reply = match cx.background_executor().spawn(async { updates::cargo_outdated() }).await {
+                        Ok(packages) => {
+                            let packages: Vec<CargoTarget> = packages.iter().map(CargoTarget::from_package).collect();
+                            cx.update(|cx| {
+                                let request = Request::Cargo { packages };
+                                system::start(request.clone(), cx)?;
+                                if let Some(m) = alive() {
+                                    notify(&m, cx);
+                                }
+                                Ok(json!({ "started": request, "log": mandara_services::sysupdate::job::log_path() }).to_string())
+                            })
+                        }
+                        Err(e) => Err(e),
+                    };
+                    let _ = tx.send_blocking(reply);
+                }).detach();
+                return Ok(Output::Pending(rx));
+            }
+            let s = settings(cx);
+            let flatpak = s.opts.flatpak && updates::find_program("flatpak").is_some();
+            let aur = updates::aur_helper_preferring(s.aur_helper).filter(|_| s.opts.aur);
+            let request = apply_request(&what, sysupdate::current_system(), flatpak, aur)?;
             system::start(request.clone(), cx)?;
             if let Some(m) = alive() {
                 notify(&m, cx);
             }
-            Ok(json!({ "started": request, "log": mandara_services::sysupdate::job::log_path() }))
+            Ok(Output::Value(json!({ "started": request, "log": mandara_services::sysupdate::job::log_path() })))
         })
-        .arg(ArgSpec::optional("what", ArgKind::String, tk("all (default), system, aur, flatpak or cargo")).choices(&["all", "system", "aur", "flatpak", "cargo"]))
+        .arg(ArgSpec::optional("what", ArgKind::String, tk("all (default: system sources), system, aur, flatpak or cargo")).choices(&["all", "system", "aur", "flatpak", "cargo"]))
         .example("updates apply"),
     );
     r.command(
@@ -1696,7 +1711,10 @@ mod tests {
     fn cargo_runs_as_its_own_job() {
         use SourceKind::*;
         let pacman = Some(System::Managed(mandara_services::sysupdate::plan::BackendId::Pacman));
-        let packages = ["bacon".to_string(), "cargo-edit".to_string()];
+        let packages = [
+            CargoTarget { name: "bacon".into(), options: Default::default() },
+            CargoTarget { name: "cargo-edit".into(), options: Default::default() },
+        ];
         // Cargo alone: its own rootless job updates exactly those crates.
         assert_eq!(all_action(&[Cargo], &packages, None, pacman, true), UpdateAction::Job(Request::Cargo { packages: packages.to_vec() }));
         // The Terminal setting forces the terminal command instead.
@@ -1756,7 +1774,7 @@ mod tests {
     fn report(kind: SourceKind, names: &[&str]) -> SourceReport {
         SourceReport {
             kind,
-            packages: names.iter().map(|n| Package { name: (*n).into(), old: "1.0".into(), new: "1.1".into(), repo: Some("extra".into()) }).collect(),
+            packages: names.iter().map(|n| Package { name: (*n).into(), old: "1.0".into(), new: "1.1".into(), repo: Some("extra".into()), cargo: None }).collect(),
             error: None,
             hint: None,
             command: String::new(),

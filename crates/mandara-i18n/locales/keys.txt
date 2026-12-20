@@ -9457,7 +9457,7 @@ Update it so signing in and out stays smooth. Your password is asked once.
 Update login screen
 Update now
 Update template
-Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak, Cargo, or one)
+Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)
 Updated 1 package
 Updated the {title} to {version}
 Updated to {version} with a binary patch: {sizes}
@@ -10185,7 +10185,7 @@ activating
 active
 add or remove
 after
-all (default), system, aur, flatpak or cargo
+all (default: system sources), system, aur, flatpak or cargo
 all sahih
 all, pinned, a kind (code, color, …) or a collection id or name
 already recording

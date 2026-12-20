@@ -11746,3 +11746,5 @@
 "all (default), system, aur, flatpak or cargo" = "vyote (chaguo-msingi), system, aur, flatpak au cargo"
 "Updating cargo packages" = "Inasasisha vifurushi vya cargo"
 "crates.io could not be reached" = "Imeshindwa kufikia crates.io"
+"Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)" = "Sasisha mfumo katika Mandara, pamoja na maendeleo na kidirisha cha nenosiri cha Mandara (mfumo, AUR, Flatpak; Cargo ni kazi tofauti)"
+"all (default: system sources), system, aur, flatpak or cargo" = "zote (chaguo-msingi: vyanzo vya mfumo), system, aur, flatpak au cargo"
