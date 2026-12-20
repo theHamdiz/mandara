@@ -1666,6 +1666,45 @@ only their own names, keywords and desktop ids; skwir still answers to
 `skwir`, to the keywords its desktop entry lists and to `org.skwir.skwir`. The launcher's app list refreshes as
 soon as the setting changes.
 
+## Launcher files from skwird
+
+```toml
+[launcher.file_engine]
+enabled = true    # ask skwird, the file index behind skwir, when it runs
+start = false     # true: opening the launcher starts skwird if it isn't running
+```
+
+The launcher's file search (`~`, and plain searches with *Files in plain
+searches*) knows the recent files and the folders of your home it indexes
+itself: Documents, Downloads, Pictures, Videos, Music and the desktop, four
+levels deep. When skwird runs, it also asks skwird for the best matching
+names in your whole home: every word must be in the name, the name's start
+and its whole words first, then the last modified. Hidden files and folders
+and `node_modules` are left out, with everything below them. skwird is
+asked once a word has three bytes or more: three Latin letters, two of
+most other alphabets, one Chinese, Japanese or Korean character. It looks
+names up by the longest word, and the others only narrow what it found.
+A link only skwird knows is shown as a file: it isn't followed.
+
+The launcher never waits for it. Its own results show at once and
+skwird's join a moment later, below the result you have selected, so the
+selection never moves under you. In plain searches its names rank among
+apps and the rest from the next letter you type. Typing again gives up on
+the search before. `launcher search` and `launcher run` wait three seconds
+at most for skwird's answer, then answer without it. When skwird isn't
+running, is older than 0.4.0 (which ranks its answers) or says nothing for
+five seconds, the results are the launcher's own, as without it. skwird
+answers from what it has indexed already: a search never makes it read
+your files.
+
+Mandara only asks a skwird engine that already runs, the system service's
+or yours. With `start = true` (Studio → Launcher → *Start skwird when the
+launcher opens*), opening the launcher starts `skwird` from your `PATH`
+when none answers, and it stops on its own a minute after its last
+client. Where skwird's systemd socket is enabled, the first search starts
+it whatever this says. Nothing stays open between searches: each one is a
+connection of its own, closed as soon as it is answered.
+
 ## Sidebar tabs
 
 ```toml

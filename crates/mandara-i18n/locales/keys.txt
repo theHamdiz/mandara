@@ -2810,6 +2810,7 @@ Files
 Files app
 Files app (skwir)
 Files app: skipped. Install skwir later from Studio → About.
+Files from skwird
 Files in a fan
 Files in a stack
 Files in plain searches
@@ -7814,6 +7815,7 @@ Start it:        mandara            (or log in again if autostart is on)
 Start or stop discovery
 Start ranking from scratch
 Start recording
+Start skwird when the launcher opens
 Start the Docker or Podman service (for Podman: systemctl --user enable --now podman.socket)
 Start the ambient mix
 Start the next phase automatically
@@ -7837,6 +7839,7 @@ Starting…
 Starts as {name}. Wi-Fi is taken over while it runs.
 Starts at your next login
 Starts in {seconds} s
+Starts skwird if it is installed and not running. Where its socket is enabled, it starts on its own anyway
 Starts the apps and commands you pick
 Starts the apps you click
 Startup
@@ -9213,6 +9216,8 @@ Turn on
 Turn on Apply Mandara fonts to the desktop first
 Turn on Custom spring first
 Turn on Feeds
+Turn on Files first
+Turn on Files from skwird first
 Turn on Item capsules first
 Turn on Magnification first
 Turn on Only at certain times first
@@ -9818,6 +9823,7 @@ When the app you copied from quits, its last copy can still be pasted
 When the gh CLI is signed in, use its token for private repositories and higher rate limits (else GITHUB_TOKEN)
 When the monitors of a saved profile are connected, switch to it
 When the outer ring of widgets appears
+When the skwird file index runs, the best matching names in your whole home join the file results. Hidden folders and node_modules stay out
 When the year becomes cold, then we know how the pine and the cypress are the last to lose their leaves.
 When there is a big tree small ones climb on its back to reach the sun.
 When to change
