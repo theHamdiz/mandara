@@ -390,6 +390,7 @@ mandara msg services failed          # list|status|logs|start|stop|restart|enabl
 mandara msg updates check            # list, sources, news, run [source]
 mandara msg updates apply [what]     # all (default: system sources), system, aur, flatpak or cargo
 mandara msg updates run [source]     # pacman, aur, apt, dnf, zypper, xbps, apk, flatpak or cargo
+                                    # cargo in terminal mode needs cargo-install-update
 mandara msg uptime status            # check: run every check now
 mandara msg tailscale status         # up, down, exit-node <peer|none>
 mandara msg crashes list             # info <pid>, seen
