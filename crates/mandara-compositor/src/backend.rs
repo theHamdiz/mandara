@@ -36,6 +36,12 @@ pub trait CompositorBackend: Send + Sync {
     fn dispatch_raw(&self, cmd: &str, args: &[&str]) -> Result<()>;
     fn reload_config(&self) -> Result<()>;
 
+    /// Lets the user pick a window with the pointer and returns its id.
+    /// Backends without a picker answer `None`.
+    fn pick_window(&self) -> Result<Option<u64>> {
+        Ok(None)
+    }
+
     /// Switches to the next keyboard layout. MangoWM's dispatcher by
     /// default; Niri, Hyprland and Umbriel override it with their own
     /// requests.

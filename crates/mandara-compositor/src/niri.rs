@@ -275,6 +275,29 @@ pub struct NiriDriver {
     socket: PathBuf,
 }
 
+/// How long a pointer pick may wait for the user's click: well past a
+/// deliberate choice, short enough that a forgotten pick doesn't hold a
+/// worker forever.
+const PICK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// A request whose reply never came.
+#[derive(Debug)]
+struct RequestTimeout;
+
+impl std::fmt::Display for RequestTimeout {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(mandara_i18n::t("The compositor did not respond in time"))
+    }
+}
+
+impl std::error::Error for RequestTimeout {}
+
+/// The id of the window in a `PickWindow` reply (`None` when the pick was
+/// cancelled or hit no window).
+fn picked_window_id(reply: &Value) -> Result<Option<u64>> {
+    Ok(unwrap_reply(reply, "PickedWindow")?.get("id").and_then(Value::as_u64))
+}
+
 impl NiriDriver {
     pub fn from_env() -> Option<Self> {
         let socket = PathBuf::from(std::env::var_os("NIRI_SOCKET")?);
@@ -282,11 +305,20 @@ impl NiriDriver {
     }
 
     fn request(&self, body: Value) -> Result<Value> {
+        self.request_with_timeout(body, crate::REQUEST_TIMEOUT)
+    }
+
+    fn request_with_timeout(&self, body: Value, timeout: std::time::Duration) -> Result<Value> {
         let mut stream = UnixStream::connect(&self.socket).with_context(|| format!("connecting {}", self.socket.display()))?;
-        stream.set_read_timeout(Some(crate::REQUEST_TIMEOUT))?;
+        stream.set_read_timeout(Some(timeout))?;
         writeln!(stream, "{body}")?;
         let mut line = String::new();
-        BufReader::new(stream.take(crate::stream::MAX_LINE as u64)).read_line(&mut line)?;
+        if let Err(err) = BufReader::new(stream.take(crate::stream::MAX_LINE as u64)).read_line(&mut line) {
+            if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
+                return Err(RequestTimeout.into());
+            }
+            return Err(err.into());
+        }
         Ok(serde_json::from_str(&line)?)
     }
 
@@ -497,6 +529,21 @@ impl CompositorBackend for NiriDriver {
     fn reload_config(&self) -> Result<()> {
         // Niri watches its config file and reloads automatically.
         Ok(())
+    }
+
+    fn pick_window(&self) -> Result<Option<u64>> {
+        match self.request_with_timeout(json!("PickWindow"), PICK_TIMEOUT) {
+            Ok(reply) => picked_window_id(&reply),
+            Err(err) if err.downcast_ref::<RequestTimeout>().is_some() => {
+                // The click that ends a timed-out pick is swallowed by its grab.
+                Err(anyhow::anyhow!(
+                    "{} {}",
+                    mandara_i18n::t("The compositor did not respond in time"),
+                    mandara_i18n::t("The window pick is still active; the next click ends it")
+                ))
+            }
+            Err(err) => Err(err),
+        }
     }
 
     fn switch_keyboard_layout(&self) -> Result<()> {
@@ -767,5 +814,12 @@ mod tests {
         assert_eq!(captured_path(&json!({"ScreenshotCaptured": {"path": null}})), Some(None));
         assert_eq!(captured_path(&json!({"WindowFocusChanged": {"id": 1}})), None);
         assert_eq!(screenshot_window_action(None, false, "/p.png"), json!({"ScreenshotWindow": {"id": null, "write_to_disk": true, "show_pointer": false, "path": "/p.png"}}));
+    }
+
+    #[test]
+    fn a_picked_window_reply_yields_its_id_and_a_cancel_yields_none() {
+        assert_eq!(picked_window_id(&json!({"Ok":{"PickedWindow":{"id":7,"title":"t"}}})).unwrap(), Some(7));
+        assert_eq!(picked_window_id(&json!({"Ok":{"PickedWindow":null}})).unwrap(), None);
+        assert!(picked_window_id(&json!({"Err":"pick failed"})).is_err());
     }
 }

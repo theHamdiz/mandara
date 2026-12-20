@@ -3090,6 +3090,7 @@
 "Networks shown" = "دکھائے گئے نیٹ ورکس"
 "The change is still finishing with administrator rights. Its result shows as soon as it is known; start no other change before then." = "تبدیلی ابھی بھی منتظم کے حقوق کے ساتھ مکمل ہو رہی ہے۔ اس کا نتیجہ معلوم ہوتے ہی دکھائی دے گا؛ تب تک کوئی اور تبدیلی شروع نہ کریں۔"
 "The change stopped before it finished, so how this machine boots isn't known: look at the Boot tab before trying again." = "تبدیلی مکمل ہونے سے پہلے رک گئی، اس لیے معلوم نہیں کہ یہ مشین کیسے بوٹ ہوتی ہے: دوبارہ کوشش سے پہلے بوٹ ٹیب دیکھیں۔"
+"The window pick is still active; the next click ends it" = "ونڈو منتخب کرنا ابھی فعال ہے؛ اگلی کلک اسے ختم کرے گی۔"
 "This request is too large for {binary}" = "یہ درخواست {binary} کے لیے بہت بڑی ہے"
 "The conversion was cancelled" = "تبدیلی منسوخ کر دی گئی"
 "VPNs shown" = "دکھائے گئے VPN"
