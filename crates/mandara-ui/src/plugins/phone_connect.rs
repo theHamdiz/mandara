@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px, size};
+use gpui::{AnyElement, App, EntityId, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px, size};
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tk};
@@ -82,7 +82,10 @@ fn action_button(device: &Device, action: Action, label: &'static str, glyph: &'
 }
 
 /// Gate content controls on pairing, reachability and the advertised plugins.
-fn device_card(device: &Device, pending: bool, confirm: &Rc<RefCell<Option<String>>>, p: &MandaraPalette) -> AnyElement {
+/// `view` is the panel, captured while it renders: the Forget… and Cancel
+/// clicks redraw it with that id, because `Window::current_view` only answers
+/// while a view renders and panics in an event handler (#423).
+fn device_card(device: &Device, pending: bool, confirm: &Rc<RefCell<Option<String>>>, view: EntityId, p: &MandaraPalette) -> AnyElement {
     let state = if device.connected() { t("Connected") } else if device.paired { t("Paired · offline") } else { t("Available to pair") };
     let mut card = glass_card(p).p(px(tokens::MD)).row().flex_col().gap(px(tokens::SM))
         .child(div().row().items_center().gap(px(tokens::MD))
@@ -116,13 +119,13 @@ fn device_card(device: &Device, pending: bool, confirm: &Rc<RefCell<Option<Strin
             card = card.child(div().text_size(px(text::BODY_S)).child(t("Forget this paired device?")));
             actions = actions.child(action_button(device, Action::Unpair, t("Forget device"), "close", p));
             let confirm = confirm.clone();
-            actions = actions.child(pill_button(SharedString::from(format!("phone-cancel-{id}")), None, t("Cancel"), p.on_surface_variant, p, move |window, cx| {
-                *confirm.borrow_mut() = None; cx.notify(window.current_view());
+            actions = actions.child(pill_button(SharedString::from(format!("phone-cancel-{id}")), None, t("Cancel"), p.on_surface_variant, p, move |_, cx| {
+                *confirm.borrow_mut() = None; cx.notify(view);
             }).focusable().tab_index(0));
         } else {
             let confirm = confirm.clone();
-            actions = actions.child(pill_button(SharedString::from(format!("phone-forget-{id}")), None, t("Forget…"), p.on_surface_variant, p, move |window, cx| {
-                *confirm.borrow_mut() = Some(id.clone()); cx.notify(window.current_view());
+            actions = actions.child(pill_button(SharedString::from(format!("phone-forget-{id}")), None, t("Forget…"), p.on_surface_variant, p, move |_, cx| {
+                *confirm.borrow_mut() = Some(id.clone()); cx.notify(view);
             }).focusable().tab_index(0));
         }
     }
@@ -134,6 +137,7 @@ fn panel(context: &PanelCx, confirm: &Rc<RefCell<Option<String>>>, p: &MandaraPa
     let cfg = crate::state::config(cx).read(cx).snapshot();
     let data = data();
     data.borrow().views.track(window);
+    let view = window.current_view();
     if context.progress() > 0.0 {
         refresh(false, &cfg, cx);
         redraw_in(refresh_interval(&cfg) + EXPIRY_MARGIN, window, cx);
@@ -157,7 +161,7 @@ fn panel(context: &PanelCx, confirm: &Rc<RefCell<Option<String>>>, p: &MandaraPa
             .child(div().text_size(px(text::BODY_S)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Install KDE Connect on your computer and phone, then pair them here.")))).into_any_element()
     } else {
         div().id("phone-devices").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::SM))
-            .children(devices.map(|device| device_card(device, actions.busy(), confirm, p))).into_any_element()
+            .children(devices.map(|device| device_card(device, actions.busy(), confirm, view, p))).into_any_element()
     };
     column.child(content).child(pill_button("phone-refresh", Some("refresh"), t("Refresh"), readable(p.primary, p), p, |_, cx| {
         let cfg = crate::state::config(cx).read(cx).snapshot(); refresh(true, &cfg, cx);

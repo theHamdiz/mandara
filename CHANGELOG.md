@@ -6,6 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Forgetting a paired phone no longer closes the shell.
+
+### Fixed
+
+- **Forget… in Phone Connect no longer crashes the shell.** Clicking
+  **Forget…** on a paired device, or **Cancel** in the confirmation that
+  follows, made the bar, dock and wallpaper disappear before the
+  confirmation could show. Both buttons now just open and close the
+  confirmation, and a new check keeps any other panel button from making
+  the same mistake. Thanks to @limankotovic-byte for the report and the
+  diagnosis (#423).
+
 ## 0.61.0 — 2026-12-20
 
 The changes in this release, taken from its commit history.
