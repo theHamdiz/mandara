@@ -5,6 +5,8 @@
 //! The parsers never allocate per line except to remember the current
 //! item's name (bounded) and the first package that calls for a restart.
 
+use std::collections::BTreeSet;
+
 use super::Phase;
 use super::plan::StepKind;
 
@@ -32,6 +34,8 @@ pub struct Tracker {
     pub current: String,
     /// Packages the update changed (installed, upgraded, replaced).
     pub changed: u32,
+    /// Cargo completions already counted; cargo can report one install twice.
+    pub cargo_done: BTreeSet<String>,
     /// The package manager said there was nothing to do.
     pub nothing_to_do: bool,
     /// A transaction was planned in this step (xbps prints nothing at all
@@ -75,6 +79,9 @@ impl Tracker {
         self.planned = false;
         self.self_update_needed = false;
         self.current.clear();
+        if kind == StepKind::Cargo {
+            self.cargo_done.clear();
+        }
         match kind {
             // Each of these steps prints its own transaction plan.
             StepKind::Download => {
@@ -138,7 +145,14 @@ impl Tracker {
     /// Done / total of the current phase, when known.
     pub fn counts(&self) -> Option<(u32, u32)> {
         let (done, total) = match self.phase {
-            Phase::Downloading => (self.downloaded, if self.download_total > 0 { self.download_total } else { self.total }),
+            Phase::Downloading => (
+                self.downloaded,
+                if self.download_total > 0 {
+                    self.download_total
+                } else {
+                    self.total
+                },
+            ),
             Phase::Installing | Phase::Verifying => (self.installed, self.total),
             Phase::Hooks => (self.hooks, self.hooks_total),
             Phase::Building if self.build_total > 0 => (self.built, self.build_total),
@@ -163,24 +177,49 @@ fn counted(line: &str) -> Option<(u32, u32, &str)> {
     let rest = line.trim_start().strip_prefix('(')?;
     let (inner, after) = rest.split_once(')')?;
     let (n, m) = inner.split_once('/')?;
-    Some((n.trim().parse().ok()?, m.trim().parse().ok()?, after.trim_start()))
+    Some((
+        n.trim().parse().ok()?,
+        m.trim().parse().ok()?,
+        after.trim_start(),
+    ))
 }
 
 /// The number after `prefix` at the start of `line` (`Packages (12)`).
 fn paren_count(line: &str, prefix: &str) -> Option<u32> {
-    line.strip_prefix(prefix)?.trim_start().strip_prefix('(')?.split_once(')')?.0.trim().parse().ok()
+    line.strip_prefix(prefix)?
+        .trim_start()
+        .strip_prefix('(')?
+        .split_once(')')?
+        .0
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// The leading number of `line` (`46 upgraded, …`).
 fn leading_number(line: &str) -> Option<u32> {
-    let end = line.find(|c: char| !c.is_ascii_digit()).unwrap_or(line.len());
+    let end = line
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(line.len());
     line[..end].parse().ok()
 }
 
 // ── pacman ───────────────────────────────────────────────────────────────
 
-const PACMAN_VERBS: [(&str, bool); 5] = [("upgrading ", true), ("installing ", true), ("reinstalling ", true), ("downgrading ", true), ("removing ", false)];
-const PACMAN_CHECKS: [&str; 5] = ["checking keyring", "checking package integrity", "loading package files", "checking for file conflicts", "checking available disk space"];
+const PACMAN_VERBS: [(&str, bool); 5] = [
+    ("upgrading ", true),
+    ("installing ", true),
+    ("reinstalling ", true),
+    ("downgrading ", true),
+    ("removing ", false),
+];
+const PACMAN_CHECKS: [&str; 5] = [
+    "checking keyring",
+    "checking package integrity",
+    "loading package files",
+    "checking for file conflicts",
+    "checking available disk space",
+];
 
 /// pacman without a terminal (`--noconfirm`, no progress bars): section
 /// headers (`:: …`), `Package (N)`, `name downloading...`, `upgrading
@@ -207,7 +246,9 @@ pub fn pacman(step: StepKind, line: &str, t: &mut Tracker) {
             t.phase(Phase::Downloading);
         } else if rest.starts_with("Processing package changes") {
             t.phase(Phase::Installing);
-        } else if rest.starts_with("Running post-transaction hooks") || rest.starts_with("Running pre-transaction hooks") {
+        } else if rest.starts_with("Running post-transaction hooks")
+            || rest.starts_with("Running pre-transaction hooks")
+        {
             t.phase(Phase::Hooks);
             t.hooks = 0;
             t.hooks_total = 0;
@@ -240,7 +281,11 @@ pub fn pacman(step: StepKind, line: &str, t: &mut Tracker) {
     }
     for (verb, changes) in PACMAN_VERBS {
         if let Some(rest) = body.strip_prefix(verb) {
-            let name = rest.trim_end_matches('.').split_whitespace().next().unwrap_or_default();
+            let name = rest
+                .trim_end_matches('.')
+                .split_whitespace()
+                .next()
+                .unwrap_or_default();
             t.phase(Phase::Installing);
             t.installed = count.map_or(t.installed + 1, |(n, _)| n);
             if let Some((_, m)) = count {
@@ -294,9 +339,16 @@ pub fn apt(step: StepKind, line: &str, t: &mut Tracker) {
             if step == StepKind::Download {
                 t.phase(Phase::Downloading);
                 // "Retrieving file 7 of 46"
-                if let Some((n, m)) = desc.strip_prefix("Retrieving file ").and_then(|d| d.split_whitespace().next().zip(d.split(" of ").nth(1))) {
+                if let Some((n, m)) = desc
+                    .strip_prefix("Retrieving file ")
+                    .and_then(|d| d.split_whitespace().next().zip(d.split(" of ").nth(1)))
+                {
                     t.downloaded = n.parse::<u32>().unwrap_or(t.downloaded).saturating_sub(1);
-                    t.download_total = m.split_whitespace().next().and_then(|m| m.parse().ok()).unwrap_or(t.download_total);
+                    t.download_total = m
+                        .split_whitespace()
+                        .next()
+                        .and_then(|m| m.parse().ok())
+                        .unwrap_or(t.download_total);
                 }
             }
             t.set_current(desc);
@@ -308,7 +360,11 @@ pub fn apt(step: StepKind, line: &str, t: &mut Tracker) {
             if item == "dpkg-exec" {
                 return;
             }
-            t.phase(if desc.starts_with("Running") || desc.contains("trigger") { Phase::Hooks } else { Phase::Installing });
+            t.phase(if desc.starts_with("Running") || desc.contains("trigger") {
+                Phase::Hooks
+            } else {
+                Phase::Installing
+            });
             t.percent = Some(p);
             t.set_current(desc);
         }
@@ -351,8 +407,16 @@ fn rpm_name(nevra: &str) -> &str {
     parts.next().unwrap_or(no_arch)
 }
 
-const DNF_TRANSACTION: [(&str, bool); 8] =
-    [("Upgrading", true), ("Installing", true), ("Reinstalling", true), ("Downgrading", true), ("Replacing", true), ("Removing", false), ("Erasing", false), ("Cleanup", false)];
+const DNF_TRANSACTION: [(&str, bool); 8] = [
+    ("Upgrading", true),
+    ("Installing", true),
+    ("Reinstalling", true),
+    ("Downgrading", true),
+    ("Replacing", true),
+    ("Removing", false),
+    ("Erasing", false),
+    ("Cleanup", false),
+];
 
 /// dnf 4 (`(3/14): name.rpm  …`, `  Upgrading : nevra   3/28`) and dnf5
 /// (`[ 3/14] name …`, `[ 3/28] Upgrading nevra …`).
@@ -363,10 +427,19 @@ pub fn dnf(step: StepKind, line: &str, t: &mut Tracker) {
         return;
     }
     // dnf 4 summary: "Upgrade  12 Packages" / "Install   2 Packages".
-    for verb in ["Upgrade ", "Install ", "Remove ", "Downgrade ", "Reinstall "] {
+    for verb in [
+        "Upgrade ",
+        "Install ",
+        "Remove ",
+        "Downgrade ",
+        "Reinstall ",
+    ] {
         if let Some(rest) = l.strip_prefix(verb)
             && (rest.trim_end().ends_with("Packages") || rest.trim_end().ends_with("Package"))
-            && let Some(n) = rest.split_whitespace().next().and_then(|n| n.parse::<u32>().ok())
+            && let Some(n) = rest
+                .split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<u32>().ok())
         {
             t.total += n;
             t.planned = true;
@@ -374,10 +447,21 @@ pub fn dnf(step: StepKind, line: &str, t: &mut Tracker) {
         }
     }
     // dnf5 summary: "Upgrading:          12 packages".
-    for verb in ["Upgrading:", "Installing:", "Removing:", "Downgrading:", "Reinstalling:", "Installing dependencies:", "Installing weak dependencies:"] {
+    for verb in [
+        "Upgrading:",
+        "Installing:",
+        "Removing:",
+        "Downgrading:",
+        "Reinstalling:",
+        "Installing dependencies:",
+        "Installing weak dependencies:",
+    ] {
         if let Some(rest) = l.strip_prefix(verb)
             && (rest.trim_end().ends_with("packages") || rest.trim_end().ends_with("package"))
-            && let Some(n) = rest.split_whitespace().next().and_then(|n| n.parse::<u32>().ok())
+            && let Some(n) = rest
+                .split_whitespace()
+                .next()
+                .and_then(|n| n.parse::<u32>().ok())
         {
             t.total += n;
             t.planned = true;
@@ -396,7 +480,10 @@ pub fn dnf(step: StepKind, line: &str, t: &mut Tracker) {
         t.phase(Phase::Downloading);
         return;
     }
-    if l.starts_with("Running transaction check") || l.starts_with("Running transaction test") || l.starts_with("Verifying") && !l.contains(':') {
+    if l.starts_with("Running transaction check")
+        || l.starts_with("Running transaction test")
+        || l.starts_with("Verifying") && !l.contains(':')
+    {
         t.phase(Phase::Verifying);
         return;
     }
@@ -423,10 +510,21 @@ pub fn dnf(step: StepKind, line: &str, t: &mut Tracker) {
         if let Some((_, changes)) = DNF_TRANSACTION.iter().find(|(v, _)| *v == first) {
             let nevra = words.next().unwrap_or_default();
             transaction(t, n, m, first, nevra, *changes);
-        } else if first == "Verify" || first == "Verifying" || first == "Prepare" || first == "Running" {
-            t.phase(if first == "Running" { Phase::Hooks } else { Phase::Verifying });
+        } else if first == "Verify"
+            || first == "Verifying"
+            || first == "Prepare"
+            || first == "Running"
+        {
+            t.phase(if first == "Running" {
+                Phase::Hooks
+            } else {
+                Phase::Verifying
+            });
             t.set_current(after.split(" 100%").next().unwrap_or(after));
-        } else if step == StepKind::Download || t.phase == Phase::Downloading || t.phase == Phase::Refreshing {
+        } else if step == StepKind::Download
+            || t.phase == Phase::Downloading
+            || t.phase == Phase::Refreshing
+        {
             t.phase(Phase::Downloading);
             t.downloaded = n;
             t.download_total = m;
@@ -439,8 +537,13 @@ pub fn dnf(step: StepKind, line: &str, t: &mut Tracker) {
         let verb = verb.trim();
         let rest = rest.trim();
         let mut words = rest.split_whitespace();
-        let (nevra, count) = (words.next().unwrap_or_default(), words.next_back().and_then(|c| c.split_once('/')));
-        if let Some((n, m)) = count.and_then(|(n, m)| Some((n.parse::<u32>().ok()?, m.parse::<u32>().ok()?))) {
+        let (nevra, count) = (
+            words.next().unwrap_or_default(),
+            words.next_back().and_then(|c| c.split_once('/')),
+        );
+        if let Some((n, m)) =
+            count.and_then(|(n, m)| Some((n.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
+        {
             if let Some((_, changes)) = DNF_TRANSACTION.iter().find(|(v, _)| *v == verb) {
                 transaction(t, n, m, verb, nevra, *changes);
             } else if verb == "Running scriptlet" {
@@ -458,11 +561,15 @@ pub fn dnf(step: StepKind, line: &str, t: &mut Tracker) {
 
 /// `name-0:1.0-…` → `name` (the dash before `<digits>:`).
 fn epoch_name(nevra: &str) -> Option<&str> {
-    nevra.match_indices('-').map(|(i, _)| i).find(|&i| {
-        let rest = &nevra[i + 1..];
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        digits > 0 && rest.as_bytes().get(digits) == Some(&b':')
-    }).map(|i| &nevra[..i])
+    nevra
+        .match_indices('-')
+        .map(|(i, _)| i)
+        .find(|&i| {
+            let rest = &nevra[i + 1..];
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            digits > 0 && rest.as_bytes().get(digits) == Some(&b':')
+        })
+        .map(|i| &nevra[..i])
 }
 
 fn transaction(t: &mut Tracker, n: u32, m: u32, verb: &str, nevra: &str, changes: bool) {
@@ -487,7 +594,11 @@ pub fn zypper(_step: StepKind, line: &str, t: &mut Tracker) {
         t.nothing_to_do = true;
         return;
     }
-    if let Some(name) = l.strip_prefix("Retrieving repository '").and_then(|r| r.split_once('\'')).map(|(n, _)| n) {
+    if let Some(name) = l
+        .strip_prefix("Retrieving repository '")
+        .and_then(|r| r.split_once('\''))
+        .map(|(n, _)| n)
+    {
         t.phase(Phase::Refreshing);
         t.set_current(name);
         return;
@@ -498,7 +609,14 @@ pub fn zypper(_step: StepKind, line: &str, t: &mut Tracker) {
     }
     // "1 package to upgrade, 11 new, 1 to remove." (removals download
     // nothing).
-    if leading_number(l).is_some() && l.ends_with('.') && (l.contains(" to upgrade") || l.contains(" new") || l.contains(" to remove") || l.contains(" to downgrade") || l.contains(" to reinstall")) {
+    if leading_number(l).is_some()
+        && l.ends_with('.')
+        && (l.contains(" to upgrade")
+            || l.contains(" new")
+            || l.contains(" to remove")
+            || l.contains(" to downgrade")
+            || l.contains(" to reinstall"))
+    {
         let (mut sum, mut fetched) = (0, 0);
         for part in l.trim_end_matches('.').split(", ") {
             let part = part.trim();
@@ -527,7 +645,12 @@ pub fn zypper(_step: StepKind, line: &str, t: &mut Tracker) {
         return;
     }
     if let Some(rest) = l.strip_prefix("In cache ") {
-        if let Some((n, m)) = rest.rsplit_once(" (").and_then(|(_, c)| c.split_once(')')).and_then(|(c, _)| c.split_once('/')).and_then(|(n, m)| Some((n.parse::<u32>().ok()?, m.parse::<u32>().ok()?))) {
+        if let Some((n, m)) = rest
+            .rsplit_once(" (")
+            .and_then(|(_, c)| c.split_once(')'))
+            .and_then(|(c, _)| c.split_once('/'))
+            .and_then(|(n, m)| Some((n.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
+        {
             t.phase(Phase::Downloading);
             t.downloaded = n;
             t.download_total = m;
@@ -537,9 +660,17 @@ pub fn zypper(_step: StepKind, line: &str, t: &mut Tracker) {
     }
     // "Retrieving: bash-5.2.37-1.1.x86_64 (openSUSE-Tumbleweed-Oss) (3/23),   1.2 MiB"
     // or "Retrieving package bash-5.2.37-1.1.x86_64 (3/23),   1.2 MiB"
-    if let Some(rest) = l.strip_prefix("Retrieving: ").or_else(|| l.strip_prefix("Retrieving package ")) {
+    if let Some(rest) = l
+        .strip_prefix("Retrieving: ")
+        .or_else(|| l.strip_prefix("Retrieving package "))
+    {
         t.phase(Phase::Downloading);
-        if let Some((n, m)) = rest.rsplit_once(" (").and_then(|(_, c)| c.split_once(')')).and_then(|(c, _)| c.split_once('/')).and_then(|(n, m)| Some((n.parse::<u32>().ok()?, m.parse::<u32>().ok()?))) {
+        if let Some((n, m)) = rest
+            .rsplit_once(" (")
+            .and_then(|(_, c)| c.split_once(')'))
+            .and_then(|(c, _)| c.split_once('/'))
+            .and_then(|(n, m)| Some((n.parse::<u32>().ok()?, m.parse::<u32>().ok()?)))
+        {
             t.downloaded = n;
             t.download_total = m;
         } else {
@@ -552,17 +683,27 @@ pub fn zypper(_step: StepKind, line: &str, t: &mut Tracker) {
         t.phase(Phase::Verifying);
         return;
     }
-    if l.starts_with("Executing %posttrans") || l.starts_with("Running post-transaction") || l.starts_with("Executing post-transaction") {
+    if l.starts_with("Executing %posttrans")
+        || l.starts_with("Running post-transaction")
+        || l.starts_with("Executing post-transaction")
+    {
         t.phase(Phase::Hooks);
         return;
     }
-    if l.contains("reboot is required") || l.contains("core libraries or services have been updated") {
+    if l.contains("reboot is required")
+        || l.contains("core libraries or services have been updated")
+    {
         t.reboot = true;
         return;
     }
     // "(3/23) Installing: bash-5.2.37-1.1.x86_64 .....[done]"
     if let Some((n, m, rest)) = counted(l) {
-        for (verb, changes) in [("Installing: ", true), ("Removing: ", false), ("Removing ", false), ("Installing ", true)] {
+        for (verb, changes) in [
+            ("Installing: ", true),
+            ("Removing: ", false),
+            ("Removing ", false),
+            ("Installing ", true),
+        ] {
             if let Some(nevra) = rest.strip_prefix(verb) {
                 let nevra = nevra.split_whitespace().next().unwrap_or_default();
                 t.phase(Phase::Installing);
@@ -593,11 +734,19 @@ pub fn xbps(step: StepKind, line: &str, t: &mut Tracker) {
         return;
     }
     // "68 packages will be downloaded:" / "4 packages will be updated:"
-    if let Some((n, what)) = l.split_once(" will be ").and_then(|(n, w)| Some((leading_number(n)?, w))) {
+    if let Some((n, what)) = l
+        .split_once(" will be ")
+        .and_then(|(n, w)| Some((leading_number(n)?, w)))
+    {
         t.planned = true;
         if what.starts_with("downloaded") {
             t.download_total = n;
-        } else if what.starts_with("installed") || what.starts_with("updated") || what.starts_with("removed") || what.starts_with("reinstalled") || what.starts_with("downgraded") {
+        } else if what.starts_with("installed")
+            || what.starts_with("updated")
+            || what.starts_with("removed")
+            || what.starts_with("reinstalled")
+            || what.starts_with("downgraded")
+        {
             // Each listing comes once per transaction; sum them.
             t.total += n;
         }
@@ -625,7 +774,12 @@ pub fn xbps(step: StepKind, line: &str, t: &mut Tracker) {
         if rest.contains("[avg rate:") {
             t.downloaded += 1;
             t.percent = None;
-        } else if let Some(p) = rest.split_whitespace().nth(1).and_then(|p| p.strip_suffix("%]")).and_then(|p| p.parse::<f32>().ok()) {
+        } else if let Some(p) = rest
+            .split_whitespace()
+            .nth(1)
+            .and_then(|p| p.strip_suffix("%]"))
+            .and_then(|p| p.parse::<f32>().ok())
+        {
             // One file's percent: shown as the item, the bar follows files.
             let _ = p;
         }
@@ -640,7 +794,10 @@ pub fn xbps(step: StepKind, line: &str, t: &mut Tracker) {
             t.changed_package(xbps_name(pkgver));
         } else if what.starts_with("updating to") {
             t.set_current(pkgver);
-        } else if what.starts_with("removing") && !what.starts_with("removing obsolete") && !what.starts_with("removed") {
+        } else if what.starts_with("removing")
+            && !what.starts_with("removing obsolete")
+            && !what.starts_with("removed")
+        {
             t.phase(Phase::Installing);
             t.installed += 1;
             t.set_current(pkgver);
@@ -666,7 +823,9 @@ pub fn apk(step: StepKind, line: &str, t: &mut Tracker) {
         t.set_current(url);
         return;
     }
-    if l.starts_with("Upgrading critical system libraries") || l.starts_with("Continuing the upgrade transaction") {
+    if l.starts_with("Upgrading critical system libraries")
+        || l.starts_with("Continuing the upgrade transaction")
+    {
         t.set_current(l.trim_end_matches(':'));
         return;
     }
@@ -686,7 +845,10 @@ pub fn apk(step: StepKind, line: &str, t: &mut Tracker) {
         t.total = m;
         t.planned = true;
         t.set_current(name);
-        if matches!(verb, "Upgrading" | "Installing" | "Replacing" | "Downgrading" | "Reinstalling") {
+        if matches!(
+            verb,
+            "Upgrading" | "Installing" | "Replacing" | "Downgrading" | "Reinstalling"
+        ) {
             t.changed_package(name);
         }
         return;
@@ -699,7 +861,13 @@ pub fn apk(step: StepKind, line: &str, t: &mut Tracker) {
 // ── pkg (FreeBSD) ────────────────────────────────────────────────────────
 
 /// pkg's job verbs: (`[n/m] <verb> …`, whether it changes a package).
-const PKG_VERBS: [(&str, bool); 5] = [("Upgrading ", true), ("Installing ", true), ("Reinstalling ", true), ("Downgrading ", true), ("Deinstalling ", false)];
+const PKG_VERBS: [(&str, bool); 5] = [
+    ("Upgrading ", true),
+    ("Installing ", true),
+    ("Reinstalling ", true),
+    ("Downgrading ", true),
+    ("Deinstalling ", false),
+];
 /// Kernel modules from packages (`drm-61-kmod`): a restart loads them.
 const KMOD_SUFFIX: &str = "-kmod";
 /// A packaged base's kernel (`FreeBSD-kernel-generic`; not its `-dbg`
@@ -709,7 +877,8 @@ const DEBUG_SUFFIX: &str = "-dbg";
 
 /// Whether updating pkg package `name` needs a restart to take effect.
 fn pkg_needs_restart(name: &str) -> bool {
-    name.ends_with(KMOD_SUFFIX) || (name.starts_with(BASE_KERNEL_PREFIX) && !name.ends_with(DEBUG_SUFFIX))
+    name.ends_with(KMOD_SUFFIX)
+        || (name.starts_with(BASE_KERNEL_PREFIX) && !name.ends_with(DEBUG_SUFFIX))
 }
 
 /// `[ 3/12] rest` → `(3, 12, rest)`: pkg's job counter (padded to the
@@ -718,7 +887,11 @@ fn bracketed(line: &str) -> Option<(u32, u32, &str)> {
     let rest = line.strip_prefix('[')?;
     let (inner, after) = rest.split_once(']')?;
     let (n, m) = inner.split_once('/')?;
-    Some((n.trim().parse().ok()?, m.trim().parse().ok()?, after.trim_start()))
+    Some((
+        n.trim().parse().ok()?,
+        m.trim().parse().ok()?,
+        after.trim_start(),
+    ))
 }
 
 /// `name-1.2.3_1` → `name` (pkg versions never contain `-`).
@@ -736,14 +909,21 @@ pub fn pkg(step: StepKind, line: &str, t: &mut Tracker) {
         t.nothing_to_do = true;
         return;
     }
-    if let Some(repo) = l.strip_prefix("Updating ").and_then(|r| r.strip_suffix(" repository catalogue...")) {
+    if let Some(repo) = l
+        .strip_prefix("Updating ")
+        .and_then(|r| r.strip_suffix(" repository catalogue..."))
+    {
         t.phase(Phase::Refreshing);
         t.set_current(repo);
         return;
     }
     // The catalogue's own files and entries: the repository stays the
     // current item.
-    if l.starts_with("Processing entries") || l.starts_with("Fetching meta.conf") || l.starts_with("Fetching data.pkg") || l.starts_with("Fetching packagesite") {
+    if l.starts_with("Processing entries")
+        || l.starts_with("Fetching meta.conf")
+        || l.starts_with("Fetching data.pkg")
+        || l.starts_with("Fetching packagesite")
+    {
         return;
     }
     if l.starts_with("Checking for upgrades") || l.starts_with("Processing candidates") {
@@ -751,7 +931,12 @@ pub fn pkg(step: StepKind, line: &str, t: &mut Tracker) {
         return;
     }
     // "The following 12 package(s) will be affected (of 0 checked):"
-    if let Some(n) = l.strip_prefix("The following ").and_then(|r| r.split_once(' ')).filter(|(_, r)| r.starts_with("package(s) will be affected")).and_then(|(n, _)| n.parse::<u32>().ok()) {
+    if let Some(n) = l
+        .strip_prefix("The following ")
+        .and_then(|r| r.split_once(' '))
+        .filter(|(_, r)| r.starts_with("package(s) will be affected"))
+        .and_then(|(n, _)| n.parse::<u32>().ok())
+    {
         t.total = n;
         t.planned = true;
         if step == StepKind::Download {
@@ -770,13 +955,19 @@ pub fn pkg(step: StepKind, line: &str, t: &mut Tracker) {
         t.set_current(trigger);
         return;
     }
-    let Some((n, m, body)) = bracketed(l) else { return };
+    let Some((n, m, body)) = bracketed(l) else {
+        return;
+    };
     if let Some(item) = body.strip_prefix("Fetching ") {
         let name = item.split(':').next().unwrap_or(item);
         t.phase(Phase::Downloading);
         t.download_total = m;
         // The line arrives once the file is in (`… done`).
-        t.downloaded = if body.ends_with("done") { n } else { n.saturating_sub(1) };
+        t.downloaded = if body.ends_with("done") {
+            n
+        } else {
+            n.saturating_sub(1)
+        };
         t.set_current(name);
         return;
     }
@@ -821,11 +1012,16 @@ const FREEBSD_INSTALLING: &str = "Installing updates...";
 /// packaged base) counts as nothing to do, with a warning.
 pub fn freebsd_update(step: StepKind, line: &str, t: &mut Tracker) {
     let l = line.trim();
-    if l.starts_with("No updates needed to update system to") || l == "No updates are available to install." {
+    if l.starts_with("No updates needed to update system to")
+        || l == "No updates are available to install."
+    {
         t.nothing_to_do = true;
         return;
     }
-    if l.starts_with("Cannot upgrade from a version that is not a release") || l.starts_with("freebsd-update: Cannot upgrade from a version that is not a release") || l.starts_with("freebsd-update is incompatible with the use of packaged base") {
+    if l.starts_with("Cannot upgrade from a version that is not a release")
+        || l.starts_with("freebsd-update: Cannot upgrade from a version that is not a release")
+        || l.starts_with("freebsd-update is incompatible with the use of packaged base")
+    {
         t.nothing_to_do = true;
         // `install` repeats a packaged base's refusal: one warning.
         if step != StepKind::Install {
@@ -842,7 +1038,11 @@ pub fn freebsd_update(step: StepKind, line: &str, t: &mut Tracker) {
         t.reboot = true;
         return;
     }
-    if l.starts_with("Looking up ") || l.starts_with("Fetching metadata") || l.starts_with("Applying metadata patches") || l.starts_with("Fetching public key") {
+    if l.starts_with("Looking up ")
+        || l.starts_with("Fetching metadata")
+        || l.starts_with("Applying metadata patches")
+        || l.starts_with("Fetching public key")
+    {
         t.phase(Phase::Refreshing);
         t.set_current(l.split("...").next().unwrap_or(l));
         return;
@@ -896,7 +1096,10 @@ pub fn freebsd_update(step: StepKind, line: &str, t: &mut Tracker) {
     }
     // certctl's lines may come between "Installing updates..." and its
     // " done.".
-    if l == "done." && step == StepKind::Install && t.current == FREEBSD_INSTALLING.trim_end_matches('.') {
+    if l == "done."
+        && step == StepKind::Install
+        && t.current == FREEBSD_INSTALLING.trim_end_matches('.')
+    {
         t.changed += 1;
     }
 }

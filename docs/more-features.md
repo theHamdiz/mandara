@@ -278,10 +278,12 @@ The rest of what's built in.
   public IP, update news, downloads). App templates need none either: their
   catalogs ship inside Mandara.
 - **Updates**: pacman (`checkupdates`), the AUR (paru / yay), APT, DNF,
-  Zypper, XBPS, apk and Flatpak checked read-only every few hours (3 h by
+  Zypper, XBPS, apk, cargo-installed packages (against crates.io) and
+  Flatpak checked read-only every few hours (3 h by
   default) with a count badge, old → new versions by source and the latest
   Arch news. *Update* installs them right in the panel, with live progress and
-  Mandara's own password dialog; on NixOS the panel manages generations
+  Mandara's own password dialog (Flatpak and cargo need none); on NixOS the
+  panel manages generations
   ([System updates](apps-and-updates.md#system-updates)).
 - **Resources**: CPU, memory and every GPU (load, VRAM, shared memory,
   temperature, clock),

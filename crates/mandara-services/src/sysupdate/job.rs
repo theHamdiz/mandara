@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 use mandara_i18n::t;
 use serde::{Deserialize, Serialize};
 
+use crate::updates::CargoTarget;
+
 use super::askpass;
 use super::aur::{self, AurHelper};
 use super::helper::{self, CancelSignal, Runner};
@@ -57,13 +59,17 @@ pub enum Request {
     /// Only AUR packages (as you; `sudo` asks through Mandara's dialog),
     /// then (optionally) Flatpak.
     Aur { helper: AurHelper, flatpak: bool },
+    /// Only cargo-installed binaries (as you; no password). `packages` are
+    /// the outdated crates with their recorded install options, used when
+    /// `cargo-install-update` is missing.
+    Cargo { packages: Vec<CargoTarget> },
 }
 
 impl Request {
     fn root_args(&self) -> Option<Vec<String>> {
         match self {
             Request::System { .. } | Request::SystemAur { .. } => Some(vec!["apply".into()]),
-            Request::Flatpak | Request::Aur { .. } => None,
+            Request::Flatpak | Request::Aur { .. } | Request::Cargo { .. } => None,
             Request::Nix { action } => Some(action.args()),
         }
     }
@@ -82,6 +88,15 @@ impl Request {
     pub fn aur(&self) -> Option<AurHelper> {
         match self {
             Request::SystemAur { helper, .. } | Request::Aur { helper, .. } => Some(*helper),
+            _ => None,
+        }
+    }
+
+    /// The outdated crates this request updates, when it is the cargo
+    /// request.
+    pub fn cargo_packages(&self) -> Option<&[CargoTarget]> {
+        match self {
+            Request::Cargo { packages } => Some(packages),
             _ => None,
         }
     }
@@ -195,11 +210,12 @@ impl JobState {
     }
 
     /// The program the current step runs, as the card names it (`paru`
-    /// during the AUR step, else the package manager); `None` for Flatpak.
+    /// during the AUR step, else the package manager); `None` for Flatpak and
+    /// cargo.
     pub fn manager(&self) -> Option<&'static str> {
         match self.step_kind.or(self.tracker.step) {
             Some(StepKind::Aur) => self.helper.map(AurHelper::label),
-            Some(StepKind::Flatpak) => None,
+            Some(StepKind::Flatpak) | Some(StepKind::Cargo) => None,
             _ => self.backend.map(BackendId::manager_label),
         }
     }
@@ -526,6 +542,7 @@ pub fn start(
                 changed: &changed,
                 log_file,
                 stderr_tail: VecDeque::with_capacity(STDERR_LINES),
+                missing_bin: None,
             };
             let finished = w.run(&request, &*launcher, rx, started);
             if let Some(f) = w.log_file.as_mut() {
@@ -562,6 +579,9 @@ struct Worker<'a> {
     changed: &'a Arc<dyn Fn() + Send + Sync>,
     log_file: Option<std::io::BufWriter<std::fs::File>>,
     stderr_tail: VecDeque<String>,
+    /// The binary target the last failed user step's cargo output named as
+    /// missing, read from the whole captured tail (not just its last line).
+    missing_bin: Option<String>,
 }
 
 impl Worker<'_> {
@@ -631,9 +651,11 @@ impl Worker<'_> {
             }
         }
         let root_args = request.root_args();
+        let cargo_steps = request.cargo_packages().map(cargo_step_count).unwrap_or(0);
         let extra_steps = u32::from(request.flatpak())
             + u32::from(user_flake.is_some())
-            + u32::from(request.aur().is_some());
+            + u32::from(request.aur().is_some())
+            + cargo_steps;
         self.update(|s| s.steps = extra_steps);
 
         if let Some(dir) = user_flake {
@@ -677,6 +699,13 @@ impl Worker<'_> {
                 finished.outcome = outcome;
                 return self.finish(finished, started, launcher);
             }
+        }
+
+        if let Some(packages) = request.cargo_packages()
+            && let Err(outcome) = self.cargo_step(launcher, packages)
+        {
+            finished.outcome = outcome;
+            return self.finish(finished, started, launcher);
         }
 
         if let Some((lock, before)) = lock_before {
@@ -746,6 +775,7 @@ impl Worker<'_> {
             }
         });
         let mut tail: VecDeque<String> = VecDeque::with_capacity(16);
+        self.missing_bin = None;
         let job = self.job;
         let changed = self.changed;
         let log_file = &mut self.log_file;
@@ -757,6 +787,7 @@ impl Worker<'_> {
                     let mut s = job.state.lock().unwrap_or_else(|e| e.into_inner());
                     match kind {
                         StepKind::Flatpak => flatpak_line(&line, &mut s.tracker),
+                        StepKind::Cargo => cargo_line(&line, &mut s.tracker),
                         _ => plan::backend(BackendId::Nix).parse(kind, &line, &mut s.tracker),
                     }
                     s.push_log(&line);
@@ -779,6 +810,7 @@ impl Worker<'_> {
             _ if cancel.requested() => Err(JobOutcome::Cancelled),
             Ok(code) => {
                 let lines: Vec<&str> = tail.iter().map(String::as_str).collect();
+                self.missing_bin = lines.iter().find_map(|l| missing_bin_target(l)).map(str::to_owned);
                 let kind = plan::classify_with(&[], &lines);
                 Err(JobOutcome::Failed(Failure {
                     kind,
@@ -793,6 +825,74 @@ impl Worker<'_> {
                 detail: e.to_string(),
             })),
         }
+    }
+
+    /// The cargo step: `cargo install-update -a` when that tool is installed,
+    /// otherwise one `cargo install` per outdated crate, preserving the
+    /// features and binaries each crate was installed with. Runs as you (no
+    /// password), like Flatpak.
+    fn cargo_step(
+        &mut self,
+        launcher: &dyn Launcher,
+        packages: &[CargoTarget],
+    ) -> Result<(), JobOutcome> {
+        if crate::updates::find_program("cargo-install-update").is_some() {
+            let step = plan::Step::new(StepKind::Cargo, "cargo", &["install-update", "-a"]);
+            return self.user_step(launcher, &step);
+        }
+        for target in packages {
+            if self.job.user_cancel.requested() {
+                return Err(JobOutcome::Cancelled);
+            }
+            // Recheck the record now: keep only the binaries still
+            // installed, so an update never recreates one its owner removed.
+            let current = match crate::updates::cargo_installed_bins(&target.name) {
+                Ok(Some(current)) => current,
+                Ok(None) => continue,
+                Err(detail) => {
+                    return Err(JobOutcome::Failed(Failure {
+                        kind: FailureKind::Other,
+                        detail,
+                    }));
+                }
+            };
+            let mut target = target.clone();
+            if !target.options.bins.is_empty() {
+                target.options.bins.retain(|bin| current.contains(bin));
+                if target.options.bins.is_empty() {
+                    continue;
+                }
+            }
+            // Cargo records example names in `bins` too. Each name cargo
+            // reports as a missing binary is retried as an example, alone;
+            // the other names stay binaries.
+            let mut examples: Vec<String> = Vec::new();
+            loop {
+                let step = plan::Step::owned(
+                    StepKind::Cargo,
+                    "cargo",
+                    cargo_install_args(&target, &examples),
+                );
+                let result = self.user_step(launcher, &step);
+                let retry = match (&result, self.missing_bin.take()) {
+                    (Err(JobOutcome::Failed(_)), Some(name))
+                        if target.options.bins.contains(&name) && !examples.contains(&name) =>
+                    {
+                        Some(name)
+                    }
+                    _ => None,
+                };
+                let Some(name) = retry else {
+                    result?;
+                    break;
+                };
+                if self.job.user_cancel.requested() {
+                    return Err(JobOutcome::Cancelled);
+                }
+                examples.push(name);
+            }
+        }
+        Ok(())
     }
 
     /// The AUR step: `helper` as you, its `sudo` answered by an askpass
@@ -1147,6 +1247,97 @@ pub fn flatpak_line(line: &str, t: &mut Tracker) {
             t.set_current(r.trim_end_matches('…').trim_end_matches("..."));
             return;
         }
+    }
+}
+
+/// `cargo install` and `cargo install-update` output: "Updating <crate>" is
+/// an announcement before the work, "Installed package …" and
+/// "Replaced package …" are completions. Only a completion is a change; the
+/// announcement just names what is currently being worked on. Registry and
+/// index refresh lines are not packages.
+pub fn cargo_line(line: &str, t: &mut Tracker) {
+    let l = line.trim();
+    if let Some(rest) = l.strip_prefix("Updating ") {
+        if !rest.starts_with("registry")
+            && !rest.starts_with("crates.io")
+            && !rest.contains("index")
+        {
+            t.set_current(rest);
+        }
+        return;
+    }
+    let completed = l
+        .strip_prefix("Installed package ")
+        .or_else(|| l.strip_prefix("Replaced package "));
+    if let Some(item) = completed {
+        let item = item.trim();
+        let fresh =
+            cargo_package_name(item).is_none_or(|name| t.cargo_done.insert(name.to_string()));
+        if fresh {
+            t.changed += 1;
+        }
+        t.set_current(item);
+    }
+}
+
+/// `cargo install` arguments for one target: always the registry that was
+/// checked, and the recorded build selections; recorded names in
+/// `examples` are passed as `--example`, the rest as `--bin`.
+fn cargo_install_args(target: &CargoTarget, examples: &[String]) -> Vec<String> {
+    let mut args = vec![
+        "install".to_string(),
+        target.name.clone(),
+        "--registry".into(),
+        "crates-io".into(),
+    ];
+    if target.options.all_features {
+        args.push("--all-features".into());
+    }
+    if target.options.no_default_features {
+        args.push("--no-default-features".into());
+    }
+    for feature in &target.options.features {
+        args.push("--features".into());
+        args.push(feature.clone());
+    }
+    if let Some(target_triple) = &target.options.target {
+        args.push("--target".into());
+        args.push(target_triple.clone());
+    }
+    if let Some(profile) = &target.options.profile {
+        args.push("--profile".into());
+        args.push(profile.clone());
+    }
+    for name in &target.options.bins {
+        let mode = if examples.contains(name) { "--example" } else { "--bin" };
+        args.push(mode.into());
+        args.push(name.clone());
+    }
+    args
+}
+
+/// The target a cargo diagnostic names as a missing binary
+/// (``error: no bin target named `demo` ``), wherever it sits in the output.
+fn missing_bin_target(line: &str) -> Option<&str> {
+    let rest = &line[line.find("no bin target named `")? + "no bin target named `".len()..];
+    Some(&rest[..rest.find('`')?])
+}
+
+/// The identity of a completed cargo install: the crate in the last backtick
+/// pair, so both "Installed package" and "Replaced package" map to one name.
+fn cargo_package_name(line: &str) -> Option<&str> {
+    let end = line.rfind('`')?;
+    let start = line[..end].rfind('`')?;
+    line[start + 1..end].split_whitespace().next()
+}
+
+/// The number of user steps a cargo update runs: one for the bulk tool when
+/// it is installed, one per package otherwise.
+fn cargo_step_count(packages: &[CargoTarget]) -> u32 {
+    if crate::updates::find_program("cargo-install-update").is_some() {
+        1
+    } else {
+        packages.len() as u32
     }
 }
 

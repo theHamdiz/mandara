@@ -107,6 +107,14 @@ the panel. Press **Update all**, or **Update** on one source:
   output, so you can finish it in a terminal.
 - **Flatpak** updates afterwards as you (`flatpak update -y
   --noninteractive`), no password needed for your own apps.
+- **Cargo-installed packages** are checked against crates.io and update as
+  you, no password needed: Mandara's own job uses `cargo install-update -a`
+  when that tool is installed, otherwise `cargo install` per outdated crate.
+  **Update all** in the panel includes them; `updates apply all` updates the
+  system sources only — run `updates apply cargo` for Cargo. In a terminal
+  (`updates run cargo` or **Run updates → In a terminal**) Cargo updates need
+  `cargo-install-update`; without it, install the outdated crates with
+  `cargo install` yourself.
 
 | Family | Refresh | Download | Install |
 |---|---|---|---|
@@ -168,12 +176,13 @@ none is installed).
 Image-based systems (Fedora Atomic's `rpm-ostree`, Bazzite, Bluefin and
 Aurora included, openSUSE MicroOS / Aeon / Kalpa's `transactional-update`,
 Vanilla OS's `abroot`, SteamOS's `steamos-update`) update with their own
-tool, and the panel says so. It checks only Flatpak there, since the
-package manager such a system carries (dnf, zypper, apt, pacman) can't
-update its image ([Immutable systems](install.md#immutable-systems)). Prefer a terminal anyway? Set **Run updates → In a terminal** in
+tool, and the panel says so. It checks only Flatpak and cargo-installed
+packages there, since the package manager such a system carries (dnf,
+zypper, apt, pacman) can't update its image and both of those live outside
+it ([Immutable systems](install.md#immutable-systems)). Prefer a terminal anyway? Set **Run updates → In a terminal** in
 the plugin's settings (the AUR included). Scriptable: `mandara msg updates
-apply [all|system|aur|flatpak]`, `updates job` (phase, progress, recent
-log lines, summary) and `updates cancel`.
+apply [all|system|aur|flatpak|cargo]`, `updates job` (phase, progress,
+recent log lines, summary) and `updates cancel`.
 
 **If no password dialog appears**, polkit is missing or its agent isn't
 running: install your distribution's polkit package (`polkit`, `polkitd`

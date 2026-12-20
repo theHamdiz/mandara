@@ -308,6 +308,63 @@ fn flatpak_lines() {
     assert!(t.nothing_to_do);
 }
 
+#[test]
+fn cargo_lines() {
+    let mut t = Tracker::default();
+    for l in [
+        "    Updating crates.io index",
+        "    Updating registry `https://github.com/rust-lang/crates.io-index`",
+        "Updating bacon",
+        "Updating cargo-edit",
+        "Installed package `bacon v3.27.0`",
+        "Replaced package `cargo-edit v0.13.10` with `cargo-edit v0.13.11`",
+        "   Compiling bacon v3.27.0",
+    ] {
+        cargo_line(l, &mut t);
+    }
+    assert_eq!(t.changed, 2, "announcements and compiler chatter are not completions");
+    cargo_line("Installed package `bacon v3.27.0`", &mut t);
+    assert_eq!(t.changed, 2, "one resulting package is counted once");
+    assert_eq!(t.current, "`bacon v3.27.0`");
+}
+
+#[test]
+fn cargo_announcement_without_completion_is_not_a_change() {
+    let mut t = Tracker::default();
+    for l in ["Updating bacon", "   Compiling bacon v3.27.0", "error: could not compile `bacon`"] {
+        cargo_line(l, &mut t);
+    }
+    assert_eq!(t.changed, 0);
+}
+
+#[test]
+fn missing_binary_is_found_anywhere_in_the_cargo_output() {
+    let lines = [
+        "error: no bin target named `demo` in default-run packages",
+        "",
+        "Available bin targets:",
+        "    tool",
+    ];
+    assert_eq!(lines.iter().find_map(|l| missing_bin_target(l)), Some("demo"));
+    assert_eq!(missing_bin_target("error: could not compile `tool`"), None);
+}
+
+#[test]
+fn only_example_names_are_passed_as_examples() {
+    let target = CargoTarget {
+        name: "exprobe".into(),
+        options: crate::updates::CargoOptions {
+            bins: vec!["tool".into(), "demo".into()],
+            ..Default::default()
+        },
+    };
+    let args = cargo_install_args(&target, &["demo".to_string()]);
+    let tail: Vec<&str> = args.iter().map(String::as_str).skip(4).collect();
+    assert_eq!(tail, ["--bin", "tool", "--example", "demo"]);
+    let args = cargo_install_args(&target, &[]);
+    assert!(!args.iter().any(|a| a == "--example"));
+}
+
 fn nix_job(action: NixAction, scenario: Scenario) -> (tempfile::TempDir, Job, Finished) {
     let dir = tempfile::tempdir().unwrap();
     let paths = nixos_tree(dir.path()).unwrap();

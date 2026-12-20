@@ -11,6 +11,7 @@
 
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
     AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -101,6 +102,10 @@ thread_local! {
     static ACTIVE: RefCell<Option<Job>> = const { RefCell::new(None) };
 }
 
+/// A lookup whose install has not reached admission yet: it occupies the
+/// single job slot so no other update starts in the meantime.
+static PENDING: AtomicBool = AtomicBool::new(false);
+
 /// The current job, if any.
 pub(super) fn active() -> Option<Job> {
     ACTIVE.with(|a| a.borrow().clone())
@@ -108,7 +113,25 @@ pub(super) fn active() -> Option<Job> {
 
 /// Whether a job is running now.
 pub(super) fn running() -> bool {
-    active().is_some_and(|j| !j.finished())
+    PENDING.load(Ordering::Acquire) || active().is_some_and(|j| !j.finished())
+}
+
+/// Holds the job slot for a lookup that will start a job when it finishes.
+pub(super) fn reserve() -> Result<(), String> {
+    if running() || PENDING.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return Err(t("An update is already running").to_string());
+    }
+    Ok(())
+}
+
+/// Releases a reservation that did not become a job.
+pub(super) fn cancel_reservation() {
+    PENDING.store(false, Ordering::Release);
+}
+
+/// Starts a request that already holds the slot.
+pub(super) fn start_reserved(request: Request, cx: &mut App) -> Result<(), String> {
+    start_inner(request, cx)
 }
 
 /// Starts `request` unless a job is running.
@@ -116,6 +139,10 @@ pub(super) fn start(request: Request, cx: &mut App) -> Result<(), String> {
     if running() {
         return Err(t("An update is already running").to_string());
     }
+    start_inner(request, cx)
+}
+
+fn start_inner(request: Request, cx: &mut App) -> Result<(), String> {
     let (tx, rx) = async_channel::bounded::<()>(1);
     let ping: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         let _ = tx.try_send(());
@@ -278,6 +305,7 @@ fn phase_icon(phase: Phase) -> &'static str {
         Phase::Cleaning => "trash",
         Phase::Flatpak => "box",
         Phase::AurBuild => "box",
+        Phase::Cargo => "package",
         Phase::Finished => "check",
     }
 }

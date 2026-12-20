@@ -24,24 +24,31 @@ use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, size,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ElementId, Entity, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
+    Styled, Window, div, prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
 use mandara_i18n::{t, tf, tk};
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry};
+use mandara_plugins::{
+    ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest,
+    PluginRegistry,
+};
 use mandara_services::sysupdate::aur::AurHelper;
 use mandara_services::sysupdate::job::Request;
 use mandara_services::sysupdate::nixos::{self as nix, NixAction};
 use mandara_services::sysupdate::{self, System};
-use mandara_services::updates::{self, CheckOptions, CheckResult, NewsItem, Package, SourceKind, SourceReport};
+use mandara_services::updates::{
+    self, CargoTarget, CheckOptions, CheckResult, NewsItem, Package, SourceKind, SourceReport,
+};
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::model_view as fn_view;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX, PanelShape, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, ViewSet, alpha,
-    empty_state, glass_card, glow, header, partner, readable, redraw_in,
+    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, PILL_H_PX,
+    PanelShape, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, ViewSet, alpha, empty_state, glass_card,
+    glow, header, partner, readable, redraw_in,
 };
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
@@ -72,8 +79,9 @@ const NEWS_TTL: Duration = Duration::from_secs(3600);
 const SPIN: Duration = Duration::from_millis(900);
 /// Search appears once there are more packages than this.
 const SEARCH_MIN: usize = 12;
-/// Source tiles per row.
-const TILES_PER_ROW: usize = 3;
+/// Most source tiles in one row: four leave every tile wide enough for
+/// its name and number; five would crowd them.
+const TILE_MAX_COLS: usize = 4;
 /// Package rows rendered at most (per group).
 const ROWS_PER_GROUP: usize = 150;
 /// Log lines `updates job` returns.
@@ -353,17 +361,43 @@ fn settings(cx: &App) -> Settings {
     let cfg = crate::state::config(cx).read(cx).snapshot();
     let s = &cfg.plugins;
     Settings {
-        interval_secs: s.setting(ID, "interval_hours", DEFAULT_INTERVAL_HOURS).clamp(MIN_INTERVAL_HOURS, MAX_INTERVAL_HOURS) * SECS_PER_HOUR,
-        opts: CheckOptions { aur: s.setting(ID, "aur", true), flatpak: s.setting(ID, "flatpak", true) },
+        interval_secs: s
+            .setting(ID, "interval_hours", DEFAULT_INTERVAL_HOURS)
+            .clamp(MIN_INTERVAL_HOURS, MAX_INTERVAL_HOURS)
+            * SECS_PER_HOUR,
+        opts: CheckOptions {
+            aur: s.setting(ID, "aur", true),
+            flatpak: s.setting(ID, "flatpak", true),
+            cargo: s.setting(ID, "cargo", true),
+        },
         notify: s.setting(ID, "notify", true),
         news: s.setting(ID, "arch_news", true),
-        news_count: (s.setting(ID, "news_count", DEFAULT_NEWS_COUNT as f64).round().max(1.0) as usize).min(MAX_NEWS_COUNT),
-        first_check_delay: Duration::from_secs((s.setting(ID, "first_check_delay_s", DEFAULT_FIRST_CHECK_DELAY_S as f64).round().max(0.0) as u64).min(MAX_FIRST_CHECK_DELAY_S)),
+        news_count: (s
+            .setting(ID, "news_count", DEFAULT_NEWS_COUNT as f64)
+            .round()
+            .max(1.0) as usize)
+            .min(MAX_NEWS_COUNT),
+        first_check_delay: Duration::from_secs(
+            (s.setting(
+                ID,
+                "first_check_delay_s",
+                DEFAULT_FIRST_CHECK_DELAY_S as f64,
+            )
+            .round()
+            .max(0.0) as u64)
+                .min(MAX_FIRST_CHECK_DELAY_S),
+        ),
         // The plugin's own terminal, else Studio → Applications' choice.
-        terminal: Some(s.setting(ID, "terminal", String::new())).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| cfg.apps.terminal_command().unwrap_or_default()),
+        terminal: Some(s.setting(ID, "terminal", String::new()))
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| cfg.apps.terminal_command().unwrap_or_default()),
         in_mandara: s.setting(ID, "run_in", String::from(RUN_IN_MANDARA)) != RUN_IN_TERMINAL,
         aur_helper: AurHelper::from_id(&s.setting(ID, "aur_helper", String::from(AUR_HELPER_AUTO))),
-        nixos_keep: (s.setting(ID, "nixos_keep", f64::from(system::DEFAULT_KEEP)).round().max(1.0) as u32).min(*nix::KEEP_RANGE.end()),
+        nixos_keep: (s
+            .setting(ID, "nixos_keep", f64::from(system::DEFAULT_KEEP))
+            .round()
+            .max(1.0) as u32)
+            .min(*nix::KEEP_RANGE.end()),
     }
 }
 
@@ -381,7 +415,13 @@ fn shared(cx: &mut App) -> Shared {
     // The cached result (file read + JSON parse) and the AUR helper lookup
     // stay off the UI thread.
     let preferred = settings(cx).aur_helper;
-    let load = cx.background_executor().spawn(async move { (load_cache(), updates::aur_helper_preferring(preferred), sysupdate::current_system()) });
+    let load = cx.background_executor().spawn(async move {
+        (
+            load_cache(),
+            updates::aur_helper_preferring(preferred),
+            sysupdate::current_system(),
+        )
+    });
     let weak = Rc::downgrade(&m);
     cx.spawn(async move |cx| {
         let (cached, helper, system) = load.await;
@@ -426,7 +466,11 @@ fn result_json(r: &CheckResult) -> String {
 }
 
 /// Starts a check unless one is running; `reply` receives the result.
-fn start_check(m: &Shared, reply: Option<async_channel::Sender<Result<String, String>>>, cx: &mut App) {
+fn start_check(
+    m: &Shared,
+    reply: Option<async_channel::Sender<Result<String, String>>>,
+    cx: &mut App,
+) {
     {
         let mut mb = m.borrow_mut();
         mb.waiters.extend(reply);
@@ -436,7 +480,11 @@ fn start_check(m: &Shared, reply: Option<async_channel::Sender<Result<String, St
         mb.checking = true;
         mb.nix.free();
     }
-    let Settings { opts, aur_helper: preferred, .. } = settings(cx);
+    let Settings {
+        opts,
+        aur_helper: preferred,
+        ..
+    } = settings(cx);
     // Check, cache write and helper lookup all run off the UI thread.
     let task = cx.background_executor().spawn(async move {
         let result = updates::check(opts);
@@ -471,13 +519,25 @@ fn absorb(m: &Shared, result: CheckResult, cx: &mut App) {
         }
         grew
     };
-    let body = (grew && settings(cx).notify)
-        .then(|| result.sources.iter().filter(|s| !s.packages.is_empty()).map(|s| format!("{} {}", s.kind.label(), s.packages.len())).collect::<Vec<_>>().join(" · "));
+    let body = (grew && settings(cx).notify).then(|| {
+        result
+            .sources
+            .iter()
+            .filter(|s| !s.packages.is_empty())
+            .map(|s| format!("{} {}", s.kind.label(), s.packages.len()))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    });
     m.borrow_mut().set_result(result);
     if let Some(body) = body {
         crate::plugins::notifications::send(
             cx,
-            mandara_services::NotificationCommand::Post { app: t("Updates").into(), icon: "package".into(), summary: tf("{count} updates available", &[("count", &total)]), body },
+            mandara_services::NotificationCommand::Post {
+                app: t("Updates").into(),
+                icon: "package".into(),
+                summary: tf("{count} updates available", &[("count", &total)]),
+                body,
+            },
         );
     }
 }
@@ -487,7 +547,10 @@ fn run_in_terminal(m: Option<&Shared>, command: &str, cx: &mut App) -> Result<St
     let result = updates::open_terminal(&settings(cx).terminal, command);
     if let Some(m) = m {
         let msg = match &result {
-            Ok(term) => tf("Opened {terminal}: {command}", &[("terminal", term), ("command", &command)]),
+            Ok(term) => tf(
+                "Opened {terminal}: {command}",
+                &[("terminal", term), ("command", &command)],
+            ),
             Err(e) => e.clone(),
         };
         m.borrow_mut().status = Some((result.is_ok(), msg, Instant::now()));
@@ -503,7 +566,9 @@ fn fetch_news(m: &Shared, cx: &mut App) {
         }
         mb.news_loading = true;
     }
-    let task = cx.background_executor().spawn(async move { updates::fetch_news() });
+    let task = cx
+        .background_executor()
+        .spawn(async move { updates::fetch_news() });
     let weak = Rc::downgrade(m);
     cx.spawn(async move |cx| {
         let news = task.await;
@@ -529,7 +594,11 @@ fn checked_label(ts: i64) -> String {
         SECS_PER_HOUR..SECS_PER_DAY => tf("Checked {n} h ago", &[("n", &(secs / SECS_PER_HOUR))]),
         _ => {
             use chrono::TimeZone as _;
-            let date = chrono::Local.timestamp_opt(ts, 0).single().map(|d| d.format("%d %b").to_string()).unwrap_or_default();
+            let date = chrono::Local
+                .timestamp_opt(ts, 0)
+                .single()
+                .map(|d| d.format("%d %b").to_string())
+                .unwrap_or_default();
             tf("Checked {date}", &[("date", &date)])
         }
     }
@@ -539,6 +608,7 @@ fn source_icon(kind: SourceKind) -> &'static str {
     match kind {
         SourceKind::Aur => "globe",
         SourceKind::Flatpak => "box",
+        SourceKind::Cargo => "package",
         _ => "package",
     }
 }
@@ -550,7 +620,16 @@ fn matching<'a>(report: &'a SourceReport, q: &str) -> Vec<&'a Package> {
         return report.packages.iter().collect();
     }
     let q = q.to_lowercase();
-    report.packages.iter().filter(|p| p.name.to_lowercase().contains(&q) || p.repo.as_deref().is_some_and(|r| r.to_lowercase().contains(&q))).collect()
+    report
+        .packages
+        .iter()
+        .filter(|p| {
+            p.name.to_lowercase().contains(&q)
+                || p.repo
+                    .as_deref()
+                    .is_some_and(|r| r.to_lowercase().contains(&q))
+        })
+        .collect()
 }
 
 // ── Pieces ───────────────────────────────────────────────────────────────
@@ -593,19 +672,40 @@ fn job_covers(kind: SourceKind, system: Option<System>, aur: Option<AurHelper>) 
         (SourceKind::Aur, Some(System::Managed(B::Pacman))) => aur.is_some(),
         (_, Some(System::Managed(backend))) => matches!(
             (kind, backend),
-            (SourceKind::Pacman, B::Pacman) | (SourceKind::Apt, B::Apt) | (SourceKind::Dnf, B::Dnf) | (SourceKind::Zypper, B::ZypperDup | B::ZypperUpdate) | (SourceKind::Xbps, B::Xbps) | (SourceKind::Apk, B::Apk) | (SourceKind::Pkg, B::Pkg)
+            (SourceKind::Pacman, B::Pacman)
+                | (SourceKind::Apt, B::Apt)
+                | (SourceKind::Dnf, B::Dnf)
+                | (SourceKind::Zypper, B::ZypperDup | B::ZypperUpdate)
+                | (SourceKind::Xbps, B::Xbps)
+                | (SourceKind::Apk, B::Apk)
+                | (SourceKind::Pkg, B::Pkg)
         ),
         _ => false,
     }
 }
 
 /// The action of one source's Update button: just that source.
-fn source_action(kind: SourceKind, command: &str, system: Option<System>, in_mandara: bool, aur: Option<AurHelper>) -> UpdateAction {
+fn source_action(
+    kind: SourceKind,
+    command: &str,
+    system: Option<System>,
+    in_mandara: bool,
+    aur: Option<AurHelper>,
+) -> UpdateAction {
     match (kind, aur) {
         (SourceKind::Flatpak, _) if in_mandara => UpdateAction::Job(Request::Flatpak),
-        (SourceKind::Aur, Some(helper)) if in_mandara && job_covers(kind, system, aur) => UpdateAction::Job(Request::Aur { helper, flatpak: false }),
-        (SourceKind::Aur, Some(helper)) => UpdateAction::Terminal(helper.terminal_command().to_string()),
-        _ if in_mandara && job_covers(kind, system, aur) => UpdateAction::Job(Request::System { flatpak: false }),
+        (SourceKind::Aur, Some(helper)) if in_mandara && job_covers(kind, system, aur) => {
+            UpdateAction::Job(Request::Aur {
+                helper,
+                flatpak: false,
+            })
+        }
+        (SourceKind::Aur, Some(helper)) => {
+            UpdateAction::Terminal(helper.terminal_command().to_string())
+        }
+        _ if in_mandara && job_covers(kind, system, aur) => {
+            UpdateAction::Job(Request::System { flatpak: false })
+        }
         _ => UpdateAction::Terminal(command.to_string()),
     }
 }
@@ -613,19 +713,37 @@ fn source_action(kind: SourceKind, command: &str, system: Option<System>, in_man
 /// The action of "Update all": one job in Mandara when it covers every
 /// pending source (on Arch: pacman, then the AUR helper, then Flatpak),
 /// else the combined terminal command (so an image-based system's own
-/// update isn't skipped).
-fn all_action(kinds: &[SourceKind], aur: Option<AurHelper>, system: Option<System>, in_mandara: bool) -> UpdateAction {
+/// update isn't skipped). Cargo alone runs as its own rootless job; mixed
+/// with a package manager it joins the terminal command, which the system
+/// job does not carry.
+fn all_action(
+    kinds: &[SourceKind],
+    cargo_packages: &[CargoTarget],
+    aur: Option<AurHelper>,
+    system: Option<System>,
+    in_mandara: bool,
+) -> UpdateAction {
+    // Cargo-only: its own rootless job updates exactly the outdated crates.
+    if kinds == [SourceKind::Cargo] && in_mandara {
+        return UpdateAction::Job(Request::Cargo {
+            packages: cargo_packages.to_vec(),
+        });
+    }
     let flatpak = kinds.contains(&SourceKind::Flatpak);
     let covered = kinds.iter().all(|&k| job_covers(k, system, aur));
     let aur_pending = aur.filter(|_| kinds.contains(&SourceKind::Aur));
     // Only AUR packages (and Flatpak) pending: the repositories are
     // current, so the AUR step needs no root step (and no second password).
-    let system_pending = kinds.iter().any(|k| !matches!(k, SourceKind::Aur | SourceKind::Flatpak));
-    let request = system.filter(|_| in_mandara && covered).and_then(|s| match aur_pending {
-        Some(helper) if system_pending => Some(Request::SystemAur { flatpak, helper }),
-        Some(helper) => Some(Request::Aur { helper, flatpak }),
-        None => system::system_request(s, flatpak),
-    });
+    let system_pending = kinds
+        .iter()
+        .any(|k| !matches!(k, SourceKind::Aur | SourceKind::Flatpak));
+    let request = system
+        .filter(|_| in_mandara && covered)
+        .and_then(|s| match aur_pending {
+            Some(helper) if system_pending => Some(Request::SystemAur { flatpak, helper }),
+            Some(helper) => Some(Request::Aur { helper, flatpak }),
+            None => system::system_request(s, flatpak),
+        });
     match request {
         Some(r) => UpdateAction::Job(r),
         None => UpdateAction::Terminal(updates::combined_command(kinds, aur.map(AurHelper::id))),
@@ -649,61 +767,117 @@ fn run_action(m: &Shared, action: &UpdateAction, cx: &mut App) {
 
 /// The accent gradient "Update" button (runs the update, or opens the
 /// terminal).
-fn update_button(id: ElementId, label: &'static str, action: UpdateAction, m: &Shared, palette: &MandaraPalette) -> AnyElement {
+fn update_button(
+    id: ElementId,
+    label: &'static str,
+    action: UpdateAction,
+    m: &Shared,
+    palette: &MandaraPalette,
+) -> AnyElement {
     use crate::components::buttons::{Ink, designed};
     let from = palette.primary;
     let to = partner(palette.primary).with_lightness(palette.primary.lightness());
     let ink = palette.on_primary;
     let m = m.clone();
     let busy = matches!(action, UpdateAction::Job(_)) && system::running();
-    let glyph = if matches!(action, UpdateAction::Job(_)) { "download" } else { "terminal" };
+    let glyph = if matches!(action, UpdateAction::Job(_)) {
+        "download"
+    } else {
+        "terminal"
+    };
     // Designed shapes are filled with the gradient's start; the classic
     // pill keeps the gradient and its glow.
     let hover = from.mix(ink, crate::kit::alpha::HOVER_FILLED);
-    let el = div().id(id.clone()).h(px(BUTTON_H)).px(px(BUTTON_PAD_X_PX)).flex_none();
-    designed(el, id, BUTTON_H, false, Ink { bg: Some(from), hover, outline: None }, Some(palette), |el| {
-        el.rounded_full()
-            .bg(oklab_gradient(ANGLE_RIGHT_DEG, from, to))
-            .shadow(vec![glow(readable(from, palette).with_alpha(BUTTON_GLOW.0), BUTTON_GLOW.1, 0.0, BUTTON_GLOW.2)])
-            .hover(|s| s.opacity(BUTTON_HOVER_OPACITY))
+    let el = div()
+        .id(id.clone())
+        .h(px(BUTTON_H))
+        .px(px(BUTTON_PAD_X_PX))
+        .flex_none();
+    designed(
+        el,
+        id,
+        BUTTON_H,
+        false,
+        Ink {
+            bg: Some(from),
+            hover,
+            outline: None,
+        },
+        Some(palette),
+        |el| {
+            el.rounded_full()
+                .bg(oklab_gradient(ANGLE_RIGHT_DEG, from, to))
+                .shadow(vec![glow(
+                    readable(from, palette).with_alpha(BUTTON_GLOW.0),
+                    BUTTON_GLOW.1,
+                    0.0,
+                    BUTTON_GLOW.2,
+                )])
+                .hover(|s| s.opacity(BUTTON_HOVER_OPACITY))
+        },
+    )
+    .flex()
+    .items_center()
+    .gap(px(BUTTON_GAP_PX))
+    .cursor_pointer()
+    .text_size(px(BUTTON_TEXT_PX))
+    .font_weight(FontWeight::SEMIBOLD)
+    .text_color(ink.hsla())
+    .child(icon(glyph, SMALL_ICON_PX, ink))
+    .child(label)
+    .when(busy, |el| el.opacity(BUSY_OPACITY))
+    .on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        if !busy {
+            run_action(&m, &action, cx);
+        }
     })
-        .flex()
-        .items_center()
-        .gap(px(BUTTON_GAP_PX))
-        .cursor_pointer()
-        .text_size(px(BUTTON_TEXT_PX))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(ink.hsla())
-        .child(icon(glyph, SMALL_ICON_PX, ink))
-        .child(label)
-        .when(busy, |el| el.opacity(BUSY_OPACITY))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            if !busy {
-                run_action(&m, &action, cx);
-            }
-        })
-        .into_any_element()
+    .into_any_element()
 }
 
 /// `old → new`, the changed tail of `new` lit with the accent.
 fn version_cell(p: &Package, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     let dim = palette.on_surface_variant;
-    let cell = div().flex_none().flex().items_center().gap(px(INLINE_GAP_PX)).font_features(tabular_nums()).text_size(px(text::BODY_S));
+    let cell = div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(INLINE_GAP_PX))
+        .font_features(tabular_nums())
+        .text_size(px(text::BODY_S));
     if p.old.is_empty() && p.new.is_empty() {
-        return cell.text_color(dim.hsla()).child(t("update available")).into_any_element();
+        return cell
+            .text_color(dim.hsla())
+            .child(t("update available"))
+            .into_any_element();
     }
     let (same, changed) = updates::version_split(&p.old, &p.new);
     cell.when(!p.old.is_empty(), |el| {
-        el.child(div().max_w(px(OLD_VERSION_MAX_W)).truncate().text_color(dim.with_alpha(OLD_VERSION_ALPHA).hsla()).child(p.old.clone())).child(icon("arrow", ARROW_ICON_PX, dim))
+        el.child(
+            div()
+                .max_w(px(OLD_VERSION_MAX_W))
+                .truncate()
+                .text_color(dim.with_alpha(OLD_VERSION_ALPHA).hsla())
+                .child(p.old.clone()),
+        )
+        .child(icon("arrow", ARROW_ICON_PX, dim))
     })
     .child(
         div()
             .flex()
             .whitespace_nowrap()
-            .child(div().text_color(palette.on_surface.hsla()).child(same.to_string()))
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(changed.to_string())),
+            .child(
+                div()
+                    .text_color(palette.on_surface.hsla())
+                    .child(same.to_string()),
+            )
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(accent.hsla())
+                    .child(changed.to_string()),
+            ),
     )
     .into_any_element()
 }
@@ -724,7 +898,14 @@ fn package_row(index: usize, p: &Package, radius: f32, palette: &MandaraPalette)
         .gap(px(ROW_INNER_GAP_PX))
         .hover(move |s| s.bg(hover.hsla()))
         // A guide line ties the rows to their group.
-        .child(div().w(px(2.0)).h(px(ROW_H - GUIDE_INSET_PX)).flex_none().rounded_full().bg(palette.on_surface.with_alpha(GUIDE_ALPHA).hsla()))
+        .child(
+            div()
+                .w(px(2.0))
+                .h(px(ROW_H - GUIDE_INSET_PX))
+                .flex_none()
+                .rounded_full()
+                .bg(palette.on_surface.with_alpha(GUIDE_ALPHA).hsla()),
+        )
         .child(
             div()
                 .flex_1()
@@ -732,8 +913,17 @@ fn package_row(index: usize, p: &Package, radius: f32, palette: &MandaraPalette)
                 .flex()
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
-                .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(p.name.clone()))
-                .when_some(p.repo.clone(), |el, r| el.child(badge(r, readable(palette.tertiary, palette), palette))),
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(text::BODY_S))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(p.name.clone()),
+                )
+                .when_some(p.repo.clone(), |el, r| {
+                    el.child(badge(r, readable(palette.tertiary, palette), palette))
+                }),
         )
         .child(version_cell(p, palette))
         .into_any_element()
@@ -752,12 +942,24 @@ fn chevron(expanded: bool, palette: &MandaraPalette) -> AnyElement {
                 .size(px(SMALL_ICON_PX))
                 .flex_none()
                 .text_color(palette.on_surface_variant.hsla())
-                .with_transformation(gpui::Transformation::rotate(gpui::radians(if expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 }))),
+                .with_transformation(gpui::Transformation::rotate(gpui::radians(if expanded {
+                    std::f32::consts::FRAC_PI_2
+                } else {
+                    0.0
+                }))),
         )
         .into_any_element()
 }
 
-fn group_row(report: &SourceReport, shown: usize, expanded: bool, action: UpdateAction, m: &Shared, radius: f32, palette: &MandaraPalette) -> AnyElement {
+fn group_row(
+    report: &SourceReport,
+    shown: usize,
+    expanded: bool,
+    action: UpdateAction,
+    m: &Shared,
+    radius: f32,
+    palette: &MandaraPalette,
+) -> AnyElement {
     let kind = report.kind;
     let n = report.packages.len();
     let accent = readable(palette.primary, palette);
@@ -766,14 +968,21 @@ fn group_row(report: &SourceReport, shown: usize, expanded: bool, action: Update
     } else if let Some(h) = &report.hint {
         (readable(palette.warning_amber, palette), h.clone())
     } else if n == 0 {
-        (readable(palette.success_emerald, palette), t("Up to date").to_string())
+        (
+            readable(palette.success_emerald, palette),
+            t("Up to date").to_string(),
+        )
     } else {
         (palette.on_surface_variant, report.command.clone())
     };
     let hover = palette.on_surface.with_alpha(alpha(ROW_HOVER, palette));
     let sel = accent.with_alpha(alpha(GROUP_SELECTED, palette));
     let m2 = m.clone();
-    let lead_tint = if report.error.is_some() { palette.urgent_coral } else { palette.primary };
+    let lead_tint = if report.error.is_some() {
+        palette.urgent_coral
+    } else {
+        palette.primary
+    };
     div()
         .id(ElementId::Name(SharedString::new_static(kind.id())))
         .h(px(GROUP_H))
@@ -785,17 +994,27 @@ fn group_row(report: &SourceReport, shown: usize, expanded: bool, action: Update
         .gap(px(ROW_INNER_GAP_PX))
         .when(n > 0, |el| el.cursor_pointer())
         .when(expanded && n > 0, |el| el.bg(sel.hsla()))
-        .when(!expanded && n > 0, |el| el.hover(move |s| s.bg(hover.hsla())))
+        .when(!expanded && n > 0, |el| {
+            el.hover(move |s| s.bg(hover.hsla()))
+        })
         .child(
             div()
                 .size(px(GROUP_AVATAR_PX))
                 .flex_none()
                 .rounded(px(crate::style::radius(GROUP_AVATAR_RADIUS_PX)))
-                .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, readable(lead_tint, palette).with_alpha(AVATAR_FILL.0), readable(partner(lead_tint), palette).with_alpha(AVATAR_FILL.1)))
+                .bg(oklab_gradient(
+                    ANGLE_DIAGONAL_DEG,
+                    readable(lead_tint, palette).with_alpha(AVATAR_FILL.0),
+                    readable(partner(lead_tint), palette).with_alpha(AVATAR_FILL.1),
+                ))
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(source_icon(kind), GROUP_AVATAR_ICON_PX, readable(lead_tint, palette))),
+                .child(icon(
+                    source_icon(kind),
+                    GROUP_AVATAR_ICON_PX,
+                    readable(lead_tint, palette),
+                )),
         )
         .child(
             div()
@@ -809,22 +1028,48 @@ fn group_row(report: &SourceReport, shown: usize, expanded: bool, action: Update
                         .flex()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
-                        .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(kind.label()))
+                        .child(
+                            div()
+                                .text_size(px(text::BODY))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(kind.label()),
+                        )
                         .when(n > 0, |el| {
-                            let label = if shown < n { format!("{shown}/{n}") } else { n.to_string() };
-                            el.child(badge(label, accent, palette)).child(chevron(expanded, palette))
+                            let label = if shown < n {
+                                format!("{shown}/{n}")
+                            } else {
+                                n.to_string()
+                            };
+                            el.child(badge(label, accent, palette))
+                                .child(chevron(expanded, palette))
                         }),
                 )
-                .child(div().text_size(px(text::LABEL)).text_color(tint.hsla()).truncate().child(detail)),
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .text_color(tint.hsla())
+                        .truncate()
+                        .child(detail),
+                ),
         )
-        .when(n > 0, |el| el.child(update_button("upd-run".into(), t("Update"), action, m, palette)))
+        .when(n > 0, |el| {
+            el.child(update_button(
+                "upd-run".into(),
+                t("Update"),
+                action,
+                m,
+                palette,
+            ))
+        })
         .on_click(move |_, window, _| {
             if n == 0 {
                 return;
             }
             let mut mb = m2.borrow_mut();
             let first = first_open(mb.result.as_deref());
-            let set = mb.expanded.get_or_insert_with(|| first.into_iter().collect());
+            let set = mb
+                .expanded
+                .get_or_insert_with(|| first.into_iter().collect());
             if !set.remove(&kind) {
                 set.insert(kind);
             }
@@ -835,24 +1080,58 @@ fn group_row(report: &SourceReport, shown: usize, expanded: bool, action: Update
 
 /// The group open by default: the first source with packages.
 fn first_open(result: Option<&CheckResult>) -> Option<SourceKind> {
-    result?.sources.iter().find(|s| !s.packages.is_empty()).map(|s| s.kind)
+    result?
+        .sources
+        .iter()
+        .find(|s| !s.packages.is_empty())
+        .map(|s| s.kind)
 }
 
-fn tile(report: &SourceReport, radius: f32, palette: &MandaraPalette) -> AnyElement {
+/// Balanced tile rows: one row for at most [`TILE_MAX_COLS`] sources,
+/// then evenly filled rows, so no lone tile is stretched across a row.
+fn tile_counts(n: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut left = n;
+    let mut rows = n.div_ceil(TILE_MAX_COLS);
+    while left > 0 {
+        let count = left.div_ceil(rows);
+        out.push(count);
+        left -= count;
+        rows -= 1;
+    }
+    out
+}
+
+/// Width of one tile in a row of `cols` equal cells, gaps included.
+fn tile_width(cols: usize) -> f32 {
+    (PANEL_W - PAD * 2.0 - TILE_GAP * (cols - 1) as f32) / cols as f32
+}
+
+fn tile(report: &SourceReport, radius: f32, palette: &MandaraPalette, width: f32) -> AnyElement {
     let n = report.packages.len();
     let (tint, detail) = if report.error.is_some() {
-        (readable(palette.urgent_coral, palette), t("Check failed").to_string())
+        (
+            readable(palette.urgent_coral, palette),
+            t("Check failed").to_string(),
+        )
     } else if report.hint.is_some() {
-        (readable(palette.warning_amber, palette), t("Needs pacman-contrib").to_string())
+        (
+            readable(palette.warning_amber, palette),
+            t("Needs pacman-contrib").to_string(),
+        )
     } else if n == 0 {
-        (readable(palette.success_emerald, palette), t("Up to date").to_string())
+        (
+            readable(palette.success_emerald, palette),
+            t("Up to date").to_string(),
+        )
     } else {
         // The big number already says how many; the caption says what.
         (readable(palette.primary, palette), t("pending").to_string())
     };
     glass_card(palette)
         .rounded(px(radius))
-        .flex_1()
+        .flex_none()
+        .w(px(width))
         .min_w(px(0.0))
         .h(px(TILE_H))
         .px(px(TILE_PAD_X_PX))
@@ -866,15 +1145,40 @@ fn tile(report: &SourceReport, radius: f32, palette: &MandaraPalette) -> AnyElem
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
                 .child(icon(source_icon(report.kind), TILE_ICON_PX, tint))
-                .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(report.kind.label())),
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(palette.on_surface_variant.hsla())
+                        .child(report.kind.label()),
+                ),
         )
         .child(
             div()
                 .flex()
                 .items_end()
                 .gap(px(TILE_VALUE_GAP_PX))
-                .child(div().font_features(tabular_nums()).text_size(px(TILE_VALUE_PX)).line_height(px(TILE_VALUE_LINE_PX)).font_weight(FontWeight::MEDIUM).child(if report.error.is_some() || report.hint.is_some() { "–".to_string() } else { n.to_string() }))
-                .child(div().pb(px(TILE_CAPTION_PAD_PX)).min_w(px(0.0)).truncate().text_size(px(TILE_CAPTION_PX)).text_color(tint.hsla()).child(detail)),
+                .child(
+                    div()
+                        .font_features(tabular_nums())
+                        .text_size(px(TILE_VALUE_PX))
+                        .line_height(px(TILE_VALUE_LINE_PX))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(if report.error.is_some() || report.hint.is_some() {
+                            "–".to_string()
+                        } else {
+                            n.to_string()
+                        }),
+                )
+                .child(
+                    div()
+                        .pb(px(TILE_CAPTION_PAD_PX))
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(TILE_CAPTION_PX))
+                        .text_color(tint.hsla())
+                        .child(detail),
+                ),
         )
         .into_any_element()
 }
@@ -903,12 +1207,23 @@ fn news_card(m: &Shared, i: usize, radius: f32, palette: &MandaraPalette) -> Any
         (Some(n), _) => {
             let when = n.published.map(|ts| {
                 use chrono::TimeZone as _;
-                chrono::Local.timestamp_opt(ts, 0).single().map(|d| d.format("%d %b %Y").to_string()).unwrap_or_default()
+                chrono::Local
+                    .timestamp_opt(ts, 0)
+                    .single()
+                    .map(|d| d.format("%d %b %Y").to_string())
+                    .unwrap_or_default()
             });
-            (n.title.clone(), when.map(|w| tf("Arch Linux news · {date}", &[("date", &w)])).unwrap_or_else(|| t("Arch Linux news").to_string()))
+            (
+                n.title.clone(),
+                when.map(|w| tf("Arch Linux news · {date}", &[("date", &w)]))
+                    .unwrap_or_else(|| t("Arch Linux news").to_string()),
+            )
         }
         (None, Some(e)) => (t("News unavailable").to_string(), e.clone()),
-        (None, None) if loading => (t("Loading Arch news…").to_string(), "archlinux.org".to_string()),
+        (None, None) if loading => (
+            t("Loading Arch news…").to_string(),
+            "archlinux.org".to_string(),
+        ),
         (None, None) => (t("No news").to_string(), "archlinux.org".to_string()),
     };
     let link = item.map(|n| n.link).filter(|l| !l.is_empty());
@@ -921,7 +1236,9 @@ fn news_card(m: &Shared, i: usize, radius: f32, palette: &MandaraPalette) -> Any
         .flex()
         .items_center()
         .gap(px(NEWS_GAP_PX))
-        .when(link.is_some(), |el| el.cursor_pointer().hover(move |s| s.bg(hover.hsla())))
+        .when(link.is_some(), |el| {
+            el.cursor_pointer().hover(move |s| s.bg(hover.hsla()))
+        })
         .child(
             div()
                 .size(px(NEWS_ICON_BOX_PX))
@@ -940,10 +1257,28 @@ fn news_card(m: &Shared, i: usize, radius: f32, palette: &MandaraPalette) -> Any
                 .flex()
                 .flex_col()
                 .gap(px(LINE_GAP_PX))
-                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(sub)),
+                .child(
+                    div()
+                        .text_size(px(text::BODY_S))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(text::LABEL))
+                        .text_color(palette.on_surface_variant.hsla())
+                        .truncate()
+                        .child(sub),
+                ),
         )
-        .when(link.is_some(), |el| el.child(icon("external", NEWS_LINK_ICON_PX, palette.on_surface_variant)))
+        .when(link.is_some(), |el| {
+            el.child(icon(
+                "external",
+                NEWS_LINK_ICON_PX,
+                palette.on_surface_variant,
+            ))
+        })
         .on_click(move |_, _, _| {
             if let Some(link) = link.clone() {
                 std::thread::spawn(move || {
@@ -965,28 +1300,64 @@ fn check_button(m: &Shared, checking: bool, palette: &MandaraPalette) -> AnyElem
         .size(px(SMALL_ICON_PX))
         .flex_none()
         .text_color(accent.hsla())
-        .with_animation("upd-spin", Animation::new(SPIN).repeat(), |svg, delta| svg.with_transformation(gpui::Transformation::rotate(gpui::radians(delta * std::f32::consts::TAU))));
+        .with_animation("upd-spin", Animation::new(SPIN).repeat(), |svg, delta| {
+            svg.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                delta * std::f32::consts::TAU,
+            )))
+        });
     let m = m.clone();
     let fill = accent.with_alpha(alpha(TINT_FILL, palette));
     // While checking it is inert: no hover.
-    let ink_of = Ink { bg: Some(fill), hover: if checking { fill } else { hover }, outline: None };
-    let el = div().id("upd-check").h(px(BUTTON_H)).px(px(CHECK_PAD_X_PX)).flex_none();
-    designed(el, "upd-check", BUTTON_H, false, ink_of, Some(palette), |el| el.rounded_full().bg(fill.hsla()).when(!checking, |el| el.hover(move |s| s.bg(hover.hsla()))))
-        .flex()
-        .items_center()
-        .gap(px(CHECK_GAP_PX))
-        .text_size(px(BUTTON_TEXT_PX))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(accent.hsla())
-        .when(checking, |el| el.opacity(CHECKING_OPACITY).child(spinner).child(t("Checking…")))
-        .when(!checking, |el| {
-            // start_check notifies the plugin's views itself.
-            el.cursor_pointer().child(icon("refresh", SMALL_ICON_PX, accent)).child(t("Check now")).on_click(move |_, _, cx| start_check(&m, None, cx))
-        })
-        .into_any_element()
+    let ink_of = Ink {
+        bg: Some(fill),
+        hover: if checking { fill } else { hover },
+        outline: None,
+    };
+    let el = div()
+        .id("upd-check")
+        .h(px(BUTTON_H))
+        .px(px(CHECK_PAD_X_PX))
+        .flex_none();
+    designed(
+        el,
+        "upd-check",
+        BUTTON_H,
+        false,
+        ink_of,
+        Some(palette),
+        |el| {
+            el.rounded_full()
+                .bg(fill.hsla())
+                .when(!checking, |el| el.hover(move |s| s.bg(hover.hsla())))
+        },
+    )
+    .flex()
+    .items_center()
+    .gap(px(CHECK_GAP_PX))
+    .text_size(px(BUTTON_TEXT_PX))
+    .font_weight(FontWeight::SEMIBOLD)
+    .text_color(accent.hsla())
+    .when(checking, |el| {
+        el.opacity(CHECKING_OPACITY)
+            .child(spinner)
+            .child(t("Checking…"))
+    })
+    .when(!checking, |el| {
+        // start_check notifies the plugin's views itself.
+        el.cursor_pointer()
+            .child(icon("refresh", SMALL_ICON_PX, accent))
+            .child(t("Check now"))
+            .on_click(move |_, _, cx| start_check(&m, None, cx))
+    })
+    .into_any_element()
 }
 
-fn search_box(field: &Entity<TextField>, query: &str, palette: &MandaraPalette, cx: &mut App) -> AnyElement {
+fn search_box(
+    field: &Entity<TextField>,
+    query: &str,
+    palette: &MandaraPalette,
+    cx: &mut App,
+) -> AnyElement {
     let f = field.clone();
     let focused = crate::components::inputs::embed(field, cx);
     crate::components::inputs::search_frame(div(), SEARCH_RADIUS_PX, focused, palette)
@@ -1001,16 +1372,30 @@ fn search_box(field: &Entity<TextField>, query: &str, palette: &MandaraPalette, 
         .child(icon("search", SEARCH_ICON_PX, palette.on_surface_variant))
         .child(div().flex_1().min_w(px(0.0)).child(field.clone()))
         .when(!query.is_empty(), |el| {
-            el.child(icon_button("upd-clear", "close", CLEAR_BUTTON_PX, palette.on_surface_variant, None, move |window, cx| {
-                f.update(cx, |f, _| f.set(""));
-                window.refresh();
-            }))
+            el.child(icon_button(
+                "upd-clear",
+                "close",
+                CLEAR_BUTTON_PX,
+                palette.on_surface_variant,
+                None,
+                move |window, cx| {
+                    f.update(cx, |f, _| f.set(""));
+                    window.refresh();
+                },
+            ))
         })
         .into_any_element()
 }
 
 fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
-    let tint = readable(if ok { palette.success_emerald } else { palette.urgent_coral }, palette);
+    let tint = readable(
+        if ok {
+            palette.success_emerald
+        } else {
+            palette.urgent_coral
+        },
+        palette,
+    );
     div()
         .absolute()
         .left(px(PAD))
@@ -1026,7 +1411,12 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
                 .pr(px(TOAST_PAD_R_PX))
                 .rounded_full()
                 .bg(palette.surface_container_high.hsla())
-                .shadow(vec![glow(Color::oklch(0.0, 0.0, 0.0).with_alpha(alpha(TOAST_SHADOW, palette)), TOAST_SHADOW_BLUR_PX, 0.0, TOAST_SHADOW_DY_PX)])
+                .shadow(vec![glow(
+                    Color::oklch(0.0, 0.0, 0.0).with_alpha(alpha(TOAST_SHADOW, palette)),
+                    TOAST_SHADOW_BLUR_PX,
+                    0.0,
+                    TOAST_SHADOW_DY_PX,
+                )])
                 .flex()
                 .items_center()
                 .gap(px(TOAST_GAP_PX))
@@ -1039,9 +1429,20 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon(if ok { "terminal" } else { "close" }, SMALL_ICON_PX, tint)),
+                        .child(icon(
+                            if ok { "terminal" } else { "close" },
+                            SMALL_ICON_PX,
+                            tint,
+                        )),
                 )
-                .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(msg)),
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(text::BODY_S))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(msg),
+                ),
         )
         .into_any_element()
 }
@@ -1109,8 +1510,16 @@ impl View {
     /// placeholder at the last height (no reflow when it lands).
     fn reloading(&self, checked_at: i64, checking: bool, palette: &MandaraPalette) -> AnyElement {
         let accent = readable(palette.primary, palette);
-        let body_h = (f32::from(self.size_cell.get().height) - PAD * 2.0 - HEADER_H - GAP).max(EMPTY_H);
-        let head = header("package", accent, t("Updates"), checked_label(checked_at), palette, Some(check_button(&self.m, checking, palette)));
+        let body_h =
+            (f32::from(self.size_cell.get().height) - PAD * 2.0 - HEADER_H - GAP).max(EMPTY_H);
+        let head = header(
+            "package",
+            accent,
+            t("Updates"),
+            checked_label(checked_at),
+            palette,
+            Some(check_button(&self.m, checking, palette)),
+        );
         div()
             .relative()
             .size_full()
@@ -1119,7 +1528,17 @@ impl View {
             .flex_col()
             .child(reveal(&self.p, 0, head))
             .child(div().h(px(GAP)))
-            .child(reveal(&self.p, 1, empty_state("package", checked_label(checked_at), SharedString::default(), body_h, palette)))
+            .child(reveal(
+                &self.p,
+                1,
+                empty_state(
+                    "package",
+                    checked_label(checked_at),
+                    SharedString::default(),
+                    body_h,
+                    palette,
+                ),
+            ))
             .into_any_element()
     }
 
@@ -1151,18 +1570,38 @@ impl View {
         let status = {
             let mut mb = m.borrow_mut();
             let toast_for = crate::state::config(cx).read(cx).snapshot().panels.toast();
-            if mb.status.as_ref().is_some_and(|(_, _, at)| at.elapsed() >= toast_for) {
+            if mb
+                .status
+                .as_ref()
+                .is_some_and(|(_, _, at)| at.elapsed() >= toast_for)
+            {
                 mb.status = None;
             }
             mb.status.clone()
         };
         if let Some((_, _, at)) = &status {
-            redraw_in(crate::state::config(cx).read(cx).snapshot().panels.toast().saturating_sub(at.elapsed()) + EXPIRY_MARGIN, window, cx);
+            redraw_in(
+                crate::state::config(cx)
+                    .read(cx)
+                    .snapshot()
+                    .panels
+                    .toast()
+                    .saturating_sub(at.elapsed())
+                    + EXPIRY_MARGIN,
+                window,
+                cx,
+            );
         }
 
         let (result, checking, expanded, helper, system) = {
             let mb = m.borrow();
-            (mb.result.clone(), mb.checking, mb.expanded.clone(), mb.helper, mb.system)
+            (
+                mb.result.clone(),
+                mb.checking,
+                mb.expanded.clone(),
+                mb.helper,
+                mb.system,
+            )
         };
         let reports: &[SourceReport] = result.as_ref().map_or(&[], |r| &r.sources);
         let total: usize = reports.iter().map(|r| r.packages.len()).sum();
@@ -1187,18 +1626,53 @@ impl View {
         let accent = readable(palette.primary, palette);
         let subtitle = match (&result, checking) {
             (_, true) => t("Checking for updates…").to_string(),
-            (Some(r), false) if total > 0 => format!("{} · {}", if total == 1 { t("1 update").to_string() } else { tf("{count} updates", &[("count", &total)]) }, checked_label(r.checked_at)),
+            (Some(r), false) if total > 0 => format!(
+                "{} · {}",
+                if total == 1 {
+                    t("1 update").to_string()
+                } else {
+                    tf("{count} updates", &[("count", &total)])
+                },
+                checked_label(r.checked_at)
+            ),
             (Some(r), false) => checked_label(r.checked_at),
             (None, false) => t("Not checked yet").to_string(),
         };
-        let head = header("package", accent, t("Updates").to_string(), subtitle, palette, Some(check_button(m, checking, palette)));
+        let head = header(
+            "package",
+            accent,
+            t("Updates").to_string(),
+            subtitle,
+            palette,
+            Some(check_button(m, checking, palette)),
+        );
 
         // ── Source tiles ─────────────────────────────────────────────────
-        let tile_rows: Vec<AnyElement> = reports
-            .chunks(TILES_PER_ROW)
-            .map(|chunk| div().flex().gap(px(TILE_GAP)).children(chunk.iter().map(|r| tile(r, card_r, palette))).into_any_element())
+        let counts = tile_counts(reports.len());
+        let cols = counts.iter().copied().max().unwrap_or(1);
+        let width = tile_width(cols);
+        let mut pending_reports = reports.iter();
+        let tile_rows: Vec<AnyElement> = counts
+            .iter()
+            .map(|&count| {
+                div()
+                    .flex()
+                    .justify_center()
+                    .gap(px(TILE_GAP))
+                    .children(
+                        pending_reports
+                            .by_ref()
+                            .take(count)
+                            .map(|r| tile(r, card_r, palette, width)),
+                    )
+                    .into_any_element()
+            })
             .collect();
-        let tiles_h = if tile_rows.is_empty() { 0.0 } else { tile_rows.len() as f32 * TILE_H + (tile_rows.len() - 1) as f32 * TILE_GAP };
+        let tiles_h = if tile_rows.is_empty() {
+            0.0
+        } else {
+            tile_rows.len() as f32 * TILE_H + (tile_rows.len() - 1) as f32 * TILE_GAP
+        };
 
         // ── Groups ───────────────────────────────────────────────────────
         let searching = !q.is_empty();
@@ -1214,7 +1688,16 @@ impl View {
                 continue;
             }
             let is_open = !r.packages.is_empty() && (searching || open.contains(&r.kind));
-            rows.push(group_row(r, hits.len(), is_open, source_action(r.kind, &r.command, system, s.in_mandara, helper), m, row_r, palette));
+            // Cargo updates run as their own rootless job (the outdated
+            // crates), like Flatpak; every other source goes through
+            // `source_action`.
+            let action = match r.kind {
+                SourceKind::Cargo if s.in_mandara => UpdateAction::Job(Request::Cargo {
+                    packages: r.packages.iter().map(CargoTarget::from_package).collect(),
+                }),
+                _ => source_action(r.kind, &r.command, system, s.in_mandara, helper),
+            };
+            rows.push(group_row(r, hits.len(), is_open, action, m, row_r, palette));
             list_h += GROUP_H + ROW_GAP;
             if is_open {
                 for p in hits.iter().take(ROWS_PER_GROUP) {
@@ -1224,19 +1707,48 @@ impl View {
                 }
             }
         }
-        let errors = reports.iter().any(|r| r.error.is_some() || r.hint.is_some());
+        let errors = reports
+            .iter()
+            .any(|r| r.error.is_some() || r.hint.is_some());
         let empty_kind: Option<(&'static str, String, String)> = if result.is_none() {
             Some(if checking {
-                ("refresh", t("Checking for updates…").to_string(), t("Asking each package manager").to_string())
+                (
+                    "refresh",
+                    t("Checking for updates…").to_string(),
+                    t("Asking each package manager").to_string(),
+                )
             } else {
-                ("package", t("Not checked yet").to_string(), t("Press Check now to look for updates").to_string())
+                (
+                    "package",
+                    t("Not checked yet").to_string(),
+                    t("Press Check now to look for updates").to_string(),
+                )
             })
         } else if reports.is_empty() {
-            Some(("package", t("No package manager found").to_string(), t("Supports pacman, AUR helpers, APT, DNF, Zypper, XBPS, apk and Flatpak").to_string()))
+            Some((
+                "package",
+                t("No package manager found").to_string(),
+                t("Supports pacman, AUR helpers, APT, DNF, Zypper, XBPS, apk, Cargo and Flatpak")
+                    .to_string(),
+            ))
         } else if searching && matches == 0 {
-            Some(("search", tf("No package matches \u{201c}{query}\u{201d}", &[("query", &q)]), t("Try another name or repository").to_string()))
+            Some((
+                "search",
+                tf(
+                    "No package matches \u{201c}{query}\u{201d}",
+                    &[("query", &q)],
+                ),
+                t("Try another name or repository").to_string(),
+            ))
         } else if total == 0 && !errors {
-            Some(("check", t("Everything is up to date").to_string(), result.as_ref().map(|r| checked_label(r.checked_at)).unwrap_or_default()))
+            Some((
+                "check",
+                t("Everything is up to date").to_string(),
+                result
+                    .as_ref()
+                    .map(|r| checked_label(r.checked_at))
+                    .unwrap_or_default(),
+            ))
         } else {
             None
         };
@@ -1252,14 +1764,25 @@ impl View {
 
         // ── Controls: search + update all ────────────────────────────────
         let show_controls = total > 0;
-        let kinds: Vec<SourceKind> = reports.iter().filter(|r| !r.packages.is_empty()).map(|r| r.kind).collect();
-        let all = all_action(&kinds, helper, system, s.in_mandara);
+        let kinds: Vec<SourceKind> = reports
+            .iter()
+            .filter(|r| !r.packages.is_empty())
+            .map(|r| r.kind)
+            .collect();
+        let cargo_packages: Vec<CargoTarget> = reports
+            .iter()
+            .find(|r| r.kind == SourceKind::Cargo)
+            .map(|r| r.packages.iter().map(CargoTarget::from_package).collect())
+            .unwrap_or_default();
+        let all = all_action(&kinds, &cargo_packages, helper, system, s.in_mandara);
         let controls = div()
             .h(px(CONTROLS_H))
             .flex()
             .items_center()
             .gap(px(tokens::SM))
-            .when(total > SEARCH_MIN, |el| el.child(search_box(&self.field, &query, palette, cx)))
+            .when(total > SEARCH_MIN, |el| {
+                el.child(search_box(&self.field, &query, palette, cx))
+            })
             .when(total <= SEARCH_MIN, |el| {
                 el.child(
                     div()
@@ -1268,10 +1791,19 @@ impl View {
                         .truncate()
                         .text_size(px(text::BODY_S))
                         .text_color(palette.on_surface_variant.hsla())
-                        .child(tf("{count} packages from {sources} sources", &[("count", &total), ("sources", &kinds.len())])),
+                        .child(tf(
+                            "{count} packages from {sources} sources",
+                            &[("count", &total), ("sources", &kinds.len())],
+                        )),
                 )
             })
-            .child(update_button("upd-run-all".into(), t("Update all"), all, m, palette));
+            .child(update_button(
+                "upd-run-all".into(),
+                t("Update all"),
+                all,
+                m,
+                palette,
+            ));
 
         // ── Size ─────────────────────────────────────────────────────────
         let mut height = PAD * 2.0 + HEADER_H;
@@ -1285,7 +1817,11 @@ impl View {
         if tiles_h > 0.0 {
             height += GAP + tiles_h;
         }
-        let news_n = if show_news { news_shown(m, s.news_count) } else { 0 };
+        let news_n = if show_news {
+            news_shown(m, s.news_count)
+        } else {
+            0
+        };
         if news_n > 0 {
             height += GAP + news_n as f32 * NEWS_H + (news_n - 1) as f32 * TILE_GAP;
         }
@@ -1300,15 +1836,36 @@ impl View {
         }
 
         let list: AnyElement = match empty_kind {
-            Some((icon_name, title, hint)) => empty_state(icon_name, title, hint, EMPTY_H, palette).into_any_element(),
+            Some((icon_name, title, hint)) => {
+                empty_state(icon_name, title, hint, EMPTY_H, palette).into_any_element()
+            }
             None => {
                 let fill = crate::shell::frame_color(palette);
                 let clipped = list_h >= LIST_MAX_H - SIZE_EPSILON_PX;
                 div()
                     .relative()
                     .h(px(list_h))
-                    .child(div().id("upd-list").size_full().overflow_y_scroll().flex().flex_col().gap(px(ROW_GAP)).children(rows))
-                    .when(clipped, |el| el.child(div().absolute().left_0().right_0().bottom_0().h(px(LIST_FADE_H_PX)).bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill))))
+                    .child(
+                        div()
+                            .id("upd-list")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .flex()
+                            .flex_col()
+                            .gap(px(ROW_GAP))
+                            .children(rows),
+                    )
+                    .when(clipped, |el| {
+                        el.child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(LIST_FADE_H_PX))
+                                .bg(oklab_gradient(ANGLE_DOWN_DEG, fill.with_alpha(0.0), fill)),
+                        )
+                    })
                     .into_any_element()
             }
         };
@@ -1326,12 +1883,45 @@ impl View {
             .flex()
             .flex_col()
             .child(reveal(p, 0, head))
-            .when_some(job, |el, (card, _)| el.child(div().h(px(GAP))).child(reveal(p, next(), card)))
-            .when_some(nix_view, |el, (parts, _)| el.child(div().h(px(GAP))).child(reveal(p, next(), div().flex().flex_col().gap(px(GAP)).children(parts))))
-            .when(tiles_h > 0.0, |el| el.child(div().h(px(GAP))).child(reveal(p, next(), div().flex().flex_col().gap(px(TILE_GAP)).children(tile_rows))))
-            .when(news_n > 0, |el| el.child(div().h(px(GAP))).child(reveal(p, next(), div().flex().flex_col().gap(px(TILE_GAP)).children((0..news_n).map(|i| news_card(m, i, card_r, palette))))))
-            .when(show_controls, |el| el.child(div().h(px(GAP))).child(reveal(p, next(), controls)))
-            .when(show_list, |el| el.child(div().h(px(GAP))).child(reveal(p, next(), list)))
+            .when_some(job, |el, (card, _)| {
+                el.child(div().h(px(GAP))).child(reveal(p, next(), card))
+            })
+            .when_some(nix_view, |el, (parts, _)| {
+                el.child(div().h(px(GAP))).child(reveal(
+                    p,
+                    next(),
+                    div().flex().flex_col().gap(px(GAP)).children(parts),
+                ))
+            })
+            .when(tiles_h > 0.0, |el| {
+                el.child(div().h(px(GAP))).child(reveal(
+                    p,
+                    next(),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(TILE_GAP))
+                        .children(tile_rows),
+                ))
+            })
+            .when(news_n > 0, |el| {
+                el.child(div().h(px(GAP))).child(reveal(
+                    p,
+                    next(),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(TILE_GAP))
+                        .children((0..news_n).map(|i| news_card(m, i, card_r, palette))),
+                ))
+            })
+            .when(show_controls, |el| {
+                el.child(div().h(px(GAP)))
+                    .child(reveal(p, next(), controls))
+            })
+            .when(show_list, |el| {
+                el.child(div().h(px(GAP))).child(reveal(p, next(), list))
+            })
             .when_some(status, |el, (ok, msg, _)| el.child(toast(ok, msg, palette)))
             .into_any_element()
     }
@@ -1343,12 +1933,37 @@ fn chip(m: &Shared, palette: &MandaraPalette, window: &Window, cx: &App) -> AnyE
         mb.views.track(window);
         (mb.count, mb.checking)
     };
-    let fg = if checking { palette.on_surface.with_alpha(CHIP_CHECKING_ICON_ALPHA) } else if count > 0 { palette.primary } else { palette.on_surface };
+    let fg = if checking {
+        palette.on_surface.with_alpha(CHIP_CHECKING_ICON_ALPHA)
+    } else if count > 0 {
+        palette.primary
+    } else {
+        palette.on_surface
+    };
     let size = crate::style::bar_icon(CHIP_ICON_PX);
     // While checking, the old count stays, faded (over the bar's own colour,
     // so the badge stays one solid tone on the item's shape).
-    let fill = if checking { palette.primary.with_alpha(CHIP_CHECKING_BADGE_ALPHA).over(crate::shell::frame_color(palette)) } else { palette.primary };
-    crate::bar::badge::counted(icon("package", size, fg), size, count, crate::bar::badge::Badge { fill, ink: palette.on_primary, glow: None }, ID, palette, cx)
+    let fill = if checking {
+        palette
+            .primary
+            .with_alpha(CHIP_CHECKING_BADGE_ALPHA)
+            .over(crate::shell::frame_color(palette))
+    } else {
+        palette.primary
+    };
+    crate::bar::badge::counted(
+        icon("package", size, fg),
+        size,
+        count,
+        crate::bar::badge::Badge {
+            fill,
+            ink: palette.on_primary,
+            glow: None,
+        },
+        ID,
+        palette,
+        cx,
+    )
 }
 
 // ── Commands ─────────────────────────────────────────────────────────────
@@ -1381,7 +1996,7 @@ fn check_now(cx: &mut App) -> Output {
 }
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, tk("Updates"), tk("Pending package updates from pacman, the AUR, APT, DNF, Zypper, XBPS, apk and Flatpak, installed with live progress; NixOS generations"), None).opt_in(), |window, cx, panel_cx| {
+    r.register(PluginManifest::builtin(ID, tk("Updates"), tk("Pending package updates from pacman, the AUR, APT, DNF, Zypper, XBPS, apk, Cargo and Flatpak, installed with live progress; NixOS generations"), None).opt_in(), |window, cx, panel_cx| {
         let m = shared(cx);
         // Typing re-renders this plugin's views only.
         let views = m.borrow().views.clone();
@@ -1402,17 +2017,28 @@ pub fn register(r: &mut PluginRegistry) {
     });
     r.command(
         ID,
-        CommandSpec::new_output("updates list", tk("Pending updates by source (the last check; runs one if there is none)"), |_, cx| {
-            if let Some(r) = alive().and_then(|m| m.borrow().result.clone()) {
-                return Ok(Output::Value(super::json(&*r)));
-            }
-            if let Some(r) = load_cache() {
-                return Ok(Output::Value(super::json(r)));
-            }
-            Ok(check_now(cx))
-        }),
+        CommandSpec::new_output(
+            "updates list",
+            tk("Pending updates by source (the last check; runs one if there is none)"),
+            |_, cx| {
+                if let Some(r) = alive().and_then(|m| m.borrow().result.clone()) {
+                    return Ok(Output::Value(super::json(&*r)));
+                }
+                if let Some(r) = load_cache() {
+                    return Ok(Output::Value(super::json(r)));
+                }
+                Ok(check_now(cx))
+            },
+        ),
     );
-    r.command(ID, CommandSpec::new_output("updates check", tk("Check every package source now (read-only)"), |_, cx| Ok(check_now(cx))));
+    r.command(
+        ID,
+        CommandSpec::new_output(
+            "updates check",
+            tk("Check every package source now (read-only)"),
+            |_, cx| Ok(check_now(cx)),
+        ),
+    );
     r.command(
         ID,
         CommandSpec::new("updates sources", tk("Detected package sources, their checkers and update commands"), |_, cx| {
@@ -1424,53 +2050,115 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new("updates run", tk("Open a terminal running the update command (all sources with updates, or one)"), |a, cx| {
-            let s = settings(cx);
-            let detected = updates::detect(s.opts);
-            let helper = updates::aur_helper_preferring(s.aur_helper).map(AurHelper::id);
-            let command = match a.get(0) {
-                Some(id) => {
-                    let kind = SourceKind::from_id(id).ok_or_else(|| tf("Unknown source `{source}`", &[("source", &id)]))?;
-                    detected.iter().find(|d| d.kind == kind).map(|d| d.command.clone()).ok_or_else(|| tf("{source} is not available here", &[("source", &kind.label())]))?
-                }
-                None => {
-                    let pending: Vec<SourceKind> = alive()
-                        .and_then(|m| m.borrow().result.clone())
-                        // The lists are freed while no panel is open.
-                        .or_else(|| load_cache().map(Rc::new))
-                        .map(|r| r.sources.iter().filter(|s| !s.packages.is_empty()).map(|s| s.kind).collect())
-                        .filter(|k: &Vec<SourceKind>| !k.is_empty())
-                        .unwrap_or_else(|| detected.iter().map(|d| d.kind).collect());
-                    if pending.is_empty() {
-                        return Err(t("No package manager found").into());
+        CommandSpec::new(
+            "updates run",
+            tk("Open a terminal running the update command (all sources with updates, or one)"),
+            |a, cx| {
+                let s = settings(cx);
+                let detected = updates::detect(s.opts);
+                let helper = updates::aur_helper_preferring(s.aur_helper).map(AurHelper::id);
+                let command = match a.get(0) {
+                    Some(id) => {
+                        let kind = SourceKind::from_id(id)
+                            .ok_or_else(|| tf("Unknown source `{source}`", &[("source", &id)]))?;
+                        detected
+                            .iter()
+                            .find(|d| d.kind == kind)
+                            .map(|d| d.command.clone())
+                            .ok_or_else(|| {
+                                tf(
+                                    "{source} is not available here",
+                                    &[("source", &kind.label())],
+                                )
+                            })?
                     }
-                    updates::combined_command(&pending, helper)
+                    None => {
+                        let pending: Vec<SourceKind> = alive()
+                            .and_then(|m| m.borrow().result.clone())
+                            // The lists are freed while no panel is open.
+                            .or_else(|| load_cache().map(Rc::new))
+                            .map(|r| {
+                                r.sources
+                                    .iter()
+                                    .filter(|s| !s.packages.is_empty())
+                                    .map(|s| s.kind)
+                                    .collect()
+                            })
+                            .filter(|k: &Vec<SourceKind>| !k.is_empty())
+                            .unwrap_or_else(|| detected.iter().map(|d| d.kind).collect());
+                        if pending.is_empty() {
+                            return Err(t("No package manager found").into());
+                        }
+                        updates::combined_command(&pending, helper)
+                    }
+                };
+                let m = alive();
+                let terminal = run_in_terminal(m.as_ref(), &command, cx)?;
+                if let Some(m) = &m {
+                    notify(m, cx);
                 }
-            };
-            let m = alive();
-            let terminal = run_in_terminal(m.as_ref(), &command, cx)?;
-            if let Some(m) = &m {
-                notify(m, cx);
-            }
-            Ok(json!({ "terminal": terminal, "command": command }))
-        })
-        .arg(ArgSpec::optional("source", ArgKind::String, tk("one source only")).choices(&["pacman", "aur", "apt", "dnf", "zypper", "xbps", "apk", "flatpak"]))
+                Ok(json!({ "terminal": terminal, "command": command }))
+            },
+        )
+        .arg(
+            ArgSpec::optional("source", ArgKind::String, tk("one source only")).choices(&[
+                "pacman", "aur", "apt", "dnf", "zypper", "xbps", "apk", "flatpak", "cargo",
+            ]),
+        )
         .example("updates run flatpak"),
     );
     r.command(
         ID,
-        CommandSpec::new("updates apply", tk("Update the system in Mandara, with progress and Mandara's password dialog (system, AUR and Flatpak, or one)"), |a, cx| {
+        CommandSpec::new_output("updates apply", tk("Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak; Cargo is a separate job)"), |a, cx| {
+            let what = a.get(0).unwrap_or("all").to_string();
+            if what == "cargo" {
+                // The lookup reads files and waits on crates.io: keep it off
+                // the foreground context, but hold the single job slot from
+                // here so nothing else starts while it runs.
+                system::reserve()?;
+                if let Some(m) = alive() {
+                    notify(&m, cx);
+                }
+                let (tx, rx) = async_channel::bounded(1);
+                cx.spawn(async move |cx| {
+                    let reply = match cx.background_executor().spawn(async { updates::cargo_outdated() }).await {
+                        Ok(packages) => {
+                            let packages: Vec<CargoTarget> = packages.iter().map(CargoTarget::from_package).collect();
+                            cx.update(|cx| {
+                                let request = Request::Cargo { packages };
+                                system::start_reserved(request.clone(), cx)?;
+                                if let Some(m) = alive() {
+                                    notify(&m, cx);
+                                }
+                                Ok(json!({ "started": request, "log": mandara_services::sysupdate::job::log_path() }).to_string())
+                            })
+                        }
+                        Err(e) => Err(e),
+                    };
+                    let failed = reply.is_err();
+                    system::cancel_reservation();
+                    if failed {
+                        cx.update(|cx| {
+                            if let Some(m) = alive() {
+                                notify(&m, cx);
+                            }
+                        });
+                    }
+                    let _ = tx.send_blocking(reply);
+                }).detach();
+                return Ok(Output::Pending(rx));
+            }
             let s = settings(cx);
             let flatpak = s.opts.flatpak && updates::find_program("flatpak").is_some();
             let aur = updates::aur_helper_preferring(s.aur_helper).filter(|_| s.opts.aur);
-            let request = apply_request(a.get(0).unwrap_or("all"), sysupdate::current_system(), flatpak, aur)?;
+            let request = apply_request(&what, sysupdate::current_system(), flatpak, aur)?;
             system::start(request.clone(), cx)?;
             if let Some(m) = alive() {
                 notify(&m, cx);
             }
-            Ok(json!({ "started": request, "log": mandara_services::sysupdate::job::log_path() }))
+            Ok(Output::Value(json!({ "started": request, "log": mandara_services::sysupdate::job::log_path() })))
         })
-        .arg(ArgSpec::optional("what", ArgKind::String, tk("all (default), system, aur or flatpak")).choices(&["all", "system", "aur", "flatpak"]))
+        .arg(ArgSpec::optional("what", ArgKind::String, tk("all (default: system sources), system, aur, flatpak or cargo")).choices(&["all", "system", "aur", "flatpak", "cargo"]))
         .example("updates apply"),
     );
     r.command(
@@ -1514,16 +2202,33 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new_output("updates nixos diff", tk("What changed between two NixOS generations (packages and closure size)"), |a, _| {
-            let num = |i: usize| a.get(i).and_then(|n| n.parse::<u32>().ok()).ok_or_else(|| t("Expected a number").to_string());
-            let (from, to) = (num(0)?, num(1)?);
-            Ok(pending(move || {
-                let paths = sysupdate::nix_paths();
-                nix::closure_diff(&paths.generation_link(from), &paths.generation_link(to)).map(|d| serde_json::to_string_pretty(&d).unwrap_or_default())
-            }))
-        })
-        .arg(ArgSpec::required("from", ArgKind::Integer, tk("older generation")))
-        .arg(ArgSpec::required("to", ArgKind::Integer, tk("newer generation")))
+        CommandSpec::new_output(
+            "updates nixos diff",
+            tk("What changed between two NixOS generations (packages and closure size)"),
+            |a, _| {
+                let num = |i: usize| {
+                    a.get(i)
+                        .and_then(|n| n.parse::<u32>().ok())
+                        .ok_or_else(|| t("Expected a number").to_string())
+                };
+                let (from, to) = (num(0)?, num(1)?);
+                Ok(pending(move || {
+                    let paths = sysupdate::nix_paths();
+                    nix::closure_diff(&paths.generation_link(from), &paths.generation_link(to))
+                        .map(|d| serde_json::to_string_pretty(&d).unwrap_or_default())
+                }))
+            },
+        )
+        .arg(ArgSpec::required(
+            "from",
+            ArgKind::Integer,
+            tk("older generation"),
+        ))
+        .arg(ArgSpec::required(
+            "to",
+            ArgKind::Integer,
+            tk("newer generation"),
+        ))
         .example("updates nixos diff 41 44"),
     );
     r.command(
@@ -1547,28 +2252,51 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new_output("updates news", tk("Latest Arch Linux news headlines"), |_, _| {
-            Ok(pending(|| updates::fetch_news().map(|items| serde_json::to_string_pretty(&items).unwrap_or_default())))
-        }),
+        CommandSpec::new_output(
+            "updates news",
+            tk("Latest Arch Linux news headlines"),
+            |_, _| {
+                Ok(pending(|| {
+                    updates::fetch_news()
+                        .map(|items| serde_json::to_string_pretty(&items).unwrap_or_default())
+                }))
+            },
+        ),
     );
 }
 
 /// What `updates apply <what>` starts on `system` (`aur`: the AUR helper,
 /// on Arch). Systems Mandara doesn't update are explained here, before the
 /// helper is prepared or a password is asked for.
-fn apply_request(what: &str, system: System, flatpak: bool, aur: Option<AurHelper>) -> Result<Request, String> {
+fn apply_request(
+    what: &str,
+    system: System,
+    flatpak: bool,
+    aur: Option<AurHelper>,
+) -> Result<Request, String> {
     use mandara_services::sysupdate::plan::BackendId;
     let arch = system == System::Managed(BackendId::Pacman);
     match (what, system) {
         ("flatpak", _) => Ok(Request::Flatpak),
         ("aur", _) => match aur.filter(|_| arch) {
-            Some(helper) => Ok(Request::Aur { helper, flatpak: false }),
-            None if arch => Err(t("No AUR helper is installed (paru, yay, pikaur, Aura, trizen or Shelly)").into()),
+            Some(helper) => Ok(Request::Aur {
+                helper,
+                flatpak: false,
+            }),
+            None if arch => Err(t(
+                "No AUR helper is installed (paru, yay, pikaur, Aura, trizen or Shelly)",
+            )
+            .into()),
             None => Err(t("AUR packages are for Arch Linux").into()),
         },
         ("system" | "all", System::NixOs) => Err(t("On NixOS, use `updates nixos update`").into()),
-        ("all", System::Managed(_)) if arch && aur.is_some() => Ok(Request::SystemAur { flatpak, helper: aur.unwrap_or(AurHelper::Paru) }),
-        (_, System::Managed(_)) => Ok(Request::System { flatpak: flatpak && what != "system" }),
+        ("all", System::Managed(_)) if arch && aur.is_some() => Ok(Request::SystemAur {
+            flatpak,
+            helper: aur.unwrap_or(AurHelper::Paru),
+        }),
+        (_, System::Managed(_)) => Ok(Request::System {
+            flatpak: flatpak && what != "system",
+        }),
         (_, other) => Err(other.explanation().unwrap_or_default()),
     }
 }
@@ -1578,73 +2306,292 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tile_counts_fill_rows_evenly() {
+        assert_eq!(tile_counts(0), Vec::<usize>::new());
+        assert_eq!(tile_counts(1), vec![1]);
+        assert_eq!(tile_counts(3), vec![3]);
+        assert_eq!(tile_counts(4), vec![4]);
+        assert_eq!(tile_counts(5), vec![3, 2]);
+        assert_eq!(tile_counts(6), vec![3, 3]);
+        assert_eq!(tile_counts(7), vec![4, 3]);
+        assert_eq!(tile_counts(8), vec![4, 4]);
+        for n in 1..=20 {
+            let rows = tile_counts(n);
+            assert_eq!(rows.iter().sum::<usize>(), n);
+            assert!(rows.iter().all(|&c| c > 0 && c <= TILE_MAX_COLS));
+            assert!(rows.iter().max().unwrap() - rows.iter().min().unwrap() <= 1);
+        }
+    }
+
+    #[test]
+    fn tile_widths_share_the_panel_evenly() {
+        assert_eq!(tile_width(1), PANEL_W - PAD * 2.0);
+        assert_eq!(tile_width(2), (PANEL_W - PAD * 2.0 - TILE_GAP) / 2.0);
+        assert_eq!(tile_width(4), (PANEL_W - PAD * 2.0 - 3.0 * TILE_GAP) / 4.0);
+    }
+
+    #[test]
     fn update_all_runs_in_mandara_only_when_the_job_covers_every_source() {
         use SourceKind::*;
         use mandara_services::sysupdate::ImageTool;
-        let pacman = Some(System::Managed(mandara_services::sysupdate::plan::BackendId::Pacman));
+        let pacman = Some(System::Managed(
+            mandara_services::sysupdate::plan::BackendId::Pacman,
+        ));
         let paru = Some(AurHelper::Paru);
-        assert_eq!(all_action(&[Pacman, Flatpak], paru, pacman, true), UpdateAction::Job(Request::System { flatpak: true }));
+        assert_eq!(
+            all_action(&[Pacman, Flatpak], &[], paru, pacman, true),
+            UpdateAction::Job(Request::System { flatpak: true })
+        );
         // pacman as root, then the AUR helper as you, then Flatpak: one job.
-        assert_eq!(all_action(&[Pacman, Aur, Flatpak], paru, pacman, true), UpdateAction::Job(Request::SystemAur { flatpak: true, helper: AurHelper::Paru }));
-        assert_eq!(all_action(&[Pacman, Aur], Some(AurHelper::Shelly), pacman, true), UpdateAction::Job(Request::SystemAur { flatpak: false, helper: AurHelper::Shelly }));
+        assert_eq!(
+            all_action(&[Pacman, Aur, Flatpak], &[], paru, pacman, true),
+            UpdateAction::Job(Request::SystemAur {
+                flatpak: true,
+                helper: AurHelper::Paru
+            })
+        );
+        assert_eq!(
+            all_action(&[Pacman, Aur], &[], Some(AurHelper::Shelly), pacman, true),
+            UpdateAction::Job(Request::SystemAur {
+                flatpak: false,
+                helper: AurHelper::Shelly
+            })
+        );
         // Only the AUR pending: no root step, one password.
-        assert_eq!(all_action(&[Aur], paru, pacman, true), UpdateAction::Job(Request::Aur { helper: AurHelper::Paru, flatpak: false }));
-        assert_eq!(all_action(&[Aur, Flatpak], Some(AurHelper::Yay), pacman, true), UpdateAction::Job(Request::Aur { helper: AurHelper::Yay, flatpak: true }));
+        assert_eq!(
+            all_action(&[Aur], &[], paru, pacman, true),
+            UpdateAction::Job(Request::Aur {
+                helper: AurHelper::Paru,
+                flatpak: false
+            })
+        );
+        assert_eq!(
+            all_action(&[Aur, Flatpak], &[], Some(AurHelper::Yay), pacman, true),
+            UpdateAction::Job(Request::Aur {
+                helper: AurHelper::Yay,
+                flatpak: true
+            })
+        );
         // Without an installed helper, nothing can update the AUR in Mandara.
         let both = [Pacman, Aur];
-        assert_eq!(all_action(&both, None, pacman, true), UpdateAction::Terminal(updates::combined_command(&both, None)));
+        assert_eq!(
+            all_action(&both, &[], None, pacman, true),
+            UpdateAction::Terminal(updates::combined_command(&both, None))
+        );
         // An image-based system's own update isn't a Flatpak-only job.
         let ostree = Some(System::ImageBased(ImageTool::RpmOstree));
         let pending = [Dnf, Flatpak];
-        assert_eq!(all_action(&pending, None, ostree, true), UpdateAction::Terminal(updates::combined_command(&pending, None)));
-        assert_eq!(all_action(&[Flatpak], None, ostree, true), UpdateAction::Job(Request::Flatpak));
+        assert_eq!(
+            all_action(&pending, &[], None, ostree, true),
+            UpdateAction::Terminal(updates::combined_command(&pending, None))
+        );
+        assert_eq!(
+            all_action(&[Flatpak], &[], None, ostree, true),
+            UpdateAction::Job(Request::Flatpak)
+        );
         // The Terminal setting still forces the terminal, AUR included.
-        assert!(matches!(all_action(&[Pacman], None, pacman, false), UpdateAction::Terminal(_)), "the Terminal setting");
-        assert_eq!(all_action(&both, paru, pacman, false), UpdateAction::Terminal(updates::combined_command(&both, Some("paru"))));
+        assert!(
+            matches!(
+                all_action(&[Pacman], &[], None, pacman, false),
+                UpdateAction::Terminal(_)
+            ),
+            "the Terminal setting"
+        );
+        assert_eq!(
+            all_action(&both, &[], paru, pacman, false),
+            UpdateAction::Terminal(updates::combined_command(&both, Some("paru")))
+        );
+    }
+
+    #[test]
+    fn cargo_runs_as_its_own_job() {
+        use SourceKind::*;
+        let pacman = Some(System::Managed(
+            mandara_services::sysupdate::plan::BackendId::Pacman,
+        ));
+        let packages = [
+            CargoTarget {
+                name: "bacon".into(),
+                options: Default::default(),
+            },
+            CargoTarget {
+                name: "cargo-edit".into(),
+                options: Default::default(),
+            },
+        ];
+        // Cargo alone: its own rootless job updates exactly those crates.
+        assert_eq!(
+            all_action(&[Cargo], &packages, None, pacman, true),
+            UpdateAction::Job(Request::Cargo {
+                packages: packages.to_vec()
+            })
+        );
+        // The Terminal setting forces the terminal command instead.
+        assert_eq!(
+            all_action(&[Cargo], &packages, None, pacman, false),
+            UpdateAction::Terminal(updates::update_command(SourceKind::Cargo, None))
+        );
+        // Mixed with a package manager the system job does not carry cargo.
+        let mixed = [Pacman, Cargo];
+        assert_eq!(
+            all_action(&mixed, &packages, None, pacman, true),
+            UpdateAction::Terminal(updates::combined_command(&mixed, None))
+        );
+        assert!(!job_covers(
+            Cargo,
+            Some(System::ImageBased(
+                mandara_services::sysupdate::ImageTool::RpmOstree
+            )),
+            None
+        ));
     }
 
     #[test]
     fn the_aur_button_updates_only_the_aur() {
-        let pacman = Some(System::Managed(mandara_services::sysupdate::plan::BackendId::Pacman));
-        assert_eq!(source_action(SourceKind::Aur, "paru -Sua", pacman, true, Some(AurHelper::Paru)), UpdateAction::Job(Request::Aur { helper: AurHelper::Paru, flatpak: false }));
-        assert_eq!(source_action(SourceKind::Pacman, "paru", pacman, true, Some(AurHelper::Paru)), UpdateAction::Job(Request::System { flatpak: false }), "pacman's button runs no AUR step");
-        assert_eq!(source_action(SourceKind::Aur, "paru -Sua", pacman, false, Some(AurHelper::Shelly)), UpdateAction::Terminal("shelly upgrade aur".into()), "the Terminal setting, with the chosen helper");
-        assert_eq!(source_action(SourceKind::Aur, "paru -Sua", pacman, true, None), UpdateAction::Terminal("paru -Sua".into()));
+        let pacman = Some(System::Managed(
+            mandara_services::sysupdate::plan::BackendId::Pacman,
+        ));
+        assert_eq!(
+            source_action(
+                SourceKind::Aur,
+                "paru -Sua",
+                pacman,
+                true,
+                Some(AurHelper::Paru)
+            ),
+            UpdateAction::Job(Request::Aur {
+                helper: AurHelper::Paru,
+                flatpak: false
+            })
+        );
+        assert_eq!(
+            source_action(
+                SourceKind::Pacman,
+                "paru",
+                pacman,
+                true,
+                Some(AurHelper::Paru)
+            ),
+            UpdateAction::Job(Request::System { flatpak: false }),
+            "pacman's button runs no AUR step"
+        );
+        assert_eq!(
+            source_action(
+                SourceKind::Aur,
+                "paru -Sua",
+                pacman,
+                false,
+                Some(AurHelper::Shelly)
+            ),
+            UpdateAction::Terminal("shelly upgrade aur".into()),
+            "the Terminal setting, with the chosen helper"
+        );
+        assert_eq!(
+            source_action(SourceKind::Aur, "paru -Sua", pacman, true, None),
+            UpdateAction::Terminal("paru -Sua".into())
+        );
         assert!(job_covers(SourceKind::Aur, pacman, Some(AurHelper::Yay)));
         assert!(!job_covers(SourceKind::Aur, pacman, None));
-        assert!(!job_covers(SourceKind::Aur, Some(System::Managed(mandara_services::sysupdate::plan::BackendId::Apt)), Some(AurHelper::Paru)), "the AUR only on Arch");
+        assert!(
+            !job_covers(
+                SourceKind::Aur,
+                Some(System::Managed(
+                    mandara_services::sysupdate::plan::BackendId::Apt
+                )),
+                Some(AurHelper::Paru)
+            ),
+            "the AUR only on Arch"
+        );
     }
 
     #[test]
     fn only_the_systems_own_package_manager_runs_in_mandara() {
         use mandara_services::sysupdate::plan::BackendId;
         let debian = Some(System::Managed(BackendId::Apt));
-        assert_eq!(source_action(SourceKind::Apt, "sudo apt upgrade", debian, true, None), UpdateAction::Job(Request::System { flatpak: false }));
-        assert_eq!(source_action(SourceKind::Dnf, "sudo dnf upgrade", debian, true, None), UpdateAction::Terminal("sudo dnf upgrade".into()), "dnf on Debian isn't the system's manager");
-        assert_eq!(source_action(SourceKind::Flatpak, "flatpak update", debian, true, None), UpdateAction::Job(Request::Flatpak));
+        assert_eq!(
+            source_action(SourceKind::Apt, "sudo apt upgrade", debian, true, None),
+            UpdateAction::Job(Request::System { flatpak: false })
+        );
+        assert_eq!(
+            source_action(SourceKind::Dnf, "sudo dnf upgrade", debian, true, None),
+            UpdateAction::Terminal("sudo dnf upgrade".into()),
+            "dnf on Debian isn't the system's manager"
+        );
+        assert_eq!(
+            source_action(SourceKind::Flatpak, "flatpak update", debian, true, None),
+            UpdateAction::Job(Request::Flatpak)
+        );
         let pending = [SourceKind::Apt, SourceKind::Dnf];
-        assert_eq!(all_action(&pending, None, debian, true), UpdateAction::Terminal(updates::combined_command(&pending, None)));
+        assert_eq!(
+            all_action(&pending, &[], None, debian, true),
+            UpdateAction::Terminal(updates::combined_command(&pending, None))
+        );
         let suse = Some(System::Managed(BackendId::ZypperDup));
-        assert_eq!(source_action(SourceKind::Zypper, "sudo zypper dup", suse, true, None), UpdateAction::Job(Request::System { flatpak: false }));
+        assert_eq!(
+            source_action(SourceKind::Zypper, "sudo zypper dup", suse, true, None),
+            UpdateAction::Job(Request::System { flatpak: false })
+        );
     }
 
     #[test]
     fn apply_asks_for_no_password_on_systems_mandara_doesnt_update() {
         use mandara_services::sysupdate::ImageTool;
         let pacman = System::Managed(mandara_services::sysupdate::plan::BackendId::Pacman);
-        assert_eq!(apply_request("system", pacman, true, None), Ok(Request::System { flatpak: false }));
-        assert_eq!(apply_request("all", pacman, true, None), Ok(Request::System { flatpak: true }));
-        assert_eq!(apply_request("all", pacman, false, None), Ok(Request::System { flatpak: false }));
-        assert_eq!(apply_request("all", pacman, true, Some(AurHelper::Yay)), Ok(Request::SystemAur { flatpak: true, helper: AurHelper::Yay }));
-        assert_eq!(apply_request("system", pacman, true, Some(AurHelper::Yay)), Ok(Request::System { flatpak: false }), "system means the repositories only");
-        assert_eq!(apply_request("aur", pacman, true, Some(AurHelper::Paru)), Ok(Request::Aur { helper: AurHelper::Paru, flatpak: false }));
-        assert!(apply_request("aur", pacman, true, None).is_err(), "no helper installed");
-        for other in [System::ImageBased(ImageTool::RpmOstree), System::Unsupported] {
+        assert_eq!(
+            apply_request("system", pacman, true, None),
+            Ok(Request::System { flatpak: false })
+        );
+        assert_eq!(
+            apply_request("all", pacman, true, None),
+            Ok(Request::System { flatpak: true })
+        );
+        assert_eq!(
+            apply_request("all", pacman, false, None),
+            Ok(Request::System { flatpak: false })
+        );
+        assert_eq!(
+            apply_request("all", pacman, true, Some(AurHelper::Yay)),
+            Ok(Request::SystemAur {
+                flatpak: true,
+                helper: AurHelper::Yay
+            })
+        );
+        assert_eq!(
+            apply_request("system", pacman, true, Some(AurHelper::Yay)),
+            Ok(Request::System { flatpak: false }),
+            "system means the repositories only"
+        );
+        assert_eq!(
+            apply_request("aur", pacman, true, Some(AurHelper::Paru)),
+            Ok(Request::Aur {
+                helper: AurHelper::Paru,
+                flatpak: false
+            })
+        );
+        assert!(
+            apply_request("aur", pacman, true, None).is_err(),
+            "no helper installed"
+        );
+        for other in [
+            System::ImageBased(ImageTool::RpmOstree),
+            System::Unsupported,
+        ] {
             for what in ["system", "all"] {
-                assert_eq!(apply_request(what, other, true, None), Err(other.explanation().unwrap()), "{what} on {other:?}");
+                assert_eq!(
+                    apply_request(what, other, true, None),
+                    Err(other.explanation().unwrap()),
+                    "{what} on {other:?}"
+                );
             }
-            assert_eq!(apply_request("flatpak", other, true, None), Ok(Request::Flatpak), "Flatpak needs no root");
-            assert!(apply_request("aur", other, true, Some(AurHelper::Paru)).is_err(), "the AUR is Arch's");
+            assert_eq!(
+                apply_request("flatpak", other, true, None),
+                Ok(Request::Flatpak),
+                "Flatpak needs no root"
+            );
+            assert!(
+                apply_request("aur", other, true, Some(AurHelper::Paru)).is_err(),
+                "the AUR is Arch's"
+            );
         }
         assert!(apply_request("system", System::NixOs, true, None).is_err());
     }
@@ -1652,7 +2599,16 @@ mod tests {
     fn report(kind: SourceKind, names: &[&str]) -> SourceReport {
         SourceReport {
             kind,
-            packages: names.iter().map(|n| Package { name: (*n).into(), old: "1.0".into(), new: "1.1".into(), repo: Some("extra".into()) }).collect(),
+            packages: names
+                .iter()
+                .map(|n| Package {
+                    name: (*n).into(),
+                    old: "1.0".into(),
+                    new: "1.1".into(),
+                    repo: Some("extra".into()),
+                    cargo: None,
+                })
+                .collect(),
             error: None,
             hint: None,
             command: String::new(),
@@ -1670,7 +2626,13 @@ mod tests {
 
     #[test]
     fn first_group_with_packages_opens() {
-        let result = CheckResult { sources: vec![report(SourceKind::Pacman, &[]), report(SourceKind::Flatpak, &["org.gnome.Platform"])], checked_at: 0 };
+        let result = CheckResult {
+            sources: vec![
+                report(SourceKind::Pacman, &[]),
+                report(SourceKind::Flatpak, &["org.gnome.Platform"]),
+            ],
+            checked_at: 0,
+        };
         assert_eq!(first_open(Some(&result)), Some(SourceKind::Flatpak));
         assert_eq!(first_open(None), None);
     }
@@ -1685,7 +2647,10 @@ mod tests {
 
     #[test]
     fn cache_round_trips() {
-        let r = CheckResult { sources: vec![report(SourceKind::Aur, &["paru"])], checked_at: 42 };
+        let r = CheckResult {
+            sources: vec![report(SourceKind::Aur, &["paru"])],
+            checked_at: 42,
+        };
         let bytes = serde_json::to_vec(&r).unwrap();
         let back: CheckResult = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(back, r);

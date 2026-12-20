@@ -366,6 +366,8 @@ pub enum Phase {
     Flatpak,
     /// The AUR helper builds packages.
     AurBuild,
+    /// Cargo rebuilds and installs the crates.
+    Cargo,
     Finished,
 }
 
@@ -384,6 +386,7 @@ impl Phase {
             Phase::Cleaning => t("Cleaning up"),
             Phase::Flatpak => t("Updating Flatpak apps"),
             Phase::AurBuild => t("Building AUR packages"),
+            Phase::Cargo => t("Updating cargo packages"),
             Phase::Finished => t("Finished"),
         }
     }
