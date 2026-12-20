@@ -25,7 +25,7 @@ use super::askpass;
 use super::aur::{self, AurHelper};
 use super::helper::{self, CancelSignal, Runner};
 use super::nixos::{self, InputChange, NixAction, Setup};
-use super::parse::{CARGO_DONE_MAX, Tracker};
+use super::parse::Tracker;
 use super::plan::{self, BackendId, Step, StepKind};
 use super::protocol::{self, Mark, Outcome};
 use super::{Failure, FailureKind, Phase};
@@ -825,7 +825,11 @@ impl Worker<'_> {
     /// otherwise one `cargo install` per outdated crate, preserving the
     /// features and binaries each crate was installed with. Runs as you (no
     /// password), like Flatpak.
-    fn cargo_step(&mut self, launcher: &dyn Launcher, packages: &[CargoTarget]) -> Result<(), JobOutcome> {
+    fn cargo_step(
+        &mut self,
+        launcher: &dyn Launcher,
+        packages: &[CargoTarget],
+    ) -> Result<(), JobOutcome> {
         if crate::updates::find_program("cargo-install-update").is_some() {
             let step = plan::Step::new(StepKind::Cargo, "cargo", &["install-update", "-a"]);
             return self.user_step(launcher, &step);
@@ -834,15 +838,34 @@ impl Worker<'_> {
             if self.job.user_cancel.requested() {
                 return Err(JobOutcome::Cancelled);
             }
-            if !crate::updates::cargo_installed(&target.name) {
-                continue;
+            match crate::updates::cargo_installed(&target.name) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(detail) => {
+                    return Err(JobOutcome::Failed(Failure {
+                        kind: FailureKind::Other,
+                        detail,
+                    }));
+                }
             }
-            let step = plan::Step::owned(StepKind::Cargo, "cargo", cargo_install_args(target, "--bin"));
+            let step = plan::Step::owned(
+                StepKind::Cargo,
+                "cargo",
+                cargo_install_args(target, "--bin"),
+            );
             let result = self.user_step(launcher, &step);
-            if result.is_err() && !target.options.bins.is_empty() {
-                // Cargo records example names in `bins` too; a name that is
-                // not a binary may be an example.
-                let step = plan::Step::owned(StepKind::Cargo, "cargo", cargo_install_args(target, "--example"));
+            let missing_bin = matches!(&result, Err(JobOutcome::Failed(f)) if f.detail.contains("no bin target named"));
+            if missing_bin && !target.options.bins.is_empty() {
+                // Cargo records example names in `bins` too; only a missing
+                // binary target justifies trying the same name as an example.
+                if self.job.user_cancel.requested() {
+                    return Err(JobOutcome::Cancelled);
+                }
+                let step = plan::Step::owned(
+                    StepKind::Cargo,
+                    "cargo",
+                    cargo_install_args(target, "--example"),
+                );
                 self.user_step(launcher, &step)?;
             } else {
                 result?;
@@ -1214,7 +1237,10 @@ pub fn flatpak_line(line: &str, t: &mut Tracker) {
 pub fn cargo_line(line: &str, t: &mut Tracker) {
     let l = line.trim();
     if let Some(rest) = l.strip_prefix("Updating ") {
-        if !rest.starts_with("registry") && !rest.starts_with("crates.io") && !rest.contains("index") {
+        if !rest.starts_with("registry")
+            && !rest.starts_with("crates.io")
+            && !rest.contains("index")
+        {
             t.set_current(rest);
         }
         return;
@@ -1224,10 +1250,8 @@ pub fn cargo_line(line: &str, t: &mut Tracker) {
         .or_else(|| l.strip_prefix("Replaced package "));
     if let Some(item) = completed {
         let item = item.trim();
-        let fresh = match cargo_package_name(item) {
-            Some(name) if t.cargo_done.len() < CARGO_DONE_MAX => t.cargo_done.insert(name.to_string()),
-            _ => true,
-        };
+        let fresh =
+            cargo_package_name(item).is_none_or(|name| t.cargo_done.insert(name.to_string()));
         if fresh {
             t.changed += 1;
         }
@@ -1239,7 +1263,12 @@ pub fn cargo_line(line: &str, t: &mut Tracker) {
 /// checked, and the recorded build selections; `mode` selects the recorded
 /// names as binaries or as examples.
 fn cargo_install_args(target: &CargoTarget, mode: &str) -> Vec<String> {
-    let mut args = vec!["install".to_string(), target.name.clone(), "--registry".into(), "crates-io".into()];
+    let mut args = vec![
+        "install".to_string(),
+        target.name.clone(),
+        "--registry".into(),
+        "crates-io".into(),
+    ];
     if target.options.all_features {
         args.push("--all-features".into());
     }

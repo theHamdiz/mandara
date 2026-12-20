@@ -106,7 +106,18 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    pub const ALL: [SourceKind; 10] = [SourceKind::Pacman, SourceKind::Aur, SourceKind::Apt, SourceKind::Dnf, SourceKind::Zypper, SourceKind::Xbps, SourceKind::Apk, SourceKind::Pkg, SourceKind::Flatpak, SourceKind::Cargo];
+    pub const ALL: [SourceKind; 10] = [
+        SourceKind::Pacman,
+        SourceKind::Aur,
+        SourceKind::Apt,
+        SourceKind::Dnf,
+        SourceKind::Zypper,
+        SourceKind::Xbps,
+        SourceKind::Apk,
+        SourceKind::Pkg,
+        SourceKind::Flatpak,
+        SourceKind::Cargo,
+    ];
 
     /// Command-line name (`updates run pacman`).
     pub fn id(self) -> &'static str {
@@ -125,7 +136,9 @@ impl SourceKind {
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.id().eq_ignore_ascii_case(id))
+        Self::ALL
+            .into_iter()
+            .find(|k| k.id().eq_ignore_ascii_case(id))
     }
 
     /// Display name (proper nouns, not translated).
@@ -188,12 +201,24 @@ pub struct Package {
 
 impl Package {
     fn new(name: &str, old: &str, new: &str, repo: Option<&str>) -> Self {
-        Self { name: name.into(), old: old.into(), new: new.into(), repo: repo.filter(|r| !r.is_empty()).map(str::to_string), cargo: None }
+        Self {
+            name: name.into(),
+            old: old.into(),
+            new: new.into(),
+            repo: repo.filter(|r| !r.is_empty()).map(str::to_string),
+            cargo: None,
+        }
     }
 
     /// A Cargo-source upgrade carrying the original install options.
     pub fn cargo(name: &str, old: &str, new: &str, options: CargoOptions) -> Self {
-        Self { name: name.into(), old: old.into(), new: new.into(), repo: None, cargo: Some(options) }
+        Self {
+            name: name.into(),
+            old: old.into(),
+            new: new.into(),
+            repo: None,
+            cargo: Some(options),
+        }
     }
 }
 
@@ -230,7 +255,11 @@ pub struct CheckOptions {
 
 impl Default for CheckOptions {
     fn default() -> Self {
-        Self { aur: true, flatpak: true, cargo: true }
+        Self {
+            aur: true,
+            flatpak: true,
+            cargo: true,
+        }
     }
 }
 
@@ -254,7 +283,12 @@ impl CheckResult {
 pub fn find_program(name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0))
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        })
 }
 
 fn has(name: &str) -> bool {
@@ -287,7 +321,9 @@ pub fn update_command(kind: SourceKind, helper: Option<&str>) -> String {
     match kind {
         SourceKind::Pacman => match helper.and_then(helper_of) {
             Some(h) => h.full_upgrade_command().to_string(),
-            None => helper.map(str::to_string).unwrap_or_else(|| "sudo pacman -Syu".into()),
+            None => helper
+                .map(str::to_string)
+                .unwrap_or_else(|| "sudo pacman -Syu".into()),
         },
         SourceKind::Aur => match helper.and_then(helper_of) {
             Some(h) => h.terminal_command().to_string(),
@@ -318,10 +354,23 @@ pub fn combined_command(kinds: &[SourceKind], helper: Option<&str>) -> String {
     if helper.is_some() && kinds.contains(&SourceKind::Aur) {
         // AUR alone: the helper's full upgrade is the safer path (partial
         // upgrades are unsupported on Arch).
-        kinds = kinds.into_iter().map(|k| if k == SourceKind::Aur { SourceKind::Pacman } else { k }).collect();
+        kinds = kinds
+            .into_iter()
+            .map(|k| {
+                if k == SourceKind::Aur {
+                    SourceKind::Pacman
+                } else {
+                    k
+                }
+            })
+            .collect();
         kinds.dedup();
     }
-    kinds.iter().map(|k| update_command(*k, helper)).collect::<Vec<_>>().join(" && ")
+    kinds
+        .iter()
+        .map(|k| update_command(*k, helper))
+        .collect::<Vec<_>>()
+        .join(" && ")
 }
 
 /// The package sources available on this system.
@@ -329,43 +378,86 @@ pub fn detect(opts: CheckOptions) -> Vec<Source> {
     let helper = aur_helper();
     let mut out = Vec::new();
     if has("pacman") {
-        out.push(Source { kind: SourceKind::Pacman, tool: has("checkupdates").then(|| "checkupdates".into()), command: update_command(SourceKind::Pacman, helper) });
+        out.push(Source {
+            kind: SourceKind::Pacman,
+            tool: has("checkupdates").then(|| "checkupdates".into()),
+            command: update_command(SourceKind::Pacman, helper),
+        });
         // The check: a helper that lists AUR updates itself, else (Aura,
         // Shelly) the AUR's web API.
         let checker = aur::checker(|h| has(h.id())).map(AurHelper::id).or(helper);
         if opts.aur
             && let Some(tool) = checker
         {
-            out.push(Source { kind: SourceKind::Aur, tool: Some(tool.into()), command: update_command(SourceKind::Aur, helper) });
+            out.push(Source {
+                kind: SourceKind::Aur,
+                tool: Some(tool.into()),
+                command: update_command(SourceKind::Aur, helper),
+            });
         }
     }
     if has("apt") && has("dpkg") {
-        out.push(Source { kind: SourceKind::Apt, tool: Some("apt".into()), command: update_command(SourceKind::Apt, None) });
+        out.push(Source {
+            kind: SourceKind::Apt,
+            tool: Some("apt".into()),
+            command: update_command(SourceKind::Apt, None),
+        });
     }
     if let Some(dnf) = ["dnf5", "dnf"].into_iter().find(|d| has(d)) {
-        out.push(Source { kind: SourceKind::Dnf, tool: Some(dnf.into()), command: update_command(SourceKind::Dnf, None) });
+        out.push(Source {
+            kind: SourceKind::Dnf,
+            tool: Some(dnf.into()),
+            command: update_command(SourceKind::Dnf, None),
+        });
     }
     if has("zypper") {
-        out.push(Source { kind: SourceKind::Zypper, tool: Some("zypper".into()), command: update_command(SourceKind::Zypper, None) });
+        out.push(Source {
+            kind: SourceKind::Zypper,
+            tool: Some("zypper".into()),
+            command: update_command(SourceKind::Zypper, None),
+        });
     }
     if has("xbps-install") {
-        out.push(Source { kind: SourceKind::Xbps, tool: Some("xbps-install".into()), command: update_command(SourceKind::Xbps, None) });
+        out.push(Source {
+            kind: SourceKind::Xbps,
+            tool: Some("xbps-install".into()),
+            command: update_command(SourceKind::Xbps, None),
+        });
     }
     if has("apk") && Path::new(APK_WORLD).exists() {
-        out.push(Source { kind: SourceKind::Apk, tool: Some("apk".into()), command: update_command(SourceKind::Apk, None) });
+        out.push(Source {
+            kind: SourceKind::Apk,
+            tool: Some("apk".into()),
+            command: update_command(SourceKind::Apk, None),
+        });
     }
     if has("pkg") && Path::new(PKG_DB).exists() {
-        out.push(Source { kind: SourceKind::Pkg, tool: Some("pkg".into()), command: update_command(SourceKind::Pkg, None) });
+        out.push(Source {
+            kind: SourceKind::Pkg,
+            tool: Some("pkg".into()),
+            command: update_command(SourceKind::Pkg, None),
+        });
     }
     if opts.flatpak && has("flatpak") {
-        out.push(Source { kind: SourceKind::Flatpak, tool: Some("flatpak".into()), command: update_command(SourceKind::Flatpak, None) });
+        out.push(Source {
+            kind: SourceKind::Flatpak,
+            tool: Some("flatpak".into()),
+            command: update_command(SourceKind::Flatpak, None),
+        });
     }
     // The install record is the source of truth: a file means `cargo install`
     // was used here, whatever the `$PATH` says today.
     if opts.cargo && crates2_path().is_some_and(|p| p.is_file()) {
-        out.push(Source { kind: SourceKind::Cargo, tool: Some("cargo".into()), command: update_command(SourceKind::Cargo, None) });
+        out.push(Source {
+            kind: SourceKind::Cargo,
+            tool: Some("cargo".into()),
+            command: update_command(SourceKind::Cargo, None),
+        });
     }
-    let image_based = matches!(crate::sysupdate::current_system(), crate::sysupdate::System::ImageBased(_));
+    let image_based = matches!(
+        crate::sysupdate::current_system(),
+        crate::sysupdate::System::ImageBased(_)
+    );
     out.retain(|s| checked_on(s.kind, image_based));
     out
 }
@@ -394,7 +486,12 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Ran, String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| tf("Could not run {program}: {error}", &[("program", &program), ("error", &e)]))?;
+        .map_err(|e| {
+            tf(
+                "Could not run {program}: {error}",
+                &[("program", &program), ("error", &e)],
+            )
+        })?;
     // Drain both pipes on threads so a chatty tool can't block on a full pipe.
     let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
         std::thread::spawn(move || {
@@ -405,8 +502,18 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Ran, String> {
             String::from_utf8_lossy(&buf).into_owned()
         })
     };
-    let out = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
-    let err = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+    let out = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
+    let err = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn std::io::Read + Send>),
+    );
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -420,78 +527,133 @@ fn run(program: &str, args: &[&str], timeout: Duration) -> Result<Ran, String> {
             Err(e) => return Err(e.to_string()),
         }
     };
-    Ok((status.code(), out.join().unwrap_or_default(), err.join().unwrap_or_default()))
+    Ok((
+        status.code(),
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    ))
 }
 
 /// The last meaningful stderr line, for error messages.
 fn last_line(stderr: &str) -> String {
-    stderr.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or_default().to_string()
+    stderr
+        .lines()
+        .map(str::trim)
+        .rfind(|l| !l.is_empty())
+        .unwrap_or_default()
+        .to_string()
 }
 
 fn failed(program: &str, code: Option<i32>, stderr: &str) -> String {
     let line = last_line(stderr);
     match (code, line.is_empty()) {
         (_, false) => line,
-        (Some(c), true) => tf("{program} exited with status {code}", &[("program", &program), ("code", &c)]),
+        (Some(c), true) => tf(
+            "{program} exited with status {code}",
+            &[("program", &program), ("code", &c)],
+        ),
         (None, true) => tf("{program} was interrupted", &[("program", &program)]),
     }
 }
 
 fn check_source(source: &Source) -> SourceReport {
-    let mut report = SourceReport { kind: source.kind, packages: Vec::new(), error: None, hint: None, command: source.command.clone() };
+    let mut report = SourceReport {
+        kind: source.kind,
+        packages: Vec::new(),
+        error: None,
+        hint: None,
+        command: source.command.clone(),
+    };
     let Some(tool) = source.tool.as_deref() else {
-        report.hint = Some(t("Install pacman-contrib to check for updates without touching the system database").into());
+        report.hint = Some(
+            t("Install pacman-contrib to check for updates without touching the system database")
+                .into(),
+        );
         return report;
     };
     let result: Result<Vec<Package>, String> = match source.kind {
-        SourceKind::Pacman => run(tool, &[], CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
-            Some(0) => Ok(parse_arrow_list(&out)),
-            Some(CHECKUPDATES_NONE) => Ok(Vec::new()),
-            _ => Err(failed(tool, code, &err)),
-        }),
-        SourceKind::Aur if AurHelper::from_id(tool).is_some_and(|h| h.check_args().is_none()) => aur_web_updates(),
+        SourceKind::Pacman => {
+            run(tool, &[], CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
+                Some(0) => Ok(parse_arrow_list(&out)),
+                Some(CHECKUPDATES_NONE) => Ok(Vec::new()),
+                _ => Err(failed(tool, code, &err)),
+            })
+        }
+        SourceKind::Aur if AurHelper::from_id(tool).is_some_and(|h| h.check_args().is_none()) => {
+            aur_web_updates()
+        }
         SourceKind::Aur => run(tool, &["-Qua"], CHECK_TIMEOUT).and_then(|(code, out, err)| {
             // Helpers exit 1 with empty output when nothing is outdated.
             let pkgs = parse_arrow_list(&out);
-            if code == Some(0) || (code == Some(1) && last_line(&err).is_empty()) || !pkgs.is_empty() { Ok(pkgs) } else { Err(failed(tool, code, &err)) }
+            if code == Some(0)
+                || (code == Some(1) && last_line(&err).is_empty())
+                || !pkgs.is_empty()
+            {
+                Ok(pkgs)
+            } else {
+                Err(failed(tool, code, &err))
+            }
         }),
-        SourceKind::Apt => run(tool, &["list", "--upgradable"], CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
-            Some(0) => Ok(parse_apt(&out)),
-            _ => Err(failed(tool, code, &err)),
-        }),
-        SourceKind::Dnf => run(tool, &["-q", "check-update"], CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
-            Some(DNF_UPDATES) => Ok(parse_dnf(&out)),
-            Some(0) => Ok(Vec::new()),
-            _ => Err(failed(tool, code, &err)),
-        }),
-        SourceKind::Zypper => run(tool, &["-q", "--non-interactive", "list-updates"], CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
+        SourceKind::Apt => {
+            run(tool, &["list", "--upgradable"], CHECK_TIMEOUT).and_then(|(code, out, err)| {
+                match code {
+                    Some(0) => Ok(parse_apt(&out)),
+                    _ => Err(failed(tool, code, &err)),
+                }
+            })
+        }
+        SourceKind::Dnf => run(tool, &["-q", "check-update"], CHECK_TIMEOUT).and_then(
+            |(code, out, err)| match code {
+                Some(DNF_UPDATES) => Ok(parse_dnf(&out)),
+                Some(0) => Ok(Vec::new()),
+                _ => Err(failed(tool, code, &err)),
+            },
+        ),
+        SourceKind::Zypper => run(
+            tool,
+            &["-q", "--non-interactive", "list-updates"],
+            CHECK_TIMEOUT,
+        )
+        .and_then(|(code, out, err)| match code {
             Some(0) => Ok(parse_zypper(&out)),
             _ => Err(failed(tool, code, &err)),
         }),
-        SourceKind::Xbps => run(tool, &["-Mun"], CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
-            Some(0) => Ok(parse_xbps(&out)),
-            _ => Err(failed(tool, code, &err)),
-        }),
-        SourceKind::Apk => run(tool, &["list", "-u"], CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
-            Some(0) => Ok(parse_apk(&out)),
-            _ => Err(failed(tool, code, &err)),
-        }),
-        SourceKind::Pkg => run(tool, &PKG_VERSION_ARGS, CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
-            Some(0) => Ok(parse_pkg_version(&out)),
-            _ => Err(failed(tool, code, &err)),
-        }),
-        SourceKind::Flatpak => {
-            let cols = "--columns=application,version,branch";
-            run(tool, &["remote-ls", "--updates", cols], CHECK_TIMEOUT).and_then(|(code, updates, err)| {
-                if code != Some(0) {
-                    return Err(failed(tool, code, &err));
-                }
-                let installed = run(tool, &["list", cols], CHECK_TIMEOUT).map(|(_, out, _)| out).unwrap_or_default();
-                Ok(parse_flatpak(&updates, &installed))
+        SourceKind::Xbps => {
+            run(tool, &["-Mun"], CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
+                Some(0) => Ok(parse_xbps(&out)),
+                _ => Err(failed(tool, code, &err)),
             })
         }
+        SourceKind::Apk => {
+            run(tool, &["list", "-u"], CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
+                Some(0) => Ok(parse_apk(&out)),
+                _ => Err(failed(tool, code, &err)),
+            })
+        }
+        SourceKind::Pkg => {
+            run(tool, &PKG_VERSION_ARGS, CHECK_TIMEOUT).and_then(|(code, out, err)| match code {
+                Some(0) => Ok(parse_pkg_version(&out)),
+                _ => Err(failed(tool, code, &err)),
+            })
+        }
+        SourceKind::Flatpak => {
+            let cols = "--columns=application,version,branch";
+            run(tool, &["remote-ls", "--updates", cols], CHECK_TIMEOUT).and_then(
+                |(code, updates, err)| {
+                    if code != Some(0) {
+                        return Err(failed(tool, code, &err));
+                    }
+                    let installed = run(tool, &["list", cols], CHECK_TIMEOUT)
+                        .map(|(_, out, _)| out)
+                        .unwrap_or_default();
+                    Ok(parse_flatpak(&updates, &installed))
+                },
+            )
+        }
         SourceKind::Cargo => cargo_check().map(|check| {
-            report.error = check.partial.then(|| t("crates.io could not be reached").to_string());
+            report.error = check
+                .partial
+                .then(|| t("crates.io could not be reached").to_string());
             check.packages
         }),
     };
@@ -513,17 +675,30 @@ fn aur_web_updates() -> Result<Vec<Package>, String> {
     crate::offline::check()?;
     let (code, out, err) = run("pacman", &["-Qm"], CHECK_TIMEOUT)?;
     let installed = foreign_packages(code, &out, &err)?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(CHECK_TIMEOUT)).build().into();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(CHECK_TIMEOUT))
+        .build()
+        .into();
     let mut outdated = Vec::new();
     for batch in installed.chunks(AUR_RPC_BATCH) {
-        let mut req = agent.get(AUR_RPC_INFO).header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION")));
+        let mut req = agent.get(AUR_RPC_INFO).header(
+            "User-Agent",
+            concat!("mandara-shell/", env!("CARGO_PKG_VERSION")),
+        );
         for (name, _) in batch {
             req = req.query("arg[]", name);
         }
-        let mut response = req.call().map_err(|e| tf("The AUR couldn't be reached: {error}", &[("error", &e)]))?;
-        let body = response.body_mut().read_to_string().map_err(|e| e.to_string())?;
+        let mut response = req
+            .call()
+            .map_err(|e| tf("The AUR couldn't be reached: {error}", &[("error", &e)]))?;
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .map_err(|e| e.to_string())?;
         for (name, new) in parse_aur_info(&body)? {
-            let Some((_, old)) = batch.iter().find(|(n, _)| *n == name) else { continue };
+            let Some((_, old)) = batch.iter().find(|(n, _)| *n == name) else {
+                continue;
+            };
             if *old != new && vercmp(old, &new) == Some(std::cmp::Ordering::Less) {
                 outdated.push(Package::new(&name, old, &new, None));
             }
@@ -535,7 +710,11 @@ fn aur_web_updates() -> Result<Vec<Package>, String> {
 /// What `pacman -Qm` exiting with `code` said: its packages, none (only
 /// pacman's silent "nothing matched" exit), or why it failed (any other
 /// code, a signal, or a complaint on standard error).
-fn foreign_packages(code: Option<i32>, out: &str, err: &str) -> Result<Vec<(String, String)>, String> {
+fn foreign_packages(
+    code: Option<i32>,
+    out: &str,
+    err: &str,
+) -> Result<Vec<(String, String)>, String> {
     match code {
         Some(0) => Ok(parse_foreign(out)),
         Some(PACMAN_QUERY_NONE) if out.trim().is_empty() && err.trim().is_empty() => Ok(Vec::new()),
@@ -579,19 +758,38 @@ pub fn parse_aur_info(json: &str) -> Result<Vec<(String, String)>, String> {
     }
     let api_error = |error: &str| {
         // One bounded line of the server's text.
-        let line = error.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        let line = error
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or_default();
         if line.is_empty() {
-            return tf("Unexpected answer from the AUR: {error}", &[("error", &r#""type": "error""#)]);
+            return tf(
+                "Unexpected answer from the AUR: {error}",
+                &[("error", &r#""type": "error""#)],
+            );
         }
-        tf("The AUR answered with an error: {error}", &[("error", &&line[..line.floor_char_boundary(AUR_MAX_ERROR)])])
+        tf(
+            "The AUR answered with an error: {error}",
+            &[("error", &&line[..line.floor_char_boundary(AUR_MAX_ERROR)])],
+        )
     };
     match serde_json::from_str::<Info>(json) {
-        Ok(Info { kind, error, .. }) if kind == "error" || error.is_some() => Err(api_error(error.as_deref().unwrap_or_default())),
-        Ok(info) => Ok(info.results.into_iter().map(|p| (p.name, p.version)).collect()),
+        Ok(Info { kind, error, .. }) if kind == "error" || error.is_some() => {
+            Err(api_error(error.as_deref().unwrap_or_default()))
+        }
+        Ok(info) => Ok(info
+            .results
+            .into_iter()
+            .map(|p| (p.name, p.version))
+            .collect()),
         // An error answer without a result list.
         Err(e) => match serde_json::from_str::<Failure>(json) {
             Ok(f) => Err(api_error(&f.error)),
-            Err(_) => Err(tf("Unexpected answer from the AUR: {error}", &[("error", &e)])),
+            Err(_) => Err(tf(
+                "Unexpected answer from the AUR: {error}",
+                &[("error", &e)],
+            )),
         },
     }
 }
@@ -632,8 +830,13 @@ pub fn crates2_path() -> Option<PathBuf> {
 /// (registry+{url})":{…}}}`. Only crates.io registry installs have a version
 /// here to compare; a git, path or private-registry install has none, and a
 /// same-named crate from another registry is never merged. When a name appears
-/// twice, the newest version wins. Bounded by [`CARGO_MAX_INSTALLS`].
+/// twice, overlapping binary sets keep the newer record; distinct binary sets
+/// are retained. Bounded by [`CARGO_MAX_INSTALLS`] accepted crates.io records.
 pub fn parse_crates2(text: &str) -> Result<Vec<InstalledCrate>, String> {
+    parse_crates2_inner(text, Some(CARGO_MAX_INSTALLS))
+}
+
+fn parse_crates2_inner(text: &str, max: Option<usize>) -> Result<Vec<InstalledCrate>, String> {
     #[derive(Deserialize)]
     struct File {
         #[serde(default)]
@@ -646,7 +849,8 @@ pub fn parse_crates2(text: &str) -> Result<Vec<InstalledCrate>, String> {
         )
     })?;
     let mut out: Vec<InstalledCrate> = Vec::new();
-    for (key, value) in file.installs.into_iter().take(CARGO_MAX_INSTALLS) {
+    let mut accepted = 0usize;
+    for (key, value) in file.installs {
         let Some((head, source)) = key.rsplit_once(" (") else {
             continue;
         };
@@ -660,6 +864,12 @@ pub fn parse_crates2(text: &str) -> Result<Vec<InstalledCrate>, String> {
         let Ok(version) = semver::Version::parse(version) else {
             continue;
         };
+        if let Some(max) = max
+            && accepted == max
+        {
+            break;
+        }
+        accepted += 1;
         let item = InstalledCrate {
             name: name.to_string(),
             version: version.to_string(),
@@ -669,11 +879,32 @@ pub fn parse_crates2(text: &str) -> Result<Vec<InstalledCrate>, String> {
             entry.name == name
                 && (entry.options.bins.is_empty()
                     || item.options.bins.is_empty()
-                    || entry.options.bins.iter().any(|b| item.options.bins.contains(b)))
+                    || entry
+                        .options
+                        .bins
+                        .iter()
+                        .any(|b| item.options.bins.contains(b)))
         };
         if let Some(old) = out.iter_mut().find(|entry| overlaps(entry)) {
             if semver::Version::parse(&old.version).is_ok_and(|o| version > o) {
-                *old = item;
+                let old_bins = old.options.bins.clone();
+                let new_bins = &item.options.bins;
+                let keep_old_bins: Vec<String> = if old_bins.is_empty() || new_bins.is_empty() {
+                    Vec::new()
+                } else {
+                    old_bins
+                        .into_iter()
+                        .filter(|b| !new_bins.contains(b))
+                        .collect()
+                };
+                if keep_old_bins.is_empty() {
+                    *old = item;
+                } else {
+                    let mut leftover = old.clone();
+                    leftover.options.bins = keep_old_bins;
+                    *old = item;
+                    out.push(leftover);
+                }
             }
         } else {
             out.push(item);
@@ -689,11 +920,26 @@ fn recorded_options(value: &serde_json::Value) -> CargoOptions {
         value
             .get(key)
             .and_then(serde_json::Value::as_array)
-            .map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
             .unwrap_or_default()
     };
-    let flag = |key: &str| value.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false);
-    let text = |key: &str| value.get(key).and_then(serde_json::Value::as_str).map(str::to_string);
+    let flag = |key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+    };
     CargoOptions {
         features: strings("features"),
         all_features: flag("all_features"),
@@ -790,7 +1036,10 @@ fn cargo_check() -> Result<CargoCheck, String> {
     })?;
     let installed = parse_crates2(&text)?;
     if installed.is_empty() {
-        return Ok(CargoCheck { packages: Vec::new(), partial: false });
+        return Ok(CargoCheck {
+            packages: Vec::new(),
+            partial: false,
+        });
     }
     let deadline = std::time::Instant::now() + CHECK_TIMEOUT;
     let mut outdated = Vec::new();
@@ -826,7 +1075,12 @@ fn cargo_check() -> Result<CargoCheck, String> {
                         continue;
                     };
                     if latest > installed {
-                        outdated.push(Package::cargo(&installed_crate.name, old, &latest.to_string(), installed_crate.options.clone()));
+                        outdated.push(Package::cargo(
+                            &installed_crate.name,
+                            old,
+                            &latest.to_string(),
+                            installed_crate.options.clone(),
+                        ));
                     }
                 }
                 Ok(Ok(None)) => {}
@@ -837,19 +1091,26 @@ fn cargo_check() -> Result<CargoCheck, String> {
     if checked == 0 && failed > 0 {
         return Err(t("crates.io could not be reached").to_string());
     }
-    Ok(CargoCheck { packages: outdated, partial: failed > 0 })
+    Ok(CargoCheck {
+        packages: outdated,
+        partial: failed > 0,
+    })
 }
 
 /// Whether a crate is still recorded as installed: a cached report or a
 /// long-running check must not recreate a tool its owner removed.
-pub fn cargo_installed(name: &str) -> bool {
+pub fn cargo_installed(name: &str) -> Result<bool, String> {
     let Some(path) = crates2_path() else {
-        return false;
+        return Ok(false);
     };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return false;
-    };
-    parse_crates2(&text).is_ok_and(|installed| installed.iter().any(|item| item.name == name))
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        tf(
+            "Could not read the cargo install list: {error}",
+            &[("error", &e)],
+        )
+    })?;
+    let installed = parse_crates2_inner(&text, None)?;
+    Ok(installed.iter().any(|item| item.name == name))
 }
 
 /// A target of a cargo update: the crate name and its recorded options.
@@ -863,7 +1124,10 @@ pub struct CargoTarget {
 impl CargoTarget {
     /// The target for one outdated crate as reported by a check.
     pub fn from_package(package: &Package) -> Self {
-        Self { name: package.name.clone(), options: package.cargo.clone().unwrap_or_default() }
+        Self {
+            name: package.name.clone(),
+            options: package.cargo.clone().unwrap_or_default(),
+        }
     }
 }
 
@@ -874,9 +1138,15 @@ pub fn check(opts: CheckOptions) -> CheckResult {
         return r;
     }
     let sources = detect(opts);
-    let handles: Vec<_> = sources.into_iter().map(|s| std::thread::spawn(move || check_source(&s))).collect();
+    let handles: Vec<_> = sources
+        .into_iter()
+        .map(|s| std::thread::spawn(move || check_source(&s)))
+        .collect();
     let sources = handles.into_iter().filter_map(|h| h.join().ok()).collect();
-    CheckResult { sources, checked_at: chrono::Local::now().timestamp() }
+    CheckResult {
+        sources,
+        checked_at: chrono::Local::now().timestamp(),
+    }
 }
 
 /// The sandbox's recorded system (`MANDARA_FAKE_SYSTEM_UPDATE` on Arch
@@ -885,16 +1155,68 @@ pub fn check(opts: CheckOptions) -> CheckResult {
 fn fake_check() -> Option<CheckResult> {
     #[cfg(all(feature = "fake-system-update", debug_assertions))]
     if let Some(helper) = crate::sysupdate::fake_aur() {
-        let pkg = |name: &str, old: &str, new: &str, repo: &str| Package::new(name, old, new, Some(repo));
-        let pacman = ["ca-certificates-mozilla 3.132-1 3.133-1", "expat 2.9.0-1 2.10.0-1", "libnghttp2 1.70.0-1 1.71.0-1", "libnghttp3 1.18.0-1 1.19.0-1", "libngtcp2 1.25.0-1 1.26.0-1", "lz4 1:1.10.0-2 1:1.11.0-1", "sqlite 3.54.0-1 3.54.1-1", "tzdata 2026e-1 2026f-1"];
-        let report = |kind: SourceKind, packages: Vec<Package>, command: String| SourceReport { kind, packages, error: None, hint: None, command };
-        let sources = vec![
-            report(SourceKind::Pacman, pacman.iter().filter_map(|l| { let mut w = l.split(' '); Some(pkg(w.next()?, w.next()?, w.next()?, "core")) }).collect(), update_command(SourceKind::Pacman, Some(helper.id()))),
-            report(SourceKind::Aur, vec![pkg("cbonsai", "1.4.1-1", "1.4.2-1", "aur"), pkg("nerdfetch", "8.5.4-1", "8.5.5-1", "aur"), pkg("pfetch", "1.10.0-1", "1.11.0-1", "aur")], update_command(SourceKind::Aur, Some(helper.id()))),
-            report(SourceKind::Flatpak, vec![pkg("org.gnome.Calculator", "48.1", "48.2", "stable"), pkg("org.gnome.Platform", "", "", "48"), pkg("com.spotify.Client", "1.2.50", "1.2.52", "stable")], update_command(SourceKind::Flatpak, None)),
-            report(SourceKind::Cargo, vec![pkg("bacon", "3.26.0", "3.27.0", ""), pkg("cargo-edit", "0.13.10", "0.13.11", "")], update_command(SourceKind::Cargo, None)),
+        let pkg =
+            |name: &str, old: &str, new: &str, repo: &str| Package::new(name, old, new, Some(repo));
+        let pacman = [
+            "ca-certificates-mozilla 3.132-1 3.133-1",
+            "expat 2.9.0-1 2.10.0-1",
+            "libnghttp2 1.70.0-1 1.71.0-1",
+            "libnghttp3 1.18.0-1 1.19.0-1",
+            "libngtcp2 1.25.0-1 1.26.0-1",
+            "lz4 1:1.10.0-2 1:1.11.0-1",
+            "sqlite 3.54.0-1 3.54.1-1",
+            "tzdata 2026e-1 2026f-1",
         ];
-        return Some(CheckResult { sources, checked_at: chrono::Local::now().timestamp() });
+        let report = |kind: SourceKind, packages: Vec<Package>, command: String| SourceReport {
+            kind,
+            packages,
+            error: None,
+            hint: None,
+            command,
+        };
+        let sources = vec![
+            report(
+                SourceKind::Pacman,
+                pacman
+                    .iter()
+                    .filter_map(|l| {
+                        let mut w = l.split(' ');
+                        Some(pkg(w.next()?, w.next()?, w.next()?, "core"))
+                    })
+                    .collect(),
+                update_command(SourceKind::Pacman, Some(helper.id())),
+            ),
+            report(
+                SourceKind::Aur,
+                vec![
+                    pkg("cbonsai", "1.4.1-1", "1.4.2-1", "aur"),
+                    pkg("nerdfetch", "8.5.4-1", "8.5.5-1", "aur"),
+                    pkg("pfetch", "1.10.0-1", "1.11.0-1", "aur"),
+                ],
+                update_command(SourceKind::Aur, Some(helper.id())),
+            ),
+            report(
+                SourceKind::Flatpak,
+                vec![
+                    pkg("org.gnome.Calculator", "48.1", "48.2", "stable"),
+                    pkg("org.gnome.Platform", "", "", "48"),
+                    pkg("com.spotify.Client", "1.2.50", "1.2.52", "stable"),
+                ],
+                update_command(SourceKind::Flatpak, None),
+            ),
+            report(
+                SourceKind::Cargo,
+                vec![
+                    pkg("bacon", "3.26.0", "3.27.0", ""),
+                    pkg("cargo-edit", "0.13.10", "0.13.11", ""),
+                ],
+                update_command(SourceKind::Cargo, None),
+            ),
+        ];
+        return Some(CheckResult {
+            sources,
+            checked_at: chrono::Local::now().timestamp(),
+        });
     }
     None
 }
@@ -907,7 +1229,8 @@ pub fn parse_arrow_list(text: &str) -> Vec<Package> {
     text.lines()
         .filter_map(|line| {
             let mut words = line.split_whitespace();
-            let (name, old, arrow, new) = (words.next()?, words.next()?, words.next()?, words.next()?);
+            let (name, old, arrow, new) =
+                (words.next()?, words.next()?, words.next()?, words.next()?);
             (arrow == "->").then(|| Package::new(name, old, new, None))
         })
         .collect()
@@ -951,7 +1274,10 @@ pub fn parse_dnf(text: &str) -> Vec<Package> {
         match words.as_slice() {
             [name] => carry = Some((*name).to_string()),
             [name_arch, version, repo, ..] if name_arch.contains('.') => {
-                let name = name_arch.rsplit_once('.').map(|(n, _)| n).unwrap_or(name_arch);
+                let name = name_arch
+                    .rsplit_once('.')
+                    .map(|(n, _)| n)
+                    .unwrap_or(name_arch);
                 out.push(Package::new(name, "", version, Some(repo)));
             }
             _ => {}
@@ -984,7 +1310,12 @@ pub fn parse_zypper(text: &str) -> Vec<Package> {
         if name.is_empty() {
             continue;
         }
-        out.push(Package::new(name, get(cols.2), get(cols.3), Some(get(cols.0))));
+        out.push(Package::new(
+            name,
+            get(cols.2),
+            get(cols.3),
+            Some(get(cols.0)),
+        ));
     }
     out
 }
@@ -1050,7 +1381,11 @@ pub fn parse_flatpak(updates: &str, installed: &str) -> Vec<Package> {
             .filter(|l| !l.trim().is_empty())
             .map(|l| {
                 let mut c = l.split('\t').map(str::trim);
-                (c.next().unwrap_or_default().to_string(), c.next().unwrap_or_default().to_string(), c.next().unwrap_or_default().to_string())
+                (
+                    c.next().unwrap_or_default().to_string(),
+                    c.next().unwrap_or_default().to_string(),
+                    c.next().unwrap_or_default().to_string(),
+                )
             })
             // A header row only appears on a terminal, but be safe.
             .filter(|(app, _, _)| !app.is_empty() && app != "Application ID")
@@ -1060,7 +1395,11 @@ pub fn parse_flatpak(updates: &str, installed: &str) -> Vec<Package> {
     rows(updates)
         .into_iter()
         .map(|(app, new, branch)| {
-            let old = have.iter().find(|(a, _, b)| *a == app && *b == branch).map(|(_, v, _)| v.as_str()).unwrap_or_default();
+            let old = have
+                .iter()
+                .find(|(a, _, b)| *a == app && *b == branch)
+                .map(|(_, v, _)| v.as_str())
+                .unwrap_or_default();
             Package::new(&app, old, &new, Some(&branch))
         })
         .collect()
@@ -1070,11 +1409,20 @@ pub fn parse_flatpak(updates: &str, installed: &str) -> Vec<Package> {
 /// at the last version separator before the first difference
 /// (`1.2.3-1` → `1.2.4-1` gives `("1.2.", "4-1")`).
 pub fn version_split<'a>(old: &str, new: &'a str) -> (&'a str, &'a str) {
-    let common = old.char_indices().zip(new.chars()).take_while(|((_, a), b)| a == b).map(|((i, a), _)| i + a.len_utf8()).last().unwrap_or(0);
+    let common = old
+        .char_indices()
+        .zip(new.chars())
+        .take_while(|((_, a), b)| a == b)
+        .map(|((i, a), _)| i + a.len_utf8())
+        .last()
+        .unwrap_or(0);
     if common >= new.len() && old.len() == new.len() {
         return (new, "");
     }
-    let cut = new[..common].rfind(|c: char| ".-:+_~".contains(c)).map(|i| i + 1).unwrap_or(0);
+    let cut = new[..common]
+        .rfind(|c: char| ".-:+_~".contains(c))
+        .map(|i| i + 1)
+        .unwrap_or(0);
     new.split_at(cut)
 }
 
@@ -1095,7 +1443,16 @@ pub fn terminal_script(command: &str, prompt: &str) -> String {
 /// or a command with its own flags such as `kitty --single-instance`).
 pub fn terminal_argv(terminal: &str, script: &str) -> Vec<String> {
     let mut argv: Vec<String> = terminal.split_whitespace().map(str::to_string).collect();
-    let base = argv.first().map(|p| Path::new(p).file_name().and_then(|n| n.to_str()).unwrap_or(p).to_string()).unwrap_or_default();
+    let base = argv
+        .first()
+        .map(|p| {
+            Path::new(p)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(p)
+                .to_string()
+        })
+        .unwrap_or_default();
     let tail: &[&str] = match base.as_str() {
         "kitty" | "foot" => &[],
         "wezterm" => &["start", "--"],
@@ -1103,7 +1460,11 @@ pub fn terminal_argv(terminal: &str, script: &str) -> Vec<String> {
         _ => &["-e"],
     };
     // gnome-terminal wants `--` rather than `-e` for argv-style commands.
-    let tail: &[&str] = if base == "gnome-terminal" { &["--"] } else { tail };
+    let tail: &[&str] = if base == "gnome-terminal" {
+        &["--"]
+    } else {
+        tail
+    };
     argv.extend(tail.iter().map(|s| s.to_string()));
     argv.extend(["sh".to_string(), "-c".to_string(), script.to_string()]);
     argv
@@ -1122,8 +1483,13 @@ pub fn resolve_terminal(configured: &str) -> Option<String> {
 /// Returns the terminal used.
 pub fn open_terminal(configured: &str, command: &str) -> Result<String, String> {
     use std::os::unix::process::CommandExt as _;
-    let terminal = resolve_terminal(configured).ok_or_else(|| t("No terminal found — set one in Studio → Plugins → Updates").to_string())?;
-    let argv = terminal_argv(&terminal, &terminal_script(command, t("Press Enter to close")));
+    let terminal = resolve_terminal(configured).ok_or_else(|| {
+        t("No terminal found — set one in Studio → Plugins → Updates").to_string()
+    })?;
+    let argv = terminal_argv(
+        &terminal,
+        &terminal_script(command, t("Press Enter to close")),
+    );
     let child = Command::new(&argv[0])
         .args(&argv[1..])
         .process_group(0)
@@ -1131,7 +1497,12 @@ pub fn open_terminal(configured: &str, command: &str) -> Result<String, String> 
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| tf("Could not start {terminal}: {error}", &[("terminal", &terminal), ("error", &e)]))?;
+        .map_err(|e| {
+            tf(
+                "Could not start {terminal}: {error}",
+                &[("terminal", &terminal), ("error", &e)],
+            )
+        })?;
     // Reap it when it exits so it doesn't linger as a zombie.
     crate::reaper::adopt(child);
     Ok(terminal)
@@ -1149,7 +1520,10 @@ pub struct NewsItem {
 
 fn decode_entities(s: &str) -> String {
     let s = s.trim();
-    let s = s.strip_prefix("<![CDATA[").and_then(|x| x.strip_suffix("]]>")).unwrap_or(s);
+    let s = s
+        .strip_prefix("<![CDATA[")
+        .and_then(|x| x.strip_suffix("]]>"))
+        .unwrap_or(s);
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(i) = rest.find('&') {
@@ -1167,7 +1541,9 @@ fn decode_entities(s: &str) -> String {
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
-            e if e.starts_with("#x") || e.starts_with("#X") => u32::from_str_radix(&e[2..], 16).ok().and_then(char::from_u32),
+            e if e.starts_with("#x") || e.starts_with("#X") => u32::from_str_radix(&e[2..], 16)
+                .ok()
+                .and_then(char::from_u32),
             e if e.starts_with('#') => e[1..].parse().ok().and_then(char::from_u32),
             _ => None,
         };
@@ -1202,8 +1578,14 @@ pub fn parse_rss(xml: &str) -> Vec<NewsItem> {
             let block = chunk.split("</item>").next()?;
             let title = decode_entities(tag(block, "title")?);
             let link = tag(block, "link").map(decode_entities).unwrap_or_default();
-            let published = tag(block, "pubDate").and_then(|d| chrono::DateTime::parse_from_rfc2822(d.trim()).ok()).map(|d| d.timestamp());
-            (!title.is_empty()).then_some(NewsItem { title, link, published })
+            let published = tag(block, "pubDate")
+                .and_then(|d| chrono::DateTime::parse_from_rfc2822(d.trim()).ok())
+                .map(|d| d.timestamp());
+            (!title.is_empty()).then_some(NewsItem {
+                title,
+                link,
+                published,
+            })
         })
         .take(NEWS_ITEMS)
         .collect()
@@ -1212,9 +1594,19 @@ pub fn parse_rss(xml: &str) -> Vec<NewsItem> {
 /// Fetches the Arch Linux news feed (blocking).
 pub fn fetch_news() -> Result<Vec<NewsItem>, String> {
     crate::offline::check()?;
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(NEWS_TIMEOUT)).build().into();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(NEWS_TIMEOUT))
+        .build()
+        .into();
     let err = |e: &dyn std::fmt::Display| tf("Arch news request failed: {error}", &[("error", e)]);
-    let mut response = agent.get(ARCH_NEWS_URL).header("User-Agent", concat!("mandara-shell/", env!("CARGO_PKG_VERSION"))).call().map_err(|e| err(&e))?;
+    let mut response = agent
+        .get(ARCH_NEWS_URL)
+        .header(
+            "User-Agent",
+            concat!("mandara-shell/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+        .map_err(|e| err(&e))?;
     let body = response.body_mut().read_to_string().map_err(|e| err(&e))?;
     Ok(parse_rss(&body))
 }
@@ -1225,7 +1617,11 @@ mod tests {
     fn image_based_systems_check_only_flatpak_and_cargo() {
         for kind in super::SourceKind::ALL {
             assert!(super::checked_on(kind, false), "{kind:?}");
-            assert_eq!(super::checked_on(kind, true), kind == super::SourceKind::Flatpak || kind == super::SourceKind::Cargo, "{kind:?}");
+            assert_eq!(
+                super::checked_on(kind, true),
+                kind == super::SourceKind::Flatpak || kind == super::SourceKind::Cargo,
+                "{kind:?}"
+            );
         }
     }
 
@@ -1247,9 +1643,15 @@ mod tests {
     fn parses_checkupdates_and_aur_helpers() {
         let p = parse_arrow_list(CHECKUPDATES);
         assert_eq!(p.len(), 3);
-        assert_eq!(p[0], Package::new("brave-bin", "1:1.97.59-1", "1:1.98.60-1", None));
+        assert_eq!(
+            p[0],
+            Package::new("brave-bin", "1:1.97.59-1", "1:1.98.60-1", None)
+        );
         let a = parse_arrow_list(PARU);
-        assert_eq!(a.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["cmus-git", "piper-tts-bin", "held-pkg"]);
+        assert_eq!(
+            a.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["cmus-git", "piper-tts-bin", "held-pkg"]
+        );
         assert_eq!(a[0].new, "latest-commit");
         assert_eq!(a[2].new, "1.1-1");
     }
@@ -1258,14 +1660,29 @@ mod tests {
     fn parses_apt() {
         let p = parse_apt(APT);
         assert_eq!(p.len(), 2);
-        assert_eq!(p[0], Package::new("firefox", "119.0+build2-0ubuntu0.22.04.1", "120.0+build2-0ubuntu0.22.04.1", Some("jammy-updates")));
+        assert_eq!(
+            p[0],
+            Package::new(
+                "firefox",
+                "119.0+build2-0ubuntu0.22.04.1",
+                "120.0+build2-0ubuntu0.22.04.1",
+                Some("jammy-updates")
+            )
+        );
         assert_eq!(p[1].old, "2.35-0ubuntu3.4");
     }
 
     #[test]
     fn parses_dnf_with_wrapping_and_obsoletes() {
         let p = parse_dnf(DNF);
-        assert_eq!(p.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["firefox", "kernel", "some-really-long-package-name-that-wraps"]);
+        assert_eq!(
+            p.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            [
+                "firefox",
+                "kernel",
+                "some-really-long-package-name-that-wraps"
+            ]
+        );
         assert_eq!(p[2].new, "2.0-1.fc39");
         assert_eq!(p[2].repo.as_deref(), Some("fedora"));
         assert!(p[0].old.is_empty());
@@ -1274,16 +1691,38 @@ mod tests {
     #[test]
     fn parses_zypper_table() {
         let p = parse_zypper(ZYPPER);
-        assert_eq!(p, vec![Package::new("bash", "5.2.15-1.1", "5.2.21-1.1", Some("repo-oss")), Package::new("vim", "9.0.1-1", "9.0.2-1", Some("repo-update"))]);
+        assert_eq!(
+            p,
+            vec![
+                Package::new("bash", "5.2.15-1.1", "5.2.21-1.1", Some("repo-oss")),
+                Package::new("vim", "9.0.1-1", "9.0.2-1", Some("repo-update"))
+            ]
+        );
     }
 
     /// Recorded in clean Void (xbps 0.59) and Alpine 3.19 containers.
     #[test]
     fn parses_xbps_and_apk() {
-        let x = parse_xbps("libxcrypt-compat-4.4.38_1 install x86_64 https://repo-default.voidlinux.org/current 206920 89590\nglibc-2.41_1 update x86_64 https://repo-default.voidlinux.org/current 33363382 9170635\n");
-        assert_eq!(x, vec![Package::new("libxcrypt-compat", "", "4.4.38_1", Some("current")), Package::new("glibc", "", "2.41_1", Some("current"))]);
-        let a = parse_apk("busybox-binsh-1.36.1-r21 x86_64 {busybox} (GPL-2.0-only) [upgradable from: busybox-binsh-1.36.1-r15]\nmusl-1.2.4_git20230717-r6 x86_64 {musl} (MIT) [upgradable from: musl-1.2.4_git20230717-r4]\nnoise\n");
-        assert_eq!(a, vec![Package::new("busybox-binsh", "1.36.1-r15", "1.36.1-r21", None), Package::new("musl", "1.2.4_git20230717-r4", "1.2.4_git20230717-r6", None)]);
+        let x = parse_xbps(
+            "libxcrypt-compat-4.4.38_1 install x86_64 https://repo-default.voidlinux.org/current 206920 89590\nglibc-2.41_1 update x86_64 https://repo-default.voidlinux.org/current 33363382 9170635\n",
+        );
+        assert_eq!(
+            x,
+            vec![
+                Package::new("libxcrypt-compat", "", "4.4.38_1", Some("current")),
+                Package::new("glibc", "", "2.41_1", Some("current"))
+            ]
+        );
+        let a = parse_apk(
+            "busybox-binsh-1.36.1-r21 x86_64 {busybox} (GPL-2.0-only) [upgradable from: busybox-binsh-1.36.1-r15]\nmusl-1.2.4_git20230717-r6 x86_64 {musl} (MIT) [upgradable from: musl-1.2.4_git20230717-r4]\nnoise\n",
+        );
+        assert_eq!(
+            a,
+            vec![
+                Package::new("busybox-binsh", "1.36.1-r15", "1.36.1-r21", None),
+                Package::new("musl", "1.2.4_git20230717-r4", "1.2.4_git20230717-r6", None)
+            ]
+        );
         assert_eq!(SourceKind::from_id("xbps"), Some(SourceKind::Xbps));
     }
 
@@ -1295,21 +1734,51 @@ mod tests {
     fn parses_pkg_version() {
         let p = parse_pkg_version(PKG_VERSION);
         assert_eq!(p.len(), 4);
-        assert_eq!(p[0], Package::new("curl", "8.22.0", "8.23.0", Some("remote")));
-        assert_eq!(p[1], Package::new("drm-61-kmod", "6.1.128.1404000_10", "6.1.128.1404000_11", Some("remote")), "dashes in the name");
+        assert_eq!(
+            p[0],
+            Package::new("curl", "8.22.0", "8.23.0", Some("remote"))
+        );
+        assert_eq!(
+            p[1],
+            Package::new(
+                "drm-61-kmod",
+                "6.1.128.1404000_10",
+                "6.1.128.1404000_11",
+                Some("remote")
+            ),
+            "dashes in the name"
+        );
         assert_eq!(p[2].name, "py311-setuptools");
-        assert_eq!((p[3].old.as_str(), p[3].new.as_str()), ("3.54.0,1", "3.54.1,1"), "epochs stay in the version");
-        assert!(parse_pkg_version("pkg-2.9.0                          =   up-to-date with remote\n").is_empty());
+        assert_eq!(
+            (p[3].old.as_str(), p[3].new.as_str()),
+            ("3.54.0,1", "3.54.1,1"),
+            "epochs stay in the version"
+        );
+        assert!(
+            parse_pkg_version("pkg-2.9.0                          =   up-to-date with remote\n")
+                .is_empty()
+        );
         assert_eq!(SourceKind::from_id("pkg"), Some(SourceKind::Pkg));
         assert_eq!(update_command(SourceKind::Pkg, None), "sudo pkg upgrade");
-        assert_eq!(combined_command(&[SourceKind::Flatpak, SourceKind::Pkg], None), "sudo pkg upgrade && flatpak update");
+        assert_eq!(
+            combined_command(&[SourceKind::Flatpak, SourceKind::Pkg], None),
+            "sudo pkg upgrade && flatpak update"
+        );
     }
 
     #[test]
     fn parses_flatpak_matching_branches() {
         let p = parse_flatpak(FLATPAK_UPDATES, FLATPAK_LIST);
         assert_eq!(p.len(), 3);
-        assert_eq!(p[0], Package::new("org.freedesktop.Platform.GL.default", "26.2.4", "26.2.5", Some("26.08")));
+        assert_eq!(
+            p[0],
+            Package::new(
+                "org.freedesktop.Platform.GL.default",
+                "26.2.4",
+                "26.2.5",
+                Some("26.08")
+            )
+        );
         assert_eq!(p[1], Package::new("org.gnome.Platform", "", "", Some("50")));
         assert_eq!(p[2].old, "1.2.42");
     }
@@ -1317,10 +1786,19 @@ mod tests {
     #[test]
     fn splits_versions_at_separators() {
         assert_eq!(version_split("1.2.3-1", "1.2.4-1"), ("1.2.", "4-1"));
-        assert_eq!(version_split("1:1.97.59-1", "1:1.98.60-1"), ("1:1.", "98.60-1"));
-        assert_eq!(version_split("16.2.1+r23-1", "16.2.1+r23-3"), ("16.2.1+r23-", "3"));
+        assert_eq!(
+            version_split("1:1.97.59-1", "1:1.98.60-1"),
+            ("1:1.", "98.60-1")
+        );
+        assert_eq!(
+            version_split("16.2.1+r23-1", "16.2.1+r23-3"),
+            ("16.2.1+r23-", "3")
+        );
         assert_eq!(version_split("", "2.0"), ("", "2.0"));
-        assert_eq!(version_split("v2.12", "latest-commit"), ("", "latest-commit"));
+        assert_eq!(
+            version_split("v2.12", "latest-commit"),
+            ("", "latest-commit")
+        );
         assert_eq!(version_split("1.0", "1.0"), ("1.0", ""));
         assert_eq!(version_split("1.9", "1.10"), ("1.", "10"));
     }
@@ -1333,12 +1811,44 @@ mod tests {
     #[test]
     fn parses_crates2_registry_installs_only() {
         let installed = parse_crates2(CRATES2).unwrap();
-        assert_eq!(installed, vec![
-            InstalledCrate { name: "bacon".into(), version: "3.27.0".into(), options: CargoOptions { bins: vec!["bacon".into()], ..CargoOptions::default() } },
-            InstalledCrate { name: "cargo-edit".into(), version: "0.13.11".into(), options: CargoOptions { bins: vec!["cargo-edit".into()], ..CargoOptions::default() } },
-            InstalledCrate { name: "old-tool".into(), version: "1.0.0".into(), options: CargoOptions { bins: vec!["tool-a".into()], ..CargoOptions::default() } },
-            InstalledCrate { name: "old-tool".into(), version: "2.0.0".into(), options: CargoOptions { bins: vec!["tool-b".into()], ..CargoOptions::default() } },
-        ], "git and path installs are skipped, the newest overlapping duplicate wins, distinct binaries stay");
+        assert_eq!(
+            installed,
+            vec![
+                InstalledCrate {
+                    name: "bacon".into(),
+                    version: "3.27.0".into(),
+                    options: CargoOptions {
+                        bins: vec!["bacon".into()],
+                        ..CargoOptions::default()
+                    }
+                },
+                InstalledCrate {
+                    name: "cargo-edit".into(),
+                    version: "0.13.11".into(),
+                    options: CargoOptions {
+                        bins: vec!["cargo-edit".into()],
+                        ..CargoOptions::default()
+                    }
+                },
+                InstalledCrate {
+                    name: "old-tool".into(),
+                    version: "1.0.0".into(),
+                    options: CargoOptions {
+                        bins: vec!["tool-a".into()],
+                        ..CargoOptions::default()
+                    }
+                },
+                InstalledCrate {
+                    name: "old-tool".into(),
+                    version: "2.0.0".into(),
+                    options: CargoOptions {
+                        bins: vec!["tool-b".into()],
+                        ..CargoOptions::default()
+                    }
+                },
+            ],
+            "git and path installs are skipped, the newest overlapping duplicate wins, distinct binaries stay"
+        );
     }
 
     #[test]
@@ -1353,18 +1863,21 @@ mod tests {
     #[test]
     fn parses_crates2_options_and_sparse_crates_io() {
         let text = r#"{"installs":{"tool 1.0.0 (sparse+https://index.crates.io/)":{"features":["a","b"],"all_features":true,"no_default_features":true,"bins":["tool","tool-helper"],"target":"x86_64-unknown-linux-musl","profile":"dev"}}}"#;
-        assert_eq!(parse_crates2(text).unwrap(), vec![InstalledCrate {
-            name: "tool".into(),
-            version: "1.0.0".into(),
-            options: CargoOptions {
-                features: vec!["a".into(), "b".into()],
-                all_features: true,
-                no_default_features: true,
-                bins: vec!["tool".into(), "tool-helper".into()],
-                target: Some("x86_64-unknown-linux-musl".into()),
-                profile: Some("dev".into()),
-            },
-        }]);
+        assert_eq!(
+            parse_crates2(text).unwrap(),
+            vec![InstalledCrate {
+                name: "tool".into(),
+                version: "1.0.0".into(),
+                options: CargoOptions {
+                    features: vec!["a".into(), "b".into()],
+                    all_features: true,
+                    no_default_features: true,
+                    bins: vec!["tool".into(), "tool-helper".into()],
+                    target: Some("x86_64-unknown-linux-musl".into()),
+                    profile: Some("dev".into()),
+                },
+            }]
+        );
     }
 
     #[test]
@@ -1373,7 +1886,10 @@ mod tests {
         assert_eq!(index_path("ab").as_deref(), Some("2/ab"));
         assert_eq!(index_path("abc").as_deref(), Some("3/a/abc"));
         assert_eq!(index_path("abcd").as_deref(), Some("ab/cd/abcd"));
-        assert_eq!(index_path("cargo-edit").as_deref(), Some("ca/rg/cargo-edit"));
+        assert_eq!(
+            index_path("cargo-edit").as_deref(),
+            Some("ca/rg/cargo-edit")
+        );
         assert_eq!(index_path("serde").as_deref(), Some("se/rd/serde"));
         assert_eq!(index_path("MyCrate").as_deref(), Some("my/cr/mycrate"));
         assert_eq!(index_path(""), None);
@@ -1383,24 +1899,45 @@ mod tests {
     #[test]
     fn index_latest_is_the_newest_stable_unyanked_version() {
         let body = concat!(
-            r#"{"name":"x","vers":"0.1.0","yanked":false}"#, "\n",
-            r#"{"name":"x","vers":"0.2.0","yanked":false}"#, "\n",
-            r#"{"name":"x","vers":"0.3.0","yanked":true}"#, "\n",
-            r#"{"name":"x","vers":"0.4.0-alpha.1","yanked":false}"#, "\n",
-            r#"{"name":"x","vers":"1.0.0","yanked":false}"#, "\n",
+            r#"{"name":"x","vers":"0.1.0","yanked":false}"#,
+            "\n",
+            r#"{"name":"x","vers":"0.2.0","yanked":false}"#,
+            "\n",
+            r#"{"name":"x","vers":"0.3.0","yanked":true}"#,
+            "\n",
+            r#"{"name":"x","vers":"0.4.0-alpha.1","yanked":false}"#,
+            "\n",
+            r#"{"name":"x","vers":"1.0.0","yanked":false}"#,
+            "\n",
             "not json\n",
         );
         assert_eq!(parse_index_latest(body).unwrap().to_string(), "1.0.0");
         let yanked_newest = concat!(
-            r#"{"name":"x","vers":"1.0.0","yanked":false}"#, "\n",
-            r#"{"name":"x","vers":"2.0.0","yanked":true}"#, "\n",
+            r#"{"name":"x","vers":"1.0.0","yanked":false}"#,
+            "\n",
+            r#"{"name":"x","vers":"2.0.0","yanked":true}"#,
+            "\n",
         );
-        assert_eq!(parse_index_latest(yanked_newest).unwrap().to_string(), "1.0.0");
-        assert_eq!(parse_index_latest(r#"{"name":"x","vers":"2.0.0-rc.1","yanked":false}"#), None);
-        assert_eq!(parse_index_latest(r#"{"name":"x","vers":"2.0.0","yanked":true}"#), None);
+        assert_eq!(
+            parse_index_latest(yanked_newest).unwrap().to_string(),
+            "1.0.0"
+        );
+        assert_eq!(
+            parse_index_latest(r#"{"name":"x","vers":"2.0.0-rc.1","yanked":false}"#),
+            None
+        );
+        assert_eq!(
+            parse_index_latest(r#"{"name":"x","vers":"2.0.0","yanked":true}"#),
+            None
+        );
         assert_eq!(parse_index_latest(""), None);
         assert_eq!(parse_index_latest("garbage\ngarbage\n"), None);
-        assert_eq!(parse_index_latest(r#"{"name":"x","vers":"1.2.3"}"#).unwrap().to_string(), "1.2.3");
+        assert_eq!(
+            parse_index_latest(r#"{"name":"x","vers":"1.2.3"}"#)
+                .unwrap()
+                .to_string(),
+            "1.2.3"
+        );
     }
 
     #[test]
@@ -1408,9 +1945,15 @@ mod tests {
         assert_eq!(SourceKind::from_id("cargo"), Some(SourceKind::Cargo));
         assert_eq!(SourceKind::from_id("CARGO"), Some(SourceKind::Cargo));
         assert_eq!(SourceKind::Cargo.label(), "Cargo");
-        assert_eq!(update_command(SourceKind::Cargo, None), "cargo install-update -a");
+        assert_eq!(
+            update_command(SourceKind::Cargo, None),
+            "cargo install-update -a"
+        );
         // `combined_command` sorts the kinds; Flatpak precedes Cargo.
-        assert_eq!(combined_command(&[SourceKind::Cargo, SourceKind::Flatpak], None), "flatpak update && cargo install-update -a");
+        assert_eq!(
+            combined_command(&[SourceKind::Cargo, SourceKind::Flatpak], None),
+            "flatpak update && cargo install-update -a"
+        );
     }
 
     #[test]
@@ -1418,24 +1961,57 @@ mod tests {
         assert_eq!(update_command(SourceKind::Pacman, Some("paru")), "paru");
         assert_eq!(update_command(SourceKind::Pacman, None), "sudo pacman -Syu");
         assert_eq!(update_command(SourceKind::Aur, Some("yay")), "yay -Sua");
-        assert_eq!(combined_command(&[SourceKind::Aur, SourceKind::Pacman, SourceKind::Flatpak], Some("paru")), "paru && flatpak update");
+        assert_eq!(
+            combined_command(
+                &[SourceKind::Aur, SourceKind::Pacman, SourceKind::Flatpak],
+                Some("paru")
+            ),
+            "paru && flatpak update"
+        );
         assert_eq!(combined_command(&[SourceKind::Aur], Some("paru")), "paru");
-        assert_eq!(combined_command(&[SourceKind::Pacman, SourceKind::Flatpak], None), "sudo pacman -Syu && flatpak update");
+        assert_eq!(
+            combined_command(&[SourceKind::Pacman, SourceKind::Flatpak], None),
+            "sudo pacman -Syu && flatpak update"
+        );
         assert_eq!(SourceKind::from_id("FLATPAK"), Some(SourceKind::Flatpak));
         // Every helper's own terminal commands.
-        assert_eq!(update_command(SourceKind::Aur, Some("shelly")), "shelly upgrade aur");
+        assert_eq!(
+            update_command(SourceKind::Aur, Some("shelly")),
+            "shelly upgrade aur"
+        );
         assert_eq!(update_command(SourceKind::Aur, Some("aura")), "aura -Au");
-        assert_eq!(update_command(SourceKind::Pacman, Some("aura")), "sudo pacman -Syu && aura -Au");
-        assert_eq!(combined_command(&[SourceKind::Aur], Some("shelly")), "shelly upgrade standard && shelly upgrade aur");
-        assert_eq!(combined_command(&[SourceKind::Aur, SourceKind::Flatpak], Some("pikaur")), "pikaur -Syu && flatpak update");
+        assert_eq!(
+            update_command(SourceKind::Pacman, Some("aura")),
+            "sudo pacman -Syu && aura -Au"
+        );
+        assert_eq!(
+            combined_command(&[SourceKind::Aur], Some("shelly")),
+            "shelly upgrade standard && shelly upgrade aur"
+        );
+        assert_eq!(
+            combined_command(&[SourceKind::Aur, SourceKind::Flatpak], Some("pikaur")),
+            "pikaur -Syu && flatpak update"
+        );
     }
 
     #[test]
     fn aur_web_api_answers() {
         let foreign = parse_foreign("cbonsai 1.4.1-1\nyay-bin 13.0.0-1\n\nbroken\n");
-        assert_eq!(foreign, [("cbonsai".to_string(), "1.4.1-1".to_string()), ("yay-bin".to_string(), "13.0.0-1".to_string())]);
+        assert_eq!(
+            foreign,
+            [
+                ("cbonsai".to_string(), "1.4.1-1".to_string()),
+                ("yay-bin".to_string(), "13.0.0-1".to_string())
+            ]
+        );
         let json = r#"{"resultcount":2,"results":[{"Name":"cbonsai","Version":"1.4.2-1","Depends":["ncurses"]},{"Name":"yay-bin","Version":"13.1.0-1"}],"type":"multiinfo","version":5}"#;
-        assert_eq!(parse_aur_info(json).unwrap(), [("cbonsai".to_string(), "1.4.2-1".to_string()), ("yay-bin".to_string(), "13.1.0-1".to_string())]);
+        assert_eq!(
+            parse_aur_info(json).unwrap(),
+            [
+                ("cbonsai".to_string(), "1.4.2-1".to_string()),
+                ("yay-bin".to_string(), "13.1.0-1".to_string())
+            ]
+        );
     }
 
     #[test]
@@ -1447,19 +2023,40 @@ mod tests {
         let json = r#"{"resultcount":1,"results":[{"Name":"cbonsai","Version":"1.4.2-1"}],"type":"multiinfo","version":5}"#;
         assert_eq!(ok(json), [("cbonsai".to_string(), "1.4.2-1".to_string())]);
         // The API's own errors, with or without an (empty) result list.
-        let e = err(r#"{"error":"Too many package results.","resultcount":0,"results":[],"type":"error","version":5}"#);
+        let e = err(
+            r#"{"error":"Too many package results.","resultcount":0,"results":[],"type":"error","version":5}"#,
+        );
         assert!(e.contains("Too many package results."), "{e}");
-        assert!(err(r#"{"error":"Too many package results.","resultcount":0,"type":"error"}"#).contains("Too many package results."));
+        assert!(
+            err(r#"{"error":"Too many package results.","resultcount":0,"type":"error"}"#)
+                .contains("Too many package results.")
+        );
         let e = err(r#"{"resultcount":0,"results":[],"type":"error","version":5}"#);
-        assert!(e.ends_with(r#""type": "error""#), "an error without its text still fails: {e}");
+        assert!(
+            e.ends_with(r#""type": "error""#),
+            "an error without its text still fails: {e}"
+        );
         // Not an answer at all.
-        for bad in ["not json", "", "{}", r#"{"resultcount":0,"type":"multiinfo"}"#, r#"{"results":[{"Name":"cbonsai"}]}"#, "<html>502 Bad Gateway</html>"] {
+        for bad in [
+            "not json",
+            "",
+            "{}",
+            r#"{"resultcount":0,"type":"multiinfo"}"#,
+            r#"{"results":[{"Name":"cbonsai"}]}"#,
+            "<html>502 Bad Gateway</html>",
+        ] {
             assert!(parse_aur_info(bad).is_err(), "{bad:?}");
         }
         // The server's text is one bounded line.
-        let long = format!(r#"{{"error":"{}\nsecond line","type":"error"}}"#, "é".repeat(400));
+        let long = format!(
+            r#"{{"error":"{}\nsecond line","type":"error"}}"#,
+            "é".repeat(400)
+        );
         let e = err(&long);
-        assert!(!e.contains('\n') && !e.contains("second line") && e.len() < AUR_MAX_ERROR + 100, "{e}");
+        assert!(
+            !e.contains('\n') && !e.contains("second line") && e.len() < AUR_MAX_ERROR + 100,
+            "{e}"
+        );
     }
 
     #[test]
@@ -1468,14 +2065,32 @@ mod tests {
         // packages exits 1 and prints nothing on either stream.
         assert_eq!(foreign_packages(Some(1), "", ""), Ok(Vec::new()));
         assert_eq!(foreign_packages(Some(1), "\n", " \n"), Ok(Vec::new()));
-        assert_eq!(foreign_packages(Some(0), "cbonsai 1.4.1-1\n", ""), Ok(vec![("cbonsai".to_string(), "1.4.1-1".to_string())]));
+        assert_eq!(
+            foreign_packages(Some(0), "cbonsai 1.4.1-1\n", ""),
+            Ok(vec![("cbonsai".to_string(), "1.4.1-1".to_string())])
+        );
         // Warnings on success don't make it fail.
-        assert_eq!(foreign_packages(Some(0), "cbonsai 1.4.1-1\n", "warning: something\n").map(|p| p.len()), Ok(1));
+        assert_eq!(
+            foreign_packages(Some(0), "cbonsai 1.4.1-1\n", "warning: something\n").map(|p| p.len()),
+            Ok(1)
+        );
         // A failure with an explanation (a missing config, missing sync
         // databases), even with no output.
-        let e = foreign_packages(Some(1), "", "error: config file /etc/pacman.conf could not be read: No such file or directory\n").unwrap_err();
+        let e = foreign_packages(
+            Some(1),
+            "",
+            "error: config file /etc/pacman.conf could not be read: No such file or directory\n",
+        )
+        .unwrap_err();
         assert!(e.contains("could not be read"), "{e}");
-        assert!(foreign_packages(Some(1), "", "warning: database file for 'core' does not exist (use '-Sy' to download)\n").is_err());
+        assert!(
+            foreign_packages(
+                Some(1),
+                "",
+                "warning: database file for 'core' does not exist (use '-Sy' to download)\n"
+            )
+            .is_err()
+        );
         // Output with a failing exit is not a complete list.
         assert!(foreign_packages(Some(1), "cbonsai 1.4.1-1\n", "").is_err());
         // Any other exit code, or a signal.
@@ -1488,13 +2103,28 @@ mod tests {
     #[test]
     fn terminal_argv_per_terminal() {
         let s = "paru";
-        assert_eq!(terminal_argv("ghostty", s), ["ghostty", "-e", "sh", "-c", "paru"]);
+        assert_eq!(
+            terminal_argv("ghostty", s),
+            ["ghostty", "-e", "sh", "-c", "paru"]
+        );
         assert_eq!(terminal_argv("kitty", s), ["kitty", "sh", "-c", "paru"]);
         assert_eq!(terminal_argv("foot", s), ["foot", "sh", "-c", "paru"]);
-        assert_eq!(terminal_argv("alacritty", s), ["alacritty", "-e", "sh", "-c", "paru"]);
-        assert_eq!(terminal_argv("wezterm", s), ["wezterm", "start", "--", "sh", "-c", "paru"]);
-        assert_eq!(terminal_argv("/usr/bin/kitty --single-instance", s), ["/usr/bin/kitty", "--single-instance", "sh", "-c", "paru"]);
-        assert_eq!(terminal_argv("gnome-terminal", s), ["gnome-terminal", "--", "sh", "-c", "paru"]);
+        assert_eq!(
+            terminal_argv("alacritty", s),
+            ["alacritty", "-e", "sh", "-c", "paru"]
+        );
+        assert_eq!(
+            terminal_argv("wezterm", s),
+            ["wezterm", "start", "--", "sh", "-c", "paru"]
+        );
+        assert_eq!(
+            terminal_argv("/usr/bin/kitty --single-instance", s),
+            ["/usr/bin/kitty", "--single-instance", "sh", "-c", "paru"]
+        );
+        assert_eq!(
+            terminal_argv("gnome-terminal", s),
+            ["gnome-terminal", "--", "sh", "-c", "paru"]
+        );
         assert_eq!(resolve_terminal("  foot "), Some("foot".into()));
     }
 
@@ -1502,19 +2132,31 @@ mod tests {
     fn terminal_script_quotes_prompt() {
         assert_eq!(sh_quote("it's"), r"'it'\''s'");
         let script = terminal_script("sudo pacman -Syu", "Press Enter to close");
-        assert_eq!(script, "sudo pacman -Syu; printf '\\n%s ' 'Press Enter to close'; read -r _");
+        assert_eq!(
+            script,
+            "sudo pacman -Syu; printf '\\n%s ' 'Press Enter to close'; read -r _"
+        );
     }
 
     #[test]
     fn parses_rss_items() {
         let items = parse_rss(RSS);
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0].title, "Manual intervention for pacman & keyring — 7.0");
-        assert_eq!(items[0].link, "https://archlinux.org/news/manual-intervention/");
+        assert_eq!(
+            items[0].title,
+            "Manual intervention for pacman & keyring — 7.0"
+        );
+        assert_eq!(
+            items[0].link,
+            "https://archlinux.org/news/manual-intervention/"
+        );
         assert_eq!(items[0].published, Some(1_792_497_600));
         assert_eq!(items[1].title, "Valkey replaces Redis");
         assert_eq!(items[1].published, None);
-        assert_eq!(decode_entities("a & b &unknown; &#x41;"), "a & b &unknown; A");
+        assert_eq!(
+            decode_entities("a & b &unknown; &#x41;"),
+            "a & b &unknown; A"
+        );
     }
 
     #[test]
@@ -1531,7 +2173,13 @@ mod tests {
         println!("sources: {sources:#?}");
         let r = check(CheckOptions::default());
         for s in &r.sources {
-            println!("{:?}: {} packages, error {:?}, hint {:?}", s.kind, s.packages.len(), s.error, s.hint);
+            println!(
+                "{:?}: {} packages, error {:?}, hint {:?}",
+                s.kind,
+                s.packages.len(),
+                s.error,
+                s.hint
+            );
             for p in s.packages.iter().take(3) {
                 println!("  {} {} -> {}", p.name, p.old, p.new);
             }
