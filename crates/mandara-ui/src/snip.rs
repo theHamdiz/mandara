@@ -254,6 +254,7 @@ impl SnipView {
         let mut windows: Vec<(String, Rect)> = hub
             .clients
             .iter()
+            .filter(|c| pickable(c, hub))
             .filter_map(|c| {
                 let (x, y, w, h) = c.geometry?;
                 Some((c.app_id.clone(), Rect { x: x as f32 - ox, y: y as f32 - oy, w: w as f32, h: h as f32 }))
@@ -1279,9 +1280,32 @@ fn capture_frame(target: CaptureTarget, focus: &crate::capture_output::Focus, cu
     Ok(image)
 }
 
+/// A window the pointer can pick: shown on its output's active workspace /
+/// tags, or on a special workspace that is shown there. Windows on other
+/// workspaces keep their geometry while hidden, so a full-size one there
+/// would otherwise cover every window on screen.
+fn pickable(c: &mandara_compositor::ClientInfo, hub: &crate::hub::Hub) -> bool {
+    !c.minimized && if c.on_special { c.special_shown } else { crate::switcher::client_visible(c, hub) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_windows_on_screen_can_be_picked() {
+        use mandara_compositor::{ClientInfo, NavigationModel, WorkspaceStatus};
+        let workspace = |id, active| WorkspaceStatus { id, name: id.to_string(), active, occupied: true, urgent: false, layout: String::new() };
+        let mut hub = crate::hub::Hub::default();
+        hub.navigation.insert("eDP-1".into(), NavigationModel::Workspaces { workspaces: vec![workspace(1, false), workspace(2, true)] });
+        let client = |tags: Vec<u32>| ClientInfo { monitor: "eDP-1".into(), tags, ..Default::default() };
+        assert!(pickable(&client(vec![2]), &hub));
+        assert!(!pickable(&client(vec![1]), &hub), "a window on a hidden workspace");
+        assert!(!pickable(&ClientInfo { minimized: true, ..client(vec![2]) }, &hub));
+        let special = |shown| ClientInfo { on_special: true, special_shown: shown, ..client(vec![]) };
+        assert!(!pickable(&special(false), &hub), "a hidden special workspace");
+        assert!(pickable(&special(true), &hub));
+    }
 
     #[test]
     fn rect_from_any_drag_direction() {
