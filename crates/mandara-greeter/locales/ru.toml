@@ -3,7 +3,7 @@
 "Cannot reach greetd: {error}" = "Не удаётся подключиться к greetd: {error}"
 "Caps Lock is on" = "Включён Caps Lock"
 "Could not start the session: {error}" = "Не удалось запустить сеанс: {error}"
-"Demo: any password works — try “wrong” to see a failure" = "Демо: подойдёт любой пароль — введите «неверный», чтобы увидеть ошибку"
+"Demo: any password works — try “wrong” to see a failure" = "Демо: подойдёт любой пароль — введите «wrong», чтобы увидеть ошибку"
 "Enter password" = "Введите пароль"
 "Enter your password" = "Введите свой пароль"
 "Exit demo" = "Выйти из демо"
