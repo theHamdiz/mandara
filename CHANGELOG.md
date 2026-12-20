@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.59.2 — 2026-12-20
+
 Picking a window for a screenshot on Niri now means clicking the window you want instead of drawing a region around it.
 
 ### Fixed
