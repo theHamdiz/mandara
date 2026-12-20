@@ -6,6 +6,15 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The libraries Mandara is built on move to versions without known security
+problems.
+
+### Under the hood
+
+- **Newer libraries with security fixes.** The engine that runs third-party
+  plugins and two other libraries move to versions without known
+  vulnerabilities, and Mandara's lockfiles are now checked every week.
+
 ## 0.59.2 — 2026-12-20
 
 Picking a window for a screenshot on Niri now means clicking the window you want instead of drawing a region around it.

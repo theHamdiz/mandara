@@ -1,0 +1,46 @@
+# Known vulnerabilities in the dependencies: the lockfiles of what
+# Mandara ships (the shell, mandara-delta and the example plugin) are compared
+# with the RustSec advisory database.
+# It runs when a lockfile changes and once a week, because advisories appear
+# for versions that were fine when they were locked. It is apart from CI, so
+# a new advisory never fails a pull request that didn't touch the lockfile.
+# Unmaintained or yanked crates are reported without failing.
+name: Audit
+
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.lock, tools/mandara-delta/Cargo.lock, plugins/examples/moon-phase/Cargo.lock, .github/workflows/audit.yml]
+  pull_request:
+    paths: [Cargo.lock, tools/mandara-delta/Cargo.lock, plugins/examples/moon-phase/Cargo.lock, .github/workflows/audit.yml]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Dependency advisories
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      # Each lockfile gets its own result, also when an earlier one fails.
+      - name: Mandara
+        run: cargo audit
+
+      - name: mandara-delta
+        if: ${{ !cancelled() }}
+        run: cargo audit --file tools/mandara-delta/Cargo.lock
+
+      - name: Example plugin
+        if: ${{ !cancelled() }}
+        run: cargo audit --file plugins/examples/moon-phase/Cargo.lock
