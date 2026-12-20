@@ -1,0 +1,34 @@
+# Container registries throttle hosted runners now and then: a pull fails
+# with "toomanyrequests: Rate exceeded" and the job dies before it starts
+# building. This pulls the image first and, when the registry throttles,
+# waits and tries again; the `docker run` that follows then finds it
+# locally. The build itself is unchanged.
+name: Pull a container image
+description: Pull an image, retrying with a growing wait when the registry throttles.
+inputs:
+  image:
+    description: Image reference to pull.
+    required: true
+  attempts:
+    description: How many times to try before failing the job.
+    default: "6"
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        ATTEMPTS: ${{ inputs.attempts }}
+      run: |
+        for attempt in $(seq 1 "$ATTEMPTS"); do
+          if docker pull --quiet "$IMAGE"; then
+            exit 0
+          fi
+          if [ "$attempt" -lt "$ATTEMPTS" ]; then
+            wait_s=$((attempt * 20))
+            echo "::warning::pulling $IMAGE failed (attempt $attempt of $ATTEMPTS); retrying in ${wait_s}s"
+            sleep "$wait_s"
+          fi
+        done
+        echo "::error::could not pull $IMAGE after $ATTEMPTS attempts"
+        exit 1
