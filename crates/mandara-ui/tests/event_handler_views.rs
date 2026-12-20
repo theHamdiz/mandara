@@ -4,17 +4,27 @@
 //! their callbacks instead. This walks every first-party source file and
 //! fails on a `current_view()` inside a closure, except a canvas' prepaint
 //! and paint callbacks and a returned renderer (`impl Fn(…) -> AnyElement`),
-//! which GPUI runs while the view draws.
+//! which GPUI runs while the view draws. Macro arguments are walked too, and
+//! a macro the walker can't read fails the scan rather than hiding a call.
 
 use std::path::{Path, PathBuf};
 
+use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 
-/// Calls whose closure arguments run while the view is still drawing.
+/// Free functions (not methods) whose closure arguments run while the view
+/// is still drawing. Method callees are recorded with a leading `.`, so a
+/// `.canvas(…)` method never matches.
 const DRAW_TIME: &[&str] = &["canvas"];
 
-/// Stands for "the renderer this function returns" in the closure stack.
-const RENDERER: &str = "render";
+/// Stands for "the renderer this function returns" in the closure stack; no
+/// Rust callee can be spelled like this.
+const RENDERER: &str = "<returned renderer>";
+
+/// Files worth parsing: any mention, however the call is spelled.
+fn mentions_current_view(source: &str) -> bool {
+    source.contains("current_view")
+}
 
 /// Whether a function returns a renderer: `impl Fn(…) -> AnyElement`.
 fn returns_renderer(output: &syn::ReturnType) -> bool {
@@ -69,6 +79,16 @@ impl Finder {
         self.item = outer;
     }
 
+    /// Records a `current_view()` reached inside a callback.
+    fn called(&mut self) {
+        if let Some(callee) = self.closures.last()
+            && !callee.as_deref().is_some_and(|callee| callee == RENDERER || DRAW_TIME.contains(&callee))
+        {
+            let within = callee.as_deref().map_or_else(|| "a closure kept for later".to_owned(), |callee| format!("a callback passed to {callee}"));
+            self.found.push(format!("{} (in {within})", self.item));
+        }
+    }
+
     fn args<'a>(&mut self, callee: Option<String>, args: impl Iterator<Item = &'a syn::Expr>) {
         for arg in args {
             if let syn::Expr::Closure(closure) = arg {
@@ -97,19 +117,33 @@ impl<'ast> Visit<'ast> for Finder {
             syn::Expr::Path(path) => path.path.segments.last().map(|segment| segment.ident.to_string()),
             _ => None,
         };
+        if callee.as_deref() == Some("current_view") {
+            self.called();
+        }
         self.args(callee, call.args.iter());
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        if call.method == "current_view"
-            && let Some(callee) = self.closures.last()
-            && !callee.as_deref().is_some_and(|callee| callee == RENDERER || DRAW_TIME.contains(&callee))
-        {
-            let within = callee.as_deref().map_or_else(|| "a closure kept for later".to_owned(), |callee| format!("a callback passed to {callee}"));
-            self.found.push(format!("{} (in {within})", self.item));
+        if call.method == "current_view" {
+            self.called();
         }
         self.visit_expr(&call.receiver);
-        self.args(Some(call.method.to_string()), call.args.iter());
+        self.args(Some(format!(".{}", call.method)), call.args.iter());
+    }
+
+    /// The default visitor skips macro tokens: parse them as comma-separated
+    /// expressions (`vec![…]`, `format!(…)`, `assert!(…)`) and walk those.
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if !mentions_current_view(&mac.tokens.to_string()) {
+            return;
+        }
+        match mac.parse_body_with(Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated) {
+            Ok(exprs) => exprs.iter().for_each(|expr| Visit::visit_expr(self, expr)),
+            Err(_) => {
+                let name = mac.path.segments.last().map_or_else(String::new, |segment| segment.ident.to_string());
+                self.found.push(format!("{} (in the {name}! macro, which the scan cannot read)", self.item));
+            }
+        }
     }
 
     fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
@@ -133,7 +167,7 @@ fn callbacks_never_ask_for_the_current_view() {
     let mut scanned = 0;
     for file in &files {
         let source = std::fs::read_to_string(file).unwrap();
-        if !source.contains("current_view()") {
+        if !mentions_current_view(&source) {
             continue;
         }
         scanned += 1;
@@ -161,7 +195,13 @@ fn the_walker_tells_callbacks_from_render_time() {
             let rows = items.iter().map(|item| row(item, view));
             canvas(|b, window, _| (), move |b, _, window, _| seen.set(window.current_view()));
             pill_button("forget", move |window, cx| cx.notify(window.current_view()));
-            div().on_click(move |_, window, cx| cx.notify(window.current_view()))
+            div().on_click(move |_, window, cx| cx.notify(window.current_view()));
+            row.render(move |_, window, cx| cx.notify(window.current_view()));
+            menu.canvas(move |window, cx| cx.notify(window.current_view()));
+            let handlers = vec![pill_button("x", move |window, cx| cx.notify(window.current_view()))];
+            let label = format!("{:?}", window.current_view());
+            odd!(window.current_view(); move |window, cx| ());
+            pill_button("y", move |window, cx| cx.notify(Window::current_view(window)));
         }
         fn renderer() -> impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement {
             move |palette, window, cx| row(window.current_view())
@@ -174,7 +214,20 @@ fn the_walker_tells_callbacks_from_render_time() {
     finder.visit_file(&syn::parse_file(source).unwrap());
     assert_eq!(finder.found, [
         "panel (in a callback passed to pill_button)",
-        "panel (in a callback passed to on_click)",
+        "panel (in a callback passed to .on_click)",
+        "panel (in a callback passed to .render)",
+        "panel (in a callback passed to .canvas)",
+        "panel (in a callback passed to pill_button)",
+        "panel (in the odd! macro, which the scan cannot read)",
+        "panel (in a callback passed to pill_button)",
         "later (in a closure kept for later)",
     ]);
+}
+
+/// Any spelling of the call gets the file parsed, not just `current_view()`.
+#[test]
+fn files_are_picked_by_any_mention() {
+    assert!(mentions_current_view("div().on_click(move |_, window, cx| cx.notify(window.current_view(/* view */)))"));
+    assert!(mentions_current_view("let view = Window::current_view (window);"));
+    assert!(!mentions_current_view("cx.notify(view)"));
 }
