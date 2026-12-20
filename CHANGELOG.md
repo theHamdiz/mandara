@@ -6,6 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The libraries Mandara is built on move to versions without known security
+problems.
+
 ### Under the hood
 
 - **Newer libraries with security fixes.** The engine that runs third-party

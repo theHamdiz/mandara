@@ -33,8 +33,14 @@ jobs:
         with:
           tool: cargo-audit
 
-      - name: cargo audit
-        run: |
-          cargo audit
-          cargo audit --file tools/mandara-delta/Cargo.lock
-          cargo audit --file plugins/examples/moon-phase/Cargo.lock
+      # Each lockfile gets its own result, also when an earlier one fails.
+      - name: Mandara
+        run: cargo audit
+
+      - name: mandara-delta
+        if: ${{ !cancelled() }}
+        run: cargo audit --file tools/mandara-delta/Cargo.lock
+
+      - name: Example plugin
+        if: ${{ !cancelled() }}
+        run: cargo audit --file plugins/examples/moon-phase/Cargo.lock
