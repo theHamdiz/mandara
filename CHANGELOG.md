@@ -6,17 +6,28 @@ About → What's new shows it too.
 
 ## Unreleased
 
-## 0.59.3 — 2026-12-20
-
-The libraries Mandara is built on move to versions without known security
-problems, and the Russian translation reads more naturally.
+Window mode in the screenshot tool now only offers the windows you can
+see, so hovering one window no longer lights up the whole screen, and the
+Russian translation reads more naturally.
 
 ### Fixed
 
+- **Window mode highlights only the window under the pointer.** Windows
+  on another workspace, or on a hidden special workspace, kept their place
+  in the picker, so on Hyprland a full-size window there could light up the
+  whole screen when you hovered or clicked a window beside it. Window mode
+  now only offers windows you can see, keeps up when a special workspace
+  is shown or hidden, and on DriftWM still offers every window on screen,
+  whichever bookmark it sits near. (#417)
 - **Russian translations.** Untranslated task-light labels,
   machine-translated phrases and inconsistent terms around Looks, Studio
   and the login screen are corrected across the shell and the login
   screen.
+
+## 0.59.3 — 2026-12-20
+
+The libraries Mandara is built on move to versions without known security
+problems.
 
 ### Under the hood
 
