@@ -1,7 +1,7 @@
 [package]
 name = "mandara-wallgen"
 description = "Mandara Shell's procedural wallpaper engine, a companion executable: twelve resolution-independent styles, OKLab palettes, compact lossless output and seamless AV1 video loops, started by the shell for each picture"
-version = "0.53.2"
+version = "0.53.3"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true

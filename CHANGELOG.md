@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.59.3 — 2026-12-20
+
 The libraries Mandara is built on move to versions without known security
 problems.
 

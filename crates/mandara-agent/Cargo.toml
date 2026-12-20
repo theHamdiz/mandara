@@ -1,7 +1,7 @@
 [package]
 name = "mandara-agent"
 description = "Mandara Shell's on-device AI agent, a companion executable: semantic command retrieval and the local command compiler, started by the shell for one request at a time"
-version = "0.56.2"
+version = "0.56.3"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
