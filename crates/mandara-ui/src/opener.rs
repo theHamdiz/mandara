@@ -1,10 +1,12 @@
 //! Opens files, folders and the Trash with the user's own apps, the way
 //! [`mandara_config::open`] decides: a file with the app set for its type
 //! (Studio → Applications → Defaults first), a folder and the Trash in the
-//! file manager. The app's own `Exec` line is launched with the launcher's
-//! options (wrapper, terminal, systemd scope); nothing goes through
-//! `xdg-open` or the desktop portal. The lookup and the launch run off the
-//! UI thread, and a failure is posted as a notification.
+//! file manager. [`show_in_folder`] selects a file in its folder, through
+//! whichever file manager answers for the desktop. The app's own `Exec`
+//! line is launched with the launcher's options (wrapper, terminal, systemd
+//! scope); nothing goes through `xdg-open` or the desktop portal. The lookup
+//! and the launch run off the UI thread, and a failure is posted as a
+//! notification.
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +14,7 @@ use gpui::App;
 use mandara_config::open::{self, OpenEnv, OpenError, OpenPlan, OpenTarget};
 use mandara_config::workflow::LaunchOptions;
 use mandara_i18n::{t, tf};
+use mandara_services::file_manager::ShowError;
 
 use crate::state::config;
 
@@ -31,20 +34,36 @@ struct Failure {
 /// Opens a file with the app for its type, or a folder in the file
 /// manager.
 pub fn open_path(path: &Path, cx: &mut App) {
-    start(Job::Path(path.to_path_buf()), cx);
+    let job = Job::Path(path.to_path_buf());
+    start(cx, move |file_manager, options| run(&job, file_manager, options));
+}
+
+/// Opens the folder holding `path` with `path` selected, or just the
+/// folder in the file manager when none can select it.
+pub fn show_in_folder(path: &Path, cx: &mut App) {
+    let path = path.to_path_buf();
+    start(cx, move |file_manager, options| {
+        let shown = mandara_services::runtime::block_on(mandara_services::file_manager::show_item(&path));
+        match folder_to_open(&path, shown)? {
+            Some(folder) => run(&Job::Path(folder.to_path_buf()), file_manager, options),
+            None => Ok(()),
+        }
+    });
 }
 
 /// Opens the Trash in the file manager.
 pub fn open_trash(cx: &mut App) {
-    start(Job::Trash, cx);
+    start(cx, |file_manager, options| run(&Job::Trash, file_manager, options));
 }
 
-fn start(job: Job, cx: &mut App) {
+/// Runs `open` off the UI thread with the file manager and the launch
+/// options set, and posts its failure.
+fn start(cx: &mut App, open: impl FnOnce(&str, &LaunchOptions) -> Result<(), Failure> + Send + 'static) {
     let (file_manager, options) = {
         let cfg = config(cx).read(cx).get();
         (cfg.apps.file_manager.clone(), cfg.launch_options())
     };
-    let task = cx.background_executor().spawn(async move { run(&job, &file_manager, &options) });
+    let task = cx.background_executor().spawn(async move { open(&file_manager, &options) });
     cx.spawn(async move |cx| {
         if let Err(failure) = task.await {
             tracing::warn!("opening {}: {}", failure.what, failure.why);
@@ -63,7 +82,7 @@ fn start(job: Job, cx: &mut App) {
 fn run(job: &Job, file_manager: &str, options: &LaunchOptions) -> Result<(), Failure> {
     let env = OpenEnv::system(crate::apps::application_dirs());
     let (what, plan) = match job {
-        Job::Path(path) => (path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned()), open::plan_path(&env, path, file_manager, crate::apps::on_path)),
+        Job::Path(path) => (name_of(path), open::plan_path(&env, path, file_manager, crate::apps::on_path)),
         Job::Trash => (t("Trash").to_string(), open::plan_trash(&env, file_manager, crate::apps::on_path, &open::trash_files_dir())),
     };
     let fail = |why: String| Failure { what: what.clone(), why };
@@ -76,6 +95,26 @@ fn run(job: &Job, file_manager: &str, options: &LaunchOptions) -> Result<(), Fai
         open::ensure_trash_files(files).map_err(|e| fail(tf("{path}: {error}", &[("path", &files.display()), ("error", &e)])))?;
     }
     crate::apps::launch_with(&app_for(&plan), None, options).map_err(fail)
+}
+
+/// The folder left to open once a file manager was asked to show `path`:
+/// none when it did, the one holding `path` (`/` for itself) when nothing
+/// was shown. One that has not answered may still show it, so that is
+/// reported instead of opening a second window.
+fn folder_to_open(path: &Path, shown: Result<(), ShowError>) -> Result<Option<&Path>, Failure> {
+    match shown {
+        Ok(()) => Ok(None),
+        Err(ShowError::Refused(why)) => {
+            tracing::debug!("no file manager shows files ({why}): opening the folder");
+            Ok(Some(path.parent().unwrap_or(path)))
+        }
+        Err(ShowError::NoAnswer) => Err(Failure { what: name_of(path), why: t("timed out").to_string() }),
+    }
+}
+
+/// What a failure calls `path`: its name.
+fn name_of(path: &Path) -> String {
+    path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 /// The app `plan` launches, its `Exec` line filled with the target.
@@ -136,6 +175,18 @@ mod tests {
         let options = LaunchOptions { terminal: "foot".into(), ..LaunchOptions::default() };
         let app = app_for(&tui);
         assert_eq!(crate::apps::launch_argv(&app.exec, app.terminal, &options), ["foot", "-e", "yazi", "file:///tmp"]);
+    }
+
+    #[test]
+    fn the_folder_is_opened_only_when_nothing_was_shown() {
+        let file = Path::new("/home/u/Downloads/My notes.txt");
+        let refused = || Err(ShowError::Refused("no such service".into()));
+        assert_eq!(folder_to_open(file, Ok(())), Ok(None));
+        assert_eq!(folder_to_open(file, refused()), Ok(Some(Path::new("/home/u/Downloads"))));
+        assert_eq!(folder_to_open(Path::new("/"), refused()), Ok(Some(Path::new("/"))));
+        // It may still show the file: a second window is not opened.
+        let late = folder_to_open(file, Err(ShowError::NoAnswer)).unwrap_err();
+        assert_eq!(late.what, "My notes.txt");
     }
 
     #[test]

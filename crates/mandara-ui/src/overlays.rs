@@ -252,6 +252,8 @@ enum Effect {
     Copy(String),
     /// Open a file or folder with its default app.
     Open(std::path::PathBuf),
+    /// Open the folder holding a file, the file selected.
+    ShowInFolder(std::path::PathBuf),
     /// Run an app's desktop action.
     AppAction(DesktopApp, apps::DesktopAction),
     /// Command lines run in order through the registry.
@@ -1728,6 +1730,43 @@ fn plan(item: &Item, query: &str) -> Effect {
     }
 }
 
+/// How a result was activated: Enter or a click, or Enter with a modifier.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Press {
+    Plain,
+    Shift,
+    Ctrl,
+}
+
+impl Press {
+    fn of(modifiers: &gpui::Modifiers) -> Self {
+        if modifiers.control {
+            Press::Ctrl
+        } else if modifiers.shift {
+            Press::Shift
+        } else {
+            Press::Plain
+        }
+    }
+}
+
+/// What `press` does to `item`: Ctrl+Enter shows a file in its folder, and
+/// everything else is [`plan`]'s.
+fn plan_press(item: &Item, query: &str, press: Press) -> Effect {
+    match file_of(item) {
+        Some(path) if press == Press::Ctrl => Effect::ShowInFolder(path.to_path_buf()),
+        _ => plan(item, query),
+    }
+}
+
+/// The file or folder `item` opens, when it is one.
+fn file_of(item: &Item) -> Option<&std::path::Path> {
+    match item {
+        Item::Hit(Hit { action: HitAction::Open(path), .. }) => Some(path),
+        _ => None,
+    }
+}
+
 /// A plain-text account of an effect (`launcher run --dry-run`, tests).
 fn describe(effect: &Effect) -> String {
     match effect {
@@ -1735,6 +1774,7 @@ fn describe(effect: &Effect) -> String {
         Effect::App(app) => format!("app: {} ({})", app.name, app.exec),
         Effect::Copy(s) => format!("copy: {s}"),
         Effect::Open(path) => format!("open: {}", path.display()),
+        Effect::ShowInFolder(path) => format!("show in folder: {}", path.display()),
         Effect::AppAction(app, action) => format!(
             "app action: {} — {} ({})",
             app.name, action.name, action.exec
@@ -1855,6 +1895,7 @@ fn execute(effect: Effect, force_launch: bool, gesture: bool, cx: &mut App) {
         // The path itself, not a hand-built `file://` URI: `#`, `?`, `%` and
         // spaces in a name would break one.
         Effect::Open(path) => crate::opener::open_path(&path, cx),
+        Effect::ShowInFolder(path) => crate::opener::show_in_folder(&path, cx),
         Effect::Copy(text) => {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             // Auto-paste: type Ctrl+V once the launcher has given the
@@ -3347,9 +3388,11 @@ impl LauncherView {
 
     /// Enter / click: prompts for missing arguments (the launcher stays
     /// open), otherwise closes the launcher and runs the result.
-    /// `force_launch` (Shift/Ctrl+Enter): start another instance even when
-    /// `running_apps = "focus"`.
-    fn activate(&mut self, index: usize, force_launch: bool, cx: &mut Context<Self>) {
+    /// Shift/Ctrl+Enter on an app starts another instance even when
+    /// `running_apps = "focus"`; Ctrl+Enter on a file shows it in its
+    /// folder ([`plan_press`]).
+    fn activate(&mut self, index: usize, press: Press, cx: &mut Context<Self>) {
+        let force_launch = press != Press::Plain;
         if self.agent.is_some() {
             self.activate_agent(index, cx);
             return;
@@ -3363,7 +3406,7 @@ impl LauncherView {
         let Some(item) = self.results.get(index) else {
             return;
         };
-        match plan(item, &self.query) {
+        match plan_press(item, &self.query, press) {
             Effect::Prompt(query) => {
                 self.set_query(query, cx);
                 cx.notify();
@@ -3517,7 +3560,7 @@ impl LauncherView {
         }
         match k.key.as_str() {
             "escape" => self.close(cx),
-            "enter" => self.activate(self.selected, k.modifiers.shift || k.modifiers.control, cx),
+            "enter" => self.activate(self.selected, Press::of(&k.modifiers), cx),
             "down" | "tab" if count > 0 => self.selected = (self.selected + 1) % count,
             "up" if count > 0 => self.selected = (self.selected + count - 1) % count,
             "left" => self.caret = self.caret.saturating_sub(1),
@@ -3715,7 +3758,7 @@ impl LauncherView {
                 cx.notify();
             }
         });
-        let click = cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(i, false, cx));
+        let click = cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(i, Press::Plain, cx));
         let lead = self.lead(item, lead_px, palette, cx);
         let (title, sub) = match item {
             Item::App(app) => {
@@ -5576,6 +5619,44 @@ mod tests {
             .find(|i| item_names(i).1 == "lock")
             .expect("lock command");
         assert_eq!(describe(&plan(&lock, q)), "command: lock");
+    }
+
+    #[test]
+    fn a_press_is_told_by_its_modifiers() {
+        let of = |control, shift| Press::of(&gpui::Modifiers { control, shift, ..Default::default() });
+        assert_eq!(of(false, false), Press::Plain);
+        assert_eq!(of(false, true), Press::Shift);
+        assert_eq!(of(true, false), Press::Ctrl);
+        assert_eq!(of(true, true), Press::Ctrl);
+    }
+
+    /// Ctrl+Enter shows a file in its folder; Enter, Shift+Enter and a
+    /// click open it. Any other result does with Ctrl what Enter does.
+    #[test]
+    fn ctrl_enter_shows_a_file_in_its_folder() {
+        let hit = |action| {
+            Item::Hit(Hit {
+                provider: "files",
+                key: String::new(),
+                label: "report".into(),
+                detail: String::new(),
+                lead: Lead::Icon("note"),
+                badge: tk("File"),
+                keywords: String::new(),
+                action,
+            })
+        };
+        let file = hit(HitAction::Open("/d/My report.pdf".into()));
+        let text = hit(HitAction::Copy("report".into()));
+        let done = |item, press| describe(&plan_press(item, "report", press));
+        assert_eq!(done(&file, Press::Ctrl), "show in folder: /d/My report.pdf");
+        for press in [Press::Plain, Press::Shift] {
+            assert_eq!(done(&file, press), "open: /d/My report.pdf");
+        }
+        for press in [Press::Plain, Press::Shift, Press::Ctrl] {
+            assert_eq!(done(&text, press), "copy: report");
+        }
+        assert!(file_of(&file).is_some() && file_of(&text).is_none());
     }
 
     #[test]
