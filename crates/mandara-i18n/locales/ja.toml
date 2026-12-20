@@ -743,6 +743,7 @@
 "The session thread crashed" = "セッションのスレッドがクラッシュしました"
 "The shell isn't running" = "シェルが実行されていません"
 "The wallpaper Mandara is drawing" = "Mandara が描画している壁紙"
+"The window pick is still active; the next click ends it" = "ウィンドウの選択はまだ有効です。次のクリックで終了します。"
 "Their button and mark turn coral" = "ボタンと印がコーラル色になります"
 "Theme" = "テーマ"
 "Theme crossfade" = "テーマのクロスフェード"

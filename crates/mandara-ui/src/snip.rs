@@ -10,7 +10,7 @@
 //! (`session` runs the stages, `flow` holds their rules, `dock` draws the
 //! compact surfaces).
 
-mod by_compositor;
+pub(crate) mod by_compositor;
 mod dock;
 mod flow;
 mod grab;

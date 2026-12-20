@@ -15,6 +15,17 @@ problems.
   plugins and two other libraries move to versions without known
   vulnerabilities, and Mandara's lockfiles are now checked every week.
 
+## 0.59.2 — 2026-12-20
+
+Picking a window for a screenshot on Niri now means clicking the window you want instead of drawing a region around it.
+
+### Fixed
+
+- **Picking a window on Niri.** The Window tile now uses Niri's pointer pick
+  (click the window you mean) instead of opening Niri's screenshot UI, and
+  captures that window by id. The capture is still saved, copied, piped and
+  announced by Mandara in your format, folder and file name.
+
 ## 0.59.1 — 2026-12-19
 
 The website gets a new film with a proper player, and Mandara's website

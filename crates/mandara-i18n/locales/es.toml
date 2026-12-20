@@ -743,6 +743,7 @@
 "The session thread crashed" = "El hilo de sesión se bloqueó"
 "The shell isn't running" = "El shell no está en ejecución"
 "The wallpaper Mandara is drawing" = "El fondo de pantalla que está dibujando Mandara"
+"The window pick is still active; the next click ends it" = "La selección de ventana sigue activa; el siguiente clic la termina."
 "Their button and mark turn coral" = "Su botón y su marca se vuelven coral"
 "Theme" = "Tema"
 "Theme crossfade" = "Fundido de tema"
