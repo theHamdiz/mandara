@@ -49,10 +49,12 @@ pub enum StepKind {
     Bootloader,
     /// AUR packages, built and installed by the AUR helper as you.
     Aur,
+    /// Cargo-installed binaries, rebuilt and installed by cargo as you.
+    Cargo,
 }
 
 impl StepKind {
-    pub const ALL: [StepKind; 13] = [
+    pub const ALL: [StepKind; 14] = [
         StepKind::Refresh,
         StepKind::Download,
         StepKind::Install,
@@ -66,6 +68,7 @@ impl StepKind {
         StepKind::CollectGarbage,
         StepKind::Bootloader,
         StepKind::Aur,
+        StepKind::Cargo,
     ];
 
     pub fn id(self) -> &'static str {
@@ -83,6 +86,7 @@ impl StepKind {
             StepKind::CollectGarbage => "collect-garbage",
             StepKind::Bootloader => "bootloader",
             StepKind::Aur => "aur",
+            StepKind::Cargo => "cargo",
         }
     }
 
@@ -96,7 +100,7 @@ impl StepKind {
     /// interrupted. The AUR step is stopped only while it builds (the job
     /// holds a cancel back while the helper's pacman installs).
     pub fn cancellable(self) -> bool {
-        matches!(self, StepKind::Refresh | StepKind::Download | StepKind::FlakeUpdate | StepKind::ChannelUpdate | StepKind::Build | StepKind::Flatpak | StepKind::Aur)
+        matches!(self, StepKind::Refresh | StepKind::Download | StepKind::FlakeUpdate | StepKind::ChannelUpdate | StepKind::Build | StepKind::Flatpak | StepKind::Aur | StepKind::Cargo)
     }
 
     /// The phase shown when the step starts (parsers refine it).
@@ -110,6 +114,7 @@ impl StepKind {
             StepKind::Activate | StepKind::Bootloader => Phase::Activating,
             StepKind::DeleteGenerations | StepKind::CollectGarbage => Phase::Cleaning,
             StepKind::Aur => Phase::AurBuild,
+            StepKind::Cargo => Phase::Cargo,
         }
     }
 }
@@ -814,7 +819,7 @@ mod tests {
 
     #[test]
     fn only_refresh_download_and_build_are_cancellable() {
-        let yes = [StepKind::Refresh, StepKind::Download, StepKind::FlakeUpdate, StepKind::ChannelUpdate, StepKind::Build, StepKind::Flatpak, StepKind::Aur];
+        let yes = [StepKind::Refresh, StepKind::Download, StepKind::FlakeUpdate, StepKind::ChannelUpdate, StepKind::Build, StepKind::Flatpak, StepKind::Aur, StepKind::Cargo];
         for k in StepKind::ALL {
             assert_eq!(k.cancellable(), yes.contains(&k), "{k:?}");
             assert_eq!(StepKind::from_id(k.id()), Some(k));

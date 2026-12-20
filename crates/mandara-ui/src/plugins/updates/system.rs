@@ -278,6 +278,7 @@ fn phase_icon(phase: Phase) -> &'static str {
         Phase::Cleaning => "trash",
         Phase::Flatpak => "box",
         Phase::AurBuild => "box",
+        Phase::Cargo => "package",
         Phase::Finished => "check",
     }
 }

@@ -57,13 +57,16 @@ pub enum Request {
     /// Only AUR packages (as you; `sudo` asks through Mandara's dialog),
     /// then (optionally) Flatpak.
     Aur { helper: AurHelper, flatpak: bool },
+    /// Only cargo-installed binaries (as you; no password). `packages` are
+    /// the outdated crate names, used when `cargo-install-update` is missing.
+    Cargo { packages: Vec<String> },
 }
 
 impl Request {
     fn root_args(&self) -> Option<Vec<String>> {
         match self {
             Request::System { .. } | Request::SystemAur { .. } => Some(vec!["apply".into()]),
-            Request::Flatpak | Request::Aur { .. } => None,
+            Request::Flatpak | Request::Aur { .. } | Request::Cargo { .. } => None,
             Request::Nix { action } => Some(action.args()),
         }
     }
@@ -82,6 +85,15 @@ impl Request {
     pub fn aur(&self) -> Option<AurHelper> {
         match self {
             Request::SystemAur { helper, .. } | Request::Aur { helper, .. } => Some(*helper),
+            _ => None,
+        }
+    }
+
+    /// The outdated crate names this request updates, when it is the cargo
+    /// request.
+    pub fn cargo_packages(&self) -> Option<&[String]> {
+        match self {
+            Request::Cargo { packages } => Some(packages),
             _ => None,
         }
     }
@@ -195,11 +207,12 @@ impl JobState {
     }
 
     /// The program the current step runs, as the card names it (`paru`
-    /// during the AUR step, else the package manager); `None` for Flatpak.
+    /// during the AUR step, else the package manager); `None` for Flatpak and
+    /// cargo.
     pub fn manager(&self) -> Option<&'static str> {
         match self.step_kind.or(self.tracker.step) {
             Some(StepKind::Aur) => self.helper.map(AurHelper::label),
-            Some(StepKind::Flatpak) => None,
+            Some(StepKind::Flatpak) | Some(StepKind::Cargo) => None,
             _ => self.backend.map(BackendId::manager_label),
         }
     }
@@ -631,9 +644,11 @@ impl Worker<'_> {
             }
         }
         let root_args = request.root_args();
+        let cargo_steps = request.cargo_packages().map(cargo_step_count).unwrap_or(0);
         let extra_steps = u32::from(request.flatpak())
             + u32::from(user_flake.is_some())
-            + u32::from(request.aur().is_some());
+            + u32::from(request.aur().is_some())
+            + cargo_steps;
         self.update(|s| s.steps = extra_steps);
 
         if let Some(dir) = user_flake {
@@ -677,6 +692,13 @@ impl Worker<'_> {
                 finished.outcome = outcome;
                 return self.finish(finished, started, launcher);
             }
+        }
+
+        if let Some(packages) = request.cargo_packages()
+            && let Err(outcome) = self.cargo_step(launcher, packages)
+        {
+            finished.outcome = outcome;
+            return self.finish(finished, started, launcher);
         }
 
         if let Some((lock, before)) = lock_before {
@@ -757,6 +779,7 @@ impl Worker<'_> {
                     let mut s = job.state.lock().unwrap_or_else(|e| e.into_inner());
                     match kind {
                         StepKind::Flatpak => flatpak_line(&line, &mut s.tracker),
+                        StepKind::Cargo => cargo_line(&line, &mut s.tracker),
                         _ => plan::backend(BackendId::Nix).parse(kind, &line, &mut s.tracker),
                     }
                     s.push_log(&line);
@@ -793,6 +816,21 @@ impl Worker<'_> {
                 detail: e.to_string(),
             })),
         }
+    }
+
+    /// The cargo step: `cargo install-update -a` when that tool is installed,
+    /// otherwise `cargo install <name>` per outdated package. Runs as you (no
+    /// password), like Flatpak.
+    fn cargo_step(&mut self, launcher: &dyn Launcher, packages: &[String]) -> Result<(), JobOutcome> {
+        if crate::updates::find_program("cargo-install-update").is_some() {
+            let step = plan::Step::new(StepKind::Cargo, "cargo", &["install-update", "-a"]);
+            return self.user_step(launcher, &step);
+        }
+        for name in packages {
+            let step = plan::Step::owned(StepKind::Cargo, "cargo", vec!["install".to_string(), name.clone()]);
+            self.user_step(launcher, &step)?;
+        }
+        Ok(())
     }
 
     /// The AUR step: `helper` as you, its `sudo` answered by an askpass
@@ -1147,6 +1185,32 @@ pub fn flatpak_line(line: &str, t: &mut Tracker) {
             t.set_current(r.trim_end_matches('…').trim_end_matches("..."));
             return;
         }
+    }
+}
+
+/// `cargo install` and `cargo install-update` output: "Updating <crate>" per
+/// crate (cargo-install-update), "Installed package `<crate> …`" per crate
+/// (cargo). The registry/index refresh lines are not packages. Best-effort
+/// change counting; a compile log is not a transaction list.
+pub fn cargo_line(line: &str, t: &mut Tracker) {
+    let l = line.trim();
+    let package = l
+        .strip_prefix("Updating ")
+        .filter(|r| !r.starts_with("registry") && !r.starts_with("crates.io") && !r.contains("index"))
+        .or_else(|| l.strip_prefix("Installed package ").map(str::trim));
+    if let Some(r) = package {
+        t.changed += 1;
+        t.set_current(r);
+    }
+}
+
+/// The number of user steps a cargo update runs: one for the bulk tool when
+/// it is installed, one per package otherwise.
+fn cargo_step_count(packages: &[String]) -> u32 {
+    if crate::updates::find_program("cargo-install-update").is_some() {
+        1
+    } else {
+        packages.len() as u32
     }
 }
 

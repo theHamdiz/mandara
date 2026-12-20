@@ -72,8 +72,9 @@ const NEWS_TTL: Duration = Duration::from_secs(3600);
 const SPIN: Duration = Duration::from_millis(900);
 /// Search appears once there are more packages than this.
 const SEARCH_MIN: usize = 12;
-/// Source tiles per row.
-const TILES_PER_ROW: usize = 3;
+/// Most source tiles in one row: four leave every tile wide enough for
+/// its name and number; five would crowd them.
+const TILE_MAX_COLS: usize = 4;
 /// Package rows rendered at most (per group).
 const ROWS_PER_GROUP: usize = 150;
 /// Log lines `updates job` returns.
@@ -354,7 +355,7 @@ fn settings(cx: &App) -> Settings {
     let s = &cfg.plugins;
     Settings {
         interval_secs: s.setting(ID, "interval_hours", DEFAULT_INTERVAL_HOURS).clamp(MIN_INTERVAL_HOURS, MAX_INTERVAL_HOURS) * SECS_PER_HOUR,
-        opts: CheckOptions { aur: s.setting(ID, "aur", true), flatpak: s.setting(ID, "flatpak", true) },
+        opts: CheckOptions { aur: s.setting(ID, "aur", true), flatpak: s.setting(ID, "flatpak", true), cargo: s.setting(ID, "cargo", true) },
         notify: s.setting(ID, "notify", true),
         news: s.setting(ID, "arch_news", true),
         news_count: (s.setting(ID, "news_count", DEFAULT_NEWS_COUNT as f64).round().max(1.0) as usize).min(MAX_NEWS_COUNT),
@@ -539,6 +540,7 @@ fn source_icon(kind: SourceKind) -> &'static str {
     match kind {
         SourceKind::Aur => "globe",
         SourceKind::Flatpak => "box",
+        SourceKind::Cargo => "package",
         _ => "package",
     }
 }
@@ -613,8 +615,14 @@ fn source_action(kind: SourceKind, command: &str, system: Option<System>, in_man
 /// The action of "Update all": one job in Mandara when it covers every
 /// pending source (on Arch: pacman, then the AUR helper, then Flatpak),
 /// else the combined terminal command (so an image-based system's own
-/// update isn't skipped).
-fn all_action(kinds: &[SourceKind], aur: Option<AurHelper>, system: Option<System>, in_mandara: bool) -> UpdateAction {
+/// update isn't skipped). Cargo alone runs as its own rootless job; mixed
+/// with a package manager it joins the terminal command, which the system
+/// job does not carry.
+fn all_action(kinds: &[SourceKind], cargo_packages: &[String], aur: Option<AurHelper>, system: Option<System>, in_mandara: bool) -> UpdateAction {
+    // Cargo-only: its own rootless job updates exactly the outdated crates.
+    if kinds == [SourceKind::Cargo] && in_mandara {
+        return UpdateAction::Job(Request::Cargo { packages: cargo_packages.to_vec() });
+    }
     let flatpak = kinds.contains(&SourceKind::Flatpak);
     let covered = kinds.iter().all(|&k| job_covers(k, system, aur));
     let aur_pending = aur.filter(|_| kinds.contains(&SourceKind::Aur));
@@ -838,7 +846,27 @@ fn first_open(result: Option<&CheckResult>) -> Option<SourceKind> {
     result?.sources.iter().find(|s| !s.packages.is_empty()).map(|s| s.kind)
 }
 
-fn tile(report: &SourceReport, radius: f32, palette: &MandaraPalette) -> AnyElement {
+/// Balanced tile rows: one row for at most [`TILE_MAX_COLS`] sources,
+/// then evenly filled rows, so no lone tile is stretched across a row.
+fn tile_counts(n: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut left = n;
+    let mut rows = n.div_ceil(TILE_MAX_COLS);
+    while left > 0 {
+        let count = left.div_ceil(rows);
+        out.push(count);
+        left -= count;
+        rows -= 1;
+    }
+    out
+}
+
+/// Width of one tile in a row of `cols` equal cells, gaps included.
+fn tile_width(cols: usize) -> f32 {
+    (PANEL_W - PAD * 2.0 - TILE_GAP * (cols - 1) as f32) / cols as f32
+}
+
+fn tile(report: &SourceReport, radius: f32, palette: &MandaraPalette, width: f32) -> AnyElement {
     let n = report.packages.len();
     let (tint, detail) = if report.error.is_some() {
         (readable(palette.urgent_coral, palette), t("Check failed").to_string())
@@ -852,7 +880,8 @@ fn tile(report: &SourceReport, radius: f32, palette: &MandaraPalette) -> AnyElem
     };
     glass_card(palette)
         .rounded(px(radius))
-        .flex_1()
+        .flex_none()
+        .w(px(width))
         .min_w(px(0.0))
         .h(px(TILE_H))
         .px(px(TILE_PAD_X_PX))
@@ -1194,9 +1223,20 @@ impl View {
         let head = header("package", accent, t("Updates").to_string(), subtitle, palette, Some(check_button(m, checking, palette)));
 
         // ── Source tiles ─────────────────────────────────────────────────
-        let tile_rows: Vec<AnyElement> = reports
-            .chunks(TILES_PER_ROW)
-            .map(|chunk| div().flex().gap(px(TILE_GAP)).children(chunk.iter().map(|r| tile(r, card_r, palette))).into_any_element())
+        let counts = tile_counts(reports.len());
+        let cols = counts.iter().copied().max().unwrap_or(1);
+        let width = tile_width(cols);
+        let mut pending_reports = reports.iter();
+        let tile_rows: Vec<AnyElement> = counts
+            .iter()
+            .map(|&count| {
+                div()
+                    .flex()
+                    .justify_center()
+                    .gap(px(TILE_GAP))
+                    .children(pending_reports.by_ref().take(count).map(|r| tile(r, card_r, palette, width)))
+                    .into_any_element()
+            })
             .collect();
         let tiles_h = if tile_rows.is_empty() { 0.0 } else { tile_rows.len() as f32 * TILE_H + (tile_rows.len() - 1) as f32 * TILE_GAP };
 
@@ -1214,7 +1254,16 @@ impl View {
                 continue;
             }
             let is_open = !r.packages.is_empty() && (searching || open.contains(&r.kind));
-            rows.push(group_row(r, hits.len(), is_open, source_action(r.kind, &r.command, system, s.in_mandara, helper), m, row_r, palette));
+            // Cargo updates run as their own rootless job (the outdated
+            // crates), like Flatpak; every other source goes through
+            // `source_action`.
+            let action = match r.kind {
+                SourceKind::Cargo if s.in_mandara => UpdateAction::Job(Request::Cargo {
+                    packages: r.packages.iter().map(|p| p.name.clone()).collect(),
+                }),
+                _ => source_action(r.kind, &r.command, system, s.in_mandara, helper),
+            };
+            rows.push(group_row(r, hits.len(), is_open, action, m, row_r, palette));
             list_h += GROUP_H + ROW_GAP;
             if is_open {
                 for p in hits.iter().take(ROWS_PER_GROUP) {
@@ -1232,7 +1281,7 @@ impl View {
                 ("package", t("Not checked yet").to_string(), t("Press Check now to look for updates").to_string())
             })
         } else if reports.is_empty() {
-            Some(("package", t("No package manager found").to_string(), t("Supports pacman, AUR helpers, APT, DNF, Zypper, XBPS, apk and Flatpak").to_string()))
+            Some(("package", t("No package manager found").to_string(), t("Supports pacman, AUR helpers, APT, DNF, Zypper, XBPS, apk, Cargo and Flatpak").to_string()))
         } else if searching && matches == 0 {
             Some(("search", tf("No package matches \u{201c}{query}\u{201d}", &[("query", &q)]), t("Try another name or repository").to_string()))
         } else if total == 0 && !errors {
@@ -1253,7 +1302,12 @@ impl View {
         // ── Controls: search + update all ────────────────────────────────
         let show_controls = total > 0;
         let kinds: Vec<SourceKind> = reports.iter().filter(|r| !r.packages.is_empty()).map(|r| r.kind).collect();
-        let all = all_action(&kinds, helper, system, s.in_mandara);
+        let cargo_packages: Vec<String> = reports
+            .iter()
+            .find(|r| r.kind == SourceKind::Cargo)
+            .map(|r| r.packages.iter().map(|p| p.name.clone()).collect())
+            .unwrap_or_default();
+        let all = all_action(&kinds, &cargo_packages, helper, system, s.in_mandara);
         let controls = div()
             .h(px(CONTROLS_H))
             .flex()
@@ -1381,7 +1435,7 @@ fn check_now(cx: &mut App) -> Output {
 }
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, tk("Updates"), tk("Pending package updates from pacman, the AUR, APT, DNF, Zypper, XBPS, apk and Flatpak, installed with live progress; NixOS generations"), None).opt_in(), |window, cx, panel_cx| {
+    r.register(PluginManifest::builtin(ID, tk("Updates"), tk("Pending package updates from pacman, the AUR, APT, DNF, Zypper, XBPS, apk, Cargo and Flatpak, installed with live progress; NixOS generations"), None).opt_in(), |window, cx, panel_cx| {
         let m = shared(cx);
         // Typing re-renders this plugin's views only.
         let views = m.borrow().views.clone();
@@ -1454,23 +1508,32 @@ pub fn register(r: &mut PluginRegistry) {
             }
             Ok(json!({ "terminal": terminal, "command": command }))
         })
-        .arg(ArgSpec::optional("source", ArgKind::String, tk("one source only")).choices(&["pacman", "aur", "apt", "dnf", "zypper", "xbps", "apk", "flatpak"]))
+        .arg(ArgSpec::optional("source", ArgKind::String, tk("one source only")).choices(&["pacman", "aur", "apt", "dnf", "zypper", "xbps", "apk", "flatpak", "cargo"]))
         .example("updates run flatpak"),
     );
     r.command(
         ID,
-        CommandSpec::new("updates apply", tk("Update the system in Mandara, with progress and Mandara's password dialog (system, AUR and Flatpak, or one)"), |a, cx| {
-            let s = settings(cx);
-            let flatpak = s.opts.flatpak && updates::find_program("flatpak").is_some();
-            let aur = updates::aur_helper_preferring(s.aur_helper).filter(|_| s.opts.aur);
-            let request = apply_request(a.get(0).unwrap_or("all"), sysupdate::current_system(), flatpak, aur)?;
+        CommandSpec::new("updates apply", tk("Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak, Cargo, or one)"), |a, cx| {
+            let what = a.get(0).unwrap_or("all");
+            // Cargo updates run as their own rootless job; the outdated
+            // crates are looked up again so the command works without a
+            // running shell check.
+            let request = if what == "cargo" {
+                let packages = updates::cargo_outdated()?.into_iter().map(|p| p.name).collect();
+                Request::Cargo { packages }
+            } else {
+                let s = settings(cx);
+                let flatpak = s.opts.flatpak && updates::find_program("flatpak").is_some();
+                let aur = updates::aur_helper_preferring(s.aur_helper).filter(|_| s.opts.aur);
+                apply_request(what, sysupdate::current_system(), flatpak, aur)?
+            };
             system::start(request.clone(), cx)?;
             if let Some(m) = alive() {
                 notify(&m, cx);
             }
             Ok(json!({ "started": request, "log": mandara_services::sysupdate::job::log_path() }))
         })
-        .arg(ArgSpec::optional("what", ArgKind::String, tk("all (default), system, aur or flatpak")).choices(&["all", "system", "aur", "flatpak"]))
+        .arg(ArgSpec::optional("what", ArgKind::String, tk("all (default), system, aur, flatpak or cargo")).choices(&["all", "system", "aur", "flatpak", "cargo"]))
         .example("updates apply"),
     );
     r.command(
@@ -1578,29 +1641,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn tile_counts_fill_rows_evenly() {
+        assert_eq!(tile_counts(0), Vec::<usize>::new());
+        assert_eq!(tile_counts(1), vec![1]);
+        assert_eq!(tile_counts(3), vec![3]);
+        assert_eq!(tile_counts(4), vec![4]);
+        assert_eq!(tile_counts(5), vec![3, 2]);
+        assert_eq!(tile_counts(6), vec![3, 3]);
+        assert_eq!(tile_counts(7), vec![4, 3]);
+        assert_eq!(tile_counts(8), vec![4, 4]);
+        for n in 1..=20 {
+            let rows = tile_counts(n);
+            assert_eq!(rows.iter().sum::<usize>(), n);
+            assert!(rows.iter().all(|&c| c > 0 && c <= TILE_MAX_COLS));
+            assert!(rows.iter().max().unwrap() - rows.iter().min().unwrap() <= 1);
+        }
+    }
+
+    #[test]
+    fn tile_widths_share_the_panel_evenly() {
+        assert_eq!(tile_width(1), PANEL_W - PAD * 2.0);
+        assert_eq!(tile_width(2), (PANEL_W - PAD * 2.0 - TILE_GAP) / 2.0);
+        assert_eq!(tile_width(4), (PANEL_W - PAD * 2.0 - 3.0 * TILE_GAP) / 4.0);
+    }
+
+
+    #[test]
     fn update_all_runs_in_mandara_only_when_the_job_covers_every_source() {
         use SourceKind::*;
         use mandara_services::sysupdate::ImageTool;
         let pacman = Some(System::Managed(mandara_services::sysupdate::plan::BackendId::Pacman));
         let paru = Some(AurHelper::Paru);
-        assert_eq!(all_action(&[Pacman, Flatpak], paru, pacman, true), UpdateAction::Job(Request::System { flatpak: true }));
+        assert_eq!(all_action(&[Pacman, Flatpak], &[], paru, pacman, true), UpdateAction::Job(Request::System { flatpak: true }));
         // pacman as root, then the AUR helper as you, then Flatpak: one job.
-        assert_eq!(all_action(&[Pacman, Aur, Flatpak], paru, pacman, true), UpdateAction::Job(Request::SystemAur { flatpak: true, helper: AurHelper::Paru }));
-        assert_eq!(all_action(&[Pacman, Aur], Some(AurHelper::Shelly), pacman, true), UpdateAction::Job(Request::SystemAur { flatpak: false, helper: AurHelper::Shelly }));
+        assert_eq!(all_action(&[Pacman, Aur, Flatpak], &[], paru, pacman, true), UpdateAction::Job(Request::SystemAur { flatpak: true, helper: AurHelper::Paru }));
+        assert_eq!(all_action(&[Pacman, Aur], &[], Some(AurHelper::Shelly), pacman, true), UpdateAction::Job(Request::SystemAur { flatpak: false, helper: AurHelper::Shelly }));
         // Only the AUR pending: no root step, one password.
-        assert_eq!(all_action(&[Aur], paru, pacman, true), UpdateAction::Job(Request::Aur { helper: AurHelper::Paru, flatpak: false }));
-        assert_eq!(all_action(&[Aur, Flatpak], Some(AurHelper::Yay), pacman, true), UpdateAction::Job(Request::Aur { helper: AurHelper::Yay, flatpak: true }));
+        assert_eq!(all_action(&[Aur], &[], paru, pacman, true), UpdateAction::Job(Request::Aur { helper: AurHelper::Paru, flatpak: false }));
+        assert_eq!(all_action(&[Aur, Flatpak], &[], Some(AurHelper::Yay), pacman, true), UpdateAction::Job(Request::Aur { helper: AurHelper::Yay, flatpak: true }));
         // Without an installed helper, nothing can update the AUR in Mandara.
         let both = [Pacman, Aur];
-        assert_eq!(all_action(&both, None, pacman, true), UpdateAction::Terminal(updates::combined_command(&both, None)));
+        assert_eq!(all_action(&both, &[], None, pacman, true), UpdateAction::Terminal(updates::combined_command(&both, None)));
         // An image-based system's own update isn't a Flatpak-only job.
         let ostree = Some(System::ImageBased(ImageTool::RpmOstree));
         let pending = [Dnf, Flatpak];
-        assert_eq!(all_action(&pending, None, ostree, true), UpdateAction::Terminal(updates::combined_command(&pending, None)));
-        assert_eq!(all_action(&[Flatpak], None, ostree, true), UpdateAction::Job(Request::Flatpak));
+        assert_eq!(all_action(&pending, &[], None, ostree, true), UpdateAction::Terminal(updates::combined_command(&pending, None)));
+        assert_eq!(all_action(&[Flatpak], &[], None, ostree, true), UpdateAction::Job(Request::Flatpak));
         // The Terminal setting still forces the terminal, AUR included.
-        assert!(matches!(all_action(&[Pacman], None, pacman, false), UpdateAction::Terminal(_)), "the Terminal setting");
-        assert_eq!(all_action(&both, paru, pacman, false), UpdateAction::Terminal(updates::combined_command(&both, Some("paru"))));
+        assert!(matches!(all_action(&[Pacman], &[], None, pacman, false), UpdateAction::Terminal(_)), "the Terminal setting");
+        assert_eq!(all_action(&both, &[], paru, pacman, false), UpdateAction::Terminal(updates::combined_command(&both, Some("paru"))));
+    }
+
+    #[test]
+    fn cargo_runs_as_its_own_job() {
+        use SourceKind::*;
+        let pacman = Some(System::Managed(mandara_services::sysupdate::plan::BackendId::Pacman));
+        let packages = ["bacon".to_string(), "cargo-edit".to_string()];
+        // Cargo alone: its own rootless job updates exactly those crates.
+        assert_eq!(all_action(&[Cargo], &packages, None, pacman, true), UpdateAction::Job(Request::Cargo { packages: packages.to_vec() }));
+        // The Terminal setting forces the terminal command instead.
+        assert_eq!(all_action(&[Cargo], &packages, None, pacman, false), UpdateAction::Terminal(updates::update_command(SourceKind::Cargo, None)));
+        // Mixed with a package manager the system job does not carry cargo.
+        let mixed = [Pacman, Cargo];
+        assert_eq!(all_action(&mixed, &packages, None, pacman, true), UpdateAction::Terminal(updates::combined_command(&mixed, None)));
+        assert!(!job_covers(Cargo, Some(System::ImageBased(mandara_services::sysupdate::ImageTool::RpmOstree)), None));
     }
 
     #[test]
@@ -1623,7 +1727,7 @@ mod tests {
         assert_eq!(source_action(SourceKind::Dnf, "sudo dnf upgrade", debian, true, None), UpdateAction::Terminal("sudo dnf upgrade".into()), "dnf on Debian isn't the system's manager");
         assert_eq!(source_action(SourceKind::Flatpak, "flatpak update", debian, true, None), UpdateAction::Job(Request::Flatpak));
         let pending = [SourceKind::Apt, SourceKind::Dnf];
-        assert_eq!(all_action(&pending, None, debian, true), UpdateAction::Terminal(updates::combined_command(&pending, None)));
+        assert_eq!(all_action(&pending, &[], None, debian, true), UpdateAction::Terminal(updates::combined_command(&pending, None)));
         let suse = Some(System::Managed(BackendId::ZypperDup));
         assert_eq!(source_action(SourceKind::Zypper, "sudo zypper dup", suse, true, None), UpdateAction::Job(Request::System { flatpak: false }));
     }

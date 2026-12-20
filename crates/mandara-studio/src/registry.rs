@@ -3401,6 +3401,15 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             tk("Updates"),
+            "/plugins/settings/updates/cargo",
+            "Cargo",
+            tk("Also check packages installed with cargo install against crates.io"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Updates"),
             "/plugins/settings/updates/notify",
             tk("Notify about updates"),
             tk("A notification when new updates appear"),

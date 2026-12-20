@@ -597,6 +597,7 @@ Already waiting for the next boot: {packages}
 Already-open apps
 Also check Flatpak apps and runtimes
 Also check and update AUR packages with the installed AUR helper
+Also check packages installed with cargo install against crates.io
 Also checks the plugins you installed from the marketplace (Mandara's own plugins update with the shell)
 Also fire while a fullscreen app is shown (on MangoWM the bar must show over fullscreen windows too)
 Also here: {places}
@@ -1854,6 +1855,7 @@ Could not reach the AI server
 Could not reach the engine: {error}
 Could not reach the server: {error}
 Could not read Flatpak. Install Flatpak to use App permissions.
+Could not read the cargo install list: {error}
 Could not read the logs
 Could not read this feed: {error}
 Could not read {path}: {error}. Left it unchanged.
@@ -5186,6 +5188,7 @@ No box, only a hairline under the text that turns accent as you type
 No boxes: your name and password ride on one hairline across a calm dawn field, over enormous whisper-thin numerals; light or dark
 No calendar “{name}”
 No calendars yet: add one in Studio → Date, time & location
+No cargo home found (set CARGO_HOME)
 No changes while the screen is locked or off
 No changes yet
 No cities yet
@@ -6013,7 +6016,7 @@ Peek at the next ayahs
 Peek on workspace switch
 Pen
 Pen hatching
-Pending package updates from pacman, the AUR, APT, DNF, Zypper, XBPS, apk and Flatpak, installed with live progress; NixOS generations
+Pending package updates from pacman, the AUR, APT, DNF, Zypper, XBPS, apk, Cargo and Flatpak, installed with live progress; NixOS generations
 Pending updates by source (the last check; runs one if there is none)
 Pentagon
 People around you
@@ -7972,7 +7975,7 @@ Superscript
 Support report
 Supported by:
 Supported interface languages
-Supports pacman, AUR helpers, APT, DNF, Zypper, XBPS, apk and Flatpak
+Supports pacman, AUR helpers, APT, DNF, Zypper, XBPS, apk, Cargo and Flatpak
 Surah {n} has {got} ayahs, expected {want}
 Surah {n} is out of order
 Surah {n} · {count} ayahs
@@ -9454,7 +9457,7 @@ Update it so signing in and out stays smooth. Your password is asked once.
 Update login screen
 Update now
 Update template
-Update the system in Mandara, with progress and Mandara's password dialog (system, AUR and Flatpak, or one)
+Update the system in Mandara, with progress and Mandara's password dialog (system, AUR, Flatpak, Cargo, or one)
 Updated 1 package
 Updated the {title} to {version}
 Updated to {version} with a binary patch: {sizes}
@@ -9465,6 +9468,7 @@ Updates install as small binary patches against the version you have, checked by
 Updates: Studio → About → Update now
 Updating Flatpak apps
 Updating Mandara…
+Updating cargo packages
 Updating skwir…
 Updating the login screen…
 Updating…
@@ -10181,7 +10185,7 @@ activating
 active
 add or remove
 after
-all (default), system, aur or flatpak
+all (default), system, aur, flatpak or cargo
 all sahih
 all, pinned, a kind (code, color, …) or a collection id or name
 already recording
@@ -10263,6 +10267,7 @@ crash in the last 7 days
 crash in the last 7 days · new
 crashes in the last 7 days
 crashes in the last 7 days · {count} new
+crates.io could not be reached
 created {span} ago
 creating a private directory for the configuration check
 creating the configuration check file

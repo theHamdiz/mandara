@@ -308,6 +308,23 @@ fn flatpak_lines() {
     assert!(t.nothing_to_do);
 }
 
+#[test]
+fn cargo_lines() {
+    let mut t = Tracker::default();
+    for l in [
+        "    Updating crates.io index",
+        "    Updating registry `https://github.com/rust-lang/crates.io-index`",
+        "Updating bacon",
+        "Updating cargo-edit",
+        "Installed package `bacon v3.27.0`",
+        "   Compiling bacon v3.27.0",
+    ] {
+        cargo_line(l, &mut t);
+    }
+    assert_eq!(t.changed, 3, "the index, the registry and compiler chatter are not packages");
+    assert_eq!(t.current, "`bacon v3.27.0`");
+}
+
 fn nix_job(action: NixAction, scenario: Scenario) -> (tempfile::TempDir, Job, Finished) {
     let dir = tempfile::tempdir().unwrap();
     let paths = nixos_tree(dir.path()).unwrap();

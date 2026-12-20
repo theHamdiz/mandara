@@ -12,6 +12,7 @@
 //! | apk     | `apk list -u` (the cached index)                  | `sudo apk upgrade -U`     |
 //! | pkg     | `pkg version -vRUl '<'` (the cached catalogue)    | `sudo pkg upgrade`        |
 //! | flatpak | `flatpak remote-ls --updates` + `flatpak list`    | `flatpak update`          |
+//! | cargo   | `$CARGO_HOME/.crates2.json` + the crates.io sparse index | `cargo install-update -a` / `cargo install <name>` |
 //!
 //! Without `checkupdates` the pacman source reports a hint instead of
 //! touching the system sync database. Installing the updates is
@@ -68,6 +69,14 @@ const AUR_RPC_BATCH: usize = 100;
 const AUR_MAX_ERROR: usize = 200;
 /// Foreign packages compared at most.
 const AUR_MAX_FOREIGN: usize = 2000;
+/// The crates.io sparse index — the registry’s own index protocol, which
+/// serves every version of a crate in one small file (no REST rate limits).
+const CRATES_IO_INDEX: &str = "https://index.crates.io";
+/// Cargo installs compared at most (bounds the check’s index requests).
+const CARGO_MAX_INSTALLS: usize = 500;
+/// Index requests in flight at once: keeps crates.io polite and the check
+/// inside its timeout on a long install list.
+const CARGO_CONCURRENCY: usize = 8;
 /// Terminals tried, in order, when none is configured.
 pub const TERMINALS: [&str; 5] = ["ghostty", "kitty", "foot", "alacritty", "wezterm"];
 
@@ -84,10 +93,12 @@ pub enum SourceKind {
     /// FreeBSD's packages.
     Pkg,
     Flatpak,
+    /// Binaries installed with `cargo install`.
+    Cargo,
 }
 
 impl SourceKind {
-    pub const ALL: [SourceKind; 9] = [SourceKind::Pacman, SourceKind::Aur, SourceKind::Apt, SourceKind::Dnf, SourceKind::Zypper, SourceKind::Xbps, SourceKind::Apk, SourceKind::Pkg, SourceKind::Flatpak];
+    pub const ALL: [SourceKind; 10] = [SourceKind::Pacman, SourceKind::Aur, SourceKind::Apt, SourceKind::Dnf, SourceKind::Zypper, SourceKind::Xbps, SourceKind::Apk, SourceKind::Pkg, SourceKind::Flatpak, SourceKind::Cargo];
 
     /// Command-line name (`updates run pacman`).
     pub fn id(self) -> &'static str {
@@ -101,6 +112,7 @@ impl SourceKind {
             SourceKind::Apk => "apk",
             SourceKind::Flatpak => "flatpak",
             SourceKind::Pkg => "pkg",
+            SourceKind::Cargo => "cargo",
         }
     }
 
@@ -120,6 +132,7 @@ impl SourceKind {
             SourceKind::Apk => "apk",
             SourceKind::Flatpak => "Flatpak",
             SourceKind::Pkg => "pkg",
+            SourceKind::Cargo => "Cargo",
         }
     }
 }
@@ -170,11 +183,12 @@ pub struct SourceReport {
 pub struct CheckOptions {
     pub aur: bool,
     pub flatpak: bool,
+    pub cargo: bool,
 }
 
 impl Default for CheckOptions {
     fn default() -> Self {
-        Self { aur: true, flatpak: true }
+        Self { aur: true, flatpak: true, cargo: true }
     }
 }
 
@@ -244,6 +258,9 @@ pub fn update_command(kind: SourceKind, helper: Option<&str>) -> String {
         SourceKind::Apk => "sudo apk upgrade -U".into(),
         SourceKind::Flatpak => "flatpak update".into(),
         SourceKind::Pkg => "sudo pkg upgrade".into(),
+        // The bulk tool, like the AUR’s assumed helper; Mandara’s own job
+        // falls back to `cargo install` per package when it is missing.
+        SourceKind::Cargo => "cargo install-update -a".into(),
     }
 }
 
@@ -301,6 +318,11 @@ pub fn detect(opts: CheckOptions) -> Vec<Source> {
     if opts.flatpak && has("flatpak") {
         out.push(Source { kind: SourceKind::Flatpak, tool: Some("flatpak".into()), command: update_command(SourceKind::Flatpak, None) });
     }
+    // The install record is the source of truth: a file means `cargo install`
+    // was used here, whatever the `$PATH` says today.
+    if opts.cargo && crates2_path().is_some_and(|p| p.is_file()) {
+        out.push(Source { kind: SourceKind::Cargo, tool: Some("cargo".into()), command: update_command(SourceKind::Cargo, None) });
+    }
     let image_based = matches!(crate::sysupdate::current_system(), crate::sysupdate::System::ImageBased(_));
     out.retain(|s| checked_on(s.kind, image_based));
     out
@@ -309,9 +331,10 @@ pub fn detect(opts: CheckOptions) -> Vec<Source> {
 /// Whether a source is checked: an image-based system (Fedora Atomic,
 /// openSUSE Aeon, Vanilla OS, SteamOS) updates its image with its own tool,
 /// so the package manager it carries (dnf, zypper, apt, pacman) can't update
-/// it and isn't offered; Flatpak apps live outside the image.
+/// it and isn't offered; Flatpak apps and cargo installs live outside the
+/// image.
 fn checked_on(kind: SourceKind, image_based: bool) -> bool {
-    !image_based || kind == SourceKind::Flatpak
+    !image_based || kind == SourceKind::Flatpak || kind == SourceKind::Cargo
 }
 
 // ── Running checks ───────────────────────────────────────────────────────
@@ -425,6 +448,7 @@ fn check_source(source: &Source) -> SourceReport {
                 Ok(parse_flatpak(&updates, &installed))
             })
         }
+        SourceKind::Cargo => cargo_outdated(),
     };
     match result {
         Ok(mut pkgs) => {
@@ -536,6 +560,190 @@ fn vercmp(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     out.trim().parse::<i32>().ok().map(|n| n.cmp(&0))
 }
 
+// ── Cargo installs ────────────────────────────────────────────────────────
+
+/// The cargo home: `$CARGO_HOME` (a relative path joins the current
+/// directory), else `~/.cargo`.
+pub fn cargo_home() -> Option<PathBuf> {
+    match std::env::var_os("CARGO_HOME") {
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            Some(if dir.is_absolute() {
+                dir
+            } else {
+                std::env::current_dir().ok()?.join(dir)
+            })
+        }
+        None => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")),
+    }
+}
+
+/// The file `cargo install` keeps its records in (`$CARGO_HOME/.crates2.json`).
+pub fn crates2_path() -> Option<PathBuf> {
+    cargo_home().map(|home| home.join(".crates2.json"))
+}
+
+/// `cargo install`'s record file: `{"installs":{"{name} {version}
+/// (registry+{url})":{…}}}`. Registry installs only — a git or path install
+/// has no registry version to compare; when a name appears twice, the newest
+/// version wins. Bounded by [`CARGO_MAX_INSTALLS`].
+pub fn parse_crates2(text: &str) -> Result<Vec<(String, String)>, String> {
+    #[derive(Deserialize)]
+    struct File {
+        #[serde(default)]
+        installs: std::collections::BTreeMap<String, serde_json::Value>,
+    }
+    let file: File = serde_json::from_str(text).map_err(|e| {
+        tf(
+            "Could not read the cargo install list: {error}",
+            &[("error", &e)],
+        )
+    })?;
+    let mut out: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for key in file.installs.keys().take(CARGO_MAX_INSTALLS) {
+        let Some((head, source)) = key.rsplit_once(" (") else {
+            continue;
+        };
+        if !source.trim_end_matches(')').starts_with("registry+") {
+            continue;
+        }
+        let Some((name, version)) = head.rsplit_once(' ') else {
+            continue;
+        };
+        let Ok(version) = semver::Version::parse(version) else {
+            continue;
+        };
+        match out.get(name) {
+            None => {
+                out.insert(name.to_string(), version.to_string());
+            }
+            Some(old) => {
+                if semver::Version::parse(old).is_ok_and(|o| version > o) {
+                    out.insert(name.to_string(), version.to_string());
+                }
+            }
+        }
+    }
+    Ok(out.into_iter().collect())
+}
+
+/// The crates.io sparse index path of `name`: 1 char `1/n`, 2 `2/n`,
+/// 3 `3/x/n`, 4 and more `xx/yy/n` (the registry's own layout; its names are
+/// ASCII).
+pub fn index_path(name: &str) -> Option<String> {
+    if name.is_empty() || !name.is_ascii() {
+        return None;
+    }
+    Some(match name.len() {
+        1 => format!("1/{name}"),
+        2 => format!("2/{name}"),
+        3 => format!("3/{}/{name}", &name[..1]),
+        _ => format!("{}/{}/{name}", &name[..2], &name[2..4]),
+    })
+}
+
+/// One version line of a crate's sparse index entry.
+#[derive(Deserialize)]
+struct IndexVersion {
+    vers: String,
+    #[serde(default)]
+    yanked: bool,
+}
+
+/// The newest version a crate's sparse index offers: the highest non-yanked
+/// stable (non-pre-release) version, or `None` when the body lists none.
+pub fn parse_index_latest(text: &str) -> Option<semver::Version> {
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<IndexVersion>(line).ok())
+        .filter(|entry| !entry.yanked)
+        .filter_map(|entry| semver::Version::parse(&entry.vers).ok())
+        .filter(|version| version.pre.is_empty())
+        .max()
+}
+
+/// One crate's sparse index body: `Ok(Some(body))` when the registry answers,
+/// `Ok(None)` when the crate isn't on it (404), `Err` on a transport failure.
+fn fetch_index(agent: &ureq::Agent, name: &str) -> Result<Option<String>, ()> {
+    let Some(path) = index_path(name) else {
+        return Ok(None);
+    };
+    let url = format!("{CRATES_IO_INDEX}/{path}");
+    match agent
+        .get(&url)
+        .header(
+            "User-Agent",
+            concat!("mandara-shell/", env!("CARGO_PKG_VERSION")),
+        )
+        .call()
+    {
+        Ok(mut response) if response.status().is_success() => response
+            .body_mut()
+            .read_to_string()
+            .ok()
+            .map(Some)
+            .ok_or(()),
+        Ok(_) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+/// The cargo installs with a newer stable version on crates.io (blocking).
+pub fn cargo_outdated() -> Result<Vec<Package>, String> {
+    crate::offline::check()?;
+    let Some(path) = crates2_path() else {
+        return Err(t("No cargo home found (set CARGO_HOME)").to_string());
+    };
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        tf(
+            "Could not read the cargo install list: {error}",
+            &[("error", &e)],
+        )
+    })?;
+    let installed = parse_crates2(&text)?;
+    if installed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(CHECK_TIMEOUT))
+        .build()
+        .into();
+    let mut outdated = Vec::new();
+    let mut checked = 0usize;
+    let mut failed = 0usize;
+    for chunk in installed.chunks(CARGO_CONCURRENCY) {
+        let handles: Vec<_> = chunk
+            .iter()
+            .map(|(name, _)| {
+                let agent = agent.clone();
+                let name = name.clone();
+                std::thread::spawn(move || fetch_index(&agent, &name))
+            })
+            .collect();
+        for (handle, (name, old)) in handles.into_iter().zip(chunk.iter()) {
+            match handle.join() {
+                Ok(Ok(Some(body))) => {
+                    checked += 1;
+                    let Some(latest) = parse_index_latest(&body) else {
+                        continue;
+                    };
+                    let Ok(installed) = semver::Version::parse(old) else {
+                        continue;
+                    };
+                    if latest > installed {
+                        outdated.push(Package::new(name, old, &latest.to_string(), None));
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(())) | Err(_) => failed += 1,
+            }
+        }
+    }
+    if checked == 0 && failed > 0 {
+        return Err(t("crates.io could not be reached").to_string());
+    }
+    Ok(outdated)
+}
+
 /// Checks every detected source (in parallel; blocking — call off the UI
 /// thread).
 pub fn check(opts: CheckOptions) -> CheckResult {
@@ -561,6 +769,7 @@ fn fake_check() -> Option<CheckResult> {
             report(SourceKind::Pacman, pacman.iter().filter_map(|l| { let mut w = l.split(' '); Some(pkg(w.next()?, w.next()?, w.next()?, "core")) }).collect(), update_command(SourceKind::Pacman, Some(helper.id()))),
             report(SourceKind::Aur, vec![pkg("cbonsai", "1.4.1-1", "1.4.2-1", "aur"), pkg("nerdfetch", "8.5.4-1", "8.5.5-1", "aur"), pkg("pfetch", "1.10.0-1", "1.11.0-1", "aur")], update_command(SourceKind::Aur, Some(helper.id()))),
             report(SourceKind::Flatpak, vec![pkg("org.gnome.Calculator", "48.1", "48.2", "stable"), pkg("org.gnome.Platform", "", "", "48"), pkg("com.spotify.Client", "1.2.50", "1.2.52", "stable")], update_command(SourceKind::Flatpak, None)),
+            report(SourceKind::Cargo, vec![pkg("bacon", "3.26.0", "3.27.0", ""), pkg("cargo-edit", "0.13.10", "0.13.11", "")], update_command(SourceKind::Cargo, None)),
         ];
         return Some(CheckResult { sources, checked_at: chrono::Local::now().timestamp() });
     }
@@ -890,10 +1099,10 @@ pub fn fetch_news() -> Result<Vec<NewsItem>, String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn image_based_systems_check_only_flatpak() {
+    fn image_based_systems_check_only_flatpak_and_cargo() {
         for kind in super::SourceKind::ALL {
             assert!(super::checked_on(kind, false), "{kind:?}");
-            assert_eq!(super::checked_on(kind, true), kind == super::SourceKind::Flatpak, "{kind:?}");
+            assert_eq!(super::checked_on(kind, true), kind == super::SourceKind::Flatpak || kind == super::SourceKind::Cargo, "{kind:?}");
         }
     }
 
@@ -991,6 +1200,71 @@ mod tests {
         assert_eq!(version_split("v2.12", "latest-commit"), ("", "latest-commit"));
         assert_eq!(version_split("1.0", "1.0"), ("1.0", ""));
         assert_eq!(version_split("1.9", "1.10"), ("1.", "10"));
+    }
+
+    /// A recorded `.crates2.json`: registry installs (kept), a git install
+    /// and a path install (skipped — no registry version), and the same crate
+    /// twice at two versions (the newest wins).
+    const CRATES2: &str = r#"{"installs":{"bacon 3.27.0 (registry+https://github.com/rust-lang/crates.io-index)":{"version_req":"=3.27.0","bins":["bacon"]},"cargo-edit 0.13.10 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["cargo-edit"]},"cargo-edit 0.13.11 (registry+https://github.com/rust-lang/crates.io-index)":{"bins":["cargo-edit"]},"some-git-tool 9.9.9 (git+https://github.com/example/tool)":{"bins":["x"]},"local-thing 0.1.0 (path+file:///home/user/local)":{"bins":["y"]}}}"#;
+
+    #[test]
+    fn parses_crates2_registry_installs_only() {
+        let installed = parse_crates2(CRATES2).unwrap();
+        assert_eq!(installed, vec![("bacon".to_string(), "3.27.0".to_string()), ("cargo-edit".to_string(), "0.13.11".to_string())], "git and path installs are skipped, the newest duplicate wins");
+    }
+
+    #[test]
+    fn parse_crates2_rejects_broken_records() {
+        assert!(parse_crates2("not json").is_err());
+        assert!(parse_crates2("").is_err());
+        assert!(parse_crates2(r#"{"installs": "nope"}"#).is_err());
+        assert_eq!(parse_crates2(r#"{"installs":{}}"#).unwrap(), Vec::new());
+        assert_eq!(parse_crates2(r#"{"installs":{"x 1.0.0 (git+https://e/x)":{"bins":[]},"y (registry+e)":{"bins":[]},"z 1.0.0 (registry+e)":{"bins":[]}}}"#).unwrap(), vec![("z".to_string(), "1.0.0".to_string())]);
+    }
+
+    #[test]
+    fn index_paths_follow_the_registry_layout() {
+        assert_eq!(index_path("a").as_deref(), Some("1/a"));
+        assert_eq!(index_path("ab").as_deref(), Some("2/ab"));
+        assert_eq!(index_path("abc").as_deref(), Some("3/a/abc"));
+        assert_eq!(index_path("abcd").as_deref(), Some("ab/cd/abcd"));
+        assert_eq!(index_path("cargo-edit").as_deref(), Some("ca/rg/cargo-edit"));
+        assert_eq!(index_path("serde").as_deref(), Some("se/rd/serde"));
+        assert_eq!(index_path(""), None);
+        assert_eq!(index_path("cráte"), None);
+    }
+
+    #[test]
+    fn index_latest_is_the_newest_stable_unyanked_version() {
+        let body = concat!(
+            r#"{"name":"x","vers":"0.1.0","yanked":false}"#, "\n",
+            r#"{"name":"x","vers":"0.2.0","yanked":false}"#, "\n",
+            r#"{"name":"x","vers":"0.3.0","yanked":true}"#, "\n",
+            r#"{"name":"x","vers":"0.4.0-alpha.1","yanked":false}"#, "\n",
+            r#"{"name":"x","vers":"1.0.0","yanked":false}"#, "\n",
+            "not json\n",
+        );
+        assert_eq!(parse_index_latest(body).unwrap().to_string(), "1.0.0");
+        let yanked_newest = concat!(
+            r#"{"name":"x","vers":"1.0.0","yanked":false}"#, "\n",
+            r#"{"name":"x","vers":"2.0.0","yanked":true}"#, "\n",
+        );
+        assert_eq!(parse_index_latest(yanked_newest).unwrap().to_string(), "1.0.0");
+        assert_eq!(parse_index_latest(r#"{"name":"x","vers":"2.0.0-rc.1","yanked":false}"#), None);
+        assert_eq!(parse_index_latest(r#"{"name":"x","vers":"2.0.0","yanked":true}"#), None);
+        assert_eq!(parse_index_latest(""), None);
+        assert_eq!(parse_index_latest("garbage\ngarbage\n"), None);
+        assert_eq!(parse_index_latest(r#"{"name":"x","vers":"1.2.3"}"#).unwrap().to_string(), "1.2.3");
+    }
+
+    #[test]
+    fn cargo_source_id_label_and_command() {
+        assert_eq!(SourceKind::from_id("cargo"), Some(SourceKind::Cargo));
+        assert_eq!(SourceKind::from_id("CARGO"), Some(SourceKind::Cargo));
+        assert_eq!(SourceKind::Cargo.label(), "Cargo");
+        assert_eq!(update_command(SourceKind::Cargo, None), "cargo install-update -a");
+        // `combined_command` sorts the kinds; Flatpak precedes Cargo.
+        assert_eq!(combined_command(&[SourceKind::Cargo, SourceKind::Flatpak], None), "flatpak update && cargo install-update -a");
     }
 
     #[test]
