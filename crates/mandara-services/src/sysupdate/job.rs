@@ -542,6 +542,7 @@ pub fn start(
                 changed: &changed,
                 log_file,
                 stderr_tail: VecDeque::with_capacity(STDERR_LINES),
+                missing_bin: None,
             };
             let finished = w.run(&request, &*launcher, rx, started);
             if let Some(f) = w.log_file.as_mut() {
@@ -578,6 +579,9 @@ struct Worker<'a> {
     changed: &'a Arc<dyn Fn() + Send + Sync>,
     log_file: Option<std::io::BufWriter<std::fs::File>>,
     stderr_tail: VecDeque<String>,
+    /// The binary target the last failed user step's cargo output named as
+    /// missing, read from the whole captured tail (not just its last line).
+    missing_bin: Option<String>,
 }
 
 impl Worker<'_> {
@@ -771,6 +775,7 @@ impl Worker<'_> {
             }
         });
         let mut tail: VecDeque<String> = VecDeque::with_capacity(16);
+        self.missing_bin = None;
         let job = self.job;
         let changed = self.changed;
         let log_file = &mut self.log_file;
@@ -805,6 +810,7 @@ impl Worker<'_> {
             _ if cancel.requested() => Err(JobOutcome::Cancelled),
             Ok(code) => {
                 let lines: Vec<&str> = tail.iter().map(String::as_str).collect();
+                self.missing_bin = lines.iter().find_map(|l| missing_bin_target(l)).map(str::to_owned);
                 let kind = plan::classify_with(&[], &lines);
                 Err(JobOutcome::Failed(Failure {
                     kind,
@@ -838,37 +844,52 @@ impl Worker<'_> {
             if self.job.user_cancel.requested() {
                 return Err(JobOutcome::Cancelled);
             }
-            match crate::updates::cargo_installed(&target.name) {
-                Ok(true) => {}
-                Ok(false) => continue,
+            // Recheck the record now: keep only the binaries still
+            // installed, so an update never recreates one its owner removed.
+            let current = match crate::updates::cargo_installed_bins(&target.name) {
+                Ok(Some(current)) => current,
+                Ok(None) => continue,
                 Err(detail) => {
                     return Err(JobOutcome::Failed(Failure {
                         kind: FailureKind::Other,
                         detail,
                     }));
                 }
-            }
-            let step = plan::Step::owned(
-                StepKind::Cargo,
-                "cargo",
-                cargo_install_args(target, "--bin"),
-            );
-            let result = self.user_step(launcher, &step);
-            let missing_bin = matches!(&result, Err(JobOutcome::Failed(f)) if f.detail.contains("no bin target named"));
-            if missing_bin && !target.options.bins.is_empty() {
-                // Cargo records example names in `bins` too; only a missing
-                // binary target justifies trying the same name as an example.
-                if self.job.user_cancel.requested() {
-                    return Err(JobOutcome::Cancelled);
+            };
+            let mut target = target.clone();
+            if !target.options.bins.is_empty() {
+                target.options.bins.retain(|bin| current.contains(bin));
+                if target.options.bins.is_empty() {
+                    continue;
                 }
+            }
+            // Cargo records example names in `bins` too. Each name cargo
+            // reports as a missing binary is retried as an example, alone;
+            // the other names stay binaries.
+            let mut examples: Vec<String> = Vec::new();
+            loop {
                 let step = plan::Step::owned(
                     StepKind::Cargo,
                     "cargo",
-                    cargo_install_args(target, "--example"),
+                    cargo_install_args(&target, &examples),
                 );
-                self.user_step(launcher, &step)?;
-            } else {
-                result?;
+                let result = self.user_step(launcher, &step);
+                let retry = match (&result, self.missing_bin.take()) {
+                    (Err(JobOutcome::Failed(_)), Some(name))
+                        if target.options.bins.contains(&name) && !examples.contains(&name) =>
+                    {
+                        Some(name)
+                    }
+                    _ => None,
+                };
+                let Some(name) = retry else {
+                    result?;
+                    break;
+                };
+                if self.job.user_cancel.requested() {
+                    return Err(JobOutcome::Cancelled);
+                }
+                examples.push(name);
             }
         }
         Ok(())
@@ -1260,9 +1281,9 @@ pub fn cargo_line(line: &str, t: &mut Tracker) {
 }
 
 /// `cargo install` arguments for one target: always the registry that was
-/// checked, and the recorded build selections; `mode` selects the recorded
-/// names as binaries or as examples.
-fn cargo_install_args(target: &CargoTarget, mode: &str) -> Vec<String> {
+/// checked, and the recorded build selections; recorded names in
+/// `examples` are passed as `--example`, the rest as `--bin`.
+fn cargo_install_args(target: &CargoTarget, examples: &[String]) -> Vec<String> {
     let mut args = vec![
         "install".to_string(),
         target.name.clone(),
@@ -1288,10 +1309,18 @@ fn cargo_install_args(target: &CargoTarget, mode: &str) -> Vec<String> {
         args.push(profile.clone());
     }
     for name in &target.options.bins {
+        let mode = if examples.contains(name) { "--example" } else { "--bin" };
         args.push(mode.into());
         args.push(name.clone());
     }
     args
+}
+
+/// The target a cargo diagnostic names as a missing binary
+/// (``error: no bin target named `demo` ``), wherever it sits in the output.
+fn missing_bin_target(line: &str) -> Option<&str> {
+    let rest = &line[line.find("no bin target named `")? + "no bin target named `".len()..];
+    Some(&rest[..rest.find('`')?])
 }
 
 /// The identity of a completed cargo install: the crate in the last backtick

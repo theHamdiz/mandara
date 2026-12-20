@@ -6,9 +6,25 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Window mode in the screenshot tool now only offers the windows you can
-see, so hovering one window no longer lights up the whole screen, and the
-Russian translation reads more naturally.
+The Updates widget now also looks after the tools you installed with
+`cargo install`. Window mode in the screenshot tool only offers the
+windows you can see, so hovering one window no longer lights up the whole
+screen, and the Russian translation reads more naturally.
+
+### New
+
+- **Cargo packages are checked for updates.** The Updates widget reads
+  `cargo install`'s own record (`$CARGO_HOME/.crates2.json`) and compares
+  each crate with the newest stable version on the crates.io sparse index,
+  listing the outdated ones beside the other sources. Updating them runs as
+  its own password-free job — `cargo install-update -a` when that tool is
+  installed, otherwise `cargo install` per crate, keeping the features,
+  binaries and examples each was installed with — with the same progress
+  card, or in your terminal when the Updates setting says so (the terminal
+  path needs `cargo-install-update`). The panel's **Update all** includes
+  Cargo; `updates apply all` updates the system sources only, with Cargo as
+  its own command. A **Cargo packages** toggle under Studio → Plugins →
+  Updates turns the check on or off.
 
 ### Fixed
 
