@@ -834,6 +834,9 @@ impl Worker<'_> {
             if self.job.user_cancel.requested() {
                 return Err(JobOutcome::Cancelled);
             }
+            if !crate::updates::cargo_installed(&target.name) {
+                continue;
+            }
             let step = plan::Step::owned(StepKind::Cargo, "cargo", cargo_install_args(target, "--bin"));
             let result = self.user_step(launcher, &step);
             if result.is_err() && !target.options.bins.is_empty() {

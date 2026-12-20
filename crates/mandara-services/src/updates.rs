@@ -840,6 +840,18 @@ fn cargo_check() -> Result<CargoCheck, String> {
     Ok(CargoCheck { packages: outdated, partial: failed > 0 })
 }
 
+/// Whether a crate is still recorded as installed: a cached report or a
+/// long-running check must not recreate a tool its owner removed.
+pub fn cargo_installed(name: &str) -> bool {
+    let Some(path) = crates2_path() else {
+        return false;
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    parse_crates2(&text).is_ok_and(|installed| installed.iter().any(|item| item.name == name))
+}
+
 /// A target of a cargo update: the crate name and its recorded options.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CargoTarget {

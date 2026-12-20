@@ -1517,7 +1517,9 @@ pub fn register(r: &mut PluginRegistry) {
             let what = a.get(0).unwrap_or("all").to_string();
             if what == "cargo" {
                 // The lookup reads files and waits on crates.io: keep it off
-                // the foreground context, then start the job back on it.
+                // the foreground context, but hold the single job slot from
+                // here so nothing else starts while it runs.
+                system::reserve()?;
                 let (tx, rx) = async_channel::bounded(1);
                 cx.spawn(async move |cx| {
                     let reply = match cx.background_executor().spawn(async { updates::cargo_outdated() }).await {
@@ -1525,7 +1527,7 @@ pub fn register(r: &mut PluginRegistry) {
                             let packages: Vec<CargoTarget> = packages.iter().map(CargoTarget::from_package).collect();
                             cx.update(|cx| {
                                 let request = Request::Cargo { packages };
-                                system::start(request.clone(), cx)?;
+                                system::start_reserved(request.clone(), cx)?;
                                 if let Some(m) = alive() {
                                     notify(&m, cx);
                                 }
@@ -1534,6 +1536,7 @@ pub fn register(r: &mut PluginRegistry) {
                         }
                         Err(e) => Err(e),
                     };
+                    system::cancel_reservation();
                     let _ = tx.send_blocking(reply);
                 }).detach();
                 return Ok(Output::Pending(rx));
