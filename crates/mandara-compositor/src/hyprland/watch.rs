@@ -44,7 +44,9 @@ impl Dirty {
         let Some((event, data)) = parse_event(line) else { return };
         match event {
             "workspace" | "workspacev2" | "createworkspace" | "createworkspacev2" | "destroyworkspace" | "destroyworkspacev2" | "focusedmon" | "focusedmonv2" => self.navigation = true,
-            "openwindow" | "closewindow" | "movewindow" | "movewindowv2" | "fullscreen" => {
+            // Showing or hiding a special workspace changes which of its
+            // windows are shown (`special_shown`), worked out per client.
+            "openwindow" | "closewindow" | "movewindow" | "movewindowv2" | "fullscreen" | "activespecial" | "activespecialv2" => {
                 self.navigation = true;
                 self.clients = true;
             }
@@ -232,6 +234,9 @@ mod tests {
         assert_eq!(dirty(&["submap>>resize", "configreloaded>>", "not an event", "windowtitlev2>>nothex,title", "activelayout>>keyboard,", "urgent>>7"]), nothing);
         let fullscreen = dirty(&["fullscreen>>1"]);
         assert!(fullscreen.clients && fullscreen.navigation);
+        for special in ["activespecial>>special:discord,eDP-1", "activespecialv2>>-98,special:discord,eDP-1", "activespecial>>,eDP-1"] {
+            assert_eq!(dirty(&[special]), Dirty { navigation: true, clients: true, ..Dirty::default() }, "{special}");
+        }
     }
 
     #[test]
