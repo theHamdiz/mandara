@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### Fixed
+
+- **Mandara Login no longer looks out of date on packaged and image-based
+  systems.** When your distribution's package (or your system image) puts
+  Mandara somewhere only root can change, the login screen now runs that
+  copy directly. Studio and the shell stop saying the login screen runs an
+  older copy of Mandara, and **Update login screen** works on systems
+  where `/usr/local` is read-only. Login screens that already use their
+  own copy keep it.
+
 ## 0.61.1 — 2026-12-20
 
 Forgetting a paired phone no longer closes the shell.

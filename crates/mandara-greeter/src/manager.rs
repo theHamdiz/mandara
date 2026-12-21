@@ -242,9 +242,10 @@ impl LoginManager {
         self.id == MANDARA
     }
 
-    /// The greetd command this greeter runs with (`kiosk` is Mandara's).
-    pub fn greetd_command(&self, kiosk: Kiosk) -> String {
-        if self.is_mandara() { kiosk.command() } else { self.command.to_string() }
+    /// The greetd command this greeter runs with (`kiosk` and `greeter`,
+    /// the binary greetd runs, are Mandara's).
+    pub fn greetd_command(&self, kiosk: Kiosk, greeter: &Path) -> String {
+        if self.is_mandara() { kiosk.command(greeter) } else { self.command.to_string() }
     }
 }
 
@@ -469,8 +470,7 @@ pub fn missing_for(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Famil
             if !m.is_mandara() && !m.binaries.iter().any(|b| root.has_binary(b)) {
                 out.push(miss(m.binaries.first().copied().unwrap_or(m.id), m.packages.for_family(family)));
             }
-            let command = m.greetd_command(kiosk);
-            let wrapper = command.split_whitespace().next().unwrap_or_default();
+            let wrapper = m.command.split_whitespace().next().unwrap_or_default();
             let kiosk_prog = if m.is_mandara() { kiosk.program() } else { wrapper };
             if (m.is_mandara() || wrapper == CAGE) && !root.has_binary(kiosk_prog) {
                 out.push(miss(kiosk_prog, &login_package(family, kiosk_prog)));
@@ -797,6 +797,9 @@ pub struct SwitchPlan {
     pub target: &'static LoginManager,
     pub kiosk: Kiosk,
     pub exe: PathBuf,
+    /// The binary greetd runs as Mandara Login
+    /// ([`crate::install::greeter_exe`]).
+    pub greeter: PathBuf,
     pub detection: Detection,
     pub greeter_user: String,
     pub writes: Vec<FileWrite>,
@@ -845,11 +848,12 @@ impl SwitchPlan {
         };
         let current = detection.display_manager.clone();
         let greeter_user = detection.greetd.user.clone().unwrap_or_else(|| DEFAULT_GREETER_USER.into());
+        let greeter = crate::install::greeter_exe(root, &exe);
         let new_unit;
         let already_active;
         match target.kind {
             Kind::GreetdGreeter => {
-                let command = target.greetd_command(kiosk);
+                let command = target.greetd_command(kiosk, &greeter);
                 let same_command = detection.greetd.command.as_deref() == Some(command.as_str());
                 // Another greeter keeps its own flags when it's already the one running.
                 let same_greeter = !target.is_mandara() && detection.active == Some(target.id);
@@ -866,7 +870,7 @@ impl SwitchPlan {
                     }
                     writes.push(FileWrite { path: GREETD_CONFIG.into(), contents, previous });
                     if target.is_mandara()
-                        && let Some((path, contents)) = kiosk.config_file()
+                        && let Some((path, contents)) = kiosk.config_file(&greeter)
                     {
                         writes.push(FileWrite { path: path.into(), contents, previous: root.read(path) });
                     }
@@ -901,19 +905,21 @@ impl SwitchPlan {
         {
             warnings.push(format!("display-manager.service points to `{dm}`, which isn't a login manager Mandara knows; check before applying."));
         }
-        let exe_path = exe.clone();
         // Kept in step even when the login screen is already active: an
         // update brings an older Mandara Login up to date.
-        let console = crate::console_unit::plan(root, target.is_mandara());
+        let console = crate::console_unit::plan(root, target.is_mandara().then_some(greeter.as_path()));
+        // An upgrade refreshes an outdated installed copy even when
+        // Mandara Login is already the login screen; a package's own
+        // binary has no copy to refresh.
+        let stale_copy = greeter == Path::new(INSTALLED_EXE) && !same_contents(&exe, &root.path(INSTALLED_EXE));
         Ok(SwitchPlan {
             target,
             kiosk,
             exe,
+            greeter,
             detection,
             greeter_user,
-            // An upgrade refreshes an outdated installed copy even when
-            // Mandara Login is already the login screen.
-            install_mandara: target.is_mandara() && (!already_active || !same_contents(&exe_path, &root.path(INSTALLED_EXE))),
+            install_mandara: target.is_mandara() && (!already_active || stale_copy),
             writes,
             new_unit,
             commands: if already_active { Vec::new() } else { commands },
@@ -963,8 +969,10 @@ impl SwitchPlan {
             if self.install_mandara || !self.writes.is_empty() || self.console.is_some() {
                 let _ = writeln!(s, "\n  Files (each one backed up first to {BACKUP_DIR}/<timestamp>/):");
             }
-            if self.install_mandara {
+            if self.install_mandara && self.greeter == Path::new(INSTALLED_EXE) {
                 let _ = writeln!(s, "    install  {INSTALLED_EXE} (copy of {}), media folders, state dir", self.exe.display());
+            } else if self.install_mandara {
+                let _ = writeln!(s, "    install  media folders, state dir (greetd runs {} itself)", self.greeter.display());
             }
             if let Some(c) = &self.console {
                 let _ = writeln!(s, "    {:<8} {} (greetd's console)", c.verb(), crate::console_unit::DROPIN);
@@ -976,7 +984,7 @@ impl SwitchPlan {
                     if let Some(old) = w.previous.as_deref().and_then(|p| toml::from_str::<toml::Table>(p).ok()).and_then(|t| Some(t.get("default_session")?.get("command")?.as_str()?.to_string())) {
                         let _ = writeln!(s, "        - command = {}", toml_string(&old));
                     }
-                    let new = self.target.greetd_command(self.kiosk);
+                    let new = self.target.greetd_command(self.kiosk, &self.greeter);
                     let _ = writeln!(s, "        + command = {}", toml_string(&new));
                     if w.previous.is_some() {
                         let _ = writeln!(s, "        (every other line is kept; user = {:?})", self.greeter_user);
@@ -1047,7 +1055,7 @@ impl SwitchPlan {
             return Err(format!("{path} changed while this was being prepared (another login screen change?): nothing was changed, try again"));
         }
         if self.already_active {
-            let mut log = if self.install_mandara { install_runtime(root.base(), &self.exe, &self.greeter_user)? } else { Vec::new() };
+            let mut log = if self.install_mandara { install_runtime(root.base(), &self.exe, &self.greeter, &self.greeter_user)? } else { Vec::new() };
             if let Some(c) = &self.console {
                 log.push(crate::console_unit::apply(root, c)?);
             }
@@ -1088,7 +1096,7 @@ impl SwitchPlan {
         let mut done = 0;
         let result = (|| -> Result<(), String> {
             if self.install_mandara {
-                log.extend(install_runtime(root.base(), &self.exe, &self.greeter_user)?);
+                log.extend(install_runtime(root.base(), &self.exe, &self.greeter, &self.greeter_user)?);
             }
             for w in &self.writes {
                 let p = root.path(&w.path);
@@ -1621,7 +1629,7 @@ impl RestorePlan {
             // Back to another login screen: the drop-in (perhaps written by
             // a later update, so not in this backup) goes too.
             let mandara = GreetdConfig::read(root).command.as_deref().and_then(greeter_in_command) == Some(MANDARA);
-            if !mandara && let Some(change) = crate::console_unit::plan(root, false) {
+            if !mandara && let Some(change) = crate::console_unit::plan(root, None) {
                 match crate::console_unit::apply(root, &change) {
                     Ok(line) => {
                         log.push(line);

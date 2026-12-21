@@ -23,6 +23,9 @@ pub const GREETD_CONFIG: &str = "/usr/local/etc/greetd/config.toml";
 const FRESH_VT: i64 = if cfg!(target_os = "freebsd") { 8 } else { 1 };
 pub const BACKUP_SUFFIX: &str = "mandara-backup";
 pub const INSTALLED_EXE: &str = "/usr/local/lib/mandara/mandara-greeter";
+/// The Nix store: its paths change with every update and are collected
+/// once nothing refers to them, so greetd never runs one directly.
+const NIX_STORE: &str = "/nix/store/";
 pub const STATE_DIR: &str = "/var/lib/mandara-greeter";
 /// Name of the file recording the display manager `greeter install`
 /// replaced. It lives in [`BACKUP_DIR`] (only root writes there): the state
@@ -75,8 +78,7 @@ impl Kiosk {
     /// like `XDG_CONFIG_HOME=/etc/niri` is never mistaken for Niri itself.
     pub fn in_command(command: &str) -> Option<Kiosk> {
         let command = command.trim();
-        let handoff = format!("{INSTALLED_EXE} greeter handoff -- ");
-        let inner = command.strip_prefix(&handoff).unwrap_or(command);
+        let inner = command.split_once(HANDOFF).map_or(command, |(_, inner)| inner);
         let mut words = inner.split_whitespace().peekable();
         while let Some(word) = words.peek().copied() {
             if word == "env" {
@@ -99,51 +101,70 @@ impl Kiosk {
     }
 
     /// The compositor config file this kiosk needs (cage needs none).
-    pub fn config_file(self) -> Option<(&'static str, String)> {
+    pub fn config_file(self, exe: &Path) -> Option<(&'static str, String)> {
         match self {
             Kiosk::Cage => None,
             Kiosk::Niri => Some((
                 NIRI_GREETER_KDL,
                 format!(
-                    "// Niri as the login screen's compositor ({MARKER}).\nhotkey-overlay {{ skip-at-startup; }}\nprefer-no-csd\nanimations {{ off; }}\nspawn-at-startup \"sh\" \"-c\" \"{INSTALLED_EXE} greeter; niri msg action quit --skip-confirmation\"\nwindow-rule {{ open-fullscreen true; }}\n"
+                    "// Niri as the login screen's compositor ({MARKER}).\nhotkey-overlay {{ skip-at-startup; }}\nprefer-no-csd\nanimations {{ off; }}\nspawn-at-startup \"sh\" \"-c\" \"{} greeter; niri msg action quit --skip-confirmation\"\nwindow-rule {{ open-fullscreen true; }}\n",
+                    exe.display()
                 ),
             )),
-            Kiosk::Hyprland => Some(hyprland_greeter_config(hyprland_lua())),
+            Kiosk::Hyprland => Some(hyprland_greeter_config(hyprland_lua(), exe)),
         }
     }
 
     /// The compositor command run under the handoff wrapper.
-    fn inner_command(self) -> String {
+    fn inner_command(self, exe: &Path) -> String {
         match self {
             // One output (`-m last`): cage stretches its window across every
             // monitor otherwise.
-            Kiosk::Cage => format!("cage -s -m last -- {INSTALLED_EXE} greeter"),
+            Kiosk::Cage => format!("cage -s -m last -- {} greeter", exe.display()),
             Kiosk::Niri => "niri -c /etc/mandara/greeter-niri.kdl".to_string(),
-            Kiosk::Hyprland => format!("Hyprland --config {}", hyprland_greeter_config(hyprland_lua()).0),
+            Kiosk::Hyprland => format!("Hyprland --config {}", hyprland_greeter_config(hyprland_lua(), exe).0),
         }
     }
 
     /// Whether greetd runs an older command of this kiosk that an update
     /// replaces: cage without `-m last` stretched the login screen across
     /// every monitor, and a command without the handoff prefix flashes the
-    /// VT while the login compositor starts.
-    pub fn outdated_command(self, command: &str) -> bool {
-        let command = command.trim();
-        let handoff = format!("{INSTALLED_EXE} greeter handoff -- ");
-        if !command.starts_with(&handoff) {
-            return true;
-        }
-        let inner = command.strip_prefix(&handoff).unwrap_or(command);
-        inner != self.inner_command()
+    /// VT while the login compositor starts. A command running another
+    /// binary than `exe` ([`greeter_exe`]) is outdated too.
+    pub fn outdated_command(self, exe: &Path, command: &str) -> bool {
+        command.trim() != self.command(exe)
     }
 
     /// greetd's `default_session.command`.
     ///
     /// The handoff prefix keeps the VT dark from the moment greetd starts
     /// the greeter compositor, not only after a user session is chosen.
-    pub fn command(self) -> String {
-        format!("{INSTALLED_EXE} greeter handoff -- {}", self.inner_command())
+    pub fn command(self, exe: &Path) -> String {
+        format!("{}{HANDOFF}{}", exe.display(), self.inner_command(exe))
     }
+}
+
+/// What follows the binary in greetd's command before the compositor.
+const HANDOFF: &str = " greeter handoff -- ";
+
+/// The binary greetd runs as Mandara Login for the running build `exe`.
+///
+/// A login screen already using the root-owned copy ([`INSTALLED_EXE`])
+/// keeps it, refreshed on updates. Otherwise a package's (or a system
+/// image's) own binary runs directly when only root can change it: its
+/// updates keep the login screen current with nothing to copy, and image
+/// systems whose `/usr` is read-only (`/usr/local` with it) have nowhere to
+/// put a copy. Anything else (a home-folder install, the Nix store, a path
+/// with blanks the command can't quote, Mandara's own admin copies) gets
+/// the copy.
+pub fn greeter_exe(root: &crate::manager::SysRoot, exe: &Path) -> PathBuf {
+    greeter_exe_with(root.path(INSTALLED_EXE).is_file(), exe, &mandara_config::admin::trusted_root_file)
+}
+
+fn greeter_exe_with(copy_installed: bool, exe: &Path, trusted: &dyn Fn(&Path) -> bool) -> PathBuf {
+    let own_copy = Path::new(INSTALLED_EXE).parent().is_some_and(|dir| exe.starts_with(dir));
+    let plain = exe.to_str().is_some_and(|p| !p.contains(char::is_whitespace) && !p.starts_with(NIX_STORE));
+    if !copy_installed && exe.is_absolute() && plain && !own_copy && trusted(exe) { exe.to_path_buf() } else { PathBuf::from(INSTALLED_EXE) }
 }
 
 /// The Hyprland greeter configs: hyprlang (≤ 0.56) and Lua (0.57+, where
@@ -158,20 +179,21 @@ fn hyprland_lua() -> bool {
 }
 
 /// Path and text of Hyprland's greeter config in the dialect it reads.
-pub fn hyprland_greeter_config(lua: bool) -> (&'static str, String) {
+pub fn hyprland_greeter_config(lua: bool, exe: &Path) -> (&'static str, String) {
+    let exe = exe.display();
     if lua {
         let marker = MARKER.trim_start_matches('#').trim();
         (
             HYPRLAND_GREETER_LUA,
             format!(
-                "-- Hyprland as the login screen's compositor ({marker}).\nhl.config({{ misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, disable_watchdog_warning = true }}, animations = {{ enabled = false }} }})\nhl.window_rule({{ match = {{ class = \"^(org\\\\.mandara\\\\.greeter)$\" }}, fullscreen = true }})\nhl.on(\"hyprland.start\", function() hl.exec_cmd(\"{INSTALLED_EXE} greeter; hyprctl dispatch 'hl.dsp.exit()'\") end)\n"
+                "-- Hyprland as the login screen's compositor ({marker}).\nhl.config({{ misc = {{ disable_hyprland_logo = true, disable_splash_rendering = true, disable_watchdog_warning = true }}, animations = {{ enabled = false }} }})\nhl.window_rule({{ match = {{ class = \"^(org\\\\.mandara\\\\.greeter)$\" }}, fullscreen = true }})\nhl.on(\"hyprland.start\", function() hl.exec_cmd(\"{exe} greeter; hyprctl dispatch 'hl.dsp.exit()'\") end)\n"
             ),
         )
     } else {
         (
             HYPRLAND_GREETER_CONF,
             format!(
-                "# Hyprland as the login screen's compositor ({MARKER}).\nmisc {{\n  disable_hyprland_logo = true\n  disable_splash_rendering = true\n  disable_watchdog_warning = true\n}}\nanimations {{\n  enabled = false\n}}\nwindowrule = match:class ^(org\\.mandara\\.greeter)$, fullscreen on\nexec-once = {INSTALLED_EXE} greeter; hyprctl dispatch exit\n"
+                "# Hyprland as the login screen's compositor ({MARKER}).\nmisc {{\n  disable_hyprland_logo = true\n  disable_splash_rendering = true\n  disable_watchdog_warning = true\n}}\nanimations {{\n  enabled = false\n}}\nwindowrule = match:class ^(org\\.mandara\\.greeter)$, fullscreen on\nexec-once = {exe} greeter; hyprctl dispatch exit\n"
             ),
         )
     }
@@ -237,6 +259,8 @@ pub(crate) fn is_root() -> bool {
 pub struct InstallPlan {
     pub kiosk: Kiosk,
     pub exe: PathBuf,
+    /// The binary greetd runs ([`greeter_exe`]).
+    pub greeter: PathBuf,
     pub greeter_user: String,
     pub existing: Option<String>,
     pub new_config: String,
@@ -254,8 +278,9 @@ impl InstallPlan {
         let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("mandara"));
         let existing = std::fs::read_to_string(GREETD_CONFIG).ok();
         let user = greeter_user(existing.as_deref());
-        let new_config = render_greetd_config(existing.as_deref(), &kiosk.command(), &user);
         let root = crate::manager::SysRoot::system();
+        let greeter = greeter_exe(&root, &exe);
+        let new_config = render_greetd_config(existing.as_deref(), &kiosk.command(&greeter), &user);
         let current_dm = if root.freebsd() { crate::manager::display_manager(&root) } else { current_display_manager(Path::new("/etc/systemd/system/display-manager.service")) };
         let mut commands = Vec::new();
         let mut undo = Vec::new();
@@ -284,20 +309,24 @@ impl InstallPlan {
         {
             warnings.push(format!("display-manager.service points to `{dm}`, which isn't a display manager this installer knows; check before applying."));
         }
-        let console = crate::console_unit::plan(&root, true);
-        InstallPlan { kiosk, exe, greeter_user: user, existing, new_config, current_dm, commands, undo, console, warnings }
+        let console = crate::console_unit::plan(&root, Some(&greeter));
+        InstallPlan { kiosk, exe, greeter, greeter_user: user, existing, new_config, current_dm, commands, undo, console, warnings }
     }
 
     pub fn describe(&self) -> String {
         let mut s = String::new();
         let _ = writeln!(s, "Mandara Login — install plan\n");
-        let _ = writeln!(s, "  1. Copy {} → {INSTALLED_EXE}", self.exe.display());
+        if self.greeter == Path::new(INSTALLED_EXE) {
+            let _ = writeln!(s, "  1. Copy {} → {INSTALLED_EXE}", self.exe.display());
+        } else {
+            let _ = writeln!(s, "  1. Run {} as the login screen (root-owned: nothing to copy)", self.greeter.display());
+        }
         let _ = writeln!(s, "  2. Create {} and {} (drop .webm/.mkv/.ivf clips and images there)", crate::config::SYSTEM_VIDEOS, crate::config::SYSTEM_IMAGES);
         let _ = writeln!(s, "  3. Create {STATE_DIR} owned by `{}` (remembers the last user / session)", self.greeter_user);
         let _ = writeln!(s, "  4. Create {} (sticky, like /tmp): sessions share each person's wallpaper there", mandara_config::paths::LOGIN_WALLPAPER_DIR);
         let _ = writeln!(s, "  5. Write {} if missing (theme, language, video settings)", crate::config::SYSTEM_CONFIG);
         let mut n = 6;
-        if let Some((path, _)) = self.kiosk.config_file() {
+        if let Some((path, _)) = self.kiosk.config_file(&self.greeter) {
             let _ = writeln!(s, "  {n}. Write {path} ({} as the greeter's compositor)", self.kiosk.program());
             n += 1;
         }
@@ -353,7 +382,7 @@ impl InstallPlan {
     /// undoes the service commands that already ran, so a failed switch
     /// never leaves the old display manager disabled and greetd not enabled.
     pub(crate) fn perform(&self, root: &Path, apply: bool, runner: &mut dyn Runner) -> Result<(), String> {
-        for line in install_runtime(root, &self.exe, &self.greeter_user)? {
+        for line in install_runtime(root, &self.exe, &self.greeter, &self.greeter_user)? {
             println!("✓ {line}");
         }
         if let Some(dm) = self.current_dm.as_deref().filter(|d| *d != "greetd") {
@@ -382,7 +411,7 @@ impl InstallPlan {
     /// The writes and service commands of [`Self::perform`], recording what
     /// each one changed so a failure can undo it.
     fn switch(&self, root: &Path, apply: bool, runner: &mut dyn Runner, written: &mut Vec<Written>, done: &mut usize) -> Result<(), String> {
-        if let Some((path, text)) = self.kiosk.config_file() {
+        if let Some((path, text)) = self.kiosk.config_file(&self.greeter) {
             write_tracked(&under(root, path), &text, written)?;
             println!("✓ wrote {path}");
         }
@@ -536,21 +565,25 @@ pub fn refresh_installed_exe(root: &Path, exe: &Path) -> Result<bool, String> {
 }
 
 /// Puts Mandara Login's runtime in place under `root`: the binary at
-/// [`INSTALLED_EXE`], the media folders, the state dir (owned by the
-/// greeter user) and a default system config if there is none. Returns one
-/// line per step done. Never touches greetd's config or any service.
-pub fn install_runtime(root: &Path, exe: &Path, greeter_user: &str) -> Result<Vec<String>, String> {
+/// [`INSTALLED_EXE`] (unless greetd runs `greeter`, a root-owned package
+/// binary, directly: [`greeter_exe`]), the media folders, the state dir
+/// (owned by the greeter user) and a default system config if there is
+/// none. Returns one line per step done. Never touches greetd's config or
+/// any service.
+pub fn install_runtime(root: &Path, exe: &Path, greeter: &Path, greeter_user: &str) -> Result<Vec<String>, String> {
     use std::os::unix::fs::PermissionsExt as _;
     let err = |what: &Path, e: std::io::Error| format!("{}: {e}", what.display());
     let mut done = Vec::new();
     // 1. Binary.
-    let dst = under(root, INSTALLED_EXE);
-    let parent = dst.parent().unwrap_or(root).to_path_buf();
-    std::fs::create_dir_all(&parent).map_err(|e| err(&parent, e))?;
-    if std::fs::canonicalize(exe).ok() != std::fs::canonicalize(&dst).ok() {
-        put_exe(exe, &dst)?;
+    if greeter == Path::new(INSTALLED_EXE) {
+        let dst = under(root, INSTALLED_EXE);
+        let parent = dst.parent().unwrap_or(root).to_path_buf();
+        std::fs::create_dir_all(&parent).map_err(|e| err(&parent, e))?;
+        if std::fs::canonicalize(exe).ok() != std::fs::canonicalize(&dst).ok() {
+            put_exe(exe, &dst)?;
+        }
+        done.push(format!("installed {INSTALLED_EXE}"));
     }
-    done.push(format!("installed {INSTALLED_EXE}"));
     // 2. Media folders: in /usr/local/share where /usr is a read-only
     // image (Fedora Atomic, openSUSE Aeon); the login screen looks there too.
     let mut media_parent = "/usr/share/mandara/login";
@@ -700,7 +733,7 @@ impl UninstallPlan {
                 undo.push(undo_command(&root, verb, unit));
             }
         }
-        let console = crate::console_unit::plan(&SysRoot::system(), false);
+        let console = crate::console_unit::plan(&SysRoot::system(), None);
         UninstallPlan { backup, ours, previous_dm, commands, undo, console }
     }
 
@@ -815,14 +848,50 @@ mod tests {
 
     use super::*;
 
+    /// The root-owned copy greetd runs.
+    fn copy() -> &'static Path {
+        Path::new(INSTALLED_EXE)
+    }
+
+    /// A package's root-owned binary runs as the login screen itself, so
+    /// systems whose `/usr` (and `/usr/local`) is read-only need no copy;
+    /// anything a user account could change, the Nix store, a path the
+    /// command can't hold and Mandara's own copies still get the copy, and
+    /// a login screen already on the copy keeps it.
+    #[test]
+    fn a_root_owned_package_binary_runs_the_login_screen_itself() {
+        let packaged = Path::new("/usr/bin/mandara");
+        let trusted = |_: &Path| true;
+        assert_eq!(greeter_exe_with(false, packaged, &trusted), packaged);
+        assert_eq!(greeter_exe_with(true, packaged, &trusted), copy(), "an existing copy stays");
+        assert_eq!(greeter_exe_with(false, packaged, &|_: &Path| false), copy(), "not root-owned");
+        for exe in ["/nix/store/abc-mandara/bin/mandara", "/opt/my apps/mandara", "mandara", "/usr/local/lib/mandara/mandara-admin", INSTALLED_EXE] {
+            assert_eq!(greeter_exe_with(false, Path::new(exe), &trusted), copy(), "{exe}");
+        }
+        // Everything greetd runs names that binary, and nothing else is stale.
+        for kiosk in [Kiosk::Cage, Kiosk::Niri, Kiosk::Hyprland] {
+            let command = kiosk.command(packaged);
+            assert!(command.starts_with("/usr/bin/mandara greeter handoff -- "), "{command}");
+            assert!(!kiosk.outdated_command(packaged, &command), "{command}");
+            assert!(kiosk.outdated_command(copy(), &command), "{command} after a switch to the copy");
+            assert!(kiosk.outdated_command(packaged, &kiosk.command(copy())), "{command} from the copy");
+            assert_eq!(Kiosk::in_command(&command), Some(kiosk));
+            if let Some((_, text)) = kiosk.config_file(packaged) {
+                assert!(text.contains("/usr/bin/mandara greeter;") && !text.contains(INSTALLED_EXE), "{text}");
+            }
+        }
+        let dropin = crate::console_unit::contents(packaged);
+        assert!(dropin.ends_with("\nExecStartPre=-/usr/bin/mandara greeter prepare-console\n"));
+    }
+
     #[test]
     fn rewrites_greetd_config_keeping_other_tables() {
         let existing = "[terminal]\nvt = 2\n\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"greeter\"\n\n[initial_session]\ncommand = \"sway\"\nuser = \"me\"\n";
-        let out = render_greetd_config(Some(existing), &Kiosk::Cage.command(), &greeter_user(Some(existing)));
+        let out = render_greetd_config(Some(existing), &Kiosk::Cage.command(copy()), &greeter_user(Some(existing)));
         assert!(out.starts_with(MARKER));
         let t: toml::Table = toml::from_str(&out).unwrap();
         assert_eq!(t["terminal"]["vt"].as_integer(), Some(2));
-        assert_eq!(t["default_session"]["command"].as_str(), Some(Kiosk::Cage.command().as_str()));
+        assert_eq!(t["default_session"]["command"].as_str(), Some(Kiosk::Cage.command(copy()).as_str()));
         assert_eq!(t["default_session"]["user"].as_str(), Some("greeter"));
         assert_eq!(t["initial_session"]["command"].as_str(), Some("sway"));
     }
@@ -834,13 +903,13 @@ mod tests {
     fn every_login_compositor_starts_through_the_handoff() {
         let handoff = format!("{INSTALLED_EXE} greeter handoff -- ");
         for kiosk in [Kiosk::Cage, Kiosk::Niri, Kiosk::Hyprland] {
-            let command = kiosk.command();
+            let command = kiosk.command(copy());
             assert!(command.starts_with(&handoff), "{command}");
-            assert!(!kiosk.outdated_command(&command), "{command}");
-            assert!(kiosk.outdated_command(command.strip_prefix(&handoff).unwrap()), "{command} without the handoff");
+            assert!(!kiosk.outdated_command(copy(), &command), "{command}");
+            assert!(kiosk.outdated_command(copy(), command.strip_prefix(&handoff).unwrap()), "{command} without the handoff");
             assert_eq!(Kiosk::in_command(&command), Some(kiosk));
         }
-        assert!(Kiosk::Cage.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")), "the October command");
+        assert!(Kiosk::Cage.outdated_command(copy(), &format!("cage -s -- {INSTALLED_EXE} greeter")), "the October command");
     }
 
     #[test]
@@ -870,7 +939,7 @@ mod tests {
         assert_eq!(Kiosk::parse("Cage"), Some(Kiosk::Cage));
         assert_eq!(Kiosk::parse("hyprland"), Some(Kiosk::Hyprland));
         assert_eq!(Kiosk::parse("weston"), None);
-        assert_eq!(Kiosk::in_command(&Kiosk::Niri.command()), Some(Kiosk::Niri));
+        assert_eq!(Kiosk::in_command(&Kiosk::Niri.command(copy())), Some(Kiosk::Niri));
         assert_eq!(Kiosk::in_command("cage -s -- mandara greeter"), Some(Kiosk::Cage));
         assert_eq!(Kiosk::in_command("Hyprland --config /etc/x.lua"), Some(Kiosk::Hyprland));
         assert_eq!(Kiosk::in_command("some-other-greeter"), None);
@@ -880,22 +949,22 @@ mod tests {
             Kiosk::in_command("env XDG_CONFIG_HOME=/etc/niri cage -s -m last -- /usr/local/lib/mandara/mandara-greeter greeter"),
             Some(Kiosk::Cage)
         );
-        assert!(Kiosk::Cage.config_file().is_none());
+        assert!(Kiosk::Cage.config_file(copy()).is_none());
         // The login screen shows on one monitor, and an update moves older
         // installs (stretched across every monitor) onto that command.
-        assert!(Kiosk::Cage.command().contains(" -m last "));
-        assert!(Kiosk::Cage.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")));
-        assert!(!Kiosk::Cage.outdated_command(&Kiosk::Cage.command()));
+        assert!(Kiosk::Cage.command(copy()).contains(" -m last "));
+        assert!(Kiosk::Cage.outdated_command(copy(), &format!("cage -s -- {INSTALLED_EXE} greeter")));
+        assert!(!Kiosk::Cage.outdated_command(copy(), &Kiosk::Cage.command(copy())));
         // A Niri install with a cage command is stale whatever the kiosk.
-        assert!(Kiosk::Niri.outdated_command(&format!("cage -s -- {INSTALLED_EXE} greeter")));
+        assert!(Kiosk::Niri.outdated_command(copy(), &format!("cage -s -- {INSTALLED_EXE} greeter")));
         // The same kiosk without the handoff prefix is stale too.
-        assert!(Kiosk::Niri.outdated_command("niri -c /etc/mandara/greeter-niri.kdl"));
-        assert!(Kiosk::Niri.config_file().unwrap().1.contains("spawn-at-startup"));
-        assert!(Kiosk::Hyprland.command().contains("--config /etc/mandara/greeter-hyprland."));
+        assert!(Kiosk::Niri.outdated_command(copy(), "niri -c /etc/mandara/greeter-niri.kdl"));
+        assert!(Kiosk::Niri.config_file(copy()).unwrap().1.contains("spawn-at-startup"));
+        assert!(Kiosk::Hyprland.command(copy()).contains("--config /etc/mandara/greeter-hyprland."));
         // hyprlang (≤ 0.56): current rule syntax (`windowrulev2` is an error).
         // `disable_watchdog_warning` keeps the greeter from showing Hyprland's
         // "started without start-hyprland" toast (greetd starts Hyprland directly).
-        let (path, conf) = hyprland_greeter_config(false);
+        let (path, conf) = hyprland_greeter_config(false, copy());
         assert!(
             path.ends_with(".conf")
                 && conf.contains("windowrule = match:class ^(org\\.mandara\\.greeter)$, fullscreen on")
@@ -903,7 +972,7 @@ mod tests {
                 && !conf.contains("windowrulev2")
         );
         // Lua (0.57+): a Lua dispatch to quit.
-        let (path, lua) = hyprland_greeter_config(true);
+        let (path, lua) = hyprland_greeter_config(true, copy());
         assert!(
             path.ends_with(".lua")
                 && lua.starts_with("-- ")
@@ -922,7 +991,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         // Only the dialect the installed Hyprland parses: 0.57+ rejects hyprlang.
-        let (name, text) = hyprland_greeter_config(hyprland_lua());
+        let (name, text) = hyprland_greeter_config(hyprland_lua(), copy());
         let file = dir.path().join(Path::new(name).file_name().unwrap());
         std::fs::write(&file, &text).unwrap();
         let out = std::process::Command::new("Hyprland")
@@ -948,7 +1017,7 @@ mod tests {
         }
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("greeter.kdl");
-        std::fs::write(&file, Kiosk::Niri.config_file().unwrap().1).unwrap();
+        std::fs::write(&file, Kiosk::Niri.config_file(copy()).unwrap().1).unwrap();
         let out = std::process::Command::new("niri").arg("validate").arg("-c").arg(&file).output().unwrap();
         assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }
@@ -972,18 +1041,19 @@ mod tests {
         std::fs::write(&exe, "binary").unwrap();
         let kiosk = Kiosk::Niri;
         let user = greeter_user(existing);
-        let new_config = render_greetd_config(existing, &kiosk.command(), &user);
+        let new_config = render_greetd_config(existing, &kiosk.command(copy()), &user);
         let cmd = |verb: &str, unit: &str| vec!["systemctl".to_string(), verb.to_string(), unit.to_string()];
         InstallPlan {
             kiosk,
             exe,
+            greeter: copy().to_path_buf(),
             greeter_user: user,
             existing: existing.map(str::to_string),
             new_config,
             current_dm: Some("sddm".into()),
             commands: vec![cmd("disable", "sddm.service"), cmd("enable", "greetd.service")],
             undo: vec![cmd("enable", "sddm.service"), cmd("disable", "greetd.service")],
-            console: Some(crate::console_unit::Change { contents: Some(crate::console_unit::contents()), previous: None }),
+            console: Some(crate::console_unit::Change { contents: Some(crate::console_unit::contents(copy())), previous: None }),
             warnings: Vec::new(),
         }
     }
@@ -1020,7 +1090,7 @@ mod tests {
         assert_eq!(runner.ran, ["systemctl disable sddm.service", "systemctl enable greetd.service"]);
         assert_eq!(std::fs::read_to_string(under(root, GREETD_CONFIG)).unwrap(), plan.new_config);
         assert!(under(root, NIRI_GREETER_KDL).is_file());
-        assert_eq!(std::fs::read_to_string(under(root, crate::console_unit::DROPIN)).unwrap(), crate::console_unit::contents(), "greetd blanks its console");
+        assert_eq!(std::fs::read_to_string(under(root, crate::console_unit::DROPIN)).unwrap(), crate::console_unit::contents(copy()), "greetd blanks its console");
         assert_eq!(read_previous_dm(root).as_deref(), Some("sddm"));
         assert!(previous_dm_path(root).starts_with(under(root, BACKUP_DIR)), "recorded where only root writes");
         assert!(!under(root, STATE_DIR).join(PREVIOUS_DM_FILE).exists(), "not in the greeter-owned folder");
@@ -1038,7 +1108,7 @@ mod tests {
         let plan = UninstallPlan {
             backup: None,
             ours: false,
-            console: Some(crate::console_unit::Change { contents: None, previous: Some(crate::console_unit::contents()) }),
+            console: Some(crate::console_unit::Change { contents: None, previous: Some(crate::console_unit::contents(copy())) }),
             previous_dm: Some("sddm".into()),
             undo: commands.iter().rev().cloned().collect(),
             commands,

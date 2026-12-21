@@ -77,8 +77,13 @@ impl Runner for Recorder {
 
 const SDDM_CONFIG: &str = "# my greetd config\n[terminal]\n# keep vt 2\nvt = 2\n\n[default_session]\ncommand = \"agreety --cmd /bin/sh\"\nuser = \"_greetd\"\n\n[initial_session]\ncommand = \"sway\"\nuser = \"me\"\n";
 
+/// The root-owned copy greetd runs (fixture binaries are never root-owned).
+fn copy() -> &'static Path {
+    Path::new(INSTALLED_EXE)
+}
+
 fn mandara_command() -> String {
-    Kiosk::Cage.command()
+    Kiosk::Cage.command(copy())
 }
 
 fn exe(f: &Fixture) -> PathBuf {
@@ -307,7 +312,7 @@ fn a_refresh_only_switch_never_switches_and_keeps_the_kiosk_config() {
     let mut rec = Recorder::default();
     plan.perform(&f.root(), true, &mut rec).unwrap();
     assert_eq!(std::fs::read_to_string(&kdl).unwrap(), "// mine\n");
-    assert!(f.root().read(GREETD_CONFIG).unwrap().contains(&Kiosk::Niri.command()));
+    assert!(f.root().read(GREETD_CONFIG).unwrap().contains(&Kiosk::Niri.command(copy())));
     assert_eq!(rec.log, ["systemctl daemon-reload"], "no service switched; systemd reads the new drop-in");
     // Without a niri config yet, the refresh writes the default.
     std::fs::remove_file(&kdl).unwrap();
@@ -363,7 +368,7 @@ fn outdated_reads_the_binaries_only_when_command_and_drop_in_are_current() {
     assert!(outdated_in(&f.root(), &exe(&f), &same(true)));
     assert_eq!(reads.get(), 0);
     // Drop-in in place: only the copy decides.
-    let change = crate::console_unit::plan(&f.root(), true).expect("a drop-in to write");
+    let change = crate::console_unit::plan(&f.root(), Some(copy())).expect("a drop-in to write");
     crate::console_unit::apply(&f.root(), &change).unwrap();
     assert!(!outdated_in(&f.root(), &exe(&f), &same(true)));
     assert!(outdated_in(&f.root(), &exe(&f), &same(false)));
@@ -372,6 +377,31 @@ fn outdated_reads_the_binaries_only_when_command_and_drop_in_are_current() {
     f.greetd("[default_session]\ncommand = \"cage -s -- /usr/local/lib/mandara/mandara-greeter greeter\"\n");
     assert!(outdated_in(&f.root(), &exe(&f), &same(true)));
     assert_eq!(reads.get(), 2);
+}
+
+/// A package's root-owned binary that greetd already runs (an image's own
+/// greetd config) is current: the refresh writes only the console drop-in,
+/// copies nothing (read-only `/usr/local` on image systems), and then
+/// nothing is outdated.
+#[test]
+fn a_package_binary_greetd_runs_needs_no_copy() {
+    use crate::install_probe::outdated_in;
+    // Any binary root owns stands in for the package's (skipped elsewhere);
+    // Niri's login config tells the command apart as Mandara Login's.
+    let packaged = Path::new("/usr/bin/env");
+    if !mandara_config::admin::trusted_root_file(packaged) {
+        return;
+    }
+    let f = arch_with_sddm();
+    f.bins(&["niri"]).dm("greetd.service").greetd(&format!("[default_session]\ncommand = {}\n", toml_string(&Kiosk::Niri.command(packaged))));
+    let no_copy = |_: &Path, _: &Path| -> bool { panic!("there is no copy to compare") };
+    assert!(outdated_in(&f.root(), packaged, &no_copy), "no drop-in yet");
+    let plan = SwitchPlan::build(&f.root(), MANDARA, Kiosk::Niri, packaged.to_path_buf()).unwrap().refresh_only(&f.root());
+    assert!(plan.already_active && !plan.install_mandara && plan.writes.is_empty());
+    plan.perform(&f.root(), true, &mut Recorder::default()).unwrap();
+    assert!(!f.root().path(INSTALLED_EXE).exists());
+    assert!(f.read(crate::console_unit::DROPIN).unwrap().contains("ExecStartPre=-/usr/bin/env greeter prepare-console"));
+    assert!(!outdated_in(&f.root(), packaged, &no_copy));
 }
 
 #[test]
@@ -484,8 +514,8 @@ fn restore_switches_back_before_tidying_the_drop_in() {
 fn mandara_login_is_told_by_its_program() {
     for command in [
         mandara_command(),
-        Kiosk::Niri.command(),
-        Kiosk::Hyprland.command(),
+        Kiosk::Niri.command(copy()),
+        Kiosk::Hyprland.command(copy()),
         "cage -s -- /usr/local/lib/mandara/mandara-greeter greeter".to_string(),
         "cage -s -m last -- /usr/local/lib/mandara/mandara-greeter greeter".to_string(),
         "niri -c /etc/mandara/greeter-niri.kdl".to_string(),
@@ -586,7 +616,7 @@ fn removing_a_leftover_drop_in_reloads_systemd() {
     f.dm("greetd.service").greetd("[default_session]\ncommand = \"tuigreet --time --remember --remember-session\"\n");
     let dropin = f.root().path(crate::console_unit::DROPIN);
     std::fs::create_dir_all(dropin.parent().unwrap()).unwrap();
-    std::fs::write(&dropin, crate::console_unit::contents()).unwrap();
+    std::fs::write(&dropin, crate::console_unit::contents(copy())).unwrap();
     let plan = SwitchPlan::build(&f.root(), "tuigreet", Kiosk::Cage, exe(&f)).unwrap();
     assert!(plan.already_active && plan.console.is_some());
     let mut rec = Recorder::default();

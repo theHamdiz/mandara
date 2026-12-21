@@ -57,6 +57,10 @@ latest`.
 greetd runs Mandara Login's own root-owned copy
 (`/usr/local/lib/mandara/mandara-greeter`), its greetd command and a small
 greetd drop-in, so a new `mandara` alone doesn't reach the login screen.
+When a package or a system image installed `mandara` where only root can
+change it (`/usr/bin/mandara`), greetd runs that binary directly instead,
+with no copy, so updating the package updates the login screen too; a
+login screen already using the copy keeps it.
 Every update brings them along: **Studio → About → Update now** and
 `mandara update apply` both refresh an active, outdated Mandara Login with
 one password prompt, once per version. If you dismiss the prompt, the update
@@ -169,7 +173,9 @@ What `install` does (it prints all of this first, refuses without root, and
 never runs on its own):
 
 1. copies the running `mandara` binary to `/usr/local/lib/mandara/mandara-greeter`
-   (the greeter user can't run binaries from your home directory);
+   (the greeter user can't run binaries from your home directory), unless
+   a package put `mandara` where only root can change it: then greetd runs
+   that one and nothing is copied;
 2. creates `/usr/share/mandara/login/{videos,backgrounds}` for clips and images;
 3. creates `/var/lib/mandara-greeter` (owned by the greeter user) to remember
    the last user and their session;
