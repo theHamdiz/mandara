@@ -166,7 +166,11 @@ pub fn greeter_exe(root: &crate::manager::SysRoot, exe: &Path) -> PathBuf {
 /// home such as `/root` keeps the copy.
 fn reachable_by_all(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    path.ancestors().filter(|p| !p.as_os_str().is_empty()).all(|p| std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o001 != 0))
+    reachable_with(path, &|p| std::fs::metadata(p).ok().map(|m| m.permissions().mode()))
+}
+
+fn reachable_with(path: &Path, mode: &dyn Fn(&Path) -> Option<u32>) -> bool {
+    path.ancestors().filter(|p| !p.as_os_str().is_empty()).all(|p| mode(p).is_some_and(|m| m & 0o001 != 0))
 }
 
 /// Whether `c` reads literally in every format the path goes into (the
@@ -184,15 +188,31 @@ fn greeter_exe_with(copy_installed: bool, exe: &Path, trusted: &dyn Fn(&Path) ->
 /// `config` (a Niri or Hyprland login config) with the binary that starts
 /// Mandara Login (`<binary> greeter;`) switched to `greeter`, everything
 /// else as the person left it; `None` when it already runs `greeter` or
-/// names no such binary.
+/// no active (uncommented) line starts one with a plain path.
 pub fn retarget_greeter(config: &str, greeter: &Path) -> Option<String> {
-    let end = config.find(" greeter;")?;
-    let start = config[..end].rfind(|c: char| !plain_path_char(c)).map_or(0, |i| i + 1);
-    let new = greeter.to_str()?;
-    if &config[start..end] == new || !config[start..end].starts_with('/') {
-        return None;
+    let mut offset = 0;
+    for line in config.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if !["//", "#", "--"].iter().any(|c| trimmed.starts_with(c))
+            && let Some(end) = line.find(" greeter;")
+        {
+            // The whole token: back to a separator the formats put before
+            // it (blank, quote, `=`), never into a multi-byte character.
+            let start = line[..end].rfind([' ', '"', '\'', '=', '\t']).map_or(0, |i| i + 1);
+            let old = &line[start..end];
+            if !old.starts_with('/') || !old.chars().all(plain_path_char) {
+                return None;
+            }
+            let new = greeter.to_str()?;
+            if old == new {
+                return None;
+            }
+            let (start, end) = (offset + start, offset + end);
+            return Some(format!("{}{new}{}", &config[..start], &config[end..]));
+        }
+        offset += line.len();
     }
-    Some(format!("{}{new}{}", &config[..start], &config[end..]))
+    None
 }
 
 /// The Hyprland greeter configs: hyprlang (≤ 0.56) and Lua (0.57+, where
@@ -916,21 +936,20 @@ mod tests {
     /// can't run as the greeter user, so it keeps the copy.
     #[test]
     fn a_binary_the_greeter_user_cannot_reach_keeps_the_copy() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        std::fs::create_dir(&home).unwrap();
-        let exe = home.join("mandara");
-        std::fs::write(&exe, "").unwrap();
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(reachable_by_all(&exe));
-        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(!reachable_by_all(&exe));
-        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o750)).unwrap();
-        assert!(!reachable_by_all(&exe));
+        let modes = |root: u32, home: u32, exe: u32| {
+            move |p: &Path| match p.to_str()? {
+                "/" => Some(root),
+                "/root" => Some(home),
+                "/root/mandara" => Some(exe),
+                _ => None,
+            }
+        };
+        let exe = Path::new("/root/mandara");
+        assert!(reachable_with(exe, &modes(0o755, 0o755, 0o755)));
+        assert!(!reachable_with(exe, &modes(0o755, 0o700, 0o755)), "a root-only home");
+        assert!(!reachable_with(exe, &modes(0o755, 0o755, 0o750)), "a binary others can't run");
+        assert!(!reachable_with(exe, &modes(0o700, 0o755, 0o755)), "every ancestor counts");
+        assert!(!reachable_with(Path::new("/root/missing"), &modes(0o755, 0o755, 0o755)));
     }
 
     #[test]
@@ -948,6 +967,14 @@ mod tests {
         let (_, conf) = hyprland_greeter_config(false, Path::new("/usr/bin/mandara"));
         assert_eq!(retarget_greeter(&conf, copy()).unwrap(), hyprland_greeter_config(false, copy()).1);
         assert!(retarget_greeter("exec-once = foot\n", copy()).is_none());
+        // Comments never count; the active line does.
+        let niri = Kiosk::Niri.config_file(Path::new("/usr/bin/mandara")).unwrap().1;
+        for comment in ["// Previous: /usr/bin/mandara greeter;\n", "# /usr/bin/mandara greeter;\n", "-- /usr/bin/mandara greeter;\n"] {
+            let out = retarget_greeter(&format!("{comment}{niri}"), copy()).unwrap();
+            assert_eq!(out, format!("{comment}{}", Kiosk::Niri.config_file(copy()).unwrap().1));
+        }
+        // A path the formats can't hold is left alone, without panicking.
+        assert!(retarget_greeter("spawn-at-startup \"sh\" \"-c\" \"/opt/é/mandara greeter; x\"\n", copy()).is_none());
     }
 
     #[test]
