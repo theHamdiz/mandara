@@ -944,15 +944,26 @@ impl SwitchPlan {
         self.undo.clear();
         // An existing login config stays the person's; only the binary it
         // starts follows the one greetd now runs.
+        use crate::install::Retarget;
         let greeter = &self.greeter;
+        let warnings = &mut self.warnings;
         self.writes = std::mem::take(&mut self.writes)
             .into_iter()
             .filter_map(|mut w| {
                 if w.path == GREETD_CONFIG || std::fs::symlink_metadata(root.path(&w.path)).is_err() {
                     return Some(w);
                 }
-                w.contents = crate::install::retarget_greeter(w.previous.as_deref()?, greeter)?;
-                Some(w)
+                match crate::install::retarget_greeter(w.previous.as_deref().unwrap_or_default(), greeter) {
+                    Retarget::Current => None,
+                    Retarget::Changed(contents) => {
+                        w.contents = contents;
+                        Some(w)
+                    }
+                    Retarget::Unknown => {
+                        warnings.push(format!("{} has no start line Mandara wrote; make it start `{} greeter` yourself.", w.path, greeter.display()));
+                        None
+                    }
+                }
             })
             .collect();
         self

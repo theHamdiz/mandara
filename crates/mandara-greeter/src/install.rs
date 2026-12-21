@@ -186,52 +186,53 @@ fn greeter_exe_with(copy_installed: bool, exe: &Path, trusted: &dyn Fn(&Path) ->
     if !copy_installed && exe.is_absolute() && plain && !own_copy && trusted(exe) { exe.to_path_buf() } else { PathBuf::from(INSTALLED_EXE) }
 }
 
-/// `config` (a Niri or Hyprland login config) with the binary that starts
-/// Mandara Login (`<binary> greeter;`) switched to `greeter`, everything
-/// else as the person left it; `None` when it already runs `greeter` or
-/// no active start line (`spawn-at-startup`, `exec-once`, `hl.on`, outside
-/// a `/* */` or `--[[ ]]` block comment) runs one with a plain path.
-pub fn retarget_greeter(config: &str, greeter: &Path) -> Option<String> {
-    let mut offset = 0;
-    let mut block_end: Option<&str> = None;
+/// The start lines Mandara writes into its login configs, around the
+/// binary's path: Niri's KDL, Hyprland's hyprlang and Hyprland's Lua.
+const START_LINES: [(&str, &str); 3] = [
+    ("spawn-at-startup \"sh\" \"-c\" \"", " greeter; niri msg action quit --skip-confirmation\""),
+    ("exec-once = ", " greeter; hyprctl dispatch exit"),
+    ("hl.on(\"hyprland.start\", function() hl.exec_cmd(\"", " greeter; hyprctl dispatch 'hl.dsp.exit()'\") end)"),
+];
+
+/// What a refresh does with an existing login config.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Retarget {
+    /// It already starts the binary greetd runs.
+    Current,
+    /// The same config, its start line now naming that binary.
+    Changed(String),
+    /// No single start line Mandara wrote (the person reworded, moved or
+    /// duplicated it); the config is left alone and the refresh says so.
+    Unknown,
+}
+
+/// Points the login config's start line at `greeter`. Only a line exactly
+/// as Mandara writes it (bar surrounding blanks) with a plain absolute
+/// path counts, and only when it is the one such line; everything else in
+/// the file stays as the person left it. Parsing a person's KDL or Lua to
+/// find a reworded start command would guess, so those are `Unknown`.
+pub fn retarget_greeter(config: &str, greeter: &Path) -> Retarget {
+    let Some(new) = greeter.to_str() else { return Retarget::Unknown };
+    let mut found = None;
+    let mut at = 0;
     for line in config.split_inclusive('\n') {
-        let at = offset;
-        offset += line.len();
-        // Live code after a block closes on this line counts.
-        let mut code = line;
-        if let Some(close) = block_end {
-            let Some(i) = line.find(close) else { continue };
-            code = &line[i + close.len()..];
-            block_end = None;
+        let start = at;
+        at += line.len();
+        let trimmed = line.trim();
+        let old = START_LINES.iter().find_map(|(before, after)| trimmed.strip_prefix(before)?.strip_suffix(after));
+        let Some(old) = old.filter(|p| p.starts_with('/') && p.chars().all(plain_path_char)) else { continue };
+        if found.is_some() {
+            return Retarget::Unknown;
         }
-        for (open, close) in [("/*", "*/"), ("--[[", "]]")] {
-            if let Some(i) = code.find(open)
-                && !code[i + open.len()..].contains(close)
-            {
-                block_end = Some(close);
-                code = &code[..i];
-            }
-        }
-        let trimmed = code.trim_start();
-        let starts = ["spawn-at-startup", "exec-once", "hl.on("].iter().any(|k| trimmed.starts_with(k));
-        if starts && let Some(end) = code.find(" greeter;") {
-            // The whole token: back to a separator the formats put before
-            // it (blank, quote, `=`), never into a multi-byte character.
-            let start = code[..end].rfind([' ', '"', '\'', '=', '\t']).map_or(0, |i| i + 1);
-            let old = &code[start..end];
-            if !old.starts_with('/') || !old.chars().all(plain_path_char) {
-                return None;
-            }
-            let new = greeter.to_str()?;
-            if old == new {
-                return None;
-            }
-            // `code` is a slice of `line`, which starts at `at` in `config`.
-            let base = at + (code.as_ptr() as usize - line.as_ptr() as usize);
-            return Some(format!("{}{new}{}", &config[..base + start], &config[base + end..]));
-        }
+        // `trimmed` and `old` are slices of `line`, which starts at `start`.
+        let from = start + (old.as_ptr() as usize - line.as_ptr() as usize);
+        found = Some((from, from + old.len(), old));
     }
-    None
+    match found {
+        None => Retarget::Unknown,
+        Some((_, _, old)) if old == new => Retarget::Current,
+        Some((from, to, _)) => Retarget::Changed(format!("{}{new}{}", &config[..from], &config[to..])),
+    }
 }
 
 /// The Hyprland greeter configs: hyprlang (≤ 0.56) and Lua (0.57+, where
@@ -973,37 +974,28 @@ mod tests {
     }
 
     #[test]
-    fn retargets_only_the_greeter_binary_in_a_login_config() {
-        for kiosk in [Kiosk::Niri, Kiosk::Hyprland] {
-            let (_, text) = match kiosk {
-                Kiosk::Hyprland => hyprland_greeter_config(true, Path::new("/usr/bin/mandara")),
-                _ => kiosk.config_file(Path::new("/usr/bin/mandara")).unwrap(),
-            };
-            let mine = format!("{text}// mine: /usr/bin/mandara greeter stays\n");
-            let out = retarget_greeter(&mine, copy()).unwrap();
-            assert_eq!(out, mine.replacen("/usr/bin/mandara greeter;", &format!("{INSTALLED_EXE} greeter;"), 1));
-            assert!(retarget_greeter(&out, copy()).is_none(), "already on the copy");
+    fn retargets_only_mandaras_own_start_line() {
+        let old = Path::new("/usr/bin/mandara");
+        let configs = [Kiosk::Niri.config_file(old).unwrap().1, hyprland_greeter_config(false, old).1, hyprland_greeter_config(true, old).1];
+        let targets = [Kiosk::Niri.config_file(copy()).unwrap().1, hyprland_greeter_config(false, copy()).1, hyprland_greeter_config(true, copy()).1];
+        for (config, target) in configs.iter().zip(&targets) {
+            // The person's other lines, comments included, stay as written.
+            let mine = format!("// mine: /usr/bin/mandara greeter;\n/* {config} */\n");
+            assert_eq!(retarget_greeter(&format!("{config}{mine}"), copy()), Retarget::Unknown, "a second, commented copy is ambiguous");
+            let mine = "// mine: /usr/bin/mandara greeter;\n# x = 1\n";
+            assert_eq!(retarget_greeter(&format!("{mine}{config}"), copy()), Retarget::Changed(format!("{mine}{target}")));
+            assert_eq!(retarget_greeter(target, copy()), Retarget::Current);
         }
-        let (_, conf) = hyprland_greeter_config(false, Path::new("/usr/bin/mandara"));
-        assert_eq!(retarget_greeter(&conf, copy()).unwrap(), hyprland_greeter_config(false, copy()).1);
-        assert!(retarget_greeter("exec-once = foot\n", copy()).is_none());
-        // Comments never count; the active line does.
-        let niri = Kiosk::Niri.config_file(Path::new("/usr/bin/mandara")).unwrap().1;
-        for comment in ["// Previous: /usr/bin/mandara greeter;\n", "# /usr/bin/mandara greeter;\n", "-- /usr/bin/mandara greeter;\n"] {
-            let out = retarget_greeter(&format!("{comment}{niri}"), copy()).unwrap();
-            assert_eq!(out, format!("{comment}{}", Kiosk::Niri.config_file(copy()).unwrap().1));
+        // Anything but Mandara's own line is never guessed at.
+        for config in [
+            "exec-once = foot\n",
+            "spawn-at-startup \"sh\" \"-c\" \"/opt/build=/release/mandara greeter; niri msg action quit --skip-confirmation\"\n",
+            "spawn-at-startup \"sh\" \"-c\" \"/opt/é/mandara greeter; niri msg action quit --skip-confirmation\"\n",
+            "spawn-at-startup \"x\" /* /usr/bin/mandara greeter; */\n",
+            "hl.on(\"hyprland.start\", function()\n    hl.exec_cmd(\"/usr/bin/mandara greeter; hyprctl dispatch 'hl.dsp.exit()'\")\nend)\n",
+        ] {
+            assert_eq!(retarget_greeter(config, copy()), Retarget::Unknown, "{config}");
         }
-        // Block comments never count, and live code after one closes does.
-        for (open, close) in [("/*", "*/"), ("--[[", "]]")] {
-            let commented = format!("{open}\nspawn-at-startup \"sh\" \"-c\" \"/usr/bin/mandara greeter; x\"\n{close}\n{niri}");
-            assert_eq!(retarget_greeter(&commented, copy()).unwrap(), format!("{open}\nspawn-at-startup \"sh\" \"-c\" \"/usr/bin/mandara greeter; x\"\n{close}\n{}", Kiosk::Niri.config_file(copy()).unwrap().1));
-            let after = format!("{open} old {close} spawn-at-startup \"sh\" \"-c\" \"/usr/bin/mandara greeter; x\"\n");
-            assert!(retarget_greeter(&after, copy()).is_none(), "an inline block before the keyword isn't a start line");
-            let tail = format!("{open}\nold\n{close}spawn-at-startup \"sh\" \"-c\" \"/usr/bin/mandara greeter; x\"\n");
-            assert_eq!(retarget_greeter(&tail, copy()).unwrap(), tail.replace("/usr/bin/mandara greeter;", &format!("{INSTALLED_EXE} greeter;")));
-        }
-        // A path the formats can't hold is left alone, without panicking.
-        assert!(retarget_greeter("spawn-at-startup \"sh\" \"-c\" \"/opt/é/mandara greeter; x\"\n", copy()).is_none());
     }
 
     #[test]
