@@ -158,13 +158,41 @@ const HANDOFF: &str = " greeter handoff -- ";
 /// with blanks the command can't quote, Mandara's own admin copies) gets
 /// the copy.
 pub fn greeter_exe(root: &crate::manager::SysRoot, exe: &Path) -> PathBuf {
-    greeter_exe_with(root.path(INSTALLED_EXE).is_file(), exe, &mandara_config::admin::trusted_root_file)
+    greeter_exe_with(root.path(INSTALLED_EXE).is_file(), exe, &|p| mandara_config::admin::trusted_root_file(p) && reachable_by_all(p))
+}
+
+/// Whether every user (the greeter user among them) can run `path`: the
+/// binary and every folder above it grant others execute, so a root-only
+/// home such as `/root` keeps the copy.
+fn reachable_by_all(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.ancestors().filter(|p| !p.as_os_str().is_empty()).all(|p| std::fs::metadata(p).is_ok_and(|m| m.permissions().mode() & 0o001 != 0))
+}
+
+/// Whether `c` reads literally in every format the path goes into (the
+/// greetd command, `sh -c`, KDL and Lua strings, systemd's `ExecStartPre`).
+fn plain_path_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+')
 }
 
 fn greeter_exe_with(copy_installed: bool, exe: &Path, trusted: &dyn Fn(&Path) -> bool) -> PathBuf {
     let own_copy = Path::new(INSTALLED_EXE).parent().is_some_and(|dir| exe.starts_with(dir));
-    let plain = exe.to_str().is_some_and(|p| !p.contains(char::is_whitespace) && !p.starts_with(NIX_STORE));
+    let plain = exe.to_str().is_some_and(|p| p.chars().all(plain_path_char) && !p.starts_with(NIX_STORE));
     if !copy_installed && exe.is_absolute() && plain && !own_copy && trusted(exe) { exe.to_path_buf() } else { PathBuf::from(INSTALLED_EXE) }
+}
+
+/// `config` (a Niri or Hyprland login config) with the binary that starts
+/// Mandara Login (`<binary> greeter;`) switched to `greeter`, everything
+/// else as the person left it; `None` when it already runs `greeter` or
+/// names no such binary.
+pub fn retarget_greeter(config: &str, greeter: &Path) -> Option<String> {
+    let end = config.find(" greeter;")?;
+    let start = config[..end].rfind(|c: char| !plain_path_char(c)).map_or(0, |i| i + 1);
+    let new = greeter.to_str()?;
+    if &config[start..end] == new || !config[start..end].starts_with('/') {
+        return None;
+    }
+    Some(format!("{}{new}{}", &config[..start], &config[end..]))
 }
 
 /// The Hyprland greeter configs: hyprlang (≤ 0.56) and Lua (0.57+, where
@@ -865,7 +893,7 @@ mod tests {
         assert_eq!(greeter_exe_with(false, packaged, &trusted), packaged);
         assert_eq!(greeter_exe_with(true, packaged, &trusted), copy(), "an existing copy stays");
         assert_eq!(greeter_exe_with(false, packaged, &|_: &Path| false), copy(), "not root-owned");
-        for exe in ["/nix/store/abc-mandara/bin/mandara", "/opt/my apps/mandara", "mandara", "/usr/local/lib/mandara/mandara-admin", INSTALLED_EXE] {
+        for exe in ["/nix/store/abc-mandara/bin/mandara", "/opt/my apps/mandara", "/opt/mandara$variant/mandara", "/opt/a\"b/mandara", "/opt/a'b/mandara", "/opt/a%b/mandara", "mandara", "/usr/local/lib/mandara/mandara-admin", INSTALLED_EXE] {
             assert_eq!(greeter_exe_with(false, Path::new(exe), &trusted), copy(), "{exe}");
         }
         // Everything greetd runs names that binary, and nothing else is stale.
@@ -882,6 +910,44 @@ mod tests {
         }
         let dropin = crate::console_unit::contents(packaged);
         assert!(dropin.ends_with("\nExecStartPre=-/usr/bin/mandara greeter prepare-console\n"));
+    }
+
+    /// A binary behind a folder others can't enter (a root-only home)
+    /// can't run as the greeter user, so it keeps the copy.
+    #[test]
+    fn a_binary_the_greeter_user_cannot_reach_keeps_the_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let exe = home.join("mandara");
+        std::fs::write(&exe, "").unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(reachable_by_all(&exe));
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!reachable_by_all(&exe));
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o750)).unwrap();
+        assert!(!reachable_by_all(&exe));
+    }
+
+    #[test]
+    fn retargets_only_the_greeter_binary_in_a_login_config() {
+        for kiosk in [Kiosk::Niri, Kiosk::Hyprland] {
+            let (_, text) = match kiosk {
+                Kiosk::Hyprland => hyprland_greeter_config(true, Path::new("/usr/bin/mandara")),
+                _ => kiosk.config_file(Path::new("/usr/bin/mandara")).unwrap(),
+            };
+            let mine = format!("{text}// mine: /usr/bin/mandara greeter stays\n");
+            let out = retarget_greeter(&mine, copy()).unwrap();
+            assert_eq!(out, mine.replacen("/usr/bin/mandara greeter;", &format!("{INSTALLED_EXE} greeter;"), 1));
+            assert!(retarget_greeter(&out, copy()).is_none(), "already on the copy");
+        }
+        let (_, conf) = hyprland_greeter_config(false, Path::new("/usr/bin/mandara"));
+        assert_eq!(retarget_greeter(&conf, copy()).unwrap(), hyprland_greeter_config(false, copy()).1);
+        assert!(retarget_greeter("exec-once = foot\n", copy()).is_none());
     }
 
     #[test]

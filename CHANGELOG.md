@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Mandara Login stops asking for an update on packaged and image-based systems.
+
 ### Fixed
 
 - **Mandara Login no longer looks out of date on packaged and image-based

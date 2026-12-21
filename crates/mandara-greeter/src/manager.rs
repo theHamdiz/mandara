@@ -942,7 +942,19 @@ impl SwitchPlan {
         self.refresh_only = true;
         self.commands.clear();
         self.undo.clear();
-        self.writes.retain(|w| w.path == GREETD_CONFIG || std::fs::symlink_metadata(root.path(&w.path)).is_err());
+        // An existing login config stays the person's; only the binary it
+        // starts follows the one greetd now runs.
+        let greeter = &self.greeter;
+        self.writes = std::mem::take(&mut self.writes)
+            .into_iter()
+            .filter_map(|mut w| {
+                if w.path == GREETD_CONFIG || std::fs::symlink_metadata(root.path(&w.path)).is_err() {
+                    return Some(w);
+                }
+                w.contents = crate::install::retarget_greeter(w.previous.as_deref()?, greeter)?;
+                Some(w)
+            })
+            .collect();
         self
     }
 
