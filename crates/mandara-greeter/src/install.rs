@@ -162,7 +162,8 @@ pub fn greeter_exe(root: &crate::manager::SysRoot, exe: &Path) -> PathBuf {
 }
 
 /// Whether every user (the greeter user among them) can run `path`: the
-/// binary and every folder above it grant others execute, so a root-only
+/// binary and every folder above it grant group and others execute (a
+/// greeter user in the owning group gets the group's bits), so a root-only
 /// home such as `/root` keeps the copy.
 fn reachable_by_all(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -170,7 +171,7 @@ fn reachable_by_all(path: &Path) -> bool {
 }
 
 fn reachable_with(path: &Path, mode: &dyn Fn(&Path) -> Option<u32>) -> bool {
-    path.ancestors().filter(|p| !p.as_os_str().is_empty()).all(|p| mode(p).is_some_and(|m| m & 0o001 != 0))
+    path.ancestors().filter(|p| !p.as_os_str().is_empty()).all(|p| mode(p).is_some_and(|m| m & 0o011 == 0o011))
 }
 
 /// Whether `c` reads literally in every format the path goes into (the
@@ -188,18 +189,36 @@ fn greeter_exe_with(copy_installed: bool, exe: &Path, trusted: &dyn Fn(&Path) ->
 /// `config` (a Niri or Hyprland login config) with the binary that starts
 /// Mandara Login (`<binary> greeter;`) switched to `greeter`, everything
 /// else as the person left it; `None` when it already runs `greeter` or
-/// no active (uncommented) line starts one with a plain path.
+/// no active start line (`spawn-at-startup`, `exec-once`, `hl.on`, outside
+/// a `/* */` or `--[[ ]]` block comment) runs one with a plain path.
 pub fn retarget_greeter(config: &str, greeter: &Path) -> Option<String> {
     let mut offset = 0;
+    let mut block_end: Option<&str> = None;
     for line in config.split_inclusive('\n') {
-        let trimmed = line.trim_start();
-        if !["//", "#", "--"].iter().any(|c| trimmed.starts_with(c))
-            && let Some(end) = line.find(" greeter;")
-        {
+        let at = offset;
+        offset += line.len();
+        // Live code after a block closes on this line counts.
+        let mut code = line;
+        if let Some(close) = block_end {
+            let Some(i) = line.find(close) else { continue };
+            code = &line[i + close.len()..];
+            block_end = None;
+        }
+        for (open, close) in [("/*", "*/"), ("--[[", "]]")] {
+            if let Some(i) = code.find(open)
+                && !code[i + open.len()..].contains(close)
+            {
+                block_end = Some(close);
+                code = &code[..i];
+            }
+        }
+        let trimmed = code.trim_start();
+        let starts = ["spawn-at-startup", "exec-once", "hl.on("].iter().any(|k| trimmed.starts_with(k));
+        if starts && let Some(end) = code.find(" greeter;") {
             // The whole token: back to a separator the formats put before
             // it (blank, quote, `=`), never into a multi-byte character.
-            let start = line[..end].rfind([' ', '"', '\'', '=', '\t']).map_or(0, |i| i + 1);
-            let old = &line[start..end];
+            let start = code[..end].rfind([' ', '"', '\'', '=', '\t']).map_or(0, |i| i + 1);
+            let old = &code[start..end];
             if !old.starts_with('/') || !old.chars().all(plain_path_char) {
                 return None;
             }
@@ -207,10 +226,10 @@ pub fn retarget_greeter(config: &str, greeter: &Path) -> Option<String> {
             if old == new {
                 return None;
             }
-            let (start, end) = (offset + start, offset + end);
-            return Some(format!("{}{new}{}", &config[..start], &config[end..]));
+            // `code` is a slice of `line`, which starts at `at` in `config`.
+            let base = at + (code.as_ptr() as usize - line.as_ptr() as usize);
+            return Some(format!("{}{new}{}", &config[..base + start], &config[base + end..]));
         }
-        offset += line.len();
     }
     None
 }
@@ -949,6 +968,7 @@ mod tests {
         assert!(!reachable_with(exe, &modes(0o755, 0o700, 0o755)), "a root-only home");
         assert!(!reachable_with(exe, &modes(0o755, 0o755, 0o750)), "a binary others can't run");
         assert!(!reachable_with(exe, &modes(0o700, 0o755, 0o755)), "every ancestor counts");
+        assert!(!reachable_with(exe, &modes(0o755, 0o755, 0o741)), "a greeter user in the group can't run it");
         assert!(!reachable_with(Path::new("/root/missing"), &modes(0o755, 0o755, 0o755)));
     }
 
@@ -972,6 +992,15 @@ mod tests {
         for comment in ["// Previous: /usr/bin/mandara greeter;\n", "# /usr/bin/mandara greeter;\n", "-- /usr/bin/mandara greeter;\n"] {
             let out = retarget_greeter(&format!("{comment}{niri}"), copy()).unwrap();
             assert_eq!(out, format!("{comment}{}", Kiosk::Niri.config_file(copy()).unwrap().1));
+        }
+        // Block comments never count, and live code after one closes does.
+        for (open, close) in [("/*", "*/"), ("--[[", "]]")] {
+            let commented = format!("{open}\nspawn-at-startup \"sh\" \"-c\" \"/usr/bin/mandara greeter; x\"\n{close}\n{niri}");
+            assert_eq!(retarget_greeter(&commented, copy()).unwrap(), format!("{open}\nspawn-at-startup \"sh\" \"-c\" \"/usr/bin/mandara greeter; x\"\n{close}\n{}", Kiosk::Niri.config_file(copy()).unwrap().1));
+            let after = format!("{open} old {close} spawn-at-startup \"sh\" \"-c\" \"/usr/bin/mandara greeter; x\"\n");
+            assert!(retarget_greeter(&after, copy()).is_none(), "an inline block before the keyword isn't a start line");
+            let tail = format!("{open}\nold\n{close}spawn-at-startup \"sh\" \"-c\" \"/usr/bin/mandara greeter; x\"\n");
+            assert_eq!(retarget_greeter(&tail, copy()).unwrap(), tail.replace("/usr/bin/mandara greeter;", &format!("{INSTALLED_EXE} greeter;")));
         }
         // A path the formats can't hold is left alone, without panicking.
         assert!(retarget_greeter("spawn-at-startup \"sh\" \"-c\" \"/opt/é/mandara greeter; x\"\n", copy()).is_none());
