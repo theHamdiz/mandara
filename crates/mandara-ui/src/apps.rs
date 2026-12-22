@@ -867,6 +867,36 @@ mod tests {
         })
     }
 
+    /// Quotes `arg` as one `Exec` argument for [`parse_exec`]: inside double
+    /// quotes, `"`, `` ` ``, `$` and `\` are escaped with a backslash.
+    #[cfg(target_os = "linux")]
+    fn exec_argument(arg: &str) -> String {
+        let mut quoted = String::from("\"");
+        for c in arg.chars() {
+            if matches!(c, '"' | '`' | '$' | '\\') {
+                quoted.push('\\');
+            }
+            quoted.push(c);
+        }
+        quoted.push('"');
+        quoted
+    }
+
+    /// Whether this test runs in the demo sandbox, whose runtime dir has
+    /// the sandbox marker. Tests that start systemd units run only there.
+    #[cfg(target_os = "linux")]
+    fn in_sandbox() -> bool {
+        std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|runtime| std::path::Path::new(&runtime).join(".mandara-sandbox").is_file())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn exec_arguments_keep_paths_with_spaces_and_quotes_whole() {
+        for arg in ["/work/Mandara Shell/target/debug/deps/mandara_ui-1", "MANDARA_TEST_FORK_FILE=/tmp/a \"b\" $c\\d", "plain"] {
+            assert_eq!(parse_exec(&exec_argument(arg)), [arg]);
+        }
+    }
+
     /// Stands in for an app that forks as soon as it starts: it starts
     /// `sleep` at once and writes both pids to the file named by
     /// `MANDARA_TEST_FORK_FILE`.
@@ -891,7 +921,11 @@ mod tests {
         let app = App {
             id: "mandara-fork-test".into(),
             name: "Fork test".into(),
-            exec: format!("env MANDARA_TEST_FORK_FILE={file} {} --exact apps::tests::forking_app_helper --ignored", exe.display()),
+            exec: format!(
+                "env {} {} --exact apps::tests::forking_app_helper --ignored",
+                exec_argument(&format!("MANDARA_TEST_FORK_FILE={file}")),
+                exec_argument(&exe.display().to_string())
+            ),
             ..Default::default()
         };
         launch_with(&app, None, &mandara_config::workflow::LaunchOptions::default()).unwrap();
@@ -905,7 +939,7 @@ mod tests {
     #[test]
     fn launched_apps_and_what_they_fork_survive_stopping_the_service() {
         let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
-        if !std::path::Path::new(&runtime).join("systemd/private").exists() || launched_apps_procs().is_none() {
+        if !in_sandbox() || !std::path::Path::new(&runtime).join("systemd/private").exists() || launched_apps_procs().is_none() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -934,8 +968,9 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
         let cgroups: Vec<String> = pids.iter().map(|pid| std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default()).collect();
-        let _ = Command::new("systemctl").args(["--user", "stop", &unit]).status();
+        let stopped = Command::new("systemctl").args(["--user", "stop", &unit]).status().is_ok_and(|s| s.success());
         std::thread::sleep(std::time::Duration::from_millis(300));
+        let service_active = Command::new("systemctl").args(["--user", "is-active", "--quiet", &unit]).status().is_ok_and(|s| s.success());
         let alive: Vec<bool> = pids.iter().map(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists() && !std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit(')').next().is_some_and(|rest| rest.trim_start().starts_with('Z')))).collect();
         for &pid in &pids {
             // SAFETY: the pids are processes this test started.
@@ -943,6 +978,7 @@ mod tests {
                 libc::kill(pid, libc::SIGKILL);
             }
         }
+        assert!(stopped && !service_active, "the transient service was stopped");
         assert_eq!(pids.len(), 2, "the forking app started and forked");
         for cgroup in &cgroups {
             assert!(cgroup.trim().ends_with(&format!("/app.slice/{LAUNCHED_APPS_CGROUP}")), "in {LAUNCHED_APPS_CGROUP}: {cgroup}");
@@ -957,7 +993,11 @@ mod tests {
     #[test]
     fn launched_apps_start_in_their_own_session_and_cgroup() {
         // Durations no other test launches.
-        let launches = [("31.417", false), ("32.417", true)];
+        let mut launches = vec![("31.417", false)];
+        // A per-app scope is a systemd unit, so it is only created in the sandbox.
+        if in_sandbox() {
+            launches.push(("32.417", true));
+        }
         let mut pids = Vec::new();
         for (seconds, scope) in launches {
             let app = App { id: "mandara-session-test".into(), name: "Session test".into(), exec: format!("sleep {seconds}"), ..Default::default() };
@@ -990,7 +1030,13 @@ mod tests {
         for (pid, scope, (child_session, own_session), cgroup) in results {
             assert_eq!(child_session, pid, "the launched app leads its own session");
             assert_ne!(child_session, own_session, "the launched app left the shell's session");
-            if launched_apps_procs().is_some() && !scope {
+            // Moving into app.slice works from inside the user manager's
+            // own subtree; a process in a system service stays where it is.
+            // SAFETY: getuid has no preconditions.
+            let uid = unsafe { libc::getuid() };
+            let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+            let in_user_manager = own.trim().trim_start_matches("0::").starts_with(&format!("/user.slice/user-{uid}.slice/user@{uid}.service/"));
+            if launched_apps_procs().is_some() && !scope && in_user_manager {
                 assert!(cgroup.trim().ends_with(&format!("/app.slice/{LAUNCHED_APPS_CGROUP}")), "the launched app runs in {LAUNCHED_APPS_CGROUP}: {cgroup}");
             }
         }

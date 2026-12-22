@@ -13,11 +13,12 @@ longer wait for a monitor that is switched off.
 
 - **Apps opened from the launcher stay open when Mandara closes or
   restarts.** Each launched app now starts in a session of its own and
-  joins a cgroup of its own for launched apps, `mandara-launched` under
-  systemd's `app.slice`, before it starts. Stopping Mandara, including when
-  it runs as a systemd user service, leaves the app and the programs it
-  started running. **Own systemd scope per app** works as before. Thanks
-  for the report (#427).
+  joins the shared `mandara-launched` cgroup for launched apps, under
+  systemd's `app.slice`, before it starts. When that placement succeeds,
+  stopping Mandara, including when it runs as a systemd user service,
+  leaves the app and the programs it started running. If the cgroup can't
+  be used, the app still starts and Mandara logs a warning. **Own systemd
+  scope per app** works as before. Thanks for the report (#427).
 - **Screenshots finish while a monitor is switched off.** A full-screen
   screenshot and the snipping tool used to wait until a monitor turned off
   with DPMS came back on. They now capture the monitors that are on. Taking
