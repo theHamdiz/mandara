@@ -882,15 +882,45 @@ mod tests {
         quoted
     }
 
-    /// Whether this test runs in this checkout's demo sandbox: the runtime
-    /// dir's marker names that sandbox. Tests that start processes through
-    /// the launcher, or systemd units, run only there.
+    /// The sandbox's session bus and the system bus address that reaches nothing.
+    #[cfg(target_os = "linux")]
+    const SANDBOX_SYSTEM_BUS: &str = "unix:path=/nonexistent";
+
+    /// Whether `runtime` is this checkout's demo sandbox and the buses are
+    /// the sandbox's own: its session bus, and a system bus that reaches
+    /// nothing. A marker alone is not enough, because the real session bus
+    /// would still carry `StartTransientUnit` to the real user manager.
+    #[cfg(target_os = "linux")]
+    fn isolated_session(runtime: &std::path::Path, marker: &str, session_bus: &str, system_bus: &str, sandbox: &std::path::Path) -> bool {
+        std::path::Path::new(marker.trim()) == sandbox
+            && session_bus == format!("unix:path={}", runtime.join("bus").display())
+            && system_bus == SANDBOX_SYSTEM_BUS
+    }
+
+    /// Whether this test runs in this checkout's demo sandbox, with that
+    /// sandbox's buses. Tests that launch apps or talk to systemd run only there.
     #[cfg(target_os = "linux")]
     fn in_sandbox() -> bool {
         let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
+        let runtime = std::path::Path::new(&runtime);
         let sandbox = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sandbox");
         let Ok(root) = sandbox.canonicalize() else { return false };
-        std::fs::read_to_string(std::path::Path::new(&runtime).join(".mandara-sandbox")).is_ok_and(|marker| std::path::Path::new(marker.trim()) == root)
+        let Ok(marker) = std::fs::read_to_string(runtime.join(".mandara-sandbox")) else { return false };
+        let session = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
+        let system = std::env::var("DBUS_SYSTEM_BUS_ADDRESS").unwrap_or_default();
+        isolated_session(runtime, &marker, &session, &system, &root)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn launch_tests_require_the_sandbox_buses() {
+        let runtime = std::path::Path::new("/tmp/mandara-sandbox-1000");
+        let sandbox = std::path::Path::new("/work/mandara/target/sandbox");
+        let session = "unix:path=/tmp/mandara-sandbox-1000/bus";
+        assert!(isolated_session(runtime, "/work/mandara/target/sandbox\n", session, SANDBOX_SYSTEM_BUS, sandbox));
+        assert!(!isolated_session(runtime, "another desktop", session, SANDBOX_SYSTEM_BUS, sandbox));
+        assert!(!isolated_session(runtime, "/work/mandara/target/sandbox", "unix:path=/run/user/1000/bus", SANDBOX_SYSTEM_BUS, sandbox));
+        assert!(!isolated_session(runtime, "/work/mandara/target/sandbox", session, "unix:path=/run/dbus/system_bus_socket", sandbox));
     }
 
     #[cfg(target_os = "linux")]
@@ -943,6 +973,9 @@ mod tests {
     #[test]
     fn launched_apps_and_what_they_fork_survive_stopping_the_service() {
         let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+        // The user manager's socket has to live in the sandbox runtime.
+        // The demo sandbox does not run one, so this stays skipped rather
+        // than starting a unit on the logged-in user manager.
         if !in_sandbox() || !std::path::Path::new(&runtime).join("systemd/private").exists() || launched_apps_procs().is_none() {
             return;
         }
