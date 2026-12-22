@@ -211,11 +211,11 @@ pub enum Retarget {
 /// path counts, and only when it is the one such line; everything else in
 /// the file stays as the person left it. Parsing a person's KDL or Lua to
 /// find a reworded start command would guess, so those are `Unknown`.
-pub fn retarget_greeter(config: &str, greeter: &Path) -> Retarget {
+pub fn retarget_greeter(path: &str, config: &str, greeter: &Path) -> Retarget {
     let Some(new) = greeter.to_str() else { return Retarget::Unknown };
     let mut found = None;
     let mut at = 0;
-    let inactive = inactive_lines(config);
+    let inactive = inactive_lines(config, Syntax::of(path));
     for (index, line) in config.split_inclusive('\n').enumerate() {
         let start = at;
         at += line.len();
@@ -241,6 +241,31 @@ pub fn retarget_greeter(config: &str, greeter: &Path) -> Retarget {
     }
 }
 
+/// The language of a login config, which decides what starts a comment.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Syntax {
+    /// Niri's `greeter-niri.kdl`: `//` and `/* */` comments, `"""` and
+    /// raw `r#"…"#` strings; `#` is no comment.
+    Kdl,
+    /// Hyprland's hyprlang `greeter-hyprland.conf`: `#` comments.
+    Hyprlang,
+    /// Hyprland's `greeter-hyprland.lua`: `--` and `--[[ ]]` comments; `#`
+    /// is the length operator and `//` is integer division.
+    Lua,
+}
+
+impl Syntax {
+    fn of(path: &str) -> Self {
+        if path.ends_with(".lua") {
+            Self::Lua
+        } else if path.ends_with(".kdl") {
+            Self::Kdl
+        } else {
+            Self::Hyprlang
+        }
+    }
+}
+
 /// Block comment or multiline string state carried from one line to the next.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Lexical {
@@ -251,13 +276,15 @@ enum Lexical {
     LuaBlock(usize),
     /// KDL multiline string `""" ... """`.
     KdlString,
+    /// KDL raw string `r#"…"#`, with the number of `#`.
+    KdlRaw(usize),
     /// Lua long string `[=*[ ... ]=*]`.
     LuaString(usize),
 }
 
 /// For each line, whether its first non-blank character lies inside a block
 /// comment or a multiline string, where a start line is not executed.
-fn inactive_lines(config: &str) -> Vec<bool> {
+fn inactive_lines(config: &str, syntax: Syntax) -> Vec<bool> {
     let mut state = Lexical::Code;
     let mut lines = Vec::new();
     for line in config.split_inclusive('\n') {
@@ -288,6 +315,15 @@ fn inactive_lines(config: &str) -> Vec<bool> {
                     if closes_long(rest, level) {
                         state = Lexical::Code;
                         i += level + 2;
+                    } else {
+                        i += 1;
+                    }
+                    continue;
+                }
+                Lexical::KdlRaw(level) => {
+                    if rest[0] == b'"' && rest.len() > level && rest[1..1 + level].iter().all(|&b| b == b'#') {
+                        state = Lexical::Code;
+                        i += level + 1;
                     } else {
                         i += 1;
                     }
@@ -326,10 +362,18 @@ fn inactive_lines(config: &str) -> Vec<bool> {
             }
             // Line comments run to the end of the line. Lua's `--[[` opens a
             // block comment instead.
-            if rest.starts_with(b"//") || rest[0] == b'#' {
+            if syntax != Syntax::Lua && rest.starts_with(b"//") {
                 break;
             }
-            if rest.starts_with(b"--") {
+            if syntax == Syntax::Kdl && rest[0] == b'r' && (i == 0 || !is_ident_byte(bytes[i - 1])) && let Some(level) = raw_open(&rest[1..]) {
+                state = Lexical::KdlRaw(level);
+                i += 1 + level + 1;
+                continue;
+            }
+            if syntax == Syntax::Hyprlang && rest[0] == b'#' {
+                break;
+            }
+            if rest.starts_with(b"--") && syntax == Syntax::Lua {
                 if let Some(level) = long_open(&rest[2..]) {
                     state = Lexical::LuaBlock(level);
                     i += 2 + level + 2;
@@ -337,12 +381,12 @@ fn inactive_lines(config: &str) -> Vec<bool> {
                 }
                 break;
             }
-            if rest.starts_with(b"/*") {
+            if syntax == Syntax::Kdl && rest.starts_with(b"/*") {
                 state = Lexical::KdlBlock(1);
                 i += 2;
                 continue;
             }
-            if rest.starts_with(b"\"\"\"") {
+            if syntax == Syntax::Kdl && rest.starts_with(b"\"\"\"") {
                 state = Lexical::KdlString;
                 i += 3;
                 continue;
@@ -352,7 +396,7 @@ fn inactive_lines(config: &str) -> Vec<bool> {
                 i += 1;
                 continue;
             }
-            if rest[0] == b'[' && let Some(level) = long_open(rest) {
+            if syntax == Syntax::Lua && rest[0] == b'[' && let Some(level) = long_open(rest) {
                 state = Lexical::LuaString(level);
                 i += level + 2;
                 continue;
@@ -372,6 +416,17 @@ fn long_open(bytes: &[u8]) -> Option<usize> {
     }
     let level = bytes[1..].iter().take_while(|&&b| b == b'=').count();
     (bytes.get(1 + level) == Some(&b'[')).then_some(level)
+}
+
+/// The number of `#` in a KDL raw-string opener `#"`, `##"`, … that starts
+/// at `bytes` (just after its `r`), if one does.
+fn raw_open(bytes: &[u8]) -> Option<usize> {
+    let level = bytes.iter().take_while(|&&b| b == b'#').count();
+    (level > 0 && bytes.get(level) == Some(&b'"')).then_some(level)
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
 }
 
 fn closes_long(bytes: &[u8], level: usize) -> bool {
@@ -1154,13 +1209,18 @@ mod tests {
         let old = Path::new("/usr/bin/mandara");
         let configs = [Kiosk::Niri.config_file(old).unwrap().1, hyprland_greeter_config(false, old).1, hyprland_greeter_config(true, old).1];
         let targets = [Kiosk::Niri.config_file(copy()).unwrap().1, hyprland_greeter_config(false, copy()).1, hyprland_greeter_config(true, copy()).1];
-        for (config, target) in configs.iter().zip(&targets) {
+        let paths = [NIRI_GREETER_KDL, HYPRLAND_GREETER_CONF, HYPRLAND_GREETER_LUA];
+        for ((config, target), path) in configs.iter().zip(&targets).zip(paths) {
             // The person's other lines, comments included, stay as written.
-            let mine = format!("// mine: /usr/bin/mandara greeter;\n/* {config} */\n");
-            assert_eq!(retarget_greeter(&format!("{config}{mine}"), copy()), Retarget::Changed(format!("{target}{mine}")), "a commented copy is left as written and doesn't hide the active line");
+            let mine = match path {
+                HYPRLAND_GREETER_LUA => format!("// mine: /usr/bin/mandara greeter;\n--[[\n{config}]]\n"),
+                NIRI_GREETER_KDL => format!("// mine: /usr/bin/mandara greeter;\n/*\n{config}*/\n"),
+                _ => config.lines().map(|line| format!("# {line}\n")).collect(),
+            };
+            assert_eq!(retarget_greeter(path, &format!("{config}{mine}"), copy()), Retarget::Changed(format!("{target}{mine}")), "a commented copy is left as written and doesn't hide the active line");
             let mine = "// mine: /usr/bin/mandara greeter;\n# x = 1\n";
-            assert_eq!(retarget_greeter(&format!("{mine}{config}"), copy()), Retarget::Changed(format!("{mine}{target}")));
-            assert_eq!(retarget_greeter(target, copy()), Retarget::Current);
+            assert_eq!(retarget_greeter(path, &format!("{mine}{config}"), copy()), Retarget::Changed(format!("{mine}{target}")));
+            assert_eq!(retarget_greeter(path, target, copy()), Retarget::Current);
         }
         // Anything but Mandara's own line is never guessed at.
         for config in [
@@ -1172,24 +1232,40 @@ mod tests {
             "/*\nspawn-at-startup \"sh\" \"-c\" \"/usr/bin/mandara greeter; niri msg action quit --skip-confirmation\"\n*/\n",
             "--[[\nhl.on(\"hyprland.start\", function() hl.exec_cmd(\"/usr/bin/mandara greeter; hyprctl dispatch 'hl.dsp.exit()'\") end)\n]]\n",
         ] {
-            assert_eq!(retarget_greeter(config, copy()), Retarget::Unknown, "{config}");
+            let path = if config.contains("hl.") || config.starts_with("--[[") { HYPRLAND_GREETER_LUA } else if config.starts_with("exec-once") { HYPRLAND_GREETER_CONF } else { NIRI_GREETER_KDL };
+            assert_eq!(retarget_greeter(path, config, copy()), Retarget::Unknown, "{config}");
         }
         // A commented-out start line doesn't hide the active one, even when
         // the active callback is spread over several lines.
         let lua = hyprland_greeter_config(true, old).1;
         let commented = format!("--[[\n{lua}]]\n");
         let multiline = "hl.on(\"hyprland.start\", function()\n    hl.exec_cmd(\"/opt/old/mandara greeter; hyprctl dispatch 'hl.dsp.exit()'\")\nend)\n";
-        assert_eq!(retarget_greeter(&format!("{commented}{multiline}"), copy()), Retarget::Unknown);
+        assert_eq!(retarget_greeter(HYPRLAND_GREETER_LUA, &format!("{commented}{multiline}"), copy()), Retarget::Unknown);
         let active = hyprland_greeter_config(true, old).1;
         let updated = hyprland_greeter_config(true, copy()).1;
-        assert_eq!(retarget_greeter(&format!("{commented}{active}"), copy()), Retarget::Changed(format!("{commented}{updated}")));
+        assert_eq!(retarget_greeter(HYPRLAND_GREETER_LUA, &format!("{commented}{active}"), copy()), Retarget::Changed(format!("{commented}{updated}")));
         let niri = Kiosk::Niri.config_file(old).unwrap().1;
         let niri_updated = Kiosk::Niri.config_file(copy()).unwrap().1;
         let block = format!("/*\n{niri}*/\n");
-        assert_eq!(retarget_greeter(&format!("{block}{niri}"), copy()), Retarget::Changed(format!("{block}{niri_updated}")));
+        assert_eq!(retarget_greeter(NIRI_GREETER_KDL, &format!("{block}{niri}"), copy()), Retarget::Changed(format!("{block}{niri_updated}")));
         // A block-comment opener inside a line comment doesn't start a block.
         let note = "// Syntax note: /* starts a block\n";
-        assert_eq!(retarget_greeter(&format!("{note}{niri}"), copy()), Retarget::Changed(format!("{note}{niri_updated}")));
+        assert_eq!(retarget_greeter(NIRI_GREETER_KDL, &format!("{note}{niri}"), copy()), Retarget::Changed(format!("{note}{niri_updated}")));
+
+        // Lua's `#` (length) and `//` (division) don't start comments, so a
+        // long comment opened after them still hides its lines.
+        for prefix in ["local n = #{} --[[\n", "local n = 4 // 2 --[[\n"] {
+            let lua_comment = format!("{prefix}{active}]]\n");
+            assert_eq!(retarget_greeter(HYPRLAND_GREETER_LUA, &lua_comment, copy()), Retarget::Unknown, "{lua_comment}");
+        }
+        // A start line inside a KDL raw string is text, not a command.
+        let reworded = "spawn-at-startup \"sh\" \"-c\" \"/opt/old/mandara greeter --quiet; niri msg action quit --skip-confirmation\"\n";
+        for hashes in ["#", "##"] {
+            let raw = format!("note r{hashes}\"\n{niri}\"{hashes}\n{reworded}");
+            assert_eq!(retarget_greeter(NIRI_GREETER_KDL, &raw, copy()), Retarget::Unknown, "{raw}");
+            let raw_then_active = format!("note r{hashes}\"\ntext\n\"{hashes}\n{niri}");
+            assert_eq!(retarget_greeter(NIRI_GREETER_KDL, &raw_then_active, copy()), Retarget::Changed(format!("note r{hashes}\"\ntext\n\"{hashes}\n{niri_updated}")));
+        }
     }
 
     #[test]

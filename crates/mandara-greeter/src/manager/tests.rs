@@ -525,8 +525,15 @@ fn mandara_login_is_told_by_its_program() {
         "cage -s -- \"/usr/local/lib/mandara/mandara-greeter\" greeter".to_string(),
         "cage -s -m last -- /opt/mandara.real greeter".to_string(),
         "/opt/mandara.real greeter handoff -- cage -s -m last -- /opt/mandara.real greeter".to_string(),
-        format!("cage -s -- {} greeter", std::env::current_exe().unwrap().display()),
     ] {
+        assert_eq!(greeter_in_command(&command), Some(MANDARA), "{command}");
+    }
+    // The binary this process runs counts whatever its name, even when its
+    // path has blanks that the command splitter would separate.
+    let current = std::env::current_exe().unwrap();
+    assert!(is_mandara_program(&current.display().to_string(), true));
+    if !current.display().to_string().contains(char::is_whitespace) {
+        let command = format!("cage -s -- {} greeter", current.display());
         assert_eq!(greeter_in_command(&command), Some(MANDARA), "{command}");
     }
     for (command, greeter) in [
@@ -538,6 +545,9 @@ fn mandara_login_is_told_by_its_program() {
         // A Mandara path in an environment value never makes the next word
         // Mandara's subcommand.
         ("env FALLBACK=/usr/bin/mandara greeter", None),
+        // A renamed Mandara name in another greeter's greeting text.
+        ("tuigreet --greeting \"mandara.real greeter\" --cmd sway", Some("tuigreet")),
+        ("tuigreet --greeting \"mandara-login greeter\" --cmd sway", Some("tuigreet")),
     ] {
         assert_eq!(greeter_in_command(command), greeter, "{command}");
     }

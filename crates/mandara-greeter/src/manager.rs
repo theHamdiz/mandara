@@ -412,9 +412,17 @@ const MANDARA_PROGRAMS: [&str; 2] = ["mandara", "mandara-greeter"];
 /// Whether `word` names Mandara's program: `mandara`, `mandara-greeter`, a
 /// package's renamed copy such as `mandara.real`, or the binary this
 /// process is running, whatever its file name.
-fn is_mandara_program(word: &str) -> bool {
+fn is_mandara_program(word: &str, executable_position: bool) -> bool {
     let base = word.rsplit('/').next().unwrap_or(word);
-    if MANDARA_PROGRAMS.contains(&base) || base.starts_with("mandara.") || base.starts_with("mandara-") {
+    if MANDARA_PROGRAMS.contains(&base) {
+        return true;
+    }
+    // A renamed program, or an argument such as the text of `--greeting
+    // "mandara.real greeter"`: only a word where a program is run counts.
+    if !executable_position {
+        return false;
+    }
+    if base.starts_with("mandara.") || base.starts_with("mandara-") {
         return true;
     }
     if !word.starts_with('/') {
@@ -452,7 +460,7 @@ fn runs_mandara_in(words: &[&str]) -> bool {
         if configs.contains(word) {
             return true;
         }
-        if is_mandara_program(word) && words.get(i + 1) == Some(&"greeter") {
+        if is_mandara_program(word, executable_position(words, i)) && words.get(i + 1) == Some(&"greeter") {
             if words.get(i + 2) == Some(&"handoff") {
                 let rest = &words[i + 3..];
                 return runs_mandara_in(rest.strip_prefix(&["--"][..]).unwrap_or(rest));
@@ -462,6 +470,22 @@ fn runs_mandara_in(words: &[&str]) -> bool {
     }
     false
 }
+
+/// Whether `words[i]` is where a program is run: the first word, the
+/// command after `--` (cage, the handoff), or a word after `env`, one of
+/// its assignments or one of the wrappers greetd commands use.
+fn executable_position(words: &[&str], i: usize) -> bool {
+    const WRAPPERS: [&str; 4] = ["env", "cage", "exec", "dbus-run-session"];
+    let Some(before) = i.checked_sub(1).and_then(|p| words.get(p)) else { return true };
+    let base = before.rsplit('/').next().unwrap_or(before);
+    *before == "--"
+        || before.contains('=')
+        || WRAPPERS.contains(&base)
+        || (before.starts_with('-') && !ARGUMENT_OPTIONS.contains(before) && words[..i].iter().any(|w| w.rsplit('/').next() == Some("cage")))
+}
+
+/// Options of other greeters whose value is text shown to the person.
+const ARGUMENT_OPTIONS: [&str; 4] = ["--greeting", "--message", "--asterisks-char", "--prompt"];
 
 /// The manager whose unit is `dm` (`gdm3` → GDM, `ly@tty2` → Ly).
 fn manager_for_unit(dm: &str) -> Option<&'static LoginManager> {
@@ -971,7 +995,7 @@ impl SwitchPlan {
                 if w.path == GREETD_CONFIG || std::fs::symlink_metadata(root.path(&w.path)).is_err() {
                     return Some(w);
                 }
-                match crate::install::retarget_greeter(w.previous.as_deref().unwrap_or_default(), greeter) {
+                match crate::install::retarget_greeter(&w.path, w.previous.as_deref().unwrap_or_default(), greeter) {
                     Retarget::Current => None,
                     Retarget::Changed(contents) => {
                         w.contents = contents;
