@@ -2864,6 +2864,11 @@ impl LauncherView {
                 } else if was_closing {
                     this.refilter_preserving_selection(cx);
                 }
+                if was_closing {
+                    // Startup may have finished while the close animation
+                    // ran, when the retry was held back.
+                    this.retry_file_search(cx);
+                }
             }
             cx.notify();
         })
@@ -3306,8 +3311,9 @@ impl LauncherView {
         if !self.ctx.more_files.as_ref().is_some_and(launcher_ext::MoreFiles::is_empty) {
             return;
         }
-        let settings = config(cx).read(cx).get().launcher.file_engine.clone();
-        if !settings.enabled || !settings.start {
+        // The retry only asks the engine that already runs, so it doesn't
+        // depend on whether starting an engine is still allowed.
+        if !config(cx).read(cx).get().launcher.file_engine.enabled {
             return;
         }
         self.file_engine_retried = true;
