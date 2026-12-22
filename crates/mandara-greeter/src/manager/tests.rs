@@ -519,6 +519,8 @@ fn mandara_login_is_told_by_its_program() {
         "cage -s -- /usr/local/lib/mandara/mandara-greeter greeter".to_string(),
         "cage -s -m last -- /usr/local/lib/mandara/mandara-greeter greeter".to_string(),
         "niri -c /etc/mandara/greeter-niri.kdl".to_string(),
+        "niri --session -c /etc/mandara/greeter-niri.kdl".to_string(),
+        "niri --session --config=/etc/mandara/greeter-niri.kdl".to_string(),
         "Hyprland --config /etc/mandara/greeter-hyprland.conf".to_string(),
         "Hyprland --config=/etc/mandara/greeter-hyprland.lua".to_string(),
         "env WLR_RENDERER=gles2 cage -s -- /home/me/.local/bin/mandara greeter".to_string(),
@@ -557,6 +559,8 @@ fn mandara_login_is_told_by_its_program() {
         ("tuigreet --greeting /etc/mandara/greeter-niri.kdl --cmd sway", Some("tuigreet")),
         ("tuigreet --greeting=/etc/mandara/greeter-niri.kdl --cmd sway", Some("tuigreet")),
         ("tuigreet --greeting '--config=/etc/mandara/greeter-niri.kdl' --cmd sway", Some("tuigreet")),
+        // tuigreet's -c is its session command, and niri here is greeting text.
+        ("tuigreet --greeting niri -c /etc/mandara/greeter-niri.kdl", Some("tuigreet")),
     ] {
         assert_eq!(greeter_in_command(command), greeter, "{command}");
     }

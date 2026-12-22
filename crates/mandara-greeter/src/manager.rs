@@ -495,18 +495,13 @@ fn command_words(command: &str) -> Vec<String> {
 }
 
 fn runs_mandara_in(words: &[&str]) -> bool {
-    let configs = [crate::install::NIRI_GREETER_KDL, crate::install::HYPRLAND_GREETER_CONF, crate::install::HYPRLAND_GREETER_LUA];
+    if login_compositor_config(words) {
+        return true;
+    }
     for (i, word) in words.iter().enumerate() {
-        // `--config=<path>` names a compositor config. The same path in a
-        // greeting, or `KEY=value`, is not the login compositor.
-        if let Some((key, value)) = word.split_once('=') {
-            if config_option(key) && configs.contains(&value) && compositor_before(words, i) {
-                return true;
-            }
+        // `KEY=value` is an environment value, not the program.
+        if word.contains('=') {
             continue;
-        }
-        if configs.contains(word) && i.checked_sub(1).is_some_and(|prev| config_option(words[prev])) && i >= 2 && compositor_before(words, i - 1) {
-            return true;
         }
         if is_mandara_program(word, executable_position(words, i)) && words.get(i + 1) == Some(&"greeter") {
             if words.get(i + 2) == Some(&"handoff") {
@@ -536,9 +531,71 @@ fn config_option(option: &str) -> bool {
     matches!(option, "-c" | "--config")
 }
 
-/// Whether the word before `words[at]` is Niri or Hyprland.
-fn compositor_before(words: &[&str], at: usize) -> bool {
-    at.checked_sub(1).and_then(|prev| words[prev].rsplit('/').next()).is_some_and(|name| matches!(name, "niri" | "Hyprland" | "hyprland"))
+/// Whether this command runs Niri or Hyprland with a Mandara login config.
+/// The compositor has to be the program being run: `niri` in a greeting,
+/// even beside tuigreet's `-c`, does not count. Options between the
+/// compositor and `-c` or `--config`, such as `niri --session`, are allowed.
+fn login_compositor_config(words: &[&str]) -> bool {
+    let Some(program) = command_program(words) else { return false };
+    let name = words[program].rsplit('/').next().unwrap_or(words[program]);
+    if !matches!(name, "niri" | "Hyprland" | "hyprland") {
+        return false;
+    }
+    let configs = [crate::install::NIRI_GREETER_KDL, crate::install::HYPRLAND_GREETER_CONF, crate::install::HYPRLAND_GREETER_LUA];
+    let mut i = program + 1;
+    while i < words.len() {
+        let word = words[i];
+        if let Some((key, value)) = word.split_once('=') {
+            if config_option(key) && configs.contains(&value) {
+                return true;
+            }
+        } else if config_option(word) && words.get(i + 1).is_some_and(|path| configs.contains(path)) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Index of the program a greetd command runs, after `env`, assignments,
+/// `exec`, `dbus-run-session`, and Cage with its options.
+fn command_program(words: &[&str]) -> Option<usize> {
+    let mut i = 0;
+    while i < words.len() {
+        let base = words[i].rsplit('/').next().unwrap_or(words[i]);
+        if matches!(base, "env" | "exec" | "dbus-run-session") {
+            i += 1;
+            while i < words.len() && (words[i].starts_with('-') || is_env_assignment(words[i])) {
+                i += 1;
+            }
+            continue;
+        }
+        if base == "cage" {
+            i += 1;
+            while i < words.len() {
+                if words[i] == "--" {
+                    i += 1;
+                    break;
+                }
+                if words[i] == "-m" {
+                    i += 2;
+                    continue;
+                }
+                if words[i].starts_with('-') {
+                    i += 1;
+                    continue;
+                }
+                break;
+            }
+            return (i < words.len()).then_some(i);
+        }
+        if words[i] == "--" {
+            i += 1;
+            continue;
+        }
+        return Some(i);
+    }
+    None
 }
 
 /// Whether `words[i]` is the program Cage runs. Cage's `-m` takes the next
