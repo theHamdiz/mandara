@@ -533,27 +533,60 @@ pub fn launch_with(app: &App, action: Option<&DesktopAction>, options: &mandara_
     let exec = action.map_or(app.exec.as_str(), |a| a.exec.as_str());
     let argv = launch_argv(exec, app.terminal, options);
     let (program, args) = argv.split_first().ok_or_else(|| format!("{} has an empty Exec line", app.name))?;
-    let child = Command::new(program)
-        .args(args)
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("launching {}: {e}", app.name))?;
-    let pid = child.id();
-    // Waited for in the background, so it never lingers as a zombie.
-    mandara_services::reaper::adopt(child);
-    if options.systemd_scope {
-        let (id, name) = (app.id.clone(), app.name.clone());
-        // A D-Bus round trip: off the UI thread.
-        std::thread::spawn(move || {
-            if let Err(err) = mandara_services::app_scope::move_into_scope(&id, pid, &name) {
-                tracing::warn!("systemd scope for {name}: {err}");
+    let mut command = if options.systemd_scope && systemd_user_available() {
+        // Start inside its own scope from the first instruction, so the app
+        // is never part of a unit that stops when the shell does.
+        let mut scoped = Command::new("systemd-run");
+        scoped
+            .args(["--user", "--scope", "--collect", "--quiet"])
+            .arg(format!("--unit={}", mandara_services::app_scope::scope_name(&app.id, next_launch_id())))
+            .arg("--")
+            .arg(program)
+            .args(args);
+        scoped
+    } else {
+        let mut direct = Command::new(program);
+        direct.args(args);
+        direct
+    };
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // A new session, so the app doesn't receive the hang-up sent when the
+    // shell's session ends. setsid also puts it in a process group of its own.
+    // SAFETY: setsid is async-signal-safe and allocates nothing.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
             }
+            Ok(())
         });
     }
+    let child = command.spawn().map_err(|e| format!("launching {}: {e}", app.name))?;
+    // Waited for in the background, so it never lingers as a zombie.
+    mandara_services::reaper::adopt(child);
     Ok(())
+}
+
+/// Distinguishes scope names of launches made in the same process.
+fn next_launch_id() -> u32 {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Mix in the process id so two Mandara processes don't choose one name.
+    std::process::id().wrapping_mul(LAUNCH_ID_STRIDE).wrapping_add(n)
+}
+
+/// Spreads launch ids of different processes apart in the scope name.
+const LAUNCH_ID_STRIDE: u32 = 1_000;
+
+/// Whether the user's systemd manager can run a scope. Checked once.
+fn systemd_user_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
+        let manager = std::path::Path::new(&runtime).join("systemd/private");
+        manager.exists()
+            && std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("systemd-run").is_file()))
+    })
 }
 
 /// Evaluates arithmetic: `+ - * / ^` (also `x`, `×`, `÷`, `**`), `%` as
@@ -792,6 +825,39 @@ mod tests {
         assert_eq!(actions.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["New Window", "New Private Window"]);
         assert_eq!(actions[1].exec, "fox --private");
         assert!(parse_desktop_actions("[Desktop Entry]\nName=x\n").is_empty());
+    }
+
+    /// Issue #427: an app started from the launcher gets a session of its
+    /// own, so ending the shell's session doesn't hang it up.
+    #[test]
+    fn launched_apps_start_in_their_own_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let app = App {
+            id: "mandara-session-test".into(),
+            name: "Session test".into(),
+            exec: format!("sh -c \"echo $$ > {}; exec sleep 30\"", pid_file.display()),
+            ..Default::default()
+        };
+        launch_with(&app, None, &mandara_config::workflow::LaunchOptions::default()).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let pid = loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_file)
+                && let Ok(pid) = text.trim().parse::<i32>()
+            {
+                break pid;
+            }
+            assert!(std::time::Instant::now() < deadline, "the launched command didn't write its pid");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        // SAFETY: getsid only reads the session of a pid.
+        let (child_session, own_session) = unsafe { (libc::getsid(pid), libc::getsid(0)) };
+        // SAFETY: the pid is the test's own child command.
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
+        assert_eq!(child_session, pid, "the launched app leads its own session");
+        assert_ne!(child_session, own_session, "the launched app left the shell's session");
     }
 
     #[test]
