@@ -564,6 +564,13 @@ pub fn launch_with(app: &App, action: Option<&DesktopAction>, options: &mandara_
     let pid = child.id();
     // Waited for in the background, so it never lingers as a zombie.
     mandara_services::reaper::adopt(child);
+    #[cfg(target_os = "linux")]
+    if shared.is_some() {
+        let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default();
+        if !cgroup.trim().ends_with(&format!("/app.slice/{LAUNCHED_APPS_CGROUP}")) && std::path::Path::new(&format!("/proc/{pid}")).exists() {
+            tracing::warn!("{} couldn't join the {LAUNCHED_APPS_CGROUP} cgroup and stays in {}", app.name, cgroup.trim());
+        }
+    }
     let name = app.name.clone();
     if options.systemd_scope {
         let id = app.id.clone();
@@ -858,6 +865,89 @@ mod tests {
             let child = status.lines().any(|line| line.strip_prefix("PPid:").is_some_and(|p| p.trim() == me));
             (child && args.first() == Some(&b"sleep".as_slice()) && args.get(1) == Some(&seconds.as_bytes())).then_some(pid)
         })
+    }
+
+    /// Stands in for an app that forks as soon as it starts: it starts
+    /// `sleep` at once and writes both pids to the file named by
+    /// `MANDARA_TEST_FORK_FILE`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run as a launched app by launched_apps_and_what_they_fork_survive_stopping_the_service"]
+    fn forking_app_helper() {
+        let Ok(file) = std::env::var("MANDARA_TEST_FORK_FILE") else { return };
+        let mut child = Command::new("sleep").arg("33.417").spawn().unwrap();
+        std::fs::write(&file, format!("{} {}", std::process::id(), child.id())).unwrap();
+        let _ = child.wait();
+    }
+
+    /// Stands in for Mandara running as a service: launches the forking app
+    /// and keeps running until it is stopped.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run inside a transient service by launched_apps_and_what_they_fork_survive_stopping_the_service"]
+    fn launching_service_helper() {
+        let Ok(file) = std::env::var("MANDARA_TEST_FORK_FILE") else { return };
+        let exe = std::env::current_exe().unwrap();
+        let app = App {
+            id: "mandara-fork-test".into(),
+            name: "Fork test".into(),
+            exec: format!("env MANDARA_TEST_FORK_FILE={file} {} --exact apps::tests::forking_app_helper --ignored", exe.display()),
+            ..Default::default()
+        };
+        launch_with(&app, None, &mandara_config::workflow::LaunchOptions::default()).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+
+    /// Issue #427: an app launched from a systemd service that runs Mandara,
+    /// and a process that app forks right away, keep running after the
+    /// service is stopped with `KillMode=mixed`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn launched_apps_and_what_they_fork_survive_stopping_the_service() {
+        let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+        if !std::path::Path::new(&runtime).join("systemd/private").exists() || launched_apps_procs().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pids");
+        let unit = format!("mandara-launch-test-{}.service", std::process::id());
+        let exe = std::env::current_exe().unwrap();
+        let started = Command::new("systemd-run")
+            .args(["--user", "--collect", "--quiet", "--property=KillMode=mixed", &format!("--unit={unit}")])
+            .arg(format!("--setenv=MANDARA_TEST_FORK_FILE={}", file.display()))
+            .arg(&exe)
+            .args(["--exact", "apps::tests::launching_service_helper", "--ignored"])
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(started, "the transient service started");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let pids = loop {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                let pids: Vec<i32> = text.split_whitespace().filter_map(|p| p.parse().ok()).collect();
+                if pids.len() == 2 {
+                    break pids;
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                break Vec::new();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let cgroups: Vec<String> = pids.iter().map(|pid| std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default()).collect();
+        let _ = Command::new("systemctl").args(["--user", "stop", &unit]).status();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let alive: Vec<bool> = pids.iter().map(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists() && !std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit(')').next().is_some_and(|rest| rest.trim_start().starts_with('Z')))).collect();
+        for &pid in &pids {
+            // SAFETY: the pids are processes this test started.
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+        assert_eq!(pids.len(), 2, "the forking app started and forked");
+        for cgroup in &cgroups {
+            assert!(cgroup.trim().ends_with(&format!("/app.slice/{LAUNCHED_APPS_CGROUP}")), "in {LAUNCHED_APPS_CGROUP}: {cgroup}");
+        }
+        assert!(alive.iter().all(|&a| a), "the app and the process it forked survive stopping the service: {alive:?}");
     }
 
     /// Issue #427: an app started from the launcher gets a session of its
