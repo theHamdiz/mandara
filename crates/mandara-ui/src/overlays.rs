@@ -2693,6 +2693,9 @@ pub struct LauncherView {
     /// The file engine's search under way: its words, what gives up on it
     /// when dropped, and what adds its answer.
     file_search: Option<(String, file_engine::Search, gpui::Task<()>)>,
+    /// Whether the file engine was on at the last config change, so that
+    /// turning it on or off applies at once.
+    file_engine_enabled: bool,
     /// The launcher's rectangle last frame `(x, y, w, h)`, for pointer tests.
     rect: (f32, f32, f32, f32),
     selected: usize,
@@ -2838,6 +2841,9 @@ impl LauncherView {
             this.closing = !shell.read(cx).launcher_open;
             if this.closing {
                 this.agent = None;
+                // An answer during the close animation is not shown: give up
+                // now ([`Self::schedule_file_search`] asks nothing while closing).
+                this.file_search = None;
             }
             if !this.closing {
                 this.entered = false;
@@ -2925,6 +2931,9 @@ impl LauncherView {
                 this.ctx
                     .set_catalog(this.ctx.catalog.clone(), this.look.app_actions);
             }
+            let file_engine_enabled = config.read(cx).get().launcher.file_engine.enabled;
+            let file_engine_changed = file_engine_enabled != this.file_engine_enabled;
+            this.file_engine_enabled = file_engine_enabled;
             let switches_changed = !this.plugin_switches.matches(&config.read(cx).get().plugins);
             if switches_changed {
                 this.plugin_switches = PluginSwitches::of(&config.read(cx).get().plugins);
@@ -2937,6 +2946,8 @@ impl LauncherView {
                 || switches_changed
             {
                 this.refilter(cx);
+            } else if file_engine_changed {
+                this.refilter_on_data("files", cx);
             }
             cx.notify();
         })
@@ -3040,6 +3051,7 @@ impl LauncherView {
             clipboard_spilled_inflight: None,
             clipboard_spilled_task: None,
             file_search: None,
+            file_engine_enabled: config(cx).read(cx).get().launcher.file_engine.enabled,
             results: Vec::new(),
             rect: (0.0, 0.0, 0.0, 0.0),
             selected: 0,
@@ -3261,8 +3273,14 @@ impl LauncherView {
     /// Asks the file engine for what `query` looks for, unless it was asked
     /// already. Its answer joins the results below the selected row; until
     /// then, and when there is no engine, they are the launcher's own.
-    /// Typing again gives up on the search before.
+    /// Typing again gives up on the search before. Nothing is asked while
+    /// the launcher closes: an answer then would be dropped, and its words
+    /// would keep a reopened launcher from asking again.
     fn schedule_file_search(&mut self, query: &str, cx: &mut Context<Self>) {
+        if self.closing {
+            self.file_search = None;
+            return;
+        }
         let settings = &config(cx).read(cx).get().launcher.file_engine;
         let Some(words) = file_engine_query(query, &self.ctx, settings) else {
             self.file_search = None;

@@ -363,12 +363,16 @@ pub struct MoreFiles {
     query: String,
     files: Arc<Vec<FileEntry>>,
     /// The file rows shown down to the selected one when the answer came:
-    /// they stay where they are, so nothing moves under the selection.
+    /// they stay where they are, so nothing moves under the selection. None
+    /// when the answer has no files.
     shown: Vec<Hit>,
 }
 
 impl MoreFiles {
+    /// An answer with no files keeps no rows: nothing comes below them, and
+    /// the launcher's own rows stay as fresh as its data.
     pub fn new(query: String, found: Vec<mandara_services::file_engine::Found>, shown: Vec<Hit>) -> Self {
+        let shown = if found.is_empty() { Vec::new() } else { shown };
         let files = found.into_iter().map(|file| FileEntry { path: file.path, directory: file.directory }).collect();
         Self { query, files: Arc::new(files), shown }
     }
@@ -702,11 +706,13 @@ pub fn file_hits(query: &str, recent: &[FileEntry], more: Option<&MoreFiles>, li
 }
 
 /// `shown` where they are, then the first `recents` of `own`, then `found`,
-/// then the rest of `own`: each file once, `limit` in all. A file of both is
-/// shown as `own` has it, which knows where a link leads.
+/// then the rest of `own`: each file once, `limit` in all. A file `own` has
+/// is shown as `own` has it now, which knows where a link leads.
 fn join_files(shown: Vec<Hit>, own: Vec<Hit>, recents: usize, found: Vec<Hit>, limit: usize) -> Vec<Hit> {
     let mut seen = std::collections::HashSet::new();
-    let found: Vec<Hit> = found.into_iter().map(|hit| own.iter().find(|known| known.key == hit.key).cloned().unwrap_or(hit)).collect();
+    let as_own = |hit: Hit| own.iter().find(|known| known.key == hit.key).cloned().unwrap_or(hit);
+    let shown: Vec<Hit> = shown.into_iter().map(as_own).collect();
+    let found: Vec<Hit> = found.into_iter().map(as_own).collect();
     let mut own = own.into_iter();
     let recent: Vec<Hit> = own.by_ref().take(recents).collect();
     let limit = limit.max(shown.len());
@@ -1252,9 +1258,20 @@ mod tests {
         linked[3].badge = "Folder";
         let joined = join_files(linked[..1].to_vec(), linked.clone(), 2, named(&["own2"]), 10);
         assert_eq!((joined[2].label.as_str(), joined[2].badge), ("own2", "Folder"));
+        // So is a row that was shown, if the launcher's data changed since.
+        let joined = join_files(own.clone(), linked.clone(), 2, Vec::new(), 10);
+        assert_eq!((joined[3].label.as_str(), joined[3].badge), ("own2", "Folder"));
         // A row that was shown is never dropped, even past the limit.
         let joined = join_files(own.clone(), own, 2, named(&["best"]), 2);
         assert_eq!(labels(&joined), ["recent1", "recent2", "own1", "own2"]);
+    }
+
+    #[test]
+    fn an_empty_answer_keeps_no_rows() {
+        // The shown file was deleted since; a new recent file came in.
+        let more = MoreFiles::new("zq".into(), Vec::new(), named(&["zqgone.txt"]));
+        let recent = [FileEntry { path: "/home/u/zqnew.txt".into(), directory: false }];
+        assert_eq!(labels(&file_hits("zq", &recent, Some(&more), 5)), ["zqnew.txt"]);
     }
 
     #[test]
