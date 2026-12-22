@@ -443,8 +443,50 @@ fn is_mandara_program(word: &str, executable_position: bool) -> bool {
 /// `XDG_CONFIG_HOME=/etc/mandara`) doesn't count, and the handoff counts by
 /// what it runs.
 pub fn runs_mandara(command: &str) -> bool {
-    let words: Vec<&str> = command.split_whitespace().map(|w| w.trim_matches(|c| c == '"' || c == '\'')).collect();
+    let words = command_words(command);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     runs_mandara_in(&words)
+}
+
+/// Splits a command into its arguments the way a shell does for quotes: a
+/// quoted argument stays one word, so text such as `--greeting "env
+/// mandara.real greeter"` is one argument and not a program followed by
+/// its subcommand.
+fn command_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut started = false;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') if matches!(chars.peek(), Some('"' | '\\')) => {
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                }
+            }
+            (Some(_), c) => word.push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                started = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            (None, c) => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
 }
 
 fn runs_mandara_in(words: &[&str]) -> bool {

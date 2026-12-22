@@ -548,6 +548,8 @@ fn mandara_login_is_told_by_its_program() {
         // A renamed Mandara name in another greeter's greeting text.
         ("tuigreet --greeting \"mandara.real greeter\" --cmd sway", Some("tuigreet")),
         ("tuigreet --greeting \"mandara-login greeter\" --cmd sway", Some("tuigreet")),
+        ("tuigreet --greeting \"env mandara.real greeter\" --cmd sway", Some("tuigreet")),
+        ("tuigreet --greeting 'cage -- mandara.real greeter' --cmd sway", Some("tuigreet")),
     ] {
         assert_eq!(greeter_in_command(command), greeter, "{command}");
     }
