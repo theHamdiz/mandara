@@ -448,10 +448,9 @@ pub fn runs_mandara(command: &str) -> bool {
     runs_mandara_in(&words)
 }
 
-/// Splits a command into its arguments the way a shell does for quotes: a
-/// quoted argument stays one word, so text such as `--greeting "env
-/// mandara.real greeter"` is one argument and not a program followed by
-/// its subcommand.
+/// Splits a greetd command into the arguments `sh` would pass: quotes keep
+/// an argument together, and a backslash escapes the next character, so
+/// `--greeting foo=bar\ mandara.real\ greeter` is one argument.
 fn command_words(command: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
@@ -461,12 +460,18 @@ fn command_words(command: &str) -> Vec<String> {
     while let Some(c) = chars.next() {
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
-            (Some('"'), '\\') if matches!(chars.peek(), Some('"' | '\\')) => {
+            (Some('"'), '\\') if matches!(chars.peek(), Some('"' | '\\' | '$' | '`')) => {
                 if let Some(next) = chars.next() {
                     word.push(next);
                 }
             }
             (Some(_), c) => word.push(c),
+            (None, '\\') => {
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                    started = true;
+                }
+            }
             (None, '"' | '\'') => {
                 quote = Some(c);
                 started = true;
@@ -515,15 +520,45 @@ fn runs_mandara_in(words: &[&str]) -> bool {
 
 /// Whether `words[i]` is where a program is run: the first word, the
 /// command after `--` (cage, the handoff), or a word after `env`, one of
-/// its assignments or one of the wrappers greetd commands use.
+/// its assignments or one of the wrappers greetd commands use. An `=` in
+/// ordinary argument text, such as a greeting, does not make the next word
+/// a program.
 fn executable_position(words: &[&str], i: usize) -> bool {
     const WRAPPERS: [&str; 4] = ["env", "cage", "exec", "dbus-run-session"];
     let Some(before) = i.checked_sub(1).and_then(|p| words.get(p)) else { return true };
     let base = before.rsplit('/').next().unwrap_or(before);
     *before == "--"
-        || before.contains('=')
+        || env_assignment_before(words, i)
         || WRAPPERS.contains(&base)
         || (before.starts_with('-') && !ARGUMENT_OPTIONS.contains(before) && words[..i].iter().any(|w| w.rsplit('/').next() == Some("cage")))
+}
+
+/// Whether `words[i]` follows an `env` assignment: `NAME=value`, after
+/// `env` and any of its options or earlier assignments.
+fn env_assignment_before(words: &[&str], i: usize) -> bool {
+    let Some(mut at) = i.checked_sub(1) else { return false };
+    if !is_env_assignment(words[at]) {
+        return false;
+    }
+    loop {
+        let Some(prev) = at.checked_sub(1) else { return false };
+        let word = words[prev];
+        if word.rsplit('/').next() == Some("env") || word == "--" {
+            return true;
+        }
+        if is_env_assignment(word) || word.starts_with('-') {
+            at = prev;
+            continue;
+        }
+        return false;
+    }
+}
+
+/// `NAME=value`, the assignment form `env` and a shell accept.
+fn is_env_assignment(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else { return false };
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Options of other greeters whose value is text shown to the person.

@@ -550,6 +550,9 @@ fn mandara_login_is_told_by_its_program() {
         ("tuigreet --greeting \"mandara-login greeter\" --cmd sway", Some("tuigreet")),
         ("tuigreet --greeting \"env mandara.real greeter\" --cmd sway", Some("tuigreet")),
         ("tuigreet --greeting 'cage -- mandara.real greeter' --cmd sway", Some("tuigreet")),
+        // greetd runs the command with sh, so escaped spaces stay in the greeting.
+        (r"tuigreet --greeting foo=bar\ mandara.real\ greeter --cmd sway", Some("tuigreet")),
+        ("tuigreet --greeting foo=bar mandara.real greeter --cmd sway", Some("tuigreet")),
     ] {
         assert_eq!(greeter_in_command(command), greeter, "{command}");
     }

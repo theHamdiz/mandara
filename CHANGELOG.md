@@ -6,7 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Mandara Login stops asking for an update on packaged and image-based systems.
+Mandara Login stops asking for an update on packaged and image-based systems,
+and a refresh leaves another greeter's command alone when its greeting only
+looks like Mandara.
 
 ### Fixed
 
@@ -17,6 +19,9 @@ Mandara Login stops asking for an update on packaged and image-based systems.
   older copy of Mandara, and **Update login screen** works on systems
   where `/usr/local` is read-only. Login screens that already use their
   own copy keep it.
+- **A refresh no longer mistakes another greeter for Mandara Login.**
+  Text in a greeting, including a greeting with `=` or escaped spaces,
+  is not treated as the program greetd starts.
 
 ## 0.61.1 — 2026-12-20
 
