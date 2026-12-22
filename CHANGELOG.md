@@ -6,6 +6,25 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Apps started from Mandara keep running when the shell stops, and screenshots no
+longer wait for a monitor that is switched off.
+
+### Fixed
+
+- **Apps opened from the launcher stay open when Mandara closes or
+  restarts.** Each launched app now starts in a session of its own and
+  joins the shared `mandara-launched` cgroup for launched apps, under
+  systemd's `app.slice`, before it starts. When that placement succeeds,
+  stopping Mandara, including when it runs as a systemd user service,
+  leaves the app and the programs it started running. If the cgroup can't
+  be used, the app still starts and Mandara logs a warning. **Own systemd
+  scope per app** works as before. Thanks for the report (#427).
+- **Screenshots finish while a monitor is switched off.** A full-screen
+  screenshot and the snipping tool used to wait until a monitor turned off
+  with DPMS came back on. They now capture the monitors that are on. Taking
+  a screenshot of one named monitor works as before. Thanks for the report
+  and the suggested fix (#428).
+
 ## 0.62.0 — 2026-12-22
 
 The launcher can search your whole home through skwird.
@@ -18,6 +37,7 @@ The launcher can search your whole home through skwird.
   folders and `node_modules` stay out. Without skwird the launcher works as
   before. Turn it off, or let the launcher start skwird, in Studio →
   Launcher → Search providers.
+>>>>>>> origin/main
 
 ## 0.61.1 — 2026-12-20
 

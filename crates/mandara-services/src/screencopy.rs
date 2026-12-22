@@ -9,6 +9,7 @@ use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
+use wayland_protocols_wlr::output_power_management::v1::client::{zwlr_output_power_manager_v1, zwlr_output_power_v1};
 use wayland_protocols_wlr::screencopy::v1::client::{zwlr_screencopy_frame_v1, zwlr_screencopy_manager_v1};
 
 fn fallback_result(result: Result<Vec<Capture>>) -> Result<Vec<Capture>> {
@@ -216,6 +217,9 @@ impl FrameState {
 struct State {
     outputs: Vec<(wl_output::WlOutput, OutputInfo)>,
     frame: FrameState,
+    /// Power mode reported for each output, by index in `outputs`: `Some(false)`
+    /// when the output is switched off (DPMS), `None` until it is reported.
+    power: Vec<Option<bool>>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
@@ -249,6 +253,20 @@ impl Dispatch<zxdg_output_v1::ZxdgOutputV1, usize> for State {
                 info.logical.2 = width;
                 info.logical.3 = height;
             }
+            _ => {}
+        }
+    }
+}
+impl Dispatch<zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1, ()> for State {
+    fn event(_: &mut Self, _: &zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1, _: zwlr_output_power_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+impl Dispatch<zwlr_output_power_v1::ZwlrOutputPowerV1, usize> for State {
+    fn event(state: &mut Self, _: &zwlr_output_power_v1::ZwlrOutputPowerV1, event: zwlr_output_power_v1::Event, idx: &usize, _: &Connection, _: &QueueHandle<Self>) {
+        let Some(mode) = state.power.get_mut(*idx) else { return };
+        match event {
+            zwlr_output_power_v1::Event::Mode { mode: WEnum::Value(reported) } => *mode = Some(reported != zwlr_output_power_v1::Mode::Off),
+            // An output whose power can't be read is captured as before.
+            zwlr_output_power_v1::Event::Failed => *mode = Some(true),
             _ => {}
         }
     }
@@ -293,6 +311,12 @@ pub fn to_rgba(format: wl_shm::Format, width: u32, height: u32, stride: u32, dat
     Ok(out)
 }
 
+/// Whether an output is known to be switched off. An output that hasn't
+/// reported its power mode is treated as on.
+fn output_is_off(mode: Option<bool>) -> bool {
+    mode == Some(false)
+}
+
 /// Captures every output (cursor excluded).
 pub fn capture_all() -> Result<Vec<Capture>> {
     capture_all_with(false)
@@ -335,18 +359,42 @@ fn capture_with(cursor: bool, target: Option<(&str, (i32, i32, i32, i32))>, mut 
     }
     queue.roundtrip(&mut state)?;
 
+    // A full capture reads which outputs are switched off, without changing
+    // them. A compositor doesn't send a frame for an output that is off, so
+    // asking for one would wait until it is switched on again.
+    let power_objects = if target.is_none() {
+        let power: Option<zwlr_output_power_manager_v1::ZwlrOutputPowerManagerV1> = globals.bind(&qh, 1..=1, ()).ok();
+        state.power = vec![None; state.outputs.len()];
+        let objects: Vec<_> = power
+            .as_ref()
+            .map(|power| state.outputs.iter().enumerate().map(|(i, (output, _))| power.get_output_power(output, &qh, i)).collect())
+            .unwrap_or_default();
+        if !objects.is_empty() {
+            queue.roundtrip(&mut state)?;
+        }
+        objects
+    } else {
+        Vec::new()
+    };
+    let powered_off: Vec<bool> = (0..state.outputs.len()).map(|i| target.is_none() && output_is_off(state.power.get(i).copied().flatten())).collect();
+    for object in power_objects {
+        object.destroy();
+    }
+
     let Some(manager) = manager else {
         if let Some((name, rect)) = target {
             let info = state.outputs.iter().find(|(_, info)| info.name == name).map(|(_, info)| info).context("capture output is no longer connected")?;
             receive(kwin::capture_area(info, rect)?);
         } else {
-            for capture in fallback_result(kwin::capture(&state.outputs.iter().map(|(_, info)| info).collect::<Vec<_>>(), cursor))? { receive(capture); }
+            let outputs: Vec<_> = state.outputs.iter().enumerate().filter(|(i, _)| !powered_off[*i]).map(|(_, (_, info))| info).collect();
+            for capture in fallback_result(kwin::capture(&outputs, cursor))? { receive(capture); }
         }
         return Ok(());
     };
 
     for i in 0..state.outputs.len() {
         if target.is_some_and(|(name, _)| state.outputs[i].1.name != name) { continue; }
+        if powered_off[i] { continue; }
         state.frame = FrameState::default();
         let output = state.outputs[i].0.clone();
         let frame = match target {
@@ -584,6 +632,15 @@ impl FrameSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Issue #428: only an output that reported itself switched off is left
+    /// out of a full capture.
+    #[test]
+    fn only_outputs_reported_off_are_skipped() {
+        assert!(output_is_off(Some(false)));
+        assert!(!output_is_off(Some(true)));
+        assert!(!output_is_off(None), "an output that hasn't reported its power mode is captured");
+    }
 
     #[test]
     fn owned_capture_conversion_matches_the_oracle_without_reallocating() {
