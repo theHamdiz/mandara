@@ -4581,6 +4581,7 @@ dependencies = [
  "sha-crypt",
  "sha1",
  "sha2 0.10.9",
+ "skwird-client",
  "slh-dsa",
  "symphonia",
  "tar",
@@ -7314,6 +7315,28 @@ checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
 dependencies = [
  "bytemuck",
  "read-fonts 0.41.0",
+]
+
+[[package]]
+name = "skwird-client"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1225acd48474f43ef21b599311ae0add9715c0bdeba90f31a725c9693a151c93"
+dependencies = [
+ "libc",
+ "rustix",
+ "skwird-protocol",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "skwird-protocol"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc06db1baa226b53e793febbca92301df51411876749f22d31389e1e03ca6d3f"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

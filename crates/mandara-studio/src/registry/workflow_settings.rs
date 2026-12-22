@@ -76,10 +76,13 @@ const TASKBAR_INDICATORS: &[(&str, &str)] = &[("line", tk("Line")), ("dot", tk("
 const TASKBAR_FOCUS: &[(&str, &str)] = &[("tint", tk("Tint")), ("raised", tk("Raised")), ("accent", tk("Accent")), ("none", tk("None"))];
 const TASKBAR_LABELS: &[(&str, &str)] = &[("none", tk("Icons only")), ("focused", tk("Focused app")), ("running", tk("Running apps"))];
 
-/// Why a dock or taskbar setting doesn't apply under `cfg` right now.
+/// Why a launcher, dock or taskbar setting doesn't apply under `cfg` right now.
 pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'static str> {
     let d = &cfg.dock;
+    let files = &cfg.launcher;
     match path {
+        "/launcher/file_engine/enabled" | "/launcher/file_engine/start" if !files.providers.files.enabled => Some(tk("Turn on Files first")),
+        "/launcher/file_engine/start" if !files.file_engine.enabled => Some(tk("Turn on Files from skwird first")),
         "/dock/gloss" | "/dock/refraction" if d.material != mandara_config::dock::DockMaterial::Liquid => Some(tk("For Liquid glass")),
         "/dock/grain/amount" | "/dock/grain/scale" | "/dock/grain/contrast" | "/dock/grain/tint" if d.grain.style == mandara_config::grain::GrainStyle::None => Some(tk("Pick a grain style first")),
         "/dock/separator_style" if !d.separator => Some(tk("Turn on Separators first")),
@@ -142,6 +145,8 @@ pub fn entries() -> Vec<Setting> {
         s(Launcher, PROVIDERS, "/launcher/providers/files/enabled", tk("Files"), tk("Recent files, then names in Documents, Downloads, Pictures… (indexed in memory)"), Toggle),
         s(Launcher, PROVIDERS, "/launcher/providers/files/prefix", tk("Files prefix"), tk("Typed first to search only files; ~/ paths match whole paths"), Text { placeholder: "~" }),
         s(Launcher, PROVIDERS, "/launcher/providers/files/global", tk("Files in plain searches"), tk("Mix matching files into every search"), Toggle),
+        s(Launcher, PROVIDERS, "/launcher/file_engine/enabled", tk("Files from skwird"), tk("When the skwird file index runs, the best matching names in your whole home join the file results. Hidden folders and node_modules stay out"), Toggle),
+        s(Launcher, PROVIDERS, "/launcher/file_engine/start", tk("Start skwird when the launcher opens"), tk("Starts skwird if it is installed and not running. Where its socket is enabled, it starts on its own anyway"), Toggle),
         s(Launcher, PROVIDERS, "/launcher/providers/actions/enabled", tk("Actions & settings"), tk("Themes, session actions, plugins, Studio pages, commands and skills"), Toggle),
         s(Launcher, PROVIDERS, "/launcher/providers/actions/prefix", tk("Actions prefix"), tk("Typed first to list only actions and commands"), Text { placeholder: ">" }),
         s(Launcher, PROVIDERS, "/launcher/providers/actions/global", tk("Actions in plain searches"), tk("Off: plain searches list apps (and the providers above) only"), Toggle),
