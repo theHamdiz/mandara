@@ -33,37 +33,6 @@ async fn start(app: &str, pid: u32, description: &str) -> zbus::Result<()> {
     Ok(())
 }
 
-/// The scope shared by apps launched while **Own systemd scope per app** is
-/// off. It lives under the user manager's `app.slice`, outside any service
-/// that runs Mandara, so stopping that service leaves the apps running.
-pub const SHARED_SCOPE: &str = "app-mandara-launched.scope";
-
-/// `cgroup.procs` of [`SHARED_SCOPE`].
-#[cfg(target_os = "linux")]
-pub fn shared_scope_procs() -> String {
-    // SAFETY: getuid has no preconditions.
-    let uid = unsafe { libc::getuid() };
-    format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/{SHARED_SCOPE}/cgroup.procs")
-}
-
-async fn share(pid: u32) -> zbus::Result<()> {
-    let conn = crate::runtime::session().await?;
-    let m = crate::actor::proxy(&conn, DEST, PATH, MANAGER).await?;
-    let props: Vec<(&str, Value<'_>)> = vec![("PIDs", Value::from(vec![pid])), ("Description", Value::from("Apps launched by Mandara")), ("CollectMode", Value::from("inactive-or-failed"))];
-    let aux: Vec<(&str, Vec<(&str, Value<'_>)>)> = Vec::new();
-    let started: zbus::Result<zbus::zvariant::OwnedObjectPath> = m.call("StartTransientUnit", &(SHARED_SCOPE, "fail", props, aux)).await;
-    if started.is_err() {
-        // The shared scope already runs: add the process to it.
-        m.call::<_, _, ()>("AttachProcessesToUnit", &(SHARED_SCOPE, "", vec![pid])).await?;
-    }
-    Ok(())
-}
-
-/// Moves `pid` into [`SHARED_SCOPE`], starting that scope if it isn't running.
-pub fn move_into_shared_scope(pid: u32) -> Result<(), String> {
-    crate::runtime::block_on(share(pid)).map_err(|e| e.to_string())
-}
-
 /// Moves `pid` into a fresh scope named after `app`.
 pub fn move_into_scope(app: &str, pid: u32, description: &str) -> Result<String, String> {
     crate::runtime::block_on(start(app, pid, description)).map(|_| scope_name(app, pid)).map_err(|e| e.to_string())

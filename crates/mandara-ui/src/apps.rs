@@ -535,11 +535,13 @@ pub fn launch_with(app: &App, action: Option<&DesktopAction>, options: &mandara_
     let (program, args) = argv.split_first().ok_or_else(|| format!("{} has an empty Exec line", app.name))?;
     let mut command = Command::new(program);
     command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let shared = (!options.systemd_scope).then(shared_scope_procs).flatten();
+    let shared = launched_apps_procs();
     // A new session, so the app doesn't receive the hang-up sent when the
     // shell's session ends. setsid also puts it in a process group of its own.
-    // When the shared scope for launched apps is already running, the app
-    // joins it before it runs, outside the unit that runs Mandara.
+    // The app also joins the cgroup for launched apps before it runs, outside
+    // the unit that runs Mandara, so everything it starts inherits that
+    // cgroup and stopping a systemd service that runs Mandara
+    // (KillMode=mixed) leaves the app running.
     // SAFETY: setsid, open, write and close are async-signal-safe, and the
     // closure allocates nothing.
     unsafe {
@@ -547,7 +549,7 @@ pub fn launch_with(app: &App, action: Option<&DesktopAction>, options: &mandara_
             if libc::setsid() == -1 {
                 return Err(std::io::Error::last_os_error());
             }
-            if let Some(path) = &shared {
+            if let Some(path) = shared {
                 let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
                 if fd != -1 {
                     // "0" moves the writing process itself.
@@ -571,27 +573,38 @@ pub fn launch_with(app: &App, action: Option<&DesktopAction>, options: &mandara_
                 tracing::warn!("systemd scope for {name}: {err}");
             }
         });
-    } else if cfg!(target_os = "linux") {
-        // Starts the shared scope with this app if it isn't running yet.
-        std::thread::spawn(move || {
-            if let Err(err) = mandara_services::app_scope::move_into_shared_scope(pid) {
-                tracing::debug!("shared systemd scope for {name}: {err}");
-            }
-        });
     }
     Ok(())
 }
 
-/// `cgroup.procs` of the shared scope for launched apps, prepared once so
-/// the child can use it between fork and exec.
+/// Name of the cgroup under the user manager's `app.slice` that launched
+/// apps join before they run.
 #[cfg(target_os = "linux")]
-fn shared_scope_procs() -> Option<&'static std::ffi::CString> {
-    static PATH: std::sync::OnceLock<Option<std::ffi::CString>> = std::sync::OnceLock::new();
-    PATH.get_or_init(|| std::ffi::CString::new(mandara_services::app_scope::shared_scope_procs()).ok()).as_ref()
+const LAUNCHED_APPS_CGROUP: &str = "mandara-launched";
+
+/// `cgroup.procs` of [`LAUNCHED_APPS_CGROUP`], creating that cgroup if it
+/// doesn't exist yet. `None` where the user manager's `app.slice` isn't
+/// available, such as without systemd.
+#[cfg(target_os = "linux")]
+fn launched_apps_procs() -> Option<&'static std::ffi::CString> {
+    static PATH: std::sync::OnceLock<Option<(std::path::PathBuf, std::ffi::CString)>> = std::sync::OnceLock::new();
+    let (dir, procs) = PATH
+        .get_or_init(|| {
+            // SAFETY: getuid has no preconditions.
+            let uid = unsafe { libc::getuid() };
+            let dir = std::path::PathBuf::from(format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/{LAUNCHED_APPS_CGROUP}"));
+            let procs = std::ffi::CString::new(dir.join("cgroup.procs").as_os_str().as_encoded_bytes()).ok()?;
+            Some((dir, procs))
+        })
+        .as_ref()?;
+    if !dir.is_dir() && std::fs::create_dir(dir).is_err() && !dir.is_dir() {
+        return None;
+    }
+    Some(procs)
 }
 
 #[cfg(not(target_os = "linux"))]
-fn shared_scope_procs() -> Option<&'static std::ffi::CString> {
+fn launched_apps_procs() -> Option<&'static std::ffi::CString> {
     None
 }
 
@@ -833,76 +846,63 @@ mod tests {
         assert!(parse_desktop_actions("[Desktop Entry]\nName=x\n").is_empty());
     }
 
+    /// The pid of this process's child running `sleep <seconds>`, if it runs.
+    #[cfg(target_os = "linux")]
+    fn child_running_sleep(seconds: &str) -> Option<i32> {
+        let me = std::process::id().to_string();
+        std::fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse::<i32>().ok()?;
+            let cmdline = std::fs::read(entry.path().join("cmdline")).ok()?;
+            let args: Vec<_> = cmdline.split(|&b| b == 0).collect();
+            let status = std::fs::read_to_string(entry.path().join("status")).ok()?;
+            let child = status.lines().any(|line| line.strip_prefix("PPid:").is_some_and(|p| p.trim() == me));
+            (child && args.first() == Some(&b"sleep".as_slice()) && args.get(1) == Some(&seconds.as_bytes())).then_some(pid)
+        })
+    }
+
     /// Issue #427: an app started from the launcher gets a session of its
-    /// own, so ending the shell's session doesn't hang it up.
+    /// own and joins the cgroup for launched apps before it runs, so ending
+    /// the shell's session or stopping its service doesn't end the app.
+    #[cfg(target_os = "linux")]
     #[test]
-    fn launched_apps_start_in_their_own_session() {
-        let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("pid");
-        let app = App {
-            id: "mandara-session-test".into(),
-            name: "Session test".into(),
-            exec: format!("sh -c \"echo $$ > {}; exec sleep 30\"", pid_file.display()),
-            ..Default::default()
-        };
-        launch_with(&app, None, &mandara_config::workflow::LaunchOptions::default()).unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        let pid = loop {
-            if let Ok(text) = std::fs::read_to_string(&pid_file)
-                && let Ok(pid) = text.trim().parse::<i32>()
-            {
-                break pid;
-            }
-            assert!(std::time::Instant::now() < deadline, "the launched command didn't write its pid");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
-        // SAFETY: getsid only reads the session of a pid.
-        let (child_session, own_session) = unsafe { (libc::getsid(pid), libc::getsid(0)) };
-        assert_eq!(child_session, pid, "the launched app leads its own session");
-        assert_ne!(child_session, own_session, "the launched app left the shell's session");
-        #[cfg(target_os = "linux")]
-        if std::path::Path::new(&std::env::var("XDG_RUNTIME_DIR").unwrap_or_default()).join("systemd/private").exists() {
-            let shared = mandara_services::app_scope::SHARED_SCOPE;
-            let in_shared = |pid: i32| std::fs::read_to_string(format!("/proc/{pid}/cgroup")).is_ok_and(|c| c.trim().ends_with(&format!("/app.slice/{shared}")));
-            let wait_for_shared = |pid: i32| {
-                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-                while !in_shared(pid) && std::time::Instant::now() < deadline {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
-                }
-                in_shared(pid)
-            };
-            let first_joined = wait_for_shared(pid);
-            // The next app joins the shared scope before it runs.
-            let second_file = dir.path().join("pid2");
-            let second = App { exec: format!("sh -c \"echo $$ > {}; exec sleep 30\"", second_file.display()), ..app.clone() };
-            launch_with(&second, None, &mandara_config::workflow::LaunchOptions::default()).unwrap();
+    fn launched_apps_start_in_their_own_session_and_cgroup() {
+        // Durations no other test launches.
+        let launches = [("31.417", false), ("32.417", true)];
+        let mut pids = Vec::new();
+        for (seconds, scope) in launches {
+            let app = App { id: "mandara-session-test".into(), name: "Session test".into(), exec: format!("sleep {seconds}"), ..Default::default() };
+            let options = mandara_config::workflow::LaunchOptions { systemd_scope: scope, ..Default::default() };
+            launch_with(&app, None, &options).unwrap();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            let second_pid = loop {
-                if let Ok(text) = std::fs::read_to_string(&second_file)
-                    && let Ok(pid) = text.trim().parse::<i32>()
-                {
+            let pid = loop {
+                if let Some(pid) = child_running_sleep(seconds) {
                     break pid;
                 }
-                if std::time::Instant::now() >= deadline {
-                    break 0;
-                }
+                assert!(std::time::Instant::now() < deadline, "sleep {seconds} didn't start");
                 std::thread::sleep(std::time::Duration::from_millis(20));
             };
-            let second_joined = second_pid != 0 && in_shared(second_pid);
-            // SAFETY: the pids are the test's own child commands.
+            pids.push((pid, scope));
+        }
+        let results: Vec<_> = pids
+            .iter()
+            .map(|&(pid, scope)| {
+                // SAFETY: getsid only reads the session of a pid.
+                let session = unsafe { (libc::getsid(pid), libc::getsid(0)) };
+                (pid, scope, session, std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default())
+            })
+            .collect();
+        for &(pid, _) in &pids {
+            // SAFETY: the pid is the test's own child command.
             unsafe {
                 libc::kill(pid, libc::SIGKILL);
-                if second_pid != 0 {
-                    libc::kill(second_pid, libc::SIGKILL);
-                }
             }
-            assert!(first_joined, "the first launched app moves into {shared}");
-            assert!(second_joined, "the next launched app starts in {shared}");
-            return;
         }
-        // SAFETY: the pid is the test's own child command.
-        unsafe {
-            libc::kill(pid, libc::SIGKILL);
+        for (pid, scope, (child_session, own_session), cgroup) in results {
+            assert_eq!(child_session, pid, "the launched app leads its own session");
+            assert_ne!(child_session, own_session, "the launched app left the shell's session");
+            if launched_apps_procs().is_some() && !scope {
+                assert!(cgroup.trim().ends_with(&format!("/app.slice/{LAUNCHED_APPS_CGROUP}")), "the launched app runs in {LAUNCHED_APPS_CGROUP}: {cgroup}");
+            }
         }
     }
 
