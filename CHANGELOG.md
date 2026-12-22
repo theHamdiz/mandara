@@ -20,8 +20,10 @@ looks like Mandara.
   where `/usr/local` is read-only. Login screens that already use their
   own copy keep it.
 - **A refresh no longer mistakes another greeter for Mandara Login.**
-  Text in a greeting, including a greeting with `=` or escaped spaces,
-  is not treated as the program greetd starts.
+  Text in a greeting, including a greeting with `=`, escaped spaces, or
+  the path of a Mandara login config, is not treated as the program greetd
+  starts. A renamed Mandara program after Cage's `-m last` is still
+  recognized.
 
 ## 0.61.1 — 2026-12-20
 

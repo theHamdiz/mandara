@@ -524,6 +524,7 @@ fn mandara_login_is_told_by_its_program() {
         "env WLR_RENDERER=gles2 cage -s -- /home/me/.local/bin/mandara greeter".to_string(),
         "cage -s -- \"/usr/local/lib/mandara/mandara-greeter\" greeter".to_string(),
         "cage -s -m last -- /opt/mandara.real greeter".to_string(),
+        "cage -s -m last /opt/mandara.real greeter".to_string(),
         "/opt/mandara.real greeter handoff -- cage -s -m last -- /opt/mandara.real greeter".to_string(),
     ] {
         assert_eq!(greeter_in_command(&command), Some(MANDARA), "{command}");
@@ -553,6 +554,9 @@ fn mandara_login_is_told_by_its_program() {
         // greetd runs the command with sh, so escaped spaces stay in the greeting.
         (r"tuigreet --greeting foo=bar\ mandara.real\ greeter --cmd sway", Some("tuigreet")),
         ("tuigreet --greeting foo=bar mandara.real greeter --cmd sway", Some("tuigreet")),
+        // A Mandara login config named in another greeter's greeting.
+        ("tuigreet --greeting /etc/mandara/greeter-niri.kdl --cmd sway", Some("tuigreet")),
+        ("tuigreet --greeting=/etc/mandara/greeter-niri.kdl --cmd sway", Some("tuigreet")),
     ] {
         assert_eq!(greeter_in_command(command), greeter, "{command}");
     }

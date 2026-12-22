@@ -497,14 +497,15 @@ fn command_words(command: &str) -> Vec<String> {
 fn runs_mandara_in(words: &[&str]) -> bool {
     let configs = [crate::install::NIRI_GREETER_KDL, crate::install::HYPRLAND_GREETER_CONF, crate::install::HYPRLAND_GREETER_LUA];
     for (i, word) in words.iter().enumerate() {
-        // `--config=<path>` names a config; `KEY=value` is an environment value.
+        // `--config=<path>` names a compositor config. The same path in a
+        // greeting, or `KEY=value`, is not the login compositor.
         if let Some((key, value)) = word.split_once('=') {
-            if key.starts_with('-') && configs.contains(&value) {
+            if config_option(key) && configs.contains(&value) {
                 return true;
             }
             continue;
         }
-        if configs.contains(word) {
+        if configs.contains(word) && i.checked_sub(1).is_some_and(|prev| config_option(words[prev])) {
             return true;
         }
         if is_mandara_program(word, executable_position(words, i)) && words.get(i + 1) == Some(&"greeter") {
@@ -527,10 +528,35 @@ fn executable_position(words: &[&str], i: usize) -> bool {
     const WRAPPERS: [&str; 4] = ["env", "cage", "exec", "dbus-run-session"];
     let Some(before) = i.checked_sub(1).and_then(|p| words.get(p)) else { return true };
     let base = before.rsplit('/').next().unwrap_or(before);
-    *before == "--"
-        || env_assignment_before(words, i)
-        || WRAPPERS.contains(&base)
-        || (before.starts_with('-') && !ARGUMENT_OPTIONS.contains(before) && words[..i].iter().any(|w| w.rsplit('/').next() == Some("cage")))
+    *before == "--" || env_assignment_before(words, i) || WRAPPERS.contains(&base) || cage_program(words, i)
+}
+
+/// Whether `option` is how Niri or Hyprland is given its config file.
+fn config_option(option: &str) -> bool {
+    matches!(option, "-c" | "--config")
+}
+
+/// Whether `words[i]` is the program Cage runs. Cage's `-m` takes the next
+/// word (`extend` or `last`); its other options do not. `--` ends the options.
+fn cage_program(words: &[&str], i: usize) -> bool {
+    let Some(cage) = words[..i].iter().rposition(|word| word.rsplit('/').next() == Some("cage")) else { return false };
+    let mut at = cage + 1;
+    while at < i {
+        let word = words[at];
+        if word == "--" {
+            return at + 1 == i;
+        }
+        if word == "-m" {
+            at += 2;
+            continue;
+        }
+        if word.starts_with('-') {
+            at += 1;
+            continue;
+        }
+        return at == i;
+    }
+    at == i
 }
 
 /// Whether `words[i]` follows an `env` assignment: `NAME=value`, after
@@ -560,9 +586,6 @@ fn is_env_assignment(word: &str) -> bool {
     let mut chars = name.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
-
-/// Options of other greeters whose value is text shown to the person.
-const ARGUMENT_OPTIONS: [&str; 4] = ["--greeting", "--message", "--asterisks-char", "--prompt"];
 
 /// The manager whose unit is `dm` (`gdm3` → GDM, `ly@tty2` → Ly).
 fn manager_for_unit(dm: &str) -> Option<&'static LoginManager> {
