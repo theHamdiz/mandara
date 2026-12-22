@@ -882,11 +882,15 @@ mod tests {
         quoted
     }
 
-    /// Whether this test runs in the demo sandbox, whose runtime dir has
-    /// the sandbox marker. Tests that start systemd units run only there.
+    /// Whether this test runs in this checkout's demo sandbox: the runtime
+    /// dir's marker names that sandbox. Tests that start processes through
+    /// the launcher, or systemd units, run only there.
     #[cfg(target_os = "linux")]
     fn in_sandbox() -> bool {
-        std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|runtime| std::path::Path::new(&runtime).join(".mandara-sandbox").is_file())
+        let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
+        let sandbox = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sandbox");
+        let Ok(root) = sandbox.canonicalize() else { return false };
+        std::fs::read_to_string(std::path::Path::new(&runtime).join(".mandara-sandbox")).is_ok_and(|marker| std::path::Path::new(marker.trim()) == root)
     }
 
     #[cfg(target_os = "linux")]
@@ -992,12 +996,11 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn launched_apps_start_in_their_own_session_and_cgroup() {
-        // Durations no other test launches.
-        let mut launches = vec![("31.417", false)];
-        // A per-app scope is a systemd unit, so it is only created in the sandbox.
-        if in_sandbox() {
-            launches.push(("32.417", true));
+        if !in_sandbox() {
+            return;
         }
+        // Durations no other test launches.
+        let launches = [("31.417", false), ("32.417", true)];
         let mut pids = Vec::new();
         for (seconds, scope) in launches {
             let app = App { id: "mandara-session-test".into(), name: "Session test".into(), exec: format!("sleep {seconds}"), ..Default::default() };
