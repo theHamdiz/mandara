@@ -521,6 +521,7 @@ fn mandara_login_is_told_by_its_program() {
         "niri -c /etc/mandara/greeter-niri.kdl".to_string(),
         "niri --session -c /etc/mandara/greeter-niri.kdl".to_string(),
         "niri --session --config=/etc/mandara/greeter-niri.kdl".to_string(),
+        "/usr/bin/env greeter handoff -- niri -c /etc/mandara/greeter-niri.kdl".to_string(),
         "Hyprland --config /etc/mandara/greeter-hyprland.conf".to_string(),
         "Hyprland --config=/etc/mandara/greeter-hyprland.lua".to_string(),
         "env WLR_RENDERER=gles2 cage -s -- /home/me/.local/bin/mandara greeter".to_string(),
