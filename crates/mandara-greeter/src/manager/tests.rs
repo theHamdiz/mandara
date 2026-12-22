@@ -523,6 +523,9 @@ fn mandara_login_is_told_by_its_program() {
         "Hyprland --config=/etc/mandara/greeter-hyprland.lua".to_string(),
         "env WLR_RENDERER=gles2 cage -s -- /home/me/.local/bin/mandara greeter".to_string(),
         "cage -s -- \"/usr/local/lib/mandara/mandara-greeter\" greeter".to_string(),
+        "cage -s -m last -- /opt/mandara.real greeter".to_string(),
+        "/opt/mandara.real greeter handoff -- cage -s -m last -- /opt/mandara.real greeter".to_string(),
+        format!("cage -s -- {} greeter", std::env::current_exe().unwrap().display()),
     ] {
         assert_eq!(greeter_in_command(&command), Some(MANDARA), "{command}");
     }

@@ -215,12 +215,16 @@ pub fn retarget_greeter(config: &str, greeter: &Path) -> Retarget {
     let Some(new) = greeter.to_str() else { return Retarget::Unknown };
     let mut found = None;
     let mut at = 0;
-    for line in config.split_inclusive('\n') {
+    let inactive = inactive_lines(config);
+    for (index, line) in config.split_inclusive('\n').enumerate() {
         let start = at;
         at += line.len();
         let trimmed = line.trim();
         let old = START_LINES.iter().find_map(|(before, after)| trimmed.strip_prefix(before)?.strip_suffix(after));
         let Some(old) = old.filter(|p| p.starts_with('/') && p.chars().all(plain_path_char)) else { continue };
+        if inactive.get(index).copied().unwrap_or(false) {
+            continue;
+        }
         if found.is_some() {
             return Retarget::Unknown;
         }
@@ -229,10 +233,149 @@ pub fn retarget_greeter(config: &str, greeter: &Path) -> Retarget {
         found = Some((from, from + old.len(), old));
     }
     match found {
+        // A start line that only appears inside a comment is not one the
+        // compositor runs, so the refresh warns instead of editing it.
         None => Retarget::Unknown,
         Some((_, _, old)) if old == new => Retarget::Current,
         Some((from, to, _)) => Retarget::Changed(format!("{}{new}{}", &config[..from], &config[to..])),
     }
+}
+
+/// Block comment or multiline string state carried from one line to the next.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lexical {
+    Code,
+    /// KDL `/* */`, which nests.
+    KdlBlock(usize),
+    /// Lua long comment `--[=*[ ... ]=*]`, with the number of `=`.
+    LuaBlock(usize),
+    /// KDL multiline string `""" ... """`.
+    KdlString,
+    /// Lua long string `[=*[ ... ]=*]`.
+    LuaString(usize),
+}
+
+/// For each line, whether its first non-blank character lies inside a block
+/// comment or a multiline string, where a start line is not executed.
+fn inactive_lines(config: &str) -> Vec<bool> {
+    let mut state = Lexical::Code;
+    let mut lines = Vec::new();
+    for line in config.split_inclusive('\n') {
+        let bytes = line.as_bytes();
+        let first = bytes.iter().position(|b| !b.is_ascii_whitespace() && *b != b'\n').unwrap_or(bytes.len());
+        let mut inactive = false;
+        let mut i = 0;
+        let mut quote: Option<u8> = None;
+        while i < bytes.len() {
+            if i == first {
+                inactive = state != Lexical::Code;
+            }
+            let rest = &bytes[i..];
+            match state {
+                Lexical::KdlBlock(depth) => {
+                    if rest.starts_with(b"/*") {
+                        state = Lexical::KdlBlock(depth + 1);
+                        i += 2;
+                    } else if rest.starts_with(b"*/") {
+                        state = if depth <= 1 { Lexical::Code } else { Lexical::KdlBlock(depth - 1) };
+                        i += 2;
+                    } else {
+                        i += 1;
+                    }
+                    continue;
+                }
+                Lexical::LuaBlock(level) => {
+                    if closes_long(rest, level) {
+                        state = Lexical::Code;
+                        i += level + 2;
+                    } else {
+                        i += 1;
+                    }
+                    continue;
+                }
+                Lexical::KdlString => {
+                    if rest.starts_with(b"\"\"\"") {
+                        state = Lexical::Code;
+                        i += 3;
+                    } else {
+                        i += 1;
+                    }
+                    continue;
+                }
+                Lexical::LuaString(level) => {
+                    if closes_long(rest, level) {
+                        state = Lexical::Code;
+                        i += level + 2;
+                    } else {
+                        i += 1;
+                    }
+                    continue;
+                }
+                Lexical::Code => {}
+            }
+            if let Some(q) = quote {
+                if rest[0] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if rest[0] == q {
+                    quote = None;
+                }
+                i += 1;
+                continue;
+            }
+            // Line comments run to the end of the line. Lua's `--[[` opens a
+            // block comment instead.
+            if rest.starts_with(b"//") || rest[0] == b'#' {
+                break;
+            }
+            if rest.starts_with(b"--") {
+                if let Some(level) = long_open(&rest[2..]) {
+                    state = Lexical::LuaBlock(level);
+                    i += 2 + level + 2;
+                    continue;
+                }
+                break;
+            }
+            if rest.starts_with(b"/*") {
+                state = Lexical::KdlBlock(1);
+                i += 2;
+                continue;
+            }
+            if rest.starts_with(b"\"\"\"") {
+                state = Lexical::KdlString;
+                i += 3;
+                continue;
+            }
+            if rest[0] == b'"' || rest[0] == b'\'' {
+                quote = Some(rest[0]);
+                i += 1;
+                continue;
+            }
+            if rest[0] == b'[' && let Some(level) = long_open(rest) {
+                state = Lexical::LuaString(level);
+                i += level + 2;
+                continue;
+            }
+            i += 1;
+        }
+        lines.push(inactive);
+    }
+    lines
+}
+
+/// The level of a Lua long bracket that opens at the start of `bytes`
+/// (`[`, `[=[`, …), if one does.
+fn long_open(bytes: &[u8]) -> Option<usize> {
+    if bytes.first() != Some(&b'[') {
+        return None;
+    }
+    let level = bytes[1..].iter().take_while(|&&b| b == b'=').count();
+    (bytes.get(1 + level) == Some(&b'[')).then_some(level)
+}
+
+fn closes_long(bytes: &[u8], level: usize) -> bool {
+    bytes.first() == Some(&b']') && bytes.len() >= level + 2 && bytes[1..1 + level].iter().all(|&b| b == b'=') && bytes[1 + level] == b']'
 }
 
 /// The Hyprland greeter configs: hyprlang (≤ 0.56) and Lua (0.57+, where
@@ -655,14 +798,27 @@ pub fn install_runtime(root: &Path, exe: &Path, greeter: &Path, greeter_user: &s
     // 2. Media folders: in /usr/local/share where /usr is a read-only
     // image (Fedora Atomic, openSUSE Aeon); the login screen looks there too.
     let mut media_parent = "/usr/share/mandara/login";
+    let mut media_ready = false;
     for (system, local) in [(crate::config::SYSTEM_VIDEOS, crate::config::LOCAL_VIDEOS), (crate::config::SYSTEM_IMAGES, crate::config::LOCAL_IMAGES)] {
-        let (d, fell_back) = media_dir(root, system, local, &|d| std::fs::create_dir_all(d))?;
+        let Some((d, fell_back)) = media_dir_if_writable(root, system, local)? else {
+            continue;
+        };
         if fell_back {
             media_parent = "/usr/local/share/mandara/login";
         }
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(MEDIA_DIR_MODE)).map_err(|e| err(&d, e))?;
+        // An existing folder on a read-only image keeps the permissions the
+        // image gave it: changing them would fail and stop the installation.
+        match std::fs::set_permissions(&d, std::fs::Permissions::from_mode(MEDIA_DIR_MODE)) {
+            Ok(()) => media_ready = true,
+            Err(e) if e.kind() == std::io::ErrorKind::ReadOnlyFilesystem && d.is_dir() => media_ready = true,
+            Err(e) => return Err(err(&d, e)),
+        }
     }
-    done.push(format!("media folders under {media_parent}"));
+    if media_ready {
+        done.push(format!("media folders under {media_parent}"));
+    } else {
+        done.push("media folders left as they are: /usr/share and /usr/local/share are read-only".to_string());
+    }
     // 3. State dir.
     let state = under(root, STATE_DIR);
     std::fs::create_dir_all(&state).map_err(|e| err(&state, e))?;
@@ -745,6 +901,26 @@ fn media_dir(root: &Path, system: &str, local: &str, mkdir: &dyn Fn(&Path) -> st
             Ok((d, true))
         }
         Err(e) => Err(format!("{}: {e}", d.display())),
+    }
+}
+
+/// [`media_dir`], except that a folder missing from both read-only
+/// locations is skipped (`None`) instead of failing the installation. The
+/// login screen uses its generated background when no media folder exists.
+fn media_dir_if_writable(root: &Path, system: &str, local: &str) -> Result<Option<(PathBuf, bool)>, String> {
+    let system_dir = under(root, system);
+    if system_dir.is_dir() {
+        return Ok(Some((system_dir, false)));
+    }
+    let local_dir = under(root, local);
+    let read_only = |e: &std::io::Error| e.kind() == std::io::ErrorKind::ReadOnlyFilesystem;
+    match media_dir(root, system, local, &|d| {
+        // A local folder that already exists is reused without creating it.
+        if d == local_dir && local_dir.is_dir() { Ok(()) } else { std::fs::create_dir_all(d) }
+    }) {
+        Ok(found) => Ok(Some(found)),
+        Err(_) if !local_dir.is_dir() && std::fs::create_dir_all(&local_dir).is_err_and(|e| read_only(&e)) && std::fs::create_dir_all(&system_dir).is_err_and(|e| read_only(&e)) => Ok(None),
+        Err(e) => Err(e),
     }
 }
 
@@ -981,7 +1157,7 @@ mod tests {
         for (config, target) in configs.iter().zip(&targets) {
             // The person's other lines, comments included, stay as written.
             let mine = format!("// mine: /usr/bin/mandara greeter;\n/* {config} */\n");
-            assert_eq!(retarget_greeter(&format!("{config}{mine}"), copy()), Retarget::Unknown, "a second, commented copy is ambiguous");
+            assert_eq!(retarget_greeter(&format!("{config}{mine}"), copy()), Retarget::Changed(format!("{target}{mine}")), "a commented copy is left as written and doesn't hide the active line");
             let mine = "// mine: /usr/bin/mandara greeter;\n# x = 1\n";
             assert_eq!(retarget_greeter(&format!("{mine}{config}"), copy()), Retarget::Changed(format!("{mine}{target}")));
             assert_eq!(retarget_greeter(target, copy()), Retarget::Current);
@@ -993,9 +1169,42 @@ mod tests {
             "spawn-at-startup \"sh\" \"-c\" \"/opt/é/mandara greeter; niri msg action quit --skip-confirmation\"\n",
             "spawn-at-startup \"x\" /* /usr/bin/mandara greeter; */\n",
             "hl.on(\"hyprland.start\", function()\n    hl.exec_cmd(\"/usr/bin/mandara greeter; hyprctl dispatch 'hl.dsp.exit()'\")\nend)\n",
+            "/*\nspawn-at-startup \"sh\" \"-c\" \"/usr/bin/mandara greeter; niri msg action quit --skip-confirmation\"\n*/\n",
+            "--[[\nhl.on(\"hyprland.start\", function() hl.exec_cmd(\"/usr/bin/mandara greeter; hyprctl dispatch 'hl.dsp.exit()'\") end)\n]]\n",
         ] {
             assert_eq!(retarget_greeter(config, copy()), Retarget::Unknown, "{config}");
         }
+        // A commented-out start line doesn't hide the active one, even when
+        // the active callback is spread over several lines.
+        let lua = hyprland_greeter_config(true, old).1;
+        let commented = format!("--[[\n{lua}]]\n");
+        let multiline = "hl.on(\"hyprland.start\", function()\n    hl.exec_cmd(\"/opt/old/mandara greeter; hyprctl dispatch 'hl.dsp.exit()'\")\nend)\n";
+        assert_eq!(retarget_greeter(&format!("{commented}{multiline}"), copy()), Retarget::Unknown);
+        let active = hyprland_greeter_config(true, old).1;
+        let updated = hyprland_greeter_config(true, copy()).1;
+        assert_eq!(retarget_greeter(&format!("{commented}{active}"), copy()), Retarget::Changed(format!("{commented}{updated}")));
+        let niri = Kiosk::Niri.config_file(old).unwrap().1;
+        let niri_updated = Kiosk::Niri.config_file(copy()).unwrap().1;
+        let block = format!("/*\n{niri}*/\n");
+        assert_eq!(retarget_greeter(&format!("{block}{niri}"), copy()), Retarget::Changed(format!("{block}{niri_updated}")));
+        // A block-comment opener inside a line comment doesn't start a block.
+        let note = "// Syntax note: /* starts a block\n";
+        assert_eq!(retarget_greeter(&format!("{note}{niri}"), copy()), Retarget::Changed(format!("{note}{niri_updated}")));
+    }
+
+    #[test]
+    fn read_only_media_folders_do_not_stop_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let videos = root.join(crate::config::SYSTEM_VIDEOS.trim_start_matches('/'));
+        std::fs::create_dir_all(&videos).unwrap();
+        assert_eq!(media_dir_if_writable(root, crate::config::SYSTEM_VIDEOS, crate::config::LOCAL_VIDEOS).unwrap(), Some((videos, false)));
+        let local = root.join(crate::config::LOCAL_IMAGES.trim_start_matches('/'));
+        std::fs::create_dir_all(&local).unwrap();
+        // Missing system folder, existing local folder: creation of the
+        // system folder is attempted; on a writable tree it succeeds.
+        let images = media_dir_if_writable(root, crate::config::SYSTEM_IMAGES, crate::config::LOCAL_IMAGES).unwrap();
+        assert!(images.is_some());
     }
 
     #[test]

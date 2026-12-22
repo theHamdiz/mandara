@@ -409,6 +409,25 @@ pub fn greeter_in_command(command: &str) -> Option<&'static str> {
 /// (`mandara-greeter`) and `mandara` itself (older commands).
 const MANDARA_PROGRAMS: [&str; 2] = ["mandara", "mandara-greeter"];
 
+/// Whether `word` names Mandara's program: `mandara`, `mandara-greeter`, a
+/// package's renamed copy such as `mandara.real`, or the binary this
+/// process is running, whatever its file name.
+fn is_mandara_program(word: &str) -> bool {
+    let base = word.rsplit('/').next().unwrap_or(word);
+    if MANDARA_PROGRAMS.contains(&base) || base.starts_with("mandara.") || base.starts_with("mandara-") {
+        return true;
+    }
+    if !word.starts_with('/') {
+        return false;
+    }
+    let path = Path::new(word);
+    let Ok(current) = std::env::current_exe() else { return false };
+    if std::fs::canonicalize(path).ok().zip(std::fs::canonicalize(&current).ok()).is_some_and(|(a, b)| a == b) {
+        return true;
+    }
+    path.is_file() && mandara_config::admin::same_contents(path, &current)
+}
+
 /// Whether a greetd command runs Mandara Login: the Mandara program's
 /// `greeter` subcommand (inside cage, `env` and other wrappers, current or
 /// older commands), or a kiosk compositor given Mandara's login config,
@@ -433,8 +452,7 @@ fn runs_mandara_in(words: &[&str]) -> bool {
         if configs.contains(word) {
             return true;
         }
-        let base = word.rsplit('/').next().unwrap_or(word);
-        if MANDARA_PROGRAMS.contains(&base) && words.get(i + 1) == Some(&"greeter") {
+        if is_mandara_program(word) && words.get(i + 1) == Some(&"greeter") {
             if words.get(i + 2) == Some(&"handoff") {
                 let rest = &words[i + 3..];
                 return runs_mandara_in(rest.strip_prefix(&["--"][..]).unwrap_or(rest));
