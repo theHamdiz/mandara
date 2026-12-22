@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.62.0 — 2026-12-22
+
 The launcher can search your whole home through skwird.
 
 ### New
