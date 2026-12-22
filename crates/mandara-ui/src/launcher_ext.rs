@@ -379,6 +379,9 @@ impl MoreFiles {
 
     /// Whether `query` is the one answered.
     pub fn answers(&self, query: &str) -> bool { self.query == query }
+
+    /// Whether the answer has no files.
+    pub fn is_empty(&self) -> bool { self.files.is_empty() }
 }
 
 /// One stalled key leaves room for a replacement without creating an

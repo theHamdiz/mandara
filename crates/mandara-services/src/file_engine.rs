@@ -75,14 +75,23 @@ pub fn search(root: PathBuf, query: &str, limit: usize) -> (Search, impl Future<
 }
 
 /// Starts the engine unless one already answers (the person allowed it), so
-/// that it is ready by the time they have typed a word.
-pub fn start() {
-    crate::runtime::spawn("file-engine", async {
+/// that it is ready by the time they have typed a word. The returned
+/// receiver gets `true` once an engine answers, and `false` when none could
+/// be started, so a search made before it was ready can be asked again.
+pub fn start() -> async_channel::Receiver<bool> {
+    let (done, ready) = async_channel::bounded(1);
+    crate::runtime::spawn("file-engine", async move {
         let find = Find { start: Some(PROGRAM.into()), ..find() };
-        if let Err(e) = crate::runtime::unblock(move || Client::connect(&find).map(drop)).await {
-            tracing::debug!("launcher files: {e}");
-        }
+        let started = match crate::runtime::unblock(move || Client::connect(&find).map(drop)).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::debug!("launcher files: {e}");
+                false
+            }
+        };
+        let _ = done.send(started).await;
     });
+    ready
 }
 
 /// An engine that already runs, the system's or the person's own.

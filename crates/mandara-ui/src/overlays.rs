@@ -2693,6 +2693,12 @@ pub struct LauncherView {
     /// The file engine's search under way: its words, what gives up on it
     /// when dropped, and what adds its answer.
     file_search: Option<(String, file_engine::Search, gpui::Task<()>)>,
+    /// Waits for the engine the launcher was allowed to start.
+    file_engine_start: Option<gpui::Task<()>>,
+    /// Whether the search was already asked again after that engine started.
+    file_engine_retried: bool,
+    /// Whether the engine started for this launcher finished starting and answers.
+    file_engine_started: bool,
     /// Whether the file engine was on at the last config change, so that
     /// turning it on or off applies at once.
     file_engine_enabled: bool,
@@ -3051,6 +3057,9 @@ impl LauncherView {
             clipboard_spilled_inflight: None,
             clipboard_spilled_task: None,
             file_search: None,
+            file_engine_start: None,
+            file_engine_retried: false,
+            file_engine_started: false,
             file_engine_enabled: config(cx).read(cx).get().launcher.file_engine.enabled,
             results: Vec::new(),
             rect: (0.0, 0.0, 0.0, 0.0),
@@ -3102,7 +3111,7 @@ impl LauncherView {
             launcher_ext::RecentFiles::refresh_for_view(cx, (), launcher_ext::read_recent_files);
             let engine = &config(cx).read(cx).get().launcher.file_engine;
             if engine.enabled && engine.start {
-                file_engine::start();
+                this.wait_for_file_engine(file_engine::start(), cx);
             }
         }
         this.categories = launcher_looks::categories(&this.ctx.catalog.apps, &this.ctx.pinned);
@@ -3270,6 +3279,43 @@ impl LauncherView {
         }));
     }
 
+    /// Waits until the engine started for this launcher answers, then asks
+    /// again if the search made while it was starting came back empty.
+    fn wait_for_file_engine(&mut self, ready: async_channel::Receiver<bool>, cx: &mut Context<Self>) {
+        self.file_engine_start = Some(cx.spawn(async move |this, cx| {
+            let started = ready.recv().await.unwrap_or(false);
+            let _ = this.update(cx, |this, cx| {
+                this.file_engine_start = None;
+                this.file_engine_started = started;
+                if started {
+                    this.retry_file_search(cx);
+                }
+            });
+        }));
+    }
+
+    /// Asks the current query again, once, when its stored answer has no
+    /// files and no search is still under way. An answer that arrived while
+    /// the engine was still starting can be empty only because it wasn't
+    /// there yet, and it would otherwise keep the same words from being
+    /// asked again.
+    fn retry_file_search(&mut self, cx: &mut Context<Self>) {
+        if !self.file_engine_started || self.file_engine_retried || self.closing || self.released || self.file_search.is_some() || self.file_engine_start.is_some() {
+            return;
+        }
+        if !self.ctx.more_files.as_ref().is_some_and(launcher_ext::MoreFiles::is_empty) {
+            return;
+        }
+        let settings = config(cx).read(cx).get().launcher.file_engine.clone();
+        if !settings.enabled || !settings.start {
+            return;
+        }
+        self.file_engine_retried = true;
+        self.ctx.more_files = None;
+        let query = self.effective_query();
+        self.schedule_file_search(&query, cx);
+    }
+
     /// Asks the file engine for what `query` looks for, unless it was asked
     /// already. Its answer joins the results below the selected row; until
     /// then, and when there is no engine, they are the launcher's own.
@@ -3305,11 +3351,18 @@ impl LauncherView {
                 if this.closing || this.released {
                     return;
                 }
-                let changed = !found.is_empty() || this.ctx.more_files.is_some();
+                let found_empty = found.is_empty();
+                let changed = !found_empty || this.ctx.more_files.is_some();
                 let shown = this.file_rows_to_selected();
                 this.ctx.more_files = Some(launcher_ext::MoreFiles::new(words, found, shown));
+                this.file_search = None;
                 if changed {
                     this.show_more_files(cx);
+                }
+                // The engine may have finished starting while this search
+                // was under way.
+                if found_empty {
+                    this.retry_file_search(cx);
                 }
             });
         });
