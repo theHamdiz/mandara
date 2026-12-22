@@ -2436,7 +2436,11 @@ fn with_results(
                 file_engine::search(home, words, launcher_ext::PROVIDER_LIMIT);
             let found = cx.background_executor().spawn(found);
             let deadline = cx.background_executor().timer(FILE_ENGINE_COMMAND_WAIT);
-            (words.to_string(), search, found, deadline)
+            // The race with the deadline runs from now, alongside loading
+            // the catalogs, so a late answer is left out even when the
+            // catalogs take longer than the deadline.
+            let found = cx.background_executor().spawn(within(found, deadline));
+            (words.to_string(), search, found)
         });
     let mut requests = [
         usage,
@@ -2485,8 +2489,8 @@ fn with_results(
                 None => None,
             };
             // Dropping the search gives it up when the deadline came first.
-            if let Some((words, _search, found, deadline)) = file_search
-                && let Some(found) = within(found, deadline).await
+            if let Some((words, _search, found)) = file_search
+                && let Some(found) = found.await
             {
                 ctx.more_files = Some(launcher_ext::MoreFiles::new(words, found, Vec::new()));
             }
