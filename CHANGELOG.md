@@ -25,6 +25,20 @@ longer wait for a monitor that is switched off.
   a screenshot of one named monitor works as before. Thanks for the report
   and the suggested fix (#428).
 
+## 0.62.0 — 2026-12-22
+
+The launcher can search your whole home through skwird.
+
+### New
+- **Files from skwird.** When skwird, the file index behind skwir, is
+  running, the launcher's file search adds the best matching names from
+  your whole home, not only Documents, Downloads and the like. They join
+  below the result you have selected, so it never moves, and hidden
+  folders and `node_modules` stay out. Without skwird the launcher works as
+  before. Turn it off, or let the launcher start skwird, in Studio →
+  Launcher → Search providers.
+>>>>>>> origin/main
+
 ## 0.61.1 — 2026-12-20
 
 Forgetting a paired phone no longer closes the shell.

@@ -94,6 +94,11 @@
   Enter opens it. `mandara msg universe search <words>` returns the same
   matches with their links, and `mandara msg universe open <name|link>`
   opens one.
+  **Files from skwird:** when [skwird](configuration.md#launcher-files-from-skwird),
+  the file index behind skwir, is running, the `~` search (and plain
+  searches, with *Files in plain searches*) adds the best matching names
+  from your whole home. They arrive a moment after the launcher's own
+  results and join below the selected one, which stays where it is.
   On a file or folder, Enter opens it and **Ctrl+Enter shows it in its
   folder**, selected, in the file manager that answers for your desktop
   (the `org.freedesktop.FileManager1` service, as browsers use). When none

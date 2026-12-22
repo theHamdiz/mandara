@@ -1,7 +1,7 @@
 [package]
 name = "mandara-services"
 description = "zbus service actors for Mandara Shell: MPRIS2 media with album-art mood extraction, notifications, tray, power, network, polkit"
-version = "0.59.1"
+version = "0.60.0"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -84,6 +84,9 @@ toml_edit.workspace = true
 rustix = { workspace = true, features = ["event", "time"] }
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
+# launcher files from skwird (file_engine): its client, serde and serde_json
+# beside it (rustix on Linux, libc on macOS, windows-sys on Windows)
+skwird-client = "0.4.0"
 # world clock, net speed, authenticator, color picker plugins
 chrono-tz = "0.10"
 # hmac / sha1 (TOTP) and hkdf / aes / cbc below stay on the RustCrypto

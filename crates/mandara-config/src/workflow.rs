@@ -196,6 +196,23 @@ impl LauncherProviders {
     }
 }
 
+/// File names from skwird, the file-name index engine, added to the
+/// launcher's own file results.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LauncherFileEngine {
+    /// Ask skwird when it runs.
+    pub enabled: bool,
+    /// Start skwird when the launcher opens and none runs.
+    pub start: bool,
+}
+
+impl Default for LauncherFileEngine {
+    fn default() -> Self {
+        Self { enabled: true, start: false }
+    }
+}
+
 /// Usage tracking: what you open often (and lately) ranks higher.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
