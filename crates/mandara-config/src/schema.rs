@@ -2172,6 +2172,8 @@ pub struct LauncherConfig {
     pub skills: Vec<Skill>,
     /// Emoji, windows, clipboard, wallpapers, files and actions providers.
     pub providers: crate::workflow::LauncherProviders,
+    /// skwird's file names beside the files provider's own.
+    pub file_engine: crate::workflow::LauncherFileEngine,
     /// Usage tracking and frecency ranking.
     pub usage: crate::workflow::LauncherUsage,
     /// Desktop ids listed first, in this order, when nothing is typed.
@@ -2260,6 +2262,7 @@ impl Default for LauncherConfig {
             hidden: Vec::new(),
             overrides: BTreeMap::new(),
             app_synonyms: true,
+            file_engine: Default::default(),
             look: Default::default(),
             launch: Default::default(),
         }

@@ -249,7 +249,7 @@ pub(super) const TOP_HIT: &str = tk("Top hit");
 /// hit (with `top_hit` and at least two results), then each kind in the
 /// order its best result ranks, ranked within. Returns the results in
 /// display order and `(first index, heading)` per section.
-pub(super) fn group_results(found: Vec<Item>, top_hit: bool) -> (Vec<Item>, Vec<(usize, &'static str)>) {
+pub(super) fn group_results(found: Vec<Item>, top_hit: bool) -> Listed {
     let mut out = Vec::with_capacity(found.len());
     let mut sections = Vec::new();
     let mut rest = found.into_iter();
@@ -272,6 +272,37 @@ pub(super) fn group_results(found: Vec<Item>, top_hit: bool) -> (Vec<Item>, Vec<
         sections.push((out.len(), g));
         out.extend(groups.remove(g).unwrap_or_default());
     }
+    (out, sections)
+}
+
+/// Results in display order, and the first index and heading of each section.
+pub(super) type Listed = (Vec<Item>, Vec<(usize, &'static str)>);
+
+/// `found` with the rows of `shown` down to `selected` kept where they are,
+/// their headings too: everything else goes below them. A list with nothing
+/// shown takes `found` as it is.
+pub(super) fn add_below(shown: &[Item], headings: &[(usize, &'static str)], selected: usize, found: Listed, grouped: bool) -> Listed {
+    let held = shown.len().min(selected + 1);
+    if held == 0 {
+        return found;
+    }
+    let mut out = shown[..held].to_vec();
+    let mut sections: Vec<_> = headings.iter().copied().filter(|(first, _)| *first < held).collect();
+    let kept: std::collections::HashSet<String> = out.iter().map(super::selection_key).collect();
+    let rest: Vec<Item> = found.0.into_iter().filter(|item| !kept.contains(&super::selection_key(item))).collect();
+    if !grouped {
+        out.extend(rest);
+        return (out, sections);
+    }
+    // What belongs under the selected row's heading goes on under it.
+    let open = sections.last().map(|(_, heading)| *heading);
+    let (same, rest): (Vec<Item>, Vec<Item>) = rest.into_iter().partition(|item| open == Some(group_of(item)));
+    out.extend(same);
+    let below = out.len();
+    let (rest, more) = group_results(rest, false);
+    out.extend(rest);
+    out.truncate(super::MAX_RESULTS);
+    sections.extend(more.into_iter().map(|(first, heading)| (below + first, heading)).filter(|(first, _)| *first < out.len()));
     (out, sections)
 }
 
@@ -1082,6 +1113,30 @@ mod tests {
         assert_eq!(s, vec![(0, tk("Applications"))]);
         let (_, s) = group_results(Vec::new(), true);
         assert!(s.is_empty());
+    }
+
+    #[test]
+    fn a_late_answer_goes_below_the_selected_row() {
+        let files = |labels: &[&str]| labels.iter().map(|label| hit("files", label)).collect::<Vec<_>>();
+        // Nothing else matched: the one row shown stays first, whatever ranks above it.
+        let (shown, headings) = group_results(vec![app("Web", "")], true);
+        let mut ranked = files(&["best", "good"]);
+        ranked.push(app("Web", ""));
+        let (out, sections) = add_below(&shown, &headings, 0, group_results(ranked.clone(), true), true);
+        assert_eq!(names(&out), ["Web", "best", "good"]);
+        assert_eq!(sections, vec![(0, tk("Applications")), (1, tk("Files"))]);
+        // The selected row's heading goes on, and what was under others stays there.
+        let shown = [app("Web", ""), hit("files", "own"), hit("windows", "Docs")];
+        let headings = [(0, TOP_HIT), (1, tk("Files")), (2, tk("Windows"))];
+        let mut ranked = files(&["best", "own"]);
+        ranked.extend([hit("windows", "Docs"), app("Web", "")]);
+        let (out, sections) = add_below(&shown, &headings, 1, group_results(ranked.clone(), true), true);
+        assert_eq!(names(&out), ["Web", "own", "best", "Docs"]);
+        assert_eq!(sections, headings.map(|(first, heading)| (if first == 2 { 3 } else { first }, heading)));
+        // Without headings, and with nothing shown yet.
+        let (out, sections) = add_below(&shown, &[], 1, (ranked.clone(), Vec::new()), false);
+        assert_eq!((names(&out), sections.len()), (["Web", "own", "best", "Docs"].map(String::from).to_vec(), 0));
+        assert_eq!(names(&add_below(&[], &[], 0, (ranked, Vec::new()), false).0), ["best", "own", "Docs", "Web"]);
     }
 
     #[test]

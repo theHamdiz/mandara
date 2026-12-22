@@ -533,19 +533,47 @@ pub fn launch_with(app: &App, action: Option<&DesktopAction>, options: &mandara_
     let exec = action.map_or(app.exec.as_str(), |a| a.exec.as_str());
     let argv = launch_argv(exec, app.terminal, options);
     let (program, args) = argv.split_first().ok_or_else(|| format!("{} has an empty Exec line", app.name))?;
-    let child = Command::new(program)
-        .args(args)
-        .process_group(0)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("launching {}: {e}", app.name))?;
+    let mut command = Command::new(program);
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let shared = launched_apps_procs();
+    // A new session, so the app doesn't receive the hang-up sent when the
+    // shell's session ends. setsid also puts it in a process group of its own.
+    // The app also joins the cgroup for launched apps before it runs, outside
+    // the unit that runs Mandara, so everything it starts inherits that
+    // cgroup and stopping a systemd service that runs Mandara
+    // (KillMode=mixed) leaves the app running.
+    // SAFETY: setsid, open, write and close are async-signal-safe, and the
+    // closure allocates nothing.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if let Some(path) = shared {
+                let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+                if fd != -1 {
+                    // "0" moves the writing process itself.
+                    libc::write(fd, c"0".as_ptr().cast(), 1);
+                    libc::close(fd);
+                }
+            }
+            Ok(())
+        });
+    }
+    let child = command.spawn().map_err(|e| format!("launching {}: {e}", app.name))?;
     let pid = child.id();
     // Waited for in the background, so it never lingers as a zombie.
     mandara_services::reaper::adopt(child);
+    #[cfg(target_os = "linux")]
+    if shared.is_some() {
+        let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default();
+        if !cgroup.trim().ends_with(&format!("/app.slice/{LAUNCHED_APPS_CGROUP}")) && std::path::Path::new(&format!("/proc/{pid}")).exists() {
+            tracing::warn!("{} couldn't join the {LAUNCHED_APPS_CGROUP} cgroup and stays in {}", app.name, cgroup.trim());
+        }
+    }
+    let name = app.name.clone();
     if options.systemd_scope {
-        let (id, name) = (app.id.clone(), app.name.clone());
+        let id = app.id.clone();
         // A D-Bus round trip: off the UI thread.
         std::thread::spawn(move || {
             if let Err(err) = mandara_services::app_scope::move_into_scope(&id, pid, &name) {
@@ -554,6 +582,37 @@ pub fn launch_with(app: &App, action: Option<&DesktopAction>, options: &mandara_
         });
     }
     Ok(())
+}
+
+/// Name of the cgroup under the user manager's `app.slice` that launched
+/// apps join before they run.
+#[cfg(target_os = "linux")]
+const LAUNCHED_APPS_CGROUP: &str = "mandara-launched";
+
+/// `cgroup.procs` of [`LAUNCHED_APPS_CGROUP`], creating that cgroup if it
+/// doesn't exist yet. `None` where the user manager's `app.slice` isn't
+/// available, such as without systemd.
+#[cfg(target_os = "linux")]
+fn launched_apps_procs() -> Option<&'static std::ffi::CString> {
+    static PATH: std::sync::OnceLock<Option<(std::path::PathBuf, std::ffi::CString)>> = std::sync::OnceLock::new();
+    let (dir, procs) = PATH
+        .get_or_init(|| {
+            // SAFETY: getuid has no preconditions.
+            let uid = unsafe { libc::getuid() };
+            let dir = std::path::PathBuf::from(format!("/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/{LAUNCHED_APPS_CGROUP}"));
+            let procs = std::ffi::CString::new(dir.join("cgroup.procs").as_os_str().as_encoded_bytes()).ok()?;
+            Some((dir, procs))
+        })
+        .as_ref()?;
+    if !dir.is_dir() && std::fs::create_dir(dir).is_err() && !dir.is_dir() {
+        return None;
+    }
+    Some(procs)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn launched_apps_procs() -> Option<&'static std::ffi::CString> {
+    None
 }
 
 /// Evaluates arithmetic: `+ - * / ^` (also `x`, `×`, `÷`, `**`), `%` as
@@ -792,6 +851,231 @@ mod tests {
         assert_eq!(actions.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["New Window", "New Private Window"]);
         assert_eq!(actions[1].exec, "fox --private");
         assert!(parse_desktop_actions("[Desktop Entry]\nName=x\n").is_empty());
+    }
+
+    /// The pid of this process's child running `sleep <seconds>`, if it runs.
+    #[cfg(target_os = "linux")]
+    fn child_running_sleep(seconds: &str) -> Option<i32> {
+        let me = std::process::id().to_string();
+        std::fs::read_dir("/proc").ok()?.flatten().find_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse::<i32>().ok()?;
+            let cmdline = std::fs::read(entry.path().join("cmdline")).ok()?;
+            let args: Vec<_> = cmdline.split(|&b| b == 0).collect();
+            let status = std::fs::read_to_string(entry.path().join("status")).ok()?;
+            let child = status.lines().any(|line| line.strip_prefix("PPid:").is_some_and(|p| p.trim() == me));
+            (child && args.first() == Some(&b"sleep".as_slice()) && args.get(1) == Some(&seconds.as_bytes())).then_some(pid)
+        })
+    }
+
+    /// Quotes `arg` as one `Exec` argument for [`parse_exec`]: inside double
+    /// quotes, `"`, `` ` ``, `$` and `\` are escaped with a backslash.
+    #[cfg(target_os = "linux")]
+    fn exec_argument(arg: &str) -> String {
+        let mut quoted = String::from("\"");
+        for c in arg.chars() {
+            if matches!(c, '"' | '`' | '$' | '\\') {
+                quoted.push('\\');
+            }
+            quoted.push(c);
+        }
+        quoted.push('"');
+        quoted
+    }
+
+    /// The sandbox's session bus and the system bus address that reaches nothing.
+    #[cfg(target_os = "linux")]
+    const SANDBOX_SYSTEM_BUS: &str = "unix:path=/nonexistent";
+
+    /// Whether `runtime` is this checkout's demo sandbox and the buses are
+    /// the sandbox's own: its session bus, and a system bus that reaches
+    /// nothing. A marker alone is not enough, because the real session bus
+    /// would still carry `StartTransientUnit` to the real user manager.
+    #[cfg(target_os = "linux")]
+    fn isolated_session(runtime: &std::path::Path, marker: &str, session_bus: &str, system_bus: &str, sandbox: &std::path::Path) -> bool {
+        std::path::Path::new(marker.trim()) == sandbox
+            && session_bus == format!("unix:path={}", runtime.join("bus").display())
+            && system_bus == SANDBOX_SYSTEM_BUS
+    }
+
+    /// Whether this test runs in this checkout's demo sandbox, with that
+    /// sandbox's buses. Tests that launch apps or talk to systemd run only there.
+    #[cfg(target_os = "linux")]
+    fn in_sandbox() -> bool {
+        let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else { return false };
+        let runtime = std::path::Path::new(&runtime);
+        let sandbox = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/sandbox");
+        let Ok(root) = sandbox.canonicalize() else { return false };
+        let Ok(marker) = std::fs::read_to_string(runtime.join(".mandara-sandbox")) else { return false };
+        let session = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
+        let system = std::env::var("DBUS_SYSTEM_BUS_ADDRESS").unwrap_or_default();
+        isolated_session(runtime, &marker, &session, &system, &root)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn launch_tests_require_the_sandbox_buses() {
+        let runtime = std::path::Path::new("/tmp/mandara-sandbox-1000");
+        let sandbox = std::path::Path::new("/work/mandara/target/sandbox");
+        let session = "unix:path=/tmp/mandara-sandbox-1000/bus";
+        assert!(isolated_session(runtime, "/work/mandara/target/sandbox\n", session, SANDBOX_SYSTEM_BUS, sandbox));
+        assert!(!isolated_session(runtime, "another desktop", session, SANDBOX_SYSTEM_BUS, sandbox));
+        assert!(!isolated_session(runtime, "/work/mandara/target/sandbox", "unix:path=/run/user/1000/bus", SANDBOX_SYSTEM_BUS, sandbox));
+        assert!(!isolated_session(runtime, "/work/mandara/target/sandbox", session, "unix:path=/run/dbus/system_bus_socket", sandbox));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn exec_arguments_keep_paths_with_spaces_and_quotes_whole() {
+        for arg in ["/work/Mandara Shell/target/debug/deps/mandara_ui-1", "MANDARA_TEST_FORK_FILE=/tmp/a \"b\" $c\\d", "plain"] {
+            assert_eq!(parse_exec(&exec_argument(arg)), [arg]);
+        }
+    }
+
+    /// Stands in for an app that forks as soon as it starts: it starts
+    /// `sleep` at once and writes both pids to the file named by
+    /// `MANDARA_TEST_FORK_FILE`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run as a launched app by launched_apps_and_what_they_fork_survive_stopping_the_service"]
+    fn forking_app_helper() {
+        let Ok(file) = std::env::var("MANDARA_TEST_FORK_FILE") else { return };
+        let mut child = Command::new("sleep").arg("33.417").spawn().unwrap();
+        std::fs::write(&file, format!("{} {}", std::process::id(), child.id())).unwrap();
+        let _ = child.wait();
+    }
+
+    /// Stands in for Mandara running as a service: launches the forking app
+    /// and keeps running until it is stopped.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run inside a transient service by launched_apps_and_what_they_fork_survive_stopping_the_service"]
+    fn launching_service_helper() {
+        let Ok(file) = std::env::var("MANDARA_TEST_FORK_FILE") else { return };
+        let exe = std::env::current_exe().unwrap();
+        let app = App {
+            id: "mandara-fork-test".into(),
+            name: "Fork test".into(),
+            exec: format!(
+                "env {} {} --exact apps::tests::forking_app_helper --ignored",
+                exec_argument(&format!("MANDARA_TEST_FORK_FILE={file}")),
+                exec_argument(&exe.display().to_string())
+            ),
+            ..Default::default()
+        };
+        launch_with(&app, None, &mandara_config::workflow::LaunchOptions::default()).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+
+    /// Issue #427: an app launched from a systemd service that runs Mandara,
+    /// and a process that app forks right away, keep running after the
+    /// service is stopped with `KillMode=mixed`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn launched_apps_and_what_they_fork_survive_stopping_the_service() {
+        let runtime = std::env::var("XDG_RUNTIME_DIR").unwrap_or_default();
+        // The user manager's socket has to live in the sandbox runtime.
+        // The demo sandbox does not run one, so this stays skipped rather
+        // than starting a unit on the logged-in user manager.
+        if !in_sandbox() || !std::path::Path::new(&runtime).join("systemd/private").exists() || launched_apps_procs().is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pids");
+        let unit = format!("mandara-launch-test-{}.service", std::process::id());
+        let exe = std::env::current_exe().unwrap();
+        let started = Command::new("systemd-run")
+            .args(["--user", "--collect", "--quiet", "--property=KillMode=mixed", &format!("--unit={unit}")])
+            .arg(format!("--setenv=MANDARA_TEST_FORK_FILE={}", file.display()))
+            .arg(&exe)
+            .args(["--exact", "apps::tests::launching_service_helper", "--ignored"])
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(started, "the transient service started");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let pids = loop {
+            if let Ok(text) = std::fs::read_to_string(&file) {
+                let pids: Vec<i32> = text.split_whitespace().filter_map(|p| p.parse().ok()).collect();
+                if pids.len() == 2 {
+                    break pids;
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                break Vec::new();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        let cgroups: Vec<String> = pids.iter().map(|pid| std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default()).collect();
+        let stopped = Command::new("systemctl").args(["--user", "stop", &unit]).status().is_ok_and(|s| s.success());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let service_active = Command::new("systemctl").args(["--user", "is-active", "--quiet", &unit]).status().is_ok_and(|s| s.success());
+        let alive: Vec<bool> = pids.iter().map(|pid| std::path::Path::new(&format!("/proc/{pid}")).exists() && !std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit(')').next().is_some_and(|rest| rest.trim_start().starts_with('Z')))).collect();
+        for &pid in &pids {
+            // SAFETY: the pids are processes this test started.
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+        assert!(stopped && !service_active, "the transient service was stopped");
+        assert_eq!(pids.len(), 2, "the forking app started and forked");
+        for cgroup in &cgroups {
+            assert!(cgroup.trim().ends_with(&format!("/app.slice/{LAUNCHED_APPS_CGROUP}")), "in {LAUNCHED_APPS_CGROUP}: {cgroup}");
+        }
+        assert!(alive.iter().all(|&a| a), "the app and the process it forked survive stopping the service: {alive:?}");
+    }
+
+    /// Issue #427: an app started from the launcher gets a session of its
+    /// own and joins the cgroup for launched apps before it runs, so ending
+    /// the shell's session or stopping its service doesn't end the app.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn launched_apps_start_in_their_own_session_and_cgroup() {
+        if !in_sandbox() {
+            return;
+        }
+        // Durations no other test launches.
+        let launches = [("31.417", false), ("32.417", true)];
+        let mut pids = Vec::new();
+        for (seconds, scope) in launches {
+            let app = App { id: "mandara-session-test".into(), name: "Session test".into(), exec: format!("sleep {seconds}"), ..Default::default() };
+            let options = mandara_config::workflow::LaunchOptions { systemd_scope: scope, ..Default::default() };
+            launch_with(&app, None, &options).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let pid = loop {
+                if let Some(pid) = child_running_sleep(seconds) {
+                    break pid;
+                }
+                assert!(std::time::Instant::now() < deadline, "sleep {seconds} didn't start");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            };
+            pids.push((pid, scope));
+        }
+        let results: Vec<_> = pids
+            .iter()
+            .map(|&(pid, scope)| {
+                // SAFETY: getsid only reads the session of a pid.
+                let session = unsafe { (libc::getsid(pid), libc::getsid(0)) };
+                (pid, scope, session, std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default())
+            })
+            .collect();
+        for &(pid, _) in &pids {
+            // SAFETY: the pid is the test's own child command.
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
+        }
+        for (pid, scope, (child_session, own_session), cgroup) in results {
+            assert_eq!(child_session, pid, "the launched app leads its own session");
+            assert_ne!(child_session, own_session, "the launched app left the shell's session");
+            // Moving into app.slice works from inside the user manager's
+            // own subtree; a process in a system service stays where it is.
+            // SAFETY: getuid has no preconditions.
+            let uid = unsafe { libc::getuid() };
+            let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+            let in_user_manager = own.trim().trim_start_matches("0::").starts_with(&format!("/user.slice/user-{uid}.slice/user@{uid}.service/"));
+            if launched_apps_procs().is_some() && !scope && in_user_manager {
+                assert!(cgroup.trim().ends_with(&format!("/app.slice/{LAUNCHED_APPS_CGROUP}")), "the launched app runs in {LAUNCHED_APPS_CGROUP}: {cgroup}");
+            }
+        }
     }
 
     #[test]

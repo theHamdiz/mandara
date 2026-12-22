@@ -53,6 +53,7 @@ use crate::kit::text;
 use crate::launcher_ext::{self, Hit, HitAction, Lead, UsageSnapshot};
 use crate::shell::frame_color;
 use crate::state::{ShellState, config, shell};
+use mandara_services::file_engine;
 
 /// Polls (one frame) until the launcher has closed before running the follow-up.
 const CLOSE_POLL: std::time::Duration = std::time::Duration::from_millis(16);
@@ -1117,6 +1118,8 @@ struct SearchCtx {
     clipboard: mandara_services::ClipboardState,
     wallpapers: Arc<Vec<std::path::PathBuf>>,
     recent_files: Arc<Vec<launcher_ext::FileEntry>>,
+    /// What the file engine found for the latest file search it answered.
+    more_files: Option<launcher_ext::MoreFiles>,
     catalog: Arc<Catalog>,
     /// Desktop actions of the apps (empty when they aren't listed).
     app_actions: Vec<Hit>,
@@ -1195,7 +1198,10 @@ impl SearchCtx {
             "windows" => self.windows = Vec::new(),
             "clipboard" => self.clipboard = Default::default(),
             "wallpapers" => self.wallpapers = Arc::default(),
-            "files" => self.recent_files = Arc::default(),
+            "files" => {
+                self.recent_files = Arc::default();
+                self.more_files = None;
+            }
             _ => {}
         }
     }
@@ -1298,7 +1304,7 @@ impl SearchCtx {
                 .0
             }
             "wallpapers" => launcher_ext::wallpaper_hits(q, &self.wallpapers, limit),
-            "files" => launcher_ext::file_hits(q, &self.recent_files, limit),
+            "files" => launcher_ext::file_hits(q, &self.recent_files, self.more_files.as_ref(), limit),
             "universe" => crate::universe_search::hits(q, &self.universe, limit),
             _ => Vec::new(),
         }
@@ -1327,15 +1333,33 @@ fn clipboard_cache_key(
 }
 
 fn clipboard_subquery<'a>(query: &'a str, ctx: &SearchCtx) -> Option<(&'a str, usize)> {
+    provider_subquery("clipboard", query, ctx)
+}
+
+/// The words the file engine is asked for, for `query`: none when it has no
+/// file search, or one the engine is not worth asking ([`file_engine`]).
+fn file_engine_query<'a>(
+    query: &'a str,
+    ctx: &SearchCtx,
+    settings: &mandara_config::workflow::LauncherFileEngine,
+) -> Option<&'a str> {
+    let (words, _) = provider_subquery("files", query, ctx).filter(|_| settings.enabled)?;
+    let words = words.trim();
+    file_engine::worth_asking(words).then_some(words)
+}
+
+/// What `query` asks of provider `id`, and how many results it may give.
+fn provider_subquery<'a>(id: &str, query: &'a str, ctx: &SearchCtx) -> Option<(&'a str, usize)> {
     let q = query.trim();
     if ctx.plugin_routed || q.starts_with(['=', '/', '!']) {
         return None;
     }
     match launcher_ext::route(q, &ctx.providers) {
-        Some(("clipboard", rest)) => Some((rest, launcher_ext::PROVIDER_LIMIT)),
-        Some(_) => None,
+        Some((routed, rest)) => {
+            (routed == id).then_some((rest, launcher_ext::PROVIDER_LIMIT))
+        }
         None if !q.is_empty()
-            && launcher_ext::globals(&ctx.providers).any(|id| id == "clipboard") =>
+            && launcher_ext::globals(&ctx.providers).any(|global| global == id) =>
         {
             Some((q, launcher_ext::global_limit()))
         }
@@ -2296,6 +2320,26 @@ pub fn search_json(query: String, cx: &mut App) -> Result<mandara_plugins::Outpu
 /// leave a deferred `launcher run` that opens a result much later.
 pub(crate) const LAUNCHER_DATA_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a command waits for the file engine's answer, counted from the
+/// command: well inside [`LAUNCHER_DATA_TIMEOUT`], and far above the tens
+/// of milliseconds a whole home takes it. Past it, the launcher's own files.
+const FILE_ENGINE_COMMAND_WAIT: Duration = Duration::from_secs(3);
+
+/// What `work` gives, unless `deadline` comes first.
+async fn within<T>(work: impl std::future::Future<Output = T>, deadline: gpui::Task<()>) -> Option<T> {
+    use std::future::{Future as _, poll_fn};
+    use std::pin::pin;
+    use std::task::Poll;
+
+    let mut work = pin!(work);
+    let mut deadline = pin!(deadline);
+    poll_fn(|cx| match work.as_mut().poll(cx) {
+        Poll::Ready(output) => Poll::Ready(Some(output)),
+        Poll::Pending => deadline.as_mut().poll(cx).map(|()| None),
+    })
+    .await
+}
+
 pub(crate) async fn wait_for_catalogs(
     requests: Vec<async_channel::Receiver<()>>,
     timer: gpui::Task<()>,
@@ -2332,6 +2376,7 @@ fn with_results(
     ctx.ask_plugins(&query, cx);
     let cfg = config(cx).read(cx).get();
     let app_actions = cfg.launcher.look.app_actions;
+    let file_engine_settings = cfg.launcher.file_engine.clone();
     let apps_key = ctx
         .uses(&query, "apps")
         .then(|| CatalogRequest::new(cfg, &ctx.windows));
@@ -2384,6 +2429,19 @@ fn with_results(
         });
         Some((cache_key, task))
     });
+    let file_search = file_engine_query(&query, &ctx, &file_engine_settings)
+        .zip(dirs::home_dir())
+        .map(|(words, home)| {
+            let (search, found) =
+                file_engine::search(home, words, launcher_ext::PROVIDER_LIMIT);
+            let found = cx.background_executor().spawn(found);
+            let deadline = cx.background_executor().timer(FILE_ENGINE_COMMAND_WAIT);
+            // The race with the deadline runs from now, alongside loading
+            // the catalogs, so a late answer is left out even when the
+            // catalogs take longer than the deadline.
+            let found = cx.background_executor().spawn(within(found, deadline));
+            (words.to_string(), search, found)
+        });
     let mut requests = [
         usage,
         apps.as_ref().map(|request| request.ready()),
@@ -2411,7 +2469,7 @@ fn with_results(
     if let Some(universe) = universe {
         requests.push(universe);
     }
-    if requests.is_empty() {
+    if requests.is_empty() && file_search.is_none() {
         ctx.universe = crate::universe_search::snapshot(cx);
         if universe_lease {
             crate::universe_search::release_command(cx);
@@ -2430,6 +2488,12 @@ fn with_results(
                 Some(task) => Some(task.await),
                 None => None,
             };
+            // Dropping the search gives it up when the deadline came first.
+            if let Some((words, _search, found)) = file_search
+                && let Some(found) = found.await
+            {
+                ctx.more_files = Some(launcher_ext::MoreFiles::new(words, found, Vec::new()));
+            }
             let output = cx.update(|cx| {
                 let cancelled = || t("Cancelled").to_string();
                 if let Some(request) = apps {
@@ -2630,6 +2694,18 @@ pub struct LauncherView {
     clipboard_spilled_seq: u64,
     clipboard_spilled_inflight: Option<String>,
     clipboard_spilled_task: Option<gpui::Task<()>>,
+    /// The file engine's search under way: its words, what gives up on it
+    /// when dropped, and what adds its answer.
+    file_search: Option<(String, file_engine::Search, gpui::Task<()>)>,
+    /// Waits for the engine the launcher was allowed to start.
+    file_engine_start: Option<gpui::Task<()>>,
+    /// Whether the search was already asked again after that engine started.
+    file_engine_retried: bool,
+    /// Whether the engine started for this launcher finished starting and answers.
+    file_engine_started: bool,
+    /// Whether the file engine was on at the last config change, so that
+    /// turning it on or off applies at once.
+    file_engine_enabled: bool,
     /// The launcher's rectangle last frame `(x, y, w, h)`, for pointer tests.
     rect: (f32, f32, f32, f32),
     selected: usize,
@@ -2775,6 +2851,9 @@ impl LauncherView {
             this.closing = !shell.read(cx).launcher_open;
             if this.closing {
                 this.agent = None;
+                // An answer during the close animation is not shown: give up
+                // now ([`Self::schedule_file_search`] asks nothing while closing).
+                this.file_search = None;
             }
             if !this.closing {
                 this.entered = false;
@@ -2788,6 +2867,11 @@ impl LauncherView {
                     this.take_seed(seed, cx);
                 } else if was_closing {
                     this.refilter_preserving_selection(cx);
+                }
+                if was_closing {
+                    // Startup may have finished while the close animation
+                    // ran, when the retry was held back.
+                    this.retry_file_search(cx);
                 }
             }
             cx.notify();
@@ -2862,6 +2946,9 @@ impl LauncherView {
                 this.ctx
                     .set_catalog(this.ctx.catalog.clone(), this.look.app_actions);
             }
+            let file_engine_enabled = config.read(cx).get().launcher.file_engine.enabled;
+            let file_engine_changed = file_engine_enabled != this.file_engine_enabled;
+            this.file_engine_enabled = file_engine_enabled;
             let switches_changed = !this.plugin_switches.matches(&config.read(cx).get().plugins);
             if switches_changed {
                 this.plugin_switches = PluginSwitches::of(&config.read(cx).get().plugins);
@@ -2874,6 +2961,8 @@ impl LauncherView {
                 || switches_changed
             {
                 this.refilter(cx);
+            } else if file_engine_changed {
+                this.refilter_on_data("files", cx);
             }
             cx.notify();
         })
@@ -2976,6 +3065,11 @@ impl LauncherView {
             clipboard_spilled_seq: 0,
             clipboard_spilled_inflight: None,
             clipboard_spilled_task: None,
+            file_search: None,
+            file_engine_start: None,
+            file_engine_retried: false,
+            file_engine_started: false,
+            file_engine_enabled: config(cx).read(cx).get().launcher.file_engine.enabled,
             results: Vec::new(),
             rect: (0.0, 0.0, 0.0, 0.0),
             selected: 0,
@@ -3024,6 +3118,10 @@ impl LauncherView {
         }
         if this.ctx.providers.files.enabled {
             launcher_ext::RecentFiles::refresh_for_view(cx, (), launcher_ext::read_recent_files);
+            let engine = &config(cx).read(cx).get().launcher.file_engine;
+            if engine.enabled && engine.start {
+                this.wait_for_file_engine(file_engine::start(), cx);
+            }
         }
         this.categories = launcher_looks::categories(&this.ctx.catalog.apps, &this.ctx.pinned);
         if this.look.remember_query {
@@ -3190,6 +3288,120 @@ impl LauncherView {
         }));
     }
 
+    /// Waits until the engine started for this launcher answers, then asks
+    /// again if the search made while it was starting came back empty.
+    fn wait_for_file_engine(&mut self, ready: async_channel::Receiver<bool>, cx: &mut Context<Self>) {
+        self.file_engine_start = Some(cx.spawn(async move |this, cx| {
+            let started = ready.recv().await.unwrap_or(false);
+            let _ = this.update(cx, |this, cx| {
+                this.file_engine_start = None;
+                this.file_engine_started = started;
+                if started {
+                    this.retry_file_search(cx);
+                }
+            });
+        }));
+    }
+
+    /// Asks the current query again, once, when its stored answer has no
+    /// files and no search is still under way. An answer that arrived while
+    /// the engine was still starting can be empty only because it wasn't
+    /// there yet, and it would otherwise keep the same words from being
+    /// asked again.
+    fn retry_file_search(&mut self, cx: &mut Context<Self>) {
+        if !self.file_engine_started || self.file_engine_retried || self.closing || self.released || self.file_search.is_some() || self.file_engine_start.is_some() {
+            return;
+        }
+        if !self.ctx.more_files.as_ref().is_some_and(launcher_ext::MoreFiles::is_empty) {
+            return;
+        }
+        // The retry only asks the engine that already runs, so it doesn't
+        // depend on whether starting an engine is still allowed.
+        if !config(cx).read(cx).get().launcher.file_engine.enabled {
+            return;
+        }
+        self.file_engine_retried = true;
+        self.ctx.more_files = None;
+        let query = self.effective_query();
+        self.schedule_file_search(&query, cx);
+    }
+
+    /// Asks the file engine for what `query` looks for, unless it was asked
+    /// already. Its answer joins the results below the selected row; until
+    /// then, and when there is no engine, they are the launcher's own.
+    /// Typing again gives up on the search before. Nothing is asked while
+    /// the launcher closes: an answer then would be dropped, and its words
+    /// would keep a reopened launcher from asking again.
+    fn schedule_file_search(&mut self, query: &str, cx: &mut Context<Self>) {
+        if self.closing {
+            self.file_search = None;
+            return;
+        }
+        let settings = &config(cx).read(cx).get().launcher.file_engine;
+        let Some(words) = file_engine_query(query, &self.ctx, settings) else {
+            self.file_search = None;
+            self.ctx.more_files = None;
+            return;
+        };
+        let answered = self.ctx.more_files.as_ref().is_some_and(|more| more.answers(words));
+        if answered {
+            self.file_search = None;
+            return;
+        }
+        if self.file_search.as_ref().is_some_and(|(asked, ..)| asked == words) {
+            return;
+        }
+        let Some(home) = dirs::home_dir() else { return };
+        let (search, found) = file_engine::search(home, words, launcher_ext::PROVIDER_LIMIT);
+        let words = words.to_string();
+        let asked = words.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.closing || this.released {
+                    return;
+                }
+                let found_empty = found.is_empty();
+                let changed = !found_empty || this.ctx.more_files.is_some();
+                let shown = this.file_rows_to_selected();
+                this.ctx.more_files = Some(launcher_ext::MoreFiles::new(words, found, shown));
+                this.file_search = None;
+                if changed {
+                    this.show_more_files(cx);
+                }
+                // The engine may have finished starting while this search
+                // was under way.
+                if found_empty {
+                    this.retry_file_search(cx);
+                }
+            });
+        });
+        self.file_search = Some((asked, search, task));
+    }
+
+    /// Shows the file engine's answer below the selected row. In a plain
+    /// search its names rank among apps and the rest, but only from the next
+    /// key on: a late answer never takes the place of what Enter would open.
+    /// The list stays scrolled where it is.
+    fn show_more_files(&mut self, cx: &mut Context<Self>) {
+        let found = self.ranked_results(&self.effective_query());
+        let grouped = self.grouped();
+        (self.results, self.sections) = launcher_looks::add_below(&self.results, &self.sections, self.selected, found, grouped);
+        cx.notify();
+    }
+
+    /// The file rows from the first result down to the selected one.
+    fn file_rows_to_selected(&self) -> Vec<Hit> {
+        self.results
+            .iter()
+            .take(self.selected + 1)
+            .filter_map(|item| match item {
+                Item::Hit(hit) if hit.provider == "files" => Some(hit.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Holds or releases the Universe catalog lease from launcher settings.
     fn sync_universe_lease(&mut self, cx: &mut Context<Self>) {
         if self.ctx.providers.universe.enabled {
@@ -3211,6 +3423,7 @@ impl LauncherView {
     fn refilter(&mut self, cx: &mut Context<Self>) {
         self.sync_universe_lease(cx);
         if self.agent_refilter(cx) {
+            self.file_search = None;
             return;
         }
         // Where the tiles were (the grid reflows from there).
@@ -3227,23 +3440,11 @@ impl LauncherView {
         let query = self.effective_query();
         self.ctx.ask_plugins(&query, cx);
         self.schedule_spilled_clipboard(&query, cx);
-        let mut results = search_with(&query, &self.ctx.catalog.apps, &self.index, &self.ctx);
-        if self.mode == Some(BeaconMode::Apps) {
-            results.retain(|i| matches!(i, Item::App(_)));
-        }
+        self.schedule_file_search(&query, cx);
         let grid = self.grid_active();
-        if grid && let Some(f) = self.category {
-            results.retain(|i| f.keeps(i, &self.ctx.pinned));
-        }
-        if self.grouped() {
-            results.truncate(MAX_RESULTS);
-            let (ordered, sections) = launcher_looks::group_results(results, self.mode.is_none());
-            results = ordered;
-            self.sections = sections;
-        } else {
-            self.sections.clear();
-        }
+        let (results, sections) = self.ranked_results(&query);
         self.results = results;
+        self.sections = sections;
         self.selected = 0;
         self.list_scroll.snap_to(0.0);
         if grid {
@@ -3255,6 +3456,23 @@ impl LauncherView {
         } else {
             self.reflow_from.clear();
             self.reflow.snap_to(1.0);
+        }
+    }
+
+    /// The results for `query` as the list shows them, with their headings.
+    fn ranked_results(&self, query: &str) -> launcher_looks::Listed {
+        let mut results = search_with(query, &self.ctx.catalog.apps, &self.index, &self.ctx);
+        if self.mode == Some(BeaconMode::Apps) {
+            results.retain(|i| matches!(i, Item::App(_)));
+        }
+        if self.grid_active() && let Some(f) = self.category {
+            results.retain(|i| f.keeps(i, &self.ctx.pinned));
+        }
+        if self.grouped() {
+            results.truncate(MAX_RESULTS);
+            launcher_looks::group_results(results, self.mode.is_none())
+        } else {
+            (results, Vec::new())
         }
     }
 
@@ -3333,6 +3551,8 @@ impl LauncherView {
         self.clipboard_spilled_task = None;
         self.clipboard_spilled_inflight = None;
         self.ctx.spilled_clipboard = None;
+        self.file_search = None;
+        self.ctx.more_files = None;
         AppCatalog::release_view(cx);
         Wallpapers::release_view(cx);
         launcher_ext::RecentFiles::release_view(cx);
@@ -3360,6 +3580,8 @@ impl LauncherView {
         self.clipboard_spilled_task = None;
         self.clipboard_spilled_inflight = None;
         self.ctx.spilled_clipboard = None;
+        self.file_search = None;
+        self.ctx.more_files = None;
         AppCatalog::release_view(cx);
         Wallpapers::release_view(cx);
         launcher_ext::RecentFiles::release_view(cx);
@@ -4833,6 +5055,18 @@ fn complete_spilled_clipboard_lookup<T>(
 mod tests {
     use super::*;
     use mandara_plugins::PluginRegistry;
+
+    #[test]
+    fn a_command_stops_waiting_for_the_file_engine_at_its_deadline() {
+        use std::future::Future as _;
+        use std::task::{Context, Poll, Waker};
+
+        let mut poll = Context::from_waker(Waker::noop());
+        let silent = std::pin::pin!(within(std::future::pending::<u8>(), gpui::Task::ready(())));
+        assert_eq!(silent.poll(&mut poll), Poll::Ready(None));
+        let answered = std::pin::pin!(within(std::future::ready(7), gpui::Task::ready(())));
+        assert_eq!(answered.poll(&mut poll), Poll::Ready(Some(7)));
+    }
 
     /// A plugin reload while the launcher closes isn't lost: nothing is
     /// rebuilt then, but the index is built again if it opens once more.

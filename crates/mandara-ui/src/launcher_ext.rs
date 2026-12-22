@@ -356,6 +356,34 @@ pub struct FileEntry {
     directory: bool,
 }
 
+/// What the file engine found for `query`, added to the launcher's own
+/// files ([`file_hits`]).
+#[derive(Clone, Debug, Default)]
+pub struct MoreFiles {
+    query: String,
+    files: Arc<Vec<FileEntry>>,
+    /// The file rows shown down to the selected one when the answer came:
+    /// they stay where they are, so nothing moves under the selection. None
+    /// when the answer has no files.
+    shown: Vec<Hit>,
+}
+
+impl MoreFiles {
+    /// An answer with no files keeps no rows: nothing comes below them, and
+    /// the launcher's own rows stay as fresh as its data.
+    pub fn new(query: String, found: Vec<mandara_services::file_engine::Found>, shown: Vec<Hit>) -> Self {
+        let shown = if found.is_empty() { Vec::new() } else { shown };
+        let files = found.into_iter().map(|file| FileEntry { path: file.path, directory: file.directory }).collect();
+        Self { query, files: Arc::new(files), shown }
+    }
+
+    /// Whether `query` is the one answered.
+    pub fn answers(&self, query: &str) -> bool { self.query == query }
+
+    /// Whether the answer has no files.
+    pub fn is_empty(&self) -> bool { self.files.is_empty() }
+}
+
 /// One stalled key leaves room for a replacement without creating an
 /// unbounded number of threads if several mounts are unavailable.
 const MAX_SNAPSHOT_READS: usize = 2;
@@ -644,9 +672,11 @@ fn file_hit(file: &FileEntry) -> Hit {
     }
 }
 
-/// Recent files first, then indexed ones, matching every typed word in the
-/// file name (a query starting with `/` or `~/` matches whole paths).
-pub fn file_hits(query: &str, recent: &[FileEntry], limit: usize) -> Vec<Hit> {
+/// Recent files first, then the file engine's (`more`), the best first, then
+/// indexed ones, matching every typed word in the file name (a query
+/// starting with `/` or `~/` matches whole paths).
+pub fn file_hits(query: &str, recent: &[FileEntry], more: Option<&MoreFiles>, limit: usize) -> Vec<Hit> {
+    let typed = query.trim();
     let q = query.trim().to_lowercase();
     let by_path = q.starts_with('/') || q.starts_with("~/");
     let q = if let Some(rest) = q.strip_prefix("~/") { format!("{}/{rest}", dirs::home_dir().unwrap_or_default().display()).to_lowercase() } else { q };
@@ -655,6 +685,7 @@ pub fn file_hits(query: &str, recent: &[FileEntry], limit: usize) -> Vec<Hit> {
         q.is_empty() || q.split_whitespace().all(|w| hay.contains(w))
     };
     let mut out: Vec<Hit> = recent.iter().filter(|file| matches(&file.path)).take(limit).map(file_hit).collect();
+    let recents = out.len();
     if !q.is_empty() && out.len() < limit
         && let Ok(i) = file_index().lock()
             && let Some(index) = i.as_ref()
@@ -668,7 +699,27 @@ pub fn file_hits(query: &str, recent: &[FileEntry], limit: usize) -> Vec<Hit> {
                 }
             }
         }
-    out
+    let Some(more) = more else { return out };
+    let answered = more.answers(typed);
+    // While the next answer is on its way, the last one's files that still
+    // match stay, below the first row: that one is selected.
+    let found: Vec<Hit> = more.files.iter().filter(|file| answered || matches(&file.path)).map(file_hit).collect();
+    let shown = if answered { more.shown.clone() } else { out.iter().take(1).cloned().collect() };
+    join_files(shown, out, recents, found, limit)
+}
+
+/// `shown` where they are, then the first `recents` of `own`, then `found`,
+/// then the rest of `own`: each file once, `limit` in all. A file `own` has
+/// is shown as `own` has it now, which knows where a link leads.
+fn join_files(shown: Vec<Hit>, own: Vec<Hit>, recents: usize, found: Vec<Hit>, limit: usize) -> Vec<Hit> {
+    let mut seen = std::collections::HashSet::new();
+    let as_own = |hit: Hit| own.iter().find(|known| known.key == hit.key).cloned().unwrap_or(hit);
+    let shown: Vec<Hit> = shown.into_iter().map(as_own).collect();
+    let found: Vec<Hit> = found.into_iter().map(as_own).collect();
+    let mut own = own.into_iter();
+    let recent: Vec<Hit> = own.by_ref().take(recents).collect();
+    let limit = limit.max(shown.len());
+    shown.into_iter().chain(recent).chain(found).chain(own).filter(|hit| seen.insert(hit.key.clone())).take(limit).collect()
 }
 
 // ── App customization ────────────────────────────────────────────────────
@@ -1189,6 +1240,52 @@ mod tests {
         assert_eq!(out[0].name, "Alpha");
     }
 
+    fn named(names: &[&str]) -> Vec<Hit> {
+        names.iter().map(|name| file_hit(&FileEntry { path: Path::new("/home/u").join(name), directory: false })).collect()
+    }
+
+    fn labels(hits: &[Hit]) -> Vec<&str> { hits.iter().map(|hit| hit.label.as_str()).collect() }
+
+    #[test]
+    fn found_files_join_below_the_selected_row() {
+        // Two recent files, then two of the launcher's own; the third row
+        // is selected when the engine answers.
+        let own = named(&["recent1", "recent2", "own1", "own2"]);
+        let joined = join_files(own[..3].to_vec(), own.clone(), 2, named(&["best", "own2", "recent1"]), 10);
+        assert_eq!(labels(&joined), ["recent1", "recent2", "own1", "best", "own2"]);
+        // The first row is selected: recent files stay before the rest.
+        let joined = join_files(own[..1].to_vec(), own.clone(), 2, named(&["best", "good"]), 4);
+        assert_eq!(labels(&joined), ["recent1", "recent2", "best", "good"]);
+        // A file both know is the launcher's own row.
+        let mut linked = own.clone();
+        linked[3].badge = "Folder";
+        let joined = join_files(linked[..1].to_vec(), linked.clone(), 2, named(&["own2"]), 10);
+        assert_eq!((joined[2].label.as_str(), joined[2].badge), ("own2", "Folder"));
+        // So is a row that was shown, if the launcher's data changed since.
+        let joined = join_files(own.clone(), linked.clone(), 2, Vec::new(), 10);
+        assert_eq!((joined[3].label.as_str(), joined[3].badge), ("own2", "Folder"));
+        // A row that was shown is never dropped, even past the limit.
+        let joined = join_files(own.clone(), own, 2, named(&["best"]), 2);
+        assert_eq!(labels(&joined), ["recent1", "recent2", "own1", "own2"]);
+    }
+
+    #[test]
+    fn an_empty_answer_keeps_no_rows() {
+        // The shown file was deleted since; a new recent file came in.
+        let more = MoreFiles::new("zq".into(), Vec::new(), named(&["zqgone.txt"]));
+        let recent = [FileEntry { path: "/home/u/zqnew.txt".into(), directory: false }];
+        assert_eq!(labels(&file_hits("zq", &recent, Some(&more), 5)), ["zqnew.txt"]);
+    }
+
+    #[test]
+    fn the_last_answer_is_narrowed_until_the_next_one_comes() {
+        let found = ["zqreport.txt", "zqrepair.txt"].map(|name| mandara_services::file_engine::Found { path: Path::new("/home/u").join(name), directory: false });
+        let more = MoreFiles::new("zqrep".into(), found.to_vec(), Vec::new());
+        assert_eq!(labels(&file_hits("zqrep", &[], Some(&more), 5)), ["zqreport.txt", "zqrepair.txt"]);
+        assert_eq!(labels(&file_hits("zqrepo", &[], Some(&more), 5)), ["zqreport.txt"]);
+        assert!(file_hits("zqother", &[], Some(&more), 5).is_empty());
+    }
+
     #[test]
     fn xbel_and_files() {
         let xbel = r#"<bookmark href="file:///home/u/My%20Doc.txt" added="x"/><bookmark href="file:///tmp/a.png"/>"#;
@@ -1197,10 +1294,10 @@ mod tests {
             FileEntry { path: "/tmp/report final.pdf".into(), directory: false },
             FileEntry { path: "/tmp/archive folder".into(), directory: true },
         ];
-        let hits = file_hits("report", &recent, 5);
+        let hits = file_hits("report", &recent, None, 5);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].action, HitAction::Open(PathBuf::from("/tmp/report final.pdf")));
-        assert_eq!(file_hits("archive", &recent, 5)[0].lead, Lead::Icon("folder"));
+        assert_eq!(file_hits("archive", &recent, None, 5)[0].lead, Lead::Icon("folder"));
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path().to_path_buf();
         std::fs::create_dir_all(dir.join("sub/.hidden")).unwrap();
