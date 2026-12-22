@@ -500,12 +500,12 @@ fn runs_mandara_in(words: &[&str]) -> bool {
         // `--config=<path>` names a compositor config. The same path in a
         // greeting, or `KEY=value`, is not the login compositor.
         if let Some((key, value)) = word.split_once('=') {
-            if config_option(key) && configs.contains(&value) {
+            if config_option(key) && configs.contains(&value) && compositor_before(words, i) {
                 return true;
             }
             continue;
         }
-        if configs.contains(word) && i.checked_sub(1).is_some_and(|prev| config_option(words[prev])) {
+        if configs.contains(word) && i.checked_sub(1).is_some_and(|prev| config_option(words[prev])) && i >= 2 && compositor_before(words, i - 1) {
             return true;
         }
         if is_mandara_program(word, executable_position(words, i)) && words.get(i + 1) == Some(&"greeter") {
@@ -534,6 +534,11 @@ fn executable_position(words: &[&str], i: usize) -> bool {
 /// Whether `option` is how Niri or Hyprland is given its config file.
 fn config_option(option: &str) -> bool {
     matches!(option, "-c" | "--config")
+}
+
+/// Whether the word before `words[at]` is Niri or Hyprland.
+fn compositor_before(words: &[&str], at: usize) -> bool {
+    at.checked_sub(1).and_then(|prev| words[prev].rsplit('/').next()).is_some_and(|name| matches!(name, "niri" | "Hyprland" | "hyprland"))
 }
 
 /// Whether `words[i]` is the program Cage runs. Cage's `-m` takes the next

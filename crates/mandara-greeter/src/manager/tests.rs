@@ -529,14 +529,13 @@ fn mandara_login_is_told_by_its_program() {
     ] {
         assert_eq!(greeter_in_command(&command), Some(MANDARA), "{command}");
     }
-    // The binary this process runs counts whatever its name, even when its
-    // path has blanks that the command splitter would separate.
+    // The binary this process runs counts whatever its name. The command
+    // escapes every character the shell would otherwise split or quote.
     let current = std::env::current_exe().unwrap();
     assert!(is_mandara_program(&current.display().to_string(), true));
-    if !current.display().to_string().contains(char::is_whitespace) {
-        let command = format!("cage -s -- {} greeter", current.display());
-        assert_eq!(greeter_in_command(&command), Some(MANDARA), "{command}");
-    }
+    let escaped: String = current.display().to_string().chars().flat_map(|c| if c.is_ascii_alphanumeric() || "/._-".contains(c) { vec![c] } else { vec!['\\', c] }).collect();
+    let command = format!("cage -s -- {escaped} greeter");
+    assert_eq!(greeter_in_command(&command), Some(MANDARA), "{command}");
     for (command, greeter) in [
         ("env XDG_CONFIG_HOME=/etc/mandara cage -s -- regreet", Some("regreet")),
         ("cage -s -- regreet --config /etc/mandara/regreet.toml", Some("regreet")),
@@ -557,6 +556,7 @@ fn mandara_login_is_told_by_its_program() {
         // A Mandara login config named in another greeter's greeting.
         ("tuigreet --greeting /etc/mandara/greeter-niri.kdl --cmd sway", Some("tuigreet")),
         ("tuigreet --greeting=/etc/mandara/greeter-niri.kdl --cmd sway", Some("tuigreet")),
+        ("tuigreet --greeting '--config=/etc/mandara/greeter-niri.kdl' --cmd sway", Some("tuigreet")),
     ] {
         assert_eq!(greeter_in_command(command), greeter, "{command}");
     }
