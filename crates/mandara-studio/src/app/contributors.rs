@@ -4,10 +4,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, FontWeight, ImageSource, InteractiveElement,
-    IntoElement, ObjectFit, ParentElement, Pixels, RenderImage, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage as _, WeakEntity, Window, canvas, div, img, px,
+    AnyElement, App, AppContext as _, Bounds, ClickEvent, Context, Entity, FontWeight, ImageSource,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, Pixels, RenderImage, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage as _, WeakEntity, Window, canvas, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf};
@@ -17,18 +20,28 @@ use mandara_ui::bidi::Bidi as _;
 use mandara_ui::components::surfaces::{CardSurface as _, Fill};
 
 use super::{StudioView, grid, grouped};
+use crate::text_field::TextField;
 use crate::tokens::*;
 
 /// Avatar edge, logical px.
 const AVATAR_PX: f32 = 36.0;
+/// Search field height, matching the plugin store.
+const SEARCH_H_PX: f32 = 40.0;
+/// Compact contributor row height.
+const ROW_H_PX: f32 = 44.0;
 /// Contributor cards: minimum width, maximum width, gap.
 const CARD_GRID: CardGrid = CardGrid {
     min_w: 196.0,
     max_w: 280.0,
     gap: SPACE_10_PX,
 };
-/// Decoded avatars kept while About is open.
-const AVATAR_BUDGET_BYTES: usize = 4 * 1024 * 1024;
+/// Decoded avatars kept while About is open. A 72 px thumb is 20 KiB, so
+/// this holds every face of a 400-person list without dropping later ones.
+const AVATAR_BUDGET_BYTES: usize = 8 * 1024 * 1024;
+/// Compact rows once the list is longer than a couple of card rows.
+const COMPACT_AFTER: usize = 18;
+/// Cards or rows shown before *Show all*.
+const FIRST_PAGE: usize = 24;
 
 /// Load state of the contributor list.
 #[derive(Default)]
@@ -38,6 +51,9 @@ pub(super) struct Board {
     pub error: Option<String>,
     pub started: bool,
     pub(super) generation: u64,
+    pub query: String,
+    pub show_all: bool,
+    pub search: Option<Entity<TextField>>,
 }
 
 thread_local! {
@@ -86,6 +102,11 @@ impl StudioView {
         }
         self.contributors.started = true;
         ABOUT_VIEW.with(|view| *view.borrow_mut() = Some(cx.entity().downgrade()));
+        if self.contributors.people.is_empty()
+            && let Some(cached) = studio_feed::contributors_cached()
+        {
+            self.contributors.people = cached;
+        }
         self.contributors.loading = true;
         self.contributors.generation = self.contributors.generation.wrapping_add(1);
         let generation = self.contributors.generation;
@@ -110,6 +131,31 @@ impl StudioView {
             });
         })
         .detach();
+    }
+
+    fn contributors_search(&mut self, cx: &mut Context<Self>) -> Entity<TextField> {
+        if let Some(field) = &self.contributors.search {
+            return field.clone();
+        }
+        let this = cx.entity().downgrade();
+        let field = cx.new(|cx| {
+            TextField::new(
+                String::new(),
+                t("Search contributors…"),
+                true,
+                Rc::new(move |value: String, _, cx| {
+                    let _ = this.update(cx, |studio, cx| {
+                        studio.contributors.query = value;
+                        studio.contributors.show_all = true;
+                        cx.notify();
+                    });
+                }),
+                cx,
+            )
+            .bare()
+        });
+        self.contributors.search = Some(field.clone());
+        field
     }
 
     /// Contributor cards under the project links.
@@ -160,14 +206,82 @@ impl StudioView {
                 )
                 .into_any_element()
         } else {
-            let fit = grid::fit(column, CARD_GRID);
-            let cards = self
+            let query = self.contributors.query.trim().to_ascii_lowercase();
+            let matched: Vec<(usize, &Contributor)> = self
                 .contributors
                 .people
                 .iter()
                 .enumerate()
-                .map(|(index, person)| person_card(index, person, fit.card_w, p));
-            fit.render(cards).into_any_element()
+                .filter(|(_, person)| {
+                    query.is_empty() || person.login.to_ascii_lowercase().contains(&query)
+                })
+                .collect();
+            let shown = if self.contributors.show_all || !query.is_empty() {
+                matched.len()
+            } else {
+                matched.len().min(FIRST_PAGE)
+            };
+            let compact = self.contributors.people.len() > COMPACT_AFTER;
+            let list = if compact {
+                let mut rows = div().row().flex_col().gap(px(SPACE_6_PX));
+                for (index, person) in matched.iter().copied().take(shown) {
+                    rows = rows.child(person_row(index, person, p));
+                }
+                rows.into_any_element()
+            } else {
+                let fit = grid::fit(column, CARD_GRID);
+                let cards = matched
+                    .iter()
+                    .copied()
+                    .take(shown)
+                    .map(|(index, person)| person_card(index, person, fit.card_w, p));
+                fit.render(cards).into_any_element()
+            };
+            let more = matched.len().saturating_sub(shown);
+            let search = (self.contributors.people.len() > COMPACT_AFTER)
+                .then(|| self.contributors_search(cx));
+            div()
+                .row()
+                .flex_col()
+                .gap(px(SPACE_12_PX))
+                .when_some(search, |el, field| {
+                    el.child(
+                        div()
+                            .h(px(SEARCH_H_PX))
+                            .px(px(SPACE_12_PX))
+                            .rounded(px(RADIUS_12_PX))
+                            .bg(p.surface_container_high.with_alpha(ALPHA_70).hsla())
+                            .row()
+                            .items_center()
+                            .gap(px(SPACE_8_PX))
+                            .child(mandara_ui::icons::icon(
+                                "search",
+                                ICON_14_PX,
+                                p.on_surface_variant,
+                            ))
+                            .child(field),
+                    )
+                })
+                .child(list)
+                .when(more > 0, |el| {
+                    el.child(
+                        super::store_page::pill(
+                            "about-contributors-more",
+                            None,
+                            tf("Show {count} more", &[("count", &more.to_string())]),
+                            super::store_page::Tone::Glass,
+                            super::store_page::ButtonSize::Small,
+                            p,
+                        )
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.contributors.show_all = true;
+                                cx.notify();
+                            },
+                        )),
+                    )
+                })
+                .into_any_element()
         };
         let count = self.contributors.people.len();
         let caption = (count > 0)
@@ -195,6 +309,44 @@ impl StudioView {
         )
         .into_any_element()
     }
+}
+
+fn person_row(index: usize, person: &Contributor, p: &MandaraPalette) -> AnyElement {
+    let login = person.login.clone();
+    let url = profile_url(person);
+    let count = tf(
+        "{count} contributions",
+        &[("count", &person.contributions.to_string())],
+    );
+    div()
+        .id(SharedString::from(format!("about-contributor-row-{index}")))
+        .h(px(ROW_H_PX))
+        .px(px(SPACE_8_PX))
+        .rounded(px(RADIUS_12_PX))
+        .row()
+        .items_center()
+        .gap(px(SPACE_10_PX))
+        .cursor_pointer()
+        .hover(|s| s.bg(p.primary.with_alpha(ALPHA_10).hsla()))
+        .child(avatar(&person.avatar_url, &person.login, p))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(TEXT_13_PX))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(login),
+        )
+        .child(
+            div()
+                .text_size(px(TEXT_11_5_PX))
+                .text_color(p.on_surface_variant.hsla())
+                .font_features(mandara_ui::fonts::tabular_nums())
+                .child(count),
+        )
+        .on_click(move |_, _, _| open_url(url.clone()))
+        .into_any_element()
 }
 
 fn person_card(index: usize, person: &Contributor, width: f32, p: &MandaraPalette) -> AnyElement {
@@ -338,12 +490,17 @@ fn want_face(url: String, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut 
     let visit = FACE_VISIT.with(|visit| *visit.borrow());
     cx.spawn(async move |cx| {
         let image = task.await;
-        if FACE_VISIT.with(|current| *current.borrow()) != visit {
+        if !face_load_is_current(visit, &url) {
+            if let Some(image) = image {
+                cx.update(|cx| cx.drop_image(image, None));
+            }
             return;
         }
+        let mut discard = None;
         FACES.with(|faces| {
             let mut faces = faces.borrow_mut();
             if !faces.contains_key(&url) {
+                discard = image;
                 return;
             }
             let bytes = image.as_ref().map_or(0, |img| {
@@ -355,20 +512,27 @@ fn want_face(url: String, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut 
                 *total = total.saturating_add(bytes);
                 *total > AVATAR_BUDGET_BYTES
             });
-            faces.insert(
-                url,
-                if over {
-                    Face::Missing
-                } else {
-                    image.map_or(Face::Missing, Face::Ready)
-                },
-            );
+            if over {
+                discard = image;
+                faces.insert(url, Face::Missing);
+            } else {
+                faces.insert(url, image.map_or(Face::Missing, Face::Ready));
+            }
         });
+        if let Some(image) = discard {
+            cx.update(|cx| cx.drop_image(image, None));
+        }
         if let Some(view) = view {
             let _ = view.update(cx, |_, cx| cx.notify());
         }
     })
     .detach();
+}
+
+/// Whether a finished avatar still belongs to the open About visit.
+fn face_load_is_current(visit: u64, url: &str) -> bool {
+    FACE_VISIT.with(|current| *current.borrow()) == visit
+        && FACES.with(|faces| faces.borrow().contains_key(url))
 }
 
 fn open_url(url: String) {
@@ -404,5 +568,48 @@ mod tests {
             profile_url(&odd),
             "https://github.com/theHamdiz/mandara/graphs/contributors"
         );
+    }
+
+    #[test]
+    fn a_long_contributor_list_starts_compact_and_pages() {
+        const {
+            assert!(COMPACT_AFTER < FIRST_PAGE);
+        }
+        assert_eq!(FIRST_PAGE, 24);
+        let people: Vec<_> = (0..50)
+            .map(|i| Contributor {
+                login: format!("person{i}"),
+                contributions: 50 - i,
+                avatar_url: String::new(),
+                html_url: String::new(),
+                kind: "User".into(),
+            })
+            .collect();
+        assert!(people.len() > COMPACT_AFTER);
+        assert_eq!(people.len().min(FIRST_PAGE), 24);
+        assert_eq!(people.len().saturating_sub(FIRST_PAGE), 26);
+    }
+
+    #[test]
+    fn a_finished_avatar_is_dropped_after_about_is_left() {
+        let url = "https://avatars.githubusercontent.com/u/1".to_string();
+        FACES.with(|faces| {
+            faces.borrow_mut().insert(url.clone(), Face::Loading);
+        });
+        let visit = FACE_VISIT.with(|visit| *visit.borrow());
+        assert!(face_load_is_current(visit, &url));
+        FACE_VISIT.with(|visit| {
+            let mut visit = visit.borrow_mut();
+            *visit = visit.wrapping_add(1);
+        });
+        assert!(!face_load_is_current(visit, &url), "leaving About drops a late avatar");
+        FACES.with(|faces| faces.borrow_mut().remove(&url));
+        FACE_VISIT.with(|current| *current.borrow_mut() = visit);
+        FACES.with(|faces| {
+            faces.borrow_mut().insert(url.clone(), Face::Loading);
+        });
+        assert!(face_load_is_current(visit, &url));
+        FACES.with(|faces| faces.borrow_mut().remove(&url));
+        assert!(!face_load_is_current(visit, &url), "a face no longer tracked is dropped");
     }
 }

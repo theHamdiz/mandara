@@ -1,8 +1,13 @@
-//! Live renderer pause rules, independent of the wallpaper painting backend.
+//! Live renderer pause rules, independent of the wallpaper painting backend,
+//! and which codec a video wallpaper plays.
+
+use std::path::Path;
 
 use crate::backdrop::video;
 use gpui::{App, Global, Subscription, Task};
-use mandara_config::desktop::WallpaperVideo;
+use mandara_config::desktop::{VideoCodec, VideoDecode, WallpaperVideo};
+use mandara_media::hw::{self, Codec};
+use mandara_services::video_convert::TargetCodec;
 
 struct Watch {
     _subscriptions: Vec<Subscription>,
@@ -55,6 +60,7 @@ pub(crate) fn refresh(cx: &mut App) {
         .wallpaper
         .video
         .clone();
+    remember(&rules);
     rules.still_frame = false;
     let conditions = conditions(cx);
     outputs.retain(|output| may_play(&rules, output, conditions, cx));
@@ -89,6 +95,214 @@ fn watch(cx: &mut App) {
     });
 }
 
+/// The codec `path` should play as under `video`.
+pub fn target_codec(path: &Path, video: &WallpaperVideo) -> Codec {
+    match video.codec {
+        VideoCodec::Av1 => Codec::Av1,
+        VideoCodec::Vp9 => Codec::Vp9,
+        VideoCodec::H264 => Codec::H264,
+        VideoCodec::Auto => auto_target(path, video.decode),
+    }
+}
+
+fn auto_target(path: &Path, decode: VideoDecode) -> Codec {
+    pick_auto(source_codec(path), decode, hw::vaapi())
+}
+
+/// Codec Auto or a decode mode plays, given what this GPU can hardware-decode.
+fn pick_auto(source: Option<Codec>, decode: VideoDecode, hw: &hw::Vaapi) -> Codec {
+    match decode {
+        // Software decode keeps the clip's own codec when it can be read:
+        // converting H.264 to AV1 would make the CPU do more work.
+        VideoDecode::Software => source.unwrap_or(Codec::Av1),
+        VideoDecode::Hardware | VideoDecode::Auto if hw.any() => {
+            hw.auto_target(source).unwrap_or(Codec::Av1)
+        }
+        // No VA-API: keep a codec ffmpeg can already play instead of
+        // converting a working H.264 or VP9 clip to software AV1.
+        VideoDecode::Hardware | VideoDecode::Auto => source.unwrap_or(Codec::Av1),
+    }
+}
+
+/// Codec of `path` when it can be read (ffmpeg, or native AV1).
+pub fn source_codec(path: &Path) -> Option<Codec> {
+    if let Ok(p) = mandara_media::ffmpeg::probe(path) {
+        return p.codec;
+    }
+    matches!(
+        mandara_media::probe(path),
+        mandara_media::Probe::Playable(_)
+    )
+    .then_some(Codec::Av1)
+}
+
+/// Whether `path` can play now without converting.
+pub fn plays_now(path: &Path, video: &WallpaperVideo) -> bool {
+    if !mandara_media::is_video(path) {
+        return true;
+    }
+    let target = target_codec(path, video);
+    if let Some(copy) = copy_for_target(path, target) {
+        return can_play(&copy, target, video);
+    }
+    source_codec(path) == Some(target) && can_play(path, target, video)
+}
+
+fn can_play(path: &Path, codec: Codec, _video: &WallpaperVideo) -> bool {
+    match codec {
+        // Hardware decode is a preference. An AV1 clip the pure-Rust
+        // decoder opens still plays when the GPU or ffmpeg cannot.
+        Codec::Av1 => {
+            mandara_media::Demuxer::open_native(path).is_ok()
+                || mandara_media::ffmpeg::decodes_one(path)
+        }
+        _ => mandara_media::ffmpeg::decodes_one(path),
+    }
+}
+
+/// Whether the converted copy, or the source when its codec already
+/// matches, has a readable header. Slideshow scans use this instead of
+/// decoding a frame of every clip.
+pub fn readable_now(path: &Path, video: &WallpaperVideo) -> bool {
+    if !mandara_media::is_video(path) {
+        return true;
+    }
+    let target = target_codec(path, video);
+    if let Some(copy) = copy_for_target(path, target) {
+        return readable(&copy, target);
+    }
+    source_codec(path) == Some(target) && readable(path, target)
+}
+
+fn readable(path: &Path, codec: Codec) -> bool {
+    match codec {
+        Codec::Av1 => {
+            mandara_media::Demuxer::open_native(path).is_ok()
+                || mandara_media::ffmpeg::can_decode(path)
+        }
+        _ => mandara_media::ffmpeg::can_decode(path),
+    }
+}
+
+/// Header-only form of [`source_plays`] for slideshow scans.
+pub fn source_readable(path: &Path, _video: &WallpaperVideo) -> bool {
+    if !mandara_media::is_video(path) {
+        return true;
+    }
+    match source_codec(path) {
+        Some(codec) => readable(path, codec),
+        None => mandara_media::ffmpeg::can_decode(path),
+    }
+}
+
+/// Whether the source file itself can play, even when Auto still wants a
+/// copy in another codec. The slideshow and Surprise me keep such a clip;
+/// conversion to the GPU's codec starts when it is shown.
+pub fn source_plays(path: &Path, video: &WallpaperVideo) -> bool {
+    if !mandara_media::is_video(path) {
+        return true;
+    }
+    match source_codec(path) {
+        Some(codec) => can_play(path, codec, video),
+        None => mandara_media::ffmpeg::decodes_one(path),
+    }
+}
+
+/// File playback opens for `path`: the converted copy in the codec this
+/// GPU should play, or the source when that copy is not there. This only
+/// looks the file up. Decoding a frame here would stall the desktop thread;
+/// a copy that fails to play falls back to the source in the player.
+pub fn playing_file(path: &Path, video: &WallpaperVideo) -> std::path::PathBuf {
+    sized_file(path, video)
+}
+
+/// The converted copy when the file is there, without decoding it. Size
+/// lookups use this so a thumbnail does not start a decoder.
+pub fn sized_file(path: &Path, video: &WallpaperVideo) -> std::path::PathBuf {
+    let target = target_codec(path, video);
+    copy_for_target(path, target).unwrap_or_else(|| path.to_path_buf())
+}
+
+/// Current-recipe copy for `target`, or the earlier AV1 copy when that is
+/// the codec playback wants and the new name is not there yet.
+fn copy_for_target(path: &Path, target: Codec) -> Option<std::path::PathBuf> {
+    mandara_media::convert::converted_as_file(path, target).or_else(|| {
+        if target == Codec::Av1 {
+            mandara_media::convert::converted_legacy_file(path)
+        } else {
+            None
+        }
+    })
+}
+
+/// Video settings the shell last applied. Studio has no live shell state,
+/// so a missing snapshot falls back to the saved config without writing it.
+pub fn current_video() -> WallpaperVideo {
+    if let Some(video) = REMEMBERED.lock().ok().and_then(|slot| slot.clone()) {
+        return video;
+    }
+    saved_video()
+}
+
+fn saved_video() -> WallpaperVideo {
+    let Ok(bytes) = std::fs::read(mandara_config::paths::config_file()) else {
+        return WallpaperVideo::default();
+    };
+    toml::from_slice::<mandara_config::ShellConfig>(&bytes)
+        .map(|cfg| cfg.wallpaper.video)
+        .unwrap_or_default()
+}
+
+static REMEMBERED: std::sync::Mutex<Option<WallpaperVideo>> = std::sync::Mutex::new(None);
+
+fn remember(video: &WallpaperVideo) {
+    if let Ok(mut slot) = REMEMBERED.lock() {
+        *slot = Some(video.clone());
+    }
+}
+
+/// Decode flags for the file playback actually opened. A converted copy is
+/// the target codec, so this does not probe it again.
+pub fn decode_flags_for(play: &Path, source: &Path, video: &WallpaperVideo) -> (bool, bool) {
+    let target = target_codec(source, video);
+    let codec = if play == source {
+        source_codec(play).unwrap_or(target)
+    } else {
+        target
+    };
+    let hw = hw::vaapi();
+    let want_hw = match video.decode {
+        VideoDecode::Software => false,
+        VideoDecode::Hardware | VideoDecode::Auto => hw.supports(codec),
+    };
+    // Hardware is a preference. AV1 the GPU cannot decode stays on the
+    // pure-Rust decoder instead of software ffmpeg.
+    (needs_ffmpeg(want_hw, codec), want_hw)
+}
+
+/// ffmpeg is for hardware decode, or for a codec the pure-Rust decoder
+/// does not play. AV1 stays native when VA-API cannot decode it.
+fn needs_ffmpeg(want_hw: bool, codec: Codec) -> bool {
+    want_hw || codec != Codec::Av1
+}
+
+pub fn target_convert(path: &Path, video: &WallpaperVideo) -> TargetCodec {
+    match target_codec(path, video) {
+        Codec::Av1 => TargetCodec::Av1,
+        Codec::Vp9 => TargetCodec::Vp9,
+        Codec::H264 => TargetCodec::H264,
+    }
+}
+
+/// The copy until playback has failed on it, then the source.
+pub fn fallback_file<'a>(source: &'a Path, copy: &'a Path, copy_failed: bool) -> &'a Path {
+    if copy_failed && copy != source {
+        source
+    } else {
+        copy
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +317,71 @@ mod tests {
                 assert!(!cx.has_global::<Watch>());
                 cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
             });
+    }
+
+    #[test]
+    fn software_auto_stays_on_av1_when_the_clip_cannot_be_read() {
+        let v = WallpaperVideo {
+            decode: VideoDecode::Software,
+            ..WallpaperVideo::default()
+        };
+        assert_eq!(auto_target(Path::new("/no/such.mp4"), v.decode), Codec::Av1);
+    }
+
+    #[test]
+    fn without_vaapi_a_readable_clip_keeps_its_codec() {
+        let none = hw::Vaapi::default();
+        assert_eq!(
+            pick_auto(Some(Codec::H264), VideoDecode::Auto, &none),
+            Codec::H264
+        );
+        assert_eq!(
+            pick_auto(Some(Codec::Vp9), VideoDecode::Hardware, &none),
+            Codec::Vp9
+        );
+        assert_eq!(pick_auto(None, VideoDecode::Auto, &none), Codec::Av1);
+    }
+
+    #[test]
+    fn polaris_auto_moves_av1_to_h264() {
+        let polaris = hw::Vaapi {
+            device: None,
+            av1: false,
+            vp9: false,
+            h264: true,
+        };
+        assert_eq!(
+            pick_auto(Some(Codec::Av1), VideoDecode::Auto, &polaris),
+            Codec::H264
+        );
+        assert_eq!(
+            pick_auto(Some(Codec::H264), VideoDecode::Auto, &polaris),
+            Codec::H264
+        );
+    }
+
+    #[test]
+    fn explicit_codec_wins() {
+        let v = WallpaperVideo {
+            codec: VideoCodec::H264,
+            ..WallpaperVideo::default()
+        };
+        assert_eq!(target_codec(Path::new("/clip.webm"), &v), Codec::H264);
+    }
+
+    #[test]
+    fn hardware_av1_stays_native_without_vaapi() {
+        assert!(!needs_ffmpeg(false, Codec::Av1));
+        assert!(needs_ffmpeg(true, Codec::Av1));
+        assert!(needs_ffmpeg(false, Codec::H264));
+    }
+
+    #[test]
+    fn a_failed_copy_falls_back_to_the_source() {
+        let source = Path::new("/clip.webm");
+        let copy = Path::new("/cache/clip.mp4");
+        assert_eq!(fallback_file(source, copy, false), copy);
+        assert_eq!(fallback_file(source, copy, true), source);
+        assert_eq!(fallback_file(source, source, true), source);
     }
 }

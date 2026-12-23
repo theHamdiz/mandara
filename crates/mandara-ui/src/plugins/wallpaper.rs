@@ -2,7 +2,9 @@
 //! commands to list, set, randomise and pick wallpapers.
 
 use gpui::{IntoElement, ParentElement, Styled, div};
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_plugins::{
+    ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry, Zone,
+};
 use serde_json::json;
 
 use super::fn_view;
@@ -18,32 +20,64 @@ const BAR_ICON_PX: f32 = 15.0;
 const PREVIEW_SIZE: (u32, u32) = (2560, 1440);
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, mandara_i18n::tk("Wallpaper"), mandara_i18n::tk("Wallpaper picker and desktop background"),Some(Zone::Right)), |window, cx, _| {
-        let bar = fn_view(None, |palette, _, _| div().flex().items_center().child(icon("image", crate::style::bar_icon(BAR_ICON_PX), palette.on_surface)).into_any_element(), window, cx);
-        PluginInstance {
-            bar: Some(bar),
-            on_click: Some(std::rc::Rc::new(|_, cx| {
-                let open = !shell(cx).read(cx).wallpaper_open;
-                shell(cx).update(cx, |s, cx| s.set_wallpaper_picker(open, cx));
-            })),
-            ..PluginInstance::empty()
-        }
-    });
+    r.register(
+        PluginManifest::builtin(
+            ID,
+            mandara_i18n::tk("Wallpaper"),
+            mandara_i18n::tk("Wallpaper picker and desktop background"),
+            Some(Zone::Right),
+        ),
+        |window, cx, _| {
+            let bar = fn_view(
+                None,
+                |palette, _, _| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(icon(
+                            "image",
+                            crate::style::bar_icon(BAR_ICON_PX),
+                            palette.on_surface,
+                        ))
+                        .into_any_element()
+                },
+                window,
+                cx,
+            );
+            PluginInstance {
+                bar: Some(bar),
+                on_click: Some(std::rc::Rc::new(|_, cx| {
+                    let open = !shell(cx).read(cx).wallpaper_open;
+                    shell(cx).update(cx, |s, cx| s.set_wallpaper_picker(open, cx));
+                })),
+                ..PluginInstance::empty()
+            }
+        },
+    );
     r.command(
         ID,
-        CommandSpec::new("wallpaper picker", mandara_i18n::tk("Open, close or toggle the wallpaper picker"), |a, cx| {
-            if !config(cx).read(cx).get().wallpaper.picker {
-                return Err("the wallpaper picker is switched off (Mandara Studio → Wallpaper)".into());
-            }
-            let open = match a.str(0)? {
-                "open" => true,
-                "close" => false,
-                _ => !shell(cx).read(cx).wallpaper_open,
-            };
-            shell(cx).update(cx, |s, cx| s.set_wallpaper_picker(open, cx));
-            Ok(json!({ "open": open }))
-        })
-        .arg(ArgSpec::required("action", ArgKind::Enum, mandara_i18n::tk("what to do")).choices(&["open", "close", "toggle"]))
+        CommandSpec::new(
+            "wallpaper picker",
+            mandara_i18n::tk("Open, close or toggle the wallpaper picker"),
+            |a, cx| {
+                if !config(cx).read(cx).get().wallpaper.picker {
+                    return Err(
+                        "the wallpaper picker is switched off (Mandara Studio → Wallpaper)".into(),
+                    );
+                }
+                let open = match a.str(0)? {
+                    "open" => true,
+                    "close" => false,
+                    _ => !shell(cx).read(cx).wallpaper_open,
+                };
+                shell(cx).update(cx, |s, cx| s.set_wallpaper_picker(open, cx));
+                Ok(json!({ "open": open }))
+            },
+        )
+        .arg(
+            ArgSpec::required("action", ArgKind::Enum, mandara_i18n::tk("what to do"))
+                .choices(&["open", "close", "toggle"]),
+        )
         .example("wallpaper picker toggle"),
     );
     r.command(
@@ -89,29 +123,49 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new_output("wallpaper random", mandara_i18n::tk("Pick a random image or video from the wallpaper folder"), |_, cx| {
-            let dir = directory(cx);
-            let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() as usize).unwrap_or(0);
-            // Off the UI thread: videos still to convert are skipped, so
-            // the pick always shows.
-            let task = cx.background_executor().spawn(async move {
-                let all: Vec<_> = list(&dir).into_iter().filter(|p| crate::wallpaper_convert::shows_now(p)).collect();
-                if all.is_empty() { Err(format!("no images in {}", dir.display())) } else { Ok(all[n % all.len()].clone()) }
-            });
-            let (tx, rx) = async_channel::bounded(1);
-            cx.spawn(async move |cx| {
-                let picked = task.await;
-                cx.update(|cx| {
-                    let reply = picked.map(|path| {
-                        apply(path.clone(), cx);
-                        json!({ "path": path }).to_string()
-                    });
-                    let _ = tx.try_send(reply);
+        CommandSpec::new_output(
+            "wallpaper random",
+            mandara_i18n::tk("Pick a random image or video from the wallpaper folder"),
+            |_, cx| {
+                let dir = directory(cx);
+                let video = crate::state::config(cx)
+                    .read(cx)
+                    .get()
+                    .wallpaper
+                    .video
+                    .clone();
+                let n = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.subsec_nanos() as usize)
+                    .unwrap_or(0);
+                // Off the UI thread: a clip that cannot play at all is
+                // skipped; one that still plays from its source is kept.
+                let task = cx.background_executor().spawn(async move {
+                    let all: Vec<_> = list(&dir)
+                        .into_iter()
+                        .filter(|p| crate::wallpaper_convert::in_rotation_with(p, &video))
+                        .collect();
+                    if all.is_empty() {
+                        Err(format!("no images in {}", dir.display()))
+                    } else {
+                        Ok(all[n % all.len()].clone())
+                    }
                 });
-            })
-            .detach();
-            Ok(Output::Pending(rx))
-        }),
+                let (tx, rx) = async_channel::bounded(1);
+                cx.spawn(async move |cx| {
+                    let picked = task.await;
+                    cx.update(|cx| {
+                        let reply = picked.map(|path| {
+                            apply(path.clone(), cx);
+                            json!({ "path": path }).to_string()
+                        });
+                        let _ = tx.try_send(reply);
+                    });
+                })
+                .detach();
+                Ok(Output::Pending(rx))
+            },
+        ),
     );
     r.command(
         ID,
@@ -143,54 +197,95 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new_output("wallpaper render-preview", mandara_i18n::tk("Render the desktop canvas (wallpaper, clock, subject) to a PNG"), |a, cx| {
-            let cfg = config(cx).read(cx).snapshot();
-            let wallpaper = match a.get(2) {
-                Some(p) => mandara_config::paths::expand_tilde(p),
-                None => cfg.wallpaper.path.clone().ok_or("no wallpaper is set")?,
-            };
-            if !wallpaper.is_file() {
-                return Err(format!("no such image: {}", wallpaper.display()));
-            }
-            let out = crate::desktop::preview_path(a.str(0)?);
-            let size = match a.get(1) {
-                Some(s) => crate::desktop::parse_size(s).ok_or("size must look like 2560x1440")?,
-                None => PREVIEW_SIZE,
-            };
-            let now = chrono::Local::now().naive_local();
-            let input = crate::desktop::PreviewInput {
-                wallpaper,
-                out,
-                size,
-                // `3840x2160@1.5`: physical size and output scale.
-                scale: a.get(1).map(crate::desktop::parse_scale).unwrap_or(1.0),
-                cfg: cfg.wallpaper.clone(),
-                lines: crate::desktop::clock_lines(&now, cfg.wallpaper.clock_style, cfg.general.clock_24h),
-                date: cfg.wallpaper.show_date.then(|| crate::desktop::date_line(&cfg, cfg.wallpaper.show_weather, cx)),
-                fonts: crate::fonts::fonts(cx),
-                primary: mandara_core::theme_entity(cx).read(cx).sample(std::time::Instant::now()).0.primary,
-                widgets: crate::backdrop::widgets::WidgetScene {
-                    items: cfg.desktop.widgets.painted().cloned().collect(),
-                    on_surface: mandara_core::theme_entity(cx).read(cx).target().on_surface,
-                    weather: crate::hub::hub(cx).read(cx).weather.weather.clone().map(|w| (crate::plugins::weather::condition_icon(w.condition, w.is_day), cfg.units().format_degrees(w.temp))),
-                    units: cfg.units(),
-                    h24: cfg.general.clock_24h,
-                    rtl: cfg.general.locale.is_rtl(),
-                    ..Default::default()
-                },
-            };
-            let (tx, rx) = async_channel::bounded(1);
-            std::thread::Builder::new()
-                .name("mandara-preview".into())
-                .spawn(move || {
-                    let _ = tx.send_blocking(crate::desktop::render_preview(input).map(|v| v.to_string()));
-                })
-                .map_err(|e| e.to_string())?;
-            Ok(Output::Pending(rx))
-        })
-        .arg(ArgSpec::required("path", ArgKind::String, mandara_i18n::tk("PNG file to write")))
-        .arg(ArgSpec::optional("size", ArgKind::String, mandara_i18n::tk("WIDTHxHEIGHT in pixels (default 2560x1440)")))
-        .arg(ArgSpec::optional("wallpaper", ArgKind::String, mandara_i18n::tk("another image to preview (default: the current wallpaper)")))
+        CommandSpec::new_output(
+            "wallpaper render-preview",
+            mandara_i18n::tk("Render the desktop canvas (wallpaper, clock, subject) to a PNG"),
+            |a, cx| {
+                let cfg = config(cx).read(cx).snapshot();
+                let wallpaper = match a.get(2) {
+                    Some(p) => mandara_config::paths::expand_tilde(p),
+                    None => cfg.wallpaper.path.clone().ok_or("no wallpaper is set")?,
+                };
+                if !wallpaper.is_file() {
+                    return Err(format!("no such image: {}", wallpaper.display()));
+                }
+                let out = crate::desktop::preview_path(a.str(0)?);
+                let size = match a.get(1) {
+                    Some(s) => {
+                        crate::desktop::parse_size(s).ok_or("size must look like 2560x1440")?
+                    }
+                    None => PREVIEW_SIZE,
+                };
+                let now = chrono::Local::now().naive_local();
+                let input = crate::desktop::PreviewInput {
+                    wallpaper,
+                    out,
+                    size,
+                    // `3840x2160@1.5`: physical size and output scale.
+                    scale: a.get(1).map(crate::desktop::parse_scale).unwrap_or(1.0),
+                    cfg: cfg.wallpaper.clone(),
+                    lines: crate::desktop::clock_lines(
+                        &now,
+                        cfg.wallpaper.clock_style,
+                        cfg.general.clock_24h,
+                    ),
+                    date: cfg
+                        .wallpaper
+                        .show_date
+                        .then(|| crate::desktop::date_line(&cfg, cfg.wallpaper.show_weather, cx)),
+                    fonts: crate::fonts::fonts(cx),
+                    primary: mandara_core::theme_entity(cx)
+                        .read(cx)
+                        .sample(std::time::Instant::now())
+                        .0
+                        .primary,
+                    widgets: crate::backdrop::widgets::WidgetScene {
+                        items: cfg.desktop.widgets.painted().cloned().collect(),
+                        on_surface: mandara_core::theme_entity(cx).read(cx).target().on_surface,
+                        weather: crate::hub::hub(cx)
+                            .read(cx)
+                            .weather
+                            .weather
+                            .clone()
+                            .map(|w| {
+                                (
+                                    crate::plugins::weather::condition_icon(w.condition, w.is_day),
+                                    cfg.units().format_degrees(w.temp),
+                                )
+                            }),
+                        units: cfg.units(),
+                        h24: cfg.general.clock_24h,
+                        rtl: cfg.general.locale.is_rtl(),
+                        ..Default::default()
+                    },
+                };
+                let (tx, rx) = async_channel::bounded(1);
+                std::thread::Builder::new()
+                    .name("mandara-preview".into())
+                    .spawn(move || {
+                        let _ = tx.send_blocking(
+                            crate::desktop::render_preview(input).map(|v| v.to_string()),
+                        );
+                    })
+                    .map_err(|e| e.to_string())?;
+                Ok(Output::Pending(rx))
+            },
+        )
+        .arg(ArgSpec::required(
+            "path",
+            ArgKind::String,
+            mandara_i18n::tk("PNG file to write"),
+        ))
+        .arg(ArgSpec::optional(
+            "size",
+            ArgKind::String,
+            mandara_i18n::tk("WIDTHxHEIGHT in pixels (default 2560x1440)"),
+        ))
+        .arg(ArgSpec::optional(
+            "wallpaper",
+            ArgKind::String,
+            mandara_i18n::tk("another image to preview (default: the current wallpaper)"),
+        ))
         .example("wallpaper render-preview /tmp/desktop.png 1920x1080"),
     );
 }

@@ -139,6 +139,24 @@ pub fn tile(look: &ItemLook, r: Bounds<Pixels>, index: usize, count: usize) -> P
     }
 }
 
+/// Where a capsule sits in the run of consecutive capsule items around
+/// `index`. A lone capsule, or one beside an item with no capsule, is its
+/// own group so a connected bar shape still rounds its ends.
+pub fn capsule_run(on: &[bool], index: usize) -> Option<(usize, usize)> {
+    if !on.get(index).copied().unwrap_or(false) {
+        return None;
+    }
+    let mut start = index;
+    while start > 0 && on[start - 1] {
+        start -= 1;
+    }
+    let mut end = index + 1;
+    while end < on.len() && on[end] {
+        end += 1;
+    }
+    Some((index - start, end - start))
+}
+
 /// A connected group's corners for item `index` of `count`, `thick` its
 /// shorter side: fully round at the group's two ends, small where items
 /// meet.
@@ -297,7 +315,7 @@ pub fn tag_buttons(
         }
         None => {
             let bar = super::bar_for_plugin(cfg, plugin, vertical);
-            if !bar.item_capsules {
+            if !bar.item_has_capsule(plugin) {
                 return None;
             }
             let m = super::layout::Metrics::of_bar(cfg, bar, false, scale);
@@ -474,6 +492,15 @@ mod tests {
             Corners::all(px(15.0)),
             "a lone item is a capsule"
         );
+    }
+
+    #[test]
+    fn a_lone_capsule_is_its_own_connected_group() {
+        assert_eq!(capsule_run(&[false, true, false], 1), Some((0, 1)));
+        assert_eq!(capsule_run(&[true, true, false, true], 1), Some((1, 2)));
+        assert_eq!(capsule_run(&[true, true, false, true], 3), Some((0, 1)));
+        assert_eq!(capsule_run(&[true, true, true], 1), Some((1, 3)));
+        assert_eq!(capsule_run(&[false, true], 0), None);
     }
 
     #[test]

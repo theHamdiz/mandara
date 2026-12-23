@@ -110,8 +110,14 @@ pub fn ffmpeg() -> Option<PathBuf> {
 /// The AV1 encoders listed in `ffmpeg -encoders` output, best first.
 pub fn parse_encoders(listing: &str) -> Vec<Encoder> {
     // Lines look like ` V....D libsvtav1   SVT-AV1 (...)`: flags, name, description.
-    let names: Vec<&str> = listing.lines().filter_map(|l| l.split_whitespace().nth(1)).collect();
-    Encoder::ALL.into_iter().filter(|e| names.contains(&e.name())).collect()
+    let names: Vec<&str> = listing
+        .lines()
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .collect();
+    Encoder::ALL
+        .into_iter()
+        .filter(|e| names.contains(&e.name()))
+        .collect()
 }
 
 /// Runs a short `ffmpeg` / `ffprobe` query and returns its output (at
@@ -120,13 +126,45 @@ pub fn parse_encoders(listing: &str) -> Vec<Encoder> {
 /// buffer of its final size instead of one grown by doubling).
 fn query(command: Command, limit: usize, expect: usize) -> Result<Vec<u8>, ConvertError> {
     let mut out = Vec::with_capacity(expect.min(limit));
-    crate::app_themes::process::stream_native(command, &AtomicBool::new(false), QUERY_TIMEOUT, &mut |chunk| {
-        anyhow::ensure!(chunk.len() <= limit.saturating_sub(out.len()), "more than {limit} bytes of output");
-        out.extend_from_slice(chunk);
-        Ok(())
-    })
+    crate::app_themes::process::stream_native(
+        command,
+        &AtomicBool::new(false),
+        QUERY_TIMEOUT,
+        &mut |chunk| {
+            anyhow::ensure!(
+                chunk.len() <= limit.saturating_sub(out.len()),
+                "more than {limit} bytes of output"
+            );
+            out.extend_from_slice(chunk);
+            Ok(())
+        },
+    )
     .map_err(|e| ConvertError::Failed(shorten(&format!("{e:#}"))))?;
     Ok(out)
+}
+
+/// Whether `ffmpeg` can write `codec`. AV1 needs an AV1 encoder; H.264 and
+/// VP9 need `libx264` or `libvpx-vp9`.
+pub fn ready_for(codec: TargetCodec) -> Result<(), ConvertError> {
+    match codec {
+        TargetCodec::Av1 => tool().map(|_| ()),
+        TargetCodec::H264 | TargetCodec::Vp9 => {
+            let ffmpeg = ffmpeg().ok_or(ConvertError::NoFfmpeg)?;
+            let mut list = Command::new(&ffmpeg);
+            list.args(["-hide_banner", "-encoders"]);
+            let listing = String::from_utf8_lossy(&query(list, MAX_LISTING, 0)?).into_owned();
+            let need = if codec == TargetCodec::H264 {
+                "libx264"
+            } else {
+                "libvpx-vp9"
+            };
+            if listing.split_whitespace().any(|word| word == need) {
+                Ok(())
+            } else {
+                Err(ConvertError::Failed(need.to_string()))
+            }
+        }
+    }
 }
 
 /// The `ffmpeg` to use and its best AV1 encoder.
@@ -135,7 +173,10 @@ pub fn tool() -> Result<(PathBuf, Encoder), ConvertError> {
     let mut list = Command::new(&ffmpeg);
     list.args(["-hide_banner", "-encoders"]);
     let listing = query(list, MAX_LISTING, 0)?;
-    let encoder = parse_encoders(&String::from_utf8_lossy(&listing)).into_iter().next().ok_or(ConvertError::NoEncoder)?;
+    let encoder = parse_encoders(&String::from_utf8_lossy(&listing))
+        .into_iter()
+        .next()
+        .ok_or(ConvertError::NoEncoder)?;
     Ok((ffmpeg, encoder))
 }
 
@@ -151,41 +192,143 @@ pub fn frame(source: &Path, size: (u32, u32)) -> Result<Vec<u8>, ConvertError> {
 /// `width` × `height` (no larger) comes out: the part of that framing
 /// drawn, exactly as cropping [`frame`]`(source, fill)` would give it
 /// (both crops are ffmpeg's), with no larger frame read.
-pub fn frame_within(source: &Path, fill: (u32, u32), (width, height): (u32, u32)) -> Result<Vec<u8>, ConvertError> {
+pub fn frame_within(
+    source: &Path,
+    fill: (u32, u32),
+    (width, height): (u32, u32),
+) -> Result<Vec<u8>, ConvertError> {
     let ffmpeg = ffmpeg().ok_or(ConvertError::NoFfmpeg)?;
     let (fw, fh) = (fill.0.max(width), fill.1.max(height));
     let size = width as usize * height as usize * 3;
     // The middle of the fill, at whole pixels, cut once in RGB (a cut of
     // the subsampled picture could only start at an even pixel).
-    let middle = if (fw, fh) == (width, height) { String::new() } else { format!(",format=rgb24,crop={width}:{height}:{}:{}", (fw - width) / 2, (fh - height) / 2) };
+    let middle = if (fw, fh) == (width, height) {
+        String::new()
+    } else {
+        format!(
+            ",format=rgb24,crop={width}:{height}:{}:{}",
+            (fw - width) / 2,
+            (fh - height) / 2
+        )
+    };
     let mut grab = Command::new(ffmpeg);
     grab.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
         .arg(input(source))
-        .args(["-map", "0:v:0", "-frames:v", "1", "-an", "-sn", "-dn", "-vf"])
-        .arg(format!("scale=w={fw}:h={fh}:force_original_aspect_ratio=increase,crop={fw}:{fh}{middle}"))
+        .args([
+            "-map",
+            "0:V:0",
+            "-frames:v",
+            "1",
+            "-an",
+            "-sn",
+            "-dn",
+            "-vf",
+        ])
+        .arg(format!(
+            "scale=w={fw}:h={fh}:force_original_aspect_ratio=increase,crop={fw}:{fh}{middle}"
+        ))
         .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]);
     let rgb = query(grab, size, size)?;
-    if rgb.len() == size { Ok(rgb) } else { Err(ConvertError::Failed(t("ffmpeg wrote nothing").to_string())) }
+    if rgb.len() == size {
+        Ok(rgb)
+    } else {
+        Err(ConvertError::Failed(t("ffmpeg wrote nothing").to_string()))
+    }
+}
+
+/// Codec a conversion writes.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TargetCodec {
+    Av1,
+    Vp9,
+    H264,
 }
 
 /// The `ffmpeg` arguments that convert `source` into `out` (a WebM).
 pub fn args(source: &Path, out: &Path, encoder: Encoder) -> Vec<OsString> {
+    args_as(source, out, TargetCodec::Av1, Some(encoder))
+}
+
+/// [`args`] for `codec`. AV1 uses `encoder`; H.264 and VP9 use ffmpeg's
+/// `libx264` / `libvpx-vp9`.
+pub fn args_as(
+    source: &Path,
+    out: &Path,
+    codec: TargetCodec,
+    encoder: Option<Encoder>,
+) -> Vec<OsString> {
     // Fit inside MAX_SIZE without enlarging, keep the shape, even sides
     // (4:2:0), 8-bit 4:2:0 (cheapest to decode).
     let (w, h) = MAX_SIZE;
-    let scale = format!("scale=w=min(iw\\,{w}):h=min(ih\\,{h}):force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p");
-    let mut v: Vec<OsString> = ["-nostdin", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y", "-i"].into_iter().map(OsString::from).collect();
+    let scale = format!(
+        "scale=w=min(iw\\,{w}):h=min(ih\\,{h}):force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p"
+    );
+    let mut v: Vec<OsString> = [
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostats",
+        "-progress",
+        "pipe:1",
+        "-y",
+        "-i",
+    ]
+    .into_iter()
+    .map(OsString::from)
+    .collect();
     v.push(source.into());
-    for a in ["-map", "0:v:0", "-an", "-sn", "-dn", "-map_metadata", "-1", "-vf"] {
+    for a in [
+        "-map",
+        "0:V:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-map_metadata",
+        "-1",
+        "-vf",
+    ] {
         v.push(a.into());
     }
     v.push(scale.into());
     v.push("-fpsmax".into());
     v.push(MAX_FPS.to_string().into());
     v.push("-c:v".into());
-    v.push(encoder.name().into());
-    v.extend(encoder.settings().iter().map(OsString::from));
-    v.extend(["-f", "webm"].into_iter().map(OsString::from));
+    match codec {
+        TargetCodec::Av1 => {
+            let encoder = encoder.unwrap_or(Encoder::SvtAv1);
+            v.push(encoder.name().into());
+            v.extend(encoder.settings().iter().map(OsString::from));
+            v.extend(["-f", "webm"].into_iter().map(OsString::from));
+        }
+        TargetCodec::Vp9 => {
+            v.extend(
+                [
+                    "libvpx-vp9",
+                    "-crf",
+                    "32",
+                    "-b:v",
+                    "0",
+                    "-row-mt",
+                    "1",
+                    "-f",
+                    "webm",
+                ]
+                .into_iter()
+                .map(OsString::from),
+            );
+        }
+        TargetCodec::H264 => {
+            v.extend(
+                [
+                    "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-f",
+                    "mp4",
+                ]
+                .into_iter()
+                .map(OsString::from),
+            );
+        }
+    }
     v.push(out.into());
     v
 }
@@ -195,13 +338,25 @@ pub fn args(source: &Path, out: &Path, encoder: Encoder) -> Vec<OsString> {
 pub fn duration(source: &Path) -> Option<Duration> {
     let ffprobe = crate::recording::backend::which("ffprobe")?;
     let mut probe = Command::new(ffprobe);
-    probe.args(["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1"]).arg(input(source));
+    probe
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(input(source));
     let out = query(probe, MAX_REASON, 0).ok()?;
     parse_seconds(String::from_utf8_lossy(&out).trim())
 }
 
 fn parse_seconds(s: &str) -> Option<Duration> {
-    s.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).map(Duration::from_secs_f64)
+    s.parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(Duration::from_secs_f64)
 }
 
 /// Reads `ffmpeg -progress` output a chunk at a time: one partial line,
@@ -223,7 +378,11 @@ impl ProgressReader {
             }
             let line = String::from_utf8_lossy(&self.line);
             // `out_time_ms` is also microseconds (an old ffmpeg naming).
-            if let Some(us) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")).and_then(|v| v.trim().parse::<u64>().ok()) {
+            if let Some(us) = line
+                .strip_prefix("out_time_us=")
+                .or_else(|| line.strip_prefix("out_time_ms="))
+                .and_then(|v| v.trim().parse::<u64>().ok())
+            {
                 done(Duration::from_micros(us));
             }
             self.line.clear();
@@ -233,14 +392,29 @@ impl ProgressReader {
 
 /// The share of `total` done at `at` (0–1).
 pub fn fraction(at: Duration, total: Duration) -> f32 {
-    if total.is_zero() { 0.0 } else { (at.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0) as f32 }
+    if total.is_zero() {
+        0.0
+    } else {
+        (at.as_secs_f64() / total.as_secs_f64()).clamp(0.0, 1.0) as f32
+    }
 }
 
 fn shorten(s: &str) -> String {
     // The last lines say what went wrong.
     let s = s.trim();
-    let tail: String = s.chars().rev().take(MAX_REASON).collect::<Vec<_>>().into_iter().rev().collect();
-    if tail.len() < s.len() { format!("…{tail}") } else { tail }
+    let tail: String = s
+        .chars()
+        .rev()
+        .take(MAX_REASON)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    if tail.len() < s.len() {
+        format!("…{tail}")
+    } else {
+        tail
+    }
 }
 
 /// The temporary file a conversion into `out` writes first.
@@ -267,19 +441,45 @@ fn publish(part: &Path, out: &Path) -> std::io::Result<()> {
 /// Converts `source` into `out` (blocking; a whole clip can take minutes):
 /// `progress` gets the share done (`None` when the length is unknown) as
 /// it moves; `cancel` stops it. `out` appears only when it is complete.
-pub fn convert(source: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(Option<f32>)) -> Result<(), ConvertError> {
+pub fn convert(
+    source: &Path,
+    out: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Option<f32>),
+) -> Result<(), ConvertError> {
+    convert_as(source, out, TargetCodec::Av1, cancel, progress)
+}
+
+/// [`convert`] into `codec`.
+pub fn convert_as(
+    source: &Path,
+    out: &Path,
+    codec: TargetCodec,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Option<f32>),
+) -> Result<(), ConvertError> {
     if cancel.load(std::sync::atomic::Ordering::Acquire) {
         return Err(ConvertError::Cancelled);
     }
-    let (ffmpeg, encoder) = tool()?;
+    ready_for(codec)?;
+    let ffmpeg = ffmpeg().ok_or(ConvertError::NoFfmpeg)?;
+    let encoder = if codec == TargetCodec::Av1 {
+        Some(tool()?.1)
+    } else {
+        None
+    };
     let source = &input(source);
     let total = duration(source);
     let dir = out.parent().unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir).map_err(|e| ConvertError::Failed(format!("{}: {e}", dir.display())))?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| ConvertError::Failed(format!("{}: {e}", dir.display())))?;
     let part = partial(out);
     let _ = std::fs::remove_file(&part);
     let mut command = Command::new(ffmpeg);
-    command.args(args(source, &part, encoder)).env(SVT_QUIET.0, SVT_QUIET.1).current_dir(dir);
+    command
+        .args(args_as(source, &part, codec, encoder))
+        .env(SVT_QUIET.0, SVT_QUIET.1)
+        .current_dir(dir);
     let parent = std::process::id();
     // SAFETY: setpriority and prctl/procctl are async-signal-safe and
     // allocate nothing; they run in the forked child before exec.
@@ -297,7 +497,9 @@ pub fn convert(source: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dy
         Ok(())
     });
     let finished = match ran {
-        Ok(_) if std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) => publish(&part, out).map_err(|e| ConvertError::Failed(format!("{}: {e}", out.display()))),
+        Ok(_) if std::fs::metadata(&part).is_ok_and(|m| m.len() > 0) => {
+            publish(&part, out).map_err(|e| ConvertError::Failed(format!("{}: {e}", out.display())))
+        }
         Ok(_) => Err(ConvertError::Failed(t("ffmpeg wrote nothing").to_string())),
         Err(_) if cancel.load(std::sync::atomic::Ordering::Acquire) => Err(ConvertError::Cancelled),
         Err(e) => Err(failed(&format!("{e:#}"))),
@@ -311,8 +513,13 @@ pub fn convert(source: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dy
 /// What ffmpeg's failure `message` says: no decoder for the clip's video
 /// (how ffmpeg 7 and later, and earlier releases, put it), or its own reason.
 fn failed(message: &str) -> ConvertError {
-    let no_decoder = message.contains("no decoder found for") || (message.contains("Decoder (codec") && message.contains("not found"));
-    if no_decoder { ConvertError::NoDecoder } else { ConvertError::Failed(shorten(message)) }
+    let no_decoder = message.contains("no decoder found for")
+        || (message.contains("Decoder (codec") && message.contains("not found"));
+    if no_decoder {
+        ConvertError::NoDecoder
+    } else {
+        ConvertError::Failed(shorten(message))
+    }
 }
 
 #[cfg(test)]
@@ -323,41 +530,83 @@ mod tests {
     /// ffmpeg-free) says what to install, in either ffmpeg's words.
     #[test]
     fn a_missing_decoder_says_what_to_install() {
-        for message in ["Decoding requested, but no decoder found for: hevc", "Decoder (codec hevc) not found for input stream #0:0"] {
-            assert_eq!(failed(&format!("ffmpeg exited with 1: {message}")), ConvertError::NoDecoder, "{message}");
+        for message in [
+            "Decoding requested, but no decoder found for: hevc",
+            "Decoder (codec hevc) not found for input stream #0:0",
+        ] {
+            assert_eq!(
+                failed(&format!("ffmpeg exited with 1: {message}")),
+                ConvertError::NoDecoder,
+                "{message}"
+            );
         }
         assert!(ConvertError::NoDecoder.to_string().contains("RPM Fusion"));
-        assert_eq!(failed("Invalid data found when processing input"), ConvertError::Failed("Invalid data found when processing input".into()));
+        assert_eq!(
+            failed("Invalid data found when processing input"),
+            ConvertError::Failed("Invalid data found when processing input".into())
+        );
     }
 
     #[test]
     fn picks_the_best_av1_encoder_listed() {
         let listing = " V....D libx264              libx264 H.264\n V....D libaom-av1           libaom AV1 (codec av1)\n V..... libsvtav1            SVT-AV1\n A....D aac                  AAC\n";
         assert_eq!(parse_encoders(listing), [Encoder::SvtAv1, Encoder::Aom]);
-        assert_eq!(parse_encoders(" V....D librav1e  rav1e\n"), [Encoder::Rav1e]);
-        assert!(parse_encoders(" V....D libx264  x264\n V....D av1_nvenc  NVENC\n").is_empty(), "hardware-only AV1 isn't used");
+        assert_eq!(
+            parse_encoders(" V....D librav1e  rav1e\n"),
+            [Encoder::Rav1e]
+        );
+        assert!(
+            parse_encoders(" V....D libx264  x264\n V....D av1_nvenc  NVENC\n").is_empty(),
+            "hardware-only AV1 isn't used"
+        );
         assert!(parse_encoders("").is_empty());
     }
 
     #[test]
     fn arguments_keep_the_picture_only_and_bound_its_size() {
-        let a: Vec<String> = args(Path::new("/w/in clip.mp4"), Path::new("/c/out.webm"), Encoder::SvtAv1).into_iter().map(|s| s.into_string().unwrap()).collect();
-        let at = |k: &str| a.iter().position(|x| x == k).unwrap_or_else(|| panic!("{k} in {a:?}"));
-        assert_eq!(a[at("-i") + 1], "/w/in clip.mp4", "the path is one argument");
+        let a: Vec<String> = args(
+            Path::new("/w/in clip.mp4"),
+            Path::new("/c/out.webm"),
+            Encoder::SvtAv1,
+        )
+        .into_iter()
+        .map(|s| s.into_string().unwrap())
+        .collect();
+        let at = |k: &str| {
+            a.iter()
+                .position(|x| x == k)
+                .unwrap_or_else(|| panic!("{k} in {a:?}"))
+        };
+        assert_eq!(
+            a[at("-i") + 1],
+            "/w/in clip.mp4",
+            "the path is one argument"
+        );
         assert_eq!(a.last().unwrap(), "/c/out.webm");
         assert_eq!(a[at("-c:v") + 1], "libsvtav1");
         assert_eq!(a[at("-f") + 1], "webm");
-        assert_eq!(a[at("-map") + 1], "0:v:0");
+        assert_eq!(a[at("-map") + 1], "0:V:0");
         for k in ["-an", "-sn", "-dn", "-nostdin"] {
             at(k);
         }
         let vf = &a[at("-vf") + 1];
-        assert!(vf.contains("min(iw\\,2560)") && vf.contains("min(ih\\,1440)") && vf.contains("force_original_aspect_ratio=decrease"), "{vf}");
+        assert!(
+            vf.contains("min(iw\\,2560)")
+                && vf.contains("min(ih\\,1440)")
+                && vf.contains("force_original_aspect_ratio=decrease"),
+            "{vf}"
+        );
         assert!(vf.ends_with("format=yuv420p"), "{vf}");
         assert_eq!(a[at("-fpsmax") + 1], "60");
         assert!(at("-progress") < at("-i"), "global options come first");
-        let aom: Vec<String> = args(Path::new("a"), Path::new("b"), Encoder::Aom).into_iter().map(|s| s.into_string().unwrap()).collect();
-        assert!(aom.windows(2).any(|w| w == ["-c:v", "libaom-av1"]) && aom.windows(2).any(|w| w == ["-b:v", "0"]));
+        let aom: Vec<String> = args(Path::new("a"), Path::new("b"), Encoder::Aom)
+            .into_iter()
+            .map(|s| s.into_string().unwrap())
+            .collect();
+        assert!(
+            aom.windows(2).any(|w| w == ["-c:v", "libaom-av1"])
+                && aom.windows(2).any(|w| w == ["-b:v", "0"])
+        );
     }
 
     #[test]
@@ -366,13 +615,22 @@ mod tests {
         let mut seen = Vec::new();
         r.feed(b"frame=10\nout_time_us=150", |d| seen.push(d));
         assert!(seen.is_empty(), "a partial line waits for its end");
-        r.feed(b"0000\nout_time_us=N/A\nout_time_ms=3000000\nprogress=continue\n", |d| seen.push(d));
+        r.feed(
+            b"0000\nout_time_us=N/A\nout_time_ms=3000000\nprogress=continue\n",
+            |d| seen.push(d),
+        );
         assert_eq!(seen, [Duration::from_millis(1500), Duration::from_secs(3)]);
         // An endless line is bounded, not kept whole.
         r.feed(&vec![b'x'; 10_000], |_| {});
         assert!(r.line.len() <= MAX_PROGRESS_LINE);
-        assert_eq!(fraction(Duration::from_secs(3), Duration::from_secs(6)), 0.5);
-        assert_eq!(fraction(Duration::from_secs(9), Duration::from_secs(6)), 1.0);
+        assert_eq!(
+            fraction(Duration::from_secs(3), Duration::from_secs(6)),
+            0.5
+        );
+        assert_eq!(
+            fraction(Duration::from_secs(9), Duration::from_secs(6)),
+            1.0
+        );
         assert_eq!(fraction(Duration::from_secs(1), Duration::ZERO), 0.0);
         assert_eq!(parse_seconds("12.5"), Some(Duration::from_millis(12_500)));
         assert_eq!(parse_seconds("N/A"), None);
@@ -382,7 +640,10 @@ mod tests {
     fn sources_reach_ffmpeg_as_absolute_paths() {
         // A relative name with a colon would otherwise be a protocol.
         let p = input(Path::new("concat:a.mp4|b.mp4"));
-        assert!(p.is_absolute() && p.ends_with("concat:a.mp4|b.mp4"), "{p:?}");
+        assert!(
+            p.is_absolute() && p.ends_with("concat:a.mp4|b.mp4"),
+            "{p:?}"
+        );
         assert_eq!(input(Path::new("/w/a.mp4")), Path::new("/w/a.mp4"));
     }
 
@@ -400,7 +661,10 @@ mod tests {
 
     #[test]
     fn partial_files_are_hidden_beside_the_result() {
-        assert_eq!(partial(Path::new("/c/videos/ab.webm")), Path::new("/c/videos/.ab.webm.part"));
+        assert_eq!(
+            partial(Path::new("/c/videos/ab.webm")),
+            Path::new("/c/videos/.ab.webm.part")
+        );
         assert!(shorten(&"x".repeat(1000)).chars().count() <= MAX_REASON + 1);
         assert_eq!(shorten(" short \n"), "short");
     }
@@ -418,7 +682,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("in.mp4");
         let made = Command::new(ffmpeg)
-            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=10", "-t", "1", "-c:v", "mpeg4", "-y"])
+            .args([
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=96x64:rate=10",
+                "-t",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-y",
+            ])
             .arg(&src)
             .status()
             .unwrap();
@@ -435,7 +712,9 @@ mod tests {
         assert_eq!(middle.capacity(), middle.len());
         let (x, y) = ((fill.0 - w) / 2, (fill.1 - h) / 2);
         let row = |r: u32| (((y + r) * fill.0 + x) * 3) as usize;
-        let cut: Vec<u8> = (0..h).flat_map(|r| rgb[row(r)..row(r) + (w * 3) as usize].iter().copied()).collect();
+        let cut: Vec<u8> = (0..h)
+            .flat_map(|r| rgb[row(r)..row(r) + (w * 3) as usize].iter().copied())
+            .collect();
         assert!(middle == cut, "the middle of the larger frame");
     }
 
@@ -449,7 +728,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("in.mp4");
         let made = Command::new(ffmpeg)
-            .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=10", "-t", "1", "-c:v", "mpeg4", "-y"])
+            .args([
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=96x64:rate=10",
+                "-t",
+                "1",
+                "-c:v",
+                "mpeg4",
+                "-y",
+            ])
             .arg(&src)
             .status()
             .unwrap();
@@ -468,13 +760,19 @@ mod tests {
         assert_eq!(frame(&src, (30, 48)).unwrap().len(), 30 * 48 * 3);
         // Cancelled before it starts: nothing is written.
         let gone = dir.path().join("cache").join("gone.webm");
-        assert_eq!(convert(&src, &gone, &AtomicBool::new(true), &mut |_| {}), Err(ConvertError::Cancelled));
+        assert_eq!(
+            convert(&src, &gone, &AtomicBool::new(true), &mut |_| {}),
+            Err(ConvertError::Cancelled)
+        );
         assert!(!gone.exists() && !partial(&gone).exists());
         // Not a video: ffmpeg's reason comes back, and nothing is left.
         let junk = dir.path().join("junk.mp4");
         std::fs::write(&junk, b"not a video").unwrap();
         let bad = dir.path().join("cache").join("bad.webm");
-        assert!(matches!(convert(&junk, &bad, &AtomicBool::new(false), &mut |_| {}), Err(ConvertError::Failed(_))));
+        assert!(matches!(
+            convert(&junk, &bad, &AtomicBool::new(false), &mut |_| {}),
+            Err(ConvertError::Failed(_))
+        ));
         assert!(!bad.exists() && !partial(&bad).exists());
     }
 }

@@ -507,6 +507,7 @@ pub(crate) fn refresh(cx: &mut App) {
     }
     // Live scenes pause where the desktop can't be seen, like videos.
     crate::wallpaper_playback::refresh(cx);
+    crate::wallpaper_convert::ensure_shown(cx);
     let mut d = driver.borrow_mut();
     if d.last.as_ref() == Some(&scene) {
         return;
@@ -1594,7 +1595,7 @@ impl Renderer {
         }
         let outs = &self.outs;
         self.video_states.retain(|id, _| outs.iter().any(|o| o.id == *id));
-        self.videos.step(host, &shown, &mut self.video_states, scene.wallpaper.video.fps_cap(), &self.waker, now);
+        self.videos.step(host, &shown, &mut self.video_states, &scene.wallpaper.video, &self.waker, now);
     }
 
     fn step_output(&mut self, host: &mut Host, i: usize, scene: &Scene, now: Instant) -> anyhow::Result<()> {

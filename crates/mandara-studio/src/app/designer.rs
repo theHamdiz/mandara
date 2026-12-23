@@ -244,7 +244,6 @@ const NO_BAR: &[&str] = &[
     mandara_ui::plugins::wallpaper_depth::ID,
     mandara_ui::plugins::privacy_center::ID,
     mandara_ui::plugins::window_switcher::ID,
-    mandara_ui::plugins::profiles::ID,
     mandara_ui::plugins::performance::ID,
     mandara_ui::plugins::maintenance::ID,
     mandara_ui::plugins::typography::ID,
@@ -627,6 +626,8 @@ fn apply_preset_in(c: &mut ShellConfig, p: &Preset, replace_items: bool, known: 
             // built on zones turns them off.
             if p.capsules {
                 c.bar_mut().item_capsules = false;
+                // A capsule left on one item also hides the zone capsules.
+                c.bar_mut().item_capsule.clear();
             }
         }
     }
@@ -1427,16 +1428,16 @@ mod tests {
         }
         assert!(bar_capable("power"));
         assert!(bar_capable("processes"));
+        assert!(bar_capable("profiles"));
+        assert!(bar_capable("bar-visualizer"));
         assert!(bar_capable("third-party-example"));
     }
 
     /// Built-ins whose plugin has no bar view are never offered for the bar
-    /// (the shell would skip the slot): Profiles & backups and the other
-    /// page- and surface-only plugins.
+    /// (the shell would skip the slot): page- and surface-only plugins.
     #[test]
     fn plugins_without_a_bar_view_are_not_offered_for_the_bar() {
         for id in [
-            "profiles",
             "privacy-center",
             "window-switcher",
             "boot-look",
@@ -1898,9 +1899,10 @@ mod tests {
             let mut c = bar();
             c.bar_mut().style = None;
             c.bar_mut().item_capsules = true;
+            c.bar_mut().item_capsule = vec!["clock".into()];
             apply_preset_in(&mut c, p, false, &known);
             assert!(
-                c.bar().capsules && !c.bar().item_capsules,
+                c.bar().capsules && !c.bar().item_capsules && c.bar().item_capsule.is_empty(),
                 "{}: its zone capsules show",
                 p.name
             );

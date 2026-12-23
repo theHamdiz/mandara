@@ -13,12 +13,13 @@ use rav1d::include::dav1d::dav1d::{
     DAV1D_INLOOPFILTER_ALL, DAV1D_INLOOPFILTER_DEBLOCK, Dav1dContext, Dav1dSettings,
 };
 use rav1d::include::dav1d::headers::{
-    DAV1D_MC_BT470BG, DAV1D_MC_BT601, DAV1D_PIXEL_LAYOUT_I400, DAV1D_PIXEL_LAYOUT_I420, DAV1D_PIXEL_LAYOUT_I422,
+    DAV1D_MC_BT470BG, DAV1D_MC_BT601, DAV1D_PIXEL_LAYOUT_I400, DAV1D_PIXEL_LAYOUT_I420,
+    DAV1D_PIXEL_LAYOUT_I422,
 };
 use rav1d::include::dav1d::picture::Dav1dPicture;
 use rav1d::src::lib::{
-    dav1d_close, dav1d_data_create, dav1d_data_unref, dav1d_default_settings, dav1d_get_picture, dav1d_open,
-    dav1d_picture_unref, dav1d_send_data,
+    dav1d_close, dav1d_data_create, dav1d_data_unref, dav1d_default_settings, dav1d_get_picture,
+    dav1d_open, dav1d_picture_unref, dav1d_send_data,
 };
 
 use super::yuv::{Crop, Layout, Matrix, Sample, Target, YuvFrame, convert_region, to_bgra};
@@ -47,9 +48,58 @@ pub struct Av1Decoder {
     ctx: Option<Dav1dContext>,
 }
 
-/// A decoded picture (holds a reference into the decoder's pool).
+/// A decoded picture: rav1d's pool, or planes owned after another decoder
+/// (ffmpeg, including VA-API) produced them.
 pub struct Picture {
-    pic: Dav1dPicture,
+    inner: PictureInner,
+}
+
+enum PictureInner {
+    Av1(Dav1dPicture),
+    Planes(OwnedPlanes),
+}
+
+/// 8-bit 4:2:0 planes from a decoder that is not rav1d.
+struct OwnedPlanes {
+    width: usize,
+    height: usize,
+    pts: Duration,
+    y: Vec<u8>,
+    u: Vec<u8>,
+    v: Vec<u8>,
+}
+
+impl Picture {
+    /// Builds a picture from packed yuv420p (`Y`, then `U`, then `V`).
+    pub fn from_yuv420(
+        width: usize,
+        height: usize,
+        pts: Duration,
+        mut yuv: Vec<u8>,
+    ) -> Option<Self> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let y_len = width.checked_mul(height)?;
+        let cw = width.div_ceil(2);
+        let ch = height.div_ceil(2);
+        let c_len = cw.checked_mul(ch)?;
+        if yuv.len() != y_len + 2 * c_len {
+            return None;
+        }
+        let v = yuv.split_off(y_len + c_len);
+        let u = yuv.split_off(y_len);
+        Some(Self {
+            inner: PictureInner::Planes(OwnedPlanes {
+                width,
+                height,
+                pts,
+                y: yuv,
+                u,
+                v,
+            }),
+        })
+    }
 }
 
 impl Av1Decoder {
@@ -60,8 +110,14 @@ impl Av1Decoder {
             dav1d_default_settings(NonNull::new_unchecked(s.as_mut_ptr()));
             s.assume_init()
         };
-        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
-        s.n_threads = if settings.threads == 0 { cores.min(MAX_THREADS) } else { settings.threads } as i32;
+        let cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        s.n_threads = if settings.threads == 0 {
+            cores.min(MAX_THREADS)
+        } else {
+            settings.threads
+        } as i32;
         // 0 = automatic frame delay, so frames decode in parallel.
         s.max_frame_delay = settings.frame_delay.min(MAX_FRAME_DELAY) as i32;
         if settings.lite {
@@ -141,7 +197,9 @@ impl Av1Decoder {
         // SAFETY: ctx is open; pic is valid to write.
         let res = unsafe { dav1d_get_picture(self.ctx, Some(NonNull::from(&mut pic))) };
         match res.0 {
-            0 => Ok(Some(Picture { pic })),
+            0 => Ok(Some(Picture {
+                inner: PictureInner::Av1(pic),
+            })),
             EAGAIN => Ok(None),
             e => Err(format!("AV1 decode error {e}")),
         }
@@ -169,30 +227,51 @@ unsafe impl Sync for Picture {}
 
 impl Drop for Picture {
     fn drop(&mut self) {
-        // SAFETY: pic was filled by dav1d_get_picture and is released once.
-        unsafe { dav1d_picture_unref(Some(NonNull::from(&mut self.pic))) };
+        if let PictureInner::Av1(pic) = &mut self.inner {
+            // SAFETY: pic was filled by dav1d_get_picture and is released once.
+            unsafe { dav1d_picture_unref(Some(NonNull::from(pic))) };
+        }
     }
 }
 
 impl Picture {
+    fn av1(&self) -> Option<&Dav1dPicture> {
+        match &self.inner {
+            PictureInner::Av1(pic) => Some(pic),
+            PictureInner::Planes(_) => None,
+        }
+    }
+
     pub fn width(&self) -> usize {
-        self.pic.p.w.max(0) as usize
+        match &self.inner {
+            PictureInner::Av1(pic) => pic.p.w.max(0) as usize,
+            PictureInner::Planes(p) => p.width,
+        }
     }
 
     pub fn height(&self) -> usize {
-        self.pic.p.h.max(0) as usize
+        match &self.inner {
+            PictureInner::Av1(pic) => pic.p.h.max(0) as usize,
+            PictureInner::Planes(p) => p.height,
+        }
     }
 
     pub fn pts(&self) -> Duration {
-        Duration::from_nanos(self.pic.m.timestamp.max(0) as u64)
+        match &self.inner {
+            PictureInner::Av1(pic) => Duration::from_nanos(pic.m.timestamp.max(0) as u64),
+            PictureInner::Planes(p) => p.pts,
+        }
     }
 
     pub fn bits(&self) -> u32 {
-        self.pic.p.bpc.max(8) as u32
+        self.av1().map_or(8, |pic| pic.p.bpc.max(8) as u32)
     }
 
     fn layout(&self) -> Layout {
-        match self.pic.p.layout {
+        let Some(pic) = self.av1() else {
+            return Layout::I420;
+        };
+        match pic.p.layout {
             DAV1D_PIXEL_LAYOUT_I400 => Layout::I400,
             DAV1D_PIXEL_LAYOUT_I420 => Layout::I420,
             DAV1D_PIXEL_LAYOUT_I422 => Layout::I422,
@@ -203,7 +282,12 @@ impl Picture {
     /// (matrix, full range) from the sequence header; BT.709 limited when
     /// unspecified (what encoders assume for HD content).
     fn color(&self) -> (Matrix, bool) {
-        let Some(seq) = self.pic.seq_hdr else { return (Matrix::Bt709, false) };
+        let Some(pic) = self.av1() else {
+            return (Matrix::Bt709, false);
+        };
+        let Some(seq) = pic.seq_hdr else {
+            return (Matrix::Bt709, false);
+        };
         // SAFETY: the sequence header lives as long as the picture reference.
         let seq = unsafe { seq.as_ref() };
         let matrix = match seq.mtrx {
@@ -221,14 +305,37 @@ impl Picture {
         if w == 0 || h == 0 {
             return None;
         }
+        if let PictureInner::Planes(p) = &self.inner {
+            let cw = w.div_ceil(2);
+            return Some(visit.frame(&YuvFrame {
+                width: w,
+                height: h,
+                layout: Layout::I420,
+                y: p.y.as_slice(),
+                u: p.u.as_slice(),
+                v: p.v.as_slice(),
+                y_stride: w,
+                uv_stride: cw,
+                bits: 8,
+                full_range: false,
+                matrix: Matrix::Bt709,
+            }));
+        }
+        let pic = self.av1()?;
         let layout = self.layout();
         let (matrix, full_range) = self.color();
         let ch = match layout {
             Layout::I420 => h.div_ceil(2),
             _ => h,
         };
-        let (ys, cs) = (self.pic.stride[0].max(0) as usize, self.pic.stride[1].max(0) as usize);
-        let plane = |i: usize, bytes: usize| -> Option<NonNull<u8>> { if bytes == 0 { None } else { self.pic.data[i].map(|p| p.cast::<u8>()) } };
+        let (ys, cs) = (pic.stride[0].max(0) as usize, pic.stride[1].max(0) as usize);
+        let plane = |i: usize, bytes: usize| -> Option<NonNull<u8>> {
+            if bytes == 0 {
+                None
+            } else {
+                pic.data[i].map(|p| p.cast::<u8>())
+            }
+        };
         let y_bytes = ys * h;
         let c_bytes = if layout == Layout::I400 { 0 } else { cs * ch };
         let y = plane(0, y_bytes)?;
@@ -239,21 +346,53 @@ impl Picture {
             let (yp, up, vp) = unsafe {
                 (
                     std::slice::from_raw_parts(y.as_ptr() as *const u16, y_bytes / 2),
-                    u.map_or(&[][..], |p| std::slice::from_raw_parts(p.as_ptr() as *const u16, c_bytes / 2)),
-                    v.map_or(&[][..], |p| std::slice::from_raw_parts(p.as_ptr() as *const u16, c_bytes / 2)),
+                    u.map_or(&[][..], |p| {
+                        std::slice::from_raw_parts(p.as_ptr() as *const u16, c_bytes / 2)
+                    }),
+                    v.map_or(&[][..], |p| {
+                        std::slice::from_raw_parts(p.as_ptr() as *const u16, c_bytes / 2)
+                    }),
                 )
             };
-            Some(visit.frame(&YuvFrame { width: w, height: h, layout, y: yp, u: up, v: vp, y_stride: ys / 2, uv_stride: cs / 2, bits: self.bits(), full_range, matrix }))
+            Some(visit.frame(&YuvFrame {
+                width: w,
+                height: h,
+                layout,
+                y: yp,
+                u: up,
+                v: vp,
+                y_stride: ys / 2,
+                uv_stride: cs / 2,
+                bits: self.bits(),
+                full_range,
+                matrix,
+            }))
         } else {
             // SAFETY: as above, for 8-bit planes.
             let (yp, up, vp) = unsafe {
                 (
                     std::slice::from_raw_parts(y.as_ptr() as *const u8, y_bytes),
-                    u.map_or(&[][..], |p| std::slice::from_raw_parts(p.as_ptr() as *const u8, c_bytes)),
-                    v.map_or(&[][..], |p| std::slice::from_raw_parts(p.as_ptr() as *const u8, c_bytes)),
+                    u.map_or(&[][..], |p| {
+                        std::slice::from_raw_parts(p.as_ptr() as *const u8, c_bytes)
+                    }),
+                    v.map_or(&[][..], |p| {
+                        std::slice::from_raw_parts(p.as_ptr() as *const u8, c_bytes)
+                    }),
                 )
             };
-            Some(visit.frame(&YuvFrame { width: w, height: h, layout, y: yp, u: up, v: vp, y_stride: ys, uv_stride: cs, bits: 8, full_range, matrix }))
+            Some(visit.frame(&YuvFrame {
+                width: w,
+                height: h,
+                layout,
+                y: yp,
+                u: up,
+                v: vp,
+                y_stride: ys,
+                uv_stride: cs,
+                bits: 8,
+                full_range,
+                matrix,
+            }))
         }
     }
 
@@ -273,7 +412,13 @@ impl Picture {
     pub fn to_rgba_image(&self) -> Option<image::RgbaImage> {
         let (w, h) = (self.width() as u32, self.height() as u32);
         let mut data = vec![0u8; w as usize * h as usize * 4];
-        let mut dst = Target { data: &mut data, width: w, height: h, stride: w as usize * 4, order: super::yuv::PixelOrder::Rgba };
+        let mut dst = Target {
+            data: &mut data,
+            width: w,
+            height: h,
+            stride: w as usize * 4,
+            order: super::yuv::PixelOrder::Rgba,
+        };
         if !self.convert_region(Crop { x: 0, y: 0, w, h }, &mut dst, 1) {
             return None;
         }

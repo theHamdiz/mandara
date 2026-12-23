@@ -555,6 +555,8 @@ pub enum BarRightClick {
     /// The desktop's right-click menu (edit desktop, add widget,
     /// wallpaper…), at the click.
     DesktopMenu,
+    /// The customizable shortcuts menu (`[bar_menu]`).
+    Menu,
 }
 
 impl Default for PanelsConfig {

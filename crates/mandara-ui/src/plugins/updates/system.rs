@@ -100,6 +100,21 @@ const DISABLED_OPACITY: f32 = 0.45;
 thread_local! {
     /// The running or last finished job (survives panels and chips).
     static ACTIVE: RefCell<Option<Job>> = const { RefCell::new(None) };
+    /// Cargo crates to update after the current system job finishes.
+    static FOLLOW_UP_CARGO: RefCell<Vec<mandara_services::updates::CargoTarget>> =
+        const { RefCell::new(Vec::new()) };
+}
+
+pub(super) fn set_follow_up_cargo(packages: Vec<mandara_services::updates::CargoTarget>) {
+    FOLLOW_UP_CARGO.with(|slot| *slot.borrow_mut() = packages);
+}
+
+pub(super) fn clear_follow_up_cargo() {
+    FOLLOW_UP_CARGO.with(|slot| slot.borrow_mut().clear());
+}
+
+fn take_follow_up_cargo() -> Vec<mandara_services::updates::CargoTarget> {
+    FOLLOW_UP_CARGO.with(|slot| std::mem::take(&mut *slot.borrow_mut()))
 }
 
 /// A lookup whose install has not reached admission yet: it occupies the
@@ -181,6 +196,13 @@ fn finished(job: &Job, cx: &mut App) {
         return;
     };
     let nix = job.with(|s| matches!(s.request, Request::Nix { .. }));
+    let done = matches!(f.outcome, JobOutcome::Done { .. }) && !nix;
+    let cargo = if done {
+        take_follow_up_cargo()
+    } else {
+        clear_follow_up_cargo();
+        Vec::new()
+    };
     if let Some(m) = alive() {
         {
             let mut mb = m.borrow_mut();
@@ -188,14 +210,23 @@ fn finished(job: &Job, cx: &mut App) {
                 mb.nix.free();
             }
         }
-        if matches!(f.outcome, JobOutcome::Done { .. }) && !nix {
+        if done && cargo.is_empty() {
             super::start_check(&m, None, cx);
         }
         let open = m.borrow().open_panels > 0;
         notify(&m, cx);
+        if !cargo.is_empty()
+            && let Err(e) = start(Request::Cargo { packages: cargo }, cx)
+        {
+            tracing::warn!("updates: cargo follow-up: {e}");
+        }
         if open {
             return;
         }
+    } else if !cargo.is_empty()
+        && let Err(e) = start(Request::Cargo { packages: cargo }, cx)
+    {
+        tracing::warn!("updates: cargo follow-up: {e}");
     }
     let request = job.with(|s| s.request.clone());
     let (summary, body) = summary_text(&request, &f);

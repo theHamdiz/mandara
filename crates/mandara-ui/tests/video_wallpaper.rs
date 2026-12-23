@@ -41,20 +41,50 @@ fn the_library_lists_videos_with_images() {
 /// refused with a reason (never a silently unchanged desktop).
 #[test]
 fn setting_a_video_says_what_it_needs() {
+    use mandara_config::desktop::{VideoCodec, WallpaperVideo};
     use mandara_services::video_convert::ConvertError;
-    use mandara_ui::wallpaper_convert::{Verdict, shows_now, verdict_with};
+    use mandara_ui::wallpaper_convert::{
+        Verdict, in_rotation_with, shows_now, shows_now_with, verdict_with, verdict_with_video,
+    };
     let dir = tempfile::tempdir().unwrap();
     let have = || Ok(());
     let picture = dir.path().join("dunes.png");
     image::RgbImage::new(4, 4).save(&picture).unwrap();
     let av1 = clip(dir.path(), "tide.webm");
     assert_eq!(verdict_with(&picture, have), Verdict::Ready);
-    assert_eq!(verdict_with(&av1, have), Verdict::Ready);
-    assert!(shows_now(&picture) && shows_now(&av1));
+    assert!(shows_now(&picture));
+    let video = WallpaperVideo::default();
+    assert!(
+        in_rotation_with(&av1, &video),
+        "an AV1 clip stays in the slideshow even when Auto wants another codec"
+    );
+    if shows_now(&av1) {
+        assert_eq!(verdict_with(&av1, have), Verdict::Ready);
+    } else {
+        assert_eq!(verdict_with(&av1, have), Verdict::Convert);
+    }
+    // Auto may want another codec. The source still plays, so a missing
+    // converter must not refuse the wallpaper.
+    let other = WallpaperVideo {
+        codec: VideoCodec::H264,
+        ..WallpaperVideo::default()
+    };
+    if in_rotation_with(&av1, &other) && !shows_now_with(&av1, &other) {
+        assert_eq!(verdict_with_video(&av1, &other, have), Verdict::Convert);
+        assert_eq!(
+            verdict_with_video(&av1, &other, || Err(ConvertError::NoFfmpeg)),
+            Verdict::Ready,
+            "an AV1 clip that still plays is not refused when H.264 conversion cannot run"
+        );
+    }
 
     let mp4 = dir.path().join("beach.mp4");
     std::fs::write(&mp4, b"\0\0\0\x18ftypmp42").unwrap();
-    assert!(!shows_now(&mp4), "the slideshow and Surprise me skip it");
+    assert!(!shows_now(&mp4), "a header-only MP4 is not ready to play");
+    assert!(
+        !in_rotation_with(&mp4, &video),
+        "a clip that cannot play at all stays out of the slideshow"
+    );
     assert_eq!(verdict_with(&mp4, have), Verdict::Convert);
     // Without ffmpeg (or an AV1 encoder) it is refused, saying how to fix it.
     for missing in [ConvertError::NoFfmpeg, ConvertError::NoEncoder] {

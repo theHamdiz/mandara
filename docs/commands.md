@@ -122,8 +122,8 @@ mandara msg wallpaper slideshow hours 08:00-22:00   # only change between two ti
 mandara msg wallpaper slideshow transition grow 1500   # desktop|fade|wipe|grow|none [ms]
 mandara msg wallpaper slideshow option per-display on   # on-start|pause-fullscreen|pause-battery|pause-locked|subfolders|per-display on|off|toggle
 mandara msg wallpaper output DP-1 ~/Pictures/side.jpg   # per-display wallpaper (clear to remove)
-mandara msg wallpaper set ~/Pictures/Wallpapers/tide.webm  # AV1 video wallpapers (.webm, .mkv, .ivf) loop on the desktop
-mandara msg wallpaper set ~/Videos/beach.mp4                # other videos are converted to AV1 once with ffmpeg ("converting": true); an error says why one can't play
+mandara msg wallpaper set ~/Pictures/Wallpapers/tide.webm  # video wallpapers loop on the desktop
+mandara msg wallpaper set ~/Videos/beach.mp4                # converted once only when the clip cannot play as it is ("converting": true); an error says why one can't play
 mandara msg wallpaper current                               # path, video, drawing, match_colors, converting ({path, progress} or null)
 mandara msg wallpaper render-preview /tmp/desktop.png 3840x2160@1.5   # the desktop canvas offscreen (same painters as the live one)
 mandara msg depth status                   # depth effect: mode (hand-tuned | model), current mask, model install, last model run
@@ -389,8 +389,7 @@ mandara msg containers list          # start|stop|restart|pause|unpause|logs <na
 mandara msg services failed          # list|status|logs|start|stop|restart|enable|disable <unit> [--user]
 mandara msg updates check            # list, sources, news, run [source]
 mandara msg updates apply [what]     # all (default: system sources), system, aur, flatpak or cargo
-mandara msg updates run [source]     # pacman, aur, apt, dnf, zypper, xbps, apk, flatpak or cargo
-                                    # cargo in terminal mode needs cargo-install-update
+mandara msg updates run [source]     # in Mandara, never a terminal: all, or one source
 mandara msg uptime status            # check: run every check now
 mandara msg tailscale status         # up, down, exit-node <peer|none>
 mandara msg crashes list             # info <pid>, seen

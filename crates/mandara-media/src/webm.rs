@@ -76,7 +76,7 @@ fn invalid(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
 
-/// A readable file the decoder can't play: it plays once converted to AV1.
+/// A readable file the native decoder can't play.
 fn unsupported(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, msg.into())
 }

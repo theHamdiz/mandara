@@ -12,7 +12,9 @@ use super::{Control, Section, Setting, s};
 
 /// `bar.right_click`.
 const MENU_TILE_SURFACE: &[(&str, &str)] = &[("flat", tk("Flat")), ("3d", tk("3D")), ("glass", tk("Glass"))];
-const BAR_RIGHT_CLICK: &[(&str, &str)] = &[("main-menu", tk("The bar's main menu")), ("desktop-menu", tk("The desktop's menu"))];
+const BAR_RIGHT_CLICK: &[(&str, &str)] = &[("main-menu", tk("The bar's main menu")), ("desktop-menu", tk("The desktop's menu")), ("menu", tk("Shortcuts menu"))];
+const VIDEO_CODEC: &[(&str, &str)] = &[("auto", tk("Auto (follow the GPU)")), ("av1", "AV1"), ("vp9", "VP9"), ("h264", "H.264")];
+const VIDEO_DECODE: &[(&str, &str)] = &[("auto", tk("Auto")), ("hardware", tk("Hardware (VA-API)")), ("software", tk("Software"))];
 /// `panels.menu_rail`: names beside the main menu's icons, or icons only.
 const MENU_RAIL: &[(&str, &str)] = &[("compact", tk("Compact")), ("full", tk("Full"))];
 /// `panels.menu_rail_height`: as tall as its buttons, or as the panel.
@@ -203,6 +205,8 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Wallpaper, tk("Video"), "/wallpaper/video/pause_on_battery", tk("Pause on battery"), tk("Keep the current frame while running on battery"), Toggle),
         s(Wallpaper, tk("Video"), "/wallpaper/video/max_fps", tk("Frame rate limit"), tk("Highest frame rate a video wallpaper plays at; lower uses less power"), slider(f64::from(VIDEO_FPS_RANGE.0), f64::from(VIDEO_FPS_RANGE.1), 1.0, " fps")),
         s(Wallpaper, tk("Video"), "/wallpaper/video/still_frame", tk("First frame only"), tk("Show video wallpapers as a still image: no decoding, no extra power"), Toggle),
+        s(Wallpaper, tk("Video"), "/wallpaper/video/codec", tk("Codec"), tk("Auto plays a codec this GPU can decode in hardware, and converts only when it must"), Choice(VIDEO_CODEC)),
+        s(Wallpaper, tk("Video"), "/wallpaper/video/decode", tk("Decode"), tk("Hardware decode uses the GPU when VA-API can; each frame is still painted on the CPU"), Choice(VIDEO_DECODE)),
         // Interface style
         s(Themes, tk("Style"), "/style/radius_scale", tk("Corner roundness"), tk("Scales the radii of cards and tiles"), slider(0.0, 2.0, 0.05, "×")),
         s(Themes, tk("Style"), "/style/shadows", tk("Shadows"), tk("Soft elevation under panels and popups"), Toggle),

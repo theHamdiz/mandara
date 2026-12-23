@@ -6,6 +6,34 @@ About → What's new shows it too.
 
 ## Unreleased
 
+About lists every recent contributor, Update all stays in the shell, video wallpapers follow the GPU, and the bar gains a shortcuts menu, edge menus, per-item capsules, a visualizer and a preset switcher.
+
+### New
+
+- **Shortcuts on the bar.** Right-click can open a menu you arrange in
+  Studio → Bars: built-in shortcuts, saved profiles, and your own programs.
+- **Hover menus on screen edges.** Studio → Bars → Edges & corners can add
+  a menu that opens when the pointer rests on an edge.
+- **A capsule on one bar item.** Studio can put a capsule under a single
+  widget without turning capsules on for the whole group.
+- **Bar visualizer.** An opt-in bar item that draws the live audio spectrum.
+- **Preset switcher.** Profiles & backups now has a bar item: click to apply
+  the next saved profile.
+
+### Fixed
+
+- **About lists every contributor.** Studio → About refreshes GitHub’s list
+  and also includes recent commit authors and co-authors, so people who
+  joined in the last few days show up. Long lists use compact rows, search,
+  and *Show more*.
+- **Update all stays in Mandara.** Updating every source from the Updates
+  panel or `updates run` / `updates apply all` runs in the shell, with
+  progress and Mandara’s password dialog. It never opens a terminal.
+- **Video wallpapers follow the GPU.** Auto plays a codec this GPU can
+  decode in hardware and converts only when it must. Polaris and other
+  cards without AV1 decode use H.264 or VP9, and VA-API keeps the CPU
+  quieter. A covered or fullscreen desktop drops the decoder at once.
+
 ## 0.62.3 — 2026-12-23
 
 Updating Mandara Login works on system images with a read-only `/usr`.

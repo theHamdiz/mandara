@@ -10,6 +10,8 @@
 
 pub mod av1;
 pub mod convert;
+pub mod ffmpeg;
+pub mod hw;
 pub mod ivf;
 pub mod player;
 pub mod webm;
@@ -22,7 +24,11 @@ use std::time::{Duration, Instant};
 
 pub use av1::{DecoderSettings, Picture};
 pub use convert::{CONVERTIBLE_EXTENSIONS, Probe, converted, is_convertible, probe};
-pub use player::{FrameStream, Player, PlayerEvent, PlayerOptions, PlayerStats, StreamEvent, StreamFrame, StreamOptions, VideoFrame};
+pub use hw::{Codec, Vaapi, vaapi};
+pub use player::{
+    FrameStream, Player, PlayerEvent, PlayerOptions, PlayerStats, StreamEvent, StreamFrame,
+    StreamOptions, VideoFrame,
+};
 pub use yuv::{Crop, PixelOrder, Sampling, Target};
 
 /// One compressed AV1 temporal unit.
@@ -66,7 +72,9 @@ pub fn is_video(path: &Path) -> bool {
 /// Whether `path` is a WebM, MKV or IVF clip (by extension), the
 /// containers the player reads without converting anything.
 pub fn is_native_video(path: &Path) -> bool {
-    path.extension().and_then(|e| e.to_str()).is_some_and(|e| VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIDEO_EXTENSIONS.iter().any(|v| v.eq_ignore_ascii_case(e)))
 }
 
 pub enum Demuxer {
@@ -85,31 +93,68 @@ impl Demuxer {
     /// [`Demuxer::open`] with converted copies looked up under `cache`
     /// (Mandara's cache folder; `None`: there are none).
     pub fn open_in(path: &Path, cache: Option<&Path>) -> io::Result<Demuxer> {
-        let copy = || cache.and_then(|root| convert::converted_in(path, root)).filter(|p| p.is_file());
-        // A copy that doesn't open (cut short by a crash or a full disk) is
-        // removed, so the clip is converted again rather than refused.
-        let open_copy = |copy: PathBuf, otherwise: io::Error| match Self::open_native(&copy) {
-            Ok(d) => Ok(d),
-            // Not the copy's fault (permissions, too many open files).
-            Err(e) if !matches!(e.kind(), io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof | io::ErrorKind::Unsupported) => Err(e),
-            Err(e) => {
-                tracing::warn!("{}: converted copy of {} is unreadable ({e}); it will be converted again", copy.display(), path.display());
-                let _ = std::fs::remove_file(&copy);
-                Err(otherwise)
+        let copies = || {
+            cache
+                .map(|root| convert::copies_in(path, root))
+                .unwrap_or_default()
+        };
+        // Open the first copy the pure-Rust decoder can read. A copy that
+        // doesn't open (cut short by a crash or a full disk) is removed, so
+        // the clip is converted again rather than refused. An H.264 or VP9
+        // copy the AV1 demuxer cannot open stays: ffmpeg plays it. A newer
+        // copy of another codec must not hide an older AV1 copy.
+        let open_copies = |otherwise: io::Error| {
+            for copy in copies() {
+                match Self::open_native(&copy) {
+                    Ok(d) => return Ok(d),
+                    // Not the copy's fault (permissions, too many open files).
+                    Err(e)
+                        if !matches!(
+                            e.kind(),
+                            io::ErrorKind::InvalidData
+                                | io::ErrorKind::UnexpectedEof
+                                | io::ErrorKind::Unsupported
+                        ) =>
+                    {
+                        return Err(e);
+                    }
+                    Err(e) => {
+                        // H.264 copies are MP4 and VP9 copies are WebM the
+                        // AV1 demuxer cannot open. Those stay: ffmpeg plays them.
+                        if !crate::ffmpeg::copy_is_damaged(&copy) {
+                            continue;
+                        }
+                        tracing::warn!(
+                            "{}: converted copy of {} is unreadable ({e}); it will be converted again",
+                            copy.display(),
+                            path.display()
+                        );
+                        let _ = std::fs::remove_file(&copy);
+                    }
+                }
             }
+            Err(otherwise)
         };
         if convert::is_convertible(path) {
-            return match copy() {
-                Some(copy) => open_copy(copy, convert::needs_conversion("an MP4 or QuickTime video")),
-                None if path.is_file() => Err(convert::needs_conversion("an MP4 or QuickTime video")),
-                None => Err(io::Error::new(io::ErrorKind::NotFound, "no such file")),
+            let copies = copies();
+            return if copies.is_empty() {
+                if path.is_file() {
+                    Err(convert::needs_conversion("an MP4 or QuickTime video"))
+                } else {
+                    Err(io::Error::new(io::ErrorKind::NotFound, "no such file"))
+                }
+            } else {
+                open_copies(convert::needs_conversion("an MP4 or QuickTime video"))
             };
         }
         match Self::open_native(path) {
-            Err(e) if e.kind() == io::ErrorKind::Unsupported => match copy() {
-                Some(copy) => open_copy(copy, e),
-                None => Err(e),
-            },
+            Err(e) if e.kind() == io::ErrorKind::Unsupported => {
+                if copies().is_empty() {
+                    Err(e)
+                } else {
+                    open_copies(e)
+                }
+            }
             other => other,
         }
     }
@@ -122,7 +167,10 @@ impl Demuxer {
         match &magic {
             b"DKIF" => Ok(Demuxer::Ivf(ivf::IvfDemuxer::open(path)?)),
             [0x1A, 0x45, 0xDF, 0xA3] => Ok(Demuxer::Webm(webm::WebmDemuxer::open(path)?)),
-            _ => Err(io::Error::new(io::ErrorKind::InvalidData, "not a WebM, MKV or IVF file")),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "not a WebM, MKV or IVF file",
+            )),
         }
     }
 
@@ -153,7 +201,9 @@ impl Demuxer {
 pub fn list_clips(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
         let mut found: Vec<PathBuf> = entries
             .flatten()
             .map(|e| e.path())
@@ -193,7 +243,12 @@ impl BenchResult {
 }
 
 /// Decodes up to `max_frames` of a clip as fast as possible.
-pub fn bench(path: &Path, settings: av1::DecoderSettings, half: bool, max_frames: u32) -> Result<BenchResult, String> {
+pub fn bench(
+    path: &Path,
+    settings: av1::DecoderSettings,
+    half: bool,
+    max_frames: u32,
+) -> Result<BenchResult, String> {
     let mut demux = Demuxer::open(path).map_err(|e| e.to_string())?;
     let info = demux.info();
     let mut dec = av1::Av1Decoder::new(settings)?;
@@ -213,7 +268,9 @@ pub fn bench(path: &Path, settings: av1::DecoderSettings, half: bool, max_frames
         convert(pics, &mut r);
     }
     while r.frames < max_frames {
-        let Some(p) = demux.next_packet().map_err(|e| e.to_string())? else { break };
+        let Some(p) = demux.next_packet().map_err(|e| e.to_string())? else {
+            break;
+        };
         let t = Instant::now();
         let pics = dec.decode(&p.data, p.pts)?;
         r.decode += t.elapsed();
@@ -231,12 +288,19 @@ fn decode_first(path: &Path, skip: usize) -> Result<Picture, String> {
     let name = path.display().to_string();
     let mut demux = Demuxer::open(path).map_err(|e| format!("{name}: {e}"))?;
     let info = demux.info();
-    let mut dec = av1::Av1Decoder::new(DecoderSettings { threads: STILL_THREADS, ..DecoderSettings::default() })?;
+    let mut dec = av1::Av1Decoder::new(DecoderSettings {
+        threads: STILL_THREADS,
+        ..DecoderSettings::default()
+    })?;
     if !info.codec_config.is_empty() {
         let _ = dec.decode(&info.codec_config, Duration::ZERO);
     }
     for _ in 0..skip {
-        if demux.next_packet().map_err(|e| format!("{name}: {e}"))?.is_none() {
+        if demux
+            .next_packet()
+            .map_err(|e| format!("{name}: {e}"))?
+            .is_none()
+        {
             break;
         }
     }
@@ -245,20 +309,30 @@ fn decode_first(path: &Path, skip: usize) -> Result<Picture, String> {
             return Ok(pic);
         }
     }
-    dec.drain()?.into_iter().next().ok_or_else(|| format!("{name}: no decodable frames"))
+    dec.drain()?
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("{name}: no decodable frames"))
 }
 
 /// The clip's first frame as an opaque RGBA image (thumbnails, and the
 /// still a video wallpaper crossfades in with before it plays).
 pub fn first_frame(path: &Path) -> Result<image::RgbaImage, String> {
-    decode_first(path, 0)?.to_rgba_image().ok_or_else(|| format!("{}: empty frame", path.display()))
+    match decode_first(path, 0) {
+        Ok(pic) => pic
+            .to_rgba_image()
+            .ok_or_else(|| format!("{}: empty frame", path.display())),
+        Err(native) => ffmpeg::first_rgba(path).map_err(|e| format!("{native}; {e}")),
+    }
 }
 
 /// Index of the keyframe whose timestamp is closest to `at` × `duration`
 /// (`keys` holds `(packet index, pts)` of every keyframe, in order).
 pub fn keyframe_near(keys: &[(usize, Duration)], duration: Duration, at: f64) -> Option<usize> {
     let target = duration.mul_f64(at.clamp(0.0, 1.0));
-    keys.iter().min_by_key(|(_, pts)| pts.abs_diff(target)).map(|(i, _)| *i)
+    keys.iter()
+        .min_by_key(|(_, pts)| pts.abs_diff(target))
+        .map(|(i, _)| *i)
 }
 
 /// A frame that represents the clip (colour extraction): the keyframe
@@ -267,7 +341,9 @@ pub fn keyframe_near(keys: &[(usize, Duration)], duration: Duration, at: f64) ->
 /// the first frame when that keyframe can't be decoded alone.
 pub fn representative_frame(path: &Path) -> Result<image::RgbaImage, String> {
     let name = path.display().to_string();
-    let mut demux = Demuxer::open(path).map_err(|e| format!("{name}: {e}"))?;
+    let Ok(mut demux) = Demuxer::open(path) else {
+        return first_frame(path);
+    };
     let mut keys = Vec::new();
     let mut last = Duration::ZERO;
     let mut index = 0usize;
@@ -283,11 +359,16 @@ pub fn representative_frame(path: &Path) -> Result<image::RgbaImage, String> {
         Ok(p) => p,
         Err(e) if skip > 0 => {
             tracing::debug!("{name}: keyframe {skip} alone: {e}; using the first frame");
-            decode_first(path, 0)?
+            match decode_first(path, 0) {
+                Ok(p) => p,
+                Err(_) => return first_frame(path),
+            }
         }
-        Err(e) => return Err(e),
+        Err(_) => return first_frame(path),
     };
-    picture.to_rgba_image().ok_or_else(|| format!("{name}: empty frame"))
+    picture
+        .to_rgba_image()
+        .ok_or_else(|| format!("{name}: empty frame"))
 }
 
 #[cfg(test)]
@@ -305,7 +386,10 @@ mod tests {
         // MP4 and QuickTime are videos too (converted before they play),
         // but not clips the player reads itself.
         for p in ["a.mp4", "b.MOV", "c.m4v"] {
-            assert!(is_video(Path::new(p)) && !is_native_video(Path::new(p)), "{p}");
+            assert!(
+                is_video(Path::new(p)) && !is_native_video(Path::new(p)),
+                "{p}"
+            );
         }
         assert!(is_native_video(Path::new("a.webm")));
     }

@@ -103,6 +103,9 @@ pub struct ShellConfig {
     /// Drop-down panels opened from the bar (`crate::surfaces`).
     pub panels: crate::surfaces::PanelsConfig,
     pub edges: EdgeTriggers,
+    /// The bar's customizable right-click menu (`[bar_menu]`).
+    #[serde(default)]
+    pub bar_menu: crate::bar_menu::BarMenuConfig,
     pub compositor: crate::compositor::CompositorConfig,
     /// Screen colour temperature (`crate::outputs`).
     pub night_light: crate::outputs::NightLightConfig,
@@ -569,6 +572,9 @@ pub struct EdgeTriggers {
     pub session_right: bool,
     /// Pointer dwell before an edge triggers, in milliseconds.
     pub dwell_ms: u64,
+    /// Hover menus on screen edges (`[[edges.menus]]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub menus: Vec<crate::bar_menu::EdgeMenu>,
 }
 
 impl Default for EdgeTriggers {
@@ -577,6 +583,7 @@ impl Default for EdgeTriggers {
             launcher_bottom: true,
             session_right: true,
             dwell_ms: defaults::EDGE_DWELL_MS,
+            menus: Vec::new(),
         }
     }
 }
@@ -1609,6 +1616,10 @@ pub struct BarConfig {
     pub font_weight: u16,
     /// Each bar item sits on a capsule of its own (any style).
     pub item_capsules: bool,
+    /// Plugin ids that wear a capsule even when [`Self::item_capsules`] is
+    /// off. Ignored for an id that is not on the bar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub item_capsule: Vec<String>,
     /// Colour of the group and item capsules.
     pub capsule_fill: crate::surfaces::BarCapsuleFill,
     /// Strength of the capsule fill (multiplier of its shipped alpha).
@@ -1744,6 +1755,11 @@ impl BarConfig {
             .clamp(self.item_inset, surfaces::defaults::BAR_ITEM_INSET_PX)
     }
 
+    /// Whether `id` wears a capsule of its own: every item, or just this id.
+    pub fn item_has_capsule(&self, id: &str) -> bool {
+        self.item_capsules || self.item_capsule.iter().any(|c| c == id)
+    }
+
     /// Thickness of the screen frame (0 when it is off). A side bar frames
     /// the other three edges; a flush top or bottom edge frame frames the
     /// edges it doesn't cover (drawn only by the full-width styles).
@@ -1815,6 +1831,7 @@ impl Default for BarConfig {
             hover_highlight: true,
             font_weight: 0,
             item_capsules: false,
+            item_capsule: Vec::new(),
             capsule_fill: crate::surfaces::BarCapsuleFill::default(),
             capsule_strength: 1.0,
             capsule_outline: false,
@@ -2897,6 +2914,8 @@ mod bar_gap_click_tests {
         assert!(!cfg.bar_gaps_open_menu());
         cfg.bar_mut().click_through = false;
         cfg.bar_mut().right_click = BarRightClick::DesktopMenu;
+        assert!(!cfg.bar_gaps_open_menu());
+        cfg.bar_mut().right_click = BarRightClick::Menu;
         assert!(!cfg.bar_gaps_open_menu());
     }
 }

@@ -135,7 +135,8 @@ pub fn round_item(
     }
     let bar = super::bar_for_plugin(cfg, plugin, vertical);
     let m = super::layout::Metrics::of_bar(cfg, bar, false, scale);
-    let round = bar.item_capsules && bar.icon_shape != mandara_config::surfaces::BarIconShape::Match;
+    let round = bar.item_has_capsule(plugin)
+        && bar.icon_shape != mandara_config::surfaces::BarIconShape::Match;
     (vertical || round).then(|| (m.height - m.chip_inset() * 2.0, m.chip_inset()))
 }
 

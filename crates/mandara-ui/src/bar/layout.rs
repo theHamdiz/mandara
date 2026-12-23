@@ -95,6 +95,10 @@ pub struct Metrics {
     /// icon-sized items are drawn as round shapes (they're made square),
     /// else 0.
     pub min_chip: f32,
+    /// The same square, used only by an item that wears its own capsule
+    /// while the rest of the bar stays unsquared. 0 when every item is
+    /// already squared, or icon shapes match the bar.
+    pub capsule_min: f32,
     /// The screen frame of a flush top or bottom edge frame: the thin
     /// border on the edges the bar doesn't cover (0 = none).
     pub frame_strips: f32,
@@ -199,6 +203,19 @@ impl Metrics {
             } else {
                 0.0
             },
+            capsule_min: if !bar.item_capsules
+                && !bar.item_capsule.is_empty()
+                && bar.icon_shape != mandara_config::surfaces::BarIconShape::Match
+            {
+                let inset = if layout.is_compact() {
+                    COMPACT_CHIP_INSET
+                } else {
+                    item_inset
+                };
+                (height - inset * 2.0).max(0.0)
+            } else {
+                0.0
+            },
             frame_strips,
             corner: if !vertical && joined && cfg.side_bar_on(false) && cfg.side_bars.left.pinned {
                 cfg.side_bars.width()
@@ -282,13 +299,30 @@ impl Metrics {
     /// An item's length along the bar for content `w` long: the content
     /// and its padding, at least [`Self::min_chip`].
     pub fn chip_length(&self, w: f32) -> f32 {
-        (w + self.chip_padding * 2.0).max(self.min_chip)
+        self.chip_length_for(w, false)
+    }
+
+    /// [`Self::chip_length`] for an item that may wear its own capsule.
+    pub fn chip_length_for(&self, w: f32, capsule: bool) -> f32 {
+        let min = if self.min_chip > 0.0 {
+            self.min_chip
+        } else if capsule {
+            self.capsule_min
+        } else {
+            0.0
+        };
+        (w + self.chip_padding * 2.0).max(min)
     }
 
     /// Where an item's content (`w` long) starts inside its chip: centred
     /// in a squared-up item, after the padding otherwise.
     pub fn content_inset(&self, w: f32) -> f32 {
         (self.chip_length(w) - w) / 2.0
+    }
+
+    /// [`Self::content_inset`] for an item that may wear its own capsule.
+    pub fn content_inset_for(&self, w: f32, capsule: bool) -> f32 {
+        (self.chip_length_for(w, capsule) - w) / 2.0
     }
 
     /// Metrics of the default config at roundness 1 (tests, first frame).
@@ -365,14 +399,19 @@ const CORNER_SLACK_PX: f32 = 0.01;
 /// rail's corner, that item at its corner length and the room that keeps
 /// the next one clear of the rail.
 pub fn start_zone_width(slot_widths: &[f32], m: &Metrics) -> f32 {
-    let w = zone_width(slot_widths, m);
+    start_zone_width_for(slot_widths, &[], m)
+}
+
+/// [`start_zone_width`] when some slots wear their own capsule.
+pub fn start_zone_width_for(slot_widths: &[f32], capsules: &[bool], m: &Metrics) -> f32 {
+    let w = zone_width_for(slot_widths, capsules, m);
     if !m.corner_holds_item() {
         return w;
     }
-    let mut visible = slot_widths.iter().copied().filter(|w| *w >= 1.0);
-    let trim = visible
-        .next()
-        .map_or(0.0, |first| m.chip_length(first) - m.corner_item);
+    let mut visible = slot_widths.iter().enumerate().filter(|(_, w)| **w >= 1.0);
+    let trim = visible.next().map_or(0.0, |(i, first)| {
+        m.chip_length_for(*first, capsules.get(i).copied().unwrap_or(false)) - m.corner_item
+    });
     let gap = if visible.next().is_some() {
         m.corner_gap()
     } else {
@@ -384,10 +423,18 @@ pub fn start_zone_width(slot_widths: &[f32], m: &Metrics) -> f32 {
 /// Width of a zone made of slots with the given content widths (hidden
 /// slots — zero width — take no space).
 pub fn zone_width(slot_widths: &[f32], m: &Metrics) -> f32 {
+    zone_width_for(slot_widths, &[], m)
+}
+
+/// [`zone_width`] when some slots wear their own capsule.
+pub fn zone_width_for(slot_widths: &[f32], capsules: &[bool], m: &Metrics) -> f32 {
     let mut total = 0.0;
     let mut visible = 0usize;
-    for w in slot_widths.iter().copied().filter(|w| *w >= 1.0) {
-        total += m.chip_length(w);
+    for (i, w) in slot_widths.iter().copied().enumerate() {
+        if w < 1.0 {
+            continue;
+        }
+        total += m.chip_length_for(w, capsules.get(i).copied().unwrap_or(false));
         visible += 1;
     }
     if visible == 0 {
@@ -406,12 +453,20 @@ const NOTCH_FIT_SLACK_PX: f32 = 1.0;
 /// that keep them apart ([`zone_limits`]) and its rounded ends, in whole
 /// px. 0 without items. Allocation-free: run on every bar layout.
 pub fn notch_fit(m: &Metrics, zones: [&[f32]; 3]) -> f32 {
+    notch_fit_for(m, zones, [&[], &[], &[]])
+}
+
+/// [`notch_fit`] when some slots wear their own capsule.
+pub fn notch_fit_for(m: &Metrics, zones: [&[f32]; 3], capsules: [&[bool]; 3]) -> f32 {
     // Each slot rounded up, so the floored room fitting gives it is never
     // short of its content.
-    let fit = |slots: &[f32]| {
+    let fit = |slots: &[f32], on: &[bool]| {
         let (mut total, mut visible) = (0.0, 0usize);
-        for w in slots.iter().copied().filter(|w| *w >= 1.0) {
-            total += m.chip_length(w.ceil());
+        for (i, w) in slots.iter().copied().enumerate() {
+            if w < 1.0 {
+                continue;
+            }
+            total += m.chip_length_for(w.ceil(), on.get(i).copied().unwrap_or(false));
             visible += 1;
         }
         if visible == 0 {
@@ -420,7 +475,11 @@ pub fn notch_fit(m: &Metrics, zones: [&[f32]; 3]) -> f32 {
             total + m.chip_gap * (visible - 1) as f32
         }
     };
-    let [l, c, r] = zones.map(fit);
+    let [l, c, r] = [
+        fit(zones[0], capsules[0]),
+        fit(zones[1], capsules[1]),
+        fit(zones[2], capsules[2]),
+    ];
     if l + c + r <= 0.0 {
         return 0.0;
     }
@@ -563,6 +622,17 @@ pub fn fit_slots(
     limit: f32,
     from_end: bool,
 ) -> smallvec::SmallVec<[Option<f32>; 16]> {
+    fit_slots_for(slot_widths, &[], m, limit, from_end)
+}
+
+/// [`fit_slots`] when some slots wear their own capsule.
+pub fn fit_slots_for(
+    slot_widths: &[f32],
+    capsules: &[bool],
+    m: &Metrics,
+    limit: f32,
+    from_end: bool,
+) -> smallvec::SmallVec<[Option<f32>; 16]> {
     let mut out: smallvec::SmallVec<[Option<f32>; 16]> =
         smallvec::smallvec![None; slot_widths.len()];
     let mut used = 0.0;
@@ -574,17 +644,18 @@ pub fn fit_slots(
         if w < 1.0 {
             continue;
         }
+        let capsule = capsules.get(i).copied().unwrap_or(false);
         let gap = if first { 0.0 } else { m.chip_gap };
         let room = (limit - used - gap - m.chip_padding * 2.0).floor();
         // (A squared-up item needs its whole square.)
         if (w > room && room < MIN_SQUEEZED_SLOT)
-            || m.chip_length(w.min(room).max(0.0)) > limit - used - gap
+            || m.chip_length_for(w.min(room).max(0.0), capsule) > limit - used - gap
         {
             // Full: this slot and every one inside it stay out.
             break;
         }
         out[i] = Some(room);
-        used += gap + m.chip_length(w.min(room));
+        used += gap + m.chip_length_for(w.min(room), capsule);
         first = false;
     }
     out
@@ -2480,6 +2551,26 @@ mod tests {
             (0.0, mandara_config::surfaces::defaults::BAR_ITEM_INSET_PX)
         );
         assert_eq!(plain.chip_length(16.0), 16.0 + plain.chip_padding * 2.0);
+        // A capsule on one item does not square the rest of the bar.
+        let mut one = ShellConfig::default();
+        one.bar_mut().icon_shape = mandara_config::surfaces::BarIconShape::Circle;
+        one.bar_mut().item_capsule = vec!["clock".into()];
+        assert_eq!(Metrics::of(&one, 1.0).min_chip, 0.0);
+        let lone = Metrics::of(&one, 1.0);
+        assert!(lone.capsule_min > 0.0);
+        let icon = (lone.capsule_min - lone.chip_padding * 2.0 - 4.0).max(1.0);
+        assert_eq!(
+            lone.chip_length_for(icon, false),
+            icon + lone.chip_padding * 2.0
+        );
+        assert_eq!(lone.chip_length_for(icon, true), lone.capsule_min);
+        assert_eq!(
+            lone.content_inset_for(icon, true),
+            (lone.capsule_min - icon) / 2.0
+        );
+        one.bar_mut().item_capsules = true;
+        assert!(Metrics::of(&one, 1.0).min_chip > 0.0);
+        assert_eq!(Metrics::of(&one, 1.0).capsule_min, 0.0);
         // The tile inset follows the setting.
         let mut cfg = ShellConfig::default();
         cfg.bar_mut().item_inset = 9.0;

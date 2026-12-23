@@ -16,8 +16,8 @@
 //! a full queue ahead. A consumer that stops reading therefore parks the
 //! decoder; dropping the handle stops it.
 
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
@@ -40,7 +40,9 @@ pub const FALLBACK_FRAME_STEP: Duration = Duration::from_millis(33);
 
 /// Decoder worker threads for this machine (greeter player).
 fn decoder_threads() -> usize {
-    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(MAX_DECODER_THREADS);
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(MAX_DECODER_THREADS);
     (cores / 2).clamp(1, MAX_DECODER_THREADS)
 }
 
@@ -109,7 +111,10 @@ pub struct Player<T> {
 
 impl<T: Send + 'static> Player<T> {
     /// Starts decoding `opts.path`; `make` wraps each converted BGRA frame.
-    pub fn spawn(opts: PlayerOptions, make: impl FnMut(Vec<u8>, u32, u32) -> Option<T> + Send + 'static) -> Player<T> {
+    pub fn spawn(
+        opts: PlayerOptions,
+        make: impl FnMut(Vec<u8>, u32, u32) -> Option<T> + Send + 'static,
+    ) -> Player<T> {
         let make: MakeFrame<T> = Box::new(make);
         let queue = opts.queue.max(MIN_QUEUE);
         let (tx, rx) = sync_channel(queue);
@@ -119,15 +124,23 @@ impl<T: Send + 'static> Player<T> {
         let stats = Arc::new(PlayerStats::default());
         let path = opts.path.clone();
         let (s, st) = (stop.clone(), stats.clone());
-        let spawned = std::thread::Builder::new().name("mandara-video".into()).spawn(move || {
-            if let Err(e) = run(opts, make, &tx, &recycle_rx, &s, &st) {
-                let _ = tx.try_send(PlayerEvent::Error(e));
-            }
-        });
+        let spawned = std::thread::Builder::new()
+            .name("mandara-video".into())
+            .spawn(move || {
+                if let Err(e) = run(opts, make, &tx, &recycle_rx, &s, &st) {
+                    let _ = tx.try_send(PlayerEvent::Error(e));
+                }
+            });
         if let Err(e) = spawned {
             tracing::error!("video thread: {e}");
         }
-        Player { rx, recycle, stop, stats, path }
+        Player {
+            rx,
+            recycle,
+            stop,
+            stats,
+            path,
+        }
     }
 }
 
@@ -159,14 +172,22 @@ fn send<T>(tx: &SyncSender<T>, stop: &AtomicBool, ev: T) -> bool {
 
 /// Whether frames of `w × h` should be converted at half resolution.
 pub fn use_half(w: u32, h: u32, target: (u32, u32), lite: bool) -> bool {
-    let big = target.0 > 0 && target.1 > 0 && w / 2 >= target.0 * 9 / 10 && h / 2 >= target.1 * 9 / 10;
+    let big =
+        target.0 > 0 && target.1 > 0 && w / 2 >= target.0 * 9 / 10 && h / 2 >= target.1 * 9 / 10;
     big || (lite && w > 1920)
 }
 
 /// Decode thread → its consumer.
-#[expect(clippy::large_enum_variant, reason = "one per frame; boxing would add an allocation per frame (speed over memory)")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "one per frame; boxing would add an allocation per frame (speed over memory)"
+)]
 enum Decoded {
-    Picture { pic: Picture, pts: Duration, busy: Duration },
+    Picture {
+        pic: Picture,
+        pts: Duration,
+        busy: Duration,
+    },
     End,
 }
 
@@ -174,7 +195,14 @@ enum Decoded {
 /// a decode thread (demux + rav1d, which runs its own worker pool) feeds
 /// pictures through a 2-slot channel to this thread, which converts them
 /// to BGRA frames for the UI queue.
-fn run<T>(opts: PlayerOptions, mut make: MakeFrame<T>, tx: &SyncSender<PlayerEvent<T>>, recycle: &Receiver<T>, stop: &AtomicBool, stats: &PlayerStats) -> Result<(), String> {
+fn run<T>(
+    opts: PlayerOptions,
+    mut make: MakeFrame<T>,
+    tx: &SyncSender<PlayerEvent<T>>,
+    recycle: &Receiver<T>,
+    stop: &AtomicBool,
+    stats: &PlayerStats,
+) -> Result<(), String> {
     let name = opts.path.display().to_string();
     let demux = Demuxer::open(&opts.path).map_err(|e| format!("{name}: {e}"))?;
     // A converted copy played now is the last to be pruned.
@@ -185,9 +213,17 @@ fn run<T>(opts: PlayerOptions, mut make: MakeFrame<T>, tx: &SyncSender<PlayerEve
     }
     let (ptx, prx) = sync_channel::<Decoded>(PICTURE_QUEUE);
     std::thread::scope(|scope| {
-        let settings = DecoderSettings { threads: decoder_threads(), lite: opts.lite, ..DecoderSettings::default() };
+        let settings = DecoderSettings {
+            threads: decoder_threads(),
+            lite: opts.lite,
+            ..DecoderSettings::default()
+        };
         let (play_for, name_ref) = (opts.play_for, &name);
-        let decoder = scope.spawn(move || decode_loop(demux, info, settings, play_for, name_ref, stop, |d| send(&ptx, stop, d)));
+        let decoder = scope.spawn(move || {
+            decode_loop(demux, info, settings, play_for, name_ref, stop, |d| {
+                send(&ptx, stop, d)
+            })
+        });
         let mut half: Option<bool> = None;
         let mut ok = true;
         while let Ok(msg) = prx.recv() {
@@ -196,13 +232,35 @@ fn run<T>(opts: PlayerOptions, mut make: MakeFrame<T>, tx: &SyncSender<PlayerEve
                     // Free what the UI finished with before allocating anew.
                     recycle.try_iter().for_each(drop);
                     let t = Instant::now();
-                    let h = *half.get_or_insert_with(|| use_half(pic.width() as u32, pic.height() as u32, opts.target, opts.lite));
-                    let Some((bgra, w, hgt)) = pic.to_bgra(h) else { continue };
+                    let h = *half.get_or_insert_with(|| {
+                        use_half(
+                            pic.width() as u32,
+                            pic.height() as u32,
+                            opts.target,
+                            opts.lite,
+                        )
+                    });
+                    let Some((bgra, w, hgt)) = pic.to_bgra(h) else {
+                        continue;
+                    };
                     drop(pic);
-                    let Some(image) = make(bgra, w as u32, hgt as u32) else { continue };
+                    let Some(image) = make(bgra, w as u32, hgt as u32) else {
+                        continue;
+                    };
                     stats.frames.fetch_add(1, Ordering::Relaxed);
-                    stats.busy_us.fetch_add((busy + t.elapsed()).as_micros() as u64, Ordering::Relaxed);
-                    if !send(tx, stop, PlayerEvent::Frame(VideoFrame { pts, image, width: w as u32, height: hgt as u32 })) {
+                    stats
+                        .busy_us
+                        .fetch_add((busy + t.elapsed()).as_micros() as u64, Ordering::Relaxed);
+                    if !send(
+                        tx,
+                        stop,
+                        PlayerEvent::Frame(VideoFrame {
+                            pts,
+                            image,
+                            width: w as u32,
+                            height: hgt as u32,
+                        }),
+                    ) {
                         ok = false;
                         break;
                     }
@@ -218,7 +276,9 @@ fn run<T>(opts: PlayerOptions, mut make: MakeFrame<T>, tx: &SyncSender<PlayerEve
         }
         drop(prx);
         // An error from the decoder ends the loop above (channel closed).
-        decoder.join().map_err(|_| format!("{name}: decoder thread crashed"))?
+        decoder
+            .join()
+            .map_err(|_| format!("{name}: decoder thread crashed"))?
     })
 }
 
@@ -246,13 +306,22 @@ fn decode_loop(
     // Frames in the current pass (to estimate the frame step when the
     // container has no nominal rate).
     let mut pass_frames = 0u32;
-    let mut forward = |pics: Vec<Picture>, busy: Duration, offset: Duration, first: &mut Option<Duration>, last: &mut Duration| -> bool {
+    let mut forward = |pics: Vec<Picture>,
+                       busy: Duration,
+                       offset: Duration,
+                       first: &mut Option<Duration>,
+                       last: &mut Duration|
+     -> bool {
         let n = pics.len().max(1) as u32;
         for pic in pics {
             let raw = pic.pts();
             let base = *first.get_or_insert(raw);
             *last = (*last).max(raw.saturating_sub(base));
-            if !emit(Decoded::Picture { pts: raw.saturating_sub(base) + offset, pic, busy: busy / n }) {
+            if !emit(Decoded::Picture {
+                pts: raw.saturating_sub(base) + offset,
+                pic,
+                busy: busy / n,
+            }) {
                 return false;
             }
         }
@@ -285,7 +354,13 @@ fn decode_loop(
         if first.is_none() {
             return Err(format!("{name}: no decodable frames"));
         }
-        let step = nominal.unwrap_or_else(|| if pass_frames > 1 { last / (pass_frames - 1) } else { FALLBACK_FRAME_STEP });
+        let step = nominal.unwrap_or_else(|| {
+            if pass_frames > 1 {
+                last / (pass_frames - 1)
+            } else {
+                FALLBACK_FRAME_STEP
+            }
+        });
         let clip = last + step;
         pass_frames = 0;
         let again = match play_for {
@@ -308,7 +383,7 @@ fn decode_loop(
 /// one; each is one YUV picture (≈ 3 MiB at 1080p, 8-bit 4:2:0).
 pub const STREAM_QUEUE: usize = 2;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct StreamOptions {
     pub path: PathBuf,
     /// AV1 worker threads (frame and tile threads together).
@@ -320,6 +395,29 @@ pub struct StreamOptions {
     pub lite: bool,
     /// Pictures queued ahead of the consumer.
     pub queue: usize,
+    /// Decode with ffmpeg instead of the pure-Rust AV1 decoder.
+    pub ffmpeg: bool,
+    /// Ask ffmpeg for VA-API (ignored when `ffmpeg` is false).
+    pub vaapi: bool,
+    /// Asked on the decode thread before the clip opens. Returns the file
+    /// to play and the ffmpeg / VA-API flags. Wallpaper playback uses this
+    /// so probing the file cannot stall desktop painting.
+    pub choose: Option<std::sync::Arc<dyn Fn(&Path) -> (PathBuf, bool, bool) + Send + Sync>>,
+}
+
+impl std::fmt::Debug for StreamOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamOptions")
+            .field("path", &self.path)
+            .field("threads", &self.threads)
+            .field("frame_delay", &self.frame_delay)
+            .field("lite", &self.lite)
+            .field("queue", &self.queue)
+            .field("ffmpeg", &self.ffmpeg)
+            .field("vaapi", &self.vaapi)
+            .field("choose", &self.choose.is_some())
+            .finish()
+    }
 }
 
 /// One decoded picture with its looping presentation time.
@@ -336,6 +434,73 @@ pub enum StreamEvent {
     Error(String),
 }
 
+fn ffmpeg_loop(
+    path: &std::path::Path,
+    vaapi: bool,
+    name: &str,
+    tx: &SyncSender<StreamEvent>,
+    stop: &AtomicBool,
+    hungry: &AtomicBool,
+    notify: &impl Fn(),
+    decoder: &std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+) -> Result<(), String> {
+    let try_vaapi = vaapi && crate::hw::vaapi().any();
+    let (mut decode, info) = match crate::ffmpeg::Decode::spawn_watched(path, try_vaapi, decoder.clone()) {
+        Ok(v) => v,
+        Err(_) if try_vaapi => crate::ffmpeg::Decode::spawn_watched(path, false, decoder.clone())?,
+        Err(e) => return Err(format!("{name}: {e}")),
+    };
+    if !send(tx, stop, StreamEvent::Info(info)) {
+        return Ok(());
+    }
+    loop {
+        match decode.next_picture(stop)? {
+            Some(pic) => {
+                let pts = pic.pts();
+                let ok = send(
+                    tx,
+                    stop,
+                    StreamEvent::Frame(StreamFrame {
+                        pts,
+                        picture: Arc::new(pic),
+                    }),
+                );
+                if ok && hungry.swap(false, Ordering::SeqCst) {
+                    notify();
+                }
+                if !ok {
+                    return Ok(());
+                }
+            }
+            None if stop.load(Ordering::Relaxed) => return Ok(()),
+            None => return decode.finish(),
+        }
+    }
+}
+
+/// VA-API first when asked, then software ffmpeg. A GPU that starts and
+/// then fails must not freeze the wallpaper on its poster.
+fn ffmpeg_with_fallback(
+    path: &std::path::Path,
+    vaapi: bool,
+    name: &str,
+    tx: &SyncSender<StreamEvent>,
+    stop: &AtomicBool,
+    hungry: &AtomicBool,
+    notify: &impl Fn(),
+    decoder: &std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+) -> Result<(), String> {
+    match ffmpeg_loop(path, vaapi, name, tx, stop, hungry, notify, decoder) {
+        Ok(()) => Ok(()),
+        Err(hw) if vaapi && !stop.load(Ordering::Relaxed) => {
+            tracing::warn!("{name}: VA-API decode failed ({hw}); trying software ffmpeg");
+            ffmpeg_loop(path, false, name, tx, stop, hungry, notify, decoder)
+                .map_err(|sw| format!("{hw}; {sw}"))
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// A clip decoded on its own thread, looping forever, into shared YUV
 /// pictures. Reading nothing parks the decoder (blocked on the full queue:
 /// no CPU, no wake-ups); dropping the stream ends the thread.
@@ -345,6 +510,12 @@ pub struct FrameStream {
     /// The consumer found the queue empty and wants `notify` called once
     /// the next picture is queued.
     hungry: Arc<AtomicBool>,
+    /// ffmpeg child of the decode thread, killed on drop if a read is blocked.
+    decoder: Arc<std::sync::Mutex<Option<u32>>>,
+    /// File the decode thread opened. Starts as the requested path and
+    /// becomes the chosen copy once [`StreamOptions::choose`] returns.
+    played: Arc<Mutex<PathBuf>>,
+    /// The path the consumer asked to play. The opened file is [`Self::played`].
     pub path: PathBuf,
 }
 
@@ -356,40 +527,117 @@ impl FrameStream {
         let stop = Arc::new(AtomicBool::new(false));
         let hungry = Arc::new(AtomicBool::new(false));
         let path = opts.path.clone();
+        let played = Arc::new(Mutex::new(path.clone()));
+        let opened = played.clone();
         let (s, h) = (stop.clone(), hungry.clone());
-        let spawned = std::thread::Builder::new().name("mandara-wp-video".into()).spawn(move || {
-            let name = opts.path.display().to_string();
-            let result = (|| {
-                let demux = Demuxer::open(&opts.path).map_err(|e| format!("{name}: {e}"))?;
-                // A converted copy played now is the last to be pruned.
-                crate::convert::touch(&opts.path);
-                let info = demux.info();
-                if !send(&tx, &s, StreamEvent::Info(info.clone())) {
-                    return Ok(());
-                }
-                let settings = DecoderSettings { threads: opts.threads.max(1), lite: opts.lite, frame_delay: opts.frame_delay };
-                decode_loop(demux, info, settings, None, &name, &s, |d| match d {
-                    Decoded::Picture { pic, pts, .. } => {
-                        let ok = send(&tx, &s, StreamEvent::Frame(StreamFrame { pts, picture: Arc::new(pic) }));
-                        if ok && h.swap(false, Ordering::SeqCst) {
-                            notify();
-                        }
-                        ok
+        let decoder = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let watched = decoder.clone();
+        let spawned = std::thread::Builder::new()
+            .name("mandara-wp-video".into())
+            .spawn(move || {
+                let result = (|| {
+                    let (play, ffmpeg, vaapi) = match opts.choose.as_ref() {
+                        Some(choose) => choose(&opts.path),
+                        None => (opts.path.clone(), opts.ffmpeg, opts.vaapi),
+                    };
+                    if let Ok(mut held) = opened.lock() {
+                        *held = play.clone();
                     }
-                    Decoded::End => true,
-                })
-            })();
-            if let Err(e) = result {
-                let _ = tx.try_send(StreamEvent::Error(e));
-                if h.swap(false, Ordering::SeqCst) {
-                    notify();
+                    crate::convert::touch(&play);
+                    let name = play.display().to_string();
+                    if let Ok(demux) = Demuxer::open_native(&play)
+                        && !ffmpeg
+                    {
+                        let info = demux.info();
+                        if !send(&tx, &s, StreamEvent::Info(info.clone())) {
+                            return Ok(());
+                        }
+                        let settings = DecoderSettings {
+                            threads: opts.threads.max(1),
+                            lite: opts.lite,
+                            frame_delay: opts.frame_delay,
+                        };
+                        return decode_loop(demux, info, settings, None, &name, &s, |d| match d {
+                            Decoded::Picture { pic, pts, .. } => {
+                                let ok = send(
+                                    &tx,
+                                    &s,
+                                    StreamEvent::Frame(StreamFrame {
+                                        pts,
+                                        picture: Arc::new(pic),
+                                    }),
+                                );
+                                if ok && h.swap(false, Ordering::SeqCst) {
+                                    notify();
+                                }
+                                ok
+                            }
+                            Decoded::End => true,
+                        });
+                    }
+                    match ffmpeg_with_fallback(&play, vaapi, &name, &tx, &s, &h, &notify, &watched) {
+                        Ok(()) => Ok(()),
+                        Err(ffmpeg) => {
+                            // VA-API or ffmpeg failed: AV1 still plays in pure Rust.
+                            if let Ok(demux) = Demuxer::open_native(&play) {
+                                let info = demux.info();
+                                if !send(&tx, &s, StreamEvent::Info(info.clone())) {
+                                    return Ok(());
+                                }
+                                let settings = DecoderSettings {
+                                    threads: opts.threads.max(1),
+                                    lite: opts.lite,
+                                    frame_delay: opts.frame_delay,
+                                };
+                                decode_loop(demux, info, settings, None, &name, &s, |d| match d {
+                                    Decoded::Picture { pic, pts, .. } => {
+                                        let ok = send(
+                                            &tx,
+                                            &s,
+                                            StreamEvent::Frame(StreamFrame {
+                                                pts,
+                                                picture: Arc::new(pic),
+                                            }),
+                                        );
+                                        if ok && h.swap(false, Ordering::SeqCst) {
+                                            notify();
+                                        }
+                                        ok
+                                    }
+                                    Decoded::End => true,
+                                })
+                            } else {
+                                Err(ffmpeg)
+                            }
+                        }
+                    }
+                })();
+                if let Err(e) = result {
+                    let _ = tx.try_send(StreamEvent::Error(e));
+                    if h.swap(false, Ordering::SeqCst) {
+                        notify();
+                    }
                 }
-            }
-        });
+            });
         if let Err(e) = spawned {
             tracing::error!("wallpaper video thread: {e}");
         }
-        FrameStream { rx, stop, hungry, path }
+        FrameStream {
+            rx,
+            stop,
+            hungry,
+            decoder,
+            played,
+            path,
+        }
+    }
+
+    /// The file the decode thread opened, once [`StreamOptions::choose`] has run.
+    pub fn played(&self) -> PathBuf {
+        match self.played.lock() {
+            Ok(held) => held.clone(),
+            Err(poison) => poison.into_inner().clone(),
+        }
     }
 
     pub fn try_recv(&self) -> Option<StreamEvent> {
@@ -412,8 +660,18 @@ impl FrameStream {
 impl Drop for FrameStream {
     fn drop(&mut self) {
         // A decoder blocked on the full queue wakes when the receiver is
-        // dropped with the stream; one mid-decode sees the flag.
+        // dropped with the stream; one mid-decode sees the flag. An ffmpeg
+        // read does not: kill that child so a covered desktop drops it.
         self.stop.store(true, Ordering::SeqCst);
+        if let Ok(held) = self.decoder.lock()
+            && let Some(pid) = *held
+        {
+            // The lock stays held so the decode thread cannot reap this
+            // child, and free the PID, before the kill.
+            unsafe {
+                libc::kill(pid as i32, libc::SIGKILL);
+            }
+        }
     }
 }
 

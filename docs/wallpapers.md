@@ -103,12 +103,11 @@ is on, one timer sleeps until the next change.
   the next change and any pause), `next`, `previous`, `interval`, `order`,
   `source`, `folder`, `playlist`, `hours`, `transition` and `option`; see
   [the commands guide](commands.md).
-- **Video wallpapers**: AV1 clips (`.webm`, `.mkv`, `.ivf`) loop seamlessly
-  behind the clock and widgets, decoded in pure Rust once per clip for every
-  display showing it, and converted straight into the wallpaper's buffers.
-  They pause (no decoding, no timers) behind windows, while locked, with the
-  screens off and on battery; the picker marks them with a badge, and Match
-  colors themes the desktop from a frame of the clip.
+- **Video wallpapers**: clips loop seamlessly behind the clock and widgets.
+  Auto plays a codec this GPU can decode in hardware and converts only
+  when it must. They pause and drop the decoder behind windows, while
+  locked, with the screens off and on battery; the picker marks them with
+  a badge, and Match colors themes the desktop from a frame of the clip.
 - **Depth desktop clock**: a big Alexandria / Cairo clock, a Gregorian +
   Hijri date pill and a ring that moves with your music, drawn *behind* the
   wallpaper's subject. Mandara finds the subject itself, either with its

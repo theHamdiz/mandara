@@ -774,16 +774,25 @@ own per-display choices stay.
 Video frames and their surrounding fill color cover the entire display at
 fractional scales, including the last row and column of pixels.
 
-Any AV1 clip in WebM / MKV or IVF (`.webm`, `.mkv`, `.ivf`, 8- or 10-bit
-4:2:0, audio ignored) can be the wallpaper: pick it in the picker (video
-items carry a badge), set it with `mandara msg wallpaper set clip.webm`, or
-let `wallpaper random` and the slideshow choose it. It loops seamlessly
-behind the clock and the desktop widgets.
+A video clip can be the wallpaper: pick it in the picker (video items
+carry a badge), set it with `mandara msg wallpaper set clip.webm`, or let
+`wallpaper random` and the slideshow choose it. It loops seamlessly behind
+the clock and the desktop widgets. AV1 in WebM / MKV or IVF (`.webm`,
+`.mkv`, `.ivf`, 8- or 10-bit 4:2:0, audio ignored) plays in pure Rust;
+H.264 and VP9 play through `ffmpeg`, with VA-API when the GPU can.
 
-**Other videos are converted once.** Mandara decodes AV1 only (in pure
-Rust, nothing else linked). Choose an MP4, MOV or M4V, or a WebM / MKV in
-another codec (VP9, VP8, H.264, HEVC), and the shell converts it to an AV1
-WebM in the background with your system's `ffmpeg`:
+**Clips play as they are when they can.** Auto (`wallpaper.video.codec`)
+asks the GPU which codecs VA-API can decode. A clip whose codec the GPU
+already handles is not converted. When the GPU cannot decode AV1 (most
+cards older than about 2021, including Polaris), Auto converts to H.264 or
+VP9 so playback can stay on the GPU. A clip that can still play from its
+source stays in the slideshow and in Surprise me; showing it starts that
+copy. `decode` is `auto`, `hardware` (VA-API) or `software`. Studio →
+Wallpaper → Video has both choices.
+
+**Other videos are converted once** when they cannot play as they are.
+Choose an MP4, MOV or M4V, or a WebM / MKV in another codec, and the shell
+converts it in the background with your system's `ffmpeg`:
 
 - Your current wallpaper stays until the copy is ready. A notification says
   the conversion started and when it's done; the picker shows its progress,
@@ -796,16 +805,17 @@ WebM in the background with your system's `ffmpeg`:
   copy left damaged (a crash or a full disk) is removed and made again.
 - One conversion runs at a time, at low priority. Choosing another
   wallpaper cancels it and removes the partial file.
-- `ffmpeg` needs an AV1 encoder: SVT-AV1 (`libsvtav1`, preferred), libaom
-  (`libaom-av1`) or rav1e (`librav1e`). Most distributions' `ffmpeg`
-  packages include one. `mandara install` offers `ffmpeg` as an optional
-  package.
-- Without `ffmpeg`, or without an AV1 encoder, the clip is refused and the
+- `ffmpeg` needs the encoder for the codec Auto or Studio chose: SVT-AV1
+  (`libsvtav1`, preferred), libaom (`libaom-av1`) or rav1e (`librav1e`)
+  for AV1, `libx264` for H.264, and `libvpx-vp9` for VP9. Most
+  distributions' `ffmpeg` packages include them. `mandara install` offers
+  `ffmpeg` as an optional package.
+- Without `ffmpeg`, or without that encoder, the clip is refused and the
   notification (or `wallpaper set`'s error) says what to install. You can
-  also convert a clip yourself:
+  also convert a clip yourself to the codec you want to play:
 
   ```sh
-  ffmpeg -i clip.mp4 -vf "scale=-2:'min(1440,ih)'" -c:v libsvtav1 -crf 34 -an clip.webm
+  ffmpeg -i clip.mp4 -vf "scale=-2:'min(1440,ih)'" -c:v libx264 -crf 23 -an clip.mp4
   ```
 
 Until it is converted, a clip is listed in the picker (its thumbnail comes
@@ -814,7 +824,8 @@ wallpaper the desktop can't show at all (a missing or damaged file) is no
 longer a silent grey desktop: a notification says why, once per session.
 
 - **One decoder per clip.** Every display showing the same clip shares one
-  decode thread (pure-Rust rav1d); each display converts the decoded
+  decode thread (VA-API through ffmpeg when the GPU can, otherwise
+  pure-Rust rav1d for AV1); each display converts the decoded
   picture straight into its own wallpaper buffer at the clip's resolution,
   and the compositor scales it with the fill mode (Tile shows a clip once,
   centred).
@@ -827,8 +838,8 @@ longer a silent grey desktop: a notification says why, once per session.
 - **Paused, it costs nothing.** No decoding and no timers while the session
   is locked, the screens are off, windows cover the desktop
   (`pause_when`), on battery (`pause_on_battery`) or when the compositor
-  stops drawing the desktop. The frame on screen stays; after a minute the
-  decoder is let go and its memory with it. A still wallpaper never starts
+  stops drawing the desktop. The frame on screen stays, and the decoder is let go at once so a paused
+  clip costs a still's CPU and memory. A still wallpaper never starts
   any of this.
 
 | Key (`[wallpaper.video]`) | Default | |
@@ -837,6 +848,8 @@ longer a silent grey desktop: a notification says why, once per session.
 | `pause_on_battery` | `true` | Keep the current frame while unplugged |
 | `max_fps` | `30` | Highest frame rate drawn (1–60); frames above it are skipped, but every frame is still decoded |
 | `still_frame` | `false` | Show the first frame only: the cost of a still image |
+| `codec` | `auto` | `auto` (follow the GPU), `av1`, `vp9`, `h264` |
+| `decode` | `auto` | `auto`, `hardware` (VA-API), `software` |
 
 Decoding is the cost of a playing video wallpaper, and it depends mostly on
 the clip's detail and bitrate. Measured with a release build in the demo
@@ -851,7 +864,7 @@ in CPU of one core for the whole shell process:
 
 Paused, the shell is back at its idle cost (0.2 % in the same sandbox). A
 playing clip also holds the decoder's pictures: plan for about 60–140 MiB
-more resident memory at 1080p–1440p, released a minute after playback
+more resident memory at 1080p–1440p, released as soon as playback
 stops. Smooth, slow loops at 1080p (what Mandara's wallpaper generator
 makes) are the efficient choice; check a clip with
 `cargo run --release -p mandara-media --example decode_bench -- clip.webm`.
@@ -1107,6 +1120,7 @@ With `bar.item_capsules` on, every bar item sits on a shape of its own:
 ```toml
 [bar]
 item_capsules = true
+item_capsule = ["clock"]   # a capsule under just these items
 item_shape = "tile"      # capsule | tile (Material corners) | squircle | connected (a group whose items touch)
 icon_shape = "circle"    # match (the item shape) | circle | cookie | clover | flower | burst | squircle
 icon_fill = "accent"     # match (capsule_fill) | accent | tertiary: solid tones icon items are drawn in
@@ -1316,6 +1330,11 @@ left|right [on|off|toggle]`, `side-bars status`.
 ## Main menu
 
 Right-clicking empty bar space opens the main menu (`bar.right_click`).
+`desktop-menu` opens the desktop's menu; `menu` opens the shortcuts menu
+(`[bar_menu]`), which Studio → Bars can reorder, switch off, add a saved
+profile to, or extend with a program. `[bar] item_capsule` lists plugin
+ids that wear a capsule of their own. `[[edges.menus]]` adds a hover
+menu or the sidebar on a screen edge (`open = "menu"` or `"sidebar"`).
 A split bar (glass pills, the island, the micro pill, the notch, and the
 *Segmented* and *Tile dock* styles built from them) has gaps between its
 pieces, and those are the desktop: a right-click there opens the desktop's
@@ -1337,7 +1356,7 @@ the main menu's **Apps & tools** page gains a **Desktop menu** tile that
 opens it where you clicked. Studio shows the setting (Bars → Bar →
 Behaviour → *Main menu in the bar's gaps*) locked for a full-width bar or
 a side bar (no gaps), while clicks pass through empty bar space, and while
-empty bar space opens the desktop's menu itself.
+empty bar space opens the desktop's menu or the shortcuts menu.
 
 `menu_rail_height = "stretch"` (Bars → Drop-down panels → Main menu →
 *Rail height*) makes the main menu's rail as tall as the panel beside it,

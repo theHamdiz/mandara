@@ -119,6 +119,8 @@ pub const NO_GAPS: &str =
     tk("Only split bars have gaps: glass pills, island, micro pill and notch");
 /// `bar.right_click_gaps` while empty bar space opens the desktop's menu.
 pub const GAPS_DESKTOP_MENU: &str = tk("Right-clicking empty bar space opens the desktop's menu");
+/// `bar.right_click_gaps` while empty bar space opens the shortcuts menu.
+pub const GAPS_SHORTCUTS_MENU: &str = tk("Right-clicking empty bar space opens the shortcuts menu");
 const FRAME_FIRST_OFF: &str = tk("The screen frame already joins the bar to the edges");
 const CLICKS_PASS_THROUGH: &str = tk("Empty bar space clicks through to windows");
 const COMMAND_FIRST: &str = tk("Pick Command as the action first");
@@ -606,7 +608,9 @@ pub fn locked(path: &str, cfg: &ShellConfig) -> Option<&'static str> {
         && (!cfg.bar().layout.is_attached()
             || (cfg.bar().layout.is_full_width() && cfg.bar().floating_frame));
     // Group capsules only draw on attached styles; item capsules on all.
-    let capsules = cfg.bar().item_capsules || (cfg.bar().capsules && attached);
+    let capsules = cfg.bar().item_capsules
+        || !cfg.bar().item_capsule.is_empty()
+        || (cfg.bar().capsules && attached);
     let floats_over = !vertical
         && matches!(
             cfg.bar().auto_hide.mode,
@@ -630,6 +634,9 @@ pub fn locked(path: &str, cfg: &ShellConfig) -> Option<&'static str> {
         "/bar/right_click_gaps" if cfg.bar().right_click == BarRightClick::DesktopMenu => {
             Some(GAPS_DESKTOP_MENU)
         }
+        "/bar/right_click_gaps" if cfg.bar().right_click == BarRightClick::Menu => {
+            Some(GAPS_SHORTCUTS_MENU)
+        }
         "/bar/middle_click/command" if cfg.bar().middle_click.action != CornerAction::Command => {
             Some(COMMAND_FIRST)
         }
@@ -649,7 +656,9 @@ pub fn locked(path: &str, cfg: &ShellConfig) -> Option<&'static str> {
         "/bar/frame_thickness" if !cfg.bar().screen_frame => Some(FRAME_FIRST),
         "/bar/auto_hide/mode" if vertical => Some(SIDE_BAR_STAYS),
         "/bar/floating_frame" if cfg.bar().screen_frame => Some(FRAME_FIRST_OFF),
-        "/bar/item_shape" | "/bar/icon_shape" | "/bar/icon_fill" if !cfg.bar().item_capsules => {
+        "/bar/item_shape" | "/bar/icon_shape" | "/bar/icon_fill"
+            if !cfg.bar().item_capsules && cfg.bar().item_capsule.is_empty() =>
+        {
             Some(ITEM_CAPSULES_FIRST)
         }
         "/bar/item_inset" if compact => Some(COMPACT_INSET),
@@ -834,6 +843,14 @@ mod tests {
         cfg.side_bars.enabled = false;
         cfg.bar_mut().right_click = BarRightClick::DesktopMenu;
         assert_eq!(locked(PATH, &cfg), Some(GAPS_DESKTOP_MENU));
+        cfg.bar_mut().right_click = BarRightClick::Menu;
+        assert_eq!(locked(PATH, &cfg), Some(GAPS_SHORTCUTS_MENU));
+        cfg.bar_mut().right_click_gaps = true;
+        assert!(
+            !cfg.bar_gaps_open_menu(),
+            "gaps only route while empty space opens the main menu"
+        );
+        cfg.bar_mut().right_click_gaps = false;
         cfg.bar_mut().right_click = BarRightClick::MainMenu;
         cfg.bar_mut().click_through = true;
         assert_eq!(locked(PATH, &cfg), Some(CLICKS_PASS_THROUGH));
