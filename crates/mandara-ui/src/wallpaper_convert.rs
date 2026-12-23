@@ -191,6 +191,13 @@ struct Job {
     cancel: Arc<AtomicBool>,
     /// Share done (`None`: the clip's length is unknown).
     progress: Option<f32>,
+    /// File identity and video settings this attempt started with.
+    identity: ShownClip,
+    video_codec: mandara_config::desktop::VideoCodec,
+    decode: mandara_config::desktop::VideoDecode,
+    /// Request that owns this conversion. A newer request for the same
+    /// clip replaces it when that request joins the job.
+    request_token: u64,
 }
 
 /// A conversion waiting for its codec probe, with the wallpaper that was
@@ -200,6 +207,7 @@ struct Pending {
     apply: bool,
     was: Option<PathBuf>,
     token: u64,
+    request_token: u64,
 }
 
 /// The conversion in progress and what was already reported.
@@ -278,9 +286,17 @@ impl Conversions {
         let start = match plan {
             Plan::Join => {
                 // Chosen again: it becomes the wallpaper when ready.
+                let token = self
+                    .wanted
+                    .as_ref()
+                    .filter(|(path, _)| apply && path == source)
+                    .map(|(_, token)| *token);
                 if let Some(job) = self.job.as_mut().filter(|_| apply) {
                     job.apply = true;
                     job.was = current;
+                    if let Some(token) = token {
+                        job.request_token = token;
+                    }
                 }
                 false
             }
@@ -748,11 +764,10 @@ fn conversion_failed(
 
 fn remember_failure(
     state: &mut Conversions,
-    path: &Path,
+    clip: ShownClip,
     codec: mandara_config::desktop::VideoCodec,
     decode: mandara_config::desktop::VideoDecode,
 ) {
-    let clip = shown_clip(path);
     state
         .failed
         .retain(|(failed, failed_codec, failed_decode)| {
@@ -843,6 +858,14 @@ fn start_soon(source: PathBuf, apply: bool, cx: &mut App) {
         if apply {
             pending.apply = true;
             pending.was = was;
+            let request = state
+                .wanted
+                .as_ref()
+                .filter(|(path, _)| path == &source)
+                .map(|(_, request)| *request);
+            if let (Some(pending), Some(request)) = (state.pending.as_mut(), request) {
+                pending.request_token = request;
+            }
         }
         return;
     }
@@ -859,11 +882,18 @@ fn start_soon(source: PathBuf, apply: bool, cx: &mut App) {
     }
     state.pending_token = state.pending_token.saturating_add(1);
     let token = state.pending_token;
+    let request_token = state
+        .wanted
+        .as_ref()
+        .filter(|(path, _)| apply && path == &source)
+        .map(|(_, request)| *request)
+        .unwrap_or(0);
     state.pending = Some(Pending {
         source: source.clone(),
         apply,
         was,
         token,
+        request_token,
     });
     state.resolving = state.resolving.saturating_add(1);
     let probe = source.clone();
@@ -882,7 +912,15 @@ fn start_soon(source: PathBuf, apply: bool, cx: &mut App) {
                 }
                 return;
             };
-            start(source, pending.apply, pending.was, codec, video, cx);
+            start(
+                source,
+                pending.apply,
+                pending.was,
+                pending.request_token,
+                codec,
+                video,
+                cx,
+            );
             if cx.default_global::<Conversions>().resolving == 0 {
                 next_waiting(cx);
             }
@@ -895,6 +933,7 @@ fn start(
     source: PathBuf,
     apply: bool,
     was: Option<PathBuf>,
+    request_token: u64,
     want: mandara_media::hw::Codec,
     probed: mandara_config::desktop::WallpaperVideo,
     cx: &mut App,
@@ -945,6 +984,10 @@ fn start(
         generation,
         cancel: cancel.clone(),
         progress: None,
+        identity: shown_clip(&source),
+        video_codec: video_now.codec,
+        decode: video_now.decode,
+        request_token,
     });
     let (tx, rx) = async_channel::bounded::<Msg>(CHANNEL);
     let worker = source.clone();
@@ -1090,20 +1133,17 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
                 }
                 Err(ConvertError::Cancelled) => {}
                 Err(e) => {
-                    let video = crate::state::config(cx)
-                        .read(cx)
-                        .get()
-                        .wallpaper
-                        .video
-                        .clone();
                     let state = cx.global_mut::<Conversions>();
                     state.tell(&source);
-                    remember_failure(state, &source, video.codec, video.decode);
+                    remember_failure(
+                        state,
+                        job.identity.clone(),
+                        job.video_codec,
+                        job.decode,
+                    );
                     let retry = job.apply
-                        && state
-                            .wanted
-                            .as_ref()
-                            .is_some_and(|(path, _)| path == &source);
+                        && state.wanted.as_ref()
+                            == Some(&(source.clone(), job.request_token));
                     if retry {
                         state.wanted = None;
                         reconsider_deferred(cx);
@@ -1254,6 +1294,10 @@ mod tests {
             generation: 0,
             cancel: Arc::default(),
             progress: None,
+            identity: shown_clip(source),
+            video_codec: mandara_config::desktop::VideoCodec::Auto,
+            decode: mandara_config::desktop::VideoDecode::Auto,
+            request_token: 0,
         };
         let used = [b.to_path_buf()];
         let mut state = Conversions {
@@ -1387,13 +1431,13 @@ mod tests {
     fn a_failed_clip_is_not_retried_by_another_success() {
         let mut state = Conversions::default();
         let clip = Path::new("/w/failed.mp4");
+        let shown = shown_clip(clip);
         remember_failure(
             &mut state,
-            clip,
+            shown.clone(),
             mandara_config::desktop::VideoCodec::Auto,
             mandara_config::desktop::VideoDecode::Auto,
         );
-        let shown = shown_clip(clip);
         assert!(state.failed.iter().any(|(failed, codec, decode)| {
             failed == &shown
                 && *codec == mandara_config::desktop::VideoCodec::Auto

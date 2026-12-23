@@ -630,12 +630,22 @@ impl Videos {
             let pts: Vec<Duration> = clip.queue.iter().map(|f| f.pts).collect();
             match plan(&clip.clock, &pts, min_step(fps_cap), now) {
                 Plan::Starved => {
-                    // Woken by the decoder once a picture is queued.
-                    if let Some(StreamEvent::Frame(f)) =
-                        clip.stream.as_ref().and_then(|s| s.wake_on_next())
-                    {
-                        clip.queue.push_back(f);
-                        clip.wake = Some(now);
+                    // Woken by the decoder once a picture is queued. An
+                    // error read here must fall back the same way `pull` does.
+                    match clip.stream.as_ref().and_then(|s| s.wake_on_next()) {
+                        Some(StreamEvent::Frame(f)) => {
+                            clip.queue.push_back(f);
+                            clip.wake = Some(now);
+                        }
+                        Some(StreamEvent::Error(e)) => {
+                            if !note_stream_error(clip, path, e)
+                                && clip.copy_failed
+                                && clip.failed.is_none()
+                            {
+                                clip.wake = Some(now);
+                            }
+                        }
+                        Some(StreamEvent::Info(_)) | None => {}
                     }
                 }
                 Plan::Wait(at) => clip.wake = Some(at),
@@ -682,13 +692,32 @@ impl Videos {
     }
 }
 
+/// Records a decode failure. `false` when the clip should be shown again:
+/// a converted copy that will not decode retries the source at once.
+fn note_stream_error(clip: &mut Clip, source: &Path, error: String) -> bool {
+    tracing::warn!("video wallpaper: {error}");
+    let played = clip
+        .stream
+        .as_ref()
+        .map(|stream| stream.played())
+        .unwrap_or_else(|| source.to_path_buf());
+    if !clip.copy_failed && played != *source {
+        clip.copy_failed = true;
+        clip.release();
+        return false;
+    }
+    clip.failed = Some(Instant::now());
+    clip.failures += 1;
+    clip.release();
+    true
+}
+
 /// Moves decoded pictures into the clip's lookahead; `false` when the
 /// stream failed (the poster stays).
 fn pull(clip: &mut Clip, source: &Path) -> bool {
     let Some(stream) = clip.stream.as_ref() else {
         return false;
     };
-    let played = stream.played();
     while clip.queue.len() < LOOKAHEAD {
         match stream.try_recv() {
             Some(StreamEvent::Frame(f)) => {
@@ -697,17 +726,7 @@ fn pull(clip: &mut Clip, source: &Path) -> bool {
             }
             Some(StreamEvent::Info(_)) => {}
             Some(StreamEvent::Error(e)) => {
-                tracing::warn!("video wallpaper: {e}");
-                // A converted copy that will not decode must not hide a
-                // source that still plays. Retry the source at once.
-                if !clip.copy_failed && played != *source {
-                    clip.copy_failed = true;
-                    clip.release();
-                    return false;
-                }
-                clip.failed = Some(Instant::now());
-                clip.failures += 1;
-                clip.release();
+                note_stream_error(clip, source, e);
                 return false;
             }
             None => break,
