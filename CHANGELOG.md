@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.62.3 — 2026-12-23
+
 Updating Mandara Login works on system images with a read-only `/usr`.
 
 ### Fixed
