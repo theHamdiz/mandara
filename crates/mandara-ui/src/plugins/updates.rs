@@ -2409,10 +2409,10 @@ fn start_run_all_uncached(cx: &mut App) -> Result<Output, String> {
         cx.spawn(async move |cx| {
             let packages = match cx
                 .background_executor()
-                .spawn(async { updates::cargo_outdated() })
+                .spawn(async { cargo_follow_up() })
                 .await
             {
-                Ok(found) => found.iter().map(CargoTarget::from_package).collect(),
+                Ok(found) => found,
                 Err(e) => {
                     system::cancel_reservation();
                     let _ = tx.send_blocking(Err(e));
@@ -2518,10 +2518,10 @@ fn start_apply_inner(what: &str, follow_cargo: bool, cx: &mut App) -> Result<Out
         cx.spawn(async move |cx| {
             let packages = match cx
                 .background_executor()
-                .spawn(async { updates::cargo_outdated() })
+                .spawn(async { cargo_follow_up() })
                 .await
             {
-                Ok(found) => found.iter().map(CargoTarget::from_package).collect(),
+                Ok(found) => found,
                 Err(e) => {
                     tracing::warn!("updates: cargo lookup: {e}");
                     system::cancel_reservation();
@@ -2573,6 +2573,14 @@ fn cached_cargo_packages() -> Option<Vec<CargoTarget>> {
                 .find(|src| src.kind == SourceKind::Cargo)
                 .map(|src| src.packages.iter().map(CargoTarget::from_package).collect())
         })
+}
+
+/// Outdated Cargo crates for Update all. No install list means no Cargo
+/// work, so a missing `~/.cargo/.crates2.json` does not stop the system
+/// or Flatpak job. A list that exists but cannot be checked is still an error.
+fn cargo_follow_up() -> Result<Vec<CargoTarget>, String> {
+    updates::cargo_outdated_for_all()
+        .map(|found| found.iter().map(CargoTarget::from_package).collect())
 }
 
 fn queue_cargo_follow_up(packages: Vec<CargoTarget>) {

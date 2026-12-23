@@ -126,15 +126,12 @@ fn score(hw: &Vaapi) -> u8 {
 /// Codecs named in a vainfo (or similar) listing.
 pub fn parse_listing(text: &str, device: Option<PathBuf>) -> Vaapi {
     let has = |codec: Codec| codec.vainfo_needles().iter().any(|n| text.contains(n));
-    let vaapi_present =
-        text.contains("VA-API") || text.contains("vaapi") || text.contains("VAProfile");
     Vaapi {
         device,
         av1: has(Codec::Av1),
         vp9: has(Codec::Vp9),
-        // ffmpeg `-hwaccels` only says vaapi exists; H.264 is the safe
-        // assumption on any GPU that exposes VA-API at all.
-        h264: has(Codec::H264) || (vaapi_present && !text.contains("VAProfile")),
+        // A VA-API banner without a profile list does not prove H.264.
+        h264: has(Codec::H264),
     }
 }
 
@@ -304,9 +301,9 @@ VAProfileHEVCMain               : VAEntrypointVLD
     }
 
     #[test]
-    fn ffmpeg_hwaccels_assumes_h264_only() {
+    fn a_banner_without_profiles_claims_no_codec() {
         let hw = parse_listing("Hardware acceleration methods:\nvaapi\n", None);
-        assert!(hw.h264 && !hw.av1);
+        assert!(!hw.h264 && !hw.av1 && !hw.vp9);
     }
 
     #[test]

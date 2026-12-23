@@ -91,6 +91,22 @@ fn setting_a_video_says_what_it_needs() {
         !in_rotation_with(&mp4, &video),
         "a clip that cannot play at all stays out of the slideshow"
     );
+    if let Some(root) = mandara_media::convert::cache_root() {
+        let copy = mandara_media::convert::converted_as(&mp4, &root, mandara_media::hw::Codec::Av1)
+            .unwrap();
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::copy(&av1, &copy).unwrap();
+        assert!(
+            in_rotation_with(&mp4, &other),
+            "a clip whose cached copy still plays stays in the slideshow"
+        );
+        assert_eq!(
+            mandara_ui::wallpaper_convert::playback_file(&mp4, &other),
+            copy,
+            "playback opens the cached copy when the source cannot play"
+        );
+        let _ = std::fs::remove_file(&copy);
+    }
     assert_eq!(verdict_with(&mp4, have), Verdict::Convert);
     // Without ffmpeg (or an AV1 encoder) it is refused, saying how to fix it.
     for missing in [ConvertError::NoFfmpeg, ConvertError::NoEncoder] {

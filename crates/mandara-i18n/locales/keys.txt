@@ -704,6 +704,7 @@ Another compositor shortcut already uses this key. Edit that shortcut or choose 
 Another notification daemon (e.g. mako) is running. Mandara takes over app notifications as soon as it exits.
 Another program is using the package manager. Wait for it to finish (or close it), then try again.
 Another translation in your language, by its identifier (`mandara msg quran editions` lists them); empty uses the default. Arabic shows no translation
+Another wallpaper was chosen first
 Answer a notification that offers an inline reply
 Answered in {ms} ms
 Answers the motion preset commands

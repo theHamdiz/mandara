@@ -1022,6 +1022,21 @@ struct CargoCheck {
 /// A partial check is an error: an update started from it would report
 /// "up to date" for crates that were never checked.
 pub fn cargo_outdated() -> Result<Vec<Package>, String> {
+    cargo_outdated_from(crates2_path().as_deref(), true)
+}
+
+/// Cargo work for Update all. No install list means there is nothing to
+/// update, so a machine that never ran `cargo install` can still update
+/// the system and Flatpak. A list that exists and cannot be checked is
+/// still an error.
+pub fn cargo_outdated_for_all() -> Result<Vec<Package>, String> {
+    cargo_outdated_from(crates2_path().as_deref(), false)
+}
+
+fn cargo_outdated_from(path: Option<&Path>, required: bool) -> Result<Vec<Package>, String> {
+    if !required && path.is_none_or(|path| !path.is_file()) {
+        return Ok(Vec::new());
+    }
     let check = cargo_check()?;
     if check.partial {
         return Err(t("crates.io could not be reached").to_string());
@@ -1034,7 +1049,12 @@ fn cargo_check() -> Result<CargoCheck, String> {
     let Some(path) = crates2_path() else {
         return Err(t("No cargo home found (set CARGO_HOME)").to_string());
     };
-    let text = std::fs::read_to_string(&path).map_err(|e| {
+    cargo_check_path(&path)
+}
+
+fn cargo_check_path(path: &Path) -> Result<CargoCheck, String> {
+    crate::offline::check()?;
+    let text = std::fs::read_to_string(path).map_err(|e| {
         tf(
             "Could not read the cargo install list: {error}",
             &[("error", &e)],
@@ -2215,6 +2235,20 @@ mod tests {
                 println!("  {} {} -> {}", p.name, p.old, p.new);
             }
         }
+    }
+
+    #[test]
+    fn update_all_treats_a_missing_cargo_list_as_no_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join(".crates2.json");
+        assert!(
+            cargo_outdated_from(Some(&missing), false)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(cargo_outdated_from(None, false).unwrap().is_empty());
+        std::fs::write(&missing, "not json").unwrap();
+        assert!(cargo_check_path(&missing).is_err());
     }
 
     #[test]

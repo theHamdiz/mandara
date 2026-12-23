@@ -104,6 +104,12 @@ pub fn shows_now_with(path: &Path, video: &mandara_config::desktop::WallpaperVid
     crate::wallpaper_playback::plays_now(path, video)
 }
 
+/// File playback opens for `path`: the converted copy when the source
+/// cannot play.
+pub fn playback_file(path: &Path, video: &mandara_config::desktop::WallpaperVideo) -> PathBuf {
+    crate::wallpaper_playback::playing_file(path, video)
+}
+
 /// Whether the slideshow and Surprise me may pick `path`. A clip that can
 /// still play from its source stays in the pool even when Auto wants a
 /// copy in another codec; [`ensure_shown`] converts it once it is shown.
@@ -112,6 +118,7 @@ pub fn in_rotation_with(path: &Path, video: &mandara_config::desktop::WallpaperV
     // reads is enough to keep it; showing it converts or refuses it.
     crate::wallpaper_playback::readable_now(path, video)
         || crate::wallpaper_playback::source_readable(path, video)
+        || crate::wallpaper_playback::cached_copy_plays(path)
 }
 
 /// What `path` needs before it can be the wallpaper (blocking: it reads
@@ -186,6 +193,15 @@ struct Job {
     progress: Option<f32>,
 }
 
+/// A conversion waiting for its codec probe, with the wallpaper that was
+/// current when it was asked for.
+struct Pending {
+    source: PathBuf,
+    apply: bool,
+    was: Option<PathBuf>,
+    token: u64,
+}
+
 /// The conversion in progress and what was already reported.
 #[derive(Default)]
 pub struct Conversions {
@@ -198,6 +214,20 @@ pub struct Conversions {
     /// The last wallpaper refused or failed, and why (the picker shows it,
     /// even without a notification daemon).
     problem: Option<String>,
+    /// Codec probes still running off the UI thread. The next waiting
+    /// conversion starts only after the last one has planned its job.
+    resolving: u32,
+    /// The conversion whose codec is still being probed. A newer choice
+    /// replaces it, and choosing another wallpaper can cancel it before
+    /// the job exists.
+    pending: Option<Pending>,
+    pending_token: u64,
+    /// The wallpaper the latest `request` asked for. A slower earlier
+    /// check must not apply its clip after a newer choice.
+    wanted: Option<PathBuf>,
+    /// Last `wallpaper.path` seen by [`note_wallpaper`]. A slideshow or
+    /// Studio change updates the path without [`applied`].
+    shown: Option<Option<PathBuf>>,
     /// Paths already checked for a target-codec copy, with the codec and
     /// decode mode that check used. A settings change checks again.
     ensured: Option<(
@@ -362,13 +392,13 @@ fn wallpapers(w: &mandara_config::WallpaperConfig, whole_playlist: bool) -> Vec<
 fn next_waiting(cx: &mut App) {
     if cx
         .try_global::<Conversions>()
-        .is_none_or(|c| c.job.is_some())
+        .is_none_or(|c| c.job.is_some() || c.resolving > 0)
     {
         return;
     }
     let used = in_use(cx);
     if let Some(path) = cx.global_mut::<Conversions>().waiting.next(&used) {
-        start(path, false, cx);
+        start_soon(path, false, cx);
     }
 }
 
@@ -431,6 +461,7 @@ pub fn request(
     let state = cx.default_global::<Conversions>();
     state.told.remove(&path);
     state.problem = None;
+    state.wanted = Some(path.clone());
     let probe = path.clone();
     let video = crate::state::config(cx)
         .read(cx)
@@ -443,16 +474,30 @@ pub fn request(
         .spawn(async move { verdict_for(&probe, &video) });
     cx.spawn(async move |cx| {
         let verdict = task.await;
-        cx.update(|cx| match verdict {
-            Verdict::Ready => {
-                crate::wallpaper::apply(path.clone(), cx);
-                reply(Ok(json!({ "path": path })), cx);
+        cx.update(|cx| {
+            if cx
+                .default_global::<Conversions>()
+                .wanted
+                .as_ref()
+                != Some(&path)
+            {
+                reply(
+                    Err(t("Another wallpaper was chosen first").to_string()),
+                    cx,
+                );
+                return;
             }
-            Verdict::Convert => {
-                start(path.clone(), true, cx);
-                reply(Ok(json!({ "path": path, "converting": true })), cx);
+            match verdict {
+                Verdict::Ready => {
+                    crate::wallpaper::apply(path.clone(), cx);
+                    reply(Ok(json!({ "path": path })), cx);
+                }
+                Verdict::Convert => {
+                    start_soon(path.clone(), true, cx);
+                    reply(Ok(json!({ "path": path, "converting": true })), cx);
+                }
+                Verdict::Refuse(why) => reply(Err(why), cx),
             }
-            Verdict::Refuse(why) => reply(Err(why), cx),
         });
     })
     .detach();
@@ -462,7 +507,9 @@ pub fn request(
 /// notification.
 pub fn choose(path: PathBuf, cx: &mut App) {
     request(path.clone(), cx, move |result, cx| {
-        if let Err(why) = result {
+        if let Err(why) = result
+            && why != t("Another wallpaper was chosen first")
+        {
             refused(&path, why, cx);
         }
     });
@@ -490,7 +537,7 @@ pub fn unshowable(path: PathBuf, error: String, cx: &mut App) {
         let verdict = task.await;
         cx.update(|cx| {
             let reason = match verdict {
-                Verdict::Convert => return start(path, false, cx),
+                Verdict::Convert => return start_soon(path, false, cx),
                 Verdict::Ready => error,
                 Verdict::Refuse(why) => why,
             };
@@ -534,12 +581,32 @@ pub fn ensure_shown(cx: &mut App) {
             let used = in_use(cx);
             for path in need {
                 if used.iter().any(|u| u == &path) {
-                    start(path, false, cx);
+                    start_soon(path, false, cx);
                 }
             }
         });
     })
     .detach();
+}
+
+/// Notices a wallpaper change that did not go through [`applied`], such as
+/// the slideshow or Studio setting an image. Called before conversions of
+/// the clips now on screen start.
+pub fn note_wallpaper(cx: &mut App) {
+    let path = crate::state::config(cx)
+        .read(cx)
+        .get()
+        .wallpaper
+        .path
+        .clone();
+    let state = cx.default_global::<Conversions>();
+    if state.shown.as_ref() == Some(&path) {
+        return;
+    }
+    state.shown = Some(path.clone());
+    if let Some(path) = path {
+        applied(&path, cx);
+    }
 }
 
 /// `path` became the wallpaper (the config already holds it): a conversion
@@ -549,12 +616,36 @@ pub fn applied(path: &Path, cx: &mut App) {
     let Some(state) = cx.try_global::<Conversions>() else {
         return;
     };
-    if state.job.as_ref().is_none_or(|j| j.source == path) && state.problem.is_none() {
+    if state.wanted.as_ref().is_some_and(|wanted| wanted != path) {
+        cx.global_mut::<Conversions>().wanted = None;
+    }
+    let Some(state) = cx.try_global::<Conversions>() else {
+        return;
+    };
+    if state.job.as_ref().is_none_or(|j| j.source == path)
+        && state
+            .pending
+            .as_ref()
+            .is_none_or(|pending| pending.source == path)
+        && state.problem.is_none()
+    {
         return;
     }
     let used = in_use(cx);
     let state = cx.global_mut::<Conversions>();
     state.problem = None;
+    if let Some(pending) = state.pending.as_ref() {
+        match after_choice((&pending.source, pending.apply), path, &used) {
+            Then::Cancel => state.pending = None,
+            Then::Unchoose => {
+                if let Some(pending) = state.pending.as_mut() {
+                    pending.apply = false;
+                    pending.was = None;
+                }
+            }
+            Then::Keep => {}
+        }
+    }
     match state
         .job
         .as_ref()
@@ -630,21 +721,86 @@ fn shown_by(w: &mandara_config::WallpaperConfig, dark: bool, source: &Path) -> b
 /// Starts converting `source` (`apply`: you chose it, so it becomes the
 /// wallpaper when ready). Your choice replaces any other conversion; the
 /// desktop's own request waits for the running one ([`plan`]).
-fn start(source: PathBuf, apply: bool, cx: &mut App) {
-    let current = crate::state::config(cx)
-        .read(cx)
-        .get()
-        .wallpaper
-        .path
-        .clone();
-    let used = in_use(cx);
+/// Probes the target codec off the UI thread, then starts the conversion.
+fn start_soon(source: PathBuf, apply: bool, cx: &mut App) {
+    let cfg = crate::state::config(cx).read(cx).get();
+    let video = cfg.wallpaper.video.clone();
+    let was = cfg.wallpaper.path.clone();
+    let state = cx.default_global::<Conversions>();
+    if let Some(pending) = state.pending.as_mut()
+        && pending.source == source
+    {
+        if apply {
+            pending.apply = true;
+            pending.was = was;
+        }
+        return;
+    }
+    if !apply && state.pending.is_some() {
+        // Another clip is still being probed. Queue this one so the later
+        // probe cannot replace the conversion already on its way.
+        state.waiting.push(source);
+        return;
+    }
+    if let Some(previous) = state.pending.take()
+        && previous.source != source
+    {
+        state.waiting.push(previous.source);
+    }
+    state.pending_token = state.pending_token.saturating_add(1);
+    let token = state.pending_token;
+    state.pending = Some(Pending {
+        source: source.clone(),
+        apply,
+        was,
+        token,
+    });
+    state.resolving = state.resolving.saturating_add(1);
+    let probe = source.clone();
+    let settings = video.clone();
+    cx.spawn(async move |cx| {
+        let codec = cx
+            .background_executor()
+            .spawn(async move { crate::wallpaper_playback::target_codec(&probe, &settings) })
+            .await;
+        cx.update(|cx| {
+            let state = cx.default_global::<Conversions>();
+            state.resolving = state.resolving.saturating_sub(1);
+            let Some(pending) = state.pending.take_if(|pending| pending.token == token) else {
+                if cx.default_global::<Conversions>().resolving == 0 {
+                    next_waiting(cx);
+                }
+                return;
+            };
+            start(source, pending.apply, pending.was, codec, video, cx);
+            if cx.default_global::<Conversions>().resolving == 0 {
+                next_waiting(cx);
+            }
+        });
+    })
+    .detach();
+}
+
+fn start(
+    source: PathBuf,
+    apply: bool,
+    was: Option<PathBuf>,
+    want: mandara_media::hw::Codec,
+    probed: mandara_config::desktop::WallpaperVideo,
+    cx: &mut App,
+) {
     let video_now = crate::state::config(cx)
         .read(cx)
         .get()
         .wallpaper
         .video
         .clone();
-    let want = crate::wallpaper_playback::target_codec(&source, &video_now);
+    if video_now.codec != probed.codec || video_now.decode != probed.decode {
+        // The codec was chosen under settings that have since changed.
+        start_soon(source, apply, cx);
+        return;
+    }
+    let used = in_use(cx);
     let state = cx.default_global::<Conversions>();
     if let Some(job) = state.job.as_ref()
         && job.source == source
@@ -654,22 +810,23 @@ fn start(source: PathBuf, apply: bool, cx: &mut App) {
         job.cancel.store(true, Ordering::Release);
     }
     let running = state.job.as_ref().and_then(|j| {
-        // A job for another codec is not this request. Let the planner
-        // replace it instead of joining the old copy.
-        (j.codec == want).then_some((j.source.as_path(), j.apply))
+        // Only the same clip with a new target is hidden, so the planner
+        // can start its replacement. Another clip stays visible and waits
+        // or replaces under the usual rules.
+        if j.source == source && j.codec != want {
+            None
+        } else {
+            Some((j.source.as_path(), j.apply))
+        }
     });
     let plan = plan(running, &source, apply, &used);
-    if !state.request(plan, &source, apply, current.clone()) {
+    if !state.request(plan, &source, apply, was.clone()) {
         return;
     }
     state.generation += 1;
     let generation = state.generation;
     let cancel = Arc::new(AtomicBool::new(false));
-    let was = current;
-    let codec = crate::wallpaper_playback::target_codec(
-        &source,
-        &crate::state::config(cx).read(cx).get().wallpaper.video,
-    );
+    let codec = want;
     cx.global_mut::<Conversions>().job = Some(Job {
         source: source.clone(),
         codec,
@@ -681,12 +838,6 @@ fn start(source: PathBuf, apply: bool, cx: &mut App) {
     });
     let (tx, rx) = async_channel::bounded::<Msg>(CHANNEL);
     let worker = source.clone();
-    let video = crate::state::config(cx)
-        .read(cx)
-        .get()
-        .wallpaper
-        .video
-        .clone();
     let spawned = std::thread::Builder::new()
         .name("mandara-wp-convert".into())
         .spawn(move || {
@@ -695,7 +846,6 @@ fn start(source: PathBuf, apply: bool, cx: &mut App) {
             let _one = ONE_AT_A_TIME
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let codec = crate::wallpaper_playback::target_codec(&worker, &video);
             let out = mandara_media::convert::cache_root()
                 .and_then(|root| mandara_media::convert::converted_as(&worker, &root, codec));
             let result = match out {
@@ -705,7 +855,17 @@ fn start(source: PathBuf, apply: bool, cx: &mut App) {
                     video_convert::convert_as(
                         &worker,
                         &out,
-                        crate::wallpaper_playback::target_convert(&worker, &video),
+                        match codec {
+                            mandara_media::hw::Codec::Av1 => {
+                                mandara_services::video_convert::TargetCodec::Av1
+                            }
+                            mandara_media::hw::Codec::Vp9 => {
+                                mandara_services::video_convert::TargetCodec::Vp9
+                            }
+                            mandara_media::hw::Codec::H264 => {
+                                mandara_services::video_convert::TargetCodec::H264
+                            }
+                        },
                         &cancel,
                         &mut |p| {
                             if worth_sending(last, p) {
@@ -781,11 +941,11 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
             let Some(job) = state.job.take_if(|j| j.generation == generation) else {
                 return;
             };
-            // The finished copy may be the wrong codec if settings changed
-            // while it ran. Check the shown clips again.
-            state.ensured = None;
             match result {
                 Ok(()) => {
+                    // The copy is ready. Check the shown clips again in case
+                    // the codec changed while this job ran.
+                    state.ensured = None;
                     let now = crate::state::config(cx)
                         .read(cx)
                         .get()

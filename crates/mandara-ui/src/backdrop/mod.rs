@@ -507,6 +507,7 @@ pub(crate) fn refresh(cx: &mut App) {
     }
     // Live scenes pause where the desktop can't be seen, like videos.
     crate::wallpaper_playback::refresh(cx);
+    crate::wallpaper_convert::note_wallpaper(cx);
     crate::wallpaper_convert::ensure_shown(cx);
     let mut d = driver.borrow_mut();
     if d.last.as_ref() == Some(&scene) {

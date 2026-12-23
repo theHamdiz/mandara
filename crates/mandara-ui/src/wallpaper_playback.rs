@@ -209,12 +209,22 @@ pub fn source_plays(path: &Path, video: &WallpaperVideo) -> bool {
     }
 }
 
-/// File playback opens for `path`: the converted copy in the codec this
-/// GPU should play, or the source when that copy is not there. This only
-/// looks the file up. Decoding a frame here would stall the desktop thread;
-/// a copy that fails to play falls back to the source in the player.
+/// File playback opens for `path`. Runs on the decode thread, so it may
+/// decode one frame: a source whose header names the target codec can
+/// still fail to play, and then the cached copy that made the clip
+/// acceptable is the file to open. A copy that fails later falls back to
+/// the source in the player.
 pub fn playing_file(path: &Path, video: &WallpaperVideo) -> std::path::PathBuf {
-    sized_file(path, video)
+    let target = target_codec(path, video);
+    if let Some(copy) = copy_for_target(path, target)
+        && can_play(&copy, target, video)
+    {
+        return copy;
+    }
+    if source_codec(path) == Some(target) && can_play(path, target, video) {
+        return path.to_path_buf();
+    }
+    decodable_copy(path, video).unwrap_or_else(|| path.to_path_buf())
 }
 
 /// The converted copy when the file is there, without decoding it. Size
@@ -230,6 +240,11 @@ pub fn sized_file(path: &Path, video: &WallpaperVideo) -> std::path::PathBuf {
     playable_copy(path).unwrap_or_else(|| path.to_path_buf())
 }
 
+/// A readable converted copy, including one from an earlier codec choice.
+pub fn cached_copy_plays(path: &Path) -> bool {
+    playable_copy(path).is_some()
+}
+
 fn source_matches(path: &Path, target: Codec) -> bool {
     source_codec(path) == Some(target)
 }
@@ -240,6 +255,18 @@ fn playable_copy(path: &Path) -> Option<std::path::PathBuf> {
     for codec in [Codec::Av1, Codec::Vp9, Codec::H264] {
         if let Some(copy) = copy_for_target(path, codec)
             && readable(&copy, codec)
+        {
+            return Some(copy);
+        }
+    }
+    None
+}
+
+/// A converted copy that decodes, including one from an earlier codec.
+fn decodable_copy(path: &Path, video: &WallpaperVideo) -> Option<std::path::PathBuf> {
+    for codec in [Codec::Av1, Codec::Vp9, Codec::H264] {
+        if let Some(copy) = copy_for_target(path, codec)
+            && can_play(&copy, codec, video)
         {
             return Some(copy);
         }
@@ -327,7 +354,6 @@ pub fn fallback_file<'a>(source: &'a Path, copy: &'a Path, copy_failed: bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn refreshing_without_live_scenes_needs_no_watch_or_shell_state() {
         gpui_platform::application()
