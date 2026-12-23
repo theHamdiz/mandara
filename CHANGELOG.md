@@ -6,6 +6,16 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Updating Mandara Login works on system images with a read-only `/usr`.
+
+### Fixed
+
+- **Updating the login screen no longer fails on read-only systems.**
+  When your package or system image installed Mandara where only root can
+  change it, the login screen update now runs that copy directly. It no
+  longer stops with "install: cannot create directory
+  '/usr/local/lib/mandara'".
+
 ## 0.62.2 — 2026-12-23
 
 Third-party plugin buttons keep their themed fill and button design on hover.

@@ -6,9 +6,12 @@
 //! itself. Every way of updating calls [`refresh`] once the new binary is
 //! in place (`mandara update apply`, Studio's Update now), and so do
 //! Studio's "Update login screen" and the shell's one-time notification
-//! when that didn't happen. It elevates through the admin helper and polkit
-//! ([`mandara_config::admin::setup_and_run`]), at most once per version
-//! ([`stamp`]); a refusal releases the version so the next try asks again.
+//! when that didn't happen. It elevates through polkit, at most once per
+//! version ([`stamp`]): straight into this build when root already owns a
+//! copy of it (a package, a system image, a current admin helper), else
+//! through [`mandara_config::admin::setup_and_run`], which first installs
+//! the admin helper. A refusal releases the version so the next try asks
+//! again.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -67,6 +70,17 @@ pub fn installed_exe() -> Option<PathBuf> {
 /// login compositor's own config files.
 fn refresh_argv() -> Vec<OsString> {
     ["greeter", "use", "mandara", "--apply", "--refresh-only"].map(OsString::from).to_vec()
+}
+
+/// The polkit call running `args` as root in this build: `root_copy` (a
+/// root-owned copy of it: the package's own binary on a read-only `/usr`,
+/// or a current admin helper) runs directly; without one, one approval
+/// installs the admin helper first.
+fn elevation(root_copy: Option<PathBuf>, args: Vec<OsString>) -> std::io::Result<(OsString, Vec<OsString>)> {
+    match root_copy {
+        Some(exe) => Ok(mandara_config::admin::pkexec(&exe, args)),
+        None => mandara_config::admin::setup_and_run(args),
+    }
 }
 
 /// The exit status of `mandara update refresh-greeter` when another process
@@ -184,13 +198,13 @@ fn tail(out: &std::process::Output) -> String {
     lines[lines.len().saturating_sub(3)..].join("\n")
 }
 
-/// Elevates from this running image so root copies its inode into Mandara
-/// Login: the stamp is claimed first, so a second update process (a
-/// supervised restart, a retry) never prompts twice; a failure releases it
-/// for the next try. `retry` asks even when the stamp is taken.
+/// Elevates into this very build to refresh Mandara Login: the stamp is
+/// claimed first, so a second update process (a supervised restart, a
+/// retry) never prompts twice; a failure releases it for the next try.
+/// `retry` asks even when the stamp is taken.
 pub fn elevate(version: &str, retry: bool) -> Outcome {
     elevate_with(&stamp(version), version, retry, || {
-        let (program, argv) = mandara_config::admin::setup_and_run(refresh_argv()).map_err(|e| format!("could not prepare the admin helper: {e}"))?;
+        let (program, argv) = elevation(mandara_config::admin::current_copy_exe(mandara_config::admin::RootCopy::Shell), refresh_argv()).map_err(|e| format!("could not prepare the admin helper: {e}"))?;
         let out = Command::new(program).args(argv).stdin(Stdio::null()).output().map_err(|e| e.to_string())?;
         match out.status.code() {
             Some(0) => Ok(Ran::Refreshed),
@@ -296,6 +310,22 @@ fn offer_due_in(state: &Path, version: &str, outdated: impl FnOnce() -> bool) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A package's root-owned binary refreshes the login screen itself, so
+    /// nothing is installed under a read-only `/usr/local`; only without
+    /// one does the approval install the admin helper first.
+    #[test]
+    fn elevation_installs_the_admin_helper_only_without_a_root_copy() {
+        let (program, argv) = elevation(Some(PathBuf::from("/usr/bin/mandara")), refresh_argv()).unwrap();
+        assert_eq!(program, "pkexec");
+        assert_eq!(argv[0], "/usr/bin/mandara");
+        assert_eq!(&argv[1..], refresh_argv().as_slice());
+        assert!(!argv.iter().any(|a| a.to_string_lossy().contains("/usr/local")), "{argv:?}");
+        let (program, argv) = elevation(None, refresh_argv()).unwrap();
+        assert_eq!(program, "pkexec");
+        assert_eq!(argv[0], "/bin/sh");
+        assert!(argv.iter().any(|a| a == mandara_config::admin::ADMIN_EXE), "{argv:?}");
+    }
 
     /// Root only refreshes: it never switches display managers.
     #[test]
