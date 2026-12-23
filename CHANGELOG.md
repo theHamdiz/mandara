@@ -6,6 +6,17 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Third-party plugin buttons keep their themed fill and button design on hover.
+
+### Fixed
+
+- **Plugin buttons no longer wash out on hover.** Hovering an accent or
+  styled button in a third-party plugin view used to overwrite its fill
+  with a faint neutral tint (leaving white text on a pale grey pill in
+  light themes) and clobber non-classic button designs. Classic plugin
+  buttons now apply their blended hover tint, and `control` no longer
+  overrides button hover styles set by `buttons::designed`.
+
 ## 0.62.1 — 2026-12-23
 
 Mandara Login stops asking for an update on packaged and image-based systems,
