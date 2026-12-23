@@ -152,6 +152,9 @@ pub fn probe_until(
     stop: Option<&AtomicBool>,
     watch: Option<&Arc<Mutex<Option<u32>>>>,
 ) -> Result<Probe, String> {
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return Err("stopped".into());
+    }
     let (_, ffprobe) = hw::ffmpeg_tools().ok_or_else(|| "ffmpeg is not installed".to_string())?;
     let mut cmd = Command::new(ffprobe);
     cmd.args([
