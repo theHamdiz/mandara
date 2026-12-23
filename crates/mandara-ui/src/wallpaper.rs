@@ -99,6 +99,10 @@ pub fn directory(cx: &App) -> PathBuf {
     mandara_config::paths::wallpaper_dir(&config(cx).read(cx).get().wallpaper.directory)
 }
 
+/// Bumped when a video still is decoded differently, so a cached poster
+/// or thumbnail made the old way is not reused. Image keys ignore it.
+const VIDEO_STILL_REV: u32 = 1;
+
 /// A cache key that changes when the file does.
 pub(crate) fn cache_key(path: &Path, tag: &str) -> String {
     let meta = std::fs::metadata(path).ok();
@@ -107,6 +111,9 @@ pub(crate) fn cache_key(path: &Path, tag: &str) -> String {
     tag.hash(&mut h);
     meta.as_ref().map(|m| m.len()).hash(&mut h);
     meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).hash(&mut h);
+    if mandara_media::is_video(path) {
+        VIDEO_STILL_REV.hash(&mut h);
+    }
     format!("{:016x}.jpg", h.finish())
 }
 

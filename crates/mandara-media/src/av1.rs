@@ -52,6 +52,8 @@ pub struct Av1Decoder {
 /// (ffmpeg, including VA-API) produced them.
 pub struct Picture {
     inner: PictureInner,
+    /// Display rotation still to apply. ffmpeg pictures are already upright.
+    rotation: i32,
 }
 
 enum PictureInner {
@@ -98,7 +100,17 @@ impl Picture {
                 u,
                 v,
             }),
+            rotation: 0,
         })
+    }
+
+    /// Marks a native picture with the container's display rotation.
+    /// Quarter turns only; anything else stays unrotated.
+    pub fn set_rotation(&mut self, rotation: i32) {
+        self.rotation = match rotation.rem_euclid(360) {
+            turn @ (90 | 180 | 270) => turn,
+            _ => 0,
+        };
     }
 }
 
@@ -199,6 +211,7 @@ impl Av1Decoder {
         match res.0 {
             0 => Ok(Some(Picture {
                 inner: PictureInner::Av1(pic),
+                rotation: 0,
             })),
             EAGAIN => Ok(None),
             e => Err(format!("AV1 decode error {e}")),
@@ -242,18 +255,28 @@ impl Picture {
         }
     }
 
-    pub fn width(&self) -> usize {
+    fn coded_width(&self) -> usize {
         match &self.inner {
             PictureInner::Av1(pic) => pic.p.w.max(0) as usize,
             PictureInner::Planes(p) => p.width,
         }
     }
 
-    pub fn height(&self) -> usize {
+    fn coded_height(&self) -> usize {
         match &self.inner {
             PictureInner::Av1(pic) => pic.p.h.max(0) as usize,
             PictureInner::Planes(p) => p.height,
         }
+    }
+
+    pub fn width(&self) -> usize {
+        let (width, _) = crate::display_size(self.coded_width() as u32, self.coded_height() as u32, self.rotation);
+        width as usize
+    }
+
+    pub fn height(&self) -> usize {
+        let (_, height) = crate::display_size(self.coded_width() as u32, self.coded_height() as u32, self.rotation);
+        height as usize
     }
 
     pub fn pts(&self) -> Duration {
@@ -301,7 +324,7 @@ impl Picture {
     /// Hands the picture's planes (8-bit or high bit depth) to `visit`;
     /// `None` for an empty picture.
     fn planes<V: Visit>(&self, visit: V) -> Option<V::Out> {
-        let (w, h) = (self.width(), self.height());
+        let (w, h) = (self.coded_width(), self.coded_height());
         if w == 0 || h == 0 {
             return None;
         }
@@ -398,14 +421,49 @@ impl Picture {
 
     /// Converts to BGRA (optionally at half resolution).
     pub fn to_bgra(&self, half: bool) -> Option<(Vec<u8>, usize, usize)> {
-        self.planes(ToBgra(half))
+        if self.rotation == 0 {
+            return self.planes(ToBgra(half));
+        }
+        let (width, height) = (self.width(), self.height());
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let (ow, oh) = super::yuv::output_size(width, height, half);
+        let mut out = vec![0u8; ow.checked_mul(oh)?.checked_mul(4)?];
+        let mut dst = Target {
+            data: &mut out,
+            width: ow as u32,
+            height: oh as u32,
+            stride: ow * 4,
+            order: super::yuv::PixelOrder::Bgra,
+        };
+        let crop = Crop {
+            x: 0,
+            y: 0,
+            w: width as u32,
+            h: height as u32,
+        };
+        if !self.convert_region(crop, &mut dst, 1) {
+            return None;
+        }
+        Some((out, ow, oh))
     }
 
     /// Converts the source rectangle `crop` straight into `dst` (scaled to
     /// its size: 1:1, an exact 2× box filter, or nearest sampling) using up
-    /// to `threads` threads. `false` for an empty picture.
+    /// to `threads` threads. `crop` is in display pixels, after rotation.
+    /// `false` for an empty picture.
     pub fn convert_region(&self, crop: Crop, dst: &mut Target<'_>, threads: usize) -> bool {
-        self.planes(Region { crop, dst, threads }).is_some()
+        if self.rotation == 0 {
+            return self.planes(Region { crop, dst, threads }).is_some();
+        }
+        self.planes(Turned {
+            rotation: self.rotation,
+            crop,
+            dst,
+            threads,
+        })
+        .is_some()
     }
 
     /// The whole picture as a straight-alpha RGBA image (opaque).
@@ -454,4 +512,150 @@ impl Visit for Region<'_, '_> {
     fn frame<S: Sample>(self, f: &YuvFrame<'_, S>) {
         convert_region(f, self.crop, self.dst, self.threads);
     }
+}
+
+/// Region conversion of a picture that still needs its display rotation.
+struct Turned<'a, 'b> {
+    rotation: i32,
+    crop: Crop,
+    dst: &'a mut Target<'b>,
+    threads: usize,
+}
+
+impl Visit for Turned<'_, '_> {
+    type Out = ();
+    fn frame<S: Sample>(self, f: &YuvFrame<'_, S>) {
+        convert_turned(f, self.rotation, self.crop, self.dst, self.threads);
+    }
+}
+
+/// The coded rectangle a display crop came from. Quarter turns map
+/// rectangles to rectangles.
+fn coded_crop(crop: Crop, coded_w: u32, coded_h: u32, rotation: i32) -> Crop {
+    match rotation {
+        90 => Crop {
+            x: coded_w.saturating_sub(crop.y.saturating_add(crop.h)),
+            y: crop.x,
+            w: crop.h,
+            h: crop.w,
+        },
+        270 => Crop {
+            x: crop.y,
+            y: coded_h.saturating_sub(crop.x.saturating_add(crop.w)),
+            w: crop.h,
+            h: crop.w,
+        },
+        180 => Crop {
+            x: coded_w.saturating_sub(crop.x.saturating_add(crop.w)),
+            y: coded_h.saturating_sub(crop.y.saturating_add(crop.h)),
+            w: crop.w,
+            h: crop.h,
+        },
+        _ => crop,
+    }
+}
+
+/// Rotates a tightly packed `sw × sh` picture into display orientation.
+/// `+90` is counterclockwise, matching ffmpeg's autorotate.
+fn rotate_packed(src: &[u8], sw: u32, sh: u32, rotation: i32, dst: &mut [u8]) {
+    let (sw, sh) = (sw as usize, sh as usize);
+    let (dw, dh) = match rotation {
+        90 | 270 => (sh, sw),
+        _ => (sw, sh),
+    };
+    if src.len() < sw * sh * 4 || dst.len() < dw * dh * 4 {
+        return;
+    }
+    for y in 0..sh {
+        for x in 0..sw {
+            let (nx, ny) = match rotation {
+                90 => (y, sw - 1 - x),
+                270 => (sh - 1 - y, x),
+                180 => (sw - 1 - x, sh - 1 - y),
+                _ => (x, y),
+            };
+            let si = (y * sw + x) * 4;
+            let di = (ny * dw + nx) * 4;
+            dst[di..di + 4].copy_from_slice(&src[si..si + 4]);
+        }
+    }
+}
+
+/// Scales a packed display crop into `dst`, the same sampling
+/// [`convert_region`] uses for an unrotated crop.
+fn scale_packed(src: &[u8], sw: u32, sh: u32, dst: &mut Target<'_>) {
+    let (dw, dh) = (dst.width as usize, dst.height as usize);
+    if dw == 0 || dh == 0 || sw == 0 || sh == 0 || dst.stride < dw * 4 {
+        return;
+    }
+    let mode = super::yuv::sampling(
+        Crop {
+            x: 0,
+            y: 0,
+            w: sw,
+            h: sh,
+        },
+        dst.width,
+        dst.height,
+    );
+    for y in 0..dh {
+        let row = y * dst.stride;
+        for x in 0..dw {
+            let di = row + x * 4;
+            if di + 4 > dst.data.len() {
+                return;
+            }
+            match mode {
+                super::yuv::Sampling::Direct => {
+                    let si = (y * sw as usize + x) * 4;
+                    dst.data[di..di + 4].copy_from_slice(&src[si..si + 4]);
+                }
+                super::yuv::Sampling::Half => {
+                    let sx = x * 2;
+                    let sy = y * 2;
+                    for c in 0..4 {
+                        let mut sum = 0u16;
+                        for oy in 0..2 {
+                            for ox in 0..2 {
+                                let si = ((sy + oy) * sw as usize + sx + ox) * 4 + c;
+                                sum += u16::from(src[si]);
+                            }
+                        }
+                        dst.data[di + c] = ((sum + 2) / 4) as u8;
+                    }
+                }
+                super::yuv::Sampling::Nearest => {
+                    let sx = (((x as u32 * 2 + 1) * sw) / (dw as u32 * 2)).min(sw - 1) as usize;
+                    let sy = (((y as u32 * 2 + 1) * sh) / (dh as u32 * 2)).min(sh - 1) as usize;
+                    let si = (sy * sw as usize + sx) * 4;
+                    dst.data[di..di + 4].copy_from_slice(&src[si..si + 4]);
+                }
+            }
+        }
+    }
+}
+
+fn convert_turned<S: super::yuv::Sample>(
+    frame: &YuvFrame<'_, S>,
+    rotation: i32,
+    crop: Crop,
+    dst: &mut Target<'_>,
+    threads: usize,
+) {
+    let (display_w, display_h) = crate::display_size(frame.width as u32, frame.height as u32, rotation);
+    let crop = crop.clamp_to(display_w, display_h);
+    let coded = coded_crop(crop, frame.width as u32, frame.height as u32, rotation).clamp_to(frame.width as u32, frame.height as u32);
+    let mut coded_px = vec![0u8; coded.w as usize * coded.h as usize * 4];
+    let mut coded_dst = Target {
+        data: &mut coded_px,
+        width: coded.w,
+        height: coded.h,
+        stride: coded.w as usize * 4,
+        order: dst.order,
+    };
+    convert_region(frame, coded, &mut coded_dst, threads);
+    let (up_w, up_h) = crate::display_size(coded.w, coded.h, rotation);
+    let mut upright = vec![0u8; up_w as usize * up_h as usize * 4];
+    rotate_packed(&coded_px, coded.w, coded.h, rotation, &mut upright);
+    scale_packed(&upright, up_w, up_h, dst);
 }

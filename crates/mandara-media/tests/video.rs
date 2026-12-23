@@ -602,3 +602,96 @@ fn a_chosen_copy_is_the_file_the_stream_reports() {
     assert_ne!(stream.played(), source, "the opened copy is not the source path");
     assert!(matches!(next_event(&stream, Duration::from_secs(5)), StreamEvent::Error(_)));
 }
+
+#[test]
+fn a_display_rotation_turns_the_picture() {
+    let (w, h) = (4usize, 2usize);
+    let mut yuv = vec![128u8; w * h + 2 * w.div_ceil(2) * h.div_ceil(2)];
+    for (i, sample) in yuv.iter_mut().take(w * h).enumerate() {
+        *sample = 16 + (i as u8) * 20;
+    }
+    let mut picture = mandara_media::Picture::from_yuv420(w, h, Duration::ZERO, yuv).unwrap();
+    let flat = picture.to_rgba_image().unwrap();
+    picture.set_rotation(90);
+    assert_eq!((picture.width(), picture.height()), (h, w));
+    let turned = picture.to_rgba_image().unwrap();
+    assert_eq!(turned.dimensions(), (h as u32, w as u32));
+    for y in 0..h as u32 {
+        for x in 0..w as u32 {
+            assert_eq!(turned.get_pixel(y, w as u32 - 1 - x), flat.get_pixel(x, y));
+        }
+    }
+    let mut crop = vec![0u8; 4 * 4];
+    let mut dst = Target {
+        data: &mut crop,
+        width: 1,
+        height: 2,
+        stride: 4,
+        order: PixelOrder::Rgba,
+    };
+    assert!(picture.convert_region(
+        Crop {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 2
+        },
+        &mut dst,
+        1
+    ));
+    assert_eq!(&crop[..4], turned.get_pixel(0, 0).0.as_slice());
+    assert_eq!(&crop[4..8], turned.get_pixel(0, 1).0.as_slice());
+}
+
+#[test]
+fn a_rotated_clip_stands_upright() {
+    let Some((ffmpeg, _)) = mandara_media::hw::ffmpeg_tools() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let source = clip(dir.path(), "flat.webm", true, 3);
+    let turned = dir.path().join("turned.webm");
+    let made = std::process::Command::new(ffmpeg)
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-display_rotation", "90", "-i"])
+        .arg(&source)
+        .args(["-c", "copy"])
+        .arg(&turned)
+        .status();
+    if !made.is_ok_and(|status| status.success()) || !turned.is_file() {
+        return;
+    }
+    let info = Demuxer::open_native(&turned).unwrap().info();
+    assert_eq!((info.width, info.height, info.rotation), (96, 160, 90));
+    let flat = first_frame(&source).unwrap();
+    let upright = first_frame(&turned).unwrap();
+    assert_eq!(flat.dimensions(), (160, 96));
+    assert_eq!(upright.dimensions(), (96, 160));
+    for y in 0..96 {
+        for x in 0..160 {
+            assert_eq!(upright.get_pixel(y, 160 - 1 - x), flat.get_pixel(x, y));
+        }
+    }
+    let stream = FrameStream::spawn(
+        StreamOptions {
+            path: turned,
+            threads: 2,
+            frame_delay: 1,
+            lite: false,
+            queue: mandara_media::player::STREAM_QUEUE,
+            ffmpeg: false,
+            vaapi: false,
+            choose: None,
+        },
+        || {},
+    );
+    let StreamEvent::Info(played) = next_event(&stream, Duration::from_secs(20)) else {
+        panic!("info first")
+    };
+    assert_eq!((played.width, played.height), (96, 160));
+    match next_event(&stream, Duration::from_secs(20)) {
+        StreamEvent::Frame(frame) => {
+            assert_eq!((frame.picture.width(), frame.picture.height()), (96, 160));
+        }
+        StreamEvent::Info(_) | StreamEvent::Error(_) => panic!("expected a frame"),
+    }
+}

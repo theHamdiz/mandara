@@ -33,6 +33,8 @@ About lists every recent contributor, Update all stays in the shell, video wallp
   decode in hardware and converts only when it must. Polaris and other
   cards without AV1 decode use H.264 or VP9, and VA-API keeps the CPU
   quieter. A covered or fullscreen desktop drops the decoder at once.
+- **Turned clips stand upright.** A video tagged with a display rotation
+  plays, and its poster and thumbnail match, the way a phone recorded it.
 
 ## 0.62.3 — 2026-12-23
 

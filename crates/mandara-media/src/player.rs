@@ -313,7 +313,8 @@ fn decode_loop(
                        last: &mut Duration|
      -> bool {
         let n = pics.len().max(1) as u32;
-        for pic in pics {
+        for mut pic in pics {
+            pic.set_rotation(info.rotation);
             let raw = pic.pts();
             let base = *first.get_or_insert(raw);
             *last = (*last).max(raw.saturating_sub(base));

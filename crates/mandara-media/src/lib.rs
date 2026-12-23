@@ -42,13 +42,28 @@ pub struct Packet {
 /// What the container says about the clip.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClipInfo {
+    /// Display width: a quarter turn swaps this with the coded height.
     pub width: u32,
+    /// Display height: a quarter turn swaps this with the coded width.
     pub height: u32,
     /// Nominal frame rate (0 when the container doesn't say).
     pub fps: f32,
     pub duration: Option<Duration>,
     /// Sequence-header OBUs from the container (Matroska `av1C`).
     pub codec_config: Vec<u8>,
+    /// Display rotation still to apply, in degrees. Native AV1 pictures
+    /// are coded unrotated; ffmpeg pictures are already upright, so this
+    /// stays 0 on that path.
+    pub rotation: i32,
+}
+
+/// Size after a display rotation. Odd quarter turns swap the sides.
+pub fn display_size(width: u32, height: u32, rotation: i32) -> (u32, u32) {
+    if rotation.rem_euclid(180) == 90 {
+        (height, width)
+    } else {
+        (width, height)
+    }
 }
 
 /// File extensions the player reads itself (AV1 inside). Other videos
@@ -254,7 +269,8 @@ pub fn bench(
     let mut dec = av1::Av1Decoder::new(settings)?;
     let mut r = BenchResult::default();
     let convert = |pics: Vec<av1::Picture>, r: &mut BenchResult| {
-        for p in pics {
+        for mut p in pics {
+            p.set_rotation(info.rotation);
             r.width = p.width() as u32;
             r.height = p.height() as u32;
             let t = Instant::now();
@@ -305,14 +321,18 @@ fn decode_first(path: &Path, skip: usize) -> Result<Picture, String> {
         }
     }
     while let Some(p) = demux.next_packet().map_err(|e| format!("{name}: {e}"))? {
-        if let Some(pic) = dec.decode(&p.data, p.pts)?.into_iter().next() {
+        if let Some(mut pic) = dec.decode(&p.data, p.pts)?.into_iter().next() {
+            pic.set_rotation(info.rotation);
             return Ok(pic);
         }
     }
-    dec.drain()?
+    let mut pic = dec
+        .drain()?
         .into_iter()
         .next()
-        .ok_or_else(|| format!("{name}: no decodable frames"))
+        .ok_or_else(|| format!("{name}: no decodable frames"))?;
+    pic.set_rotation(info.rotation);
+    Ok(pic)
 }
 
 /// The clip's first frame as an opaque RGBA image (thumbnails, and the

@@ -138,14 +138,7 @@ fn rotation_in(line: &str) -> Option<i32> {
     degrees(line).or_else(|| line.split(',').skip(5).find_map(degrees))
 }
 
-/// Size after a display rotation. Odd quarter turns swap the sides.
-pub fn display_size(width: u32, height: u32, rotation: i32) -> (u32, u32) {
-    if rotation.rem_euclid(180) == 90 {
-        (height, width)
-    } else {
-        (width, height)
-    }
-}
+pub use super::display_size;
 
 /// `codec,width,height,fps,duration` from ffprobe csv.
 pub fn parse_probe_line(line: &str) -> Option<Probe> {
@@ -189,6 +182,7 @@ impl Probe {
             fps: self.fps,
             duration: self.duration,
             codec_config: Vec::new(),
+            rotation: 0,
         }
     }
 }
