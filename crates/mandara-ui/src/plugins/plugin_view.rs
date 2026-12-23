@@ -304,18 +304,13 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
         Kind::Button => {
             // One filled primary action, plain text buttons and quiet
             // tinted ones: never a wall of filled pills.
-            let (bg, fg) = match n.style.tone {
-                Tone::Accent => (Some(p.primary), p.on_primary),
-                Tone::Muted => (None, p.primary),
-                Tone::Normal => (Some(p.on_surface.with_alpha(BUTTON_TINT_ALPHA)), p.on_surface),
-                _ => (Some(color.with_alpha(BUTTON_TINT_ALPHA)), color),
-            };
+            let active = interactive(n);
+            let (bg, fg, hover) = button_colors(n.style.tone, color, p, active);
             // Shaped by the person's button design (Themes → Components),
             // like Mandara's own buttons; the classic design is a pill.
             let icon_only = n.text.is_empty();
-            let hover = bg.map_or(p.on_surface.with_alpha(HOVER_ALPHA), |c| c.mix(fg, BUTTON_HOVER_MIX));
             let el = crate::components::buttons::designed(styled(div().id(id.clone()), &n.style).h(px(BUTTON_H_PX)).px(px(BUTTON_PAD_X_PX)), id, BUTTON_H_PX, icon_only, crate::components::buttons::Ink { bg, hover, outline: None }, Some(p), move |el| {
-                el.rounded_full().when_some(bg, |el, bg| el.bg(bg.hsla()))
+                el.rounded_full().when_some(bg, |el, bg| el.bg(bg.hsla())).when(active, |el| el.hover(move |s| s.bg(hover.hsla())))
             })
                 .flex()
                 .flex_none()
@@ -405,6 +400,29 @@ fn fraction(v: f32) -> f32 {
     if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 }
 }
 
+/// Fill, text and hover colours for a plugin button. Non-interactive
+/// buttons keep their resting fill on hover.
+fn button_colors(tone: Tone, color: Color, p: &MandaraPalette, active: bool) -> (Option<Color>, Color, Color) {
+    let (bg, fg) = match tone {
+        Tone::Accent => (Some(p.primary), p.on_primary),
+        Tone::Muted => (None, p.primary),
+        Tone::Normal => (Some(p.on_surface.with_alpha(BUTTON_TINT_ALPHA)), p.on_surface),
+        _ => (Some(color.with_alpha(BUTTON_TINT_ALPHA)), color),
+    };
+    let hover = if active {
+        bg.map_or(p.on_surface.with_alpha(HOVER_ALPHA), |c| c.mix(fg, BUTTON_HOVER_MIX))
+    } else {
+        bg.unwrap_or_else(|| p.on_surface.with_alpha(0.0))
+    };
+    (bg, fg, hover)
+}
+
+/// Buttons draw their own design-aware hover via `buttons::designed`;
+/// `control` only adds the generic surface wash to other clickable nodes.
+fn uses_generic_hover(kind: Kind) -> bool {
+    kind != Kind::Button
+}
+
 /// A clickable node: hover tint, focus ring, Enter / Space to activate and
 /// other keys sent to the plugin.
 fn clickable(el: gpui::Stateful<gpui::Div>, n: &Node, p: &MandaraPalette, frame: &Frame, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -422,7 +440,7 @@ fn control(el: gpui::Stateful<gpui::Div>, n: &Node, click: EventValue, p: &Manda
     let (sink, f, template, value) = (frame.sink.clone(), frame.clone(), n.clone(), click.clone());
     let (ksink, kf, ktemplate) = (frame.sink.clone(), frame.clone(), n.clone());
     el.cursor_pointer()
-        .hover(|s| s.bg(p.on_surface.with_alpha(HOVER_ALPHA).hsla()))
+        .when(uses_generic_hover(n.kind), |el| el.hover(|s| s.bg(p.on_surface.with_alpha(HOVER_ALPHA).hsla())))
         .when_some(focus, |el, focus| {
             el.track_focus(&focus).focus(|s| s.border(px(FOCUS_RING_PX)).border_color(p.primary.with_alpha(FOCUS_RING_ALPHA).hsla())).on_key_down(move |e: &KeyDownEvent, window, cx| {
                 let k = &e.keystroke;
@@ -875,5 +893,28 @@ mod tests {
         assert!(meter_fills_parent(f32::INFINITY));
         assert!(!meter_fills_parent(80.0));
         assert!(!meter_fills_parent(20.0));
+    }
+
+    #[test]
+    fn plugin_buttons_keep_their_own_hover_instead_of_surface_wash() {
+        for dark in [false, true] {
+            let p = mandara_theme::engine::default_palette(dark);
+            let (bg, fg, hover) = button_colors(Tone::Accent, p.primary, &p, true);
+            assert_eq!(bg, Some(p.primary));
+            assert_eq!(fg, p.on_primary);
+            assert_eq!(hover, p.primary.mix(p.on_primary, BUTTON_HOVER_MIX));
+            assert!(hover.alpha() > 0.99, "accent button hover stays opaque, not a translucent surface wash");
+
+            let (_, _, idle_hover) = button_colors(Tone::Accent, p.primary, &p, false);
+            assert_eq!(idle_hover, p.primary, "non-interactive buttons keep their resting fill");
+
+            let (muted_bg, _, muted_idle) = button_colors(Tone::Muted, p.on_surface_variant, &p, false);
+            assert_eq!(muted_bg, None);
+            assert_eq!(muted_idle.alpha(), 0.0);
+        }
+
+        assert!(!uses_generic_hover(Kind::Button));
+        assert!(uses_generic_hover(Kind::Card));
+        assert!(uses_generic_hover(Kind::Toggle));
     }
 }
