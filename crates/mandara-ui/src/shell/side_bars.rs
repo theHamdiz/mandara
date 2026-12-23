@@ -214,6 +214,11 @@ impl SideBar {
         self.shown.value().clamp(0.0, 1.0)
     }
 
+    /// The side bar is (mostly) off its edge.
+    pub(super) fn hidden(&self) -> bool {
+        self.shown() < STRIP_BELOW
+    }
+
     /// The bar's group pill radius right now.
     pub(super) fn pill_radius(&self) -> f32 {
         f32::from(self.pill_radius.value())

@@ -42,6 +42,9 @@ thread_local! {
     /// hide`; a handful at most, one per output). Live bar chips there skip
     /// their faster ticks until the bar comes back.
     static SLID_AWAY: std::cell::RefCell<Vec<gpui::WindowId>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Bar chip views whose own bar is slid away. A chip is cached, so the
+    /// shell marks it and notifies it when that bar hides or comes back.
+    static CHIP_AWAY: std::cell::RefCell<Vec<gpui::EntityId>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Records whether the bar in `window` is slid away (the shell, on every
@@ -63,6 +66,25 @@ pub fn note_slid_away(window: gpui::WindowId, away: bool) {
 /// screen).
 pub fn slid_away(window: gpui::WindowId) -> bool {
     SLID_AWAY.with(|s| s.borrow().contains(&window))
+}
+
+/// Records whether the bar holding chip view `view` is slid away.
+pub fn note_chip_away(view: gpui::EntityId, away: bool) {
+    CHIP_AWAY.with(|s| {
+        let mut s = s.borrow_mut();
+        match (s.iter().position(|id| *id == view), away) {
+            (None, true) => s.push(view),
+            (Some(i), false) => {
+                s.swap_remove(i);
+            }
+            _ => {}
+        }
+    });
+}
+
+/// Whether the bar holding chip view `view` is slid away.
+pub fn chip_away(view: gpui::EntityId) -> bool {
+    CHIP_AWAY.with(|s| s.borrow().contains(&view))
 }
 
 /// Whether `bar hide` put the bar away.
@@ -534,6 +556,19 @@ mod tests {
         assert!(!slid_away(a) && slid_away(b));
         note_slid_away(b, false);
         SLID_AWAY.with(|s| assert!(s.borrow().is_empty(), "nothing kept once every bar is back"));
+    }
+
+    #[test]
+    fn chip_away_follows_the_bar_that_holds_the_chip() {
+        let (a, b) = (gpui::EntityId::from(3u64), gpui::EntityId::from(4u64));
+        note_chip_away(a, true);
+        note_chip_away(a, true);
+        assert!(chip_away(a) && !chip_away(b));
+        note_chip_away(b, true);
+        note_chip_away(a, false);
+        assert!(!chip_away(a) && chip_away(b));
+        note_chip_away(b, false);
+        CHIP_AWAY.with(|s| assert!(s.borrow().is_empty(), "nothing kept once every chip is back"));
     }
 
     #[test]

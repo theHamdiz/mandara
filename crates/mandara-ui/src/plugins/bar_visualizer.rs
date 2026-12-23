@@ -50,7 +50,7 @@ fn view(
 ) -> AnyElement {
     // Hidden bar chips stay mounted and shifted off-screen, so the view
     // still renders. Drop capture and the tick until the bar comes back.
-    let away = crate::bar::autohide::slid_away(window.window_handle().window_id());
+    let away = crate::bar::autohide::chip_away(window.current_view());
     if !away {
         // A 33 ms tick redraws the chip. A display-rate frame request
         // would repaint the whole bar on every refresh while audio plays.

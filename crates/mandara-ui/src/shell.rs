@@ -371,6 +371,14 @@ pub struct ChipHost {
     /// The bar's `icon_scale`, so its icons follow the bar it sits on.
     icon_scale: f32,
     shell: EntityId,
+    /// The bar holding this chip is slid away.
+    away: bool,
+}
+
+impl Drop for ChipHost {
+    fn drop(&mut self) {
+        crate::bar::autohide::note_chip_away(self.view.entity_id(), false);
+    }
 }
 
 impl Render for ChipHost {
@@ -891,6 +899,42 @@ impl ShellView {
         self.applied = None;
     }
 
+    /// Whether the bar that owns zone `z` is slid away.
+    fn zone_bar_hidden(&self, z: usize) -> bool {
+        match side_bars::zone_kind(z, self.extras.len()) {
+            Some(side_bars::Zone::Main(_)) => self.autohide.is_hidden(),
+            Some(side_bars::Zone::Extra(e, _)) => self.extras[e].autohide.is_hidden(),
+            Some(side_bars::Zone::Side(s, _)) => self.sides[s].hidden(),
+            None => false,
+        }
+    }
+
+    /// Cached chips do not re-render when their bar only slides. Mark each
+    /// chip and notify it when its own bar hides or comes back.
+    fn sync_chip_away(&mut self, cx: &mut Context<Self>) {
+        for z in 0..side_bars::zone_count(self.extras.len()) {
+            let away = self.zone_bar_hidden(z);
+            let Some(slots) = self.zone_mut(z) else {
+                continue;
+            };
+            for slot in slots {
+                let Some(host) = slot.host.as_ref() else {
+                    continue;
+                };
+                if host.read(cx).away == away {
+                    continue;
+                }
+                host.clone().update(cx, |host, cx| {
+                    host.away = away;
+                    let view = host.view.entity_id();
+                    crate::bar::autohide::note_chip_away(view, away);
+                    cx.notify();
+                    gpui::App::notify(cx, view);
+                });
+            }
+        }
+    }
+
     /// Updates retained chip hosts when only the bar's icon scale changed.
     fn refresh_icon_scales<'a>(
         slots: impl Iterator<Item = &'a mut Slot>,
@@ -954,6 +998,7 @@ impl ShellView {
                 vertical,
                 icon_scale,
                 shell: shell_id,
+                away: false,
             })
         });
         Some(Slot {
@@ -2517,21 +2562,27 @@ impl Render for ShellView {
             } else {
                 None
             };
-        let shell_state = self.shell.read(cx);
-        let panel_open = shell_state.panel_on(&self.monitor).is_some();
+        let (panel_open, panel_pinned) = {
+            let shell_state = self.shell.read(cx);
+            (
+                shell_state.panel_on(&self.monitor).is_some(),
+                shell_state.panel_pinned,
+            )
+        };
         self.autohide
             .update(&cfg, &self.monitor, panel_open || sidebar_up);
         crate::bar::autohide::note_slid_away(
             window.window_handle().window_id(),
             self.autohide.is_hidden(),
         );
+        self.sync_chip_away(cx);
         // The corner tab shows on a settled plugin panel while hovered, and
         // always while pinned.
         let tab_wanted = panel_open
             && self.panel_visible
             && self.panel_slot.is_some()
             && self.panel_progress(&cfg) > PANEL_SETTLED_PROGRESS
-            && (self.panel_hovered || self.tab_hovered || shell_state.panel_pinned);
+            && (self.panel_hovered || self.tab_hovered || panel_pinned);
         self.tab.set_target(if tab_wanted { 1.0 } else { 0.0 });
         let dt = self.clock.tick_vsync(now, window.refresh_interval(cx));
         if self.step(dt, panel_open, &cfg.motion.surfaces) {
@@ -2805,9 +2856,9 @@ impl Render for ShellView {
         // sees a hover-out, and a click on the already-focused window gives
         // no focus change either — the sidebar would stay open.
         // A pinned panel lets clicks through to your windows.
-        let catcher_active = (panel_open && !shell_state.panel_pinned)
+        let catcher_active = (panel_open && !panel_pinned)
             || (cfg.sidebar_active()
-                && shell_state.sidebar_visible_on(&self.monitor)
+                && self.shell.read(cx).sidebar_visible_on(&self.monitor)
                 && !cfg.sidebar.pinned());
         self.release_panel_frames(window, cx);
         if catcher_active {
