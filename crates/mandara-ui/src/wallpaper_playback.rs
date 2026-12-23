@@ -149,14 +149,26 @@ pub fn plays_now(path: &Path, video: &WallpaperVideo) -> bool {
 }
 
 fn can_play(path: &Path, codec: Codec, _video: &WallpaperVideo) -> bool {
+    can_play_until(path, codec, None, None)
+}
+
+fn can_play_until(
+    path: &Path,
+    codec: Codec,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+    decoder: Option<&std::sync::Arc<std::sync::Mutex<Option<u32>>>>,
+) -> bool {
+    if stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
+        return false;
+    }
+    let decodes = || {
+        mandara_media::ffmpeg::decodes_one_until(path, stop, decoder.cloned())
+    };
     match codec {
         // Hardware decode is a preference. An AV1 clip the pure-Rust
         // decoder opens still plays when the GPU or ffmpeg cannot.
-        Codec::Av1 => {
-            mandara_media::Demuxer::open_native(path).is_ok()
-                || mandara_media::ffmpeg::decodes_one(path)
-        }
-        _ => mandara_media::ffmpeg::decodes_one(path),
+        Codec::Av1 => mandara_media::Demuxer::open_native(path).is_ok() || decodes(),
+        _ => decodes(),
     }
 }
 
@@ -215,16 +227,39 @@ pub fn source_plays(path: &Path, video: &WallpaperVideo) -> bool {
 /// acceptable is the file to open. A copy that fails later falls back to
 /// the source in the player.
 pub fn playing_file(path: &Path, video: &WallpaperVideo) -> std::path::PathBuf {
+    playing_file_until(
+        path,
+        video,
+        &std::sync::atomic::AtomicBool::new(false),
+        &std::sync::Arc::new(std::sync::Mutex::new(None)),
+    )
+}
+
+/// [`playing_file`] that stops when the desktop hides the clip. The probe
+/// decoder is published on `decoder` so dropping the stream kills it.
+pub fn playing_file_until(
+    path: &Path,
+    video: &WallpaperVideo,
+    stop: &std::sync::atomic::AtomicBool,
+    decoder: &std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+) -> std::path::PathBuf {
+    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+        return path.to_path_buf();
+    }
     let target = target_codec(path, video);
     if let Some(copy) = copy_for_target(path, target)
-        && can_play(&copy, target, video)
+        && can_play_until(&copy, target, Some(stop), Some(decoder))
     {
         return copy;
     }
-    if source_codec(path) == Some(target) && can_play(path, target, video) {
+    if stop.load(std::sync::atomic::Ordering::Relaxed) {
         return path.to_path_buf();
     }
-    decodable_copy(path, video).unwrap_or_else(|| path.to_path_buf())
+    if source_codec(path) == Some(target) && can_play_until(path, target, Some(stop), Some(decoder))
+    {
+        return path.to_path_buf();
+    }
+    decodable_copy_until(path, video, stop, decoder).unwrap_or_else(|| path.to_path_buf())
 }
 
 /// The converted copy when the file is there, without decoding it. Size
@@ -263,10 +298,18 @@ fn playable_copy(path: &Path) -> Option<std::path::PathBuf> {
 }
 
 /// A converted copy that decodes, including one from an earlier codec.
-fn decodable_copy(path: &Path, video: &WallpaperVideo) -> Option<std::path::PathBuf> {
+fn decodable_copy_until(
+    path: &Path,
+    _video: &WallpaperVideo,
+    stop: &std::sync::atomic::AtomicBool,
+    decoder: &std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+) -> Option<std::path::PathBuf> {
     for codec in [Codec::Av1, Codec::Vp9, Codec::H264] {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
         if let Some(copy) = copy_for_target(path, codec)
-            && can_play(&copy, codec, video)
+            && can_play_until(&copy, codec, Some(stop), Some(decoder))
         {
             return Some(copy);
         }
@@ -364,6 +407,18 @@ mod tests {
                 assert!(!cx.has_global::<Watch>());
                 cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
             });
+    }
+
+    #[test]
+    fn a_cancelled_playback_check_does_not_decode() {
+        let stop = std::sync::atomic::AtomicBool::new(true);
+        let decoder = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let path = Path::new("/no/such/clip.mp4");
+        let started = std::time::Instant::now();
+        let play = playing_file_until(path, &WallpaperVideo::default(), &stop, &decoder);
+        assert_eq!(play, path);
+        assert!(started.elapsed() < std::time::Duration::from_millis(200));
+        assert!(decoder.lock().expect("decoder slot").is_none());
     }
 
     #[test]

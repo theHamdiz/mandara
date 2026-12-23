@@ -312,6 +312,11 @@ impl Decode {
 
     /// One picture, or `None` if none arrives before `deadline`.
     pub fn picture_before(&mut self, deadline: Instant) -> bool {
+        self.picture_until(deadline, None)
+    }
+
+    /// [`Self::picture_before`], and stops early when `stop` is set.
+    pub fn picture_until(&mut self, deadline: Instant, stop: Option<&AtomicBool>) -> bool {
         use std::io::Read as _;
         use std::os::fd::AsRawFd as _;
         let Some(stdout) = self.child.stdout.as_mut() else {
@@ -324,6 +329,9 @@ impl Decode {
         }
         let mut filled = 0;
         while filled < self.buf.len() {
+            if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+                return false;
+            }
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;
@@ -488,10 +496,31 @@ fn ffmpeg_input(path: &Path) -> std::path::PathBuf {
 /// A copy cut short after its header still probes, then fails here.
 /// A stalled decode is killed at [`PROBE_TIMEOUT`].
 pub fn decodes_one(path: &Path) -> bool {
-    let Ok((mut decode, _)) = Decode::spawn(path, false) else {
+    decodes_one_until(path, None, None)
+}
+
+/// [`decodes_one`] that a covered desktop can stop. The probe child is
+/// published on `watch` so dropping the stream kills it, and `stop` ends
+/// the wait before the timeout.
+pub fn decodes_one_until(
+    path: &Path,
+    stop: Option<&AtomicBool>,
+    watch: Option<std::sync::Arc<std::sync::Mutex<Option<u32>>>>,
+) -> bool {
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return false;
+    }
+    let spawned = match watch {
+        Some(watch) => Decode::spawn_watched(path, false, watch),
+        None => Decode::spawn(path, false),
+    };
+    let Ok((mut decode, _)) = spawned else {
         return false;
     };
-    decode.picture_before(Instant::now() + PROBE_TIMEOUT)
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return false;
+    }
+    decode.picture_until(Instant::now() + PROBE_TIMEOUT, stop)
 }
 
 /// The converted copy's container for `codec`.

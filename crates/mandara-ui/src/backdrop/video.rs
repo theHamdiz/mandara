@@ -558,11 +558,14 @@ impl Videos {
                         queue: mandara_media::player::STREAM_QUEUE,
                         ffmpeg: false,
                         vaapi: false,
-                        choose: Some(std::sync::Arc::new(move |source| {
+                        choose: Some(std::sync::Arc::new(move |source, stop, decoder| {
                             // Probing and picking the converted copy happen
                             // here, on the decode thread, not while the
-                            // desktop is painting.
-                            let copy = crate::wallpaper_playback::playing_file(source, &settings);
+                            // desktop is painting. Dropping the stream sets
+                            // `stop` and kills the probe child on `decoder`.
+                            let copy = crate::wallpaper_playback::playing_file_until(
+                                source, &settings, stop, decoder,
+                            );
                             let play = crate::wallpaper_playback::fallback_file(
                                 source,
                                 &copy,

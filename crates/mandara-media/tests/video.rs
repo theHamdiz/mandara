@@ -587,7 +587,7 @@ fn a_chosen_copy_is_the_file_the_stream_reports() {
             queue: mandara_media::player::STREAM_QUEUE,
             ffmpeg: false,
             vaapi: false,
-            choose: Some(Arc::new(move |_| (chosen.clone(), false, false))),
+            choose: Some(Arc::new(move |_, _, _| (chosen.clone(), false, false))),
         },
         || {},
     );

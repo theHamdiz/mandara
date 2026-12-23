@@ -496,7 +496,13 @@ pub fn request(
                     start_soon(path.clone(), true, cx);
                     reply(Ok(json!({ "path": path, "converting": true })), cx);
                 }
-                Verdict::Refuse(why) => reply(Err(why), cx),
+                Verdict::Refuse(why) => {
+                    let state = cx.default_global::<Conversions>();
+                    if state.wanted.as_ref() == Some(&path) {
+                        state.wanted = None;
+                    }
+                    reply(Err(why), cx);
+                }
             }
         });
     })
@@ -665,6 +671,19 @@ pub fn applied(path: &Path, cx: &mut App) {
         Some(Then::Keep) | None => {}
     }
     next_waiting(cx);
+}
+
+/// A finished conversion becomes the wallpaper only while it is still the
+/// latest choice. A newer request that is still being checked wins, even
+/// when the current wallpaper has not changed yet.
+fn conversion_applies(
+    apply: bool,
+    now: Option<&Path>,
+    was: Option<&Path>,
+    wanted: Option<&Path>,
+    source: &Path,
+) -> bool {
+    apply && now == was && wanted.is_none_or(|path| path == source)
 }
 
 /// What becomes of the running conversion once `path` is the wallpaper.
@@ -946,13 +965,20 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
                     // The copy is ready. Check the shown clips again in case
                     // the codec changed while this job ran.
                     state.ensured = None;
+                    let wanted = state.wanted.clone();
                     let now = crate::state::config(cx)
                         .read(cx)
                         .get()
                         .wallpaper
                         .path
                         .clone();
-                    let apply = job.apply && now == job.was;
+                    let apply = conversion_applies(
+                        job.apply,
+                        now.as_deref(),
+                        job.was.as_deref(),
+                        wanted.as_deref(),
+                        &source,
+                    );
                     finished(&source, apply, cx);
                     let body = if apply || on_screen(&source, cx) {
                         t("It plays as your wallpaper now.")
@@ -1198,6 +1224,37 @@ mod tests {
         // dunes.jpg: it converts on for that display, no longer as your pick.
         assert_eq!(after_choice((clip, true), dunes, &used), Then::Unchoose);
         assert_eq!(after_choice((dunes, true), dunes, &used), Then::Keep);
+    }
+
+    /// An earlier conversion must not apply after a newer wallpaper was
+    /// accepted, even if that newer clip is still being checked.
+    #[test]
+    fn a_newer_wallpaper_request_owns_the_apply() {
+        let earlier = Path::new("/w/a.mp4");
+        let newer = Path::new("/w/b.mp4");
+        let was = Path::new("/w/now.jpg");
+        assert!(conversion_applies(
+            true,
+            Some(was),
+            Some(was),
+            Some(earlier),
+            earlier
+        ));
+        assert!(!conversion_applies(
+            true,
+            Some(was),
+            Some(was),
+            Some(newer),
+            earlier
+        ));
+        assert!(conversion_applies(true, Some(was), Some(was), None, earlier));
+        assert!(!conversion_applies(
+            true,
+            Some(newer),
+            Some(was),
+            Some(earlier),
+            earlier
+        ));
     }
 
     /// The ready notice says a clip plays when a display shows it, also

@@ -123,9 +123,10 @@ fn score(hw: &Vaapi) -> u8 {
     u8::from(hw.h264) + u8::from(hw.vp9) * 2 + u8::from(hw.av1) * 4
 }
 
-/// Codecs named in a vainfo (or similar) listing.
+/// Codecs a vainfo listing says this GPU can decode. A profile that only
+/// encodes (`VAEntrypointEncSlice`) does not count.
 pub fn parse_listing(text: &str, device: Option<PathBuf>) -> Vaapi {
-    let has = |codec: Codec| codec.vainfo_needles().iter().any(|n| text.contains(n));
+    let has = |codec: Codec| listing_decodes(text, codec);
     Vaapi {
         device,
         av1: has(Codec::Av1),
@@ -133,6 +134,13 @@ pub fn parse_listing(text: &str, device: Option<PathBuf>) -> Vaapi {
         // A VA-API banner without a profile list does not prove H.264.
         h264: has(Codec::H264),
     }
+}
+
+fn listing_decodes(text: &str, codec: Codec) -> bool {
+    text.lines().any(|line| {
+        line.contains("VAEntrypointVLD")
+            && codec.vainfo_needles().iter().any(|needle| line.contains(needle))
+    })
 }
 
 fn render_nodes() -> Vec<PathBuf> {
@@ -163,6 +171,11 @@ type Initialize = unsafe extern "C" fn(VaDisplay, *mut c_int, *mut c_int) -> c_i
 type Terminate = unsafe extern "C" fn(VaDisplay) -> c_int;
 type MaxProfiles = unsafe extern "C" fn(VaDisplay) -> c_int;
 type QueryProfiles = unsafe extern "C" fn(VaDisplay, *mut c_int, *mut c_int) -> c_int;
+type MaxEntrypoints = unsafe extern "C" fn(VaDisplay) -> c_int;
+type QueryEntrypoints = unsafe extern "C" fn(VaDisplay, c_int, *mut c_int, *mut c_int) -> c_int;
+
+/// `VAEntrypointVLD` from `va/va.h`: the decode entrypoint.
+const VA_ENTRYPOINT_VLD: c_int = 1;
 
 struct LibVa {
     get_display: GetDisplayDrm,
@@ -170,6 +183,8 @@ struct LibVa {
     terminate: Terminate,
     max_profiles: MaxProfiles,
     query_profiles: QueryProfiles,
+    max_entrypoints: MaxEntrypoints,
+    query_entrypoints: QueryEntrypoints,
 }
 
 fn libva() -> Option<&'static LibVa> {
@@ -205,6 +220,14 @@ fn libva() -> Option<&'static LibVa> {
                     va,
                     c"vaQueryConfigProfiles",
                 )?),
+                max_entrypoints: std::mem::transmute::<*mut c_void, MaxEntrypoints>(sym(
+                    va,
+                    c"vaMaxNumEntrypoints",
+                )?),
+                query_entrypoints: std::mem::transmute::<*mut c_void, QueryEntrypoints>(sym(
+                    va,
+                    c"vaQueryConfigEntrypoints",
+                )?),
             })
         }
     })
@@ -234,18 +257,39 @@ fn libva_profiles(device: &Path) -> Option<Vaapi> {
         let mut profiles = vec![0; max.max(1)];
         let mut n = 0;
         let ok = (lib.query_profiles)(display, profiles.as_mut_ptr(), &mut n) == 0;
-        let _ = (lib.terminate)(display);
         if !ok {
+            let _ = (lib.terminate)(display);
             return None;
         }
         profiles.truncate(n.max(0) as usize);
-        let has = |want: &[c_int]| profiles.iter().any(|p| want.contains(p));
-        Some(Vaapi {
+        let has = |want: &[c_int]| {
+            want.iter()
+                .any(|profile| profiles.contains(profile) && profile_decodes(lib, display, *profile))
+        };
+        let hw = Vaapi {
             device: Some(device.to_path_buf()),
             av1: has(AV1_PROFILES),
             vp9: has(VP9_PROFILES),
             h264: has(H264_PROFILES),
-        })
+        };
+        let _ = (lib.terminate)(display);
+        Some(hw)
+    }
+}
+
+/// Whether `profile` on this display can decode, not only encode.
+fn profile_decodes(lib: &LibVa, display: VaDisplay, profile: c_int) -> bool {
+    // SAFETY: `display` is initialized by the caller and stays live until
+    // `vaTerminate`.
+    unsafe {
+        let max = (lib.max_entrypoints)(display).max(0) as usize;
+        let mut entrypoints = vec![0; max.max(1)];
+        let mut n = 0;
+        if (lib.query_entrypoints)(display, profile, entrypoints.as_mut_ptr(), &mut n) != 0 {
+            return false;
+        }
+        entrypoints.truncate(n.max(0) as usize);
+        entrypoints.contains(&VA_ENTRYPOINT_VLD)
     }
 }
 
@@ -304,6 +348,20 @@ VAProfileHEVCMain               : VAEntrypointVLD
     fn a_banner_without_profiles_claims_no_codec() {
         let hw = parse_listing("Hardware acceleration methods:\nvaapi\n", None);
         assert!(!hw.h264 && !hw.av1 && !hw.vp9);
+    }
+
+    #[test]
+    fn an_encode_only_profile_is_not_decode_support() {
+        let hw = parse_listing(
+            "VAProfileH264High : VAEntrypointEncSlice\nVAProfileVP9Profile0 : VAEntrypointEncSlice\n",
+            None,
+        );
+        assert!(!hw.h264 && !hw.vp9 && !hw.av1);
+        let mixed = parse_listing(
+            "VAProfileH264High : VAEntrypointEncSlice\nVAProfileH264High : VAEntrypointVLD\n",
+            None,
+        );
+        assert!(mixed.h264 && !mixed.av1);
     }
 
     #[test]

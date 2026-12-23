@@ -31,6 +31,7 @@ About lists every recent contributor, Update all stays in the shell, video wallp
   password dialog. It never opens a terminal. `updates apply all` updates
   the system sources only; Cargo is included by `updates run`. A machine
   that has never installed a Cargo program still updates everything else.
+  A Cargo list that cannot be read is still reported.
 - **Video wallpapers follow the GPU.** Auto plays a codec this GPU can
   decode in hardware and converts only when it must. Polaris and other
   cards without AV1 decode use H.264 or VP9, and VA-API keeps the CPU
@@ -40,7 +41,10 @@ About lists every recent contributor, Update all stays in the shell, video wallp
 - **The bar visualizer rests when the bar hides.** Auto-hide and `bar hide`
   stop its spectrum capture until the bar comes back.
 - **A video that only plays from its cached copy keeps playing.** If the
-  original clip cannot be decoded, the desktop opens that copy.
+  original clip cannot be decoded, the desktop opens that copy. Choosing
+  another wallpaper while a conversion is being checked keeps the newer
+  choice. A covered desktop also stops the playback check. Auto counts a
+  codec only when the GPU can decode it.
 
 ## 0.62.3 — 2026-12-23
 

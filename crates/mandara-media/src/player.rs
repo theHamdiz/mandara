@@ -402,8 +402,19 @@ pub struct StreamOptions {
     pub vaapi: bool,
     /// Asked on the decode thread before the clip opens. Returns the file
     /// to play and the ffmpeg / VA-API flags. Wallpaper playback uses this
-    /// so probing the file cannot stall desktop painting.
-    pub choose: Option<std::sync::Arc<dyn Fn(&Path) -> (PathBuf, bool, bool) + Send + Sync>>,
+    /// so probing the file cannot stall desktop painting. `stop` and the
+    /// decoder slot let a covered desktop cancel that probe.
+    pub choose: Option<
+        std::sync::Arc<
+            dyn Fn(
+                    &Path,
+                    &AtomicBool,
+                    &Arc<Mutex<Option<u32>>>,
+                ) -> (PathBuf, bool, bool)
+                + Send
+                + Sync,
+        >,
+    >,
 }
 
 impl std::fmt::Debug for StreamOptions {
@@ -538,9 +549,12 @@ impl FrameStream {
             .spawn(move || {
                 let result = (|| {
                     let (play, ffmpeg, vaapi) = match opts.choose.as_ref() {
-                        Some(choose) => choose(&opts.path),
+                        Some(choose) => choose(&opts.path, &s, &watched),
                         None => (opts.path.clone(), opts.ffmpeg, opts.vaapi),
                     };
+                    if s.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
                     if let Ok(mut held) = opened.lock() {
                         *held = play.clone();
                     }

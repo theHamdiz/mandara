@@ -1034,7 +1034,7 @@ pub fn cargo_outdated_for_all() -> Result<Vec<Package>, String> {
 }
 
 fn cargo_outdated_from(path: Option<&Path>, required: bool) -> Result<Vec<Package>, String> {
-    if !required && path.is_none_or(|path| !path.is_file()) {
+    if !required && cargo_list_absent(path)? {
         return Ok(Vec::new());
     }
     let check = cargo_check()?;
@@ -1042,6 +1042,22 @@ fn cargo_outdated_from(path: Option<&Path>, required: bool) -> Result<Vec<Packag
         return Err(t("crates.io could not be reached").to_string());
     }
     Ok(check.packages)
+}
+
+/// No Cargo home, or no install list. A list that exists but cannot be
+/// inspected is an error: permission failures are not "nothing to update".
+fn cargo_list_absent(path: Option<&Path>) -> Result<bool, String> {
+    let Some(path) = path else {
+        return Ok(true);
+    };
+    match std::fs::metadata(path) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(tf(
+            "Could not read the cargo install list: {error}",
+            &[("error", &error)],
+        )),
+    }
 }
 
 fn cargo_check() -> Result<CargoCheck, String> {
@@ -2249,6 +2265,13 @@ mod tests {
         assert!(cargo_outdated_from(None, false).unwrap().is_empty());
         std::fs::write(&missing, "not json").unwrap();
         assert!(cargo_check_path(&missing).is_err());
+        let blocker = dir.path().join("not-a-folder");
+        std::fs::write(&blocker, b"x").unwrap();
+        let blocked = blocker.join(".crates2.json");
+        assert!(
+            cargo_list_absent(Some(&blocked)).is_err(),
+            "a list that cannot be inspected is not treated as missing"
+        );
     }
 
     #[test]
