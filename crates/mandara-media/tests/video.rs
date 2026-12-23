@@ -213,7 +213,13 @@ fn videos_play_from_their_converted_copy() {
         probe_in(&mp4, Some(&cache)),
         Probe::NeedsConversion(_)
     ));
-    assert!(!copy.exists(), "the damaged copy is gone");
+    // Without ffprobe a copy stays: the AV1 demuxer cannot tell a cut
+    // WebM from an H.264 or VP9 copy that ffmpeg could still play.
+    if mandara_media::hw::ffmpeg_tools().is_some() {
+        assert!(!copy.exists(), "the damaged copy is gone");
+    } else {
+        assert!(copy.exists(), "without ffprobe the copy is kept");
+    }
     // A VP9 WebM plays when ffmpeg can read it; otherwise it needs a copy.
     let vp9 = dir.path().join("sea.webm");
     std::fs::write(&vp9, webm_with_codec("V_VP9")).unwrap();
@@ -228,7 +234,11 @@ fn videos_play_from_their_converted_copy() {
     let vp9_copy = converted_in(&vp9, &cache).unwrap();
     std::fs::write(&vp9_copy, b"\x1a\x45\xdf\xa3 cut").unwrap();
     let _ = probe_in(&vp9, Some(&cache));
-    assert!(!vp9_copy.exists() || mandara_media::ffmpeg::can_decode(&vp9));
+    if mandara_media::hw::ffmpeg_tools().is_some() {
+        assert!(!vp9_copy.exists() || mandara_media::ffmpeg::can_decode(&vp9));
+    } else {
+        assert!(vp9_copy.exists(), "without ffprobe the cut copy is kept");
+    }
     // An H.264 copy is not AV1. Opening the source must leave that copy
     // in place so playback can keep using it.
     if let Some(h264) =
