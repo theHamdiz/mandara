@@ -15,7 +15,9 @@
 //! login screen, and `greeter uninstall`. Only a file carrying the marker
 //! is ever removed. Nothing else under `/etc/systemd` is touched.
 
-use crate::install::{INSTALLED_EXE, MARKER};
+use std::path::Path;
+
+use crate::install::MARKER;
 use crate::manager::{SysRoot, write_atomic};
 
 /// systemd's drop-in folder for greetd.
@@ -25,13 +27,15 @@ pub const DROPIN: &str = "/etc/systemd/system/greetd.service.d/50-mandara-consol
 /// The unit the drop-in extends.
 const GREETD_UNIT: &str = "greetd.service";
 
-/// The drop-in's text.
-pub fn contents() -> String {
+/// The drop-in's text, run by `greeter`, the binary greetd runs
+/// ([`crate::install::greeter_exe`]).
+pub fn contents(greeter: &Path) -> String {
     format!(
         "{MARKER}: keeps greetd's console empty and in the login screen's colour.\n\
          # Removed when another login screen is chosen or Mandara Login is uninstalled.\n\
          [Service]\n\
-         ExecStartPre=-{INSTALLED_EXE} greeter prepare-console\n"
+         ExecStartPre=-{} greeter prepare-console\n",
+        greeter.display()
     )
 }
 
@@ -61,10 +65,11 @@ impl Change {
 }
 
 /// What `root` needs: the drop-in in place while Mandara Login is greetd's
-/// greeter (`mandara`), on systemd systems that have greetd's unit; ours
-/// gone otherwise. `None` when it is already right, or when the file there
-/// isn't Mandara's (it is never replaced or removed).
-pub fn plan(root: &SysRoot, mandara: bool) -> Option<Change> {
+/// greeter (`mandara`: the binary greetd runs), on systemd systems that
+/// have greetd's unit; ours gone otherwise. `None` when it is already
+/// right, or when the file there isn't Mandara's (it is never replaced or
+/// removed).
+pub fn plan(root: &SysRoot, mandara: Option<&Path>) -> Option<Change> {
     let previous = root.read(DROPIN);
     // Something there that can't be read as text (not UTF-8, no access, a
     // folder) isn't known to be ours: left alone, like someone else's file.
@@ -74,13 +79,13 @@ pub fn plan(root: &SysRoot, mandara: bool) -> Option<Change> {
     if previous.as_deref().is_some_and(|p| !ours(p)) {
         return None;
     }
-    if !mandara {
+    let Some(greeter) = mandara else {
         return previous.map(|p| Change { contents: None, previous: Some(p) });
-    }
+    };
     if root.freebsd() || !root.has_unit(GREETD_UNIT) {
         return None;
     }
-    let want = contents();
+    let want = contents(greeter);
     (previous.as_deref() != Some(want.as_str())).then_some(Change { contents: Some(want), previous })
 }
 
@@ -116,6 +121,12 @@ pub fn apply(root: &SysRoot, change: &Change) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::install::INSTALLED_EXE;
+
+    /// The root-owned copy greetd runs.
+    fn copy() -> &'static Path {
+        Path::new(INSTALLED_EXE)
+    }
 
     /// A systemd fixture root with greetd's unit.
     fn systemd_root() -> (tempfile::TempDir, SysRoot) {
@@ -132,7 +143,7 @@ mod tests {
 
     #[test]
     fn the_drop_in_runs_prepare_console_without_ever_blocking_greetd() {
-        let text = contents();
+        let text = contents(copy());
         assert!(ours(&text));
         assert!(text.contains("\n[Service]\n"));
         assert!(text.ends_with(&format!("\nExecStartPre=-{INSTALLED_EXE} greeter prepare-console\n")));
@@ -142,22 +153,22 @@ mod tests {
     #[test]
     fn mandara_login_installs_it_and_others_remove_it() {
         let (_dir, root) = systemd_root();
-        let create = plan(&root, true).expect("missing drop-in");
+        let create = plan(&root, Some(copy())).expect("missing drop-in");
         assert_eq!(create.verb(), "create");
         apply(&root, &create).unwrap();
-        assert_eq!(std::fs::read_to_string(root.path(DROPIN)).unwrap(), contents());
+        assert_eq!(std::fs::read_to_string(root.path(DROPIN)).unwrap(), contents(copy()));
         // In place: nothing to do.
-        assert_eq!(plan(&root, true), None);
+        assert_eq!(plan(&root, Some(copy())), None);
         // An older text of ours is updated.
         std::fs::write(root.path(DROPIN), format!("{MARKER}\n[Service]\nExecStartPre=-/old\n")).unwrap();
-        assert_eq!(plan(&root, true).map(|c| c.verb()), Some("update"));
+        assert_eq!(plan(&root, Some(copy())).map(|c| c.verb()), Some("update"));
         // Another login screen: ours goes.
-        let remove = plan(&root, false).expect("ours is removed");
+        let remove = plan(&root, None).expect("ours is removed");
         assert_eq!(remove.verb(), "remove");
         assert!(remove.previous.as_deref().is_some_and(ours));
         apply(&root, &remove).unwrap();
         assert!(!root.path(DROPIN).exists());
-        assert_eq!(plan(&root, false), None);
+        assert_eq!(plan(&root, None), None);
     }
 
     #[test]
@@ -165,8 +176,8 @@ mod tests {
         let (_dir, root) = systemd_root();
         std::fs::create_dir_all(root.path(DROPIN_DIR)).unwrap();
         std::fs::write(root.path(DROPIN), "[Service]\nExecStartPre=/usr/local/bin/mine\n").unwrap();
-        assert_eq!(plan(&root, true), None);
-        assert_eq!(plan(&root, false), None);
+        assert_eq!(plan(&root, Some(copy())), None);
+        assert_eq!(plan(&root, None), None);
     }
 
     #[test]
@@ -174,17 +185,17 @@ mod tests {
         let (_dir, root) = systemd_root();
         std::fs::create_dir_all(root.path(DROPIN_DIR)).unwrap();
         std::fs::write(root.path(DROPIN), b"[Service]\nExecStartPre=/opt/\xff\xfe\n").unwrap();
-        assert_eq!(plan(&root, true), None);
-        assert_eq!(plan(&root, false), None);
+        assert_eq!(plan(&root, Some(copy())), None);
+        assert_eq!(plan(&root, None), None);
     }
 
     #[test]
     fn only_systemd_systems_with_greetd_get_it() {
         let dir = tempfile::tempdir().unwrap();
         // No greetd unit (another init system, or greetd not installed).
-        assert_eq!(plan(&SysRoot::at(dir.path()), true), None);
+        assert_eq!(plan(&SysRoot::at(dir.path()), Some(copy())), None);
         let (_dir, root) = systemd_root();
-        assert_eq!(plan(&root.clone().as_freebsd(), true), None);
+        assert_eq!(plan(&root.clone().as_freebsd(), Some(copy())), None);
     }
 
     /// systemd's own checker accepts the unit with the drop-in, when it is
@@ -196,7 +207,7 @@ mod tests {
             return;
         }
         let (dir, root) = systemd_root();
-        apply(&root, &plan(&root, true).unwrap()).unwrap();
+        apply(&root, &plan(&root, Some(copy())).unwrap()).unwrap();
         // The command the drop-in runs must exist inside the root.
         let exe = root.path(INSTALLED_EXE);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();

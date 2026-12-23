@@ -6,11 +6,25 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Apps started from Mandara keep running when the shell stops, and screenshots no
-longer wait for a monitor that is switched off.
+Mandara Login stops asking for an update on packaged and image-based systems,
+and a refresh leaves another greeter's command alone when its greeting only
+looks like Mandara. Apps started from Mandara keep running when the shell
+stops, and screenshots no longer wait for a monitor that is switched off.
 
 ### Fixed
 
+- **Mandara Login no longer looks out of date on packaged and image-based
+  systems.** When your distribution's package (or your system image) puts
+  Mandara somewhere only root can change, the login screen now runs that
+  copy directly. Studio and the shell stop saying the login screen runs an
+  older copy of Mandara, and **Update login screen** works on systems
+  where `/usr/local` is read-only. Login screens that already use their
+  own copy keep it.
+- **A refresh no longer mistakes another greeter for Mandara Login.**
+  Text in a greeting, including a greeting with `=`, escaped spaces, or
+  the path of a Mandara login config, is not treated as the program greetd
+  starts. A renamed Mandara program after Cage's `-m last` is still
+  recognized.
 - **Apps opened from the launcher stay open when Mandara closes or
   restarts.** Each launched app now starts in a session of its own and
   joins the shared `mandara-launched` cgroup for launched apps, under
@@ -37,7 +51,6 @@ The launcher can search your whole home through skwird.
   folders and `node_modules` stay out. Without skwird the launcher works as
   before. Turn it off, or let the launcher start skwird, in Studio →
   Launcher → Search providers.
->>>>>>> origin/main
 
 ## 0.61.1 — 2026-12-20
 

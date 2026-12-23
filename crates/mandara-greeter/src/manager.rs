@@ -242,9 +242,10 @@ impl LoginManager {
         self.id == MANDARA
     }
 
-    /// The greetd command this greeter runs with (`kiosk` is Mandara's).
-    pub fn greetd_command(&self, kiosk: Kiosk) -> String {
-        if self.is_mandara() { kiosk.command() } else { self.command.to_string() }
+    /// The greetd command this greeter runs with (`kiosk` and `greeter`,
+    /// the binary greetd runs, are Mandara's).
+    pub fn greetd_command(&self, kiosk: Kiosk, greeter: &Path) -> String {
+        if self.is_mandara() { kiosk.command(greeter) } else { self.command.to_string() }
     }
 }
 
@@ -408,6 +409,33 @@ pub fn greeter_in_command(command: &str) -> Option<&'static str> {
 /// (`mandara-greeter`) and `mandara` itself (older commands).
 const MANDARA_PROGRAMS: [&str; 2] = ["mandara", "mandara-greeter"];
 
+/// Whether `word` names Mandara's program: `mandara`, `mandara-greeter`, a
+/// package's renamed copy such as `mandara.real`, or the binary this
+/// process is running, whatever its file name.
+fn is_mandara_program(word: &str, executable_position: bool) -> bool {
+    let base = word.rsplit('/').next().unwrap_or(word);
+    if MANDARA_PROGRAMS.contains(&base) {
+        return true;
+    }
+    // A renamed program, or an argument such as the text of `--greeting
+    // "mandara.real greeter"`: only a word where a program is run counts.
+    if !executable_position {
+        return false;
+    }
+    if base.starts_with("mandara.") || base.starts_with("mandara-") {
+        return true;
+    }
+    if !word.starts_with('/') {
+        return false;
+    }
+    let path = Path::new(word);
+    let Ok(current) = std::env::current_exe() else { return false };
+    if std::fs::canonicalize(path).ok().zip(std::fs::canonicalize(&current).ok()).is_some_and(|(a, b)| a == b) {
+        return true;
+    }
+    path.is_file() && mandara_config::admin::same_contents(path, &current)
+}
+
 /// Whether a greetd command runs Mandara Login: the Mandara program's
 /// `greeter` subcommand (inside cage, `env` and other wrappers, current or
 /// older commands), or a kiosk compositor given Mandara's login config,
@@ -415,25 +443,67 @@ const MANDARA_PROGRAMS: [&str; 2] = ["mandara", "mandara-greeter"];
 /// `XDG_CONFIG_HOME=/etc/mandara`) doesn't count, and the handoff counts by
 /// what it runs.
 pub fn runs_mandara(command: &str) -> bool {
-    let words: Vec<&str> = command.split_whitespace().map(|w| w.trim_matches(|c| c == '"' || c == '\'')).collect();
+    let words = command_words(command);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     runs_mandara_in(&words)
 }
 
-fn runs_mandara_in(words: &[&str]) -> bool {
-    let configs = [crate::install::NIRI_GREETER_KDL, crate::install::HYPRLAND_GREETER_CONF, crate::install::HYPRLAND_GREETER_LUA];
-    for (i, word) in words.iter().enumerate() {
-        // `--config=<path>` names a config; `KEY=value` is an environment value.
-        if let Some((key, value)) = word.split_once('=') {
-            if key.starts_with('-') && configs.contains(&value) {
-                return true;
+/// Splits a greetd command into the arguments `sh` would pass: quotes keep
+/// an argument together, and a backslash escapes the next character, so
+/// `--greeting foo=bar\ mandara.real\ greeter` is one argument.
+fn command_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote = None;
+    let mut started = false;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('"'), '\\') if matches!(chars.peek(), Some('"' | '\\' | '$' | '`')) => {
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                }
             }
+            (Some(_), c) => word.push(c),
+            (None, '\\') => {
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                    started = true;
+                }
+            }
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                started = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if started {
+                    words.push(std::mem::take(&mut word));
+                    started = false;
+                }
+            }
+            (None, c) => {
+                word.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        words.push(word);
+    }
+    words
+}
+
+fn runs_mandara_in(words: &[&str]) -> bool {
+    if login_compositor_config(words) {
+        return true;
+    }
+    for (i, word) in words.iter().enumerate() {
+        // `KEY=value` is an environment value, not the program.
+        if word.contains('=') {
             continue;
         }
-        if configs.contains(word) {
-            return true;
-        }
-        let base = word.rsplit('/').next().unwrap_or(word);
-        if MANDARA_PROGRAMS.contains(&base) && words.get(i + 1) == Some(&"greeter") {
+        if is_mandara_program(word, executable_position(words, i)) && words.get(i + 1) == Some(&"greeter") {
             if words.get(i + 2) == Some(&"handoff") {
                 let rest = &words[i + 3..];
                 return runs_mandara_in(rest.strip_prefix(&["--"][..]).unwrap_or(rest));
@@ -442,6 +512,102 @@ fn runs_mandara_in(words: &[&str]) -> bool {
         }
     }
     false
+}
+
+/// Whether `words[i]` is where a program is run: the first word, the
+/// command after `--` (cage, the handoff), or a word after `env`, one of
+/// its assignments or one of the wrappers greetd commands use. An `=` in
+/// ordinary argument text, such as a greeting, does not make the next word
+/// a program.
+fn executable_position(words: &[&str], i: usize) -> bool {
+    const WRAPPERS: [&str; 4] = ["env", "cage", "exec", "dbus-run-session"];
+    let Some(before) = i.checked_sub(1).and_then(|p| words.get(p)) else { return true };
+    let base = before.rsplit('/').next().unwrap_or(before);
+    *before == "--" || env_assignment_before(words, i) || WRAPPERS.contains(&base) || cage_program(words, i)
+}
+
+/// Whether `option` is how Niri or Hyprland is given its config file.
+fn config_option(option: &str) -> bool {
+    matches!(option, "-c" | "--config")
+}
+
+/// Whether Niri or Hyprland is being run with a Mandara login config.
+/// The compositor has to be in a program position: `niri` in a greeting,
+/// even beside tuigreet's `-c`, does not count. Options between the
+/// compositor and `-c` or `--config`, such as `niri --session`, are allowed.
+/// A handoff command counts through the compositor after `--`.
+fn login_compositor_config(words: &[&str]) -> bool {
+    let configs = [crate::install::NIRI_GREETER_KDL, crate::install::HYPRLAND_GREETER_CONF, crate::install::HYPRLAND_GREETER_LUA];
+    for (program, word) in words.iter().enumerate() {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        if !matches!(name, "niri" | "Hyprland" | "hyprland") || !executable_position(words, program) {
+            continue;
+        }
+        let mut i = program + 1;
+        while i < words.len() {
+            let arg = words[i];
+            if let Some((key, value)) = arg.split_once('=') {
+                if config_option(key) && configs.contains(&value) {
+                    return true;
+                }
+            } else if config_option(arg) && words.get(i + 1).is_some_and(|path| configs.contains(path)) {
+                return true;
+            }
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Whether `words[i]` is the program Cage runs. Cage's `-m` takes the next
+/// word (`extend` or `last`); its other options do not. `--` ends the options.
+fn cage_program(words: &[&str], i: usize) -> bool {
+    let Some(cage) = words[..i].iter().rposition(|word| word.rsplit('/').next() == Some("cage")) else { return false };
+    let mut at = cage + 1;
+    while at < i {
+        let word = words[at];
+        if word == "--" {
+            return at + 1 == i;
+        }
+        if word == "-m" {
+            at += 2;
+            continue;
+        }
+        if word.starts_with('-') {
+            at += 1;
+            continue;
+        }
+        return at == i;
+    }
+    at == i
+}
+
+/// Whether `words[i]` follows an `env` assignment: `NAME=value`, after
+/// `env` and any of its options or earlier assignments.
+fn env_assignment_before(words: &[&str], i: usize) -> bool {
+    let Some(mut at) = i.checked_sub(1) else { return false };
+    if !is_env_assignment(words[at]) {
+        return false;
+    }
+    loop {
+        let Some(prev) = at.checked_sub(1) else { return false };
+        let word = words[prev];
+        if word.rsplit('/').next() == Some("env") || word == "--" {
+            return true;
+        }
+        if is_env_assignment(word) || word.starts_with('-') {
+            at = prev;
+            continue;
+        }
+        return false;
+    }
+}
+
+/// `NAME=value`, the assignment form `env` and a shell accept.
+fn is_env_assignment(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else { return false };
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// The manager whose unit is `dm` (`gdm3` → GDM, `ly@tty2` → Ly).
@@ -469,8 +635,7 @@ pub fn missing_for(root: &SysRoot, m: &LoginManager, kiosk: Kiosk, family: Famil
             if !m.is_mandara() && !m.binaries.iter().any(|b| root.has_binary(b)) {
                 out.push(miss(m.binaries.first().copied().unwrap_or(m.id), m.packages.for_family(family)));
             }
-            let command = m.greetd_command(kiosk);
-            let wrapper = command.split_whitespace().next().unwrap_or_default();
+            let wrapper = m.command.split_whitespace().next().unwrap_or_default();
             let kiosk_prog = if m.is_mandara() { kiosk.program() } else { wrapper };
             if (m.is_mandara() || wrapper == CAGE) && !root.has_binary(kiosk_prog) {
                 out.push(miss(kiosk_prog, &login_package(family, kiosk_prog)));
@@ -797,6 +962,9 @@ pub struct SwitchPlan {
     pub target: &'static LoginManager,
     pub kiosk: Kiosk,
     pub exe: PathBuf,
+    /// The binary greetd runs as Mandara Login
+    /// ([`crate::install::greeter_exe`]).
+    pub greeter: PathBuf,
     pub detection: Detection,
     pub greeter_user: String,
     pub writes: Vec<FileWrite>,
@@ -845,11 +1013,12 @@ impl SwitchPlan {
         };
         let current = detection.display_manager.clone();
         let greeter_user = detection.greetd.user.clone().unwrap_or_else(|| DEFAULT_GREETER_USER.into());
+        let greeter = crate::install::greeter_exe(root, &exe);
         let new_unit;
         let already_active;
         match target.kind {
             Kind::GreetdGreeter => {
-                let command = target.greetd_command(kiosk);
+                let command = target.greetd_command(kiosk, &greeter);
                 let same_command = detection.greetd.command.as_deref() == Some(command.as_str());
                 // Another greeter keeps its own flags when it's already the one running.
                 let same_greeter = !target.is_mandara() && detection.active == Some(target.id);
@@ -866,7 +1035,7 @@ impl SwitchPlan {
                     }
                     writes.push(FileWrite { path: GREETD_CONFIG.into(), contents, previous });
                     if target.is_mandara()
-                        && let Some((path, contents)) = kiosk.config_file()
+                        && let Some((path, contents)) = kiosk.config_file(&greeter)
                     {
                         writes.push(FileWrite { path: path.into(), contents, previous: root.read(path) });
                     }
@@ -901,19 +1070,21 @@ impl SwitchPlan {
         {
             warnings.push(format!("display-manager.service points to `{dm}`, which isn't a login manager Mandara knows; check before applying."));
         }
-        let exe_path = exe.clone();
         // Kept in step even when the login screen is already active: an
         // update brings an older Mandara Login up to date.
-        let console = crate::console_unit::plan(root, target.is_mandara());
+        let console = crate::console_unit::plan(root, target.is_mandara().then_some(greeter.as_path()));
+        // An upgrade refreshes an outdated installed copy even when
+        // Mandara Login is already the login screen; a package's own
+        // binary has no copy to refresh.
+        let stale_copy = greeter == Path::new(INSTALLED_EXE) && !same_contents(&exe, &root.path(INSTALLED_EXE));
         Ok(SwitchPlan {
             target,
             kiosk,
             exe,
+            greeter,
             detection,
             greeter_user,
-            // An upgrade refreshes an outdated installed copy even when
-            // Mandara Login is already the login screen.
-            install_mandara: target.is_mandara() && (!already_active || !same_contents(&exe_path, &root.path(INSTALLED_EXE))),
+            install_mandara: target.is_mandara() && (!already_active || stale_copy),
             writes,
             new_unit,
             commands: if already_active { Vec::new() } else { commands },
@@ -936,7 +1107,30 @@ impl SwitchPlan {
         self.refresh_only = true;
         self.commands.clear();
         self.undo.clear();
-        self.writes.retain(|w| w.path == GREETD_CONFIG || std::fs::symlink_metadata(root.path(&w.path)).is_err());
+        // An existing login config stays the person's; only the binary it
+        // starts follows the one greetd now runs.
+        use crate::install::Retarget;
+        let greeter = &self.greeter;
+        let warnings = &mut self.warnings;
+        self.writes = std::mem::take(&mut self.writes)
+            .into_iter()
+            .filter_map(|mut w| {
+                if w.path == GREETD_CONFIG || std::fs::symlink_metadata(root.path(&w.path)).is_err() {
+                    return Some(w);
+                }
+                match crate::install::retarget_greeter(&w.path, w.previous.as_deref().unwrap_or_default(), greeter) {
+                    Retarget::Current => None,
+                    Retarget::Changed(contents) => {
+                        w.contents = contents;
+                        Some(w)
+                    }
+                    Retarget::Unknown => {
+                        warnings.push(format!("{} has no start line Mandara wrote; make it start `{} greeter` yourself.", w.path, greeter.display()));
+                        None
+                    }
+                }
+            })
+            .collect();
         self
     }
 
@@ -963,8 +1157,10 @@ impl SwitchPlan {
             if self.install_mandara || !self.writes.is_empty() || self.console.is_some() {
                 let _ = writeln!(s, "\n  Files (each one backed up first to {BACKUP_DIR}/<timestamp>/):");
             }
-            if self.install_mandara {
+            if self.install_mandara && self.greeter == Path::new(INSTALLED_EXE) {
                 let _ = writeln!(s, "    install  {INSTALLED_EXE} (copy of {}), media folders, state dir", self.exe.display());
+            } else if self.install_mandara {
+                let _ = writeln!(s, "    install  media folders, state dir (greetd runs {} itself)", self.greeter.display());
             }
             if let Some(c) = &self.console {
                 let _ = writeln!(s, "    {:<8} {} (greetd's console)", c.verb(), crate::console_unit::DROPIN);
@@ -976,7 +1172,7 @@ impl SwitchPlan {
                     if let Some(old) = w.previous.as_deref().and_then(|p| toml::from_str::<toml::Table>(p).ok()).and_then(|t| Some(t.get("default_session")?.get("command")?.as_str()?.to_string())) {
                         let _ = writeln!(s, "        - command = {}", toml_string(&old));
                     }
-                    let new = self.target.greetd_command(self.kiosk);
+                    let new = self.target.greetd_command(self.kiosk, &self.greeter);
                     let _ = writeln!(s, "        + command = {}", toml_string(&new));
                     if w.previous.is_some() {
                         let _ = writeln!(s, "        (every other line is kept; user = {:?})", self.greeter_user);
@@ -1047,7 +1243,7 @@ impl SwitchPlan {
             return Err(format!("{path} changed while this was being prepared (another login screen change?): nothing was changed, try again"));
         }
         if self.already_active {
-            let mut log = if self.install_mandara { install_runtime(root.base(), &self.exe, &self.greeter_user)? } else { Vec::new() };
+            let mut log = if self.install_mandara { install_runtime(root.base(), &self.exe, &self.greeter, &self.greeter_user)? } else { Vec::new() };
             if let Some(c) = &self.console {
                 log.push(crate::console_unit::apply(root, c)?);
             }
@@ -1088,7 +1284,7 @@ impl SwitchPlan {
         let mut done = 0;
         let result = (|| -> Result<(), String> {
             if self.install_mandara {
-                log.extend(install_runtime(root.base(), &self.exe, &self.greeter_user)?);
+                log.extend(install_runtime(root.base(), &self.exe, &self.greeter, &self.greeter_user)?);
             }
             for w in &self.writes {
                 let p = root.path(&w.path);
@@ -1621,7 +1817,7 @@ impl RestorePlan {
             // Back to another login screen: the drop-in (perhaps written by
             // a later update, so not in this backup) goes too.
             let mandara = GreetdConfig::read(root).command.as_deref().and_then(greeter_in_command) == Some(MANDARA);
-            if !mandara && let Some(change) = crate::console_unit::plan(root, false) {
+            if !mandara && let Some(change) = crate::console_unit::plan(root, None) {
                 match crate::console_unit::apply(root, &change) {
                     Ok(line) => {
                         log.push(line);

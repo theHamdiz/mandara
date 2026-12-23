@@ -83,11 +83,13 @@ impl LoginProbe for InstallerProbe {
 /// Whether Mandara Login on `root` runs something older than `exe`: an
 /// older greetd command (one that flashes the console) or no console
 /// drop-in, both read fresh without touching a binary, or else an
-/// installed copy whose bytes differ (`same_contents`).
+/// installed copy whose bytes differ (`same_contents`). A package's own
+/// root-owned binary run directly has no copy to fall behind.
 pub(crate) fn outdated_in(root: &SysRoot, exe: &Path, same_contents: &dyn Fn(&Path, &Path) -> bool) -> bool {
     let Ok(plan) = InstallerProbe::plan_in(root, exe, &|_, _| true) else { return false };
-    if plan.console.is_some() || plan.detection.greetd.command.as_deref().is_some_and(|c| plan.kiosk.outdated_command(c)) {
+    if plan.console.is_some() || plan.detection.greetd.command.as_deref().is_some_and(|c| plan.kiosk.outdated_command(&plan.greeter, c)) {
         return true;
     }
-    plan.already_active && !same_contents(exe, &root.path(crate::install::INSTALLED_EXE))
+    let copy = crate::install::INSTALLED_EXE;
+    plan.already_active && plan.greeter == Path::new(copy) && !same_contents(exe, &root.path(copy))
 }
