@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.62.2 — 2026-12-23
+
 Third-party plugin buttons keep their themed fill and button design on hover.
 
 ### Fixed
