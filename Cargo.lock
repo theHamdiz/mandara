@@ -4251,7 +4251,7 @@ checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
 name = "mandara-agent"
-version = "0.59.0"
+version = "0.59.1"
 dependencies = [
  "anyhow",
  "candle-core",
@@ -4275,7 +4275,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-app"
-version = "0.62.0"
+version = "0.62.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4315,7 +4315,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-boot-look"
-version = "0.59.0"
+version = "0.59.1"
 dependencies = [
  "bzip2",
  "flate2",
@@ -4428,7 +4428,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-greeter"
-version = "0.59.0"
+version = "0.59.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4497,7 +4497,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-plugins"
-version = "0.57.0"
+version = "0.57.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4519,7 +4519,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-services"
-version = "0.60.0"
+version = "0.60.1"
 dependencies = [
  "ab_glyph",
  "aes",
@@ -4607,7 +4607,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-studio"
-version = "0.61.0"
+version = "0.61.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -4667,7 +4667,7 @@ dependencies = [
 
 [[package]]
 name = "mandara-ui"
-version = "0.59.0"
+version = "0.59.1"
 dependencies = [
  "anyhow",
  "async-channel",

@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.62.1 — 2026-12-23
+
 Mandara Login stops asking for an update on packaged and image-based systems,
 and a refresh leaves another greeter's command alone when its greeting only
 looks like Mandara. Apps started from Mandara keep running when the shell
