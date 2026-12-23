@@ -563,17 +563,23 @@ impl Videos {
                             // here, on the decode thread, not while the
                             // desktop is painting. Dropping the stream sets
                             // `stop` and kills the probe child on `decoder`.
+                            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                                return (source.to_path_buf(), false, false);
+                            }
                             let copy = crate::wallpaper_playback::playing_file_until(
                                 source, &settings, stop, decoder,
                             );
+                            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                                return (source.to_path_buf(), false, false);
+                            }
                             let play = crate::wallpaper_playback::fallback_file(
                                 source,
                                 &copy,
                                 copy_failed,
                             )
                             .to_path_buf();
-                            let (ffmpeg, vaapi) = crate::wallpaper_playback::decode_flags_for(
-                                &play, source, &settings,
+                            let (ffmpeg, vaapi) = crate::wallpaper_playback::decode_flags_for_until(
+                                &play, source, &settings, stop, decoder,
                             );
                             (play, ffmpeg, vaapi)
                         })),

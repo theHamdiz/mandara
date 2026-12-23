@@ -43,8 +43,9 @@ About lists every recent contributor, Update all stays in the shell, video wallp
 - **A video that only plays from its cached copy keeps playing.** If the
   original clip cannot be decoded, the desktop opens that copy. Choosing
   another wallpaper while a conversion is being checked keeps the newer
-  choice. A covered desktop also stops the playback check. Auto counts a
-  codec only when the GPU can decode it.
+  choice. If that newer choice is refused, the finished clip can still
+  become the wallpaper. A covered desktop also stops the playback check.
+  Auto counts a codec only when the GPU can decode it.
 
 ## 0.62.3 — 2026-12-23
 

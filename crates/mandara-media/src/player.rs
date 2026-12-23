@@ -457,9 +457,16 @@ fn ffmpeg_loop(
     decoder: &std::sync::Arc<std::sync::Mutex<Option<u32>>>,
 ) -> Result<(), String> {
     let try_vaapi = vaapi && crate::hw::vaapi().any();
-    let (mut decode, info) = match crate::ffmpeg::Decode::spawn_watched(path, try_vaapi, decoder.clone()) {
+    let (mut decode, info) = match crate::ffmpeg::Decode::spawn_watched_until(
+        path,
+        try_vaapi,
+        decoder.clone(),
+        stop,
+    ) {
         Ok(v) => v,
-        Err(_) if try_vaapi => crate::ffmpeg::Decode::spawn_watched(path, false, decoder.clone())?,
+        Err(_) if try_vaapi && !stop.load(Ordering::Relaxed) => {
+            crate::ffmpeg::Decode::spawn_watched_until(path, false, decoder.clone(), stop)?
+        }
         Err(e) => return Err(format!("{name}: {e}")),
     };
     if !send(tx, stop, StreamEvent::Info(info)) {

@@ -10,6 +10,7 @@ use std::os::unix::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::ClipInfo;
@@ -43,23 +44,66 @@ pub struct Probe {
 
 /// Runs `cmd` and returns its output, or kills it after `timeout`.
 pub(crate) fn command_output(cmd: &mut Command, timeout: Duration) -> Result<Output, String> {
+    command_output_until(cmd, timeout, None, None)
+}
+
+/// [`command_output`] that a covered desktop can stop. The child PID is
+/// published on `watch` so dropping the stream kills it, and the slot is
+/// cleared under that lock before the caller starts the decoder.
+fn command_output_until(
+    cmd: &mut Command,
+    timeout: Duration,
+    stop: Option<&AtomicBool>,
+    watch: Option<&Arc<Mutex<Option<u32>>>>,
+) -> Result<Output, String> {
+    if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+        return Err("stopped".into());
+    }
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    if let Some(watch) = watch
+        && let Ok(mut held) = watch.lock()
+    {
+        *held = Some(child.id());
+    }
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
     let started = Instant::now();
     let status = loop {
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            reap_watched(&mut child, watch);
+            return Err("stopped".into());
+        }
+        // Hold the slot while reaping so a stream drop cannot SIGKILL a
+        // PID that has already been reused.
+        let mut guard = watch.and_then(|slot| slot.lock().ok());
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => {
+                if let Some(held) = guard.as_mut() {
+                    **held = None;
+                }
+                break status;
+            }
             Ok(None) if started.elapsed() >= timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
+                if let Some(held) = guard.as_mut() {
+                    **held = None;
+                }
                 return Err("timed out".into());
             }
-            Ok(None) => std::thread::sleep(PROBE_POLL),
-            Err(e) => return Err(e.to_string()),
+            Ok(None) => {
+                drop(guard);
+                std::thread::sleep(PROBE_POLL);
+            }
+            Err(e) => {
+                if let Some(held) = guard.as_mut() {
+                    **held = None;
+                }
+                return Err(e.to_string());
+            }
         }
     };
     let mut out = Vec::new();
@@ -77,8 +121,37 @@ pub(crate) fn command_output(cmd: &mut Command, timeout: Duration) -> Result<Out
     })
 }
 
+fn reap_watched(child: &mut Child, watch: Option<&Arc<Mutex<Option<u32>>>>) {
+    let _guard = watch.and_then(|slot| slot.lock().ok());
+    let _ = child.kill();
+    let _ = child.wait();
+    if let Some(mut held) = _guard {
+        *held = None;
+    } else {
+        clear_watch(watch);
+    }
+}
+
+fn clear_watch(watch: Option<&Arc<Mutex<Option<u32>>>>) {
+    if let Some(watch) = watch
+        && let Ok(mut held) = watch.lock()
+    {
+        *held = None;
+    }
+}
+
 /// Reads codec, size and rate (blocking, bounded by [`PROBE_TIMEOUT`]).
 pub fn probe(path: &Path) -> Result<Probe, String> {
+    probe_until(path, None, None)
+}
+
+/// [`probe`] that stops when `stop` is set and publishes the ffprobe child
+/// on `watch` until it has been reaped.
+pub fn probe_until(
+    path: &Path,
+    stop: Option<&AtomicBool>,
+    watch: Option<&Arc<Mutex<Option<u32>>>>,
+) -> Result<Probe, String> {
     let (_, ffprobe) = hw::ffmpeg_tools().ok_or_else(|| "ffmpeg is not installed".to_string())?;
     let mut cmd = Command::new(ffprobe);
     cmd.args([
@@ -92,7 +165,7 @@ pub fn probe(path: &Path) -> Result<Probe, String> {
         "csv=p=0",
     ])
     .arg(ffmpeg_input(path));
-    let out = command_output(&mut cmd, PROBE_TIMEOUT)
+    let out = command_output_until(&mut cmd, PROBE_TIMEOUT, stop, watch)
         .map_err(|e| format!("ffprobe could not run: {e}"))?;
     if !out.status.success() {
         return Err(short(&out.stderr));
@@ -205,7 +278,7 @@ pub struct Decode {
 impl Decode {
     /// Starts decoding `path`, looping, optionally with VA-API.
     pub fn spawn(path: &Path, vaapi: bool) -> Result<(Self, ClipInfo), String> {
-        Self::start(path, vaapi, None)
+        Self::start(path, vaapi, None, None)
     }
 
     /// Like [`Decode::spawn`], and publishes the child PID so a stream drop
@@ -216,17 +289,31 @@ impl Decode {
         vaapi: bool,
         slot: std::sync::Arc<std::sync::Mutex<Option<u32>>>,
     ) -> Result<(Self, ClipInfo), String> {
-        Self::start(path, vaapi, Some(slot))
+        Self::start(path, vaapi, Some(slot), None)
+    }
+
+    /// [`Self::spawn_watched`], and the initial ffprobe stops with `stop`.
+    pub fn spawn_watched_until(
+        path: &Path,
+        vaapi: bool,
+        slot: Arc<Mutex<Option<u32>>>,
+        stop: &AtomicBool,
+    ) -> Result<(Self, ClipInfo), String> {
+        Self::start(path, vaapi, Some(slot), Some(stop))
     }
 
     fn start(
         path: &Path,
         vaapi: bool,
-        slot: Option<std::sync::Arc<std::sync::Mutex<Option<u32>>>>,
+        slot: Option<Arc<Mutex<Option<u32>>>>,
+        stop: Option<&AtomicBool>,
     ) -> Result<(Self, ClipInfo), String> {
         let (ffmpeg, _) =
             hw::ffmpeg_tools().ok_or_else(|| "ffmpeg is not installed".to_string())?;
-        let probe = probe(path)?;
+        let probe = probe_until(path, stop, slot.as_ref())?;
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            return Err("stopped".into());
+        }
         if probe.width < 2 || probe.height < 2 {
             return Err("clip has no picture".into());
         }
@@ -510,9 +597,10 @@ pub fn decodes_one_until(
     if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
         return false;
     }
-    let spawned = match watch {
-        Some(watch) => Decode::spawn_watched(path, false, watch),
-        None => Decode::spawn(path, false),
+    let spawned = match (watch, stop) {
+        (Some(watch), Some(stop)) => Decode::spawn_watched_until(path, false, watch, stop),
+        (Some(watch), None) => Decode::spawn_watched(path, false, watch),
+        (None, _) => Decode::spawn(path, false),
     };
     let Ok((mut decode, _)) = spawned else {
         return false;
@@ -534,6 +622,15 @@ pub fn converted_extension(codec: Codec) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stopped_probe_returns_before_ffprobe_runs() {
+        let stop = AtomicBool::new(true);
+        let started = Instant::now();
+        let err = probe_until(Path::new("/no/such/clip.mp4"), Some(&stop), None).unwrap_err();
+        assert!(err.contains("stopped"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
 
     #[test]
     fn a_hung_command_stops_at_the_timeout() {

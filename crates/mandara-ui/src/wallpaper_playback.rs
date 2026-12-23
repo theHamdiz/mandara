@@ -97,14 +97,24 @@ fn watch(cx: &mut App) {
 
 /// The codec `path` should play as under `video`.
 pub fn target_codec(path: &Path, video: &WallpaperVideo) -> Codec {
+    target_codec_until(path, video, None, None)
+}
+
+fn target_codec_until(
+    path: &Path,
+    video: &WallpaperVideo,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+    decoder: Option<&std::sync::Arc<std::sync::Mutex<Option<u32>>>>,
+) -> Codec {
     match video.codec {
         VideoCodec::Av1 => Codec::Av1,
         VideoCodec::Vp9 => Codec::Vp9,
         VideoCodec::H264 => Codec::H264,
-        VideoCodec::Auto => auto_target(path, video.decode),
+        VideoCodec::Auto => pick_auto(source_codec_until(path, stop, decoder), video.decode, hw::vaapi()),
     }
 }
 
+#[cfg(test)]
 fn auto_target(path: &Path, decode: VideoDecode) -> Codec {
     pick_auto(source_codec(path), decode, hw::vaapi())
 }
@@ -126,8 +136,22 @@ fn pick_auto(source: Option<Codec>, decode: VideoDecode, hw: &hw::Vaapi) -> Code
 
 /// Codec of `path` when it can be read (ffmpeg, or native AV1).
 pub fn source_codec(path: &Path) -> Option<Codec> {
-    if let Ok(p) = mandara_media::ffmpeg::probe(path) {
+    source_codec_until(path, None, None)
+}
+
+fn source_codec_until(
+    path: &Path,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+    decoder: Option<&std::sync::Arc<std::sync::Mutex<Option<u32>>>>,
+) -> Option<Codec> {
+    if stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
+        return None;
+    }
+    if let Ok(p) = mandara_media::ffmpeg::probe_until(path, stop, decoder) {
         return p.codec;
+    }
+    if stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
+        return None;
     }
     matches!(
         mandara_media::probe(path),
@@ -246,7 +270,7 @@ pub fn playing_file_until(
     if stop.load(std::sync::atomic::Ordering::Relaxed) {
         return path.to_path_buf();
     }
-    let target = target_codec(path, video);
+    let target = target_codec_until(path, video, Some(stop), Some(decoder));
     if let Some(copy) = copy_for_target(path, target)
         && can_play_until(&copy, target, Some(stop), Some(decoder))
     {
@@ -255,7 +279,8 @@ pub fn playing_file_until(
     if stop.load(std::sync::atomic::Ordering::Relaxed) {
         return path.to_path_buf();
     }
-    if source_codec(path) == Some(target) && can_play_until(path, target, Some(stop), Some(decoder))
+    if source_codec_until(path, Some(stop), Some(decoder)) == Some(target)
+        && can_play_until(path, target, Some(stop), Some(decoder))
     {
         return path.to_path_buf();
     }
@@ -356,11 +381,18 @@ fn remember(video: &WallpaperVideo) {
 }
 
 /// Decode flags for the file playback actually opened. A converted copy is
-/// the target codec, so this does not probe it again.
-pub fn decode_flags_for(play: &Path, source: &Path, video: &WallpaperVideo) -> (bool, bool) {
-    let target = target_codec(source, video);
+/// the target codec, so this does not probe it again. Stops when the
+/// desktop hides the clip.
+pub fn decode_flags_for_until(
+    play: &Path,
+    source: &Path,
+    video: &WallpaperVideo,
+    stop: &std::sync::atomic::AtomicBool,
+    decoder: &std::sync::Arc<std::sync::Mutex<Option<u32>>>,
+) -> (bool, bool) {
+    let target = target_codec_until(source, video, Some(stop), Some(decoder));
     // A fallback copy can be an earlier codec. Decode what the file is.
-    let codec = source_codec(play).unwrap_or(target);
+    let codec = source_codec_until(play, Some(stop), Some(decoder)).unwrap_or(target);
     let hw = hw::vaapi();
     let want_hw = match video.decode {
         VideoDecode::Software => false,

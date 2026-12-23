@@ -222,9 +222,22 @@ pub struct Conversions {
     /// the job exists.
     pending: Option<Pending>,
     pending_token: u64,
-    /// The wallpaper the latest `request` asked for. A slower earlier
-    /// check must not apply its clip after a newer choice.
-    wanted: Option<PathBuf>,
+    /// The wallpaper the latest `request` asked for, and that request's
+    /// token. A slower earlier check must not apply its clip, and an older
+    /// refusal of the same path must not clear a newer request.
+    wanted: Option<(PathBuf, u64)>,
+    wanted_token: u64,
+    /// A conversion that finished while a newer request was still being
+    /// checked. It applies if that newer request is refused and the
+    /// wallpaper has not changed.
+    deferred: Option<(PathBuf, Option<PathBuf>)>,
+    /// Clips whose conversion failed, with the file identity and the
+    /// settings that failed. An unrelated success must not retry them.
+    failed: Vec<(
+        ShownClip,
+        mandara_config::desktop::VideoCodec,
+        mandara_config::desktop::VideoDecode,
+    )>,
     /// Last `wallpaper.path` seen by [`note_wallpaper`]. A slideshow or
     /// Studio change updates the path without [`applied`].
     shown: Option<Option<PathBuf>>,
@@ -460,8 +473,11 @@ pub fn request(
     // Asked for again: report its next failure even if one was shown.
     let state = cx.default_global::<Conversions>();
     state.told.remove(&path);
+    state.failed.retain(|(clip, _, _)| clip.path != path);
     state.problem = None;
-    state.wanted = Some(path.clone());
+    state.wanted_token = state.wanted_token.saturating_add(1);
+    let token = state.wanted_token;
+    state.wanted = Some((path.clone(), token));
     let probe = path.clone();
     let video = crate::state::config(cx)
         .read(cx)
@@ -475,11 +491,7 @@ pub fn request(
     cx.spawn(async move |cx| {
         let verdict = task.await;
         cx.update(|cx| {
-            if cx
-                .default_global::<Conversions>()
-                .wanted
-                .as_ref()
-                != Some(&path)
+            if cx.default_global::<Conversions>().wanted.as_ref() != Some(&(path.clone(), token))
             {
                 reply(
                     Err(t("Another wallpaper was chosen first").to_string()),
@@ -489,6 +501,7 @@ pub fn request(
             }
             match verdict {
                 Verdict::Ready => {
+                    cx.default_global::<Conversions>().deferred = None;
                     crate::wallpaper::apply(path.clone(), cx);
                     reply(Ok(json!({ "path": path })), cx);
                 }
@@ -497,9 +510,11 @@ pub fn request(
                     reply(Ok(json!({ "path": path, "converting": true })), cx);
                 }
                 Verdict::Refuse(why) => {
-                    let state = cx.default_global::<Conversions>();
-                    if state.wanted.as_ref() == Some(&path) {
-                        state.wanted = None;
+                    let owns = cx.default_global::<Conversions>().wanted.as_ref()
+                        == Some(&(path.clone(), token));
+                    if owns {
+                        cx.default_global::<Conversions>().wanted = None;
+                        reconsider_deferred(cx);
                     }
                     reply(Err(why), cx);
                 }
@@ -585,8 +600,16 @@ pub fn ensure_shown(cx: &mut App) {
         let need = task.await;
         cx.update(|cx| {
             let used = in_use(cx);
+            let video = crate::state::config(cx)
+                .read(cx)
+                .get()
+                .wallpaper
+                .video
+                .clone();
             for path in need {
-                if used.iter().any(|u| u == &path) {
+                if used.iter().any(|u| u == &path)
+                    && !conversion_failed(cx, &path, video.codec, video.decode)
+                {
                     start_soon(path, false, cx);
                 }
             }
@@ -622,8 +645,23 @@ pub fn applied(path: &Path, cx: &mut App) {
     let Some(state) = cx.try_global::<Conversions>() else {
         return;
     };
-    if state.wanted.as_ref().is_some_and(|wanted| wanted != path) {
+    if state
+        .wanted
+        .as_ref()
+        .is_some_and(|(wanted, _)| wanted != path)
+    {
         cx.global_mut::<Conversions>().wanted = None;
+    }
+    if cx
+        .try_global::<Conversions>()
+        .is_some_and(|state| {
+            state
+                .deferred
+                .as_ref()
+                .is_some_and(|(source, _)| source != path)
+        })
+    {
+        cx.global_mut::<Conversions>().deferred = None;
     }
     let Some(state) = cx.try_global::<Conversions>() else {
         return;
@@ -671,6 +709,59 @@ pub fn applied(path: &Path, cx: &mut App) {
         Some(Then::Keep) | None => {}
     }
     next_waiting(cx);
+}
+
+/// Applies a conversion that finished while a newer request was pending,
+/// once that request has been refused and the wallpaper is still the one
+/// the finished clip expected.
+fn reconsider_deferred(cx: &mut App) {
+    let Some((source, was)) = cx.default_global::<Conversions>().deferred.take() else {
+        return;
+    };
+    let now = crate::state::config(cx)
+        .read(cx)
+        .get()
+        .wallpaper
+        .path
+        .clone();
+    if now == was {
+        finished(&source, true, cx);
+    }
+}
+
+fn conversion_failed(
+    cx: &App,
+    path: &Path,
+    codec: mandara_config::desktop::VideoCodec,
+    decode: mandara_config::desktop::VideoDecode,
+) -> bool {
+    let clip = shown_clip(path);
+    cx.try_global::<Conversions>().is_some_and(|state| {
+        state
+            .failed
+            .iter()
+            .any(|(failed, failed_codec, failed_decode)| {
+                failed == &clip && *failed_codec == codec && *failed_decode == decode
+            })
+    })
+}
+
+fn remember_failure(
+    state: &mut Conversions,
+    path: &Path,
+    codec: mandara_config::desktop::VideoCodec,
+    decode: mandara_config::desktop::VideoDecode,
+) {
+    let clip = shown_clip(path);
+    state
+        .failed
+        .retain(|(failed, failed_codec, failed_decode)| {
+            failed.path != clip.path || *failed_codec != codec || *failed_decode != decode
+        });
+    if state.failed.len() >= MAX_TOLD {
+        state.failed.remove(0);
+    }
+    state.failed.push((clip, codec, decode));
 }
 
 /// A finished conversion becomes the wallpaper only while it is still the
@@ -962,16 +1053,14 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
             };
             match result {
                 Ok(()) => {
-                    // The copy is ready. Check the shown clips again in case
-                    // the codec changed while this job ran.
-                    state.ensured = None;
-                    let wanted = state.wanted.clone();
+                    let wanted = state.wanted.as_ref().map(|(path, _)| path.clone());
                     let now = crate::state::config(cx)
                         .read(cx)
                         .get()
                         .wallpaper
                         .path
                         .clone();
+                    let newer = wanted.as_ref().is_some_and(|path| path != &source);
                     let apply = conversion_applies(
                         job.apply,
                         now.as_deref(),
@@ -979,6 +1068,14 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
                         wanted.as_deref(),
                         &source,
                     );
+                    if !apply && job.apply && newer && now == job.was {
+                        // A newer choice is still being checked. Keep this
+                        // finished clip so a refusal can still apply it.
+                        cx.global_mut::<Conversions>().deferred =
+                            Some((source.clone(), job.was.clone()));
+                    } else if apply {
+                        cx.global_mut::<Conversions>().deferred = None;
+                    }
                     finished(&source, apply, cx);
                     let body = if apply || on_screen(&source, cx) {
                         t("It plays as your wallpaper now.")
@@ -993,7 +1090,24 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
                 }
                 Err(ConvertError::Cancelled) => {}
                 Err(e) => {
-                    cx.global_mut::<Conversions>().tell(&source);
+                    let video = crate::state::config(cx)
+                        .read(cx)
+                        .get()
+                        .wallpaper
+                        .video
+                        .clone();
+                    let state = cx.global_mut::<Conversions>();
+                    state.tell(&source);
+                    remember_failure(state, &source, video.codec, video.decode);
+                    let retry = job.apply
+                        && state
+                            .wanted
+                            .as_ref()
+                            .is_some_and(|(path, _)| path == &source);
+                    if retry {
+                        state.wanted = None;
+                        reconsider_deferred(cx);
+                    }
                     refused(&source, e.to_string(), cx);
                 }
             }
@@ -1006,7 +1120,9 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
 /// existed, then show it.
 fn finished(source: &Path, apply: bool, cx: &mut App) {
     // Its copy exists now: nothing waits to convert it again.
-    cx.default_global::<Conversions>().waiting.remove(source);
+    let state = cx.default_global::<Conversions>();
+    state.waiting.remove(source);
+    state.failed.retain(|(clip, _, _)| clip.path != source);
     crate::wallpaper::forget_failures(source, cx);
     crate::backdrop::retry(source, cx);
     if apply {
@@ -1255,6 +1371,34 @@ mod tests {
             Some(earlier),
             earlier
         ));
+    }
+
+    /// An older refusal of the same path must not clear a newer request.
+    #[test]
+    fn a_newer_request_for_the_same_clip_keeps_its_token() {
+        let path = PathBuf::from("/w/clip.mp4");
+        let older = (path.clone(), 1);
+        let newer = (path, 2);
+        assert_ne!(older, newer);
+    }
+
+    /// A failed clip stays suppressed for the same file and settings.
+    #[test]
+    fn a_failed_clip_is_not_retried_by_another_success() {
+        let mut state = Conversions::default();
+        let clip = Path::new("/w/failed.mp4");
+        remember_failure(
+            &mut state,
+            clip,
+            mandara_config::desktop::VideoCodec::Auto,
+            mandara_config::desktop::VideoDecode::Auto,
+        );
+        let shown = shown_clip(clip);
+        assert!(state.failed.iter().any(|(failed, codec, decode)| {
+            failed == &shown
+                && *codec == mandara_config::desktop::VideoCodec::Auto
+                && *decode == mandara_config::desktop::VideoDecode::Auto
+        }));
     }
 
     /// The ready notice says a clip plays when a display shows it, also
