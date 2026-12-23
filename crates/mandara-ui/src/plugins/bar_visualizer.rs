@@ -45,12 +45,18 @@ fn sample(bands: &[f32]) -> [f32; SHOWN] {
 fn view(
     tap: &Rc<RefCell<SpectrumTap>>,
     p: &MandaraPalette,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    // The view's 33 ms tick redraws the chip. A display-rate frame request
-    // would repaint the whole bar on every refresh while audio plays.
-    let bands = SpectrumTap::bands(tap, true, cx);
+    // Hidden bar chips stay mounted and shifted off-screen, so the view
+    // still renders. Drop capture and the tick until the bar comes back.
+    let away = crate::bar::autohide::slid_away(window.window_handle().window_id());
+    if !away {
+        // A 33 ms tick redraws the chip. A display-rate frame request
+        // would repaint the whole bar on every refresh while audio plays.
+        super::panel_fx::redraw_in(TICK, window, cx);
+    }
+    let bands = SpectrumTap::bands(tap, !away, cx);
     let shown = bands.as_ref().map(|b| sample(b)).unwrap_or([0.0; SHOWN]);
     div()
         .w(px(WIDTH))
@@ -71,7 +77,7 @@ pub fn register(r: &mut PluginRegistry) {
         |window, cx, _| {
             let tap = Rc::new(RefCell::new(SpectrumTap::default()));
             let bar = fn_view(
-                Some(TICK),
+                None,
                 move |palette, window, cx| view(&tap, palette, window, cx),
                 window,
                 cx,

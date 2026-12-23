@@ -35,6 +35,8 @@ About lists every recent contributor, Update all stays in the shell, video wallp
   quieter. A covered or fullscreen desktop drops the decoder at once.
 - **Turned clips stand upright.** A video tagged with a display rotation
   plays, and its poster and thumbnail match, the way a phone recorded it.
+- **The bar visualizer rests when the bar hides.** Auto-hide and `bar hide`
+  stop its spectrum capture until the bar comes back.
 
 ## 0.62.3 — 2026-12-23
 
