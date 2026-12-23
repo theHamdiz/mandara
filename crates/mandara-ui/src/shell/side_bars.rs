@@ -1113,7 +1113,11 @@ impl ShellView {
             group_capsule: b.capsules
                 && m.attached()
                 && !b.item_capsules
-                && b.item_capsule.is_empty(),
+                && !bar
+                    .zones
+                    .iter()
+                    .flatten()
+                    .any(|slot| b.item_has_capsule(&slot.id)),
             item_capsules: b.item_capsules,
             capsule_ids: b.item_capsule.clone(),
             fill: capsule_fill,

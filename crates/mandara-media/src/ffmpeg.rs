@@ -91,8 +91,9 @@ pub fn probe(path: &Path) -> Result<Probe, String> {
         "-of",
         "csv=p=0",
     ])
-    .arg(path);
-    let out = command_output(&mut cmd, PROBE_TIMEOUT).map_err(|e| format!("ffprobe: {e}"))?;
+    .arg(ffmpeg_input(path));
+    let out = command_output(&mut cmd, PROBE_TIMEOUT)
+        .map_err(|e| format!("ffprobe could not run: {e}"))?;
     if !out.status.success() {
         return Err(short(&out.stderr));
     }
@@ -124,7 +125,9 @@ pub fn vaapi_filters(width: usize, height: usize, rotation: i32) -> String {
         270 => "transpose=clock,",
         _ => "",
     };
-    format!("hwdownload,format=nv12,format={PIX_FMT},{turn}scale={width}:{height}")
+    format!(
+        "hwdownload,format=nv12,format={PIX_FMT},{turn}scale={width}:{height}:out_color_matrix=bt709"
+    )
 }
 
 fn rotation_in(line: &str) -> Option<i32> {
@@ -242,12 +245,14 @@ impl Decode {
             cmd.args(["-hwaccel", "vaapi", "-hwaccel_device"]).arg(dev);
             cmd.args(["-hwaccel_output_format", "vaapi"]);
         }
-        cmd.arg("-i").arg(path);
+        cmd.arg("-i").arg(ffmpeg_input(path));
         cmd.args(["-an", "-sn", "-dn", "-map", "0:V:0"]);
         if vaapi && hw::vaapi().device.is_some() {
             cmd.args(["-vf", &vaapi_filters(width, height, probe.rotation)]);
         } else {
-            cmd.args(["-vf", &format!("scale={width}:{height},format={PIX_FMT}")]);
+            cmd.args(["-vf", &format!(
+                "scale={width}:{height}:out_color_matrix=bt709,format={PIX_FMT}"
+            )]);
         }
         cmd.args(["-f", "rawvideo", "-pix_fmt", PIX_FMT, "pipe:1"]);
         // Stderr is discarded: a piped stderr nobody reads fills and stalls decode.
@@ -469,7 +474,14 @@ pub fn copy_is_damaged(path: &Path) -> bool {
 }
 
 fn copy_probe_failed(err: &str) -> bool {
-    !err.contains("timed out") && !err.contains("not installed")
+    !err.contains("timed out")
+        && !err.contains("not installed")
+        && !err.starts_with("ffprobe could not run:")
+}
+
+/// Absolute path so a name with a colon is a file, not an ffmpeg protocol.
+fn ffmpeg_input(path: &Path) -> std::path::PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Whether ffmpeg can actually decode a picture, not only read a header.
@@ -531,19 +543,19 @@ mod tests {
         assert_eq!(turned.rotation, -90);
         assert_eq!(
             vaapi_filters(1080, 1920, 90),
-            "hwdownload,format=nv12,format=yuv420p,transpose=cclock,scale=1080:1920"
+            "hwdownload,format=nv12,format=yuv420p,transpose=cclock,scale=1080:1920:out_color_matrix=bt709"
         );
         assert_eq!(
             vaapi_filters(1080, 1920, -90),
-            "hwdownload,format=nv12,format=yuv420p,transpose=clock,scale=1080:1920"
+            "hwdownload,format=nv12,format=yuv420p,transpose=clock,scale=1080:1920:out_color_matrix=bt709"
         );
         assert_eq!(
             vaapi_filters(1920, 1080, 180),
-            "hwdownload,format=nv12,format=yuv420p,hflip,vflip,scale=1920:1080"
+            "hwdownload,format=nv12,format=yuv420p,hflip,vflip,scale=1920:1080:out_color_matrix=bt709"
         );
         assert_eq!(
             vaapi_filters(1920, 1080, 0),
-            "hwdownload,format=nv12,format=yuv420p,scale=1920:1080"
+            "hwdownload,format=nv12,format=yuv420p,scale=1920:1080:out_color_matrix=bt709"
         );
     }
 
@@ -622,6 +634,7 @@ mod tests {
     fn a_timeout_or_missing_probe_does_not_condemn_a_copy() {
         assert!(!copy_probe_failed("ffprobe: timed out"));
         assert!(!copy_probe_failed("ffmpeg is not installed"));
+        assert!(!copy_probe_failed("ffprobe could not run: Permission denied"));
         assert!(copy_probe_failed("ffprobe: Invalid data found"));
     }
 

@@ -195,6 +195,13 @@ pub struct ShellView {
     /// A hover menu was opened from this edge. Stay closed after Escape or
     /// an outside click until the pointer leaves the strip.
     edge_menu_hold: bool,
+    /// The shell has seen the pointer since the hover menu opened. A later
+    /// leave then means the pointer left the strip, even if it went to
+    /// another window.
+    edge_hold_seen: bool,
+    /// One frame has already seen the closed menu with the shell unhovered.
+    /// A second such frame means the pointer left through the input mask.
+    edge_hold_wait: bool,
     /// Plugin ids that wear their own capsule on the primary bar.
     capsule_ids: Vec<String>,
     menu_anchor: f32,
@@ -448,11 +455,18 @@ const EDGE_STRIP: f32 = 4.0;
 /// An edge-menu hold ends after the overlay closes, once this surface can
 /// see the pointer and that pointer is no longer on a menu strip. A hold
 /// kept while the overlay covers the shell must survive until then.
-fn edge_hold_ends(hold: bool, menu_open: bool, window_hovered: bool, on_strip: bool) -> bool {
+fn edge_hold_ends(
+    hold: bool,
+    menu_open: bool,
+    window_hovered: bool,
+    on_strip: bool,
+    seen_hover: bool,
+) -> bool {
     // A render can run after Escape before this surface sees the pointer
     // again. Clearing then would reopen the menu under a pointer that
-    // never left the edge.
-    hold && !menu_open && window_hovered && !on_strip
+    // never left the edge. Once the shell has seen the pointer, leaving
+    // the surface is leaving the strip.
+    hold && !menu_open && ((window_hovered && !on_strip) || (!window_hovered && seen_hover))
 }
 
 /// Whether `pointer` is on an enabled hover-menu strip of `surface`.
@@ -790,6 +804,8 @@ impl ShellView {
             panel_bridge_rect: None,
             edge_task: None,
             edge_menu_hold: false,
+            edge_hold_seen: false,
+            edge_hold_wait: false,
             capsule_ids: Vec::new(),
             last_press: None,
             deactivate_task: None,
@@ -897,6 +913,14 @@ impl ShellView {
         self.origin = None;
         self.placement = Some(placement);
         self.applied = None;
+    }
+
+    /// A capsule id that is not on the bar must not hide the group capsules.
+    fn placed_capsule<'a>(
+        bar: &mandara_config::schema::BarConfig,
+        slots: impl Iterator<Item = &'a Slot>,
+    ) -> bool {
+        slots.into_iter().any(|slot| bar.item_has_capsule(&slot.id))
     }
 
     /// Whether the bar that owns zone `z` is slid away.
@@ -2189,6 +2213,8 @@ impl ShellView {
                 if let EdgeAction::Menu(which) = which {
                     crate::bar_menu::open_edge(&monitor, which, cx);
                     this.edge_menu_hold = true;
+                    this.edge_hold_seen = false;
+                    this.edge_hold_wait = false;
                 }
             });
         }));
@@ -3902,7 +3928,7 @@ impl Render for ShellView {
             group_capsule: cfg.bar().capsules
                 && attached
                 && !cfg.bar().item_capsules
-                && cfg.bar().item_capsule.is_empty(),
+                && !Self::placed_capsule(cfg.bar(), self.zones.iter().flatten()),
             item_capsules: cfg.bar().item_capsules,
             capsule_ids: cfg.bar().item_capsule.clone(),
             fill: capsule_fill,
@@ -4802,13 +4828,37 @@ impl Render for ShellView {
         // The overlay covers this surface, so a hover leave is not the
         // pointer leaving the strip. End the hold only once the overlay is
         // gone and the shell can see the pointer off the strip.
+        if self.edge_menu_hold && window.is_window_hovered() {
+            self.edge_hold_seen = true;
+            self.edge_hold_wait = false;
+        }
+        let menu_open = crate::bar_menu::shown(cx);
         if edge_hold_ends(
             self.edge_menu_hold,
-            crate::bar_menu::shown(cx),
+            menu_open,
             window.is_window_hovered(),
             pointer_on_menu_strip(window, &cfg, self.surface),
+            self.edge_hold_seen,
         ) {
             self.edge_menu_hold = false;
+            self.edge_hold_seen = false;
+            self.edge_hold_wait = false;
+        } else if self.edge_menu_hold
+            && !menu_open
+            && !window.is_window_hovered()
+            && !self.edge_hold_seen
+        {
+            // The overlay can close while the pointer is already over an
+            // application, so this surface never sees a hovered leave.
+            // Wait one frame: Escape with the pointer still on the strip
+            // becomes hovered again before that frame.
+            if self.edge_hold_wait {
+                self.edge_menu_hold = false;
+                self.edge_hold_wait = false;
+            } else {
+                self.edge_hold_wait = true;
+                window.request_animation_frame();
+            }
         }
         for (i, menu) in cfg.edges.menus.iter().enumerate() {
             if !menu.enabled {
@@ -5261,19 +5311,23 @@ mod tests {
     #[test]
     fn an_edge_menu_hold_survives_the_overlay_and_ends_off_the_strip() {
         assert!(
-            !edge_hold_ends(true, true, false, false),
+            !edge_hold_ends(true, true, false, false, false),
             "the overlay covering the shell is not the pointer leaving"
         );
         assert!(
-            !edge_hold_ends(true, false, true, true),
+            !edge_hold_ends(true, false, true, true, true),
             "dismissing with the pointer still on the strip keeps the hold"
         );
-        assert!(edge_hold_ends(true, false, true, false));
+        assert!(edge_hold_ends(true, false, true, false, true));
         assert!(
-            !edge_hold_ends(true, false, false, false),
+            !edge_hold_ends(true, false, false, false, false),
             "a render before the shell sees the pointer again keeps the hold"
         );
-        assert!(!edge_hold_ends(false, false, true, false));
+        assert!(
+            edge_hold_ends(true, false, false, false, true),
+            "leaving the surface after the shell saw the pointer ends the hold"
+        );
+        assert!(!edge_hold_ends(false, false, true, false, true));
     }
 
     #[test]

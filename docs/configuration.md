@@ -815,7 +815,7 @@ converts it in the background with your system's `ffmpeg`:
   also convert a clip yourself to the codec you want to play:
 
   ```sh
-  ffmpeg -i clip.mp4 -vf "scale=-2:'min(1440,ih)'" -c:v libx264 -crf 23 -an clip.mp4
+  ffmpeg -i clip.mp4 -vf "scale=-2:'min(1440,ih)'" -c:v libx264 -crf 23 -an clip-h264.mp4
   ```
 
 Until it is converted, a clip is listed in the picker (its thumbnail comes
@@ -838,9 +838,11 @@ longer a silent grey desktop: a notification says why, once per session.
 - **Paused, it costs nothing.** No decoding and no timers while the session
   is locked, the screens are off, windows cover the desktop
   (`pause_when`), on battery (`pause_on_battery`) or when the compositor
-  stops drawing the desktop. The frame on screen stays, and the decoder is let go at once so a paused
-  clip costs a still's CPU and memory. A still wallpaper never starts
-  any of this.
+  stops drawing the desktop. The frame on screen stays. A covered desktop
+  lets the decoder go at once, so a paused clip costs a still's CPU and
+  memory. If the compositor stops sending frame callbacks, the decoder
+  stays until that wait has lasted a minute, then it is let go. A still
+  wallpaper never starts any of this.
 
 | Key (`[wallpaper.video]`) | Default | |
 |---|---|---|
@@ -864,8 +866,10 @@ in CPU of one core for the whole shell process:
 
 Paused, the shell is back at its idle cost (0.2 % in the same sandbox). A
 playing clip also holds the decoder's pictures: plan for about 60–140 MiB
-more resident memory at 1080p–1440p, released as soon as playback
-stops. Smooth, slow loops at 1080p (what Mandara's wallpaper generator
+more resident memory at 1080p–1440p. A covered or locked desktop
+releases that memory at once. If the compositor stops sending frame
+callbacks, the decoder stays for up to a minute, then it is let go.
+Smooth, slow loops at 1080p (what Mandara's wallpaper generator
 makes) are the efficient choice; check a clip with
 `cargo run --release -p mandara-media --example decode_bench -- clip.webm`.
 
@@ -1119,7 +1123,7 @@ With `bar.item_capsules` on, every bar item sits on a shape of its own:
 
 ```toml
 [bar]
-item_capsules = true
+item_capsules = false
 item_capsule = ["clock"]   # a capsule under just these items
 item_shape = "tile"      # capsule | tile (Material corners) | squircle | connected (a group whose items touch)
 icon_shape = "circle"    # match (the item shape) | circle | cookie | clover | flower | burst | squircle

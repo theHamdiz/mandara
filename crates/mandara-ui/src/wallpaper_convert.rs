@@ -172,6 +172,9 @@ pub fn verdict_with_video(
 
 struct Job {
     source: PathBuf,
+    /// Codec this job is writing. A later request for another codec must
+    /// not join it.
+    codec: mandara_media::hw::Codec,
     /// Set it as the wallpaper when done (else it already is).
     apply: bool,
     /// The wallpaper when it started: one chosen since (in Studio, by the
@@ -635,13 +638,27 @@ fn start(source: PathBuf, apply: bool, cx: &mut App) {
         .path
         .clone();
     let used = in_use(cx);
+    let video_now = crate::state::config(cx)
+        .read(cx)
+        .get()
+        .wallpaper
+        .video
+        .clone();
+    let want = crate::wallpaper_playback::target_codec(&source, &video_now);
     let state = cx.default_global::<Conversions>();
-    let plan = plan(
-        state.job.as_ref().map(|j| (j.source.as_path(), j.apply)),
-        &source,
-        apply,
-        &used,
-    );
+    if let Some(job) = state.job.as_ref()
+        && job.source == source
+        && job.codec != want
+    {
+        // The running copy is for the codec that was selected before.
+        job.cancel.store(true, Ordering::Release);
+    }
+    let running = state.job.as_ref().and_then(|j| {
+        // A job for another codec is not this request. Let the planner
+        // replace it instead of joining the old copy.
+        (j.codec == want).then_some((j.source.as_path(), j.apply))
+    });
+    let plan = plan(running, &source, apply, &used);
     if !state.request(plan, &source, apply, current.clone()) {
         return;
     }
@@ -649,8 +666,13 @@ fn start(source: PathBuf, apply: bool, cx: &mut App) {
     let generation = state.generation;
     let cancel = Arc::new(AtomicBool::new(false));
     let was = current;
+    let codec = crate::wallpaper_playback::target_codec(
+        &source,
+        &crate::state::config(cx).read(cx).get().wallpaper.video,
+    );
     cx.global_mut::<Conversions>().job = Some(Job {
         source: source.clone(),
+        codec,
         apply,
         was,
         generation,
@@ -759,6 +781,9 @@ fn on_msg(source: PathBuf, generation: u64, msg: Msg, cx: &mut App) {
             let Some(job) = state.job.take_if(|j| j.generation == generation) else {
                 return;
             };
+            // The finished copy may be the wrong codec if settings changed
+            // while it ran. Check the shown clips again.
+            state.ensured = None;
             match result {
                 Ok(()) => {
                     let now = crate::state::config(cx)
@@ -921,6 +946,7 @@ mod tests {
         let (a, b) = (Path::new("/w/a.mp4"), Path::new("/w/b.mp4"));
         let job = |source: &Path| Job {
             source: source.to_path_buf(),
+            codec: mandara_media::Codec::Av1,
             apply: true,
             was: None,
             generation: 0,

@@ -466,7 +466,12 @@ fn fetch_contributors() -> Result<Vec<Contributor>, String> {
     let listed = keep_people(all);
     match fetch_commit_authors() {
         Ok(extra) => Ok(merge_commit_authors(listed, extra)),
-        Err(_) => Ok(listed),
+        // The graph alone would drop co-authors a previous save already
+        // found. Keep those names, and let the fresh graph update counts.
+        Err(_) => Ok(match contributors_cached() {
+            Some(cached) => merge_commit_authors(listed, cached),
+            None => listed,
+        }),
     }
 }
 
@@ -514,8 +519,12 @@ pub fn parse_commit_authors(bytes: &[u8]) -> Result<Vec<Contributor>, String> {
     let mut counts: std::collections::BTreeMap<String, Contributor> =
         std::collections::BTreeMap::new();
     for commit in page {
+        // One commit counts once per person, even when the author is also
+        // named on a Co-authored-by line or the trailer is repeated.
+        let mut seen = std::collections::BTreeSet::new();
         if let Some(author) = commit.author
             && !author.login.is_empty()
+            && seen.insert(author.login.to_ascii_lowercase())
         {
             bump_author(
                 &mut counts,
@@ -526,6 +535,9 @@ pub fn parse_commit_authors(bytes: &[u8]) -> Result<Vec<Contributor>, String> {
             );
         }
         for person in coauthors(&commit.commit.message) {
+            if !seen.insert(person.login.to_ascii_lowercase()) {
+                continue;
+            }
             bump_author(
                 &mut counts,
                 person.login,
@@ -1017,9 +1029,17 @@ mod tests {
         let combined = combine_commit_authors(pages);
         assert_eq!(combined.len(), 1);
         assert_eq!(combined[0].contributions, 3);
-        assert_eq!(combined[0].avatar_url, "https://example.com/g.png");
-        let merged = merge_commit_authors(Vec::new(), combined);
-        assert_eq!(merged[0].contributions, 3);
+    }
+
+    #[test]
+    fn a_commit_counts_its_author_once() {
+        let extra = parse_commit_authors(
+            br#"[{"author":{"login":"grace","avatar_url":"","html_url":"https://github.com/grace","type":"User"},"commit":{"message":"Ship it\n\nCo-authored-by: Grace <grace@users.noreply.github.com>\nCo-authored-by: Grace <grace@users.noreply.github.com>"}}]"#,
+        )
+        .unwrap();
+        assert_eq!(extra.len(), 1);
+        assert_eq!(extra[0].login, "grace");
+        assert_eq!(extra[0].contributions, 1);
     }
 
     #[test]

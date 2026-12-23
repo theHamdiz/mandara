@@ -69,14 +69,20 @@ fn setting_a_video_says_what_it_needs() {
         codec: VideoCodec::H264,
         ..WallpaperVideo::default()
     };
-    if in_rotation_with(&av1, &other) && !shows_now_with(&av1, &other) {
-        assert_eq!(verdict_with_video(&av1, &other, have), Verdict::Convert);
-        assert_eq!(
-            verdict_with_video(&av1, &other, || Err(ConvertError::NoFfmpeg)),
-            Verdict::Ready,
-            "an AV1 clip that still plays is not refused when H.264 conversion cannot run"
-        );
-    }
+    assert!(
+        in_rotation_with(&av1, &other),
+        "an AV1 clip stays eligible when H.264 is requested"
+    );
+    assert!(
+        !shows_now_with(&av1, &other),
+        "an AV1 clip is not ready to show as H.264 before it is converted"
+    );
+    assert_eq!(verdict_with_video(&av1, &other, have), Verdict::Convert);
+    assert_eq!(
+        verdict_with_video(&av1, &other, || Err(ConvertError::NoFfmpeg)),
+        Verdict::Ready,
+        "an AV1 clip that still plays is not refused when H.264 conversion cannot run"
+    );
 
     let mp4 = dir.path().join("beach.mp4");
     std::fs::write(&mp4, b"\0\0\0\x18ftypmp42").unwrap();

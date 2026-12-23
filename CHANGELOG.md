@@ -27,8 +27,9 @@ About lists every recent contributor, Update all stays in the shell, video wallp
   joined in the last few days show up. Long lists use compact rows, search,
   and *Show more*.
 - **Update all stays in Mandara.** Updating every source from the Updates
-  panel or `updates run` / `updates apply all` runs in the shell, with
-  progress and Mandara’s password dialog. It never opens a terminal.
+  panel or `updates run` runs in the shell, with progress and Mandara’s
+  password dialog. It never opens a terminal. `updates apply all` updates
+  the system sources only; Cargo is included by `updates run`.
 - **Video wallpapers follow the GPU.** Auto plays a codec this GPU can
   decode in hardware and converts only when it must. Polaris and other
   cards without AV1 decode use H.264 or VP9, and VA-API keeps the CPU

@@ -203,8 +203,9 @@ pub fn source_plays(path: &Path, video: &WallpaperVideo) -> bool {
         return true;
     }
     match source_codec(path) {
-        Some(codec) => can_play(path, codec, video),
-        None => mandara_media::ffmpeg::decodes_one(path),
+        Some(codec) if can_play(path, codec, video) => true,
+        Some(_) | None => playable_copy(path).is_some()
+            || (source_codec(path).is_none() && mandara_media::ffmpeg::decodes_one(path)),
     }
 }
 
@@ -220,7 +221,30 @@ pub fn playing_file(path: &Path, video: &WallpaperVideo) -> std::path::PathBuf {
 /// lookups use this so a thumbnail does not start a decoder.
 pub fn sized_file(path: &Path, video: &WallpaperVideo) -> std::path::PathBuf {
     let target = target_codec(path, video);
-    copy_for_target(path, target).unwrap_or_else(|| path.to_path_buf())
+    if let Some(copy) = copy_for_target(path, target) {
+        return copy;
+    }
+    if source_matches(path, target) {
+        return path.to_path_buf();
+    }
+    playable_copy(path).unwrap_or_else(|| path.to_path_buf())
+}
+
+fn source_matches(path: &Path, target: Codec) -> bool {
+    source_codec(path) == Some(target)
+}
+
+/// A converted copy from an earlier codec choice, when the source itself
+/// cannot play and the current target has no copy yet.
+fn playable_copy(path: &Path) -> Option<std::path::PathBuf> {
+    for codec in [Codec::Av1, Codec::Vp9, Codec::H264] {
+        if let Some(copy) = copy_for_target(path, codec)
+            && readable(&copy, codec)
+        {
+            return Some(copy);
+        }
+    }
+    None
 }
 
 /// Current-recipe copy for `target`, or the earlier AV1 copy when that is
@@ -265,11 +289,8 @@ fn remember(video: &WallpaperVideo) {
 /// the target codec, so this does not probe it again.
 pub fn decode_flags_for(play: &Path, source: &Path, video: &WallpaperVideo) -> (bool, bool) {
     let target = target_codec(source, video);
-    let codec = if play == source {
-        source_codec(play).unwrap_or(target)
-    } else {
-        target
-    };
+    // A fallback copy can be an earlier codec. Decode what the file is.
+    let codec = source_codec(play).unwrap_or(target);
     let hw = hw::vaapi();
     let want_hw = match video.decode {
         VideoDecode::Software => false,

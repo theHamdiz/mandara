@@ -138,6 +138,7 @@ fn open(
                 rows,
                 hover: Some(0),
                 focus,
+                scroll: gpui::ScrollHandle::new(),
             }
         })
     }) {
@@ -265,6 +266,7 @@ struct BarMenu {
     rows: Vec<BarMenuItem>,
     hover: Option<usize>,
     focus: FocusHandle,
+    scroll: gpui::ScrollHandle,
 }
 
 impl BarMenu {
@@ -296,9 +298,17 @@ impl Render for BarMenu {
                 match e.keystroke.key.as_str() {
                     "escape" => dismiss(window, cx),
                     "up" if n > 0 => {
-                        this.hover = Some(this.hover.map_or(n - 1, |i| (i + n - 1) % n))
+                        this.hover = Some(this.hover.map_or(n - 1, |i| (i + n - 1) % n));
+                        if let Some(i) = this.hover {
+                            this.scroll.scroll_to_item(i);
+                        }
                     }
-                    "down" if n > 0 => this.hover = Some(this.hover.map_or(0, |i| (i + 1) % n)),
+                    "down" if n > 0 => {
+                        this.hover = Some(this.hover.map_or(0, |i| (i + 1) % n));
+                        if let Some(i) = this.hover {
+                            this.scroll.scroll_to_item(i);
+                        }
+                    }
                     "enter" | "space" => {
                         if let Some(i) = this.hover {
                             this.pick(i, window, cx);
@@ -323,7 +333,7 @@ impl Render for BarMenu {
                     ),
             )
             .child(
-                card(&self.rows, hover, h, &palette, cx)
+                card(&self.rows, hover, h, &self.scroll, &palette, cx)
                     .absolute()
                     .left(px(x))
                     .top(px(y))
@@ -336,6 +346,7 @@ fn card(
     rows: &[BarMenuItem],
     hover: Option<usize>,
     height: f32,
+    scroll: &gpui::ScrollHandle,
     p: &MandaraPalette,
     cx: &mut Context<BarMenu>,
 ) -> gpui::Stateful<gpui::Div> {
@@ -344,6 +355,7 @@ fn card(
         .w(px(MENU_W))
         .h(px(height))
         .overflow_y_scroll()
+        .track_scroll(scroll)
         .p(px(PAD))
         .rounded(px(crate::kit::tokens::LG))
         .bg(crate::shell::frame_color(p).hsla())

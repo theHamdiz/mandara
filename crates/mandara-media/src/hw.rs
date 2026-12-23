@@ -2,9 +2,9 @@
 //!
 //! Older GPUs (Polaris and anything before ~2021) decode H.264 in hardware
 //! and leave AV1 to the CPU. The probe asks libva for the profiles on each
-//! DRM render node, then `vainfo` if libva is missing, and only then asks
-//! ffmpeg whether VA-API exists at all (H.264 only — never AV1) so Auto
-//! never converts a modern GPU's AV1 just because `vainfo` is not installed.
+//! DRM render node, then `vainfo` if libva is missing. A compiled ffmpeg
+//! backend is not treated as a usable GPU: without a profile list, Auto
+//! keeps the clip's own codec.
 
 use std::ffi::{c_int, c_void};
 use std::os::unix::io::AsRawFd;
@@ -103,14 +103,20 @@ fn probe_vaapi() -> Vaapi {
         return best;
     }
     let device = render_nodes().into_iter().next();
-    let listing = vainfo_listing(device.as_deref()).or_else(ffmpeg_hwaccels);
-    let Some(text) = listing else {
+    // `-hwaccels` lists a compiled backend, not a usable GPU. Without a
+    // render node there is nothing to decode on.
+    let Some(device) = device else {
+        return Vaapi::default();
+    };
+    // A render node alone does not prove a codec. vainfo names the
+    // profiles; a compiled ffmpeg backend does not.
+    let Some(text) = vainfo_listing(Some(device.as_path())) else {
         return Vaapi {
-            device,
+            device: Some(device),
             ..Vaapi::default()
         };
     };
-    parse_listing(&text, device)
+    parse_listing(&text, Some(device))
 }
 
 fn score(hw: &Vaapi) -> u8 {
@@ -257,14 +263,6 @@ fn vainfo_listing(device: Option<&Path>) -> Option<String> {
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     (!text.is_empty()).then_some(text)
-}
-
-fn ffmpeg_hwaccels() -> Option<String> {
-    let ffmpeg = which("ffmpeg")?;
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-hide_banner", "-hwaccels"]);
-    let out = crate::ffmpeg::command_output(&mut cmd, crate::ffmpeg::PROBE_TIMEOUT).ok()?;
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 /// First `name` on `PATH`.

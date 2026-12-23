@@ -238,7 +238,7 @@ impl StudioView {
                 fit.render(cards).into_any_element()
             };
             let more = matched.len().saturating_sub(shown);
-            let search = (self.contributors.people.len() > COMPACT_AFTER)
+            let search = (self.contributors.people.len() > COMPACT_AFTER || !query.is_empty())
                 .then(|| self.contributors_search(cx));
             div()
                 .row()
@@ -265,12 +265,15 @@ impl StudioView {
                 .child(list)
                 .when(more > 0, |el| {
                     el.child(
-                        super::store_page::pill(
-                            "about-contributors-more",
-                            None,
-                            tf("Show {count} more", &[("count", &more.to_string())]),
-                            super::store_page::Tone::Glass,
-                            super::store_page::ButtonSize::Small,
+                        super::keyboard::key_target(
+                            super::store_page::pill(
+                                "about-contributors-more",
+                                None,
+                                tf("Show {count} more", &[("count", &more.to_string())]),
+                                super::store_page::Tone::Glass,
+                                super::store_page::ButtonSize::Small,
+                                p,
+                            ),
                             p,
                         )
                         .on_click(cx.listener(

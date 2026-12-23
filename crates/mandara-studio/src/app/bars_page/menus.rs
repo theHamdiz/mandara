@@ -15,10 +15,40 @@ use mandara_ui::state::update_config;
 
 use super::super::StudioView;
 use super::super::compositor_page::{button, heading};
+use mandara_config::desktop_menu::CustomError;
 use crate::tokens::*;
 
 const BAR_LABEL: &str = "bar-menu-custom-label";
 const BAR_COMMAND: &str = "bar-menu-custom-command";
+
+thread_local! {
+    /// Validation text for a custom-action form, keyed by that form's label field.
+    static FORM_ERROR: std::cell::RefCell<Option<(String, &'static str)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn custom_error(e: CustomError) -> &'static str {
+    match e {
+        CustomError::NoLabel => t("Give the item a name"),
+        CustomError::LongLabel => t("The name is too long"),
+        CustomError::NoCommand => t("Type the program to run"),
+        CustomError::TooManyArgs => t("The command has too many arguments"),
+        CustomError::LongArg => t("An argument is too long"),
+        CustomError::Nul => t("The command holds a character no program accepts"),
+        CustomError::Unclosed => t("A quote isn't closed"),
+    }
+}
+
+/// A bar button that keyboard users can reach.
+fn menu_button(
+    id: impl Into<SharedString>,
+    icon_name: &'static str,
+    label: impl Into<SharedString>,
+    filled: bool,
+    p: &MandaraPalette,
+) -> gpui::Stateful<gpui::Div> {
+    super::super::keyboard::key_target(button(id, icon_name, label, filled, p), p)
+}
 fn item_label(item: &BarMenuItem) -> String {
     if !item.label.trim().is_empty() {
         return item.label.trim().to_string();
@@ -146,7 +176,7 @@ impl StudioView {
             let name = profile.name.clone();
             let already = items.iter().any(|i| i.profile.eq_ignore_ascii_case(&name));
             profiles = profiles.child(
-                button(
+                menu_button(
                     SharedString::from(format!("bar-menu-profile-{name}")),
                     "layers",
                     name.clone(),
@@ -167,7 +197,7 @@ impl StudioView {
             .child(heading(t("Shortcuts menu"), t("What a right-click opens when Bars → Right-click is Shortcuts menu. Turn rows off, reorder them, add a saved profile, or add a program."), p))
             .when(!using_menu, |el| {
                 el.child(
-                    button(
+                    menu_button(
                         "bar-menu-use-right-click",
                         "menu",
                         t("Use the shortcuts menu on right-click"),
@@ -223,7 +253,7 @@ impl StudioView {
                             t(open_name(open))
                         )))
                         .child(
-                            button(
+                            menu_button(
                                 SharedString::from(format!("edge-menu-{i}-side")),
                                 "arrow-right",
                                 t("Next edge"),
@@ -259,7 +289,7 @@ impl StudioView {
                             )),
                         )
                         .child(
-                            button(
+                            menu_button(
                                 SharedString::from(format!("edge-menu-{i}-open")),
                                 "layers",
                                 t(open_name(open)),
@@ -297,7 +327,7 @@ impl StudioView {
                             )),
                         )
                         .child(
-                            button(
+                            menu_button(
                                 SharedString::from(format!("edge-menu-{i}-del")),
                                 "trash",
                                 t("Remove"),
@@ -344,9 +374,9 @@ impl StudioView {
                     },
                 ));
                 block = block.child(custom_form(
-                    &format!("edge-menu-{i}-label"),
-                    &format!("edge-menu-{i}-command"),
-                    &format!("edge-menu-{i}-add"),
+                    &format!("edge-menu-{}-label", edge_name(edge)),
+                    &format!("edge-menu-{}-command", edge_name(edge)),
+                    &format!("edge-menu-{}-add", edge_name(edge)),
                     items
                         .iter()
                         .filter(|it| it.id == BarMenuItemId::Custom)
@@ -371,7 +401,7 @@ impl StudioView {
             .gap(px(SPACE_12_PX))
             .child(heading(t("Hover menus"), t("Rest the pointer on a screen edge to open a shortcuts menu or the sidebar. Each shortcuts menu has its own items."), p))
             .child(list)
-            .child(button("edge-menu-add", "plus", t("Add a hover menu"), menus.len() < ranges::MAX_EDGE_MENUS, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+            .child(menu_button("edge-menu-add", "plus", t("Add a hover menu"), menus.len() < ranges::MAX_EDGE_MENUS, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                 update_config(cx, |c| {
                     if c.edges.menus.len() < ranges::MAX_EDGE_MENUS {
                         c.edges.menus.push(EdgeMenu {
@@ -409,7 +439,7 @@ fn item_rows(
                 .items_center()
                 .gap(px(SPACE_8_PX))
                 .child(
-                    button(
+                    menu_button(
                         SharedString::from(format!("{prefix}-{i}-up")),
                         "arrow-up",
                         t("Up"),
@@ -421,7 +451,7 @@ fn item_rows(
                     })),
                 )
                 .child(
-                    button(
+                    menu_button(
                         SharedString::from(format!("{prefix}-{i}-down")),
                         "arrow-down",
                         t("Down"),
@@ -454,7 +484,7 @@ fn item_rows(
                         || (item.id == BarMenuItemId::Profiles && !item.profile.is_empty()),
                     |el| {
                     el.child(
-                        button(
+                        menu_button(
                             SharedString::from(format!("{prefix}-{i}-del")),
                             "trash",
                             t("Remove"),
@@ -499,20 +529,48 @@ fn custom_form(
         .child(name)
         .child(command)
         .child(
-            button(add_id, "plus", t("Add a custom action"), room, p).on_click(cx.listener(
-                move |_, _: &ClickEvent, _, cx| {
+            menu_button(add_id, "plus", t("Add a custom action"), room, p).on_click({
+                let label_id = label_id.clone();
+                let command_id = command_id.clone();
+                cx.listener(move |_, _: &ClickEvent, _, cx| {
                     if !room {
                         return;
                     }
                     let label = super::super::form::value(&label_id, cx);
                     let line = super::super::form::value(&command_id, cx);
-                    if let Ok(item) = BarMenuItem::custom(&label, "package", &line) {
-                        update_config(cx, move |c| add(c, item));
-                        super::super::form::clear(&label_id, cx);
-                        super::super::form::clear(&command_id, cx);
+                    match BarMenuItem::custom(&label, "package", &line) {
+                        Ok(item) => {
+                            FORM_ERROR.with(|slot| *slot.borrow_mut() = None);
+                            update_config(cx, move |c| add(c, item));
+                            super::super::form::clear(&label_id, cx);
+                            super::super::form::clear(&command_id, cx);
+                        }
+                        Err(error) => {
+                            let text = custom_error(error);
+                            FORM_ERROR.with(|slot| {
+                                *slot.borrow_mut() = Some((label_id.clone(), text));
+                            });
+                            cx.notify();
+                        }
                     }
-                },
-            )),
+                })
+            }),
+        )
+        .when_some(
+            FORM_ERROR.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .filter(|(id, _)| *id == label_id)
+                    .map(|(_, text)| *text)
+            }),
+            |el, text| {
+                el.child(
+                    div()
+                        .text_size(px(TEXT_12_PX))
+                        .text_color(p.urgent_coral.hsla())
+                        .child(text),
+                )
+            },
         )
         .into_any_element()
 }

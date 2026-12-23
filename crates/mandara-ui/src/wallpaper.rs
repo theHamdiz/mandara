@@ -5676,8 +5676,8 @@ mod tests {
     /// again the same way. Skipped without ffmpeg.
     #[test]
     fn an_unconverted_video_shows_its_first_frame_everywhere() {
-        let Some(ffmpeg) = mandara_services::video_convert::ffmpeg() else {
-            eprintln!("skipped: no ffmpeg");
+        let Some((ffmpeg, _)) = mandara_media::hw::ffmpeg_tools() else {
+            eprintln!("skipped: no ffmpeg or ffprobe");
             return;
         };
         let dir = tempfile::tempdir().unwrap();

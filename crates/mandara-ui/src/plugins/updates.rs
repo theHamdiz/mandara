@@ -246,6 +246,9 @@ struct Model {
     /// the job's revision changes).
     log_open: bool,
     log_cache: (u64, Vec<SharedString>),
+    /// System restart warning kept while a Cargo follow-up replaces the
+    /// finished system card.
+    held_restart: Option<String>,
     /// NixOS generations view.
     nix: system::NixState,
 }
@@ -807,16 +810,17 @@ fn all_action(
 fn run_action(m: &Shared, action: &UpdateAction, cx: &mut App) {
     match action {
         UpdateAction::Job(r) => {
-            system::clear_follow_up_cargo();
             if let Err(e) = system::start(r.clone(), cx) {
                 m.borrow_mut().status = Some((false, e, Instant::now()));
+            } else {
+                system::clear_follow_up_cargo();
             }
         }
         UpdateAction::JobThenCargo { request, packages } => {
-            system::set_follow_up_cargo(packages.clone());
             if let Err(e) = system::start(request.clone(), cx) {
-                system::clear_follow_up_cargo();
                 m.borrow_mut().status = Some((false, e, Instant::now()));
+            } else {
+                system::set_follow_up_cargo(packages.clone());
             }
         }
         UpdateAction::Blocked(reason) => {
@@ -2119,7 +2123,7 @@ pub fn register(r: &mut PluginRegistry) {
                 if what == "all" {
                     start_run_all(cx)
                 } else {
-                    start_apply(what, cx)
+                    start_run_source(what, cx)
                 }
             },
         )
@@ -2287,7 +2291,7 @@ fn start_run_all(cx: &mut App) -> Result<Output, String> {
         .and_then(|m| m.borrow().result.clone())
         .or_else(|| load_cache().map(std::rc::Rc::new));
     let Some(result) = cached else {
-        return start_apply_with_cargo("all", cx);
+        return start_run_all_uncached(cx);
     };
     let s = settings(cx);
     let kinds: Vec<SourceKind> = result
@@ -2314,8 +2318,8 @@ fn start_run_all(cx: &mut App) -> Result<Output, String> {
     let system = sysupdate::current_system();
     match all_action(&kinds, &cargo_packages, helper, Some(system), true) {
         UpdateAction::Job(request @ Request::Cargo { .. }) => {
-            system::clear_follow_up_cargo();
             system::start(request.clone(), cx)?;
+            system::clear_follow_up_cargo();
             if let Some(m) = alive() {
                 notify(&m, cx);
             }
@@ -2324,8 +2328,8 @@ fn start_run_all(cx: &mut App) -> Result<Output, String> {
             ))
         }
         UpdateAction::Job(request) => {
-            system::clear_follow_up_cargo();
             system::start(request.clone(), cx)?;
+            system::clear_follow_up_cargo();
             if let Some(m) = alive() {
                 notify(&m, cx);
             }
@@ -2334,11 +2338,8 @@ fn start_run_all(cx: &mut App) -> Result<Output, String> {
             ))
         }
         UpdateAction::JobThenCargo { request, packages } => {
+            system::start(request.clone(), cx)?;
             queue_cargo_follow_up(packages);
-            if let Err(e) = system::start(request.clone(), cx) {
-                system::clear_follow_up_cargo();
-                return Err(e);
-            }
             if let Some(m) = alive() {
                 notify(&m, cx);
             }
@@ -2348,6 +2349,102 @@ fn start_run_all(cx: &mut App) -> Result<Output, String> {
         }
         UpdateAction::Blocked(reason) => Err(reason),
     }
+}
+
+/// `updates run <source>`: only that source, and only when this machine has it.
+fn start_run_source(what: &str, cx: &mut App) -> Result<Output, String> {
+    let kind = SourceKind::from_id(what)
+        .ok_or_else(|| tf("Unknown source `{source}`", &[("source", &what)]))?;
+    if kind == SourceKind::Cargo {
+        return start_apply("cargo", cx);
+    }
+    let s = settings(cx);
+    if !updates::detect(s.opts).iter().any(|d| d.kind == kind) {
+        return Err(tf(
+            "{source} is not available here",
+            &[("source", &kind.label())],
+        ));
+    }
+    let helper = updates::aur_helper_preferring(s.aur_helper).filter(|_| s.opts.aur);
+    match source_action(
+        kind,
+        "",
+        Some(sysupdate::current_system()),
+        true,
+        helper,
+    ) {
+        UpdateAction::Job(request) => {
+            system::start(request.clone(), cx)?;
+            system::clear_follow_up_cargo();
+            if let Some(m) = alive() {
+                notify(&m, cx);
+            }
+            Ok(Output::Value(
+                json!({ "started": request, "log": mandara_services::sysupdate::job::log_path() }),
+            ))
+        }
+        UpdateAction::Blocked(reason) => Err(reason),
+        UpdateAction::JobThenCargo { .. } => {
+            Err(t("Mandara can't update every pending source here").into())
+        }
+    }
+}
+
+/// No cached check. A managed system still updates every system source;
+/// an image or NixOS host still updates Flatpak and Cargo.
+fn start_run_all_uncached(cx: &mut App) -> Result<Output, String> {
+    let s = settings(cx);
+    let flatpak = s.opts.flatpak && updates::find_program("flatpak").is_some();
+    let aur = updates::aur_helper_preferring(s.aur_helper).filter(|_| s.opts.aur);
+    let system = sysupdate::current_system();
+    if apply_request("all", system, flatpak, aur).is_ok() {
+        return start_apply_with_cargo("all", cx);
+    }
+    if flatpak && s.opts.cargo {
+        system::reserve()?;
+        if let Some(m) = alive() {
+            notify(&m, cx);
+        }
+        let (tx, rx) = async_channel::bounded(1);
+        cx.spawn(async move |cx| {
+            let packages = match cx
+                .background_executor()
+                .spawn(async { updates::cargo_outdated() })
+                .await
+            {
+                Ok(found) => found.iter().map(CargoTarget::from_package).collect(),
+                Err(e) => {
+                    system::cancel_reservation();
+                    let _ = tx.send_blocking(Err(e));
+                    return;
+                }
+            };
+            let reply = cx.update(|cx| {
+                system::start_reserved(Request::Flatpak, cx)?;
+                queue_cargo_follow_up(packages);
+                if let Some(m) = alive() {
+                    notify(&m, cx);
+                }
+                Ok(json!({ "started": Request::Flatpak, "log": mandara_services::sysupdate::job::log_path() }).to_string())
+            });
+            if reply.is_err() {
+                system::clear_follow_up_cargo();
+            }
+            system::cancel_reservation();
+            let _ = tx.send_blocking(reply);
+        })
+        .detach();
+        return Ok(Output::Pending(rx));
+    }
+    if flatpak {
+        return start_apply("flatpak", cx);
+    }
+    if s.opts.cargo {
+        return start_apply("cargo", cx);
+    }
+    Err(system
+        .explanation()
+        .unwrap_or_else(|| t("Mandara can't update every pending source here").into()))
 }
 
 /// Starts an in-UI update. `updates apply all` is system sources only.
@@ -2402,11 +2499,8 @@ fn start_apply_inner(what: &str, follow_cargo: bool, cx: &mut App) -> Result<Out
     let request = apply_request(what, sysupdate::current_system(), flatpak, aur)?;
     if follow_cargo && what == "all" && s.opts.cargo {
         if let Some(packages) = cached_cargo_packages() {
+            system::start(request.clone(), cx)?;
             queue_cargo_follow_up(packages);
-            if let Err(e) = system::start(request.clone(), cx) {
-                system::clear_follow_up_cargo();
-                return Err(e);
-            }
             if let Some(m) = alive() {
                 notify(&m, cx);
             }
@@ -2430,12 +2524,14 @@ fn start_apply_inner(what: &str, follow_cargo: bool, cx: &mut App) -> Result<Out
                 Ok(found) => found.iter().map(CargoTarget::from_package).collect(),
                 Err(e) => {
                     tracing::warn!("updates: cargo lookup: {e}");
-                    Vec::new()
+                    system::cancel_reservation();
+                    let _ = tx.send_blocking(Err(e));
+                    return;
                 }
             };
             let reply = cx.update(|cx| {
-                queue_cargo_follow_up(packages);
                 system::start_reserved(request.clone(), cx)?;
+                queue_cargo_follow_up(packages);
                 if let Some(m) = alive() {
                     notify(&m, cx);
                 }
@@ -2456,8 +2552,8 @@ fn start_apply_inner(what: &str, follow_cargo: bool, cx: &mut App) -> Result<Out
         .detach();
         return Ok(Output::Pending(rx));
     }
-    system::clear_follow_up_cargo();
     system::start(request.clone(), cx)?;
+    system::clear_follow_up_cargo();
     if let Some(m) = alive() {
         notify(&m, cx);
     }
