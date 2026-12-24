@@ -3411,6 +3411,7 @@ Header position
 Header size
 Heading above the password field; {user} inserts your name (empty uses your display name)
 Headline
+Headlines
 Headphones
 Heads up
 Headset
