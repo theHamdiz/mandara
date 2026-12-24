@@ -10,7 +10,7 @@
 //! read for one family at a time ([`Catalog::detail`]).
 
 use std::collections::HashMap;
-use std::io::{self, Write as _};
+use std::io::{self, Seek as _, Write};
 use std::os::unix::fs::FileExt as _;
 use std::path::Path;
 
@@ -39,9 +39,9 @@ const SET: usize = SET_WORDS * size_of::<u64>();
 pub const MAX_SCRIPTS: usize = SET_WORDS * u64::BITS as usize;
 /// Bytes of one script entry (code, name span, sample span).
 const SCRIPT: usize = 4 + 4 * U32;
-/// Largest head accepted when opening a file (a damaged length must not
-/// ask for gigabytes).
-const MAX_HEAD: usize = 32 << 20;
+/// Largest head: what a catalogue keeps in memory. Google's whole
+/// collection needs an eighth of a megabyte.
+const MAX_HEAD: usize = 8 << 20;
 /// Largest details entry of one family.
 const MAX_DETAIL: usize = 8 << 20;
 /// Longest name kept.
@@ -482,6 +482,38 @@ struct Row {
     flags: u8,
 }
 
+/// Where a [`Builder`] puts the details, most of a catalogue.
+enum Spool {
+    Memory(Vec<u8>),
+    File(io::BufWriter<std::fs::File>),
+}
+
+impl Default for Spool {
+    fn default() -> Self {
+        Self::Memory(Vec::new())
+    }
+}
+
+impl Spool {
+    fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+        match self {
+            Self::Memory(all) => all.write_all(bytes),
+            Self::File(file) => file.write_all(bytes),
+        }
+    }
+
+    fn copy_to(self, out: &mut impl Write) -> io::Result<()> {
+        match self {
+            Self::Memory(all) => out.write_all(&all),
+            Self::File(file) => {
+                let mut file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
+                file.rewind()?;
+                io::copy(&mut file, out).map(|_| ())
+            }
+        }
+    }
+}
+
 /// Compiles a source, one family at a time.
 #[derive(Default)]
 pub struct Builder {
@@ -492,7 +524,10 @@ pub struct Builder {
     sets: Vec<ScriptSet>,
     set_ids: HashMap<ScriptSet, u16>,
     scripts: Vec<(Script, String, String)>,
-    details: Vec<u8>,
+    details: Spool,
+    details_len: u32,
+    /// One family's details on their way there.
+    detail: Vec<u8>,
     files: u32,
 }
 
@@ -514,6 +549,12 @@ pub fn preview_style(files: &[FontFile]) -> Option<(u16, bool)> {
 }
 
 impl Builder {
+    /// A builder that keeps the details in `spool`, an empty file, instead
+    /// of in memory.
+    pub fn spooled(spool: std::fs::File) -> Self {
+        Self { details: Spool::File(io::BufWriter::new(spool)), ..Self::default() }
+    }
+
     fn add_text(&mut self, text: &str) -> (u32, u32) {
         let at = self.strings.len() as u32;
         self.strings.extend_from_slice(text.as_bytes());
@@ -585,14 +626,17 @@ impl Builder {
                 id
             }
         };
-        let detail_at = self.details.len();
-        serde_json::to_writer(&mut self.details, d)?;
-        let detail_len = self.details.len() - detail_at;
-        if self.details.len() > u32::MAX as usize || detail_len > MAX_DETAIL {
-            self.details.truncate(detail_at);
-            return Ok(false);
-        }
+        self.detail.clear();
+        serde_json::to_writer(&mut self.detail, d)?;
+        let (detail_at, detail_len) = (self.details_len, self.detail.len());
+        let Some(end) = u32::try_from(detail_len).ok().filter(|_| detail_len <= MAX_DETAIL).and_then(|len| detail_at.checked_add(len)) else { return Ok(false) };
+        self.details.write_all(&self.detail)?;
+        self.details_len = end;
         let (name_at, _) = self.add_text(&d.family);
+        // Said now rather than after reading the rest.
+        if self.strings.len() + (self.rows.len() + 1) * ROW > MAX_HEAD {
+            return Err(bad("too many families"));
+        }
         let variable = d.files.iter().any(|f| !f.axes.is_empty());
         self.files += u32::from(files);
         self.rows.push(Row {
@@ -601,7 +645,7 @@ impl Builder {
             set,
             files,
             size,
-            detail: (detail_at as u32, detail_len as u32),
+            detail: (detail_at, detail_len as u32),
             weight,
             categories: entry.categories.iter().fold(0, |mask, c| mask | *c as u8),
             flags: if variable { VARIABLE } else { 0 } | if italic { ITALIC_PREVIEW } else { 0 },
@@ -610,7 +654,20 @@ impl Builder {
     }
 
     /// The compiled catalogue.
-    pub fn finish(mut self, meta: &SourceMeta) -> io::Result<Vec<u8>> {
+    pub fn finish(self, meta: &SourceMeta) -> io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        self.write(meta, &mut out)?;
+        Ok(out)
+    }
+
+    /// Writes the compiled catalogue to `to`.
+    pub fn write(mut self, meta: &SourceMeta, to: &mut impl Write) -> io::Result<()> {
+        to.write_all(&self.head(meta)?)?;
+        self.details.copy_to(to)
+    }
+
+    /// Everything before the details.
+    fn head(&mut self, meta: &SourceMeta) -> io::Result<Vec<u8>> {
         let strings = std::mem::take(&mut self.strings);
         let name = |row: &Row| std::str::from_utf8(&strings[row.name.0 as usize..][..usize::from(row.name.1)]).unwrap_or_default();
         let mut rows = std::mem::take(&mut self.rows);
@@ -633,7 +690,7 @@ impl Builder {
             return Err(bad("too many families"));
         }
         counts.head = head as u32;
-        let mut out = Vec::with_capacity(head + self.details.len());
+        let mut out = Vec::with_capacity(head);
         out.extend_from_slice(MAGIC);
         out.resize(HASH.end, 0);
         counts.write(&mut out);
@@ -665,7 +722,6 @@ impl Builder {
         debug_assert_eq!(out.len(), head);
         let hash = Sha256::digest(&out[HASH.end..]);
         out[HASH].copy_from_slice(&hash);
-        out.extend_from_slice(&self.details);
         Ok(out)
     }
 }

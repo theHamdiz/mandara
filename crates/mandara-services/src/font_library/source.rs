@@ -19,7 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use mandara_i18n::t;
 use serde::Deserialize;
 
-use super::catalog::{Catalog, Detail, SourceMeta};
+use super::catalog::{Builder, Catalog, Detail, SourceMeta};
 use super::index::{self, Rules};
 use super::net::{Expect, Net, address};
 use super::view::Library;
@@ -28,12 +28,14 @@ use super::view::Library;
 pub const INDEX_REPO: &str = "storytold/craft-font-index";
 /// The revision fetched first.
 const PINNED: &str = "995ef2000a0159d70da245e22cfa0797a0756ae8";
-/// After this long a catalogue is refreshed when the library opens.
+/// After this long the library offers to refresh a catalogue.
 pub const STALE_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// Largest list of indexes.
 const MAX_LIST: u64 = 1 << 20;
 /// Largest index file downloaded.
-const MAX_DOWNLOAD: u64 = 64 << 20;
+const MAX_DOWNLOAD: u64 = index::MAX_INDEX;
+/// An index's name while it is compiled.
+const INDEX: &str = "index";
 /// Digits of a commit id.
 const COMMIT_DIGITS: usize = 40;
 /// Addresses a person can add.
@@ -175,23 +177,43 @@ impl Sources<'_> {
         if metas.iter().any(|m| age(m.fetched_at) > STALE_AFTER) { State::Stale } else { State::Fresh }
     }
 
-    fn store(&self, to: &Path, parsed: index::Parsed) -> Result<usize, String> {
+    /// Compiles the index in `work`, a folder of this call's own. Most of a
+    /// catalogue is the details, which go through a file there: a list of
+    /// any size costs only what it keeps in memory later.
+    fn read(work: &Path, rules: Rules) -> Result<index::Parsed, String> {
+        let details = tempfile::tempfile_in(work).map_err(|e| e.to_string())?;
+        let index = std::fs::File::open(work.join(INDEX)).map_err(|e| e.to_string())?;
+        index::read(index, rules, Builder::spooled(details))
+    }
+
+    /// Puts what was read in place as `to`, all at once.
+    fn store(work: &Path, to: &Path, parsed: index::Parsed) -> Result<usize, String> {
         if parsed.skipped > 0 {
             tracing::info!("font index {}: {} families left out", parsed.meta.id, parsed.skipped);
         }
         let families = parsed.builder.len();
-        let bytes = parsed.builder.finish(&parsed.meta).map_err(|e| e.to_string())?;
-        mandara_config::store::write_atomic(to, &bytes).map_err(|e| e.to_string())?;
-        Ok(families)
+        let compiled = work.join("compiled");
+        let result = (|| {
+            let mut file = std::fs::File::create_new(&compiled)?;
+            parsed.builder.write(&parsed.meta, &mut file)?;
+            file.sync_all()?;
+            std::fs::rename(&compiled, to)
+        })();
+        crate::memory::request_trim();
+        result.map(|()| families).map_err(|e| e.to_string())
+    }
+
+    /// A folder to download and compile an index in.
+    fn work(&self) -> Result<tempfile::TempDir, String> {
+        std::fs::create_dir_all(self.dir).and_then(|()| tempfile::Builder::new().prefix(".index-").tempdir_in(self.dir)).map_err(|e| e.to_string())
     }
 
     /// Downloads one gzip index of the default at `commit`.
     fn fetch_built_in(&self, net: &Net, b: &BuiltIn, commit: &str, (path, expect): (&str, Expect<'_>), stop: &AtomicBool) -> Result<usize, String> {
         let urls: Vec<String> = net.hosts.files.iter().map(|host| address(host, INDEX_REPO, commit, path)).collect();
-        let download = tempfile::Builder::new().prefix(".index-").tempdir_in(self.dir).map_err(|e| e.to_string())?;
-        let file = download.path().join("index");
-        net.verified(&urls, &file, expect, stop, &mut |_| {})?;
-        let mut parsed = index::read(std::fs::File::open(&file).map_err(|e| e.to_string())?, Rules { repo: b.repo })?;
+        let work = self.work()?;
+        net.verified(&urls, &work.path().join(INDEX), expect, stop, &mut |_| {})?;
+        let mut parsed = Self::read(work.path(), Rules { repo: b.repo })?;
         if parsed.meta.id != b.id || !(b.repo)(&parsed.meta.repo) || !index::valid_rev(&parsed.meta.rev) {
             return Err(t("The font index isn't the one Mandara expects").into());
         }
@@ -204,7 +226,7 @@ impl Sources<'_> {
             fetched_at: now(),
             ..parsed.meta
         };
-        self.store(&self.built_in_file(b), parsed)
+        Self::store(work.path(), &self.built_in_file(b), parsed)
     }
 
     /// The newest revision of the default index.
@@ -218,7 +240,6 @@ impl Sources<'_> {
     /// Fetches the default catalogue: the revision Mandara ships with, or
     /// the newest one. Returns how many families it lists.
     pub fn fetch_default(&self, net: &Net, newest: bool, stop: &AtomicBool) -> Result<usize, String> {
-        std::fs::create_dir_all(self.dir).map_err(|e| e.to_string())?;
         if !newest {
             return BUILT_IN.iter().try_fold(0, |sum, b| Ok(sum + self.fetch_built_in(net, b, PINNED, (b.path, Expect { size: b.size, sha256: b.sha256 }), stop)?));
         }
@@ -243,11 +264,9 @@ impl Sources<'_> {
     /// Fetches an added address. Returns its name and how many families it
     /// lists.
     pub fn fetch_added(&self, net: &Net, address: &str, stop: &AtomicBool) -> Result<(String, usize), String> {
-        std::fs::create_dir_all(self.dir).map_err(|e| e.to_string())?;
-        let download = tempfile::Builder::new().prefix(".index-").tempdir_in(self.dir).map_err(|e| e.to_string())?;
-        let file = download.path().join("index");
-        net.file(address, &file, MAX_DOWNLOAD, stop, &mut |_| {})?;
-        let mut parsed = index::read(std::fs::File::open(&file).map_err(|e| e.to_string())?, Rules { repo: index::any_repo })?;
+        let work = self.work()?;
+        net.file(address, &work.path().join(INDEX), MAX_DOWNLOAD, stop, &mut |_| {})?;
+        let mut parsed = Self::read(work.path(), Rules { repo: index::any_repo })?;
         let m = &parsed.meta;
         let scheme = if net.hosts.https_only { "https://" } else { "http" };
         if m.file_urls.is_empty() || !m.file_urls.iter().all(|u| u.starts_with(scheme) && u.contains("{path}")) || (!m.repo.is_empty() && !index::any_repo(&m.repo)) || (!m.rev.is_empty() && !index::valid_rev(&m.rev)) {
@@ -256,7 +275,7 @@ impl Sources<'_> {
         let host = url::Url::parse(address).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
         let name = if m.name.is_empty() { host } else { m.name.clone() };
         parsed.meta = SourceMeta { id: added_id(address), name: name.clone(), curated: false, index_revision: String::new(), fetched_at: now(), ..parsed.meta };
-        Ok((name, self.store(&self.added_file(address), parsed)?))
+        Ok((name, Self::store(work.path(), &self.added_file(address), parsed)?))
     }
 
     /// Deletes the catalogue of an address no longer listed.

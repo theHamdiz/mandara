@@ -163,7 +163,7 @@ fn an_index_is_read_and_its_malformed_families_left_out() {
     ];
     let json = index_json(&format!("{ok},{}", bad.join(",")));
     let rules = Rules { repo: |r| r == "google/fonts" };
-    let parsed = index::read(json.as_bytes(), rules).unwrap();
+    let parsed = index::read(json.as_bytes(), rules, Builder::default()).unwrap();
     assert_eq!((parsed.builder.len(), parsed.skipped), (1, bad.len()));
     let c = Catalog::from_bytes(&parsed.builder.finish(&parsed.meta).unwrap()).unwrap();
     assert_eq!(c.detail(0).unwrap().languages, 2);
@@ -171,7 +171,7 @@ fn an_index_is_read_and_its_malformed_families_left_out() {
     // Cut at a word.
     assert_eq!(c.script(0).unwrap().2, "Whereas recognition of the");
     for junk in ["", "[]", "{}", "{\"families\":[]}", "{\"families\":[1]}", &json[..json.len() / 2]] {
-        assert!(index::read(junk.as_bytes(), rules).is_err(), "{junk}");
+        assert!(index::read(junk.as_bytes(), rules, Builder::default()).is_err(), "{junk}");
     }
 }
 
@@ -650,7 +650,7 @@ fn the_real_index_stays_small() {
     let mut catalogs = Vec::new();
     for (file, id) in [("google-fonts.json.gz", "google/fonts"), ("noto.json.gz", "notofonts")] {
         let started = std::time::Instant::now();
-        let parsed = index::read(std::fs::File::open(dir.join(file)).unwrap(), Rules { repo: any_repo }).unwrap();
+        let parsed = index::read(std::fs::File::open(dir.join(file)).unwrap(), Rules { repo: any_repo }, Builder::default()).unwrap();
         assert_eq!((parsed.skipped, parsed.meta.id.as_str()), (0, id));
         let bytes = parsed.builder.finish(&parsed.meta).unwrap();
         let out = tempfile::NamedTempFile::new().unwrap();

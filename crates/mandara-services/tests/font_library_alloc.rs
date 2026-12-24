@@ -4,8 +4,10 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::io::{BufWriter, Write as _};
 
 use mandara_services::font_library::catalog::{Builder, Catalog, Category, Detail, Entry, FontFile, SourceMeta};
+use mandara_services::font_library::index::{self, Rules, any_repo};
 use mandara_services::font_library::{FamilySet, Filter, Library, Sort};
 
 struct Counting;
@@ -13,6 +15,17 @@ struct Counting;
 thread_local! {
     static TRACKING: Cell<bool> = const { Cell::new(false) };
     static COUNT: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    /// Bytes held now, and the most at any time.
+    static HELD: Cell<(isize, isize)> = const { Cell::new((0, 0)) };
+}
+
+fn held(change: isize) {
+    if TRACKING.try_with(Cell::get).unwrap_or(false) {
+        let _ = HELD.try_with(|h| {
+            let now = h.get().0 + change;
+            h.set((now, h.get().1.max(now)));
+        });
+    }
 }
 
 fn record(bytes: usize) {
@@ -24,17 +37,21 @@ fn record(bytes: usize) {
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
+        held(layout.size() as isize);
         unsafe { System.alloc(layout) }
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         record(layout.size());
+        held(layout.size() as isize);
         unsafe { System.alloc_zeroed(layout) }
     }
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        held(-(layout.size() as isize));
         unsafe { System.dealloc(pointer, layout) }
     }
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, bytes: usize) -> *mut u8 {
         record(bytes);
+        held(bytes as isize - layout.size() as isize);
         unsafe { System.realloc(pointer, layout, bytes) }
     }
 }
@@ -49,6 +66,15 @@ fn allocations(work: impl FnOnce()) -> (usize, usize) {
     work();
     TRACKING.with(|t| t.set(false));
     COUNT.with(Cell::get)
+}
+
+/// The most bytes `work` held at once on this thread.
+fn peak(work: impl FnOnce()) -> usize {
+    HELD.with(|h| h.set((0, 0)));
+    TRACKING.with(|t| t.set(true));
+    work();
+    TRACKING.with(|t| t.set(false));
+    HELD.with(Cell::get).1 as usize
 }
 
 const FAMILIES: usize = 2000;
@@ -111,4 +137,67 @@ fn listing_searching_and_sorting_allocate_nothing() {
         assert_eq!(installed.iter().count(), library.len());
     });
     assert_eq!(calls, 0, "{calls} allocations while marking");
+}
+
+const MIB: usize = 1 << 20;
+
+/// An index as large as one may be: `start`, then `each(i)` over and over,
+/// then `end`.
+fn large_index(start: &str, each: impl Fn(usize) -> String, end: &str) -> tempfile::NamedTempFile {
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    let mut out = BufWriter::new(&mut file);
+    let mut size = start.len() + end.len();
+    out.write_all(start.as_bytes()).unwrap();
+    for i in 0.. {
+        let next = each(i);
+        size += next.len() + 1;
+        if size as u64 >= index::MAX_INDEX {
+            break;
+        }
+        write!(out, "{}{next}", if i > 0 { "," } else { "" }).unwrap();
+    }
+    out.write_all(end.as_bytes()).unwrap();
+    out.flush().unwrap();
+    drop(out);
+    file
+}
+
+/// Reads `file` as the library does and returns the peak and how many
+/// families there were (none when it was refused).
+fn compile(file: &tempfile::NamedTempFile) -> (usize, usize) {
+    let mut families = 0;
+    let peak = peak(|| {
+        let builder = Builder::spooled(tempfile::tempfile().unwrap());
+        if let Ok(parsed) = index::read(std::fs::File::open(file.path()).unwrap(), Rules { repo: any_repo }, builder) {
+            families = parsed.builder.len();
+            parsed.builder.write(&parsed.meta, &mut tempfile::tempfile().unwrap()).unwrap();
+        }
+    });
+    (peak, families)
+}
+
+/// Anyone's index can be added, so the largest one accepted must not cost
+/// more than a few megabytes while it is compiled, however it is built.
+#[test]
+fn compiling_the_largest_index_takes_little_memory() {
+    let hash = "a".repeat(64);
+    let file = |i: usize| format!(r#"{{"path":"ofl/family/File-{i}.ttf","size":90000,"sha256":"{hash}","style":"normal","weight":400}}"#);
+    let family = |i: usize| format!(r#"{{"family":"Family {i}","designer":"Designer {}","scripts":["Latn"],"files":[{}]}}"#, i % 9000, (0..4).map(file).collect::<Vec<_>>().join(","));
+    let (peak, families) = compile(&large_index(r#"{"source":"x","families":["#, family, "]}"));
+    println!("ordinary: {} KiB for {families} families", peak >> 10);
+    assert!(families > 30_000 && peak < 12 * MIB, "{peak} bytes for {families} families");
+
+    let one = format!(r#"{{"family":"One","files":[{}]}}"#, file(0));
+    let odd = [
+        ("files", large_index(&format!(r#"{{"families":[{one},{{"family":"Two","files":["#), file, "]}]}")),
+        ("scripts", large_index(&format!(r#"{{"families":[{one}],"scripts":["#), |i| format!(r#"{{"id":"Latn","name":"{i}"}}"#), "]}")),
+        ("samples", large_index(&format!(r#"{{"families":[{one}],"samples":{{"#), |i| format!(r#""{i}":{{"text":"abc"}}"#), "}}")),
+        ("addresses", large_index(&format!(r#"{{"families":[{one}],"source_info":{{"file_urls":["#), |i| format!(r#""{i}""#), "]}}")),
+        ("tiny families", large_index(r#"{"families":["#, |i| format!(r#"{{"family":"{i}","files":[{{"path":"a.ttf","size":1,"sha256":"{hash}"}}]}}"#), "]}")),
+    ];
+    for (what, index) in &odd {
+        let (peak, families) = compile(index);
+        println!("{what}: {} KiB for {families} families", peak >> 10);
+        assert!(families > 0 && peak < 24 * MIB, "{what}: {peak} bytes for {families} families");
+    }
 }

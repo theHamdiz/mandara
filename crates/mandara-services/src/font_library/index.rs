@@ -1,21 +1,21 @@
 //! Reading a font index: a JSON file that lists families with the address,
 //! size and SHA-256 of every font file.
 //!
-//! The index is read as a stream, one family at a time, straight into a
+//! The index is read as a stream, one element at a time, straight into a
 //! catalogue [`Builder`]; the document is never held whole. Nothing in it is
 //! trusted: paths, names, hashes and addresses that don't have the expected
 //! shape drop the family that has them.
 
-use std::collections::HashMap;
 use std::io::Read;
+use std::marker::PhantomData;
 
-use serde::Deserialize;
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 
-use super::catalog::{Axis, Builder, Category, Detail, Entry, FontFile, LicenseFile, Script, SourceMeta};
+use super::catalog::{Axis, Builder, Category, Detail, Entry, FontFile, LicenseFile, MAX_SCRIPTS, Script, SourceMeta};
 
-/// Largest index read, unpacked.
-pub const MAX_INDEX: u64 = 128 << 20;
+/// Largest index read, unpacked: four times Google's.
+pub const MAX_INDEX: u64 = 24 << 20;
 /// Largest single font file.
 pub const MAX_FILE: u64 = 256 << 20;
 /// Largest licence text.
@@ -28,8 +28,56 @@ const MAX_TEXT: usize = 2000;
 const SAMPLE_CHARS: usize = 28;
 /// Hex digits of a SHA-256.
 const HASH_DIGITS: usize = 64;
+/// Most axes, categories and addresses taken from a list of them.
+const MAX_SHORT_LIST: usize = 64;
 /// Font files Mandara can use.
 pub const EXTENSIONS: [&str; 3] = ["ttf", "otf", "ttc"];
+
+/// Hands over the elements of a list, or the entries of a map, one by one.
+struct Each<F, T> {
+    each: F,
+    of: PhantomData<T>,
+}
+
+fn each<F: FnMut(T) -> std::io::Result<()>, T>(each: F) -> Each<F, T> {
+    Each { each, of: PhantomData }
+}
+
+impl<'de, F: FnMut(T) -> std::io::Result<()>, T: Deserialize<'de>> DeserializeSeed<'de> for Each<F, T> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_seq(self)
+    }
+}
+
+impl<'de, F: FnMut(T) -> std::io::Result<()>, T: Deserialize<'de>> Visitor<'de> for Each<F, T> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a list")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> Result<(), A::Error> {
+        while let Some(element) = seq.next_element()? {
+            (self.each)(element).map_err(serde::de::Error::custom)?;
+        }
+        Ok(())
+    }
+}
+
+/// The first `N` elements of a list; the rest is read and let go of.
+fn at_most<'de, D: Deserializer<'de>, T: Deserialize<'de>, const N: usize>(d: D) -> Result<Vec<T>, D::Error> {
+    let mut out = Vec::new();
+    let keep = each(|element| {
+        if out.len() < N {
+            out.push(element);
+        }
+        Ok(())
+    });
+    keep.deserialize(d)?;
+    Ok(out)
+}
 
 #[derive(Default, Deserialize)]
 struct RawInfo {
@@ -37,7 +85,7 @@ struct RawInfo {
     name: Option<String>,
     #[serde(default)]
     homepage: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_SHORT_LIST>")]
     file_urls: Vec<String>,
 }
 
@@ -70,7 +118,7 @@ struct RawFile {
     style: String,
     #[serde(default)]
     weight: Option<f32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_SHORT_LIST>")]
     axes: Vec<RawAxis>,
     /// Files inside an archive, or kept in another repository than their
     /// family, aren't read.
@@ -92,11 +140,11 @@ struct RawFamily {
     family: String,
     #[serde(default)]
     designer: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_SHORT_LIST>")]
     categories: Vec<String>,
     #[serde(default)]
     languages: Vec<IgnoredAny>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "at_most::<_, _, MAX_SCRIPTS>")]
     scripts: Vec<String>,
     #[serde(default)]
     license: Option<String>,
@@ -112,6 +160,8 @@ struct RawFamily {
     repo: Option<String>,
     #[serde(default, rename = "ref")]
     rev: Option<String>,
+    /// One more than allowed, so that too many are noticed.
+    #[serde(deserialize_with = "at_most::<_, _, { MAX_FILES + 1 }>")]
     files: Vec<RawFile>,
 }
 
@@ -231,40 +281,35 @@ pub struct Parsed {
     pub skipped: usize,
 }
 
-struct Families<'a> {
-    builder: &'a mut Builder,
-    skipped: &'a mut usize,
-    rules: Rules,
-}
+/// The sample text of each script, by its code.
+struct Samples<'a>(&'a mut Builder);
 
-impl<'de> DeserializeSeed<'de> for Families<'_> {
+impl<'de> DeserializeSeed<'de> for Samples<'_> {
     type Value = ();
 
-    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
-        d.deserialize_seq(self)
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<(), D::Error> {
+        d.deserialize_map(self)
     }
 }
 
-impl<'de> Visitor<'de> for Families<'_> {
+impl<'de> Visitor<'de> for Samples<'_> {
     type Value = ();
 
     fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("a list of font families")
+        f.write_str("sample texts by script")
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        while let Some(raw) = seq.next_element::<RawFamily>()? {
-            let stored = match raw.into_entry(self.rules) {
-                Some(entry) => self.builder.push(&entry).map_err(serde::de::Error::custom)?,
-                None => false,
-            };
-            *self.skipped += usize::from(!stored);
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        while let Some((code, s)) = map.next_entry::<String, RawSample>()? {
+            if let Some(code) = script(&code) {
+                self.0.describe_script(code, "", &sample(&s.text));
+            }
         }
         Ok(())
     }
 }
 
-struct Index(Rules);
+struct Index(Rules, Builder);
 
 impl<'de> Visitor<'de> for Index {
     type Value = Parsed;
@@ -274,7 +319,8 @@ impl<'de> Visitor<'de> for Index {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Parsed, A::Error> {
-        let mut out = Parsed { builder: Builder::default(), meta: SourceMeta::default(), skipped: 0 };
+        let Self(rules, builder) = self;
+        let mut out = Parsed { builder, meta: SourceMeta::default(), skipped: 0 };
         while let Some(key) = map.next_key::<String>()? {
             match key.as_str() {
                 "source" => out.meta.id = clean(&map.next_value::<String>()?),
@@ -287,21 +333,21 @@ impl<'de> Visitor<'de> for Index {
                     out.meta.homepage = info.homepage.filter(|h| h.starts_with("https://")).map(|h| clean(&h)).unwrap_or_default();
                     out.meta.file_urls = info.file_urls;
                 }
-                "scripts" => {
-                    for s in map.next_value::<Vec<RawScript>>()? {
-                        if let Some(code) = script(&s.id) {
-                            out.builder.describe_script(code, &clean(&s.name), "");
-                        }
+                "scripts" => map.next_value_seed(each(|s: RawScript| {
+                    if let Some(code) = script(&s.id) {
+                        out.builder.describe_script(code, &clean(&s.name), "");
                     }
-                }
-                "samples" => {
-                    for (code, s) in map.next_value::<HashMap<String, RawSample>>()? {
-                        if let Some(code) = script(&code) {
-                            out.builder.describe_script(code, "", &sample(&s.text));
-                        }
-                    }
-                }
-                "families" => map.next_value_seed(Families { builder: &mut out.builder, skipped: &mut out.skipped, rules: self.0 })?,
+                    Ok(())
+                }))?,
+                "samples" => map.next_value_seed(Samples(&mut out.builder))?,
+                "families" => map.next_value_seed(each(|raw: RawFamily| {
+                    let stored = match raw.into_entry(rules) {
+                        Some(entry) => out.builder.push(&entry)?,
+                        None => false,
+                    };
+                    out.skipped += usize::from(!stored);
+                    Ok(())
+                }))?,
                 _ => {
                     map.next_value::<IgnoredAny>()?;
                 }
@@ -311,14 +357,14 @@ impl<'de> Visitor<'de> for Index {
     }
 }
 
-/// Reads an index from `source` (plain or gzip).
-pub fn read(source: impl Read, rules: Rules) -> Result<Parsed, String> {
+/// Reads an index from `source` (plain or gzip) into `builder`.
+pub fn read(source: impl Read, rules: Rules, builder: Builder) -> Result<Parsed, String> {
     let mut source = std::io::BufReader::new(source);
     let gzip = std::io::BufRead::fill_buf(&mut source).map_err(|e| e.to_string())?.starts_with(b"\x1f\x8b");
     let plain: Box<dyn Read> = if gzip { Box::new(flate2::bufread::GzDecoder::new(source)) } else { Box::new(source) };
     let limited = std::io::BufReader::new(plain.take(MAX_INDEX));
     let mut json = serde_json::Deserializer::from_reader(limited);
-    let out = serde::Deserializer::deserialize_map(&mut json, Index(rules)).map_err(|e| e.to_string())?;
+    let out = serde::Deserializer::deserialize_map(&mut json, Index(rules, builder)).map_err(|e| e.to_string())?;
     json.end().map_err(|e| e.to_string())?;
     if out.builder.is_empty() {
         return Err(mandara_i18n::t("This index lists no fonts Mandara can use").into());
