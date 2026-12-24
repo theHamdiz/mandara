@@ -18,7 +18,9 @@ About → What's new shows it too.
 
 - **Arabic menus and panels line up.** The Mandara menu, the media and
   sound panels and their sidebar cards now follow the reading direction in
-  Arabic and other right-to-left languages.
+  Arabic and other right-to-left languages. So do the weather panel, card
+  and desktop widgets, whose hours and days start at the right, the
+  sidebar's header and its quick toggles.
 - **Radio in your language.** The status badge is translated in
   Arabic, German, Persian, Turkish and Urdu, and the favourites start from
   the right side in right-to-left languages.

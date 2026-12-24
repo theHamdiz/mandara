@@ -144,8 +144,9 @@ pub fn hourly_layout(w: &WeatherWidget, f: Option<&Forecast>, l: &Lingo, units: 
     let top = icon + text_h + px(GAP);
     let (lo, hi) = hours.iter().fold((f32::MAX, f32::MIN), |(a, b), (_, _, t)| (a.min(*t), b.max(*t)));
     let span = (hi - lo).max(1.0);
-    // A chart: time runs left to right in every language.
-    let pt = |i: usize, t: f32| (cw * (i as f32 + 0.5), top + px(CURVE_H) * (1.0 - (t - lo) / span));
+    // Time runs in reading order, like the forecast's days beside it.
+    let column = |i: usize| if l.rtl { n - 1 - i } else { i };
+    let pt = |i: usize, t: f32| (cw * (column(i) as f32 + 0.5), top + px(CURVE_H) * (1.0 - (t - lo) / span));
     let pts: Vec<(f32, f32)> = hours.iter().enumerate().map(|(i, (_, _, t))| pt(i, *t)).collect();
     // A Catmull-Rom spline through the hours.
     let mut curve = Vec::with_capacity(n * SMOOTH_STEPS);
@@ -183,4 +184,27 @@ pub fn hourly_layout(w: &WeatherWidget, f: Option<&Forecast>, l: &Lingo, units: 
         marks.push(Mark::new(MarkKind::Text { text: label, style: hs.clone(), x: x - lw / 2.0, y: bottom + px(GAP), w: lw, h: lh }, InkRole::Fg).dim(face::DIM));
     }
     marks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::layout::tests::Fixed;
+
+    #[test]
+    fn the_hours_run_in_reading_order() {
+        let mut forecast = super::super::WidgetScene::preview(Vec::new()).forecast.unwrap();
+        forecast.hours = vec![(18, "sun", 23.0), (19, "cloud", 22.0), (20, "moon", 20.0)];
+        let widget = WeatherWidget::default();
+        let icons = |rtl| {
+            let l = Lingo::of(&widget.locale, rtl, None);
+            let marks = hourly_layout(&widget, Some(&forecast), &l, mandara_config::Units::default(), true, 1.0, &mut Fixed);
+            marks.iter().filter_map(|m| if let MarkKind::Icon { name, x, .. } = &m.kind { Some((*name, *x)) } else { None }).collect::<Vec<_>>()
+        };
+        let (ltr, rtl) = (icons(false), icons(true));
+        assert_eq!(ltr.iter().map(|i| i.0).collect::<Vec<_>>(), ["sun", "cloud", "moon"]);
+        assert!(ltr.is_sorted_by(|a, b| a.1 < b.1), "{ltr:?}");
+        assert!(rtl.is_sorted_by(|a, b| a.1 > b.1), "{rtl:?}");
+        assert_eq!((ltr[0].1, ltr[2].1), (rtl[2].1, rtl[0].1), "the same columns");
+    }
 }
