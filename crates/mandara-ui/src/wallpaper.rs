@@ -801,6 +801,30 @@ pub(crate) struct Room {
     pub file: u64,
     /// For that and all the decoder works in.
     pub all: u64,
+    /// The process has a limit of its own, so a file may take more than it
+    /// says it does.
+    pub guarded: bool,
+}
+
+/// Opens a file of `path` and says how long it is. Asked of what was
+/// opened: another may take its name at any moment, and a pipe holds up
+/// nobody here.
+fn open_regular(path: &Path) -> std::io::Result<(std::fs::File, u64)> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = std::fs::File::options().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path)?;
+    let about = file.metadata()?;
+    if about.is_file() { Ok((file, about.len())) } else { Err(std::io::Error::other("not a regular file")) }
+}
+
+/// Whether it is an extended WebP. Its header names one size, the frame in
+/// it may name a far larger one, and the decoder works out the whole frame
+/// before it compares the two.
+fn hides_its_size(file: &mut std::fs::File) -> std::io::Result<bool> {
+    use std::io::{Read as _, Seek as _};
+    let mut head = Vec::with_capacity(16);
+    file.by_ref().take(16).read_to_end(&mut head)?;
+    file.rewind()?;
+    Ok(head.starts_with(b"RIFF") && head.get(8..) == Some(b"WEBPVP8X"))
 }
 
 /// Decodes a picture someone chose within `room`, with the way its camera
@@ -814,13 +838,19 @@ pub(crate) fn open_turned(path: &Path, room: Room) -> Result<(image::DynamicImag
         image::ImageError::Limits(e) => too_large(e.to_string()),
         e => Unfit::Unusable(format!("{}: {e}", path.display())),
     };
-    let file = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !file.is_file() {
-        return Err(format!("{}: not a regular file", path.display()).into());
+    let unread = |e: std::io::Error| format!("{}: {e}", path.display());
+    let (mut file, len) = open_regular(path).map_err(unread)?;
+    if !room.guarded && hides_its_size(&mut file).map_err(unread)? {
+        return Err(too_large("only decoding tells what it takes".into()));
     }
-    let reader = bounded_reader(path, FIT_MAX_METADATA_BYTES)?;
+    let file = std::io::BufReader::new(file);
+    let reader = match image::ImageFormat::from_path(path) {
+        Ok(format) => image::ImageReader::with_format(file, format),
+        Err(_) => image::ImageReader::new(file),
+    };
+    let reader = limited(reader.with_guessed_format().map_err(unread)?, FIT_MAX_METADATA_BYTES);
     let png = reader.format() == Some(image::ImageFormat::Png);
-    let held = if png { 0 } else { file.len() };
+    let held = if png { 0 } else { len };
     // Before the decoder is made: a JPEG's reads the file to its end.
     if held > room.file {
         return Err(too_large(format!("a file of {held} bytes")));

@@ -166,12 +166,12 @@ impl Request {
     /// none yet. `photo` is what came of looking for an online one; without
     /// it the first puzzle shows the built-in picture and says so, and one
     /// already `there` is left alone.
-    fn make(self, seed: u64, id: u64, photo: Option<Result<Photo, Failure>>, there: bool) -> Result<Made, Refused> {
+    fn make(self, seed: u64, id: u64, photo: Option<Result<Photo, Failure>>, there: bool, cancel: &AtomicBool) -> Result<Made, Refused> {
         let keep = |picture: &RgbImage| picture::keep(picture, &picture::kept_path(id));
         let wallpaper = matches!(self.want, Want::Here(Source::Wallpaper(_), _));
         let (picture, copy, wrote, credit, instead) = match self.want {
             Want::Here(source, credit) => {
-                let picture = picture::read(&source).map_err(Refused::Picture)?;
+                let picture = picture::read(&source, cancel).map_err(Refused::Picture)?;
                 let (copy, wrote) = match source {
                     Source::Builtin => (None, None),
                     // The copy is the whole picture: another cut leaves it
@@ -200,7 +200,7 @@ impl Request {
                             return Err(Refused::Photo(if offline { Instead::KeptOffline } else { Instead::Kept }));
                         }
                         let instead = if offline { Instead::OfflineMode } else { Instead::NoPhoto };
-                        (picture::read(&Source::Builtin).map_err(Refused::Picture)?, None, None, None, Some(instead))
+                        (picture::read(&Source::Builtin, cancel).map_err(Refused::Picture)?, None, None, None, Some(instead))
                     }
                 }
             }
@@ -223,17 +223,20 @@ struct Made {
     picture: RgbImage,
 }
 
-/// A photo on its way: it can be called off at any moment.
-struct Fetch {
+/// The puzzle on its way: it can be called off at any moment.
+struct Making {
     cancel: Arc<AtomicBool>,
-    /// Ends the wait at once; the request itself ends soon after.
-    done: async_channel::Sender<Result<Photo, Failure>>,
+    /// An online photo's: ends the wait at once; the request itself ends
+    /// soon after.
+    photo: Option<async_channel::Sender<Result<Photo, Failure>>>,
 }
 
-impl Fetch {
+impl Making {
     fn call_off(self) {
         commons::call_off(&self.cancel);
-        let _ = self.done.try_send(Err(Failure::Cancelled));
+        if let Some(photo) = self.photo {
+            let _ = photo.try_send(Err(Failure::Cancelled));
+        }
     }
 }
 
@@ -352,7 +355,7 @@ pub struct Jigsaw {
     pub epoch: u64,
     /// New puzzles being made.
     jobs: Jobs<Request>,
-    fetch: Option<Fetch>,
+    on_its_way: Option<Making>,
     /// A first puzzle was dealt, or called off.
     begun: bool,
     /// The first photo was called off: only someone asking starts another.
@@ -491,7 +494,7 @@ impl Jigsaw {
             settings,
             epoch: 0,
             jobs: Jobs::default(),
-            fetch: None,
+            on_its_way: None,
             begun: false,
             declined: false,
             asked: (settings.count, settings.turned),
@@ -626,7 +629,7 @@ impl Jigsaw {
 
     fn ask(&mut self, want: Want, count: u8, turned: bool, cx: &mut Context<Self>) {
         (self.error, self.asked, self.begun) = (None, (count, turned), true);
-        // A photo still on its way is no longer wanted.
+        // What is still on its way is no longer wanted.
         self.call_off();
         if let Some(job) = self.jobs.ask(Request { want, count, turned }) {
             self.make(job, cx);
@@ -637,12 +640,13 @@ impl Jigsaw {
     fn make(&mut self, job: Request, cx: &mut Context<Self>) {
         let (epoch, seed, id) = (self.epoch, super::super::rng::fresh_seed(), super::super::rng::fresh_seed());
         let cancel = Arc::new(AtomicBool::new(false));
+        let mut making = Making { cancel: cancel.clone(), photo: None };
         let photo = match job.want {
             Want::Here(..) => None,
             Want::Online(subject) => {
                 let (done, photo) = async_channel::bounded(1);
                 let cancel = cancel.clone();
-                self.fetch = Some(Fetch { cancel: cancel.clone(), done: done.clone() });
+                making.photo = Some(done.clone());
                 cx.background_executor()
                     .spawn(mandara_services::runtime::unblock(move || {
                         let _ = done.try_send(commons::photo(subject, picture::KEEP_PX, seed, &cancel));
@@ -651,6 +655,7 @@ impl Jigsaw {
                 Some(photo)
             }
         };
+        self.on_its_way = Some(making);
         cx.spawn(async move |weak, cx| {
             let photo = match photo {
                 Some(photo) => Some(photo.recv().await.unwrap_or(Err(Failure::Cancelled))),
@@ -658,13 +663,14 @@ impl Jigsaw {
             };
             // Not read before: the table may have changed meanwhile.
             let there = weak.update(cx, |m, _| m.game.is_some() && !m.missing).unwrap_or(false);
+            let wanted = cancel.clone();
             let called_off = move || cancel.load(Ordering::Relaxed);
             if called_off() || matches!(photo, Some(Err(Failure::Cancelled))) {
                 let _ = weak.update(cx, |m, cx| m.called_off(cx));
                 return;
             }
             let made = mandara_services::runtime::unblock(move || {
-                let made = job.make(seed, id, photo, there);
+                let made = job.make(seed, id, photo, there, &wanted);
                 // A photo's pixels are many times what the shell keeps.
                 mandara_services::memory::request_trim();
                 made
@@ -691,14 +697,14 @@ impl Jigsaw {
         .detach();
     }
 
-    /// Calls off the photo on its way, if one is.
+    /// Calls off the puzzle on its way, if one is.
     fn call_off(&mut self) {
-        if let Some(fetch) = self.fetch.take() {
-            fetch.call_off();
+        if let Some(making) = self.on_its_way.take() {
+            making.call_off();
         }
     }
 
-    /// Stops looking for a photo; the puzzle on the table stays.
+    /// Stops making a new puzzle; the one on the table stays.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         self.jobs.forget_waiting();
         if self.game.is_none() && self.fetching() {
@@ -711,10 +717,10 @@ impl Jigsaw {
 
     /// A photo is on its way.
     pub fn fetching(&self) -> bool {
-        self.fetch.is_some()
+        self.on_its_way.as_ref().is_some_and(|m| m.photo.is_some())
     }
 
-    /// The photo was called off: what was asked for since comes next.
+    /// The puzzle was called off: what was asked for since comes next.
     fn called_off(&mut self, cx: &mut Context<Self>) {
         if let Some(next) = self.jobs.done() {
             self.make(next, cx);
@@ -725,7 +731,7 @@ impl Jigsaw {
     /// The puzzle asked for is there; whether it is the one on the table
     /// now. It isn't if another was asked for since, or the game was let go.
     fn made(&mut self, epoch: u64, made: Result<Made, Refused>, cx: &mut Context<Self>) -> bool {
-        self.fetch = None;
+        self.on_its_way = None;
         if let Some(next) = self.jobs.done() {
             self.make(next, cx);
             return false;
@@ -900,7 +906,7 @@ impl Jigsaw {
             let drawn = mandara_services::runtime::unblock(move || {
                 let picture = match fresh {
                     Some(p) => p,
-                    None => picture::read(&source).map_err(|e| e.to_string())?,
+                    None => picture::read(&source, &AtomicBool::new(false)).map_err(|e| e.to_string())?,
                 };
                 let picture = picture::crop(picture, grid);
                 match what {
@@ -1191,9 +1197,9 @@ mod tests {
 
     #[test]
     fn only_a_picture_from_a_file_is_copied() {
-        let made = Request { want: Want::Here(Source::Builtin, None), count: 1, turned: false }.make(3, 4, None, false).unwrap();
+        let made = Request { want: Want::Here(Source::Builtin, None), count: 1, turned: false }.make(3, 4, None, false, &AtomicBool::new(false)).unwrap();
         assert_eq!((made.copy, made.wrote, made.game.seed), (None, None, 3));
-        let gone = Request { want: Want::Here(Source::File("/nowhere/a.jpg".into()), None), count: 1, turned: false }.make(3, 4, None, false);
+        let gone = Request { want: Want::Here(Source::File("/nowhere/a.jpg".into()), None), count: 1, turned: false }.make(3, 4, None, false, &AtomicBool::new(false));
         assert!(gone.is_err() && !picture::kept_path(4).exists());
     }
 
@@ -1223,11 +1229,11 @@ mod tests {
                 Ok(p) => photo(&p.bytes),
                 Err(e) => Err(e.clone()),
             };
-            let made = ask().make(3, 5, Some(got), false).unwrap();
+            let made = ask().make(3, 5, Some(got), false, &AtomicBool::new(false)).unwrap();
             assert_eq!((made.instead, made.copy, made.credit, made.game.turned), (Some(instead), None, None, true));
             // Nobody loses a half-finished puzzle to a bad connection.
             let kept = if instead == Instead::OfflineMode { Instead::KeptOffline } else { Instead::Kept };
-            assert_eq!(ask().make(3, 5, Some(again), true).err(), Some(Refused::Photo(kept)));
+            assert_eq!(ask().make(3, 5, Some(again), true, &AtomicBool::new(false)).err(), Some(Refused::Photo(kept)));
         }
         assert!(!picture::kept_path(5).exists());
     }
@@ -1278,6 +1284,45 @@ mod tests {
             assert_eq!(asked(&cx), (false, false), "another panel");
             cx.update(|cx| crate::state::shell(cx).update(cx, |s, cx| s.set_panel(Some(ID.into()), cx)));
             assert_eq!(asked(&cx), (true, true), "the game's own");
+        });
+    }
+
+    /// A video that never gets anywhere: the next picture, Cancel and
+    /// switching the game off all end it.
+    #[test]
+    fn a_video_that_stalls_holds_up_nothing() {
+        super::super::super::testing::in_shell(async |cx| {
+            let model = cx.update(unplayed);
+            let settled = async || {
+                let since = std::time::Instant::now();
+                while model.read_with(&cx, |m, _| m.making()) {
+                    assert!(since.elapsed() < std::time::Duration::from_secs(20), "it still waits");
+                    cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+                }
+            };
+            let stall = || {
+                cx.update(|cx| model.update(cx, |m, cx| m.start(Source::File("/hang.mp4".into()), 0, false, cx)));
+            };
+            let moment = std::time::Duration::from_millis(400);
+            stall();
+            cx.background_executor().timer(moment).await;
+            assert!(model.read_with(&cx, |m, _| m.making() && !m.fetching()), "it stalls");
+            // Another picture.
+            cx.update(|cx| model.update(cx, |m, cx| m.start(Source::Builtin, 0, false, cx)));
+            settled().await;
+            assert!(model.read_with(&cx, |m, _| m.game.is_some() && m.error.is_none()));
+            // Cancel: the puzzle on the table stays, and nobody complains.
+            stall();
+            cx.background_executor().timer(moment).await;
+            let epoch = model.read_with(&cx, |m, _| m.epoch);
+            cx.update(|cx| model.update(cx, |m, cx| m.cancel(cx)));
+            settled().await;
+            assert!(model.read_with(&cx, |m, _| m.epoch == epoch && m.game.is_some() && m.error.is_none()));
+            // The game goes.
+            stall();
+            cx.background_executor().timer(moment).await;
+            cx.update(|cx| model.update(cx, |m, cx| m.stop(cx)));
+            settled().await;
         });
     }
 
@@ -1342,7 +1387,7 @@ mod tests {
         let mut m = jigsaw();
         let (done, photo) = async_channel::bounded(1);
         let cancel = Arc::new(AtomicBool::new(false));
-        m.fetch = Some(Fetch { cancel: cancel.clone(), done: done.clone() });
+        m.on_its_way = Some(Making { cancel: cancel.clone(), photo: Some(done.clone()) });
         assert!(m.fetching());
         m.call_off();
         assert!(cancel.load(Ordering::Relaxed) && !m.fetching());

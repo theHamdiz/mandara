@@ -11,6 +11,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use gpui::RenderImage;
 use image::{DynamicImage, GenericImageView as _, RgbImage, RgbaImage};
@@ -32,9 +33,9 @@ const PHOTO_MAX_PX: u32 = 4096;
 /// What decoding a picture may take in the shell itself: a PNG of 8 to 10
 /// megapixels, a JPEG of 4. A larger one has a process of its own
 /// ([`super::worker`]).
-pub(super) const IN_SHELL: Room = Room { file: 4 << 20, all: 40 << 20 };
+pub(super) const IN_SHELL: Room = Room { file: 4 << 20, all: 40 << 20, guarded: false };
 /// The private copy is no larger than [`KEEP_PX`], however dense.
-const KEPT: Room = Room { file: 16 << 20, all: 40 << 20 };
+const KEPT: Room = Room { file: 16 << 20, all: 40 << 20, guarded: false };
 /// Smallest picture worth cutting.
 const MIN_PX: u32 = 16;
 /// Device px of a cell: enough to see, and a sheet a texture can hold.
@@ -180,25 +181,25 @@ fn draw_builtin(width: u32) -> Result<RgbImage, String> {
 }
 
 /// Reads a picture, upright and without transparency, at most [`KEEP_PX`]
-/// long (blocking).
-pub(crate) fn read(source: &Source) -> Result<RgbImage, Unfit> {
+/// long (blocking, and no use once `cancel` is set).
+pub(crate) fn read(source: &Source, cancel: &AtomicBool) -> Result<RgbImage, Unfit> {
     match source {
         Source::Builtin => Ok(draw_builtin(KEEP_PX)?),
-        Source::File(path) | Source::Wallpaper(path) => read_file(path),
+        Source::File(path) | Source::Wallpaper(path) => read_file(path, cancel),
         Source::Kept(id) => decode(&kept_path(*id), KEPT),
     }
 }
 
 /// A small picture is decoded here, a large one and a video in a process of
 /// their own.
-fn read_file(path: &Path) -> Result<RgbImage, Unfit> {
+fn read_file(path: &Path, cancel: &AtomicBool) -> Result<RgbImage, Unfit> {
     if !mandara_media::is_video(path) {
         match decode(path, IN_SHELL) {
             Err(Unfit::TooLarge(_)) => {}
             done => return done,
         }
     }
-    super::worker::decode(path)
+    super::worker::decode(path, cancel)
 }
 
 /// Decodes a picture there is `room` for (blocking).
@@ -426,13 +427,15 @@ pub fn claiming(w: u32, h: u32) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    static NOT: AtomicBool = AtomicBool::new(false);
+
     fn stripes(w: u32, h: u32) -> RgbImage {
         RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 90]))
     }
 
     #[test]
     fn the_builtin_picture_draws_opaque_and_detailed() {
-        let p = read(&Source::Builtin).unwrap();
+        let p = read(&Source::Builtin, &AtomicBool::new(false)).unwrap();
         assert_eq!(p.dimensions(), (KEEP_PX, (KEEP_PX * 2).div_ceil(3)));
         // Every piece of the hardest puzzle has something to go by.
         let (cols, rows) = grid_for(&p, 24);
@@ -449,14 +452,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let big = dir.path().join("big.png");
         stripes(4000, 1000).save(&big).unwrap();
-        assert_eq!(read_file(&big).unwrap().dimensions(), (1600, 400));
+        assert_eq!(read_file(&big, &NOT).unwrap().dimensions(), (1600, 400));
         let tiny = dir.path().join("tiny.png");
         stripes(20, 8).save(&tiny).unwrap();
-        assert!(read_file(&tiny).unwrap_err().to_string().contains("too small"));
+        assert!(read_file(&tiny, &NOT).unwrap_err().to_string().contains("too small"));
         let text = dir.path().join("notes.png");
         std::fs::write(&text, "not a picture").unwrap();
-        assert!(read_file(&text).is_err());
-        assert!(read_file(&dir.path().join("gone.png")).is_err());
+        assert!(read_file(&text, &NOT).is_err());
+        assert!(read_file(&dir.path().join("gone.png"), &NOT).is_err());
     }
 
     /// A small file can claim any size: it is refused before its pixels
@@ -466,7 +469,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("claims.png");
         std::fs::write(&path, claiming(11_000, 11_000)).unwrap();
-        let e = read_file(&path).unwrap_err();
+        let e = read_file(&path, &NOT).unwrap_err();
         assert!(matches!(e, Unfit::TooLarge(_)), "{e}");
     }
 
@@ -548,7 +551,7 @@ mod tests {
         let pipe = dir.path().join("photo.jpg");
         assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
         for path in [pipe.as_path(), dir.path(), Path::new("/dev/zero")] {
-            assert!(read_file(path).unwrap_err().to_string().contains("not a regular file"), "{}", path.display());
+            assert!(read_file(path, &NOT).unwrap_err().to_string().contains("not a regular file"), "{}", path.display());
         }
     }
 
@@ -564,10 +567,10 @@ mod tests {
             assert!(refused(&path(name), IN_SHELL), "{name}");
         }
         // They come all the same, turned and on paper.
-        let p = read_file(&path("photo.jpg")).unwrap();
+        let p = read_file(&path("photo.jpg"), &NOT).unwrap();
         assert_eq!(p.dimensions(), (1067, 1600));
         assert!(p.get_pixel(500, 1500).0[0] > p.get_pixel(500, 100).0[0] + 100);
-        let p = read_file(&path("large.png")).unwrap();
+        let p = read_file(&path("large.png"), &NOT).unwrap();
         assert_eq!((p.dimensions(), p.get_pixel(3, 3).0), ((1600, 1200), on_paper([9, 9, 9, 128])));
         // Small ones stay: two and eight megapixels.
         stripes(1920, 1280).save(path("small.jpg")).unwrap();
@@ -584,8 +587,32 @@ mod tests {
         let path = dir.path().join("a.jpg");
         stripes(64, 32).save(&path).unwrap();
         std::fs::File::options().write(true).open(&path).unwrap().set_len(65 << 20).unwrap();
-        let e = read_file(&path).unwrap_err();
+        let e = read_file(&path, &NOT).unwrap_err();
         assert!(matches!(e, Unfit::TooLarge(_)), "{e}");
+    }
+
+    /// A canvas of 64 pixels around a frame that says it has 16383 a side:
+    /// the decoder would work in 400 MB before it saw they differ.
+    fn hiding() -> Vec<u8> {
+        let chunk = |name: &[u8; 4], data: &[u8]| [name.as_slice(), &(data.len() as u32).to_le_bytes(), data].concat();
+        // A key frame, then its start code and sides.
+        let mut frame = vec![0x10, 0x02, 0x00, 0x9d, 0x01, 0x2a, 0xff, 0x3f, 0xff, 0x3f];
+        frame.resize(512, 0);
+        let body = [b"WEBP".as_slice(), &chunk(b"VP8X", &[0, 0, 0, 0, 63, 0, 0, 63, 0, 0]), &chunk(b"VP8 ", &frame)].concat();
+        chunk(b"RIFF", &body)
+    }
+
+    #[test]
+    fn a_webp_that_hides_its_size_is_not_decoded_in_the_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.webp");
+        std::fs::write(&path, hiding()).unwrap();
+        assert!(matches!(open_turned(&path, IN_SHELL), Err(Unfit::TooLarge(_))));
+        let e = read_file(&path, &NOT).unwrap_err();
+        assert!(matches!(e, Unfit::Unusable(_)), "{e}");
+        // One that has nothing to hide stays.
+        stripes(300, 200).save(&path).unwrap();
+        assert!(open_turned(&path, IN_SHELL).is_ok());
     }
 
     #[test]
@@ -593,9 +620,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.png");
         std::fs::write(&path, claiming(6000, 6000)).unwrap();
-        assert!(matches!(read_file(&path), Err(Unfit::Unusable(_))));
+        assert!(matches!(read_file(&path, &NOT), Err(Unfit::Unusable(_))));
         std::fs::write(&path, claiming(13_000, 600)).unwrap();
-        assert!(matches!(read_file(&path), Err(Unfit::TooLarge(_))));
+        assert!(matches!(read_file(&path, &NOT), Err(Unfit::TooLarge(_))));
     }
 
     #[test]
@@ -604,7 +631,7 @@ mod tests {
         let path = dir.path().join("photo.jpg");
         // EXIF 6: rotate 90° clockwise.
         save_photo(&stripes(64, 32), 6, &path);
-        let p = read_file(&path).unwrap();
+        let p = read_file(&path, &NOT).unwrap();
         assert_eq!(p.dimensions(), (32, 64));
         // Red grew to the right; turned, it grows downward.
         assert!(p.get_pixel(16, 60).0[0] > p.get_pixel(16, 4).0[0] + 100);
@@ -615,7 +642,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("clear.png");
         RgbaImage::from_fn(40, 40, |x, _| image::Rgba([200, 0, 0, if x < 20 { 0 } else { 255 }])).save(&path).unwrap();
-        let p = read_file(&path).unwrap();
+        let p = read_file(&path, &NOT).unwrap();
         assert_eq!((p.get_pixel(2, 2).0, p.get_pixel(38, 2).0), (PAPER, [200, 0, 0]));
 
         let path = dir.path().join("moving.gif");
@@ -624,7 +651,7 @@ mod tests {
             gif.encode_frame(image::Frame::new(RgbaImage::from_pixel(32, 32, image::Rgba(c)))).unwrap();
         }
         drop(gif);
-        assert_eq!(read_file(&path).unwrap().get_pixel(5, 5).0, [0, 0, 255]);
+        assert_eq!(read_file(&path, &NOT).unwrap().get_pixel(5, 5).0, [0, 0, 255]);
     }
 
     #[test]
@@ -632,11 +659,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let original = dir.path().join("a.png");
         stripes(1000, 610).save(&original).unwrap();
-        let p = read_file(&original).unwrap();
+        let p = read_file(&original, &NOT).unwrap();
         let copy = dir.path().join("copy.jpg");
         keep(&p, &copy).unwrap();
         std::fs::remove_file(&original).unwrap();
-        let again = read_file(&copy).unwrap();
+        let again = read_file(&copy, &NOT).unwrap();
         assert_eq!(again.dimensions(), (1000, 610));
         // One puzzle after another loses nothing: each crops the whole.
         for count in super::super::board::COUNTS {
@@ -744,7 +771,7 @@ mod tests {
             let before = mib("VmRSS:");
             std::fs::write("/proc/self/clear_refs", "5").unwrap();
             let t = std::time::Instant::now();
-            let picture = read_file(&path).unwrap();
+            let picture = read_file(&path, &NOT).unwrap();
             eprintln!("24 MP {name}, {:.1} MiB file: {:?} in {:?}, peak {:+.0} MiB over {before:.0}", size as f32 / 1_048_576.0, picture.dimensions(), t.elapsed(), mib("VmHWM:") - before);
         }
     }
@@ -754,7 +781,7 @@ mod tests {
     #[ignore = "prints timings"]
     fn cutting_time() {
         let t = std::time::Instant::now();
-        let p = read(&Source::Builtin).unwrap();
+        let p = read(&Source::Builtin, &AtomicBool::new(false)).unwrap();
         eprintln!("draw: {:?}", t.elapsed());
         for (count, cell) in [(12, 140), (300, 26), (300, 52)] {
             let grid = grid_for(&p, count);

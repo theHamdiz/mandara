@@ -607,11 +607,11 @@ impl GameView for JigsawView {
         let model = self.frame.model.clone();
         let m = model.read(cx);
         self.catch_up(m.epoch);
-        let (covered, message, fetching, credited) = (self.covered(m), m.error.is_some(), m.fetching(), m.credit.is_some());
+        let (covered, message, making, credited) = (self.covered(m), m.error.is_some(), m.making(), m.credit.is_some());
         let lies = |view: &Self, place: Place, cx: &gpui::App| view.selected.and_then(|p| view.frame.model.read(cx).game.as_ref()?.place(p)) == Some(place);
         match action {
             Key::New => self.choose(cx),
-            Key::Escape if fetching => model.update(cx, |m, cx| m.cancel(cx)),
+            Key::Escape if making => model.update(cx, |m, cx| m.cancel(cx)),
             // One card back.
             Key::Escape if self.aside.take().is_some() => cx.notify(),
             Key::Escape if self.choosing.is_some() || message => self.choose(cx),
@@ -1104,6 +1104,7 @@ impl JigsawView {
     /// The card over the table: a photo or a puzzle on its way, the choices,
     /// or whose photo it is.
     fn over(&self, m: &Jigsaw, look: Look, cx: &Context<Self>) -> gpui::Div {
+        let cancel = || look.chip(("jigsaw", ID_CANCEL), t("Cancel"), false).on_click(cx.listener(|this, _, _, cx| this.frame.model.update(cx, |m, cx| m.cancel(cx))));
         match self.aside {
             Some(Aside::Subjects) => self.subjects(m, look, cx),
             Some(Aside::About) if m.credit.is_some() => self.about(m, look, cx),
@@ -1111,8 +1112,8 @@ impl JigsawView {
             _ if m.fetching() => look
                 .over(t("Looking for a photo…"))
                 .child(look.line(t("On Wikimedia Commons")))
-                .child(look.chip(("jigsaw", ID_CANCEL), t("Cancel"), false).on_click(cx.listener(|this, _, _, cx| this.frame.model.update(cx, |m, cx| m.cancel(cx))))),
-            _ => look.over(t("Preparing…")),
+                .child(cancel()),
+            _ => look.over(t("Preparing…")).child(cancel()),
         }
     }
 
