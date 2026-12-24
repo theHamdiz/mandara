@@ -31,6 +31,7 @@ use super::panel_fx::{
 };
 use crate::hub::Domains;
 use super::{domain_view, domain_view_observing, json};
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
@@ -436,6 +437,11 @@ impl CardStyle {
     }
 }
 
+/// A gradient's angle along the reading direction.
+fn angle_onward() -> f32 {
+    if crate::bidi::rtl() { -ANGLE_RIGHT_DEG } else { ANGLE_RIGHT_DEG }
+}
+
 /// The body with its markup spans as GPUI highlights; links are tinted and
 /// underlined. Clicking the body opens the app or its advertised default
 /// target, where the user can follow the link.
@@ -485,7 +491,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
     let z = |v: f32| px(v * s);
     let critical = n.urgency == Urgency::Critical;
     let accent = readable(palette.primary, palette);
-    let mut actions = div().flex().flex_wrap().gap(z(ACTION_GAP_PX));
+    let mut actions = div().row().flex_wrap().gap(z(ACTION_GAP_PX));
     let reply = n.can_reply();
     for (i, (key, label)) in n.actions.iter().filter(|(k, _)| k != "default" && k != mandara_services::notifications::INLINE_REPLY).take(MAX_ACTIONS).enumerate() {
         let key = key.clone();
@@ -549,7 +555,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
     base.id(("notification", id))
         .relative()
         .p(z(CARD_PAD_PX))
-        .flex()
+        .row()
         .gap(z(CARD_GAP_PX))
         .when(can_open, |el| el.cursor_pointer())
         .on_click(move |_, _, cx| {
@@ -564,20 +570,20 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                 .flex_col()
                 .gap(z(TEXT_GAP_PX))
                 .when(style.show_app_name && !n.app_name.is_empty(), |el| {
-                    el.child(div().pr(z(DISMISS_CLEARANCE_PX)).truncate().text_size(z(APP_NAME_TEXT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(n.app_name.clone()))
+                    el.child(div().pad_end(z(DISMISS_CLEARANCE_PX)).text_start().truncate().text_size(z(APP_NAME_TEXT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(n.app_name.clone()))
                 })
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(z(TITLE_GAP_PX))
-                        .pr(z(DISMISS_CLEARANCE_PX))
+                        .pad_end(z(DISMISS_CLEARANCE_PX))
                         .when(!n.read, |el| el.child(div().size(z(UNREAD_DOT_PX)).flex_none().rounded_full().bg(accent.hsla())))
-                        .child(div().flex_1().min_w(px(0.0)).truncate().font_weight(FontWeight::SEMIBOLD).text_size(z(text::BODY)).text_color(palette.on_surface.hsla()).child(n.summary.clone()))
+                        .child(div().flex_1().min_w(px(0.0)).text_start().truncate().font_weight(FontWeight::SEMIBOLD).text_size(z(text::BODY)).text_color(palette.on_surface.hsla()).child(n.summary.clone()))
                         .when(n.repeats > 0, |el| {
-                            el.child(div().flex_none().px(z(COUNT_PAD_X_PX)).rounded_full().bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla()).text_size(z(COUNT_TEXT_PX)).font_features(tabular_nums()).child(format!("×{}", n.repeats + 1)))
+                            el.child(div().flex_none().px(z(COUNT_PAD_X_PX)).rounded_full().bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla()).text_size(z(COUNT_TEXT_PX)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(format!("×{}", n.repeats + 1)))
                         })
-                        .child(div().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
+                        .child(div().flex_none().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
                 )
                 .when(show_body, |el| {
                     el.child(div().text_size(z(text::BODY_S)).line_height(z(BODY_LINE_PX)).text_color(palette.on_surface_variant.hsla()).line_clamp(style.body_lines).child(body_text(n, accent, style.markup)))
@@ -594,15 +600,16 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                             .mt(z(TEXT_GAP_PX))
                             .w_full()
                             .h(z(PROGRESS_H_PX))
+                            .row()
                             .rounded_full()
                             .bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla())
-                            .child(div().h_full().w(gpui::relative(v)).rounded_full().bg(oklab_gradient(ANGLE_RIGHT_DEG, accent, panel_fx::partner(accent)))),
+                            .child(div().h_full().w(gpui::relative(v)).rounded_full().bg(oklab_gradient(angle_onward(), accent, panel_fx::partner(accent)))),
                     )
                 })
                 .when(has_actions, |el| el.child(div().pt(z(ACTIONS_TOP_PX)).child(actions))),
         )
         .child(
-            div().absolute().top(z(DISMISS_INSET_PX)).right(z(DISMISS_INSET_PX)).child(icon_button(("dismiss", id), "close", DISMISS_PX * s, palette.on_surface_variant, None, move |_, cx| {
+            div().absolute().top(z(DISMISS_INSET_PX)).inset_end(z(DISMISS_INSET_PX)).child(icon_button(("dismiss", id), "close", DISMISS_PX * s, palette.on_surface_variant, None, move |_, cx| {
                 cx.stop_propagation();
                 send(cx, NotificationCommand::Dismiss(id))
             })),
@@ -629,7 +636,7 @@ fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraP
     let app_icon = list.first().and_then(|n| resolve_icon("", &n.app_name));
     div()
         .h(px(GROUP_HEAD_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(GROUP_HEAD_GAP_PX))
         .px(px(GROUP_HEAD_PAD_X_PX))
@@ -695,7 +702,7 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
         tf("{n} notifications", &[("n", &state.items.len())]).into()
     };
     let controls = div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(CONTROLS_GAP_PX))
         .child(pill_button("notif-dnd", Some("moon"), t("Do not disturb"), if dnd { accent } else { palette.on_surface_variant }, palette, move |_, cx| {
@@ -716,7 +723,7 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
                 .py(px(BANNER_PAD_Y_PX))
                 .rounded(px(radius))
                 .bg(palette.warning_amber.with_alpha(BANNER_FILL_ALPHA).hsla())
-                .flex()
+                .row()
                 .gap(px(BANNER_GAP_PX))
                 .child(icon("bell", BANNER_ICON_PX, readable(palette.warning_amber, palette)))
                 .child(
@@ -873,10 +880,10 @@ fn reply_composer(state: &NotificationsState, palette: &MandaraPalette, window: 
             .flex()
             .flex_col()
             .gap(px(TEXT_GAP_PX * 2.0))
-            .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(tf("Reply to {app}: {summary}", &[("app", &n.app_name), ("summary", &n.summary)])))
+            .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).text_start().truncate().child(tf("Reply to {app}: {summary}", &[("app", &n.app_name), ("summary", &n.summary)])))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(ACTION_GAP_PX))
                     .on_key_down(|ev: &gpui::KeyDownEvent, _, cx| {

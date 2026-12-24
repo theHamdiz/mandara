@@ -38,6 +38,7 @@ use mandara_core::{
 use mandara_services::{Notification, NotificationCommand};
 use smallvec::SmallVec;
 
+use crate::bidi::Bidi as _;
 use crate::plugins::notifications::{CardStyle, notification_card_styled};
 use crate::plugins::panel_fx::{partner, readable};
 use crate::state::config;
@@ -1135,10 +1136,12 @@ impl Render for ToastView {
                                 .left(px(PROGRESS_INSET_PX * scale))
                                 .right(px(PROGRESS_INSET_PX * scale))
                                 .h(px(PROGRESS_H_PX))
+                                // It shrinks towards the reading start.
+                                .row()
                                 .child(
                                     div().h_full().w(gpui::relative(1.0 - f)).rounded_full().bg(
                                         oklab_gradient(
-                                            ANGLE_RIGHT_DEG,
+                                            if rtl { -ANGLE_RIGHT_DEG } else { ANGLE_RIGHT_DEG },
                                             accent.with_alpha(PROGRESS_ALPHA),
                                             partner(accent).with_alpha(PROGRESS_ALPHA),
                                         ),
