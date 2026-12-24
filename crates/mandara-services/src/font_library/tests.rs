@@ -521,7 +521,8 @@ fn progress_is_throttled() {
     let seen = until(&events, |e| matches!(e, Event::Idle { .. }));
     let told = seen.iter().filter(|e| matches!(e, Event::Progress)).count();
     let most = started.elapsed().as_millis() / super::queue::PROGRESS_EVERY.as_millis() + 1;
-    assert!(told as u128 <= most, "{told} progress events, at most {most} expected");
+    // Each file takes longer than the shortest time between two.
+    assert!((1..=most).contains(&(told as u128)), "{told} progress events, 1 to {most} expected");
 }
 
 #[test]

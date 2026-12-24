@@ -112,7 +112,7 @@ pub struct Server {
 
 /// Piece and pause of a slow answer.
 const PIECE: usize = 16;
-const PAUSE: Duration = Duration::from_millis(4);
+const PAUSE: Duration = Duration::from_millis(8);
 
 fn answer(stream: TcpStream, served: &Served) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
