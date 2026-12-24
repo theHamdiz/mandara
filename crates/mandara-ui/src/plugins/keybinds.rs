@@ -31,7 +31,7 @@ use mandara_compositor::CompositorKind;
 use mandara_config::ShellConfig;
 use mandara_config::compositor::{BindAction, Keybind, Target};
 use mandara_core::{LayerSurfaceSpec, SurfaceRole, ToGpui};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::keybinds::{self as kb, Entry, Group};
 use mandara_theme::{Color, MandaraPalette};
@@ -465,10 +465,8 @@ impl Render for SheetView {
         let tags = matches!(kind, Some(CompositorKind::MangoWM | CompositorKind::River | CompositorKind::Pinnacle));
         let accent = readable(palette.primary, &palette);
         let subtitle = match kind {
-            Some(k) if entries.len() == 1 => tf("1 shortcut · Mandara and {compositor}", &[("compositor", &k.target().name())]),
-            Some(k) => tf("{n} shortcuts · Mandara and {compositor}", &[("n", &entries.len()), ("compositor", &k.target().name())]),
-            None if entries.len() == 1 => t("1 shortcut").to_string(),
-            None => tf("{n} shortcuts", &[("n", &entries.len())]),
+            Some(k) => tn("1 shortcut · Mandara and {compositor}", "{n} shortcuts · Mandara and {compositor}", entries.len(), &[("n", &entries.len()), ("compositor", &k.target().name())]),
+            None => tn("1 shortcut", "{n} shortcuts", entries.len(), &[("n", &entries.len())]),
         };
         let trailing = (!query.is_empty()).then(|| chip("search", tf("{n} found", &[("n", &shown)]), accent, &palette).into_any_element());
         let room = self.output.1 * SCREEN_SHARE_H - (PAD * 2.0 + HEADER_H + GAP + CONTROL_H + GAP);

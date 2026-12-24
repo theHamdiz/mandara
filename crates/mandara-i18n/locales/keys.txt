@@ -54,6 +54,8 @@
 1 hadith
 1 hour
 1 khatm completed
+1 line
+1 line · {errors} on stderr
 1 match
 1 more in collections that aren't downloaded
 1 notification
@@ -4217,6 +4219,7 @@ Larger screens are scaled down to fit; smaller ones keep their size
 Largest
 Largest image
 Largest text
+Last line
 Last quarter
 Last reminder
 Last signed in on {date}
@@ -6975,7 +6978,8 @@ Resumed {count} containers
 Resumed {name}
 Resuming…
 Retire
-Retired {n} line(s) — backup in {dir} (undo: mandara setup --restore latest)
+Retired 1 line — backup in {dir} (undo: mandara setup --restore latest)
+Retired {n} lines — backup in {dir} (undo: mandara setup --restore latest)
 Retrieved in {time} ms
 Retro groove, dark and light.
 Retry
@@ -11095,7 +11099,6 @@ your default
 {count} selected
 {count} sessions
 {count} settings on the {page} page
-{count} shortcuts
 {count} staged
 {count} stars
 {count} stopped containers — show All to start one

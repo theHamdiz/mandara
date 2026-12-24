@@ -1013,7 +1013,7 @@ impl StudioView {
             .child(div().text_size(px(BODY_TEXT_PX)).font_weight(FontWeight::SEMIBOLD).child(t("Full WIT")))
             .child(div().font_family(mono.clone()).text_size(px(LABEL_TEXT_PX + 0.5)).text_color(p.on_surface_variant.hsla()).child(format!("{} · {}", c.package, authoring::WIT_REPO_PATH)))
             .child(div().flex_1())
-            .child(div().text_size(px(SMALL_TEXT_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(tf("{n} lines", &[("n", &lines)])))
+            .child(div().text_size(px(SMALL_TEXT_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(mandara_i18n::tn("1 line", "{n} lines", lines, &[("n", &lines)])))
             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.local.wit_open = !this.local.wit_open;
                 cx.notify();

@@ -16,7 +16,7 @@ use std::rc::Rc;
 use gpui::{App, AsyncApp};
 use mandara_config::compositor::{BorderColors, Target, include_installed, install_include};
 use mandara_config::doctor::{self, CheckEnv, Report, fix as dfix, state as dstate};
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tn};
 use mandara_config::PluginsConfig;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry};
 use serde_json::{Value, json};
@@ -325,17 +325,12 @@ async fn announce(report: Report, cx: &mut AsyncApp) {
         return;
     }
     let compositor = report.target.name();
-    let summary = if fresh.len() == 1 {
-        tf(
-            "{compositor} reports a problem in your config",
-            &[("compositor", &compositor)],
-        )
-    } else {
-        tf(
-            "{compositor} reports {count} problems in your config",
-            &[("compositor", &compositor), ("count", &fresh.len())],
-        )
-    };
+    let summary = tn(
+        "{compositor} reports a problem in your config",
+        "{compositor} reports {count} problems in your config",
+        fresh.len(),
+        &[("compositor", &compositor), ("count", &fresh.len())],
+    );
     let place = first.place().map(|p| format!("{p}: ")).unwrap_or_default();
     let body = format!(
         "{place}{}",

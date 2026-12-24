@@ -141,7 +141,7 @@ impl StudioView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .child(if count == 1 { t("1 shortcut").to_string() } else { tf("{count} shortcuts", &[("count", &count)]) }),
+                            .child(mandara_i18n::tn("1 shortcut", "{n} shortcuts", count, &[("n", &count)])),
                     ),
             );
             if count > 0 && layout != WorkspaceLayout::Editor {

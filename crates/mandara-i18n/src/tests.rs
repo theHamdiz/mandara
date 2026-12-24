@@ -312,9 +312,11 @@ fn catalogs_parse_and_keep_placeholders() {
         let c = source_catalog(lang);
         for k in c.keys() {
             let v = c.get(k).unwrap();
-            // A dual says the number in the word itself.
+            // A dual says the number in the word itself, and only that.
             if let Some(counted) = k.strip_prefix("two:") {
-                assert!(c.get(counted).is_some() && !v.contains('{'), "{}: {k:?} → {v:?}", lang.code());
+                let (all, said) = (placeholders(counted), placeholders(v));
+                assert!(c.get(counted).is_some() && said.len() + 1 == all.len() && said.iter().all(|p| all.contains(p)), "{}: {k:?} → {v:?}", lang.code());
+                assert!(!said.iter().any(|p| matches!(p.as_str(), "n" | "count")), "{}: {k:?} → {v:?}", lang.code());
                 continue;
             }
             assert_eq!(placeholders(k), placeholders(v), "{}: placeholders differ in {k:?} → {v:?}", lang.code());

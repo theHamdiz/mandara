@@ -31,7 +31,7 @@ use gpui::{
 };
 use mandara_config::workflow::{SwitcherConfig, SwitcherStyle};
 use mandara_core::{FrameClock, LayerSurfaceSpec, SpringConfig, SpringValue, SurfaceRole, ToGpui};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginRegistry};
 use mandara_services::toplevels::Toplevel;
 use serde_json::json;
@@ -1473,7 +1473,7 @@ impl Render for SwitcherView {
 
 /// "3 windows", in words for a single one.
 fn window_count(n: usize) -> String {
-    if n == 1 { t("1 window").into() } else { tf("{n} windows", &[("n", &n)]) }
+    tn("1 window", "{n} windows", n, &[("n", &n)])
 }
 
 #[cfg(test)]
@@ -1484,6 +1484,8 @@ mod tests {
     fn one_window_is_counted_in_words() {
         assert_eq!(window_count(1), "1 window");
         assert_eq!(window_count(3), "3 windows");
+        let arabic = |n| mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || window_count(n));
+        assert_eq!([1, 2, 3, 11].map(arabic), ["نافذة واحدة", "نافذتان", "\u{200f}3 نوافذ", "\u{200f}11 نافذة"]);
     }
 
     fn win(id: u64, app: &str, out: &str) -> Toplevel {

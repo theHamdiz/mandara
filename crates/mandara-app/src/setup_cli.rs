@@ -533,8 +533,9 @@ pub fn setup(o: Options) -> Result<()> {
                     _ => String::new(),
                 };
                 println!(
-                    "  retired {} line(s){checked} · backup {} · undo: mandara setup --restore {}",
+                    "  retired {} {}{checked} · backup {} · undo: mandara setup --restore {}",
                     fixable.len(),
+                    if fixable.len() == 1 { "line" } else { "lines" },
                     backup.display(),
                     backup.display()
                 );

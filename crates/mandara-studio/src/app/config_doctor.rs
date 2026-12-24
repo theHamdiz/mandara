@@ -418,21 +418,11 @@ impl StudioView {
                     p.success_emerald,
                     "check",
                 ),
-                CheckerStatus::Ran if problems == 1 => (
-                    tf(
-                        "1 problem — checked {when} with {compositor}",
-                        &[("when", &ago(r.checked_at)), ("compositor", &version)],
-                    ),
-                    if r.errors() > 0 {
-                        p.urgent_coral
-                    } else {
-                        p.warning_amber
-                    },
-                    "alert",
-                ),
                 CheckerStatus::Ran => (
-                    tf(
+                    mandara_i18n::tn(
+                        "1 problem — checked {when} with {compositor}",
                         "{count} problems — checked {when} with {compositor}",
+                        problems,
                         &[
                             ("count", &problems),
                             ("when", &ago(r.checked_at)),

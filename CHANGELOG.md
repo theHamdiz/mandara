@@ -154,8 +154,9 @@ About → What's new shows it too.
   names wrap instead of losing their end.
 - **One notification is one.** The list, the lock screen and the desktop said
   “1 notifications”, and so did single verses, hadith, books, surahs and
-  search results. Arabic and Russian use the right form for each number of
-  notifications, such as “إشعاران” and “11 إشعارًا”.
+  search results, shortcuts, open windows, config problems and lines of a log.
+  Arabic and Russian use the right form for each number of them, such as
+  “إشعاران” and “11 إشعارًا”.
 - **“About” in a plugin's settings points back**, to the page it returns to.
 - **Marathi calls a surah a surah.** It read “sun” throughout the Qur'an
   plugin.
@@ -183,7 +184,7 @@ About → What's new shows it too.
   network.
 - The shortcuts sheet keeps a short group's heading together with its
   shortcuts, and names the Super, Ctrl, Alt and Shift keys when one of them is
-  a shortcut by itself. A single shortcut is counted as one.
+  a shortcut by itself.
 - On compositors that keep their own settings (KWin, Aqueous, labwc, COSMIC,
   DriftWM, Jay and Pinnacle), Studio's Mandara shortcuts tab no longer claims
   to add them for you. It says where they go instead.
@@ -224,7 +225,7 @@ About → What's new shows it too.
 - On wide Studio pages in right-to-left languages, the second column of cards
   starts at the top beside the first instead of far below it.
 - The window switcher reads right to left in Arabic and the other
-  right-to-left languages, and counts a single window as one.
+  right-to-left languages.
 - Studio → Keyboard Shortcuts no longer offers an empty editor when the
   compositor's config lists no shortcuts.
 - Studio and the shortcuts sheet write COSMIC and labwc as those projects do.

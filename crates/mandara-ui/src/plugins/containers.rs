@@ -20,7 +20,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{t, tf, tk, tr};
+use mandara_i18n::{t, tf, tk, tn, tr};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_services::containers::{
     self as api, Action, Client, Container, DEFAULT_LOG_LINES, Engine, Group, Health, LogLine, Monitor, Preference, Snapshot, State, Stream,
@@ -1394,8 +1394,8 @@ fn logs_sheet(ui: &UiRc, sh: &Rc<Shared>, snap: &Snapshot, radius: f32, palette:
         _ => (0, 0),
     };
     let detail = match &l.lines {
-        Some(Ok(_)) if errors > 0 => tf("{count} lines · {errors} on stderr", &[("count", &count), ("errors", &errors)]),
-        Some(Ok(_)) => tf("Last {count} lines", &[("count", &count)]),
+        Some(Ok(_)) if errors > 0 => tn("1 line · {errors} on stderr", "{count} lines · {errors} on stderr", count, &[("count", &count), ("errors", &errors)]),
+        Some(Ok(_)) => tn("Last line", "Last {count} lines", count, &[("count", &count)]),
         _ if l.loading => t("Loading logs…").to_string(),
         _ => short_image(&l.image),
     };
