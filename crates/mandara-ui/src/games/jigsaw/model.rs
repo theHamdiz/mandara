@@ -241,7 +241,12 @@ impl Open {
     }
 }
 
-/// A view on show and the device px it draws a cell at.
+/// A sheet cut at this many times the size needed is cut again: it takes
+/// ten times the room.
+const TOO_LARGE: u32 = 3;
+
+/// A view on show and the device px it draws a cell of this puzzle at (0:
+/// it hasn't seen the puzzle yet).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct Need {
     view: EntityId,
@@ -621,7 +626,6 @@ impl Jigsaw {
             Ok(made) => {
                 self.free(cx);
                 self.install(made);
-                self.cut(cx);
                 save_io::changed(self, cx);
                 true
             }
@@ -643,6 +647,8 @@ impl Jigsaw {
         }
         (self.game, self.copy, self.credit, self.instead) = (Some(made.game), made.copy, made.credit, made.instead);
         self.ghost = self.settings.ghost;
+        // The views say anew how large they draw this grid.
+        self.needs.iter_mut().for_each(|n| n.cell = 0);
         self.fresh = (!self.needs.is_empty()).then_some(made.picture);
         (self.missing, self.error, self.new_best) = (false, None, false);
         self.clock = PlayClock::default();
@@ -709,7 +715,8 @@ impl Jigsaw {
         true
     }
 
-    /// A view is on show and draws a cell `cell` device px wide.
+    /// A view is on show and draws a cell `cell` device px wide (0: there is
+    /// no puzzle to draw yet).
     pub fn need(&mut self, view: EntityId, cell: u32, on: On, cx: &mut Context<Self>) {
         self.release = None;
         match self.needs.iter_mut().find(|n| n.view == view) {
@@ -741,16 +748,18 @@ impl Jigsaw {
         }
     }
 
+    /// The cell size to cut the pieces at now (`None`: nothing to cut).
+    fn to_cut(&self) -> Option<u32> {
+        let g = self.game.as_ref().filter(|_| !self.cutting && !self.missing)?;
+        let cell = picture::sheet_cell((g.cols, g.rows), self.needs.iter().map(|n| n.cell).max().filter(|cell| *cell > 0)?);
+        self.sheet.as_ref().is_none_or(|s| s.cell < cell || s.cell > cell * TOO_LARGE).then_some(cell)
+    }
+
     /// Cuts the pieces unless they are there large enough, one sheet at a
     /// time: what is wanted by the time it lands is looked at again then.
     fn cut(&mut self, cx: &mut Context<Self>) {
-        let Some(g) = &self.game else { return };
-        let Some(wanted) = self.needs.iter().map(|n| n.cell).max() else { return };
+        let (Some(g), Some(cell)) = (&self.game, self.to_cut()) else { return };
         let (grid, seed, epoch) = ((g.cols, g.rows), g.seed, self.epoch);
-        let cell = picture::sheet_cell(grid, wanted);
-        if self.cutting || self.missing || self.sheet.as_ref().is_some_and(|s| s.cell >= cell) {
-            return;
-        }
         self.cutting = true;
         let (fresh, source) = (self.fresh.take(), self.source());
         cx.spawn(async move |weak, cx| {
@@ -947,6 +956,36 @@ mod tests {
         assert!(m.landed(m.epoch, Err("gone".into())).is_none() && m.missing);
         m.needs.clear();
         assert!(m.landed(m.epoch, Ok(sheet())).is_none(), "nobody looks any more");
+    }
+
+    /// A view says how large it draws a cell of this puzzle. What it said
+    /// of the last one means nothing: 300 pieces cut at the size of 12
+    /// take twenty times the room.
+    #[test]
+    fn a_new_puzzle_is_cut_at_the_size_its_own_grid_is_drawn_at() {
+        for (grids, sizes) in [([(4, 3), (20, 15)], [125, 25]), ([(20, 15), (4, 3)], [25, 125])] {
+            let mut m = jigsaw();
+            m.needs.push(Need { view: EntityId::from(1), cell: 0, on: On::Panel });
+            for (grid, size) in grids.into_iter().zip(sizes) {
+                m.install(puzzle(0, grid, None));
+                m.sheet = None;
+                assert_eq!(m.to_cut(), None, "{grid:?}: no view has seen it yet");
+                m.needs[0].cell = size;
+                assert_eq!(m.to_cut(), Some(size));
+                m.sheet = Some(picture::cut(&picture(), grid, 1, size));
+                assert_eq!(m.to_cut(), None);
+            }
+        }
+        // A far larger sheet than anyone needs is replaced; one a little
+        // larger serves a smaller view beside or after a large one.
+        let mut m = jigsaw();
+        m.needs.push(Need { view: EntityId::from(1), cell: 40, on: On::Sidebar });
+        m.install(puzzle(0, (4, 3), None));
+        m.needs[0].cell = 40;
+        m.sheet = Some(picture::cut(&picture(), (4, 3), 1, 90));
+        assert_eq!(m.to_cut(), None);
+        m.sheet = Some(picture::cut(&picture(), (4, 3), 1, 200));
+        assert_eq!(m.to_cut(), Some(40));
     }
 
     #[test]

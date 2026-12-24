@@ -775,7 +775,7 @@ impl Render for JigsawView {
             return div().into_any_element();
         }
         let scale = window.scale_factor();
-        let need = model.read(cx).game.as_ref().map_or(1, |g| layout.cell(g.cols, g.rows, scale));
+        let need = model.read(cx).game.as_ref().map_or(0, |g| layout.cell(g.cols, g.rows, scale));
         let on = self.on;
         // The last frames of a closing surface make do with what is there.
         if !model.read(cx).needed_at(id, need) && Open::now(cx).shows(on) {
