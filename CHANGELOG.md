@@ -45,7 +45,10 @@ About lists every recent contributor, Update all stays in the shell, video wallp
   another wallpaper while a conversion is being checked keeps the newer
   choice. If that newer choice is refused, the finished clip can still
   become the wallpaper. A covered desktop also stops the playback check.
-  Auto counts a codec only when the GPU can decode it.
+  Auto counts a codec only when the GPU can decode it. A clip you chose
+  still becomes the wallpaper if its conversion retargets, a file replaced
+  in place converts again, and a clip that no longer needs converting
+  under the current codec is left as it is.
 
 ## 0.62.3 — 2026-12-23
 

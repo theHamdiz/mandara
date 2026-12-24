@@ -200,6 +200,35 @@ struct Job {
     request_token: u64,
 }
 
+/// A background retarget of the clip you chose keeps that choice, the
+/// wallpaper it would replace, and the request that owns it. A new choice
+/// supplies its own ownership.
+fn inherit_choice(
+    apply: bool,
+    was: Option<PathBuf>,
+    request_token: u64,
+    job: Option<&Job>,
+    source: &Path,
+) -> (bool, Option<PathBuf>, u64) {
+    if apply {
+        (true, was, request_token)
+    } else if let Some(job) = job.filter(|job| job.source == source && job.apply) {
+        (true, job.was.clone(), job.request_token)
+    } else {
+        (false, was, request_token)
+    }
+}
+
+/// Join only the attempt that is converting this file, at this codec.
+fn same_conversion(
+    job: &Job,
+    source: &Path,
+    codec: mandara_media::hw::Codec,
+    identity: &ShownClip,
+) -> bool {
+    job.source == source && job.codec == codec && job.identity == *identity
+}
+
 /// A conversion waiting for its codec probe, with the wallpaper that was
 /// current when it was asked for.
 struct Pending {
@@ -886,9 +915,18 @@ fn start_soon(source: PathBuf, apply: bool, request_token: u64, cx: &mut App) {
     let probe = source.clone();
     let settings = video.clone();
     cx.spawn(async move |cx| {
-        let codec = cx
+        let checked = cx
             .background_executor()
-            .spawn(async move { crate::wallpaper_playback::target_codec(&probe, &settings) })
+            .spawn(async move {
+                // The verdict that asked for this conversion may have used
+                // settings that have since changed. Recheck under the
+                // settings this start will use, and convert only if those
+                // settings still need a copy.
+                let verdict = verdict_for(&probe, &settings);
+                let codec = matches!(verdict, Verdict::Convert)
+                    .then(|| crate::wallpaper_playback::target_codec(&probe, &settings));
+                (verdict, codec)
+            })
             .await;
         cx.update(|cx| {
             let state = cx.default_global::<Conversions>();
@@ -899,21 +937,83 @@ fn start_soon(source: PathBuf, apply: bool, request_token: u64, cx: &mut App) {
                 }
                 return;
             };
-            start(
-                source,
-                pending.apply,
-                pending.was,
-                pending.request_token,
-                codec,
-                video,
-                cx,
-            );
+            match checked {
+                (Verdict::Convert, Some(codec)) => start(
+                    source,
+                    pending.apply,
+                    pending.was,
+                    pending.request_token,
+                    codec,
+                    video,
+                    cx,
+                ),
+                (Verdict::Ready, _) => {
+                    ready_without_conversion(&source, pending.apply, pending.request_token, cx);
+                }
+                (Verdict::Refuse(why), _) => {
+                    refuse_without_conversion(
+                        &source,
+                        pending.apply,
+                        pending.request_token,
+                        why,
+                        cx,
+                    );
+                }
+                (Verdict::Convert, None) => {}
+            }
             if cx.default_global::<Conversions>().resolving == 0 {
                 next_waiting(cx);
             }
         });
     })
     .detach();
+}
+
+/// The clip plays under the settings this start checked. A choice that
+/// still owns the request becomes the wallpaper; a shown clip is asked to
+/// open again.
+fn ready_without_conversion(source: &Path, apply: bool, request_token: u64, cx: &mut App) {
+    let owns = {
+        let state = cx.default_global::<Conversions>();
+        state.waiting.remove(source);
+        let owns = apply
+            && state.wanted.as_ref() == Some(&(source.to_path_buf(), request_token));
+        if owns {
+            state.deferred = None;
+        }
+        owns
+    };
+    if owns {
+        crate::wallpaper::apply(source.to_path_buf(), cx);
+    } else if !apply {
+        crate::backdrop::retry(source, cx);
+    }
+}
+
+/// The recheck refused the clip. A choice that still owns the request
+/// stops waiting for it, and the refusal is shown once.
+fn refuse_without_conversion(
+    source: &Path,
+    apply: bool,
+    request_token: u64,
+    why: String,
+    cx: &mut App,
+) {
+    let (owns, tell) = {
+        let state = cx.default_global::<Conversions>();
+        state.waiting.remove(source);
+        let owns = apply && state.wanted.as_ref() == Some(&(source.to_path_buf(), request_token));
+        if owns {
+            state.wanted = None;
+        }
+        (owns, state.tell(source))
+    };
+    if owns {
+        reconsider_deferred(cx);
+    }
+    if tell {
+        refused(source, why, cx);
+    }
 }
 
 fn start(
@@ -937,19 +1037,23 @@ fn start(
         return;
     }
     let used = in_use(cx);
+    let identity = shown_clip(&source);
     let state = cx.default_global::<Conversions>();
+    let (apply, was, request_token) =
+        inherit_choice(apply, was, request_token, state.job.as_ref(), &source);
     if let Some(job) = state.job.as_ref()
         && job.source == source
-        && job.codec != want
+        && !same_conversion(job, &source, want, &identity)
     {
-        // The running copy is for the codec that was selected before.
+        // The running copy is for another codec, or for the file that
+        // used to be at this path.
         job.cancel.store(true, Ordering::Release);
     }
     let running = state.job.as_ref().and_then(|j| {
-        // Only the same clip with a new target is hidden, so the planner
+        // A different codec or a replaced file is hidden, so the planner
         // can start its replacement. Another clip stays visible and waits
         // or replaces under the usual rules.
-        if j.source == source && j.codec != want {
+        if j.source == source && !same_conversion(j, &source, want, &identity) {
             None
         } else {
             Some((j.source.as_path(), j.apply))
@@ -971,7 +1075,7 @@ fn start(
         generation,
         cancel: cancel.clone(),
         progress: None,
-        identity: shown_clip(&source),
+        identity,
         video_codec: video_now.codec,
         decode: video_now.decode,
         request_token,
@@ -1444,6 +1548,95 @@ mod tests {
             Some(2),
             "the desktop joining must not clear the owning request"
         );
+    }
+
+    /// A background retarget keeps the choice that owns the running clip.
+    /// A new choice supplies its own wallpaper and token.
+    #[test]
+    fn a_background_retarget_keeps_the_chosen_request() {
+        let clip = Path::new("/w/clip.mp4");
+        let job = Job {
+            source: clip.to_path_buf(),
+            codec: mandara_media::Codec::H264,
+            apply: true,
+            was: Some(PathBuf::from("/w/old.jpg")),
+            generation: 0,
+            cancel: Arc::default(),
+            progress: None,
+            identity: shown_clip(clip),
+            video_codec: mandara_config::desktop::VideoCodec::Auto,
+            decode: mandara_config::desktop::VideoDecode::Auto,
+            request_token: 4,
+        };
+        assert_eq!(
+            inherit_choice(false, Some(PathBuf::from("/w/now.jpg")), 0, Some(&job), clip),
+            (true, Some(PathBuf::from("/w/old.jpg")), 4)
+        );
+        assert_eq!(
+            inherit_choice(true, Some(PathBuf::from("/w/now.jpg")), 9, Some(&job), clip),
+            (true, Some(PathBuf::from("/w/now.jpg")), 9)
+        );
+        assert_eq!(
+            inherit_choice(
+                false,
+                None,
+                0,
+                Some(&job),
+                Path::new("/w/other.mp4")
+            ),
+            (false, None, 0)
+        );
+    }
+
+    /// A replaced file is a new conversion even when the path and codec match.
+    #[test]
+    fn a_replaced_file_does_not_join_the_old_conversion() {
+        let clip = Path::new("/w/clip.mp4");
+        let job = Job {
+            source: clip.to_path_buf(),
+            codec: mandara_media::Codec::H264,
+            apply: false,
+            was: None,
+            generation: 0,
+            cancel: Arc::default(),
+            progress: None,
+            identity: ShownClip {
+                path: clip.to_path_buf(),
+                len: 10,
+                modified: 1,
+            },
+            video_codec: mandara_config::desktop::VideoCodec::Auto,
+            decode: mandara_config::desktop::VideoDecode::Auto,
+            request_token: 0,
+        };
+        let same = ShownClip {
+            path: clip.to_path_buf(),
+            len: 10,
+            modified: 1,
+        };
+        let replaced = ShownClip {
+            path: clip.to_path_buf(),
+            len: 12,
+            modified: 2,
+        };
+        assert!(same_conversion(
+            &job,
+            clip,
+            mandara_media::Codec::H264,
+            &same
+        ));
+        assert!(!same_conversion(
+            &job,
+            clip,
+            mandara_media::Codec::H264,
+            &replaced
+        ));
+        assert!(!same_conversion(
+            &job,
+            clip,
+            mandara_media::Codec::Vp9,
+            &same
+        ));
     }
 
     /// A failed clip stays suppressed for the same file and settings.
