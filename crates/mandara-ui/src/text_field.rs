@@ -879,11 +879,14 @@ impl Render for TextField {
                 .into_any_element()
         };
         // Arabic hugs the right edge, Latin (paths, commands) the left.
-        let rtl = crate::bidi::text_is_rtl(if empty && !focused {
-            &self.placeholder
+        // An empty one follows its hint, in the language it is shown in.
+        let rtl = if !empty {
+            crate::bidi::text_is_rtl(&self.value)
+        } else if self.placeholder.is_empty() {
+            crate::bidi::rtl()
         } else {
-            &self.value
-        });
+            crate::bidi::text_is_rtl(&mandara_i18n::tr(&self.placeholder))
+        };
         // Themes → Components → Text fields: the classic box is this one;
         // the other designs draw theirs, or none inside a search box.
         let design = self.design.unwrap_or_else(crate::style::input_design);

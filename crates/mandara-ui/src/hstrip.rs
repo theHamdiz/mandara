@@ -12,12 +12,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, div, point,
+    AnyElement, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, canvas, div, point,
     prelude::FluentBuilder as _, px,
 };
 use mandara_core::ToGpui as _;
 use mandara_theme::MandaraPalette;
 
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 
 /// Movement (logical px) after which a press is a drag, not a click.
@@ -42,6 +43,30 @@ struct Drag {
 pub struct HStrip {
     pub scroll: ScrollHandle,
     drag: Rc<Cell<Option<Drag>>>,
+    from_right: Rc<Cell<FromRight>>,
+}
+
+/// Where a right-to-left strip stands. Offsets count from the left, where
+/// its last chips are, so its place is kept from the right, where it starts.
+#[derive(Copy, Clone, Default, PartialEq, Debug)]
+struct FromRight {
+    /// How far the strip could scroll when it was last laid out.
+    max: f32,
+    /// How far it is scrolled from its start.
+    gone: f32,
+}
+
+impl FromRight {
+    /// The place after a layout with `offset` (≤ 0) of `max`, and the offset
+    /// to move to when the content changed under it.
+    fn laid_out(self, offset: f32, max: f32) -> (Self, Option<f32>) {
+        if (max - self.max).abs() > EDGE_EPSILON_PX {
+            let gone = self.gone.min(max);
+            (Self { max, gone }, Some(gone - max))
+        } else {
+            (Self { max, gone: (max + offset).max(0.0) }, None)
+        }
+    }
 }
 
 impl HStrip {
@@ -104,6 +129,27 @@ impl HStrip {
             .on_mouse_up_out(MouseButton::Left, move |_, _, _| drag_out.set(None))
     }
 
+    /// Keeps a right-to-left strip at its place from the right, once the row
+    /// before it is laid out.
+    fn follow_right(&self) -> impl IntoElement + use<> {
+        let (scroll, place) = (self.scroll.clone(), self.from_right.clone());
+        canvas(
+            move |_, window, _| {
+                let (next, offset) = place.get().laid_out(scroll.offset().x.into(), f32::from(scroll.max_offset().x).max(0.0));
+                place.set(next);
+                if let Some(x) = offset {
+                    window.on_next_frame(move |window, _| {
+                        Self::set_x(&scroll, x);
+                        window.refresh();
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+
     /// `row` with chevrons over the ends that have more beyond them.
     pub fn with_chevrons(&self, id: &'static str, row: Stateful<Div>, height: f32, palette: &MandaraPalette) -> AnyElement {
         let offset = -f32::from(self.scroll.offset().x);
@@ -135,13 +181,36 @@ impl HStrip {
                     window.refresh();
                 })
         };
+        // Right to left, what doesn't fit would hang out at the left, where
+        // no scrolling reaches it: the row is packed from its end then.
+        let rtl = crate::bidi::rtl();
+        let row = if rtl && self.from_right.get().max > EDGE_EPSILON_PX { row.pack_end() } else { row };
         div()
             .relative()
             .w_full()
             .h(px(height))
             .child(row.w_full().h(px(height)))
+            .when(rtl, |el| el.child(self.follow_right()))
             .when(offset > EDGE_EPSILON_PX, |el| el.child(chevron("left", "chevron-left", -1.0)))
             .when(max - offset > EDGE_EPSILON_PX, |el| el.child(chevron("right", "chevron-right", 1.0)))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_right_to_left_strip_starts_and_stays_at_its_right_end() {
+        // First laid out with 120 px too much: it starts at the right.
+        let (place, to) = FromRight::default().laid_out(0.0, 120.0);
+        assert_eq!((place, to), (FromRight { max: 120.0, gone: 0.0 }, Some(-120.0)));
+        // Scrolled 30 px on, then a chip is added: the same chips stay.
+        let (place, to) = place.laid_out(-90.0, 120.0);
+        assert_eq!((place.gone, to), (30.0, None));
+        assert_eq!(place.laid_out(-90.0, 160.0).1, Some(-130.0));
+        // Everything fits again.
+        assert_eq!(place.laid_out(-90.0, 0.0), (FromRight { max: 0.0, gone: 0.0 }, Some(0.0)));
     }
 }
