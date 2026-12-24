@@ -205,15 +205,21 @@ impl Fade {
 /// What decides whether the output is worth listening to.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct Output {
-    /// An app plays sound.
+    /// A player plays, or an app has an audible stream.
     plays: bool,
     muted: bool,
 }
 
 impl Output {
     fn of(cx: &App) -> Self {
-        let audio = &crate::hub::hub(cx).read(cx).audio;
-        Self { plays: audio.playback_active, muted: audio.output.muted || audio.all_muted }
+        Self::with(&crate::hub::hub(cx).read(cx).audio, crate::wallpaper::music_playing(cx))
+    }
+
+    /// The sound server can list a stream that has just started as silent
+    /// for seconds, so a player that `plays` is reason enough to listen.
+    /// What is drawn still comes from the sound alone.
+    fn with(audio: &mandara_services::AudioState, player: bool) -> Self {
+        Self { plays: audio.playback_active || player, muted: audio.output.muted || audio.all_muted }
     }
 
     fn heard(self) -> bool {
@@ -481,6 +487,15 @@ mod tests {
             }
             assert_eq!((marks(setting, Progress), marks(setting, Volume)), (setting.progress(), setting.volume()));
         }
+    }
+
+    #[test]
+    fn a_player_that_just_started_is_listened_to_at_once() {
+        let late = mandara_services::AudioState { available: true, ..Default::default() };
+        assert!(Output::with(&late, true).heard(), "the sound server hasn't listed its stream yet");
+        assert!(!Output::with(&late, false).heard(), "nothing plays");
+        let muted = mandara_services::AudioState { all_muted: true, ..late };
+        assert!(!Output::with(&muted, true).heard());
     }
 
     /// The fade ends, and with it every frame: nothing is asked for while
