@@ -815,10 +815,17 @@ impl TextField {
     }
 }
 
-/// Whether the hint `key` (its English text) reads right to left as shown.
-/// Arabic hugs the right edge, Latin (paths, commands) the left.
-fn hint_is_rtl(key: &str) -> bool {
-    crate::bidi::text_is_rtl(&mandara_i18n::tr(key))
+/// The hint an idle empty field draws instead of its value, in the current
+/// language. A hint without a translation, such as one a plugin already
+/// translated, stays as given.
+fn idle_hint(placeholder: &str, value: &str, focused: bool) -> Option<gpui::SharedString> {
+    (value.is_empty() && !focused).then(|| mandara_i18n::tr(placeholder).into())
+}
+
+/// Whether what the field shows hugs the right edge: Arabic does, Latin
+/// (paths, commands) keeps to the left.
+fn hugs_right(hint: Option<&str>, value: &str) -> bool {
+    crate::bidi::text_is_rtl(hint.unwrap_or(value))
 }
 
 impl Render for TextField {
@@ -849,8 +856,10 @@ impl Render for TextField {
                 i
             }
         };
-        let text_el = if empty && !focused {
-            crate::bidi::paragraph(mandara_i18n::tr(&self.placeholder))
+        let hint = idle_hint(&self.placeholder, &self.value, focused);
+        let rtl = hugs_right(hint.as_deref(), &self.value);
+        let text_el = if let Some(hint) = hint {
+            crate::bidi::paragraph(hint)
         } else {
             let layout = self.layout.clone();
             let caret_d = display(caret);
@@ -883,11 +892,6 @@ impl Render for TextField {
                     .inset_0(),
                 )
                 .into_any_element()
-        };
-        let rtl = if empty && !focused {
-            hint_is_rtl(&self.placeholder)
-        } else {
-            crate::bidi::text_is_rtl(&self.value)
         };
         // Themes → Components → Text fields: the classic box is this one;
         // the other designs draw theirs, or none inside a search box.
@@ -984,11 +988,15 @@ mod tests {
 
     #[test]
     fn a_hint_hugs_the_edge_its_translation_reads_from() {
+        let right = |hint, value, focused| hugs_right(idle_hint(hint, value, focused).as_deref(), value);
         mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
-            assert!(hint_is_rtl("Search settings"), "translated");
-            assert!(!hint_is_rtl("~/Videos"), "a path");
+            assert!(right("Search settings", "", false), "translated");
+            assert!(right("ابحث في الملاحظات", "", false), "a plugin's own, translated already");
+            assert!(!right("~/Videos", "", false), "a path");
+            assert!(!right("Search settings", "~/Videos", false) && right("~/Videos", "مرحبا", true), "the text itself");
+            assert_eq!(idle_hint("Search settings", "", true), None, "being typed into");
         });
-        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || assert!(!hint_is_rtl("Search settings")));
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || assert!(!right("Search settings", "", false)));
     }
 
     #[test]
