@@ -497,14 +497,17 @@ impl TextPainter {
             .weight(Weight(primary_weight))
             .font_features(features)
             .letter_spacing(font.tracking);
-        let spans = runs.into_iter().map(|(range, slot)| {
+        let spans = runs.into_iter().flat_map(|(range, slot)| around_isolates(text, range).map(move |piece| (piece, slot))).map(|(range, slot)| {
             let span = match slot {
                 Some(i) => attrs.clone().family(Family::Name(&self.fallbacks[i])).weight(Weight(weights[i])),
                 None => attrs.clone(),
             };
             // Joined scripts are never letter-spaced: spacing pulls their
-            // connected letters apart.
-            let span = if joins(&text[range.clone()]) { span.letter_spacing(0.0) } else { span };
+            // connected letters apart. Nor is an isolate, which would show as
+            // a gap.
+            let piece = &text[range.clone()];
+            let unspaced = joins(piece) || piece.starts_with(crate::bidi::is_isolate);
+            let span = if unspaced { span.letter_spacing(0.0) } else { span };
             (&text[range], span)
         });
         buffer.set_rich_text(spans, &attrs, Shaping::Advanced, alignment);
@@ -522,7 +525,8 @@ impl TextPainter {
         let shown = buffer.lines[0].text();
         let stray = crate::bidi::stray_signs(shown, &glyphs.iter().map(|g| (g.start, g.x)).collect::<Vec<_>>());
         let missing = glyphs.iter().filter(|g| g.glyph_id == 0).map(|g| format!("{text}: no glyph for {:?}", &shown[g.start..g.end]));
-        stray.into_iter().map(|at| format!("{text}: the sign at byte {at} stands apart")).chain(missing).collect()
+        let wide = glyphs.iter().filter(|g| g.w != 0.0 && shown[g.start..].starts_with(crate::bidi::is_isolate)).map(|g| format!("{text}: an isolate takes {} px", g.w));
+        stray.into_iter().map(|at| format!("{text}: the sign at byte {at} stands apart")).chain(missing).chain(wide).collect()
     }
 
     /// `(width, line height)` in physical pixels.
@@ -692,6 +696,19 @@ fn is_arabic_family(name: &str) -> bool {
 /// supplements and presentation forms, Syriac, N'Ko, Mongolian).
 const JOINING_SCRIPTS: &[(u32, u32)] = &[(0x0600, 0x06FF), (0x0700, 0x074F), (0x0750, 0x077F), (0x07C0, 0x07FF), (0x0870, 0x08FF), (0x1800, 0x18AF), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF)];
 
+/// The pieces of `range` in `text`, each isolate ([`crate::bidi::is_isolate`])
+/// on its own.
+fn around_isolates(text: &str, range: std::ops::Range<usize>) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+    let mut at = range.start;
+    std::iter::from_fn(move || {
+        let rest = &text[at..range.end];
+        let first = rest.chars().next()?;
+        let len = if crate::bidi::is_isolate(first) { first.len_utf8() } else { rest.find(crate::bidi::is_isolate).unwrap_or(rest.len()) };
+        at += len;
+        Some(at - len..at)
+    })
+}
+
 /// Whether `text` has letters of a joining script.
 fn joins(text: &str) -> bool {
     text.chars().any(|c| JOINING_SCRIPTS.iter().any(|&(lo, hi)| (lo..=hi).contains(&(c as u32))))
@@ -825,7 +842,7 @@ mod tests {
         if painter.fallbacks.is_empty() {
             return;
         }
-        let font = Font { family: "Inter", size: 32.0, weight: 500, tabular: true, tracking: 0.0 };
+        let font = Font { family: "Inter", size: 32.0, weight: 500, tabular: true, tracking: 0.08 };
         let mut faults = Vec::new();
         for text in [
             "23°", "٢٣°", "-5°", "٢٠° ١٦°", "٢٥° / ١٣°", "-٣° / -١٢°", "٢١° · غائم جزئيًا", "21° · غائم جزئيًا", "غائم · 19°/26°", "غائم · ١٩°/٢٦°", "الرطوبة ٥٨%",
