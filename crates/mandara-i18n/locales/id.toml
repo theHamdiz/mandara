@@ -6856,6 +6856,8 @@
 "{n} shadowed" = "{n} tertutupi"
 "{n} shortcuts" = "{n} pintasan"
 "{n} shortcuts · Mandara and {compositor}" = "{n} pintasan · Mandara dan {compositor}"
+"1 shortcut" = "1 pintasan"
+"1 shortcut · Mandara and {compositor}" = "1 pintasan · Mandara dan {compositor}"
 "{n} streams" = "{n} stream"
 "{n} theme files in {folder}" = "{n} file tema di {folder}"
 "{n} things to look at" = "{n} hal untuk diperiksa"

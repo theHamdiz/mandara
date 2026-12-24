@@ -6857,6 +6857,8 @@
 "{n} shadowed" = "{n}টি আড়ালে পড়েছে"
 "{n} shortcuts" = "{n}টি শর্টকাট"
 "{n} shortcuts · Mandara and {compositor}" = "{n}টি শর্টকাট · Mandara এবং {compositor}"
+"1 shortcut" = "1টি শর্টকাট"
+"1 shortcut · Mandara and {compositor}" = "1টি শর্টকাট · Mandara এবং {compositor}"
 "{n} streams" = "{n}টি স্ট্রিম"
 "{n} theme files in {folder}" = "{folder}-এ {n}টি থিম ফাইল"
 "{n} things to look at" = "দেখার মতো {n}টি বিষয়"

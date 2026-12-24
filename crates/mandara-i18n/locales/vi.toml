@@ -7013,6 +7013,8 @@
 "{n} found" = "thấy {n}"
 "{n} shortcuts" = "{n} phím tắt"
 "{n} shortcuts · Mandara and {compositor}" = "{n} phím tắt · Mandara và {compositor}"
+"1 shortcut" = "1 phím tắt"
+"1 shortcut · Mandara and {compositor}" = "1 phím tắt · Mandara và {compositor}"
 "Mute the microphone" = "Tắt micrô"
 "Next window (Alt+Tab)" = "Cửa sổ kế (Alt+Tab)"
 "Play / pause" = "Phát / tạm dừng"

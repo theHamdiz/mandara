@@ -7013,6 +7013,8 @@
 "{n} found" = "{n} encontrados"
 "{n} shortcuts" = "{n} atalhos"
 "{n} shortcuts · Mandara and {compositor}" = "{n} atalhos · Mandara e {compositor}"
+"1 shortcut" = "1 atalho"
+"1 shortcut · Mandara and {compositor}" = "1 atalho · Mandara e {compositor}"
 "Mute the microphone" = "Silenciar o microfone"
 "Next window (Alt+Tab)" = "Próxima janela (Alt+Tab)"
 "Play / pause" = "Reproduzir / pausar"

@@ -53,6 +53,8 @@
 1 problem — checked {when} with {compositor}
 1 px glass edge highlight
 1 session
+1 shortcut
+1 shortcut · Mandara and {compositor}
 1 star
 1 thing to look at
 1 update

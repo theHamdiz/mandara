@@ -1348,9 +1348,11 @@ impl StudioView {
                     }
                 }),
             );
+        let resolutions = h.resolutions();
+        // A display inside another desktop's window reports no modes.
+        let any_resolution = !resolutions.is_empty();
         let mut res = chips();
-        for (n, (w, hgt)) in h
-            .resolutions()
+        for (n, (w, hgt)) in resolutions
             .into_iter()
             .take(MAX_RESOLUTIONS)
             .enumerate()
@@ -1500,7 +1502,7 @@ impl StudioView {
             )
             .child(row(tk("Power"), power.into_any_element()))
             .when(c.enabled, |el| {
-                el.child(row(tk("Resolution"), res.into_any_element()))
+                el.when(any_resolution, |el| el.child(row(tk("Resolution"), res.into_any_element())))
                     .when(any_rate, |el| el.child(row(tk("Refresh rate"), rates.into_any_element())))
                     .child(row(tk("Scale"), scale_row.into_any_element()))
                     .child(row(tk("Rotation"), rot.into_any_element()))

@@ -7111,6 +7111,8 @@
 "{n} found" = "{n} 件見つかりました"
 "{n} shortcuts" = "{n} 個のショートカット"
 "{n} shortcuts · Mandara and {compositor}" = "{n} 個のショートカット · Mandara と {compositor}"
+"1 shortcut" = "1 個のショートカット"
+"1 shortcut · Mandara and {compositor}" = "1 個のショートカット · Mandara と {compositor}"
 "Mute the microphone" = "マイクをミュート"
 "Next window (Alt+Tab)" = "次のウインドウ (Alt+Tab)"
 "Play / pause" = "再生 / 一時停止"

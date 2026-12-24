@@ -7013,6 +7013,8 @@
 "{n} found" = "{n} zimepatikana"
 "{n} shortcuts" = "mikato {n}"
 "{n} shortcuts · Mandara and {compositor}" = "mikato {n} · Mandara na {compositor}"
+"1 shortcut" = "mkato 1"
+"1 shortcut · Mandara and {compositor}" = "mkato 1 · Mandara na {compositor}"
 "Mute the microphone" = "Nyamazisha kipaza sauti"
 "Next window (Alt+Tab)" = "Dirisha linalofuata (Alt+Tab)"
 "Play / pause" = "Cheza / sitisha"

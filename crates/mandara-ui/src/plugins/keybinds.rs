@@ -437,7 +437,9 @@ impl Render for SheetView {
         let tags = matches!(kind, Some(CompositorKind::MangoWM | CompositorKind::River | CompositorKind::Pinnacle));
         let accent = readable(palette.primary, &palette);
         let subtitle = match kind {
+            Some(k) if entries.len() == 1 => tf("1 shortcut · Mandara and {compositor}", &[("compositor", &k.target().name())]),
             Some(k) => tf("{n} shortcuts · Mandara and {compositor}", &[("n", &entries.len()), ("compositor", &k.target().name())]),
+            None if entries.len() == 1 => t("1 shortcut").to_string(),
             None => tf("{n} shortcuts", &[("n", &entries.len())]),
         };
         let trailing = (!query.is_empty()).then(|| chip("search", tf("{n} found", &[("n", &shown)]), accent, &palette).into_any_element());

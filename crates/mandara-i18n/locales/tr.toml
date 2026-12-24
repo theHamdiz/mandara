@@ -7110,6 +7110,8 @@
 "{n} found" = "{n} bulundu"
 "{n} shortcuts" = "{n} kısayol"
 "{n} shortcuts · Mandara and {compositor}" = "{n} kısayol · Mandara ve {compositor}"
+"1 shortcut" = "1 kısayol"
+"1 shortcut · Mandara and {compositor}" = "1 kısayol · Mandara ve {compositor}"
 "Mute the microphone" = "Mikrofonu kapat"
 "Next window (Alt+Tab)" = "Sonraki pencere (Alt+Tab)"
 "Play / pause" = "Oynat / duraklat"

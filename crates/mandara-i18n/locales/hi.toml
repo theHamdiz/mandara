@@ -7111,6 +7111,8 @@
 "{n} found" = "{n} मिले"
 "{n} shortcuts" = "{n} शॉर्टकट"
 "{n} shortcuts · Mandara and {compositor}" = "{n} शॉर्टकट · Mandara और {compositor}"
+"1 shortcut" = "1 शॉर्टकट"
+"1 shortcut · Mandara and {compositor}" = "1 शॉर्टकट · Mandara और {compositor}"
 "Mute the microphone" = "माइक्रोफ़ोन म्यूट करें"
 "Next window (Alt+Tab)" = "अगली विंडो (Alt+Tab)"
 "Play / pause" = "चलाएँ / रोकें"

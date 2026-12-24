@@ -7105,6 +7105,8 @@
 "{n} found" = "找到 {n} 个"
 "{n} shortcuts" = "{n} 个快捷键"
 "{n} shortcuts · Mandara and {compositor}" = "{n} 个快捷键 · Mandara 和 {compositor}"
+"1 shortcut" = "1 个快捷键"
+"1 shortcut · Mandara and {compositor}" = "1 个快捷键 · Mandara 和 {compositor}"
 "Mute the microphone" = "麦克风静音"
 "Next window (Alt+Tab)" = "下一个窗口（Alt+Tab）"
 "Play / pause" = "播放 / 暂停"

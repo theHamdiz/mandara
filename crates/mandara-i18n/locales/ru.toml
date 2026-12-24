@@ -7110,6 +7110,8 @@
 "{n} found" = "Найдено: {n}"
 "{n} shortcuts" = "Сочетаний: {n}"
 "{n} shortcuts · Mandara and {compositor}" = "Сочетаний: {n} · Mandara и {compositor}"
+"1 shortcut" = "1 сочетание"
+"1 shortcut · Mandara and {compositor}" = "1 сочетание · Mandara и {compositor}"
 "Mute the microphone" = "Выключить микрофон"
 "Next window (Alt+Tab)" = "Следующее окно (Alt+Tab)"
 "Play / pause" = "Воспроизведение / пауза"

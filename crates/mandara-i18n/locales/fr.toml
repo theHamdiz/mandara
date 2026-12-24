@@ -7111,6 +7111,8 @@
 "{n} found" = "{n} trouvés"
 "{n} shortcuts" = "{n} raccourcis"
 "{n} shortcuts · Mandara and {compositor}" = "{n} raccourcis · Mandara et {compositor}"
+"1 shortcut" = "1 raccourci"
+"1 shortcut · Mandara and {compositor}" = "1 raccourci · Mandara et {compositor}"
 "Mute the microphone" = "Couper le micro"
 "Next window (Alt+Tab)" = "Fenêtre suivante (Alt+Tab)"
 "Play / pause" = "Lecture / pause"

@@ -6857,6 +6857,8 @@
 "{n} shadowed" = "{n}개 가려짐"
 "{n} shortcuts" = "단축키 {n}개"
 "{n} shortcuts · Mandara and {compositor}" = "단축키 {n}개 · Mandara 및 {compositor}"
+"1 shortcut" = "단축키 1개"
+"1 shortcut · Mandara and {compositor}" = "단축키 1개 · Mandara 및 {compositor}"
 "{n} streams" = "스트림 {n}개"
 "{n} theme files in {folder}" = "{folder}의 테마 파일 {n}개"
 "{n} things to look at" = "확인할 항목 {n}개"

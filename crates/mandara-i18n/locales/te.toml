@@ -7013,6 +7013,8 @@
 "{n} found" = "{n} కనబడ్డాయి"
 "{n} shortcuts" = "{n} సత్వరమార్గాలు"
 "{n} shortcuts · Mandara and {compositor}" = "{n} సత్వరమార్గాలు · Mandara మరియు {compositor}"
+"1 shortcut" = "1 సత్వరమార్గం"
+"1 shortcut · Mandara and {compositor}" = "1 సత్వరమార్గం · Mandara మరియు {compositor}"
 "Mute the microphone" = "మైక్రోఫోన్ మ్యూట్ చేయండి"
 "Next window (Alt+Tab)" = "తదుపరి విండో (Alt+Tab)"
 "Play / pause" = "ప్లే / పాజ్"
