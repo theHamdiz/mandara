@@ -7,7 +7,9 @@
 //! the rest of the text:
 //!
 //! * a soft fade at an edge says there is more that way, and the kit's
-//!   scroll bar shows while it moves;
+//!   scroll bar shows while it moves. A view never ends in the blank between
+//!   the words and their meaning: the meaning's first line shows in the fade
+//!   ([`Page::words`], [`Page::then`]);
 //! * another item starts at its top ([`Page`] follows the item's key);
 //! * the wheel moves the text first; at either end it moves the surface
 //!   around it (a page, the sidebar). The arrow keys, Page Up / Down, Home
@@ -60,6 +62,11 @@ const VIEW_MIN_PX: f32 = 120.0;
 /// A text that is only this much taller than its view (a last line and the
 /// end mark) is shown whole instead of being cut there.
 const SPARE_PX: f32 = 56.0;
+/// The most a view grows so that the first line after the words shows.
+const PEEK_PX: f32 = 96.0;
+/// The blank a line of the words has under its letters: a view that ends in
+/// it already looks as if the text were over.
+const LEADING_PX: f32 = 16.0;
 /// The end mark's rules.
 const RULE_ALPHA: f32 = 0.35;
 
@@ -73,13 +80,15 @@ pub(crate) struct Page {
     rest: Rc<Cell<f32>>,
     /// How tall the whole text was when it was last painted (0: not yet).
     whole: Rc<Cell<f32>>,
+    /// Where in it the words end and the first line after them ends.
+    next: Rc<Cell<(f32, f32)>>,
     bar: Rc<ScrollbarState>,
     kept: Kept,
 }
 
 impl Page {
     fn new(key: u64) -> Self {
-        Self { key, handle: ScrollHandle::new(), rest: Rc::default(), whole: Rc::default(), bar: ScrollbarState::new(), kept: Kept::default() }
+        Self { key, handle: ScrollHandle::new(), rest: Rc::default(), whole: Rc::default(), next: Rc::default(), bar: ScrollbarState::new(), kept: Kept::default() }
     }
 
     /// Another item starts at its top, with nothing kept of the last one.
@@ -93,6 +102,30 @@ impl Page {
     /// line height, alignment).
     pub(crate) fn paragraph(&self, words: &str) -> AnyElement {
         crate::bidi::reading_paragraph(words, &self.kept)
+    }
+
+    /// `el` holds the words themselves (the Arabic).
+    pub(crate) fn words(&self, el: Div) -> Div {
+        self.measured(el, |(_, line), _, bottom, _| (bottom, line))
+    }
+
+    /// `el` is the first thing to read after the words (their meaning).
+    pub(crate) fn then(&self, el: Div) -> Div {
+        self.measured(el, |(words, _), top, bottom, line| (words, bottom.min(top + line)))
+    }
+
+    /// Keeps what `place` makes of `el`'s top, bottom and line height, in px
+    /// from the top of the text.
+    fn measured(&self, el: Div, place: fn((f32, f32), f32, f32, f32) -> (f32, f32)) -> Div {
+        let (handle, next) = (self.handle.clone(), self.next.clone());
+        let mark = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let start = handle.bounds().top() + handle.offset().y;
+                next.set(place(next.get(), f32::from(bounds.top() - start), f32::from(bounds.bottom() - start), f32::from(window.line_height())));
+            },
+        );
+        el.relative().child(mark.absolute().inset_0())
     }
 }
 
@@ -115,16 +148,29 @@ pub(crate) fn room(most: f32, chrome: f32, window: &Window) -> f32 {
 }
 
 fn room_in(most: f32, chrome: f32, screen: f32) -> f32 {
-    most.min(screen - SCREEN_MARGIN_PX - SPARE_PX - chrome).max(VIEW_MIN_PX)
+    most.min(screen - SCREEN_MARGIN_PX - PEEK_PX - chrome).max(VIEW_MIN_PX)
 }
 
-/// How tall the view of a text `whole` px tall may be, `max_h` wanted.
-fn reach(whole: f32, max_h: f32) -> f32 {
-    if whole > max_h && whole <= max_h + SPARE_PX { whole.ceil() } else { max_h }
+/// How tall the view of a text `whole` px tall may be, `max_h` wanted. Its
+/// words end at `next.0`, the first line after them at `next.1`.
+fn reach(whole: f32, max_h: f32, next: (f32, f32)) -> f32 {
+    if whole <= max_h {
+        return max_h;
+    }
+    if whole <= max_h + SPARE_PX {
+        return whole.ceil();
+    }
+    let ((words, line), most) = (next, max_h + PEEK_PX);
+    let blank = words > 0.0 && (words - LEADING_PX..line).contains(&max_h);
+    match blank {
+        true if whole <= most => whole.ceil(),
+        true if line <= most => line.ceil(),
+        _ => max_h,
+    }
 }
 
-/// `content` whole, in a view at most `max_h` tall ([`SPARE_PX`] more when
-/// that is all it takes) on surface `id`; its
+/// `content` whole, in a view at most `max_h` tall (a little more when that
+/// is all it takes, or to show that a meaning follows) on surface `id`; its
 /// words fade into `ground` (its colour at the top and at the bottom of the
 /// view) while there is more that way. The view reaches
 /// [`GUTTER_PX`] past its place on both sides (the scroll bar's room) and
@@ -132,7 +178,8 @@ fn reach(whole: f32, max_h: f32) -> f32 {
 pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, ground: (Color, Color), palette: &MandaraPalette, content: Div) -> AnyElement {
     let (wheel, keys, cue) = (page.handle.clone(), page.handle.clone(), page.handle.clone());
     let (from, painted) = (page.rest.clone(), page.rest.clone());
-    let (whole, given) = (page.whole.clone(), reach(page.whole.get(), max_h));
+    let (whole, next) = (page.whole.clone(), page.next.clone());
+    let given = reach(whole.get(), max_h, next.get());
     let scroller = div()
         .id((id, 1usize))
         .w_full()
@@ -174,7 +221,7 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, ground: (Color, Co
             // Known only once it is laid out: the next frame gives it the
             // little more it needs.
             whole.set(f32::from(bounds.size.height) + max);
-            if reach(whole.get(), max_h) != given {
+            if reach(whole.get(), max_h, next.get()) != given {
                 window.on_next_frame(|window, _| window.refresh());
             }
             paint_cues(bounds, (scrolled, max - scrolled), ground, window);
@@ -199,7 +246,10 @@ const COMPACT_MAX_PX: f32 = 220.0;
 #[expect(clippy::too_many_arguments, reason = "a surface needs its id, its item, its look and its way on; bundling them would only rename the list")]
 pub(crate) fn compact(id: &'static str, item: &str, texts: impl IntoIterator<Item = (Div, String)>, end: &'static str, tint: Color, ground: Color, aside: bool, open: AnyElement, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
     let page = page(id, item, window, cx);
-    let content = div().flex().flex_col().gap(px(tokens::XS)).children(texts.into_iter().map(|(style, words)| style.w_full().child(page.paragraph(&words)))).child(end_mark(end, tint, palette));
+    let content = div().flex().flex_col().gap(px(tokens::XS)).children(texts.into_iter().enumerate().map(|(n, (style, words))| {
+        let text = style.w_full().child(page.paragraph(&words));
+        if n == 0 { page.words(text) } else { page.then(text) }
+    })).child(end_mark(end, tint, palette));
     div()
         .w_full()
         .flex()
@@ -464,6 +514,7 @@ mod tests {
 
     #[test]
     fn a_text_is_not_cut_for_its_last_line() {
+        let reach = |whole, max_h| super::reach(whole, max_h, (0.0, 0.0));
         assert_eq!(reach(0.0, 220.0), 220.0);
         assert_eq!(reach(180.0, 220.0), 220.0);
         // A last line and the end mark: whole, and it stays so.
@@ -473,14 +524,32 @@ mod tests {
         assert_eq!(reach(220.0 + SPARE_PX + 1.0, 220.0), 220.0);
         let mut p = Page::new(1);
         p.whole.set(262.4);
+        p.next.set((200.0, 240.0));
         p.follow(2);
-        assert_eq!(p.whole.get(), 0.0, "another text is measured anew");
+        assert_eq!((p.whole.get(), p.next.get()), (0.0, (0.0, 0.0)), "another text is measured anew");
+    }
+
+    /// The words fill the view to its edge and the meaning begins below it:
+    /// a blank strip would say that this is all.
+    #[test]
+    fn a_view_shows_that_a_meaning_follows_the_words() {
+        // The words end right at the edge, a little under it or over it.
+        for end in [340.0, 330.0, 300.0, 340.0 + LEADING_PX] {
+            assert_eq!(reach(700.0, 340.0, (end, end + 76.4)), (end + 76.4_f32).ceil().max(340.0), "{end}");
+        }
+        // With the meaning's one line and the end mark, all of it.
+        assert_eq!(reach(430.0, 340.0, (338.0, 398.0)), 430.0);
+        // The words go on, or the meaning is in sight: nothing to add.
+        assert_eq!(reach(900.0, 340.0, (600.0, 676.0)), 340.0);
+        assert_eq!(reach(900.0, 340.0, (200.0, 276.0)), 340.0);
+        // Never past the room that is kept for it.
+        assert_eq!(reach(900.0, 340.0, (338.0, 340.0 + PEEK_PX + 1.0)), 340.0);
     }
 
     #[test]
     fn a_short_screen_keeps_the_controls_in_sight() {
         assert_eq!(room_in(460.0, 300.0, 1440.0), 460.0);
-        assert_eq!(room_in(460.0, 300.0, 768.0), 768.0 - SCREEN_MARGIN_PX - SPARE_PX - 300.0);
+        assert_eq!(room_in(460.0, 300.0, 768.0), 768.0 - SCREEN_MARGIN_PX - PEEK_PX - 300.0);
         assert_eq!(room_in(460.0, 300.0, 200.0), VIEW_MIN_PX);
     }
 }

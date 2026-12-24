@@ -550,9 +550,10 @@ fn hero(c: &Ctx, item: &Item, full: bool, place: Option<String>, window: &mut Wi
         .text_center()
         .text_color(palette.on_surface.hsla())
         .child(page.paragraph(&item_words));
+    let arabic = page.words(arabic);
     let meaning_el: Option<AnyElement> = match (&meaning, c.show_meaning, item.is_verse()) {
         (Some(m), _, _) => Some(meaning_block(m, &page, palette)),
-        (None, true, true) => Some(meaning_status(c, &fetch, palette)),
+        (None, true, true) => Some(page.then(div().child(meaning_status(c, &fetch, palette))).into_any_element()),
         _ => None,
     };
     let chain = item.chain().filter(|_| full).map(|chain| {
@@ -657,7 +658,7 @@ fn meaning_block(m: &meanings::Meaning, page: &reading::Page, palette: &MandaraP
         .flex_col()
         .items_center()
         .gap(px(tokens::XS))
-        .child(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(page.paragraph(&m.text)))
+        .child(page.then(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(page.paragraph(&m.text))))
         .when_some(foot, |el, f| el.child(f))
         .into_any_element()
 }

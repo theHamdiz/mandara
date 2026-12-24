@@ -46,6 +46,9 @@ About → What's new shows it too.
   of Allah ﷺ said*. Nobody's own words can be taken for someone else's. Every
   hadith of al-Bukhari and Muslim went through a check of this; the other
   collections show the whole text, narrators included.
+- **You can tell that a meaning follows.** When the Arabic filled a card exactly
+  to its edge, the blank strip under it looked like the end. The first line of
+  the meaning now shows there.
 - **Shared images are as clear as the panel.** The light behind the ornament
   no longer shows as a brown stain, most of all in light mode.
 - **Notifications read from the right in Arabic.** The icon, the text, the

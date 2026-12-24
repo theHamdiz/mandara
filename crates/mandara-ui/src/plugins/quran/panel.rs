@@ -707,16 +707,18 @@ fn next_ayah(c: &Ctx, at: u16, ahead: i64, window: &mut Window, cx: &mut App) ->
         .flex_col()
         .gap(px(tokens::XS))
         .child(
-            div()
-                .w_full()
-                .font_family(c.scripture.clone())
-                .text_size(px(TODAY_ARABIC_PX))
-                .line_height(gpui::relative(ARABIC_LINE_EM))
-                .text_right()
-                .text_color(palette.on_surface.hsla())
-                .child(page.paragraph(&format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
+            page.words(
+                div()
+                    .w_full()
+                    .font_family(c.scripture.clone())
+                    .text_size(px(TODAY_ARABIC_PX))
+                    .line_height(gpui::relative(ARABIC_LINE_EM))
+                    .text_right()
+                    .text_color(palette.on_surface.hsla())
+                    .child(page.paragraph(&format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
+            ),
         )
-        .when_some(meaning, |el, m| el.child(div().text_size(px(text::BODY_S)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface_variant.hsla()).child(page.paragraph(m))))
+        .when_some(meaning, |el, m| el.child(page.then(div().text_size(px(text::BODY_S)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface_variant.hsla()).child(page.paragraph(m)))))
         .child(reading::end_mark(t("End of the verse"), gold(palette), palette));
     Some(
         glass_card(palette)
@@ -884,17 +886,19 @@ fn today_card(c: &Ctx, window: &mut Window, cx: &mut App) -> Option<AnyElement> 
         .flex_col()
         .gap(px(BLOCK_GAP))
         .child(
-            div()
-                .w_full()
-                .font_family(c.scripture.clone())
-                .text_size(px(TODAY_ARABIC_PX))
-                .line_height(gpui::relative(ARABIC_LINE_EM))
-                .text_center()
-                .text_color(palette.on_surface.hsla())
-                .child(page.paragraph(&format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
+            page.words(
+                div()
+                    .w_full()
+                    .font_family(c.scripture.clone())
+                    .text_size(px(TODAY_ARABIC_PX))
+                    .line_height(gpui::relative(ARABIC_LINE_EM))
+                    .text_center()
+                    .text_color(palette.on_surface.hsla())
+                    .child(page.paragraph(&format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
+            ),
         )
         .when_some(meaning, |el, m| {
-            el.child(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(page.paragraph(m)))
+            el.child(page.then(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(page.paragraph(m))))
         })
         .child(reading::end_mark(t("End of the verse"), g_, palette));
     // The verse scrolls between its heading and its reference, which stay.

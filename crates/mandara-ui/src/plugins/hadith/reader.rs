@@ -216,13 +216,14 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
     if let Some(chain) = s.chain.filter(|c| !c.is_empty()) {
         body = body.child(arabic(chain, CHAIN_PX, quiet, false));
     }
-    body = body.child(arabic(s.words, c.arabic_px, palette.on_surface, true));
+    body = body.child(page.words(arabic(s.words, c.arabic_px, palette.on_surface, true)));
     let meaning = s.meaning.filter(|m| c.show_meaning && !m.trim().is_empty());
     if meaning.is_some() || (c.show_meaning && s.narrator.is_some()) {
         body = body.child(div().w(px(RULE_W)).h(px(RULE_H)).rounded_full().bg(g.with_alpha(RULE_ALPHA).hsla()));
     }
     if let Some(n) = s.narrator.filter(|_| c.show_meaning) {
-        body = body.child(caption(tf("Narrated by {narrator}", &[("narrator", &n)]), palette).font_weight(FontWeight::SEMIBOLD));
+        let line = caption(tf("Narrated by {narrator}", &[("narrator", &n)]), palette).font_weight(FontWeight::SEMIBOLD);
+        body = body.child(if meaning.is_none() { page.then(line) } else { line });
     }
     if let Some(m) = meaning {
         let centred = m.chars().count() <= CENTRED_MEANING_MAX;
@@ -233,7 +234,7 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
             .text_color(palette.on_surface.hsla())
             .when(centred, |el| el.text_center())
             .when(!centred, |el| el.text_start());
-        body = body.child(para.child(page.paragraph(m)));
+        body = body.child(page.then(para.child(page.paragraph(m))));
         let credit: Option<String> = if s.english { Some(t("Meaning in English").into()) } else { s.translator.map(|w| format!("— {w}")) };
         if let Some(credit) = credit {
             body = body.child(caption(credit, palette));
@@ -241,15 +242,15 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
     }
     // Every grader's grade.
     if s.grades.len() > 1 {
-        body = body.child(
-            div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .justify_center()
-                .gap(px(tokens::XS + 2.0))
-                .children(s.grades.iter().map(|gr| badge(gr.class, Some(&gr.grade), Some(&gr.grader), palette))),
-        );
+        let row = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(tokens::XS + 2.0))
+            .children(s.grades.iter().map(|gr| badge(gr.class, Some(&gr.grade), Some(&gr.grader), palette)));
+        let words_only = meaning.is_none() && !(c.show_meaning && s.narrator.is_some());
+        body = body.child(if words_only { page.then(row) } else { row });
     }
     body = body.child(reading::end_mark(t("End of the hadith"), g, palette));
     let content = div()
