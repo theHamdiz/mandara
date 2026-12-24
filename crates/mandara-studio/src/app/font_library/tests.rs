@@ -41,8 +41,9 @@ fn installed_fonts_no_list_names_get_lists_of_their_own() {
 fn only_other_receipts_are_news() {
     let (a, b) = (receipt("s", "A"), receipt("s", "B"));
     assert!(same_receipts(&[a.clone(), b.clone()], &[b.clone(), a.clone()]));
-    assert!(!same_receipts(&[a.clone(), b.clone()], &[a.clone()]));
-    assert!(!same_receipts(&[a.clone()], &[b]));
+    let one = std::slice::from_ref(&a);
+    assert!(!same_receipts(&[a.clone(), b.clone()], one));
+    assert!(!same_receipts(one, &[b]));
     let updated = Installed { version: 2, ..a.clone() };
-    assert!(!same_receipts(&[a], &[updated]));
+    assert!(!same_receipts(one, &[updated]));
 }
