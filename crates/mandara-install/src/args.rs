@@ -248,11 +248,10 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(help.contains("KWin requires an existing Plasma installation."));
-        for compositor in [
-            "mango", "niri", "hyprland", "umbriel", "sway", "river", "kwin", "aqueous", "labwc",
-            "cosmic",
-        ] {
-            assert!(help.contains(compositor));
+        let names: Vec<&str> = help.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+        for compositor in crate::compositors::SUPPORTED {
+            assert!(names.contains(&compositor.id), "{} is missing: {help}", compositor.id);
+            assert!(COMPOSITORS.contains(&compositor.id), "{} isn't accepted", compositor.id);
         }
     }
 }

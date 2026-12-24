@@ -652,9 +652,9 @@ fn print_report(report: &Report) {
     }
 }
 
-/// What a person adds to Jay's config: the entry that starts Mandara (with
-/// autostart on) and the rule that lets it see workspaces and windows, each
-/// only while it is missing.
+/// What a person changes in Jay's config: the entry that starts Mandara
+/// (with autostart on), Jay's own bar, notifications and tray, and the rule
+/// that lets Mandara see workspaces and windows. Each only while it applies.
 fn jay_hint(autostart: bool, config: &Path) -> Result<String> {
     use mandara_config::jay;
     let text = match std::fs::read_to_string(config) {
@@ -663,31 +663,62 @@ fn jay_hint(autostart: bool, config: &Path) -> Result<String> {
             return Ok(format!(
                 "{}\n",
                 mandara_i18n::t(
-                    "You have no Jay config yet, and a new one replaces all of Jay's defaults. Run `jay config init` first, then this command again."
+                    "You have no Jay config yet, and a new one replaces all of Jay's defaults. Run “jay config init” first, then this command again."
                 )
             ));
         }
         Err(err) => return Err(err).with_context(|| config.display().to_string()),
     };
     let mut hint = String::new();
-    if autostart && !jay::starts_mandara(&text) {
-        let entry = jay::start_entry(&mandara_config::paths::self_exe().display().to_string());
-        hint = format!(
-            "{}\n\n    {entry},\n\n",
-            mandara_i18n::t(
-                "To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.config/jay/config.toml:"
-            )
-        );
-    }
-    if jay::access(&text) != jay::Access::Full {
-        hint += mandara_i18n::t(
-            "Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara at the end of the file:",
-        );
+    let mut add = |note: &str, lines: &str| {
+        hint += note;
         hint += "\n\n";
-        for line in jay::client_rule().lines() {
+        for line in lines.lines() {
             hint += &format!("    {line}\n");
         }
         hint += "\n";
+    };
+    if autostart && !jay::starts_mandara(&text) {
+        let program = mandara_config::paths::self_exe().display().to_string();
+        match jay::start_list(&text, &program) {
+            Some(list) => add(
+                mandara_i18n::t(
+                    "To start Mandara with Jay, set this near the top of ~/.config/jay/config.toml, before the first [section]:",
+                ),
+                &list,
+            ),
+            None => add(
+                mandara_i18n::t(
+                    "To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.config/jay/config.toml:",
+                ),
+                &format!("{},", jay::start_entry(&program)),
+            ),
+        }
+    }
+    if jay::shows_bar(&text) {
+        add(
+            mandara_i18n::t(
+                "Jay shows a bar of its own. To see only Mandara's, set this near the top of ~/.config/jay/config.toml, before the first [section]:",
+            ),
+            jay::HIDE_BAR,
+        );
+    }
+    let twice = jay::started_twice(&text);
+    if !twice.is_empty() {
+        add(
+            mandara_i18n::t(
+                "Jay also starts these programs, and Mandara already does their work. Remove their entries from ~/.config/jay/config.toml:",
+            ),
+            &twice.join("\n"),
+        );
+    }
+    if jay::access(&text) != jay::Access::Full {
+        add(
+            mandara_i18n::t(
+                "Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara at the end of the file:",
+            ),
+            &jay::client_rule(),
+        );
     }
     Ok(hint)
 }
@@ -718,9 +749,21 @@ mod tests {
         let both = jay_hint(true, &config).unwrap();
         assert!(both.contains("type = \"exec\"") && both.contains("match.comm = \"mandara\""), "{both}");
         assert!(!jay_hint(false, &config).unwrap().contains("type = \"exec\""), "autostart off");
-        let done = format!("on-graphics-initialized = [{}]\n{}", mandara_config::jay::start_entry("mandara"), mandara_config::jay::client_rule());
+        assert!(both.contains("on-graphics-initialized = [ {") && both.contains("show-bar = false"), "{both}");
+        std::fs::write(&config, "on-graphics-initialized = [ { type = \"exec\", exec = \"mako\" } ]\n").unwrap();
+        let stock = jay_hint(true, &config).unwrap();
+        assert!(stock.contains("    { type = \"exec\"") && stock.contains("    mako\n"), "{stock}");
+        let done = format!("show-bar = false\non-graphics-initialized = [{}]\n{}", mandara_config::jay::start_entry("mandara"), mandara_config::jay::client_rule());
         std::fs::write(&config, done).unwrap();
         assert_eq!(jay_hint(true, &config).unwrap(), "");
+    }
+
+    #[test]
+    fn the_installer_offers_every_compositor_mandara_supports() {
+        for target in Target::ALL {
+            assert!(mandara_install::compositors::SUPPORTED.iter().any(|c| Target::parse(c.id) == Some(target)), "{target:?}");
+        }
+        assert_eq!(mandara_install::compositors::SUPPORTED.len(), Target::ALL.len());
     }
 
     #[test]

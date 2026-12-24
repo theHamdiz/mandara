@@ -17,6 +17,11 @@
 
 use crate::family::Family;
 
+/// Every supported compositor's name, for a message.
+pub fn names() -> String {
+    SUPPORTED.iter().map(|c| c.label).collect::<Vec<_>>().join(", ")
+}
+
 /// A compositor Mandara supports.
 #[derive(Debug)]
 pub struct Compositor {
@@ -302,6 +307,15 @@ mod tests {
         ] {
             assert!(names(f).is_empty(), "{f}");
         }
+    }
+
+    #[test]
+    fn the_message_names_every_compositor() {
+        let names = super::names();
+        for c in SUPPORTED {
+            assert!(names.split(", ").any(|name| name == c.label), "{}: {names}", c.label);
+        }
+        assert!(names.ends_with("DriftWM, Jay, Pinnacle"), "{names}");
     }
 
     #[test]
