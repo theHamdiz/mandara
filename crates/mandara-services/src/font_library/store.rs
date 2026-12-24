@@ -265,8 +265,8 @@ impl Store {
         }
         let _lock = self.lock()?;
         let (family, source) = (staged.receipt.family.clone(), staged.receipt.source.clone());
-        let before = self.find(&source, &family);
-        if merge && let Some(before) = &before {
+        let before = self.copies(&source, &family);
+        for before in before.iter().filter(|_| merge) {
             for file in &before.files {
                 if staged.receipt.files.iter().any(|f| f.sha256 == file.sha256) {
                     continue;
@@ -295,25 +295,32 @@ impl Store {
         let folder = unused(&folder_name(&family), free);
         std::fs::rename(staged.dir.path(), self.root.join(&folder)).map_err(|e| self.failed(&e))?;
         let _ = File::open(&self.root).and_then(|d| d.sync_all());
-        if let Some(before) = before
-            && let Err(e) = self.delete(&before)
-        {
-            tracing::warn!("the earlier copy of {family}: {e}");
+        for before in &before {
+            if let Err(e) = self.delete(before) {
+                tracing::warn!("the earlier copy of {family}: {e}");
+            }
         }
         Ok(Installed { folder, ..staged.receipt.clone() })
     }
 
-    /// The installed copy of `family` from `source`. Only folders named
-    /// after the family are read, so this doesn't grow with the library.
+    /// The installed copy of `family` from `source`.
     pub fn find(&self, source: &str, family: &str) -> Option<Installed> {
+        self.copies(source, family).into_iter().next()
+    }
+
+    /// Every installed copy: more than one when Mandara was stopped between
+    /// placing a new copy and deleting the old. Only folders named after
+    /// the family are read, so this doesn't grow with the library.
+    fn copies(&self, source: &str, family: &str) -> Vec<Installed> {
         let name = folder_name(family);
-        let entries = std::fs::read_dir(&self.root).ok()?;
+        let Ok(entries) = std::fs::read_dir(&self.root) else { return Vec::new() };
         entries
             .flatten()
             .filter_map(|e| e.file_name().into_string().ok())
             .filter(|folder| folder.strip_prefix(name.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('-')))
             .filter_map(|folder| self.read(&folder))
-            .find(|i| i.source == source && super::catalog::compare_names(&i.family, family).is_eq())
+            .filter(|i| i.source == source && super::catalog::compare_names(&i.family, family).is_eq())
+            .collect()
     }
 
     /// Deletes the files of `installed` that are still as they were
@@ -336,13 +343,24 @@ impl Store {
         Ok(kept)
     }
 
-    /// Removes an installed family. One that is gone already (removed from
-    /// the terminal while a page listed it) is what was asked for.
+    /// Removes an installed family, every copy of it. One that is gone
+    /// already (removed from the terminal while a page listed it) is what
+    /// was asked for.
     pub fn remove(&self, source: &str, family: &str) -> Result<Removed, String> {
         let _lock = self.lock()?;
-        let Some(installed) = self.find(source, family) else { return Ok(Removed { names: Vec::new(), kept: Vec::new() }) };
-        let kept = self.delete(&installed)?;
-        Ok(Removed { names: installed.names, kept })
+        let (mut removed, mut problem) = (Removed::default(), None);
+        for copy in self.copies(source, family) {
+            match self.delete(&copy) {
+                Ok(kept) => removed.kept.extend(kept),
+                Err(e) => problem = problem.or(Some(e)),
+            }
+            for name in copy.names {
+                if !removed.names.contains(&name) {
+                    removed.names.push(name);
+                }
+            }
+        }
+        problem.map_or(Ok(removed), Err)
     }
 
     /// Tells fontconfig about the changes, so other programs see them.

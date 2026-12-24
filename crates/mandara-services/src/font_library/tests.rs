@@ -698,3 +698,22 @@ fn a_file_name_is_bounded_whatever_its_parts() {
     assert_eq!(file_name("....ttf"), "ttf");
     assert!(file_name(&format!("{}.ttf", "ق".repeat(200))).ends_with("ق.ttf"));
 }
+
+#[test]
+fn removing_takes_every_copy_of_a_family() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("library"));
+    let one = install_bytes(&store, "s", "Twice", &[("a.ttf", b"one".to_vec())]);
+    let other = install_bytes(&store, "s", "Twice Over", &[("a.ttf", b"one".to_vec())]);
+    // What a crash between placing a new copy and deleting the old leaves.
+    let copy = store.root().join(format!("{}-copy", one.folder));
+    std::fs::create_dir(&copy).unwrap();
+    for file in ["a.ttf", ".mandara-font.json"] {
+        std::fs::copy(store.root().join(&one.folder).join(file), copy.join(file)).unwrap();
+    }
+    assert_eq!(store.installed().len(), 3);
+    let removed = store.remove("s", "Twice").unwrap();
+    assert!(removed.kept.is_empty() && removed.names == ["Twice"], "{removed:?}");
+    assert_eq!(store.installed(), std::slice::from_ref(&other));
+    assert!(!copy.exists());
+}
