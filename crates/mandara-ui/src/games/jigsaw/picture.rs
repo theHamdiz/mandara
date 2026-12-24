@@ -162,11 +162,19 @@ fn draw_builtin(width: u32) -> Result<RgbImage, String> {
 /// Reads a picture, upright and without transparency, at most [`KEEP_PX`]
 /// long (blocking).
 pub fn read(source: &Source) -> Result<RgbImage, String> {
-    let (picture, orientation) = match source {
-        Source::Builtin => return draw_builtin(KEEP_PX),
-        Source::File(path) => crate::wallpaper::open_turned(path)?,
-        Source::Kept(id) => crate::wallpaper::open_turned(&kept_path(*id))?,
-    };
+    match source {
+        Source::Builtin => draw_builtin(KEEP_PX),
+        Source::File(path) => settle(crate::wallpaper::open_turned(path)?),
+        Source::Kept(id) => settle(crate::wallpaper::open_turned(&kept_path(*id))?),
+    }
+}
+
+/// [`read`] for a photo that came over the network.
+pub fn read_photo(bytes: &[u8]) -> Result<RgbImage, String> {
+    settle(crate::wallpaper::decode_turned(bytes)?)
+}
+
+fn settle((picture, orientation): (DynamicImage, image::metadata::Orientation)) -> Result<RgbImage, String> {
     let (w, h) = (picture.width(), picture.height());
     if w.min(h) < MIN_PX {
         return Err(format!("{w} × {h} is too small for a puzzle"));

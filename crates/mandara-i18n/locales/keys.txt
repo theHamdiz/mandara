@@ -692,6 +692,7 @@ Analog
 Analog clock
 Anchor
 Angle
+Animals
 Animate opening applications
 Animate while covered
 Animated current conditions, hourly and 5-day forecast
@@ -708,6 +709,7 @@ Anonymous: public repositories, 60 requests an hour
 Another application already uses this shortcut. Choose a different key.
 Another compositor shortcut already uses this key. Edit that shortcut or choose a different key.
 Another notification daemon (e.g. mako) is running. Mandara takes over app notifications as soon as it exits.
+Another photo
 Another program is using the package manager. Wait for it to finish (or close it), then try again.
 Another translation in your language, by its identifier (`mandara msg quran editions` lists them); empty uses the default. Arabic shows no translation
 Another wallpaper was chosen first
@@ -1064,6 +1066,7 @@ Bhagavad Gita
 Bigger images aren't recorded
 Binary clock
 Bind Alt+Tab
+Birds
 Bitrate
 Bits · Mb/s
 Black
@@ -1193,6 +1196,7 @@ Build, switch now and boot it next time
 Building AUR packages
 Building Mandara needs build tools this system's image doesn't have ({packages}). Build inside a toolbox or distrobox container, or install a release instead.
 Building the new generation
+Buildings
 Built for {arch}, but this computer is {host}: it probably won't start.
 Built in
 Built the new generation
@@ -1769,6 +1773,7 @@ Connection, rate limit and what the reader holds
 Connections
 Connectivity, Wi-Fi radio and signal
 Connector name, e.g. DP-1 (see compositor monitors)
+Contacts Wikimedia Commons when a puzzle you open or start needs an online photo, and at no other time. Nothing about you is sent, only the subject you chose. The photo is kept as a private copy, like a picture of yours
 Containers
 Containers of the configured engine (JSON), optionally filtered
 Containers you create with docker or podman appear here
@@ -1989,6 +1994,7 @@ Critical notifications
 Critical notifications still pop up while do not disturb is on
 Critical only
 Crop shape
+Cropped to fit the pieces
 Ctrl
 Ctrl+Enter to send · Enter for a new line
 Ctrl+Shift
@@ -2982,6 +2988,7 @@ Floating styles and the floating frame
 Floats beside a floating bar; flush joins the edge frame
 Floats in the middle of the screen and scales in.
 Flower
+Flowers
 Fluid
 Flush side panels join the edge frame with flares
 Flush with the edge
@@ -3058,6 +3065,7 @@ Fontconfig folder isn't writable
 Fontconfig was restored to its previous state, but font settings changed during authorization. Review the banner above to finish syncing.
 Fontconfig was restored to its previous state, though restoring other desktop targets failed: {error}
 Fonts and text sizes everywhere
+Food
 For Liquid glass
 For developers
 For everyone (--system)
@@ -4154,6 +4162,7 @@ LIVE
 LUKS passphrase (visible in the process list — prefer the panel)
 Labels
 Landscape
+Landscapes
 Language
 Language, backups, health and version
 Language, keyrings and the basics
@@ -4278,6 +4287,7 @@ Lewis Carroll
 Libraries & fonts (shared files)
 Library
 LibreTranslate
+Licence: {licence}
 Life is like riding a bicycle. To keep your balance you must keep moving.
 Life is not in bits and pieces. It is a magnificent, rhythmic, pulsating symphony.
 Life is not what one lived, but what one remembers and how one remembers it in order to recount it.
@@ -4495,6 +4505,7 @@ Look within. Within is the fountain of good, and it will ever bubble up, if thou
 Looking at /proc/net
 Looking at how this machine boots…
 Looking for Ollama…
+Looking for a photo…
 Looking for generated wallpapers…
 Looking for installed apps…
 Looking for lyrics…
@@ -5354,6 +5365,7 @@ No note matches “{query}”
 No notes yet
 No notes yet. Press + to jot something down.
 No one is useless in this world who lightens the burden of it for any one else.
+No online photo right now, so here is the built-in picture
 No other device to switch to
 No other devices yet
 No output devices
@@ -5681,6 +5693,7 @@ Offline mode is on (Studio → Privacy)
 Offline mode is on (Studio → Privacy): the Qur'an downloads once it's off
 Offline mode is on and the Qur'an isn't downloaded yet
 Offline mode is on and this recitation isn't downloaded yet
+Offline mode is on, so here is the built-in picture
 Offline mode is on: nothing is downloaded
 Offline mode is on: nothing is downloaded until you turn it off (Studio → Privacy)
 Offline mode is on: the Arabic only
@@ -5707,6 +5720,7 @@ On NixOS, install Mandara through your flake.
 On NixOS, use `updates nixos update`
 On Oscar Wilde
 On Providence
+On Wikimedia Commons
 On a click
 On battery
 On battery — the battery timeouts apply
@@ -5759,6 +5773,7 @@ One switch for talks and screen sharing: quiet, awake and tidy
 One tiny pill at the top
 One-bit dither
 Online
+Online photo
 Only HOTP accounts have a counter
 Only Mandara's own plugins are removed this way; uninstall third-party plugins from their page in Studio → Plugins
 Only Reddit's own images are loaded
@@ -5822,6 +5837,7 @@ Open in Studio
 Open in editor
 Open in terminal
 Open in the reader
+Open its page
 Open link
 Open notes as preview
 Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on
@@ -5929,6 +5945,7 @@ Our Mutual Friend
 Our doubts are traitors, and make us lose the good we oft might win, by fearing to attempt.
 Out-of-focus lights at different depths
 Outer corners of the sidebar and the power dock
+Outer space
 Outline
 Outline colour
 Outline width
@@ -6111,6 +6128,7 @@ Phone
 Phone Connect
 Phonebook access
 Phones and laptops can join this network; they use this computer's connection.
+Photo by {author}
 Photo frame
 Pick
 Pick Command as the action first
@@ -6149,6 +6167,7 @@ Pick “installed app”, give it any name and use http://localhost as the redir
 Picked colors, newest first
 Picker
 Picture
+Picture of a new puzzle
 Picture puzzle
 Picture shape
 Picture-in-picture floats on every workspace
@@ -8023,6 +8042,7 @@ Style
 Style in the sidebar
 Styles
 Subject first, then the background
+Subject of online photos
 Subscribe in Feeds: {site}
 Subscribe to a feed, or to the feed a website offers (turns Feeds on)
 Subscribe to a site or pick from tested starter feeds
@@ -9632,6 +9652,7 @@ Used by {tool}
 Used for most text
 Used instead while the theme is dark; empty uses the folder above
 Used instead while the theme is light; empty uses the folder above
+Used until you choose a picture of your own
 Used with the Image background
 User
 Username
@@ -9669,6 +9690,7 @@ Valley mist
 Value
 Values are saved in [plugins.settings.<id>] in config.toml
 Variations
+Vehicles
 Verify / resume
 Verifying the download…
 Verse 5
@@ -9880,6 +9902,7 @@ What opens when you right-click the bar between and around its items
 What plays: station, title, format, buffer, volume
 What pressing Esc during snipping does
 What scripts can show
+What should it show?
 What the Overview hot corner and compositor overview toggle open. Workspace modes need MangoWM 0.19+
 What the Sketch transition draws its lines in
 What the bar item shows
@@ -9889,6 +9912,7 @@ What the idle stage, the critical battery action and the session menu's Sleep do
 What the launcher has learnt
 What the launcher searches, how results look and how they are ranked
 What the launcher shows for a query (apps, settings, commands, slash commands, skills)
+What the photos from Wikimedia Commons show; used for the next puzzle
 What the play button starts when no station is chosen yet
 What the record shortcut and `record start` capture
 What the shell uses, live
@@ -10267,7 +10291,7 @@ a fullscreen window is focused
 a generated wallpaper
 a level for new, a cell (row,column) for open, flag and chord
 a level for new, a cell (row,column) for select, a digit for digit and note
-a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray
+a number of pieces for new, wallpaper and built-in, a subject for online, a file for open, a piece for move, turn and tray
 a path key from `jannah paths`
 a preset from `equalizer presets`
 a reference: bukhari 1, muslim 2699a

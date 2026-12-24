@@ -23,6 +23,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
+use mandara_services::commons::Subject;
 use mandara_i18n::{t, tf};
 use mandara_theme::Color;
 
@@ -78,6 +79,12 @@ const ID_WALLPAPER: usize = 10;
 const ID_BUILTIN: usize = 11;
 const ID_BACK: usize = 12;
 const ID_FORTH: usize = 13;
+const ID_ONLINE: usize = 14;
+const ID_ANOTHER: usize = 15;
+const ID_BACK_TO: usize = 16;
+const ID_ABOUT: usize = 17;
+const ID_PAGE: usize = 18;
+const ABOUT_ICON: f32 = 15.0;
 
 /// Sizes of one view, in logical px.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -231,6 +238,20 @@ struct Glide {
     y: SpringValue<f32>,
 }
 
+/// A stranger's `text` in its own direction inside a sentence of either.
+fn own_direction(text: &str) -> String {
+    if crate::bidi::text_is_rtl(text) { text.into() } else { crate::bidi::ltr_isolate(text) }
+}
+
+/// A card over the table besides the choices for a new game.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Aside {
+    /// What an online photo is to show.
+    Subjects,
+    /// Whose photo the puzzle shows.
+    About,
+}
+
 pub struct JigsawView {
     frame: Frame<Jigsaw>,
     /// Where things are, set again as the table is laid out.
@@ -249,6 +270,7 @@ pub struct JigsawView {
     epoch: u64,
     /// Choosing a new puzzle: its piece count and whether it is turned.
     choosing: Option<(u8, bool)>,
+    aside: Option<Aside>,
     id: gpui::EntityId,
     /// What closing lets go of the pieces.
     on: On,
@@ -281,6 +303,7 @@ impl JigsawView {
             peek: false,
             epoch: 0,
             choosing: None,
+            aside: None,
             id: cx.entity_id(),
         }
     }
@@ -330,7 +353,7 @@ impl JigsawView {
     /// Whether a card lies over the table: the choices for a new game, a
     /// message, or a puzzle on its way. Nothing under it can be played.
     fn covered(&self, m: &Jigsaw) -> bool {
-        self.choosing.is_some() || m.missing || m.error.is_some() || m.making()
+        self.choosing.is_some() || self.aside.is_some() || m.missing || m.error.is_some() || m.making()
     }
 
     fn press(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -483,6 +506,7 @@ impl JigsawView {
     /// carry) away.
     fn choose(&mut self, cx: &mut Context<Self>) {
         let m = self.frame.model.read(cx);
+        self.aside = None;
         self.choosing = if self.choosing.is_some() || m.error.is_some() { None } else { Some((m.settings.count, m.settings.turned)) };
         self.frame.model.update(cx, |m, cx| m.forget_error(cx));
         cx.notify();
@@ -496,7 +520,7 @@ impl JigsawView {
     /// Starts a puzzle with the chosen count.
     fn start(&mut self, start: impl FnOnce(&mut Jigsaw, u8, bool, &mut Context<Jigsaw>), cx: &mut Context<Self>) {
         let (count, turned) = self.choice(self.frame.model.read(cx));
-        self.choosing = None;
+        (self.choosing, self.aside) = (None, None);
         self.frame.model.update(cx, |m, cx| start(m, count, turned, cx));
         cx.notify();
     }
@@ -534,6 +558,7 @@ pub enum Key {
     Edges,
     Undo,
     New,
+    About,
     Escape,
 }
 
@@ -557,6 +582,7 @@ pub fn key_action(key: &str, command: bool, shift: bool) -> Option<Key> {
         "e" => Key::Edges,
         "u" => Key::Undo,
         "n" => Key::New,
+        "i" => Key::About,
         "escape" => Key::Escape,
         k if is_press(k) => Key::Put,
         _ => return None,
@@ -571,7 +597,7 @@ impl GameView for JigsawView {
     }
 
     fn closed(&mut self) {
-        (self.hand, self.choosing, self.selected, self.peek) = (None, None, None, false);
+        (self.hand, self.choosing, self.aside, self.selected, self.peek) = (None, None, None, None, false);
         self.finish_glide();
     }
 
@@ -581,15 +607,24 @@ impl GameView for JigsawView {
         let model = self.frame.model.clone();
         let m = model.read(cx);
         self.catch_up(m.epoch);
-        let (covered, message) = (self.covered(m), m.error.is_some());
+        let (covered, message, fetching, credited) = (self.covered(m), m.error.is_some(), m.fetching(), m.credit.is_some());
         let lies = |view: &Self, place: Place, cx: &gpui::App| view.selected.and_then(|p| view.frame.model.read(cx).game.as_ref()?.place(p)) == Some(place);
         match action {
             Key::New => self.choose(cx),
+            Key::Escape if fetching => model.update(cx, |m, cx| m.cancel(cx)),
+            // One card back.
+            Key::Escape if self.aside.take().is_some() => cx.notify(),
             Key::Escape if self.choosing.is_some() || message => self.choose(cx),
             Key::Escape if self.selected.take().is_some() => cx.notify(),
             Key::Escape if self.frame.release(window, cx) => {}
             Key::Escape => return,
+            Key::About if self.aside == Some(Aside::About) => self.set_aside(None, cx),
             _ if covered => {}
+            Key::About => {
+                if credited {
+                    self.set_aside(Some(Aside::About), cx);
+                }
+            }
             Key::Next(by) => self.select(by, cx),
             Key::Move(x, y) => {
                 // In the tray the arrows walk along it.
@@ -764,19 +799,46 @@ impl Render for JigsawView {
         let look = Look { p: &palette, accent: m.settings.accent.color(&palette), u: layout.u };
         let cell = if m.game.is_some() { need as f32 / scale } else { f32::MAX };
         let body = match &m.game {
-            None if m.making() || !m.loaded() => look.message(t("Preparing…")),
-            None => div().relative().flex_1().child(self.chooser(m, look, cx)).into_any_element(),
-            Some(g) => div().flex().flex_col().gap(look.px(GAP)).child(self.header(m, g, look)).child(self.table(m, g, layout, look, cx)).child(self.tools(m, g, look, cx)).into_any_element(),
+            None if !m.loaded() => look.message(t("Preparing…")),
+            None => div().relative().flex_1().child(look.cover(self.over(m, look, cx))).into_any_element(),
+            // A card has little room: the choices take the tools' too.
+            Some(g) if !self.frame.is_panel() && (self.choosing.is_some() || m.error.is_some() || m.missing) => {
+                let h = layout.stage_h() + look.s(GAP + TOOLS_H);
+                let over = div().relative().flex_none().w(px(layout.inner)).h(px(h)).child(look.cover(self.over(m, look, cx)));
+                div().flex().flex_col().gap(look.px(GAP)).child(self.header(m, g, look, cx)).child(over).into_any_element()
+            }
+            Some(g) => div().flex().flex_col().gap(look.px(GAP)).child(self.header(m, g, look, cx)).child(self.table(m, g, layout, look, cx)).child(self.tools(m, g, look, cx)).into_any_element(),
         };
         self.frame.wrap(body, card, cell, look, style, cx).into_any_element()
     }
 }
 
 impl JigsawView {
-    fn header(&self, m: &Jigsaw, g: &Game, look: Look) -> AnyElement {
+    fn header(&self, m: &Jigsaw, g: &Game, look: Look, cx: &Context<Self>) -> AnyElement {
         let placed = crate::bidi::ltr_isolate(&format!("{} / {}", g.placed(), g.len()));
+        let title = |other| look.title(if g.won() { t("Solved!") } else { other });
         look.header()
-            .child(look.title(if g.won() { t("Solved!") } else { t("Picture puzzle") }))
+            .map(|el| match m.credit {
+                None => el.child(title(t("Picture puzzle"))),
+                // The name leads to whose photo it is.
+                Some(_) => el.child(
+                    div()
+                        .id(("jigsaw", ID_ABOUT))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .row()
+                        .items_center()
+                        .gap(look.px(tokens::XS))
+                        .cursor_pointer()
+                        .child(crate::icons::icon("info", look.s(ABOUT_ICON), look.p.on_surface_variant))
+                        .child(title(t("Photo")))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let next = (this.aside != Some(Aside::About)).then_some(Aside::About);
+                            this.choosing = None;
+                            this.set_aside(next, cx);
+                        })),
+                ),
+            })
             .child(look.value(t("Pieces"), placed, false))
             .when(m.settings.timer, |el| el.child(look.value(t("Time"), format_ms(m.clock.elapsed_ms(Instant::now())), g.won() && m.new_best)))
             .into_any_element()
@@ -786,7 +848,7 @@ impl JigsawView {
         let p = look.p;
         // Nothing shows through the card over the table.
         let covered = self.covered(m);
-        let over = covered.then(|| if m.making() && self.choosing.is_none() { look.over(t("Preparing…")) } else { self.chooser(m, look, cx) });
+        let over = covered.then(|| look.cover(self.over(m, look, cx)));
         let plate = |top: f32, h: f32| div().absolute().left_0().top(px(top)).w(px(layout.inner)).h(px(h)).rounded(look.px(BOARD_RADIUS)).bg(p.surface_container_high.hsla());
         let tray_top = layout.table_h + GAP * layout.u;
         let view = cx.entity();
@@ -927,10 +989,24 @@ impl JigsawView {
             .when(m.sheet.is_none() && !covered, |el| {
                 el.child(div().absolute().left_0().top_0().w_full().h(px(layout.table_h)).flex().items_center().justify_center().child(look.line(t("Preparing…"))))
             })
+            .when_some(m.instead.filter(|_| !covered), |el, instead| {
+                // In the way of nothing: it goes with the first move.
+                el.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .w_full()
+                        .p(look.px(tokens::SM))
+                        .flex()
+                        .justify_center()
+                        .child(div().max_w_full().px(look.px(PAD)).py(look.px(tokens::XS)).rounded(look.px(BOARD_RADIUS)).bg(p.surface_container.hsla()).child(look.line(instead.message()))),
+                )
+            })
             .when(g.won() && !covered, |el| el.child(self.finished(m, layout, tray_top, look, cx)))
             .children(over)
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
-                if let Some(s) = this.stage.get().filter(|s| s.tray.contains(&e.position)) {
+                if let Some(s) = this.stage.get().filter(|s| s.tray.contains(&e.position) && !this.covered(this.frame.model.read(cx))) {
                     let d = e.delta.pixel_delta(window.line_height());
                     // At either end of the tray the wheel goes on to what
                     // lies behind: a sidebar scrolls past the card.
@@ -1019,6 +1095,62 @@ impl JigsawView {
             .into_any_element()
     }
 
+    /// The card over the table: a photo or a puzzle on its way, the choices,
+    /// or whose photo it is.
+    fn over(&self, m: &Jigsaw, look: Look, cx: &Context<Self>) -> gpui::Div {
+        match self.aside {
+            Some(Aside::Subjects) => self.subjects(m, look, cx),
+            Some(Aside::About) if m.credit.is_some() => self.about(m, look, cx),
+            _ if self.choosing.is_some() || !m.making() => self.chooser(m, look, cx),
+            _ if m.fetching() => look
+                .over(t("Looking for a photo…"))
+                .child(look.line(t("On Wikimedia Commons")))
+                .child(look.chip(("jigsaw", ID_CANCEL), t("Cancel"), false).on_click(cx.listener(|this, _, _, cx| this.frame.model.update(cx, |m, cx| m.cancel(cx))))),
+            _ => look.over(t("Preparing…")),
+        }
+    }
+
+    fn set_aside(&mut self, aside: Option<Aside>, cx: &mut Context<Self>) {
+        self.aside = aside;
+        cx.notify();
+    }
+
+    /// What an online photo is to show: picking a subject starts the puzzle.
+    fn subjects(&self, m: &Jigsaw, look: Look, cx: &Context<Self>) -> gpui::Div {
+        let now = m.subject();
+        let subjects = Subject::ALL.into_iter().enumerate().map(|(i, s)| {
+            look.chip(("jigsaw-subject", i), mandara_i18n::tr(s.name()), s == now).on_click(cx.listener(move |this, _, _, cx| this.start(|m, count, turned, cx| m.start_online(s, count, turned, cx), cx)))
+        });
+        look.over(t("Online photo"))
+            .child(look.line(t("What should it show?")))
+            .child(look.chips(subjects))
+            .child(look.quiet(("jigsaw", ID_BACK_TO), t("Back")).on_click(cx.listener(|this, _, _, cx| this.set_aside(None, cx))))
+    }
+
+    /// Whose photo the puzzle shows, and the way to its page.
+    fn about(&self, m: &Jigsaw, look: Look, cx: &Context<Self>) -> gpui::Div {
+        let Some(credit) = &m.credit else { return look.over(t("Online photo")) };
+        let link = credit.link();
+        look.over(own_direction(&credit.title))
+            .child(look.line(tf("Photo by {author}", &[("author", &own_direction(&credit.author))])).text_color(look.p.on_surface.hsla()))
+            .child(look.line(tf("Licence: {licence}", &[("licence", &crate::bidi::ltr_isolate(&credit.licence))])))
+            .child(look.line(t("Cropped to fit the pieces")))
+            .when_some(link, |el, link| {
+                el.child(look.lead(("jigsaw", ID_PAGE), t("Open its page")).on_click(move |_, _, cx| {
+                    let link = link.clone();
+                    // The portal call blocks on D-Bus.
+                    cx.background_executor()
+                        .spawn(mandara_services::runtime::unblock(move || {
+                            if let Err(e) = mandara_services::session::open_uri(&link) {
+                                tracing::warn!("opening {link}: {e}");
+                            }
+                        }))
+                        .detach();
+                }))
+            })
+            .child(look.quiet(("jigsaw", ID_CANCEL), t("Keep playing")).on_click(cx.listener(|this, _, _, cx| this.set_aside(None, cx))))
+    }
+
     /// How many pieces, turned or not, and which picture: picking one
     /// starts the puzzle.
     fn chooser(&self, m: &Jigsaw, look: Look, cx: &Context<Self>) -> gpui::Div {
@@ -1031,7 +1163,12 @@ impl JigsawView {
         });
         let pictures = [
             (m.game.is_some() && !m.missing).then(|| look.chip(("jigsaw", ID_SAME), t("Same picture"), false).on_click(cx.listener(|this, _, _, cx| this.start(Jigsaw::again, cx)))),
-            Some(look.lead(("jigsaw", ID_PICK), t("Choose a picture")).on_click(cx.listener(|this, _, _, cx| this.start(Jigsaw::pick, cx)))),
+            m.credit.is_some().then(|| look.chip(("jigsaw", ID_ANOTHER), t("Another photo"), false).on_click(cx.listener(|this, _, _, cx| this.start(|m, count, turned, cx| m.start_online(m.subject(), count, turned, cx), cx)))),
+            Some(look.lead(("jigsaw", ID_ONLINE), t("Online photo")).on_click(cx.listener(|this, _, _, cx| {
+                this.choosing = Some(this.choice(this.frame.model.read(cx)));
+                this.set_aside(Some(Aside::Subjects), cx);
+            }))),
+            Some(look.chip(("jigsaw", ID_PICK), t("Choose a picture"), false).on_click(cx.listener(|this, _, _, cx| this.start(Jigsaw::pick, cx)))),
             Some(look.chip(("jigsaw", ID_WALLPAPER), t("My wallpaper"), false).on_click(cx.listener(|this, _, window, cx| {
                 // The one on this screen.
                 let monitor = crate::outputs::output_of(window, cx).or_else(|| crate::outputs::focused_monitor(cx));
@@ -1047,11 +1184,10 @@ impl JigsawView {
         let title = m.error.clone().unwrap_or_else(|| if m.missing { t("The puzzle's picture is gone") } else { t("New game") }.into());
         look.over(title)
             .child(look.line(t("Pieces")))
-            .child(look.chips(counts))
-            .child(look.chip(("jigsaw", ID_TURNED), t("Turned pieces"), turned).on_click(cx.listener(move |this, _, _, cx| {
+            .child(look.chips(counts.chain([look.chip(("jigsaw", ID_TURNED), t("Turned pieces"), turned).on_click(cx.listener(move |this, _, _, cx| {
                 this.choosing = Some((count, !turned));
                 cx.notify();
-            })))
+            }))])))
             .child(look.line(t("Picture")))
             .child(look.chips(pictures.into_iter().flatten()))
             .when(m.game.is_some() && !m.missing, |el| el.child(look.quiet(("jigsaw", ID_CANCEL), t("Keep playing")).on_click(cx.listener(|this, _, _, cx| this.choose(cx)))))

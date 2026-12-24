@@ -392,7 +392,7 @@ impl SlideView {
                 .inset_0(),
             )
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| this.press(e.position, cx)))
-            .children(over)
+            .children(over.map(|over| look.cover(over)))
             .into_any_element()
     }
 

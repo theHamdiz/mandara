@@ -721,13 +721,34 @@ pub const FIT_MAX_METADATA_BYTES: u64 = 8 * 1024 * 1024;
 /// the pixels (a PNG drops a colour profile past it) and refuses a side
 /// past [`FIT_MAX_SOURCE_SIDE`].
 fn bounded_reader(path: &Path, metadata: u64) -> Result<image::ImageReader<std::io::BufReader<std::fs::File>>, String> {
-    let mut reader = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(limited(image::ImageReader::open(path).and_then(|r| r.with_guessed_format()).map_err(|e| format!("{}: {e}", path.display()))?, metadata))
+}
+
+/// `reader` with the limits of [`bounded_reader`].
+fn limited<R: std::io::BufRead + std::io::Seek>(mut reader: image::ImageReader<R>, metadata: u64) -> image::ImageReader<R> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(FIT_MAX_SOURCE_SIDE);
     limits.max_image_height = Some(FIT_MAX_SOURCE_SIDE);
     limits.max_alloc = Some(metadata);
     reader.limits(limits);
-    Ok(reader)
+    reader
+}
+
+/// [`open_turned`] for a JPEG or PNG picture held in memory; any other
+/// format is refused.
+pub(crate) fn decode_turned(bytes: &[u8]) -> Result<(image::DynamicImage, image::metadata::Orientation), String> {
+    use image::ImageDecoder as _;
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    if !matches!(reader.format(), Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)) {
+        return Err("not a JPEG or PNG picture".into());
+    }
+    let mut decoder = limited(reader, FIT_MAX_METADATA_BYTES).into_decoder().map_err(|e| e.to_string())?;
+    let needed = decoder.total_bytes();
+    if needed > FIT_MAX_DECODE_BYTES {
+        return Err(format!("the picture needs {needed} bytes, more than {FIT_MAX_DECODE_BYTES}"));
+    }
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    Ok((image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?, orientation))
 }
 
 /// Decodes `path` within one budget: no side past [`FIT_MAX_SOURCE_SIDE`],

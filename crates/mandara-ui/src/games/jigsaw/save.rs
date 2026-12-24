@@ -5,6 +5,7 @@
 //! Versioned; a table that doesn't check out is ignored and the records
 //! kept.
 
+use mandara_services::commons::Credit;
 use serde::{Deserialize, Serialize};
 
 use super::board::{COUNTS, Game, Piece, Place, Stats};
@@ -36,6 +37,9 @@ pub struct GameFile {
     /// The private copy of its picture (none: the bundled one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy: Option<u64>,
+    /// Whose photo it is, if it was found online.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credit: Option<Credit>,
     /// The finished picture shows faintly on the table.
     pub ghost: bool,
     pub moves: u32,
@@ -55,6 +59,16 @@ pub struct GameFile {
 pub struct Saved {
     pub game: Game,
     pub copy: Option<u64>,
+    pub credit: Option<Credit>,
+    pub ghost: bool,
+    pub elapsed_ms: u64,
+}
+
+/// The puzzle a save is written from.
+pub struct Table<'a> {
+    pub game: &'a Game,
+    pub copy: Option<u64>,
+    pub credit: Option<&'a Credit>,
     pub ghost: bool,
     pub elapsed_ms: u64,
 }
@@ -74,17 +88,18 @@ impl GameFile {
             })
             .collect::<Option<_>>()?;
         (game.tray, game.loose) = (self.tray, self.loose);
-        game.valid().then_some(Saved { game, copy: self.copy, ghost: self.ghost, elapsed_ms: self.elapsed_ms })
+        game.valid().then_some(Saved { game, copy: self.copy, credit: self.credit, ghost: self.ghost, elapsed_ms: self.elapsed_ms })
     }
 }
 
-pub fn to_bytes(saved: Option<(&Game, Option<u64>, bool, u64)>, stats: &[Stats; RECORDS]) -> Vec<u8> {
-    let game = saved.map(|(g, copy, ghost, elapsed_ms)| GameFile {
+pub fn to_bytes(saved: Option<Table>, stats: &[Stats; RECORDS]) -> Vec<u8> {
+    let game = saved.map(|Table { game: g, copy, credit, ghost, elapsed_ms }| GameFile {
         grid: (g.cols, g.rows),
         count: g.count,
         seed: g.seed,
         turned: g.turned,
         copy,
+        credit: credit.cloned(),
         ghost,
         moves: g.moves,
         counted: g.counted,
@@ -123,16 +138,18 @@ mod tests {
         g.counted = true;
         let mut stats = [Stats::default(); RECORDS];
         stats[record(1, true)].record_win(77_000);
-        let (saved, back) = parse(&to_bytes(Some((&g, Some(u64::MAX - 1), false, 9_000)), &stats)).unwrap();
+        let credit = Credit { subject: mandara_services::commons::Subject::Birds, title: "A gull".into(), author: "Ann".into(), licence: "CC0".into(), page: "https://commons.wikimedia.org/wiki/File:A.jpg".into() };
+        let (saved, back) = parse(&to_bytes(Some(Table { game: &g, copy: Some(u64::MAX - 1), credit: Some(&credit), ghost: false, elapsed_ms: 9_000 }), &stats)).unwrap();
         let saved = saved.unwrap();
         assert_eq!((saved.game.pieces, saved.game.tray, saved.game.loose, saved.game.moves, saved.game.counted), (g.pieces, g.tray, g.loose, g.moves, true));
         assert_eq!((saved.copy, saved.ghost, saved.elapsed_ms, back), (Some(u64::MAX - 1), false, 9_000, stats));
+        assert_eq!(saved.credit, Some(credit), "whose photo it is outlasts a restart");
     }
 
     #[test]
     fn tables_play_cannot_reach_are_dropped_and_the_records_kept() {
         let stats = [Stats { best_ms: 3, ..Stats::default() }; RECORDS];
-        let good: File = serde_json::from_slice(&to_bytes(Some((&played(), None, false, 0)), &stats)).unwrap();
+        let good: File = serde_json::from_slice(&to_bytes(Some(Table { game: &played(), copy: None, credit: None, ghost: false, elapsed_ms: 0 }), &stats)).unwrap();
         let tampers: [fn(&mut GameFile); 10] = [
             |f| f.grid = (255, 255),
             |f| f.grid = (4, 7),

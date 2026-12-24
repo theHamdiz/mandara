@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, SharedString, Stateful,
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled, Subscription, Task, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_config::desktop_cards as dc;
@@ -178,23 +178,36 @@ impl Look<'_> {
         div().text_size(self.px(TEXT)).text_center().text_color(self.p.on_surface_variant.hsla()).font_features(tabular_nums()).child(crate::bidi::paragraph(text.into()))
     }
 
-    /// A card covering the board: a message or the choices for a new game.
-    /// It is opaque, so a view leaves out the board it covers.
+    /// What a [`Self::cover`] says under `title`: a message or the choices
+    /// for a new game.
     pub fn over(&self, title: impl Into<SharedString>) -> Div {
         div()
+            .w_full()
+            .flex_none()
+            .my_auto()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(self.px(GAP))
+            .child(div().text_size(self.px(OVERLAY_TITLE)).text_center().font_weight(FontWeight::SEMIBOLD).text_color(self.accent.hsla()).child(words(title)))
+    }
+
+    /// A card with `content` over the board. It is opaque, so a view leaves
+    /// out the board it covers; what a small one has no room for scrolls.
+    pub fn cover(&self, content: Div) -> Stateful<Div> {
+        div()
+            .id("game-cover")
             .absolute()
             .inset_0()
             // Clicks here don't reach the board.
-            .occlude()
+            .block_mouse_except_scroll()
+            .overflow_y_scroll()
             .rounded(self.px(BOARD_RADIUS))
             .bg(self.p.surface_container.hsla())
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(self.px(GAP))
             .p(self.px(PAD))
-            .child(div().text_size(self.px(OVERLAY_TITLE)).text_center().font_weight(FontWeight::SEMIBOLD).text_color(self.accent.hsla()).child(words(title)))
+            .child(content)
     }
 
     /// A message in place of the game (loading).

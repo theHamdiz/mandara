@@ -1,5 +1,5 @@
-//! Picture puzzle (opt-in): a jigsaw of any picture, your wallpaper or the
-//! one that ships with it, from a dozen pieces to three hundred. A bar
+//! Picture puzzle (opt-in): a jigsaw of an online photo, any picture of
+//! yours, your wallpaper or the one that ships with it, from a dozen pieces to three hundred. A bar
 //! panel, a sidebar card, a desktop widget and `mandara msg picture-puzzle`
 //! share one puzzle, kept across restarts ([`crate::games::jigsaw`]);
 //! settings in `[plugins.settings.picture-puzzle]`.
@@ -11,6 +11,7 @@ use gpui::{AppContext as _, px, size};
 use mandara_config::desktop_cards as dc;
 use mandara_config::desktop_widgets::Anchor;
 use mandara_i18n::tk;
+use mandara_services::commons::Subject;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
 use crate::games;
@@ -23,7 +24,7 @@ use crate::games::sudoku::view::Surface;
 pub use crate::games::jigsaw::model::ID;
 
 const GLYPH: &str = "jigsaw";
-const ACTIONS: [&str; 9] = ["status", "new", "open", "wallpaper", "built-in", "move", "turn", "tray", "undo"];
+const ACTIONS: [&str; 10] = ["status", "new", "online", "open", "wallpaper", "built-in", "move", "turn", "tray", "undo"];
 
 /// `2,3` or `2.5,1`: a place in cells of the picture, column first, `1,1`
 /// the first piece's own.
@@ -72,14 +73,26 @@ pub fn register(r: &mut PluginRegistry) {
                 if action == "status" {
                     return Ok(false);
                 }
-                let n = m.game.as_ref().ok_or_else(|| mandara_i18n::t("Loading…").to_string())?.len();
+                if !m.loaded {
+                    return Err(mandara_i18n::t("Loading…").into());
+                }
+                let n = m.game.as_ref().map_or(0, games::jigsaw::board::Game::len);
                 let count = |v: Option<&str>| v.map_or(Ok(m.settings.count), |v| v.trim().parse::<u32>().map(count_index).map_err(|_| "a number of pieces (12 to 300)".to_string()));
                 let piece = || value.and_then(|v| v.trim().parse::<usize>().ok()).filter(|p| (1..=n).contains(p)).map(|p| p - 1).ok_or_else(|| format!("a piece from 1 to {n}"));
                 let turned = m.settings.turned;
                 Ok(match action {
                     "new" => {
                         let count = count(value)?;
-                        m.again(count, turned, cx);
+                        m.next(count, turned, cx);
+                        true
+                    }
+                    "online" => {
+                        let subject = match value.map(str::trim).filter(|v| !v.is_empty()) {
+                            None => m.subject(),
+                            Some(v) => Subject::parse(v).ok_or_else(|| format!("a subject: {}", Subject::ALL.map(Subject::id).join(", ")))?,
+                        };
+                        let count = count(more)?;
+                        m.start_online(subject, count, turned, cx);
                         true
                     }
                     "open" => {
@@ -114,9 +127,10 @@ pub fn register(r: &mut PluginRegistry) {
             Ok(status)
         })
         .arg(ArgSpec::optional("action", ArgKind::Enum, tk("what to do (default: status)")).choices(&ACTIONS))
-        .arg(ArgSpec::optional("value", ArgKind::String, tk("a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray")))
+        .arg(ArgSpec::optional("value", ArgKind::String, tk("a number of pieces for new, wallpaper and built-in, a subject for online, a file for open, a piece for move, turn and tray")))
         .arg(ArgSpec::optional("more", ArgKind::String, tk("where to move the piece (column,row), or how many pieces to cut an opened picture into")))
         .example("picture-puzzle open ~/Pictures/beach.jpg 48")
+        .example("picture-puzzle online birds 96")
         .example("picture-puzzle wallpaper 96")
         .example("picture-puzzle move 5 2,1")
         .example("picture-puzzle status"),

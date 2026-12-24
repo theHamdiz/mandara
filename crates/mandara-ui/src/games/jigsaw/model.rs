@@ -6,12 +6,18 @@
 //! show draws it, once, and freed (memory and texture) shortly after the
 //! last view closes. One puzzle is made and one sheet cut at a time;
 //! results of work for an older puzzle are dropped.
+//!
+//! A puzzle of an online photo asks for it when the puzzle is started, and
+//! only then: a saved one has its own copy, and nothing is fetched ahead.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Context, Entity, EntityId, SharedString, Task};
 use image::RgbImage;
+use mandara_services::commons::{self, Credit, Failure, Photo, Subject};
 use smallvec::SmallVec;
 
 use super::super::Accent;
@@ -47,7 +53,15 @@ pub struct Settings {
     pub accent: Accent,
     /// The bar item shows how much is done.
     pub bar_progress: bool,
+    /// A new puzzle shows an online photo unless a picture is picked (else
+    /// the one that ships with the game).
+    pub online: bool,
+    /// What online photos show.
+    pub subject: Subject,
 }
+
+/// `picture`'s other value: online photos stay out.
+pub const PICTURE_BUILTIN: &str = "built-in";
 
 /// The index of the piece count closest to `n`.
 pub fn count_index(n: u32) -> u8 {
@@ -68,34 +82,84 @@ impl Settings {
             timer: flag("timer", true),
             accent: Accent::parse(&s.setting::<String>(ID, "accent", String::new())),
             bar_progress: flag("bar_progress", false),
+            online: s.setting::<String>(ID, "picture", String::new()).trim() != PICTURE_BUILTIN,
+            subject: Subject::parse(&s.setting::<String>(ID, "subject", String::new())).unwrap_or_default(),
         }
     }
+}
+
+/// The picture a new puzzle is to show.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Want {
+    /// One that is here, with whose it is.
+    Here(Source, Option<Credit>),
+    Online(Subject),
 }
 
 /// A new puzzle asked for.
 #[derive(Debug)]
 struct Request {
-    source: Source,
+    want: Want,
     count: u8,
     turned: bool,
 }
 
+/// Why a puzzle shows the built-in picture instead of the photo asked for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Instead {
+    OfflineMode,
+    NoPhoto,
+}
+
+impl Instead {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::OfflineMode => t("Offline mode is on, so here is the built-in picture"),
+            Self::NoPhoto => t("No online photo right now, so here is the built-in picture"),
+        }
+    }
+}
+
 impl Request {
     /// Makes the puzzle (blocking), and the copy `id` of a picture that has
-    /// none yet.
-    fn make(self, seed: u64, id: u64) -> Result<Made, String> {
-        let picture = picture::read(&self.source)?;
-        let grid = picture::grid_for(&picture, COUNTS[usize::from(self.count).min(COUNTS.len() - 1)]);
-        let (copy, wrote) = match self.source {
-            Source::Builtin => (None, None),
-            // The copy is the whole picture: another cut leaves it alone.
-            Source::Kept(id) => (Some(id), None),
-            Source::File(_) => {
-                picture::keep(&picture, &picture::kept_path(id))?;
-                (Some(id), Some(id))
+    /// none yet. `photo` is what came of looking for an online one; without
+    /// it the puzzle shows the built-in picture and says so.
+    fn make(self, seed: u64, id: u64, photo: Option<Result<Photo, Failure>>) -> Result<Made, String> {
+        let keep = |picture: &RgbImage| picture::keep(picture, &picture::kept_path(id));
+        let (picture, copy, wrote, credit, instead) = match self.want {
+            Want::Here(source, credit) => {
+                let picture = picture::read(&source)?;
+                let (copy, wrote) = match source {
+                    Source::Builtin => (None, None),
+                    // The copy is the whole picture: another cut leaves it
+                    // alone.
+                    Source::Kept(id) => (Some(id), None),
+                    Source::File(_) => {
+                        keep(&picture)?;
+                        (Some(id), Some(id))
+                    }
+                };
+                (picture, copy, wrote, credit, None)
+            }
+            Want::Online(_) => {
+                let photo = photo.unwrap_or(Err(Failure::Cancelled));
+                let instead = if matches!(photo, Err(Failure::Offline)) { Instead::OfflineMode } else { Instead::NoPhoto };
+                let kept = photo.map_err(|e| e.to_string()).and_then(|photo| {
+                    let picture = picture::read_photo(&photo.bytes)?;
+                    keep(&picture)?;
+                    Ok((picture, photo.credit))
+                });
+                match kept {
+                    Ok((picture, credit)) => (picture, Some(id), Some(id), Some(credit), None),
+                    Err(e) => {
+                        tracing::info!("picture puzzle: {e}");
+                        (picture::read(&Source::Builtin)?, None, None, None, Some(instead))
+                    }
+                }
             }
         };
-        Ok(Made { game: Game::new(self.count, grid, seed, self.turned), copy, wrote, picture })
+        let grid = picture::grid_for(&picture, COUNTS[usize::from(self.count).min(COUNTS.len() - 1)]);
+        Ok(Made { game: Game::new(self.count, grid, seed, self.turned), copy, wrote, credit, instead, picture })
     }
 }
 
@@ -105,8 +169,36 @@ struct Made {
     /// The private copy of its picture, and the one written for it.
     copy: Option<u64>,
     wrote: Option<u64>,
+    credit: Option<Credit>,
+    instead: Option<Instead>,
     /// The whole picture.
     picture: RgbImage,
+}
+
+/// A photo on its way: it can be called off at any moment.
+struct Fetch {
+    cancel: Arc<AtomicBool>,
+    /// Ends the wait at once; the request itself ends soon after.
+    done: async_channel::Sender<Result<Photo, Failure>>,
+}
+
+impl Fetch {
+    fn call_off(self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        let _ = self.done.try_send(Err(Failure::Cancelled));
+    }
+}
+
+/// How the first puzzle ever comes to the table.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum First {
+    /// It is there, on its way, or was called off.
+    Not,
+    /// Nobody opened the game: a widget or a pinned sidebar waits with the
+    /// choices, and asks nobody for a photo.
+    Waits,
+    Online,
+    Builtin,
 }
 
 /// Reads a save (blocking), and removes the copies it doesn't name: left
@@ -170,6 +262,10 @@ pub struct Jigsaw {
     pub game: Option<Game>,
     /// The private copy of its picture (`None`: the bundled one).
     copy: Option<u64>,
+    /// Whose photo it is, if it was found online.
+    pub credit: Option<Credit>,
+    /// The photo asked for wasn't to be had (until the first move).
+    pub instead: Option<Instead>,
     /// Copies of earlier pictures the save on disk may still name.
     leftovers: Vec<PathBuf>,
     pub ghost: bool,
@@ -183,6 +279,9 @@ pub struct Jigsaw {
     pub epoch: u64,
     /// New puzzles being made.
     jobs: Jobs<Request>,
+    fetch: Option<Fetch>,
+    /// A first puzzle was dealt, or called off.
+    begun: bool,
     /// The piece count and the turning last asked for.
     pub asked: (u8, bool),
     /// The file picker is open.
@@ -208,7 +307,7 @@ impl Persist for Jigsaw {
     }
 
     fn snapshot(&self) -> Vec<u8> {
-        save::to_bytes(self.game.as_ref().map(|g| (g, self.copy, self.ghost, self.clock.elapsed_ms(Instant::now()))), &self.stats)
+        save::to_bytes(self.game.as_ref().map(|game| save::Table { game, copy: self.copy, credit: self.credit.as_ref(), ghost: self.ghost, elapsed_ms: self.clock.elapsed_ms(Instant::now()) }), &self.stats)
     }
 
     fn file(&self) -> PathBuf {
@@ -249,6 +348,13 @@ impl Played for Jigsaw {
     fn under_way(&self) -> bool {
         self.game.as_ref().is_some_and(|g| g.moves > 0 && !g.won())
     }
+
+    fn panel(&mut self, open: bool, cx: &mut Context<Self>) {
+        if open {
+            self.ensure_loaded(cx);
+            self.begin(cx);
+        }
+    }
 }
 
 impl Jigsaw {
@@ -286,6 +392,8 @@ impl Jigsaw {
             loading: false,
             game: None,
             copy: None,
+            credit: None,
+            instead: None,
             leftovers: Vec::new(),
             ghost: settings.ghost,
             stats: [Stats::default(); RECORDS],
@@ -295,6 +403,8 @@ impl Jigsaw {
             settings,
             epoch: 0,
             jobs: Jobs::default(),
+            fetch: None,
+            begun: false,
             asked: (settings.count, settings.turned),
             picking: false,
             error: None,
@@ -314,19 +424,43 @@ impl Jigsaw {
             self.stats = stats;
             if let Some(saved) = saved {
                 self.clock = PlayClock::starting_at(saved.elapsed_ms);
-                (self.game, self.copy, self.ghost) = (Some(saved.game), saved.copy, saved.ghost);
+                (self.game, self.copy, self.credit, self.ghost) = (Some(saved.game), saved.copy, saved.credit, saved.ghost);
                 self.epoch += 1;
             }
         }
-        match &self.game {
-            Some(_) => self.cut(cx),
-            None => self.start(Source::Builtin, self.settings.count, self.settings.turned, cx),
-        }
+        self.cut(cx);
+        self.begin(cx);
         attention::sync(self);
         cx.notify();
     }
 
+    fn first(&self, opened: bool) -> First {
+        if !self.loaded || self.begun || self.game.is_some() || self.making() {
+            First::Not
+        } else if !self.settings.online {
+            First::Builtin
+        } else if opened {
+            First::Online
+        } else {
+            First::Waits
+        }
+    }
+
+    /// Deals the first puzzle once the game is opened.
+    fn begin(&mut self, cx: &mut Context<Self>) {
+        let open = Open::now(cx);
+        let opened = open.panel || crate::state::shell(cx).read(cx).sidebar_visible() && !crate::state::config(cx).read(cx).get().sidebar.pinned();
+        let (count, turned) = (self.settings.count, self.settings.turned);
+        match self.first(opened) {
+            First::Not | First::Waits => {}
+            First::Online => self.start_online(self.settings.subject, count, turned, cx),
+            First::Builtin => self.start(Source::Builtin, count, turned, cx),
+        }
+    }
+
     pub fn stop(&mut self, cx: &mut Context<Self>) {
+        self.call_off();
+        commons::forget();
         self.attention = Attention::default();
         if attention::sync(self) {
             save_io::changed(self, cx);
@@ -344,16 +478,46 @@ impl Jigsaw {
 
     /// The same picture again, with another cut.
     pub fn again(&mut self, count: u8, turned: bool, cx: &mut Context<Self>) {
-        let source = if self.missing { Source::Builtin } else { self.source() };
-        self.start(source, count, turned, cx);
+        let want = if self.missing { Want::Here(Source::Builtin, None) } else { Want::Here(self.source(), self.credit.clone()) };
+        self.ask(want, count, turned, cx);
+    }
+
+    /// The next puzzle when nobody says of what: a picture of your own
+    /// stays, else what the settings say.
+    pub fn next(&mut self, count: u8, turned: bool, cx: &mut Context<Self>) {
+        let own = self.copy.is_some() && self.credit.is_none() && !self.missing;
+        if own {
+            self.again(count, turned, cx);
+        } else if self.settings.online {
+            self.start_online(self.subject(), count, turned, cx);
+        } else {
+            self.start(Source::Builtin, count, turned, cx);
+        }
+    }
+
+    /// The subject of the photo on the table, else the one in the settings.
+    pub fn subject(&self) -> Subject {
+        self.credit.as_ref().map_or(self.settings.subject, |c| c.subject)
     }
 
     /// Makes a new puzzle of `source` in the background; the one on the
     /// table stays until it is ready, and if the picture can't be used.
     /// Asked again meanwhile, only the newest request follows.
     pub fn start(&mut self, source: Source, count: u8, turned: bool, cx: &mut Context<Self>) {
-        (self.error, self.asked) = (None, (count, turned));
-        if let Some(job) = self.jobs.ask(Request { source, count, turned }) {
+        self.ask(Want::Here(source, None), count, turned, cx);
+    }
+
+    /// [`Self::start`] with a photo from Wikimedia Commons, or the built-in
+    /// picture if there is none to be had.
+    pub fn start_online(&mut self, subject: Subject, count: u8, turned: bool, cx: &mut Context<Self>) {
+        self.ask(Want::Online(subject), count, turned, cx);
+    }
+
+    fn ask(&mut self, want: Want, count: u8, turned: bool, cx: &mut Context<Self>) {
+        (self.error, self.asked, self.begun) = (None, (count, turned), true);
+        // A photo still on its way is no longer wanted.
+        self.call_off();
+        if let Some(job) = self.jobs.ask(Request { want, count, turned }) {
             self.make(job, cx);
         }
         cx.notify();
@@ -361,16 +525,49 @@ impl Jigsaw {
 
     fn make(&mut self, job: Request, cx: &mut Context<Self>) {
         let (epoch, seed, id) = (self.epoch, super::super::rng::fresh_seed(), super::super::rng::fresh_seed());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let photo = match job.want {
+            Want::Here(..) => None,
+            Want::Online(subject) => {
+                let (done, photo) = async_channel::bounded(1);
+                let cancel = cancel.clone();
+                self.fetch = Some(Fetch { cancel: cancel.clone(), done: done.clone() });
+                cx.background_executor()
+                    .spawn(mandara_services::runtime::unblock(move || {
+                        let _ = done.try_send(commons::photo(subject, picture::KEEP_PX, seed, &cancel));
+                    }))
+                    .detach();
+                Some(photo)
+            }
+        };
         cx.spawn(async move |weak, cx| {
+            let photo = match photo {
+                Some(photo) => Some(photo.recv().await.unwrap_or(Err(Failure::Cancelled))),
+                None => None,
+            };
+            let called_off = move || cancel.load(Ordering::Relaxed);
+            if called_off() || matches!(photo, Some(Err(Failure::Cancelled))) {
+                let _ = weak.update(cx, |m, cx| m.called_off(cx));
+                return;
+            }
             let made = mandara_services::runtime::unblock(move || {
-                let made = job.make(seed, id);
+                let made = job.make(seed, id, photo);
                 // A photo's pixels are many times what the shell keeps.
                 mandara_services::memory::request_trim();
                 made
             })
             .await;
             let wrote = made.as_ref().ok().and_then(|m| m.wrote);
-            let taken = weak.update(cx, |m, cx| m.made(epoch, made, cx)).unwrap_or(false);
+            let taken = weak
+                .update(cx, |m, cx| {
+                    // Too late to stop the work, not to leave the table alone.
+                    if called_off() {
+                        m.called_off(cx);
+                        return false;
+                    }
+                    m.made(epoch, made, cx)
+                })
+                .unwrap_or(false);
             if let Some(id) = wrote.filter(|_| !taken) {
                 mandara_services::runtime::unblock(move || {
                     let _ = std::fs::remove_file(picture::kept_path(id));
@@ -381,9 +578,37 @@ impl Jigsaw {
         .detach();
     }
 
+    /// Calls off the photo on its way, if one is.
+    fn call_off(&mut self) {
+        if let Some(fetch) = self.fetch.take() {
+            fetch.call_off();
+        }
+    }
+
+    /// Stops looking for a photo; the puzzle on the table stays.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.jobs.forget_waiting();
+        self.call_off();
+        cx.notify();
+    }
+
+    /// A photo is on its way.
+    pub fn fetching(&self) -> bool {
+        self.fetch.is_some()
+    }
+
+    /// The photo was called off: what was asked for since comes next.
+    fn called_off(&mut self, cx: &mut Context<Self>) {
+        if let Some(next) = self.jobs.done() {
+            self.make(next, cx);
+        }
+        cx.notify();
+    }
+
     /// The puzzle asked for is there; whether it is the one on the table
     /// now. It isn't if another was asked for since, or the game was let go.
     fn made(&mut self, epoch: u64, made: Result<Made, String>, cx: &mut Context<Self>) -> bool {
+        self.fetch = None;
         if let Some(next) = self.jobs.done() {
             self.make(next, cx);
             return false;
@@ -416,7 +641,7 @@ impl Jigsaw {
         if let Some(old) = self.copy.filter(|old| made.copy != Some(*old)) {
             self.leftovers.push(picture::kept_path(old));
         }
-        (self.game, self.copy) = (Some(made.game), made.copy);
+        (self.game, self.copy, self.credit, self.instead) = (Some(made.game), made.copy, made.credit, made.instead);
         self.ghost = self.settings.ghost;
         self.fresh = (!self.needs.is_empty()).then_some(made.picture);
         (self.missing, self.error, self.new_best) = (false, None, false);
@@ -491,6 +716,7 @@ impl Jigsaw {
             Some(n) => n.cell = cell,
             None => self.needs.push(Need { view, cell, on }),
         }
+        self.begin(cx);
         self.cut(cx);
     }
 
@@ -594,7 +820,7 @@ impl Jigsaw {
     }
 
     fn play(&mut self, act: impl FnOnce(&mut Game) -> Option<Dropped>, cx: &mut Context<Self>) -> Option<Dropped> {
-        self.error = None;
+        (self.error, self.instead) = (None, None);
         let g = self.game.as_mut()?;
         let was_won = g.won();
         let done = act(g)?;
@@ -653,7 +879,13 @@ impl Jigsaw {
             "placed": g.placed(),
             "solved": g.won(),
             "turned": g.turned,
-            "picture": if self.copy.is_none() { "built-in" } else { "own copy" },
+            "picture": match (&self.credit, self.copy) {
+                (Some(_), _) => "online",
+                (None, Some(_)) => "own copy",
+                (None, None) => "built-in",
+            },
+            "credit": self.credit,
+            "note": self.instead.map(Instead::message),
             "picture_missing": self.missing,
             "making": self.making(),
             "error": self.error.as_deref(),
@@ -681,7 +913,7 @@ mod tests {
     }
 
     fn puzzle(count: u8, grid: (u8, u8), copy: Option<u64>) -> Made {
-        Made { game: Game::new(count, grid, 1, false), copy, wrote: copy, picture: picture() }
+        Made { game: Game::new(count, grid, 1, false), copy, wrote: copy, credit: None, instead: None, picture: picture() }
     }
 
     /// Views drop the piece they hold when the epoch changes; it changed
@@ -733,10 +965,94 @@ mod tests {
 
     #[test]
     fn only_a_picture_from_a_file_is_copied() {
-        let made = Request { source: Source::Builtin, count: 1, turned: false }.make(3, 4).unwrap();
+        let made = Request { want: Want::Here(Source::Builtin, None), count: 1, turned: false }.make(3, 4, None).unwrap();
         assert_eq!((made.copy, made.wrote, made.game.seed), (None, None, 3));
-        let gone = Request { source: Source::File("/nowhere/a.jpg".into()), count: 1, turned: false }.make(3, 4);
+        let gone = Request { want: Want::Here(Source::File("/nowhere/a.jpg".into()), None), count: 1, turned: false }.make(3, 4, None);
         assert!(gone.is_err() && !picture::kept_path(4).exists());
+    }
+
+    fn credit() -> Credit {
+        Credit { subject: Subject::Birds, title: "A gull".into(), author: "Ann".into(), licence: "CC0".into(), page: "https://commons.wikimedia.org/wiki/File:A.jpg".into() }
+    }
+
+    /// Whatever goes wrong with a photo, there is a puzzle, and a line that
+    /// says why it shows another picture.
+    #[test]
+    fn without_a_photo_the_built_in_picture_is_dealt_and_says_so() {
+        let photo = |bytes: &[u8]| Ok(Photo { bytes: bytes.into(), credit: credit() });
+        let huge = {
+            // A PNG whose header claims far more than any budget.
+            let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+            b.extend_from_slice(&[0, 1, 0, 0, 0, 1, 0, 0, 16, 6, 0, 0, 0]);
+            b.extend_from_slice(&[0; 8]);
+            b
+        };
+        for (got, instead) in [
+            (Err(Failure::Offline), Instead::OfflineMode),
+            (Err(Failure::Busy), Instead::NoPhoto),
+            (Err(Failure::Unreachable("no route".into())), Instead::NoPhoto),
+            (photo(b"\xFF\xD8\xFFbroken"), Instead::NoPhoto),
+            (photo(b"GIF89a"), Instead::NoPhoto),
+            (photo(&huge), Instead::NoPhoto),
+        ] {
+            let made = Request { want: Want::Online(Subject::Birds), count: 1, turned: true }.make(3, 5, Some(got)).unwrap();
+            assert_eq!((made.instead, made.copy, made.credit, made.game.turned), (Some(instead), None, None, true));
+        }
+        assert!(!picture::kept_path(5).exists());
+    }
+
+    #[test]
+    fn a_photo_keeps_its_credit_until_another_picture_takes_its_place() {
+        let mut m = jigsaw();
+        m.install(Made { credit: Some(credit()), ..puzzle(1, (6, 4), Some(7)) });
+        assert_eq!((m.credit.as_ref(), m.subject()), (Some(&credit()), Subject::Birds));
+        let (saved, _) = save::parse(&m.snapshot()).unwrap();
+        assert_eq!(saved.unwrap().credit, Some(credit()));
+        m.install(Made { instead: Some(Instead::NoPhoto), ..puzzle(1, (6, 4), None) });
+        assert_eq!((m.credit.clone(), m.instead, m.subject()), (None, Some(Instead::NoPhoto), Subject::Surprise));
+    }
+
+    /// Commons is asked for the first puzzle only once someone opens the
+    /// game: not at login, where a widget or a pinned sidebar loads it, not
+    /// for a saved puzzle, and not again after it was called off.
+    #[test]
+    fn a_photo_is_asked_for_only_when_an_opened_game_needs_one() {
+        let mut m = jigsaw();
+        assert_eq!(m.first(true), First::Not, "the save isn't read yet");
+        m.loaded = true;
+        assert_eq!((m.first(false), m.first(true)), (First::Waits, First::Online));
+        m.settings.online = false;
+        assert_eq!((m.first(false), m.first(true)), (First::Builtin, First::Builtin));
+        m.settings.online = true;
+        m.begun = true;
+        assert_eq!(m.first(true), First::Not, "it was called off");
+        let mut saved = jigsaw();
+        saved.loaded = true;
+        saved.install(puzzle(1, (6, 4), None));
+        assert_eq!(saved.first(true), First::Not);
+    }
+
+    #[test]
+    fn calling_off_ends_the_wait_and_the_request() {
+        let mut m = jigsaw();
+        let (done, photo) = async_channel::bounded(1);
+        let cancel = Arc::new(AtomicBool::new(false));
+        m.fetch = Some(Fetch { cancel: cancel.clone(), done: done.clone() });
+        assert!(m.fetching());
+        m.call_off();
+        assert!(cancel.load(Ordering::Relaxed) && !m.fetching());
+        assert!(matches!(photo.try_recv(), Ok(Err(Failure::Cancelled))));
+        // A photo that still arrives finds nobody waiting.
+        drop(photo);
+        assert!(done.try_send(Err(Failure::Busy)).is_err());
+    }
+
+    #[test]
+    fn online_photos_are_the_default_and_a_setting() {
+        let of = |text: &str| Settings::of(&toml::from_str(&format!("[plugins.settings.picture-puzzle]\n{text}")).unwrap());
+        assert_eq!((of("pieces = \"48\"").online, of("").subject), (true, Subject::Surprise));
+        assert!(!of("picture = \"built-in\"").online && of("picture = \"online\"").online);
+        assert_eq!((of("subject = \"space\"").subject, of("subject = \"people\"").subject), (Subject::Space, Subject::Surprise));
     }
 
     #[test]
