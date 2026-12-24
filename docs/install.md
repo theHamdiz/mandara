@@ -1111,8 +1111,9 @@ never edit that file, and Mandara never works around it: run
 mandara setup --compositor jay
 ```
 
-and it prints the lines that are still missing. The first starts Mandara. It
-is an entry for the `on-graphics-initialized` list,
+and it prints the lines that are still missing, in the way your config is
+already written, and says which of your lines they replace, if any. The first
+starts Mandara. It is an entry for the `on-graphics-initialized` list,
 
 ```toml
 { type = "exec", exec = "/path/to/mandara" },

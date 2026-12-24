@@ -9,11 +9,12 @@ About → What's new shows it too.
 ### New
 
 - **Jay is supported.** Mandara follows Jay's workspaces and windows and
-  switches between them. Jay asks you to allow this in its own config:
-  `mandara setup --compositor jay` prints the lines to add, also those that
-  turn off Jay's own bar and notifications, and the Config doctor checks your
-  Jay config in a hidden Jay without starting your programs. Tested with Jay
-  1.15 in test sessions, not yet on real hardware.
+  switches between them. Jay asks you to allow this in its own config: `mandara
+  setup --compositor jay` prints the lines to add, in the way your config is
+  already written, also those that turn off Jay's own bar and notifications,
+  and the Config doctor checks your Jay config in a hidden Jay without starting
+  your programs. Tested with Jay 1.15 in test sessions, not yet on real
+  hardware.
 - **Pinnacle is supported.** The bar shows your tags under the names your
   config gives them, however many there are. Show several at once, put a
   window on more than one, switch the keyboard layout, reload your config,
@@ -34,15 +35,25 @@ About → What's new shows it too.
   DriftWM, Jay and Pinnacle), Studio's Mandara shortcuts tab no longer claims
   to add them for you. It says where they go instead.
 - On those compositors the shortcuts sheet no longer lists Mandara's default
-  shortcuts, which did nothing there. It shows your own, with the ones that
-  run Mandara under its name.
+  shortcuts, which did nothing there. On Jay and Pinnacle it shows all of your
+  own, and on Aqueous, labwc, COSMIC and DriftWM those that run Mandara. KWin
+  keeps its shortcuts to itself, so the sheet says where to find them.
+- A shortcut that turns the screens on no longer reads “Turn the screens off”,
+  tabbed and stacked layouts are told apart, and a shell command that a
+  shortcut runs is always shown as you wrote it. This is for every
+  compositor, in the sheet and in Studio.
+- `mandara msg panel open` no longer says a panel is open for a plugin that
+  has none, such as quick settings. It names the command to run instead.
 - Asking for the open windows or displays from the terminal no longer holds up
   the shell when the compositor is slow to answer.
 - The Config doctor no longer says the same thing twice about a problem.
 - On Jay, the Config doctor in Studio says when Jay keeps Mandara from seeing
-  workspaces and windows, and how to allow it.
+  workspaces and windows, and how to allow it, also beside other problems.
+- The Config doctor puts the names of settings in your language's own
+  quotation marks.
 - The Config doctor stops at once when a compositor's checker ends, and ends
-  everything a stuck checker started.
+  everything a stuck checker started. However Mandara itself ends, with
+  Ctrl+C or in a crash, no checker keeps running.
 - The ring around a search box that has the focus goes round the whole box,
   magnifier included, and the glow of the chosen window in the switcher fades
   out instead of ending at a hard edge.
