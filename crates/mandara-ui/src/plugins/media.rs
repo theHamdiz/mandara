@@ -1081,13 +1081,9 @@ fn scrubber(
     };
     let column = div().flex().flex_col().gap(px(gap)).child(slider);
     if live {
+        // In the times' row, clear of the play button under its middle.
         return column
-            .child(
-                div()
-                    .flex()
-                    .justify_center()
-                    .child(live_label(text::LABEL, palette)),
-            )
+            .child(div().row().child(live_label(text::LABEL, palette)))
             .into_any_element();
     }
     let shown_pos = match (held, length) {
