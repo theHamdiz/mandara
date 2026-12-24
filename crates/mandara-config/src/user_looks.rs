@@ -100,7 +100,8 @@ const OWNED: &[&str] = &[
     "hot_corners.bottom_left.action",
     "hot_corners.bottom_right.action",
 ];
-/// Bookkeeping inside the owned sections, never part of a Look.
+/// Bookkeeping and choices of your own inside the owned sections, never
+/// part of a Look.
 const BOOKKEEPING: &[&str] = &[
     "bar.style_items",
     "bar.layout_items",
@@ -108,6 +109,10 @@ const BOOKKEEPING: &[&str] = &[
     "bar.preset_kept",
     "bar.monitors",
     "side_bars.monitors",
+    // Which sliders are visualizers is your choice, like the component
+    // designs you keep: no Look carries it.
+    "style.slider_visualizer",
+    "style.slider_visualizer_style",
 ];
 /// Item lists: your own items are taken out of them.
 const ZONES: &[&str] = &[
