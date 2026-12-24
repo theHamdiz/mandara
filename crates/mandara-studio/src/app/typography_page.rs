@@ -382,7 +382,7 @@ impl StudioView {
                         .font_weight(weight)
                         .text_size(px(SPECIMEN_LINE_PX * cfg.typography.scale.clamp(SCALE_MIN, SCALE_MAX)))
                         .text_color(p.on_surface_variant.hsla())
-                        .when(rtl, |el| el.text_end())
+                        .when(rtl, |el| el.text_right())
                         .when(!rtl, |el| el.text_start())
                         .child(SharedString::new_static(sample)),
                 )

@@ -330,3 +330,11 @@ fn lookups_and_untranslate_go_through_the_pack() {
         assert_eq!(untranslate("unknown"), "unknown")
     });
 }
+
+#[test]
+fn lists_are_joined_with_the_languages_own_comma() {
+    assert_eq!(["Height", "Opacity"].join(Lang::En.list_separator()), "Height, Opacity");
+    for lang in [Lang::Ar, Lang::Fa, Lang::Ur] {
+        assert_eq!(["المكتب", "Fontconfig"].join(lang.list_separator()), "المكتب\u{60C}\u{200F} Fontconfig");
+    }
+}

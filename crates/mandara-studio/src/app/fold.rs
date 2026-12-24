@@ -41,7 +41,8 @@ pub(super) fn preview_of<'a>(labels: impl IntoIterator<Item = &'a str>) -> Strin
     let labels: Vec<&str> = labels.into_iter().collect();
     let shown: Vec<String> = labels.iter().take(PREVIEW_LABELS).map(|l| mandara_i18n::tr(l)).collect();
     let rest = labels.len().saturating_sub(PREVIEW_LABELS);
-    if rest == 0 { shown.join(", ") } else { mandara_i18n::tf("{list} and {count} more", &[("list", &shown.join(", ")), ("count", &rest)]) }
+    let list = shown.join(mandara_i18n::language().list_separator());
+    if rest == 0 { list } else { mandara_i18n::tf("{list} and {count} more", &[("list", &list), ("count", &rest)]) }
 }
 
 impl StudioView {

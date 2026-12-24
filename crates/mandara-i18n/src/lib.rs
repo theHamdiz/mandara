@@ -174,6 +174,13 @@ impl Lang {
         matches!(self, Lang::Ar | Lang::Fa | Lang::Ur)
     }
 
+    /// What goes between the items of a list. The Arabic comma carries a
+    /// right-to-left mark: beside Latin names a bare one ends up on the
+    /// wrong side of the word it follows.
+    pub fn list_separator(self) -> &'static str {
+        if self.is_rtl() { "\u{60C}\u{200F} " } else { ", " }
+    }
+
     /// The POSIX locale used for dates (`ar_EG`, `ja_JP`, …).
     pub fn posix(self) -> &'static str {
         match self {
