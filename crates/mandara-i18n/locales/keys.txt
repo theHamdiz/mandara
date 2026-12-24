@@ -1567,6 +1567,7 @@ Clear done
 Clear finished
 Clear notes automatically
 Clear rule
+Clear sky
 Clear the current chat and start a new server session
 Clear the field without setting off a mine, from beginner to expert or a size of your own
 Clear them
@@ -11354,6 +11355,7 @@ your default
 {size} MB
 {size} in {secs} s · first byte {ms} ms
 {size} volume
+{size} · {count} moves
 {size}/s
 {sort} · {count} posts
 {source} is not available here
