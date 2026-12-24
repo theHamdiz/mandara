@@ -83,6 +83,30 @@ fn isolate(text: &str, rtl: bool) -> String {
     if rtl { format!("{LRI}{text}{PDI}") } else { text.to_string() }
 }
 
+/// `text`, a line of an interface that reads right to left, marked so that
+/// it does too although it opens with a Latin name. A command it opens
+/// with ("/note") stays in one piece. Lines without right-to-left letters
+/// need no mark.
+pub fn rtl_line(text: String) -> String {
+    if !has_rtl(&text) || text_is_rtl(&text) {
+        return text;
+    }
+    match text.split_once(' ') {
+        Some((command, rest)) if command.starts_with('/') && !has_rtl(command) => format!("{RLM}{} {rest}", isolate(command, true)),
+        _ => format!("{RLM}{text}"),
+    }
+}
+
+/// The mark that keeps `text`, typed so far, left to right although it has
+/// no letters that say so: a calculation reads that way in every language.
+pub fn typed_mark(text: &str) -> &'static str {
+    if rtl() && only_numbers(text) { "\u{200E}" } else { "" }
+}
+
+fn only_numbers(text: &str) -> bool {
+    text.contains(|c: char| c.is_ascii_digit()) && !text.contains(|c: char| c.is_alphabetic() || matches!(c, LRM | RLM))
+}
+
 /// Reading-direction aware layout for any GPUI element.
 pub trait Bidi: Styled + Sized {
     /// A flex row in reading order (reversed in right-to-left languages).
@@ -173,5 +197,32 @@ mod tests {
         assert!(text_is_rtl("«الاسم» (اختياري)"));
         assert!(text_is_rtl("\u{200F}Fira Code: وضع عدم الاتصال"));
         assert!(!text_is_rtl("\u{200E}خط.ttf"));
+    }
+
+    /// Lines beside an icon on the right start there, whatever they open
+    /// with.
+    #[test]
+    fn a_line_that_opens_with_a_latin_name_still_reads_from_the_right() {
+        for (line, marked) in [
+            ("Mocha بعد حلول الظلام", "\u{200F}Mocha بعد حلول الظلام"),
+            ("/yt — البحث في YouTube", "\u{200F}\u{2066}/yt\u{2069} — البحث في YouTube"),
+            ("السمة: Nord", "السمة: Nord"),
+            ("Browser", "Browser"),
+            ("/ملاحظة note", "/ملاحظة note"),
+        ] {
+            let shown = rtl_line(line.into());
+            assert_eq!(shown, marked);
+            assert!(!has_rtl(line) || text_is_rtl(&shown));
+        }
+    }
+
+    #[test]
+    fn a_calculation_is_told_from_words() {
+        for sum in ["=12*7.5", "(3+4)/2", "10:30"] {
+            assert!(only_numbers(sum), "{sum}");
+        }
+        for words in ["", "=", "#", "سمة 3", ":heart 2", "/todo 5"] {
+            assert!(!only_numbers(words), "{words}");
+        }
     }
 }

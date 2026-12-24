@@ -3174,7 +3174,8 @@ impl LauncherView {
         self.select_all = false;
         self.blink_from = Instant::now();
         if crate::bidi::rtl() {
-            let byte = self.query_layout.caret_index_at(at).unwrap_or_default();
+            let mark = crate::bidi::typed_mark(&self.query).len();
+            let byte = self.query_layout.caret_index_at(at).unwrap_or_default().saturating_sub(mark);
             self.caret = self.query[..crate::text_field::floor_boundary(&self.query, byte)].chars().count();
             return;
         }
@@ -3785,7 +3786,7 @@ impl LauncherView {
         }
         let key = reading_key(
             &k.key,
-            crate::bidi::rtl() && crate::bidi::text_is_rtl(&self.query),
+            crate::bidi::rtl() && crate::bidi::typed_mark(&self.query).is_empty() && crate::bidi::text_is_rtl(&self.query),
         );
         if matches!(key, "left" | "right" | "home" | "end") && self.select_all {
             self.select_all = false;
@@ -3910,7 +3911,7 @@ fn reading_key(key: &str, rtl: bool) -> &str {
 /// to end in an ellipsis on the correct side.
 fn result_line(text: String) -> gpui::AnyElement {
     if crate::bidi::rtl() {
-        crate::bidi::paragraph(text)
+        crate::bidi::paragraph(crate::bidi::rtl_line(text))
     } else {
         text.into_any_element()
     }
@@ -4038,7 +4039,7 @@ impl LauncherView {
             Item::Hit(h) => (h.label.clone(), h.detail.clone()),
             Item::Calc { expr, value } => (
                 format_number(*value),
-                tf("{expression} · Enter copies", &[("expression", expr)]),
+                tf("{expression} · Enter copies", &[("expression", &crate::bidi::ltr_isolate(expr))]),
             ),
         };
         let fg = crate::plugins::panel_fx::readable(palette.primary, palette)
@@ -4173,12 +4174,17 @@ impl LauncherView {
                     .rounded(px(crate::style::radius(3.0)))
                     .bg(palette.primary.with_alpha(0.28).hsla())
                     .text_color(palette.on_surface.hsla())
-                    .child(self.query.clone()),
+                    .child(if crate::bidi::rtl() {
+                        crate::bidi::paragraph(format!("{}{}", crate::bidi::typed_mark(&self.query), self.query))
+                    } else {
+                        self.query.clone().into_any_element()
+                    }),
             )
         } else if crate::bidi::rtl() {
             // One line, so Arabic letters stay joined around the caret,
             // which is drawn over it.
-            let (layout, at) = (self.query_layout.clone(), self.caret_byte());
+            let mark = crate::bidi::typed_mark(&self.query);
+            let (layout, at) = (self.query_layout.clone(), mark.len() + self.caret_byte());
             let (color, height) = (palette.primary.hsla(), px(size + CARET_GROW_PX));
             let radius = px(crate::style::radius(CARET_RADIUS_PX));
             field
@@ -4191,7 +4197,7 @@ impl LauncherView {
                         .flex_none()
                         .whitespace_nowrap()
                         .child(crate::bidi::editable_paragraph(
-                            self.query.clone(),
+                            format!("{mark}{}", self.query),
                             &self.query_layout,
                         ))
                         .child(
