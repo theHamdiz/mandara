@@ -809,7 +809,7 @@ mod tests {
     fn a_line_that_fits_is_never_broken() {
         // Each piece measured alone is a little wider than inside the line.
         let mut measure = |r: Range<usize>| r.len() as f32 + 0.4;
-        assert_eq!(break_rows("aaa bbb 5", Some(9.5), &mut measure), [0..9]);
+        assert_eq!(break_rows("aaa bbb 5", Some(9.5), &mut measure), std::slice::from_ref(&(0..9)));
         assert_eq!(break_rows("aaa bbb 5", Some(9.0), &mut measure), [0..7, 8..9]);
     }
 
