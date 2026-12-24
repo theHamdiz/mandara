@@ -993,6 +993,7 @@ Badge
 Badges 1–9; pressing a number runs that entry
 Bake irregular theme icons into freestanding squircles (disk-cached)
 Balanced
+Balinese
 Band
 Bands
 Bands are numbered 1 to {count}
@@ -1461,6 +1462,7 @@ Checks your compositor config with the compositor's own checker and offers fixes
 Checks your installation when you open this page, and repairs what it can safely
 Chemistry
 Cherish your children
+Cherokee
 Children side by side, gap apart
 Children stacked, gap apart
 Chinua Achebe
@@ -1576,6 +1578,7 @@ Click a window to pick it, again to capture · {enter}
 Click again to delete
 Click again to delete the file
 Click again to delete this VPN
+Click again to remove
 Click again to reset
 Click an entry of the loaded tray menu by id
 Click anywhere to capture the whole screen · Ctrl+C copy · {enter}
@@ -2244,7 +2247,6 @@ Dial
 Diameter
 Diary, 1944
 Diary, 1953
-Didn't work: {count}
 Different wallpaper on each display
 Digit boxes
 Digital
@@ -2777,6 +2779,7 @@ Failed
 Failed to load
 Failed units on the system and user managers
 Failed-unit alert
+Failed: {count}
 Fair
 Faith
 Fajr
@@ -2818,6 +2821,7 @@ Fetch the newest font lists
 Fetch the picture
 Fetched {repo}
 Fetches a linked picture or a site's icon only when you click it (HTTPS)
+Fetches font lists, previews and the fonts you pick from GitHub, jsDelivr, Google Fonts and sources you add
 Fetches forecasts from open-meteo.com
 Fetches synced lyrics from lrclib.net while the panel is open
 Fetching posts…
@@ -3151,6 +3155,7 @@ From
 From GitHub
 From a package or your folders
 From api.alquran.cloud: the Tanzil Project's text, copied exactly
+From files
 From its button or edge
 From nothing to a plugin in your bar. Run these in a terminal; the last step copies it straight into your development folder.
 From the centre
@@ -3871,6 +3876,7 @@ Installed cursor themes
 Installed folder
 Installed for everyone: Flatpak asks for your password
 Installed for you only: no password needed
+Installed from your files: 1 family
 Installed from your files: {count} families
 Installed on this system
 Installed recorders
@@ -3896,6 +3902,7 @@ Installing {percent}%
 Installing {percent}% · Cancel
 Installing: {done} of {count} done
 Installing…
+Installs fonts to ~/.local/share/fonts/mandara/library
 Installs more fonts for you, from open libraries or your own files
 Installs system-wide with {manager}
 Installs them to ~/.local/share/icons
@@ -4018,6 +4025,7 @@ Jannah quote
 Jannah verse
 Japanese
 Japanese proverb
+Javanese
 Jazz
 Job {id} has no file left to move to the Trash
 Johann Wolfgang von Goethe
@@ -4921,6 +4929,7 @@ Modifiers
 Mohamed Siddiq Al-Minshawi
 Mon
 Monday
+Mongolian
 Monitor
 Monitor brightness
 Monitor brightness over DDC/CI uses Linux's i2c-dev, which FreeBSD doesn't have
@@ -5666,6 +5675,7 @@ Numbers
 Numbers, dates and language
 Numerals
 Numerals strength
+N’Ko
 OFF AIR
 OK
 OP
@@ -8066,6 +8076,7 @@ Sun size
 Sunan Abu Dawud
 Sunan Ibn Majah
 Sunan an-Nasa'i
+Sundanese
 Sunday
 Sunk into the panel, with a soft shade along the top
 Sunrise
@@ -8148,6 +8159,7 @@ Synced lyrics, the current line lit
 Syncs your fonts to GTK, Qt and fontconfig when System font sync is on
 Syntax error
 Synthesized live — no audio files · listed as Mandara Soundscapes
+Syriac
 System
 System & shortcuts
 System access
@@ -8317,6 +8329,7 @@ Text with placeholders
 Text, an image or a file
 Texture
 Tgmix
+Thaana
 Thai
 That address is too long
 That didn't work — try again
@@ -8616,6 +8629,7 @@ The focused window
 The font index isn't the one Mandara expects
 The font list hasn't been fetched yet: run `mandara msg fonts sources refresh`
 The font list is more than a month old
+The font lists haven't been fetched yet
 The fonts Mandara installed, with their source, license and size
 The full article is on its website.
 The full coredumpctl report of a crash (with a stack trace when the core is stored)
@@ -8668,7 +8682,7 @@ The link stops working after this long
 The link stops working once your phone has downloaded the item
 The list is full — remove a widget to add another
 The list launcher: a drawer rising from the bottom edge, search next to the edge
-The lists and the font files come from GitHub and jsDelivr, previews from Google Fonts. These services see your internet address. Nothing is contacted until you turn this on or press Install.
+The lists and the font files come from GitHub and jsDelivr, previews from Google Fonts. These services see your internet address. Nothing is contacted until you turn this on, or press a button that needs it, such as Install or Add. A source you add is contacted at its own address.
 The live wallpaper request was cancelled.
 The local agent could not compile this command
 The location you add here is public and allows weather requests on this screen. Studio previews do not contact the weather service.
@@ -9147,6 +9161,7 @@ Thunderstorms around. Better stay in.
 Tibetan
 Ticks
 Tide: a wave rises from the bottom and washes the new image in
+Tifinagh
 Tile
 Tile dock
 Tile patterns
@@ -9603,6 +9618,7 @@ Updated the {title} to {version}
 Updated to {version} with a binary patch: {sizes}
 Updated to {version} with the full download: {sizes}
 Updated today
+Updated yesterday
 Updated {count} days ago
 Updated {count} packages
 Updates
