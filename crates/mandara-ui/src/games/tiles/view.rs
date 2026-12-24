@@ -16,6 +16,7 @@ use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::{t, tf};
 use mandara_theme::{Color, MandaraPalette};
 
+use super::super::attention::{self, Opening};
 use super::super::swipe::{SWIPE_PX, Swipe};
 use super::board::{Dir, Game, MAX_CELLS, WIN_EXPONENT};
 use super::model::Tiles;
@@ -108,7 +109,7 @@ pub struct TilesView {
     model: Entity<Tiles>,
     focus: FocusHandle,
     surface: Surface,
-    opened: bool,
+    opened: Opening,
     input: Option<(f32, f32)>,
     drawn: Vec<Drawn>,
     /// The model's epoch and move this view shows.
@@ -128,10 +129,15 @@ impl TilesView {
         subscriptions.push(crate::games::join_tiles(cx));
         subscriptions.push(cx.observe(&model, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()));
+        if matches!(surface, Surface::Panel(_)) {
+            subscriptions.push(cx.observe(&crate::state::shell(cx), |this: &mut Self, _, cx| {
+                this.opened.followed(attention::panel_open(crate::plugins::tiles::ID, cx));
+            }));
+        }
         if matches!(surface, Surface::Desktop { .. }) {
             subscriptions.push(cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()));
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: false, input: None, drawn: Vec::with_capacity(MAX_CELLS), seen: (u64::MAX, 0), clock: FrameClock::new(), swipe: Swipe::default(), measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, drawn: Vec::with_capacity(MAX_CELLS), seen: (u64::MAX, 0), clock: FrameClock::new(), swipe: Swipe::default(), measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
     fn geometry(&self, cx: &App) -> (f32, GameStyle) {
@@ -293,13 +299,8 @@ impl Render for TilesView {
         let (u, style) = self.geometry(cx);
         let (w, h) = size(u);
         if let Surface::Panel(p) = &self.surface {
-            if p.progress() > 0.0 {
-                if !self.opened {
-                    self.opened = true;
-                    self.focus.focus(window, cx);
-                }
-            } else {
-                self.opened = false;
+            if p.progress() > 0.0 && self.opened.drawn(attention::panel_open(crate::plugins::tiles::ID, cx)) {
+                self.focus.focus(window, cx);
             }
         } else if matches!(self.surface, Surface::Desktop { .. }) {
             crate::cards::now_playing::card_input(&mut self.input, w, h, window);

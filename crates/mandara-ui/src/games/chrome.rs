@@ -14,7 +14,7 @@ use mandara_config::desktop_cards as dc;
 use mandara_core::ToGpui;
 use mandara_theme::{Color, MandaraPalette};
 
-use super::attention::{self, Played};
+use super::attention::{self, Opening, Played};
 use super::sudoku::view::{GameStyle, Surface};
 use super::{Game, SIDEBAR_WIDTH_PX, measure_width};
 use crate::bidi::Bidi as _;
@@ -43,6 +43,7 @@ const CHIP_LIFT: f32 = 0.10;
 pub const TEXT: f32 = 12.5;
 const CHIP_H: f32 = 32.0;
 const CHIP_PAD_X: f32 = 14.0;
+const LEAD_LINE_PX: f32 = 1.5;
 const HOVER_OPACITY: f32 = 0.86;
 const OFF_OPACITY: f32 = 0.4;
 const TOOL_ON_ALPHA: f32 = 0.2;
@@ -156,6 +157,12 @@ impl Look<'_> {
             .child(words(text))
     }
 
+    /// The button that leads on, among chips where a filled one is the
+    /// choice made.
+    pub fn lead(&self, id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+        self.chip(id, text, false).bg(gpui::transparent_black()).border(px(LEAD_LINE_PX)).border_color(self.accent.hsla()).text_color(self.accent.hsla()).font_weight(FontWeight::SEMIBOLD)
+    }
+
     /// A wrapping, centred row of [`Self::chip`]s.
     pub fn chips(&self, chips: impl IntoIterator<Item = Stateful<Div>>) -> Div {
         div().row().flex_wrap().justify_center().gap(self.px(tokens::SM)).children(chips)
@@ -220,7 +227,7 @@ pub struct Frame<T: 'static> {
     pub model: Entity<T>,
     pub focus: FocusHandle,
     surface: Surface,
-    opened: bool,
+    opened: Opening,
     /// The input region last set on the desktop.
     input: Option<(f32, f32)>,
     /// Ends play on the desktop widget once the keyboard stays away.
@@ -240,8 +247,7 @@ impl<T: Played + Game> Frame<T> {
             // A closed panel isn't drawn again until it opens, so it can't
             // notice by itself.
             subscriptions.push(cx.observe(&crate::state::shell(cx), |this: &mut V, _, cx| {
-                if this.frame().opened && !attention::panel_open(T::ID, cx) {
-                    this.frame().opened = false;
+                if this.frame().opened.followed(attention::panel_open(T::ID, cx)) {
                     this.closed();
                 }
             }));
@@ -266,7 +272,7 @@ impl<T: Played + Game> Frame<T> {
                 }));
             }));
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: false, input: None, settle: None, measured: Rc::new(Cell::new(SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, settle: None, measured: Rc::new(Cell::new(SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
     pub fn is_panel(&self) -> bool {
@@ -299,8 +305,7 @@ impl<T: Played + Game> Frame<T> {
                     return false;
                 }
                 // Not again in the last frames of a closing panel.
-                if !self.opened && attention::panel_open(T::ID, cx) {
-                    self.opened = true;
+                if self.opened.drawn(attention::panel_open(T::ID, cx)) {
                     self.focus.focus(window, cx);
                 }
             }

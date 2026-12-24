@@ -18,6 +18,7 @@ use mandara_i18n::{t, tf, tk, tr};
 use mandara_plugins::PanelCx;
 use mandara_theme::{Color, MandaraPalette};
 
+use super::super::attention::{self, Opening};
 use super::super::clock::format_ms;
 use super::grid::{Difficulty, bit, col, row};
 use super::model::Sudoku;
@@ -114,7 +115,7 @@ pub struct SudokuView {
     model: Entity<Sudoku>,
     focus: FocusHandle,
     surface: Surface,
-    opened: bool,
+    opened: Opening,
     /// The card's input region was set for this size.
     input: Option<(f32, f32)>,
     /// The new-game chooser is open.
@@ -134,6 +135,13 @@ impl SudokuView {
         subscriptions.push(crate::games::join_sudoku(cx));
         subscriptions.push(cx.observe(&model, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()));
+        if matches!(surface, Surface::Panel(_)) {
+            subscriptions.push(cx.observe(&crate::state::shell(cx), |this: &mut Self, _, cx| {
+                if this.opened.followed(attention::panel_open(crate::plugins::sudoku::ID, cx)) {
+                    this.choosing = false;
+                }
+            }));
+        }
         if matches!(surface, Surface::Desktop { .. }) {
             subscriptions.push(cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()));
             // The clock runs while the widget has the keyboard.
@@ -156,7 +164,7 @@ impl SudokuView {
             });
             subscriptions.push(activation);
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: false, input: None, choosing: false, settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, choosing: false, settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
     fn desktop(&self) -> Option<&str> {
@@ -302,13 +310,8 @@ impl Render for SudokuView {
         let (w, h) = size(u);
         if let Surface::Panel(p) = &self.surface {
             // Take the keyboard as the panel opens.
-            if p.progress() > 0.0 {
-                if !self.opened {
-                    self.opened = true;
-                    self.focus.focus(window, cx);
-                }
-            } else {
-                self.opened = false;
+            if p.progress() > 0.0 && self.opened.drawn(attention::panel_open(crate::plugins::sudoku::ID, cx)) {
+                self.focus.focus(window, cx);
             }
         } else if self.desktop().is_some() {
             crate::cards::now_playing::card_input(&mut self.input, w, h, window);
@@ -424,7 +427,7 @@ impl SudokuView {
             let best = model.stats[g.difficulty.index()].best_ms;
             let lines = [
                 tf("Solved in {time}", &[("time", &format_ms(g.elapsed_ms.max(model.clock.elapsed_ms(now))))]),
-                if best > 0 { tf("Best {time}", &[("time", &format_ms(best))]) } else { String::new() },
+                if best > 0 { tf("Best: {time}", &[("time", &format_ms(best))]) } else { String::new() },
             ];
             Some(self.chooser(t("Solved!").to_string(), lines, accent, p, u, false, cx))
         } else if self.choosing {

@@ -96,6 +96,25 @@ pub fn panel_open(id: &str, cx: &App) -> bool {
     crate::state::shell(cx).read(cx).panel.as_deref() == Some(id) || crate::floating::live_ids(cx).iter().any(|p| p == id)
 }
 
+/// Whether a panel's view has taken the keyboard since the panel opened. A
+/// closed panel isn't drawn again until it opens, so its view can't notice
+/// by drawing that it closed: the shell's state tells it.
+#[derive(Debug, Default)]
+pub struct Opening(bool);
+
+impl Opening {
+    /// The view draws while its panel is or isn't `open` (a closing one
+    /// still draws its last frames): whether it has just opened.
+    pub fn drawn(&mut self, open: bool) -> bool {
+        open && !std::mem::replace(&mut self.0, true)
+    }
+
+    /// The shell's state changed: whether the panel has just closed.
+    pub fn followed(&mut self, open: bool) -> bool {
+        !open && std::mem::take(&mut self.0)
+    }
+}
+
 fn look_at_panel<T: Played>(m: &mut T, cx: &mut Context<T>) {
     let open = panel_open(T::ID, cx);
     if m.watch().0.panel_open != open {
@@ -123,6 +142,19 @@ pub fn left<T: Played>(this: &mut T, cx: &mut Context<T>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A panel takes the keyboard each time it opens, though it draws
+    /// nothing between closing and opening again.
+    #[test]
+    fn a_panel_opened_again_takes_the_keyboard_again() {
+        let mut o = Opening::default();
+        assert!(!o.followed(false), "it was never open");
+        assert!(o.drawn(true) && !o.drawn(true), "once per opening");
+        assert!(!o.followed(true), "something else in the shell changed");
+        assert!(o.followed(false) && !o.followed(false), "closed, noticed without a frame");
+        assert!(!o.drawn(false), "its last frames as it closes");
+        assert!(o.drawn(true), "open again");
+    }
 
     #[test]
     fn a_card_is_played_until_it_goes_idle_and_a_panel_while_it_is_open() {
