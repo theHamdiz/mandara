@@ -82,7 +82,7 @@ impl Kept {
         let at = kept.iter().position(|r| r.wrapped_for(inputs, width, line_height, align));
         let rows = match at {
             Some(i) => kept.remove(i),
-            None => Rc::new(layout_rows(inputs, width, line_height, align, window)),
+            None => Rc::new(layout_rows(inputs, width, line_height, align, window.text_system())),
         };
         kept.truncate(KEPT_LAYOUTS - 1);
         kept.insert(0, rows.clone());
@@ -336,7 +336,7 @@ struct GlyphSpan {
 fn wrapped(kept: Option<&Kept>, inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, align: TextAlign, window: &mut Window) -> Rc<Rows> {
     match kept {
         Some(kept) => kept.rows(inputs, width, line_height, align, window),
-        None => Rc::new(layout_rows(inputs, width, line_height, align, window)),
+        None => Rc::new(layout_rows(inputs, width, line_height, align, window.text_system())),
     }
 }
 
@@ -563,10 +563,9 @@ fn slice_runs(runs: &[TextRun], range: Range<usize>) -> SmallVec<[TextRun; 4]> {
 }
 
 /// Wraps and shapes `inputs` at `width` (`None`: unbounded).
-fn layout_rows(inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, align: TextAlign, window: &mut Window) -> Rows {
+fn layout_rows(inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, align: TextAlign, ts: &gpui::WindowTextSystem) -> Rows {
     let text = inputs.text.as_ref();
     let font_size = inputs.font_size;
-    let ts = window.text_system().clone();
     let mut measure = |r: Range<usize>| -> f32 {
         if r.is_empty() {
             return 0.0;
@@ -592,14 +591,14 @@ fn layout_rows(inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, 
         let overflows = limit.is_some_and(|l| measure(range.clone()) > l + REWRAP_EPSILON_PX);
         let ellipsis = inputs.ellipsize && i == last && (clipped_last || overflows);
         let (body, suffix) = if ellipsis {
-            let room = limit.map_or(f32::INFINITY, |l| l - measure_str(&ts, ELLIPSIS, &inputs.runs, range.end, font_size));
+            let room = limit.map_or(f32::INFINITY, |l| l - measure_str(ts, ELLIPSIS, &inputs.runs, range.end, font_size));
             (fit_prefix(text, range, room, &mut measure), ELLIPSIS)
         } else {
             (range, "")
         };
         starts.push((body.start, row_mark(&text[body.clone()], inputs.rtl).map_or(0, char::len_utf8)));
         ends.push(body.end);
-        let line = shape_row(&ts, inputs, body, suffix);
+        let line = shape_row(ts, inputs, body, suffix);
         widest = widest.max(line.width);
         lines.push(line);
     }
@@ -847,6 +846,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Muslim 1807a as the reader lays it out: the real shaper, font and
+    /// widths, not a count of characters.
+    #[test]
+    fn the_real_shaper_starts_no_row_with_a_closing_mark() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        let catalog = mandara_services::jannah::catalog::catalog();
+        let text = catalog.get(catalog.find("muslim-1807a").unwrap()).unwrap().arabic;
+        let mut shown = Vec::new();
+        for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
+            let _interface = mandara_i18n::scoped(Some(lang));
+            let mut all = Vec::new();
+            for size in [17.0, 21.0, 26.0] {
+                for width in (240..760).step_by(20) {
+                    let rows = layout_rows(&inputs(text, size), Some(px(width as f32)), px(size * 2.0), TextAlign::Left, &ts);
+                    assert!(rows.lines.len() > 10 && rows.size.width <= px(width as f32 + 1.0), "{size} {width}");
+                    for ((start, _), end) in rows.starts.iter().zip(&rows.ends) {
+                        let row: String = text[*start..*end].chars().filter(|c| !matches!(c, '\u{200E}' | '\u{200F}')).collect();
+                        assert!(!row.starts_with("\" .") && !row.starts_with(['.', '،', '؛', '؟']), "{lang:?} {size} px in {width}: {row}");
+                        all.push((*start, *end));
+                    }
+                }
+            }
+            shown.push(all);
+        }
+        assert_eq!(shown[0], shown[1], "the interface's language moves no break");
     }
 
     /// The bundled hadith, at every width of a panel or a narrow card.

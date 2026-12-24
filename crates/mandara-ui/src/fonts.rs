@@ -255,7 +255,7 @@ pub fn tabular_nums() -> FontFeatures {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gpui::{FontRun, FontWeight, PlatformTextSystem, px};
     use gpui_wgpu::CosmicTextSystem;
@@ -289,7 +289,7 @@ mod tests {
         CHAIN_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn system_with_chain() -> Option<(std::sync::MutexGuard<'static, ()>, CosmicTextSystem, Vec<String>)> {
+    pub(crate) fn system_with_chain() -> Option<(std::sync::MutexGuard<'static, ()>, CosmicTextSystem, Vec<String>)> {
         let lock = lock_chain();
         let system = CosmicTextSystem::new("IBM Plex Sans");
         let installed = system.all_font_names();
