@@ -135,6 +135,7 @@ const EST_BODY_GAP_H: f32 = 3.0;
 /// Characters per body line at the card width.
 const EST_CHARS_PER_LINE: f32 = 44.0;
 const EST_ACTIONS_H: f32 = 32.0;
+const EST_NOTE_H: f32 = 19.0;
 const EST_MIN_CARD_H: f32 = 62.0;
 /// Gap between cards in a group.
 const GROUP_GAP_PX: f32 = 6.0;
@@ -596,6 +597,9 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                 .when(show_body, |el| {
                     el.child(div().text_size(z(text::BODY_S)).line_height(z(body_line_px(&n.body))).text_color(palette.on_surface_variant.hsla()).line_clamp(style.body_lines).child(body_text(n, accent, style.markup)))
                 })
+                .when(!n.note.is_empty() && !style.hide_body, |el| {
+                    el.child(div().text_size(z(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(n.note.clone())))
+                })
                 .when_some(n.progress, |el, pct| {
                     let v = f32::from(pct) / PERCENT;
                     // The progress design picked under Themes → Components.
@@ -635,7 +639,8 @@ fn card_height(n: &Notification) -> f32 {
         EST_BODY_GAP_H + body_line_px(&n.body) * (n.body.chars().count() as f32 / EST_CHARS_PER_LINE).ceil().clamp(BODY_LINES.0, BODY_LINES.1)
     };
     let actions = if n.actions.iter().any(|(k, _)| k != "default") { EST_ACTIONS_H } else { 0.0 };
-    (EST_PAD_H + EST_TITLE_H + body + actions).max(EST_MIN_CARD_H)
+    let note = if n.note.is_empty() { 0.0 } else { EST_NOTE_H };
+    (EST_PAD_H + EST_TITLE_H + body + note + actions).max(EST_MIN_CARD_H)
 }
 
 fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraPalette) -> impl IntoElement {
@@ -1199,6 +1204,14 @@ mod tests {
         assert_eq!(body_line_px("New message"), BODY_LINE_PX);
         assert_eq!(body_line_px("رسالة جديدة"), BODY_LINE_PX);
         assert_eq!(body_line_px("بِسْمِ اللَّهِ"), BODY_MARKED_LINE_PX);
+    }
+
+    #[test]
+    fn a_note_has_its_own_room() {
+        let mut n = Notification { summary: "s".into(), body: "a long body ".repeat(20), ..Default::default() };
+        let without = card_height(&n);
+        n.note = "Chain of narrators not shown".into();
+        assert_eq!(card_height(&n), without + EST_NOTE_H);
     }
 
     #[test]

@@ -874,21 +874,25 @@ fn remind(shared: &Shared, cx: &mut App) {
     let Some(item) = id.and_then(|id| catalog().get(id)) else { return };
     let meaning = meaning_of(&shared.borrow(), item).filter(|_| wants_meaning(&s));
     let words = meaning.map_or_else(|| panel::words(item), |m| m.text);
-    let (body, cut) = meanings::in_notification(&words);
     // Written down before it goes out: a restart never repeats it.
     shared.borrow_mut().state.set_reminded(now.timestamp(), now.date_naive());
     save(shared, cx);
+    super::notifications::send(cx, reminder(item, &words));
+}
+
+/// The notification that shows `words` of `item`; it says when a hadith's
+/// narrators are left out, as the panel and the widgets do.
+fn reminder(item: &Item, words: &str) -> mandara_services::NotificationCommand {
+    let (body, cut) = meanings::in_notification(words);
     let open = if cut { t("Read it all") } else { t("Open in Jannah") };
-    super::notifications::send(
-        cx,
-        mandara_services::NotificationCommand::PostActions {
-            app: t("Jannah").into(),
-            icon: "arch".into(),
-            summary: catalog::reference(item, arabic_ui()),
-            body: body.into_owned(),
-            actions: vec![("default".into(), open.into()), (format!("{READ_ACTION}{}", item.key), open.into())],
-        },
-    );
+    mandara_services::NotificationCommand::PostActions {
+        app: t("Jannah").into(),
+        icon: "arch".into(),
+        summary: catalog::reference(item, arabic_ui()),
+        body: body.into_owned(),
+        note: if item.chain().is_some() { t(super::reading::CHAIN_NOTE).into() } else { String::new() },
+        actions: vec![("default".into(), open.into()), (format!("{READ_ACTION}{}", item.key), open.into())],
+    }
 }
 
 /// The action of a reminder's notification that opens it in the reader,
@@ -1505,6 +1509,22 @@ mod tests {
         late.plan = Some(Plan::Off);
         follow_plan(&mut late, &plan, now.timestamp());
         assert!(!plan.due(&late.state.sent(), &now));
+    }
+
+    #[test]
+    fn a_reminder_says_when_the_narrators_are_left_out() {
+        let mut seen = [false; 2];
+        for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
+            let _interface = mandara_i18n::scoped(Some(lang));
+            for item in catalog().verse_ids().chain(catalog().hadith_ids()).filter_map(|id| catalog().get(id)) {
+                let mandara_services::NotificationCommand::PostActions { note, body, .. } = reminder(item, &panel::words(item)) else { panic!("a reminder has actions") };
+                let aside = item.chain().is_some();
+                assert_eq!(!note.is_empty(), aside, "{}", item.key);
+                assert!(!body.contains(super::super::reading::CHAIN_NOTE), "never among the words");
+                seen[usize::from(aside)] = true;
+            }
+        }
+        assert_eq!(seen, [true, true]);
     }
 
     #[test]

@@ -232,7 +232,7 @@ pub fn init(cx: &mut App) {
 /// couldn't.
 async fn post(summary: String, body: String, offer: Option<&'static Companion>, cx: &mut AsyncApp) -> Option<u32> {
     let actions = offer.map(companions::install_action).into_iter().collect();
-    let command = NotificationCommand::PostActions { app: t("Mandara updates").into(), icon: "download".into(), summary, body, actions };
+    let command = NotificationCommand::PostActions { app: t("Mandara updates").into(), icon: "download".into(), summary, body, note: String::new(), actions };
     let reply = cx.update(|cx| hub(cx).read(cx).notification_service.clone())?.request(command);
     let id = posted_id(&reply.recv().await.ok()?.ok()?)?;
     if let Some(companion) = offer {
