@@ -805,13 +805,10 @@ fn words(line: &str, offset: usize) -> Vec<Word> {
     out
 }
 
-/// The end of the longest run of whole graphemes from `range.start` that
-/// fits `max` (at least one, so wrapping always advances; a letter never
-/// leaves its marks behind on the next row).
+/// Where a word from `range.start` on that is wider than `max` breaks
+/// ([`super::breaks`]).
 fn fit_chars(text: &str, range: Range<usize>, max: f32, measure: &mut impl FnMut(Range<usize>) -> f32) -> usize {
-    let ends: Vec<usize> = text[range.clone()].grapheme_indices(true).skip(1).map(|(i, _)| range.start + i).chain([range.end]).collect();
-    let n = ends.partition_point(|&end| measure(range.start..end) <= max);
-    ends[n.max(1) - 1]
+    range.start + super::breaks::row_end(&text[range.clone()], |end| measure(range.start..range.start + end) <= max)
 }
 
 #[cfg(test)]

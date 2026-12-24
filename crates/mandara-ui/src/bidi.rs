@@ -16,6 +16,7 @@
 
 use gpui::{DefiniteLength, Length, Styled};
 
+pub(crate) mod breaks;
 mod paragraph;
 pub use paragraph::{Kept, LinkHandler, Paragraph, ParagraphLayout, clamped_paragraph, editable_paragraph, linked_paragraph, linked_paragraph_with_layout, paragraph, reading_paragraph, styled_paragraph};
 

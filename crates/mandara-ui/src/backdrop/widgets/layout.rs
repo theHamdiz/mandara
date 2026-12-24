@@ -546,6 +546,52 @@ pub fn wrap(text: &str, st: &TextStyle, width: f32, max: usize, m: &mut dyn Meas
     lines
 }
 
+/// `text` broken into lines no wider than `width`, all of it: a word wider
+/// than a line goes on over the next ones, broken where that reads best
+/// ([`crate::bidi::breaks`]). Nothing is cut and nothing is added.
+pub fn wrap_whole(text: &str, st: &TextStyle, width: f32, m: &mut dyn Measure) -> Vec<String> {
+    use crate::bidi::breaks;
+    let mut lines: Vec<String> = Vec::new();
+    for para in text.lines() {
+        let mut cur = String::new();
+        for word in para.split_whitespace() {
+            let mut rest = word;
+            if !cur.is_empty() {
+                let next = format!("{cur} {word}");
+                if m.measure(&next, st).0 <= width {
+                    cur = next;
+                    continue;
+                }
+                // Chinese and Japanese fill the line they start on.
+                let from = cur.len() + 1;
+                if breaks::breaks_anywhere(word)
+                    && let Some(end) = breaks::good_end(word, |end| m.measure(&next[..from + end], st).0 <= width)
+                {
+                    cur = next[..from + end].to_string();
+                    rest = &word[end..];
+                }
+                lines.push(std::mem::take(&mut cur));
+            }
+            loop {
+                let end = breaks::row_end(rest, |end| m.measure(&rest[..end], st).0 <= width);
+                if end == rest.len() {
+                    break;
+                }
+                lines.push(rest[..end].to_string());
+                rest = &rest[end..];
+            }
+            cur.push_str(rest);
+        }
+        if !cur.is_empty() || para.trim().is_empty() {
+            lines.push(cur);
+        }
+    }
+    while lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines
+}
+
 const ELLIPSIS: char = '…';
 
 /// Trailing characters a cut line drops before its ellipsis.

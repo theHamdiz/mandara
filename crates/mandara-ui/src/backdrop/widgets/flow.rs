@@ -10,7 +10,7 @@
 use mandara_i18n::tk;
 
 use super::lingo::Lingo;
-use super::layout::{Composition, InkRole, Mark, MarkKind, Measure, TextStyle};
+use super::layout::{face, Composition, InkRole, Mark, MarkKind, Measure, TextStyle};
 
 /// Rows a wheel step moves.
 pub const STEP_ROWS: usize = 2;
@@ -23,6 +23,8 @@ const TRACK_ALPHA: f32 = 0.16;
 const THUMB_ALPHA: f32 = 0.7;
 /// The line under the card sits this much of its height lower.
 const CUE_GAP: f32 = 0.4;
+/// The end row sits this much of its height below the text.
+const END_GAP: f32 = 0.6;
 /// Rounding slack when rows are fitted into the window.
 const FIT_EPSILON: f32 = 0.5;
 
@@ -99,19 +101,32 @@ pub struct Room {
 }
 
 /// Puts `rows` (laid out from 0 to `bottom`) into `room`: whole into `marks`
-/// when they fit, otherwise as a [`Flow`]. Returns the bottom.
-pub fn place(rows: Vec<Mark>, bottom: f32, room: &Room, marks: &mut Vec<Mark>) -> (f32, Option<Flow>) {
+/// when they fit, otherwise as a [`Flow`] that closes with the row `end`
+/// lays out at the height it is given. Returns the bottom.
+pub fn place(mut rows: Vec<Mark>, bottom: f32, room: &Room, end: impl FnOnce(f32) -> Mark, marks: &mut Vec<Mark>) -> (f32, Option<Flow>) {
+    let fits = bottom <= room.max + FIT_EPSILON;
+    if !fits {
+        rows.push(end(bottom));
+    }
     let moved = rows.into_iter().map(|mut r| {
         r.shift(0.0, room.y);
         r
     });
-    if bottom <= room.max + FIT_EPSILON {
+    if fits {
         marks.extend(moved);
         return (room.y + bottom, None);
     }
     let gap = BAR_GAP * room.k;
     let bar_x = if room.rtl { -gap - BAR_W * room.k } else { room.width + gap };
     (room.y + room.max, Some(Flow { rows: moved.collect(), top: room.y, height: room.max, bar_x, k: room.k, fixed: None }))
+}
+
+/// The last row of a scrolling text: `label` ("End of the hadith") under
+/// the rows that end at `y`.
+pub fn end_row(label: &str, st: &TextStyle, width: f32, align: f32, y: f32, m: &mut dyn Measure) -> Mark {
+    let text = format!("— {label} —");
+    let (w, h) = m.measure(&text, st);
+    Mark::new(MarkKind::Text { text, style: st.clone(), x: (width - w) * align, y: y + h * END_GAP, w, h }, InkRole::Accent).dim(face::DIM)
 }
 
 /// The line under a scrolling text; returns the bottom.
@@ -136,7 +151,7 @@ impl Composition {
 
 #[cfg(test)]
 mod tests {
-    use super::super::layout::{face, style};
+    use super::super::layout::style;
     use super::*;
     use mandara_config::desktop_widgets::FontRole;
 
@@ -157,7 +172,7 @@ mod tests {
 
     fn flowing(n: usize, max: f32) -> Composition {
         let mut marks = Vec::new();
-        let (bottom, flow) = place(rows(n), n as f32 * ROW, &room(max), &mut marks);
+        let (bottom, flow) = place(rows(n - 1), (n - 1) as f32 * ROW, &room(max), |y| rows(n).pop().filter(|r| r.bounds().1 == y).unwrap(), &mut marks);
         assert_eq!(bottom, 5.0 + max);
         Composition { marks, flow, ..Composition::default() }
     }
@@ -165,7 +180,7 @@ mod tests {
     #[test]
     fn a_text_that_fits_is_whole_and_still() {
         let mut marks = Vec::new();
-        let (bottom, flow) = place(rows(4), 40.0, &room(40.0), &mut marks);
+        let (bottom, flow) = place(rows(4), 40.0, &room(40.0), |_| unreachable!("it fits"), &mut marks);
         assert_eq!((bottom, flow, marks.len()), (45.0, None, 4));
         let mut c = Composition { marks, ..Composition::default() };
         c.show(3);

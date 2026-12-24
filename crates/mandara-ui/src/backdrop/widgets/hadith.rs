@@ -19,7 +19,7 @@ use mandara_i18n::{fill, tk};
 use super::HadithInfo;
 use super::actions::Action;
 use super::flow;
-use super::jannah::{arabic_align, arabic_block, open_action, text_block, text_room, whole_block};
+use super::jannah::{arabic_align, arabic_block, lines_room, open_action, text_block, text_room, whole_block};
 use super::layout::{Composition, Hit, InkRole, Mark, MarkKind, Measure, caps, face, style, tracked};
 use super::lingo::Lingo;
 use super::productive::{AUTHOR_TRACKING, QUOTE_AUTHOR, QUOTE_GAP, QUOTE_MARK};
@@ -89,7 +89,7 @@ fn today(w: &HadithWidget, info: &HadithInfo, l: &Lingo, k: f32, align: f32, m: 
     if let Some(meaning) = card.meaning.as_deref().filter(|t| !t.trim().is_empty()) {
         bottom += px(QUOTE_GAP);
         let ms = style(w.look.font, size * MEANING_SCALE, face::REGULAR);
-        meaning_room = px(QUOTE_GAP) + MEANING_LINES as f32 * m.measure(meaning, &ms).1;
+        meaning_room = px(QUOTE_GAP) + lines_room(meaning, MEANING_LINES, &ms, m);
         if let Some(n) = &card.narrator {
             let ns = style(w.look.font, size * MEANING_SCALE * 0.8, face::SEMIBOLD);
             let top = bottom;
@@ -105,10 +105,11 @@ fn today(w: &HadithWidget, info: &HadithInfo, l: &Lingo, k: f32, align: f32, m: 
         }
     }
     let room = flow::Room { y, max: text_room(&card.words, &ast, m) + meaning_room, width, rtl: l.rtl, k };
-    let (mut y, long) = flow::place(rows, bottom, &room, &mut marks);
+    let st = tracked(style(w.look.font, size * QUOTE_AUTHOR, face::SEMIBOLD), AUTHOR_TRACKING);
+    let end = l.word(tk("End of the hadith"));
+    let (mut y, long) = flow::place(rows, bottom, &room, |y| flow::end_row(&end, &st, width, align, y, m), &mut marks);
     y += px(QUOTE_GAP);
     let a = format!("— {}", if l.arabic() { card.reference_ar.clone() } else { l.digits(card.reference.clone()) });
-    let st = tracked(style(w.look.font, size * QUOTE_AUTHOR, face::SEMIBOLD), AUTHOR_TRACKING);
     let (aw, ah) = m.measure(&a, &st);
     marks.push(Mark::new(MarkKind::Text { text: a, style: st.clone(), x: (width - aw) * align, y, w: aw, h: ah }, InkRole::Accent).dim(face::DIM));
     y += ah;
@@ -232,6 +233,7 @@ mod tests {
             let all = rows.join(" ");
             assert!(all.starts_with(words.trim()), "every word, unaltered");
             assert!(!all.contains('…'));
+            assert!(all.ends_with("— End of the hadith —"), "{all}");
             assert!(all.contains("long enough to wrap onto a second line."));
             assert!(long.marks.iter().any(|m| m.ink == InkRole::Rgb(0x2f_b5_7e)), "the grade in its colour");
         }

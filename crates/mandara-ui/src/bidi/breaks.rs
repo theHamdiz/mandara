@@ -1,0 +1,125 @@
+//! Where a word wider than its row may be broken. A letter always keeps its
+//! marks, and a place that reads well is preferred to one that only fits:
+//! Chinese and Japanese break between characters, but never before closing
+//! punctuation or a small kana nor after an opening bracket (kinsoku);
+//! Arabic breaks after a letter that doesn't join the next one; other
+//! scripts after a hyphen or a slash. Nothing is ever left out.
+
+use unicode_segmentation::UnicodeSegmentation as _;
+
+/// Never first on a row.
+const NOT_FIRST: &str = "、。，．・：；？！‼⁇⁈⁉)）」』】〕〉》〙〗〟’”｠»ー々ゝゞヽヾぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ〜～…‥％‐゠–,.!?:;]}%";
+/// Never last on a row.
+const NOT_LAST: &str = "（「『【〔〈《〘〖〝‘“｟«([{￥＄";
+/// Arabic, Persian and Urdu letters that don't join the one after them.
+const NOT_JOINED: &str = "اأإآٱدذرزژڑڈوؤةىءۃےۓ";
+/// Holds what is on either side together until there is no room for both.
+const WORD_JOINER: char = '\u{2060}';
+
+/// Written without spaces between words: Chinese characters, kana, their
+/// punctuation and full-width forms.
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32, 0x2E80..=0x31FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF)
+}
+
+/// Whether `word` can be broken nearly anywhere, so a row is filled with its
+/// start rather than left short.
+pub fn breaks_anywhere(word: &str) -> bool {
+    word.chars().any(is_cjk)
+}
+
+/// A combining mark or an invisible sign: it says nothing about its letter.
+fn is_mark(c: char) -> bool {
+    matches!(c as u32, 0x0300..=0x036F | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED | 0x200B..=0x200F | 0xFE00..=0xFE0F)
+}
+
+/// Whether `text` reads well broken at byte `at`.
+fn reads_well(text: &str, at: usize) -> bool {
+    let (Some(before), Some(after)) = (text[..at].chars().rev().find(|c| !is_mark(*c)), text[at..].chars().next()) else { return true };
+    if before == WORD_JOINER {
+        return true;
+    }
+    if after == WORD_JOINER || NOT_FIRST.contains(after) || NOT_LAST.contains(before) {
+        return false;
+    }
+    is_cjk(before) || is_cjk(after) || NOT_JOINED.contains(before) || matches!(before, '-' | '/' | '‐' | '–' | '—')
+}
+
+/// The byte ends of the graphemes of `text` that `fits` takes, in order.
+fn fitting(text: &str, mut fits: impl FnMut(usize) -> bool) -> Vec<usize> {
+    let mut ends: Vec<usize> = text.grapheme_indices(true).map(|(i, g)| i + g.len()).collect();
+    // Doubling first: a row holds a few dozen of what may be thousands.
+    let mut reach = 1;
+    while reach < ends.len() && fits(ends[reach - 1]) {
+        reach *= 2;
+    }
+    let (from, to) = (reach / 2, reach.min(ends.len()));
+    let n = from + ends[from..to].partition_point(|end| fits(*end));
+    ends.truncate(n);
+    ends
+}
+
+/// The furthest byte `text` can be broken at for its start to fit and the
+/// break to read well; `None` when there is no such place.
+pub fn good_end(text: &str, fits: impl FnMut(usize) -> bool) -> Option<usize> {
+    fitting(text, fits).into_iter().rev().find(|end| *end == text.len() || reads_well(text, *end))
+}
+
+/// Where a row that starts with `text`, too wide for it, ends: the furthest
+/// good place that leaves the row at least half full, else the furthest
+/// between two letters. At least one letter, so wrapping always gets on.
+pub fn row_end(text: &str, fits: impl FnMut(usize) -> bool) -> usize {
+    let ends = fitting(text, fits);
+    let good = ends[ends.len() / 2..].iter().rev().find(|end| **end == text.len() || reads_well(text, **end));
+    good.or(ends.last()).copied().unwrap_or_else(|| text.graphemes(true).next().map_or(text.len(), str::len))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(text: &str, width: usize) -> Vec<&str> {
+        let (mut rest, mut rows) = (text, Vec::new());
+        while !rest.is_empty() {
+            let (row, after) = rest.split_at(row_end(rest, |end| rest[..end].graphemes(true).count() <= width));
+            rows.push(row);
+            rest = after;
+        }
+        rows
+    }
+
+    #[test]
+    fn chinese_and_japanese_keep_their_punctuation() {
+        assert_eq!(rows("神様は、慈悲深い。", 3), ["神様", "は、慈", "悲深", "い。"]);
+        assert_eq!(rows("彼は「神」と言った", 3), ["彼は", "「神」", "と言っ", "た"]);
+        assert_eq!(rows("真主说：你们应当", 3), ["真主", "说：你", "们应当"]);
+        assert!(breaks_anywhere("神様") && !breaks_anywhere("mercy") && !breaks_anywhere("رَحْمَة"));
+    }
+
+    #[test]
+    fn arabic_breaks_where_letters_do_not_join() {
+        // The marks stay with their letter.
+        assert_eq!(rows("فَأَسْقَيْنَاكُمُوهُ", 7), ["فَأَسْقَيْنَا", "كُمُوهُ"]);
+        // No such place: between two letters, still with their marks.
+        assert_eq!(rows("بَيْتَهُمْ", 3), ["بَيْتَ", "هُمْ"]);
+        // The verse's number leaves its word before the word is broken.
+        assert_eq!(rows("كَلِمٌ\u{2060}﴿٢٨﴾", 6), ["كَلِمٌ\u{2060}", "﴿٢٨﴾"]);
+    }
+
+    #[test]
+    fn nothing_is_lost_however_narrow() {
+        for text in ["神様は、慈悲深い。「はい」", "فَسَيَكْفِيكَهُمُ", "Unbelievable-things/and", "👩‍👩‍👧‍👦a", "x"] {
+            for width in 0..12 {
+                assert_eq!(rows(text, width).concat(), text, "{width}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_text_is_measured_a_few_times_a_row() {
+        let text = "神".repeat(4000);
+        let mut looks = 0;
+        assert_eq!(row_end(&text, |end| { looks += 1; end <= 40 * "神".len() }), 40 * "神".len());
+        assert!(looks < 16, "{looks}");
+    }
+}

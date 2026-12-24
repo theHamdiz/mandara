@@ -23,7 +23,7 @@ use mandara_i18n::tk;
 use super::JannahInfo;
 use super::actions::Action;
 use super::flow;
-use super::layout::{Composition, Hit, InkRole, Mark, MarkKind, Measure, TextStyle, caps, face, style, tracked, wrap};
+use super::layout::{Composition, Hit, InkRole, Mark, MarkKind, Measure, TextStyle, caps, face, style, tracked, wrap, wrap_whole};
 use super::lingo::Lingo;
 use super::productive::{AUTHOR_TRACKING, QUOTE_AUTHOR, QUOTE_GAP, QUOTE_MARK};
 
@@ -114,7 +114,7 @@ fn arabic_text(info: &JannahInfo) -> String {
 /// Arabic lines placed in `width` (right to left, each aligned by `align`
 /// where 1 is the right edge), all of them, from `y`; returns the bottom.
 pub(crate) fn arabic_block(text: &str, st: &TextStyle, width: f32, align: f32, mut y: f32, marks: &mut Vec<Mark>, m: &mut dyn Measure) -> f32 {
-    for line in wrap(text, st, width, usize::MAX, m) {
+    for line in wrap_whole(text, st, width, m) {
         let (lw, lh) = m.measure(&line, st);
         let lead = lh * (ARABIC_LEADING - 1.0);
         marks.push(Mark::new(MarkKind::Text { text: line, style: st.clone(), x: (width - lw) * align, y: y + lead / 2.0, w: lw, h: lh }, InkRole::Fg));
@@ -125,8 +125,14 @@ pub(crate) fn arabic_block(text: &str, st: &TextStyle, width: f32, align: f32, m
 
 /// The height a card has for the Arabic `text` before it scrolls.
 pub(crate) fn text_room(text: &str, st: &TextStyle, m: &mut dyn Measure) -> f32 {
+    lines_room(text, ARABIC_LINES, st, m) * ARABIC_LEADING
+}
+
+/// The height of `lines` lines like `text`'s first word: all of `text`
+/// would measure every paragraph of it.
+pub(crate) fn lines_room(text: &str, lines: usize, st: &TextStyle, m: &mut dyn Measure) -> f32 {
     let word = text.split_whitespace().next().unwrap_or(text);
-    ARABIC_LINES as f32 * m.measure(word, st).1 * ARABIC_LEADING
+    lines as f32 * m.measure(word, st).1
 }
 
 /// Plain lines in `width`, aligned by `align`, at most `max`; returns the
@@ -141,8 +147,13 @@ pub(crate) fn text_block(text: &str, st: &TextStyle, width: f32, align: f32, max
 }
 
 /// [`text_block`] with every line of `text`, dimmed.
-pub(crate) fn whole_block(text: &str, st: &TextStyle, width: f32, align: f32, ink: InkRole, y: f32, marks: &mut Vec<Mark>, m: &mut dyn Measure) -> f32 {
-    text_block(text, st, width, align, usize::MAX, ink, face::DIM, y, marks, m)
+pub(crate) fn whole_block(text: &str, st: &TextStyle, width: f32, align: f32, ink: InkRole, mut y: f32, marks: &mut Vec<Mark>, m: &mut dyn Measure) -> f32 {
+    for line in wrap_whole(text, st, width, m) {
+        let (lw, lh) = m.measure(&line, st);
+        marks.push(Mark::new(MarkKind::Text { text: line, style: st.clone(), x: (width - lw) * align, y, w: lw, h: lh }, ink).dim(face::DIM));
+        y += lh;
+    }
+    y
 }
 
 /// What a click on a card of today's item does: open that item in its
@@ -163,7 +174,7 @@ pub(crate) fn arabic_align(align: f32) -> f32 {
 fn meaning(info: &JannahInfo, w: &JannahWidget, size: f32, width: f32, align: f32, l: &Lingo, y: f32, marks: &mut Vec<Mark>, m: &mut dyn Measure) -> (f32, f32) {
     let Some(text) = info.meaning.as_deref().filter(|t| !t.trim().is_empty()) else { return (y, 0.0) };
     let st = style(w.look.font, size, face::REGULAR);
-    let mut room = MEANING_LINES as f32 * m.measure(text, &st).1;
+    let mut room = lines_room(text, MEANING_LINES, &st, m);
     let mut y = whole_block(text, &st, width, align, InkRole::Fg, y, marks, m);
     if info.ai {
         let cs = style(w.look.font, size * AI_CAPTION, face::MEDIUM);
@@ -203,10 +214,11 @@ fn quote(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, align: f32, m: 
         let (end, room) = meaning(info, w, size * MEANING_SCALE, width, align, l, bottom + px(QUOTE_GAP), &mut rows, m);
         (bottom, max) = (end, max + px(QUOTE_GAP) + room);
     }
-    let (mut y, long) = flow::place(rows, bottom, &flow::Room { y, max, width, rtl: l.rtl, k }, &mut marks);
+    let end = l.word(if info.ayah_mark.is_some() { tk("End of the verse") } else { tk("End of the hadith") });
+    let st = tracked(style(w.look.font, size * QUOTE_AUTHOR, face::SEMIBOLD), AUTHOR_TRACKING);
+    let (mut y, long) = flow::place(rows, bottom, &flow::Room { y, max, width, rtl: l.rtl, k }, |y| flow::end_row(&end, &st, width, align, y, m), &mut marks);
     y += px(QUOTE_GAP);
     let a = format!("— {}", reference(info, l));
-    let st = tracked(style(w.look.font, size * QUOTE_AUTHOR, face::SEMIBOLD), AUTHOR_TRACKING);
     let (aw, ah) = m.measure(&a, &st);
     marks.push(Mark::new(MarkKind::Text { text: a, style: st.clone(), x: (width - aw) * align, y, w: aw, h: ah }, InkRole::Accent).dim(face::DIM));
     y += ah;
@@ -238,13 +250,14 @@ fn verse(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, m: &mut dyn Mea
         let (end, room) = meaning(info, w, size * MEANING_SCALE, inner_w, 0.5, l, bottom + gap, &mut rows, m);
         (bottom, max) = (end, max + gap + room);
     }
-    let (mut y, mut long) = flow::place(rows, bottom, &flow::Room { y: 0.0, max, width: inner_w, rtl: l.rtl, k }, &mut content);
+    let end = l.word(if info.ayah_mark.is_some() { tk("End of the verse") } else { tk("End of the hadith") });
+    let rs = tracked(style(w.look.font, size * QUOTE_AUTHOR, face::SEMIBOLD), LABEL_TRACKING);
+    let (mut y, mut long) = flow::place(rows, bottom, &flow::Room { y: 0.0, max, width: inner_w, rtl: l.rtl, k }, |y| flow::end_row(&end, &rs, inner_w, 0.5, y, m), &mut content);
     y += px(BLOCK_GAP);
     if info.meaning.is_none() {
         content.push(divider(y));
         y += px(DIVIDER_R) + px(BLOCK_GAP);
     }
-    let rs = tracked(style(w.look.font, size * QUOTE_AUTHOR, face::SEMIBOLD), LABEL_TRACKING);
     let r = caps(&reference(info, l));
     let (rw, rh) = m.measure(&r, &rs);
     content.push(Mark::new(MarkKind::Text { text: r, style: rs.clone(), x: (inner_w - rw) / 2.0, y, w: rw, h: rh }, InkRole::Accent));
@@ -445,5 +458,76 @@ mod tests {
         let c = step(&JannahWidget::default(), &done, &lingo(true), 1.0, &mut Fixed);
         assert!(c.marks.iter().any(|m| matches!(m.kind, MarkKind::Disc { .. }) && m.ink == InkRole::Accent));
         assert!(c.marks.iter().any(|m| matches!(m.kind, MarkKind::Polyline { .. }) && m.ink == InkRole::OnAccent));
+    }
+
+    /// Lines counted the way the real measure counts them.
+    struct Lines;
+
+    impl Measure for Lines {
+        fn measure(&mut self, text: &str, s: &TextStyle) -> (f32, f32) {
+            let widest = text.lines().map(|l| Fixed.measure(l, s).0).fold(0.0, f32::max);
+            (widest, s.size * 1.2 * text.lines().count().max(1) as f32)
+        }
+    }
+
+    const JAPANESE: &str = "彼らには、川が下を流れる楽園があるという吉報を伝えなさい。そこで果実を与えられるたびに、彼らは「これは以前に私たちが与えられたものだ」と言う。\n\n彼らにはそこに清らかな伴侶があり、永遠に住むのである。";
+    const CHINESE: &str = "你当向信道而行善的人报喜；他们将享有许多下临诸河的乐园，每当他们得以园里的一种水果为给养的时候，他们都说：“这是我们以前所受赐的。”";
+
+    /// The text of a card's rows, without its spaces.
+    fn letters(rows: &[Mark]) -> String {
+        rows.iter().filter_map(|r| if let MarkKind::Text { text, .. } = &r.kind { Some(text.as_str()) } else { None }).flat_map(|t| t.chars().filter(|c| !c.is_whitespace())).collect()
+    }
+
+    /// Every bundled verse and hadith, and meanings without spaces, on the
+    /// narrowest card in the largest text: every letter is there.
+    #[test]
+    fn no_letter_is_lost_on_the_narrowest_card() {
+        let catalog = mandara_services::jannah::catalog::catalog();
+        let width = ranges::WIDTH_PX.0 - 2.0 * SIDE_PAD;
+        let st = style(FontRole::Scripture, ranges::TEXT_PX.1 * ARABIC_SCALE, face::REGULAR);
+        let texts = catalog.items.iter().map(|i| i.arabic.to_string()).chain([JAPANESE.to_string(), CHINESE.to_string()]);
+        for text in texts {
+            let mut rows = Vec::new();
+            arabic_block(&text, &st, width, RIGHT, 0.0, &mut rows, &mut Fixed);
+            whole_block(&text, &st, width, 0.0, InkRole::Fg, 0.0, &mut rows, &mut Fixed);
+            let all: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            assert!(letters(&rows) == format!("{all}{all}"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_meaning_without_spaces_fills_its_lines() {
+        let st = style(FontRole::Ui, 20.0, face::REGULAR);
+        let lines = super::super::layout::wrap_whole("アッラーは「慈悲 深い」方である。", &st, 5.0 * 12.0, &mut Fixed);
+        assert_eq!(lines, ["アッラー", "は「慈悲", "深い」方", "である。"]);
+    }
+
+    #[test]
+    fn a_meaning_of_many_paragraphs_does_not_make_the_card_taller() {
+        let room = |text: &str| {
+            let info = JannahInfo { meaning: Some(text.into()), ai: false, ..info() };
+            meaning(&info, &JannahWidget::default(), 18.0, 400.0, 0.0, &lingo(false), 0.0, &mut Vec::new(), &mut Lines).1
+        };
+        let one = room("a paragraph");
+        assert_eq!(room(&"a paragraph\n\n".repeat(20)), one);
+        assert_eq!(room(JAPANESE), one);
+    }
+
+    #[test]
+    fn a_text_that_scrolls_says_where_it_ends() {
+        let long = JannahInfo { arabic: "كَلِمَاتٌ عَرَبِيَّةٌ طَوِيلَةٌ ".repeat(60), ..info() };
+        for layout in [JannahLayout::Verse, JannahLayout::Quote] {
+            let w = JannahWidget { layout, ..Default::default() };
+            let shown = |info: &JannahInfo, first| {
+                let mut c = jannah(&w, info, &lingo(false), 1.0, 0.0, &mut Fixed);
+                c.show(first);
+                letters(&c.marks)
+            };
+            assert!(!shown(&long, 0).contains("Endoftheverse"));
+            assert!(shown(&long, usize::MAX).contains("Endoftheverse"));
+            assert!(shown(&JannahInfo { ayah_mark: None, ..long.clone() }, usize::MAX).contains("Endofthehadith"));
+            // One that is in sight whole needs no mark.
+            assert!(!shown(&JannahInfo { arabic: "كَلِمَاتٌ".into(), ..info() }, usize::MAX).contains("End"));
+        }
     }
 }
