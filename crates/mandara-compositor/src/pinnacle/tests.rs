@@ -289,6 +289,30 @@ fn a_connection_without_room_for_a_request_is_given_up() {
     assert!(driver.shared.live().failures > 0);
 }
 
+/// Pinnacle hangs: only the call that made the first connection waits for
+/// it. While the driver tries again, every other answer comes at once.
+#[test]
+fn nobody_waits_for_a_pinnacle_that_hangs() {
+    let fake = Fake::with(fixture(), 1000, Duration::ZERO, "TagService");
+    let driver = PinnacleDriver::new(fake.socket());
+    assert!(driver.get_navigation_state().is_err());
+    let asked = fake.shared.asked.load(Ordering::Relaxed);
+    let mut slowest = Duration::ZERO;
+    // The next connection is made and hangs in its turn.
+    assert!(until(|| {
+        let start = std::time::Instant::now();
+        assert!(driver.get_navigation_state().is_err());
+        slowest = slowest.max(start.elapsed());
+        fake.shared.asked.load(Ordering::Relaxed) > asked
+    }));
+    for _ in 0..5 {
+        let start = std::time::Instant::now();
+        assert!(driver.get_monitors().is_err());
+        slowest = slowest.max(start.elapsed());
+    }
+    assert!(slowest < FIRST_STATE / 4, "{slowest:?}");
+}
+
 /// Pinnacle sends no signal when a tag moves to another output, so every
 /// refresh reads which output has which tags.
 #[test]

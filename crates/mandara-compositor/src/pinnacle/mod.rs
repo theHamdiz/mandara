@@ -94,7 +94,8 @@ enum Signal {
 struct Live {
     state: State,
     ready: bool,
-    /// A connection is being made and its first state read.
+    /// The thread's first connection is being made and its state read. Not
+    /// set again when it connects anew: nobody waits for a lost Pinnacle.
     connecting: bool,
     failures: u32,
 }
@@ -199,7 +200,6 @@ fn run(shared: &Shared, mut jobs: Receiver<Job>) {
         let mut delay = FIRST_DELAY;
         loop {
             let started = Instant::now();
-            shared.live().connecting = true;
             match serve(shared, &mut jobs).await {
                 Ok(()) => return,
                 Err(err) => tracing::debug!("pinnacle: {err:#}"),
