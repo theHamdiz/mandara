@@ -127,7 +127,9 @@ fn search_filters_and_sorting() {
 fn previews_spell_the_name_or_a_sample_the_font_can_draw() {
     let library = sample_library();
     let at = |name: &str| library.find(name).unwrap();
-    assert_eq!(library.sample(at("Amiri"), None), Some("Amiri"));
+    // It has Latin letters too, but Arabic is what it was drawn for.
+    assert_eq!(library.sample(at("Amiri"), None), Some("لما كان الاعتراف"));
+    assert_eq!(library.sample(at("Amiri"), Some(*b"Latn")), Some("Amiri"));
     assert_eq!(library.sample(at("Amiri"), Some(*b"Arab")), Some("لما كان الاعتراف"));
     assert_eq!(library.sample(at("Noto Kufi"), None), Some("لما كان الاعتراف"));
     assert_eq!(library.sample(at("Open Sans"), Some(*b"Arab")), Some("Open Sans"));
@@ -325,7 +327,7 @@ fn importing_sorts_fonts_into_families_and_refuses_the_rest() {
     let report = import(&store, &[italic], &RUNNING).unwrap();
     assert_eq!(report.installed[0].fonts().count(), 3);
     assert_eq!(store.installed().len(), 2);
-    assert_eq!(store.find(FROM_FILES, "My Font").unwrap().source_name, "Your files");
+    assert_eq!(store.find(FROM_FILES, "My Font").unwrap().source_name, "Your own files");
 }
 
 #[test]
@@ -337,6 +339,9 @@ fn an_archive_bomb_is_stopped_by_what_it_unpacks_to() {
     write_zip(&archive, &[("huge.ttf", &huge, None)]);
     assert!(std::fs::metadata(&archive).unwrap().len() < 1 << 20);
     assert!(import(&store, &[archive], &RUNNING).unwrap_err().contains("too large"));
+    // The one file asked for isn't named twice.
+    let missing = import(&store, &[dir.path().join("gone.ttf")], &RUNNING).unwrap_err();
+    assert!(!missing.is_empty() && !missing.contains("gone.ttf"), "{missing}");
     assert!(store.installed().is_empty());
     assert_eq!(std::fs::read_dir(store.root().join(".staging")).unwrap().count(), 0);
 }

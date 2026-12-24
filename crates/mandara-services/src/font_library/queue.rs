@@ -330,6 +330,7 @@ impl Shared {
         let changed = std::mem::take(&mut inner.changed);
         drop(inner);
         self.library.lock().take();
+        self.env.store.sweep();
         if changed {
             self.env.store.refresh_fontconfig();
         }

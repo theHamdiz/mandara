@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use mandara_i18n::{t, tf};
+use mandara_i18n::t;
 use serde::Deserialize;
 
 use super::catalog::{Catalog, Detail, SourceMeta};
@@ -212,7 +212,7 @@ impl Sources<'_> {
         let url = net.hosts.latest.replace("{repo}", INDEX_REPO);
         let answer = net.bytes(&url, Some("application/vnd.github.sha"), MAX_LIST, stop)?;
         let commit = String::from_utf8(answer).unwrap_or_default().trim().to_owned();
-        (commit.len() == COMMIT_DIGITS && commit.bytes().all(|b| b.is_ascii_hexdigit())).then_some(commit).ok_or_else(|| t("The font index gave no revision").into())
+        (commit.len() == COMMIT_DIGITS && commit.bytes().all(|b| b.is_ascii_hexdigit())).then_some(commit).ok_or_else(|| t("The font index isn't the one Mandara expects").into())
     }
 
     /// Fetches the default catalogue: the revision Mandara ships with, or
@@ -232,7 +232,7 @@ impl Sources<'_> {
         }
         let list: List = serde_json::from_slice(&list?).map_err(|e| e.to_string())?;
         BUILT_IN.iter().try_fold(0, |sum, b| {
-            let listed = list.indexes.iter().find(|i| i.source == b.id).ok_or_else(|| tf("The font index no longer lists {source}", &[("source", &b.name)]))?;
+            let listed = list.indexes.iter().find(|i| i.source == b.id).ok_or_else(|| t("The font index isn't the one Mandara expects").to_string())?;
             if !index::valid_path(&listed.gz_path) || !index::valid_hash(&listed.gz_sha256) || !(1..=MAX_DOWNLOAD).contains(&listed.gz_size) {
                 return Err(t("The font index isn't the one Mandara expects").into());
             }

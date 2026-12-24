@@ -170,7 +170,7 @@ impl Import<'_> {
                 continue;
             }
             fonts += 1;
-            let result = if plain { self.font(entry, &name) } else { Err(t("It is a link, not a file").into()) };
+            let result = if plain { self.font(entry, &name) } else { Err(t("It isn't a file").into()) };
             if let Err(reason) = result {
                 self.over()?;
                 self.report.skipped.push((name, reason));
@@ -217,7 +217,7 @@ pub fn import(store: &Store, paths: &[PathBuf], stop: &AtomicBool) -> Result<Rep
     }
     work.over()?;
     for (family, fonts) in std::mem::take(&mut work.families) {
-        let mut staged = store.stage(Installed { family: family.clone(), source: FROM_FILES.into(), source_name: t("Your files").into(), ..Installed::default() })?;
+        let mut staged = store.stage(Installed { family: family.clone(), source: FROM_FILES.into(), source_name: t("Your own files").into(), ..Installed::default() })?;
         for font in fonts {
             let (to, name) = staged.slot(&font.name);
             std::fs::rename(&font.path, &to).map_err(|e| e.to_string())?;
@@ -240,7 +240,9 @@ pub fn import(store: &Store, paths: &[PathBuf], stop: &AtomicBool) -> Result<Rep
     if work.report.installed.is_empty()
         && let Some((name, reason)) = work.report.skipped.first()
     {
-        return Err(tf("{name}: {reason}", &[("name", name), ("reason", reason)]));
+        // The caller names the file it asked for itself.
+        let asked = matches!(paths, [only] if only.file_name().is_some_and(|f| f.to_string_lossy() == *name));
+        return Err(if asked { reason.clone() } else { tf("{name}: {reason}", &[("name", name), ("reason", reason)]) });
     }
     Ok(work.report)
 }

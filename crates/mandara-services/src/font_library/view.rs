@@ -23,6 +23,15 @@ impl FamilyRef {
         Self(((catalog as u32) << ROW_BITS) | (row as u32 & ROW_MASK))
     }
 
+    /// The reference as a number, and back.
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub const fn from_bits(bits: u32) -> Self {
+        Self(bits)
+    }
+
     pub const fn catalog(self) -> usize {
         (self.0 >> ROW_BITS) as usize
     }
@@ -166,6 +175,11 @@ fn contains(text: &str, part: &str) -> bool {
     starts_here(text) || text.char_indices().any(|(i, _)| starts_here(&text[i..]))
 }
 
+/// Whether two names mean the same family.
+pub fn same_family(a: &str, b: &str) -> bool {
+    compare_names(a, b).is_eq()
+}
+
 /// Whether `text` begins with `part`, ignoring case and separators.
 fn begins(text: &str, part: &str) -> bool {
     let mut have = letters(text);
@@ -177,6 +191,13 @@ impl Library {
     pub fn new(mut catalogs: Vec<Catalog>) -> Self {
         catalogs.truncate(MAX_CATALOGS);
         Self { catalogs }
+    }
+
+    /// Adds a catalogue after the others, unless there are too many.
+    pub fn add(&mut self, catalog: Catalog) {
+        if self.catalogs.len() < MAX_CATALOGS {
+            self.catalogs.push(catalog);
+        }
     }
 
     pub fn catalogs(&self) -> &[Catalog] {
@@ -275,8 +296,9 @@ impl Library {
         });
     }
 
-    /// What a preview of `family` spells: its own name when it can, else a
-    /// sample in `wanted` or in the first script it covers.
+    /// What a preview of `family` spells: a sample in `wanted`, in Arabic
+    /// for a family that has it, its own name when it can, else a sample in
+    /// the first script it covers.
     pub fn sample(&self, family: FamilyRef, wanted: Option<Script>) -> Option<&str> {
         let catalog = self.catalogs.get(family.catalog())?;
         let row = catalog.family(family.row())?;
@@ -285,7 +307,8 @@ impl Library {
             row.scripts.contains(i).then(|| catalog.script(i))?.map(|(_, _, text)| text).filter(|t| !t.is_empty())
         };
         const LATIN: Script = *b"Latn";
-        if let Some(code) = wanted.filter(|code| *code != LATIN)
+        const ARABIC: Script = *b"Arab";
+        if let Some(code) = Some(wanted.unwrap_or(ARABIC)).filter(|code| *code != LATIN)
             && let Some(text) = sample(code)
         {
             return Some(text);

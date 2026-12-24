@@ -121,7 +121,7 @@ impl Net {
         match request.call() {
             Ok(answer) => Ok(Ok(answer)),
             Err(ureq::Error::StatusCode(code)) => Ok(Err(code)),
-            Err(e) => Err(tf("Couldn't reach the server: {error}", &[("error", &e)])),
+            Err(e) => Err(tf("Could not reach the server: {error}", &[("error", &e)])),
         }
     }
 
