@@ -4,7 +4,8 @@
 //! * [`Bidi::row`] is a flex row in reading order: start → end, so it runs
 //!   right to left in Arabic. Use it for anything a reader scans (label and
 //!   control, icon and text, button groups, segmented options, cards).
-//!   Inside it, `justify_start`/`justify_end` and `gap` mirror on their own.
+//!   `gap` mirrors inside it, but GPUI's `justify_start` and `justify_end` name
+//!   the left and the right side: [`Bidi::pack_end`] is the reading end.
 //! * [`Bidi::ltr_row`] stays left to right in every language: clock times,
 //!   key chords, code, media transport, charts, QR codes.
 //! * [`Bidi::text_start`], [`Bidi::cross_start`] and the `*_start`/`*_end`
@@ -14,7 +15,7 @@
 //! Windows set [`Bidi::text_start`] at their root, so every text block aligns
 //! to the reading start unless it asks otherwise.
 
-use gpui::{DefiniteLength, Length, Styled};
+use gpui::{DefiniteLength, JustifyContent, Length, Styled};
 
 pub(crate) mod breaks;
 mod paragraph;
@@ -87,6 +88,13 @@ pub trait Bidi: Styled + Sized {
         if rtl() { el.flex_row_reverse() } else { el }
     }
 
+    /// Packs the children of a [`Bidi::row`] at its reading end (right, or
+    /// left in RTL), which `justify_end` doesn't: that is always the right.
+    fn pack_end(mut self) -> Self {
+        self.style().justify_content = Some(JustifyContent::FlexEnd);
+        self
+    }
+
     /// A flex row that stays left to right in every language.
     fn ltr_row(self) -> Self {
         self.flex().flex_row()
@@ -152,6 +160,17 @@ mod tests {
         assert_eq!(mirrored_icon("chevron-right", false), "chevron-right");
         assert_eq!(isolate("26 px", true), "\u{2066}26 px\u{2069}");
         assert_eq!(isolate("26 px", false), "26 px");
+    }
+
+    #[test]
+    fn a_row_packs_its_children_at_the_reading_end() {
+        use gpui::FlexDirection;
+        // Flex-relative, so it turns with the row; `justify_end` doesn't.
+        let mut el = gpui::div().row().pack_end();
+        assert_eq!(el.style().justify_content, Some(JustifyContent::FlexEnd));
+        assert_eq!(el.style().flex_direction, Some(FlexDirection::Row));
+        let mut fixed = gpui::div().justify_end();
+        assert_eq!(fixed.style().justify_content, Some(JustifyContent::End));
     }
 
     #[test]
