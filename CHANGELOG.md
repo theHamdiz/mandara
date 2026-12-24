@@ -12,27 +12,38 @@ About → What's new shows it too.
   animals, flowers, castles or another subject from Wikimedia Commons, one of
   yours, your wallpaper, or the seaside scene that ships with it. Pick from
   12 to 300 interlocking pieces, drag them out of the tray and watch them
-  snap together. Turn it on in Studio → Plugins → Games.
+  snap together. Commons is contacted only when a puzzle needs a photo. Turn
+  the game on in Studio → Plugins → Games.
 - **Number slide.** Slide the numbered tiles into order on boards from
   3 × 3 to 8 × 8. Every board can be solved, and each size keeps your best
-  time and move count.
+  time and move count. Turn it on in Studio → Plugins → Games.
 - **Minesweeper.** Beginner, Intermediate, Expert or a field of your own.
   The first click always opens an area, and you can ask for fields that
-  never need a guess.
+  never need a guess. Turn it on in Studio → Plugins → Games.
 
 ### Improved
 
 - **Games in the sidebar.** Every game's sidebar card now has a way to the
   large board and to its settings, and a style of its own: solid, glass or
-  no card. Searching *game* or *puzzle* under *Add a widget* finds them all.
+  no card. A setting hides the two buttons. Sudoku's card names the game, and
+  switched-off buttons and small words are easier to read in light themes.
+  Searching *game* or *puzzle* under *Add a widget* finds them all.
 - **Settings where the widget is.** In Studio's bar and sidebar editors, an
   item whose plugin has settings carries a button that opens them.
 
 ### Fixed
 
 - **Right-to-left notifications.** Titles, text and counts line up on the
-  right side in Arabic, Persian and Urdu, and the count of repeated
-  notifications is easy to read.
+  right side in Arabic, Persian and Urdu, and an Arabic message in an English
+  desktop has its title above its text.
+- **Narrow sidebars.** The tabs at the top fit, or fade out cleanly, instead
+  of showing a sliver of the last one.
+- **Sudoku's lines.** Every line of the board shows at any size, where some
+  went missing in a narrow sidebar.
+- **Game commands.** A key bound to a game's command works the first time,
+  while the game is still loading, too.
+- **2048's size.** A size set while the game was away counts for a board nobody
+  has played on yet.
 - **New desktop widgets.** A widget you add takes a free place instead of
   covering the one already in the middle.
 - **Plugin covers.** The name under a plugin's cover no longer runs over its

@@ -377,17 +377,23 @@ sidebar card and the widget, on every display.
   turn it. Keys: Tab picks a piece, Enter puts it on the table, arrows move
   it (Shift: a little), R turns it, Backspace returns it, E, G and P are
   the three buttons, I tells whose photo it is, U or Ctrl+Z takes a move back and N starts a new one.
+  Solved, the picture shows whole, its seams a hairline.
   **Online photos** come from [Wikimedia Commons](https://commons.wikimedia.org):
   random *featured pictures* of animals, birds, flowers, food, buildings,
-  landscapes, vehicles or outer space, or a surprise. Click *Online photo* at
-  the top of the puzzle for its title, author and licence, and a button that
-  opens its page. Commons is contacted only when a puzzle you open or start
-  needs a photo, never at login, in the background or for a saved puzzle, and
-  gets nothing about you, only the subject. A widget or a pinned sidebar
-  without a puzzle yet waits with the choices. Offline, or when no photo can
-  be had, you get the built-in picture and a line that says so. *Picture of a
-  new puzzle* and *Subject of online photos* in the settings change what
-  comes first; a picture of your own stays until you choose another.
+  landscapes, vehicles or outer space, or a surprise. Click ⓘ *Photo* under
+  the game's name, in the panel or on a card, for the photo's title, author and
+  licence, and a button that opens its page. Commons is contacted only when a
+  puzzle you open or start needs a photo: when you open the game's panel
+  before there is any puzzle, pick an online photo, or run a command that asks
+  for one. It never is at login, in the background, for a saved puzzle, or
+  because a card or a floating panel comes into sight; those wait with the
+  choices. It gets only the subject you chose; like any website, Wikimedia
+  also sees your network address, and the name and version of Mandara.
+  Offline, or when no photo can be had, your puzzle stays as it is (the first
+  one shows the built-in picture), and a line says so. *Picture of a new
+  puzzle* (an online photo, the built-in picture, your wallpaper, or one you
+  choose) and *Subject of online photos* in the settings change what comes
+  next; a picture you chose in the game stays until you pick another.
   **Mandara keeps a smaller private copy of a picture you choose, or of an
   online photo,** in
   `~/.local/share/mandara/games/`, so the puzzle survives when the file
@@ -415,8 +421,8 @@ sidebar card and the widget, on every display.
   a mine and N starts a new game. *Never needs a guess* looks for
   fields you can clear by thinking alone, in the background; on very dense
   fields it may give up and deal an ordinary one (`minesweeper status` tells).
-  *Take back a mine* undoes a fatal click, and that time no longer counts
-  as a record. Settings: level, the custom field, no guessing, question
+  *Undo after a mine* takes a fatal click back, and that time no longer
+  counts as a record. Settings: level, the custom field, no guessing, question
   marks, opening around a number, taking back, timer, the accent colour
   and the time in the bar.
 
@@ -424,7 +430,7 @@ In the sidebar every game has a row under its board: **Enlarge** opens the
 large board (it stands out when the cells of a big field get small in a
 narrow sidebar) and **Settings** opens that game's page in Studio. *Style in
 the sidebar* there (`sidebar_style`) draws the card solid, as glass or
-without a card.
+without a card, and *Buttons in the sidebar* (`sidebar_buttons`) hides the row.
 
 All of them keep the game in progress (with Sudoku's notes and undo history),
 your best times, scores and statistics in
@@ -437,7 +443,7 @@ changes. `mandara msg sudoku status|new|select|digit|note|erase|hint|undo|redo`,
 `mandara msg picture-puzzle status|new|online|open|wallpaper|built-in|move|turn|tray|undo`,
 `mandara msg number-slide status|new|move|tap|undo` and
 `mandara msg minesweeper status|new|open|flag|chord|undo|flag-mode` play them
-from a script.
+from a script or a key; the first one loads the game and then runs.
 
 ## Jannah, Qur'an, Hadith and Prayer times
 
