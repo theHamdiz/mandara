@@ -586,7 +586,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                         .child(div().flex_none().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
                 )
                 .when(show_body, |el| {
-                    el.child(div().text_size(z(text::BODY_S)).line_height(z(BODY_LINE_PX)).text_color(palette.on_surface_variant.hsla()).line_clamp(style.body_lines).child(body_text(n, accent, style.markup)))
+                    el.child(div().text_start().text_size(z(text::BODY_S)).line_height(z(BODY_LINE_PX)).text_color(palette.on_surface_variant.hsla()).line_clamp(style.body_lines).child(body_text(n, accent, style.markup)))
                 })
                 .when_some(n.progress, |el, pct| {
                     let v = f32::from(pct) / PERCENT;
