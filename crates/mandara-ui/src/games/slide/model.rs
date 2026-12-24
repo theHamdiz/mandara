@@ -50,6 +50,14 @@ impl Settings {
     }
 }
 
+/// Whether the board on show is dealt anew for changed settings: an
+/// untouched one follows a new size at once. One in play keeps its size
+/// until the next one, and so does one whose size was picked in the game
+/// while something else changes.
+fn follows(was: &Settings, next: &Settings, g: &Game) -> bool {
+    was.side != next.side && g.moves == 0 && !g.won && g.side != next.side
+}
+
 pub struct Slide {
     pub loaded: bool,
     loading: bool,
@@ -118,10 +126,8 @@ impl Slide {
             cx.observe(&crate::state::config(cx), |m: &mut Self, store, cx| {
                 let next = Settings::of(store.read(cx).get());
                 if next != m.settings {
-                    m.settings = next;
-                    // An untouched board follows a new size at once; a game
-                    // in play keeps its size until the next one.
-                    if m.game.as_ref().is_some_and(|g| g.moves == 0 && !g.won && g.side != next.side) {
+                    let was = std::mem::replace(&mut m.settings, next);
+                    if m.game.as_ref().is_some_and(|g| follows(&was, &next, g)) {
                         m.new_game(None, None, cx);
                     }
                     cx.notify();
@@ -195,7 +201,7 @@ impl Slide {
         if !act(g) {
             return false;
         }
-        if g.moves == 1 {
+        if g.count() {
             let s = &mut self.stats[size_index(g.side)];
             s.played = s.played.saturating_add(1);
         }
@@ -243,5 +249,23 @@ impl Slide {
             "board": rows,
             "stats": self.records(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_new_size_setting_deals_an_untouched_board_anew() {
+        let was = Settings::of(&mandara_config::ShellConfig::default());
+        // Picked in the game: the setting still says 4 × 4.
+        let mut g = Game::new(6, 1);
+        assert!(!follows(&was, &Settings { mark_placed: !was.mark_placed, accent: Accent::Tertiary, ..was }, &g), "another setting leaves it");
+        let next = Settings { side: 5, ..was };
+        assert!(follows(&was, &next, &g));
+        assert!(!follows(&was, &Settings { side: 6, ..was }, &g), "it has that size");
+        assert!((0..36).any(|c| g.tap(c)));
+        assert!(!follows(&was, &next, &g), "in play");
     }
 }

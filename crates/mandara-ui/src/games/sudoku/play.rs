@@ -269,7 +269,8 @@ impl Stats {
     pub fn record_win(&mut self, ms: u64, perfect: bool) {
         self.won = self.won.saturating_add(1);
         self.total_ms = self.total_ms.saturating_add(ms);
-        if self.best_ms == 0 || ms < self.best_ms {
+        // A clock that never ran (a command played) is no time.
+        if ms > 0 && (self.best_ms == 0 || ms < self.best_ms) {
             self.best_ms = ms;
         }
         if perfect {
@@ -398,6 +399,9 @@ mod tests {
         let mut s = Stats::default();
         s.record_win(90_000, false);
         s.record_win(60_000, true);
+        let mut unseen = s;
+        unseen.record_win(0, true);
+        assert_eq!((unseen.won, unseen.best_ms), (s.won + 1, s.best_ms), "a clock that never ran sets no record");
         assert_eq!((s.won, s.best_ms, s.perfect), (2, 60_000, 1));
         assert_eq!(s.average_ms(), Some(75_000));
     }

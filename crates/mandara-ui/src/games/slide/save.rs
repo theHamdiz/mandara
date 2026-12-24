@@ -29,6 +29,9 @@ pub struct GameFile {
     pub elapsed_ms: u64,
     #[serde(default)]
     pub won: bool,
+    /// It counts among the games played.
+    #[serde(default)]
+    pub counted: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub undo: String,
 }
@@ -47,13 +50,13 @@ impl GameFile {
             return None;
         }
         cells[..bytes.len()].copy_from_slice(&bytes);
-        let game = Game { side: self.side, cells, moves: self.moves, won: self.won, undo: unhex(&self.undo)? };
+        let game = Game { side: self.side, cells, moves: self.moves, won: self.won, counted: self.counted, undo: unhex(&self.undo)? };
         game.valid().then_some((game, self.elapsed_ms))
     }
 }
 
 pub fn to_bytes(game: Option<&Game>, elapsed_ms: u64, stats: &[Stats; SIZES]) -> Vec<u8> {
-    let game = game.map(|g| GameFile { side: g.side, cells: hex(&g.cells[..g.len()]), moves: g.moves, elapsed_ms, won: g.won, undo: hex(&g.undo) });
+    let game = game.map(|g| GameFile { side: g.side, cells: hex(&g.cells[..g.len()]), moves: g.moves, elapsed_ms, won: g.won, counted: g.counted, undo: hex(&g.undo) });
     serde_json::to_vec(&File { v: VERSION, game, stats: *stats }).unwrap_or_default()
 }
 

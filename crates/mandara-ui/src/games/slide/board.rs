@@ -45,15 +45,16 @@ pub struct Stats {
 }
 
 impl Stats {
-    /// Notes a win; whether it is the fastest so far.
+    /// Notes a win; whether it is the fastest so far. A clock that never
+    /// ran (nobody was looking: a command played) is no time.
     pub fn record_win(&mut self, ms: u64, moves: u32) -> bool {
         self.won = self.won.saturating_add(1);
         if self.best_moves == 0 || moves < self.best_moves {
             self.best_moves = moves;
         }
-        let best = self.best_ms == 0 || ms < self.best_ms;
+        let best = ms > 0 && (self.best_ms == 0 || ms < self.best_ms);
         if best {
-            self.best_ms = ms.max(1);
+            self.best_ms = ms;
         }
         best
     }
@@ -68,6 +69,9 @@ pub struct Game {
     pub cells: Cells,
     pub moves: u32,
     pub won: bool,
+    /// It counts among the games played, once, however often the first
+    /// move is taken back.
+    pub counted: bool,
     /// Where the gap was before each move, oldest first.
     pub undo: Vec<u8>,
 }
@@ -110,7 +114,7 @@ impl Game {
                 }
             }
         }
-        Self { side, cells, moves: 0, won: false, undo: Vec::new() }
+        Self { side, cells, moves: 0, won: false, counted: false, undo: Vec::new() }
     }
 
     pub fn len(&self) -> usize {
@@ -194,6 +198,11 @@ impl Game {
         true
     }
 
+    /// Notes that the game was played; whether that is new.
+    pub fn count(&mut self) -> bool {
+        self.moves > 0 && !std::mem::replace(&mut self.counted, true)
+    }
+
     /// Slides one tile (`whole_line`: every tile beside the gap) in `dir`.
     pub fn slide(&mut self, dir: Dir, whole_line: bool) -> bool {
         self.neighbour(dir, whole_line).is_some_and(|cell| self.tap(cell))
@@ -242,7 +251,7 @@ mod tests {
         while let Some(cells) = queue.pop() {
             assert!(solvable(&cells[..9], 3));
             for dir in Dir::ALL {
-                let mut g = Game { side: 3, cells, moves: 0, won: false, undo: Vec::new() };
+                let mut g = Game { side: 3, cells, moves: 0, won: false, counted: false, undo: Vec::new() };
                 if g.slide(dir, false) && seen.insert(key(&g.cells[..9])) {
                     queue.push(g.cells);
                 }
@@ -256,7 +265,7 @@ mod tests {
     fn walks_stay_solvable_and_a_swap_leaves_the_reachable_half_at_every_size() {
         for side in MIN_SIDE..=MAX_SIDE {
             let mut rng = Rng::new(u64::from(side));
-            let mut g = Game { side, cells: solved(side), moves: 0, won: false, undo: Vec::new() };
+            let mut g = Game { side, cells: solved(side), moves: 0, won: false, counted: false, undo: Vec::new() };
             for _ in 0..500 {
                 g.slide(Dir::ALL[rng.below(4) as usize], rng.below(2) == 0);
                 g.won = false;
@@ -292,7 +301,7 @@ mod tests {
 
     #[test]
     fn a_tap_slides_the_whole_line_as_one_move_and_undo_brings_it_back() {
-        let mut g = Game { side: 4, cells: solved(4), moves: 0, won: false, undo: Vec::new() };
+        let mut g = Game { side: 4, cells: solved(4), moves: 0, won: false, counted: false, undo: Vec::new() };
         let before = g.cells;
         assert!(g.tap(12), "the far end of the gap's row");
         assert_eq!(&g.cells[12..16], &[0, 13, 14, 15]);
@@ -308,7 +317,7 @@ mod tests {
 
     #[test]
     fn arrows_move_the_tile_beside_the_gap() {
-        let mut g = Game { side: 3, cells: solved(3), moves: 0, won: false, undo: Vec::new() };
+        let mut g = Game { side: 3, cells: solved(3), moves: 0, won: false, counted: false, undo: Vec::new() };
         assert!(!g.slide(Dir::Left, false) && !g.slide(Dir::Up, false), "the gap is in the corner");
         assert!(g.slide(Dir::Right, false));
         assert_eq!(&g.cells[6..9], &[7, 0, 8]);
@@ -318,7 +327,7 @@ mod tests {
 
     #[test]
     fn the_last_slide_wins_and_the_board_then_rests() {
-        let mut g = Game { side: 3, cells: solved(3), moves: 0, won: false, undo: Vec::new() };
+        let mut g = Game { side: 3, cells: solved(3), moves: 0, won: false, counted: false, undo: Vec::new() };
         g.slide(Dir::Right, false);
         assert!(!g.won);
         assert!(g.slide(Dir::Left, false) && g.won);
@@ -327,7 +336,20 @@ mod tests {
         let mut s = Stats::default();
         assert!(s.record_win(9_000, 40));
         assert!(!s.record_win(12_000, 30));
-        assert_eq!((s.won, s.best_ms, s.best_moves), (2, 9_000, 30));
+        assert!(!s.record_win(0, 28), "a clock that never ran is no time");
+        assert_eq!((s.won, s.best_ms, s.best_moves), (3, 9_000, 28));
+    }
+
+    #[test]
+    fn a_game_counts_once_however_often_its_first_move_is_taken_back() {
+        let mut g = Game::new(4, 3);
+        assert!(!g.count(), "not played yet");
+        let dir = Dir::ALL.into_iter().find(|d| g.clone().slide(*d, false)).unwrap();
+        g.slide(dir, false);
+        assert!(g.count() && !g.count());
+        g.take_back();
+        g.slide(dir, false);
+        assert_eq!((g.moves, g.count()), (1, false));
     }
 
     #[test]
