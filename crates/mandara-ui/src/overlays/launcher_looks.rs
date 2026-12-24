@@ -568,6 +568,9 @@ impl LauncherView {
                             div()
                                 .w_full()
                                 .px(px(CHIP_GAP))
+                                // Arabic letters reach below the tight
+                                // last line, where the clamp cuts them.
+                                .pb(px(TILE_PAD_BOTTOM))
                                 .text_center()
                                 .clamp_text(NAME_LINES)
                                 .text_size(px(text::BODY_S))

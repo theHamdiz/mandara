@@ -94,7 +94,8 @@ About → What's new shows it too.
   names and badges are mirrored in every look, the search starts at the
   right, and the arrow keys move the way things look. Its built-in commands
   and routines are translated too. The card that installs an app keeps
-  names, sizes and folders in order as well.
+  names, sizes and folders in order as well, and names in the launcher's
+  grid no longer lose the lowest part of their letters.
 - **Short Arabic lines stay on one row.** On scaled displays, a line that fits
   no longer drops its last word to a second one.
 
