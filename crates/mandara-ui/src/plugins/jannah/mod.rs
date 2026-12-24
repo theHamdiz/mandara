@@ -131,6 +131,8 @@ pub(crate) struct Settings {
     pub arabic_size: ArabicSize,
     pub bar_step: bool,
     pub reminders: Plan,
+    /// Exact times that can't be read; the others count.
+    pub unread_times: Box<[String]>,
     /// The language Jannah speaks: its own, else Mandara's.
     pub lang: Lang,
 }
@@ -166,16 +168,30 @@ impl ConfigSettings for Settings {
             },
             bar_step: s.setting_str(ID, "bar_label").unwrap_or("glyph") == "step",
             reminders: reminders_plan(s),
+            unread_times: unread_times(s),
             lang: language,
         }
     }
 }
 
-/// The `reminder_times` setting, as written.
-fn reminder_times(plugins: &mandara_config::PluginsConfig) -> Vec<String> {
-    // Whatever isn't text is left out, not the whole list.
-    let list: Vec<toml::Value> = plugins.setting(ID, "reminder_times", Vec::new());
-    list.iter().filter_map(|v| v.as_str()).map(str::to_string).collect()
+/// The `reminder_times` setting, as written: a list, or all of it in one
+/// text. What isn't text stays, to be named as unreadable.
+pub fn reminder_times(plugins: &mandara_config::PluginsConfig) -> Vec<String> {
+    let text = |v: &toml::Value| v.as_str().map_or_else(|| v.to_string(), str::to_string);
+    match plugins.settings.get(ID).and_then(|table| table.get("reminder_times")) {
+        Some(toml::Value::Array(list)) => list.iter().map(text).collect(),
+        Some(one) => vec![text(one)],
+        None => Vec::new(),
+    }
+}
+
+/// The entries of `reminder_times` that name no time, when exact times are
+/// asked for.
+fn unread_times(plugins: &mandara_config::PluginsConfig) -> Box<[String]> {
+    if plugins.setting_str(ID, "reminders") != Some(reminders::TIMES) {
+        return Box::default();
+    }
+    reminders::read_times(&reminder_times(plugins)).1.into_iter().map(str::to_string).collect()
 }
 
 /// The reminders the settings ask for. Until `reminders` is set, the older
@@ -287,12 +303,26 @@ struct GlobalJannah(Shared);
 
 impl Global for GlobalJannah {}
 
+/// The shell has started: its reminders were looked at once ([`init`]).
+struct Started;
+
+impl Global for Started {}
+
+/// The unreadable times last named in the log.
+struct Unread(Box<[String]>);
+
+impl Global for Unread {}
+
 /// The model, loaded on first use (the state file is a few KB).
 pub(crate) fn model(cx: &mut App) -> Shared {
     if let Some(g) = cx.try_global::<GlobalJannah>() {
         return g.0.clone();
     }
-    let shared: Shared = Rc::new(RefCell::new(Model::new(State::load(&state::path()))));
+    let mut loaded = Model::new(State::load(&state::path()));
+    // With reminders on, the shell's start builds this. Later means they
+    // were off until now.
+    loaded.plan = cx.has_global::<Started>().then_some(Plan::Off);
+    let shared: Shared = Rc::new(RefCell::new(loaded));
     cx.set_global(GlobalJannah(shared.clone()));
     load_memory(&shared, cx);
     follow_surfaces(&shared, cx);
@@ -706,12 +736,22 @@ fn can_remind(m: &Model, s: &Settings) -> bool {
 /// screen, and follows the settings. Studio on its own never sends any.
 pub(crate) fn init(cx: &mut App) {
     sync(cx);
+    cx.set_global(Started);
     cx.observe(&config(cx), |_, cx| sync(cx)).detach();
 }
 
 /// Brings the timer in line with the settings. Builds nothing for whoever
 /// has no reminders.
 fn sync(cx: &mut App) {
+    if super::lifecycle::is_on(ID, cx) {
+        let s = settings(cx);
+        if cx.try_global::<Unread>().map_or(!s.unread_times.is_empty(), |last| last.0 != s.unread_times) {
+            if !s.unread_times.is_empty() {
+                tracing::warn!("jannah: left out of reminder_times, not times like 08:00: {}", s.unread_times.join(", "));
+            }
+            cx.set_global(Unread(s.unread_times.clone()));
+        }
+    }
     if let Some(shared) = cx.try_global::<GlobalJannah>().map(|g| g.0.clone()) {
         ensure_timer(&shared, cx);
     } else if super::lifecycle::is_on(ID, cx) && settings(cx).reminders != Plan::Off {
@@ -748,8 +788,15 @@ pub(crate) fn ensure_timer(shared: &Shared, cx: &mut App) {
     let sends = crate::hub::try_hub(cx).is_some();
     let s = settings(cx);
     let now = Local::now();
-    if sends && follow_plan(&mut shared.borrow_mut(), if on { &s.reminders } else { &Plan::Off }, now.timestamp()) {
-        save(shared, cx);
+    if sends {
+        let changed = {
+            let mut m = shared.borrow_mut();
+            let settled = m.state.settle(now.timestamp());
+            follow_plan(&mut m, if on { &s.reminders } else { &Plan::Off }, now.timestamp()) || settled
+        };
+        if changed {
+            save(shared, cx);
+        }
     }
     let mut m = shared.borrow_mut();
     if !on {
@@ -779,19 +826,22 @@ pub(crate) fn ensure_timer(shared: &Shared, cx: &mut App) {
 }
 
 /// Notes the reminders the person has now. Ones just switched on or changed
-/// owe nothing from before, and neither do the very first: everything up to
-/// `now` counts as dealt with. `true` when that changed the state.
+/// (since the last look, or since the shell last ran) owe nothing from
+/// before, and neither do the very first: everything up to `now` counts as
+/// dealt with. `true` when that changed the state.
 fn follow_plan(m: &mut Model, plan: &Plan, now: i64) -> bool {
-    let changed = match &m.plan {
-        Some(before) if before == plan => return false,
-        before => before.is_some(),
-    };
-    m.plan = Some(plan.clone());
-    let owes_nothing = matches!(plan, Plan::Spread { .. } | Plan::Times { .. }) && (changed || m.state.reminded_until.is_none());
+    if m.plan.as_ref() == Some(plan) {
+        return false;
+    }
+    let seen = m.plan.replace(plan.clone()).is_some();
+    let mark = plan.mark();
+    let noted = m.state.reminded_plan != mark;
+    m.state.reminded_plan = mark;
+    let owes_nothing = mark.is_some() && (seen || noted || m.state.reminded_until.is_none());
     if owes_nothing {
         m.state.reminded_until = Some(now);
     }
-    owes_nothing
+    owes_nothing || noted
 }
 
 /// Sends the reminder that is due, if one is: a fresh one, in the chosen
@@ -808,9 +858,9 @@ fn remind(shared: &Shared, cx: &mut App) {
     if !can_remind(&shared.borrow(), &s) {
         return;
     }
-    // A fresh reminder, which the panel and sidebar then show (and won't
-    // bring back soon).
-    let id = shared.borrow_mut().reminders.next(&pool(&s, None), &mut recent::os_draw);
+    // A fresh one, which nothing brings back soon. What someone is reading in
+    // the panel or the sidebar stays there.
+    let id = shared.borrow_mut().reminders.notify(&pool(&s, None), &mut recent::os_draw);
     remember(shared, cx);
     let Some(item) = id.and_then(|id| catalog().get(id)) else { return };
     let meaning = meaning_of(&shared.borrow(), item).filter(|_| wants_meaning(&s));
@@ -1370,7 +1420,7 @@ mod tests {
 
 
     fn s() -> Settings {
-        Settings { rotate: Rotate::Daily, sources: Sources::Both, translation: true, arabic_size: ArabicSize::Medium, bar_step: false, reminders: Plan::Morning, lang: Lang::En }
+        Settings { rotate: Rotate::Daily, sources: Sources::Both, translation: true, arabic_size: ArabicSize::Medium, bar_step: false, reminders: Plan::Morning, unread_times: Box::default(), lang: Lang::En }
     }
 
     fn m() -> Model {
@@ -1395,7 +1445,7 @@ mod tests {
         let nine = cairo("2026-11-02 09:00");
         assert_eq!(next_wake(&morning, &none, true, &nine), nine);
         assert_eq!(next_wake(&morning, &none, false, &nine), cairo("2026-11-03 00:00"));
-        let sent = Sent { until: None, morning: Some(nine.date_naive()) };
+        let sent = Sent { morning: Some(nine.date_naive()), ..Sent::default() };
         assert_eq!(next_wake(&morning, &sent, true, &nine), cairo("2026-11-03 00:00"));
         // No reminders: the rotation alone.
         assert_eq!(next_wake(&off, &none, true, &nine), cairo("2026-11-03 00:00"));
@@ -1411,15 +1461,39 @@ mod tests {
         assert_eq!(m.state.sent().until, Some(100));
         assert!(!follow_plan(&mut m, &spread("08:00"), 200), "unchanged");
         assert!(follow_plan(&mut m, &spread("09:00"), 300));
-        assert!(!follow_plan(&mut m, &Plan::Off, 400));
+        assert!(follow_plan(&mut m, &Plan::Off, 400), "off is written down");
+        assert_eq!((m.state.reminded_plan, m.state.sent().until), (None, Some(300)));
         assert!(follow_plan(&mut m, &spread("09:00"), 500));
         assert_eq!(m.state.sent().until, Some(500));
         // A restart remembers, so what was missed while off can be caught up.
         let mut restarted = Model::new(m.state.clone());
         assert!(!follow_plan(&mut restarted, &spread("09:00"), 900));
         assert_eq!(restarted.state.sent().until, Some(500));
+        // Changed in the file while the shell was off: nothing is owed.
+        let mut edited = Model::new(m.state.clone());
+        assert!(follow_plan(&mut edited, &spread("10:00"), 900));
+        assert_eq!(edited.state.sent().until, Some(900));
         // The morning reminder keeps its own day.
-        assert!(!follow_plan(&mut restarted, &Plan::Morning, 1000));
+        assert!(follow_plan(&mut restarted, &Plan::Morning, 1000), "the spread's mark goes");
+        assert_eq!(restarted.state.sent().until, Some(500));
+    }
+
+    /// Reminders were on once, then off, and the shell started without them:
+    /// switching them on again must not send the one from earlier today.
+    #[test]
+    fn reminders_switched_on_after_a_start_without_them_owe_nothing() {
+        let plan = Plan::resolve(&reminders::Raw { mode: Some("times"), morning: false, count: 1, start: "", end: "", times: &["10:00".to_string()] });
+        let now = cairo("2026-11-03 11:00");
+        let old = State { reminded_until: Some(cairo("2026-11-03 09:00").timestamp()), reminded_plan: plan.mark(), ..State::default() };
+        // A normal restart still brings its one missed reminder.
+        let mut restart = Model::new(old.clone());
+        follow_plan(&mut restart, &plan, now.timestamp());
+        assert!(plan.due(&restart.state.sent(), &now));
+        // The model built later in the session ([`model`]).
+        let mut late = Model::new(old);
+        late.plan = Some(Plan::Off);
+        follow_plan(&mut late, &plan, now.timestamp());
+        assert!(!plan.due(&late.state.sent(), &now));
     }
 
     #[test]
@@ -1445,6 +1519,14 @@ mod tests {
         assert_eq!(plan(""), Plan::Off);
         assert_eq!(plan("morning_reminder = true\nreminders = \"off\""), Plan::Off);
         assert_eq!(plan("reminders = \"times\"\nreminder_times = [\"21:00\", 7, \"06:30\"]").slots(), [390, 1260]);
+        let bad: mandara_config::PluginsConfig = {
+            let mut c = mandara_config::PluginsConfig::default();
+            c.settings.insert(ID.into(), toml::from_str("reminders = \"times\"\nreminder_times = [\"21:00\", 7, \"later\"]").unwrap());
+            c
+        };
+        assert_eq!(&*unread_times(&bad), ["7", "later"]);
+        // All in one text, in any digits.
+        assert_eq!(plan("reminders = \"times\"\nreminder_times = \"21:00، ٠٦:٣٠\"").slots(), [390, 1260]);
         assert_eq!(plan("reminders = \"spread\"\nreminder_count = 2").slots(), [480, 1320]);
     }
 

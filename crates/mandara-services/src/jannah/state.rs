@@ -39,6 +39,13 @@ pub struct State {
     /// Every reminder up to this moment (Unix seconds) is dealt with
     /// ([`super::reminders`]).
     pub reminded_until: Option<i64>,
+    /// Such a moment that is still to come ([`Sent::settled`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reminded_ahead: Option<i64>,
+    /// The reminders these moments belong to
+    /// ([`super::reminders::Plan::mark`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reminded_plan: Option<u64>,
 }
 
 /// `~/.local/state/mandara/jannah.json`.
@@ -121,7 +128,16 @@ impl State {
 
     /// What [`super::reminders`] needs to know about the past.
     pub fn sent(&self) -> Sent {
-        Sent { until: self.reminded_until, morning: self.reminded.as_deref().and_then(|d| NaiveDate::parse_from_str(d, DATE_FORMAT).ok()) }
+        Sent { until: self.reminded_until, ahead: self.reminded_ahead, morning: self.reminded.as_deref().and_then(|d| NaiveDate::parse_from_str(d, DATE_FORMAT).ok()) }
+    }
+
+    /// Puts right what a wrong clock left behind ([`Sent::settled`]); `true`
+    /// when that changed anything.
+    pub fn settle(&mut self, now: i64) -> bool {
+        let sent = self.sent().settled(now);
+        let changed = (sent.until, sent.ahead) != (self.reminded_until, self.reminded_ahead);
+        (self.reminded_until, self.reminded_ahead) = (sent.until, sent.ahead);
+        changed
     }
 
     /// A reminder went out at `now` (`day` there).
@@ -182,12 +198,12 @@ mod tests {
         s.save(&path).unwrap();
         let back = State::load(&path);
         assert_eq!(back, s);
-        assert_eq!(back.sent(), Sent { until: Some(77), morning: Some(day(3)) });
+        assert_eq!(back.sent(), Sent { until: Some(77), ahead: None, morning: Some(day(3)) });
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(State::load(&path), State::default());
         // Unknown and missing fields are fine (`shift` is from before
         // reminders were picked at random).
         std::fs::write(&path, r#"{"shift": 2, "future": true, "reminded": "2026-11-03"}"#).unwrap();
-        assert_eq!(State::load(&path).sent(), Sent { until: None, morning: Some(day(3)) });
+        assert_eq!(State::load(&path).sent(), Sent { until: None, ahead: None, morning: Some(day(3)) });
     }
 }

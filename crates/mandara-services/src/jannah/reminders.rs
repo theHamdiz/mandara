@@ -62,8 +62,31 @@ pub struct Raw<'a> {
 pub struct Sent {
     /// The moment (Unix seconds) up to which every reminder is dealt with.
     pub until: Option<i64>,
+    /// An `until` that is still to come, set aside while the clock is behind
+    /// it ([`Sent::settled`]).
+    pub ahead: Option<i64>,
     /// The day the morning reminder last went out.
     pub morning: Option<NaiveDate>,
+}
+
+impl Sent {
+    /// This as the clock stands at `now`. An `until` more than [`GRACE`]
+    /// ahead means the clock was wrong, then or now: reminders go on from
+    /// `now`, owing nothing from before, instead of waiting for it. It is
+    /// kept, because a computer that starts in 1970 and then learns the time
+    /// must not repeat what it had sent.
+    pub fn settled(mut self, now: i64) -> Self {
+        if let Some(until) = self.until.filter(|t| *t > now + GRACE.num_seconds()) {
+            self.ahead = Some(self.ahead.map_or(until, |t| t.min(until)));
+            self.until = Some(now);
+        }
+        // The clock got there (again): what was dealt with by then still is.
+        if let Some(ahead) = self.ahead.filter(|t| *t <= now) {
+            self.until = self.until.max(Some(ahead));
+            self.ahead = None;
+        }
+        self
+    }
 }
 
 /// The reminders of a day.
@@ -80,12 +103,67 @@ pub enum Plan {
     Times { slots: Box<[u16]> },
 }
 
-/// `HH:MM` (24 hours) as a minute of the day.
+/// The zeros of the digits Mandara's languages are written with: Western,
+/// Arabic, Persian and Urdu, Devanagari, Bengali, Telugu, full width.
+const ZEROS: [char; 7] = ['0', '٠', '۰', '०', '০', '౦', '０'];
+/// What stands between hours and minutes.
+const TIME_MARKS: [char; 3] = [':', '：', '.'];
+/// What stands between two times in a list, besides spaces.
+const LIST_MARKS: [char; 7] = [',', '،', '、', '，', ';', '؛', '；'];
+
+fn digit(c: char) -> Option<u16> {
+    ZEROS.iter().find_map(|zero| (c as u32).checked_sub(*zero as u32).filter(|d| *d < 10)).map(|d| d as u16)
+}
+
+/// `HH:MM` (24 hours) as a minute of the day, in any of the digits people
+/// type.
 pub fn parse_time(text: &str) -> Option<u16> {
-    let (h, m) = text.trim().split_once(':')?;
-    let number = |s: &str, digits: std::ops::RangeInclusive<usize>| (digits.contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<u16>().ok()).flatten();
+    let (h, m) = text.trim().split_once(TIME_MARKS)?;
+    let number = |s: &str, digits: std::ops::RangeInclusive<usize>| digits.contains(&s.chars().count()).then(|| s.chars().try_fold(0, |n, c| Some(n * 10 + digit(c)?))).flatten();
     let (h, m) = (number(h, 1..=2)?, number(m, 2..=2)?);
     (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// The entries of a typed list of times, whatever separates them.
+pub fn list_entries(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || LIST_MARKS.contains(&c)).filter(|entry| !entry.is_empty())
+}
+
+/// The minutes of the day `times` name, in order and each once, and the
+/// entries that name none.
+pub fn read_times(times: &[String]) -> (Vec<u16>, Vec<&str>) {
+    let (mut slots, mut unread) = (Vec::new(), Vec::new());
+    for entry in times.iter().flat_map(|t| list_entries(t)) {
+        match parse_time(entry) {
+            Some(minute) => slots.push(minute),
+            None => unread.push(entry),
+        }
+    }
+    slots.sort_unstable();
+    slots.dedup();
+    (slots, unread)
+}
+
+/// Minutes of the day as `reminder_times` lists them.
+pub fn format_times(slots: &[u16]) -> Vec<String> {
+    slots.iter().copied().map(format_time).collect()
+}
+
+/// A time to offer as one more: the half hour farthest from the day's
+/// others, at [`DEFAULT_START`] while there are none. `None` when
+/// every one of them is taken.
+pub fn another_time(slots: &[u16]) -> Option<u16> {
+    const STEP: u16 = 30;
+    if slots.is_empty() {
+        return parse_time(DEFAULT_START);
+    }
+    // Waking hours first, then the whole day.
+    let waking = (parse_time(DEFAULT_START)?, parse_time(DEFAULT_END)?);
+    let free = |from: u16, to: u16| {
+        let distance = |m: u16| slots.iter().map(|s| s.abs_diff(m).min(MINUTES_PER_DAY - s.abs_diff(m))).min().unwrap_or_default();
+        (from..=to).step_by(STEP.into()).filter(|m| distance(*m) > 0).max_by_key(|m| (distance(*m), std::cmp::Reverse(*m)))
+    };
+    free(waking.0, waking.1).or_else(|| free(0, MINUTES_PER_DAY - 1)).or_else(|| (0..MINUTES_PER_DAY).find(|m| !slots.contains(m)))
 }
 
 /// A minute of the day as `HH:MM`.
@@ -132,9 +210,7 @@ impl Plan {
                 Plan::Spread { start, end, slots: spread(raw.count, start, end) }
             }
             Some(TIMES) => {
-                let mut slots: Vec<u16> = raw.times.iter().filter_map(|t| parse_time(t)).collect();
-                slots.sort_unstable();
-                slots.dedup();
+                let (slots, _) = read_times(raw.times);
                 if slots.is_empty() { Plan::Off } else { Plan::Times { slots: slots.into() } }
             }
             _ => Plan::Off,
@@ -167,7 +243,7 @@ impl Plan {
         let mut slots: Vec<u16> = self.slots().iter().chain(add).copied().filter(|m| !remove.contains(m)).collect();
         slots.sort_unstable();
         slots.dedup();
-        slots.into_iter().map(format_time).collect()
+        format_times(&slots)
     }
 
     /// The latest reminder time at or before `now`.
@@ -211,10 +287,24 @@ impl Plan {
         late <= CATCH_UP && inside && missed.with_timezone(&now.timezone()).date_naive() == now.date_naive()
     }
 
-    /// The moment every reminder up to is dealt with. One far ahead of `now`
-    /// was written while the clock was wrong and doesn't count.
+    /// The moment every reminder up to is dealt with.
     fn dealt_with(sent: &Sent, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
-        sent.until.and_then(|s| DateTime::from_timestamp(s, 0)).filter(|t| *t - now <= GRACE)
+        sent.settled(now.timestamp()).until.and_then(|s| DateTime::from_timestamp(s, 0))
+    }
+
+    /// A number that tells this plan's times from another's, the same in
+    /// every session (`None`: no such times).
+    pub fn mark(&self) -> Option<u64> {
+        // FNV-1a.
+        const BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+        const PRIME: u64 = 0x0000_0100_0000_01b3;
+        let window = match self {
+            Plan::Off | Plan::Morning => return None,
+            Plan::Spread { start, end, .. } => [1, *start, *end],
+            Plan::Times { .. } => [2, 0, 0],
+        };
+        let bytes = window.iter().chain(self.slots()).flat_map(|m| m.to_le_bytes());
+        Some(bytes.fold(BASIS, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(PRIME)))
     }
 
     /// Whether a reminder is to be sent now: the latest one that is due and
@@ -268,7 +358,7 @@ mod tests {
     }
 
     fn sent(at: &DateTime<Tz>) -> Sent {
-        Sent { until: Some(at.timestamp()), morning: None }
+        Sent { until: Some(at.timestamp()), ..Sent::default() }
     }
 
     fn shown(plan: &Plan) -> Vec<String> {
@@ -280,9 +370,10 @@ mod tests {
     fn live(plan: &Plan, from: DateTime<Tz>, to: DateTime<Tz>, mut state: Sent) -> Vec<String> {
         let (tz, mut now, mut out) = (from.timezone(), from, Vec::new());
         loop {
+            state = state.settled(now.timestamp());
             if plan.due(&state, &now) {
                 out.push(now.format("%d %H:%M %Z").to_string());
-                state = Sent { until: Some(now.timestamp()), morning: Some(now.date_naive()) };
+                state = Sent { until: Some(now.timestamp()), morning: Some(now.date_naive()), ..state };
                 assert!(!plan.due(&state, &now), "sent twice at {now}");
             }
             let Some(next) = plan.next(&state, &now) else { return out };
@@ -316,6 +407,37 @@ mod tests {
             assert_eq!(parse_time(text), want, "{text:?}");
         }
         assert_eq!(format_time(485), "08:05");
+    }
+
+    #[test]
+    fn times_are_read_in_any_digits_and_separators() {
+        for text in ["٠٨:٣٠", "۰۸:۳۰", "०८:३०", "০৮:৩০", "౦౮:౩౦", "０８：３０", "8：30", "8.30", "٨:٣٠"] {
+            assert_eq!(parse_time(text), Some(510), "{text}");
+        }
+        assert_eq!(parse_time("8.5"), None);
+        assert_eq!(parse_time("٢٥:٠٠"), None);
+        for list in ["08:00، 13:30", "08:00、13:30", "08:00;13:30", "08:00 13:30", "13:30,08:00", "٠٨:٠٠؛ ١٣:٣٠", "08:00\n 13:30 ،"] {
+            let list = [list.to_string()];
+            assert_eq!(read_times(&list), (vec![480, 810], vec![]), "{list:?}");
+        }
+        // What can't be read never switches off the others.
+        let mixed = ["08:00، later".to_string(), "25:00".to_string(), "13.30".to_string()];
+        assert_eq!(read_times(&mixed), (vec![480, 810], vec!["later", "25:00"]));
+        assert_eq!(shown(&times(&["08:00، later", "25:00", "13.30"])), ["08:00", "13:30"]);
+    }
+
+    #[test]
+    fn another_time_is_free_and_far_from_the_rest() {
+        assert_eq!(another_time(&[]), Some(480));
+        assert_eq!(another_time(&[480]), Some(1200));
+        assert_eq!(another_time(&[480, 1200]), Some(840));
+        let mut slots = Vec::new();
+        while let Some(m) = another_time(&slots) {
+            assert!(!slots.contains(&m), "{m} is taken");
+            slots.push(m);
+            slots.sort_unstable();
+        }
+        assert_eq!(slots.len(), usize::from(MINUTES_PER_DAY));
     }
 
     #[test]
@@ -386,7 +508,7 @@ mod tests {
         }
         // Once a morning, whatever restarts.
         let now = at(CAIRO, "2026-11-03 09:00:00");
-        let today = Sent { until: None, morning: Some(now.date_naive()) };
+        let today = Sent { morning: Some(now.date_naive()), ..Sent::default() };
         assert!(!Plan::Morning.due(&today, &now));
         assert!(Plan::Morning.due(&today, &at(CAIRO, "2026-11-04 07:00:00")));
     }
@@ -487,6 +609,51 @@ mod tests {
         // A clock that was a year ahead doesn't silence the year.
         let wrong = sent(&at(CAIRO, "2027-11-03 10:00:00"));
         assert_eq!(plan.next(&wrong, &now), Some(at(CAIRO, "2026-11-03 10:00:00").with_timezone(&Utc)));
+    }
+
+    #[test]
+    fn a_corrected_clock_goes_on_reminding() {
+        let plan = times(&["10:00", "18:00"]);
+        let from = at(CAIRO, "2026-11-03 09:00:00");
+        let to = at(CAIRO, "2026-11-05 00:00:00");
+        let want = ["03 10:00 EET", "03 18:00 EET", "04 10:00 EET", "04 18:00 EET"];
+        // Something was sent while the clock was ahead by hours, by a year.
+        for wrong in ["2026-11-03 14:00:00", "2026-11-04 03:00:00", "2027-11-03 10:00:00"] {
+            let wrong = sent(&at(CAIRO, wrong));
+            assert!(!plan.due(&wrong, &from), "nothing is owed from before");
+            assert_eq!(live(&plan, from, to, wrong), want);
+            // Restarted right after the correction, and again in the evening.
+            let restarted = wrong.settled(from.timestamp());
+            let evening = at(CAIRO, "2026-11-03 17:00:00");
+            assert_eq!(live(&plan, from, evening, restarted), want[..1]);
+            let later = Sent { until: Some(at(CAIRO, "2026-11-03 10:00:00").timestamp()), ..restarted };
+            assert_eq!(live(&plan, evening, to, later), want[1..]);
+        }
+    }
+
+    #[test]
+    fn a_computer_that_starts_in_1970_repeats_nothing_once_it_knows_the_time() {
+        let plan = times(&["10:00", "18:00"]);
+        let ten = at(CAIRO, "2026-11-03 10:00:00");
+        // Restarted at 10:20 with a dead clock, which a server sets right.
+        let state = sent(&ten).settled(at(CAIRO, "1970-01-01 02:00:10").timestamp());
+        let now = at(CAIRO, "2026-11-03 10:20:00");
+        assert_eq!(state.settled(now.timestamp()).until, Some(ten.timestamp()));
+        assert_eq!(live(&plan, now, at(CAIRO, "2026-11-04 00:00:00"), state), ["03 18:00 EET"]);
+        // It is not written over by a mark from a year ahead either.
+        let both = Sent { ahead: Some(at(CAIRO, "2027-11-03 10:00:00").timestamp()), ..sent(&ten) }.settled(10);
+        assert_eq!(both.ahead, Some(ten.timestamp()));
+    }
+
+    #[test]
+    fn a_plan_is_known_by_its_times() {
+        let marks = [times(&["10:00"]), times(&["10:01"]), times(&["10:00", "18:00"]), spread_of(2, "10:00", "18:00"), spread_of(1, "10:00", "18:00")].map(|p| p.mark());
+        assert!(marks.iter().all(Option::is_some));
+        assert_eq!(marks.iter().collect::<std::collections::HashSet<_>>().len(), marks.len());
+        assert_eq!(times(&["18:00", "10:00"]).mark(), marks[2]);
+        // Written to a file: it must never change.
+        assert_eq!(marks[0], Some(16695468634378122485));
+        assert_eq!((Plan::Off.mark(), Plan::Morning.mark()), (None, None));
     }
 
     #[test]

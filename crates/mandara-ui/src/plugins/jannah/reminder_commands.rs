@@ -10,8 +10,7 @@ use mandara_services::jannah::reminders::{self, Plan};
 use serde_json::{Value, json};
 use toml::Value as Toml;
 
-use super::{ID, ensure_timer, model, reminder_times, settings};
-use crate::state::config;
+use super::{ID, ensure_timer, model, settings};
 
 const SECS_PER_MIN: i64 = 60;
 
@@ -68,9 +67,9 @@ fn minute(text: &str) -> Result<u16, String> {
     reminders::parse_time(text).ok_or_else(|| tf("\"{time}\" isn't a time like 08:00 or 21:30", &[("time", &text)]))
 }
 
-/// Times separated by spaces or commas (at least one).
+/// Times separated by spaces, commas or semicolons (at least one).
 fn minutes(text: &str) -> Result<Vec<u16>, String> {
-    let list = text.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).map(minute).collect::<Result<Vec<_>, _>>()?;
+    let list = reminders::list_entries(text).map(minute).collect::<Result<Vec<_>, _>>()?;
     if list.is_empty() { Err(t("Give at least one time, like 08:00").to_string()) } else { Ok(list) }
 }
 
@@ -108,17 +107,13 @@ fn status(cx: &mut App) -> Value {
         _ => None,
     };
     let (start, end) = window.unzip();
-    let not_times: Vec<String> = match plan {
-        Plan::Times { .. } | Plan::Off => reminder_times(&config(cx).read(cx).get().plugins).into_iter().filter(|t| reminders::parse_time(t).is_none()).collect(),
-        _ => Vec::new(),
-    };
     json!({
         "reminders": plan.mode(),
         "count": plan.slots().len(),
         "start": start,
         "end": end,
         "times": plan.slots().iter().map(|m| reminders::format_time(*m)).collect::<Vec<_>>(),
-        "not_times": not_times,
+        "not_times": settings(cx).unread_times,
         "next": next.map(local),
         "next_in_minutes": next.map(|n| ((n - now.with_timezone(&Utc)).num_seconds() + SECS_PER_MIN - 1) / SECS_PER_MIN),
     })
@@ -132,6 +127,7 @@ mod tests {
     fn times_are_listed_with_spaces_or_commas() {
         assert_eq!(minutes("08:00 13:30"), Ok(vec![480, 810]));
         assert_eq!(minutes("8:00,13:30, 21:00"), Ok(vec![480, 810, 1260]));
+        assert_eq!(minutes("٠٨:٠٠، ١٣:٣٠"), Ok(vec![480, 810]));
         assert!(minutes("08:00 later").is_err_and(|e| e.contains("later")));
         assert!(minutes(" , ").is_err());
     }

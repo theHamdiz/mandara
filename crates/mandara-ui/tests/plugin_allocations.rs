@@ -332,7 +332,7 @@ fn the_reminder_schedule_decides_without_allocating() {
     let now = zone.with_ymd_and_hms(2026, 12, 24, 13, 0, 30).unwrap();
     let sent = Sent {
         until: Some(now.timestamp() - 60),
-        morning: None,
+        ..Sent::default()
     };
     let checks = allocations(|| {
         for _ in 0..32 {
