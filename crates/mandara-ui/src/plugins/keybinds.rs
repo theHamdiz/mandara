@@ -233,7 +233,10 @@ fn columns(groups: &[(Group, Vec<usize>)], columns: usize) -> Vec<Vec<Slot>> {
         // A header needs room for its first row too (groups are never
         // empty), so it never ends a column.
         let need = slot.height(col.is_empty()) + if head { ROW_H } else { 0.0 };
-        if !col.is_empty() && out.len() + 1 < columns && h + need > target {
+        // Nor does a short sheet leave its header behind: a header's first
+        // row always follows it.
+        let after_head = matches!(col.last(), Some(Slot::Head { .. }));
+        if !col.is_empty() && !after_head && out.len() + 1 < columns && h + need > target {
             out.push(std::mem::take(&mut col));
             h = 0.0;
             if let (false, Some((group, count))) = (head, current) {
@@ -649,5 +652,19 @@ mod tests {
         let (lo, hi) = heights.iter().fold((f32::MAX, 0.0f32), |(lo, hi), h| (lo.min(*h), hi.max(*h)));
         assert!(hi - lo <= GROUP_H + GROUP_GAP + ROW_H * 2.0, "{heights:?}");
         assert!(columns(&[], 3).iter().all(Vec::is_empty));
+    }
+
+    /// A sheet of one or two shortcuts (Pinnacle's, before a config adds
+    /// more) once left its header alone in the first column.
+    #[test]
+    fn a_short_sheet_keeps_its_header_with_its_rows() {
+        for binds in 1..=4 {
+            let cols = columns(&[(Group::Other, (0..binds).collect())], 3);
+            assert_eq!(cols.iter().flatten().filter(|c| matches!(c, Slot::Bind(_))).count(), binds);
+            for col in &cols {
+                assert!(!matches!(col.last(), Some(Slot::Head { .. })), "{binds} shortcuts: {cols:?}");
+            }
+            assert!(matches!(cols[0][..2], [Slot::Head { continued: false, .. }, Slot::Bind(0)]), "{binds} shortcuts: {cols:?}");
+        }
     }
 }

@@ -123,6 +123,10 @@ pub fn key_label(key: &str) -> String {
     if let Some(rest) = k.strip_prefix("xf86") {
         return title_case(rest);
     }
+    // A modifier pressed by itself, by its key's name (`Super_L`).
+    if let Some((_, label)) = k.strip_suffix("_l").or(k.strip_suffix("_r")).and_then(|side| MODS.iter().find(|(name, _)| *name == side || (*name == "ctrl" && side == "control"))) {
+        return t(label).to_string();
+    }
     if let Some(n) = k.strip_prefix("kp_") {
         return tf("Keypad {key}", &[("key", &key_label(n))]);
     }
@@ -1036,6 +1040,8 @@ mod tests {
         assert_eq!(keycaps("super+mouse:272"), ["Super", "Left click"]);
         assert_eq!(keycaps("alt+f4"), ["Alt", "F4"]);
         assert_eq!(keycaps("super+prior"), ["Super", "PgUp"]);
+        assert_eq!(keycaps("super_l"), ["Super"]);
+        assert_eq!(keycaps("control_r"), ["Ctrl"]);
         assert_eq!(keycaps("ctrl+comma"), ["Ctrl", ","]);
         assert_eq!(keycaps("super+code:24"), ["Super", "Key 24"]);
         assert_eq!(keycaps("super+xf86launch1"), ["Super", "Launch1"]);
