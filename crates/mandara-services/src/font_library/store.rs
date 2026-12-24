@@ -379,8 +379,12 @@ impl Store {
         problem.map_or(Ok(removed), Err)
     }
 
-    /// Tells fontconfig about the changes, so other programs see them.
+    /// Tells fontconfig about the changes, so other programs see them. It
+    /// only ever looks in the person's own font folder.
     pub fn refresh_fontconfig(&self) {
+        if *self != Self::default() {
+            return;
+        }
         let ran = std::process::Command::new("fc-cache").arg(&self.root).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
         match ran {
             Ok(status) if status.success() => {}
