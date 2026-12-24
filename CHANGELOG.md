@@ -135,6 +135,13 @@ About → What's new shows it too.
   the version of Mandara they came with, one area of settings reads “1 area”
   and one setting “1 setting”, with the right plural in Arabic too. Long
   names wrap instead of losing their end.
+- **One notification is one.** The list, the lock screen and the desktop said
+  “1 notifications”, and so did single verses, hadith, books, surahs and
+  search results. Arabic and Russian use the right form for each number of
+  notifications, such as “إشعاران” and “11 إشعارًا”.
+- **“About” in a plugin's settings points back**, to the page it returns to.
+- **Marathi calls a surah a surah.** It read “sun” throughout the Qur'an
+  plugin.
 - **Arabic text sits right.** Vowel marks and the shadda stand on their
   letters, words such as “في” keep the space before them, and quotes,
   brackets, dashes and ellipses stay on their own side of the word, also next
