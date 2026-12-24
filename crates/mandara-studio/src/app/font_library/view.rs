@@ -173,7 +173,7 @@ fn count_families(count: usize) -> String {
 
 /// The fonts that failed and why, a line each; the rest is counted.
 fn failures(failed: &[(Arc<Key>, Arc<str>)]) -> String {
-    let mut lines: Vec<String> = failed.iter().take(FAILURES_SHOWN).map(|(key, reason)| tf("{name}: {reason}", &[("name", &key.family), ("reason", reason)])).collect();
+    let mut lines: Vec<String> = failed.iter().take(FAILURES_SHOWN).map(|(key, reason)| tf("{name}: {reason}", &[("name", &key.family), ("reason", &tr(reason))])).collect();
     if let more @ 1.. = failed.len().saturating_sub(FAILURES_SHOWN) {
         lines.push(tf("…and {count} more", &[("count", &more)]));
     }
@@ -781,7 +781,7 @@ impl FontLibrary {
         match installs::state(&row.key, cx) {
             Some(JobState::Failed(why)) => end
                 .child(words(t("Failed").into(), p.urgent_coral))
-                .child(icon_button(("font-retry", at), "refresh", format!("{why} · {}", t("Retry")), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                .child(icon_button(("font-retry", at), "refresh", format!("{} · {}", tr(&why), t("Retry")), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.act(family, |env, key, cx| installs::retry(env, Some(key), cx), cx);
                 }))),
@@ -982,7 +982,7 @@ impl FontLibrary {
         };
         let mut rows = vec![div().w_full().p(px(GROUP_ROW_PAD_X_PX)).row().flex_col().gap(px(SPACE_14_PX)).child(self.picture(family, p)).child(action).into_any_element()];
         if let Some(JobState::Failed(why)) = &state {
-            rows.push(fact(t("Failed"), why.to_string(), p));
+            rows.push(fact(t("Failed"), tr(why), p));
         }
         if let Some(receipt) = self.receipt(family) {
             let used: Vec<String> = mandara_ui::font_library::uses(mandara_ui::state::config(cx).read(cx).get(), &receipt.names).into_iter().map(tr).collect();
@@ -1252,6 +1252,17 @@ mod tests {
         let failed = |n: usize| (0..n).map(|i| (Arc::new(Key { source: "s".into(), family: format!("F{i}") }), Arc::from("why"))).collect::<Vec<_>>();
         assert_eq!(failures(&failed(3)), "F0: why\nF1: why\nF2: why");
         assert_eq!(failures(&failed(5)), "F0: why\nF1: why\nF2: why\n…and 2 more");
+    }
+
+    /// What an earlier Studio left is listed once, and shown in the
+    /// language of the moment.
+    #[test]
+    fn why_a_font_was_left_follows_the_language() {
+        const WHY: &str = "Studio was closed before this was done";
+        let failed = [(Arc::new(Key { source: "s".into(), family: "F".into() }), Arc::from(WHY))];
+        assert!(failures(&failed).contains(WHY));
+        let arabic = mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || failures(&failed));
+        assert!(!arabic.contains(WHY) && mandara_ui::bidi::has_rtl(&arabic), "{arabic}");
     }
 
     #[test]

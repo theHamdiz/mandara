@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Global, SharedString, WeakEntity};
-use mandara_i18n::{t, tf, tr};
+use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::font_library::queue::Summary;
 use mandara_services::font_library::{Env, Event, JobState, Key, Left, Outcome, Queue, Work, left};
 use mandara_ui::state::{config, update_config};
@@ -212,7 +212,8 @@ pub(super) fn restore(env: &Env, cx: &mut App) {
         cx.default_global::<Installs>().left = Some(env.left.clone());
         open(&env, cx);
         if let Some(queue) = queue(cx) {
-            queue.add_failed(left, t("Studio was closed before this was done"));
+            // Translated where it is shown: the language can change meanwhile.
+            queue.add_failed(left, tk("Studio was closed before this was done"));
         }
         on_page(cx, |page, cx| page.status.update(cx, |_, cx| cx.notify()));
     });
@@ -301,6 +302,8 @@ pub(super) fn summary(cx: &App) -> Summary {
     queue(cx).map(Queue::summary).unwrap_or_default()
 }
 
+/// The failed jobs, each with its reason (an English text or a translated
+/// one: [`tr`] it).
 pub(super) fn failed(cx: &App) -> Vec<(Arc<Key>, Arc<str>)> {
     queue(cx).map(Queue::failed).unwrap_or_default()
 }
