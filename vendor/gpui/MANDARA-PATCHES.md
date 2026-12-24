@@ -512,6 +512,25 @@ Mandara Studio uses it to scroll its settings page after Tab.
 uses it: carets, hit tests, selections, wrapping and forced cell widths go by
 `position`, which stays the pen position. `gpui_wgpu` patch 26 fills it in.
 
+It makes a cached glyph 32 bytes instead of 24, and is worth that. Added to
+`position` instead, it would move carets, selections and row breaks with every
+mark; kept in a side list for the glyphs that have one, each paint of each run
+would look it up to save a few kilobytes. What one window's line cache holds
+at rest (the frame last drawn: allocated glyphs × their size, and in brackets
+the whole cache with its keys and lines), counted on 2026-12-24 in the demo
+sandbox at 2560×1440, scale 1.5, with a 1200×860 Studio window:
+
+| Window | Glyphs | 24 bytes | 32 bytes |
+|---|---|---|---|
+| Bar, English | 49 | 1.1 KiB (6.6) | 1.5 KiB (7.0) |
+| Bar, Arabic | 46 | 1.1 KiB (6.5) | 1.4 KiB (6.9) |
+| Studio → Displays, English | 4,029 | 94 KiB (181) | 126 KiB (212) |
+| Studio → Displays, Arabic | 20,213 | 474 KiB (1,392) | 632 KiB (1,550) |
+
+The glyph counts don't depend on the field, so the 24-byte column is the same
+count at the old size. The Arabic page holds more because its rows are measured
+and drawn in pieces (2,819 lines). Studio's cache goes with its window.
+
 ## 19. Reversed rows end where they run to (`styled.rs`)
 
 `justify_start` and `justify_end` set `FlexStart` and `FlexEnd` instead of
