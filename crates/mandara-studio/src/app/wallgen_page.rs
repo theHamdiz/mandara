@@ -1297,7 +1297,7 @@ impl StudioView {
                                         el.child(icon("check", ICON_13_PX, p.primary))
                                     }),
                             )
-                            .child(div().h(px(DIM_32_PX)).text_size(px(TEXT_11_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).line_clamp(2).child(mandara_ui::bidi::paragraph(tr(style.description())))),
+                            .child(div().h(px(DIM_32_PX)).text_size(px(TEXT_11_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).clamp_text(2).child(mandara_ui::bidi::paragraph(tr(style.description())))),
                     )
                     .on_click(move |_: &ClickEvent, _, cx| {
                         // A new style keeps the palette, seed and the common

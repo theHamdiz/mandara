@@ -294,7 +294,7 @@ impl StudioView {
                             .items_center()
                             .child(div().min_w(px(0.0)).truncate().font_family(fonts.display.clone()).text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).text_color(if on { p.primary.hsla() } else { p.on_surface.hsla() }).child(tr(preset.name))),
                     )
-                    .child(div().h(px(LOOK_BLURB_H_PX)).overflow_hidden().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).line_clamp(LOOK_BLURB_LINES).child(mandara_ui::bidi::paragraph(tr(preset.blurb))))
+                    .child(div().h(px(LOOK_BLURB_H_PX)).overflow_hidden().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).clamp_text(LOOK_BLURB_LINES).child(mandara_ui::bidi::paragraph(tr(preset.blurb))))
                     .child(div().h(px(LOOK_TAG_H_PX)).row().items_center().gap(px(SPACE_6_PX)).overflow_hidden().child(tag(layout_label(preset.layout))).child(tag(super::launcher_placement::label(preset.position).to_string())));
                 div()
                     .id(SharedString::from(format!("launcher-look-{}", preset.id)))

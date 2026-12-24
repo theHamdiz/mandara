@@ -256,6 +256,9 @@ pub struct UsersPage {
     running: usize,
     /// Demo dialog still to open ([`DEMO_DIALOG_ENV`]).
     demo_dialog: Option<String>,
+    /// Follows AccountsService while the page is kept; dropping it ends the
+    /// watch and its bus connection.
+    _watch: Option<gpui::Task<()>>,
     /// Tracked by the open dialog's scrim: Studio's Tab walks only the
     /// controls inside it.
     dialog_scope: gpui::FocusHandle,
@@ -263,6 +266,17 @@ pub struct UsersPage {
 
 struct PageHandle(Entity<UsersPage>);
 impl Global for PageHandle {}
+
+impl StudioView {
+    /// The Users plugin was switched off or removed: let go of the accounts,
+    /// photos and any open form, and stop following AccountsService. A
+    /// change already sent finishes without the page.
+    pub(super) fn release_users(&mut self, cx: &mut Context<Self>) {
+        if cx.has_global::<PageHandle>() {
+            cx.remove_global::<PageHandle>();
+        }
+    }
+}
 
 /// The page element for Studio's body (one page entity per process).
 pub(super) fn element(cx: &mut Context<StudioView>) -> AnyElement {
@@ -330,10 +344,8 @@ impl UsersPage {
                 Err(e) => (None, Load::Failed(error_text(&e))),
             }
         };
-        if !demo && backend.is_some() {
-            // One pending wake-up is enough for a burst of signals.
-            let (tx, rx) = async_channel::bounded::<()>(1);
-            accounts::watch(move || matches!(tx.try_send(()), Ok(()) | Err(async_channel::TrySendError::Full(_))));
+        let watch = (!demo && backend.is_some()).then(|| {
+            let rx = accounts::watch();
             cx.spawn(async move |this, cx| {
                 while rx.recv().await.is_ok() {
                     let alive = this.update(cx, |page, cx| {
@@ -345,8 +357,7 @@ impl UsersPage {
                     }
                 }
             })
-            .detach();
-        }
+        });
         let mut page = UsersPage {
             backend,
             users: Vec::new(),
@@ -364,6 +375,7 @@ impl UsersPage {
             stale: false,
             running: 0,
             demo_dialog: if demo { std::env::var(DEMO_DIALOG_ENV).ok() } else { None },
+            _watch: watch,
             dialog_scope: cx.focus_handle(),
         };
         page.reload(cx);
@@ -1769,7 +1781,7 @@ impl Render for UsersPage {
         match self.load.clone() {
             Load::Loading => page = page.child(card(&p).child(div().text_color(p.on_surface_variant.hsla()).child(t("Reading accounts…")))),
             Load::Failed(e) => {
-                page = page.child(card(&p).child(heading(t("Accounts aren't available"), tf("Mandara manages users through AccountsService (accounts-daemon): {error}", &[("error", &e)]), &p)));
+                page = page.child(card(&p).child(heading(t("Accounts aren't available"), t("Mandara manages users through AccountsService."), &p)).child(super::form::note(&e, true, &p)));
             }
             Load::Ready => {
                 let users = self.users.clone();

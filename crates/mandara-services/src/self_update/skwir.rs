@@ -168,16 +168,30 @@ impl Layout {
     }
 
     /// Takes the install lock, or says skwir is busy.
-    fn lock(&self) -> Result<File, String> {
+    fn lock(&self) -> Result<InstallLock, String> {
         let dir = self.parent();
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let path = dir.join(LOCK_FILE);
         let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).map_err(|_| t("skwir is already being installed or updated").to_string())?;
+        let lock = InstallLock(file);
         // Holding the lock, no other run owns a work folder: any still here
         // is what an interrupted one (Ctrl-C, a kill, logging out) left.
         clean_leftovers(&dir);
-        Ok(file)
+        Ok(lock)
+    }
+}
+
+/// The held install lock. Closing the file alone would keep it a moment
+/// longer whenever another thread is starting a program: until that child
+/// execs it holds a copy of the descriptor, and the lock lives until the
+/// last copy closes. Unlocking releases it whoever else has a copy.
+struct InstallLock(File);
+
+impl Drop for InstallLock {
+    fn drop(&mut self) {
+        // Closing the file right after is the fallback.
+        let _ = rustix::fs::flock(&self.0, rustix::fs::FlockOperation::Unlock);
     }
 }
 

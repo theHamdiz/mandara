@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, bail};
+use mandara_i18n::tk;
 use serde::{Deserialize, Serialize};
 
 /// `[apps]`: apps Mandara itself launches (terminal for updates and
@@ -235,7 +236,7 @@ pub fn find_desktop(id: &str) -> Option<DesktopEntry> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppCategory {
     pub id: &'static str,
-    /// English label (`tk`-marked by the UI).
+    /// English label (translate it at display time).
     pub label: &'static str,
     pub icon: &'static str,
     /// The first type decides what is shown as current; all are written.
@@ -243,15 +244,15 @@ pub struct AppCategory {
 }
 
 pub const APP_CATEGORIES: &[AppCategory] = &[
-    AppCategory { id: "browser", label: "Web browser", icon: "globe", mime_types: &["x-scheme-handler/https", "x-scheme-handler/http", "text/html", "application/xhtml+xml"] },
-    AppCategory { id: "mail", label: "Email", icon: "external", mime_types: &["x-scheme-handler/mailto"] },
-    AppCategory { id: "files", label: "File manager", icon: "folder", mime_types: &["inode/directory"] },
-    AppCategory { id: "text", label: "Text editor", icon: "note", mime_types: &["text/plain", "text/markdown", "application/x-shellscript"] },
-    AppCategory { id: "image", label: "Images", icon: "image", mime_types: &["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/svg+xml"] },
-    AppCategory { id: "video", label: "Videos", icon: "play", mime_types: &["video/mp4", "video/x-matroska", "video/webm", "video/quicktime"] },
-    AppCategory { id: "audio", label: "Music", icon: "music", mime_types: &["audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav", "audio/mp4"] },
-    AppCategory { id: "pdf", label: "Documents (PDF)", icon: "note", mime_types: &["application/pdf"] },
-    AppCategory { id: "archive", label: "Archives", icon: "package", mime_types: &["application/zip", "application/x-7z-compressed", "application/x-tar", "application/gzip"] },
+    AppCategory { id: "browser", label: tk("Web browser"), icon: "globe", mime_types: &["x-scheme-handler/https", "x-scheme-handler/http", "text/html", "application/xhtml+xml"] },
+    AppCategory { id: "mail", label: tk("Email"), icon: "external", mime_types: &["x-scheme-handler/mailto"] },
+    AppCategory { id: "files", label: tk("File manager"), icon: "folder", mime_types: &["inode/directory"] },
+    AppCategory { id: "text", label: tk("Text editor"), icon: "note", mime_types: &["text/plain", "text/markdown", "application/x-shellscript"] },
+    AppCategory { id: "image", label: tk("Images"), icon: "image", mime_types: &["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/svg+xml"] },
+    AppCategory { id: "video", label: tk("Videos"), icon: "play", mime_types: &["video/mp4", "video/x-matroska", "video/webm", "video/quicktime"] },
+    AppCategory { id: "audio", label: tk("Music"), icon: "music", mime_types: &["audio/mpeg", "audio/flac", "audio/ogg", "audio/x-wav", "audio/mp4"] },
+    AppCategory { id: "pdf", label: tk("Documents (PDF)"), icon: "note", mime_types: &["application/pdf"] },
+    AppCategory { id: "archive", label: tk("Archives"), icon: "package", mime_types: &["application/zip", "application/x-7z-compressed", "application/x-tar", "application/gzip"] },
 ];
 
 pub fn category(id: &str) -> Option<&'static AppCategory> {

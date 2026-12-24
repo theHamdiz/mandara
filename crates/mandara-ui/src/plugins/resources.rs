@@ -607,7 +607,7 @@ fn linux_cpu_freq_ghz() -> Option<f32> {
             }
         }
     }
-    (n > 0).then(|| sum / n as f32)
+    (n > 0).then_some(sum / n as f32)
 }
 
 fn cpu_temp_c() -> Option<f32> {

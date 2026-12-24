@@ -403,6 +403,48 @@ fn switched_off_or_left_to_others_makes_no_check() {
     }
 }
 
+/// A run that ended frees the lock at once, even while another thread is
+/// starting a program: until the new child execs, it holds a copy of every
+/// descriptor here, the lock's too.
+#[test]
+fn a_finished_run_frees_the_lock_while_a_program_is_starting() {
+    use std::io::{Read as _, Write as _};
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::process::CommandExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let l = layout(dir.path());
+    let held = l.lock().unwrap();
+    let (mut started, child_started) = std::io::pipe().unwrap();
+    let (child_go, mut go) = std::io::pipe().unwrap();
+    let starting = std::thread::spawn(move || {
+        let (up, down) = (child_started.as_raw_fd(), child_go.as_raw_fd());
+        let mut command = std::process::Command::new("true");
+        // SAFETY: between fork and exec the child only calls write(2) and
+        // read(2), both async-signal-safe, on pipes this closure's owner
+        // keeps open until the child has exec'd.
+        unsafe {
+            command.pre_exec(move || {
+                let mut byte = [0u8; 1];
+                libc::write(up, byte.as_ptr().cast(), byte.len());
+                libc::read(down, byte.as_mut_ptr().cast(), byte.len());
+                Ok(())
+            });
+        }
+        let status = command.status();
+        drop((child_started, child_go));
+        status
+    });
+    started.read_exact(&mut [0u8; 1]).unwrap();
+    // The child exists and hasn't exec'd: it shares the lock's descriptor.
+    let while_held = l.lock().is_err();
+    drop(held);
+    let after = l.lock().map(drop);
+    go.write_all(&[1]).unwrap();
+    assert!(starting.join().unwrap().unwrap().success());
+    assert!(while_held, "a run in progress still keeps others out");
+    assert_eq!(after, Ok(()), "the finished run no longer holds the lock");
+}
+
 #[test]
 fn one_install_at_a_time() {
     let dir = tempfile::tempdir().unwrap();

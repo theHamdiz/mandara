@@ -369,7 +369,7 @@ impl View {
             .gap(px(LINE_GAP_PX))
             .child(div().row().items_center().gap(px(tokens::SM)).child(badge).when_some(buffer, |el, b| el.child(b)))
             .child(div().text_size(px(STATION_TEXT_PX)).font_weight(FontWeight::BOLD).text_color(accent.hsla()).truncate().child(station_name))
-            .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).line_clamp(TITLE_LINES).child(crate::bidi::paragraph(now)))
+            .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).clamp_text(TITLE_LINES).child(crate::bidi::paragraph(now)))
             .child(match error_detail {
                 Some(error) => error,
                 None => div().row().items_center().gap(px(tokens::SM)).when_some(shelf, |el, c| el.child(c)).when_some(details, |el, d| el.child(div().text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).truncate().child(d))),

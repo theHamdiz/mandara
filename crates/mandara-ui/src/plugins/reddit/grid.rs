@@ -87,7 +87,7 @@ fn tile_element(m: &mut Model, post: &Post, settings: &Settings, revealed: bool,
         .w(px(width)).flex_none().flex().flex_col().gap(px(tokens::XS)).pb(px(tokens::SM))
         .hover(move |s| s.bg(hover)).focus_visible(move |s| s.bg(focus))
         .child(div().relative().child(shown).child(marks))
-        .child(div().px(px(tokens::SM)).text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).line_clamp(2).child(crate::bidi::paragraph(post.title.to_string())))
+        .child(div().px(px(tokens::SM)).text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).clamp_text(2).child(crate::bidi::paragraph(post.title.to_string())))
         .child(div().px(px(tokens::SM)).child(meta))
         .on_click(move |_, _, cx| {
             let shared = model::model();

@@ -349,7 +349,7 @@ fn problem_note(p: &Problem, palette: &MandaraPalette, cx: &App) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(tokens::SM))
-        .child(div().row().items_start().gap(px(tokens::SM)).child(icon("alert", ALERT_ICON_PX, coral)).child(div().flex_1().min_w(px(0.0)).text_size(px(text::BODY_S)).line_clamp(2).child(p.message.clone())))
+        .child(div().row().items_start().gap(px(tokens::SM)).child(icon("alert", ALERT_ICON_PX, coral)).child(div().flex_1().min_w(px(0.0)).text_size(px(text::BODY_S)).clamp_text(2).child(crate::bidi::paragraph(p.message.clone()))))
         .when(p.operator, |el| {
             el.child(
                 div()

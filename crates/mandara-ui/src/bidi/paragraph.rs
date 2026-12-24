@@ -236,7 +236,7 @@ impl Element for Paragraph {
         let rem = window.rem_size();
         let font_size = style.font_size.to_pixels(rem);
         let line_height = window.pixel_snap(style.line_height.to_pixels(font_size.into(), rem));
-        let rtl = super::text_is_rtl(&self.text);
+        let rtl = super::paragraph_is_rtl(&self.text, super::rtl());
         let inputs = Rc::new(Inputs {
             runs: with_families(runs(&self.text, &style, std::mem::take(&mut self.highlights)), &self.families),
             text: self.text.clone(),
@@ -703,6 +703,15 @@ pub(crate) fn break_rows(text: &str, max_width: Option<f32>, measure: &mut impl 
                 i += 1;
                 continue;
             }
+            // Words measured alone can add up to more than the row they make
+            // together, and an element as wide as its own text has no room
+            // for that: the row's real width decides.
+            if row_end.is_some() && measure(row_start..w.end) <= max {
+                acc = measure(row_start..w.spaces_end);
+                row_end = Some(w.end);
+                i += 1;
+                continue;
+            }
             if let Some(end) = row_end {
                 rows.push(row_start..end);
                 row_start = w.start;
@@ -781,6 +790,17 @@ mod tests {
 
     fn rows(text: &str, max: Option<f32>) -> Vec<&str> {
         break_rows(text, max, &mut chars(text)).into_iter().map(|r| &text[r]).collect()
+    }
+
+    #[test]
+    fn a_row_that_fits_as_a_whole_is_not_broken() {
+        // Words measured one by one add up to more than the shaped row.
+        let text = "الأفضل: 0:06، 21 حركة";
+        let mut measure = |r: Range<usize>| if r.is_empty() { 0.0 } else { text[r].chars().count() as f32 + 0.5 };
+        let whole = measure(0..text.len());
+        let kept: Vec<&str> = break_rows(text, Some(whole), &mut measure).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(kept, [text]);
+        assert_eq!(break_rows(text, Some(whole - 1.0), &mut measure).len(), 2, "a narrower row still wraps");
     }
 
     #[test]

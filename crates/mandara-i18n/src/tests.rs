@@ -198,6 +198,17 @@ fn scoped_languages_nest_and_end() {
 }
 
 #[test]
+fn lists_use_the_comma_of_their_language() {
+    for (lang, wanted) in [(Lang::En, "a, b, c"), (Lang::De, "a, b, c"), (Lang::Ar, "a، b، c"), (Lang::Ur, "a، b، c"), (Lang::Ja, "a、b、c")] {
+        with_language(Some(lang), || {
+            assert_eq!(list(&["a", "b", "c"]), wanted);
+            assert_eq!(list(&["a"]), "a");
+            assert_eq!(list::<&str>(&[]), "");
+        });
+    }
+}
+
+#[test]
 fn language_codes() {
     assert_eq!(Lang::from_code("ar_EG.UTF-8"), Some(Lang::Ar));
     assert_eq!(Lang::from_code("zh-CN"), Some(Lang::Zh));
@@ -281,6 +292,56 @@ fn the_days_high_and_low_keep_their_degree_sign_in_right_to_left_languages() {
     for lang in Lang::ALL.into_iter().filter(|l| l.is_rtl()) {
         let text = source_catalog(lang).get("H {high}  L {low}").unwrap().to_string();
         assert!(text.contains("\u{200E}{high}") && text.contains("\u{200E}{low}"), "{}: {text}", lang.code());
+    }
+}
+
+/// Signs have no direction: between a right-to-left word and "C" a degree
+/// sign goes with the word, to the far side of what follows, and so do the
+/// quotes that end a command. A left-to-right mark keeps them in place.
+#[test]
+fn degrees_and_commands_stay_whole_in_right_to_left_languages() {
+    let stray = |text: &str| text.match_indices('°').any(|(i, _)| text[i..].chars().nth(1).is_some_and(|c| c.is_ascii_alphabetic()) && !text[..i].ends_with('\u{200E}'));
+    assert!(stray("(°C)") && !stray("(\u{200E}°C)") && !stray("90°"));
+    for lang in Lang::ALL.into_iter().filter(|l| l.is_rtl()) {
+        let catalog = source_catalog(lang);
+        for text in catalog.keys().filter_map(|key| catalog.get(key)) {
+            assert!(!stray(text), "{}: {text}", lang.code());
+            assert!(!text.replace("'…'\u{200E}", "").contains("'…'"), "{}: {text}", lang.code());
+        }
+    }
+}
+
+/// Whether a path, a file ending or an option follows a right-to-left word
+/// directly: its first signs go with the word, to its far end.
+fn begins_a_command_part_after_a_right_to_left_word(text: &str) -> bool {
+    let (mut before, mut left_to_right) = (' ', false);
+    text.char_indices().any(|(i, c)| {
+        let next = text[i + c.len_utf8()..].chars().next();
+        let letter = next.is_some_and(|n| n.is_ascii_alphabetic());
+        let sign = match c {
+            '~' => next == Some('/'),
+            '-' => letter || next == Some('-'),
+            '/' | '.' => letter,
+            _ => false,
+        };
+        let begins = sign && !left_to_right && !before.is_ascii_alphanumeric() && !"/.~-_}>$@#%:=\\".contains(before);
+        if c.is_alphabetic() || c == '\u{200E}' {
+            left_to_right = c.is_ascii() || c == '\u{200E}';
+        }
+        before = c;
+        begins
+    })
+}
+
+#[test]
+fn paths_and_options_stay_whole_in_right_to_left_languages() {
+    let stray = begins_a_command_part_after_a_right_to_left_word;
+    assert!(stray("في ~/.local") && stray("(--demo يعاين)") && stray("ملف .zip"));
+    assert!(!stray("في \u{200E}~/.local") && !stray("ffmpeg -i clip") && !stray("next / prev") && !stray("كلمة - كلمة"));
+    for lang in Lang::ALL.into_iter().filter(|l| l.is_rtl()) {
+        let catalog = source_catalog(lang);
+        let all: Vec<&str> = catalog.keys().filter_map(|key| catalog.get(key)).filter(|text| text.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) && stray(text)).collect();
+        assert!(all.is_empty(), "{}: {all:#?}", lang.code());
     }
 }
 

@@ -193,7 +193,7 @@ pub(super) fn render(palette: &MandaraPalette, window: &mut Window, cx: &mut App
                     .child(div().min_w(px(0.0)).truncate().font_weight(FontWeight::MEDIUM).text_color(color.hsla()).child(row.feed.clone()))
                     .child("·")
                     .child(div().flex_none().font_features(crate::fonts::tabular_nums()).child(ago(row.when, now))))
-                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).line_clamp(2).child(crate::bidi::paragraph(row.title.clone()))))
+                .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).clamp_text(2).child(crate::bidi::paragraph(row.title.clone()))))
             .on_click(move |_, _, cx| open(url.clone(), link.clone(), cx)));
     }
     card(palette).child(body).into_any_element()

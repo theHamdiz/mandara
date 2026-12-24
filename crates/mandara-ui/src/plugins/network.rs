@@ -421,7 +421,7 @@ fn hero(state: &NetworkState, rates: &mut Rates, palette: &MandaraPalette, radiu
         Connectivity::Wifi => (
             state.primary.clone().into(),
             match active_ap {
-                Some(ap) => format!("{} · {} · {}%", if ap.secured { t("Secured") } else { t("Open") }, band(ap), state.strength).into(),
+                Some(ap) => format!("{} · {} · {}%", if ap.secured { t("Secured") } else { t("Open network") }, band(ap), state.strength).into(),
                 None => format!("Wi-Fi · {}%", state.strength).into(),
             },
         ),
@@ -539,7 +539,7 @@ fn ap_row(i: usize, ap: &AccessPoint, palette: &MandaraPalette) -> AnyElement {
                         .text_size(px(text::LABEL))
                         .text_color(palette.on_surface_variant.hsla())
                         .when(ap.secured, |el| el.child(icon("lock", LOCK_ICON_PX, palette.on_surface_variant)))
-                        .child(format!("{} · {}", if ap.secured { t("Secured") } else { t("Open") }, band(ap))),
+                        .child(format!("{} · {}", if ap.secured { t("Secured") } else { t("Open network") }, band(ap))),
                 ),
         )
         .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Connect")))
