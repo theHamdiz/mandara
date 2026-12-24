@@ -53,7 +53,7 @@ pub const ID: &str = "keybinds";
 
 /// The sheet card: width, padding, gap, the share of the screen it may
 /// take and its fade / rise on opening.
-const SHEET_W: f32 = 920.0;
+const SHEET_W: f32 = 1080.0;
 const SCREEN_MARGIN_PX: f32 = 32.0;
 const SCREEN_SHARE_H: f32 = 0.72;
 const PAD: f32 = 20.0;
@@ -314,18 +314,6 @@ struct Laid {
     shown: usize,
 }
 
-fn grouped_indices(entries: &[Entry], query: &str) -> Vec<(Group, Vec<usize>)> {
-    let mut idx: Vec<usize> = (0..entries.len()).filter(|i| entries[*i].matches(query)).collect();
-    idx.sort_by(|a, b| entries[*a].description.to_lowercase().cmp(&entries[*b].description.to_lowercase()).then_with(|| entries[*a].chord.cmp(&entries[*b].chord)));
-    Group::ALL
-        .into_iter()
-        .filter_map(|g| {
-            let list: Vec<usize> = idx.iter().copied().filter(|i| entries[*i].group == g).collect();
-            (!list.is_empty()).then_some((g, list))
-        })
-        .collect()
-}
-
 fn sheet_height(cols: &[Vec<Slot>]) -> f32 {
     cols.iter().map(|c| column_height(c)).fold(0.0, f32::max)
 }
@@ -362,7 +350,7 @@ impl SheetView {
         let this = cx.entity().downgrade();
         let kind = compositor(cx);
         load(cx, move |entries, cx| {
-            let height = sheet_height(&columns(&grouped_indices(&entries, ""), COLUMNS));
+            let height = sheet_height(&columns(&kb::grouped(&entries, ""), COLUMNS));
             let _ = this.update(cx, |v, cx| {
                 v.sheet = Some(Sheet { entries: entries.into(), compositor: kind, height });
                 cx.notify();
@@ -377,7 +365,7 @@ impl SheetView {
         if let Some(l) = self.laid.as_ref().filter(|l| l.query == query && Rc::ptr_eq(&l.entries, &entries)) {
             return l.clone();
         }
-        let groups = grouped_indices(&entries, query);
+        let groups = kb::grouped(&entries, query);
         let shown = groups.iter().map(|(_, l)| l.len()).sum();
         let laid = Laid { query: query.to_string(), entries, cols: columns(&groups, COLUMNS).into(), shown };
         self.laid = Some(laid.clone());
@@ -400,10 +388,10 @@ impl Render for SheetView {
         let query = self.field.read(cx).value.trim().to_string();
         let Laid { entries, cols, shown, .. } = self.laid(&query);
         let (kind, height) = self.sheet.as_ref().map_or((compositor(cx), EMPTY_H), |s| (s.compositor, s.height));
-        let tags = matches!(kind, Some(CompositorKind::MangoWM | CompositorKind::River));
+        let tags = matches!(kind, Some(CompositorKind::MangoWM | CompositorKind::River | CompositorKind::Pinnacle));
         let accent = readable(palette.primary, &palette);
         let subtitle = match kind {
-            Some(k) => tf("{n} shortcuts · Mandara and {compositor}", &[("n", &entries.len()), ("compositor", &format!("{k:?}"))]),
+            Some(k) => tf("{n} shortcuts · Mandara and {compositor}", &[("n", &entries.len()), ("compositor", &k.target().name())]),
             None => tf("{n} shortcuts", &[("n", &entries.len())]),
         };
         let trailing = (!query.is_empty()).then(|| chip("search", tf("{n} found", &[("n", &shown)]), accent, &palette).into_any_element());
@@ -568,10 +556,10 @@ mod tests {
     #[test]
     fn groups_follow_sheet_order_and_filter() {
         let entries = vec![entry(Group::Apps, "Run firefox"), entry(Group::Mandara, "Open the launcher"), entry(Group::Apps, "Run alacritty"), entry(Group::Windows, "Close window")];
-        let g = grouped_indices(&entries, "");
+        let g = kb::grouped(&entries, "");
         assert_eq!(g.iter().map(|(g, _)| *g).collect::<Vec<_>>(), [Group::Mandara, Group::Windows, Group::Apps]);
         assert_eq!(g[2].1, [2, 0], "sorted by description");
-        let g = grouped_indices(&entries, "run");
+        let g = kb::grouped(&entries, "run");
         assert_eq!(g.len(), 1);
     }
 

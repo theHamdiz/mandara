@@ -892,14 +892,15 @@ fn sort_key(text: &str) -> String {
 /// Digits a number is padded to in a [`sort_key`].
 const NUMBER_WIDTH: usize = 6;
 
-/// Groups `entries` in sheet order (each group's entries sorted by
-/// description), dropping empty groups.
-pub fn grouped(entries: &[Entry]) -> Vec<(Group, Vec<&Entry>)> {
+/// The places in `entries` of those matching `query`, by group in sheet
+/// order (each group's sorted by description), dropping empty groups.
+pub fn grouped(entries: &[Entry], query: &str) -> Vec<(Group, Vec<usize>)> {
+    let mut matching: Vec<usize> = (0..entries.len()).filter(|i| entries[*i].matches(query)).collect();
+    matching.sort_by_cached_key(|i| (sort_key(&entries[*i].description), entries[*i].chord.as_str()));
     Group::ALL
         .into_iter()
         .filter_map(|g| {
-            let mut list: Vec<&Entry> = entries.iter().filter(|e| e.group == g).collect();
-            list.sort_by_cached_key(|e| (sort_key(&e.description), e.chord.as_str()));
+            let list: Vec<usize> = matching.iter().copied().filter(|i| entries[*i].group == g).collect();
             (!list.is_empty()).then_some((g, list))
         })
         .collect()
@@ -937,7 +938,7 @@ mod tests {
         let entries: Vec<Entry> = ["10", "2", "1"]
             .map(|n| user_entry(Target::Sway, "alt+x", &format!("bindsym Mod1+x workspace {n}"), String::new(), 1))
             .into();
-        let sorted: Vec<&str> = grouped(&entries)[0].1.iter().map(|e| e.action.as_str()).collect();
+        let sorted: Vec<&str> = grouped(&entries, "")[0].1.iter().map(|i| entries[*i].action.as_str()).collect();
         assert_eq!(sorted, ["workspace 1", "workspace 2", "workspace 10"]);
     }
 
@@ -1204,7 +1205,7 @@ mod tests {
         assert!(a.matches("ghostty") && a.matches("SUPER enter") && !a.matches("firefox"));
         assert!(b.matches("close win"));
         let entries = vec![a, b, c];
-        let groups: Vec<Group> = grouped(&entries).into_iter().map(|(g, _)| g).collect();
+        let groups: Vec<Group> = grouped(&entries, "").into_iter().map(|(g, _)| g).collect();
         assert_eq!(groups, [Group::Mandara, Group::Windows, Group::Apps]);
     }
 }

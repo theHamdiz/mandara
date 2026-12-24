@@ -36,7 +36,8 @@ About → What's new shows it too.
   read right to left, quotes and trailing dots point the right way, and
   Studio's sliders show their units in your language.
 - The shortcuts sheet lists numbered shortcuts by number, so workspace 2
-  comes before workspace 10.
+  comes before workspace 10, and has room for the whole name.
+- Studio and the shortcuts sheet write COSMIC and labwc as those projects do.
 - Studio → Displays no longer says that every display is off when the
   compositor reports none to arrange, as in a nested session.
 - The bar's processor and memory figures no longer touch their rings at 100%.
