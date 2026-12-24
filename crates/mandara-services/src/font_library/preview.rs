@@ -32,6 +32,10 @@ const MAX_CSS: u64 = 64 << 10;
 /// The cut-down fonts kept on disk: at most this many bytes and files.
 const MAX_CACHE: u64 = 24 << 20;
 const MAX_CACHED: usize = 4000;
+/// Their folder, below the catalogues'.
+const FOLDER: &str = "previews";
+/// Bytes of the hash a cut-down font is named by.
+const NAME_BYTES: usize = 16;
 /// Where the baseline sits in a picture, from the top.
 const BASELINE: f32 = 0.72;
 /// Smallest scale a wide or tall face is shrunk to; past it, it is cut.
@@ -123,12 +127,13 @@ impl Drop for Previews {
 }
 
 impl Previews {
-    /// Starts the thread. Pictures arrive on the receiver, with the look
+    /// Starts the thread, keeping what it fetches below `cache`, the
+    /// library's folder. Pictures arrive on the receiver, with the look
     /// they were drawn for.
-    pub fn start(net: Net, cache: PathBuf) -> std::io::Result<(Self, async_channel::Receiver<(u64, Look, Drawn)>)> {
+    pub fn start(net: Net, cache: &Path) -> std::io::Result<(Self, async_channel::Receiver<(u64, Look, Drawn)>)> {
         let (tx, rx) = async_channel::unbounded();
         let desk = Arc::new(Desk::default());
-        let thread = desk.clone();
+        let (thread, cache) = (desk.clone(), cache.join(FOLDER));
         std::thread::Builder::new().name("mandara-font-previews".into()).spawn(move || {
             prune(&cache);
             thread.work(&net, &cache, &tx);
@@ -214,7 +219,7 @@ fn font(net: &Net, cache: &Path, want: &Want, stop: &AtomicBool) -> Result<Optio
         key.update((part.len() as u64).to_le_bytes());
         key.update(part);
     }
-    let file = cache.join(hex(&key.finalize()[..16]));
+    let file = cache.join(hex(&key.finalize()[..NAME_BYTES]));
     if let Ok(meta) = std::fs::metadata(&file) {
         // An empty file notes that there is no preview; that is asked again
         // now and then.
@@ -240,10 +245,16 @@ fn font(net: &Net, cache: &Path, want: &Want, stop: &AtomicBool) -> Result<Optio
     Ok((!bytes.is_empty()).then(|| fontdb::Source::Binary(Arc::new(bytes))))
 }
 
+/// Whether `name` is one [`font`] gives.
+fn ours(name: &std::ffi::OsStr) -> bool {
+    name.len() == 2 * NAME_BYTES && name.as_encoded_bytes().iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Keeps the cache of cut-down fonts within bounds, oldest out first.
+/// Any other file in the folder is left alone.
 fn prune(cache: &Path) {
     let Ok(entries) = std::fs::read_dir(cache) else { return };
-    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries.flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.metadata().ok()?.len(), e.path()))).collect();
+    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries.flatten().filter(|e| ours(&e.file_name())).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.metadata().ok()?.len(), e.path()))).collect();
     let mut bytes: u64 = files.iter().map(|f| f.1).sum();
     if bytes <= MAX_CACHE && files.len() <= MAX_CACHED {
         return;

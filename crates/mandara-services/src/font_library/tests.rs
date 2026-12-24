@@ -582,7 +582,7 @@ fn previews_are_drawn_once_fetched_and_kept_on_disk() {
     // An address anywhere else isn't followed.
     server.put(&css("Evil", "Ev"), format!("@font-face {{ src: url({}); }}", server.url("/elsewhere")));
     let dir = tempfile::tempdir().unwrap();
-    let (previews, rx) = Previews::start(server.net(), dir.path().into()).unwrap();
+    let (previews, rx) = Previews::start(server.net(), dir.path()).unwrap();
     previews.want(vec![want(1, "Alpha", "Al"), want(2, "Evil", "Ev"), want(3, "Unknown", "Un")], LOOK);
     let (id, drawn) = next(&rx);
     let Drawn::Ready(picture) = drawn else { panic!("{drawn:?}") };
@@ -614,7 +614,7 @@ fn a_family_scrolled_away_is_never_fetched() {
     server.slow(true);
     server.put("/css2?family=First&text=F", "x".repeat(4000));
     let dir = tempfile::tempdir().unwrap();
-    let (previews, rx) = Previews::start(server.net(), dir.path().into()).unwrap();
+    let (previews, rx) = Previews::start(server.net(), dir.path()).unwrap();
     previews.want((0..50).map(|i| want(i, if i == 0 { "First" } else { "Later" }, "F")).collect(), LOOK);
     let deadline = std::time::Instant::now() + TIMEOUT;
     while server.asked().is_empty() && std::time::Instant::now() < deadline {
@@ -728,4 +728,33 @@ fn a_folder_name_never_stands_for_other_files() {
     let new = install_bytes(&store, "s", "A", &[("a.ttf", b"two".to_vec())]);
     assert_ne!(old.folder, new.folder);
     assert_eq!(store.find("s", "A").unwrap().folder, new.folder);
+}
+
+#[test]
+fn trimming_the_previews_leaves_the_catalogues_alone() {
+    let s = setup(&["Alpha"]);
+    let old = std::time::SystemTime::now() - Duration::from_secs(9_000_000);
+    let previews = s.env.catalogs.join("previews");
+    std::fs::create_dir_all(&previews).unwrap();
+    let fill = |path: PathBuf, bytes: u64| {
+        let file = std::fs::File::create(path).unwrap();
+        file.set_len(bytes).unwrap();
+        file.set_modified(old).unwrap();
+    };
+    for i in 0..40 {
+        fill(previews.join(format!("{i:032x}")), 1 << 20);
+    }
+    fill(previews.join("notes.txt"), 1 << 20);
+    fill(s.env.catalogs.join("added-0011223344556677.cat"), 30 << 20);
+    for file in std::fs::read_dir(&s.env.catalogs).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == "cat")) {
+        std::fs::File::open(file.path()).unwrap().set_modified(old).unwrap();
+    }
+    let (previews_thread, rx) = Previews::start(s.env.net.clone(), &s.env.catalogs).unwrap();
+    previews_thread.want(vec![want(1, "None", "N")], LOOK);
+    assert_eq!(next(&rx), (1, Drawn::Unavailable));
+    assert_eq!(s.env.sources().state(&s.env.sources().open()), State::Fresh);
+    assert!(s.env.catalogs.join("added-0011223344556677.cat").exists());
+    assert!(previews.join("notes.txt").exists());
+    let left = std::fs::read_dir(&previews).unwrap().count();
+    assert!((2..=14).contains(&left), "{left} files left");
 }

@@ -907,7 +907,7 @@ impl FontLibrary {
     }
 
     fn start_previews(&mut self, cx: &mut Context<Self>) {
-        let (previews, pictures) = match Previews::start(self.env.net.clone(), self.env.catalogs.clone()) {
+        let (previews, pictures) = match Previews::start(self.env.net.clone(), &self.env.catalogs) {
             Ok(started) => started,
             Err(e) => {
                 tracing::warn!("font previews: {e}");
