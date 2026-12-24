@@ -627,7 +627,8 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut 
                 .left_0()
                 .size_full()
                 .bg(mandara_core::oklab_gradient(
-                    90.0,
+                    // Darkest where the text starts.
+                    if crate::bidi::rtl() { super::panel_fx::ANGLE_RIGHT_DEG + super::panel_fx::HALF_TURN_DEG } else { super::panel_fx::ANGLE_RIGHT_DEG },
                     mandara_theme::Color::oklcha(0.12, 0.0, 0.0, SHADE.0),
                     mandara_theme::Color::oklcha(0.12, 0.0, 0.0, SHADE.1),
                 )),
@@ -639,7 +640,7 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut 
                 .left_0()
                 .size_full()
                 .px(px(tokens::LG))
-                .flex()
+                .row()
                 .items_center()
                 .child(
                     // You, on the scrim: a soft dark shadow of you and your text,
@@ -650,7 +651,7 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut 
                     div()
                         .relative()
                         .min_w(px(0.0))
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(tokens::LG))
                         .child(
@@ -658,8 +659,8 @@ fn profile(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut 
                                 .absolute()
                                 .top(px(-PROFILE_H))
                                 .bottom(px(-PROFILE_H))
-                                .left(px(-PROFILE_H))
-                                .right_0()
+                                .inset_start(px(-PROFILE_H))
+                                .inset_end(px(0.0))
                                 .shadow(vec![gpui::BoxShadow {
                                     color: scrim.hsla(),
                                     offset: gpui::point(px(0.0), px(0.0)),
@@ -719,7 +720,7 @@ fn media(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut Ap
             tc,
         )
         .flex_1()
-        .flex()
+        .row()
         .gap(px(tokens::MD))
         .items_center()
         .child(art)
@@ -746,7 +747,9 @@ fn media(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut Ap
                 )
                 .child(
                     div()
-                        .flex()
+                        // The transport keeps its order in every language.
+                        .ltr_row()
+                        .when(crate::bidi::rtl(), |el| el.justify_end())
                         .gap(px(tokens::XS))
                         .pt(px(tokens::XS))
                         .child(transport("menu-prev", "previous", MediaCommand::Previous))
@@ -793,7 +796,7 @@ fn clock(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement {
         tc,
     )
     .flex_1()
-    .flex()
+    .row()
     .items_center()
     .gap(px(tokens::LG))
     .child(
@@ -865,7 +868,7 @@ fn home(
             window.request_animation_frame();
         }
     }
-    // The cards on the left share the toggles' height.
+    // The cards at the start share the toggles' height.
     let left = div()
         .flex_1()
         .min_w(px(0.0))
@@ -921,7 +924,7 @@ fn home(
             2,
             div()
                 .flex_1()
-                .flex()
+                .row()
                 .gap(px(tokens::SM))
                 .child(left)
                 .child(toggles),
@@ -1196,7 +1199,7 @@ fn tiles(
     }
     let mut grid = div().flex_1().flex().flex_col().gap(px(tokens::SM));
     for (r, chunk) in actions.chunks(TILES_PER_ROW).enumerate() {
-        let mut row = div().flex_1().min_h(px(0.0)).flex().gap(px(tokens::SM));
+        let mut row = div().flex_1().min_h(px(0.0)).row().gap(px(tokens::SM));
         for (c, a) in chunk.iter().enumerate() {
             let run = a.run;
             let tile = div()
@@ -1506,7 +1509,7 @@ fn render(
     }
     let header = div()
         .h(px(HEADER_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::XS))
         .child(
@@ -1595,7 +1598,7 @@ fn render(
         .child(
             div()
                 .relative()
-                .flex()
+                .row()
                 .gap(px(PAD))
                 .when(!home_page, |el| el.h(px(inner)))
                 .child(probe)

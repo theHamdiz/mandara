@@ -21,6 +21,7 @@ use mandara_services::{MediaState, PlaybackStatus};
 use mandara_theme::{Color, MandaraPalette};
 use smallvec::SmallVec;
 
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::text;
 use crate::plugins::panel_fx::glow;
@@ -273,7 +274,7 @@ impl LyricsPane {
         let note = |icon_name: &'static str, label: &'static str| {
             div()
                 .h(px(full_h))
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .gap(px(NOTE_GAP_PX))

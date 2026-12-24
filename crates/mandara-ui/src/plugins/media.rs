@@ -44,6 +44,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, Cached, PanelShape, SpectrumTap, alpha,
     glow, readable, redraw_in, wash,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
@@ -877,17 +878,17 @@ fn head(
     };
     div()
         .h(px(HEAD_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(HEAD_ROW_GAP_PX))
         .child(
             div()
                 .h(px(HEAD_H))
-                .pl(px(PLAYER_PAD_L_PX))
-                .pr(px(PLAYER_PAD_R_PX))
+                .pad_start(px(PLAYER_PAD_L_PX))
+                .pad_end(px(PLAYER_PAD_R_PX))
                 .rounded_full()
                 .bg(wash(PLAYER_WASH, palette).hsla())
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(PLAYER_GAP_PX))
                 .child(match &snap.app_icon {
@@ -951,7 +952,7 @@ fn info(
         // As tall as the art box whatever the text: a long title, a missing
         // artist or album never changes the panel's layout.
         .h(px(ART))
-        .flex()
+        .row()
         .gap(px(INFO_ROW_GAP_PX))
         .items_center()
         // A tight glow that fades out well inside the panel padding.
@@ -993,7 +994,7 @@ fn info(
                 .when(!snap.state.album.is_empty(), |el| {
                     el.child(
                         div()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap(px(ALBUM_GAP_PX))
                             .min_w(px(0.0))
@@ -1118,7 +1119,7 @@ fn scrubber(
 pub(crate) fn live_label(size: f32, palette: &MandaraPalette) -> AnyElement {
     let dot = size * LIVE_DOT_EM;
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(dot))
         .text_size(px(size))
@@ -1332,7 +1333,7 @@ fn active_audio(
             p,
             0,
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(HEAD_ROW_GAP_PX))
                 .child(icon("volume-2", CHIP_ICON_PX, accent))
@@ -1368,6 +1369,30 @@ fn active_audio(
 /// A full-bleed layer cut to the panel's rounded silhouette.
 fn layer(shape: PanelShape) -> gpui::Div {
     shape.clip(div().absolute().top_0().left_0().size_full())
+}
+
+/// `image` stretched over the whole panel, half a texel past its edges on
+/// every side: there, smoothing would mix in whatever lies next to the
+/// image in the texture atlas. The panel's own clip cuts the rest away.
+fn texture(shape: PanelShape, image: Arc<RenderImage>, fit: ObjectFit, height: f32) -> gpui::Div {
+    let texels = image.size(0);
+    let past = half_texel((PANEL_W, height), (i32::from(texels.width), i32::from(texels.height)));
+    let grown = |r: f32| if r > 0.0 { r + past } else { 0.0 };
+    let shape = PanelShape {
+        top: grown(shape.top),
+        bottom: grown(shape.bottom),
+    };
+    div()
+        .absolute()
+        .inset(px(-past))
+        .child(shape.clip(img(ImageSource::Render(image)).size_full().object_fit(fit)))
+}
+
+/// Half a texel of an image of `texels` stretched over `area`, in whole
+/// pixels.
+fn half_texel(area: (f32, f32), texels: (i32, i32)) -> f32 {
+    let side = |a: f32, t: i32| a / t.max(1) as f32;
+    (side(area.0, texels.0).max(side(area.1, texels.1)) / 2.0).ceil()
 }
 
 /// What the panel is showing, as far as its size is concerned.
@@ -1522,10 +1547,8 @@ fn panel_view(
         // The scrubber is this panel's slider: as a visualizer itself, it
         // is the only one.
         let external = external(&[Kind::Progress]);
-        set_size(
-            &size_cell,
-            panel_height(PanelState::Track, lyrics_rows, external.is_some()),
-        );
+        let height = panel_height(PanelState::Track, lyrics_rows, external.is_some());
+        set_size(&size_cell, height);
         let shape = PanelShape::of(cx);
         let (attached, bottom_bar) = {
             let cfg = crate::state::config(cx).read(cx).get();
@@ -1577,13 +1600,9 @@ fn panel_view(
 
         let art_alpha = alpha(BACKDROP_ALPHA, palette) * p.progress();
         let backdrop_layer = |image: Arc<RenderImage>, a: f32| {
-            layer(shape).opacity(a).child(
-                shape.clip(
-                    img(ImageSource::Render(image))
-                        .size_full()
-                        .object_fit(ObjectFit::Cover),
-                ),
-            )
+            layer(shape)
+                .opacity(a)
+                .child(texture(shape, image, ObjectFit::Cover, height))
         };
         // Attached panels blend into the bar: fade the tint in from the
         // frame colour along the bar-side edge so there is no seam.
@@ -1620,16 +1639,12 @@ fn panel_view(
             )))
             .when_some(seam, |el, s| el.child(s))
             // 4 · anti-banding grain
-            .child(
-                shape.clip(
-                    img(ImageSource::Render(mandara_core::material::grain_image()))
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Fill),
-                ),
-            )
+            .child(texture(
+                shape,
+                mandara_core::material::grain_image(),
+                ObjectFit::Fill,
+                height,
+            ))
             .child(
                 div()
                     .size_full()
@@ -1836,7 +1851,7 @@ pub fn register(r: &mut PluginRegistry) {
                         .gap(px(tokens::MD))
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .gap(px(tokens::MD))
                                 .items_center()
                                 .child(art(
@@ -2160,6 +2175,16 @@ mod tests {
             ArtTheme::from_seeds(&[], &light),
             "a palette change recomputes"
         );
+    }
+
+    #[test]
+    fn textures_reach_half_a_texel_past_the_panel() {
+        // The grain is finer than the blurred cover, and a wide cover's
+        // texels are as large as its short side makes them.
+        assert_eq!(half_texel((420.0, 512.0), (256, 256)), 1.0);
+        assert_eq!(half_texel((420.0, 512.0), (56, 56)), 5.0);
+        assert_eq!(half_texel((420.0, 512.0), (56, 32)), 8.0);
+        assert_eq!(half_texel((420.0, 512.0), (0, 0)), 256.0, "never divides by zero");
     }
 
     #[test]
