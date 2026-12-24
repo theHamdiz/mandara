@@ -4536,6 +4536,7 @@ dependencies = [
  "cbc",
  "chrono",
  "chrono-tz",
+ "cosmic-text",
  "cssparser",
  "dirs",
  "encoding_rs",
