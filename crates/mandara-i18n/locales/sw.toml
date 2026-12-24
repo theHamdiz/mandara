@@ -11812,3 +11812,5 @@
 "Switch the split direction" = "Badili mwelekeo wa mgawanyo"
 "Switch to console {n}" = "Nenda kwenye konsoli {n}"
 "The compositor reports no displays to arrange, as when it runs in a window of another desktop." = "Mtungaji hauripoti skrini za kupanga, kama unapoendeshwa ndani ya dirisha la eneo-kazi lingine."
+"1 window" = "dirisha 1"
+"Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs." = "Njia za mkato za Pinnacle ni sehemu ya programu yako ya usanidi. Karatasi ya njia za mkato huzionyesha Pinnacle inapoendeshwa."

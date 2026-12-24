@@ -37,6 +37,12 @@ About → What's new shows it too.
   Studio's sliders show their units in your language.
 - The shortcuts sheet lists numbered shortcuts by number, so workspace 2
   comes before workspace 10, and has room for the whole name.
+- On wide Studio pages in right-to-left languages, the second column of cards
+  starts at the top beside the first instead of far below it.
+- The window switcher reads right to left in Arabic and the other
+  right-to-left languages, and counts a single window as one.
+- Studio → Keyboard Shortcuts no longer offers an empty editor when the
+  compositor's config lists no shortcuts.
 - Studio and the shortcuts sheet write COSMIC and labwc as those projects do.
 - Studio → Displays no longer says that every display is off when the
   compositor reports none to arrange, as in a nested session.

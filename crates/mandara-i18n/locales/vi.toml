@@ -11812,3 +11812,5 @@
 "Switch the split direction" = "Đổi hướng chia"
 "Switch to console {n}" = "Chuyển sang console {n}"
 "The compositor reports no displays to arrange, as when it runs in a window of another desktop." = "Trình tổ hợp không báo màn hình nào để sắp xếp, như khi nó chạy trong một cửa sổ của desktop khác."
+"1 window" = "1 cửa sổ"
+"Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs." = "Phím tắt của Pinnacle nằm trong chương trình cấu hình của riêng bạn. Bảng phím tắt hiển thị chúng khi Pinnacle đang chạy."

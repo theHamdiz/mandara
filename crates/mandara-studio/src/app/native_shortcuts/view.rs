@@ -1,6 +1,16 @@
 //! Native shortcut list, keyboard navigation and field editor.
 
+use mandara_config::compositor::Target;
+
 use super::*;
+
+/// Why `target`'s config lists no shortcuts.
+pub(super) fn empty_note(target: Target) -> &'static str {
+    match target {
+        Target::Pinnacle => t("Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs."),
+        _ => t("No shortcuts found in your compositor config."),
+    }
+}
 
 impl StudioView {
     pub(super) fn compositor_shortcuts(
@@ -89,6 +99,10 @@ impl StudioView {
                         .text_color(p.urgent_coral.hsla())
                         .child(format!("{}: {error}", file.display())),
                 );
+            }
+            // Nothing to search, count or edit.
+            if data.rows.is_empty() && !state.loading && state.draft.is_none() {
+                return content.child(mandara_ui::bidi::paragraph(empty_note(data.session.target))).into_any_element();
             }
             let filtered = state.filtered.clone();
             let count = filtered.len();

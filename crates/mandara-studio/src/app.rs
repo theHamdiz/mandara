@@ -1489,7 +1489,7 @@ impl StudioView {
         if two {
             div()
                 .row()
-                .cross_start()
+                .items_start()
                 .gap(px(SPACE_12_PX))
                 .child(first)
                 .child(second)

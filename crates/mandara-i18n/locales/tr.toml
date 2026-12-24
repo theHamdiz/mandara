@@ -12153,3 +12153,5 @@
 "Switch the split direction" = "Bölme yönünü değiştir"
 "Switch to console {n}" = "{n}. konsola geç"
 "The compositor reports no displays to arrange, as when it runs in a window of another desktop." = "Compositor düzenlenecek ekran bildirmiyor; örneğin başka bir masaüstünün penceresinde çalışırken böyle olur."
+"1 window" = "1 pencere"
+"Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs." = "Pinnacle'ın kısayolları kendi yapılandırma programınızın parçasıdır. Kısayol sayfası, Pinnacle çalışırken onları gösterir."

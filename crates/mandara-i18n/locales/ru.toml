@@ -12153,3 +12153,5 @@
 "Switch the split direction" = "Сменить направление разделения"
 "Switch to console {n}" = "Перейти в консоль {n}"
 "The compositor reports no displays to arrange, as when it runs in a window of another desktop." = "Композитор не сообщает о дисплеях, которые можно расположить, например когда он работает в окне другого рабочего стола."
+"1 window" = "1 окно"
+"Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs." = "Сочетания клавиш Pinnacle — часть вашей собственной программы настройки. Памятка по сочетаниям показывает их, пока Pinnacle работает."

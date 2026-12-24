@@ -1138,7 +1138,7 @@ impl StudioView {
                 }));
             div()
                 .row()
-                .cross_start()
+                .items_start()
                 .gap(px(SPACE_6_PX))
                 .child(
                     div()

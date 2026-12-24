@@ -11914,3 +11914,5 @@
 "Switch the split direction" = "Ubah arah pembagian"
 "Switch to console {n}" = "Pindah ke konsol {n}"
 "The compositor reports no displays to arrange, as when it runs in a window of another desktop." = "Compositor tidak melaporkan layar untuk ditata, misalnya saat berjalan di dalam jendela desktop lain."
+"1 window" = "1 jendela"
+"Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs." = "Pintasan Pinnacle adalah bagian dari program konfigurasi Anda sendiri. Lembar pintasan menampilkannya saat Pinnacle berjalan."

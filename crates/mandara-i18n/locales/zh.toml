@@ -12149,3 +12149,5 @@
 "Switch the split direction" = "切换拆分方向"
 "Switch to console {n}" = "切换到控制台 {n}"
 "The compositor reports no displays to arrange, as when it runs in a window of another desktop." = "合成器没有报告可排列的显示器，例如它在另一个桌面的窗口中运行时。"
+"1 window" = "1 个窗口"
+"Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs." = "Pinnacle 的快捷键属于你自己的配置程序。Pinnacle 运行时，快捷键表会列出它们。"

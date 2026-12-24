@@ -1290,11 +1290,11 @@ impl Render for SwitcherView {
                         el.child(
                             div()
                                 .h(px(CAPTION_H - CARD_PAD / 2.0))
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap(px(6.0))
                                 .child(crate::plugins::workspaces::app_icon(&t.app_id, CAPTION_ICON_PX, palette.on_surface, monochrome, &palette))
-                                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).when(selected, |el| el.font_weight(FontWeight::MEDIUM)).child(caption))
+                                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().text_size(px(text::BODY_S)).when(selected, |el| el.font_weight(FontWeight::MEDIUM)).child(crate::bidi::paragraph(caption)))
                                 .when(t.minimized, |el| el.child(div().flex_none().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(mandara_i18n::t("minimized")))),
                         )
                     })
@@ -1366,7 +1366,7 @@ impl Render for SwitcherView {
         let current = self.list.get(sel);
         let header = div()
             .h(px(header_h))
-            .flex()
+            .row()
             .items_center()
             .gap(px(10.0))
             .when(sc.show_count, |el| {
@@ -1383,17 +1383,18 @@ impl Render for SwitcherView {
                         .text_size(px(text::LABEL))
                         .font_weight(FontWeight::SEMIBOLD)
                         .font_features(tabular_nums())
-                        .child(tf("{n} windows", &[("n", &self.list.len())])),
+                        .child(window_count(self.list.len())),
                 )
             })
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.0))
+                    .text_start()
                     .truncate()
                     .text_size(px(text::BODY))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(current.map(|t| if compact && !t.title.is_empty() { t.title.clone() } else { crate::plugins::window::app_name(&t.app_id) }).unwrap_or_default()),
+                    .child(crate::bidi::paragraph(current.map(|t| if compact && !t.title.is_empty() { t.title.clone() } else { crate::plugins::window::app_name(&t.app_id) }).unwrap_or_default())),
             );
         let mut shadow = elevation(&palette, p);
         shadow.extend(rim(&palette));
@@ -1463,9 +1464,20 @@ impl Render for SwitcherView {
     }
 }
 
+/// "3 windows", in words for a single one.
+fn window_count(n: usize) -> String {
+    if n == 1 { t("1 window").into() } else { tf("{n} windows", &[("n", &n)]) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_window_is_counted_in_words() {
+        assert_eq!(window_count(1), "1 window");
+        assert_eq!(window_count(3), "3 windows");
+    }
 
     fn win(id: u64, app: &str, out: &str) -> Toplevel {
         Toplevel { id, app_id: app.into(), title: format!("{app} {id}"), outputs: vec![out.into()], activated: id == 1, ..Default::default() }

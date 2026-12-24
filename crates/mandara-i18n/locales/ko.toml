@@ -11913,3 +11913,5 @@
 "Switch the split direction" = "분할 방향 전환"
 "Switch to console {n}" = "콘솔 {n}(으)로 전환"
 "The compositor reports no displays to arrange, as when it runs in a window of another desktop." = "컴포지터가 배치할 디스플레이를 알려 주지 않습니다. 다른 데스크톱의 창 안에서 실행될 때 그렇습니다."
+"1 window" = "창 1개"
+"Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs." = "Pinnacle의 단축키는 사용자의 설정 프로그램에 들어 있습니다. Pinnacle이 실행되는 동안 단축키 시트에 표시됩니다."

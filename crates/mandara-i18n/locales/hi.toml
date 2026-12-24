@@ -12156,3 +12156,5 @@
 "Switch the split direction" = "विभाजन की दिशा बदलें"
 "Switch to console {n}" = "कंसोल {n} पर जाएँ"
 "The compositor reports no displays to arrange, as when it runs in a window of another desktop." = "कंपोज़िटर व्यवस्थित करने के लिए कोई डिस्प्ले नहीं बताता, जैसे जब वह किसी दूसरे डेस्कटॉप की विंडो में चलता है।"
+"1 window" = "1 विंडो"
+"Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs." = "Pinnacle के शॉर्टकट आपके अपने कॉन्फ़िग प्रोग्राम का हिस्सा हैं। Pinnacle चलते समय शॉर्टकट शीट उन्हें दिखाती है।"
