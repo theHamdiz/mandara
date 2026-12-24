@@ -277,9 +277,15 @@ fn size_label(side: u8) -> SharedString {
 
 impl SlideView {
     fn header(&self, m: &Slide, g: &Game, look: Look, cx: &Context<Self>) -> AnyElement {
+        // A small card counts the moves beside the size: with a box for them
+        // the name would be cut short.
+        let small = look.u < 1.0;
+        let name = if g.won { t("Solved!") } else { t("Number slide") };
+        let size = size_label(g.side);
+        let detail = if small { crate::bidi::paragraph(tf("{size} · {count} moves", &[("size", &size), ("count", &g.moves)])) } else { size.into_any_element() };
         look.header()
-            .child(look.title(if g.won { t("Solved!") } else { t("Number slide") }, size_label(g.side)))
-            .child(look.value(t("Moves"), g.moves.to_string(), false))
+            .child(look.title(name, detail))
+            .when(!small, |el| el.child(look.value(t("Moves"), g.moves.to_string(), false)))
             .when(m.settings.timer, |el| el.child(look.value(t("Time"), format_ms(m.clock.elapsed_ms(Instant::now())), g.won && m.new_best)))
             .when(m.settings.undo, |el| {
                 el.child(look.round(("slide", ID_UNDO), "undo", m.can_undo()).on_click(cx.listener(|this, _, _, cx| {

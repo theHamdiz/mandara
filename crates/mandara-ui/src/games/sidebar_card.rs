@@ -26,6 +26,8 @@ pub const FOOT_H: f32 = 26.0;
 /// stands out.
 const SMALL_CELL_PX: f32 = 20.0;
 const FOOT_ICON_PX: f32 = 14.0;
+/// The ring round the button that has the keyboard.
+const FOCUS_LINE_PX: f32 = 1.5;
 const FOOT_PAD_X_PX: f32 = 8.0;
 const FOOT_TINT_ALPHA: f32 = 0.14;
 
@@ -66,11 +68,12 @@ pub fn foot(id: &'static str, cell: f32, look: Look) -> Div {
     let p = look.p;
     let button = |action: &'static str, glyph: &'static str, label: &'static str, color: Color, tint: Option<Color>| {
         let hover = p.on_surface.with_alpha(alpha::HOVER);
+        let ring = look.accent;
         div()
             .id((action, 0usize))
             .h_full()
             .min_w(px(0.0))
-            .px(px(FOOT_PAD_X_PX))
+            .px(px(FOOT_PAD_X_PX - FOCUS_LINE_PX))
             .rounded_full()
             .row()
             .items_center()
@@ -78,7 +81,9 @@ pub fn foot(id: &'static str, cell: f32, look: Look) -> Div {
             .cursor_pointer()
             .focusable()
             .tab_index(0)
-            .focus_visible(move |s| s.bg(hover.hsla()))
+            .border(px(FOCUS_LINE_PX))
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |s| s.bg(hover.hsla()).border_color(ring.hsla()))
             .when_some(tint, |el, tint| el.bg(tint.hsla()))
             .hover(move |s| s.bg(hover.hsla()))
             .text_size(px(text::LABEL))

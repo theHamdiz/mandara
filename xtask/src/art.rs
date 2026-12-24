@@ -1324,7 +1324,7 @@ mod tests {
             assert!(numeral.ancestors().any(|parent| parent.attribute("transform").is_some()), "number-slide: numeral must be positioned on its tile");
         }
         let image = render_svg(source.as_bytes(), 512, 512).unwrap();
-        let tile_origins = [(104, 104), (210, 104), (316, 104), (104, 210), (210, 210), (316, 210), (104, 316), (263, 316)];
+        let tile_origins = [(104, 104), (210, 104), (316, 104), (104, 210), (210, 210), (316, 210), (104, 316), (210, 316)];
         let mut heights = [0; 8];
         for (index, (tile_x, tile_y)) in tile_origins.into_iter().enumerate() {
             let (mut left, mut top, mut right, mut bottom) = (512, 512, 0, 0);

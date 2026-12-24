@@ -40,8 +40,12 @@ const MIN_TEXT_PX: f32 = 10.0;
 const BOX_VALUE: f32 = 16.0;
 const TITLE: f32 = 18.0;
 const DETAIL: f32 = 12.0;
+/// Characters of a name that a small card has no room for in large letters.
+const LONG_NAME: usize = 15;
 const BUTTON: f32 = 34.0;
 const OVERLAY_TITLE: f32 = 20.0;
+/// Characters of a title that fills more than two lines of a small card.
+const LONG_TITLE: usize = 44;
 /// A quiet button stands this far off the plates it lies on.
 const CHIP_LIFT: f32 = 0.10;
 pub const TEXT: f32 = 12.5;
@@ -92,13 +96,16 @@ impl Look<'_> {
 
     /// The head of the card: the game's name, and its level or size under it.
     pub fn title(&self, name: impl Into<SharedString>, detail: impl IntoElement) -> Div {
+        let name = name.into();
+        // A small card has room for a long name in small letters only.
+        let size = if self.u < 1.0 && name.chars().count() > LONG_NAME { self.small(DETAIL) } else { self.px(TITLE) };
         div()
             .flex_1()
             .min_w(px(0.0))
             .flex()
             .flex_col()
             .text_start()
-            .child(div().truncate().text_size(self.px(TITLE)).line_height(relative(TITLE_LINE)).font_weight(FontWeight::BOLD).text_color(self.accent.hsla()).child(words(name)))
+            .child(div().truncate().text_size(size).line_height(relative(TITLE_LINE)).font_weight(FontWeight::BOLD).text_color(self.accent.hsla()).child(words(name)))
             .child(div().truncate().text_size(self.small(DETAIL)).text_color(self.quiet_on(self.p.surface_container).hsla()).font_features(tabular_nums()).child(detail))
     }
 
@@ -151,7 +158,8 @@ impl Look<'_> {
 
     /// An icon with its name under it; `on`: a mode that is switched on.
     pub fn tool(&self, id: impl Into<ElementId>, glyph: &'static str, label: impl Into<SharedString>, enabled: bool, on: bool) -> Stateful<Div> {
-        let hover = self.p.on_surface.with_alpha(crate::kit::alpha::HOVER);
+        // One that is on stays so under the pointer.
+        let hover = if on { self.accent.with_alpha(TOOL_ON_ALPHA + crate::kit::alpha::HOVER) } else { self.p.on_surface.with_alpha(crate::kit::alpha::HOVER) };
         self.share(div().id(id))
             .h_full()
             .rounded(self.px(TOOL_RADIUS))
@@ -210,6 +218,9 @@ impl Look<'_> {
     /// What a [`Self::cover`] says under `title`: a message or the choices
     /// for a new game.
     pub fn over(&self, title: impl Into<SharedString>) -> Div {
+        let title = title.into();
+        // A long one leaves a small card room for what stands under it.
+        let size = if self.u < 1.0 && title.chars().count() > LONG_TITLE { self.small(TEXT) } else { self.px(OVERLAY_TITLE) };
         div()
             .w_full()
             .flex_none()
@@ -218,7 +229,7 @@ impl Look<'_> {
             .flex_col()
             .items_center()
             .gap(self.px(GAP))
-            .child(div().text_size(self.px(OVERLAY_TITLE)).text_center().font_weight(FontWeight::SEMIBOLD).text_color(self.accent.hsla()).child(words(title)))
+            .child(div().text_size(size).text_center().font_weight(FontWeight::SEMIBOLD).text_color(self.accent.hsla()).child(words(title)))
     }
 
     /// A card with `content` over the board. It is opaque, so a view leaves

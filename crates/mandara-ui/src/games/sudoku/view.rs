@@ -55,6 +55,8 @@ const TOOL_ICON: f32 = 17.0;
 const TOOL_LABEL: f32 = 10.0;
 const HEAD_TEXT: f32 = 13.0;
 const HEAD_ICON: f32 = 15.0;
+/// The plus stands alone on a small card, so it stays easy to see.
+const MIN_HEAD_ICON_PX: f32 = 12.0;
 const PAD_DIGIT: f32 = 19.0;
 const PAD_COUNT: f32 = 9.5;
 /// The digit and its count share a low key.
@@ -456,8 +458,9 @@ impl SudokuView {
                 .cursor_pointer()
                 .bg(p.surface_container_high.hsla())
                 .hover(|st| st.opacity(HOVER_OPACITY))
-                .child(icon("plus", s(HEAD_ICON), accent))
-                .child(t("New"))
+                .child(icon("plus", s(HEAD_ICON).max(MIN_HEAD_ICON_PX), accent))
+                // A small card keeps its room for the level.
+                .when(u >= 1.0, |el| el.child(t("New")))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.choosing = !this.choosing;
                     cx.notify();
