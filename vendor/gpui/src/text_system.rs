@@ -862,17 +862,24 @@ impl WindowTextSystem {
     }
 
     /// Mandara patch: whether `text` takes at most `max_lines` lines once it
-    /// is shaped and wrapped at `wrap_width`. Asks the cached lines, and
-    /// leaves nothing in the cache of wrapped ones, whose keys don't tell a
-    /// clamped layout from a whole one.
+    /// is shaped and wrapped at `wrap_width`. `cut` is what was left of it by
+    /// the widths of its single characters: a text far longer than that isn't
+    /// even shaped. Asks the cached lines, and leaves nothing in the cache of
+    /// wrapped ones, whose keys don't tell a clamped layout from a whole one.
     pub fn fits_wrapped(
         &self,
         text: &str,
+        cut: &str,
         font_size: Pixels,
         runs: &[TextRun],
         wrap_width: Pixels,
         max_lines: usize,
     ) -> bool {
+        /// Joined letters take half the width of single ones at the least.
+        const JOINED: usize = 2;
+        if text.trim_end().len() > cut.len() * JOINED {
+            return false;
+        }
         let mut left = max_lines;
         let mut start = 0;
         for line in text.split('\n') {
@@ -950,7 +957,8 @@ impl WindowTextSystem {
         }
 
         let layout = self.line_layout_cache.layout_line(
-            &SharedString::new(text),
+            // Mandara patch: copied only when it isn't cached.
+            text,
             font_size,
             &font_runs,
             force_width,

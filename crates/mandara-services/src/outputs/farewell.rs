@@ -3,34 +3,34 @@
 //! process by itself, as ever.
 
 use std::sync::Once;
-use std::time::Duration;
 
 use async_signal::{Signal, Signals};
-use futures::StreamExt as _;
-use futures::future::select;
-
-/// The shell's supervisor kills it two seconds later. What isn't undone by
-/// then is left on disk for the next shell.
-const UNDO_WITHIN: Duration = Duration::from_secs(6);
+use futures::{Stream, StreamExt as _};
 
 /// From now on, `SIGTERM`, `SIGINT` and `SIGHUP` undo a change on trial
 /// before they end this process.
 pub(super) fn undo_when_told_to_end() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| match Signals::new([Signal::Term, Signal::Int, Signal::Hup]) {
-        Ok(signals) => crate::runtime::spawn("display-farewell", farewell(signals)),
+        Ok(signals) => crate::runtime::spawn("display-farewell", async {
+            if let Some(signal) = undone(signals.filter_map(|signal| std::future::ready(signal.ok())), super::finish()).await {
+                end_by(signal);
+            }
+        }),
         Err(error) => tracing::warn!("displays: a signal will end this process at once: {error}"),
     });
 }
 
-async fn farewell(mut signals: Signals) {
-    let Some(Ok(signal)) = signals.next().await else { return };
+/// The first of `signals`, once `undo` is done. More of them change nothing:
+/// a stop often reaches the shell twice, by itself and from its supervisor,
+/// which also ends one that takes too long.
+async fn undone(signals: impl Stream<Item = Signal>, undo: impl Future<Output = ()>) -> Option<Signal> {
+    // Listened to until the end: one that isn't would end the process.
+    let mut signals = std::pin::pin!(signals);
+    let signal = signals.next().await?;
     tracing::info!("displays: told to end; undoing what is on trial");
-    // Asked again, it doesn't wait.
-    let too_long = std::pin::pin!(crate::runtime::sleep(UNDO_WITHIN));
-    let enough = select(too_long, signals.next());
-    select(super::finish(), std::pin::pin!(enough)).await;
-    end_by(signal);
+    undo.await;
+    Some(signal)
 }
 
 /// Ends the process as `signal` does by itself, which whoever sent it sees.
@@ -44,5 +44,21 @@ fn end_by(signal: Signal) {
     unsafe {
         libc::signal(number, libc::SIG_DFL);
         libc::kill(libc::getpid(), number);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures::FutureExt as _;
+
+    #[test]
+    fn a_second_signal_does_not_cut_the_undoing_short() {
+        let (undone_now, undo) = futures::channel::oneshot::channel::<()>();
+        let signals = futures::stream::iter([Signal::Int, Signal::Term, Signal::Hup]);
+        let mut end = Box::pin(undone(signals, undo.map(|_| ())));
+        assert_eq!((&mut end).now_or_never(), None, "still undoing");
+        undone_now.send(()).unwrap();
+        assert_eq!(end.now_or_never(), Some(Some(Signal::Int)));
     }
 }

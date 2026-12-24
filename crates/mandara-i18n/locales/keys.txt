@@ -11564,5 +11564,6 @@ your default
 …or an image path, e.g. ~/Pictures/logo.svg
 ↑/↓ change · enter select · esc cancel
 ≈ {size}
-Another display change is still being tested; keep or revert it first
+A display change is still being tested; keep or revert it first
+The test didn't start, as the current arrangement couldn't be saved: {error}
 Leave the displays as they are and forget a change that couldn't be undone
