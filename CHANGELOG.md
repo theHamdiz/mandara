@@ -31,6 +31,8 @@ About → What's new shows it too.
   screens are still changing, when your compositor takes long to answer, and
   when you quit Mandara. If the old arrangement couldn't be restored and you
   like what you see, choose Dismiss (or `mandara msg display dismiss`).
+- **What you only test is never saved.** *Keep after restart*, *Save as
+  profile* and their commands ask you to keep or revert the change first.
 - **An unplugged monitor doesn't come back in a mode you never kept.** Some
   compositors remember what you tested on it. Mandara gives such a monitor
   its old settings when you plug it in again.

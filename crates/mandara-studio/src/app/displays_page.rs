@@ -291,6 +291,22 @@ fn st(cx: &mut gpui::App) -> &mut DisplaysStudio {
     cx.default_global::<DisplaysStudio>()
 }
 
+/// Saves the arrangement on the screens with `into`, or says why not.
+fn save_arrangement(cx: &mut gpui::App, into: impl FnOnce(&mut ShellConfig, Vec<OutputConfig>) + 'static) {
+    let now = super::display_control::to_save(cx);
+    cx.spawn(async move |cx| {
+        let now = now.await;
+        cx.update(|cx| {
+            match now {
+                Ok(outputs) => update_config(cx, move |c| into(c, outputs)),
+                Err(error) => st(cx).message = Some((error, true)),
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
 // ── Pure geometry (unit-tested) ─────────────────────────────────────────────
 
 /// Logical rectangle `(x, y, w, h)` of an output config.
@@ -1852,7 +1868,6 @@ impl StudioView {
                 .balanced(n)
                 .render(cards)
         };
-        let snapshot: Vec<OutputConfig> = heads.iter().map(outputs::Head::to_config).collect();
         let default_name = heads
             .iter()
             .filter(|h| h.enabled)
@@ -1867,8 +1882,9 @@ impl StudioView {
             .join(" + ");
         let save = button("profile-save", "plus", t("Save as profile"), false, p).on_click(
             move |_, _, cx| {
-                let profile = DisplayProfile::new(default_name.clone(), snapshot.clone());
-                update_config(cx, move |c| {
+                let name = default_name.clone();
+                save_arrangement(cx, |c, outputs| {
+                    let profile = DisplayProfile::new(name, outputs);
                     c.displays.profiles.retain(|p| p.name != profile.name);
                     c.displays.profiles.push(profile);
                 });
@@ -1884,7 +1900,6 @@ impl StudioView {
             .into_iter()
             .filter(|n| heads.iter().any(|h| &h.name == n))
             .collect();
-        let current: Vec<OutputConfig> = heads.iter().map(outputs::Head::to_config).collect();
         // The shell also restores saved arrangements on compositors without a drop-in.
         let keep = if persisted {
             button("display-unpersist", "close", t("Stop saving"), false, p)
@@ -1899,10 +1914,7 @@ impl StudioView {
                 p,
             )
             .on_click(move |_, _, cx| {
-                let list = current.clone();
-                update_config(cx, move |c| {
-                    mandara_config::outputs::remember(&mut c.compositor.outputs, list)
-                });
+                save_arrangement(cx, |c, outputs| mandara_config::outputs::remember(&mut c.compositor.outputs, outputs));
             })
             .into_any_element()
         };

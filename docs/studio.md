@@ -456,7 +456,8 @@ and verifies models, and provides a dry-run test bench. See
   test gets its old settings when it is back. Saved profiles switch automatically when the
   same monitors are plugged in (matched by EDID make / model / serial), after a countdown if
   one is running, and *Keep after restart* writes monitor lines to
-  the compositor drop-in. **Shell on each display** chooses where the bar,
+  the compositor drop-in. Neither that nor *Save as profile* saves a change
+  that is still being tested. **Shell on each display** chooses where the bar,
   dock, OSDs, notifications and wallpaper appear (all, the main display, or
   a list); the Bar and Dock pages link there. **Launcher & pop-ups** (the
   launcher, Alt+Tab, the app installer and password prompts) open on the

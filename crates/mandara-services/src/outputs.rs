@@ -536,14 +536,14 @@ impl trial::Screens for SessionScreens {
         crate::sleep::lid_closed()
     }
 
-    fn note(&self, way_back: Option<&way_back::WayBack>) -> Result<(), way_back::Taken> {
+    fn note(&self, way_back: Option<&way_back::WayBack>) -> Result<(), way_back::Unnoted> {
         if way_back.is_some() {
             farewell::undo_when_told_to_end();
         }
         self.store.note(way_back)
     }
 
-    fn left_behind(&self) -> Option<way_back::WayBack> {
+    fn left_behind(&self) -> Result<Option<way_back::WayBack>, way_back::Unnoted> {
         self.store.left_behind()
     }
 }
@@ -761,8 +761,19 @@ pub fn can_revert() -> bool {
 
 /// Forgets an arrangement that couldn't be restored: what is on the screens
 /// now stays. Whether there was one.
-pub fn dismiss() -> bool {
+pub fn dismiss() -> Result<bool, String> {
     TRIALS.dismiss()
+}
+
+/// [`heads`] to save, which are refused while a change is being tested:
+/// nobody chose that yet.
+pub fn heads_to_save() -> Result<Vec<Head>, String> {
+    TRIALS.heads_to_save()
+}
+
+/// What is said to someone who wants to save the arrangement during a test.
+pub fn still_testing() -> String {
+    trial::still_testing()
 }
 
 /// Whether [`finish`] has something to do: a change is on trial or being
@@ -779,7 +790,8 @@ pub fn resume() {
 
 /// This process is about to end: undoes a change being tested right away,
 /// also one on its way to the screens, and waits until that is done or
-/// given up. The way back is then left to the shell ([`revert_now`]).
+/// given up, a few seconds at most. The way back is then left to the next
+/// one.
 pub fn finish() -> futures::future::BoxFuture<'static, ()> {
     TRIALS.finish()
 }

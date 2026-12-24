@@ -4,7 +4,7 @@ use async_executor::Executor;
 use mandara_config::outputs::DisplaysConfig;
 
 use super::*;
-use crate::outputs::{tests::head, way_back::Store};
+use crate::outputs::{tests::head, way_back::{Store, Unnoted}};
 
 /// The countdown of every test here.
 const WAIT: Duration = Duration::from_secs(15);
@@ -174,11 +174,11 @@ impl Screens for Arc<Process> {
         self.lid_closed.load(Ordering::SeqCst)
     }
 
-    fn note(&self, way_back: Option<&WayBack>) -> Result<(), Taken> {
+    fn note(&self, way_back: Option<&WayBack>) -> Result<(), Unnoted> {
         self.store.lock().as_ref().unwrap().note(way_back)
     }
 
-    fn left_behind(&self) -> Option<WayBack> {
+    fn left_behind(&self) -> Result<Option<WayBack>, Unnoted> {
         self.store.lock().as_ref().unwrap().left_behind()
     }
 
@@ -546,15 +546,64 @@ fn a_test_after_giving_up_restores_what_was_on_the_screens_by_then() {
 #[test]
 fn what_could_not_be_restored_can_be_dismissed() {
     let mut rig = docked(Vec::new());
-    assert!(!rig.trials.dismiss() && rig.trials.testing(), "a test isn't");
+    assert!(!rig.trials.dismiss().unwrap() && rig.trials.testing(), "a test isn't");
     rig.refuse(usize::MAX);
     rig.pass(WAIT * 2);
     rig.refuse(0);
     // The shell started again meanwhile.
     rig.restart();
-    assert!(rig.trials.dismiss() && !rig.trials.dismiss());
+    assert_eq!((rig.trials.dismiss(), rig.trials.dismiss()), (Ok(true), Ok(false)));
     assert_eq!((rig.trials.state(), rig.revert(), rig.on()), (TestState::Idle, Ok(false), is_on("DP-1", 2.0)));
     assert!(!rig.desk.undo_file().exists());
+}
+
+#[test]
+fn dismissing_it_still_restores_a_monitor_that_is_away() {
+    let rig = Rig::new(vec![head("DP-1"), head("eDP-1")], Vec::new());
+    rig.desk.remembers.store(true, Ordering::SeqCst);
+    rig.test(&[scaled("DP-1", 2.0), scaled("eDP-1", 2.0)]);
+    rig.refuse(usize::MAX);
+    rig.pass(WAIT * 2);
+    rig.refuse(0);
+    rig.plug(vec![Head { scale: 2.0, ..head("eDP-1") }]);
+    assert_eq!(rig.trials.dismiss(), Ok(true));
+    let here = rig.desk.heads.lock().clone();
+    rig.plug([here, vec![head("DP-1")]].concat());
+    assert_eq!(rig.on(), [("eDP-1".to_string(), 2.0), ("DP-1".to_string(), 1.5)]);
+}
+
+#[test]
+fn an_arrangement_is_saved_only_once_it_is_chosen() {
+    let rig = docked(Vec::new());
+    assert_eq!(rig.trials.heads_to_save().unwrap_err(), still_testing());
+    rig.refuse(usize::MAX);
+    rig.pass(WAIT);
+    assert_eq!(rig.trials.heads_to_save().unwrap_err(), still_testing(), "it is being undone");
+    rig.pass(WAIT);
+    assert_eq!(rig.trials.heads_to_save().unwrap().len(), 2, "what couldn't be undone may be what someone wants");
+    rig.refuse(0);
+    rig.test(&[scaled("DP-1", 1.0)]);
+    assert!(rig.keep() && rig.trials.heads_to_save().is_ok());
+}
+
+#[test]
+fn what_was_kept_stays_on_a_monitor_that_went_before_that_too() {
+    let mut rig = Rig::new(vec![head("DP-1"), head("eDP-1")], Vec::new());
+    rig.desk.remembers.store(true, Ordering::SeqCst);
+    rig.test(&[OutputConfig { enabled: false, ..off("DP-1").to_config() }]);
+    rig.plug(vec![head("eDP-1")]);
+    assert!(rig.keep() && !rig.desk.undo_file().exists());
+    rig.restart();
+    rig.plug(vec![head("eDP-1"), head("DP-1")]);
+    assert_eq!(rig.on(), is_on("eDP-1", 1.5));
+}
+
+#[test]
+fn no_test_begins_without_a_way_back_on_disk() {
+    let rig = Rig::new(vec![head("DP-1")], Vec::new());
+    std::fs::create_dir(rig.desk.undo_file().with_extension("new")).unwrap();
+    rig.trials.try_change(&[scaled("DP-1", 2.0)], WAIT).unwrap_err();
+    assert_eq!((rig.on(), rig.trials.state(), rig.tries(rig.now())), (is_on("DP-1", 1.5), TestState::Idle, Vec::new()));
 }
 
 // ── A compositor that takes its time ────────────────────────────────────────
@@ -570,6 +619,40 @@ fn a_change_that_is_answered_too_late_is_on_trial_like_any_other() {
     assert_eq!(rig.on(), is_on("DP-1", 2.0));
     rig.pass(WAIT);
     assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 1.5), TestState::Reverted));
+}
+
+#[test]
+fn a_change_is_kept_only_once_it_is_on_the_screens() {
+    let rig = Rig::new(vec![head("DP-1")], Vec::new());
+    rig.desk.unanswered.store(1, Ordering::SeqCst);
+    rig.test(&[scaled("DP-1", 2.0)]);
+    rig.trials.confirm_and_snapshot().unwrap_err();
+    assert_eq!(rig.trials.state(), TestState::Counting);
+    rig.lands();
+    assert!(rig.keep());
+    rig.pass(WAIT);
+    assert_eq!(rig.on(), is_on("DP-1", 2.0));
+}
+
+#[test]
+fn the_screens_show_an_arrangement_or_they_do_not() {
+    let screen = Head { scale: 1.0 + 1.0 / 3.0, ..head("DP-1") };
+    let asked = OutputConfig { scale: Some(1.33), ..screen.to_config() };
+    let shows = |head: &Head, asked: &OutputConfig| shows(std::slice::from_ref(head), std::slice::from_ref(asked));
+    assert!(shows(&screen, &asked), "rounded");
+    let differ = [
+        OutputConfig { scale: Some(1.25), ..asked.clone() },
+        OutputConfig { refresh_mhz: Some(30_000), ..asked.clone() },
+        OutputConfig { width: Some(1920), height: Some(1080), ..asked.clone() },
+        OutputConfig { width: Some(1000), height: Some(1000), refresh_mhz: None, ..asked.clone() },
+        OutputConfig { transform: Some(Transform::Rotate90), ..asked.clone() },
+        OutputConfig { x: Some(10), ..asked.clone() },
+        OutputConfig { enabled: false, ..asked.clone() },
+    ];
+    for other in differ {
+        assert!(!shows(&screen, &other), "{other:?}");
+    }
+    assert!(!shows(&off("DP-1"), &asked));
 }
 
 #[test]
@@ -706,6 +789,33 @@ fn undoing_a_test_also_restores_a_monitor_that_came_back_during_it() {
     rig.pass(SECOND);
     assert!(rig.on().contains(&("DP-1".to_string(), 1.5)), "{:?}", rig.on());
     assert!(!rig.desk.undo_file().exists());
+}
+
+#[test]
+fn waiting_for_a_monitor_keeps_no_other_process_from_testing() {
+    let rig = docked(Vec::new());
+    rig.desk.remembers.store(true, Ordering::SeqCst);
+    rig.plug(vec![head("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    let studio = rig.beside();
+    studio.test(&[scaled("eDP-1", 2.0)]);
+    assert!(studio.keep());
+    rig.plug(vec![Head { scale: 2.0, ..head("eDP-1") }, head("DP-1")]);
+    studio.quiet();
+    assert_eq!(rig.on(), [("eDP-1".to_string(), 2.0), ("DP-1".to_string(), 1.5)]);
+    assert!(!rig.desk.undo_file().exists());
+}
+
+#[test]
+fn the_same_model_with_another_serial_number_is_another_monitor() {
+    let rig = docked(Vec::new());
+    rig.plug(vec![head("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    rig.plug(vec![head("eDP-1"), Head { serial: "another".into(), scale: 1.0, ..head("DP-1") }]);
+    assert!(rig.on().contains(&("DP-1".to_string(), 1.0)));
+    rig.plug(vec![head("eDP-1")]);
+    rig.plug(vec![head("eDP-1"), Head { scale: 2.0, ..head("DP-1") }]);
+    assert!(rig.on().contains(&("DP-1".to_string(), 1.5)), "it still has its own to come back to");
 }
 
 #[test]
@@ -1172,14 +1282,24 @@ fn closing_studio_undoes_its_test_before_the_process_ends() {
 }
 
 #[test]
-fn closing_studio_without_any_monitor_waits_for_one() {
-    let studio = docked(Vec::new());
+fn closing_studio_without_any_monitor_waits_for_one_but_not_for_long() {
+    let back = || vec![Head { scale: 2.0, ..head("DP-1") }];
+    let mut studio = docked(Vec::new());
     studio.plug(Vec::new());
     let may_end = studio.close();
-    studio.pass(WAIT * 10);
-    assert_eq!((may_end.is_closed(), studio.due()), (false, None), "nothing polls");
-    studio.plug(vec![Head { scale: 2.0, ..head("DP-1") }]);
+    studio.pass(FINISH_WITHIN - MOMENT);
+    assert!(!may_end.is_closed(), "a link may drop for a moment");
+    studio.plug(back());
     assert_eq!((may_end.is_closed(), studio.on()), (true, is_on("DP-1", 1.5)));
+    // The next process goes on waiting for it.
+    studio.test(&[scaled("DP-1", 2.0)]);
+    studio.plug(Vec::new());
+    let may_end = studio.close();
+    studio.pass(FINISH_WITHIN);
+    assert!(may_end.is_closed());
+    studio.restart();
+    studio.plug(back());
+    assert_eq!(studio.on(), is_on("DP-1", 1.5));
 }
 
 #[test]
@@ -1277,7 +1397,8 @@ fn only_one_process_tests_at_a_time() {
     let mut studio = docked(Vec::new());
     let shell = studio.beside();
     let refused = shell.trials.try_change(&[scaled("DP-1", 1.0)], WAIT).unwrap_err();
-    assert_eq!(refused, mandara_i18n::t("Another display change is still being tested; keep or revert it first"));
+    assert_eq!(refused, still_testing());
+    assert_eq!(shell.trials.heads_to_save().unwrap_err(), still_testing());
     assert_eq!((shell.on(), shell.trials.state()), (is_on("DP-1", 2.0), TestState::Idle));
     assert!(studio.keep());
     studio.ends();
@@ -1393,7 +1514,7 @@ fn a_run(seed: u64) {
             }
             12 => {
                 let seen = rig.on();
-                if rig.trials.dismiss() {
+                if rig.trials.dismiss().unwrap() {
                     log.push("dismiss".into());
                     untested.retain(|scale| !seen.iter().any(|(_, on)| on == scale));
                 }
