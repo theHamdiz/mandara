@@ -14,7 +14,8 @@
 //! plugin.toml declares — with the same live controls as every other page.
 //!
 //! Both spring in over a dimmed scrim, close on Esc, a click outside or the
-//! close button, and keep keyboard focus inside while open.
+//! close button, and keep keyboard focus inside while open. Scrolled, the
+//! close button sits in a strip with the sheet's name ([`super::sheet_header`]).
 
 use mandara_ui::bidi::Bidi as _;
 use std::cell::RefCell;
@@ -23,6 +24,7 @@ use std::collections::HashMap;
 use super::designer::{Lane, bar_capable, place};
 use super::market_page::reload_plugins;
 use super::store_page as store;
+use super::sheet_header::Strip;
 use super::{PLUGIN_CATEGORIES, StudioView, grid, plugin_icon, plugin_tile};
 use crate::registry::{self, Control, Section, Setting};
 use crate::tokens::*;
@@ -137,6 +139,8 @@ const SETTINGS_WIDTH: f32 = 760.0;
 const EDGE_MARGIN: f32 = 16.0;
 const CARD_RADIUS: f32 = 30.0;
 const CARD_PAD: f32 = 14.0;
+/// The sheets' scroll position (they share one: a single sheet is open).
+const SCROLL_KEY: &str = "plugin-modal-scroll";
 /// The close button's inset from the card padding.
 const CLOSE_INSET: f32 = 10.0;
 /// Room kept beside the title for the close button.
@@ -1205,7 +1209,12 @@ impl StudioView {
                 .target
                 .as_ref()
                 .is_some_and(|(open_id, _)| open_id == id);
-        self.modal.target = Some((id.to_string(), view));
+        let target = Some((id.to_string(), view));
+        if !reopening || self.modal.target != target {
+            // Another sheet starts at its top, not where the last one was.
+            mandara_ui::scrollbar::keyed(SCROLL_KEY).0.set_offset(gpui::Point::default());
+        }
+        self.modal.target = target;
         if !reopening {
             self.modal.folder_discovery.close();
             self.modal.confirm_uninstall = false;
@@ -1382,10 +1391,18 @@ impl StudioView {
                 .into_any_element(),
         };
         let rtl = mandara_i18n::language().is_rtl();
+        let (scroll, bar) = mandara_ui::scrollbar::keyed(SCROLL_KEY);
+        let strip = Strip::of(&scroll);
+        let sheet_name = match view {
+            ModalView::Detail => m.display_name(),
+            ModalView::Settings => tf("{plugin} settings", &[("plugin", &m.display_name())]),
+            ModalView::Permissions => t("Permissions").to_string(),
+        };
+        let header = strip.element(sheet_name, (BODY_PAD, CARD_PAD + CLOSE_INSET + CLOSE_SIZE + CLOSE_CLEARANCE), CARD_RADIUS, p);
         let close = div()
             .id("plugin-modal-close")
             .absolute()
-            .top(px(CARD_PAD + CLOSE_INSET))
+            .top(px(strip.close_top(CARD_PAD + CLOSE_INSET, CLOSE_SIZE)))
             .when(rtl, |el| el.left(px(CARD_PAD + CLOSE_INSET)))
             .when(!rtl, |el| el.right(px(CARD_PAD + CLOSE_INSET)))
             .size(px(CLOSE_SIZE))
@@ -1429,9 +1446,8 @@ impl StudioView {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child({
-                let (scroll, bar) = mandara_ui::scrollbar::keyed("plugin-modal-scroll");
                 let body = div()
-                    .id("plugin-modal-scroll")
+                    .id(SCROLL_KEY)
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()
@@ -1443,11 +1459,20 @@ impl StudioView {
                             .mx(px(-(full_w * (1.0 - grow)) / 2.0))
                             .child(body),
                     );
+                // The scroll bar stays reachable beside the strip.
+                let body = div().relative().flex_1().min_h(px(0.0)).flex().flex_col().child(body).children(header);
+                let laid_out = scroll.clone();
                 mandara_ui::scrollbar::with_scrollbar(body, &scroll, &bar, p)
                     .flex_1()
                     .min_h(px(0.0))
                     .flex()
                     .flex_col()
+                    // Content that got shorter moved the sheet up by itself.
+                    .on_children_prepainted(move |_, window, _| {
+                        if Strip::of(&laid_out) != strip {
+                            window.request_animation_frame();
+                        }
+                    })
             })
             .child(close);
         let focus = self.modal.focus.clone();

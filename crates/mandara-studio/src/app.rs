@@ -110,6 +110,7 @@ pub(crate) mod power_page;
 mod profiles_page;
 #[cfg(test)]
 mod settings_audit;
+mod sheet_header;
 mod shell_declined;
 mod sounds_page;
 mod stash_edges;
