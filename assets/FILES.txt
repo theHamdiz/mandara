@@ -43,6 +43,7 @@ assets/fonts/OFL.txt
 assets/fonts/alexandria.woff2
 assets/fonts/bangers/OFL.txt
 assets/fonts/jetbrains-mono.woff2
+assets/games/picture-puzzle/default.svg
 assets/js/copy-code.js
 assets/js/look-picker.js
 assets/js/site.js
@@ -218,6 +219,9 @@ assets/plugins/maintenance/icon.svg
 assets/plugins/media/cover.png
 assets/plugins/media/icon.png
 assets/plugins/media/icon.svg
+assets/plugins/minesweeper/cover.png
+assets/plugins/minesweeper/icon.png
+assets/plugins/minesweeper/icon.svg
 assets/plugins/mini-stats/cover.png
 assets/plugins/mini-stats/icon.png
 assets/plugins/mini-stats/icon.svg
@@ -239,12 +243,18 @@ assets/plugins/notes/icon.svg
 assets/plugins/notifications/cover.png
 assets/plugins/notifications/icon.png
 assets/plugins/notifications/icon.svg
+assets/plugins/number-slide/cover.png
+assets/plugins/number-slide/icon.png
+assets/plugins/number-slide/icon.svg
 assets/plugins/performance/cover.png
 assets/plugins/performance/icon.png
 assets/plugins/performance/icon.svg
 assets/plugins/phone-connect/cover.png
 assets/plugins/phone-connect/icon.png
 assets/plugins/phone-connect/icon.svg
+assets/plugins/picture-puzzle/cover.png
+assets/plugins/picture-puzzle/icon.png
+assets/plugins/picture-puzzle/icon.svg
 assets/plugins/pomodoro/cover.png
 assets/plugins/pomodoro/icon.png
 assets/plugins/pomodoro/icon.svg

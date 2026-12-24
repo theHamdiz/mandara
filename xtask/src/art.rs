@@ -110,6 +110,12 @@ const AURORA_MOTIF: &str = r#"<path d="M420 730C730 820 690 160 1030 320S1300 76
 const LATTICE_MOTIF: &str = r#"<g transform="rotate(-8 1010 450)"><rect x="650" y="126" width="720" height="648" rx="42"/><path d="M890 126v648m240-648v648M650 342h720M650 558h720"/><rect x="686" y="594" width="168" height="144" rx="22"/></g>"#;
 /// Spaced tiles and a horizontal arrow trace a merge across the lower cover.
 const SLIDE_MOTIF: &str = r#"<rect x="650" y="570" width="170" height="170" rx="28"/><rect x="890" y="570" width="170" height="170" rx="28"/><rect x="1130" y="550" width="210" height="210" rx="34"/><rect x="890" y="270" width="170" height="170" rx="28"/><rect x="1130" y="270" width="170" height="170" rx="28"/><path d="M590 485h310m-44-44 44 44-44 44M690 525h100"/>"#;
+/// Broad interlocking contours give the picture puzzle a distinct cover.
+const JIGSAW_MOTIF: &str = r#"<g transform="rotate(-7 1000 470)"><path d="M635 260h165c0-64 92-64 92 0h190v145c-66 0-66 92 0 92v174h-190c0-64-92-64-92 0H635V505c62 0 62-92 0-92Z"/><path d="M1090 190h175v126c-56 0-56 78 0 78v153h-175c0-55-78-55-78 0h-85V425c56 0 56-78 0-78V190h85c0 55 78 55 78 0Z"/></g>"#;
+/// A covered square and a small flag mark the open board in the cover art.
+const MINEFIELD_MOTIF: &str = r#"<g transform="rotate(-5 1000 470)"><rect x="650" y="168" width="684" height="610" rx="36"/><path d="M878 168v610m228-610v610M650 372h684M650 575h684"/><path d="M1198 290v185m0-178 92 42-92 44" stroke-width="14"/><path d="M1165 475h68" stroke-width="12"/><rect x="1128" y="600" width="145" height="125" rx="20"/></g>"#;
+/// Eight spaced tiles fill a three-by-three tray, with the last partway across.
+const NUMBER_GRID_MOTIF: &str = r#"<g transform="rotate(-6 1000 470)"><rect x="645" y="155" width="690" height="630" rx="42"/><rect x="680" y="190" width="190" height="170" rx="28"/><rect x="900" y="190" width="190" height="170" rx="28"/><rect x="1120" y="190" width="190" height="170" rx="28"/><rect x="680" y="390" width="190" height="170" rx="28"/><rect x="900" y="390" width="190" height="170" rx="28"/><rect x="1120" y="390" width="190" height="170" rx="28"/><rect x="680" y="590" width="190" height="170" rx="28"/><rect x="1010" y="590" width="190" height="170" rx="28"/></g>"#;
 
 // ── Checks ───────────────────────────────────────────────────────────────
 
@@ -383,6 +389,9 @@ pub fn motif_svg(motif: &str, palette: &str) -> Result<String> {
         "aurora" => push(AURORA_MOTIF.into()),
         "lattice" => push(LATTICE_MOTIF.into()),
         "slide" => push(SLIDE_MOTIF.into()),
+        "jigsaw" => push(JIGSAW_MOTIF.into()),
+        "minefield" => push(MINEFIELD_MOTIF.into()),
+        "numbergrid" => push(NUMBER_GRID_MOTIF.into()),
         "waves" | "sound" => {
             for j in 0..5 {
                 let points: Vec<String> = (40..1550)
@@ -1064,6 +1073,42 @@ pub fn check_artwork(r: &mut Report, records: &[Record]) {
     }
 }
 
+/// The default picture puzzle is self-contained vector artwork and stays
+/// detailed across the whole board at the largest supported piece count.
+pub fn check_game_art(r: &mut Report) {
+    let path = assets().join("games/picture-puzzle/default.svg");
+    let Some(source) = r.try_or(std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))) else { return };
+    r.ensure(source.len() < 60_000, || format!("{}: must stay under 60 KB", path.display()));
+    let Some(text) = r.try_or(String::from_utf8(source).map_err(|e| format!("{}: {e}", path.display()))) else { return };
+    let Some(doc) = r.try_or(roxmltree::Document::parse(&text).map_err(|e| format!("{}: {e}", path.display()))) else { return };
+    r.ensure(doc.root_element().attribute("viewBox") == Some("0 0 1500 1000"), || format!("{}: viewBox must be 0 0 1500 1000", path.display()));
+    r.ensure(!doc.descendants().any(|n| matches!(n.tag_name().name(), "text" | "image" | "script" | "filter")), || format!("{}: no text, image, script or filter elements", path.display()));
+    let external = doc.descendants().flat_map(|n| n.attributes()).any(|a| a.name() == "href" && !a.value().starts_with('#'));
+    r.ensure(!external, || format!("{}: no external references", path.display()));
+    let Some(image) = r.try_or(render_svg(text.as_bytes(), 1500, 1000)) else { return };
+    for row in 0..10 {
+        for column in 0..10 {
+            let mut colors = [false; 4096];
+            let mut min = [u8::MAX; 3];
+            let mut max = [u8::MIN; 3];
+            for y in row * 100..(row + 1) * 100 {
+                for x in column * 150..(column + 1) * 150 {
+                    let p = image.get_pixel(x, y);
+                    for channel in 0..3 {
+                        min[channel] = min[channel].min(p[channel]);
+                        max[channel] = max[channel].max(p[channel]);
+                    }
+                    let index = (usize::from(p[0] >> 4) << 8) | (usize::from(p[1] >> 4) << 4) | usize::from(p[2] >> 4);
+                    colors[index] = true;
+                }
+            }
+            let unique = colors.iter().filter(|seen| **seen).count();
+            let gradual = min.iter().zip(max).any(|(low, high)| high.saturating_sub(*low) >= 20);
+            r.ensure(unique >= 8 || gradual, || format!("{}: region {column},{row} needs more painted detail", path.display()));
+        }
+    }
+}
+
 pub fn check_panel_masks(r: &mut Report, records: &[Record]) {
     for rec in records.iter().filter(|x| x.panel.is_some()) {
         let (Some(panel), Some([l, t, right, b]), Some(radius)) = (r.try_or(panel_image(rec)), rec.crop, rec.radius) else { continue };
@@ -1119,6 +1164,7 @@ pub fn check_all() -> Report {
     check_readme(&mut r, &records);
     check_inventory(&mut r);
     check_artwork(&mut r, &records);
+    check_game_art(&mut r);
     check_panel_masks(&mut r, &records);
     check_embedded(&mut r);
     crate::calligraphy::check(&mut r);
@@ -1170,7 +1216,7 @@ mod tests {
     const DISTINCT_GLYPH_MAX_OVERLAP: f64 = 0.4;
     /// New tiles use the same outer glass geometry as their siblings.
     const HOUSE_TILE_GEOMETRY: [(&str, &str); 5] = [("x", "16"), ("y", "16"), ("width", "480"), ("height", "480"), ("rx", "108")];
-    const NEW_PLUGIN_IDS: &[&str] = &["privacy", "tray", "dock", "app-installer", "screen-time", "mini-stats", "wallpaper-generator", "wallhaven", "cursors", "boot-look", "sudoku", "2048"];
+    const NEW_PLUGIN_IDS: &[&str] = &["privacy", "tray", "dock", "app-installer", "screen-time", "mini-stats", "wallpaper-generator", "wallhaven", "cursors", "boot-look", "sudoku", "2048", "picture-puzzle", "number-slide", "minesweeper"];
     const UTILITY_PLUGIN_IDS: &[&str] = &[
         "ports", "git-repos", "ci", "crashes", "tailscale", "uptime", "local-ai", "share", "keybinds", "progress", "breaks", "presentation",
     ];
@@ -1229,10 +1275,83 @@ mod tests {
     }
 
     #[test]
+    fn picture_puzzle_game_art_renders_with_detail_across_the_board() {
+        assert_clean(check_game_art);
+    }
+
+    #[test]
+    fn new_game_art_notes_match_the_catalog() {
+        let prompts: serde_json::Value = serde_json::from_str(include_str!("../../assets/artwork/prompts.json")).unwrap();
+        let records = records();
+        for id in ["picture-puzzle", "number-slide", "minesweeper"] {
+            let record = records.iter().find(|record| record.id == id).unwrap();
+            let note = &prompts["plugin_art"][id];
+            assert!(note["glyph"].as_str().is_some_and(|glyph| !glyph.trim().is_empty()), "{id}: missing glyph note");
+            assert_eq!(note["palette"].as_str(), Some(record.palette.as_str()), "{id}: palette");
+            assert_eq!(note["motif"].as_str(), Some(record.motif.as_str()), "{id}: motif");
+            assert!(note.get("panel").is_some_and(serde_json::Value::is_null), "{id}: panel note must be null");
+            assert!(record.panel.is_none() && record.scene.is_none(), "{id}: must use a shared background and linework");
+        }
+    }
+
+    #[test]
+    fn number_slide_icon_has_eight_numbered_tiles_in_a_clear_tray() {
+        let source = std::fs::read_to_string(assets().join("plugins/number-slide/icon.svg")).unwrap();
+        let doc = roxmltree::Document::parse(&source).unwrap();
+        let tray = doc.descendants().find(|node| {
+            node.tag_name().name() == "rect"
+                && node.attribute("x") == Some("88")
+                && node.attribute("y") == Some("88")
+                && node.attribute("width") == Some("336")
+                && node.attribute("height") == Some("336")
+                && node.attribute("rx") == Some("42")
+                && node.attribute("fill") == Some("#0B2A40")
+        });
+        assert!(tray.is_some(), "number-slide: missing the darker rounded tray");
+        let tiles = doc.descendants().filter(|node| {
+            node.tag_name().name() == "rect" && node.attribute("width") == Some("90") && node.attribute("height") == Some("90")
+        });
+        assert_eq!(tiles.count(), 8, "number-slide: expected seven cream tiles and a gold 8");
+        let numerals = doc.descendants().filter(|node| node.tag_name().name() == "path" && node.parent().and_then(|parent| parent.attribute("stroke")) == Some("#30265E"));
+        assert_eq!(numerals.count(), 8, "number-slide: expected path numerals 1 through 8");
+        assert!(!source.contains("M218 337h27") && !source.contains("M225 356h22"), "number-slide: no speed lines between tiles");
+    }
+
+    #[test]
+    fn game_art_previews_render_at_store_sizes() {
+        let ids = ["sudoku", "2048", "picture-puzzle", "number-slide", "minesweeper"];
+        let preview_dir = std::env::var_os("MANDARA_ART_PREVIEW_DIR").map(PathBuf::from);
+        if let Some(dir) = &preview_dir {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        for id in ids {
+            let dir = assets().join("plugins").join(id);
+            let svg = std::fs::read(dir.join("icon.svg")).unwrap();
+            for size in [32, 64, 256] {
+                let image = render_svg(&svg, size, size).unwrap();
+                assert_eq!(image.dimensions(), (size, size));
+                if let Some(preview_dir) = &preview_dir {
+                    let path = preview_dir.join(format!("{id}-icon-{size}.png"));
+                    std::fs::write(path, encode_png(&image).unwrap()).unwrap();
+                }
+            }
+            if let Some(preview_dir) = &preview_dir {
+                std::fs::copy(dir.join("cover.png"), preview_dir.join(format!("{id}-cover.png"))).unwrap();
+            }
+        }
+        let scene = std::fs::read(assets().join("games/picture-puzzle/default.svg")).unwrap();
+        let image = render_svg(&scene, 1500, 1000).unwrap();
+        assert_eq!(image.dimensions(), (1500, 1000));
+        if let Some(preview_dir) = preview_dir {
+            std::fs::write(preview_dir.join("picture-puzzle-default.png"), encode_png(&image).unwrap()).unwrap();
+        }
+    }
+
+    #[test]
     fn new_motifs_render_distinct_linework_in_every_palette() {
         for palette in ["corniche", "twilight", "obsidian"] {
             let mut hashes = BTreeSet::new();
-            for motif in ["watch", "shelf", "package", "hourglass", "aurora", "lattice", "slide"] {
+            for motif in ["watch", "shelf", "package", "hourglass", "aurora", "lattice", "slide", "jigsaw", "minefield", "numbergrid"] {
                 let svg = motif_svg(motif, palette).unwrap();
                 let image = render_svg(svg.as_bytes(), MOTIF_PREVIEW.0, MOTIF_PREVIEW.1).unwrap();
                 assert!(image.pixels().any(|p| p[3] > 0), "{motif}: empty in {palette}");
