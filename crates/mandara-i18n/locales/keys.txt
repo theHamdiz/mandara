@@ -10519,6 +10519,7 @@ look id (see look list)
 look to switch to (leave out to show the current one)
 lookup failed
 m
+m/s
 macOS- and Material-inspired icons with soft gradients
 malformed IPC reply
 masked
@@ -11298,6 +11299,8 @@ your default
 {source} is not available here
 {speed} Mb/s
 {speed} km/h
+{speed} kn
+{speed} m/s
 {speed} mph
 {split} · {memory}
 {stopped} stopped

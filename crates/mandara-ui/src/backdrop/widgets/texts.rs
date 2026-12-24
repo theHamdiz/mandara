@@ -3,6 +3,7 @@
 
 use chrono::{DateTime, Datelike as _, Local, NaiveDate, Offset as _, Utc};
 use mandara_config::desktop_widgets::{CountdownWidget, WeatherWidget, WorldClockWidget, ranges};
+use mandara_config::Units;
 use mandara_i18n::tk;
 use mandara_services::world_clock as wc;
 
@@ -24,11 +25,15 @@ pub fn weather(w: &WeatherWidget, scene: &WidgetScene, now: &DateTime<Local>) ->
     };
     let deg = |c: f32| l.digits(scene.units.format_degrees(c));
     let details = w.details.then(|| {
-        let (speed, unit) = scene.units.speed(f.wind);
+        let (speed, _) = scene.units.speed(f.wind);
+        let wind = match scene.units {
+            Units::Metric => tk("{speed} km/h"),
+            Units::Imperial => tk("{speed} mph"),
+        };
         [
             mandara_i18n::fill(&l.word(tk("Feels like {temp}")), &[("temp", &deg(f.feels_like))]),
             mandara_i18n::fill(&l.word(tk("Humidity {n}%")), &[("n", &l.digits(f.humidity.to_string()))]),
-            l.digits(format!("{} {unit}", speed.round() as i32)),
+            mandara_i18n::fill(&l.word(wind), &[("speed", &l.digits(format!("{speed:.0}")))]),
         ]
         .join(DOT)
     });
@@ -206,6 +211,8 @@ mod tests {
         let s = weather(&w, &scene, &now);
         assert!(s.rtl && s.temp.starts_with('٢'), "{}", s.temp);
         assert_eq!(s.days.len(), w.days().min(4) as usize);
+        let details = weather(&WeatherWidget { details: true, ..w }, &scene, &now).details;
+        assert!(details.ends_with("١٤ كم/س"), "the wind too: {details}");
         let none = weather(&WeatherWidget::default(), &WidgetScene::default(), &now);
         assert!(none.days.is_empty() && none.place.is_empty());
     }

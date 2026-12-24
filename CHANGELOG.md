@@ -28,7 +28,9 @@ About → What's new shows it too.
 - **Units and commands read right in Arabic, Persian and Urdu.** The degree
   sign no longer jumps to the other end of “°C، km/h”, `sh -c '…'` keeps its
   order, and sliders in Studio say minutes, seconds, hours and days in every
-  language instead of “min”.
+  language instead of “min”. Wind speeds use your language's units as well,
+  such as “م/ث” and “كم/س” in Arabic, in Studio, the weather panel and the
+  desktop widget.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
   cut them in the middle of a letter.
