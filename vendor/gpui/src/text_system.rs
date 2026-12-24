@@ -842,6 +842,47 @@ impl WindowTextSystem {
         Ok(lines)
     }
 
+    /// Mandara patch: whether `text` takes at most `max_lines` lines once it
+    /// is shaped and wrapped at `wrap_width`. Asks the cached lines, and
+    /// leaves nothing in the cache of wrapped ones, whose keys don't tell a
+    /// clamped layout from a whole one.
+    pub fn fits_wrapped(
+        &self,
+        text: &str,
+        font_size: Pixels,
+        runs: &[TextRun],
+        wrap_width: Pixels,
+        max_lines: usize,
+    ) -> bool {
+        let mut left = max_lines;
+        let mut start = 0;
+        for line in text.split('\n') {
+            if left == 0 {
+                // Only blank lines may follow the last one shown.
+                return text[start..].trim().is_empty();
+            }
+            let layout = if start == 0 && line.len() == text.len() {
+                self.layout_line(line, font_size, runs, None)
+            } else {
+                let within = runs_within(runs, start..start + line.len());
+                self.layout_line(line, font_size, &within, None)
+            };
+            if layout.width > wrap_width {
+                let rows = 1 + layout
+                    .compute_wrap_boundaries(line, wrap_width, Some(left + 1))
+                    .len();
+                if rows > left {
+                    return false;
+                }
+                left -= rows;
+            } else {
+                left -= 1;
+            }
+            start += line.len() + 1;
+        }
+        true
+    }
+
     pub(crate) fn finish_frame(&self) {
         self.line_layout_cache.finish_frame()
     }
@@ -922,6 +963,21 @@ impl WindowTextSystem {
     pub fn em_layout_width(&self, font_id: FontId, font_size: Pixels) -> Pixels {
         self.layout_width(font_id, font_size, 'm')
     }
+}
+
+/// Mandara patch: the parts of `runs` that style `range`.
+fn runs_within(runs: &[TextRun], range: Range<usize>) -> SmallVec<[TextRun; 1]> {
+    let mut start = 0;
+    let mut within = SmallVec::new();
+    for run in runs {
+        let end = start + run.len;
+        let len = end.min(range.end).saturating_sub(start.max(range.start));
+        if len > 0 {
+            within.push(TextRun { len, ..run.clone() });
+        }
+        start = end;
+    }
+    within
 }
 
 #[derive(Hash, Eq, PartialEq)]

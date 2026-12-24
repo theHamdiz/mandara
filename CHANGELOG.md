@@ -54,7 +54,8 @@ About → What's new shows it too.
   to the other end.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
-  cut them in the middle of a letter.
+  cut them in the middle of a letter. Texts that fit, above all in Hindi
+  and Bengali, no longer lose their last words to it.
 - **Filter chips stay on the right in Arabic.** When a search left fewer
   chips than fit the row, they could sit at the left until something else
   moved. They go to their place right away.
