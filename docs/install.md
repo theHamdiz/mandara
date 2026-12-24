@@ -808,7 +808,7 @@ Jay's `config.toml` and in your Pinnacle config program ([Jay](#jay),
 | **Aqueous** | none: Mandara writes nothing in `~/.config/aqueous` | a systemd user unit you add ([see below](#aqueous)) |
 | **labwc** 0.8.3+ | none for shell settings; imported app colours can use `themerc-override` | the line you add to `~/.config/labwc/autostart`: `mandara &` |
 | **COSMIC** | none: COSMIC's settings stay in COSMIC Settings | add `mandara` in COSMIC Settings → Applications → Startup applications |
-| **DriftWM** | none: its settings stay in `~/.config/driftwm/config.toml` | add `mandara` to `autostart` in that file |
+| **DriftWM** | none for shell settings, which stay in `~/.config/driftwm/config.toml`; imported app colours can use its colour keys there | add `mandara` to `autostart` in that file |
 | **Jay** | none: its settings stay in `~/.config/jay/config.toml`; an opt-in template can set its colours | an entry you add there, with a rule that lets Mandara see your workspaces ([see below](#jay)) |
 | **Pinnacle** | none: its settings are your own program in `~/.config/pinnacle` | one line you add to that program ([see below](#pinnacle)) |
 

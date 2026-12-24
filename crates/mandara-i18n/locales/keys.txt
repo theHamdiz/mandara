@@ -2439,11 +2439,11 @@ Draws the wallpaper's subject over the desktop clock and widgets: hand-tuned, or
 Drift in on a slant
 Drift: a soft, eased glide
 DriftWM has no bookmark for this place
-DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there.
+DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket. It changes nothing there but DriftWM's colours, and only after you turn on DriftWM in App themes.
 DriftWM reported an error: {error}
 DriftWM sent a reply Mandara couldn't read
 DriftWM settings stay in ~/.config/driftwm/config.toml
-DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks and writes nothing there.
+DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks. It changes nothing there but DriftWM's colours, and only after you turn on DriftWM in App themes.
 Drive
 Drive {n}
 Drives

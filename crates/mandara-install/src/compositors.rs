@@ -128,7 +128,7 @@ pub const SUPPORTED: &[Compositor] = &[
         packages: &[],
     },
     // Workspaces need labwc 0.8.3 or later (ext-workspace); Debian 13 has
-    // 0.8.3. Mandara writes nothing into its configuration.
+    // 0.8.3. The installer writes nothing into its configuration.
     Compositor {
         id: "labwc",
         aliases: &[],
@@ -153,8 +153,8 @@ pub const SUPPORTED: &[Compositor] = &[
         programs: &["cosmic-comp"],
         packages: &[],
     },
-    // DriftWM is installed by its own packages. Mandara writes nothing into
-    // its configuration.
+    // DriftWM is installed by its own packages. The installer writes nothing
+    // into its configuration.
     Compositor {
         id: "driftwm",
         aliases: &["drift"],

@@ -118,6 +118,9 @@ About → What's new shows it too.
   has none, such as quick settings. It names the command to run instead.
 - Asking for the open windows or displays from the terminal no longer holds up
   the shell when the compositor is slow to answer.
+- On DriftWM, Studio and the Config doctor say that Mandara can change the
+  compositor's colours, and only after you turn on DriftWM in App themes. They
+  used to say it never writes there.
 - The Config doctor no longer says the same thing twice about a problem.
 - On Jay, the Config doctor in Studio says when Jay keeps Mandara from seeing
   workspaces and windows, and how to allow it, also beside other problems.

@@ -1,6 +1,7 @@
 //! DriftWM keeps its settings in `~/.config/driftwm/config.toml`.
 //! `driftwm --check-config` validates that file and exits without starting
-//! the compositor. Mandara writes nothing there.
+//! the compositor. Mandara changes only its colours there, once DriftWM is
+//! turned on in App themes.
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -12,7 +13,7 @@ pub struct Drift;
 
 /// The availability note shown instead of "All good".
 pub const NOTE: &str = mandara_i18n::tk(
-    "DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks and writes nothing there.",
+    "DriftWM settings stay in ~/.config/driftwm/config.toml. Mandara follows its bookmarks. It changes nothing there but DriftWM's colours, and only after you turn on DriftWM in App themes.",
 );
 
 impl CompositorCheck for Drift {
