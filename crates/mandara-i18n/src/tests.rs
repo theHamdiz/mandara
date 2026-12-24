@@ -311,6 +311,12 @@ fn filled_in_values_keep_their_order_in_right_to_left_texts() {
     assert_eq!(size("{v} لا يتضمن", "~/.config/x.conf"), "\u{200F}\u{200E}~/.config/x.conf لا يتضمن");
     assert_eq!(size("{v}، تطبيق الملفات", "skwir"), "\u{200F}skwir، تطبيق الملفات");
     assert_eq!(size("تعذّرت القراءة ({v}). تابع", "bad \"x\"\n"), "تعذّرت القراءة (bad \"x\"\u{200E}\n). تابع");
+    // A list goes on to the left: the number after a Latin name would stay
+    // in the name's own row and change places with it.
+    let card = |text: &str| fill(text, &[("author", &"tekwiz99"), ("n", &0)]);
+    assert_eq!(card("بواسطة {author} · {n} نجمة"), "بواسطة tekwiz99\u{200F} · 0 نجمة");
+    assert_eq!(card("بواسطة {author}، {n}"), "بواسطة tekwiz99\u{200F}، 0");
+    assert_eq!(card("{n} · {author} · خط"), "0 · tekwiz99 · خط");
     // Numbers, Arabic values and names inside a sentence need no mark.
     assert_eq!(size("العائلات: {v}", "2070"), "العائلات: 2070");
     assert_eq!(size("غير موجود: {v}", "خط"), "غير موجود: خط");

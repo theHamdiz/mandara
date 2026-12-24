@@ -442,6 +442,12 @@ fn keep_latin_order(out: &mut String, start: usize) {
     }
 }
 
+/// Whether a separator and then no right-to-left word follow a value: what
+/// comes next, a number or another name, belongs on the value's left.
+fn list_goes_on(rest: &str) -> bool {
+    rest.trim_start().strip_prefix(['·', '،']).is_some_and(|next| !next.trim_start().starts_with(is_rtl_letter))
+}
+
 /// Fills `{name}` placeholders in an already translated string.
 ///
 /// One pass, one output buffer: each `{name}` with a matching argument is
@@ -460,10 +466,13 @@ pub fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
             Some((close, value)) => {
                 let start = out.len();
                 let _ = write!(out, "{value}");
+                rest = &after[close + 1..];
                 if rtl {
                     keep_latin_order(&mut out, start);
+                    if out[start..].contains(|c: char| c.is_ascii_alphabetic()) && list_goes_on(rest) {
+                        out.push(RLM);
+                    }
                 }
-                rest = &after[close + 1..];
             }
             None => {
                 out.push('{');

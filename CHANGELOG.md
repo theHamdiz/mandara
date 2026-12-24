@@ -62,7 +62,8 @@ About → What's new shows it too.
 - **Paths and options stay whole in Arabic, Persian and Urdu.** Texts with
   `~/.local/share/icons`, `--force` or `.zip` no longer move the first signs
   to the other end, and a file path or a size filled into a text, such as
-  “184 MB”, keeps its order too.
+  “184 MB”, keeps its order too. A number after a Latin name, such as a
+  plugin's stars after its author, stands where it belongs.
 - **A shortened Arabic text keeps its lowest dots.** The dots under a final
   “ي” were cut off in titles and in a text's last line, such as in
   notifications, and it read as “ى”. The marks on top of Studio's large
