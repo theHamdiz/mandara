@@ -1,5 +1,7 @@
-//! Studio → Typography: a live specimen of the four families (each drawn
-//! in its own face, at the chosen weight and scale) over the settings.
+//! Studio → Typography, in two tabs: the fonts in use, a live specimen of
+//! the four families (each drawn in its own face, at the chosen weight and
+//! scale) over the settings; and the library, where more are installed
+//! ([`super::font_library`], which exists only while its tab is shown).
 //! The page belongs to the Typography plugin; while it is off the page
 //! offers it over the specimen of the fonts still in use. The Fontconfig
 //! permission handoff stays either way: `fonts sync` is core, runs with
@@ -7,7 +9,7 @@
 
 use std::ffi::OsString;
 
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, AppContext as _, ClickEvent, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf};
@@ -17,9 +19,60 @@ use mandara_ui::bidi::Bidi as _;
 use mandara_ui::components::buttons::{Ink, designed};
 use mandara_ui::components::surfaces::{CardSurface as _, Fill};
 
+use super::font_library::{self, FontLibrary, Kept};
+use super::page_tabs::{self, PageTab};
 use super::{StudioView, admin_run, grid, grouped, icon};
 use crate::registry::{self, Section};
 use crate::tokens::*;
+
+/// The page's tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TypographyTab {
+    #[default]
+    InUse,
+    Library,
+}
+
+impl TypographyTab {
+    pub const ALL: [Self; 2] = [Self::InUse, Self::Library];
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tab| tab.slug() == text)
+    }
+}
+
+impl PageTab for TypographyTab {
+    fn slug(self) -> &'static str {
+        match self {
+            Self::InUse => "fonts",
+            Self::Library => "library",
+        }
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::InUse => t("Fonts in use"),
+            Self::Library => t("Font library"),
+        }
+        .into()
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::InUse => "check",
+            Self::Library => "download",
+        }
+    }
+}
+
+/// The chosen tab, the font library while it is shown, and what it left
+/// to come back to while it isn't.
+#[derive(Default)]
+pub(super) struct Tabs {
+    tab: TypographyTab,
+    library: Option<Entity<FontLibrary>>,
+    kept: Kept,
+}
 
 /// The specimen tiles: four across, two by two, or a column.
 const SPECIMEN_GRID: CardGrid = CardGrid { min_w: 220.0, max_w: 1000.0, gap: BENTO_GAP_PX };
@@ -199,6 +252,63 @@ fn admin_followup_plan(need: FontconfigNeed, submitted_families: &Families, live
 }
 
 impl StudioView {
+    pub(crate) fn show_typography_tab(&mut self, tab: TypographyTab, cx: &mut Context<Self>) {
+        if self.fonts.tab != tab {
+            self.hide_font_library(cx);
+            self.fonts.tab = tab;
+            self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        }
+        cx.notify();
+    }
+
+    /// Lets go of the library (its lists, rows and pictures), keeping what
+    /// was typed and picked. Installs go on.
+    pub(super) fn hide_font_library(&mut self, cx: &mut Context<Self>) {
+        if let Some(library) = self.fonts.library.take() {
+            self.fonts.kept = library.read(cx).kept();
+        }
+    }
+
+    /// Another page is shown: nothing of the library stays. Coming to this
+    /// one, fonts installed from the terminal meanwhile become usable.
+    pub(super) fn leave_fonts(&mut self, next: Section, cx: &mut Context<Self>) {
+        self.fonts = Tabs::default();
+        if next == Section::Typography {
+            mandara_ui::font_library::reload(|c| c.studio_typography(), |_, _| {}, cx);
+        }
+    }
+
+    /// The Typography plugin went off: the library and its installs stop.
+    pub(super) fn release_typography(&mut self, cx: &mut Context<Self>) {
+        self.fonts = Tabs::default();
+        font_library::stop(cx);
+    }
+
+    /// Whether the library fills the window (its list scrolls, not the page).
+    pub(super) fn font_library_fills(&self, cfg: &ShellConfig, cx: &gpui::App) -> bool {
+        self.query.is_empty() && self.section == Section::Typography && self.fonts.tab == TypographyTab::Library && mandara_ui::plugins::typography::on_in(&cfg.plugins, cx)
+    }
+
+    /// The tabs over the library, which exists from here on.
+    fn font_library(&mut self, cfg: &ShellConfig, tabs: AnyElement, window: &gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+        if !window.is_visible() {
+            self.hide_font_library(cx);
+            return tabs;
+        }
+        let width = self.page.column_w;
+        let kept = &mut self.fonts.kept;
+        let library = self
+            .fonts
+            .library
+            .get_or_insert_with(|| {
+                let (env, kept) = (mandara_services::font_library::Env::current(cfg.font_library.sources.clone()), std::mem::take(kept));
+                cx.new(|cx| FontLibrary::new(env, kept, cx))
+            })
+            .clone();
+        library.update(cx, |library, _| library.set_width(width));
+        div().w_full().flex_1().min_h(px(0.0)).row().flex_col().gap(px(SPACE_18_PX)).child(tabs).child(div().w_full().flex_1().min_h(px(0.0)).child(library)).into_any_element()
+    }
+
     fn ensure_fontconfig_diag(&mut self, cfg: &ShellConfig, cx: &mut Context<Self>) -> (Option<FontconfigNotice>, bool) {
         let diag = self.fontconfig_diag.get_or_insert_with(Default::default);
         let key = FontconfigDiagKey::from_cfg(cfg, diag.epoch);
@@ -227,6 +337,13 @@ impl StudioView {
     }
 
     pub(super) fn typography_page(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut gpui::Window, cx: &mut Context<Self>) -> AnyElement {
+        let on = mandara_ui::plugins::typography::on_in(&cfg.plugins, cx);
+        // Off, the page is the plugin's offer.
+        let tabs = on.then(|| page_tabs::bar("typography-tabs", &TypographyTab::ALL, self.fonts.tab, p, |view: &mut Self, tab, _, _, cx| view.show_typography_tab(tab, cx), window, cx));
+        let tabs = match tabs {
+            Some(tabs) if self.fonts.tab == TypographyTab::Library => return self.font_library(cfg, tabs, window, cx),
+            tabs => tabs,
+        };
         let fonts = mandara_ui::fonts::fonts(cx);
         let weight = FontWeight(f32::from(cfg.typography.weight));
         let tiles = [
@@ -273,8 +390,7 @@ impl StudioView {
         });
         // Straight under the page title: the families' own fold follows.
         let mut specimen = Some(fit.render(cards));
-        let on = mandara_ui::plugins::typography::on_in(&cfg.plugins, cx);
-        let mut page = div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX));
+        let mut page = div().row().flex_col().gap(px(GROUP_SECTION_GAP_PX)).children(tabs);
         for part in parts(on) {
             let el = match part {
                 Part::Offer => Some(self.plugin_gate(mandara_ui::plugins::typography::ID, &TYPOGRAPHY_GATE, p, window, cx)),
@@ -514,8 +630,9 @@ const TYPOGRAPHY_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
     will: &[
         mandara_i18n::tk("Lets you choose the interface, display, Arabic and monospace fonts, their size and weight"),
         mandara_i18n::tk("Syncs your fonts to GTK, Qt and fontconfig when System font sync is on"),
+        mandara_i18n::tk("Installs more fonts for you, from open libraries or your own files"),
     ],
-    wont: &[mandara_i18n::tk("Change the fonts in use when you switch it off")],
+    wont: &[mandara_i18n::tk("Change the fonts in use when you switch it off"), mandara_i18n::tk("Remove fonts you installed when you switch it off")],
 };
 
 #[cfg(test)]

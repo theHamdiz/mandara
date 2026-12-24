@@ -100,6 +100,13 @@ fn shortcuts_tab_target(target: &str) -> Option<app::ShortcutsTab> {
     app::ShortcutsTab::parse(tab.split('/').next()?)
 }
 
+/// A Typography tab to show: `typography/<fonts|library>`.
+fn typography_tab_target(target: &str) -> Option<app::TypographyTab> {
+    let (section, tab) = target.split_once('/')?;
+    (resolve_section(section) == Some(registry::Section::Typography)).then_some(())?;
+    app::TypographyTab::parse(tab.split('/').next()?)
+}
+
 /// A desktop widget to select: `desktop/widgets/<id>`, `desktop/<id>` or
 /// the former `desktop-widgets/<id>`, as an empty widget's "Set up in
 /// Studio" button asks.
@@ -236,6 +243,7 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
     let desktop_widget = section.and_then(desktop_widget_target);
     let desktop_tab = section.and_then(desktop_tab_target);
     let shortcuts_tab = section.and_then(shortcuts_tab_target);
+    let typography_tab = section.and_then(typography_tab_target);
     let auth_tab = section.and_then(auth_tab_target);
     // `power/<part>` scrolls the Power & idle page to that part.
     let power_part = section.and_then(|t| t.strip_prefix("power/")).map(str::to_string);
@@ -273,6 +281,7 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
             view.show_desktop_tab(tab, cx);
         }
         if let Some(tab) = shortcuts_tab { view.show_shortcuts_tab(tab, cx); }
+        if let Some(tab) = typography_tab { view.show_typography_tab(tab, cx); }
         if let Some(part) = bars_part {
             view.show_sidebars_part(part, cx);
         }
@@ -464,6 +473,10 @@ mod tests {
         assert_eq!(super::shortcuts_tab_target("shortcuts/shell"), Some(ShortcutsTab::Mandara));
         assert_eq!(super::shortcuts_tab_target("themes/compositor"), None);
         assert_eq!(super::shortcuts_tab_target("shortcuts/unknown"), None);
+        assert_eq!(super::typography_tab_target("typography/library"), Some(crate::app::TypographyTab::Library));
+        assert_eq!(super::typography_tab_target("typography/fonts"), Some(crate::app::TypographyTab::InUse));
+        assert_eq!(super::typography_tab_target("typography"), None);
+        assert_eq!(super::typography_tab_target("themes/library"), None);
     }
 
     #[test]

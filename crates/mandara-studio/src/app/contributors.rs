@@ -538,7 +538,7 @@ fn face_load_is_current(visit: u64, url: &str) -> bool {
         && FACES.with(|faces| faces.borrow().contains_key(url))
 }
 
-fn open_url(url: String) {
+pub(super) fn open_url(url: String) {
     std::thread::spawn(move || {
         if let Err(err) = mandara_services::session::open_uri(&url) {
             tracing::warn!("opening {url}: {err}");

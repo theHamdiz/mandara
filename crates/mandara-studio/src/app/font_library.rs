@@ -1,0 +1,903 @@
+//! Studio → Typography → Library: fonts to install, from Google Fonts,
+//! Noto, sources you add and your own files.
+//!
+//! Everything here exists only while the tab is shown. [`FontLibrary`]
+//! owns the compact catalogue (one buffer per source), the reused list of
+//! matching families, a small cache of rows with their preview pictures
+//! and the one preview thread; dropping it lets go of all of them. What
+//! you typed and picked stays with the page as [`Kept`], names only. Only
+//! the installs live on ([`installs`]).
+//!
+//! Three views, so little is drawn again: the page, the list ([`List`])
+//! and the bar under it ([`Status`]). Progress redraws the bar, and the
+//! list only when a row on screen changed. Nothing draws by itself.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, RenderImage, ScrollStrategy, SharedString, UniformListScrollHandle, WeakEntity, Window};
+use mandara_i18n::t;
+use mandara_services::font_library::catalog::{Builder, Catalog, Detail, Entry, FontFile, SourceMeta};
+use mandara_services::font_library::preview::{Drawn, Look, Origin, Previews, Want};
+use mandara_services::font_library::{Category, Env, Event, FamilyRef, FamilySet, Filter, Installed, Key, Library, Outcome, Script, Sort, State, Work, source, store};
+use mandara_ui::state::{config, update_config};
+use mandara_ui::text_field::TextField;
+
+use super::popover::{Appear, TriggerBounds};
+
+mod installs;
+mod view;
+
+use view::{List, Status};
+
+/// Rows kept with their pictures: a few screens' worth.
+const MAX_ROWS: usize = 48;
+/// Previews are asked for once the list rests this long.
+const PREVIEW_SETTLE: Duration = Duration::from_millis(60);
+/// Pictures that arrive within this time are shown in one frame.
+const PREVIEW_BATCH: Duration = Duration::from_millis(80);
+
+/// What stays while the library isn't shown (another tab, a hidden
+/// window): the search and the choices, by name.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Kept {
+    asked: Asked,
+    selected: Vec<Key>,
+    open: Option<Key>,
+    top: usize,
+}
+
+/// Which families to list.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Asked {
+    text: String,
+    category: Option<Category>,
+    script: Option<Script>,
+    variable: bool,
+    installed: bool,
+    sort: Sort,
+}
+
+/// What is beside the list (over it in a narrow window).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Pane {
+    #[default]
+    None,
+    Family(FamilyRef),
+    Sources,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Menu {
+    Category,
+    Script,
+    Sort,
+}
+
+impl Menu {
+    const ALL: [Menu; 3] = [Menu::Category, Menu::Script, Menu::Sort];
+}
+
+/// An open drop-down.
+struct OpenMenu {
+    menu: Menu,
+    appear: Appear,
+    cursor: usize,
+    scroll: UniformListScrollHandle,
+    focus: FocusHandle,
+}
+
+/// The preview of one row.
+enum Preview {
+    /// Not drawn yet.
+    Wanted,
+    /// The picture and its size on screen.
+    Ready(Arc<RenderImage>, f32, f32),
+    /// This family has none, and why if there is something to say.
+    None(Option<SharedString>),
+}
+
+/// The texts and picture of a family on screen, made once.
+struct Row {
+    family: FamilyRef,
+    used: u32,
+    key: Key,
+    name: SharedString,
+    about: SharedString,
+    preview: Preview,
+}
+
+/// What was read from disk.
+struct Loaded {
+    library: Library,
+    receipts: Vec<Installed>,
+    state: State,
+}
+
+/// Work with the network that is going on.
+struct Fetching(Arc<AtomicBool>);
+
+impl Drop for Fetching {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+pub(super) struct FontLibrary {
+    env: Env,
+    library: Arc<Library>,
+    /// Each catalogue's source.
+    sources: Vec<SourceMeta>,
+    state: State,
+    receipts: Vec<Installed>,
+    installed: FamilySet,
+    scripts: Rc<[(Script, SharedString)]>,
+    loading: bool,
+    fetching: Option<Fetching>,
+    error: Option<SharedString>,
+    /// Counts loads; answers to an earlier one are dropped.
+    visit: u64,
+
+    asked: Asked,
+    shown: Vec<FamilyRef>,
+    selected: FamilySet,
+    selected_bytes: u64,
+    /// Where a range selection starts.
+    anchor: usize,
+    /// Installed fonts not in any list changed: read the folder again.
+    unlisted: bool,
+
+    rows: Vec<Row>,
+    tick: u32,
+    visible: Range<usize>,
+    previews: Option<Previews>,
+    look: Option<Look>,
+    settling: bool,
+
+    pane: Pane,
+    detail: Option<(FamilyRef, Arc<Detail>)>,
+    menu: Option<OpenMenu>,
+    triggers: [TriggerBounds; Menu::ALL.len()],
+    search: Entity<TextField>,
+    address: Option<Entity<TextField>>,
+    scroll: UniformListScrollHandle,
+    focus: FocusHandle,
+    cursor: usize,
+    /// The width the page gives it.
+    width: f32,
+    list: Entity<List>,
+    status: Entity<Status>,
+}
+
+/// Reads the lists and the installed fonts. Installed families no list
+/// names (your own files, removed sources) get lists of their own.
+fn read(env: &Env) -> Loaded {
+    let sources = env.sources();
+    let mut library = sources.open();
+    let state = sources.state(&library);
+    let receipts = env.store.installed();
+    let ids: Vec<String> = library.catalogs().iter().map(|c| c.meta().id).collect();
+    let mut unlisted: BTreeMap<&str, (Builder, &str)> = BTreeMap::new();
+    for receipt in &receipts {
+        if ids.iter().zip(library.catalogs()).any(|(id, c)| *id == receipt.source && c.find(&receipt.family).is_some()) {
+            continue;
+        }
+        let files = receipt.fonts().map(|f| FontFile { path: f.name.clone(), size: f.size, sha256: f.sha256.clone(), ..FontFile::default() }).collect();
+        let detail = Detail { family: receipt.family.clone(), designer: receipt.designer.clone(), license: receipt.license.clone(), files, ..Detail::default() };
+        let (builder, _) = unlisted.entry(&receipt.source).or_insert_with(|| (Builder::default(), &receipt.source_name));
+        if let Err(e) = builder.push(&Entry { detail, categories: Vec::new(), scripts: Vec::new() }) {
+            tracing::warn!("font library: {}: {e}", receipt.family);
+        }
+    }
+    for (id, (builder, name)) in unlisted {
+        let meta = SourceMeta { id: id.into(), name: name.into(), ..SourceMeta::default() };
+        match builder.finish(&meta).and_then(|bytes| Catalog::from_bytes(&bytes)) {
+            Ok(catalog) => library.add(catalog),
+            Err(e) => tracing::warn!("font library: {id}: {e}"),
+        }
+    }
+    Loaded { library, receipts, state }
+}
+
+/// Runs blocking `work` on a thread of its own (the network may take
+/// minutes) and hands its result to `done`.
+fn on_thread<T: Send + 'static>(cx: &mut Context<FontLibrary>, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut FontLibrary, T, &mut Context<FontLibrary>) + 'static) {
+    let (tx, rx) = async_channel::bounded(1);
+    if let Err(e) = std::thread::Builder::new().name("mandara-font-lists".into()).spawn(move || {
+        let _ = tx.try_send(work());
+    }) {
+        tracing::warn!("font library thread: {e}");
+    }
+    cx.spawn(async move |this, cx| {
+        if let Ok(result) = rx.recv().await {
+            let _ = this.update(cx, |this, cx| done(this, result, cx));
+        }
+    })
+    .detach();
+}
+
+impl FontLibrary {
+    pub(super) fn new(env: Env, kept: Kept, cx: &mut Context<Self>) -> Self {
+        let me = cx.entity().downgrade();
+        let search = {
+            let me = me.clone();
+            cx.new(|cx| {
+                let field = Rc::new(move |text: String, _: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |this, cx| this.ask(|asked| asked.text = text, cx));
+                });
+                TextField::new(kept.asked.text.clone(), t("Search fonts and designers"), true, field, cx)
+            })
+        };
+        installs::watch(me.clone(), cx);
+        // The pictures leave every window's atlas with the page.
+        cx.on_release(|this, cx| {
+            for row in std::mem::take(&mut this.rows) {
+                row.release(None, cx);
+            }
+            cx.defer(|_| mandara_services::memory::request_trim());
+        })
+        .detach();
+        let library = Library::new(Vec::new());
+        let mut this = Self {
+            env,
+            sources: Vec::new(),
+            state: State::Fresh,
+            receipts: Vec::new(),
+            installed: FamilySet::for_library(&library),
+            selected: FamilySet::for_library(&library),
+            library: Arc::new(library),
+            scripts: Rc::new([]),
+            loading: false,
+            fetching: None,
+            error: None,
+            visit: 0,
+            asked: Asked::default(),
+            shown: Vec::new(),
+            selected_bytes: 0,
+            anchor: 0,
+            unlisted: false,
+            rows: Vec::new(),
+            tick: 0,
+            visible: 0..0,
+            previews: None,
+            look: None,
+            settling: false,
+            pane: Pane::None,
+            detail: None,
+            menu: None,
+            triggers: Default::default(),
+            search,
+            address: None,
+            scroll: UniformListScrollHandle::new(),
+            focus: cx.focus_handle(),
+            cursor: 0,
+            width: 0.0,
+            list: cx.new(|cx| List::new(me.clone(), cx)),
+            status: cx.new(|cx| Status::new(me, cx)),
+        };
+        this.load(kept, cx);
+        this
+    }
+
+    /// What to come back to.
+    pub(super) fn kept(&self) -> Kept {
+        Kept {
+            asked: self.asked.clone(),
+            selected: self.selected.iter().filter_map(|f| self.key(f)).collect(),
+            open: if let Pane::Family(f) = self.pane { self.key(f) } else { None },
+            top: self.visible.start,
+        }
+    }
+
+    pub(super) fn set_width(&mut self, width: f32) {
+        self.width = width;
+    }
+
+    fn key(&self, family: FamilyRef) -> Option<Key> {
+        Some(Key { source: self.sources.get(family.catalog())?.id.clone(), family: self.library.family(family)?.name.into() })
+    }
+
+    fn find(&self, key: &Key) -> Option<FamilyRef> {
+        self.sources.iter().enumerate().filter(|(_, s)| s.id == key.source).find_map(|(i, _)| self.library.catalogs().get(i)?.find(&key.family).map(|row| FamilyRef::new(i, row)))
+    }
+
+    /// Reads the lists from disk in the background.
+    fn load(&mut self, kept: Kept, cx: &mut Context<Self>) {
+        self.visit += 1;
+        self.loading = true;
+        let (visit, env) = (self.visit, self.env.clone());
+        let read = cx.background_executor().spawn(async move { read(&env) });
+        cx.spawn(async move |this, cx| {
+            let loaded = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.visit == visit {
+                    this.loaded(loaded, kept, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.load(self.kept(), cx);
+    }
+
+    fn loaded(&mut self, loaded: Loaded, kept: Kept, cx: &mut Context<Self>) {
+        self.loading = false;
+        self.unlisted = false;
+        // References and pictures belong to the lists they were made from.
+        self.previews = None;
+        self.release_rows(None, cx);
+        self.sources = loaded.library.catalogs().iter().map(Catalog::meta).collect();
+        self.scripts = loaded.library.scripts().into_iter().map(|(code, name, _)| (code, name.into())).collect();
+        self.library = Arc::new(loaded.library);
+        self.state = loaded.state;
+        self.receipts = loaded.receipts;
+        self.installed = FamilySet::for_library(&self.library);
+        for receipt in &self.receipts {
+            if let Some(family) = self.find(&Key { source: receipt.source.clone(), family: receipt.family.clone() }) {
+                self.installed.set(family, true);
+            }
+        }
+        self.selected = FamilySet::for_library(&self.library);
+        for key in &kept.selected {
+            if let Some(family) = self.find(key) {
+                self.selected.set(family, true);
+            }
+        }
+        self.count_selected();
+        self.asked = kept.asked;
+        self.detail = None;
+        if self.pane != Pane::Sources {
+            self.pane = Pane::None;
+            if let Some(family) = kept.open.and_then(|key| self.find(&key)) {
+                self.open(family, cx);
+            }
+        }
+        self.relist(cx);
+        self.scroll.scroll_to_item(kept.top.min(self.shown.len().saturating_sub(1)), ScrollStrategy::Top);
+        if self.state == State::Missing && self.online(cx) && self.error.is_none() {
+            self.fetch(false, cx);
+        }
+        cx.notify();
+    }
+
+    fn online(&self, cx: &App) -> bool {
+        config(cx).read(cx).get().font_library.online
+    }
+
+    /// The person agreed to go online (or took it back).
+    fn set_online(&mut self, on: bool, cx: &mut Context<Self>) {
+        update_config(cx, move |c| c.font_library.online = on);
+        self.error = None;
+        // Rows drawn without a preview may have one now, and the reverse.
+        self.release_rows(None, cx);
+        if on && self.state == State::Missing {
+            self.fetch(false, cx);
+        } else if !on {
+            self.fetching = None;
+            self.previews = None;
+        }
+        self.list.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    /// Fetches the lists: the one Mandara ships with, or the `newest`.
+    fn fetch(&mut self, newest: bool, cx: &mut Context<Self>) {
+        if self.fetching.is_some() {
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.fetching = Some(Fetching(stop.clone()));
+        self.error = None;
+        let env = self.env.clone();
+        on_thread(
+            cx,
+            move || {
+                let sources = env.sources();
+                let mut problem = sources.fetch_default(&env.net, newest, &stop).err();
+                for address in &env.added {
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if (newest || !sources.added_file(address).exists())
+                        && let Err(e) = sources.fetch_added(&env.net, address, &stop)
+                    {
+                        problem.get_or_insert(format!("{address}: {e}"));
+                    }
+                }
+                (stop, problem)
+            },
+            |this, (stop, problem), cx| {
+                // Stopped by hand: nothing went wrong.
+                let stopped = stop.load(Ordering::Acquire);
+                if !stopped {
+                    this.fetching = None;
+                    this.error = problem.map(Into::into);
+                }
+                this.reload(cx);
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    fn stop_fetching(&mut self, cx: &mut Context<Self>) {
+        self.fetching = None;
+        // Not asked again by itself in this visit.
+        self.error = Some(t("Stopped").into());
+        cx.notify();
+    }
+
+    fn add_typed_source(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.address.as_ref().map(|f| f.read(cx).value.clone()) {
+            self.add_source(&text, cx);
+        }
+    }
+
+    /// Fetches the index at `address` and, when it is one, keeps it.
+    fn add_source(&mut self, address: &str, cx: &mut Context<Self>) {
+        if self.fetching.is_some() {
+            return;
+        }
+        let checked = source::check_address(address).and_then(|address| match () {
+            () if self.env.added.contains(&address) => Err(t("This address is already a source").into()),
+            () if self.env.added.len() >= source::MAX_ADDED => Err(t("There are too many sources; remove one first").into()),
+            () => Ok(address),
+        });
+        let address = match checked {
+            Ok(address) => address,
+            Err(e) => {
+                self.error = Some(e.into());
+                cx.notify();
+                return;
+            }
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        self.fetching = Some(Fetching(stop.clone()));
+        self.error = None;
+        let env = self.env.clone();
+        on_thread(
+            cx,
+            move || {
+                let result = env.sources().fetch_added(&env.net, &address, &stop);
+                (address, stop, result)
+            },
+            |this, (address, stop, result), cx| {
+                if stop.load(Ordering::Acquire) {
+                    this.env.sources().forget(&address);
+                    return;
+                }
+                this.fetching = None;
+                match result {
+                    Ok(_) => {
+                        if let Some(field) = &this.address {
+                            field.update(cx, |field, cx| {
+                                field.set("");
+                                cx.notify();
+                            });
+                        }
+                        this.set_sources(|list| list.push(address), cx);
+                    }
+                    Err(e) => this.error = Some(e.into()),
+                }
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    fn remove_source(&mut self, address: &str, cx: &mut Context<Self>) {
+        self.env.sources().forget(address);
+        self.set_sources(|list| list.retain(|a| a != address), cx);
+    }
+
+    fn set_sources(&mut self, change: impl FnOnce(&mut Vec<String>), cx: &mut Context<Self>) {
+        change(&mut self.env.added);
+        let added = self.env.added.clone();
+        update_config(cx, move |c| c.font_library.sources = added);
+        self.reload(cx);
+        cx.notify();
+    }
+
+    /// Follows sources added or removed elsewhere (the terminal).
+    fn follow_sources(&mut self, cx: &mut Context<Self>) {
+        let added = &config(cx).read(cx).get().font_library.sources;
+        if *added != self.env.added {
+            self.env.added = added.clone();
+            self.reload(cx);
+        }
+    }
+
+    // ---- the list -----------------------------------------------------
+
+    fn ask(&mut self, change: impl FnOnce(&mut Asked), cx: &mut Context<Self>) {
+        let before = self.asked.clone();
+        change(&mut self.asked);
+        if self.asked != before {
+            self.relist(cx);
+            self.cursor = 0;
+            self.anchor = 0;
+            self.scroll.scroll_to_item(0, ScrollStrategy::Top);
+            cx.notify();
+        }
+    }
+
+    /// Finds the matching families again, into the same buffer.
+    fn relist(&mut self, cx: &mut Context<Self>) {
+        let asked = &self.asked;
+        let filter = Filter { text: &asked.text, category: asked.category, script: asked.script, variable: asked.variable, only: asked.installed.then_some(&self.installed) };
+        self.library.select(&filter, asked.sort, &mut self.shown);
+        self.cursor = self.cursor.min(self.shown.len().saturating_sub(1));
+        // The rows at these places are other ones now.
+        self.visible = 0..0;
+        self.list.update(cx, |_, cx| cx.notify());
+    }
+
+    fn select(&mut self, at: usize, through: bool, cx: &mut Context<Self>) {
+        let Some(&family) = self.shown.get(at) else { return };
+        let on = !self.selected.contains(family);
+        if through {
+            for i in self.anchor.min(at)..=self.anchor.max(at) {
+                if let Some(&family) = self.shown.get(i) {
+                    self.selected.set(family, true);
+                }
+            }
+        } else {
+            self.selected.set(family, on);
+        }
+        self.anchor = at;
+        self.selection_changed(cx);
+    }
+
+    fn select_shown(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on {
+            for family in &self.shown {
+                self.selected.set(*family, true);
+            }
+        } else {
+            self.selected.clear();
+        }
+        self.selection_changed(cx);
+    }
+
+    fn selection_changed(&mut self, cx: &mut Context<Self>) {
+        self.count_selected();
+        self.list.update(cx, |_, cx| cx.notify());
+        self.status.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    fn count_selected(&mut self) {
+        self.selected_bytes = self.selected.iter().filter(|f| !self.installed.contains(*f)).filter_map(|f| self.library.family(f)).map(|f| u64::from(f.size)).sum();
+    }
+
+    /// Installs or removes `families` (those it applies to).
+    fn start(&mut self, families: &[FamilyRef], work: &Work, cx: &mut Context<Self>) {
+        let removing = *work == Work::Remove;
+        let jobs: Vec<_> = families
+            .iter()
+            .filter(|f| self.installed.contains(**f) == removing)
+            .filter_map(|f| Some((self.key(*f)?, work.clone(), if removing { 0 } else { u64::from(self.library.family(*f)?.size) })))
+            .collect();
+        installs::add(&self.env, jobs, cx);
+        self.selected.clear();
+        self.selection_changed(cx);
+    }
+
+    /// Asks for font files and archives, and installs what they hold.
+    fn pick_files(&mut self, cx: &mut Context<Self>) {
+        on_thread(
+            cx,
+            || {
+                let globs = ["*.ttf", "*.otf", "*.ttc", "*.otc", "*.zip", "*.TTF", "*.OTF", "*.TTC", "*.ZIP"];
+                mandara_services::file_chooser::open_files(t("Install fonts from files"), t("Fonts and zip archives"), &["font/ttf", "font/otf", "font/collection", "application/zip"], &globs, None)
+            },
+            |this, picked, cx| {
+                match picked {
+                    Ok(files) if files.is_empty() => {}
+                    Ok(files) => {
+                        let first = files[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let family = if files.len() == 1 { first } else { format!("{first} (+{})", files.len() - 1) };
+                        installs::add(&this.env, [(Key { source: store::FROM_FILES.into(), family }, Work::Import(files), 0)], cx);
+                        this.status.update(cx, |_, cx| cx.notify());
+                    }
+                    Err(e) => this.error = Some(e.into()),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// News from the installs.
+    fn on_install(&mut self, event: &Event, cx: &mut Context<Self>) {
+        let on_screen = |this: &Self, key: &Key| {
+            let family = this.find(key);
+            this.pane == family.map_or(Pane::None, Pane::Family) && family.is_some() || this.visible.clone().any(|i| this.shown.get(i).copied() == family)
+        };
+        let redraw = match event {
+            Event::Progress => installs::running(cx).iter().any(|(key, _)| on_screen(self, key)),
+            Event::Started(key) => on_screen(self, key),
+            Event::Finished(key, outcome) => {
+                let family = self.find(key);
+                match (&**outcome, family) {
+                    (Outcome::Installed(receipt), Some(family)) => {
+                        self.receipts.retain(|r| r.source != receipt.source || r.family != receipt.family);
+                        self.receipts.push(receipt.clone());
+                        self.installed.set(family, true);
+                        // Its own file can draw it now.
+                        if self.try_preview_again(family, true) {
+                            self.settle(cx);
+                        }
+                    }
+                    (Outcome::Removed(_), Some(family)) => {
+                        self.receipts.retain(|r| r.source != key.source || r.family != key.family);
+                        self.installed.set(family, false);
+                        // A family only the folder knew goes from the list.
+                        self.unlisted |= self.sources.get(family.catalog()).is_some_and(|s| s.fetched_at == 0);
+                    }
+                    (Outcome::Installed(_) | Outcome::Removed(_) | Outcome::Imported(_), _) => self.unlisted = true,
+                    _ => {}
+                }
+                if self.asked.installed {
+                    self.relist(cx);
+                }
+                family.is_some() && (self.asked.installed || on_screen(self, key))
+            }
+            Event::Idle { .. } => {
+                if self.unlisted {
+                    self.reload(cx);
+                }
+                true
+            }
+        };
+        self.status.update(cx, |_, cx| cx.notify());
+        if redraw {
+            self.list.update(cx, |_, cx| cx.notify());
+            if matches!(self.pane, Pane::Family(_)) {
+                cx.notify();
+            }
+        }
+    }
+
+    /// Shows a family's details; they are read from disk now.
+    fn open(&mut self, family: FamilyRef, cx: &mut Context<Self>) {
+        self.pane = Pane::Family(family);
+        self.detail = None;
+        self.settle(cx);
+        let (library, visit) = (self.library.clone(), self.visit);
+        let read = cx.background_executor().spawn(async move { library.detail(family) });
+        cx.spawn(async move |this, cx| {
+            let detail = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.visit != visit || this.pane != Pane::Family(family) {
+                    return;
+                }
+                match detail {
+                    Ok(detail) => this.detail = Some((family, Arc::new(detail))),
+                    Err(e) => this.error = Some(e.to_string().into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        self.list.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    fn show_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        self.pane = pane;
+        self.detail = None;
+        self.list.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    // ---- rows and their pictures --------------------------------------
+
+    fn release_rows(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
+        for row in std::mem::take(&mut self.rows) {
+            row.release(window.as_deref_mut(), cx);
+        }
+        self.visible = 0..0;
+    }
+
+    /// Makes sure the rows for the families in `range` exist; the ones not
+    /// drawn for longest go when there are too many.
+    fn prepare(&mut self, range: Range<usize>, look: Look, window: &mut Window, cx: &mut Context<Self>) {
+        if self.look != Some(look) {
+            self.look = Some(look);
+            self.release_rows(Some(window), cx);
+        }
+        self.tick = self.tick.wrapping_add(1);
+        // The family in the pane keeps its row, listed or not.
+        let open = if let Pane::Family(family) = self.pane { Some(family) } else { None };
+        for family in range.clone().filter_map(|at| self.shown.get(at).copied()).chain(open).collect::<smallvec::SmallVec<[_; MAX_ROWS]>>() {
+            if let Some(row) = self.rows.iter_mut().find(|r| r.family == family) {
+                row.used = self.tick;
+                continue;
+            }
+            if self.rows.len() >= MAX_ROWS.max(range.len())
+                && let Some(oldest) = (0..self.rows.len()).max_by_key(|i| self.tick.wrapping_sub(self.rows[*i].used))
+            {
+                self.rows.swap_remove(oldest).release(Some(window), cx);
+            }
+            if let Some(row) = self.make_row(family, cx) {
+                self.rows.push(row);
+            }
+        }
+        // The list measures its first row alone before it draws.
+        let measuring = range.len() == 1 && self.shown.len() > 1;
+        if !measuring && self.visible != range {
+            let before = std::mem::replace(&mut self.visible, range.clone());
+            for at in range.filter(|at| !before.contains(at)) {
+                if let Some(family) = self.shown.get(at).copied() {
+                    self.try_preview_again(family, false);
+                }
+            }
+            self.settle(cx);
+        }
+    }
+
+    fn make_row(&self, family: FamilyRef, cx: &App) -> Option<Row> {
+        let f = self.library.family(family)?;
+        let key = self.key(family)?;
+        let mut about = if f.variable() { t("Variable").to_string() } else { view::count_styles(f.files.into()) };
+        for category in f.categories() {
+            about.push_str(" · ");
+            about.push_str(view::category_label(category));
+        }
+        if !f.designer.is_empty() {
+            about.push_str(" · ");
+            about.push_str(f.designer);
+        }
+        let preview = if self.origin(family, cx).is_some() { Preview::Wanted } else { Preview::None(None) };
+        Some(Row { family, used: self.tick, name: key.family.clone().into(), key, about: about.into(), preview })
+    }
+
+    /// A picture that couldn't be fetched is asked for again when its row
+    /// comes back on screen; `any`, one that never existed is too.
+    fn try_preview_again(&mut self, family: FamilyRef, any: bool) -> bool {
+        let Some(row) = self.rows.iter_mut().find(|r| r.family == family) else { return false };
+        let again = matches!(row.preview, Preview::None(Some(_))) || any && matches!(row.preview, Preview::None(None));
+        if again {
+            row.preview = Preview::Wanted;
+        }
+        again
+    }
+
+    fn row(&self, family: FamilyRef) -> Option<&Row> {
+        self.rows.iter().find(|r| r.family == family)
+    }
+
+    fn receipt(&self, family: FamilyRef) -> Option<&Installed> {
+        let (source, name) = (self.sources.get(family.catalog())?, self.library.family(family)?.name);
+        self.receipts.iter().find(|r| r.source == source.id && r.family == name)
+    }
+
+    /// Where `family`'s preview can be drawn from: the installed file, or
+    /// Google's preview service once you agreed to go online.
+    fn origin(&self, family: FamilyRef, cx: &App) -> Option<Origin> {
+        if self.installed.contains(family)
+            && let Some(receipt) = self.receipt(family)
+            && let Some(file) = receipt.fonts().find(|f| f.name.contains("Regular")).or_else(|| receipt.fonts().next())
+        {
+            return Some(Origin::File(self.env.store.root().join(&receipt.folder).join(&file.name)));
+        }
+        (self.online(cx) && source::has_previews(&self.sources.get(family.catalog())?.id)).then_some(Origin::Google)
+    }
+
+    /// Asks for the previews on screen once the list rests.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.settling, true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PREVIEW_SETTLE).await;
+            let _ = this.update(cx, |this, cx| {
+                this.settling = false;
+                this.ask_previews(cx);
+            });
+        })
+        .detach();
+    }
+
+    fn ask_previews(&mut self, cx: &mut Context<Self>) {
+        let Some(look) = self.look else { return };
+        let mut wants = Vec::new();
+        let open = if let Pane::Family(family) = &self.pane { Some(family) } else { None };
+        for &family in self.visible.clone().filter_map(|i| self.shown.get(i)).chain(open) {
+            if !matches!(self.row(family), Some(Row { preview: Preview::Wanted, .. })) {
+                continue;
+            }
+            let (Some(f), Some(text), Some(origin)) = (self.library.family(family), self.library.sample(family, self.asked.script), self.origin(family, cx)) else { continue };
+            wants.push(Want { id: family.bits().into(), family: f.name.into(), text: text.into(), weight: f.weight, italic: f.italic(), origin });
+        }
+        if wants.is_empty() && self.previews.is_none() {
+            return;
+        }
+        if self.previews.is_none() {
+            self.start_previews(cx);
+        }
+        // An empty list lets go of one scrolled away.
+        if let Some(previews) = &self.previews {
+            previews.want(wants, look);
+        }
+    }
+
+    fn start_previews(&mut self, cx: &mut Context<Self>) {
+        let (previews, pictures) = match Previews::start(self.env.net.clone(), self.env.catalogs.clone()) {
+            Ok(started) => started,
+            Err(e) => {
+                tracing::warn!("font previews: {e}");
+                return;
+            }
+        };
+        self.previews = Some(previews);
+        let visit = self.visit;
+        cx.spawn(async move |this, cx| {
+            while let Ok(first) = pictures.recv().await {
+                cx.background_executor().timer(PREVIEW_BATCH).await;
+                let alive = this.update(cx, |this, cx| {
+                    if this.visit != visit {
+                        return false;
+                    }
+                    this.drawn(first);
+                    while let Ok(next) = pictures.try_recv() {
+                        this.drawn(next);
+                    }
+                    this.list.update(cx, |_, cx| cx.notify());
+                    if matches!(this.pane, Pane::Family(_)) {
+                        cx.notify();
+                    }
+                    true
+                });
+                if !alive.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn drawn(&mut self, (id, look, drawn): (u64, Look, Drawn)) {
+        let Some(row) = u32::try_from(id).ok().map(FamilyRef::from_bits).and_then(|family| self.rows.iter_mut().find(|r| r.family == family)) else { return };
+        if self.look != Some(look) || !matches!(row.preview, Preview::Wanted) {
+            return;
+        }
+        row.preview = match drawn {
+            Drawn::Ready(picture) => {
+                let scale = look.height as f32 / view::PREVIEW_H_PX;
+                let (w, h) = (picture.width as f32 / scale, picture.height as f32 / scale);
+                match image::RgbaImage::from_raw(picture.width, picture.height, picture.pixels) {
+                    Some(pixels) => Preview::Ready(Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(pixels)])), w, h),
+                    None => Preview::None(None),
+                }
+            }
+            Drawn::Unavailable => Preview::None(None),
+            Drawn::Failed(why) => Preview::None(Some(why.into())),
+        };
+    }
+}
+
+impl Row {
+    fn release(self, window: Option<&mut Window>, cx: &mut App) {
+        if let Preview::Ready(image, ..) = self.preview {
+            cx.drop_image(image, window);
+        }
+    }
+}
+
+/// Stops the installs (the plugin went off).
+pub(super) fn stop(cx: &mut App) {
+    installs::stop(cx);
+}
+
+/// A view's way back to the page it belongs to.
+type Page = WeakEntity<FontLibrary>;
+
+#[cfg(test)]
+mod tests;
