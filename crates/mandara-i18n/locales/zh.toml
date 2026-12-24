@@ -12146,6 +12146,7 @@
 "Fonts and zip archives" = "字体和 zip 压缩包"
 "Fonts in use" = "使用中的字体"
 "Handwriting" = "手写体"
+"Headlines" = "标题"
 "Install font families from the library, or fonts and zip archives from your own files, for you only; every download is checked" = "从字体库安装字体家族，或从自己的文件安装字体和 zip 压缩包，仅供你使用；每次下载都会校验"
 "Install fonts from files" = "从文件安装字体"
 "Install {count}" = "安装 {count} 个"

@@ -12150,6 +12150,7 @@
 "Fonts and zip archives" = "Yazı tipleri ve zip arşivleri"
 "Fonts in use" = "Kullanılan yazı tipleri"
 "Handwriting" = "El yazısı"
+"Headlines" = "Başlık"
 "Install font families from the library, or fonts and zip archives from your own files, for you only; every download is checked" = "Kitaplıktan yazı tipi aileleri ya da kendi dosyalarınızdan yazı tipleri ve zip arşivleri yükler, yalnızca sizin için; her indirme denetlenir"
 "Install fonts from files" = "Dosyalardan yazı tipi yükle"
 "Install {count}" = "{count} yükle"

@@ -33,6 +33,10 @@ const PREVIEW_PX: f32 = 23.0;
 const PREVIEW_MAX_W_PX: f32 = DIM_420_PX;
 /// From this width the pane sits beside the list.
 const SPLIT_FROM_PX: f32 = 780.0;
+/// About what fits one line of the details pane.
+const FACT_LINE_CHARS: usize = 40;
+/// The row the pointer rests on.
+const ROW_GROUP: &str = "font-row";
 const PANE_W_PX: f32 = DIM_320_PX;
 /// The room Page Up / Down moves by before the list was laid out.
 const PAGE_ROWS: usize = 6;
@@ -53,7 +57,7 @@ pub(super) fn category_label(category: Category) -> &'static str {
     match category {
         Category::Sans => t("Sans serif"),
         Category::Serif => t("Serif"),
-        Category::Display => t("Display"),
+        Category::Display => t("Headlines"),
         Category::Handwriting => t("Handwriting"),
         Category::Monospace => t("Monospace"),
     }
@@ -297,8 +301,17 @@ fn icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, label: impl 
     keyboard::key_target(el, p)
 }
 
+/// A size inside a sentence: "3.8 MB" stays in that order in Arabic too.
+fn size_text(bytes: u64) -> String {
+    mandara_ui::bidi::ltr_isolate(&format_bytes(bytes))
+}
+
 /// One fact of the details pane.
 fn fact(name: &'static str, value: impl Into<SharedString>, p: &MandaraPalette) -> AnyElement {
+    let value: SharedString = value.into();
+    // Latin that wraps (a copyright line, many designers) starts each line
+    // on its own side, in an Arabic page too.
+    let latin = !mandara_ui::bidi::has_rtl(&value) && value.chars().nth(FACT_LINE_CHARS).is_some();
     div()
         .w_full()
         .px(px(GROUP_ROW_PAD_X_PX))
@@ -308,7 +321,7 @@ fn fact(name: &'static str, value: impl Into<SharedString>, p: &MandaraPalette) 
         .cross_start()
         .gap(px(SPACE_3_PX))
         .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(name))
-        .child(div().w_full().text_size(px(TEXT_13_PX)).line_height(px(LEADING_19_PX)).child(mandara_ui::bidi::paragraph(value.into())))
+        .child(div().w_full().text_size(px(TEXT_13_PX)).line_height(px(LEADING_19_PX)).when(latin, |el| el.text_left()).child(mandara_ui::bidi::paragraph(value)))
         .into_any_element()
 }
 
@@ -667,6 +680,8 @@ impl FontLibrary {
                 .id(("font-row", at))
                 .w_full()
                 .h(px(ROW_H_PX))
+                .relative()
+                .group(ROW_GROUP)
                 .row()
                 .items_center()
                 .pad_end(px(SPACE_16_PX))
@@ -674,9 +689,16 @@ impl FontLibrary {
                 .border_b_1()
                 .border_color(grouped::hairline(p))
                 .cursor_pointer()
-                .when(open, |el| el.bg(p.primary.with_alpha(ALPHA_10).hsla()))
-                .when(!open && focused && at == self.cursor, |el| el.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))
-                .when(!open, |el| el.hover(move |s| s.bg(hover.hsla())))
+                // Inset, so it keeps clear of the list's round corners.
+                .child(
+                    div()
+                        .absolute()
+                        .inset(px(SPACE_4_PX))
+                        .rounded(px(RADIUS_12_PX))
+                        .when(open, |el| el.bg(p.primary.with_alpha(ALPHA_10).hsla()))
+                        .when(!open && focused && at == self.cursor, |el| el.bg(p.on_surface.with_alpha(ALPHA_6).hsla()))
+                        .when(!open, |el| el.group_hover(ROW_GROUP, move |s| s.bg(hover.hsla()))),
+                )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.cursor = at;
                     this.open(family, cx);
@@ -761,7 +783,7 @@ impl FontLibrary {
         if summary.failed > 0 {
             let mut why = Vec::new();
             for (key, reason) in installs::failed(cx).iter().take(FAILURES_SHOWN) {
-                why.push(format!("{}: {reason}", key.family));
+                why.push(tf("{name}: {reason}", &[("name", &key.family), ("reason", reason)]));
             }
             let retry = pill("fonts-retry", Some("refresh"), t("Retry"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 installs::retry(None, cx);
@@ -778,7 +800,7 @@ impl FontLibrary {
             let counts: [(&str, &dyn std::fmt::Display); 2] = [("done", &summary.finished), ("count", &summary.jobs)];
             // Only downloads have a size.
             let text = if summary.bytes > 0 { tf("Installing: {done} of {count} done", &counts) } else { tf("Working: {done} of {count} done", &counts) };
-            let size = (summary.bytes > 0).then(|| tf("{done} of {total}", &[("done", &format_bytes(summary.bytes_done.min(summary.bytes))), ("total", &format_bytes(summary.bytes))]).into());
+            let size = (summary.bytes > 0).then(|| tf("{done} of {total}", &[("done", &size_text(summary.bytes_done.min(summary.bytes))), ("total", &size_text(summary.bytes))]).into());
             let cancel = pill("fonts-cancel", None, t("Cancel all"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 installs::cancel(None, cx);
                 this.selection_changed(cx);
@@ -809,7 +831,7 @@ impl FontLibrary {
                 );
             }
             actions.push(pill("fonts-clear", None, t("Clear"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.select_shown(false, cx))).into_any_element());
-            let size = (new > 0).then(|| tf("{size} to download", &[("size", &format_bytes(self.selected_bytes))]).into());
+            let size = (new > 0).then(|| tf("{size} to download", &[("size", &size_text(self.selected_bytes))]).into());
             rows.push(status_row(tf("{count} selected", &[("count", &self.selected.len())]), size, None, actions, p));
         }
         rows
@@ -908,7 +930,7 @@ impl FontLibrary {
                 rows.push(fact(t("Scripts"), scripts.join(SEPARATOR), p));
             }
         }
-        rows.push(fact(t("Size"), format_bytes(detail.size()), p));
+        rows.push(fact(t("Size"), size_text(detail.size()), p));
         let mut from = meta.name.clone();
         if from.is_empty() {
             from.clone_from(&meta.id);

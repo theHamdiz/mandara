@@ -49,10 +49,10 @@ pub fn reload(settings: Settings, done: impl FnOnce(bool, &mut App) + 'static, c
 /// The settings that name a family, with what each is for.
 fn roles(t: &TypographyConfig) -> [(&str, &'static str); 10] {
     [
-        (&t.ui_font, tk("Interface")),
-        (&t.display_font, tk("Display")),
-        (&t.arabic_font, tk("Arabic")),
-        (&t.mono_font, tk("Monospace")),
+        (&t.ui_font, tk("Interface font")),
+        (&t.display_font, tk("Display font")),
+        (&t.arabic_font, tk("Arabic font")),
+        (&t.mono_font, tk("Monospace font")),
         (&t.bar_font, tk("Bar")),
         (&t.panels_font, tk("Panels")),
         (&t.studio_font, tk("Studio")),
@@ -76,8 +76,8 @@ mod tests {
         let mut config = ShellConfig::default();
         config.typography.ui_font = "Cairo".into();
         config.typography.lock_font = " cairo ".into();
-        assert_eq!(uses(&config, &["CAIRO".into()]), ["Interface", "Lock screen"]);
-        assert!(uses(&config, &["Amiri".into(), String::new()]).iter().all(|role| !["Interface", "Lock screen"].contains(role)));
+        assert_eq!(uses(&config, &["CAIRO".into()]), ["Interface font", "Lock screen"]);
+        assert!(uses(&config, &["Amiri".into(), String::new()]).iter().all(|role| !["Interface font", "Lock screen"].contains(role)));
         // Unset roles follow another font; an empty name isn't a use.
         assert!(uses(&ShellConfig::default(), &["Amiri".into()]).is_empty());
     }

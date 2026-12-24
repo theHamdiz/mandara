@@ -12152,6 +12152,7 @@
 "Fonts and zip archives" = "フォントと zip アーカイブ"
 "Fonts in use" = "使用中のフォント"
 "Handwriting" = "手書き"
+"Headlines" = "見出し"
 "Install font families from the library, or fonts and zip archives from your own files, for you only; every download is checked" = "ライブラリのフォントファミリー、または自分のファイルのフォントや zip を、あなた専用にインストールします。ダウンロードはすべて検証されます"
 "Install fonts from files" = "ファイルからフォントをインストール"
 "Install {count}" = "{count} 件をインストール"

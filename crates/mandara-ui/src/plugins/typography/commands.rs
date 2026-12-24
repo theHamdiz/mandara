@@ -377,7 +377,7 @@ mod tests {
         cfg.typography.ui_font = "Cairo".into();
         let removed = mandara_services::font_library::store::Removed { names: vec!["Cairo".into()], kept: Vec::new() };
         let out = outcome(vec![(key("Cairo"), Outcome::Removed(removed)), (key("B"), Outcome::Failed("no".into()))], &cfg).unwrap();
-        assert_eq!(out["removed"][0]["was_used_for"][0], "Interface");
+        assert_eq!(out["removed"][0]["was_used_for"][0], "Interface font");
         assert_eq!(out["failed"][0]["error"], "no");
         assert_eq!(outcome(vec![(key("B"), Outcome::Failed("no".into()))], &cfg).unwrap_err(), "B: no");
     }
