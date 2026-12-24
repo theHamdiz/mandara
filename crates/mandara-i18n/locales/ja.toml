@@ -8499,7 +8499,7 @@
 
 "Compositor (default: detected)" = "コンポジター（既定：自動検出）"
 
-"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc または cosmic, driftwm を選択します（既定：自動検出）。未インストールのコンポジターは確認後にインストールできます。KWin には既存の Plasma 環境が必要です。"
+"Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay or pinnacle (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation." = "mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc または cosmic, driftwm, jay, pinnacle を選択します（既定：自動検出）。未インストールのコンポジターは確認後にインストールできます。KWin には既存の Plasma 環境が必要です。"
 
 "Install libxkbcommon before checking or changing compositor shortcuts." = "コンポジターのショートカットを確認・変更する前に libxkbcommon をインストールしてください。"
 
@@ -12127,3 +12127,22 @@
 "What a right-click opens when Bars → Right-click is Shortcuts menu. Turn rows off, reorder them, add a saved profile, or add a program." = "バー → 右クリックがショートカットメニューのときに右クリックで開く内容。行のオフ、並べ替え、保存プロファイルやプログラムの追加ができます。"
 "{name} needs converting before it can play. {fix}" = "{name} は再生前に変換が必要です。{fix}"
 "Use the shortcuts menu on right-click" = "右クリックでショートカットメニューを使う"
+"Jay doesn't let Mandara see workspaces, windows, the clipboard, the lock screen or displays yet. Run `mandara setup --compositor jay` for the lines to add." = "Jay はまだ Mandara にワークスペース、ウィンドウ、クリップボード、ロック画面、ディスプレイを見せていません。追加する行は `mandara setup --compositor jay` で確認できます。"
+"Jay keeps its settings in ~/.config/jay/config.toml. Mandara follows its workspaces and windows over Wayland protocols, and writes nothing there. Run “mandara setup --compositor jay” for the lines that start Mandara and let it see them." = "Jay の設定は ~/.config/jay/config.toml にあります。Mandara は Wayland プロトコルでワークスペースとウィンドウを追い、そこには何も書き込みません。Mandara を起動し、それらを見られるようにする行は “mandara setup --compositor jay” で確認できます。"
+"Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara at the end of the file:" = "Jay は、ルールがある場合だけプログラムにワークスペース、ウィンドウ、クリップボード、ロック画面、ディスプレイを見せます。Mandara 用に次のルールをファイルの末尾に追加してください:"
+"Jay runs your compiled config.so instead of config.toml, and Mandara doesn't run it to check it." = "Jay は config.toml ではなくコンパイル済みの config.so を実行します。Mandara は確認のためにそれを実行しません。"
+"Jay settings stay in ~/.config/jay/config.toml" = "Jay の設定は ~/.config/jay/config.toml に残ります"
+"Jay settings stay in ~/.config/jay/config.toml. Mandara checks a private copy in a hidden Jay, without the programs it starts, and writes nothing there." = "Jay の設定は ~/.config/jay/config.toml に残ります。Mandara は非公開のコピーを、そこから起動するプログラムを除いて、隠れた Jay で確認し、そこには何も書き込みません。"
+"Jay turns displays off itself: set `idle` in ~/.config/jay/config.toml" = "Jay は自分でディスプレイをオフにします: ~/.config/jay/config.toml の `idle` を設定してください"
+"Jay's rule for Mandara leaves out: {capabilities}" = "Mandara 用の Jay のルールに足りないもの: {capabilities}"
+"Mandara can't ask Jay to reload its settings. Edit this binding in ~/.config/jay/config.toml." = "Mandara は Jay に設定の再読み込みを頼めません。このショートカットは ~/.config/jay/config.toml で編集してください。"
+"Pinnacle has no window animations" = "Pinnacle にはウィンドウアニメーションがありません"
+"Pinnacle settings stay in your own config program in ~/.config/pinnacle" = "Pinnacle の設定は ~/.config/pinnacle にある自分の設定プログラムに残ります"
+"Pinnacle's settings are your own Rust or Lua program in ~/.config/pinnacle. Mandara shows and switches its tags over its socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor pinnacle” for the line that starts Mandara." = "Pinnacle の設定は ~/.config/pinnacle にある自分の Rust または Lua プログラムです。Mandara はソケット経由でタグを表示して切り替え、ショートカットを一覧にし、そこには何も書き込みません。Mandara を起動する行は “mandara setup --compositor pinnacle” で確認できます。"
+"Pinnacle's settings are your own program in ~/.config/pinnacle. Mandara reads which program pinnacle.toml starts, never runs it, and writes nothing there." = "Pinnacle の設定は ~/.config/pinnacle にある自分のプログラムです。Mandara は pinnacle.toml がどのプログラムを起動するかを読むだけで、実行することも書き込むこともありません。"
+"This config starts programs in a way Mandara can't leave out, so it wasn't checked." = "この設定は Mandara が除外できない方法でプログラムを起動するため、確認していません。"
+"To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.config/jay/config.toml:" = "Jay と一緒に Mandara を起動するには、~/.config/jay/config.toml の on-graphics-initialized リストに次を追加してください:"
+"To start Mandara with Pinnacle, add the line for your config's language at the end of its setup function, after the tags:" = "Pinnacle と一緒に Mandara を起動するには、設定の言語に合った行をセットアップ関数の末尾、タグの後に追加してください:"
+"You have no Jay config yet, and a new one replaces all of Jay's defaults. Run `jay config init` first, then this command again." = "Jay の設定がまだありません。新しいファイルは Jay の既定値をすべて置き換えます。先に `jay config init` を実行し、その後このコマンドをもう一度実行してください。"
+"`run` must list your config program and its arguments, like [\"cargo\", \"run\"]." = "`run` には [\"cargo\", \"run\"] のように、設定プログラムとその引数を並べる必要があります。"
+"Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as `mandara msg launcher toggle`." = "Mandara は {target_name} にショートカットを追加できません。コンポジター自身の設定で追加し、`mandara msg launcher toggle` のような Mandara のコマンドを実行させてください。"

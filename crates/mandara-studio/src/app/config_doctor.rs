@@ -153,6 +153,8 @@ fn availability_note(report: &Report) -> Option<&'static str> {
         Target::Labwc => Some(t(mandara_config::doctor::LABWC_NOTE)),
         Target::Cosmic => Some(t(mandara_config::doctor::COSMIC_NOTE)),
         Target::Drift => Some(t(mandara_config::doctor::DRIFT_NOTE)),
+        Target::Jay => Some(t(mandara_config::doctor::JAY_NOTE)),
+        Target::Pinnacle => Some(t(mandara_config::doctor::PINNACLE_NOTE)),
         _ => None,
     }
 }

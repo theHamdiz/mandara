@@ -352,7 +352,9 @@ fn root_of(target: Target, case: &str) -> String {
         | Target::Aqueous
         | Target::Labwc
         | Target::Cosmic
-        | Target::Drift => "conf",
+        | Target::Drift
+        | Target::Jay
+        | Target::Pinnacle => "conf",
     };
     format!(
         "{}/{case}.{ext}",
@@ -372,7 +374,9 @@ fn table(target: Target) -> &'static [(&'static str, &'static [Expect])] {
         | Target::Aqueous
         | Target::Labwc
         | Target::Cosmic
-        | Target::Drift => &[],
+        | Target::Drift
+        | Target::Jay
+        | Target::Pinnacle => &[],
     }
 }
 

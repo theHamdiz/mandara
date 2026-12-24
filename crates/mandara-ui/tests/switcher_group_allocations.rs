@@ -33,7 +33,7 @@ fn session(tags: bool) -> (Vec<Toplevel>, Vec<ClientInfo>, HashMap<String, Navig
         .collect();
     let model = |active: u32| {
         if tags {
-            NavigationModel::BitmaskTags { tags: (1..=SPACES).map(|id| TagStatus { id, active: id == active, occupied: true, urgent: false, client_count: 1, layout: "S".into() }).collect(), active_layout: "S".into(), keymode: "default".into() }
+            NavigationModel::BitmaskTags { tags: (1..=SPACES).map(|id| TagStatus { id, name: String::new(), active: id == active, occupied: true, urgent: false, client_count: 1, layout: "S".into() }).collect(), active_layout: "S".into(), keymode: "default".into() }
         } else {
             NavigationModel::Workspaces { workspaces: (1..=SPACES).map(|id| WorkspaceStatus { id, name: id.to_string(), active: id == active, occupied: true, urgent: false, layout: String::new() }).collect() }
         }

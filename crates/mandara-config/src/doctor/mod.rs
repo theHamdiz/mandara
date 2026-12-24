@@ -40,13 +40,17 @@ mod aqueous;
 mod cosmic;
 mod drift;
 mod hyprland;
+mod jay;
 mod kwin;
 mod labwc;
 mod mango;
 mod niri;
+mod pinnacle;
 mod river;
 pub use cosmic::NOTE as COSMIC_NOTE;
 pub use drift::NOTE as DRIFT_NOTE;
+pub use jay::NOTE as JAY_NOTE;
+pub use pinnacle::NOTE as PINNACLE_NOTE;
 pub use labwc::NOTE as LABWC_NOTE;
 mod sway;
 pub(crate) use sway::has_error as sway_has_error;
@@ -463,6 +467,11 @@ pub trait CompositorCheck: Sync {
     fn needs_config(&self) -> bool {
         true
     }
+    /// Whether the config can be read when the compositor's program isn't on
+    /// `PATH` (one built from source and started from its folder).
+    fn reads_without_program(&self, _config: &Path) -> bool {
+        false
+    }
     /// The flag that prints the version.
     fn version_flag(&self) -> &'static str {
         "--version"
@@ -480,6 +489,17 @@ pub trait CompositorCheck: Sync {
     /// Diagnostics in the checker's output (locations as printed; the
     /// doctor resolves and classifies them afterwards).
     fn parse(&self, out: &Output, ctx: &ParseContext) -> Vec<Diagnostic>;
+    /// For a compositor without a checking mode: a private copy of `root`
+    /// it can be started on for a moment, with everything that would run a
+    /// program left out. The problems found instead when that isn't safe.
+    fn stage(&self, _root: &Path) -> Option<Result<Stage, Vec<Diagnostic>>> {
+        None
+    }
+    /// The output to parse, read from the private copy where the compositor
+    /// logs to a file.
+    fn collect(&self, _stage: &Stage, out: Output) -> Output {
+        out
+    }
     /// Whether the checker considers the config broken, beyond what was
     /// parsed (an exit status; MangoWM's isn't reliable).
     fn rejected(&self, out: &Output) -> bool {
@@ -490,6 +510,34 @@ pub trait CompositorCheck: Sync {
     /// The parser was checked against the real program's output.
     fn verified(&self) -> bool {
         true
+    }
+}
+
+/// The private copy of a config a compositor is started on (see
+/// [`CompositorCheck::stage`]), removed when dropped.
+pub struct Stage {
+    dir: PrivateDir,
+    /// The absolute program: the run itself gets an empty `PATH`.
+    program: PathBuf,
+}
+
+impl Stage {
+    /// The folder with the config, for [`CompositorCheck::args`].
+    fn config(&self) -> PathBuf {
+        self.dir.path().join("config")
+    }
+
+    /// Homes of its own, so nothing is read from or written to the person's.
+    fn env(&self) -> Vec<(&'static str, PathBuf)> {
+        let dir = self.dir.path();
+        vec![
+            ("PATH", dir.join("bin")),
+            ("HOME", dir.to_path_buf()),
+            ("XDG_CONFIG_HOME", dir.join("config-home")),
+            ("XDG_DATA_HOME", dir.join("data")),
+            ("XDG_STATE_HOME", dir.join("state")),
+            ("XDG_CACHE_HOME", dir.join("cache")),
+        ]
     }
 }
 
@@ -507,6 +555,8 @@ pub fn checker(target: Target) -> &'static dyn CompositorCheck {
         Target::Labwc => &labwc::Labwc,
         Target::Cosmic => &cosmic::Cosmic,
         Target::Drift => &drift::Drift,
+        Target::Jay => &jay::Jay,
+        Target::Pinnacle => &pinnacle::Pinnacle,
     }
 }
 
@@ -603,6 +653,17 @@ pub(crate) fn check_with_cwd(
         return report;
     }
     report.version = env.version.clone().or_else(|| probe_version(check, env));
+    let stage = match env.argv.is_none().then(|| check.stage(root)).flatten() {
+        None => None,
+        Some(Ok(stage)) => Some(stage),
+        Some(Err(found)) => {
+            report.diagnostics = finish(target, found, &ctx, check);
+            if report.version.is_none() {
+                report.status = CheckerStatus::NotInstalled;
+            }
+            return report;
+        }
+    };
     let argv = match &env.argv {
         Some(argv) => argv
             .iter()
@@ -614,15 +675,39 @@ pub(crate) fn check_with_cwd(
                 }
             })
             .collect(),
-        None => std::iter::once(OsString::from(check.program()))
-            .chain(check.args(root))
-            .collect::<Vec<_>>(),
+        None => match &stage {
+            Some(stage) => std::iter::once(stage.program.clone().into_os_string())
+                .chain(check.args(&stage.config()))
+                .collect(),
+            None => std::iter::once(OsString::from(check.program()))
+                .chain(check.args(root))
+                .collect::<Vec<_>>(),
+        },
     };
+    let mut extra: Vec<(&str, std::ffi::OsString)> =
+        check.env().iter().map(|(key, value)| (*key, OsString::from(value))).collect();
+    extra.extend(stage.iter().flat_map(Stage::env).map(|(key, value)| (key, value.into_os_string())));
     let cwd = cwd
         .filter(|p| p.is_dir())
         .or_else(|| root.parent().filter(|p| p.is_dir()))
         .unwrap_or(Path::new("/"));
-    match run(&argv, cwd, env, check.env()) {
+    let ran = run(&argv, cwd, env, &extra).map(|out| match &stage {
+        Some(stage) => check.collect(stage, out),
+        None => out,
+    });
+    // A compositor that stayed up on the private copy still wrote why.
+    let ran = match (ran, &stage) {
+        (Err(RunError::TimedOut), Some(stage)) => {
+            let out = check.collect(stage, Output { stdout: String::new(), stderr: String::new(), success: false });
+            if check.clean_raw(&out.text()).is_empty() { Err(RunError::TimedOut) } else { Ok(out) }
+        }
+        (ran, _) => ran,
+    };
+    match ran {
+        Err(RunError::NotFound) if check.reads_without_program(root) => {
+            let read = Output { stdout: String::new(), stderr: String::new(), success: true };
+            report.diagnostics = finish(target, check.parse(&read, &ctx), &ctx, check);
+        }
         Err(RunError::NotFound) => report.status = CheckerStatus::NotInstalled,
         Err(RunError::TimedOut) => report.status = CheckerStatus::TimedOut,
         Err(RunError::Other(e)) => report.status = CheckerStatus::Failed(e),
@@ -753,7 +838,7 @@ fn run(
     argv: &[OsString],
     cwd: &Path,
     env: &CheckEnv,
-    extra: &[(&str, &str)],
+    extra: &[(&str, OsString)],
 ) -> Result<Output, RunError> {
     use std::process::{Command, Stdio};
     let (program, args) = argv.split_first().ok_or(RunError::NotFound)?;
@@ -789,7 +874,7 @@ fn run(
         .env("NO_COLOR", "1")
         .env("NO_GRAPHICS", "1")
         .env("TERM", "dumb")
-        .envs(extra.iter().copied());
+        .envs(extra.iter().map(|(key, value)| (key, value)));
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             RunError::NotFound
@@ -844,7 +929,8 @@ fn run(
 /// [`CHECK_TIMEOUT`], `extra` environment): its output, or `None` when it
 /// couldn't be started, set up or finished in time.
 pub(crate) fn run_isolated(argv: &[OsString], extra: &[(&str, &str)]) -> Option<Output> {
-    run(argv, Path::new("/"), &CheckEnv::default(), extra).ok()
+    let extra: Vec<(&str, OsString)> = extra.iter().map(|(key, value)| (*key, OsString::from(value))).collect();
+    run(argv, Path::new("/"), &CheckEnv::default(), &extra).ok()
 }
 
 /// A private `0700` folder, removed again when dropped.
@@ -1054,6 +1140,8 @@ pub fn explain(d: &Diagnostic, target: Target, version: Option<&str>) -> String 
                     | Target::Labwc
                     | Target::Cosmic
                     | Target::Drift
+                    | Target::Jay
+                    | Target::Pinnacle
             ) =>
         {
             d.message.clone()

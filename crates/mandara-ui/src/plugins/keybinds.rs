@@ -133,12 +133,32 @@ fn user_entries(target: Target, cfg: &mandara_config::compositor::CompositorConf
         .collect()
 }
 
+/// A shortcut the running compositor listed, under the heading its own
+/// description fits.
+fn live_entry(bind: mandara_compositor::LiveBind) -> Entry {
+    let words = format!("{} {}", bind.group, bind.description).to_lowercase().replace(' ', "-");
+    let group = if ["process", "spawn", "launch"].iter().any(|word| words.contains(word)) { Group::Apps } else { kb::group_of(&words, &bind.chord) };
+    let text = if bind.description.is_empty() { bind.group } else { bind.description };
+    Entry::new(bind.chord, text.clone(), text, group, String::new(), None)
+}
+
 /// Reads every bind on the background executor; `done` gets the entries.
 fn load(cx: &mut App, done: impl FnOnce(Vec<Entry>, &mut App) + 'static) {
     let cfg = config(cx).read(cx).snapshot();
     let target = compositor(cx).map(CompositorKind::target);
     let compositor_cfg = cfg.compositor.clone();
-    let scan = cx.background_executor().spawn(async move { target.map(|t| user_entries(t, &compositor_cfg)).unwrap_or_default() });
+    let backend = crate::hub::hub(cx).read(cx).compositor.clone();
+    let scan = mandara_services::runtime::unblock(move || {
+        let mut entries = target.map(|t| user_entries(t, &compositor_cfg)).unwrap_or_default();
+        // A config that is a program (Pinnacle) can't be read: the running
+        // compositor lists its shortcuts instead.
+        match backend.map(|b| b.live_binds()) {
+            Some(Ok(binds)) => entries.extend(binds.into_iter().map(live_entry)),
+            Some(Err(err)) => tracing::warn!("shortcuts: {err:#}"),
+            None => {}
+        }
+        entries
+    });
     cx.spawn(async move |cx| {
         let user = scan.await;
         cx.update(|cx| {
@@ -525,6 +545,21 @@ mod tests {
 
     fn entry(group: Group, desc: &str) -> Entry {
         Entry::new("super+x".into(), "x".into(), desc.into(), group, "mandara".into(), None)
+    }
+
+    /// The words are Pinnacle's own default config's.
+    #[test]
+    fn shortcuts_the_compositor_lists_get_a_fitting_heading() {
+        let group = |chord: &str, description: &str, group: &str| {
+            let entry = live_entry(mandara_compositor::LiveBind { chord: chord.into(), description: description.into(), group: group.into() });
+            assert_eq!(entry.description, if description.is_empty() { group } else { description });
+            entry.group
+        };
+        assert_eq!(group("alt+return", "Spawn a terminal", "Process"), Group::Apps);
+        assert_eq!(group("alt+shift+1", "Move the focused window to tag 1", "Tag"), Group::Workspaces);
+        assert_eq!(group("alt+shift+c", "Close the focused window", "Window"), Group::Windows);
+        assert_eq!(group("xf86audiomute", "Toggle mute", "Media"), Group::Media);
+        assert_eq!(group("alt+space", "", "Layout"), Group::Workspaces);
     }
 
     #[test]

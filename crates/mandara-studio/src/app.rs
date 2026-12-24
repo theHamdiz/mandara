@@ -879,6 +879,7 @@ impl StudioView {
                     )
                     .child(
                         div()
+                            .flex_none()
                             .opacity(LOCKED_OPACITY)
                             .child(mandara_ui::plugins::network::switch(on, p)),
                     );
@@ -1561,6 +1562,16 @@ impl StudioView {
         let target: Option<Target> =
             mandara_compositor::detected().map(mandara_compositor::CompositorKind::target);
         let _ = existing_chords;
+        if let Some(target) = target.filter(|t| t.self_configured()) {
+            return div()
+                .text_color(p.on_surface_variant.hsla())
+                .line_height(px(LEADING_19_PX))
+                .child(mandara_ui::bidi::paragraph(tf(
+                    "Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as `mandara msg launcher toggle`.",
+                    &[("target_name", &target.name())],
+                )))
+                .into_any_element();
+        }
         let taken = keybind_conflicts::user_binds(target, &cfg.compositor, cx);
         let binds = &cfg.compositor.keybinds;
         let mut counts: HashMap<String, usize> = HashMap::new();

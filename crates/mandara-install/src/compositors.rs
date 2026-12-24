@@ -157,6 +157,25 @@ pub const SUPPORTED: &[Compositor] = &[
         programs: &["driftwm"],
         packages: &[],
     },
+    // Jay is in the AUR and CachyOS's repositories, not in Arch's own:
+    // supported once installed. Mandara writes nothing into its
+    // configuration.
+    Compositor {
+        id: "jay",
+        aliases: &[],
+        label: "Jay",
+        programs: &["jay"],
+        packages: &[],
+    },
+    // Pinnacle is built from source: supported once installed. Its config is
+    // the user's own program, which Mandara never touches.
+    Compositor {
+        id: "pinnacle",
+        aliases: &[],
+        label: "Pinnacle",
+        programs: &["pinnacle"],
+        packages: &[],
+    },
 ];
 
 impl Compositor {

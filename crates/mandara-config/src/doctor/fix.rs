@@ -288,7 +288,9 @@ pub fn node_range(target: Target, file: &Path, lines: &[&str], idx: usize) -> (u
         | Target::Aqueous
         | Target::Labwc
         | Target::Cosmic
-        | Target::Drift => (idx, idx),
+        | Target::Drift
+        | Target::Jay
+        | Target::Pinnacle => (idx, idx),
     }
 }
 

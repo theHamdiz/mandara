@@ -205,14 +205,20 @@ fn squash(s: &str) -> String {
 pub fn bind_text(target: Target, body: &str) -> BindText {
     let body = body.trim();
     match target {
-        Target::KWin | Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Drift => {
+        Target::KWin
+        | Target::Aqueous
+        | Target::Labwc
+        | Target::Cosmic
+        | Target::Drift
+        | Target::Pinnacle => {
             BindText {
                 action: squash(body),
                 description: None,
             }
         }
         Target::Niri => niri_text(body),
-        Target::Umbriel => {
+        // `"mod+q" = "close"`; Jay writes `alt-q = "quit"`.
+        Target::Umbriel | Target::Jay => {
             let value = body.split_once('=').map(|(_, v)| v.trim()).unwrap_or(body);
             BindText {
                 action: squash(value.trim_matches(|c| c == '"' || c == '\'')),

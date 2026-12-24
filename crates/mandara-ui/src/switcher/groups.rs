@@ -212,7 +212,13 @@ fn entry_active(model: &NavigationModel, position: usize) -> bool {
 
 fn entry_label(model: &NavigationModel, position: usize) -> SharedString {
     match model {
-        NavigationModel::BitmaskTags { tags, .. } => tf("Tag {id}", &[("id", &tags[position].id)]).into(),
+        NavigationModel::BitmaskTags { tags, .. } => {
+            let number = tf("Tag {id}", &[("id", &tags[position].id)]);
+            match tags[position].name.trim() {
+                "" => number.into(),
+                name => format!("{number} · {name}").into(),
+            }
+        }
         NavigationModel::Workspaces { workspaces } => workspace_label(workspaces[position].id, &workspaces[position].name, position),
     }
 }
@@ -319,7 +325,7 @@ mod tests {
     }
 
     fn tags(active: &[u32]) -> NavigationModel {
-        NavigationModel::BitmaskTags { tags: (1..=9).map(|id| TagStatus { id, active: active.contains(&id), occupied: true, urgent: false, client_count: 1, layout: "T".into() }).collect(), active_layout: "T".into(), keymode: "default".into() }
+        NavigationModel::BitmaskTags { tags: (1..=9).map(|id| TagStatus { id, name: String::new(), active: active.contains(&id), occupied: true, urgent: false, client_count: 1, layout: "T".into() }).collect(), active_layout: "T".into(), keymode: "default".into() }
     }
 
     fn geometry(name: &str, x: i32) -> OutputGeometry {

@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Mandara's own description of the two Jay objects it talks to, written
+  from the order and types of their messages on the wire so the opcodes
+  match. Messages Mandara never sends are listed as "unused" to keep the
+  numbering; their real arguments are left out.
+-->
+<protocol name="mandara_jay_tree">
+  <interface name="jay_compositor" version="31">
+    <request name="destroy" type="destructor"/>
+    <request name="unused_1"/>
+    <request name="unused_2"/>
+    <request name="unused_3"/>
+    <request name="unused_4"/>
+    <request name="unused_5"/>
+    <request name="unused_6"/>
+    <request name="unused_7"/>
+    <request name="unused_8"/>
+    <request name="unused_9"/>
+    <request name="unused_10"/>
+    <request name="unused_11"/>
+    <request name="unused_12"/>
+    <request name="unused_13"/>
+    <request name="unused_14"/>
+    <request name="unused_15"/>
+    <request name="unused_16"/>
+    <request name="unused_17"/>
+    <request name="unused_18"/>
+    <request name="unused_19"/>
+    <request name="unused_20"/>
+    <request name="unused_21"/>
+    <request name="unused_22"/>
+    <request name="unused_23"/>
+    <request name="unused_24"/>
+    <request name="unused_25"/>
+    <request name="unused_26"/>
+    <request name="unused_27"/>
+    <request name="create_tree_query" since="18">
+      <arg name="id" type="new_id" interface="jay_tree_query"/>
+    </request>
+    <event name="client_id">
+      <arg name="client" type="array"/>
+    </event>
+    <event name="seat">
+      <arg name="global" type="uint"/>
+      <arg name="name" type="string"/>
+    </event>
+    <event name="capabilities">
+      <arg name="capabilities" type="array"/>
+    </event>
+    <event name="pid" since="27">
+      <arg name="pid" type="array"/>
+    </event>
+  </interface>
+
+  <interface name="jay_tree_query" version="31">
+    <request name="destroy" type="destructor"/>
+    <request name="execute"/>
+    <request name="set_root_display"/>
+    <request name="set_recursive">
+      <arg name="recursive" type="uint"/>
+    </request>
+    <event name="done"/>
+    <event name="not_found"/>
+    <event name="start">
+      <arg name="kind" type="uint"/>
+    </event>
+    <event name="end"/>
+    <event name="position">
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+    <event name="workspace_name">
+      <arg name="name" type="string"/>
+    </event>
+    <event name="output_name">
+      <arg name="name" type="string"/>
+    </event>
+    <event name="toplevel_id">
+      <arg name="identifier" type="string"/>
+    </event>
+    <event name="client_id">
+      <arg name="client" type="array"/>
+    </event>
+    <event name="title">
+      <arg name="title" type="string"/>
+    </event>
+    <event name="app_id">
+      <arg name="app_id" type="string"/>
+    </event>
+    <event name="floating"/>
+    <event name="visible"/>
+    <event name="urgent"/>
+    <event name="focused">
+      <arg name="seat" type="uint"/>
+    </event>
+    <event name="fullscreen"/>
+    <event name="tag">
+      <arg name="tag" type="string"/>
+    </event>
+    <event name="x_class">
+      <arg name="class" type="string"/>
+    </event>
+    <event name="x_instance">
+      <arg name="instance" type="string"/>
+    </event>
+    <event name="x_role">
+      <arg name="role" type="string"/>
+    </event>
+    <event name="workspace">
+      <arg name="name" type="string"/>
+    </event>
+    <event name="placeholder_for">
+      <arg name="identifier" type="string"/>
+    </event>
+    <event name="content_type" since="20">
+      <arg name="kind" type="string"/>
+    </event>
+    <event name="workspace_type" since="31">
+      <arg name="kind" type="string"/>
+    </event>
+  </interface>
+</protocol>

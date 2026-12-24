@@ -300,6 +300,8 @@ DesktopNames=niri
             ("umbriel", "Exec=umbriel-session"),
             ("sway", "Exec=sway --unsupported-gpu"),
             ("labwc", "Exec=labwc"),
+            ("jay", "Exec=jay run\nDesktopNames=jay"),
+            ("pinnacle", "Exec=pinnacle-session\nDesktopNames=pinnacle"),
             ("custom", "Exec=env WLR_RENDERER=vulkan /opt/wm/start %U"),
         ];
         for (id, exec) in wayland {
@@ -307,6 +309,7 @@ DesktopNames=niri
             let cmd = s.command();
             assert_eq!(cmd[1..4], ["greeter", "handoff", "--"], "{id}: {cmd:?}");
             assert_eq!(cmd[4..], s.exec[..], "{id}: the session runs unchanged after the handoff");
+            assert_eq!(s.env()[1], format!("XDG_SESSION_DESKTOP={id}"));
         }
         let x = parse_desktop("i3", "[Desktop Entry]\nName=i3\nExec=i3\n", SessionKind::X11, "en", &|_| true).unwrap();
         assert_eq!(x.command()[1..], ["greeter", "handoff", "--", "startx", "/usr/bin/env", "i3"]);

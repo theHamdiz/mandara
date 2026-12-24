@@ -1495,7 +1495,7 @@ Choose another…
 Choose at most 32 source folders, using absolute paths.
 Choose displays
 Choose it again to make it your wallpaper.
-Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic or driftwm (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
+Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay or pinnacle (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
 Choose matching login and lock designs in Studio.
 Choose one ayah to copy as an image
 Choose shared, sockets, devices or filesystems.
@@ -3973,6 +3973,14 @@ Jannah
 Jannah quote
 Jannah verse
 Japanese proverb
+Jay doesn't let Mandara see workspaces, windows, the clipboard, the lock screen or displays yet. Run `mandara setup --compositor jay` for the lines to add.
+Jay keeps its settings in ~/.config/jay/config.toml. Mandara follows its workspaces and windows over Wayland protocols, and writes nothing there. Run “mandara setup --compositor jay” for the lines that start Mandara and let it see them.
+Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara at the end of the file:
+Jay runs your compiled config.so instead of config.toml, and Mandara doesn't run it to check it.
+Jay settings stay in ~/.config/jay/config.toml
+Jay settings stay in ~/.config/jay/config.toml. Mandara checks a private copy in a hidden Jay, without the programs it starts, and writes nothing there.
+Jay turns displays off itself: set `idle` in ~/.config/jay/config.toml
+Jay's rule for Mandara leaves out: {capabilities}
 Jazz
 Job {id} has no file left to move to the Trash
 Johann Wolfgang von Goethe
@@ -4593,6 +4601,8 @@ Mandara asks for Wi-Fi, VPN and mobile passwords NetworkManager needs (restart t
 Mandara asks for your administrator password, backs up greetd's PAM file and changes only its own marked lines.
 Mandara asks for your keyring password when an app needs a saved secret (gnome-keyring / Secret Service). Skipped while another prompter, such as GNOME Shell, is running
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
+Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as `mandara msg launcher toggle`.
+Mandara can't ask Jay to reload its settings. Edit this binding in ~/.config/jay/config.toml.
 Mandara can't play {name}: {reason}
 Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.
 Mandara can't run this update here ({command})
@@ -6130,6 +6140,10 @@ Pin, hide, rename or re-icon apps in the launcher
 Pin, unpin or toggle-pin the sidebar (pinned pushes windows aside)
 Ping
 Pink noise
+Pinnacle has no window animations
+Pinnacle settings stay in your own config program in ~/.config/pinnacle
+Pinnacle's settings are your own Rust or Lua program in ~/.config/pinnacle. Mandara shows and switches its tags over its socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor pinnacle” for the line that starts Mandara.
+Pinnacle's settings are your own program in ~/.config/pinnacle. Mandara reads which program pinnacle.toml starts, never runs it, and writes nothing there.
 Pinned
 Pinned & hidden apps
 Pinned apps
@@ -8930,6 +8944,7 @@ This compositor manages shortcuts in its own settings.
 This computer
 This computer installs software with {manager}, which can't install it.
 This computer runs on mains power
+This config starts programs in a way Mandara can't leave out, so it wasn't checked.
 This configuration is read-only. Edit its source or create a writable user override.
 This container hasn't written anything to stdout or stderr
 This database uses a hardware key (YubiKey challenge-response), which Mandara can't pass to KeePassXC. Unlock it in KeePassXC's window.
@@ -9096,6 +9111,8 @@ To live is so startling, it leaves but little room for other occupations.
 To start Mandara with Aqueous, add {command} to Aqueous's own startup settings.
 To start Mandara with COSMIC, add {command} in COSMIC Settings → Applications → Startup applications.
 To start Mandara with DriftWM, add {command} to autostart in ~/.config/driftwm/config.toml.
+To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.config/jay/config.toml:
+To start Mandara with Pinnacle, add the line for your config's language at the end of its setup function, after the tags:
 To start Mandara with labwc, add the line “{command} &” to ~/.config/labwc/autostart.
 To use bitter words, when kind words are at hand, is like picking unripe fruit when the ripe fruit is there.
 To-do
@@ -9405,6 +9422,7 @@ Unknown session action
 Unknown shelf {name}
 Unknown size {size}: use display, 1080p, 1440p, 4k, 5k, 8k, uw1440, portrait4k or WIDTHxHEIGHT
 Unknown sound device {name}
+Unknown source `{source}`
 Unknown state
 Unknown style {style}; see `wallgen styles`
 Unknown target {target}; expected menu, splash or limine
@@ -10051,6 +10069,7 @@ You copy a new plugin.wasm, plugin.toml or translation into the folder
 You could not step twice into the same river.
 You declare [[settings]] in plugin.toml
 You give but little when you give of your possessions. It is when you give of yourself that you truly give.
+You have no Jay config yet, and a new one replaces all of Jay's defaults. Run `jay config init` first, then this command again.
 You have the most stations Mandara keeps; remove one first
 You have {version}
 You made 2048!
@@ -10178,6 +10197,7 @@ Zoom
 [recipe|random|variation|reseed|<style>] [--size ID|WxH] [--format lossless|webp|png|jpeg] [--palette ID|theme|#hex,…] [--seed N] [--light|--dark] [--apply|--no-apply] [--video [--seconds N] [--fps N]] [--detach]
 `all` also forgets pinned and collected entries
 `mandara msg osd show …`
+`run` must list your config program and its arguments, like ["cargo", "run"].
 `{action}` ends the session; repeat as `session do {action} confirm`
 `{command}` failed
 `{command}` hit an internal error (logged); the shell kept running
@@ -11252,6 +11272,7 @@ your default
 {size} volume
 {size}/s
 {sort} · {count} posts
+{source} is not available here
 {speed} Mb/s
 {speed} km/h
 {speed} mph

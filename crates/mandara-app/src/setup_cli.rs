@@ -4,9 +4,9 @@
 //! rolled back when it makes the config worse.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use mandara_config::compositor::{Emitted, Target, install_include, user_autostarts};
 use mandara_config::conflicts;
 use mandara_config::doctor::{self, CheckEnv, CheckerStatus, Report, fix as dfix, state};
@@ -184,15 +184,25 @@ pub fn setup(o: Options) -> Result<()> {
         }
         if matches!(
             target,
-            Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Drift
+            Target::Aqueous
+                | Target::Labwc
+                | Target::Cosmic
+                | Target::Drift
+                | Target::Jay
+                | Target::Pinnacle
         ) {
             // No drop-in, no include line, no startup entry: these read only
             // their own settings, and Mandara follows them over their socket
-            // (Aqueous) or standard Wayland protocols (labwc, COSMIC).
+            // (Aqueous, DriftWM, Pinnacle) or Wayland protocols (labwc,
+            // COSMIC, Jay).
             if let Some(note) = target.settings_elsewhere() {
                 println!("{}", mandara_i18n::t(note));
             }
-            if cfg.compositor.autostart && !o.check {
+            if target == Target::Jay && !o.check {
+                print!("{}", jay_hint(cfg.compositor.autostart, &target.user_config())?);
+            } else if target == Target::Pinnacle && cfg.compositor.autostart && !o.check {
+                print!("{}", pinnacle_hint());
+            } else if cfg.compositor.autostart && !o.check {
                 let command = mandara_config::compositor::shell_quote(
                     &mandara_config::paths::self_exe().display().to_string(),
                 );
@@ -642,9 +652,82 @@ fn print_report(report: &Report) {
     }
 }
 
+/// What a person adds to Jay's config: the entry that starts Mandara (with
+/// autostart on) and the rule that lets it see workspaces and windows, each
+/// only while it is missing.
+fn jay_hint(autostart: bool, config: &Path) -> Result<String> {
+    use mandara_config::jay;
+    let text = match std::fs::read_to_string(config) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(format!(
+                "{}\n",
+                mandara_i18n::t(
+                    "You have no Jay config yet, and a new one replaces all of Jay's defaults. Run `jay config init` first, then this command again."
+                )
+            ));
+        }
+        Err(err) => return Err(err).with_context(|| config.display().to_string()),
+    };
+    let mut hint = String::new();
+    if autostart && !jay::starts_mandara(&text) {
+        let entry = jay::start_entry(&mandara_config::paths::self_exe().display().to_string());
+        hint = format!(
+            "{}\n\n    {entry},\n\n",
+            mandara_i18n::t(
+                "To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.config/jay/config.toml:"
+            )
+        );
+    }
+    if jay::access(&text) != jay::Access::Full {
+        hint += mandara_i18n::t(
+            "Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara at the end of the file:",
+        );
+        hint += "\n\n";
+        for line in jay::client_rule().lines() {
+            hint += &format!("    {line}\n");
+        }
+        hint += "\n";
+    }
+    Ok(hint)
+}
+
+/// The line that starts Mandara from a Pinnacle config, in either language.
+fn pinnacle_hint() -> String {
+    let program = mandara_config::paths::self_exe().display().to_string();
+    format!(
+        "{}\n\n    Rust:  {}\n    Lua:   {}\n\n",
+        mandara_i18n::t(
+            "To start Mandara with Pinnacle, add the line for your config's language at the end of its setup function, after the tags:"
+        ),
+        mandara_config::pinnacle::rust_start(&program),
+        mandara_config::pinnacle::lua_start(&program),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jay_setup_shows_only_the_lines_that_are_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        assert!(jay_hint(true, &config).unwrap().contains("jay config init"), "a new file would drop Jay's defaults");
+        std::fs::write(&config, "[shortcuts]\nalt-q = \"quit\"\n").unwrap();
+        let both = jay_hint(true, &config).unwrap();
+        assert!(both.contains("type = \"exec\"") && both.contains("match.comm = \"mandara\""), "{both}");
+        assert!(!jay_hint(false, &config).unwrap().contains("type = \"exec\""), "autostart off");
+        let done = format!("on-graphics-initialized = [{}]\n{}", mandara_config::jay::start_entry("mandara"), mandara_config::jay::client_rule());
+        std::fs::write(&config, done).unwrap();
+        assert_eq!(jay_hint(true, &config).unwrap(), "");
+    }
+
+    #[test]
+    fn pinnacle_setup_shows_the_line_for_both_languages() {
+        let hint = pinnacle_hint();
+        assert!(hint.contains(".once().spawn();") && hint.contains("spawn_once("), "{hint}");
+    }
 
     #[test]
     fn kwin_setup_explains_the_missing_startup_entry_only_without_autostart() {

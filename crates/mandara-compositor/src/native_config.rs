@@ -93,7 +93,27 @@ fn from_arguments(target: Target, arguments: &[OsString], cwd: &Path) -> Result<
             break;
         }
         let bytes = argument.as_bytes();
-        let flag = if argument == "-c" || argument == "--config" {
+        // Jay's and Pinnacle's flags name the folder; Jay's subcommand
+        // follows it and has no config flag of its own.
+        let folder_flag = match target {
+            Target::Jay => argument == "--config-dir",
+            Target::Pinnacle => argument == "--config-dir" || argument == "-c",
+            _ => false,
+        };
+        let inline_folder = match target {
+            Target::Jay => bytes.strip_prefix(b"--config-dir="),
+            Target::Pinnacle => bytes
+                .strip_prefix(b"--config-dir=")
+                .or_else(|| bytes.strip_prefix(b"-c").filter(|rest| !rest.is_empty())),
+            _ => None,
+        };
+        let flag = if folder_flag {
+            Some((true, None))
+        } else if let Some(value) = inline_folder {
+            Some((true, Some(OsStr::from_bytes(value))))
+        } else if target == Target::Jay {
+            None
+        } else if argument == "-c" || argument == "--config" {
             Some((false, None))
         } else if target == Target::Labwc && (argument == "-C" || argument == "--config-dir") {
             Some((true, None))
@@ -140,7 +160,12 @@ fn from_arguments(target: Target, arguments: &[OsString], cwd: &Path) -> Result<
             file = Some(path);
         }
     }
-    Ok(file.or_else(|| directory.map(|path| path.join("rc.xml"))))
+    let name = match target {
+        Target::Jay => "config.toml",
+        Target::Pinnacle => "pinnacle.toml",
+        _ => "rc.xml",
+    };
+    Ok(file.or_else(|| directory.map(|path| path.join(name))))
 }
 
 #[cfg(test)]
@@ -148,6 +173,20 @@ mod tests {
     use super::*;
     fn arguments(words: &[&str]) -> Vec<OsString> {
         words.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn jay_and_pinnacle_name_their_config_folder() {
+        let read = |target, words: &[&str]| {
+            from_arguments(target, &arguments(words), Path::new("/work")).unwrap()
+        };
+        assert_eq!(read(Target::Jay, &["jay", "--config-dir", "mine", "run"]), Some("/work/mine/config.toml".into()));
+        assert_eq!(read(Target::Jay, &["jay", "--config-dir=/a", "run"]), Some("/a/config.toml".into()));
+        assert_eq!(read(Target::Jay, &["jay", "run", "--backends", "headless"]), None);
+        for words in [["pinnacle", "-c", "/p"].as_slice(), &["pinnacle", "--session", "--config-dir=/p"], &["pinnacle", "-c/p"]] {
+            assert_eq!(read(Target::Pinnacle, words), Some("/p/pinnacle.toml".into()), "{words:?}");
+        }
+        assert_eq!(read(Target::Pinnacle, &["pinnacle", "--session"]), None);
     }
 
     #[test]

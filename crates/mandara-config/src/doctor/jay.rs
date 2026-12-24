@@ -1,0 +1,423 @@
+//! Jay has no checking mode: `jay config` only writes a first file. Its own
+//! parser runs when the compositor starts, and names the line and column of
+//! everything it doesn't accept, so the doctor starts Jay for a moment on a
+//! private copy of the config: headless, with its own homes, no bus, no
+//! programs to find, and `on-startup = "quit"`.
+//!
+//! Nothing of the person's runs. The settings that start programs are left
+//! out of the copy, a file Jay couldn't read at all is reported without
+//! starting it (Jay would fall back to its built-in config, which starts
+//! programs), and a compiled `config.so` is never loaded.
+
+use std::ffi::OsString;
+use std::io::Read as _;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+
+use toml_edit::{Document, Item};
+
+use super::{CompositorCheck, DiagKind, Diagnostic, Output, ParseContext, PrivateDir, Severity, Stage};
+use crate::compositor::Target;
+use crate::jay::Access;
+
+pub struct Jay;
+
+/// The note shown with every check.
+pub const NOTE: &str = mandara_i18n::tk(
+    "Jay settings stay in ~/.config/jay/config.toml. Mandara checks a private copy in a hidden Jay, without the programs it starts, and writes nothing there.",
+);
+
+/// Settings that run something as the config loads.
+const RUNS_PROGRAMS: [&str; 6] = [
+    "on-startup",
+    "on-graphics-initialized",
+    "on-idle",
+    "status",
+    "triggers",
+    "env",
+];
+
+/// The copy's own first line, so its line numbers are one ahead.
+const QUIT: &str = "on-startup = \"quit\"\n";
+
+/// Files next to the config (keymaps) linked into the copy, at most.
+const MAX_SIBLINGS: usize = 64;
+/// Jay writes one short log per run.
+const MAX_LOG_BYTES: u64 = 256 * 1024;
+/// The log line that proves the copy was loaded, not Jay's own defaults.
+const LOADED: &str = "jay::config::handler] Quitting";
+
+impl CompositorCheck for Jay {
+    fn target(&self) -> Target {
+        Target::Jay
+    }
+    fn program(&self) -> &'static str {
+        "jay"
+    }
+    fn args(&self, config: &Path) -> Vec<OsString> {
+        vec![
+            "--config-dir".into(),
+            config.into(),
+            "run".into(),
+            "--backends".into(),
+            "headless".into(),
+        ]
+    }
+    fn version_flag(&self) -> &'static str {
+        "version"
+    }
+    fn stage(&self, root: &Path) -> Option<Result<Stage, Vec<Diagnostic>>> {
+        Some(stage(root))
+    }
+    fn collect(&self, stage: &Stage, out: Output) -> Output {
+        Output {
+            stdout: String::new(),
+            stderr: log(&stage.dir.path().join("data/jay/logs/jay")),
+            success: out.success,
+        }
+    }
+    fn clean_raw(&self, text: &str) -> String {
+        entries(text).filter(|entry| entry.concerns_config()).map(|entry| entry.text).collect::<Vec<_>>().join("\n")
+    }
+    fn rejected(&self, out: &Output) -> bool {
+        !out.stderr.contains(LOADED)
+    }
+    fn parse(&self, out: &Output, ctx: &ParseContext) -> Vec<Diagnostic> {
+        if self.rejected(out) {
+            return Vec::new();
+        }
+        let mut found: Vec<Diagnostic> = entries(&out.stderr)
+            .filter(Entry::concerns_config)
+            .filter_map(|entry| diagnostic(&entry, &ctx.root))
+            .collect();
+        let text = super::read_small(&ctx.root).unwrap_or_default();
+        found.extend(access_note(&crate::jay::access(&text)));
+        found.push(note(mandara_i18n::t(NOTE)));
+        found
+    }
+    fn line_key(&self, line: &str) -> Option<String> {
+        let key = line.split_once('=')?.0.trim().trim_matches(['"', '\'']);
+        (!key.is_empty() && !key.starts_with('#')).then(|| key.to_owned())
+    }
+}
+
+fn note(message: impl Into<String>) -> Diagnostic {
+    let mut note = Diagnostic::new(Severity::Info, message);
+    note.read_only = true;
+    note
+}
+
+/// What Jay keeps from Mandara, when the config doesn't grant it.
+fn access_note(access: &Access) -> Option<Diagnostic> {
+    match access {
+        Access::Full => None,
+        Access::None => Some(note(mandara_i18n::t(crate::jay::NO_ACCESS))),
+        Access::Missing(names) => Some(note(mandara_i18n::tf(
+            "Jay's rule for Mandara leaves out: {capabilities}",
+            &[("capabilities", &names.join(", "))],
+        ))),
+    }
+}
+
+fn stage(root: &Path) -> Result<Stage, Vec<Diagnostic>> {
+    let folder = root.parent().unwrap_or(Path::new("/"));
+    if folder.join("config.so").exists() {
+        return Err(vec![note(mandara_i18n::t(
+            "Jay runs your compiled config.so instead of config.toml, and Mandara doesn't run it to check it.",
+        ))]);
+    }
+    let text = super::read_small(root).unwrap_or_default();
+    let quiet = quiet(&text, root)?;
+    let program = crate::apps::find_program("jay").ok_or_else(Vec::new)?;
+    prepare(folder, &quiet, program)
+        .map_err(|err| vec![Diagnostic::new(Severity::Error, err.to_string())])
+}
+
+fn prepare(folder: &Path, text: &str, program: PathBuf) -> std::io::Result<Stage> {
+    let stage = Stage { dir: PrivateDir::new()?, program };
+    let config = stage.config();
+    for private in ["bin", "config-home", "data", "state", "cache"] {
+        std::fs::create_dir(stage.dir.path().join(private))?;
+    }
+    std::fs::create_dir(&config)?;
+    std::fs::write(config.join("config.toml"), text)?;
+    // Keymap files are named relative to the config.
+    if let Ok(siblings) = std::fs::read_dir(folder) {
+        for sibling in siblings.flatten().take(MAX_SIBLINGS) {
+            let name = sibling.file_name();
+            if name != "config.toml" && name != "config.so" {
+                std::os::unix::fs::symlink(sibling.path(), config.join(name))?;
+            }
+        }
+    }
+    Ok(stage)
+}
+
+/// `text` with [`QUIT`] in front and [`RUNS_PROGRAMS`] blanked, every other
+/// byte and line where it was.
+fn quiet(text: &str, root: &Path) -> Result<String, Vec<Diagnostic>> {
+    let document = Document::parse(text).map_err(|err| {
+        let (line, column) = place(text, err.span().map_or(0, |span| span.start));
+        vec![
+            Diagnostic::new(Severity::Error, err.message().to_owned())
+                .at(root, line, Some(column))
+                .kind(DiagKind::SyntaxError),
+        ]
+    })?;
+    let mut bytes = text.as_bytes().to_vec();
+    for name in RUNS_PROGRAMS {
+        if let Some((key, item)) = document.get_key_value(name) {
+            for span in spans(key.span(), item) {
+                let start = text[..span.start].rfind('\n').map_or(0, |end| end + 1);
+                for byte in &mut bytes[start..span.end] {
+                    if *byte != b'\n' {
+                        *byte = b' ';
+                    }
+                }
+            }
+        }
+    }
+    let quiet = String::from_utf8(bytes).ok().filter(|quiet| {
+        // Whatever shape a setting was written in, it has to be gone.
+        Document::parse(quiet.as_str())
+            .is_ok_and(|left| RUNS_PROGRAMS.iter().all(|name| left.get(name).is_none()))
+    });
+    match quiet {
+        Some(quiet) => Ok(format!("{QUIT}{quiet}")),
+        None => Err(vec![note(mandara_i18n::t(
+            "This config starts programs in a way Mandara can't leave out, so it wasn't checked.",
+        ))]),
+    }
+}
+
+/// The source of a setting: its header and every entry below it. An entry
+/// outside an inline value always has its line to itself, so the caller
+/// widens these to the start of the line (`on-idle.type = …`).
+fn spans(key: Option<Range<usize>>, item: &Item) -> Vec<Range<usize>> {
+    let below = |table: &toml_edit::Table| -> Vec<Range<usize>> {
+        let entries = table.iter().flat_map(|(name, item)| {
+            spans(table.key(name).and_then(|key| key.span()), item)
+        });
+        table.span().into_iter().chain(entries).collect()
+    };
+    match item {
+        Item::ArrayOfTables(tables) => tables.iter().flat_map(below).collect(),
+        Item::Table(table) => below(table),
+        Item::Value(value) => match (key, value.span()) {
+            (Some(key), Some(value)) => std::iter::once(key.start..value.end).collect(),
+            _ => Vec::new(),
+        },
+        Item::None => Vec::new(),
+    }
+}
+
+/// The 1-based line and column of a byte.
+fn place(text: &str, at: usize) -> (usize, usize) {
+    let before = &text[..text.floor_char_boundary(at)];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().unwrap_or_default().chars().count() + 1;
+    (line, column)
+}
+
+fn log(folder: &Path) -> String {
+    let mut text = String::new();
+    if let Ok(mut files) = std::fs::read_dir(folder)
+        && let Some(Ok(file)) = files.next()
+        && let Ok(file) = crate::regular::open(&file.path())
+    {
+        let mut bytes = Vec::new();
+        let _ = file.take(MAX_LOG_BYTES).read_to_end(&mut bytes);
+        text = String::from_utf8_lossy(&bytes).into_owned();
+    }
+    text
+}
+
+/// One entry of Jay's log: `[time LEVEL module] message`, which may go on
+/// over several lines.
+struct Entry<'a> {
+    level: &'a str,
+    module: &'a str,
+    message: &'a str,
+    text: &'a str,
+}
+
+impl Entry<'_> {
+    fn concerns_config(&self) -> bool {
+        self.module.starts_with("jay_toml_config") && matches!(self.level, "WARN" | "ERROR")
+    }
+}
+
+fn entries(log: &str) -> impl Iterator<Item = Entry<'_>> {
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(log.match_indices('\n').map(|(at, _)| at + 1))
+        .filter(|at| header(&log[*at..]).is_some())
+        .collect();
+    let ends: Vec<usize> = starts.iter().skip(1).copied().chain([log.len()]).collect();
+    starts.into_iter().zip(ends).filter_map(|(start, end)| {
+        let text = log[start..end].trim_end();
+        let (level, module, message) = header(text)?;
+        Some(Entry { level, module, message, text })
+    })
+}
+
+fn header(text: &str) -> Option<(&str, &str, &str)> {
+    let line = text.lines().next()?;
+    let (head, _) = line.strip_prefix('[')?.split_once("] ")?;
+    let mut words = head.split_whitespace();
+    let time = words.next()?;
+    let (level, module) = (words.next()?, words.next()?);
+    (time.contains('T') && time.ends_with('Z') && words.next().is_none())
+        .then(|| (level, module, text[head.len() + 3..].trim()))
+}
+
+/// `Could not parse a color: Color must start with `#`: At line 6, column 16:`
+/// and the quoted source below it.
+fn diagnostic(entry: &Entry, root: &Path) -> Option<Diagnostic> {
+    // The copy leaves shortcuts alone, so a config without any is the
+    // person's choice, not a problem.
+    if entry.message == "Config defines no shortcuts" {
+        return None;
+    }
+    let severity = if entry.level == "ERROR" { Severity::Error } else { Severity::Warning };
+    let first = entry.message.lines().next().unwrap_or_default();
+    let Some((message, at)) = first.rsplit_once(": At line ") else {
+        return Some(Diagnostic::new(severity, first));
+    };
+    let mut numbers = at.trim_end_matches(':').split(", column ").map(str::parse::<usize>);
+    let line = numbers.next()?.ok()?;
+    let column = numbers.next().and_then(Result::ok);
+    let mut found = Diagnostic::new(severity, message)
+        // The copy's own first line isn't in the person's file.
+        .at(root, line.saturating_sub(QUIT.matches('\n').count()).max(1), column);
+    if let Some(key) = message.strip_prefix("Ignoring unknown key ") {
+        found = found.kind(DiagKind::UnknownOption).key(key);
+    } else {
+        found = found.kind(DiagKind::InvalidValue);
+    }
+    Some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Written by Jay 1.15.1 for a private copy of a config with one mistake
+    /// of each kind.
+    const LOG: &str = include_str!("../../tests/fixtures/doctor/jay/broken.log");
+
+    fn output(log: &str) -> Output {
+        Output { stdout: String::new(), stderr: log.into(), success: true }
+    }
+
+    fn context(text: &str) -> (tempfile::TempDir, ParseContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.toml");
+        std::fs::write(&root, text).unwrap();
+        let ctx = ParseContext::new(Target::Jay, &root);
+        (dir, ctx)
+    }
+
+    #[test]
+    fn jays_own_log_becomes_located_problems() {
+        let (_dir, ctx) = context(&crate::jay::client_rule());
+        let found = Jay.parse(&output(LOG), &ctx);
+        let seen: Vec<(Option<usize>, DiagKind, Option<&str>)> =
+            found.iter().map(|d| (d.line, d.kind, d.key.as_deref())).collect();
+        assert_eq!(
+            seen,
+            [
+                (Some(9), DiagKind::InvalidValue, None),
+                (Some(10), DiagKind::InvalidValue, None),
+                (Some(11), DiagKind::InvalidValue, None),
+                (Some(5), DiagKind::InvalidValue, None),
+                (Some(4), DiagKind::UnknownOption, Some("border-widht")),
+                (Some(15), DiagKind::InvalidValue, None),
+                (Some(1), DiagKind::UnknownOption, Some("bogus-key")),
+                (None, DiagKind::Other, None),
+            ]
+        );
+        assert_eq!(found[3].message, "Could not parse a color: Color must start with `#`");
+        assert_eq!(found[3].column, Some(16));
+        assert!(found[..7].iter().all(|d| d.severity == Severity::Warning));
+        assert!(found[7].read_only && found[7].severity == Severity::Info);
+        assert!(!Jay.rejected(&output(LOG)));
+        assert!(!Jay.clean_raw(LOG).contains("udmabuf"), "the machine's own log lines stay out");
+        assert!(Jay.clean_raw(LOG).contains("border-widht"));
+    }
+
+    #[test]
+    fn a_run_that_never_loaded_the_copy_is_no_verdict() {
+        let (_dir, ctx) = context("");
+        let log = LOG.replace("Quitting", "Starting");
+        assert!(Jay.rejected(&output(&log)));
+        assert!(Jay.parse(&output(&log), &ctx).is_empty());
+    }
+
+    #[test]
+    fn the_missing_grant_is_a_note_not_a_problem() {
+        let log = "[2026-12-24T10:10:56.799Z INFO  jay::config::handler] Quitting\n";
+        let (_dir, ctx) = context("[shortcuts]\nalt-q = 'quit'\n");
+        let found = Jay.parse(&output(log), &ctx);
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|d| d.severity == Severity::Info && d.read_only));
+    }
+
+    #[test]
+    fn everything_that_runs_a_program_is_blanked_in_place() {
+        let text = "# mine\non-startup = { type = 'exec', exec = 'touch' }\non-graphics-initialized = [\n  { type = 'exec', exec = 'mako' },\n]\non-idle.type = 'exec'\non-idle.exec = 'swaylock'\nshow-bar = false\n[status]\nexec = 'i3status'\n[env]\nA = 'b'\n[theme]\nborder-width = 3 # keep\n[[triggers]]\nx = 1\n[[triggers]]\nx = 2\n";
+        let quiet = quiet(text, Path::new("/c/config.toml")).unwrap();
+        let body = quiet.strip_prefix(QUIT).unwrap();
+        assert_eq!(body.lines().count(), text.lines().count());
+        for gone in ["touch", "mako", "swaylock", "i3status", "[env]", "triggers"] {
+            assert!(!body.contains(gone), "{gone}: {body}");
+        }
+        assert_eq!(body.lines().nth(7), Some("show-bar = false"));
+        assert_eq!(body.lines().nth(13), Some("border-width = 3 # keep"));
+        let loaded: toml::Table = toml::from_str(&quiet).unwrap();
+        assert_eq!(loaded["on-startup"].as_str(), Some("quit"));
+    }
+
+    #[test]
+    fn a_file_jay_cannot_read_is_reported_without_starting_it() {
+        let found = quiet("a = 1\nb = = 2\n", Path::new("/c/config.toml")).unwrap_err().remove(0);
+        assert_eq!((found.kind, found.line), (DiagKind::SyntaxError, Some(2)));
+        assert_eq!(found.severity, Severity::Error);
+    }
+
+    #[test]
+    fn a_compiled_config_is_never_run() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.toml"), "").unwrap();
+        std::fs::write(dir.path().join("config.so"), "").unwrap();
+        let Err(found) = stage(&dir.path().join("config.toml")) else {
+            panic!("a compiled config must not be staged");
+        };
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].severity, Severity::Info);
+    }
+
+    /// The real thing: `jay` on `PATH`, in a container or sandbox of its own.
+    #[test]
+    #[ignore = "requires Jay"]
+    fn the_real_jay_accepts_what_mandara_shows_and_places_mistakes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.toml");
+        let marker = dir.path().join("ran");
+        let good = format!(
+            "on-graphics-initialized = [\n    {},\n    {{ type = \"exec\", exec = [\"touch\", \"{}\"] }},\n]\n\n[shortcuts]\nalt-q = \"quit\"\n\n{}",
+            crate::jay::start_entry("/usr/bin/mandara"),
+            marker.display(),
+            crate::jay::client_rule()
+        );
+        std::fs::write(&root, &good).unwrap();
+        let report = super::super::check_with(Target::Jay, &root, &Default::default());
+        assert_eq!(report.status, super::super::CheckerStatus::Ran, "{report:?}");
+        assert_eq!(report.problems(), 0, "{report:#?}");
+        assert!(report.version.is_some());
+        std::fs::write(&root, format!("{good}\n[theme]\nborder-color = \"nope\"\n")).unwrap();
+        let report = super::super::check_with(Target::Jay, &root, &Default::default());
+        assert_eq!(report.problems(), 1, "{report:#?}");
+        assert_eq!(report.diagnostics[0].text.as_deref(), Some("border-color = \"nope\""));
+        assert!(!marker.exists(), "nothing of the person's was started");
+    }
+}

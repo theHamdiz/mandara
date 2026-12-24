@@ -56,6 +56,9 @@ pub const HYPRLAND_UMBRIEL_ONLY: &str = tk("Hyprland and Umbriel only");
 /// Locked note of options MangoWM and Niri carry but Hyprland doesn't.
 const MANGO_NIRI_ONLY: &str = tk("MangoWM and Niri only");
 
+/// Why Mandara can't turn displays off on Jay.
+pub const JAY_SCREEN_OFF: &str = tk("Jay turns displays off itself: set `idle` in ~/.config/jay/config.toml");
+
 /// Group names (also used by the bespoke pages to pick rows).
 pub const KEYBOARD: &str = tk("Keyboard");
 pub const MOUSE: &str = tk("Mouse");
@@ -93,6 +96,10 @@ pub fn native_locked(
     running: Option<mandara_config::compositor::Target>,
 ) -> Option<&'static str> {
     use mandara_config::compositor::Target;
+    // The Config doctor checks every compositor's config and tells you.
+    if path == "/compositor/doctor_notify" {
+        return None;
+    }
     match running? {
         Target::KWin => {
             let compositor = path.starts_with("/compositor/") && path != "/compositor/autostart";
@@ -109,7 +116,10 @@ pub fn native_locked(
         Target::Aqueous => (path.starts_with("/compositor/")
             || path == "/integrations/compositor_borders")
             .then_some(AQUEOUS_MANAGED),
-        target @ (Target::Labwc | Target::Cosmic | Target::Drift) => {
+        // Jay has neither a request nor a protocol that switches a display off
+        // (its own `idle` setting does).
+        Target::Jay if path == "/idle/locked_screen_off_s" => Some(JAY_SCREEN_OFF),
+        target @ (Target::Labwc | Target::Cosmic | Target::Drift | Target::Jay | Target::Pinnacle) => {
             (path.starts_with("/compositor/") || path == "/integrations/compositor_borders")
                 .then(|| target.settings_elsewhere())
                 .flatten()
@@ -118,8 +128,13 @@ pub fn native_locked(
     }
 }
 
+/// Jay reloads only by its own shortcut or its `auto-reload` option.
+pub fn reload_locked(running: Option<mandara_config::compositor::Target>) -> Option<&'static str> {
+    (running == Some(mandara_config::compositor::Target::Jay)).then_some(tk("Not supported by this compositor"))
+}
+
 /// Why a cursor option does nothing under the running compositor
-/// (`running`: MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC), from `INPUT_OPTIONS`.
+/// (`running`: MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle), from `INPUT_OPTIONS`.
 pub fn cursor_locked(
     path: &str,
     running: Option<mandara_config::compositor::Target>,
@@ -131,47 +146,15 @@ pub fn cursor_locked(
         .iter()
         .find(|(k, _)| *k == key)?
         .1;
-    match support {
-        _ if support[running?.index()] => None,
-        [
-            false,
-            false,
-            true,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-        ] => Some(HYPRLAND_ONLY),
-        [
-            false,
-            false,
-            true,
-            true,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-        ] => Some(HYPRLAND_UMBRIEL_ONLY),
-        [
-            true,
-            true,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-            false,
-        ] => Some(MANGO_NIRI_ONLY),
+    if support[running?.index()] {
+        return None;
+    }
+    // MangoWM, Niri, Hyprland and Umbriel; no other compositor has an
+    // option these four don't.
+    match support[..4] {
+        [false, false, true, false] => Some(HYPRLAND_ONLY),
+        [false, false, true, true] => Some(HYPRLAND_UMBRIEL_ONLY),
+        [true, true, false, false] => Some(MANGO_NIRI_ONLY),
         _ => Some(tk("Not supported by this compositor")),
     }
 }
@@ -746,11 +729,15 @@ mod tests {
     }
 
     #[test]
-    fn labwc_and_cosmic_keep_every_compositor_setting_but_shell_controls_stay_available() {
-        use mandara_config::compositor::{COSMIC_SETTINGS, LABWC_SETTINGS, Target};
+    fn compositors_with_their_own_settings_keep_them_but_shell_controls_stay_available() {
+        use mandara_config::compositor::{COSMIC_SETTINGS, JAY_SETTINGS, LABWC_SETTINGS, PINNACLE_SETTINGS, Target};
+        assert_eq!(native_locked("/idle/locked_screen_off_s", Some(Target::Jay)), Some(JAY_SCREEN_OFF));
+        assert_eq!(native_locked("/idle/locked_screen_off_s", Some(Target::Pinnacle)), None);
         for (target, note) in [
             (Target::Labwc, LABWC_SETTINGS),
             (Target::Cosmic, COSMIC_SETTINGS),
+            (Target::Jay, JAY_SETTINGS),
+            (Target::Pinnacle, PINNACLE_SETTINGS),
         ] {
             for path in [
                 "/compositor/look/rounding",
@@ -765,9 +752,11 @@ mod tests {
                 "/idle/lock_grace_s",
                 "/theme/mode",
                 "/general/locale",
+                "/compositor/doctor_notify",
             ] {
                 assert_eq!(native_locked(path, Some(target)), None, "{path}");
             }
+            assert_eq!(reload_locked(Some(target)).is_some(), target == Target::Jay, "{target:?}");
         }
     }
     /// Every W6 path resolves, round-trips, and its optional sliders accept
@@ -882,17 +871,13 @@ mod tests {
                 has_settings(&emit_umbriel(input)),
                 has_settings(&emit_sway(input)),
                 has_settings(&emit_river(input)) || river_waits,
-                false,
-                false,
-                false,
-                false,
-                false,
             ];
             assert_eq!(
-                got, support,
-                "{} ({key}): [MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC]",
+                got, support[..Target::KWin.index()],
+                "{} ({key}): [MangoWM, Niri, Hyprland, Umbriel, Sway, River]",
                 s.path
             );
+            assert!(!support[Target::KWin.index()..].contains(&true), "{key}: the others keep their own settings");
             // The help text tells the truth about partial support: it names
             // exactly the compositors that carry the option.
             // KWin locks the whole input section with its System Settings

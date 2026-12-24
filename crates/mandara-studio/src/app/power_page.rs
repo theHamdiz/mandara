@@ -792,13 +792,31 @@ impl StudioView {
                     .child(chips)
             };
             let lock = row("lock", tk("Lock after"), t_.lock_s, |t, v| t.lock_s = v, cx);
-            let screens = row(
-                "screens",
-                tk("Turn screens off after"),
-                t_.screen_off_s,
-                |t, v| t.screen_off_s = v,
-                cx,
-            );
+            let screens = match registry::screen_off_locked() {
+                None => row(
+                    "screens",
+                    tk("Turn screens off after"),
+                    t_.screen_off_s,
+                    |t, v| t.screen_off_s = v,
+                    cx,
+                ),
+                Some(reason) => div()
+                    .row()
+                    .flex_col()
+                    .gap(px(SPACE_6_PX))
+                    .child(
+                        div()
+                            .text_size(px(TEXT_12_5_PX))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(mandara_ui::bidi::paragraph(t("Turn screens off after"))),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TEXT_11_5_PX))
+                            .text_color(p.on_surface_variant.hsla())
+                            .child(mandara_ui::bidi::paragraph(tr(reason))),
+                    ),
+            };
             let sleep = row(
                 "sleep",
                 tk("Sleep after"),

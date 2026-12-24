@@ -1283,8 +1283,20 @@ pub fn choice_hidden(path: &str, raw: &str) -> bool {
                     | mandara_config::compositor::Target::Labwc
                     | mandara_config::compositor::Target::Cosmic
                     | mandara_config::compositor::Target::Drift
+                    | mandara_config::compositor::Target::Jay
+                    | mandara_config::compositor::Target::Pinnacle
             )
         )
+}
+
+/// Why Mandara can't turn displays off under the running compositor.
+pub fn screen_off_locked() -> Option<&'static str> {
+    system_settings::native_locked("/idle/locked_screen_off_s", running_compositor())
+}
+
+/// Why the running compositor can't be asked to reload its config.
+pub fn reload_locked() -> Option<&'static str> {
+    system_settings::reload_locked(running_compositor())
 }
 
 /// Type in the overview needs a compositor that reports its own overview

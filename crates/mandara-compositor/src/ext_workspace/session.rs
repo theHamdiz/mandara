@@ -1,9 +1,10 @@
 //! One Wayland connection: outputs (wl_output + xdg-output), workspaces
 //! (`ext_workspace_manager_v1`), windows and, optionally, an idle
 //! notification. Windows come from `zwlr_foreign_toplevel_manager_v1`
-//! where the compositor offers it (labwc), else from
+//! where the compositor offers it (labwc, Jay), else from
 //! `ext_foreign_toplevel_list_v1` with COSMIC's toplevel info and manager
-//! on top (cosmic-comp).
+//! on top (cosmic-comp). Jay's window tree adds each window's workspace
+//! where Jay allows it.
 
 use std::collections::BTreeMap;
 use std::io::{PipeReader, Read as _};
@@ -20,6 +21,7 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{zwlr_foreign_toplevel_
 
 use super::cosmic::info::{zcosmic_toplevel_handle_v1 as cosmic_handle, zcosmic_toplevel_info_v1 as cosmic_info};
 use super::cosmic::management::zcosmic_toplevel_manager_v1 as cosmic_manager;
+use super::jay::{self, protocol::{jay_compositor, jay_tree_query}};
 use super::state::{Event, Request, State};
 use crate::kwin::WindowAction;
 
@@ -50,6 +52,8 @@ pub struct Options {
     /// The workspace manager (the compositor driver); the window list alone
     /// otherwise (the shared window service).
     pub workspaces: bool,
+    /// Jay: workspaces go by name, and its window tree is asked for.
+    pub jay: bool,
 }
 
 #[derive(Default)]
@@ -76,6 +80,7 @@ pub(super) struct Wl {
     idle_note: Option<idle_notification::ExtIdleNotificationV1>,
     /// A window list is bound (wlr or ext).
     windows: bool,
+    jay_tree: Option<jay::Tree>,
 }
 
 impl Wl {
@@ -87,7 +92,12 @@ impl Wl {
     }
 
     fn apply(&mut self, event: Event) {
-        self.published |= self.state.apply(event);
+        let idle = matches!(event, Event::Idle(_));
+        let changed = self.state.apply(event);
+        self.published |= changed;
+        if changed && !idle && let Some(tree) = &mut self.jay_tree {
+            tree.refresh();
+        }
     }
 
     fn watch_output(&mut self, registry: &wl_registry::WlRegistry, name: u32, version: u32, qh: &QueueHandle<Self>) {
@@ -126,7 +136,7 @@ impl Session {
             (None, None)
         };
         let mut wl = Wl {
-            state: State::default(),
+            state: State::new(options.jay),
             published: true,
             synced: 0,
             seat,
@@ -144,7 +154,15 @@ impl Session {
             idle_notifier: globals.bind(&qh, 1..=IDLE_VERSION, ()).ok(),
             idle_note: None,
             windows: wlr.is_some(),
+            jay_tree: None,
         };
+        if options.jay
+            && let Ok(jay) = globals.bind::<jay_compositor::JayCompositor, _, _>(&qh, jay::MIN_VERSION..=jay::VERSION, ())
+        {
+            let mut tree = jay::Tree::new(jay.create_tree_query(&qh, ()));
+            tree.refresh();
+            wl.jay_tree = Some(tree);
+        }
         if wlr.is_none() {
             let list: Option<ext_list::ExtForeignToplevelListV1> = globals.bind(&qh, 1..=EXT_LIST_VERSION, ()).ok();
             wl.windows = list.is_some();
@@ -192,14 +210,15 @@ impl Session {
     /// Sends `requests`, in order.
     pub fn execute(&mut self, requests: &[Request]) -> Result<()> {
         for request in requests {
-            match *request {
-                Request::Activate { workspace } => self.wl.workspaces.get(&workspace).ok_or_else(|| anyhow!("{}", mandara_i18n::t("Workspace not found")))?.activate(),
+            match request {
+                Request::Activate { workspace } => self.wl.workspaces.get(workspace).ok_or_else(|| anyhow!("{}", mandara_i18n::t("Workspace not found")))?.activate(),
+                Request::Create { group, name } => self.wl.groups.get(group).ok_or_else(|| anyhow!("ext-workspace: the output is gone"))?.create_workspace(name.clone()),
                 Request::Commit => self.wl.workspace_manager.as_ref().ok_or_else(|| anyhow!("{}", mandara_i18n::t("Not supported by this compositor")))?.commit(),
                 Request::MoveWindow { window, workspace, output } => {
                     let manager = self.wl.cosmic_manager.as_ref().filter(|m| m.version() >= COSMIC_MOVE_SINCE).ok_or_else(|| anyhow!("{}", mandara_i18n::t("Not supported by this compositor")))?;
-                    let handle = self.wl.cosmic_windows.get(&window).ok_or_else(|| anyhow!("{}", mandara_i18n::t("The window is no longer available")))?;
-                    let target = self.wl.workspaces.get(&workspace).ok_or_else(|| anyhow!("{}", mandara_i18n::t("Workspace not found")))?;
-                    let output = self.wl.outputs.values().map(|(o, _)| o).find(|o| o.id().protocol_id() == output).ok_or_else(|| anyhow!("ext-workspace: the output is gone"))?;
+                    let handle = self.wl.cosmic_windows.get(window).ok_or_else(|| anyhow!("{}", mandara_i18n::t("The window is no longer available")))?;
+                    let target = self.wl.workspaces.get(workspace).ok_or_else(|| anyhow!("{}", mandara_i18n::t("Workspace not found")))?;
+                    let output = self.wl.outputs.values().map(|(o, _)| o).find(|o| o.id().protocol_id() == *output).ok_or_else(|| anyhow!("ext-workspace: the output is gone"))?;
                     manager.move_to_ext_workspace(handle, target, output);
                 }
             }
@@ -573,6 +592,21 @@ impl Dispatch<cosmic_manager::ZcosmicToplevelManagerV1, ()> for Wl {
     }
 }
 
+
+impl Dispatch<jay_compositor::JayCompositor, ()> for Wl {
+    fn event(_: &mut Self, _: &jay_compositor::JayCompositor, _: jay_compositor::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<jay_tree_query::JayTreeQuery, ()> for Wl {
+    fn event(wl: &mut Self, _: &jay_tree_query::JayTreeQuery, event: jay_tree_query::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let Some(windows) = wl.jay_tree.as_mut().and_then(|tree| tree.event(event))
+            && wl.state.placed.as_ref() != Some(&windows)
+        {
+            wl.state.placed = Some(windows);
+            wl.published = true;
+        }
+    }
+}
 
 impl Dispatch<idle_notifier::ExtIdleNotifierV1, ()> for Wl {
     fn event(_: &mut Self, _: &idle_notifier::ExtIdleNotifierV1, _: idle_notifier::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}

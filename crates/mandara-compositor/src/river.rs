@@ -225,7 +225,7 @@ impl RiverState {
                     .map(|id| {
                         let bit = 1u32 << (id - 1);
                         let client_count = o.view_tags.iter().filter(|t| *t & bit != 0).count() as u32;
-                        TagStatus { id, active: o.focused_tags & bit != 0, occupied: client_count > 0, urgent: o.urgent_tags & bit != 0, client_count, layout: o.layout.clone() }
+                        TagStatus { id, active: o.focused_tags & bit != 0, occupied: client_count > 0, urgent: o.urgent_tags & bit != 0, client_count, name: String::new(), layout: o.layout.clone() }
                     })
                     .collect();
                 (o.name.clone(), NavigationModel::BitmaskTags { tags, active_layout: o.layout.clone(), keymode: self.mode.clone() })

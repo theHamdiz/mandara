@@ -58,7 +58,25 @@ pub(super) fn inspect(
             ..Default::default()
         });
     }
+    let folder = match target {
+        Target::Jay => value(environment, b"JAY_CONFIG_DIR").map(|dir| (dir, "config.toml")),
+        Target::Pinnacle => {
+            value(environment, b"PINNACLE_CONFIG_DIR").map(|dir| (dir, "pinnacle.toml"))
+        }
+        _ => None,
+    };
     let home = value(environment, b"HOME").map(absolute);
+    if let Some((folder, file)) = folder {
+        // Pinnacle expands a leading `~/` itself.
+        let folder = match (folder.as_bytes().strip_prefix(b"~/"), &home) {
+            (Some(rest), Some(home)) => home.join(OsStr::from_bytes(rest)),
+            _ => absolute(folder),
+        };
+        return Ok(NativeConfig {
+            file: Some(folder.join(file)),
+            ..Default::default()
+        });
+    }
     let config = value(environment, b"XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -120,6 +138,20 @@ pub(super) fn inspect(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jay_and_pinnacle_follow_their_own_folder_variable() {
+        let file = |target, words: &[&str], environment: &[u8]| {
+            let words: Vec<OsString> = words.iter().map(OsString::from).collect();
+            inspect(target, &words, environment, Path::new("/work")).unwrap().file.unwrap()
+        };
+        let home = b"HOME=/h\0XDG_CONFIG_HOME=/x\0JAY_CONFIG_DIR=/j\0PINNACLE_CONFIG_DIR=~/p\0";
+        assert_eq!(file(Target::Jay, &["jay", "run"], home), Path::new("/j/config.toml"));
+        assert_eq!(file(Target::Pinnacle, &["pinnacle"], home), Path::new("/h/p/pinnacle.toml"));
+        let plain = b"HOME=/h\0XDG_CONFIG_HOME=/x\0";
+        assert_eq!(file(Target::Jay, &["jay", "run"], plain), Path::new("/x/jay/config.toml"));
+        assert_eq!(file(Target::Pinnacle, &["pinnacle"], plain), Path::new("/x/pinnacle/pinnacle.toml"));
+    }
 
     #[test]
     fn mango_follows_its_home_and_distinguishes_explicit_config_arguments() {

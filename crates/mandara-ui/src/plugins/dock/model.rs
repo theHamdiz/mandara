@@ -841,13 +841,13 @@ pub fn badge_text(n: usize) -> String {
 /// Apps (window app ids) with a window on an urgent tag / workspace that
 /// isn't focused.
 pub fn urgent_apps(clients: &[mandara_compositor::ClientInfo], navigation: &std::collections::HashMap<String, mandara_compositor::NavigationModel>) -> Vec<String> {
-    let urgent_mask = |monitor: &str| match navigation.get(monitor) {
-        Some(mandara_compositor::NavigationModel::BitmaskTags { tags, .. }) => tags.iter().filter(|t| t.urgent).fold(0u32, |m, t| m | 1u32.checked_shl(t.id.saturating_sub(1)).unwrap_or(0)),
-        _ => 0,
+    let urgent = |monitor: &str, tag: u32| match navigation.get(monitor) {
+        Some(mandara_compositor::NavigationModel::BitmaskTags { tags, .. }) => tags.iter().any(|t| t.urgent && t.id == tag),
+        _ => false,
     };
     clients
         .iter()
-        .filter(|c| !c.focused && c.tags.iter().any(|t| urgent_mask(&c.monitor) & 1u32.checked_shl(t.saturating_sub(1)).unwrap_or(0) != 0))
+        .filter(|c| !c.focused && c.tags.iter().any(|&t| urgent(&c.monitor, t)))
         .map(|c| c.app_id.clone())
         .collect()
 }
@@ -1399,7 +1399,7 @@ mod tests {
     fn urgent_tags_flag_their_apps() {
         use mandara_compositor::{ClientInfo, NavigationModel, TagStatus};
         let mut nav = std::collections::HashMap::new();
-        nav.insert("M".to_string(), NavigationModel::BitmaskTags { tags: vec![TagStatus { id: 3, active: false, occupied: true, urgent: true, client_count: 1, layout: String::new() }], active_layout: String::new(), keymode: String::new() });
+        nav.insert("M".to_string(), NavigationModel::BitmaskTags { tags: vec![TagStatus { id: 3, name: String::new(), active: false, occupied: true, urgent: true, client_count: 1, layout: String::new() }], active_layout: String::new(), keymode: String::new() });
         let c = |app: &str, tag: u32, focused: bool| ClientInfo { app_id: app.into(), monitor: "M".into(), tags: vec![tag], focused, ..Default::default() };
         assert_eq!(urgent_apps(&[c("a", 3, false), c("b", 2, false), c("d", 3, true)], &nav), ["a"]);
     }
