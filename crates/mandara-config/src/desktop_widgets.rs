@@ -2947,8 +2947,10 @@ mod tests {
         let mut ws = DesktopWidgetsConfig::default();
         let places: Vec<Placement> = GAMES
             .into_iter()
-            .map(|g| ws.add_new(new_card(g, Anchor::Center)).unwrap())
-            .map(|id| ws.get(&id).unwrap().place.clone())
+            .map(|g| {
+                let id = ws.add_new(new_card(g, Anchor::Center)).unwrap();
+                ws.get(&id).unwrap().place.clone()
+            })
             .collect();
         assert_eq!(places[0].anchor, Anchor::Center);
         assert_eq!((places[1].x, places[1].y), FREE_ANCHORS[0].inset());

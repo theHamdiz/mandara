@@ -313,7 +313,7 @@ mod tests {
         let mut model = Model { saver: Saver { dirty: true, ..Saver::default() }, file: blocked.join("game.json"), state: b"new".to_vec(), leftovers: vec![old.clone()] };
         flush(&mut model);
         assert!(old.exists() && model.saver.dirty() && model.saver.error.is_some());
-        assert_eq!(model.leftovers, [old.clone()], "the next write tries again");
+        assert_eq!(model.leftovers, std::slice::from_ref(&old), "the next write tries again");
         model.file = dir.path().join("game.json");
         flush(&mut model);
         assert!(!old.exists() && model.leftovers.is_empty() && model.saver.error.is_none());
