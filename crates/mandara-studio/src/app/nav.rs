@@ -732,7 +732,7 @@ impl StudioView {
             }
             None => div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Start it with `mandara`; its CPU and memory appear here live."))).into_any_element(),
         };
-        let foot = format!("{compositor} · {}", tf("{on} of {total} plugins on", &[("on", &on), ("total", &total)]));
+        let foot = format!("{} · {}", mandara_ui::bidi::ltr_isolate(&compositor), tf("{on} of {total} plugins on", &[("on", &on), ("total", &total)]));
         widget(p).child(head).child(body).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(foot))).into_any_element()
     }
 

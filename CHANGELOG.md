@@ -22,8 +22,9 @@ About → What's new shows it too.
 - **A pill with a title alone shows just that.** `osd show "Backup"` no longer
   adds “Unknown” under it.
 - **Plugin details count and date themselves right.** Built-in plugins show
-  the version of Mandara they came with, and one area of settings reads
-  “1 area”, with the right plural in Arabic too.
+  the version of Mandara they came with, one area of settings reads “1 area”
+  and one setting “1 setting”, with the right plural in Arabic too. Long
+  names wrap instead of losing their end.
 - **Arabic text sits right.** Vowel marks and the shadda stand on their
   letters, words such as “في” keep the space before them, and quotes,
   brackets, dashes and ellipses stay on their own side of the word, also next
@@ -35,6 +36,11 @@ About → What's new shows it too.
   every kind of file in your language.
 - **On-screen pills are mirrored in Arabic.** The icon is at the right and
   the level grows from there.
+- **Filter chips scroll in Arabic.** Plugins and the other chip rows start at
+  the first chip and scroll on to the last one; before, a button covered the
+  first and the last ones were out of reach.
+- **Plugin cards read in Arabic.** A long description no longer breaks inside
+  its first word or runs out of the card.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.

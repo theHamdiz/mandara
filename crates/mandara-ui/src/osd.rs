@@ -1158,7 +1158,9 @@ fn event_for(kind: OsdKind, cx: &App) -> Result<OsdEvent, String> {
         OsdKind::DoNotDisturb => OsdEvent::dnd(h.notifications.quiet()),
         OsdKind::Privacy => {
             let st = crate::alerts::privacy_state(cx);
-            OsdEvent::privacy("shield", t("Privacy").to_string(), st.any(), &crate::alerts::privacy_summary(&st))
+            // The full sentence for "nothing" is wider than a pill.
+            let apps = if st.any() { crate::alerts::privacy_summary(&st) } else { t("Nothing in use").to_string() };
+            OsdEvent::privacy("shield", t("Privacy").to_string(), st.any(), &apps)
         }
         OsdKind::NightLight => {
             let on = crate::night_light::active(cx);

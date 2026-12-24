@@ -54,6 +54,7 @@
 1 problem — checked {when} with {compositor}
 1 px glass edge highlight
 1 session
+1 setting · changes apply live
 1 star
 1 thing to look at
 1 update
@@ -5548,6 +5549,7 @@ Nothing here yet
 Nothing in that drop can be kept
 Nothing in the way: one tiny pill that hides until you touch the top edge, hot corners and a word clock.
 Nothing in this session starts these yet: turn on “Mandara starts these at login”, or start them from your compositor config.
+Nothing in use
 Nothing in your compositor config fights Mandara
 Nothing installed by Mandara yet
 Nothing is listening

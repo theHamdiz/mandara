@@ -166,6 +166,9 @@ const PRODUCT_HERO_H: f32 = 236.0;
 const PRODUCT_TILE: f32 = 96.0;
 const HERO_RING: f32 = 5.0;
 const PRODUCT_TITLE_PX: f32 = 30.0;
+const PRODUCT_TITLE_LEADING_PX: f32 = 40.0;
+/// A long name wraps beside the buttons instead of losing its end.
+const PRODUCT_TITLE_LINES: usize = 2;
 const HERO_WASH_TOP_ALPHA: f32 = 0.1;
 /// Info strip cells, permission cards.
 const INFO_GRID: CardGrid = CardGrid {
@@ -839,6 +842,14 @@ fn areas_label(count: usize) -> String {
         1 => t("1 area").to_string(),
         2 => t("2 areas").to_string(),
         _ => tf("{count} areas", &[("count", &count)]),
+    }
+}
+
+/// How many settings a plugin has, in words; one has its own string.
+fn settings_label(count: usize) -> String {
+    match count {
+        1 => t("1 setting · changes apply live").to_string(),
+        _ => tf("{n} settings · changes apply live", &[("n", &count)]),
     }
 }
 
@@ -1642,8 +1653,9 @@ impl StudioView {
                                         .font_family(fonts.display.clone())
                                         .text_size(px(PRODUCT_TITLE_PX))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .truncate()
-                                        .child(m.display_name()),
+                                        .line_height(px(PRODUCT_TITLE_LEADING_PX))
+                                        .line_clamp(PRODUCT_TITLE_LINES)
+                                        .child(mandara_ui::bidi::paragraph(m.display_name())),
                                 )
                                 .child(
                                     div()
@@ -1860,15 +1872,22 @@ impl StudioView {
                                 .left_0()
                                 .right_0()
                                 .bottom_0()
-                                .p(px(SPACE_12_PX))
+                                .px(px(SPACE_12_PX))
+                                .pb(px(SPACE_12_PX))
                                 // Covers keep their icon at the right, under
-                                // the caption in right-to-left languages.
+                                // the caption in right-to-left languages: the
+                                // cover fades out before the words start.
                                 .when(mandara_ui::bidi::rtl(), |el| {
-                                    el.pt(px(SPACE_22_PX)).bg(mandara_core::oklab_gradient(
-                                        GRADIENT_VERTICAL_DEG,
-                                        p.surface_dim.with_alpha(0.0),
-                                        p.surface_dim,
-                                    ))
+                                    let shade = p.surface_dim.with_alpha(ALPHA_90);
+                                    el.bg(shade.hsla()).pt(px(SPACE_4_PX)).child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .right_0()
+                                            .top(px(-SPACE_22_PX))
+                                            .h(px(SPACE_22_PX))
+                                            .bg(mandara_core::oklab_gradient(GRADIENT_VERTICAL_DEG, shade.with_alpha(0.0), shade)),
+                                    )
                                 })
                                 .row()
                                 .flex_col()
@@ -2028,10 +2047,7 @@ impl StudioView {
                                     .text_size(px(TEXT_13_PX))
                                     .font_weight(FontWeight::MEDIUM)
                                     .font_features(mandara_ui::fonts::tabular_nums())
-                                    .child(tf(
-                                        "{n} settings · changes apply live",
-                                        &[("n", &list.len())],
-                                    )),
+                                    .child(settings_label(list.len())),
                             )
                             .child(names),
                     )
@@ -2439,10 +2455,7 @@ impl StudioView {
                             .text_size(px(TEXT_12_PX))
                             .text_color(p.on_surface_variant.hsla())
                             .font_features(mandara_ui::fonts::tabular_nums())
-                            .child(tf(
-                                "{n} settings · changes apply live",
-                                &[("n", &list.len())],
-                            )),
+                            .child(settings_label(list.len())),
                     ),
             )
             .child(
@@ -2832,6 +2845,9 @@ mod tests {
         let say = |lang, n| with_language(Some(lang), || areas_label(n));
         assert_eq!([1, 2, 3].map(|n| say(Lang::En, n)), ["1 area", "2 areas", "3 areas"]);
         assert_eq!([1, 2, 3].map(|n| say(Lang::Ar, n)), ["مجال واحد", "مجالان", "3 مجالات"]);
+        let one = |lang| with_language(Some(lang), || settings_label(1));
+        assert!(one(Lang::En).starts_with("1 setting ·"), "{}", one(Lang::En));
+        assert!(one(Lang::Ar).starts_with("إعداد واحد ·"), "{}", one(Lang::Ar));
     }
 
     /// The plugin detail tells you which built-ins go online.
