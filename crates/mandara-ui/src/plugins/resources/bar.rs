@@ -128,10 +128,10 @@ impl Chip {
     }
 }
 
-/// A figure in its fixed-width slot, so `9%` → `10%` never moves a
-/// neighbour.
+/// A figure in its slot beside its chart, so `9%` → `10%` never moves a
+/// neighbour; `100%` widens it rather than run into the chart.
 fn figure(value: f32, color: Color) -> gpui::Div {
-    div().w(px(CHIP_VALUE_W_PX)).flex_none().text_color(color.hsla()).child(percent_text(value))
+    div().min_w(px(CHIP_VALUE_W_PX)).flex_none().text_left().text_color(color.hsla()).child(percent_text(value))
 }
 
 /// A chart chip's figure, after a dot in its series' colour (`key`).
@@ -176,7 +176,7 @@ pub(super) fn render(chip: &RefCell<Chip>, palette: &MandaraPalette, window: &mu
                     .items_center()
                     .gap(px(CHIP_RING_GAP_PX))
                     .child(ring(value, CHIP_RING_D_PX, CHIP_RING_STROKE_PX, color, track))
-                    .child(div().w(px(CHIP_VALUE_W_PX)).text_color(palette.on_surface_variant.hsla()).child(percent_text(value)))
+                    .child(div().min_w(px(CHIP_VALUE_W_PX)).flex_none().text_left().text_color(palette.on_surface_variant.hsla()).child(percent_text(value)))
             };
             div()
                 .flex()

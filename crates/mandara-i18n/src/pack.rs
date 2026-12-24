@@ -61,6 +61,7 @@
 //! valid UTF-8, and that every stored key hashes to its entry. Anything else
 //! is an error, never a panic.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use crate::Lang;
@@ -170,6 +171,26 @@ fn align(n: usize, to: usize) -> usize {
     n.div_ceil(to) * to
 }
 
+/// Unicode Right-to-Left Mark (zero width, strong direction).
+const RLM: char = '\u{200F}';
+
+fn is_rtl_letter(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// `value` as the pack of a right-to-left language stores it. A translation
+/// that opens with a Latin name or a placeholder ("MangoWM وNiri", "{name}
+/// جاهز") would take the name's direction and be laid out left to right;
+/// a leading mark says which way the sentence reads.
+pub(crate) fn directed(lang: Lang, value: &str) -> Cow<'_, str> {
+    let opens_latin = || value.chars().find(|c| c.is_alphabetic() || *c == RLM).is_some_and(|c| c != RLM && !is_rtl_letter(c));
+    if lang.is_rtl() && opens_latin() && value.chars().any(|c| c.is_alphabetic() && is_rtl_letter(c)) {
+        Cow::Owned(format!("{RLM}{value}"))
+    } else {
+        Cow::Borrowed(value)
+    }
+}
+
 /// Builds a pack for `lang` and Mandara `version` from `(english, translation)`
 /// pairs. Fails on an empty key or translation, on two keys with the same
 /// hash (including a key listed twice), and when the pack would exceed the
@@ -179,7 +200,7 @@ pub fn build<'a>(lang: Lang, version: &str, entries: impl IntoIterator<Item = (&
     let too_long = |what: &str| format!("{what} is too long for a language pack");
     let version_len = u16::try_from(version.len()).map_err(|_| too_long("the version"))?;
     let lang_len = u16::try_from(code.len()).map_err(|_| too_long("the language code"))?;
-    let mut rows: Vec<(u64, &str, &str)> = entries.into_iter().map(|(k, v)| (hash(k), k, v)).collect();
+    let mut rows: Vec<(u64, &str, Cow<'a, str>)> = entries.into_iter().map(|(k, v)| (hash(k), k, directed(lang, v))).collect();
     if let Some((_, k, _)) = rows.iter().find(|(_, k, v)| k.is_empty() || v.is_empty()) {
         return Err(format!("empty key or translation ({k:?})"));
     }
@@ -479,11 +500,25 @@ mod tests {
         let p = Pack::parse(&bytes, "1.2.3", Lang::Ar).unwrap();
         assert_eq!((p.len(), p.version(), p.lang()), (3, "1.2.3", Lang::Ar));
         assert_eq!(p.get("Settings"), Some("الإعدادات"));
-        assert_eq!(p.get("{n} items"), Some("{n} عناصر"));
+        assert_eq!(p.get("{n} items"), Some("\u{200f}{n} عناصر"));
         assert_eq!(p.get("Missing"), None);
         assert_eq!(p.get(""), None);
         assert_eq!(p.key_of("مرحبًا"), Some("Hello"));
         assert_eq!(p.iter().count(), 3);
+    }
+
+    #[test]
+    fn right_to_left_sentences_that_open_in_latin_say_their_direction() {
+        let entries = [("a", "MangoWM وNiri"), ("b", "{name} جاهز"), ("c", "الشبكة وBluetooth"), ("d", "Wi-Fi"), ("e", "\u{200f}Jay جاهز")];
+        let arabic = build(Lang::Ar, "1.0.0", entries).unwrap();
+        let arabic = Pack::parse(&arabic, "1.0.0", Lang::Ar).unwrap();
+        assert_eq!(arabic.get("a"), Some("\u{200f}MangoWM وNiri"));
+        assert_eq!(arabic.get("b"), Some("\u{200f}{name} جاهز"));
+        for (key, value) in &entries[2..] {
+            assert_eq!(arabic.get(key), Some(*value));
+        }
+        let german = build(Lang::De, "1.0.0", entries).unwrap();
+        assert_eq!(Pack::parse(&german, "1.0.0", Lang::De).unwrap().get("a"), Some("MangoWM وNiri"));
     }
 
     #[test]

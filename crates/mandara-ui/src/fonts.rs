@@ -412,6 +412,42 @@ mod tests {
         assert!(last < colon && colon < first, "colon at {colon} outside {last}..{first}");
     }
 
+    /// Quotes, dots and the ellipsis are drawn in the Arabic run, so they are
+    /// mirrored and ordered with it, not left to right on their own.
+    #[test]
+    fn marks_beyond_ascii_join_the_arabic_run() {
+        let Some((_chain_lock, system, chain)) = system_with_chain() else { return };
+        let text = "خيار «سكون» · النوم…";
+        let glyphs = positions(&system, text);
+        let at = |c: char| {
+            let index = text.find(c).expect("mark");
+            glyphs.iter().find(|g| g.0 == index).copied().expect("glyph")
+        };
+        for (mark, mirrored) in [('«', '»'), ('»', '«')] {
+            let (_, _, font, glyph) = at(mark);
+            assert_eq!(system.face_summary(font).expect("face").0, chain[0]);
+            assert_eq!(system.glyph_for_char(font, mirrored).map(|g| g.0), Some(glyph), "{mark} points outward");
+        }
+        let (word, last) = (at('س').1, at('م').1);
+        assert!(at('»').1 < word && word < at('«').1, "the quotes sit around the word");
+        assert!(at('…').1 < last, "the ellipsis ends the line, at the left");
+    }
+
+    /// A mark touching an Arabic word stays at that word's end even when a
+    /// number or a Latin word shares the rest of its run.
+    #[test]
+    fn marks_touching_an_arabic_word_stay_beside_it() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let at = |text: &str, c: char| {
+            let index = text.find(c).expect("mark");
+            positions(&system, text).iter().find(|g| g.0 == index).expect("glyph").1
+        };
+        let text = "عدد الاختصارات: 81 · المندرة";
+        assert!(at(text, '8') < at(text, ':') && at(text, ':') < at(text, 'ت'), "the colon ends the word");
+        let text = "عدد Jay (المركب) 3";
+        assert!(at(text, 'م') < at(text, '(') && at(text, ')') < at(text, 'ب'), "the brackets hold the word");
+    }
+
     #[test]
     fn numbers_before_arabic_are_laid_out() {
         let Some((_chain_lock, system, _)) = system_with_chain() else { return };

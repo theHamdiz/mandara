@@ -968,7 +968,7 @@ impl StudioView {
                             .text_end()
                             .text_size(px(TEXT_12_PX))
                             .text_color(p.on_surface_variant.hsla())
-                            .child(slider_text(v, step, unit)),
+                            .child(mandara_ui::bidi::paragraph(slider_text(v, step, unit))),
                     )
                     .into_any_element()
             }
@@ -1081,11 +1081,7 @@ impl StudioView {
                                     .text_end()
                                     .text_size(px(TEXT_12_PX))
                                     .text_color(p.on_surface_variant.hsla())
-                                    .child(if step >= 1.0 {
-                                        format!("{v:.0}{unit}")
-                                    } else {
-                                        format!("{v:.2}{unit}")
-                                    }),
+                                    .child(mandara_ui::bidi::paragraph(slider_text(v, step, unit))),
                             )
                             .child(
                                 div()
@@ -3337,8 +3333,19 @@ fn snap_slider(f: f32, (min, max, step): (f64, f64, f64)) -> f64 {
     keyboard::snap(min + (max - min) * f64::from(f), (min, max, step))
 }
 
-/// A setting slider's value as its readout and value bubble show it.
+/// A setting slider's value as its readout and value bubble show it, with
+/// the units of time in the interface language ("8 ث").
 fn slider_text(v: f64, step: f64, unit: &str) -> String {
+    let time = match unit {
+        " s" => t("s"),
+        " min" => t("min"),
+        " h" => t("h"),
+        " d" => t("d"),
+        _ => "",
+    };
+    if !time.is_empty() {
+        return format!("{} {time}", slider_text(v, step, ""));
+    }
     if step >= 1.0 {
         format!("{v:.0}{unit}")
     } else if step >= TWO_DECIMAL_STEP {

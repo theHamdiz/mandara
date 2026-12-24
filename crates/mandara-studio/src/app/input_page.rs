@@ -132,7 +132,7 @@ impl StudioView {
             .row()
             .flex_col()
             .gap(px(SPACE_26_PX))
-            .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(status))
+            .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(status)))
             .child(section(t("Keyboard layouts").into(), vec![layouts]))
             .child(keyboard)
             .child(super::grid::pair(self.page.column_w, DIM_320_PX, SPACE_14_PX, div().flex_1().child(mouse), div().flex_1().child(touchpad)))
@@ -143,7 +143,7 @@ impl StudioView {
 
     fn input_layouts(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         if let Some(note) = running().and_then(mandara_config::compositor::Target::settings_elsewhere) {
-            return card(p).child(div().text_color(p.on_surface_variant.hsla()).child(tr(note))).into_any_element();
+            return card(p).child(div().text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tr(note)))).into_any_element();
         }
         let kb = cfg.compositor.input.keyboard.clone();
         let index = Self::input_catalog(cx);

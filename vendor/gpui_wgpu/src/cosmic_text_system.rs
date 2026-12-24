@@ -1712,11 +1712,23 @@ fn compute_run_spans(
     spans
 }
 
-/// Mandara patch 6: moves spans made only of ASCII spaces and punctuation
+/// Whether `ch` takes its direction from the text around it: spaces, ASCII
+/// punctuation, and marks such as « » “ ” … · –.
+fn is_direction_neutral(ch: char) -> bool {
+    if ch.is_ascii() {
+        return !ch.is_ascii_alphanumeric();
+    }
+    use unicode_bidi::BidiClass::{CS, ES, ET, ON, WS};
+    matches!(unicode_bidi::bidi_class(ch), CS | ES | ET | ON | WS)
+}
+
+/// Mandara patch 6: moves spans made only of spaces and punctuation
 /// into a neighbouring fallback span that can draw them. cosmic-text
 /// resolves the direction of a punctuation-only span on its own, so the ":"
 /// in Arabic "مجدول: التبديل" (Inter between two Cairo spans) was laid out
-/// left-to-right and drawn at the wrong end of the line.
+/// left-to-right and drawn at the wrong end of the line. Marks touching a
+/// right-to-left letter move the same way out of a span that also holds
+/// other text (the ":" in "الاختصارات: 81 · ").
 fn absorb_neutral_spans(
     text: &str,
     spans: &mut SmallVec<[RunSpan; 4]>,
@@ -1726,8 +1738,9 @@ fn absorb_neutral_spans(
     let is_neutral = |span: &RunSpan| {
         text[span.start..span.end]
             .chars()
-            .all(|ch| ch.is_ascii() && !ch.is_ascii_alphanumeric())
+            .all(is_direction_neutral)
     };
+    split_touching_marks(text, spans, fallback_chain, covers);
     for ix in 0..spans.len() {
         if spans[ix].slot.is_some() || !is_neutral(&spans[ix]) {
             continue;
@@ -1754,6 +1767,56 @@ fn absorb_neutral_spans(
         }
     }
     *spans = merged;
+}
+
+/// Whether `ch` is a letter of a right-to-left script.
+fn is_right_to_left(ch: char) -> bool {
+    use unicode_bidi::BidiClass::{AL, R};
+    matches!(unicode_bidi::bidi_class(ch), AL | R)
+}
+
+/// Mandara patch 6: moves the marks between a right-to-left letter and the
+/// next space from a primary span's ends to the letter's span, when its font
+/// can draw them. A mark shaped apart from the word it touches is drawn at
+/// that word's wrong end.
+fn split_touching_marks(
+    text: &str,
+    spans: &mut SmallVec<[RunSpan; 4]>,
+    fallback_chain: &[(FontId, SharedString)],
+    covers: &impl Fn(FontId, char) -> bool,
+) {
+    let font_of = |span: &RunSpan| Some(fallback_chain.get(span.slot?)?.0);
+    let moves = |font_id: FontId, ch: &char| {
+        is_direction_neutral(*ch) && !ch.is_whitespace() && covers(font_id, *ch)
+    };
+    for ix in 1..spans.len() {
+        let boundary = spans[ix].start;
+        if spans[ix].slot.is_none()
+            && text[..boundary].chars().next_back().is_some_and(is_right_to_left)
+            && let Some(font_id) = font_of(&spans[ix - 1])
+        {
+            let len: usize = text[boundary..spans[ix].end]
+                .chars()
+                .take_while(|ch| moves(font_id, ch))
+                .map(char::len_utf8)
+                .sum();
+            spans[ix - 1].end += len;
+            spans[ix].start += len;
+        } else if spans[ix - 1].slot.is_none()
+            && text[boundary..].chars().next().is_some_and(is_right_to_left)
+            && let Some(font_id) = font_of(&spans[ix])
+        {
+            let len: usize = text[spans[ix - 1].start..boundary]
+                .chars()
+                .rev()
+                .take_while(|ch| moves(font_id, ch))
+                .map(char::len_utf8)
+                .sum();
+            spans[ix - 1].end -= len;
+            spans[ix].start -= len;
+        }
+    }
+    spans.retain(|span| span.start < span.end);
 }
 
 fn slot_font_id(

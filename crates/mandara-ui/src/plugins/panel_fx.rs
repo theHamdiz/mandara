@@ -1056,14 +1056,14 @@ pub fn header(
                         .font_weight(FontWeight::SEMIBOLD)
                         .whitespace_nowrap()
                         .truncate()
-                        .child(title.into()),
+                        .child(crate::bidi::paragraph(title)),
                 )
                 .child(
                     div()
                         .text_size(px(text::LABEL))
                         .text_color(palette.on_surface_variant.hsla())
                         .truncate()
-                        .child(subtitle.into()),
+                        .child(crate::bidi::paragraph(subtitle)),
                 ),
         )
         .when_some(trailing, |el, t| el.child(t))

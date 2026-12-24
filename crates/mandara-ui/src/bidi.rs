@@ -46,11 +46,16 @@ fn mirrored_icon(name: &'static str, rtl: bool) -> &'static str {
 const RTL_RANGES: [std::ops::RangeInclusive<u32>; 3] = [0x0590..=0x08FF, 0xFB1D..=0xFDFF, 0xFE70..=0xFEFF];
 
 /// Whether `text` reads right to left: its first letter is from a
-/// right-to-left script (UAX #9 P2, simplified to letters). Text without
+/// right-to-left script (UAX #9 P2, simplified to letters), or a
+/// right-to-left mark comes before it (as in translations that open with a
+/// Latin name, see `mandara_i18n::pack`). Text without
 /// letters (numbers, paths of symbols) follows the UI language.
 pub fn text_is_rtl(text: &str) -> bool {
-    text.chars().find(|c| c.is_alphabetic()).map_or_else(rtl, is_rtl_char)
+    text.chars().find(|&c| c.is_alphabetic() || c == RLM).map_or_else(rtl, |c| c == RLM || is_rtl_char(c))
 }
+
+/// Unicode Right-to-Left Mark (zero width, strong direction).
+const RLM: char = '\u{200F}';
 
 /// Whether `c` is from a right-to-left script.
 pub fn is_rtl_char(c: char) -> bool {
@@ -76,6 +81,34 @@ pub fn ltr_isolate(text: &str) -> String {
 
 fn isolate(text: &str, rtl: bool) -> String {
     if rtl { format!("{LRI}{text}{PDI}") } else { text.to_string() }
+}
+
+/// Opening punctuation a path or flag can follow within its word.
+const OPENERS: [char; 8] = ['(', '[', '"', '\'', '`', '\u{201c}', '\u{2018}', '«'];
+
+/// Where `text` (a right-to-left sentence) needs a left-to-right mark so a
+/// path or a flag reads as one: before its leading `~/.`, `/`, `./` or `--`,
+/// and after a closing `/`. Those have no direction of their own, so they
+/// would jump to the other side of the Latin word they belong to.
+fn latin_mark_points(text: &str) -> Vec<usize> {
+    let mut points = Vec::new();
+    let mut start = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let body = word.trim_end().trim_start_matches(OPENERS);
+        let at = start + word.trim_end().len() - body.len();
+        start += word.len();
+        let lead = body.find(|c: char| c.is_ascii_alphanumeric()).unwrap_or(0);
+        if lead == 0 || !body[..lead].bytes().all(|b| b"~/.-$".contains(&b)) || !body[lead..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        points.push(at);
+        // The last Latin character and the slash that closes it.
+        let end = body.rfind(|c: char| c.is_ascii_alphanumeric()).map_or(body.len(), |i| i + 1);
+        if body[end..].starts_with('/') {
+            points.push(at + end + 1);
+        }
+    }
+    points
 }
 
 /// Reading-direction aware layout for any GPUI element.
@@ -153,8 +186,37 @@ mod tests {
         assert_eq!(isolate("26 px", false), "26 px");
     }
 
+    /// `justify_end` in a reversed row means the reading end: a switch that
+    /// is on and a dialog's buttons sit at the left in Arabic.
+    #[test]
+    fn packing_follows_a_reversed_row() {
+        use gpui::JustifyContent;
+        assert_eq!(gpui::div().justify_end().style().justify_content, Some(JustifyContent::FlexEnd));
+        assert_eq!(gpui::div().justify_start().style().justify_content, Some(JustifyContent::FlexStart));
+    }
+
+    #[test]
+    fn paths_and_flags_in_a_right_to_left_sentence_are_marked() {
+        let marked = |text: &str| {
+            let mut out = text.to_string();
+            for at in latin_mark_points(text).into_iter().rev() {
+                out.insert(at, '|');
+            }
+            out
+        };
+        assert_eq!(marked("في ~/.config/pinnacle. يقرأ"), "في |~/.config/pinnacle. يقرأ");
+        assert_eq!(marked("إلى ~/.config/mandara/، ثم"), "إلى |~/.config/mandara/|، ثم");
+        assert_eq!(marked("شغّل (--dry-run) أو «/etc/pam.d»"), "شغّل (|--dry-run) أو «|/etc/pam.d»");
+        // A slash between words, numbers and Latin names keep their place.
+        for plain in ["تشغيل / إيقاف مؤقت", "فاتح/داكن", "من -5 إلى 5", "ملف config.toml", "24/7", "…", ""] {
+            assert_eq!(marked(plain), plain);
+        }
+    }
+
     #[test]
     fn text_direction_follows_the_first_letter() {
+        assert!(text_is_rtl("\u{200f}MangoWM وNiri"));
+        assert!(!text_is_rtl("MangoWM وNiri"));
         assert!(text_is_rtl("مرحبا world"));
         assert!(!text_is_rtl("~/Downloads/وثائق"));
         assert!(text_is_rtl("«الاسم» (اختياري)"));

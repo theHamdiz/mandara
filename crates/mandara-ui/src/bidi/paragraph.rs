@@ -52,7 +52,33 @@ pub fn styled_paragraph(text: impl Into<SharedString>, highlights: Vec<(Range<us
     if !super::has_rtl(&text) {
         return StyledText::new(text).with_highlights(highlights).into_any_element();
     }
+    let (text, highlights) = mark_latin(text, highlights);
     Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, clip: None }.into_any_element()
+}
+
+/// `text` with a left-to-right mark at each path and flag in it (see
+/// [`super::latin_mark_points`]), and `highlights` moved along.
+fn mark_latin(text: SharedString, mut highlights: Vec<(Range<usize>, HighlightStyle)>) -> (SharedString, Vec<(Range<usize>, HighlightStyle)>) {
+    if !super::text_is_rtl(&text) {
+        return (text, highlights);
+    }
+    let points = super::latin_mark_points(&text);
+    if points.is_empty() {
+        return (text, highlights);
+    }
+    let mut marked = String::with_capacity(text.len() + points.len() * LRM.len_utf8());
+    let mut from = 0;
+    for &at in &points {
+        marked.push_str(&text[from..at]);
+        marked.push(LRM);
+        from = at;
+    }
+    marked.push_str(&text[from..]);
+    for (range, _) in &mut highlights {
+        let moved = |at: usize| at + points.partition_point(|&p| p <= at) * LRM.len_utf8();
+        *range = moved(range.start)..moved(range.end);
+    }
+    (marked.into(), highlights)
 }
 
 /// Whether a clamped paragraph left text out, as its last layout found
@@ -773,6 +799,18 @@ fn fit_chars(text: &str, range: Range<usize>, max: f32, measure: &mut impl FnMut
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_marked_path_keeps_its_highlight() {
+        let bold = HighlightStyle { font_weight: Some(gpui::FontWeight::BOLD), ..Default::default() };
+        let text = "في ~/.config/ ثم";
+        let word = text.find("ثم").unwrap();
+        let (marked, styles) = mark_latin(text.into(), vec![(word..text.len(), bold)]);
+        assert_eq!(marked.as_ref(), "في \u{200e}~/.config/\u{200e} ثم");
+        assert_eq!(&marked[styles[0].0.clone()], "ثم");
+        // A left-to-right sentence with an Arabic name in it is left alone.
+        assert_eq!(mark_latin("in ~/.config: المندرة".into(), Vec::new()).0.as_ref(), "in ~/.config: المندرة");
+    }
 
     /// Every character is one unit wide.
     fn chars(text: &str) -> impl FnMut(Range<usize>) -> f32 + '_ {

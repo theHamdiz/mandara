@@ -505,6 +505,14 @@ reached with Tab into view.
 
 Mandara Studio uses it to scroll its settings page after Tab.
 
+## 17. `justify_start` / `justify_end` follow a reversed row (`styled.rs`)
+
+Both set `FlexStart` / `FlexEnd`, as Tailwind's classes of the same name do,
+instead of `Start` / `End`. Nothing changes in an ordinary row or column. In
+`flex_row_reverse`, which `mandara_ui::bidi` uses for right-to-left reading
+order, the end is now the row's own end (the left) rather than always the
+right: a switch that is on moves its knob, and a dialog's buttons mirror.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

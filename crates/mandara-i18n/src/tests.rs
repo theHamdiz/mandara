@@ -310,7 +310,7 @@ fn every_catalog_compiles_into_a_pack_that_answers_like_it() {
         let p = pack::Pack::parse(&bytes, "9.9.9", lang).unwrap();
         assert_eq!(p.len(), c.len(), "{}", lang.code());
         for (k, v) in c.iter() {
-            assert_eq!(p.get(k), Some(v), "{}: {k:?}", lang.code());
+            assert_eq!(p.get(k), Some(pack::directed(lang, v).as_ref()), "{}: {k:?}", lang.code());
         }
     }
 }

@@ -1057,6 +1057,7 @@ impl StudioView {
         let actions = div()
             .row()
             .flex_wrap()
+            .items_center()
             .gap(px(SPACE_8_PX))
             // River's init is a script Mandara never edits: the status line
             // gives the line to add by hand.

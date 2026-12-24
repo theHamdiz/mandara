@@ -29,6 +29,17 @@ About → What's new shows it too.
   right-to-left languages: columns, rows and titles are mirrored, and
   brackets and slashes sit where they belong. So do the search boxes in
   Mandara's panels.
+- In right-to-left languages a switch that is on moves its knob to the other
+  side, a dialog's buttons sit at the reading end, search hints start at the
+  right, and paths such as `~/.config` keep their order inside a sentence.
+- Arabic, Persian and Urdu sentences that begin with a name such as MangoWM
+  read right to left, quotes and trailing dots point the right way, and
+  Studio's sliders show their units in your language.
+- The shortcuts sheet lists numbered shortcuts by number, so workspace 2
+  comes before workspace 10.
+- Studio → Displays no longer says that every display is off when the
+  compositor reports none to arrange, as in a nested session.
+- The bar's processor and memory figures no longer touch their rings at 100%.
 - In Studio, the reason a setting is locked wraps beside its switch instead
   of pushing the switch over the edge of the card.
 - The dot that marks the running compositor in Studio shows in the light

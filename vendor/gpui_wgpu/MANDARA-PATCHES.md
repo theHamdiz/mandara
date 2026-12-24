@@ -115,10 +115,11 @@ Arabic. Which face that is depends on the machine.
 * Chain spans ask each family for the weight it actually has (CSS Fonts 4
   § 5.2 matching, `css_nearest_weight`), or the exact weight when the family is
   variable, so cosmic-text never skips a chain family.
-* ASCII spaces and punctuation between two chain spans join them
-  (`absorb_neutral_spans`). cosmic-text resolves the direction of a
+* Spaces and punctuation (ASCII, and marks such as « » “ ” … ·) next to a
+  chain span join it (`absorb_neutral_spans`). cosmic-text resolves the direction of a
   punctuation-only span on its own, which moved the ":" of RTL text to the end
-  of the line.
+  of the line, left the quotes of «سكون» unmirrored and put a cut row's "…"
+  before its last word.
 * Lines are laid out with `Wrap::Word` and no width instead of `Wrap::None`.
   cosmic-text 0.19's `Wrap::None` path gives a leading run whose direction
   differs from the line's an empty range, so the "5" of Arabic "5 د" (and the
