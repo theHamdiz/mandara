@@ -240,7 +240,9 @@ fn only_what_was_installed_is_removed() {
     assert_eq!(removed.kept.len(), 2);
     assert!(!folder.join("a.ttf").exists() && folder.join("b.ttf").exists() && folder.join("notes.txt").exists());
     assert_eq!(store.installed().iter().map(|i| i.source.as_str()).collect::<Vec<_>>(), ["t"]);
-    assert!(store.remove("s", "Same Name").is_err());
+    // Gone already: nothing left to do, and the other source's stays.
+    let again = store.remove("s", "Same Name").unwrap();
+    assert!(again.names.is_empty() && again.kept.is_empty());
     store.remove("t", "Same Name").unwrap();
     assert!(!store.root().join(&two.folder).exists());
 }

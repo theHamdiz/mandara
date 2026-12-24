@@ -332,10 +332,11 @@ impl Store {
         Ok(kept)
     }
 
-    /// Removes an installed family.
+    /// Removes an installed family. One that is gone already (removed from
+    /// the terminal while a page listed it) is what was asked for.
     pub fn remove(&self, source: &str, family: &str) -> Result<Removed, String> {
         let _lock = self.lock()?;
-        let installed = self.find(source, family).ok_or_else(|| tf("{font} isn't installed by Mandara", &[("font", &family)]))?;
+        let Some(installed) = self.find(source, family) else { return Ok(Removed { names: Vec::new(), kept: Vec::new() }) };
         let kept = self.delete(&installed)?;
         Ok(Removed { names: installed.names, kept })
     }
