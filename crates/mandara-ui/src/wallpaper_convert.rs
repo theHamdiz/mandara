@@ -529,48 +529,78 @@ pub fn request(
     state.wanted_token = state.wanted_token.saturating_add(1);
     let token = state.wanted_token;
     state.wanted = Some((path.clone(), token));
-    let probe = path.clone();
     let video = crate::state::config(cx)
         .read(cx)
         .get()
         .wallpaper
         .video
         .clone();
-    let task = cx
-        .background_executor()
-        .spawn(async move { verdict_for(&probe, &video) });
     cx.spawn(async move |cx| {
-        let verdict = task.await;
-        cx.update(|cx| {
-            if cx.default_global::<Conversions>().wanted.as_ref() != Some(&(path.clone(), token))
-            {
-                reply(
-                    Err(t("Another wallpaper was chosen first").to_string()),
-                    cx,
-                );
-                return;
-            }
-            match verdict {
-                Verdict::Ready => {
-                    cx.default_global::<Conversions>().deferred = None;
-                    crate::wallpaper::apply(path.clone(), cx);
-                    reply(Ok(json!({ "path": path })), cx);
-                }
-                Verdict::Convert => {
-                    start_soon(path.clone(), true, token, cx);
-                    reply(Ok(json!({ "path": path, "converting": true })), cx);
-                }
-                Verdict::Refuse(why) => {
-                    let owns = cx.default_global::<Conversions>().wanted.as_ref()
-                        == Some(&(path.clone(), token));
-                    if owns {
-                        cx.default_global::<Conversions>().wanted = None;
-                        reconsider_deferred(cx);
+        let mut checked = video;
+        let mut reply = Some(reply);
+        loop {
+            let probe = path.clone();
+            let settings = checked.clone();
+            let verdict = cx
+                .background_executor()
+                .spawn(async move { verdict_for(&probe, &settings) })
+                .await;
+            let again = cx.update(|cx| {
+                if cx.default_global::<Conversions>().wanted.as_ref()
+                    != Some(&(path.clone(), token))
+                {
+                    if let Some(reply) = reply.take() {
+                        reply(
+                            Err(t("Another wallpaper was chosen first").to_string()),
+                            cx,
+                        );
                     }
-                    reply(Err(why), cx);
+                    return None;
                 }
+                let now = crate::state::config(cx)
+                    .read(cx)
+                    .get()
+                    .wallpaper
+                    .video
+                    .clone();
+                if settings_changed(&checked, &now) {
+                    // The verdict belongs to the settings it ran under.
+                    // Keep this request's token and check again.
+                    return Some(now);
+                }
+                match verdict {
+                    Verdict::Ready => {
+                        cx.default_global::<Conversions>().deferred = None;
+                        crate::wallpaper::apply(path.clone(), cx);
+                        if let Some(reply) = reply.take() {
+                            reply(Ok(json!({ "path": path })), cx);
+                        }
+                    }
+                    Verdict::Convert => {
+                        start_soon(path.clone(), true, token, cx);
+                        if let Some(reply) = reply.take() {
+                            reply(Ok(json!({ "path": path, "converting": true })), cx);
+                        }
+                    }
+                    Verdict::Refuse(why) => {
+                        let owns = cx.default_global::<Conversions>().wanted.as_ref()
+                            == Some(&(path.clone(), token));
+                        if owns {
+                            cx.default_global::<Conversions>().wanted = None;
+                            reconsider_deferred(cx);
+                        }
+                        if let Some(reply) = reply.take() {
+                            reply(Err(why), cx);
+                        }
+                    }
+                }
+                None
+            });
+            match again {
+                Some(now) => checked = now,
+                None => break,
             }
-        });
+        }
     })
     .detach();
 }
@@ -595,28 +625,49 @@ pub fn unshowable(path: PathBuf, error: String, cx: &mut App) {
     if state.job.as_ref().is_some_and(|j| j.source == path) || state.told.contains(&path) {
         return;
     }
-    let probe = path.clone();
     let video = crate::state::config(cx)
         .read(cx)
         .get()
         .wallpaper
         .video
         .clone();
-    let task = cx
-        .background_executor()
-        .spawn(async move { verdict_for(&probe, &video) });
     cx.spawn(async move |cx| {
-        let verdict = task.await;
-        cx.update(|cx| {
-            let reason = match verdict {
-                Verdict::Convert => return start_soon(path, false, 0, cx),
-                Verdict::Ready => error,
-                Verdict::Refuse(why) => why,
-            };
-            if cx.default_global::<Conversions>().tell(&path) {
-                refused(&path, reason, cx);
+        let mut checked = video;
+        loop {
+            let probe = path.clone();
+            let settings = checked.clone();
+            let verdict = cx
+                .background_executor()
+                .spawn(async move { verdict_for(&probe, &settings) })
+                .await;
+            let again = cx.update(|cx| {
+                let now = crate::state::config(cx)
+                    .read(cx)
+                    .get()
+                    .wallpaper
+                    .video
+                    .clone();
+                if settings_changed(&checked, &now) {
+                    return Some(now);
+                }
+                let reason = match verdict {
+                    Verdict::Convert => {
+                        start_soon(path.clone(), false, 0, cx);
+                        return None;
+                    }
+                    Verdict::Ready => error.clone(),
+                    Verdict::Refuse(why) => why,
+                };
+                if cx.default_global::<Conversions>().tell(&path) {
+                    refused(&path, reason, cx);
+                }
+                None
+            });
+            match again {
+                Some(now) => checked = now,
+                None => break,
             }
-        });
+        }
     })
     .detach();
 }

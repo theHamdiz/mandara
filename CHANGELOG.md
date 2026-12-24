@@ -49,7 +49,8 @@ About lists every recent contributor, Update all stays in the shell, video wallp
   still becomes the wallpaper if its conversion retargets, a file replaced
   in place converts again, and a clip that no longer needs converting
   under the current codec is left as it is. A codec change while that
-  check is running is checked again.
+  check is running is checked again. Choosing a clip checks it again if
+  the codec changes while that choice is still being read.
 
 ## 0.62.3 — 2026-12-23
 
