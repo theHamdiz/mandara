@@ -41,6 +41,9 @@ About → What's new shows it too.
   language instead of “min”. Wind speeds use your language's units as well,
   such as “م/ث” and “كم/س” in Arabic, in Studio, the weather panel and the
   desktop widget.
+- **Paths and options stay whole in Arabic, Persian and Urdu.** Texts with
+  `~/.local/share/icons`, `--force` or `.zip` no longer move the first signs
+  to the other end.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
   cut them in the middle of a letter.

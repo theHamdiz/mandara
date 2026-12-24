@@ -301,6 +301,40 @@ fn degrees_and_commands_stay_whole_in_right_to_left_languages() {
     }
 }
 
+/// Whether a path, a file ending or an option follows a right-to-left word
+/// directly: its first signs go with the word, to its far end.
+fn begins_a_command_part_after_a_right_to_left_word(text: &str) -> bool {
+    let (mut before, mut left_to_right) = (' ', false);
+    text.char_indices().any(|(i, c)| {
+        let next = text[i + c.len_utf8()..].chars().next();
+        let letter = next.is_some_and(|n| n.is_ascii_alphabetic());
+        let sign = match c {
+            '~' => next == Some('/'),
+            '-' => letter || next == Some('-'),
+            '/' | '.' => letter,
+            _ => false,
+        };
+        let begins = sign && !left_to_right && !before.is_ascii_alphanumeric() && !"/.~-_}>$@#%:=\\".contains(before);
+        if c.is_alphabetic() || c == '\u{200E}' {
+            left_to_right = c.is_ascii() || c == '\u{200E}';
+        }
+        before = c;
+        begins
+    })
+}
+
+#[test]
+fn paths_and_options_stay_whole_in_right_to_left_languages() {
+    let stray = begins_a_command_part_after_a_right_to_left_word;
+    assert!(stray("في ~/.local") && stray("(--demo يعاين)") && stray("ملف .zip"));
+    assert!(!stray("في \u{200E}~/.local") && !stray("ffmpeg -i clip") && !stray("next / prev") && !stray("كلمة - كلمة"));
+    for lang in Lang::ALL.into_iter().filter(|l| l.is_rtl()) {
+        let catalog = source_catalog(lang);
+        let all: Vec<&str> = catalog.keys().filter_map(|key| catalog.get(key)).filter(|text| text.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) && stray(text)).collect();
+        assert!(all.is_empty(), "{}: {all:#?}", lang.code());
+    }
+}
+
 #[test]
 fn every_key_is_translated() {
     let keys = source_keys();
