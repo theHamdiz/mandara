@@ -151,7 +151,7 @@ impl StudioView {
             (Some(blocked), _, _) => blocked.note(),
             (None, Some(v), Some(u)) if u.available => format!("{v} → {} · {}", u.release.version, su::human_size(u.download_size())),
             (None, Some(v), _) => format!("{v} · {}", t("Up to date")),
-            (None, None, Some(u)) => format!("{} · {} {}", t("Not installed"), u.release.version, su::human_size(u.download_size())),
+            (None, None, Some(u)) => mandara_i18n::fill(&format!("{} · {{version}} · {{size}}", t("Not installed")), &[("version", &u.release.version), ("size", &su::human_size(u.download_size()))]),
             (None, None, None) => t("Not installed").to_string(),
         };
         let mut actions = div().row().flex_wrap().items_center().gap(px(SPACE_8_PX));

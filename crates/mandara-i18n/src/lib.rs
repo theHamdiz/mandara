@@ -411,12 +411,45 @@ pub fn untranslate(s: &str) -> String {
     packs::pack(requested_language()).and_then(|p| bundle::shared_key(p, s)).unwrap_or(s).to_string()
 }
 
+/// Left-to-right and right-to-left marks (zero width).
+const LRM: char = '\u{200E}';
+const RLM: char = '\u{200F}';
+
+fn is_rtl_letter(c: char) -> bool {
+    matches!(c, '\u{5D0}'..='\u{5EA}' | '\u{620}'..='\u{64A}' | '\u{66E}'..='\u{6D3}' | '\u{6D5}' | '\u{6EE}'..='\u{6EF}' | '\u{6FA}'..='\u{6FF}' | '\u{750}'..='\u{77F}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}')
+}
+
+/// Marks the value written to `out` at `start` so it reads left to right
+/// inside a right-to-left text: the number of "184 MB" would go to the
+/// other side of its unit, and the slash of "/home" to the far end. A value
+/// the text opens with doesn't turn the whole text around.
+fn keep_latin_order(out: &mut String, start: usize) {
+    // Not the white space it ends with: a mark after a line break would turn
+    // the next row around.
+    let value = out[start..].trim_end();
+    if !value.contains(|c: char| c.is_ascii_alphabetic()) || value.contains(is_rtl_letter) {
+        return;
+    }
+    let opens = !value.starts_with(|c: char| c.is_ascii_alphabetic());
+    if !value.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+        out.insert(start + value.len(), LRM);
+    }
+    if opens {
+        out.insert(start, LRM);
+    }
+    if start == 0 {
+        out.insert(0, RLM);
+    }
+}
+
 /// Fills `{name}` placeholders in an already translated string.
 ///
 /// One pass, one output buffer: each `{name}` with a matching argument is
 /// written in place; anything else (unknown names, stray braces) is copied.
+/// In a right-to-left text a value in Latin letters keeps its own order.
 pub fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
     use std::fmt::Write as _;
+    let rtl = template.contains(is_rtl_letter);
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(open) = rest.find('{') {
@@ -425,7 +458,11 @@ pub fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
         let arg = after.find('}').and_then(|close| args.iter().find(|(name, _)| *name == &after[..close]).map(|(_, v)| (close, v)));
         match arg {
             Some((close, value)) => {
+                let start = out.len();
                 let _ = write!(out, "{value}");
+                if rtl {
+                    keep_latin_order(&mut out, start);
+                }
                 rest = &after[close + 1..];
             }
             None => {
