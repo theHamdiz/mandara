@@ -15,6 +15,11 @@ About → What's new shows it too.
   off stops its background work and leaves your settings, screens, accounts
   and startup apps exactly as they are.
 
+### Fixed
+
+- **skwir installs right after another finishes.** An install or update that
+  started just as another ended could be told skwir was still busy.
+
 ### Under the hood
 
 - **The lock-key watcher ends when nothing shows it.** With on-screen
