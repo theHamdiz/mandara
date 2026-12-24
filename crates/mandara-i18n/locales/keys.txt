@@ -57,6 +57,7 @@
 1 thing to look at
 1 update
 1 when left out: another at random; negative: that many back through what was shown
+1 window
 100% CPU
 100% GPU
 100% Rust
@@ -6147,6 +6148,7 @@ Pinnacle has no window animations
 Pinnacle settings stay in your own config program in ~/.config/pinnacle
 Pinnacle's settings are your own Rust or Lua program in ~/.config/pinnacle. Mandara shows and switches its tags over its socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor pinnacle” for the line that starts Mandara.
 Pinnacle's settings are your own program in ~/.config/pinnacle. Mandara reads which program pinnacle.toml starts, never runs it, and writes nothing there.
+Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs.
 Pinned
 Pinned & hidden apps
 Pinned apps
