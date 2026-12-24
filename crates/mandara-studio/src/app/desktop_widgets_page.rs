@@ -227,7 +227,7 @@ fn widget_label(w: &DesktopWidget, cx: &gpui::App) -> String {
 const ANCHOR_GLYPHS: [&str; 9] = ["↖", "↑", "↗", "←", "•", "→", "↙", "↓", "↘"];
 const TONES: [(Tone, &str); 4] = [(Tone::Auto, tk("Automatic")), (Tone::OnSurface, tk("Text colour")), (Tone::Accent, tk("Accent")), (Tone::Custom, tk("Custom"))];
 const FONTS: [(FontRole, &str); 6] =
-    [(FontRole::Widgets, tk("Automatic")), (FontRole::Display, tk("Display")), (FontRole::Ui, tk("Interface")), (FontRole::Arabic, tk("Arabic")), (FontRole::Mono, tk("Monospace")), (FontRole::Custom, tk("Choose…"))];
+    [(FontRole::Widgets, tk("Automatic")), (FontRole::Display, tk("Headlines")), (FontRole::Ui, tk("Interface")), (FontRole::Arabic, tk("Arabic")), (FontRole::Mono, tk("Monospace")), (FontRole::Custom, tk("Choose…"))];
 const EFFECTS: [(Effect, &str); 3] = [(Effect::None, tk("None")), (Effect::Shadow, tk("Shadow")), (Effect::Glow, tk("Glow"))];
 const ALIGNS: [(Align, &str); 4] = [(Align::Auto, tk("With the anchor")), (Align::Start, tk("Start")), (Align::Center, tk("Centre")), (Align::End, tk("End"))];
 const PLATES: [(Plate, &str); 3] = [(Plate::None, tk("None")), (Plate::Glass, tk("Glass")), (Plate::Solid, tk("Solid"))];
@@ -2288,6 +2288,19 @@ mod preview_tests {
 
 #[cfg(test)]
 mod controls_tests {
+    use super::{FONTS, FontRole};
+
+    /// In most languages a display is a screen; the typeface isn't one.
+    #[test]
+    fn the_display_typeface_is_not_called_a_screen() {
+        use mandara_i18n::{Lang, t_in};
+        let (_, name) = FONTS.into_iter().find(|(role, _)| *role == FontRole::Display).unwrap();
+        for lang in [Lang::Ar, Lang::De, Lang::Fr] {
+            assert_ne!(t_in(lang, name), t_in(lang, "Display"));
+            assert_ne!(t_in(lang, name), name);
+        }
+    }
+
     #[test]
     fn the_last_slider_level_is_locked_instead_of_silently_ignoring_its_toggle() {
         assert!(!super::level_locked(&[], "volume"));
