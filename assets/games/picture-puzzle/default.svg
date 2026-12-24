@@ -64,14 +64,13 @@
 
   <g fill="none" stroke="#716475" stroke-width="5" stroke-linecap="round" opacity=".72">
     <path d="M355 204q17-18 34 0 17-18 34 0"/><path d="M529 160q13-14 26 0 13-14 26 0"/>
-    <path d="M887 211q17-18 34 0 17-18 34 0"/><path d="M1164 223q14-15 28 0 14-15 28 0"/>
+    <path d="M887 211q17-18 34 0 17-18 34 0"/><path d="M1292 190q14-15 28 0 14-15 28 0"/>
     <path d="M761 120q11-12 22 0 11-12 22 0"/><path d="M133 211q12-13 24 0 12-13 24 0"/>
   </g>
 
   <circle cx="1115" cy="286" r="151" fill="#FFD894" opacity=".12"/>
   <circle cx="1115" cy="286" r="112" fill="#FFE2A0" opacity=".32"/>
   <circle cx="1115" cy="286" r="82" fill="#FFE7A7"/>
-  <path d="M1045 296c44-13 91-13 140 0" fill="none" stroke="#F5BD7E" stroke-width="6" stroke-linecap="round" opacity=".58"/>
 
   <rect y="400" width="1500" height="345" fill="url(#sea)"/>
   <path d="M0 430c105-18 192-10 290 5 119 18 195 8 310-8 117-16 204-10 317 9 108 18 193 12 296-4 111-17 195-9 287 4v56H0Z" fill="#B5D5AE" opacity=".19"/>

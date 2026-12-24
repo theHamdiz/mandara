@@ -110,14 +110,13 @@ const AURORA_MOTIF: &str = r#"<path d="M420 730C730 820 690 160 1030 320S1300 76
 const LATTICE_MOTIF: &str = r#"<g transform="rotate(-8 1010 450)"><rect x="650" y="126" width="720" height="648" rx="42"/><path d="M890 126v648m240-648v648M650 342h720M650 558h720"/><rect x="686" y="594" width="168" height="144" rx="22"/></g>"#;
 /// Spaced tiles and a horizontal arrow trace a merge across the lower cover.
 const SLIDE_MOTIF: &str = r#"<rect x="650" y="570" width="170" height="170" rx="28"/><rect x="890" y="570" width="170" height="170" rx="28"/><rect x="1130" y="550" width="210" height="210" rx="34"/><rect x="890" y="270" width="170" height="170" rx="28"/><rect x="1130" y="270" width="170" height="170" rx="28"/><path d="M590 485h310m-44-44 44 44-44 44M690 525h100"/>"#;
-/// Broad interlocking contours give the picture puzzle a distinct cover.
-const JIGSAW_MOTIF: &str = r#"<g transform="rotate(-7 1000 470)"><path d="M635 260h165c0-64 92-64 92 0h190v145c-66 0-66 92 0 92v174h-190c0-64-92-64-92 0H635V505c62 0 62-92 0-92Z"/><path d="M1090 190h175v126c-56 0-56 78 0 78v153h-175c0-55-78-55-78 0h-85V425c56 0 56-78 0-78V190h85c0 55 78 55 78 0Z"/></g>"#;
+/// A sheet of pieces that share their edges, below the title.
+const JIGSAW_MOTIF: &str = r#"<g transform="rotate(-6 980 535)"><rect x="600" y="250" width="760" height="570" rx="30"/><path d="M600 440h72a30 30 0 1 1 46 0h72h72a30 30 0 1 0 46 0h72h72a30 30 0 1 1 46 0h72h72a30 30 0 1 0 46 0h72M600 630h72a30 30 0 1 0 46 0h72h72a30 30 0 1 1 46 0h72h72a30 30 0 1 0 46 0h72h72a30 30 0 1 1 46 0h72M790 250v72a30 30 0 1 0 0 46v72v72a30 30 0 1 1 0 46v72v72a30 30 0 1 0 0 46v72M980 250v72a30 30 0 1 1 0 46v72v72a30 30 0 1 0 0 46v72v72a30 30 0 1 1 0 46v72M1170 250v72a30 30 0 1 0 0 46v72v72a30 30 0 1 1 0 46v72v72a30 30 0 1 0 0 46v72"/></g>"#;
 /// A covered square and a small flag mark the open board in the cover art,
 /// clear of the title.
 const MINEFIELD_MOTIF: &str = r#"<g transform="translate(76 0) rotate(-5 1000 470)"><rect x="650" y="168" width="684" height="610" rx="36"/><path d="M878 168v610m228-610v610M650 372h684M650 575h684"/><path d="M1198 290v185m0-178 92 42-92 44" stroke-width="14"/><path d="M1165 475h68" stroke-width="12"/><rect x="1128" y="600" width="145" height="125" rx="20"/></g>"#;
-/// Eight spaced tiles fill a three-by-three tray, with the last partway across,
-/// clear of the title.
-const NUMBER_GRID_MOTIF: &str = r#"<g transform="translate(84 0) rotate(-6 1000 470)"><rect x="645" y="155" width="690" height="630" rx="42"/><rect x="680" y="190" width="190" height="170" rx="28"/><rect x="900" y="190" width="190" height="170" rx="28"/><rect x="1120" y="190" width="190" height="170" rx="28"/><rect x="680" y="390" width="190" height="170" rx="28"/><rect x="900" y="390" width="190" height="170" rx="28"/><rect x="1120" y="390" width="190" height="170" rx="28"/><rect x="680" y="590" width="190" height="170" rx="28"/><rect x="1010" y="590" width="190" height="170" rx="28"/></g>"#;
+/// Eight spaced tiles and the gap in a three-by-three tray, clear of the title.
+const NUMBER_GRID_MOTIF: &str = r#"<g transform="translate(84 0) rotate(-6 1000 470)"><rect x="645" y="155" width="690" height="630" rx="42"/><rect x="680" y="190" width="190" height="170" rx="28"/><rect x="900" y="190" width="190" height="170" rx="28"/><rect x="1120" y="190" width="190" height="170" rx="28"/><rect x="680" y="390" width="190" height="170" rx="28"/><rect x="900" y="390" width="190" height="170" rx="28"/><rect x="1120" y="390" width="190" height="170" rx="28"/><rect x="680" y="590" width="190" height="170" rx="28"/><rect x="900" y="590" width="190" height="170" rx="28"/></g>"#;
 
 // ── Checks ───────────────────────────────────────────────────────────────
 

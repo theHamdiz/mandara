@@ -13,9 +13,6 @@
     <linearGradient id="picture-sky" x1="220" y1="194" x2="220" y2="324" gradientUnits="userSpaceOnUse">
       <stop stop-color="#F3B987"/><stop offset="1" stop-color="#F3D69D"/>
     </linearGradient>
-    <linearGradient id="picture-sea" x1="220" y1="320" x2="220" y2="390" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#4EA69E"/><stop offset="1" stop-color="#175A70"/>
-    </linearGradient>
     <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
     <path id="jigsaw-shape" d="M134 178h69c0-16-19-18-19-36 0-20 16-36 36-36s36 16 36 36c0 18-19 20-19 36h69q28 0 28 28v69c16 0 18-19 36-19 20 0 36 16 36 36s-16 36-36 36c-18 0-20-19-36-19v69q0 28-28 28h-69c0-16 19-18 19-36 0-20-16-36-36-36s-36 16-36 36c0 18 19 20 19 36h-69q-28 0-28-28v-69c16 0 18 19 36 19 20 0 36-16 36-36s-16-36-36-36c-18 0-20 19-36 19v-69q0-28 28-28Z"/>
     <clipPath id="jigsaw-clip"><use href="#jigsaw-shape"/></clipPath>
@@ -29,8 +26,7 @@
   <use href="#jigsaw-shape" fill="#FFF2D5"/>
   <g clip-path="url(#jigsaw-clip)">
     <rect x="122" y="194" width="196" height="196" rx="8" fill="url(#picture-sky)"/>
-    <rect x="122" y="324" width="196" height="66" fill="url(#picture-sea)"/>
+    <path d="M122 330c33-16 65-16 98 0s65 16 98 0v60H122z" fill="#1E7385"/>
     <circle cx="166" cy="242" r="22" fill="#E98470"/>
-    <path d="M130 322c28-8 50 8 76 0s47-8 70 0 27 7 36 4" fill="none" stroke="#FFF2D5" stroke-width="7" stroke-linecap="round"/>
   </g>
 </svg>
