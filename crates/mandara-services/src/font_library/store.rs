@@ -35,6 +35,8 @@ const MAX_FILE_NAME: usize = 120;
 const MAX_EXTENSION: usize = 12;
 /// Bytes of a folder name's fingerprint.
 const FINGERPRINT_BYTES: usize = 4;
+/// Folders inside folders looked into for fonts.
+const MAX_DEPTH: usize = 8;
 /// The source of fonts installed from the person's own files.
 pub const FROM_FILES: &str = "file";
 
@@ -246,9 +248,25 @@ impl Store {
         out
     }
 
-    /// The font files of every installed family.
+    /// Every font file in the folder, the ones someone put there by hand
+    /// included. Links aren't followed: fonts behind one are known by their
+    /// real path.
     pub fn font_files(&self) -> Vec<PathBuf> {
-        self.installed().iter().flat_map(|i| i.fonts().map(|f| self.root.join(&i.folder).join(&f.name)).collect::<Vec<_>>()).collect()
+        let (mut out, mut folders) = (Vec::new(), vec![(self.root.clone(), 0)]);
+        while let Some((folder, depth)) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+                let (name, Ok(kind)) = (entry.file_name(), entry.file_type()) else { continue };
+                if name.as_encoded_bytes().starts_with(b".") {
+                    continue;
+                }
+                if kind.is_dir() && depth < MAX_DEPTH {
+                    folders.push((entry.path(), depth + 1));
+                } else if kind.is_file() && super::index::font_extension(&name.to_string_lossy()).is_some() {
+                    out.push(entry.path());
+                }
+            }
+        }
+        out
     }
 
     /// Starts putting a family together.

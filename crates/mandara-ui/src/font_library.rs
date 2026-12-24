@@ -23,12 +23,16 @@ pub fn reload(settings: Settings, done: impl FnOnce(bool, &mut App) + 'static, c
     let text = cx.text_system().clone();
     let work = cx.background_executor().spawn(async move {
         let store = Store::default();
-        let files = store.font_files();
-        // Fonts found through a linked folder were read under its real
-        // path; the library's own paths replace them.
-        let real = std::fs::canonicalize(store.root()).ok().filter(|real| real != store.root());
-        let moved = real.is_some_and(|real| text.sync_font_files(&real, &[]).unwrap_or(false));
-        text.sync_font_files(store.root(), &files).unwrap_or(false) || moved
+        in_turn(
+            || store.font_files(),
+            |files| {
+                // Fonts found through a linked folder were read under its
+                // real path; the library's own paths replace them.
+                let real = std::fs::canonicalize(store.root()).ok().filter(|real| real != store.root());
+                let moved = real.is_some_and(|real| text.sync_font_files(&real, &[]).unwrap_or(false));
+                text.sync_font_files(store.root(), &files).unwrap_or(false) || moved
+            },
+        )
     });
     cx.spawn(async move |cx| {
         let changed = work.await;
@@ -44,6 +48,14 @@ pub fn reload(settings: Settings, done: impl FnOnce(bool, &mut App) + 'static, c
         });
     })
     .detach();
+}
+
+/// Looks at the folder and uses what was found as one step, so of two calls
+/// at the same time the one that looked last also has the last word.
+fn in_turn<T, R>(look: impl FnOnce() -> T, use_it: impl FnOnce(T) -> R) -> R {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    use_it(look())
 }
 
 /// The settings that name a family, with what each is for.
@@ -70,6 +82,29 @@ pub fn uses(config: &ShellConfig, names: &[String]) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_newest_look_at_the_folder_wins() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        let used = std::sync::Mutex::new(Vec::new());
+        let (looking, looks) = channel();
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                in_turn(
+                    || {
+                        looking.send(()).unwrap();
+                        std::thread::sleep(Duration::from_millis(100));
+                        "before"
+                    },
+                    |found| used.lock().unwrap().push(found),
+                );
+            });
+            looks.recv().unwrap();
+            in_turn(|| "after", |found| used.lock().unwrap().push(found));
+        });
+        assert_eq!(*used.lock().unwrap(), ["before", "after"]);
+    }
 
     #[test]
     fn a_family_in_use_is_named_by_its_roles() {

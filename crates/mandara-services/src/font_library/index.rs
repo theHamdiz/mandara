@@ -31,7 +31,7 @@ const HASH_DIGITS: usize = 64;
 /// Most axes, categories and addresses taken from a list of them.
 const MAX_SHORT_LIST: usize = 64;
 /// Font files Mandara can use.
-pub const EXTENSIONS: [&str; 3] = ["ttf", "otf", "ttc"];
+pub const EXTENSIONS: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
 
 /// Hands over the elements of a list, or the entries of a map, one by one.
 struct Each<F, T> {

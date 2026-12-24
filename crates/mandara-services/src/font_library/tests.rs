@@ -833,3 +833,32 @@ fn two_archives_of_the_same_name_are_both_imported() {
     assert_eq!(out.len(), 2);
     assert_eq!(env.store.installed().len(), 2);
 }
+
+#[test]
+fn fonts_put_into_the_folder_by_hand_are_listed_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("library"));
+    let one = install_bytes(&store, "s", "A", &[("a.ttf", b"one".to_vec())]);
+    let folder = store.root().join(&one.folder);
+    std::fs::create_dir_all(store.root().join("mine/more")).unwrap();
+    std::fs::create_dir_all(store.root().join(".staging/family-x")).unwrap();
+    let outside = dir.path().join("outside.ttf");
+    let mine = [folder.join("extra.OTF"), store.root().join("mine/more/b.otc"), store.root().join("c.ttf")];
+    for path in mine.iter().chain([&outside, &store.root().join(".staging/family-x/d.ttf"), &folder.join("notes.txt")]) {
+        std::fs::write(path, b"mine").unwrap();
+    }
+    // Read under its real path, which isn't the library's to answer for.
+    std::os::unix::fs::symlink(&outside, store.root().join("linked.ttf")).unwrap();
+    let mut listed = store.font_files();
+    listed.sort();
+    let mut all = [&mine[..], &[folder.join("a.ttf")]].concat();
+    all.sort();
+    assert_eq!(listed, all);
+    // What the library installed goes; the rest stays.
+    store.remove("s", "A").unwrap();
+    let mut listed = store.font_files();
+    listed.sort();
+    let mut left = mine.to_vec();
+    left.sort();
+    assert_eq!(listed, left);
+}
