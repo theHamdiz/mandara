@@ -70,9 +70,11 @@ const CARD_RADIUS: f32 = 20.0;
 const THUMB_RADIUS: f32 = 12.0;
 /// Width of the selection ring.
 const RING_PX: f32 = 2.5;
-/// Selection: glow alpha and blur, fill alpha.
+/// Selection: glow alpha and blur, fill alpha. A shadow reaches three times
+/// its blur, so the glow has faded out where the panel's padding ends and
+/// nothing cuts it.
 const RING_GLOW_ALPHA: f32 = 0.35;
-const RING_GLOW_BLUR: f32 = 18.0;
+const RING_GLOW_BLUR: f32 = PANEL_PAD / 3.0;
 const RING_FILL_ALPHA: f32 = 0.12;
 /// Minimized windows are drawn faded.
 const MINIMIZED_ALPHA: f32 = 0.7;
@@ -1426,13 +1428,18 @@ impl Render for SwitcherView {
                     .flex_col()
                     .child(header)
                     .child(if grid.is_some() {
-                        // The grouped sections scroll inside a clip below the header.
+                        // The grouped sections scroll inside a clip below the
+                        // header. It takes in the panel's padding, so the
+                        // selection's glow fades out before its edge.
                         div()
                             .relative()
+                            .flex_none()
                             .overflow_hidden()
-                            .w(px(content_w))
-                            .h(px(visible_h))
-                            .child(div().absolute().left(px(0.0)).top(px(-self.scroll.value())).w(px(content_w)).h(px(content_h)).child(ring).children(cards))
+                            .mx(px(-PANEL_PAD))
+                            .mb(px(-PANEL_PAD))
+                            .w(px(panel_w))
+                            .h(px(visible_h + PANEL_PAD))
+                            .child(div().absolute().left(px(PANEL_PAD)).top(px(-self.scroll.value())).w(px(content_w)).h(px(content_h)).child(ring).children(cards))
                     } else {
                         div().relative().w(px(panel_w - PANEL_PAD * 2.0)).h(px(panel_h - PANEL_PAD * 2.0 - header_h)).child(ring).children(cards)
                     }),
