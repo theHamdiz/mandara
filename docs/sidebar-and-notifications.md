@@ -20,7 +20,8 @@
   **Tabs**, with *Add to sidebar* on a plugin's page, from an empty tab's
   **Add widgets** button, or with
   `mandara msg sidebar tab widget add Overview feeds`. Placing a card
-  switches its plugin on. A plugin you switch off takes its card out of
+  switches its plugin on. In **Tabs**, a card whose plugin has settings
+  carries a button that opens them. A plugin you switch off takes its card out of
   sight (it stays on the tab and returns when the plugin is back on). While
   the sidebar is hidden the Feeds and Reddit cards let go of their rows and
   fetch nothing.

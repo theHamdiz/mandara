@@ -365,8 +365,8 @@ sidebar card and the widget, on every display.
   the accent colour and the score in the bar.
 - **Picture puzzle** cuts any picture into interlocking pieces: PNG, JPEG,
   WebP, GIF (its first frame) or BMP. It starts with a picture of its own;
-  **New puzzle** offers the same picture cut anew, *Choose a picture…*, *My
-  wallpaper* and the built-in one, with about 12, 24, 48, 96, 150 or 300
+  **New game** offers the *Same picture* cut anew, *Choose a picture*, *My
+  wallpaper* and the *Built-in picture*, with about 12, 24, 48, 96, 150 or 300
   pieces, dealt upright or turned. Drag pieces out of the tray; they snap
   to their neighbours and into place, and joined pieces move together. A
   single piece can go back into the tray, and the tray scrolls with the
@@ -385,8 +385,9 @@ sidebar card and the widget, on every display.
   progress in the bar.
 - **Number slide** is the sliding number puzzle. Click a tile in line with
   the gap to move it and every tile between at once; the arrows, WASD, a
-  drag or a swipe slide one tile. Every board can be solved. U or Ctrl+Z
-  takes back a move. Best times and move counts are kept for each size.
+  drag or a swipe slide one tile, and Shift with an arrow slides the whole
+  line. Every board can be solved. U or Ctrl+Z takes back a move and N
+  starts a new game. Best times and move counts are kept for each size.
   Settings: board size (3–8, used for the next game), marking tiles in
   place, animations, undo, timer, the accent colour and the time in the
   bar.
@@ -394,15 +395,23 @@ sidebar card and the widget, on every display.
   (16 × 16, 40) and Expert (30 × 16, 99) fields and a Custom one (up to
   30 × 24). The first click never hits a mine and always opens an area.
   Click opens a cell, right click flags it (again: a question mark), and
-  clicking a number with all its flags set opens the cells around it. On a
+  clicking a number with all its flags set (or a middle click on it) opens
+  the cells around it. On a
   touch screen, press and hold to flag, or switch on *Flag mode*. Arrows
-  move, Enter or Space opens, F flags. *Never needs a guess* looks for
+  move, Enter or Space opens, F flags, M switches *Flag mode*, U takes back
+  a mine and N starts a new game. *Never needs a guess* looks for
   fields you can clear by thinking alone, in the background; on very dense
   fields it may give up and deal an ordinary one (`minesweeper status` tells).
   *Take back a mine* undoes a fatal click, and that time no longer counts
   as a record. Settings: level, the custom field, no guessing, question
   marks, opening around a number, taking back, timer, the accent colour
   and the time in the bar.
+
+In the sidebar every game has a row under its board: **Enlarge** opens the
+large board (it stands out when the cells of a big field get small in a
+narrow sidebar) and **Settings** opens that game's page in Studio. *Style in
+the sidebar* there (`sidebar_style`) draws the card solid, as glass or
+without a card.
 
 All of them keep the game in progress (with Sudoku's notes and undo history),
 your best times, scores and statistics in

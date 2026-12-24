@@ -19,7 +19,26 @@ About → What's new shows it too.
   The first click always opens an area, and you can ask for fields that
   never need a guess.
 
+### Improved
+
+- **Games in the sidebar.** Every game's sidebar card now has a way to the
+  large board and to its settings, and a style of its own: solid, glass or
+  no card. Searching *game* or *puzzle* under *Add a widget* finds them all.
+- **Settings where the widget is.** In Studio's bar and sidebar editors, an
+  item whose plugin has settings carries a button that opens them.
+
 ### Fixed
+
+- **Right-to-left notifications.** Titles, text and counts line up on the
+  right side in Arabic, Persian and Urdu, and the count of repeated
+  notifications is easy to read.
+- **New desktop widgets.** A widget you add takes a free place instead of
+  covering the one already in the middle.
+- **Plugin covers.** The name under a plugin's cover no longer runs over its
+  icon in right-to-left languages.
+- **2048 and Sudoku.** Closing and reopening a panel always brings the board
+  back with the keyboard ready, and a Sudoku whose clock never ran no
+  longer sets a best time.
 
 - **Arabic punctuation.** An ellipsis, a quotation mark or the colon before
   a number now stays at the end of its Arabic word.
