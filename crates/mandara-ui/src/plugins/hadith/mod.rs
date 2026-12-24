@@ -202,6 +202,12 @@ fn grade_tone(class: GradeClass, palette: &MandaraPalette) -> Color {
     }
 }
 
+/// [`grade_tone`] as `0xRRGGBB`, for the desktop widgets.
+pub(crate) fn grade_rgb(class: GradeClass, palette: &MandaraPalette) -> u32 {
+    let [r, g, b, _] = grade_tone(class, palette).to_rgba8();
+    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+}
+
 /// A grade family's colour, readable on the panel's surface.
 pub(crate) fn grade_color(class: GradeClass, palette: &MandaraPalette) -> Color {
     readable(grade_tone(class, palette), palette)
@@ -796,10 +802,6 @@ pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::HadithInfo>
     let card = today(&shared, cx);
     let s = settings(cx);
     let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-    let rgb = |class: GradeClass| {
-        let [r, g, b, _] = grade_tone(class, &palette).to_rgba8();
-        (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
-    };
     let m = shared.borrow();
     let today = card.map(|c| HadithCard {
         words: c.words.clone(),
@@ -809,7 +811,7 @@ pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::HadithInfo>
         narrator: c.narrator.clone().filter(|_| wants_meaning(&s)),
         reference: refs::citation(t(info(c.collection).title), &c.reference),
         reference_ar: refs::arabic_citation(info(c.collection).arabic, &c.reference),
-        grade: c.grade.as_ref().map(|g| (g.class, g.grade.clone(), rgb(g.class))),
+        grade: c.grade.as_ref().map(|g| (g.class, g.grade.clone(), grade_rgb(g.class, &palette))),
         open: c.key.clone(),
     });
     let progress = Collection::ALL

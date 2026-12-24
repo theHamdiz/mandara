@@ -57,6 +57,8 @@ About → What's new shows it too.
   line above, vowel marks aren't cut off in lists, and a line never starts with
   a pause sign, a full stop, a closing quotation mark or the dash that closes a
   phrase, whatever language the shell speaks.
+- **A hadith's grade is readable on every wallpaper.** Its green, amber or red
+  in the desktop widget now turns light or dark with the rest of the text.
 - **Long texts fit narrow desktop widgets.** Japanese, Chinese and very long
   words go on over the next line, so no letter is cut off.
 - **Jannah's arch stays whole while you scroll.** The soft edge of the text no

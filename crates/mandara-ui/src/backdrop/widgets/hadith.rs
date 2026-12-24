@@ -74,9 +74,9 @@ fn today(w: &HadithWidget, info: &HadithInfo, l: &Lingo, k: f32, align: f32, m: 
         let g = caps(&if words.is_empty() { l.word(tk("Sahih")) } else { words.clone() });
         // On the label's line while both fit, else under it.
         if lw + lh + m.measure(&g, &ls).0 <= width {
-            lines_block(&g, &ls, width, 1.0 - start, InkRole::Rgb(*rgb), 1.0, 0.0, &mut marks, m);
+            lines_block(&g, &ls, width, 1.0 - start, InkRole::Tinted(*rgb), 1.0, 0.0, &mut marks, m);
         } else {
-            y = lines_block(&g, &ls, width, start, InkRole::Rgb(*rgb), 1.0, y, &mut marks, m);
+            y = lines_block(&g, &ls, width, start, InkRole::Tinted(*rgb), 1.0, y, &mut marks, m);
         }
     }
     y += px(QUOTE_GAP) / 2.0;
@@ -240,7 +240,7 @@ mod tests {
             assert!(!all.contains('…'));
             assert!(all.ends_with("— End of the hadith —"), "{all}");
             assert!(all.contains("long enough to wrap onto a second line."));
-            assert!(long.marks.iter().any(|m| m.ink == InkRole::Rgb(0x2f_b5_7e)), "the grade in its colour");
+            assert!(long.marks.iter().any(|m| m.ink == InkRole::Tinted(0x2f_b5_7e)), "the grade in its colour");
         }
     }
 

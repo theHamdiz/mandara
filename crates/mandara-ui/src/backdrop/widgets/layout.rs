@@ -51,6 +51,9 @@ pub enum InkRole {
     OnPlate,
     /// A colour of its own (`0xRRGGBB`): palette swatches, tiles.
     Rgb(u32),
+    /// Text in a colour that means something (`0xRRGGBB`: a hadith's
+    /// grade): its hue, as light or dark as the accent is over the backdrop.
+    Tinted(u32),
     /// A light pastel of the accent, its hue turned by this many degrees
     /// (sticky notes, tabs, tiles); ink on it is [`InkRole::OnPaper`].
     Pastel(u16),
