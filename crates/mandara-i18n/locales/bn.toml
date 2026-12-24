@@ -11957,3 +11957,7 @@
 "a level for new, a cell (row,column) for open, flag and chord" = "new-এর জন্য স্তর, open, flag ও chord-এর জন্য ঘর (সারি,কলাম)"
 "a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray" = "new, wallpaper ও built-in-এর জন্য টুকরোর সংখ্যা, open-এর জন্য ফাইল, move, turn ও tray-এর জন্য টুকরো"
 "where to move the piece (column,row), or how many pieces to cut an opened picture into" = "টুকরোটি কোথায় সরাতে হবে (কলাম,সারি), অথবা খোলা ছবিটি কত টুকরোয় কাটতে হবে"
+"Enlarge" = "বড় করুন"
+"Style in the sidebar" = "সাইডবারে স্টাইল"
+"How the game's card looks in the sidebar" = "সাইডবারে গেমের কার্ড কেমন দেখাবে"
+"game games puzzle puzzles" = "গেম খেলা ধাঁধা পাজল"

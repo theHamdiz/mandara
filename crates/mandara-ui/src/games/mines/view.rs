@@ -118,6 +118,12 @@ pub fn panel_size(field: (u8, u8)) -> (f32, f32) {
     (REF_W.max(w + 2.0 * (PAD + FIELD_PAD)), card_height(h, 1.0))
 }
 
+/// How wide a cell of a field is in a card at width scale `u`.
+#[cfg(test)]
+pub(in crate::games) fn card_cell(field: (u8, u8), u: f32) -> f32 {
+    Layout::card(field, (INNER_W - 2.0 * FIELD_PAD) * u, u).cell
+}
+
 fn set_panel(cell: &Cell<Size<Pixels>>, field: (u8, u8)) {
     let (w, h) = panel_size(field);
     cell.set(size(px(w), px(h)));
@@ -379,7 +385,7 @@ impl Render for MinesView {
             None => look.message(t("Loading…")),
             Some(g) => div().flex().flex_col().gap(look.px(GAP)).child(self.header(m, g, look)).child(self.field(m, g, look, cx)).child(self.tools(m, g, look, cx)).into_any_element(),
         };
-        self.frame.wrap("minesweeper", body, card, look, style, cx).into_any_element()
+        self.frame.wrap(body, card, self.layout.cell, look, style, cx).into_any_element()
     }
 }
 

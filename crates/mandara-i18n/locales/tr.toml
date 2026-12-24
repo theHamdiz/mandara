@@ -12195,3 +12195,7 @@
 "a level for new, a cell (row,column) for open, flag and chord" = "new için seviye, open, flag ve chord için hücre (satır,sütun)"
 "a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray" = "new, wallpaper ve built-in için parça sayısı, open için dosya, move, turn ve tray için parça"
 "where to move the piece (column,row), or how many pieces to cut an opened picture into" = "parçanın taşınacağı yer (sütun,satır) ya da açılan resmin kaç parçaya kesileceği"
+"Enlarge" = "Büyüt"
+"Style in the sidebar" = "Kenar çubuğundaki stil"
+"How the game's card looks in the sidebar" = "Oyunun kartının kenar çubuğundaki görünümü"
+"game games puzzle puzzles" = "oyun oyunlar bulmaca bulmacalar yapboz"

@@ -11854,3 +11854,7 @@
 "a level for new, a cell (row,column) for open, flag and chord" = "cấp độ cho new, ô (hàng,cột) cho open, flag và chord"
 "a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray" = "số mảnh cho new, wallpaper và built-in, tệp cho open, mảnh cho move, turn và tray"
 "where to move the piece (column,row), or how many pieces to cut an opened picture into" = "nơi chuyển mảnh đến (cột,hàng), hoặc số mảnh để cắt ảnh vừa mở"
+"Enlarge" = "Phóng to"
+"Style in the sidebar" = "Kiểu trong thanh bên"
+"How the game's card looks in the sidebar" = "Thẻ của trò chơi trông thế nào trong thanh bên"
+"game games puzzle puzzles" = "trò chơi câu đố ghép hình giải đố"

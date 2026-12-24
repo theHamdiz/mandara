@@ -16,7 +16,7 @@ use mandara_theme::{Color, MandaraPalette};
 
 use super::attention::{self, Opening, Played};
 use super::sudoku::view::{GameStyle, Surface};
-use super::{Game, SIDEBAR_WIDTH_PX, measure_width};
+use super::{Game, SIDEBAR_WIDTH_PX, measure_width, sidebar_card};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
@@ -252,8 +252,11 @@ impl<T: Played + Game> Frame<T> {
                 }
             }));
         }
-        if matches!(surface, Surface::Desktop { .. }) {
+        if !matches!(surface, Surface::Panel(_)) {
+            // The card's own look (and, on the desktop, its size).
             subscriptions.push(cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()));
+        }
+        if matches!(surface, Surface::Desktop { .. }) {
             // Some compositors take the keyboard away and give it back
             // around a click, so a loss counts once it lasts.
             subscriptions.push(cx.observe_window_activation(window, |this: &mut V, window, cx| {
@@ -284,7 +287,7 @@ impl<T: Played + Game> Frame<T> {
     pub fn width(&self, reference: f32, cx: &App) -> (f32, GameStyle) {
         match &self.surface {
             Surface::Panel(_) => (reference, GameStyle::Solid),
-            Surface::Sidebar => (self.measured.get().max(1.0), GameStyle::Solid),
+            Surface::Sidebar => (self.measured.get().max(1.0), sidebar_card::style(crate::state::config(cx).read(cx).get(), T::ID)),
             Surface::Desktop { widget } => {
                 let cfg = crate::state::config(cx).read(cx).get();
                 cfg.desktop.widgets.get(widget).map_or((reference, GameStyle::default()), |w| {
@@ -328,18 +331,15 @@ impl<T: Played + Game> Frame<T> {
         true
     }
 
-    /// Wraps the game's `body` in the surface's plate, keys and focus.
-    pub fn wrap<V: GameView<Model = T>>(&self, id: &'static str, body: impl IntoElement, card: (f32, f32), look: Look, style: GameStyle, cx: &Context<V>) -> Stateful<Div> {
+    /// Wraps the game's `body`, whose cells are `cell` px wide, in the
+    /// surface's plate, keys and focus.
+    pub fn wrap<V: GameView<Model = T>>(&self, body: impl IntoElement, card: (f32, f32), cell: f32, look: Look, style: GameStyle, cx: &Context<V>) -> Stateful<Div> {
         let p = look.p;
-        let radius = crate::style::card_radius();
-        let plate = match (style, &self.surface) {
-            (_, Surface::Panel(_)) | (GameStyle::Minimal, Surface::Desktop { .. }) => div(),
-            (_, Surface::Sidebar) => div().rounded(px(radius)).bg(p.surface_container.hsla()),
-            (GameStyle::Glass, _) => crate::cards::now_playing::glass(p, radius * look.u, 1.0),
-            (GameStyle::Solid, _) => div().rounded(px(radius * look.u)).bg(p.surface_container.hsla()).shadow(crate::plugins::panel_fx::elevation(p, 1.0)),
-        };
+        let plate = sidebar_card::plate(&self.surface, style, p, look.u);
+        let foot = matches!(self.surface, Surface::Sidebar).then(|| sidebar_card::foot(T::ID, cell, look));
+        let h = card.1 + sidebar_card::extra(&self.surface, look.s(GAP));
         let root = div()
-            .id(id)
+            .id(T::ID)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key != "escape" {
@@ -356,11 +356,11 @@ impl<T: Played + Game> Frame<T> {
             )
             .font_family(crate::fonts::fonts(cx).ui.clone())
             .text_color(p.on_surface.hsla())
-            .child(plate.w(px(card.0)).h(px(card.1)).p(look.px(PAD)).flex().flex_col().gap(look.px(GAP)).child(body));
+            .child(plate.w(px(card.0)).h(px(h)).p(look.px(PAD)).flex().flex_col().gap(look.px(GAP)).child(body).children(foot));
         match self.surface {
             Surface::Panel(_) => root.size_full(),
             Surface::Desktop { .. } => root.size_full().p(px(crate::cards::SHADOW_PAD_PX)),
-            Surface::Sidebar => root.relative().w_full().h(px(card.1)).child(measure_width(self.measured.clone())),
+            Surface::Sidebar => root.relative().w_full().h(px(h)).child(measure_width(self.measured.clone())),
         }
     }
 

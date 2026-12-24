@@ -12197,3 +12197,7 @@
 "a level for new, a cell (row,column) for open, flag and chord" = "new にはレベル、open・flag・chord にはマス (行,列)"
 "a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray" = "new・wallpaper・built-in にはピース数、open にはファイル、move・turn・tray にはピース"
 "where to move the piece (column,row), or how many pieces to cut an opened picture into" = "ピースの移動先 (列,行)、または開いた画像を切り分けるピース数"
+"Enlarge" = "拡大"
+"Style in the sidebar" = "サイドバーでのスタイル"
+"How the game's card looks in the sidebar" = "サイドバーでのゲームのカードの見た目"
+"game games puzzle puzzles" = "ゲーム パズル"

@@ -377,9 +377,12 @@ impl JigsawView {
         cx.notify();
     }
 
-    fn scroll_by(&mut self, by: f32) {
+    /// Scrolls the tray as far as it goes; whether it moved.
+    fn scroll_by(&mut self, by: f32) -> bool {
         let max = self.stage.get().map_or(0.0, |s| s.scroll_max(self.shown.len()));
-        self.scroll = (self.scroll + by).clamp(0.0, max);
+        let was = self.scroll;
+        self.scroll = (was + by).clamp(0.0, max);
+        was != self.scroll
     }
 
     fn lifted(&mut self, cx: &mut Context<Self>) {
@@ -759,12 +762,13 @@ impl Render for JigsawView {
         let palette = mandara_core::frame_palette(window, cx);
         let m = model.read(cx);
         let look = Look { p: &palette, accent: m.settings.accent.color(&palette), u: layout.u };
+        let cell = if m.game.is_some() { need as f32 / scale } else { f32::MAX };
         let body = match &m.game {
             None if m.making() || !m.loaded() => look.message(t("Preparing…")),
             None => div().relative().flex_1().child(self.chooser(m, look, cx)).into_any_element(),
             Some(g) => div().flex().flex_col().gap(look.px(GAP)).child(self.header(m, g, look)).child(self.table(m, g, layout, look, cx)).child(self.tools(m, g, look, cx)).into_any_element(),
         };
-        self.frame.wrap("picture-puzzle", body, card, look, style, cx).into_any_element()
+        self.frame.wrap(body, card, cell, look, style, cx).into_any_element()
     }
 }
 
@@ -928,9 +932,12 @@ impl JigsawView {
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
                 if let Some(s) = this.stage.get().filter(|s| s.tray.contains(&e.position)) {
                     let d = e.delta.pixel_delta(window.line_height());
-                    this.scroll_by(-if d.x.abs() > d.y.abs() { s.forward(d.x.into()) } else { f32::from(d.y) });
-                    cx.stop_propagation();
-                    cx.notify();
+                    // At either end of the tray the wheel goes on to what
+                    // lies behind: a sidebar scrolls past the card.
+                    if this.scroll_by(-if d.x.abs() > d.y.abs() { s.forward(d.x.into()) } else { f32::from(d.y) }) {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
                 }
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| this.press(e.position, cx)))

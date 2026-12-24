@@ -261,11 +261,12 @@ impl Render for SlideView {
             window.request_animation_frame();
         }
         let look = Look { p: &palette, accent: m.settings.accent.color(&palette), u };
+        let cell = m.game.as_ref().map_or(f32::MAX, |g| look.s(REF_W - 2.0 * PAD) / f32::from(g.side));
         let body = match &m.game {
             None => look.message(t("Loading…")),
             Some(g) => div().flex().flex_col().gap(look.px(GAP)).child(self.header(m, g, look, cx)).child(self.board(m, g, look, cx)).into_any_element(),
         };
-        self.frame.wrap("number-slide", body, card, look, style, cx).into_any_element()
+        self.frame.wrap(body, card, cell, look, style, cx).into_any_element()
     }
 }
 

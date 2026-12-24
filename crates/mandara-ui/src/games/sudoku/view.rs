@@ -19,6 +19,8 @@ use mandara_plugins::PanelCx;
 use mandara_theme::{Color, MandaraPalette};
 
 use super::super::attention::{self, Opening};
+use super::super::chrome::Look;
+use super::super::sidebar_card;
 use super::super::clock::format_ms;
 use super::grid::{Difficulty, bit, col, row};
 use super::model::Sudoku;
@@ -142,8 +144,11 @@ impl SudokuView {
                 }
             }));
         }
-        if matches!(surface, Surface::Desktop { .. }) {
+        if !matches!(surface, Surface::Panel(_)) {
+            // The card's own look (and, on the desktop, its size).
             subscriptions.push(cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()));
+        }
+        if matches!(surface, Surface::Desktop { .. }) {
             // The clock runs while the widget has the keyboard.
             // Some compositors take the keyboard away and give it back
             // around a click, so a loss counts once it lasts.
@@ -183,7 +188,7 @@ impl SudokuView {
     /// Scale and style: the panel at reference size, a widget from its options.
     fn geometry(&self, cx: &App) -> (f32, GameStyle) {
         if matches!(self.surface, Surface::Sidebar) {
-            return (self.measured.get().max(1.0) / REF_W, GameStyle::Solid);
+            return (self.measured.get().max(1.0) / REF_W, sidebar_card::style(crate::state::config(cx).read(cx).get(), crate::plugins::sudoku::ID));
         }
         let Some(widget) = self.desktop() else { return (1.0, GameStyle::Solid) };
         let cfg = crate::state::config(cx).read(cx).get();
@@ -343,13 +348,10 @@ impl Render for SudokuView {
             (None, None) => centered(t("Loading…").to_string(), s(OVERLAY_TEXT), &palette),
             (Some(g), None) => self.game_body(model, g, accent, &palette, u, celebrating, cx),
         };
-        let plate = match (style, &self.surface) {
-            (_, Surface::Panel(_)) => div(),
-            (_, Surface::Sidebar) => div().rounded(px(crate::style::card_radius())).bg(palette.surface_container.hsla()),
-            (GameStyle::Glass, _) => crate::cards::now_playing::glass(&palette, crate::style::card_radius() * u, 1.0),
-            (GameStyle::Solid, _) => div().rounded(px(crate::style::card_radius() * u)).bg(palette.surface_container.hsla()).shadow(crate::plugins::panel_fx::elevation(&palette, 1.0)),
-            (GameStyle::Minimal, _) => div(),
-        };
+        let look = Look { p: &palette, accent, u };
+        let plate = sidebar_card::plate(&self.surface, style, &palette, u);
+        let foot = matches!(self.surface, Surface::Sidebar).then(|| sidebar_card::foot(crate::plugins::sudoku::ID, f32::MAX, look));
+        let h = h + sidebar_card::extra(&self.surface, s(GAP));
         let root = div()
             .id("sudoku")
             .track_focus(&self.focus)
@@ -362,7 +364,7 @@ impl Render for SudokuView {
             }))
             .font_family(fonts.ui.clone())
             .text_color(palette.on_surface.hsla())
-            .child(plate.w(px(w)).h(px(h)).p(px(s(PAD))).flex().flex_col().gap(px(s(GAP))).child(content));
+            .child(plate.w(px(w)).h(px(h)).p(px(s(PAD))).flex().flex_col().gap(px(s(GAP))).child(content).children(foot));
         match self.surface {
             Surface::Panel(_) => root.size_full(),
             Surface::Desktop { .. } => root.size_full().p(px(crate::cards::SHADOW_PAD_PX)),

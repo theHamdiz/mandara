@@ -2595,6 +2595,7 @@ Engine
 Engine unreachable
 English
 Enjoying Mandara?
+Enlarge
 Enrol the changed Limine config
 Enter
 Enter / Capture copies the image
@@ -3623,6 +3624,7 @@ How the bar item shows unread articles
 How the critical warning appears
 How the dock comes and goes, auto-hide included
 How the focused app's button stands out
+How the game's card looks in the sidebar
 How the image arrives once its lines are drawn
 How the lock screen looks and what it shows
 How the login and lock screens look
@@ -8018,6 +8020,7 @@ Studio runs as its own process, so its usage is measured separately and never co
 Studio shows them in your plugin's settings modal
 Study
 Style
+Style in the sidebar
 Styles
 Subject first, then the background
 Subscribe in Feeds: {site}
@@ -10435,6 +10438,7 @@ found twice
 fps
 front
 function / dispatcher / action name, then its arguments
+game games puzzle puzzles
 geoclue or ip (default: the configured mode)
 graded
 greetd greeter

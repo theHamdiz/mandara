@@ -12195,3 +12195,7 @@
 "a level for new, a cell (row,column) for open, flag and chord" = "уровень для new, клетка (строка,столбец) для open, flag и chord"
 "a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray" = "число деталей для new, wallpaper и built-in, файл для open, деталь для move, turn и tray"
 "where to move the piece (column,row), or how many pieces to cut an opened picture into" = "куда переместить деталь (столбец,строка) или на сколько деталей разрезать открытую картинку"
+"Enlarge" = "Увеличить"
+"Style in the sidebar" = "Стиль в боковой панели"
+"How the game's card looks in the sidebar" = "Как выглядит карточка игры в боковой панели"
+"game games puzzle puzzles" = "игра игры головоломка головоломки пазл пазлы"

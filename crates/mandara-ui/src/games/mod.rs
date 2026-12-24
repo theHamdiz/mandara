@@ -26,6 +26,7 @@ pub mod jobs;
 pub mod mines;
 pub mod rng;
 pub mod save_io;
+pub mod sidebar_card;
 pub mod slide;
 pub mod sudoku;
 pub mod swipe;

@@ -623,6 +623,12 @@ const MINES_LEVELS: &[(&str, &str)] = &[
     ("expert", tk("Expert")),
     ("custom", tk("Custom")),
 ];
+/// The looks of a game's sidebar card.
+const GAME_STYLES: &[(&str, &str)] = &[
+    ("solid", tk("Solid")),
+    ("glass", tk("Glass")),
+    ("minimal", tk("Minimal")),
+];
 /// Which theme colour a game leans on.
 const GAME_ACCENTS: &[(&str, &str)] = &[
     ("primary", tk("Primary")),
@@ -3209,6 +3215,15 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             tk("Sudoku"),
+            "/plugins/settings/sudoku/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Sudoku"),
             "/plugins/settings/sudoku/bar_time",
             tk("Time in the bar"),
             tk("The bar item shows the clock while you play"),
@@ -3250,6 +3265,15 @@ fn build() -> Vec<Setting> {
             tk("The theme colour the tiles ripen toward"),
             Choice(GAME_ACCENTS),
             Value::from("primary"),
+        ),
+        sd(
+            Plugins,
+            "2048",
+            "/plugins/settings/2048/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
         ),
         sd(
             Plugins,
@@ -3326,6 +3350,15 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
             "/plugins/settings/picture-puzzle/bar_progress",
             tk("Progress in the bar"),
             tk("The bar item shows how many pieces are in place"),
@@ -3385,6 +3418,15 @@ fn build() -> Vec<Setting> {
             tk("The theme colour the game uses"),
             Choice(GAME_ACCENTS),
             Value::from("primary"),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
         ),
         sd(
             Plugins,
@@ -3484,6 +3526,15 @@ fn build() -> Vec<Setting> {
             tk("The theme colour the game uses"),
             Choice(GAME_ACCENTS),
             Value::from("primary"),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
         ),
         sd(
             Plugins,

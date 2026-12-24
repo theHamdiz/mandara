@@ -12190,3 +12190,7 @@
 "a level for new, a cell (row,column) for open, flag and chord" = "un nivel para new, una casilla (fila,columna) para open, flag y chord"
 "a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray" = "un número de piezas para new, wallpaper y built-in, un archivo para open, una pieza para move, turn y tray"
 "where to move the piece (column,row), or how many pieces to cut an opened picture into" = "adónde mover la pieza (columna,fila), o en cuántas piezas cortar la imagen abierta"
+"Enlarge" = "Ampliar"
+"Style in the sidebar" = "Estilo en la barra lateral"
+"How the game's card looks in the sidebar" = "Cómo se ve la tarjeta del juego en la barra lateral"
+"game games puzzle puzzles" = "juego juegos rompecabezas puzle puzles acertijo"

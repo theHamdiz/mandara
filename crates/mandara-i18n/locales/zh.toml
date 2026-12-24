@@ -12191,3 +12191,7 @@
 "a level for new, a cell (row,column) for open, flag and chord" = "new 用难度，open、flag 和 chord 用格子（行,列）"
 "a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray" = "new、wallpaper 和 built-in 用块数，open 用文件，move、turn 和 tray 用拼图块编号"
 "where to move the piece (column,row), or how many pieces to cut an opened picture into" = "拼图块的目标位置（列,行），或把打开的图片切成多少块"
+"Enlarge" = "放大"
+"Style in the sidebar" = "侧边栏中的样式"
+"How the game's card looks in the sidebar" = "游戏卡片在侧边栏中的外观"
+"game games puzzle puzzles" = "游戏 拼图 益智 谜题"

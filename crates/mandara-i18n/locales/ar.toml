@@ -12199,3 +12199,7 @@
 "a level for new, a cell (row,column) for open, flag and chord" = "مستوى لـ new، وخلية (صف,عمود) لـ open و flag و chord"
 "a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray" = "عدد القطع لـ new و wallpaper و built-in، وملف لـ open، وقطعة لـ move و turn و tray"
 "where to move the piece (column,row), or how many pieces to cut an opened picture into" = "إلى أين تُنقل القطعة (عمود,صف)، أو عدد القطع التي تُقطَّع إليها الصورة المفتوحة"
+"Enlarge" = "تكبير"
+"Style in the sidebar" = "النمط في الشريط الجانبي"
+"How the game's card looks in the sidebar" = "شكل بطاقة اللعبة في الشريط الجانبي"
+"game games puzzle puzzles" = "لعبة العاب ألعاب لغز ألغاز أحجية أحاجي"
