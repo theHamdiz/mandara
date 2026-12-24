@@ -735,14 +735,19 @@ fn limited<R: std::io::BufRead + std::io::Seek>(mut reader: image::ImageReader<R
 }
 
 /// [`open_turned`] for a JPEG or PNG picture held in memory; any other
-/// format is refused.
-pub(crate) fn decode_turned(bytes: &[u8]) -> Result<(image::DynamicImage, image::metadata::Orientation), String> {
+/// format is refused, and so is a side past `max_side`, both before a pixel
+/// is allocated.
+pub(crate) fn decode_turned(bytes: &[u8], max_side: u32) -> Result<(image::DynamicImage, image::metadata::Orientation), String> {
     use image::ImageDecoder as _;
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     if !matches!(reader.format(), Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)) {
         return Err("not a JPEG or PNG picture".into());
     }
     let mut decoder = limited(reader, FIT_MAX_METADATA_BYTES).into_decoder().map_err(|e| e.to_string())?;
+    let (w, h) = decoder.dimensions();
+    if w.max(h) > max_side {
+        return Err(format!("{w} × {h} is more than {max_side} a side"));
+    }
     let needed = decoder.total_bytes();
     if needed > FIT_MAX_DECODE_BYTES {
         return Err(format!("the picture needs {needed} bytes, more than {FIT_MAX_DECODE_BYTES}"));

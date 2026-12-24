@@ -24,6 +24,9 @@ pub const KEEP_PX: u32 = 1600;
 const KEEP_QUALITY: u8 = 90;
 /// What shows through a see-through picture.
 const PAPER: [u8; 3] = [0xF3, 0xF0, 0xEA];
+/// Longest side of a photo from the network: Commons is asked for one
+/// about [`KEEP_PX`] long and answers in steps of its own.
+const PHOTO_MAX_PX: u32 = 4096;
 /// Smallest picture worth cutting.
 const MIN_PX: u32 = 16;
 /// Device px of a cell: enough to see, and a sheet a texture can hold.
@@ -171,7 +174,7 @@ pub fn read(source: &Source) -> Result<RgbImage, String> {
 
 /// [`read`] for a photo that came over the network.
 pub fn read_photo(bytes: &[u8]) -> Result<RgbImage, String> {
-    settle(crate::wallpaper::decode_turned(bytes)?)
+    settle(crate::wallpaper::decode_turned(bytes, PHOTO_MAX_PX)?)
 }
 
 fn settle((picture, orientation): (DynamicImage, image::metadata::Orientation)) -> Result<RgbImage, String> {
@@ -335,6 +338,16 @@ fn stamp(sheet: &mut RgbaImage, to: (u32, u32), picture: &RgbImage, from: (i32, 
     }
 }
 
+/// A PNG that says it is `w` × `h`; its pixels start and never come.
+#[cfg(test)]
+pub fn claiming(w: u32, h: u32) -> Vec<u8> {
+    let mut png = Vec::new();
+    let mut e = png::Encoder::new(&mut png, w, h);
+    e.set_color(png::ColorType::Rgb);
+    e.write_header().unwrap().write_chunk(png::chunk::IDAT, &[0x78, 0x9c]).unwrap();
+    png
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,17 +395,25 @@ mod tests {
     fn a_picture_past_the_decode_limits_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("claims.png");
-        let (w, h) = (11_000u32, 11_000u32);
-        let mut png = Vec::new();
-        {
-            let mut e = png::Encoder::new(&mut png, w, h);
-            e.set_color(png::ColorType::Rgb);
-            // Its pixels start (or it isn't a PNG at all), and never come.
-            e.write_header().unwrap().write_chunk(png::chunk::IDAT, &[0x78, 0x9c]).unwrap();
-        }
-        std::fs::write(&path, png).unwrap();
+        std::fs::write(&path, claiming(11_000, 11_000)).unwrap();
         let e = read_file(&path).unwrap_err();
         assert!(e.contains("more than") || e.contains("limit"), "{e}");
+    }
+
+    /// A photo is refused by the size in its header, long before one of
+    /// your own of that size would be.
+    #[test]
+    fn a_photo_larger_than_commons_was_asked_for_is_refused_by_its_header() {
+        for (w, h) in [(4097, 600), (600, 4097), (5000, 5000)] {
+            let e = read_photo(&claiming(w, h)).unwrap_err();
+            assert!(e.contains(&format!("{w} × {h}")) && e.contains("4096"), "{e}");
+        }
+        // This one is let in, and fails for its missing pixels only.
+        let e = read_photo(&claiming(4096, 4096)).unwrap_err();
+        assert!(!e.contains("4096"), "{e}");
+        let mut jpeg = Vec::new();
+        stripes(1920, 1280).write_with_encoder(image::codecs::jpeg::JpegEncoder::new(&mut jpeg)).unwrap();
+        assert_eq!(read_photo(&jpeg).unwrap().dimensions(), (1600, 1067));
     }
 
     #[test]

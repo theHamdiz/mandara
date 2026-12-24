@@ -79,6 +79,9 @@ pub struct Game {
     /// It counts among the puzzles played, once, however often the first
     /// move is taken back.
     pub counted: bool,
+    /// Its piece count or the turning was picked in the game, not taken from
+    /// the settings.
+    pub picked: bool,
     undo: Vec<Before>,
 }
 
@@ -136,7 +139,7 @@ impl Game {
         let mut tray: Vec<u16> = (0..n).collect();
         rng.shuffle(&mut tray);
         let pieces = (0..n).map(|i| Piece { at: (0, 0), group: i, turn: if turned { rng.below(4) as u8 } else { 0 }, place: Place::Tray }).collect();
-        Self { cols, rows, count, seed, turned, pieces, tray, loose: Vec::new(), moves: 0, counted: false, undo: Vec::new() }
+        Self { cols, rows, count, seed, turned, pieces, tray, loose: Vec::new(), moves: 0, counted: false, picked: false, undo: Vec::new() }
     }
 
     pub fn len(&self) -> usize {

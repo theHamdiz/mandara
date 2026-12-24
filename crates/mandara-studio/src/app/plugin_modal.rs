@@ -463,7 +463,7 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
             (
                 Access::Network,
                 tk(
-                    "Contacts Wikimedia Commons when a puzzle you open or start needs an online photo, and at no other time. Nothing about you is sent, only the subject you chose. The photo is kept as a private copy, like a picture of yours",
+                    "Contacts Wikimedia Commons when a puzzle you open or start needs an online photo, and at no other time. It asks only for the subject you chose; like any website, Wikimedia also sees your network address, and the name and version of Mandara. The photo is kept as a private copy, like a picture of yours",
                 ),
             ),
             (

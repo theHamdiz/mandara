@@ -1773,7 +1773,7 @@ Connection, rate limit and what the reader holds
 Connections
 Connectivity, Wi-Fi radio and signal
 Connector name, e.g. DP-1 (see compositor monitors)
-Contacts Wikimedia Commons when a puzzle you open or start needs an online photo, and at no other time. Nothing about you is sent, only the subject you chose. The photo is kept as a private copy, like a picture of yours
+Contacts Wikimedia Commons when a puzzle you open or start needs an online photo, and at no other time. It asks only for the subject you chose; like any website, Wikimedia also sees your network address, and the name and version of Mandara. The photo is kept as a private copy, like a picture of yours
 Containers
 Containers of the configured engine (JSON), optionally filtered
 Containers you create with docker or podman appear here
@@ -5366,6 +5366,7 @@ No notes yet
 No notes yet. Press + to jot something down.
 No one is useless in this world who lightens the burden of it for any one else.
 No online photo right now, so here is the built-in picture
+No online photo right now, so your puzzle stays
 No other device to switch to
 No other devices yet
 No output devices
@@ -5694,6 +5695,7 @@ Offline mode is on (Studio → Privacy): the Qur'an downloads once it's off
 Offline mode is on and the Qur'an isn't downloaded yet
 Offline mode is on and this recitation isn't downloaded yet
 Offline mode is on, so here is the built-in picture
+Offline mode is on, so your puzzle stays
 Offline mode is on: nothing is downloaded
 Offline mode is on: nothing is downloaded until you turn it off (Studio → Privacy)
 Offline mode is on: the Arabic only
@@ -6128,6 +6130,7 @@ Phone
 Phone Connect
 Phonebook access
 Phones and laptops can join this network; they use this computer's connection.
+Photo
 Photo by {author}
 Photo frame
 Pick
@@ -8200,7 +8203,6 @@ Take a screenshot
 Take a short break — {minutes} minutes.
 Take an entry out of a collection
 Take an orphan under your wing and you will be close to the Prophet ﷺ.
-Undo after a mine
 Take back your last move
 Take screenshot
 Takes effect the next time you log in or restart. Your current session isn't touched.
@@ -9431,6 +9433,7 @@ Under the hood
 Under the top group
 Underline
 Undo
+Undo after a mine
 Undo could not finish. The retained file is available at {path}.
 Undo recent changes, switch between saved setups, export and import
 Undo the colours apps already have, or forget the templates you chose

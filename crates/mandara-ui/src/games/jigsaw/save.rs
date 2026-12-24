@@ -26,6 +26,10 @@ pub struct File {
     /// 12 to 300 pieces upright, then turned.
     #[serde(default)]
     pub stats: [Stats; RECORDS],
+    /// The first photo was called off before there was any puzzle: it isn't
+    /// looked for again until someone asks for one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub declined: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -46,6 +50,9 @@ pub struct GameFile {
     /// It counts among the puzzles played.
     #[serde(default)]
     pub counted: bool,
+    /// Its piece count or the turning was picked in the game.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked: bool,
     pub elapsed_ms: u64,
     /// `[place, group, turn, x, y]` per piece; place 0 tray, 1 table,
     /// 2 placed.
@@ -73,12 +80,13 @@ pub struct Table<'a> {
     pub elapsed_ms: u64,
 }
 
-pub type Loaded = (Option<Saved>, [Stats; RECORDS]);
+/// The puzzle, the records, and whether the first photo was called off.
+pub type Loaded = (Option<Saved>, [Stats; RECORDS], bool);
 
 impl GameFile {
     fn saved(self) -> Option<Saved> {
         let mut game = Game::new(0, (2, 2), self.seed, self.turned);
-        (game.cols, game.rows, game.count, game.moves, game.counted) = (self.grid.0, self.grid.1, self.count, self.moves, self.counted);
+        (game.cols, game.rows, game.count, game.moves, game.counted, game.picked) = (self.grid.0, self.grid.1, self.count, self.moves, self.counted, self.picked);
         game.pieces = self
             .pieces
             .into_iter()
@@ -92,7 +100,7 @@ impl GameFile {
     }
 }
 
-pub fn to_bytes(saved: Option<Table>, stats: &[Stats; RECORDS]) -> Vec<u8> {
+pub fn to_bytes(saved: Option<Table>, stats: &[Stats; RECORDS], declined: bool) -> Vec<u8> {
     let game = saved.map(|Table { game: g, copy, credit, ghost, elapsed_ms }| GameFile {
         grid: (g.cols, g.rows),
         count: g.count,
@@ -103,17 +111,18 @@ pub fn to_bytes(saved: Option<Table>, stats: &[Stats; RECORDS]) -> Vec<u8> {
         ghost,
         moves: g.moves,
         counted: g.counted,
+        picked: g.picked,
         elapsed_ms,
         pieces: g.pieces.iter().map(|p| (p.place as u8, p.group, p.turn, p.at.0, p.at.1)).collect(),
         tray: g.tray.clone(),
         loose: g.loose.clone(),
     });
-    serde_json::to_vec(&File { v: VERSION, game, stats: *stats }).unwrap_or_default()
+    serde_json::to_vec(&File { v: VERSION, game, stats: *stats, declined }).unwrap_or_default()
 }
 
 pub fn parse(bytes: &[u8]) -> Option<Loaded> {
     let f: File = serde_json::from_slice(bytes).ok()?;
-    (f.v == VERSION).then(|| (f.game.and_then(GameFile::saved), f.stats))
+    (f.v == VERSION).then(|| (f.game.and_then(GameFile::saved), f.stats, f.declined))
 }
 
 #[cfg(test)]
@@ -143,7 +152,7 @@ mod tests {
                 g.pieces[*p].at = far;
             }
             assert!(!g.valid());
-            let bytes = to_bytes(Some(Table { game: &g, copy: Some(7), credit: None, ghost: false, elapsed_ms: 5 }), &Default::default());
+            let bytes = to_bytes(Some(Table { game: &g, copy: Some(7), credit: None, ghost: false, elapsed_ms: 5 }), &Default::default(), false);
             let saved = parse(&bytes).unwrap().0.expect("the puzzle stays");
             assert!(saved.game.valid());
             assert_eq!((saved.copy, saved.game.placed(), saved.game.members(3).count()), (Some(7), g.placed(), joined.len()));
@@ -155,7 +164,7 @@ mod tests {
         let mut g = played();
         g.pieces[3].at = (-30_000, 0);
         g.pieces[3].turn = 9;
-        assert!(parse(&to_bytes(Some(Table { game: &g, copy: None, credit: None, ghost: false, elapsed_ms: 0 }), &Default::default())).unwrap().0.is_none());
+        assert!(parse(&to_bytes(Some(Table { game: &g, copy: None, credit: None, ghost: false, elapsed_ms: 0 }), &Default::default(), false)).unwrap().0.is_none());
     }
 
     #[test]
@@ -165,7 +174,7 @@ mod tests {
         let mut stats = [Stats::default(); RECORDS];
         stats[record(1, true)].record_win(77_000);
         let credit = Credit { subject: mandara_services::commons::Subject::Birds, title: "A gull".into(), author: "Ann".into(), licence: "CC0".into(), page: "https://commons.wikimedia.org/wiki/File:A.jpg".into() };
-        let (saved, back) = parse(&to_bytes(Some(Table { game: &g, copy: Some(u64::MAX - 1), credit: Some(&credit), ghost: false, elapsed_ms: 9_000 }), &stats)).unwrap();
+        let (saved, back, _) = parse(&to_bytes(Some(Table { game: &g, copy: Some(u64::MAX - 1), credit: Some(&credit), ghost: false, elapsed_ms: 9_000 }), &stats, false)).unwrap();
         let saved = saved.unwrap();
         assert_eq!((saved.game.pieces, saved.game.tray, saved.game.loose, saved.game.moves, saved.game.counted), (g.pieces, g.tray, g.loose, g.moves, true));
         assert_eq!((saved.copy, saved.ghost, saved.elapsed_ms, back), (Some(u64::MAX - 1), false, 9_000, stats));
@@ -175,7 +184,7 @@ mod tests {
     #[test]
     fn tables_play_cannot_reach_are_dropped_and_the_records_kept() {
         let stats = [Stats { best_ms: 3, ..Stats::default() }; RECORDS];
-        let good: File = serde_json::from_slice(&to_bytes(Some(Table { game: &played(), copy: None, credit: None, ghost: false, elapsed_ms: 0 }), &stats)).unwrap();
+        let good: File = serde_json::from_slice(&to_bytes(Some(Table { game: &played(), copy: None, credit: None, ghost: false, elapsed_ms: 0 }), &stats, false)).unwrap();
         let tampers: [fn(&mut GameFile); 9] = [
             |f| f.grid = (255, 255),
             |f| f.grid = (4, 7),
@@ -190,7 +199,7 @@ mod tests {
         for tamper in tampers {
             let mut bad = good.clone();
             tamper(bad.game.as_mut().unwrap());
-            assert_eq!(parse(&serde_json::to_vec(&bad).unwrap()), Some((None, stats)));
+            assert_eq!(parse(&serde_json::to_vec(&bad).unwrap()), Some((None, stats, false)));
         }
         assert!(parse(b"[]").is_none() && parse(br#"{"v":0}"#).is_none());
     }
