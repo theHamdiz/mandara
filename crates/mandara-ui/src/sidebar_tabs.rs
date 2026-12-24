@@ -653,7 +653,8 @@ impl SidebarTabs {
         let (compact_pad, label_max) = if compact { squeeze(widths, badge_at, active_ix, avail) } else { (TAB_COMPACT_PAD_X_PX, None) };
         // Too many tabs for the strip even so: one cut off by its end fades
         // away with what is left of it.
-        let shown: SmallVec<[f32; 8]> = self.strip_scroll.as_ref().map_or_else(SmallVec::new, |h| {
+        let too_many = compact && squeezed_width(widths, badge_at, active_ix, compact_pad, label_max) > avail;
+        let shown: SmallVec<[f32; 8]> = self.strip_scroll.as_ref().filter(|_| too_many).map_or_else(SmallVec::new, |h| {
             let (view, by) = (h.bounds(), h.offset().x);
             let shown = |i: usize| h.bounds_for_item(i).map_or(1.0, |item| whole_share((f32::from(item.left() + by), f32::from(item.right() + by)), (f32::from(view.left()), f32::from(view.right()))));
             (0..total).map(shown).collect()
@@ -1105,7 +1106,9 @@ fn squeeze(labels: &[f32], badge_at: Option<usize>, active: Option<usize>, avail
     // All but the tabs that are icons only.
     let bare = badge + TAB_GAP_PX * labels.len().saturating_sub(1) as f32 + LABEL_SLACK_PX;
     let pad = |icons: usize, rest: f32| ((avail - rest) / icons.max(1) as f32 - TAB_ICON_PX) / 2.0;
-    let fits = |pad: f32| pad.clamp(TAB_MIN_PAD_X_PX, TAB_COMPACT_PAD_X_PX);
+    // Whole px: the layout would round a part of one up, on every side of
+    // every tab.
+    let fits = |pad: f32| pad.floor().clamp(TAB_MIN_PAD_X_PX, TAB_COMPACT_PAD_X_PX);
     let Some(name) = active.map(|i| labels[i]) else {
         return (fits(pad(labels.len(), bare)), None);
     };
@@ -1116,10 +1119,20 @@ fn squeeze(labels: &[f32], badge_at: Option<usize>, active: Option<usize>, avail
     if room >= name {
         (beside, None)
     } else if room >= TAB_MIN_LABEL_PX {
-        (beside, Some(room))
+        (beside, Some(room.floor()))
     } else {
         (fits(pad(labels.len(), bare)), Some(0.0))
     }
+}
+
+/// The width of a strip whose tabs are [`squeeze`]d.
+fn squeezed_width(labels: &[f32], badge_at: Option<usize>, active: Option<usize>, pad: f32, label_max: Option<f32>) -> f32 {
+    let icon_only = TAB_ICON_PX + 2.0 * pad;
+    let badge = if badge_at.is_some() && badge_at != active { BADGE_PX + tokens::XS + TAB_GAP_PX } else { 0.0 };
+    let tabs: f32 = (0..labels.len())
+        .map(|i| if active == Some(i) && label_max != Some(0.0) { TAB_PAD_X_PX * 2.0 + TAB_ICON_PX + tokens::XS + TAB_GAP_PX + labels[i].min(label_max.unwrap_or(f32::MAX)) } else { icon_only })
+        .sum();
+    tabs + badge + TAB_GAP_PX * labels.len().saturating_sub(1) as f32
 }
 
 /// How strongly a tab that spans `item` shows in a strip that shows `view`:
@@ -1499,17 +1512,13 @@ mod tests {
     fn a_narrow_strip_holds_its_tabs_whole() {
         // Three tabs and Notifications in the narrowest sidebar.
         let labels = [10.0_f32, 11.0, 12.0, 80.0];
-        let width = |active: usize, badge: Option<usize>, (pad, max): (f32, Option<f32>)| {
-            let icon_only = TAB_ICON_PX + 2.0 * pad;
-            let lead = if max == Some(0.0) { icon_only } else { TAB_PAD_X_PX * 2.0 + TAB_ICON_PX + tokens::XS + TAB_GAP_PX + labels[active].min(max.unwrap_or(f32::MAX)) };
-            lead + 3.0 * icon_only + 3.0 * TAB_GAP_PX + if badge.is_some_and(|b| b != active) { BADGE_PX + tokens::XS + TAB_GAP_PX } else { 0.0 }
-        };
         for avail in 132..=260 {
             for active in 0..labels.len() {
                 for badge in [None, Some(3)] {
                     let fit = squeeze(&labels, badge, Some(active), avail as f32);
-                    assert!(width(active, badge, fit) <= avail as f32, "{active} in {avail}: {fit:?}");
+                    assert!(squeezed_width(&labels, badge, Some(active), fit.0, fit.1) <= avail as f32, "{active} in {avail}: {fit:?}");
                     assert!((TAB_MIN_PAD_X_PX..=TAB_COMPACT_PAD_X_PX).contains(&fit.0));
+                    assert_eq!((fit.0.fract(), fit.1.unwrap_or(0.0).fract()), (0.0, 0.0), "rounded up by the layout: {fit:?}");
                     assert!(fit.1.is_none_or(|w| w == 0.0 || w >= TAB_MIN_LABEL_PX), "a name nobody can read: {fit:?}");
                 }
             }
