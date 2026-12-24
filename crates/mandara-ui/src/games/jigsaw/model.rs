@@ -53,15 +53,40 @@ pub struct Settings {
     pub accent: Accent,
     /// The bar item shows how much is done.
     pub bar_progress: bool,
-    /// A new puzzle shows an online photo unless a picture is picked (else
-    /// the one that ships with the game).
-    pub online: bool,
+    /// What a new puzzle shows unless a picture is picked.
+    pub picture: NewPicture,
     /// What online photos show.
     pub subject: Subject,
 }
 
-/// `picture`'s other value: online photos stay out.
-pub const PICTURE_BUILTIN: &str = "built-in";
+/// The `picture` setting.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum NewPicture {
+    #[default]
+    Online,
+    /// The one that ships with the game.
+    Builtin,
+    Wallpaper,
+    /// One to choose.
+    Own,
+}
+
+impl NewPicture {
+    pub const ALL: [Self; 4] = [Self::Online, Self::Builtin, Self::Wallpaper, Self::Own];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Online => "online",
+            Self::Builtin => "built-in",
+            Self::Wallpaper => "wallpaper",
+            Self::Own => "own",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.id() == s.trim())
+    }
+}
 
 /// The index of the piece count closest to `n`.
 pub fn count_index(n: u32) -> u8 {
@@ -82,7 +107,7 @@ impl Settings {
             timer: flag("timer", true),
             accent: Accent::parse(&s.setting::<String>(ID, "accent", String::new())),
             bar_progress: flag("bar_progress", false),
-            online: s.setting::<String>(ID, "picture", String::new()).trim() != PICTURE_BUILTIN,
+            picture: NewPicture::parse(&s.setting::<String>(ID, "picture", String::new())).unwrap_or_default(),
             subject: Subject::parse(&s.setting::<String>(ID, "subject", String::new())).unwrap_or_default(),
         }
     }
@@ -142,6 +167,7 @@ impl Request {
     /// already `there` is left alone.
     fn make(self, seed: u64, id: u64, photo: Option<Result<Photo, Failure>>, there: bool) -> Result<Made, Refused> {
         let keep = |picture: &RgbImage| picture::keep(picture, &picture::kept_path(id));
+        let wallpaper = matches!(self.want, Want::Here(Source::Wallpaper(_), _));
         let (picture, copy, wrote, credit, instead) = match self.want {
             Want::Here(source, credit) => {
                 let picture = picture::read(&source).map_err(Refused::Picture)?;
@@ -150,7 +176,7 @@ impl Request {
                     // The copy is the whole picture: another cut leaves it
                     // alone.
                     Source::Kept(id) => (Some(id), None),
-                    Source::File(_) => {
+                    Source::File(_) | Source::Wallpaper(_) => {
                         keep(&picture).map_err(Refused::Picture)?;
                         (Some(id), Some(id))
                     }
@@ -179,7 +205,7 @@ impl Request {
             }
         };
         let grid = picture::grid_for(&picture, COUNTS[usize::from(self.count).min(COUNTS.len() - 1)]);
-        Ok(Made { game: Game::new(self.count, grid, seed, self.turned), copy, wrote, credit, instead, picture })
+        Ok(Made { game: Game::new(self.count, grid, seed, self.turned), copy, wrote, credit, wallpaper, instead, picture })
     }
 }
 
@@ -190,6 +216,7 @@ struct Made {
     copy: Option<u64>,
     wrote: Option<u64>,
     credit: Option<Credit>,
+    wallpaper: bool,
     instead: Option<Instead>,
     /// The whole picture.
     picture: RgbImage,
@@ -219,6 +246,7 @@ enum First {
     Waits,
     Online,
     Builtin,
+    Wallpaper,
 }
 
 /// Reads a save (blocking), and removes the copies it doesn't name: left
@@ -302,9 +330,11 @@ pub struct Jigsaw {
     loading: bool,
     pub game: Option<Game>,
     /// The private copy of its picture (`None`: the bundled one).
-    copy: Option<u64>,
+    pub copy: Option<u64>,
     /// Whose photo it is, if it was found online.
     pub credit: Option<Credit>,
+    /// The picture on the table was the wallpaper.
+    pub wallpaper: bool,
     /// The photo asked for wasn't to be had (until the next move).
     pub instead: Option<Instead>,
     /// Copies of earlier pictures the save on disk may still name.
@@ -354,7 +384,7 @@ impl Persist for Jigsaw {
     }
 
     fn snapshot(&self) -> Vec<u8> {
-        save::to_bytes(self.game.as_ref().map(|game| save::Table { game, copy: self.copy, credit: self.credit.as_ref(), ghost: self.ghost, elapsed_ms: self.clock.elapsed_ms(Instant::now()) }), &self.stats, self.declined)
+        save::to_bytes(self.game.as_ref().map(|game| save::Table { game, copy: self.copy, credit: self.credit.as_ref(), wallpaper: self.wallpaper, ghost: self.ghost, elapsed_ms: self.clock.elapsed_ms(Instant::now()) }), &self.stats, self.declined)
     }
 
     fn file(&self) -> PathBuf {
@@ -440,6 +470,7 @@ impl Jigsaw {
             game: None,
             copy: None,
             credit: None,
+            wallpaper: false,
             instead: None,
             leftovers: Vec::new(),
             ghost: settings.ghost,
@@ -474,7 +505,7 @@ impl Jigsaw {
             (self.stats, self.declined) = (stats, declined);
             if let Some(saved) = saved {
                 self.clock = PlayClock::starting_at(saved.elapsed_ms);
-                (self.game, self.copy, self.credit, self.ghost) = (Some(saved.game), saved.copy, saved.credit, saved.ghost);
+                (self.game, self.copy, self.credit, self.wallpaper, self.ghost) = (Some(saved.game), saved.copy, saved.credit, saved.wallpaper, saved.ghost);
                 self.epoch += 1;
             }
         }
@@ -497,12 +528,13 @@ impl Jigsaw {
     fn first(&self, opened: bool) -> First {
         if !self.loaded || self.begun || self.game.is_some() || self.making() {
             First::Not
-        } else if !self.settings.online {
-            First::Builtin
-        } else if opened && !self.declined {
-            First::Online
         } else {
-            First::Waits
+            match self.settings.picture {
+                NewPicture::Builtin => First::Builtin,
+                NewPicture::Wallpaper => First::Wallpaper,
+                NewPicture::Online if opened && !self.declined => First::Online,
+                NewPicture::Online | NewPicture::Own => First::Waits,
+            }
         }
     }
 
@@ -516,6 +548,10 @@ impl Jigsaw {
             First::Not | First::Waits => {}
             First::Online => self.start_online(self.settings.subject, count, turned, cx),
             First::Builtin => self.start(Source::Builtin, count, turned, cx),
+            First::Wallpaper => {
+                self.begun = true;
+                self.use_wallpaper(count, turned, crate::outputs::focused_monitor(cx).as_deref(), cx);
+            }
         }
     }
 
@@ -546,13 +582,17 @@ impl Jigsaw {
     /// The next puzzle when nobody says of what: a picture of your own
     /// stays, else what the settings say.
     pub fn next(&mut self, count: u8, turned: bool, cx: &mut Context<Self>) {
-        let own = self.copy.is_some() && self.credit.is_none() && !self.missing;
+        let own = self.copy.is_some() && self.credit.is_none() && !self.wallpaper && !self.missing;
         if own {
-            self.again(count, turned, cx);
-        } else if self.settings.online {
-            self.start_online(self.subject(), count, turned, cx);
-        } else {
-            self.start(Source::Builtin, count, turned, cx);
+            return self.again(count, turned, cx);
+        }
+        match self.settings.picture {
+            NewPicture::Online => self.start_online(self.subject(), count, turned, cx),
+            NewPicture::Builtin => self.start(Source::Builtin, count, turned, cx),
+            NewPicture::Wallpaper => {
+                self.use_wallpaper(count, turned, crate::outputs::focused_monitor(cx).as_deref(), cx);
+            }
+            NewPicture::Own => self.pick(count, turned, cx),
         }
     }
 
@@ -713,6 +753,8 @@ impl Jigsaw {
         if let Some(old) = self.copy.filter(|old| made.copy != Some(*old)) {
             self.leftovers.push(picture::kept_path(old));
         }
+        // Another cut of the same copy is still what it was.
+        self.wallpaper = made.wallpaper || self.wallpaper && made.copy.is_some() && made.copy == self.copy;
         (self.game, self.copy, self.credit, self.instead) = (Some(made.game), made.copy, made.credit, made.instead);
         self.ghost = self.settings.ghost;
         // The views say anew how large they draw this grid.
@@ -788,7 +830,7 @@ impl Jigsaw {
             cx.notify();
             return false;
         };
-        self.start(Source::File(path), count, turned, cx);
+        self.start(Source::Wallpaper(path), count, turned, cx);
         true
     }
 
@@ -837,7 +879,7 @@ impl Jigsaw {
     /// large enough; one at a time: what is wanted by the time it lands is
     /// looked at again then.
     fn cut(&mut self, cx: &mut Context<Self>) {
-        let (Some(g), Some(cell)) = (&self.game, self.to_cut()) else { return };
+        let (Some(g), Some((what, cell))) = (&self.game, self.to_cut()) else { return };
         let (grid, seed, epoch) = ((g.cols, g.rows), g.seed, self.epoch);
         self.cutting = true;
         let (fresh, source) = (self.fresh.take(), self.source());
@@ -916,7 +958,7 @@ impl Jigsaw {
         }
     }
 
-    /// Frees the pieces' pixels and their texture.
+    /// Frees every pixel and texture.
     fn free(&mut self, cx: &mut Context<Self>) {
         (self.fresh, self.fade) = (None, None);
         if let Some(whole) = self.whole.take() {
@@ -1047,7 +1089,7 @@ mod tests {
     }
 
     fn puzzle(count: u8, grid: (u8, u8), copy: Option<u64>) -> Made {
-        Made { game: Game::new(count, grid, 1, false), copy, wrote: copy, credit: None, instead: None, picture: picture() }
+        Made { game: Game::new(count, grid, 1, false), copy, wrote: copy, credit: None, wallpaper: false, instead: None, picture: picture() }
     }
 
     /// Views drop the piece they hold when the epoch changes; it changed
@@ -1180,7 +1222,11 @@ mod tests {
     #[test]
     fn a_photo_keeps_its_credit_until_another_picture_takes_its_place() {
         let mut m = jigsaw();
+        m.install(Made { wallpaper: true, ..puzzle(1, (6, 4), Some(5)) });
+        m.install(puzzle(2, (8, 6), Some(5)));
+        assert!(m.wallpaper, "another cut of it");
         m.install(Made { credit: Some(credit()), ..puzzle(1, (6, 4), Some(7)) });
+        assert!(!m.wallpaper);
         assert_eq!((m.credit.as_ref(), m.subject()), (Some(&credit()), Subject::Birds));
         let (saved, ..) = save::parse(&m.snapshot()).unwrap();
         assert_eq!(saved.unwrap().credit, Some(credit()));
@@ -1197,9 +1243,11 @@ mod tests {
         assert_eq!(m.first(true), First::Not, "the save isn't read yet");
         m.loaded = true;
         assert_eq!((m.first(false), m.first(true)), (First::Waits, First::Online));
-        m.settings.online = false;
-        assert_eq!((m.first(false), m.first(true)), (First::Builtin, First::Builtin));
-        m.settings.online = true;
+        for (picture, first) in [(NewPicture::Builtin, First::Builtin), (NewPicture::Wallpaper, First::Wallpaper), (NewPicture::Own, First::Waits)] {
+            m.settings.picture = picture;
+            assert_eq!((m.first(false), m.first(true)), (first, first), "nobody is asked for these");
+        }
+        m.settings.picture = NewPicture::Online;
         m.begun = true;
         assert_eq!(m.first(true), First::Not, "it was called off");
         // And stays so when the game is let go and opened again.
@@ -1232,8 +1280,11 @@ mod tests {
     #[test]
     fn online_photos_are_the_default_and_a_setting() {
         let of = |text: &str| Settings::of(&toml::from_str(&format!("[plugins.settings.picture-puzzle]\n{text}")).unwrap());
-        assert_eq!((of("pieces = \"48\"").online, of("").subject), (true, Subject::Surprise));
-        assert!(!of("picture = \"built-in\"").online && of("picture = \"online\"").online);
+        assert_eq!((of("pieces = \"48\"").picture, of("").subject), (NewPicture::Online, Subject::Surprise));
+        for picture in NewPicture::ALL {
+            assert_eq!(of(&format!("picture = \"{}\"", picture.id())).picture, picture);
+        }
+        assert_eq!(of("picture = \"wood\"").picture, NewPicture::Online);
         assert_eq!((of("subject = \"space\"").subject, of("subject = \"people\"").subject), (Subject::Space, Subject::Surprise));
     }
 

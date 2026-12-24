@@ -1,7 +1,7 @@
 //! What a game's card in the sidebar has of its own: its look, and a row
 //! under the game that opens the large board and the game's settings.
 
-use gpui::{Div, FontWeight, InteractiveElement as _, KeyDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px};
+use gpui::{App, Div, FontWeight, InteractiveElement as _, KeyDownEvent, ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_config::desktop_cards::GameStyle;
 use mandara_core::ToGpui as _;
@@ -16,6 +16,8 @@ use crate::kit::{alpha, text, tokens};
 
 /// The setting that picks the card's look, beside the game's other ones.
 pub const STYLE_KEY: &str = "sidebar_style";
+/// The setting that hides the row.
+pub const BUTTONS_KEY: &str = "sidebar_buttons";
 /// The row's height. It holds words to read, so it keeps its size however
 /// narrow the sidebar makes the board.
 pub const FOOT_H: f32 = 26.0;
@@ -43,9 +45,14 @@ pub fn plate(surface: &Surface, style: GameStyle, p: &MandaraPalette, u: f32) ->
     }
 }
 
-/// How much taller the row makes a card whose parts stand `gap` apart.
-pub fn extra(surface: &Surface, gap: f32) -> f32 {
-    if matches!(surface, Surface::Sidebar) { FOOT_H + gap } else { 0.0 }
+/// Whether the row stands under the game of plugin `id`: in the sidebar,
+/// unless its setting hides it.
+pub fn has_foot(surface: &Surface, id: &str, cx: &App) -> bool {
+    matches!(surface, Surface::Sidebar) && buttons(crate::state::config(cx).read(cx).get(), id)
+}
+
+fn buttons(cfg: &ShellConfig, id: &str) -> bool {
+    cfg.plugins.setting(id, BUTTONS_KEY, true)
 }
 
 /// Whether cells `cell` px wide are hard to hit.

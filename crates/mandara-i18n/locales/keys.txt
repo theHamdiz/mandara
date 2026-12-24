@@ -257,6 +257,7 @@ A pastel spinner with a matching password prompt
 A permission this version of Mandara doesn't know; it has no effect
 A picture file (PNG with a transparent background looks best)
 A picture in a white print border, a little crooked
+A picture you choose in the game stays until you pick another
 A piece glides the last bit into place (it jumps with reduced motion)
 A pilgrimage done well and sincerely has a reward beyond measure.
 A pill per group
@@ -1220,6 +1221,7 @@ Button icon
 Buttons
 Buttons apps attach, like Reply or Open
 Buttons in panels, the sidebar, the main menu and Studio, and the round icon buttons. Filled buttons stay the main action in every design
+Buttons in the sidebar
 Buttons straight on the bar, or on a tray of the dock's classic or liquid glass
 Buy me a coffee on Ko-fi
 By choosing an empty password, your stored passwords will not be safely encrypted. They will be accessible by anyone with access to your files (preview)
@@ -2602,6 +2604,7 @@ Engine unreachable
 English
 Enjoying Mandara?
 Enlarge
+Enlarge and Settings under the game
 Enrol the changed Limine config
 Enter
 Enter / Capture copies the image
@@ -5747,6 +5750,7 @@ On-screen displays
 Once per login, when KeePassXC is running with a locked database, Mandara's dialog asks for its password
 Once per session
 One
+One I choose
 One app's screen time over the last seven days
 One button per app
 One centered island that morphs
@@ -9655,7 +9659,6 @@ Used by {tool}
 Used for most text
 Used instead while the theme is dark; empty uses the folder above
 Used instead while the theme is light; empty uses the folder above
-Used until you choose a picture of your own
 Used with the Image background
 User
 Username
@@ -10238,6 +10241,7 @@ Your own plugins while you build them: enabled automatically and reloaded on eve
 Your package manager couldn't fit this package with what is already installed.
 Your package manager installs and updates skwir, along with Mandara
 Your palette in other apps, with a catalog of templates
+Your picture
 Your picture is ~/.face or your account picture.
 Your picture, name, user@host, uptime and a status
 Your pinned and running apps in the bar

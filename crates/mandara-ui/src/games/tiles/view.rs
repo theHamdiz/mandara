@@ -330,8 +330,8 @@ impl Render for TilesView {
         };
         let look = Look { p: &palette, accent, u };
         let plate = sidebar_card::plate(&self.surface, style, &palette, u);
-        let foot = matches!(self.surface, Surface::Sidebar).then(|| sidebar_card::foot(crate::plugins::tiles::ID, f32::MAX, look));
-        let h = h + sidebar_card::extra(&self.surface, s(GAP));
+        let foot = sidebar_card::has_foot(&self.surface, crate::plugins::tiles::ID, cx).then(|| sidebar_card::foot(crate::plugins::tiles::ID, f32::MAX, look));
+        let h = h + if foot.is_some() { sidebar_card::FOOT_H + s(GAP) } else { 0.0 };
         let root = div()
             .id("tiles")
             .track_focus(&self.focus)

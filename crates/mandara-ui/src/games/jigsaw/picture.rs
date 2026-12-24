@@ -49,6 +49,7 @@ const BUILTIN: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     File(PathBuf),
+    Wallpaper(PathBuf),
     Builtin,
     /// A private copy made earlier.
     Kept(u64),
@@ -172,7 +173,7 @@ fn draw_builtin(width: u32) -> Result<RgbImage, String> {
 pub fn read(source: &Source) -> Result<RgbImage, String> {
     match source {
         Source::Builtin => draw_builtin(KEEP_PX),
-        Source::File(path) => settle(crate::wallpaper::open_turned(path)?),
+        Source::File(path) | Source::Wallpaper(path) => settle(crate::wallpaper::open_turned(path)?),
         Source::Kept(id) => settle(crate::wallpaper::open_turned(&kept_path(*id))?),
     }
 }

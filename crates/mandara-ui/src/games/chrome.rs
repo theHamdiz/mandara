@@ -352,8 +352,8 @@ impl<T: Played + Game> Frame<T> {
     pub fn wrap<V: GameView<Model = T>>(&self, body: impl IntoElement, card: (f32, f32), cell: f32, look: Look, style: GameStyle, cx: &Context<V>) -> Stateful<Div> {
         let p = look.p;
         let plate = sidebar_card::plate(&self.surface, style, p, look.u);
-        let foot = matches!(self.surface, Surface::Sidebar).then(|| sidebar_card::foot(T::ID, cell, look));
-        let h = card.1 + sidebar_card::extra(&self.surface, look.s(GAP));
+        let foot = sidebar_card::has_foot(&self.surface, T::ID, cx).then(|| sidebar_card::foot(T::ID, cell, look));
+        let h = card.1 + if foot.is_some() { sidebar_card::FOOT_H + look.s(GAP) } else { 0.0 };
         let root = div()
             .id(T::ID)
             .track_focus(&self.focus)

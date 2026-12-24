@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 use mandara_config::ShellConfig;
 use mandara_config::surfaces::ranges;
 use mandara_i18n::{t, tf, tk, tr};
+use mandara_ui::games::jigsaw::model::NewPicture;
 use serde_json::Value;
 
 pub mod alert_settings;
@@ -624,7 +625,12 @@ const MINES_LEVELS: &[(&str, &str)] = &[
     ("custom", tk("Custom")),
 ];
 /// Where the picture of a new puzzle comes from.
-const PUZZLE_PICTURES: &[(&str, &str)] = &[("online", tk("Online photo")), ("built-in", tk("Built-in picture"))];
+const PUZZLE_PICTURES: &[(&str, &str)] = &[
+    (NewPicture::Online.id(), tk("Online photo")),
+    (NewPicture::Builtin.id(), tk("Built-in picture")),
+    (NewPicture::Wallpaper.id(), tk("My wallpaper")),
+    (NewPicture::Own.id(), tk("One I choose")),
+];
 /// What online photos show.
 const PUZZLE_SUBJECTS: &[(&str, &str)] = {
     const ALL: [mandara_services::commons::Subject; 9] = mandara_services::commons::Subject::ALL;
@@ -3240,6 +3246,15 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             tk("Sudoku"),
+            "/plugins/settings/sudoku/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Sudoku"),
             "/plugins/settings/sudoku/bar_time",
             tk("Time in the bar"),
             tk("The bar item shows the clock while you play"),
@@ -3294,6 +3309,15 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             "2048",
+            "/plugins/settings/2048/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            "2048",
             "/plugins/settings/2048/bar_score",
             tk("Score in the bar"),
             tk("The bar item shows your score while you play"),
@@ -3314,7 +3338,7 @@ fn build() -> Vec<Setting> {
             tk("Picture puzzle"),
             "/plugins/settings/picture-puzzle/picture",
             tk("Picture of a new puzzle"),
-            tk("Used until you choose a picture of your own"),
+            tk("A picture you choose in the game stays until you pick another"),
             Choice(PUZZLE_PICTURES),
             Value::from("online"),
         ),
@@ -3393,6 +3417,15 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
             "/plugins/settings/picture-puzzle/bar_progress",
             tk("Progress in the bar"),
             tk("The bar item shows how many pieces are in place"),
@@ -3461,6 +3494,15 @@ fn build() -> Vec<Setting> {
             tk("How the game's card looks in the sidebar"),
             Choice(GAME_STYLES),
             Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
         ),
         sd(
             Plugins,
@@ -3569,6 +3611,15 @@ fn build() -> Vec<Setting> {
             tk("How the game's card looks in the sidebar"),
             Choice(GAME_STYLES),
             Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
         ),
         sd(
             Plugins,
