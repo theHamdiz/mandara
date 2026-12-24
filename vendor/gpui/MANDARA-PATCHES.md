@@ -513,6 +513,15 @@ name (by default nothing happens and it says so). When something changed, the
 font resolution, metrics and line layout caches are invalidated as
 `add_fonts` does. `gpui_wgpu` patch 25 implements it.
 
+## 18. `justify_start` / `justify_end` follow the row (`styled.rs`)
+
+They set `JustifyContent::Start` / `End`, the container's physical sides, so
+in a `flex_row_reverse` row (every mirrored row of the Arabic interface) "end"
+stayed on the right: a switch that is on kept its knob on the wrong side and
+dialog buttons sat under the start of the text. They now set `FlexStart` /
+`FlexEnd`, what their documentation (Tailwind's `justify-end`) describes. Rows
+and columns that aren't reversed lay out exactly as before.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

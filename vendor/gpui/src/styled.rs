@@ -369,14 +369,16 @@ pub trait Styled: Sized {
     /// Sets the element to justify flex items against the start of the container's main axis.
     /// [Docs](https://tailwindcss.com/docs/justify-content#start)
     fn justify_start(mut self) -> Self {
-        self.style().justify_content = Some(JustifyContent::Start);
+        // Mandara patch 18: the flow's start, so it mirrors in a reversed row.
+        self.style().justify_content = Some(JustifyContent::FlexStart);
         self
     }
 
     /// Sets the element to justify flex items against the end of the container's main axis.
     /// [Docs](https://tailwindcss.com/docs/justify-content#end)
     fn justify_end(mut self) -> Self {
-        self.style().justify_content = Some(JustifyContent::End);
+        // Mandara patch 18: the flow's end, so it mirrors in a reversed row.
+        self.style().justify_content = Some(JustifyContent::FlexEnd);
         self
     }
 
