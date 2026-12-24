@@ -27,7 +27,8 @@ About → What's new shows it too.
 - **The launcher reads from the right in Arabic, Persian and Urdu.** Icons,
   names and badges are mirrored in every look, the search starts at the
   right, and the arrow keys move the way things look. Its built-in commands
-  and routines are translated too.
+  and routines are translated too. The card that installs an app keeps
+  names, sizes and folders in order as well.
 - **Arabic, Persian and Urdu line up.** Hints in empty text fields start on
   the right, switches and the buttons of dialogs are mirrored, lists use
   the Arabic comma, and a short line no longer drops its last word to a
