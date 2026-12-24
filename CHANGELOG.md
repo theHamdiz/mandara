@@ -73,6 +73,8 @@ About → What's new shows it too.
   ellipsis, and its button says *Read it all*.
 - **A reminder never repeats what you are looking at.** With only a few short
   texts to choose from, it could bring the one already on your desktop.
+- **Desktop widgets answer to touch.** Drag a long text with your finger to
+  read on, and tap a widget to open it.
 
 ## 0.63.0 — 2026-12-24
 

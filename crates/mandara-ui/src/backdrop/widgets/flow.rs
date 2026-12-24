@@ -69,6 +69,15 @@ impl Flow {
         self.rows.iter().position(|r| bottom - r.bounds().1 <= self.height + FIT_EPSILON).unwrap_or(self.rows.len().saturating_sub(1))
     }
 
+    /// The first row in sight once a finger that went down with `first` on
+    /// top has moved `dy` down (negative: up): the text follows it, by whole
+    /// rows.
+    pub fn dragged(&self, first: usize, dy: f32) -> usize {
+        let top = |i: usize| self.rows.get(i).map_or(0.0, |r| r.bounds().1);
+        let want = top(first) - dy;
+        (0..=self.last_step()).min_by(|a, b| (top(*a) - want).abs().total_cmp(&(top(*b) - want).abs())).unwrap_or(first)
+    }
+
     /// The rows in sight with row `first` on top, and the position mark.
     fn window(&self, first: usize) -> impl Iterator<Item = Mark> + '_ {
         let first = first.min(self.last_step());
@@ -198,6 +207,19 @@ mod tests {
         let mut c = Composition { marks, ..Composition::default() };
         c.show(3);
         assert_eq!(c.marks.len(), 4);
+    }
+
+    #[test]
+    fn a_long_text_follows_the_finger() {
+        let c = flowing(23, 42.0);
+        let flow = c.flow.as_ref().unwrap();
+        // Up: on through the text, by the rows the finger covered.
+        assert_eq!(flow.dragged(3, -4.0 * ROW), 7);
+        assert_eq!(flow.dragged(3, 2.0 * ROW), 1);
+        // Less than half a row, or back to where it began: still.
+        assert_eq!((flow.dragged(3, 0.4 * ROW), flow.dragged(3, 0.0)), (3, 3));
+        // Never past either end.
+        assert_eq!((flow.dragged(3, 100.0 * ROW), flow.dragged(3, -100.0 * ROW)), (0, flow.last_step()));
     }
 
     #[test]

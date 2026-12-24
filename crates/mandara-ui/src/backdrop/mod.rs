@@ -1428,7 +1428,8 @@ impl Renderer {
         events.send_blocking(Event::Edit(widget.to_owned(), action.clone(), placement)).is_ok()
     }
 
-    /// Right-clicks on the desktop go to the shell; left clicks and scroll
+    /// Right-clicks on the desktop go to the shell; left clicks (a finger's
+    /// tap is one) and scroll
     /// steps on a widget's clickable area run its action (scrolling over a
     /// level nudges it, over a long text it moves the text); other buttons
     /// do nothing. `true` when a text moved and is to be painted.
@@ -1436,6 +1437,13 @@ impl Renderer {
         use mandara_core::shm_canvas::{SCALE_DENOMINATOR, SCROLL_DOWN, SCROLL_UP, SHAKE};
         use widgets::actions::Action;
         let mut scrolled = false;
+        // A finger on a long text moves it.
+        if let Some(s) = host.take_swipe()
+            && let Some(out) = self.outs.iter_mut().find(|o| o.id == s.output && !o.name.is_empty())
+        {
+            let k = out.geom.map_or(0.0, |g| g.scale120 as f32 / SCALE_DENOMINATOR as f32);
+            scrolled = k > 0.0 && out.widgets.swipe((s.x as f32 * k, s.y as f32 * k), s.dy as f32 * k, s.begins);
+        }
         for p in host.take_presses() {
             let Some(at) = self.outs.iter().position(|o| o.id == p.output && !o.name.is_empty()) else { continue };
             if matches!(p.button, SCROLL_UP | SCROLL_DOWN) {

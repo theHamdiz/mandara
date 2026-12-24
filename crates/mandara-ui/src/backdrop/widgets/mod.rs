@@ -804,6 +804,22 @@ struct State {
     reading: Option<Reading>,
 }
 
+impl State {
+    /// Puts another row of the widget's long text on top: `to` picks it from
+    /// the text and the row there now. `true` when it moved.
+    fn move_text(&mut self, to: impl FnOnce(&flow::Flow, usize) -> usize) -> bool {
+        let Some(reading) = self.reading.as_mut() else { return false };
+        let Some(flow) = reading.laid.as_ref().and_then(|(_, l)| l.comp.flow.as_ref()) else { return false };
+        let first = to(flow, reading.first);
+        let moved = first != reading.first;
+        if moved {
+            reading.first = first;
+            self.static_key = None;
+        }
+        moved
+    }
+}
+
 /// A widget whose text scrolls ([`flow`]). Kept only while it does, so a
 /// wheel step shows other rows of the same layout.
 struct Reading {
@@ -859,6 +875,8 @@ impl HitMap {
 #[derive(Default)]
 pub struct OutWidgets {
     states: Vec<State>,
+    /// The widget a finger drags, and the first row it had in sight then.
+    grab: Option<(String, usize)>,
 }
 
 impl OutWidgets {
@@ -913,19 +931,29 @@ impl OutWidgets {
             .find_map(|st| st.hits.as_ref()?.hit(p).map(|a| (st.id.clone(), a.clone())))
     }
 
+    /// The widget under `p` (physical px), the topmost first.
+    fn under(&mut self, p: (f32, f32)) -> Option<&mut State> {
+        self.states.iter_mut().rev().find(|st| !st.id.is_empty() && st.hits.as_ref().is_some_and(|h| h.hit(p).is_some()))
+    }
+
     /// A wheel step over `p` (physical px): moves the text of the widget
     /// there when it scrolls. `true` when it is to be painted again.
     pub fn scroll(&mut self, p: (f32, f32), down: bool) -> bool {
-        let Some(st) = self.states.iter_mut().rev().find(|st| !st.id.is_empty() && st.hits.as_ref().is_some_and(|h| h.hit(p).is_some())) else { return false };
-        let Some(reading) = st.reading.as_mut() else { return false };
-        let Some(last) = reading.laid.as_ref().and_then(|(_, l)| l.comp.flow.as_ref()).map(flow::Flow::last_step) else { return false };
-        let first = if down { (reading.first + flow::STEP_ROWS).min(last) } else { reading.first.saturating_sub(flow::STEP_ROWS) };
-        let moved = first != reading.first;
-        if moved {
-            reading.first = first;
-            st.static_key = None;
+        self.under(p).is_some_and(|st| {
+            st.move_text(|flow, first| if down { (first + flow::STEP_ROWS).min(flow.last_step()) } else { first.saturating_sub(flow::STEP_ROWS) })
+        })
+    }
+
+    /// A finger that went down on `p` is now `dy` further down (physical
+    /// px; `begins`: the first report of its drag). The text of the widget
+    /// there follows it. `true` when it is to be painted again.
+    pub fn swipe(&mut self, p: (f32, f32), dy: f32, begins: bool) -> bool {
+        if begins {
+            self.grab = self.under(p).and_then(|st| Some((st.id.clone(), st.reading.as_ref()?.first)));
         }
-        moved
+        let Some((id, from)) = self.grab.as_ref() else { return false };
+        let Some(st) = self.states.iter_mut().find(|st| st.id == *id) else { return false };
+        st.move_text(|flow, _| flow.dragged(*from, dy))
     }
 
     /// Removes every widget plane of output `id` (buffers and surfaces)
