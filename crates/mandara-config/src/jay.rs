@@ -85,7 +85,7 @@ pub fn bound_action(entry: &str) -> Option<String> {
     item.as_value().map(crate::keybinds::jay_action)
 }
 
-/// What `text` grants Mandara: by a `[[clients]]` rule naming it, or by
+/// What `text` grants Mandara: by the `[[clients]]` rules naming it, or by
 /// starting it on Jay's privileged socket.
 pub fn access(text: &str) -> Access {
     let Ok(config) = toml::from_str::<toml::Table>(text) else {
@@ -101,31 +101,27 @@ pub fn access(text: &str) -> Access {
     if privileged {
         return Access::Full;
     }
-    let Some(granted) = config
-        .get("clients")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|rule| {
-            rule.get("match").and_then(Value::as_table).is_some_and(|by| {
-                ["comm", "exe", "tag"]
-                    .iter()
-                    .filter_map(|key| by.get(*key).and_then(Value::as_str))
-                    .any(is_mandara)
-            })
-        })
-        .find_map(|rule| rule.get("capabilities"))
-    else {
+    // Jay adds up the capabilities of every rule that matches.
+    let mut granted: Vec<&str> = Vec::new();
+    for rule in config.get("clients").and_then(Value::as_array).into_iter().flatten() {
+        let named = rule.get("match").and_then(Value::as_table).is_some_and(|by| {
+            ["comm", "exe", "tag"]
+                .iter()
+                .filter_map(|key| by.get(*key).and_then(Value::as_str))
+                .any(is_mandara)
+        });
+        match rule.get("capabilities").filter(|_| named) {
+            Some(Value::String(name)) => granted.push(name),
+            Some(Value::Array(names)) => granted.extend(names.iter().filter_map(Value::as_str)),
+            _ => {}
+        }
+    }
+    if granted.is_empty() {
         return Access::None;
-    };
-    let names: Vec<&str> = match granted {
-        Value::String(name) => vec![name],
-        Value::Array(names) => names.iter().filter_map(Value::as_str).collect(),
-        _ => Vec::new(),
-    };
+    }
     let missing: Vec<&'static str> = CAPABILITIES
         .into_iter()
-        .filter(|name| !names.contains(name) && !names.contains(&"all"))
+        .filter(|name| !granted.contains(name) && !granted.contains(&"all"))
         .collect();
     if missing.is_empty() { Access::Full } else { Access::Missing(missing) }
 }
@@ -211,6 +207,23 @@ mod tests {
         };
         assert_eq!(missing.len(), CAPABILITIES.len() - 2);
         assert!(!missing.contains(&"workspace-manager"));
+    }
+
+    /// Jay adds up what every matching rule grants.
+    #[test]
+    fn several_rules_for_mandara_add_up() {
+        let (first, rest) = CAPABILITIES.split_at(3);
+        let both = format!(
+            "[[clients]]\nmatch.comm = 'mandara'\n[[clients]]\nmatch.comm = 'mandara'\ncapabilities = {first:?}\n[[clients]]\nmatch.comm = 'waybar'\ncapabilities = 'all'\n[[clients]]\nmatch.exe = '/usr/bin/mandara'\ncapabilities = {rest:?}\n"
+        );
+        assert_eq!(access(&both), Access::Full);
+        let one = "[[clients]]\nmatch.comm = 'mandara'\ncapabilities = 'layer-shell'\n";
+        let two = format!("{one}[[clients]]\nmatch.tag = 'mandara'\ncapabilities = 'screencopy'\n");
+        let Access::Missing(missing) = access(&two) else { panic!("{:?}", access(&two)) };
+        assert_eq!(missing.len(), CAPABILITIES.len() - 2);
+        assert!(!missing.contains(&"layer-shell") && !missing.contains(&"screencopy"));
+        assert_eq!(access(&format!("{one}[[clients]]\nmatch.comm = 'mandara'\ncapabilities = 'all'\n")), Access::Full);
+        assert_eq!(access("[[clients]]\nmatch.comm = 'mandara'\n"), Access::None, "a rule that grants nothing leaves Jay's defaults");
     }
 
     #[test]
