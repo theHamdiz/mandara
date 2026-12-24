@@ -14,7 +14,8 @@
 //! Windows set [`Bidi::text_start`] at their root, so every text block aligns
 //! to the reading start unless it asks otherwise.
 
-use gpui::{DefiniteLength, Length, Styled};
+use gpui::{DefiniteLength, IntoElement as _, Length, ParentElement as _, Styled, div, px};
+use mandara_core::material::ToGpui as _;
 
 pub(crate) mod breaks;
 mod paragraph;
@@ -40,6 +41,21 @@ fn mirrored_icon(name: &'static str, rtl: bool) -> &'static str {
         "chevron-left" => "chevron-right",
         other => other,
     }
+}
+
+/// The chevron of a row that opens: it points in the reading direction, and
+/// down once the row is `expanded`.
+pub fn disclosure(expanded: bool, side: f32, icon_side: f32, color: mandara_theme::Color) -> gpui::AnyElement {
+    let turn = if expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 };
+    let (path, turn) = if rtl() { ("icons/chevron-left.svg", -turn) } else { ("icons/chevron-right.svg", turn) };
+    div()
+        .size(px(side))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(gpui::svg().path(path).size(px(icon_side)).flex_none().text_color(color.hsla()).with_transformation(gpui::Transformation::rotate(gpui::radians(turn))))
+        .into_any_element()
 }
 
 /// Hebrew, Arabic, Syriac, Thaana, NKo, Samaritan, Mandaic and Arabic

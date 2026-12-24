@@ -187,8 +187,8 @@ const SEARCH_ICON_PX: f32 = 14.0;
 const CLEAR_BUTTON_PX: f32 = 26.0;
 /// Toast: height, padding, shadow (alpha pair, blur, y), icon disc.
 const TOAST_H_PX: f32 = 36.0;
-const TOAST_PAD_L_PX: f32 = 6.0;
-const TOAST_PAD_R_PX: f32 = 14.0;
+const TOAST_PAD_START_PX: f32 = 6.0;
+const TOAST_PAD_END_PX: f32 = 14.0;
 const TOAST_SHADOW: (f32, f32) = (0.45, 0.14);
 const TOAST_SHADOW_BLUR_PX: f32 = 14.0;
 const TOAST_SHADOW_DY_PX: f32 = 4.0;
@@ -612,7 +612,7 @@ fn badge(label: impl Into<SharedString>, tint: Color, palette: &MandaraPalette) 
         .h(px(BADGE_H_PX))
         .px(px(BADGE_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .bg(tint.with_alpha(alpha(BADGE_TINT, palette)).hsla())
         .font_features(tabular_nums())
@@ -641,7 +641,7 @@ fn avatar(h: Health, palette: &MandaraPalette) -> AnyElement {
         .flex_none()
         .rounded(px(crate::style::radius(AVATAR * AVATAR_RADIUS_FRAC)))
         .bg(c.with_alpha(alpha(AVATAR_FILL, palette)).hsla())
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .child(icon(health_icon(h), AVATAR * AVATAR_GLYPH_FRAC, fg))
@@ -658,7 +658,7 @@ fn state_pill(u: &Unit, palette: &MandaraPalette) -> AnyElement {
         .h(px(PILL_H_PX))
         .px(px(PILL_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(PILL_GAP_PX))
         .bg(c.with_alpha(alpha(PILL_FILL, palette)).hsla())
@@ -684,7 +684,7 @@ fn unit_row(u: &Unit, index: usize, scope: Scope, m: &Shared, palette: &MandaraP
         .flex_none()
         .px(px(ROW_PAD_X_PX))
         .rounded(px(radius))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_INNER_GAP_PX))
         .cursor_pointer()
@@ -700,7 +700,7 @@ fn unit_row(u: &Unit, index: usize, scope: Scope, m: &Shared, palette: &MandaraP
                 .gap(px(LINE_GAP_PX))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
@@ -760,7 +760,7 @@ fn action_button(m: &Shared, key: &UnitKey, action: UnitAction, palette: &Mandar
             .when(armed, |el| el.bg(tint.hsla()).shadow(vec![glow(tint.with_alpha(ARMED_GLOW.0), ARMED_GLOW.1, 0.0, ARMED_GLOW.2)]))
             .when(!armed, |el| el.bg(fill.hsla()).hover(move |s| s.bg(hover.hsla())))
     })
-        .flex()
+        .row()
         .items_center()
         .gap(px(ACTION_GAP_PX))
         .cursor_pointer()
@@ -813,7 +813,7 @@ fn journal_view(m: &Shared, key: &UnitKey, palette: &MandaraPalette, radius: f32
             let rows = lines.iter().rev().map(|l| {
                 let c = priority_color(l.priority, palette);
                 div()
-                    .flex()
+                    .row()
                     .gap(px(ROW_INNER_GAP_PX))
                     .min_h(px(JOURNAL_LINE_H))
                     .line_height(px(JOURNAL_LINE_H))
@@ -854,12 +854,12 @@ fn journal_view(m: &Shared, key: &UnitKey, palette: &MandaraPalette, radius: f32
         .child(
             div()
                 .h(px(JOURNAL_HEAD_H))
-                .flex()
+                .row()
                 .items_center()
                 .justify_between()
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .child(icon("note", SMALL_ICON_PX, palette.on_surface_variant))
@@ -878,7 +878,7 @@ fn journal_view(m: &Shared, key: &UnitKey, palette: &MandaraPalette, radius: f32
 fn quiet_line(glyph: &'static str, msg: impl Into<SharedString>, palette: &MandaraPalette) -> AnyElement {
     div()
         .size_full()
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .gap(px(tokens::SM))
@@ -902,7 +902,7 @@ fn detail_sheet(u: &Unit, scope: Scope, m: &Shared, palette: &MandaraPalette, ra
                 .h(px(ACTIONS_H))
                 .px(px(ACTION_PAD_X_PX))
                 .rounded_full()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
                 .bg(palette.on_surface.with_alpha(BUSY_FILL_ALPHA).hsla())
@@ -933,7 +933,7 @@ fn detail_sheet(u: &Unit, scope: Scope, m: &Shared, palette: &MandaraPalette, ra
         }
     }
     let hint = match scope {
-        Scope::System => Some(div().flex().items_center().gap(px(ACTION_GAP_PX)).child(icon("lock", HINT_ICON_PX, palette.on_surface_variant)).child(t("Asks for your password")).into_any_element()),
+        Scope::System => Some(div().row().items_center().gap(px(ACTION_GAP_PX)).child(icon("lock", HINT_ICON_PX, palette.on_surface_variant)).child(t("Asks for your password")).into_any_element()),
         Scope::User => None,
     };
     glass_card(palette)
@@ -947,7 +947,7 @@ fn detail_sheet(u: &Unit, scope: Scope, m: &Shared, palette: &MandaraPalette, ra
         .child(
             div()
                 .h(px(ACTIONS_H))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(tokens::SM))
                 .children(actions)
@@ -967,7 +967,7 @@ fn tile(glyph: &'static str, label: &'static str, value: String, detail: impl In
         .h(px(TILE_H))
         .px(px(TILE_PAD_X_PX))
         .py(px(TILE_PAD_Y_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::MD))
         .child(
@@ -976,7 +976,7 @@ fn tile(glyph: &'static str, label: &'static str, value: String, detail: impl In
                 .flex_none()
                 .rounded(px(crate::style::radius(TILE_ICON_RADIUS_PX)))
                 .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, accent.with_alpha(TILE_ICON_FILL.0), accent.rotate_hue(PARTNER_HUE_DEG).with_alpha(TILE_ICON_FILL.1)))
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .child(icon(glyph, TILE_ICON_PX, accent)),
@@ -1008,7 +1008,7 @@ fn scope_toggle(m: &Shared, current: Scope, palette: &MandaraPalette) -> AnyElem
             .h(px(SCOPE_SEG_H_PX))
             .px(px(SEG_PAD_X_PX))
             .rounded(px(crate::style::radius(SEG_RADIUS_PX)))
-            .flex()
+            .row()
             .items_center()
             .gap(px(SEG_GAP_PX))
             .cursor_pointer()
@@ -1034,7 +1034,7 @@ fn scope_toggle(m: &Shared, current: Scope, palette: &MandaraPalette) -> AnyElem
         .p(px(SEG_INSET_PX))
         .rounded(px(crate::style::radius(SEGMENTS_RADIUS_PX)))
         .bg(palette.on_surface.with_alpha(alpha(SEGMENTS_FILL, palette)).hsla())
-        .flex()
+        .row()
         .items_center()
         .gap(px(SEGMENTS_GAP_PX))
         .child(seg(tk("System"), Scope::System))
@@ -1058,7 +1058,7 @@ fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
             .h(px(seg_h))
             .px(px(SEG_PAD_X_PX))
             .rounded(px(crate::style::radius(SEG_RADIUS_PX)))
-            .flex()
+            .row()
             .items_center()
             .gap(px(SEG_GAP_PX))
             .cursor_pointer()
@@ -1080,7 +1080,7 @@ fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
             .h(px(seg_h))
             .px(px(SEG_PAD_X_PX))
             .rounded(px(crate::style::radius(SEG_RADIUS_PX)))
-            .flex()
+            .row()
             .items_center()
             .gap(px(SEG_GAP_PX))
             .cursor_pointer()
@@ -1106,13 +1106,13 @@ fn filter_segments(m: &Shared, palette: &MandaraPalette) -> AnyElement {
             .p(px(SEG_INSET_PX))
             .rounded(px(crate::style::radius(SEGMENTS_RADIUS_PX)))
             .bg(palette.on_surface.with_alpha(alpha(SEGMENTS_FILL, palette)).hsla())
-            .flex()
+            .row()
             .items_center()
             .gap(px(SEGMENTS_GAP_PX))
             .children(children)
     };
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(INLINE_GAP_PX))
         .child(group(vec![
@@ -1154,18 +1154,18 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
         .left(px(PAD))
         .right(px(PAD))
         .bottom(px(PAD))
-        .flex()
+        .row()
         .justify_center()
         .child(
             div()
                 .max_w(px(PANEL_W - PAD * TOAST_SIDE_PADS))
                 .h(px(TOAST_H_PX))
-                .pl(px(TOAST_PAD_L_PX))
-                .pr(px(TOAST_PAD_R_PX))
+                .pad_start(px(TOAST_PAD_START_PX))
+                .pad_end(px(TOAST_PAD_END_PX))
                 .rounded_full()
                 .bg(palette.surface_container_high.hsla())
                 .shadow(vec![glow(Color::oklch(0.0, 0.0, 0.0).with_alpha(alpha(TOAST_SHADOW, palette)), TOAST_SHADOW_BLUR_PX, 0.0, TOAST_SHADOW_DY_PX)])
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(tokens::SM))
                 .child(
@@ -1174,7 +1174,7 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
                         .flex_none()
                         .rounded_full()
                         .bg(tint.with_alpha(TOAST_ICON_FILL_ALPHA).hsla())
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_center()
                         .child(icon(if ok { "check" } else { "close" }, SMALL_ICON_PX, tint)),
@@ -1309,7 +1309,7 @@ impl View {
         let loaded = matches!(listing, Some(Ok(_)));
         let num = |n: usize| if loaded { n.to_string() } else { "–".into() };
         let tiles = div()
-            .flex()
+            .row()
             .gap(px(ROW_INNER_GAP_PX))
             .child(tile("play", tk("Running"), num(running), if loaded { tf("of {total} loaded", &[("total", &vis.typed)]) } else { t("loading…").to_string() }, palette.success_emerald, card_r, palette))
             .child(tile(
@@ -1372,7 +1372,7 @@ impl View {
         };
         let head = header("server", accent, t("Services"), subtitle, palette, Some(scope_toggle(m, scope, palette)));
 
-        let controls = div().flex().items_center().gap(px(tokens::SM)).child(search_box(&self.field, &query, palette, cx)).child(filter_segments(m, palette));
+        let controls = div().row().items_center().gap(px(tokens::SM)).child(search_box(&self.field, &query, palette, cx)).child(filter_segments(m, palette));
 
         let list: AnyElement = if empty {
             let (glyph, title, hint) = match &listing {
@@ -1414,7 +1414,7 @@ impl View {
                     el.child(
                         div()
                             .h(px(FOOTER_H))
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_center()
                             .gap(px(INLINE_GAP_PX))
@@ -1435,7 +1435,7 @@ fn chip(m: &Shared, palette: &MandaraPalette, window: &Window, cx: &App) -> AnyE
     let failed = if alert_enabled(cx) { m.borrow().failed_total() } else { 0 };
     let coral = palette.urgent_coral;
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(CHIP_GAP_PX))
         .child(icon("server", crate::style::bar_icon(CHIP_ICON_PX), if failed > 0 { readable(coral, palette) } else { palette.on_surface }))
@@ -1451,7 +1451,7 @@ fn chip(m: &Shared, palette: &MandaraPalette, window: &Window, cx: &App) -> AnyE
                     .font_features(tabular_nums())
                     .text_size(px(BADGE_TEXT_PX))
                     .font_weight(FontWeight::BOLD)
-                    .flex()
+                    .row()
                     .items_center()
                     .justify_center()
                     .child(if failed > BADGE_MAX { format!("{BADGE_MAX}+") } else { failed.to_string() }),

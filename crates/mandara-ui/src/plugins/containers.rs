@@ -134,8 +134,8 @@ const BADGE_GAP_PX: f32 = 4.0;
 const BADGE_TEXT_PX: f32 = 10.0;
 const BADGE_TINT: (f32, f32) = (0.14, 0.1);
 /// State pill: left / right padding, dot and its glow (alpha, blur).
-const STATE_PILL_PAD_L_PX: f32 = 5.0;
-const STATE_PILL_PAD_R_PX: f32 = 7.0;
+const STATE_PILL_PAD_START_PX: f32 = 5.0;
+const STATE_PILL_PAD_END_PX: f32 = 7.0;
 const DOT_PX: f32 = 6.0;
 const DOT_GLOW: (f32, f32) = (0.5, 4.0);
 /// Port chip radius and fill.
@@ -216,8 +216,8 @@ const SEARCH_ICON_PX: f32 = 14.0;
 const CLEAR_BUTTON_PX: f32 = 26.0;
 /// Toast: height, padding, shadow (alpha pair, blur, y), icon disc.
 const TOAST_H_PX: f32 = 36.0;
-const TOAST_PAD_L_PX: f32 = 6.0;
-const TOAST_PAD_R_PX: f32 = 14.0;
+const TOAST_PAD_START_PX: f32 = 6.0;
+const TOAST_PAD_END_PX: f32 = 14.0;
 const TOAST_SHADOW: (f32, f32) = (0.45, 0.14);
 const TOAST_SHADOW_BLUR_PX: f32 = 14.0;
 const TOAST_SHADOW_DY_PX: f32 = 4.0;
@@ -724,7 +724,7 @@ fn badge(label: impl Into<SharedString>, tint: Color, palette: &MandaraPalette) 
         .h(px(BADGE_H_PX))
         .px(px(BADGE_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(BADGE_GAP_PX))
         .bg(tint.with_alpha(alpha(BADGE_TINT, palette)).hsla())
@@ -742,10 +742,10 @@ fn state_pill(c: &Container, palette: &MandaraPalette) -> AnyElement {
     div()
         .flex_none()
         .h(px(BADGE_H_PX))
-        .pl(px(STATE_PILL_PAD_L_PX))
-        .pr(px(STATE_PILL_PAD_R_PX))
+        .pad_start(px(STATE_PILL_PAD_START_PX))
+        .pad_end(px(STATE_PILL_PAD_END_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(BADGE_GAP_PX))
         .bg(tint.with_alpha(alpha(BADGE_TINT, palette)).hsla())
@@ -772,7 +772,7 @@ fn port_chip(label: String, palette: &MandaraPalette) -> AnyElement {
         .h(px(BADGE_H_PX))
         .px(px(BADGE_PAD_X_PX))
         .rounded(px(crate::style::radius(PORT_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .bg(palette.on_surface.with_alpha(alpha(PORT_FILL, palette)).hsla())
         .font_features(tabular_nums())
@@ -795,7 +795,7 @@ fn avatar(c: &Container, side: f32, palette: &MandaraPalette) -> AnyElement {
         .flex_none()
         .rounded(px(crate::style::radius(side * AVATAR_RADIUS_FRAC)))
         .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, tint.with_alpha(AVATAR_FILL.0), partner(tint).with_alpha(AVATAR_FILL.1)))
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .text_size(px(side * MONOGRAM_FRAC))
@@ -810,7 +810,7 @@ fn avatar(c: &Container, side: f32, palette: &MandaraPalette) -> AnyElement {
 fn state_dot(ring: Color, dot: Color) -> gpui::Div {
     div()
         .absolute()
-        .right(px(STATE_DOT_OFFSET_PX))
+        .inset_end(px(STATE_DOT_OFFSET_PX))
         .bottom(px(STATE_DOT_OFFSET_PX))
         .size(px(STATE_DOT_PX))
         .rounded_full()
@@ -830,7 +830,7 @@ fn project_avatar(running: usize, side: f32, palette: &MandaraPalette) -> AnyEle
         .flex_none()
         .rounded(px(crate::style::radius(side * AVATAR_RADIUS_FRAC)))
         .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, accent.with_alpha(AVATAR_FILL.0), partner(accent).with_alpha(AVATAR_FILL.1)))
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .child(icon("box", side * PROJECT_GLYPH_FRAC, accent))
@@ -852,7 +852,7 @@ fn cpu_cell(cpu: Option<f32>, scale: CpuScale, palette: &MandaraPalette) -> AnyE
         .flex_none()
         .flex()
         .flex_col()
-        .items_end()
+        .cross_end()
         .gap(px(CELL_GAP_PX))
         .child(
             div()
@@ -870,7 +870,7 @@ fn mem_cell(mem: Option<u64>, palette: &MandaraPalette) -> AnyElement {
     div()
         .w(px(MEM_W))
         .flex_none()
-        .flex()
+        .row()
         .justify_end()
         .font_features(tabular_nums())
         .text_size(px(text::BODY_S))
@@ -890,7 +890,7 @@ fn row_shell(id: ElementId, height: f32, radius: f32, highlighted: bool, armed: 
         .flex_none()
         .px(px(ROW_PAD_X_PX))
         .rounded(px(radius))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_INNER_GAP_PX))
         .cursor_pointer()
@@ -906,7 +906,7 @@ fn mini_button(id: &'static str, icon_name: &'static str, tint: Color, pinned: b
     let hover = tint.with_alpha(alpha(MINI_HOVER, palette));
     let el = div().id(id).size(px(BUTTON_PX)).flex_none();
     designed(el, id, BUTTON_PX, true, Ink { bg: Some(bg), hover, outline: None }, Some(palette), |el| el.rounded_full().bg(bg.hsla()).hover(move |s| s.bg(hover.hsla())))
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .cursor_pointer()
@@ -949,7 +949,7 @@ fn stop_button(key: Key, targets: Targets, ui: &UiRc, sh: &Rc<Shared>, palette: 
             .when(armed, |el| el.bg(coral.hsla()).shadow(vec![glow(coral.with_alpha(ARMED_GLOW.0), ARMED_GLOW.1, 0.0, ARMED_GLOW.2)]))
             .when(!armed, |el| el.bg(stop_fill.hsla()).hover(move |s| s.bg(stop_hover.hsla())))
     })
-        .flex()
+        .row()
         .items_center()
         .cursor_pointer()
         .text_size(px(BUTTON_TEXT_PX))
@@ -977,7 +977,7 @@ fn busy_pill(action: Action, palette: &MandaraPalette) -> AnyElement {
         .px(px(BUSY_PAD_X_PX))
         .flex_none()
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(BUTTON_GAP_PX))
         .bg(palette.on_surface.with_alpha(BUSY_FILL_ALPHA).hsla())
@@ -995,7 +995,7 @@ fn actions(c: &Container, ui: &UiRc, sh: &Rc<Shared>, palette: &MandaraPalette) 
         let u = ui.borrow();
         (u.busy.get(&c.id).copied(), u.armed(&Key::Container(c.id.clone())))
     };
-    let mut row = div().w(px(ACTIONS_W)).flex_none().flex().items_center().justify_end().gap(px(ACTIONS_GAP_PX));
+    let mut row = div().w(px(ACTIONS_W)).flex_none().row().items_center().justify_end().gap(px(ACTIONS_GAP_PX));
     if let Some(a) = busy {
         return row.child(busy_pill(a, palette)).into_any_element();
     }
@@ -1028,7 +1028,7 @@ fn actions(c: &Container, ui: &UiRc, sh: &Rc<Shared>, palette: &MandaraPalette) 
 /// Name line: name, state pill, health and (ungrouped) project badges.
 fn title_line(c: &Container, show_project: bool, palette: &MandaraPalette) -> AnyElement {
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(INLINE_GAP_PX))
         .min_w(px(0.0))
@@ -1062,7 +1062,7 @@ fn sub_line(c: &Container, snap: &Snapshot, now: i64, palette: &MandaraPalette) 
     let extra = ports.len().saturating_sub(PORT_CHIPS);
     let muted = palette.on_surface_variant.with_alpha(MUTED_TEXT_ALPHA);
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(SUB_GAP_PX))
         .min_w(px(0.0))
@@ -1083,7 +1083,7 @@ fn container_row(c: &Container, snap: &Snapshot, ui: &UiRc, sh: &Rc<Shared>, pal
             .w(px(AVATAR))
             .h_full()
             .flex_none()
-            .flex()
+            .row()
             .justify_center()
             .child(div().w(px(2.0)).h_full().rounded_full().bg(palette.on_surface.with_alpha(GUIDE_ALPHA).hsla()))
             .into_any_element()
@@ -1113,14 +1113,7 @@ fn project_rows(g: &Group, snap: &Snapshot, ui: &UiRc, sh: &Rc<Shared>, palette:
     let running = g.running();
     let (cpu, mem) = g.members.iter().filter_map(|c| snap.live.get(&c.id)).fold((None::<f32>, 0u64), |(cpu, mem), l| (l.cpu.map(|v| cpu.unwrap_or(0.0) + v).or(cpu), mem + l.mem_used));
     let detail = tf("{running} of {count} running", &[("running", &running), ("count", &g.members.len())]);
-    let chevron = div().size(px(CHEVRON_BOX_PX)).flex_none().flex().items_center().justify_center().child(
-        gpui::svg()
-            .path("icons/chevron-right.svg")
-            .size(px(SMALL_ICON_PX))
-            .flex_none()
-            .text_color(palette.on_surface_variant.hsla())
-            .with_transformation(gpui::Transformation::rotate(gpui::radians(if expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 }))),
-    );
+    let chevron = crate::bidi::disclosure(expanded, CHEVRON_BOX_PX, SMALL_ICON_PX, palette.on_surface_variant);
     let busy = g.members.iter().find_map(|c| ui.borrow().busy.get(&c.id).copied());
     let group_action: AnyElement = if let Some(a) = busy {
         busy_pill(a, palette)
@@ -1139,7 +1132,7 @@ fn project_rows(g: &Group, snap: &Snapshot, ui: &UiRc, sh: &Rc<Shared>, palette:
             .px(px(BUTTON_PAD_X_PX))
             .flex_none()
             .rounded_full()
-            .flex()
+            .row()
             .items_center()
             .gap(px(BUTTON_GAP_PX))
             .cursor_pointer()
@@ -1170,7 +1163,7 @@ fn project_rows(g: &Group, snap: &Snapshot, ui: &UiRc, sh: &Rc<Shared>, palette:
                 .gap(px(ROW_LINES_GAP_PX))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
@@ -1182,7 +1175,7 @@ fn project_rows(g: &Group, snap: &Snapshot, ui: &UiRc, sh: &Rc<Shared>, palette:
         )
         .child(cpu_cell(cpu, scale, palette))
         .child(mem_cell((mem > 0).then_some(mem), palette))
-        .child(div().w(px(ACTIONS_W)).flex_none().flex().justify_end().child(group_action))
+        .child(div().w(px(ACTIONS_W)).flex_none().row().justify_end().child(group_action))
         .on_click(move |_, _, cx| {
             {
                 let mut u = ui2.borrow_mut();
@@ -1209,7 +1202,7 @@ fn tile(icon_name: &'static str, label: &'static str, value: String, detail: Str
         .h(px(TILE_H))
         .px(px(TILE_PAD_X_PX))
         .py(px(TILE_PAD_Y_PX))
-        .flex()
+        .row()
         .gap(px(ROW_INNER_GAP_PX))
         .child(
             div()
@@ -1218,11 +1211,11 @@ fn tile(icon_name: &'static str, label: &'static str, value: String, detail: Str
                 .flex()
                 .flex_col()
                 .justify_between()
-                .child(div().flex().items_center().gap(px(INLINE_GAP_PX)).child(icon(icon_name, TILE_ICON_PX, from)).child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(tr(label)))))
+                .child(div().row().items_center().gap(px(INLINE_GAP_PX)).child(icon(icon_name, TILE_ICON_PX, from)).child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(tr(label)))))
                 .child(div().font_features(tabular_nums()).text_size(px(TILE_VALUE_PX)).line_height(px(TILE_VALUE_LINE_PX)).font_weight(FontWeight::MEDIUM).whitespace_nowrap().child(value))
                 .child(div().font_features(tabular_nums()).text_size(px(TILE_CAPTION_PX)).text_color(palette.on_surface_variant.hsla()).whitespace_nowrap().truncate().child(detail)),
         )
-        .when_some(history, |el, h| el.child(div().w(px(SPARK_W_PX)).flex_none().flex().items_end().child(sparkline(h, SPARK_H_PX, from.with_alpha(SPARK_FROM_ALPHA), to, palette))))
+        .when_some(history, |el, h| el.child(div().w(px(SPARK_W_PX)).flex_none().row().items_end().child(sparkline(h, SPARK_H_PX, from.with_alpha(SPARK_FROM_ALPHA), to, palette))))
         .into_any_element()
 }
 
@@ -1241,7 +1234,7 @@ fn segmented<T: Copy + PartialEq + 'static>(id: &'static str, items: &[(T, &'sta
                 .h(px(SEARCH_H - SEG_INSET_PX * 2.0))
                 .px(px(SEG_PAD_X_PX))
                 .rounded(px(crate::style::radius(SEG_RADIUS_PX)))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(SEG_GAP_PX))
                 .cursor_pointer()
@@ -1261,7 +1254,7 @@ fn segmented<T: Copy + PartialEq + 'static>(id: &'static str, items: &[(T, &'sta
         .p(px(SEG_INSET_PX))
         .rounded(px(crate::style::radius(SEGMENTS_RADIUS_PX)))
         .bg(palette.on_surface.with_alpha(alpha(SEGMENTS_FILL, palette)).hsla())
-        .flex()
+        .row()
         .items_center()
         .gap(px(SEGMENTS_GAP_PX))
         .children(segs)
@@ -1298,18 +1291,18 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
         .left(px(PAD))
         .right(px(PAD))
         .bottom(px(PAD))
-        .flex()
+        .row()
         .justify_center()
         .child(
             div()
                 .max_w(px(PANEL_W - PAD * TOAST_SIDE_PADS))
                 .h(px(TOAST_H_PX))
-                .pl(px(TOAST_PAD_L_PX))
-                .pr(px(TOAST_PAD_R_PX))
+                .pad_start(px(TOAST_PAD_START_PX))
+                .pad_end(px(TOAST_PAD_END_PX))
                 .rounded_full()
                 .bg(palette.surface_container_high.hsla())
                 .shadow(vec![glow(Color::oklch(0.0, 0.0, 0.0).with_alpha(alpha(TOAST_SHADOW, palette)), TOAST_SHADOW_BLUR_PX, 0.0, TOAST_SHADOW_DY_PX)])
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(tokens::SM))
                 .child(
@@ -1318,7 +1311,7 @@ fn toast(ok: bool, msg: String, palette: &MandaraPalette) -> AnyElement {
                         .flex_none()
                         .rounded_full()
                         .bg(tint.with_alpha(TOAST_ICON_FILL_ALPHA).hsla())
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_center()
                         .child(icon(if ok { "check" } else { "close" }, SMALL_ICON_PX, tint)),
@@ -1337,7 +1330,7 @@ fn error_card(err: &api::ApiError, radius: f32, palette: &MandaraPalette) -> Any
         api::ApiError::PermissionDenied { .. } => (t("No access to the engine").to_string(), "lock"),
         _ => (t("Engine unreachable").to_string(), "alert"),
     };
-    let rings = div().relative().size(px(ERROR_RINGS_PX)).flex().items_center().justify_center().children(ERROR_RING_D_PX.into_iter().zip(ERROR_RING_ALPHA).map(move |(d, a)| {
+    let rings = div().relative().size(px(ERROR_RINGS_PX)).row().items_center().justify_center().children(ERROR_RING_D_PX.into_iter().zip(ERROR_RING_ALPHA).map(move |(d, a)| {
         let inset = (ERROR_RINGS_PX - d) / 2.0;
         div().absolute().left(px(inset)).top(px(inset)).size(px(d)).rounded_full().bg(coral.with_alpha(a).hsla())
     }));
@@ -1361,7 +1354,7 @@ fn error_card(err: &api::ApiError, radius: f32, palette: &MandaraPalette) -> Any
                     .py(px(HINT_PAD_Y_PX))
                     .rounded(px(crate::style::radius(HINT_RADIUS_PX)))
                     .bg(palette.on_surface.with_alpha(alpha(HINT_FILL, palette)).hsla())
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(tokens::SM))
                     .child(icon("terminal", HINT_ICON_PX, palette.on_surface_variant))
@@ -1402,7 +1395,7 @@ fn logs_sheet(ui: &UiRc, sh: &Rc<Shared>, snap: &Snapshot, radius: f32, palette:
     };
     let toolbar = div()
         .h(px(LOG_TOOLBAR_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(LOG_GAP_PX))
         .child(back)
@@ -1413,7 +1406,7 @@ fn logs_sheet(ui: &UiRc, sh: &Rc<Shared>, snap: &Snapshot, radius: f32, palette:
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().flex().items_center().gap(px(INLINE_GAP_PX)).child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(l.name.clone())).when_some(container, |el, c| el.child(state_pill(c, palette))))
+                .child(div().row().items_center().gap(px(INLINE_GAP_PX)).child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(l.name.clone())).when_some(container, |el, c| el.child(state_pill(c, palette))))
                 .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(detail)),
         )
         .when_some(reload, |el, r| el.child(r));
@@ -1429,8 +1422,10 @@ fn logs_sheet(ui: &UiRc, sh: &Rc<Shared>, snap: &Snapshot, radius: f32, palette:
             // Rows are plain divs: they need no ids (no per-row state).
             let rows = lines.iter().map(|line| {
                 let err = line.stderr;
+                // A log reads left to right in every language.
                 div()
-                    .flex()
+                    .ltr_row()
+                    .text_left()
                     .gap(px(LOG_LINE_GAP_PX))
                     .min_h(px(LOG_LINE_H))
                     .child(div().w(px(2.0)).flex_none().rounded_full().when(err, |el| el.bg(coral.with_alpha(STDERR_RULE_ALPHA).hsla())))
@@ -1588,7 +1583,7 @@ impl View {
             }
             _ => t("Connecting…").to_string(),
         };
-        let mut trailing = div().flex().items_center().gap(px(INLINE_GAP_PX));
+        let mut trailing = div().row().items_center().gap(px(INLINE_GAP_PX));
         if snap.endpoints.len() > 1
             && let Some(current) = engine
         {
@@ -1610,7 +1605,7 @@ impl View {
                     .px(px(BUSY_PAD_X_PX))
                     .flex_none()
                     .rounded_full()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(BUTTON_GAP_PX))
                     .cursor_pointer()
@@ -1671,7 +1666,7 @@ impl View {
         };
         let u = ui.borrow();
         let strip = div()
-            .flex()
+            .row()
             .gap(px(ROW_INNER_GAP_PX))
             .child(tile("play", tk("Running"), running.to_string(), counts, None, pair(palette.success_emerald), card_r, palette))
             .child(tile(
@@ -1762,7 +1757,7 @@ impl View {
         let list_h = if empty { EMPTY_H } else { list_h.min(LIST_MAX_H) };
         self.set_height(base_h + SEARCH_H + CONTROLS_GAP_PX + COLS_H + COLUMNS_GAP_PX + list_h + if more > 0 { FOOTER_H } else { 0.0 });
 
-        let mut controls = div().flex().items_center().gap(px(tokens::SM)).child(search_box(&self.field, &query, palette, cx));
+        let mut controls = div().row().items_center().gap(px(tokens::SM)).child(search_box(&self.field, &query, palette, cx));
         if stopped_too {
             let (ui2, sh2) = (ui.clone(), sh.clone());
             controls = controls.child(segmented("ctr-filter", &[(Filter::Running, tk("Running"), "play"), (Filter::All, tk("All"), "list-check")], filter, palette, move |f, _, cx| {
@@ -1774,14 +1769,14 @@ impl View {
         let label = |s: &'static str| div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.with_alpha(COLUMN_LABEL_ALPHA).hsla()).child(s);
         let columns = div()
             .h(px(COLS_H))
-            .flex()
+            .row()
             .items_center()
             .gap(px(ROW_INNER_GAP_PX))
             .px(px(ROW_PAD_X_PX))
             .child(div().w(px(AVATAR)).flex_none())
             .child(div().flex_1().child(label(t("CONTAINER"))))
-            .child(div().w(px(CPU_W)).flex().justify_end().child(label(t("CPU"))))
-            .child(div().w(px(MEM_W)).flex().justify_end().child(label(t("MEMORY"))))
+            .child(div().w(px(CPU_W)).row().justify_end().child(label(t("CPU"))))
+            .child(div().w(px(MEM_W)).row().justify_end().child(label(t("MEMORY"))))
             .child(div().w(px(ACTIONS_W)).flex_none());
 
         let list: AnyElement = if empty {
@@ -1824,7 +1819,7 @@ impl View {
                     el.child(
                         div()
                             .h(px(FOOTER_H - COLUMNS_GAP_PX))
-                            .flex()
+                            .row()
                             .items_center()
                             .justify_center()
                             .gap(px(INLINE_GAP_PX))

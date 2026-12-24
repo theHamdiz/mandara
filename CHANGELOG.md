@@ -6,6 +6,10 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Jay and Pinnacle are supported, six more parts of Mandara are plugins, Jannah
+reminds you as often as you like and shows every text whole, and Arabic reads
+right in many more places.
+
 ### New
 
 - **Jay is supported.** Mandara follows Jay's workspaces and windows and
@@ -235,6 +239,9 @@ About → What's new shows it too.
 - The bar's processor and memory figures no longer touch their rings at 100%.
 - In Studio, the reason a setting is locked wraps beside its switch instead
   of pushing the switch over the edge of the card.
+- The Processes, Services, Containers and Updates panels run from right to left
+  in Arabic, Persian and Urdu, down to every row, button and arrow. Versions
+  and logs still read left to right.
 - Text lined up at the right or in the middle reaches its edge in every row.
   Rows that went on below stood a few pixels short of it.
 - The dot that marks the running compositor in Studio shows in the light
