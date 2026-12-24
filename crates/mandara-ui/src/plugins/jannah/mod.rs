@@ -883,7 +883,12 @@ fn remind(shared: &Shared, cx: &mut App) {
 /// The notification that shows `words` of `item`; it says when a hadith's
 /// narrators are left out, as the panel and the widgets do.
 fn reminder(item: &Item, words: &str) -> mandara_services::NotificationCommand {
-    let (body, cut) = meanings::in_notification(words);
+    // Notifications use the interface's font, which lacks the invisible marks
+    // some collections put around punctuation: each would fall to another font
+    // and swap a full stop with the quotation mark before it. The words, and
+    // the order they read in, are the same without them.
+    let words = words.replace(['\u{200E}', '\u{200F}'], "");
+    let (body, cut) = meanings::in_notification(&words);
     let open = if cut { t("Read it all") } else { t("Open in Jannah") };
     mandara_services::NotificationCommand::PostActions {
         app: t("Jannah").into(),
@@ -1525,12 +1530,29 @@ mod tests {
                 // Its card cuts nothing more, and a text that goes on says so.
                 assert!(whole);
                 let more = body.ends_with('…');
-                assert_eq!(more, body != panel::words(item).trim(), "{}", item.key);
+                let whole_text = panel::words(item).replace(['\u{200E}', '\u{200F}'], "");
+                assert_eq!(more, body != whole_text.trim(), "{}", item.key);
+                assert!(whole_text.starts_with(body.trim_end_matches('…')), "{}", item.key);
                 assert!(actions.iter().all(|(_, label)| label == if more { t("Read it all") } else { t("Open in Jannah") }), "{lang:?} {}", item.key);
                 seen[usize::from(aside)] = true;
             }
         }
         assert_eq!(seen, [true, true]);
+    }
+
+    /// A full stop after a closing quotation mark stays after it (to its
+    /// left) in the interface's own font, which lacks the direction marks the
+    /// collections put between the two.
+    #[test]
+    fn a_reminder_keeps_the_order_of_its_closing_marks() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let item = catalog().get(catalog().find("bukhari-2826").unwrap()).unwrap();
+        let mandara_services::NotificationCommand::PostActions { body, .. } = reminder(item, &panel::words(item)) else { panic!("a reminder has actions") };
+        let at = body.rfind(' ').unwrap();
+        let end = &body[body[..at].rfind(' ').map_or(0, |i| i + 1)..];
+        let glyphs = crate::fonts::tests::positions(&system, end);
+        let x = |c: char| glyphs.iter().find(|g| g.0 == end.rfind(c).unwrap()).unwrap().1;
+        assert!(end.rfind('"') < end.rfind('.') && x('.') < x('"'), "{end:?}: {glyphs:?}");
     }
 
     #[test]

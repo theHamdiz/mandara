@@ -469,7 +469,7 @@ pub(crate) mod tests {
     }
 
     /// Glyph x positions by source byte index.
-    fn positions(system: &CosmicTextSystem, text: &str) -> Vec<(usize, f32, gpui::FontId, u32)> {
+    pub(crate) fn positions(system: &CosmicTextSystem, text: &str) -> Vec<(usize, f32, gpui::FontId, u32)> {
         let id = system.font_id(&gpui::font("Inter")).expect("font");
         let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
         layout.runs.iter().flat_map(|r| r.glyphs.iter().map(|g| (g.index, f32::from(g.position.x), r.font_id, g.id.0))).collect()

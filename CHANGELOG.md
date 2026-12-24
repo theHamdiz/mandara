@@ -75,6 +75,8 @@ About → What's new shows it too.
   texts to choose from, it could bring the one already on your desktop.
 - **No text is cut for its last line.** A verse or hadith only a little taller
   than its card is now shown whole instead of fading out at the very end.
+- **Closing marks stay in order in Arabic reminders.** The full stop at the end
+  of some hadith was drawn on the wrong side of the quotation mark.
 - **Desktop widgets answer to touch.** Drag a long text with your finger to
   read on, and tap a widget to open it.
 
