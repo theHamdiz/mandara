@@ -235,6 +235,8 @@ About → What's new shows it too.
 - The bar's processor and memory figures no longer touch their rings at 100%.
 - In Studio, the reason a setting is locked wraps beside its switch instead
   of pushing the switch over the edge of the card.
+- Text lined up at the right or in the middle reaches its edge in every row.
+  Rows that went on below stood a few pixels short of it.
 - The dot that marks the running compositor in Studio shows in the light
   theme too.
 

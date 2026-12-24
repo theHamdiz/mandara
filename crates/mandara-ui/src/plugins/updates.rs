@@ -50,6 +50,7 @@ use super::panel_fx::{
     PanelShape, SMALL_ICON_PX, TINT_FILL, TINT_HOVER, ViewSet, alpha, empty_state, glass_card,
     glow, header, partner, readable, redraw_in,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -176,8 +177,8 @@ const NEWS_ICON_FILL_ALPHA: f32 = 0.14;
 const NEWS_ICON_PX: f32 = 15.0;
 const NEWS_LINK_ICON_PX: f32 = 13.0;
 /// Search field: left / right padding, radius, glyph, clear button.
-const SEARCH_PAD_L_PX: f32 = 12.0;
-const SEARCH_PAD_R_PX: f32 = 2.0;
+const SEARCH_PAD_START_PX: f32 = 12.0;
+const SEARCH_PAD_END_PX: f32 = 2.0;
 const SEARCH_RADIUS_PX: f32 = 12.0;
 const SEARCH_GAP_PX: f32 = 2.0;
 const SEARCH_ICON_PX: f32 = 14.0;
@@ -1429,9 +1430,9 @@ fn search_box(
         .flex_1()
         .min_w(px(0.0))
         .h(px(CONTROLS_H))
-        .pl(px(SEARCH_PAD_L_PX))
-        .pr(px(SEARCH_PAD_R_PX))
-        .flex()
+        .pad_start(px(SEARCH_PAD_START_PX))
+        .pad_end(px(SEARCH_PAD_END_PX))
+        .row()
         .items_center()
         .gap(px(SEARCH_GAP_PX))
         .child(icon("search", SEARCH_ICON_PX, palette.on_surface_variant))

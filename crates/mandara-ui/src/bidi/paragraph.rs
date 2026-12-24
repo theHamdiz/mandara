@@ -52,10 +52,10 @@ pub fn paragraph(text: impl Into<SharedString>) -> AnyElement {
 pub fn styled_paragraph(text: impl Into<SharedString>, highlights: Vec<(Range<usize>, HighlightStyle)>) -> AnyElement {
     let (text, highlights) = hold_commands(text.into(), highlights);
     if !super::has_rtl(&text) {
-        return StyledText::new(text).with_highlights(highlights).into_any_element();
+        return Latin { text, highlights }.into_any_element();
     }
     let (text, highlights) = mark_latin(text, highlights);
-    Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false }.into_any_element()
+    Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false }.into_any_element()
 }
 
 /// The name every command a sentence can tell you to run starts with.
@@ -183,14 +183,14 @@ impl Kept {
 /// (a translation reads like the Arabic beside it), its rows kept in `kept`
 /// between frames.
 pub fn reading_paragraph(text: &str, kept: &Kept) -> AnyElement {
-    Paragraph { text: kept.text(text), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: Some(kept.clone()), own_side: true }.into_any_element()
+    Paragraph { text: kept.text(text), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: Some(kept.clone()), own_side: true, full_width: false }.into_any_element()
 }
 
 /// [`paragraph`] with this module's own layout whatever the direction, for
 /// a few clamped lines: they end on a whole word with an ellipsis, never
 /// inside a word. Only the rows shown are measured.
 pub fn clamped_paragraph(text: impl Into<SharedString>) -> AnyElement {
-    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false }.into_any_element()
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false }.into_any_element()
 }
 
 /// The laid-out rows of an editable paragraph, shared with its editor:
@@ -205,7 +205,7 @@ pub struct ParagraphLayout {
 /// An editor's text: always this module's own layout (whatever the
 /// direction), reporting its rows through `layout`.
 pub fn editable_paragraph(text: impl Into<SharedString>, layout: &ParagraphLayout) -> AnyElement {
-    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true }.into_any_element()
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true, full_width: false }.into_any_element()
 }
 
 impl ParagraphLayout {
@@ -248,7 +248,7 @@ pub fn linked_paragraph_with_layout(
     layout: &ParagraphLayout,
 ) -> AnyElement {
     let links = (!links.is_empty()).then_some((links, on_click));
-    Paragraph { text: text.into(), highlights, families: Vec::new(), links, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true }.into_any_element()
+    Paragraph { text: text.into(), highlights, families: Vec::new(), links, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true, full_width: false }.into_any_element()
 }
 
 /// [`styled_paragraph`] with font families for byte ranges (`families`,
@@ -274,7 +274,7 @@ pub fn linked_paragraph(
         return InteractiveText::new(id, styled).on_click(links, move |ix, window, cx| on_click(ix, window, cx)).into_any_element();
     }
     let links = (!links.is_empty()).then_some((links, on_click));
-    Paragraph { text, highlights, families, links, layout: Rc::default(), handle: None, kept: None, own_side: false }.into_any_element()
+    Paragraph { text, highlights, families, links, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: false }.into_any_element()
 }
 
 /// The element behind [`paragraph`] for text with right-to-left characters.
@@ -292,6 +292,65 @@ pub struct Paragraph {
     /// Text that reads left to right starts at the left even where the
     /// interface starts at the right.
     own_side: bool,
+    /// Asked for the least room it needs, it names the width of its longest
+    /// line, as GPUI's text does ([`Latin`]).
+    full_width: bool,
+}
+
+/// [`styled_paragraph`]'s text without right-to-left characters: GPUI's own
+/// text, unless its rows are lined up at the right or in the middle. GPUI
+/// counts the space a row breaks at as part of it, so those rows stood a few
+/// pixels short of the edge; [`Paragraph`] ends a row at its last word.
+struct Latin {
+    text: SharedString,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+}
+
+/// Whether left-to-right `text` in this alignment is wrapped by
+/// [`Paragraph`]. A word alone, or text kept on one row, has no such space
+/// and stays GPUI's.
+fn needs_own_rows(text: &str, align: TextAlign, white_space: WhiteSpace) -> bool {
+    align != TextAlign::Left && white_space == WhiteSpace::Normal && text.contains(' ')
+}
+
+impl IntoElement for Latin {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Latin {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, AnyElement) {
+        let (text, highlights) = (self.text.clone(), std::mem::take(&mut self.highlights));
+        let style = window.text_style();
+        let mut drawn = if needs_own_rows(&text, style.text_align, style.white_space) {
+            Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false, full_width: true }.into_any_element()
+        } else {
+            StyledText::new(text).with_highlights(highlights).into_any_element()
+        };
+        (drawn.request_layout(window, cx), drawn)
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, drawn: &mut AnyElement, window: &mut Window, cx: &mut App) {
+        drawn.prepaint(window, cx);
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, drawn: &mut AnyElement, _: &mut (), window: &mut Window, cx: &mut App) {
+        drawn.paint(window, cx);
+    }
 }
 
 /// What a layout pass needs to (re)wrap the paragraph.
@@ -359,11 +418,12 @@ impl Element for Paragraph {
         let align = paragraph_align(style.text_align, super::rtl(), rtl, self.own_side);
         let state = self.layout.clone();
         let kept = self.kept.clone();
+        let full_width = self.full_width;
         let id = window.request_measured_layout(Default::default(), move |known, available, window, _| {
             let width = known.width.or(match available.width {
                 AvailableSpace::Definite(w) => Some(w),
-                AvailableSpace::MinContent => Some(Pixels::ZERO),
-                AvailableSpace::MaxContent => None,
+                AvailableSpace::MinContent if !full_width => Some(Pixels::ZERO),
+                AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
             });
             let rows = wrapped(kept.as_ref(), &inputs, width, line_height, align, window);
             let size = rows.size;
@@ -934,6 +994,22 @@ mod tests {
         assert_eq!(&marked[styles[0].0.clone()], "ثم");
         // A left-to-right sentence with an Arabic name in it is left alone.
         assert_eq!(mark_latin("in ~/.config: المندرة".into(), Vec::new()).0.as_ref(), "in ~/.config: المندرة");
+    }
+
+    /// Rows lined up at the right or in the middle end at their last word:
+    /// the space they break at isn't counted, whatever the direction.
+    #[test]
+    fn rows_that_line_up_at_the_end_leave_their_space_out() {
+        for align in [TextAlign::Right, TextAlign::Center] {
+            assert!(needs_own_rows("Run it", align, WhiteSpace::Normal));
+            assert!(!needs_own_rows("Run it", align, WhiteSpace::Nowrap), "one row has no such space");
+            assert!(!needs_own_rows("100%", align, WhiteSpace::Normal));
+        }
+        assert!(!needs_own_rows("Run it", TextAlign::Left, WhiteSpace::Normal), "text at the left stays GPUI's");
+        for text in ["Run it for the lines that start it", "شغّل الأمر لعرض الأسطر"] {
+            let rows = break_rows(text, Some(12.0), &mut chars(text));
+            assert!(rows.len() > 1 && rows.iter().all(|r| !text[r.clone()].ends_with(' ')), "{rows:?}");
+        }
     }
 
     /// A command in a sentence keeps to one row when it fits on one.

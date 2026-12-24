@@ -37,6 +37,7 @@ use super::panel_fx::{
     glow, header, meter, partner, percent_text, readable, redraw_in, sparkline,
 };
 use super::resources::demo;
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -216,8 +217,8 @@ const SEG_HOVER_ALPHA: f32 = 0.05;
 const SEG_ACTIVE: (f32, f32) = (0.18, 0.13);
 const SEG_TRACK: (f32, f32) = (0.05, 0.045);
 const CONTROL_RADIUS_PX: f32 = 12.0;
-const SEARCH_PAD_L_PX: f32 = 12.0;
-const SEARCH_PAD_R_PX: f32 = 2.0;
+const SEARCH_PAD_START_PX: f32 = 12.0;
+const SEARCH_PAD_END_PX: f32 = 2.0;
 const SEARCH_ICON_PX: f32 = 14.0;
 const CLEAR_BUTTON_PX: f32 = 26.0;
 /// Gap between the controls row and the column labels.
@@ -1067,9 +1068,9 @@ fn search_box(field: &Entity<TextField>, query: &str, views: &ViewSet, palette: 
         .flex_1()
         .min_w(px(0.0))
         .h(px(SEARCH_H))
-        .pl(px(SEARCH_PAD_L_PX))
-        .pr(px(SEARCH_PAD_R_PX))
-        .flex()
+        .pad_start(px(SEARCH_PAD_START_PX))
+        .pad_end(px(SEARCH_PAD_END_PX))
+        .row()
         .items_center()
         .gap(px(SEG_TRACK_GAP_PX))
         .child(icon("search", SEARCH_ICON_PX, palette.on_surface_variant))
