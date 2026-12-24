@@ -14,6 +14,8 @@
 //! Windows set [`Bidi::text_start`] at their root, so every text block aligns
 //! to the reading start unless it asks otherwise.
 
+use std::borrow::Cow;
+
 use gpui::{DefiniteLength, Length, Styled};
 
 mod paragraph;
@@ -85,6 +87,11 @@ pub fn has_rtl(text: &str) -> bool {
 const LRI: char = '\u{2066}';
 const PDI: char = '\u{2069}';
 
+/// Whether `c` only opens or closes an isolate: it is never drawn.
+pub fn is_isolate(c: char) -> bool {
+    matches!(c, LRI | PDI)
+}
+
 /// `text` (a number with its unit, a path, a command) kept left to right
 /// inside a right-to-left sentence, e.g. "26 px" or "mandara msg". A no-op
 /// in left-to-right languages.
@@ -94,6 +101,54 @@ pub fn ltr_isolate(text: &str) -> String {
 
 fn isolate(text: &str, rtl: bool) -> String {
     if rtl { format!("{LRI}{text}{PDI}") } else { text.to_string() }
+}
+
+/// The signs written right after a number.
+const SIGNS: [char; 3] = ['°', '%', '٪'];
+/// The signs written right before one.
+const MINUS: [char; 2] = ['-', '−'];
+
+/// `text` with every number that carries a degree or percent sign kept in
+/// one piece ("-5°", "٢٣°C", "٥٨%"). The signs have no direction of their
+/// own: beside Arabic digits, or any digits after Arabic words, they go with
+/// the words around them, and "٢٠° ١٦°" would read "١٦ °٢٠°". Text without
+/// right-to-left characters needs nothing.
+pub fn keep_signs(text: &str) -> Cow<'_, str> {
+    if !text.contains(SIGNS) || !has_rtl(text) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + 2 * (LRI.len_utf8() + PDI.len_utf8()));
+    let mut before = None;
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let number = signed_number(rest).filter(|_| !before.is_some_and(char::is_alphanumeric));
+        // What is already kept in one piece stays as it is.
+        let isolated = if c == LRI { rest.find(PDI).map(|end| end + PDI.len_utf8()) } else { None };
+        let (piece, after) = rest.split_at(number.or(isolated).unwrap_or(c.len_utf8()));
+        if number.is_some() {
+            out.push(LRI);
+            out.push_str(piece);
+            out.push(PDI);
+        } else {
+            out.push_str(piece);
+        }
+        before = piece.chars().next_back();
+        rest = after;
+    }
+    Cow::Owned(out)
+}
+
+/// The length of the number with its sign that `text` starts with.
+fn signed_number(text: &str) -> Option<usize> {
+    let digits = text.strip_prefix(MINUS).unwrap_or(text);
+    let after = digits.trim_start_matches(|c: char| c.is_numeric() || matches!(c, '.' | ',' | '٫' | '٬'));
+    if !digits.starts_with(char::is_numeric) {
+        return None;
+    }
+    let unit = after.strip_prefix(SIGNS)?;
+    // "°C" and "°F" are one unit.
+    let unit = unit.strip_prefix(['C', 'F']).filter(|_| after.starts_with('°')).unwrap_or(unit);
+    Some(text.len() - unit.len())
 }
 
 /// Reading-direction aware layout for any GPUI element.
@@ -163,6 +218,26 @@ pub trait Bidi: Styled + Sized {
 
 impl<T: Styled + Sized> Bidi for T {}
 
+/// The signs in `text` that are not drawn right after their number, as
+/// `glyphs` (byte index in `text`, x) place them: "٢٠° ١٦°" drawn as
+/// "١٦ °٢٠°", or a minus on the far side of "-5°".
+#[cfg(test)]
+pub(crate) fn stray_signs(text: &str, glyphs: &[(usize, f32)]) -> Vec<usize> {
+    let mut drawn: Vec<(usize, f32)> = glyphs.iter().copied().filter(|(i, _)| !matches!(text[*i..].chars().next(), Some('\u{200E}' | '\u{200F}' | LRI | PDI))).collect();
+    drawn.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let order: Vec<usize> = drawn.into_iter().map(|(i, _)| i).collect();
+    let follows = |first: usize, then: usize| order.windows(2).any(|w| w == [first, then]);
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    chars
+        .windows(2)
+        .filter_map(|w| {
+            let ((a, first), (b, then)) = (w[0], w[1]);
+            let sign = if first.is_numeric() && matches!(then, '°' | '%' | '٪') { b } else if matches!(first, '-' | '−') && then.is_numeric() { a } else { return None };
+            (!follows(a, b)).then_some(sign)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +254,25 @@ mod tests {
                 let mut start = gpui::div().row().justify_start();
                 assert_eq!(start.style().justify_content, Some(JustifyContent::FlexStart));
             });
+        }
+    }
+
+    #[test]
+    fn a_number_keeps_its_signs() {
+        let shown = |text: &str| keep_signs(text).replace(LRI, "[").replace(PDI, "]");
+        for (text, kept) in [
+            ("٢٠° ١٦°", "[٢٠°] [١٦°]"),
+            ("٢٥° / -١٣°", "[٢٥°] / [-١٣°]"),
+            ("غائم · -5°C", "غائم · [-5°C]"),
+            ("الرطوبة 58%", "الرطوبة [58%]"),
+            ("٥٨٫٥٪", "[٥٨٫٥٪]"),
+            ("من ١٠-٢٠%", "من ١٠-[٢٠%]"),
+            ("١٢:٣٠ · ٥ م", "١٢:٣٠ · ٥ م"),
+            ("20° 16°", "20° 16°"),
+            ("°", "°"),
+        ] {
+            assert_eq!(shown(text), kept);
+            assert_eq!(shown(&keep_signs(text)), kept, "nothing is wrapped twice");
         }
     }
 

@@ -765,6 +765,12 @@ fn media(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut Ap
     )
 }
 
+/// The temperature and the condition, e.g. `23°C · Clear`.
+pub(crate) fn weather_line(units: mandara_config::Units, celsius: f32, condition: mandara_services::weather::Condition) -> String {
+    let text = format!("{} · {}", units.format_temperature(celsius), tr(condition.label()));
+    crate::bidi::keep_signs(&text).into_owned()
+}
+
 /// The time, the date and the weather.
 fn clock(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement {
     let cfg = config(cx).read(cx).snapshot();
@@ -782,13 +788,7 @@ fn clock(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement {
         .weather
         .weather
         .as_ref()
-        .map(|w| {
-            format!(
-                "{} · {}",
-                cfg.units().format_temperature(w.temp),
-                tr(w.condition.label())
-            )
-        });
+        .map(|w| weather_line(cfg.units(), w.temp, w.condition));
     home_card(
         "menu-home-clock",
         Ornament::motif(Motif::Shamsa, 0.0),

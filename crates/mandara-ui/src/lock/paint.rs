@@ -380,7 +380,7 @@ impl TextPainter {
         let chain: Vec<Option<cosmic_text::fontdb::ID>> =
             self.fallbacks.clone().iter().map(|family| self.face(family, Weight::NORMAL.0)).collect();
         let prefer_arabic_fallback = !is_arabic_family(primary_family) && !self.fallbacks.iter().any(|f| f.eq_ignore_ascii_case(primary_family));
-        let neutral = |ch: char| ch.is_ascii() && !ch.is_ascii_alphanumeric();
+        let neutral = |ch: char| (ch.is_ascii() && !ch.is_ascii_alphanumeric()) || crate::bidi::is_isolate(ch);
         // Per char: `Err(())` for neutrals (resolved below), else its slot.
         let mut slots: Vec<(usize, char, Result<Option<usize>, ()>)> = Vec::with_capacity(text.len());
         let mut current: Option<usize> = None;
@@ -464,6 +464,7 @@ impl TextPainter {
     /// Shapes `text` into a new buffer, wrapping to `width` when given, with
     /// each script run in the first family of the chain that covers it.
     fn shape_buffer(&mut self, text: &str, font: &Font<'_>, width: Option<f32>, line_height: f32, alignment: Option<cosmic_text::Align>) -> Buffer {
+        let text = &*crate::bidi::keep_signs(text);
         let primary = self.face(font.family, font.weight);
         let runs = self.script_runs(text, primary, font.family);
         // The requested family at its nearest weight, like the fallbacks: a
@@ -509,6 +510,19 @@ impl TextPainter {
         buffer.set_rich_text(spans, &attrs, Shaping::Advanced, alignment);
         buffer.shape_until_scroll(fonts, false);
         buffer
+    }
+
+    /// The signs of `text` drawn apart from their number, and any glyph the
+    /// fonts lack.
+    #[cfg(test)]
+    pub(crate) fn faults(&mut self, text: &str, font: &Font<'_>) -> Vec<String> {
+        let key = self.shape(text, font);
+        let buffer = &self.shaped[&key].buffer;
+        let glyphs: Vec<_> = buffer.layout_runs().flat_map(|run| run.glyphs.to_vec()).collect();
+        let shown = buffer.lines[0].text();
+        let stray = crate::bidi::stray_signs(shown, &glyphs.iter().map(|g| (g.start, g.x)).collect::<Vec<_>>());
+        let missing = glyphs.iter().filter(|g| g.glyph_id == 0).map(|g| format!("{text}: no glyph for {:?}", &shown[g.start..g.end]));
+        stray.into_iter().map(|at| format!("{text}: the sign at byte {at} stands apart")).chain(missing).collect()
     }
 
     /// `(width, line height)` in physical pixels.
@@ -801,6 +815,29 @@ mod tests {
         let again = painter.family_weights.len();
         painter.shape("18", &font);
         assert_eq!(painter.family_weights.len(), again, "the family's weight is looked up once");
+    }
+
+    /// A degree or percent sign has no direction of its own: next to Arabic
+    /// digits, or to any digits after Arabic words, it goes with the words.
+    #[test]
+    fn a_sign_stays_at_its_number() {
+        let mut painter = TextPainter::new();
+        if painter.fallbacks.is_empty() {
+            return;
+        }
+        let font = Font { family: "Inter", size: 32.0, weight: 500, tabular: true, tracking: 0.0 };
+        let mut faults = Vec::new();
+        for text in [
+            "23°", "٢٣°", "-5°", "٢٠° ١٦°", "٢٥° / ١٣°", "-٣° / -١٢°", "٢١° · غائم جزئيًا", "21° · غائم جزئيًا", "غائم · 19°/26°", "غائم · ١٩°/٢٦°", "الرطوبة ٥٨%",
+            "الرطوبة 58% · الرياح 14 كم/س", "المحسوسة -5° · الرطوبة 58%", "رطوبت ۵۸٪ · دمای محسوس ۲۴°", "24° محسوس ہوتا ہے · نمی 58%", "٥٨٫٥%",
+        ] {
+            faults.extend(painter.faults(text, &font));
+        }
+        assert!(faults.is_empty(), "{faults:#?}");
+        let (one, _) = painter.measure("٢٣°", &font);
+        let (two, _) = painter.measure("٢٣° ٢٣°", &font);
+        let (space, _) = painter.measure(" ٢", &font);
+        assert!(two < one * 2.0 + space, "nothing invisible takes room: {one} {two}");
     }
 
     #[test]

@@ -26,8 +26,11 @@ About → What's new shows it too.
   sound panels and their sidebar cards now follow the reading direction in
   Arabic and other right-to-left languages. So do the weather panel, card
   and desktop widgets, whose hours and days start at the right, the
-  sidebar's header and its quick toggles. The day's high and low keep
-  their degree sign in place.
+  sidebar's header and its quick toggles.
+- **Degree and percent signs stay at their number.** With Arabic digits, or
+  after Arabic, Persian or Urdu words, a desktop widget could show
+  “١٦ °٢٠°”. Every weather style now keeps each sign, and the minus below
+  zero, at its own number, and so do the weather panel and the main menu.
 - **Radio in your language.** The status badge is translated in
   Arabic, German, Persian, Turkish and Urdu, and the favourites start from
   the right side in right-to-left languages.

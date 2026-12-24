@@ -632,6 +632,12 @@ fn deg(units: Units, celsius: f32) -> SharedString {
     units.format_degrees(celsius).into()
 }
 
+/// A day's highest and lowest temperature.
+pub(crate) fn high_low(units: Units, high: f32, low: f32) -> SharedString {
+    let text = mandara_i18n::tf("H {high}  L {low}", &[("high", &deg(units, high)), ("low", &deg(units, low))]);
+    crate::bidi::keep_signs(&text).into_owned().into()
+}
+
 /// A km/h wind speed in the user's units.
 fn wind(units: Units, kmh: f32, unit: mandara_config::desktop::WindUnit) -> String {
     use mandara_config::desktop::WindUnit;
@@ -727,7 +733,7 @@ fn build_labels(key: (i64, Lang), w: &Weather, cfg: &Arc<ShellConfig>) -> Labels
         animate: !cfg.motion.reduced(mandara_core::spring::system_reduced_motion()) && cfg.plugins.setting(ID, "animate", true),
         place: location_name(cfg).into(),
         temp: deg(units, w.temp),
-        hi_lo: w.days.first().map(|d| mandara_i18n::tf("H {high}  L {low}", &[("high", &deg(units, d.max)), ("low", &deg(units, d.min))]).into()),
+        hi_lo: w.days.first().map(|d| high_low(units, d.max, d.min)),
         feels: deg(units, w.feels_like),
         humidity: format!("{}%", w.humidity).into(),
         wind: wind(units, w.wind, cfg.weather.wind_unit).into(),

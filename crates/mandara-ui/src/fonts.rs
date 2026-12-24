@@ -525,6 +525,31 @@ mod tests {
         }
     }
 
+    /// What the weather panel, its sidebar card, the bar and the main menu
+    /// write, in every right-to-left language and both kinds of digits.
+    #[test]
+    fn weather_signs_stay_at_their_numbers() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let mut faults = Vec::new();
+        for lang in mandara_i18n::Lang::ALL.into_iter().filter(|l| l.is_rtl()) {
+            mandara_i18n::with_language(Some(lang), || {
+                for (high, low) in [(27.0, 19.0), (-3.0, -11.0)] {
+                    let units = mandara_config::Units::Metric;
+                    let line = crate::plugins::main_menu::weather_line(units, low, mandara_services::weather::Condition::Clear);
+                    for text in [crate::plugins::weather::high_low(units, high, low).to_string(), units.format_degrees(low), "58%".into(), line] {
+                        for text in [crate::widgets::clock::arabic_numerals(&text), text] {
+                            let glyphs: Vec<(usize, f32)> = positions(&system, &text).into_iter().map(|g| (g.0, g.1)).collect();
+                            if !crate::bidi::stray_signs(&text, &glyphs).is_empty() {
+                                faults.push(format!("{}: {text}", lang.code()));
+                            }
+                        }
+                    }
+                }
+            });
+        }
+        assert!(faults.is_empty(), "{faults:#?}");
+    }
+
     #[test]
     fn arabic_word_spaces_stay_open() {
         let Some((_chain_lock, system, _)) = system_with_chain() else { return };

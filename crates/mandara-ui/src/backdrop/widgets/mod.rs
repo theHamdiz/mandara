@@ -3494,6 +3494,72 @@ mod tests {
         assert_eq!(greeting(2), "Good night");
     }
 
+    /// Every weather style, language and kind of digit: each degree and
+    /// percent sign is drawn at its own number.
+    #[test]
+    fn weather_signs_stay_at_their_numbers() {
+        use mandara_config::desktop_widgets::{Numerals, TextOptions, WeatherLayout, WeatherWidget};
+        let fonts = FontNames::default();
+        let names = ["DP-1"];
+        let output = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
+        let now = Local::now();
+        let mild = texts::sample_forecast(now.date_naive());
+        let mut frost = mild.clone();
+        (frost.temp, frost.feels_like) = (-5.0, -11.0);
+        frost.days.iter_mut().for_each(|(_, _, min, max)| (*min, *max) = (*min - 30.0, *max - 30.0));
+        frost.hours.iter_mut().for_each(|(_, _, t)| *t -= 30.0);
+        let mut text = TextPainter::new();
+        let mut faults = Vec::new();
+        let mut signs = 0;
+        for layout in [
+            WeatherLayout::Hero,
+            WeatherLayout::Compact,
+            WeatherLayout::Sentence,
+            WeatherLayout::Disc,
+            WeatherLayout::Hourly,
+            WeatherLayout::Ribbon,
+            WeatherLayout::Thermometer,
+            WeatherLayout::HumidityRose,
+        ] {
+            for (language, numerals) in ["ar", "fa", "ur"].into_iter().flat_map(|l| [Numerals::EasternArabic, Numerals::Western].map(|n| (l, n))) {
+                let widget = DesktopWidget {
+                    kind: WidgetKind::Weather(WeatherWidget {
+                        layout,
+                        locale: TextOptions { language: language.into(), numerals, ..Default::default() },
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                };
+                for forecast in [&mild, &frost] {
+                    let mut scene = scene(vec![widget.clone()]);
+                    scene.forecast = Some(forecast.clone());
+                    let laid = lay_out(&widget, &output, &scene, None, &now, &mut text).expect("laid out");
+                    let family_of = fonts.for_look(widget.kind.look());
+                    for mark in &laid.comp.marks {
+                        let layout::MarkKind::Text { text: shown, style: s, .. } = &mark.kind else { continue };
+                        signs += shown.matches(['°', '%']).count();
+                        let font = crate::lock::paint::Font { family: draw::family(&family_of, s.role), size: s.size, weight: s.weight, tabular: true, tracking: s.tracking };
+                        faults.extend(text.faults(shown, &font).into_iter().map(|f| format!("{layout:?} {language} {numerals:?}: {f}")));
+                    }
+                }
+            }
+        }
+        assert!(signs > 100, "only {signs} signs seen");
+        assert!(faults.is_empty(), "{} of {signs}: {faults:#?}", faults.len());
+    }
+
     #[test]
     fn clock_strings_respect_hours_and_numerals() {
         use chrono::TimeZone as _;
