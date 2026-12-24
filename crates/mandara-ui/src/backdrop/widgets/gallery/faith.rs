@@ -12,9 +12,9 @@ use super::super::{HadithCard, HadithInfo, HadithProgress, JannahInfo, QuranInfo
 const VERSE: &str = "وَٱدْخُلِى جَنَّتِى";
 const VERSE_REFERENCE: &str = "Al-Fajr 89:30 · tanzil.net";
 const VERSE_REFERENCE_AR: &str = "الفجر ٨٩:٣٠ · tanzil.net";
-/// Verbatim words of Sahih al-Bukhari 3251 after its chain of narrators,
+/// Verbatim words of Sahih al-Bukhari 3251 from the one who tells it on,
 /// checked against bundled content.
-const HADITH: &str = "عَنِ النَّبِيِّ صلى الله عليه وسلم قَالَ \u{200F} \"\u{200F} إِنَّ فِي الْجَنَّةِ لَشَجَرَةً يَسِيرُ الرَّاكِبُ فِي ظِلِّهَا مِائَةَ عَامٍ لاَ يَقْطَعُهَا \u{200F}\"\u{200F}\u{200F}.\u{200F}";
+const HADITH: &str = "حَدَّثَنَا أَنَسُ بْنُ مَالِكٍ ـ رضى الله عنه ـ عَنِ النَّبِيِّ صلى الله عليه وسلم قَالَ \u{200F} \"\u{200F} إِنَّ فِي الْجَنَّةِ لَشَجَرَةً يَسِيرُ الرَّاكِبُ فِي ظِلِّهَا مِائَةَ عَامٍ لاَ يَقْطَعُهَا \u{200F}\"\u{200F}\u{200F}.\u{200F}";
 const HADITH_NUMBER: u32 = 3251;
 /// An illustrative reading position near the end of the khatm.
 const KHATM_SHARE: f32 = 0.97;

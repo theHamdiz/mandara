@@ -421,14 +421,14 @@ These four opt-in plugins share these things (the last two are for Jannah, the Q
   *Next verse*. The wheel moves the text first; at its end it moves the
   panel or sidebar around it. Lists show one line of each, ending in an
   ellipsis, and open the whole of it.
-- **The narrators, when you want them.** A hadith opens with whoever is
-  speaking: "The Messenger of Allah ﷺ said", or the Companion who tells it.
-  Only the chain of narrators before that is set aside, and never a mention
-  of the Prophet ﷺ. Where the chain isn't shown, a quiet line says so (on
-  the cards, the desktop widgets, reminders, copied text and copied images
-  too), and *Show the chain of narrators* or a click opens the full text. If
-  Mandara can't tell where the chain ends, it shows everything. Every hadith of
-  al-Bukhari and Muslim went through a check of this; the other collections
+- **The narrators, when you want them.** A hadith opens with the one who
+  tells it: "From Abu Hurayra: the Messenger of Allah ﷺ said". Only the chain
+  of narrators before that is set aside, and never a mention of the Prophet ﷺ.
+  Where the chain isn't shown, a quiet line says so (on the cards, the desktop
+  widgets, reminders, copied text and copied images too), and *Show the chain
+  of narrators* or a click opens the full text. If Mandara can't tell who tells
+  it, or several do and only one would show, it shows everything. Every hadith
+  of al-Bukhari and Muslim went through a check of this; the other collections
   always show the whole text.
 - **On the desktop too.** A widget shows the whole text when it fits. A
   longer one scrolls in place under the wheel or your finger, with a slim

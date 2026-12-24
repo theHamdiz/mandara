@@ -41,11 +41,11 @@ About → What's new shows it too.
   long narration used to open at its first quoted words and end at its last
   ones, so the story before and after them was missing. Now only the names of
   the narrators are set aside, in the Hadith and Jannah plugins alike.
-- **You always see who is speaking.** A hadith opens with *The Messenger of
-  Allah ﷺ said* or with the Companion who tells it, never with bare words that
-  could be taken for someone else's. Every hadith of al-Bukhari and Muslim went
-  through a check of this; the other collections show the whole text, narrators
-  included.
+- **You always see who is speaking.** A hadith opens with the one who tells it
+  from the Prophet ﷺ, as it is usually quoted: *From Abu Hurayra: the Messenger
+  of Allah ﷺ said*. Nobody's own words can be taken for someone else's. Every
+  hadith of al-Bukhari and Muslim went through a check of this; the other
+  collections show the whole text, narrators included.
 - **Shared images are as clear as the panel.** The light behind the ornament
   no longer shows as a brown stain, most of all in light mode.
 - **Notifications read from the right in Arabic.** The icon, the text, the
