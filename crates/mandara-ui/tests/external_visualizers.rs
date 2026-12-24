@@ -94,7 +94,7 @@ fn every_way_to_a_pass_is_named_and_has_one_user() {
     assert_eq!(mentions(&code, "STUDIO_PREVIEW"), [RULE, STUDIO], "Studio's preview of the visualizer itself");
     // Whoever holds a pass is known here; a new one needs a look at the
     // rule. (Other things named External don't come from it.)
-    let holders: Vec<&str> = mentions(&code, "External").into_iter().filter(|f| *f == RULE || mentions(&code, "slider_visualizer").contains(f)).collect();
+    let holders: Vec<&str> = mentions(&code, "External").into_iter().filter(|f| *f == RULE || files_with(&code, "slider_visualizer::").contains(f)).collect();
     assert_eq!(holders, [AUDIO, BAR, MEDIA, FX, RADIO, VISUALIZER, RULE, STUDIO]);
 }
 

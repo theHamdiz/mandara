@@ -115,6 +115,7 @@ fn a_slider_that_is_the_visualizer_draws_without_allocating() {
         }
     });
     assert_eq!(counted, (0, 0), "no allocation in {frames} frames");
-    assert!(most <= 191, "{most} pieces at most");
+    let widest = WIDTHS.into_iter().fold(0.0, f32::max);
+    assert!(most as f32 <= widest, "{most} pieces: a wave has a column for each device pixel, and no more");
     eprintln!("slider as visualizer: 0 allocations over {frames} frames, at most {most} pieces; Sound {} B", std::mem::size_of::<Sound>());
 }
