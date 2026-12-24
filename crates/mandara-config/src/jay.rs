@@ -77,6 +77,14 @@ pub fn starts_mandara(text: &str) -> bool {
         .any(|action| execs(action).any(names_mandara))
 }
 
+/// What one `chord = action` entry of `[shortcuts]` does, as
+/// `show-workspace 3` or `spawn foot`.
+pub fn bound_action(entry: &str) -> Option<String> {
+    let entry = toml_edit::Document::parse(entry).ok()?;
+    let (_, item) = entry.iter().next()?;
+    item.as_value().map(crate::keybinds::jay_action)
+}
+
 /// What `text` grants Mandara: by a `[[clients]]` rule naming it, or by
 /// starting it on Jay's privileged socket.
 pub fn access(text: &str) -> Access {
