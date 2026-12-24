@@ -102,9 +102,15 @@ impl CompositorCheck for Jay {
 }
 
 fn note(message: impl Into<String>) -> Diagnostic {
-    let mut note = Diagnostic::new(Severity::Info, message);
-    note.read_only = true;
-    note
+    finding(Severity::Info, message)
+}
+
+/// Something about the person's Jay config, which only they change: no fix
+/// is ever offered for it.
+fn finding(severity: Severity, message: impl Into<String>) -> Diagnostic {
+    let mut found = Diagnostic::new(severity, message);
+    found.read_only = true;
+    found
 }
 
 /// What Jay keeps from Mandara, when the config doesn't grant it.
@@ -130,7 +136,7 @@ fn stage(root: &Path) -> Result<Stage, Vec<Diagnostic>> {
     let quiet = quiet(&text, root)?;
     let program = crate::apps::find_program("jay").ok_or_else(Vec::new)?;
     prepare(folder, &quiet, program)
-        .map_err(|err| vec![Diagnostic::new(Severity::Error, err.to_string())])
+        .map_err(|err| vec![finding(Severity::Error, err.to_string())])
 }
 
 fn prepare(folder: &Path, text: &str, program: PathBuf) -> std::io::Result<Stage> {
@@ -159,7 +165,7 @@ fn quiet(text: &str, root: &Path) -> Result<String, Vec<Diagnostic>> {
     let document = Document::parse(text).map_err(|err| {
         let (line, column) = place(text, err.span().map_or(0, |span| span.start));
         vec![
-            Diagnostic::new(Severity::Error, err.message().to_owned())
+            finding(Severity::Error, err.message().to_owned())
                 .at(root, line, Some(column))
                 .kind(DiagKind::SyntaxError),
         ]
@@ -281,12 +287,12 @@ fn diagnostic(entry: &Entry, root: &Path) -> Option<Diagnostic> {
     let severity = if entry.level == "ERROR" { Severity::Error } else { Severity::Warning };
     let first = entry.message.lines().next().unwrap_or_default();
     let Some((message, at)) = first.rsplit_once(": At line ") else {
-        return Some(Diagnostic::new(severity, first));
+        return Some(finding(severity, first));
     };
     let mut numbers = at.trim_end_matches(':').split(", column ").map(str::parse::<usize>);
     let line = numbers.next()?.ok()?;
     let column = numbers.next().and_then(Result::ok);
-    let mut found = Diagnostic::new(severity, message)
+    let mut found = finding(severity, message)
         // The copy's own first line isn't in the person's file.
         .at(root, line.saturating_sub(QUIT.matches('\n').count()).max(1), column);
     if let Some(key) = message.strip_prefix("Ignoring unknown key ") {
@@ -343,6 +349,22 @@ mod tests {
         assert!(!Jay.rejected(&output(LOG)));
         assert!(!Jay.clean_raw(LOG).contains("udmabuf"), "the machine's own log lines stay out");
         assert!(Jay.clean_raw(LOG).contains("border-widht"));
+    }
+
+    /// Mandara never writes Jay's config, so nothing found there gets a fix.
+    #[test]
+    fn nothing_in_a_jay_config_is_offered_a_fix() {
+        let (_dir, ctx) = context(&crate::jay::client_rule());
+        let warnings = Jay.parse(&output(LOG), &ctx);
+        let errors = Jay.parse(&output(&LOG.replace("WARN ", "ERROR")), &ctx);
+        assert!(errors.iter().any(|d| d.severity == Severity::Error));
+        let syntax = quiet("a = 1\nb = = 2\n", &ctx.root).unwrap_err();
+        for found in [warnings, errors, syntax] {
+            assert!(found.iter().all(|d| d.read_only), "{found:#?}");
+            let found = super::super::finish(Target::Jay, found, &ctx, &Jay);
+            assert!(!found.is_empty());
+            assert!(found.iter().all(|d| super::super::fixes_for(Target::Jay, d).is_empty()));
+        }
     }
 
     #[test]

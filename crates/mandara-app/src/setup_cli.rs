@@ -641,7 +641,7 @@ fn print_report(report: &Report) {
                 "          {}",
                 doctor::explain(d, report.target, report.version.as_deref())
             );
-            let fixes: Vec<String> = doctor::fixes_for(d)
+            let fixes: Vec<String> = doctor::fixes_for(report.target, d)
                 .iter()
                 .map(|f| format!("mandara setup --fix {}={}", d.id, f.id()))
                 .collect();

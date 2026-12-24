@@ -441,7 +441,7 @@ fn river_checks_version_and_init() {
     assert!(
         classic
             .iter()
-            .all(|d| d.read_only && fixes_for(d).is_empty()),
+            .all(|d| d.read_only && fixes_for(Target::River, d).is_empty()),
         "init is never edited"
     );
     {
@@ -1160,7 +1160,7 @@ fn mango_drop_in_writes_heal_or_roll_back() {
         (d.kind, d.key.as_deref()),
         (UnsupportedByVersion, Some("shadows_optimizedx"))
     );
-    assert_eq!(fixes_for(&d), vec![fix::Fix::Regenerate]);
+    assert_eq!(fixes_for(Target::Mango, &d), vec![fix::Fix::Regenerate]);
     let outcome = fix::apply_in(
         &report,
         &d.id,
@@ -1230,4 +1230,40 @@ fn problems_taken_back_are_announced_again() {
     assert!(state::take_unannounced_in(&report, &state).is_empty(), "announced once");
     state::unannounce_in(&report, &fresh, &state);
     assert_eq!(state::take_unannounced_in(&report, &state), fresh, "the notice wasn't shown: announced again later");
+}
+
+/// KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle keep their
+/// settings in files Mandara never writes: whatever a checker reports about
+/// them, no fix is offered and none is applied, even when the checker forgot
+/// to mark its finding read-only.
+#[test]
+fn no_fix_touches_a_compositor_that_keeps_its_own_settings() {
+    let targets: Vec<Target> = Target::ALL.into_iter().filter(|target| target.self_configured()).collect();
+    assert_eq!(targets.len(), 7);
+    for target in targets {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config");
+        let bytes = b"\xef\xbb\xbffirst = 1\r\n  second = 2\nlast";
+        std::fs::write(&file, bytes).unwrap();
+        for owner in [Owner::User, Owner::Mandara] {
+            let mut d = Diagnostic::new(Severity::Error, "broken").at(&file, 2, None);
+            d.id = "x1".into();
+            d.text = Some("second = 2".into());
+            d.owner = owner;
+            assert!(!d.read_only);
+            assert!(fixes_for(target, &d).is_empty(), "{target:?}");
+            let mut report = check_with(target, &dir.path().join("none"), &CheckEnv { version: Some("1.0".into()), ..CheckEnv::default() });
+            report.files = vec![file.clone()];
+            report.diagnostics = vec![d];
+            assert_eq!(report.to_json()["diagnostics"][0]["fixes"], serde_json::json!([]), "{target:?}");
+            let store = fix::Store { backups: dir.path().join("backups"), unsupported: dir.path().join("unsupported.json") };
+            for fix in [fix::Fix::Comment, fix::Fix::Remove, fix::Fix::Regenerate] {
+                let regenerate = || -> anyhow::Result<()> { panic!("{target:?}: nothing is generated for it") };
+                let refused = fix::apply_in(&report, "x1", fix, &CheckEnv::default(), &regenerate, &store);
+                assert!(refused.is_err(), "{target:?} {fix:?}");
+                assert_eq!(std::fs::read(&file).unwrap(), bytes, "{target:?} {fix:?}");
+            }
+            assert!(!store.backups.exists() && !store.unsupported.exists(), "{target:?}");
+        }
+    }
 }

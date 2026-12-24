@@ -322,7 +322,7 @@ impl Report {
         {
             for (json, d) in list.iter_mut().zip(&self.diagnostics) {
                 json["explanation"] = explain(d, self.target, self.version.as_deref()).into();
-                json["fixes"] = fixes_for(d)
+                json["fixes"] = fixes_for(self.target, d)
                     .iter()
                     .map(|f| f.id())
                     .collect::<Vec<_>>()
@@ -1034,6 +1034,8 @@ fn finish(
                 d.key = d.text.as_deref().and_then(|l| check.line_key(l));
             }
         }
+        // Its settings are only ever the person's to change.
+        d.read_only |= target.self_configured();
         d.owner = match &d.file {
             Some(f) if is_generated(f) => Owner::Mandara,
             Some(_) => Owner::User,
@@ -1153,11 +1155,12 @@ pub fn explain(d: &Diagnostic, target: Target, version: Option<&str>) -> String 
     }
 }
 
-/// The fixes that make sense for a diagnostic, best first.
-pub fn fixes_for(d: &Diagnostic) -> Vec<fix::Fix> {
+/// The fixes that make sense for a diagnostic of `target`, best first. None
+/// for a compositor that keeps its own settings: Mandara never writes those.
+pub fn fixes_for(target: Target, d: &Diagnostic) -> Vec<fix::Fix> {
     use fix::Fix;
     let mut out = Vec::new();
-    if d.read_only {
+    if d.read_only || target.self_configured() {
         return out;
     }
     match d.owner {
