@@ -61,7 +61,8 @@ About → What's new shows it too.
   no longer shows as a brown stain, most of all in light mode.
 - **Notifications read from the right in Arabic.** The icon, the text, the
   buttons and the countdown start at the right edge, in pop-ups, the
-  notification center and the sidebar.
+  notification center and the sidebar. An English message starts there too,
+  also when it has an Arabic name or ﷺ in it.
 - **Arabic looks right in the faith plugins.** *Next* stands at the left edge,
   icons and links in the sidebar cards are on the correct side, and one card no
   longer mixes ١٢٣ with 123. Lists of surahs, books and hadith start at the

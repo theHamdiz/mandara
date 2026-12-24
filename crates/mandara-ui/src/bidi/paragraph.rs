@@ -52,7 +52,7 @@ pub fn styled_paragraph(text: impl Into<SharedString>, highlights: Vec<(Range<us
     if !super::has_rtl(&text) {
         return StyledText::new(text).with_highlights(highlights).into_any_element();
     }
-    Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None }.into_any_element()
+    Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false }.into_any_element()
 }
 
 /// Wrapped paragraphs one surface keeps between frames, so a long text is
@@ -94,14 +94,14 @@ impl Kept {
 /// (a translation reads like the Arabic beside it), its rows kept in `kept`
 /// between frames.
 pub fn reading_paragraph(text: &str, kept: &Kept) -> AnyElement {
-    Paragraph { text: kept.text(text), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: Some(kept.clone()) }.into_any_element()
+    Paragraph { text: kept.text(text), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: Some(kept.clone()), own_side: true }.into_any_element()
 }
 
 /// [`paragraph`] with this module's own layout whatever the direction, for
 /// a few clamped lines: they end on a whole word with an ellipsis, never
 /// inside a word. Only the rows shown are measured.
 pub fn clamped_paragraph(text: impl Into<SharedString>) -> AnyElement {
-    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None }.into_any_element()
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: Rc::default(), handle: None, kept: None, own_side: false }.into_any_element()
 }
 
 /// The laid-out rows of an editable paragraph, shared with its editor:
@@ -116,7 +116,7 @@ pub struct ParagraphLayout {
 /// An editor's text: always this module's own layout (whatever the
 /// direction), reporting its rows through `layout`.
 pub fn editable_paragraph(text: impl Into<SharedString>, layout: &ParagraphLayout) -> AnyElement {
-    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None }.into_any_element()
+    Paragraph { text: text.into(), highlights: Vec::new(), families: Vec::new(), links: None, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true }.into_any_element()
 }
 
 impl ParagraphLayout {
@@ -159,7 +159,7 @@ pub fn linked_paragraph_with_layout(
     layout: &ParagraphLayout,
 ) -> AnyElement {
     let links = (!links.is_empty()).then_some((links, on_click));
-    Paragraph { text: text.into(), highlights, families: Vec::new(), links, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None }.into_any_element()
+    Paragraph { text: text.into(), highlights, families: Vec::new(), links, layout: layout.rows.clone(), handle: Some(layout.clone()), kept: None, own_side: true }.into_any_element()
 }
 
 /// [`styled_paragraph`] with font families for byte ranges (`families`,
@@ -185,7 +185,7 @@ pub fn linked_paragraph(
         return InteractiveText::new(id, styled).on_click(links, move |ix, window, cx| on_click(ix, window, cx)).into_any_element();
     }
     let links = (!links.is_empty()).then_some((links, on_click));
-    Paragraph { text, highlights, families, links, layout: Rc::default(), handle: None, kept: None }.into_any_element()
+    Paragraph { text, highlights, families, links, layout: Rc::default(), handle: None, kept: None, own_side: false }.into_any_element()
 }
 
 /// The element behind [`paragraph`] for text with right-to-left characters.
@@ -200,6 +200,9 @@ pub struct Paragraph {
     /// Where a reading paragraph keeps its rows between frames
     /// ([`reading_paragraph`]).
     kept: Option<Kept>,
+    /// Text that reads left to right starts at the left even where the
+    /// interface starts at the right.
+    own_side: bool,
 }
 
 /// What a layout pass needs to (re)wrap the paragraph.
@@ -264,7 +267,7 @@ impl Element for Paragraph {
             max_lines: style.line_clamp,
             ellipsize: style.line_clamp.is_some() || style.text_overflow.is_some(),
         });
-        let align = paragraph_align(style.text_align, super::rtl(), rtl);
+        let align = paragraph_align(style.text_align, super::rtl(), rtl, self.own_side);
         let state = self.layout.clone();
         let kept = self.kept.clone();
         let id = window.request_measured_layout(Default::default(), move |known, available, window, _| {
@@ -481,13 +484,16 @@ impl Rows {
 
 /// The alignment a paragraph paints with: text aligned to the UI's reading
 /// start goes to the *paragraph's* start (an Arabic body in an English UI
-/// hugs the right); centered and end-aligned text stays as asked.
-fn paragraph_align(inherited: TextAlign, ui_rtl: bool, paragraph_rtl: bool) -> TextAlign {
+/// hugs the right); centered and end-aligned text stays as asked. Text that
+/// reads left to right in a right-to-left UI leaves the reading start only
+/// with `own_side`: a plain English text stays there, so one with an Arabic
+/// word or sign in it does too.
+fn paragraph_align(inherited: TextAlign, ui_rtl: bool, paragraph_rtl: bool, own_side: bool) -> TextAlign {
     let ui_start = if ui_rtl { TextAlign::Right } else { TextAlign::Left };
     if inherited != ui_start {
         return inherited;
     }
-    if paragraph_rtl { TextAlign::Right } else { TextAlign::Left }
+    if paragraph_rtl || (ui_rtl && !own_side) { TextAlign::Right } else { TextAlign::Left }
 }
 
 /// Text runs for `text` in `style` with `highlights` applied (as
@@ -1068,11 +1074,25 @@ mod tests {
 
     #[test]
     fn alignment_follows_the_paragraph_start() {
-        // English UI, Arabic body: start-aligned text hugs the right.
-        assert_eq!(paragraph_align(TextAlign::Left, false, true), TextAlign::Right);
-        // Arabic UI, English body.
-        assert_eq!(paragraph_align(TextAlign::Right, true, false), TextAlign::Left);
-        assert_eq!(paragraph_align(TextAlign::Center, true, false), TextAlign::Center);
-        assert_eq!(paragraph_align(TextAlign::Right, false, true), TextAlign::Right);
+        for own_side in [true, false] {
+            // English UI, Arabic body: start-aligned text hugs the right.
+            assert_eq!(paragraph_align(TextAlign::Left, false, true, own_side), TextAlign::Right);
+            assert_eq!(paragraph_align(TextAlign::Center, true, false, own_side), TextAlign::Center);
+            assert_eq!(paragraph_align(TextAlign::Right, false, true, own_side), TextAlign::Right);
+        }
+        // Arabic UI, an English text in an editor or a reader.
+        assert_eq!(paragraph_align(TextAlign::Right, true, false, true), TextAlign::Left);
+    }
+
+    /// In an Arabic UI an English message starts at the right, beside its
+    /// icon, and an Arabic name or a ﷺ in it doesn't move it.
+    #[test]
+    fn a_sign_in_a_text_does_not_change_its_side() {
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            for text in ["The Prophet ﷺ said", "ﷺ said to them", "Lunch with أحمد tomorrow at two", "مرحبا بك"] {
+                let rtl = super::super::paragraph_is_rtl(text, super::super::rtl());
+                assert_eq!(paragraph_align(TextAlign::Right, super::super::rtl(), rtl, false), TextAlign::Right, "{text}");
+            }
+        });
     }
 }
