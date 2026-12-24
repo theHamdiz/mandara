@@ -57,6 +57,9 @@ const PAGE_OVERLAP_PX: f32 = 40.0;
 const SCREEN_MARGIN_PX: f32 = 96.0;
 /// A text's view is never shorter than this.
 const VIEW_MIN_PX: f32 = 120.0;
+/// A text that is only this much taller than its view (a last line and the
+/// end mark) is shown whole instead of being cut there.
+const SPARE_PX: f32 = 56.0;
 /// The end mark's rules.
 const RULE_ALPHA: f32 = 0.35;
 
@@ -68,13 +71,15 @@ pub(crate) struct Page {
     handle: ScrollHandle,
     /// Where the wheel last left it (0 at the top, negative below).
     rest: Rc<Cell<f32>>,
+    /// How tall the whole text was when it was last painted (0: not yet).
+    whole: Rc<Cell<f32>>,
     bar: Rc<ScrollbarState>,
     kept: Kept,
 }
 
 impl Page {
     fn new(key: u64) -> Self {
-        Self { key, handle: ScrollHandle::new(), rest: Rc::default(), bar: ScrollbarState::new(), kept: Kept::default() }
+        Self { key, handle: ScrollHandle::new(), rest: Rc::default(), whole: Rc::default(), bar: ScrollbarState::new(), kept: Kept::default() }
     }
 
     /// Another item starts at its top, with nothing kept of the last one.
@@ -110,10 +115,16 @@ pub(crate) fn room(most: f32, chrome: f32, window: &Window) -> f32 {
 }
 
 fn room_in(most: f32, chrome: f32, screen: f32) -> f32 {
-    most.min(screen - SCREEN_MARGIN_PX - chrome).max(VIEW_MIN_PX)
+    most.min(screen - SCREEN_MARGIN_PX - SPARE_PX - chrome).max(VIEW_MIN_PX)
 }
 
-/// `content` whole, in a view at most `max_h` tall on surface `id`; its
+/// How tall the view of a text `whole` px tall may be, `max_h` wanted.
+fn reach(whole: f32, max_h: f32) -> f32 {
+    if whole > max_h && whole <= max_h + SPARE_PX { whole.ceil() } else { max_h }
+}
+
+/// `content` whole, in a view at most `max_h` tall ([`SPARE_PX`] more when
+/// that is all it takes) on surface `id`; its
 /// words fade into `ground` (its colour at the top and at the bottom of the
 /// view) while there is more that way. The view reaches
 /// [`GUTTER_PX`] past its place on both sides (the scroll bar's room) and
@@ -121,10 +132,11 @@ fn room_in(most: f32, chrome: f32, screen: f32) -> f32 {
 pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, ground: (Color, Color), palette: &MandaraPalette, content: Div) -> AnyElement {
     let (wheel, keys, cue) = (page.handle.clone(), page.handle.clone(), page.handle.clone());
     let (from, painted) = (page.rest.clone(), page.rest.clone());
+    let (whole, given) = (page.whole.clone(), reach(page.whole.get(), max_h));
     let scroller = div()
         .id((id, 1usize))
         .w_full()
-        .max_h(px(max_h))
+        .max_h(px(given))
         .overflow_y_scroll()
         .track_scroll(&page.handle)
         .tab_index(0)
@@ -159,6 +171,12 @@ pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, ground: (Color, Co
             let max = f32::from(cue.max_offset().y);
             let scrolled = -f32::from(cue.offset().y);
             painted.set(-scrolled);
+            // Known only once it is laid out: the next frame gives it the
+            // little more it needs.
+            whole.set(f32::from(bounds.size.height) + max);
+            if reach(whole.get(), max_h) != given {
+                window.on_next_frame(|window, _| window.refresh());
+            }
             paint_cues(bounds, (scrolled, max - scrolled), ground, window);
         },
     )
@@ -445,9 +463,24 @@ mod tests {
     }
 
     #[test]
+    fn a_text_is_not_cut_for_its_last_line() {
+        assert_eq!(reach(0.0, 220.0), 220.0);
+        assert_eq!(reach(180.0, 220.0), 220.0);
+        // A last line and the end mark: whole, and it stays so.
+        assert_eq!(reach(262.4, 220.0), 263.0);
+        assert_eq!(reach(263.0, 220.0), 263.0);
+        // A long one scrolls.
+        assert_eq!(reach(220.0 + SPARE_PX + 1.0, 220.0), 220.0);
+        let mut p = Page::new(1);
+        p.whole.set(262.4);
+        p.follow(2);
+        assert_eq!(p.whole.get(), 0.0, "another text is measured anew");
+    }
+
+    #[test]
     fn a_short_screen_keeps_the_controls_in_sight() {
         assert_eq!(room_in(460.0, 300.0, 1440.0), 460.0);
-        assert_eq!(room_in(460.0, 300.0, 768.0), 768.0 - SCREEN_MARGIN_PX - 300.0);
+        assert_eq!(room_in(460.0, 300.0, 768.0), 768.0 - SCREEN_MARGIN_PX - SPARE_PX - 300.0);
         assert_eq!(room_in(460.0, 300.0, 200.0), VIEW_MIN_PX);
     }
 }
