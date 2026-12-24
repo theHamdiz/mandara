@@ -93,7 +93,9 @@ fn finds(m: &PluginManifest, query: &str) -> bool {
 /// Widget rows shown in the picker before the list scrolls.
 const PICKER_MAX_H_PX: f32 = DIM_320_PX;
 /// Tab list column width on wide windows.
-const TAB_LIST_W_PX: f32 = DIM_260_PX;
+// A name field is never narrower than 160: with less room it covered the
+// count beside it, and in Arabic the tab's icon.
+const TAB_LIST_W_PX: f32 = DIM_320_PX;
 
 impl StudioView {
     fn widget_search(&mut self, cx: &mut Context<Self>) -> Entity<TextField> {
@@ -162,18 +164,21 @@ impl StudioView {
                     .child(any_icon(&tab.icon, ICON_15_PX, if selected { p.primary } else { p.on_surface })),
             )
             .child(div().flex_1().min_w(px(0.0)).child(name_field))
-            .child(
-                div()
-                    .px(px(SPACE_6_PX))
-                    .h(px(DIM_20_PX))
-                    .rounded_full()
-                    .row()
-                    .items_center()
-                    .bg(p.surface_container_high.hsla())
-                    .text_size(px(TEXT_11_PX))
-                    .font_features(mandara_ui::fonts::tabular_nums())
-                    .child(tab.cards.len().to_string()),
-            )
+            // "Delete?" takes the count's room.
+            .when(!confirming, |el| {
+                el.child(
+                    div()
+                        .px(px(SPACE_6_PX))
+                        .h(px(DIM_20_PX))
+                        .rounded_full()
+                        .row()
+                        .items_center()
+                        .bg(p.surface_container_high.hsla())
+                        .text_size(px(TEXT_11_PX))
+                        .font_features(mandara_ui::fonts::tabular_nums())
+                        .child(tab.cards.len().to_string()),
+                )
+            })
             .when(can_delete, |el| {
                 el.child(
                     div()
