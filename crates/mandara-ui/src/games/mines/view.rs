@@ -332,8 +332,8 @@ impl Painting {
                     window.paint_quad(fill(tile, self.blast).corner_radii(radius));
                 }
                 let glyph = |name: &'static str, color: Hsla, window: &mut Window, cx: &App| {
-                    let inset = l.cell * (1.0 - GLYPH_FRAC) / 2.0;
-                    let _ = window.paint_svg(square.dilate(px(-inset)), name.into(), None, TransformationMatrix::unit(), color, cx);
+                    let at = mark_box(square, window.scale_factor());
+                    let _ = window.paint_svg(at, name.into(), None, TransformationMatrix::unit(), color, cx);
                 };
                 match face {
                     Face::Open(n @ 1..=8) => centred(&digits[usize::from(n) - 1], square, window, cx),
@@ -350,6 +350,15 @@ impl Painting {
             }
         }
     }
+}
+
+/// Where a flag or a mine goes in its cell, on whole screen pixels: placed
+/// between them, the same drawing came out a pixel larger in some cells, and
+/// small mines lost their spikes in the others.
+fn mark_box(cell: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    let side = (f32::from(cell.size.width) * GLYPH_FRAC * scale).round().max(1.0);
+    let whole = |from: Pixels, len: Pixels| px(((f32::from(from) + f32::from(len) / 2.0) * scale - side / 2.0).round() / scale);
+    Bounds { origin: point(whole(cell.origin.x, cell.size.width), whole(cell.origin.y, cell.size.height)), size: size(px(side / scale), px(side / scale)) }
 }
 
 /// The numbers' colours on the field.
@@ -578,6 +587,21 @@ impl MinesView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every mine is drawn at one size, however the cells fall on the screen.
+    #[test]
+    fn marks_sit_on_whole_pixels_at_one_size() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for cell in [13.9, 14.3, 21.7, 28.0] {
+                let boxes: Vec<_> = (0..30).map(|i| mark_box(Bounds { origin: point(px(i as f32 * cell + 0.4), px(9.6)), size: size(px(cell), px(cell)) }, scale)).collect();
+                for b in &boxes {
+                    let on = |v: Pixels| (f32::from(v) * scale - (f32::from(v) * scale).round()).abs() < 1e-2;
+                    assert!(on(b.origin.x) && on(b.origin.y) && on(b.size.width), "{cell} at {scale}");
+                    assert_eq!(b.size, boxes[0].size);
+                }
+            }
+        }
+    }
 
     #[test]
     fn every_level_fits_the_panel_with_cells_large_enough_to_hit() {
