@@ -2111,7 +2111,7 @@ mod tests {
         assert!(system.all_font_names().iter().any(|name| name == "Noto Sans Devanagari"));
         let plex = system.font_id(&gpui::font("IBM Plex Sans"))?;
         let runs = |id| [FontRun { len: "नमस्ते".len(), font_id: id }];
-        let line = system.layout_line("नमस्ते", px(16.), &runs(plex));
+        let line = system.layout_line("नमस्ते", gpui::px(16.), &runs(plex));
         let used = line.runs[0].font_id;
         assert_ne!(used, plex);
         assert_eq!(system.mapped_font_files(), 1);
@@ -2127,7 +2127,7 @@ mod tests {
         // Ids handed out before stay usable, and the other font works on.
         system.font_metrics(used);
         assert_eq!(system.font_id(&gpui::font("IBM Plex Sans"))?, plex);
-        system.layout_line("नमस्ते abc", px(16.), &[FontRun { len: "नमस्ते abc".len(), font_id: used }]);
+        system.layout_line("नमस्ते abc", gpui::px(16.), &[FontRun { len: "नमस्ते abc".len(), font_id: used }]);
         // A file elsewhere is never touched.
         assert!(!system.sync_font_files(std::path::Path::new("/elsewhere"), &[])?);
         std::fs::remove_dir_all(&dir)?;
