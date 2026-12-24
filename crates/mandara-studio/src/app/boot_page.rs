@@ -1344,7 +1344,7 @@ impl StudioView {
                             el.child(div().row().flex_wrap().items_center().gap(px(SPACE_8_PX)).child(dots).children(label).when(named && theme.variants.len() > 1, |r| r.child(div().flex_1())).child(author))
                         }
                     })
-                    .child(div().h(px(DIM_32_PX)).overflow_hidden().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).line_clamp(2).child(mandara_ui::bidi::paragraph(tr(theme.description))))
+                    .child(div().h(px(DIM_32_PX)).overflow_hidden().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).clamp_text(2).child(mandara_ui::bidi::paragraph(tr(theme.description))))
                     .children(progress)
                     .children(error_row),
             )

@@ -522,7 +522,7 @@ impl StudioView {
                         .gap(px(SPACE_8_PX))
                         .child(div().truncate().text_start().font_family(fonts.display.clone()).text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).text_color(tp.on_surface.hsla()).child(def.localized_name()))
                         .child(palette_strip(&strip_colors(tp), CARD_STRIP_H_PX, RADIUS_4_PX))
-                        .child(div().h(px(DIM_32_PX)).text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(tp.on_surface_variant.hsla()).line_clamp(2).child(mandara_ui::bidi::paragraph(localized_description(def)))),
+                        .child(div().h(px(DIM_32_PX)).text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(tp.on_surface_variant.hsla()).clamp_text(2).child(mandara_ui::bidi::paragraph(localized_description(def)))),
                 )
                 .on_click(move |_: &ClickEvent, _, cx| apply_theme(id.clone(), cx))
         });

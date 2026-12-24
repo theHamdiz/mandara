@@ -678,8 +678,7 @@ fn project_card(
                         .text_size(px(TEXT_12_5_PX))
                         .line_height(px(LEADING_19_PX))
                         .text_color(p.on_surface.with_alpha(ALPHA_85).hsla())
-                        .line_clamp(DESCRIPTION_LINES)
-                        .text_ellipsis()
+                        .clamp_text(DESCRIPTION_LINES)
                         .child(mandara_ui::bidi::paragraph(project.description.clone())),
                 )
                 .child(div().flex_1())

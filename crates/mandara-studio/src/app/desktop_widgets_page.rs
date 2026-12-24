@@ -637,7 +637,7 @@ impl StudioView {
                         .gap(px(SPACE_4_PX))
                         .child(div().flex_1().min_w_0()
                             .text_size(px(TEXT_12_PX)).line_height(px(LEADING_16_PX))
-                            .line_clamp(TILE_LABEL_LINES)
+                            .clamp_text(TILE_LABEL_LINES)
                             .text_color(if on_desktop { p.primary.hsla() } else { p.on_surface.hsla() })
                             .child(mandara_ui::bidi::paragraph(if on_desktop { tf("{name} · on the desktop", &[("name", &label)]) } else { label })))
                         .when(example, |el| {

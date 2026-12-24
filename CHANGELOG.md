@@ -29,8 +29,9 @@ About → What's new shows it too.
   sign no longer jumps to the other end of “°C، km/h”, `sh -c '…'` keeps its
   order, and sliders in Studio say minutes, seconds, hours and days in every
   language instead of “min”.
-- **Long plugin descriptions end with “…”.** Cards in Studio → Plugins cut
-  them in the middle of a letter.
+- **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
+  sets and wallpapers, and in the shell's panels, such as feeds and updates,
+  cut them in the middle of a letter.
 - **Filter chips stay on the right in Arabic.** When a search left fewer
   chips than fit the row, they could sit at the left until something else
   moved. They go to their place right away.

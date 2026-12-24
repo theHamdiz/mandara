@@ -505,7 +505,7 @@ fn card(m: &mut Model, post: &Post, settings: &Settings, revealed: bool, p: &Man
         Kind::Link if !compact && !post.domain.is_empty() => badges = badges.child(badge(Some("external"), post.domain.to_string(), p.secondary, p)),
         _ => {}
     }
-    let title = div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).line_clamp(if compact { 2 } else { 3 }).child(crate::bidi::paragraph(post.title.to_string()));
+    let title = div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).clamp_text(if compact { 2 } else { 3 }).child(crate::bidi::paragraph(post.title.to_string()));
     let id = post.id.clone();
     let open = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
         let shared = model::model();

@@ -119,6 +119,12 @@ pub trait Bidi: Styled + Sized {
         if rtl() { self.text_left() } else { self.text_right() }
     }
 
+    /// At most `lines` lines of text; one that has more ends with "…"
+    /// instead of in the middle of a letter.
+    fn clamp_text(self, lines: usize) -> Self {
+        self.line_clamp(lines).text_ellipsis()
+    }
+
     /// In a column: children hug the reading start.
     fn cross_start(self) -> Self {
         if rtl() { self.items_end() } else { self.items_start() }
@@ -174,6 +180,14 @@ mod tests {
                 assert_eq!(start.style().justify_content, Some(JustifyContent::FlexStart));
             });
         }
+    }
+
+    #[test]
+    fn clamped_text_ends_with_an_ellipsis() {
+        let mut el = gpui::div().clamp_text(2);
+        let style = el.text_style();
+        assert_eq!(style.line_clamp, Some(2));
+        assert_eq!(style.text_overflow, Some(gpui::TextOverflow::Truncate("…".into())));
     }
 
     #[test]
