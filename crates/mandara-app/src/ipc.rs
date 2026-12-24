@@ -74,6 +74,8 @@ fn reply_timeout(args: &[String]) -> Duration {
         (Some("ai"), Some("load" | "unload")) => MODEL_REPLY_TIMEOUT,
         (Some("models"), Some("download")) => MODEL_REPLY_TIMEOUT,
         (Some("theme"), Some("apps" | "export")) => THEME_REPLY_TIMEOUT,
+        // Any number of downloads, or a slow server's list.
+        (Some("fonts"), Some("install" | "sources")) => THEME_REPLY_TIMEOUT,
         (Some("display"), _) => DISPLAY_REPLY_TIMEOUT,
         (Some("icons" | "cursor"), Some("install" | "import")) => THEME_REPLY_TIMEOUT,
         // Boot look downloads themes, waits for your password and rebuilds

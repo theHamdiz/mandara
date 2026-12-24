@@ -1,0 +1,84 @@
+//! The font library in a running Mandara: installed fonts are usable at
+//! once, removed ones let go of, and the fonts in use resolved again.
+//!
+//! The engine is `mandara_services::font_library`. Nothing here runs by
+//! itself: [`reload`] follows an install or removal.
+
+use gpui::App;
+use mandara_config::{ShellConfig, TypographyConfig};
+use mandara_i18n::tk;
+use mandara_services::font_library::Store;
+
+use crate::fonts::Fonts;
+
+/// Which typography settings a process draws with (Studio has its own
+/// interface font).
+pub type Settings = fn(&ShellConfig) -> &TypographyConfig;
+
+/// Makes the fonts this process can draw with match the library's folder.
+/// The files are read on a background thread; only when something changed
+/// are the fonts resolved again and the windows drawn anew. `done` runs
+/// either way, with whether something changed.
+pub fn reload(settings: Settings, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut App) {
+    let text = cx.text_system().clone();
+    let work = cx.background_executor().spawn(async move {
+        let store = Store::default();
+        let files = store.font_files();
+        // Fonts found through a linked folder were read under its real
+        // path; the library's own paths replace them.
+        let real = std::fs::canonicalize(store.root()).ok().filter(|real| real != store.root());
+        let moved = real.is_some_and(|real| text.sync_font_files(&real, &[]).unwrap_or(false));
+        text.sync_font_files(store.root(), &files).unwrap_or(false) || moved
+    });
+    cx.spawn(async move |cx| {
+        let changed = work.await;
+        cx.update(|cx| {
+            if changed {
+                let config = crate::state::config(cx).read(cx).snapshot();
+                let settings = settings(&config);
+                cx.set_global(Fonts::resolve(settings, cx));
+                crate::fonts::sync_fallbacks(&settings.arabic_font, cx);
+                cx.refresh_windows();
+            }
+            done(changed, cx);
+        });
+    })
+    .detach();
+}
+
+/// The settings that name a family, with what each is for.
+fn roles(t: &TypographyConfig) -> [(&str, &'static str); 10] {
+    [
+        (&t.ui_font, tk("Interface")),
+        (&t.display_font, tk("Display")),
+        (&t.arabic_font, tk("Arabic")),
+        (&t.mono_font, tk("Monospace")),
+        (&t.bar_font, tk("Bar")),
+        (&t.panels_font, tk("Panels")),
+        (&t.studio_font, tk("Studio")),
+        (&t.widgets_font, tk("Desktop widgets")),
+        (&t.lock_font, tk("Lock screen")),
+        (&t.lock_clock_font, tk("Lock screen clock")),
+    ]
+}
+
+/// What the families `names` are used for in Mandara's own settings.
+pub fn uses(config: &ShellConfig, names: &[String]) -> Vec<&'static str> {
+    roles(&config.typography).into_iter().filter(|(family, _)| names.iter().any(|name| name.eq_ignore_ascii_case(family.trim()))).map(|(_, role)| role).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_family_in_use_is_named_by_its_roles() {
+        let mut config = ShellConfig::default();
+        config.typography.ui_font = "Cairo".into();
+        config.typography.lock_font = " cairo ".into();
+        assert_eq!(uses(&config, &["CAIRO".into()]), ["Interface", "Lock screen"]);
+        assert!(uses(&config, &["Amiri".into(), String::new()]).iter().all(|role| !["Interface", "Lock screen"].contains(role)));
+        // Unset roles follow another font; an empty name isn't a use.
+        assert!(uses(&ShellConfig::default(), &["Amiri".into()]).is_empty());
+    }
+}
