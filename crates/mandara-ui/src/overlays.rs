@@ -779,6 +779,12 @@ pub const STUDIO_TABS: &[(&str, &str, &str, &str)] = &[
         "boot menu bootloader grub limine refind plymouth splash startup screen logo",
     ),
     (
+        "typography/library",
+        tk("Font library"),
+        "text-scan",
+        "install download google fonts noto ttf otf typeface family browse online sources index",
+    ),
+    (
         "login-screen/login",
         tk("Login screen"),
         "key",

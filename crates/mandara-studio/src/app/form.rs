@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement, Styled, div, px};
 use mandara_core::ToGpui;
+use mandara_i18n::tk;
 use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::icons::icon;
 
@@ -184,13 +185,36 @@ impl WhenDark for gpui::Div {
     }
 }
 
+/// Labels of settings inside a tab, which its search result covers too.
+const TAB_SETTINGS: &[(&str, &[&str])] = &[("typography/library", &[tk("Browse online"), tk("Sources"), tk("Add a font index"), tk("Install fonts from files")])];
+
+/// Whether `text` holds `q` (lowercase), in English or translated.
+fn names(text: &str, q: &str) -> bool {
+    text.to_lowercase().contains(q) || mandara_i18n::tr(text).to_lowercase().contains(q)
+}
+
+fn covers(keywords: &str, q: &str) -> bool {
+    keywords.split_whitespace().any(|k| k.starts_with(q)) || keywords.contains(q)
+}
+
 /// `(icon, section)` of every page whose title or topics match `q`
 /// (lowercase).
 pub(super) fn matching_pages(q: &str) -> Vec<(&'static str, crate::registry::Section)> {
     mandara_ui::overlays::STUDIO_SECTIONS
         .iter()
-        .filter(|(_, title, _, keywords)| title.to_lowercase().contains(q) || mandara_i18n::tr(title).to_lowercase().contains(q) || keywords.split_whitespace().any(|k| k.starts_with(q)) || keywords.contains(q))
+        .filter(|(_, title, _, keywords)| names(title, q) || covers(keywords, q))
         .filter_map(|(slug, _, icon_name, _)| crate::resolve_section(slug).map(|s| (*icon_name, s)))
+        .collect()
+}
+
+/// `(target, title, icon)` of every tab whose title, topics or settings
+/// match `q` (lowercase).
+pub(super) fn matching_tabs(q: &str) -> Vec<(&'static str, &'static str, &'static str)> {
+
+    mandara_ui::overlays::STUDIO_TABS
+        .iter()
+        .filter(|(target, title, _, keywords)| names(title, q) || covers(keywords, q) || TAB_SETTINGS.iter().any(|(tab, labels)| tab == target && labels.iter().any(|label| names(label, q))))
+        .map(|(target, title, icon_name, _)| (*target, *title, *icon_name))
         .collect()
 }
 
@@ -202,13 +226,13 @@ pub(super) fn page_matches(query: &str, p: &MandaraPalette, cx: &mut Context<Stu
     if q.is_empty() {
         return None;
     }
-    let hits = matching_pages(&q);
-    if hits.is_empty() {
+    let (pages, tabs) = (matching_pages(&q), matching_tabs(&q));
+    if pages.is_empty() && tabs.is_empty() {
         return None;
     }
-    let chips = hits.into_iter().map(|(icon_name, section)| {
+    let chip = |id: &str, icon_name: &'static str, label: &str| {
         div()
-            .id(SharedString::from(format!("page-hit-{}", section.title())))
+            .id(SharedString::from(format!("page-hit-{id}")))
             .h(px(DIM_36_PX))
             .px(px(SPACE_14_PX))
             .rounded_full()
@@ -219,15 +243,25 @@ pub(super) fn page_matches(query: &str, p: &MandaraPalette, cx: &mut Context<Stu
             .bg(p.surface_container_high.hsla())
             .hover(|s| s.bg(p.primary.with_alpha(ALPHA_12).hsla()))
             .child(icon(icon_name, ICON_15_PX, p.primary))
-            .child(section.label())
+            .child(label.to_owned())
             .child(icon(mandara_ui::bidi::dir_icon("chevron-right"), ICON_12_PX, p.on_surface_variant))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.search.update(cx, |f, _| f.set(""));
-                this.query.clear();
-                this.show(section, cx);
-                let _ = window;
-            }))
-    });
+    };
+    let mut chips = Vec::new();
+    for (icon_name, section) in pages {
+        chips.push(chip(section.title(), icon_name, &section.label()).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.search.update(cx, |f, _| f.set(""));
+            this.query.clear();
+            this.show(section, cx);
+        })));
+    }
+    for (target, title, icon_name) in tabs {
+        chips.push(chip(target, icon_name, mandara_i18n::t(title)).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.search.update(cx, |f, _| f.set(""));
+            this.query.clear();
+            // Studio is busy with this click until then.
+            cx.defer(move |cx| crate::open_at(Some(target), cx));
+        })));
+    }
     Some(
         div()
             .row()
@@ -250,6 +284,24 @@ mod tests {
         assert!(pages("autostart").contains(&Section::Applications));
         assert!(pages("undo").contains(&Section::Profiles));
         assert!(pages("zzzz-nothing").is_empty());
+    }
+
+    /// The font library has no settings rows, so its words lead to its tab.
+    #[test]
+    fn search_finds_the_font_library() {
+        let found = |q: &str| super::matching_tabs(q).iter().any(|(target, ..)| *target == "typography/library");
+        for q in ["font library", "install", "download", "google fonts", "noto", "ttf", "otf", "browse online", "sources"] {
+            assert!(found(q), "{q}");
+        }
+        assert!(!found("cursor") && !found("zzzz-nothing"));
+        for (target, _) in super::TAB_SETTINGS {
+            assert!(mandara_ui::overlays::STUDIO_TABS.iter().any(|(tab, ..)| tab == target), "{target}");
+        }
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            for label in ["Font library", "Browse online"] {
+                assert!(found(&mandara_i18n::tr(label)), "{label}");
+            }
+        });
     }
 
     #[test]
