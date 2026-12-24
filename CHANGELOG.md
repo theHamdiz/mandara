@@ -25,6 +25,9 @@ About → What's new shows it too.
 - **Filter chips stay on the right in Arabic.** When a search left fewer
   chips than fit the row, they could sit at the left until something else
   moved. They go to their place right away.
+- **`osd capslock` reads nothing while its pill is off.** With the On-screen
+  displays plugin or the lock keys' pill switched off, the command no longer
+  looks at the keyboard's lights and answers without a value.
 - **skwir installs right after another finishes.** An install or update that
   started just as another ended could be told skwir was still busy.
 - **A pill with a title alone shows just that.** `osd show "Backup"` no longer

@@ -1279,6 +1279,27 @@ async fn first_after_both<T>(first: async_channel::Receiver<T>, then: async_chan
     reply
 }
 
+/// Whether `kind` is read from the keyboard's lights.
+fn from_leds(kind: OsdKind) -> bool {
+    matches!(kind, OsdKind::CapsLock | OsdKind::NumLock | OsdKind::ScrollLock | OsdKind::KeyboardBacklight)
+}
+
+/// `osd <what>`: shows `kind` as it is now and says what that is. The
+/// keyboard's lights are read only while their pills are on; without them
+/// the answer has no value.
+fn show_live(kind: OsdKind, cx: &mut App) -> Result<serde_json::Value, String> {
+    let on = {
+        let cfg = config(cx).read(cx).get();
+        active(cfg) && kind.enabled_in(cfg)
+    };
+    if from_leds(kind) && !on {
+        return Ok(json!({ "shown": false, "value": null, "muted": null, "label": null, "enabled": enabled(cx) }));
+    }
+    let event = event_for(kind, cx)?;
+    let shown = show(event.clone(), cx);
+    Ok(json!({ "shown": shown, "value": event.level, "muted": event.muted, "label": event.label, "enabled": enabled(cx) }))
+}
+
 /// Kinds `osd <what>` reads live.
 const LIVE_KINDS: &[&str] = &["volume", "mic", "brightness", "layout", "capslock", "numlock", "scrolllock", "kbd-backlight", "media", "dnd", "privacy", "output-device"];
 
@@ -1289,9 +1310,7 @@ pub fn register(r: &mut PluginRegistry) {
         CommandSpec::new("osd", tk("Show an on-screen display with the current value"), |a, cx| {
             let what = a.str(0)?;
             let kind = OsdKind::parse(what).ok_or_else(|| tf("Unknown OSD \"{name}\"", &[("name", &what)]))?;
-            let event = event_for(kind, cx)?;
-            let shown = show(event.clone(), cx);
-            Ok(json!({ "shown": shown, "value": event.level, "muted": event.muted, "label": event.label, "enabled": enabled(cx) }))
+            show_live(kind, cx)
         })
         .arg(ArgSpec::required("what", ArgKind::Enum, tk("which display")).choices(LIVE_KINDS))
         .example("osd volume")
@@ -1588,6 +1607,30 @@ mod tests {
                 assert_eq!(held(cx), (false, None, 0));
             },
         ]);
+    }
+
+    /// What it says it does: the lights are read "only while their pills
+    /// are on". An answer without a label is one that wasn't read.
+    #[test]
+    fn the_keyboard_lights_are_read_only_while_their_pills_are_on() {
+        const LOCKS: [OsdKind; 3] = [OsdKind::CapsLock, OsdKind::NumLock, OsdKind::ScrollLock];
+        fn label(kind: OsdKind, cx: &mut App) -> Option<String> {
+            show_live(kind, cx).expect("an answer")["label"].as_str().map(str::to_string)
+        }
+        crate::test_app::run(&[|cx| {
+            for kind in LOCKS {
+                assert!(label(kind, cx).is_some(), "{kind:?}: on, so it is read");
+            }
+            config(cx).update(cx, |store, _| store.update(|c| c.osd.kinds.lock_keys = false));
+            for kind in LOCKS {
+                assert_eq!(label(kind, cx), None, "{kind:?}: its pill is off");
+            }
+            config(cx).update(cx, |store, _| store.update(|c| c.osd.kinds.lock_keys = true));
+            crate::test_app::switch(ID, false, cx);
+            for kind in LOCKS.into_iter().chain([OsdKind::KeyboardBacklight]) {
+                assert_eq!(label(kind, cx), None, "{kind:?}: the plugin is off");
+            }
+        }]);
     }
 
     #[test]
