@@ -14,7 +14,10 @@
 //!   apps and settings rows stay plain sliders.
 //! - **One capture** serves every slider that shows. Nothing is captured or
 //!   redrawn while no app plays, the output is muted, the session is locked
-//!   or its screens are off, nor with reduced motion.
+//!   or its screens are off, nor with reduced motion. A player that says it
+//!   plays is taken at its word only for a few seconds ([`ON_ITS_WORD`]):
+//!   one on a phone or another device never sounds here. After that it takes
+//!   an app with an open stream, or sound that was just heard.
 //! - **Geometry** ([`Field::pieces`]) is an iterator over plain numbers:
 //!   nothing is allocated per frame, and every piece is one rounded quad.
 
@@ -22,7 +25,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, EntityId, Window};
+use gpui::{App, Context, EntityId, Subscription, Window};
 pub use mandara_config::desktop::{SliderVisualizer, SliderVisualizerStyle};
 use mandara_services::spectrum::BANDS;
 use smallvec::SmallVec;
@@ -118,13 +121,14 @@ const SAMPLE_WAVES: [(f32, f32); 2] = [(3.1, 0.55), (4.7, -0.9)];
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Place {
     Panel,
-    /// A sidebar card, open for as long as you like: half the rate.
-    Sidebar,
+    /// A sidebar card, open for as long as you like, or one row of the main
+    /// menu, where everything beside it is redrawn too: half the rate.
+    Card,
 }
 
 /// The FFT runs at about 60 Hz; drawing faster would repeat frames.
 const PANEL_FRAME: Duration = Duration::from_millis(16);
-const SIDEBAR_FRAME: Duration = BEAT;
+const CARD_FRAME: Duration = BEAT;
 /// An app holds a stream open but it is silent: look again this often.
 const QUIET_POLL: Duration = Duration::from_millis(500);
 /// The track turns into the visualizer, and back, over this long.
@@ -138,20 +142,20 @@ impl Place {
     fn frame(self) -> Duration {
         match self {
             Place::Panel => PANEL_FRAME,
-            Place::Sidebar => SIDEBAR_FRAME,
+            Place::Card => CARD_FRAME,
         }
     }
 }
 
-/// Asks for a slider's `next` frame ([`Fade::next_frame`]). Moving sidebar
-/// cards keep one beat, so several of them cost the sidebar no more frames
-/// than one.
+/// Asks for a slider's `next` frame ([`Fade::next_frame`]). Moving cards
+/// keep one beat, so several of them cost the sidebar no more frames than
+/// one.
 pub fn redraw_next(next: Duration, place: Place, window: &mut Window, cx: &mut App) {
     if keeps_beat(next, place) { redraw_on_beat(window, cx) } else { redraw_in(next, window, cx) }
 }
 
 fn keeps_beat(next: Duration, place: Place) -> bool {
-    place == Place::Sidebar && next == SIDEBAR_FRAME
+    place == Place::Card && next == CARD_FRAME
 }
 
 /// The fade between the plain slider and the visualizer.
@@ -205,19 +209,22 @@ impl Fade {
 /// What decides whether the output is worth listening to.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct Output {
-    /// A player plays, or an app has an audible stream.
+    /// A player has just begun, or an app has an open stream.
     plays: bool,
     muted: bool,
 }
 
 impl Output {
     fn of(cx: &App) -> Self {
-        Self::with(&crate::hub::hub(cx).read(cx).audio, crate::wallpaper::music_playing(cx))
+        let hub = crate::hub::hub(cx);
+        let hub = hub.read(cx);
+        let heard = LISTENER.with(|l| l.borrow().heard);
+        Self::with(&hub.audio, crate::wallpaper::music_playing(cx) && on_its_word(hub.media_since, heard, Instant::now()))
     }
 
     /// The sound server can list a stream that has just started as silent
-    /// for seconds, so a player that `plays` is reason enough to listen.
-    /// What is drawn still comes from the sound alone.
+    /// for seconds, so a `player` that has just begun is reason enough to
+    /// listen. What is drawn still comes from the sound alone.
     fn with(audio: &mandara_services::AudioState, player: bool) -> Self {
         Self { plays: audio.playback_active || player, muted: audio.output.muted || audio.all_muted }
     }
@@ -225,6 +232,17 @@ impl Output {
     fn heard(self) -> bool {
         self.plays && !self.muted
     }
+}
+
+/// How long a player that says it plays is listened to before anything is
+/// heard. Sound that was heard keeps it for as long again, so a sound
+/// server that is slow to list a stream never cuts one short.
+const ON_ITS_WORD: Duration = Duration::from_secs(5);
+
+/// Whether a player that began `since`, with sound last `heard` then, is
+/// still worth listening to when no app has an open stream.
+fn on_its_word(since: Option<Instant>, heard: Option<Instant>, now: Instant) -> bool {
+    since.max(heard).is_some_and(|last| now.saturating_duration_since(last) < ON_ITS_WORD)
 }
 
 /// Views kept apart before the oldest makes room (every panel and card with
@@ -237,6 +255,8 @@ const VIEWS: usize = 8;
 struct Listener {
     tap: Rc<RefCell<SpectrumTap>>,
     fades: SmallVec<[(EntityId, Fade); VIEWS]>,
+    /// When sound was last heard.
+    heard: Option<Instant>,
 }
 
 impl Listener {
@@ -268,6 +288,24 @@ pub fn output_muted(cx: &App) -> bool {
     Output::of(cx).muted
 }
 
+/// Wakes a view that follows nothing else of the sound server when its
+/// marked slider of `kind` can be heard again, or no more: while the output
+/// is muted it asks for no frames, and a live stream brings none.
+pub fn follow_output<T: 'static>(kind: Kind, cx: &mut Context<T>) -> Option<Subscription> {
+    let hub = crate::hub::try_hub(cx)?;
+    let heard = |hub: &gpui::Entity<crate::hub::Hub>, cx: &App| {
+        let audio = &hub.read(cx).audio;
+        (audio.playback_active, Output::with(audio, false).muted)
+    };
+    let mut was = heard(&hub, cx);
+    Some(cx.observe(&hub, move |_, hub, cx| {
+        let before = std::mem::replace(&mut was, heard(&hub, cx));
+        if before != was && marked(kind) {
+            cx.notify();
+        }
+    }))
+}
+
 /// The output's sound for the slider of `kind` in this view, and the redraw
 /// it needs. `own` is whether the sound is this slider's to show (its track
 /// is playing). `None` draws the plain slider: the kind isn't marked, the
@@ -292,6 +330,9 @@ pub fn output_sound(kind: Kind, visible: bool, own: bool, place: Place, window: 
     let (now, view) = (Instant::now(), window.current_view());
     let (sound, next) = LISTENER.with(|l| {
         let mut l = l.borrow_mut();
+        if bands.is_some() {
+            l.heard = Some(now);
+        }
         let fade = l.fade(view, now);
         (fade.step(bands, now), fade.next_frame(bands.is_some(), own && heard, place))
     });
@@ -498,6 +539,23 @@ mod tests {
         assert!(!Output::with(&muted, true).heard());
     }
 
+    /// A phone, a cast or a muted app says it plays and never sounds here:
+    /// it is listened to for a few seconds, not for as long as it plays.
+    #[test]
+    fn a_player_nobody_hears_is_not_listened_to_for_long() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert!(on_its_word(Some(t0), None, at(0)) && on_its_word(Some(t0), None, at(4)));
+        assert!(!on_its_word(Some(t0), None, at(5)), "silent since it began");
+        assert!(!on_its_word(None, None, at(0)), "nothing began");
+        assert!(on_its_word(Some(t0), Some(at(20)), at(24)), "it sounded a moment ago");
+        assert!(!on_its_word(Some(t0), Some(at(20)), at(25)), "and has been silent since");
+        assert!(on_its_word(Some(at(60)), Some(at(20)), at(62)), "the next track is given its own time");
+        // An app's open stream is enough for any length of time.
+        let streams = mandara_services::AudioState { available: true, playback_active: true, ..Default::default() };
+        assert!(Output::with(&streams, false).heard());
+    }
+
     /// The fade ends, and with it every frame: nothing is asked for while
     /// nothing plays, and only a slow look while an open stream is silent.
     #[test]
@@ -516,9 +574,9 @@ mod tests {
         }
         assert_eq!(fade.step(Some([0.5; BANDS]), now).unwrap().presence, 1.0);
         assert_eq!(fade.next_frame(true, true, Place::Panel), Some(PANEL_FRAME));
-        assert_eq!(fade.next_frame(true, true, Place::Sidebar), Some(SIDEBAR_FRAME));
-        assert!(keeps_beat(SIDEBAR_FRAME, Place::Sidebar) && !keeps_beat(PANEL_FRAME, Place::Panel));
-        assert!(!keeps_beat(QUIET_POLL, Place::Sidebar), "a silent card only looks now and then");
+        assert_eq!(fade.next_frame(true, true, Place::Card), Some(CARD_FRAME));
+        assert!(keeps_beat(CARD_FRAME, Place::Card) && !keeps_beat(PANEL_FRAME, Place::Panel));
+        assert!(!keeps_beat(QUIET_POLL, Place::Card), "a silent card only looks now and then");
         // Paused: the last levels fade out within a bounded run of frames.
         let mut frames = 0;
         while let Some(sound) = fade.step(None, now) {

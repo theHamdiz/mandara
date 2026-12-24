@@ -288,3 +288,13 @@ fn look_pages_show_each_group_once() {
     let apps = templates.iter().find(|(t, _)| *t == "App themes").map(|(_, l)| l.len());
     assert!(apps >= Some(17), "every app theme sits in one card");
 }
+
+/// A setting's path is its slider's id, and a slider keeps its drag under
+/// it: the same one twice in a view would share one.
+#[test]
+fn no_setting_is_listed_twice() {
+    let mut seen = std::collections::HashSet::new();
+    for setting in settings() {
+        assert!(seen.insert(setting.path), "{} is listed twice", setting.path);
+    }
+}

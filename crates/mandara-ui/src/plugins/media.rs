@@ -48,7 +48,7 @@ use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
-use crate::slider_visualizer::{External, Kind, Place, Sound, external, marked, output_sound};
+use crate::slider_visualizer::{External, Kind, Place, Sound, external, follow_output, marked, output_sound};
 use crate::kit::{card, ellipsize, format_duration, reveal, text, tokens};
 use lyrics_view::LyricsPane;
 
@@ -1821,9 +1821,10 @@ pub fn register(r: &mut PluginRegistry) {
                 c.push(Rc::downgrade(&side_cover));
             });
             let side_keeper = Rc::new(IdleRelease::default());
-            let sidebar = domain_view(
+            let sidebar = domain_view_observing(
                 Domains::MEDIA,
                 None,
+                |cx| follow_output(Kind::Progress, cx),
                 move |palette, window, cx| {
                     let Some(snap) = playing_snapshot(cx) else {
                         return div().into_any_element();
@@ -1845,7 +1846,7 @@ pub fn register(r: &mut PluginRegistry) {
                         Kind::Progress,
                         true,
                         snap.playing(),
-                        Place::Sidebar,
+                        Place::Card,
                         window,
                         cx,
                     );

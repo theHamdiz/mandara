@@ -38,6 +38,8 @@ enum Shows {
 }
 
 struct Fixture {
+    /// How often it was built.
+    renders: usize,
     shows: Shows,
     /// The playing track.
     track: u64,
@@ -127,6 +129,7 @@ fn empty(id: &'static str) -> gpui::Stateful<gpui::Div> {
 
 impl Render for Fixture {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
         let (track, written) = (self.track, self.written.clone());
         let look = Progress { value: Some(0.1), known: true, seekable: true, compact: false, colors: (Color::hex("#2f86d6"), Color::hex("#8fcaf0")), visualizer: false, sound: None, sound_style: None, track };
         let shown = match self.shows {
@@ -151,7 +154,7 @@ struct Desk {
 impl Desk {
     fn new(cx: &mut App) -> Self {
         let written = Rc::<RefCell<Vec<(u64, f32)>>>::default();
-        let view = cx.new(|_| Fixture { shows: Shows::Nothing, track: 1, palette: Rc::new(mandara_theme::engine::default_palette(true)), written: written.clone(), old: Rc::default() });
+        let view = cx.new(|_| Fixture { renders: 0, shows: Shows::Nothing, track: 1, palette: Rc::new(mandara_theme::engine::default_palette(true)), written: written.clone(), old: Rc::default() });
         let root = view.clone();
         let window = cx.open_window(WindowOptions::default(), move |_, _| root).unwrap().into();
         Self { window, view, written }
@@ -316,6 +319,79 @@ fn a_track_seeks_only_on_a_real_release_and_volume_writes_all_along() {
         let desk = Desk::new(cx);
         seek_rules(&desk, cx, &mut seen.borrow_mut());
         live_rules(&desk, cx, &mut seen.borrow_mut());
+    });
+    let report = report.borrow();
+    assert!(report.0.is_empty(), "\n{}", report.0.join("\n"));
+}
+
+/// The slider's view and another one, each kept from frame to frame while
+/// nothing of its own changes, as the sidebar keeps its cards.
+struct Kept {
+    slider: Entity<Fixture>,
+    beside: Entity<Beside>,
+}
+
+/// A card that is redrawn over and over.
+struct Beside;
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full()
+    }
+}
+
+impl Render for Kept {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let row = || gpui::StyleRefinement::default().w_full().h(px(60.0));
+        div().size_full().flex().flex_col().child(gpui::AnyView::from(self.slider.clone()).cached(row())).child(gpui::AnyView::from(self.beside.clone()).cached(row()))
+    }
+}
+
+/// Views that didn't change are taken over from the last frame without
+/// being built or painted, so a slider in one isn't painted either. Its
+/// drag goes on all the same: across the other view and back to a release.
+#[test]
+fn a_drag_goes_on_while_its_view_is_kept_from_the_last_frame() {
+    let report = Rc::new(RefCell::new(Report::default()));
+    let seen = report.clone();
+    headless(move |cx| {
+        let r = &mut *seen.borrow_mut();
+        for (shows, key) in [(Shows::Seek, SEEK), (Shows::Volume, VOLUME)] {
+            let desk = Desk::new(cx);
+            desk.view.update(cx, |v, _| v.shows = shows);
+            let beside = cx.new(|_| Beside);
+            let (slider, other) = (desk.view.clone(), beside.clone());
+            let window: AnyWindowHandle = cx.open_window(WindowOptions::default(), move |_, cx| cx.new(|_| Kept { slider, beside: other })).unwrap().into();
+            let draw = |cx: &mut App| window.update(cx, |_, window, cx| window.draw(cx).clear(cx)).unwrap();
+            let send = |event: PlatformInput, cx: &mut App| {
+                window.update(cx, |_, window, cx| window.dispatch_event(event, cx)).unwrap();
+                draw(cx);
+            };
+            let to = |x: f32, y: f32| PlatformInput::MouseMove(MouseMoveEvent { position: point(px(x), px(y)), pressed_button: Some(MouseButton::Left), modifiers: Modifiers::default() });
+            // The other view alone changes, for a few frames.
+            let elsewhere = |cx: &mut App| {
+                let before = desk.view.read(cx).renders;
+                for _ in 0..5 {
+                    beside.update(cx, |_, cx| cx.notify());
+                    draw(cx);
+                }
+                desk.view.read(cx).renders == before
+            };
+            draw(cx);
+            send(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: point(px(50.0), px(8.0)), modifiers: Modifiers::default(), click_count: 1, first_mouse: false }), cx);
+            r.check("the slider's view was kept", elsewhere(cx), key);
+            r.check("still dragging", slider_model::dragging(&key.into()), key);
+            send(to(100.0, 90.0), cx);
+            r.check("kept again, under the pointer elsewhere", elsewhere(cx), key);
+            send(to(150.0, 90.0), cx);
+            let held = slider_model::held(&key.into());
+            r.check("it follows the pointer", held.is_some_and(|v| v > 0.6), (key, held));
+            elsewhere(cx);
+            send(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: point(px(150.0), px(90.0)), modifiers: Modifiers::default(), click_count: 1 }), cx);
+            r.check("and is let go of", !slider_model::dragging(&key.into()), key);
+            let written = desk.take();
+            r.check("with the last value", written.last().is_some_and(|(_, v)| *v > 0.6) && (key == VOLUME || written.len() == 1), (key, written));
+        }
     });
     let report = report.borrow();
     assert!(report.0.is_empty(), "\n{}", report.0.join("\n"));

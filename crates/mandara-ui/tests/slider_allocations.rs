@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui::{ElementId, point, px};
 use mandara_config::desktop::SliderVisualizerStyle;
 use mandara_ui::slider::{PieceKind, SliderDesign, pill_pieces, press_state, progress_field, segment_pieces, sound_field, wave_dots};
-use mandara_ui::slider_visualizer::Sound;
+use mandara_ui::slider_visualizer::{Field, Sound};
 
 #[path = "support/allocations.rs"]
 mod allocations;
@@ -95,13 +95,15 @@ fn a_slider_that_is_the_visualizer_draws_without_allocating() {
         for style in SliderVisualizerStyle::ALL {
             for design in SliderDesign::ALL.into_iter().map(Some).chain([None]) {
                 for (width, rtl) in WIDTHS.into_iter().flat_map(|w| [(w, false), (w, true)]) {
-                    for i in 0..FRAMES {
+                    // At scale 1 and 2.
+                    for (i, column) in (0..FRAMES).flat_map(|i| [(i, 1.0), (i, 0.5)]) {
                         let share = i as f32 / FRAMES as f32;
                         let sound = Sound { presence: (share * 4.0).min(1.0), ..Sound::sample(share * 2.0) };
                         let field = match design {
                             Some(design) => sound_field(width, share, design, design.uses_handle(), share, sound.presence),
                             None => progress_field(width, Some(share), i % 2 == 0, true, sound.presence),
                         };
+                        let field = Field { column, ..field };
                         let mut pieces = 0;
                         for bit in field.pieces(style, sound) {
                             pieces += 1;
@@ -116,6 +118,6 @@ fn a_slider_that_is_the_visualizer_draws_without_allocating() {
     });
     assert_eq!(counted, (0, 0), "no allocation in {frames} frames");
     let widest = WIDTHS.into_iter().fold(0.0, f32::max);
-    assert!(most as f32 <= widest, "{most} pieces: a wave has a column for each device pixel, and no more");
+    assert!(most as f32 <= 2.0 * widest, "{most} pieces: a wave has a column for each device pixel, and no more");
     eprintln!("slider as visualizer: 0 allocations over {frames} frames, at most {most} pieces; Sound {} B", std::mem::size_of::<Sound>());
 }

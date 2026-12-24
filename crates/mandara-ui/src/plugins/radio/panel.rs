@@ -170,7 +170,7 @@ fn own_sound(shared: &Shared, place: Place, window: &mut Window, cx: &mut App) -
     let (sound, next) = OWN_SOUND.with(|own| {
         let mut own = own.borrow_mut();
         let t = now.saturating_duration_since(*own.since.get_or_insert(now)).as_secs_f32();
-        let fade = &mut own.fades[usize::from(place == Place::Sidebar)];
+        let fade = &mut own.fades[usize::from(place == Place::Card)];
         let sound = fade.step(heard.then(|| meter_levels(level, t)), now);
         (sound, fade.next_frame(heard, plays, place))
     });
@@ -1085,7 +1085,7 @@ pub(super) fn sidebar(palette: &MandaraPalette, window: &mut Window, cx: &mut Ap
             window.refresh();
         })
     });
-    let sound = shared.as_ref().and_then(|shared| own_sound(shared, Place::Sidebar, window, cx));
+    let sound = shared.as_ref().and_then(|shared| own_sound(shared, Place::Card, window, cx));
     let slider = volume_slider("radio-side-volume", volume, if muted { "volume-mute" } else { "volume-high" }, muted, sound, palette, |v, window, cx| {
         super::set_volume(v, cx);
         window.refresh();

@@ -339,7 +339,7 @@ fn input_card(s: &AudioState, palette: &MandaraPalette, radius: f32, display: gp
 /// is whether the menu shows.
 pub fn volume_row(visible: bool, palette: &MandaraPalette, window: &mut gpui::Window, cx: &mut App) -> AnyElement {
     const KEY: &str = "menu-volume";
-    let sound = output_sound(Kind::Volume, visible, true, Place::Panel, window, cx);
+    let sound = output_sound(Kind::Volume, visible, true, Place::Card, window, cx);
     let o = hub(cx).read(cx).audio.output.clone();
     let lim = limit(cx);
     let volume = shown_volume(KEY, &o, lim);
@@ -658,7 +658,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let snapshot = AppsTap::snapshot(&apps_tap, window, cx);
                 super::panel_fx::redraw_in(apps::KEEPALIVE, window, cx);
                 let playing: smallvec::SmallVec<[&apps::AppGroup; SIDEBAR_MAX_APPS]> = snapshot.groups.iter().filter(|g| !g.corked).take(SIDEBAR_MAX_APPS).collect();
-                let sound = output_sound(Kind::Volume, true, true, Place::Sidebar, window, cx);
+                let sound = output_sound(Kind::Volume, true, true, Place::Card, window, cx);
                 let app_rows = side_presence.borrow_mut().frame(&playing, window);
                 let lim = limit(cx);
                 let names = {
