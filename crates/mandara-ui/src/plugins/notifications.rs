@@ -136,6 +136,10 @@ const EST_MIN_CARD_H: f32 = 62.0;
 /// Gap between cards in a group.
 const GROUP_GAP_PX: f32 = 6.0;
 
+/// A sidebar narrower than this has no room for "Do not disturb" in words.
+const NARROW_PX: f32 = 360.0;
+/// The moon's plate while do-not-disturb is on.
+const DND_FILL_ALPHA: f32 = 0.16;
 // Group header.
 const GROUP_HEAD_H: f32 = 22.0;
 const GROUP_HEAD_GAP_PX: f32 = 8.0;
@@ -679,7 +683,7 @@ fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraP
 /// The grouped list used by the panel and the sidebar card, showing at
 /// most `limit` cards. Returns the element, its estimated height and
 /// whether more cards exist past the limit.
-fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&PanelCx>, radius: f32, limit: usize, swipe: Option<&swipe::Frame>) -> (AnyElement, f32, bool) {
+fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&PanelCx>, radius: f32, limit: usize, narrow: bool, swipe: Option<&swipe::Frame>) -> (AnyElement, f32, bool) {
     let dnd = state.dnd;
     let quiet = state.quiet();
     let accent = readable(palette.primary, palette);
@@ -701,9 +705,16 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
         .row()
         .items_center()
         .gap(px(CONTROLS_GAP_PX))
-        .child(pill_button("notif-dnd", Some("moon"), t("Do not disturb"), if dnd { accent } else { palette.on_surface_variant }, palette, move |_, cx| {
-            send(cx, NotificationCommand::SetDnd(!dnd))
-        }))
+        .child({
+            let color = if dnd { accent } else { palette.on_surface_variant };
+            let toggle = move |_: &mut Window, cx: &mut App| send(cx, NotificationCommand::SetDnd(!dnd));
+            // The moon alone leaves a narrow sidebar room for the heading.
+            if narrow {
+                icon_button("notif-dnd", "moon", CLEAR_ALL_PX, color, dnd.then(|| color.with_alpha(DND_FILL_ALPHA)), toggle).into_any_element()
+            } else {
+                pill_button("notif-dnd", Some("moon"), t("Do not disturb"), color, palette, toggle).into_any_element()
+            }
+        })
         .when(!state.items.is_empty(), |el| el.child(icon_button("notif-clear", "trash", CLEAR_ALL_PX, palette.on_surface_variant, None, |_, cx| send(cx, NotificationCommand::DismissAll))));
     let head = header(if quiet { "moon" } else { "bell" }, accent, t("Notifications"), subtitle, palette, Some(controls.into_any_element()));
     let mut h = HEADER_H;
@@ -966,7 +977,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let alive = swipe.read(cx).id().is_none_or(|id| hub.read(cx).notifications.items.iter().any(|n| n.id == id));
                 let frame = swipe::Controller::frame(&swipe, alive, window, cx);
                 // Borrow this frame's history instead of cloning it.
-                let (body, h, more) = center(&hub.read(cx).notifications, palette, Some(&p), r, page.get(), Some(&frame));
+                let (body, h, more) = center(&hub.read(cx).notifications, palette, Some(&p), r, page.get(), false, Some(&frame));
                 let h = if more { h + MORE_H } else { h } + if composer.is_some() { REPLY_H + tokens::MD } else { 0.0 };
                 sc.set(size(px(PANEL_W), px((PAD * 2.0 + h).min(MAX_PANEL_H))));
                 let list = div()
@@ -996,8 +1007,9 @@ pub fn register(r: &mut PluginRegistry) {
                 }
                 let alive = swipe.read(cx).id().is_none_or(|id| hub.read(cx).notifications.items.iter().any(|n| n.id == id));
                 let frame = swipe::Controller::frame(&swipe, alive, window, cx);
+                let narrow = crate::state::config(cx).read(cx).get().sidebar.width < NARROW_PX;
                 card(palette).relative()
-                    .child(center(&hub.read(cx).notifications, palette, None, SIDEBAR_RADIUS_PX, SIDEBAR_LIMIT, Some(&frame)).0)
+                    .child(center(&hub.read(cx).notifications, palette, None, SIDEBAR_RADIUS_PX, SIDEBAR_LIMIT, narrow, Some(&frame)).0)
                     .children(frame.listeners()).into_any_element()
             },
             window,
