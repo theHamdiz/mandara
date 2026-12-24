@@ -14,8 +14,8 @@ use gpui::{
 };
 use mandara_config::ShellConfig;
 use mandara_core::ToGpui;
-use mandara_i18n::{t, tf, tk};
-use mandara_plugins::PluginRegistry;
+use mandara_i18n::{t, tf, tk, tr};
+use mandara_plugins::{PluginManifest, PluginOrigin, PluginRegistry};
 use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::{any_icon, icon};
@@ -23,7 +23,7 @@ use mandara_ui::sidebar_tabs::{TAB_ICONS, offers_card, tab_label, turn_on};
 use mandara_ui::state::update_config;
 
 use super::designer::{DragChip, Lane, place};
-use super::plugin_pool::{Menu, MenuFor};
+use super::plugin_pool::{Menu, MenuFor, category_of};
 use super::{StudioView, plugin_tile};
 use crate::text_field::TextField;
 use crate::tokens::*;
@@ -68,6 +68,26 @@ impl Render for DragTab {
             .child(any_icon(&self.icon, ICON_14_PX, self.fg))
             .child(self.label.clone())
     }
+}
+
+/// Words the games are found by in the picker besides their own; each
+/// language has its own.
+const GAME_WORDS: &str = tk("game games puzzle puzzles");
+
+/// Whether the picker lists `m` for the search `query` (lower case): every
+/// word of it is in the name or description (as shown or in English), the
+/// id, the category or, for a game, [`GAME_WORDS`].
+fn finds(m: &PluginManifest, query: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let third_party = matches!(m.origin, PluginOrigin::ThirdParty { .. });
+    let mut hay = [m.display_name().as_str(), m.display_description().as_str(), &m.name, &m.description, &m.id, &tr(category_of(&m.id, third_party))].join("\n");
+    if mandara_config::desktop_cards::GAMES.contains(&m.id.as_str()) {
+        hay = [hay.as_str(), GAME_WORDS, &tr(GAME_WORDS)].join("\n");
+    }
+    let hay = hay.to_lowercase();
+    query.split_whitespace().all(|word| hay.contains(word))
 }
 
 /// Widget rows shown in the picker before the list scrolls.
@@ -210,7 +230,7 @@ impl StudioView {
     }
 
     /// The picker row of one widget.
-    fn widget_row(&self, m: &mandara_plugins::PluginManifest, tab: usize, on_tab: bool, enabled: bool, scale: f32, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    fn widget_row(&self, m: &PluginManifest, tab: usize, on_tab: bool, enabled: bool, scale: f32, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let id = m.id.clone();
         let (menu_id, menu_name) = (m.id.clone(), m.display_name().to_string());
         let (label, color) = if on_tab {
@@ -389,10 +409,10 @@ impl StudioView {
         let query = self.sidebar_tabs.query.trim().to_lowercase();
         let scale = window.scale_factor();
         let registry = cx.global::<PluginRegistry>();
-        let mut widgets: Vec<(mandara_plugins::PluginManifest, bool)> = registry
+        let mut widgets: Vec<(PluginManifest, bool)> = registry
             .manifests()
             .filter(|m| offers_card(m))
-            .filter(|m| query.is_empty() || m.display_name().to_lowercase().contains(&query) || m.display_description().to_lowercase().contains(&query) || m.id.contains(&query))
+            .filter(|m| finds(m, &query))
             .map(|m| (m.clone(), registry.is_enabled(&m.id, &cfg.plugins) && !cfg.plugins.is_removed(&m.id)))
             .collect();
         widgets.sort_by_key(|(m, _)| m.display_name().to_lowercase());
@@ -434,5 +454,45 @@ impl StudioView {
             .child(div().row().when(self.stack_rows, |el| el.flex_col()).gap(px(SPACE_12_PX)).items_start().child(list).child(detail))
             .children(menu)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::plugin_modal::has_settings;
+    use super::*;
+    use mandara_config::desktop_cards::GAMES;
+
+    fn registry() -> PluginRegistry {
+        let mut r = PluginRegistry::default();
+        mandara_ui::plugins::register_builtin(&mut r);
+        r
+    }
+
+    /// The games ship switched off: they are found all the same, by their
+    /// own names and by what they are.
+    #[test]
+    fn every_game_is_found_by_game_and_puzzle_and_has_a_card_and_settings() {
+        let r = registry();
+        for id in GAMES {
+            let m = r.manifest(id).unwrap();
+            assert!(offers_card(m) && has_settings(m), "{id}");
+            for query in ["", "game", "games", "puzzle", "puzzle game", id] {
+                assert!(finds(m, query), "{id}: {query}");
+            }
+            assert!(!finds(m, "weather") && !finds(m, "puzzle weather"), "{id}");
+        }
+        assert!(!finds(r.manifest("weather").unwrap(), "puzzle"));
+    }
+
+    /// Every plugin a tab can hold gets its settings button from the same
+    /// row, so one without settings is a plugin with nothing to set.
+    #[test]
+    fn the_sidebar_look_of_every_game_is_a_setting_of_its_own() {
+        for id in GAMES {
+            let path = format!("/plugins/settings/{id}/{}", mandara_ui::games::sidebar_card::STYLE_KEY);
+            let s = crate::registry::settings().iter().find(|s| s.path == path).unwrap_or_else(|| panic!("{path}"));
+            assert_eq!(s.default.as_deref().and_then(|v| v.as_str()), Some("solid"), "{id} keeps the look it had");
+        }
     }
 }
