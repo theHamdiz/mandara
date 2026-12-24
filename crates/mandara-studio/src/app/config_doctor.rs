@@ -534,7 +534,7 @@ impl StudioView {
                     .row()
                     .items_start()
                     .gap(px(SPACE_8_PX))
-                    .child(div().flex_none().pt(px(SPACE_3_PX)).child(icon("note", ICON_14_PX, p.on_surface_variant)))
+                    .child(div().flex_none().pt(px(SPACE_3_PX)).child(icon("info", ICON_14_PX, p.on_surface_variant)))
                     .child(
                         div()
                             .flex_1()
