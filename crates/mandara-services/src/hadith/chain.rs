@@ -14,9 +14,11 @@
 //! name where a name can stand (right after a link, `بن`, `أبي`, a relative…),
 //! "he said", a mention of the Prophet, blessings and asides between dashes.
 //! The scan stops at the first word that has no such place, so it stops too
-//! early rather than too late. In doubt the whole text is shown. The hadith always runs to the end of
-//! the text: what the people of the story did and said before, between and
-//! after the quoted words is part of it.
+//! early rather than too late. In doubt the whole text is shown, and so it is
+//! when an "I" further on may be a narrator who was set apart
+//! ([`super::speaker`]). The hadith always runs to the end of the text: what
+//! the people of the story did and said before, between and after the quoted
+//! words is part of it.
 //!
 //! That grammar was read against the collections of [`AUDITED`]; the others
 //! are shown whole ([`split_of`]).
@@ -28,7 +30,7 @@ use super::collections::Collection;
 pub const AUDITED: [Collection; 2] = [Collection::Bukhari, Collection::Muslim];
 
 /// The quotation mark the dataset puts around spoken words.
-const QUOTE: char = '"';
+pub(super) const QUOTE: char = '"';
 /// The dash around a parenthetical in a chain (`- يعني ابن فلان -`).
 const DASH: char = '-';
 /// A parenthetical in a chain has at most this many words.
@@ -41,7 +43,7 @@ const MIN_REST_LETTERS: usize = 8;
 /// Spaces, direction marks and punctuation between a chain and its hadith.
 const TRIM: [char; 7] = [' ', '\u{200F}', '\u{200E}', '.', '،', '\u{2009}', ':'];
 /// "And" / "then", written onto the next word.
-const PREFIXES: [char; 2] = ['و', 'ف'];
+pub(super) const PREFIXES: [char; 2] = ['و', 'ف'];
 
 // The lists below are sorted, without marks and with every hamza-bearing
 // alif written plain ([`bare`]).
@@ -126,24 +128,27 @@ const NARRATIVE: &[&str] = &[
 ];
 
 /// `word` as the lists have it, added to `out`.
-fn bare(word: &str, out: &mut String) {
+pub(super) fn bare(word: &str, out: &mut String) {
     out.extend(word.chars().filter_map(|c| match c {
         'أ' | 'إ' | 'آ' | 'ٱ' => Some('ا'),
+        // Nearly every character there is: no table to look it up in.
+        'ء'..='غ' | 'ف'..='ي' => Some(c),
+        '\u{064B}'..='\u{0652}' => None,
         c if c.is_alphabetic() && !is_mark(c) => Some(c),
         _ => None,
     }));
 }
 
-fn is_mark(c: char) -> bool {
+pub(super) fn is_mark(c: char) -> bool {
     matches!(c as u32, 0x0610..=0x061A | 0x0640 | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED)
 }
 
-fn listed(list: &[&str], word: &str) -> bool {
+pub(super) fn listed(list: &[&str], word: &str) -> bool {
     list.binary_search(&word).is_ok()
 }
 
 /// `word` is in `list`, on its own or after one of `prefixes`.
-fn listed_after(list: &[&str], word: &str, prefixes: &[char]) -> bool {
+pub(super) fn listed_after(list: &[&str], word: &str, prefixes: &[char]) -> bool {
     listed(list, word) || word.strip_prefix(prefixes).is_some_and(|w| listed(list, w))
 }
 
@@ -313,14 +318,14 @@ impl<'a> Lead<'a> {
         i.checked_sub(1).filter(|p| listed(THAT_HE, self.word(*p))).map(|p| self.at(p))
     }
 
-    /// Where the text to show begins: 0 without a chain that can be set
+    /// Where the text to show begins: `None` without a chain that can be set
     /// apart. `quoted`: a quotation mark follows the last word.
-    fn begin(&mut self, quoted: bool) -> usize {
+    fn begin(&mut self, quoted: bool) -> Option<Begin> {
         let (stop, told) = self.scan();
         // Nothing is told after the chain, or only "the like of it".
         let letters = |text: &str| text.chars().filter(|c| c.is_alphabetic() && !is_mark(*c)).take(MIN_REST_LETTERS).count();
         if !quoted && letters(&self.text[self.at(stop)..]) < MIN_REST_LETTERS || (stop..stop + 2).any(|i| listed(REFERS, self.word(i))) || self.cites_a_chain(stop) {
-            return 0;
+            return None;
         }
         let first = (0..stop).find(|i| self.prophet(*i)).map_or(usize::MAX, |i| self.at(i));
         let ends_at_quote = quoted && stop == self.raw.len();
@@ -331,11 +336,12 @@ impl<'a> Lead<'a> {
         let (last, one) = (said.next().unwrap_or_default(), said.next().unwrap_or_default());
         let and_said = last.strip_prefix(PREFIXES[0]).is_some_and(|w| listed(SPEAKS, w));
         if ends_at_quote && !reported && (and_said || listed(SPEAKS, last) && listed(SPEAKS, one)) {
-            return 0;
+            return None;
         }
         let last = told.narrators.into_iter().rev().find(|n| n.speaks(ends_at_quote || reported) && n.from <= first);
         // "They both said" after one name: the other one came before it.
-        last.filter(|n| !n.several || n.joined).map_or(0, |n| n.from)
+        let from = last.filter(|n| !n.several || n.joined)?.from;
+        (from > 0).then(|| Begin { from, telling: self.at(stop), reported, prophet: first < usize::MAX })
     }
 
     /// Whether the words from `i` on, up to the first quotation mark, speak
@@ -445,6 +451,18 @@ impl<'a> Lead<'a> {
     }
 }
 
+/// Where a text is split.
+struct Begin {
+    /// The link of the narrator who is shown.
+    from: usize,
+    /// What comes after the chain.
+    telling: usize,
+    /// That begins with the Prophet's words.
+    reported: bool,
+    /// The Prophet is named before it.
+    prophet: bool,
+}
+
 /// A narrator the scan came by.
 struct Narrator {
     /// Where the link that names the narrator begins.
@@ -534,15 +552,21 @@ impl Told {
 }
 
 /// Byte range of the text to show in `arabic`: all of it when no chain can
-/// be told apart, else from the last narrator's link to the very end.
+/// be told apart, or when an "I" in it may be another narrator's than the one
+/// it would open with; else from the last narrator's link to the very end.
 pub fn split(arabic: &str) -> (usize, usize) {
     let text = arabic.trim();
     let from = arabic.len() - arabic.trim_start().len();
-    let quote = text.find(QUOTE);
-    let start = Lead::new(&text[..quote.unwrap_or(text.len())]).begin(quote.is_some());
+    let start = begin(text).filter(|b| !super::speaker::in_doubt(&text[b.telling..], b.reported, b.prophet)).map_or(0, |b| b.from);
     // A direction mark before the first word stays with the chain.
     let shown = text[start..].trim_start_matches(&TRIM[..]).len();
     (from + if start == 0 { 0 } else { text.len() - shown }, from + text.len())
+}
+
+/// Where the chain of `text` could be set apart, whoever speaks after it.
+fn begin(text: &str) -> Option<Begin> {
+    let quote = text.find(QUOTE);
+    Lead::new(&text[..quote.unwrap_or(text.len())]).begin(quote.is_some())
 }
 
 /// [`split`] for a hadith of `c`: the whole text unless `c` was audited.
@@ -814,6 +838,30 @@ mod tests {
         they.is_some_and(|at| told.is_none_or(|t| at < t) && !goes_on(at) && !words[1..at].iter().any(|w| w.starts_with('و') && w != "وائل"))
     }
 
+    /// Whether someone in `shown` hands a report on after the Prophet's words
+    /// ("he said: so I went", "I asked Nafi'"), read apart from the rule.
+    fn hands_a_report_on(shown: &str) -> bool {
+        const WENT: [&str; 7] = ["فاتيت", "فحدثت", "فذكرت", "فذكرته", "فسالت", "فقلت", "فلقيت"];
+        const ASKED: [&str; 7] = ["ابراهيم", "جابر", "سعيد", "سفيان", "عطاء", "قتادة", "نافع"];
+        let mut after = false;
+        shown.split(QUOTE).enumerate().any(|(n, part)| {
+            let words: Vec<String> = part.split_whitespace().map(plain).filter(|w| !w.is_empty()).collect();
+            let with_the_prophet = |i: usize| {
+                let near = &words[i..words.len().min(i + 10)];
+                near.iter().any(|w| matches!(w.as_str(), "النبي" | "رسول" | "نبي"))
+            };
+            let told = n > 0
+                && n % 2 == 0
+                && (0..words.len()).any(|i| {
+                    let he_said = i == 1 && matches!(words[0].as_str(), "قال" | "قالت");
+                    he_said && WENT.contains(&words[1].as_str()) && !with_the_prophet(1)
+                        || i > 0 && matches!(words[i - 1].as_str(), "قلت" | "فقلت") && words[i].strip_prefix('ل').is_some_and(|w| ASKED.contains(&w))
+                });
+            after |= told;
+            after
+        })
+    }
+
     /// What must hold for every hadith; whether a chain was set apart.
     fn audit(text: &str) -> Result<bool, &'static str> {
         let (start, end) = split(text);
@@ -832,6 +880,9 @@ mod tests {
         }
         if leaves_one_out(shown) {
             return Err("one of the narrators is missing");
+        }
+        if hands_a_report_on(shown) {
+            return Err("the \"I\" may be a narrator who was set apart");
         }
         Ok(true)
     }
@@ -902,6 +953,28 @@ mod tests {
             println!("{c:?}: {hadith} hadith, {apart} with the chain set apart, {} whole, {} wrong", hadith - apart, wrong.len());
             assert!(!AUDITED.contains(&c) || wrong.is_empty(), "{c:?}: {wrong:#?}");
         }
+    }
+
+    /// Whoever says "I" after the Prophet's words is the narrator shown, or
+    /// the text is whole; how many there are of each.
+    #[test]
+    fn an_i_after_the_prophets_words_is_the_narrators() {
+        fn count<'a>(name: &str, texts: impl Iterator<Item = &'a str>) {
+            let (mut own, mut doubt) = (0, 0);
+            for text in texts.map(str::trim) {
+                let Some(b) = begin(text) else { continue };
+                let whole = split(text).0 == 0;
+                doubt += usize::from(whole);
+                own += usize::from(!whole && super::super::speaker::speaks_after(&text[b.telling..], b.reported));
+            }
+            println!("{name}: {} with an \"I\" after the words: {own} surely the narrator shown, {doubt} in doubt and whole", own + doubt);
+        }
+        for c in AUDITED {
+            let Ok(json) = std::fs::read_to_string(super::super::store::file(c, "ara")) else { continue };
+            let edition = super::super::data::parse(&json).unwrap();
+            count(&format!("{c:?}"), edition.hadiths.iter().map(|h| h.text.as_str()));
+        }
+        count("bundled", crate::jannah::data::all_hadith().iter().map(|h| h.arabic.as_ref()));
     }
 
     #[test]

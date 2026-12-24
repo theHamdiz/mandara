@@ -43,7 +43,9 @@ About → What's new shows it too.
   the narrators are set aside, in the Hadith and Jannah plugins alike.
 - **You always see who is speaking.** A hadith opens with the one who tells it
   from the Prophet ﷺ, as it is usually quoted: *From Abu Hurayra: the Messenger
-  of Allah ﷺ said*. Nobody's own words can be taken for someone else's. Every
+  of Allah ﷺ said*. When someone further on says "I" and it could be another
+  narrator, such as *I asked Nafi'*, you see the whole text with all of its
+  narrators, so nobody's words are taken for someone else's. Every
   hadith of al-Bukhari and Muslim went through a check of this; the other
   collections show the whole text, narrators included.
 - **You can tell that a meaning follows.** When the Arabic filled a card exactly

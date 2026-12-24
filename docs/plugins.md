@@ -427,7 +427,9 @@ These four opt-in plugins share these things (the last two are for Jannah, the Q
   Where the chain isn't shown, a quiet line says so (on the cards, the desktop
   widgets, reminders, copied text and copied images too), and *Show the chain
   of narrators* or a click opens the full text. If Mandara can't tell who tells
-  it, or several do and only one would show, it shows everything. Every hadith
+  it, or several do and only one would show, it shows everything. The same goes
+  for a text where someone later says "I" ("I asked Nafi'") and it may be
+  another narrator than the one shown. Every hadith
   of al-Bukhari and Muslim went through a check of this; the other collections
   always show the whole text.
 - **On the desktop too.** A widget shows the whole text when it fits. A

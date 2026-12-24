@@ -26,6 +26,7 @@ pub mod grade;
 pub mod refs;
 pub mod rotation;
 pub mod search;
+mod speaker;
 pub mod state;
 pub mod store;
 
