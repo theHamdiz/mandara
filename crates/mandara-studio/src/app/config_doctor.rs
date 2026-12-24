@@ -138,24 +138,28 @@ fn show_diagnostic(target: Target, diagnostic: &Diagnostic) -> bool {
 
 /// A compositor without a checker of its own (KWin, Aqueous, labwc, COSMIC,
 /// DriftWM, Pinnacle): the availability note shown instead of "All good".
-fn availability_note(report: &Report) -> Option<&'static str> {
+/// Jay's check puts what matters first: that the config keeps Mandara out,
+/// say, or why it wasn't checked.
+fn availability_note(report: &Report) -> Option<SharedString> {
     if report.status != CheckerStatus::Ran || report.problems() != 0 {
         return None;
     }
-    match report.target {
-        Target::KWin => Some(t(
+    let first = report.diagnostics.iter().find(|d| d.severity == Severity::Info);
+    let note = match report.target {
+        Target::KWin => t(
             "KWin has no standalone configuration checker. Its settings are managed in Plasma System Settings.",
-        )),
-        Target::Aqueous => Some(t(
+        ),
+        Target::Aqueous => t(
             "Aqueous has no standalone configuration checker. It validates its own files in ~/.config/aqueous when it reloads them, and Mandara writes nothing there.",
-        )),
-        Target::Labwc => Some(t(mandara_config::doctor::LABWC_NOTE)),
-        Target::Cosmic => Some(t(mandara_config::doctor::COSMIC_NOTE)),
-        Target::Drift => Some(t(mandara_config::doctor::DRIFT_NOTE)),
-        Target::Jay => Some(t(mandara_config::doctor::JAY_NOTE)),
-        Target::Pinnacle => Some(t(mandara_config::doctor::PINNACLE_NOTE)),
-        _ => None,
-    }
+        ),
+        Target::Labwc => t(mandara_config::doctor::LABWC_NOTE),
+        Target::Cosmic => t(mandara_config::doctor::COSMIC_NOTE),
+        Target::Drift => t(mandara_config::doctor::DRIFT_NOTE),
+        Target::Jay => return Some(first.map_or(t(mandara_config::doctor::JAY_NOTE).into(), |d| d.message.clone().into())),
+        Target::Pinnacle => t(mandara_config::doctor::PINNACLE_NOTE),
+        _ => return None,
+    };
+    Some(note.into())
 }
 
 impl StudioView {
@@ -674,14 +678,15 @@ impl StudioView {
                         .child(text),
                 )
         });
-        let says = div()
+        // Some findings are explained in the compositor's own words already.
+        let says = (doctor::explain(d, target, None) != d.message).then(|| div()
             .text_size(px(TEXT_11_5_PX))
             .line_height(px(LEADING_16_PX))
             .text_color(p.on_surface_variant.hsla())
             .child(tf(
                 "{compositor} says: {message}",
                 &[("compositor", &target.name()), ("message", &d.message)],
-            ));
+            )));
         let related = (!d.related.is_empty()).then(|| {
             let places = d
                 .related
@@ -760,7 +765,7 @@ impl StudioView {
             .child(top)
             .child(explanation)
             .when_some(snippet, |el, s| el.child(s))
-            .child(says)
+            .children(says)
             .when_some(related, |el, r| el.child(r))
             .child(actions)
             .into_any_element()
@@ -838,6 +843,34 @@ mod tests {
             .push(Diagnostic::new(Severity::Warning, "fixture warning"));
         assert_eq!(other.problems(), 1);
         assert!(diagnostic_details(&other));
+    }
+
+    #[test]
+    fn jay_says_first_what_its_config_keeps_from_mandara() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.toml");
+        let note = |config: &str| {
+            std::fs::write(&root, config).unwrap();
+            // Jay writes this once it has taken the config.
+            let output = doctor::Output { stdout: String::new(), stderr: "jay::config::handler] Quitting".into(), success: true };
+            let report = Report {
+                target: Target::Jay,
+                checker: "jay".into(),
+                version: Some("1.15.1".into()),
+                status: CheckerStatus::Ran,
+                verified_parser: true,
+                diagnostics: doctor::checker(Target::Jay).parse(&output, &doctor::ParseContext::new(Target::Jay, &root)),
+                root: root.clone(),
+                files: Vec::new(),
+                checked_at: 0,
+                duration_ms: 0,
+                raw: String::new(),
+            };
+            assert_eq!(report.problems(), 0);
+            availability_note(&report).unwrap().to_string()
+        };
+        assert_eq!(note("[shortcuts]\n"), t(mandara_config::jay::NO_ACCESS));
+        assert_eq!(note(&mandara_config::jay::client_rule()), t(mandara_config::doctor::JAY_NOTE));
     }
 
     #[test]

@@ -656,10 +656,10 @@ fn print_report(report: &Report) {
             if let Some(text) = &d.text {
                 println!("          {text}");
             }
-            println!(
-                "          {}",
-                doctor::explain(d, report.target, report.version.as_deref())
-            );
+            let explained = doctor::explain(d, report.target, report.version.as_deref());
+            if explained != d.message {
+                println!("          {explained}");
+            }
             let fixes: Vec<String> = doctor::fixes_for(report.target, d)
                 .iter()
                 .map(|f| format!("mandara setup --fix {}={}", d.id, f.id()))

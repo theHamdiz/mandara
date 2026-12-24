@@ -328,7 +328,9 @@ fn diagnostic(entry: &Entry, root: &Path) -> Option<Diagnostic> {
         found = found.kind(DiagKind::UnknownOption).key(key);
     } else if whole.is_some() {
         found = found.kind(DiagKind::SyntaxError);
-    } else {
+    } else if !message.starts_with("Could not parse keysym ") {
+        // A shortcut whose keys Jay can't read is not a setting with a
+        // wrong value: Jay's own words say it best.
         found = found.kind(DiagKind::InvalidValue);
     }
     Some(found)
@@ -363,7 +365,7 @@ mod tests {
         assert_eq!(
             seen,
             [
-                (Some(9), DiagKind::InvalidValue, None),
+                (Some(9), DiagKind::Other, None),
                 (Some(10), DiagKind::InvalidValue, None),
                 (Some(11), DiagKind::InvalidValue, None),
                 (Some(5), DiagKind::InvalidValue, None),

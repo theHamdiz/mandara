@@ -26,7 +26,7 @@ About → What's new shows it too.
 
 - The shortcuts sheet keeps a short group's heading together with its
   shortcuts, and names the Super, Ctrl, Alt and Shift keys when one of them is
-  a shortcut by itself.
+  a shortcut by itself. A single shortcut is counted as one.
 - Buttons that open something say so in Arabic, Spanish, French, Hindi,
   Japanese and Chinese, where they showed the word for a network without a
   password.
@@ -38,6 +38,9 @@ About → What's new shows it too.
   run Mandara under its name.
 - Asking for the open windows or displays from the terminal no longer holds up
   the shell when the compositor is slow to answer.
+- The Config doctor no longer says the same thing twice about a problem.
+- On Jay, the Config doctor in Studio says when Jay keeps Mandara from seeing
+  workspaces and windows, and how to allow it.
 - The Config doctor stops at once when a compositor's checker ends, and ends
   everything a stuck checker started.
 - The ring around a search box that has the focus goes round the whole box,
@@ -65,7 +68,8 @@ About → What's new shows it too.
   compositor's config lists no shortcuts.
 - Studio and the shortcuts sheet write COSMIC and labwc as those projects do.
 - Studio → Displays no longer says that every display is off when the
-  compositor reports none to arrange, as in a nested session.
+  compositor reports none to arrange, as in a nested session, and leaves out
+  the resolution of a display that has no choice of it.
 - The bar's processor and memory figures no longer touch their rings at 100%.
 - In Studio, the reason a setting is locked wraps beside its switch instead
   of pushing the switch over the edge of the card.
