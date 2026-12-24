@@ -450,7 +450,10 @@ and verifies models, and provides a dry-run test bench. See
   monitor you're testing stays unplugged and always leaves a connected
   display on. If the old arrangement can't be restored right away, **Revert**
   (or `mandara msg display revert`) stays until it is, also after Studio
-  closes or Mandara restarts. Saved profiles switch automatically when the
+  closes or Mandara restarts; **Dismiss** (`mandara msg display dismiss`)
+  settles for what is on the screens. Closing Studio, quitting or restarting
+  Mandara undoes a change nobody kept, and a monitor unplugged during its own
+  test gets its old settings when it is back. Saved profiles switch automatically when the
   same monitors are plugged in (matched by EDID make / model / serial), after a countdown if
   one is running, and *Keep after restart* writes monitor lines to
   the compositor drop-in. **Shell on each display** chooses where the bar,

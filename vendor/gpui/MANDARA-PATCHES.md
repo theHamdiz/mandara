@@ -550,7 +550,18 @@ which is how Mandara lays out right-to-left languages, taffy keeps `End` at
 the right edge, where the row starts: a switch that is on kept its knob on the
 "off" side in Arabic, and dialog buttons stayed at the reading start.
 
-## 20. Shortened text keeps its lowest dots (`style.rs`, `elements/div.rs`)
+## 20. Clamped text that fits (`elements/text.rs`, `text_system.rs`, `text_system/line_layout.rs`)
+
+Text with `line_clamp` and `text_ellipsis` decided what to cut from the summed
+advances of single characters. Letters that join (Hindi, Bengali) or are
+kerned take less room once shaped, so text that fits its lines got a `…` and
+lost its last words. `WindowTextSystem::fits_wrapped` asks the shaped, cached
+lines first, and only text that doesn't fit is cut. A layout measured again
+with the very widths it was laid out for is reused, truncated or not: upstream
+shaped every truncated text again on each measure pass.
+`a_clamped_text_that_fits_once_shaped_is_shown_whole` covers both sides.
+
+## 21. Shortened text keeps its lowest dots (`style.rs`, `elements/div.rs`)
 
 `truncate` and `line_clamp` hide what overflows, so an element's mask cut
 letters at the top and bottom of its line box. Latin letters fit in it; in

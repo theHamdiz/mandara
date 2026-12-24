@@ -111,6 +111,17 @@ pub(super) fn revert(cx: &mut App) -> Task<Result<bool, String>> {
     })
 }
 
+/// The displays stay as they are, though a change couldn't be undone.
+pub(super) fn dismiss(cx: &mut App) -> Task<Result<(), String>> {
+    let remote = request(vec!["display".into(), "dismiss".into()], cx);
+    cx.spawn(async move |_| {
+        if remote.await?.is_none() {
+            outputs::jobs::run(|| Ok(outputs::dismiss())).await?;
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

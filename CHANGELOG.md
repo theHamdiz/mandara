@@ -37,7 +37,15 @@ About → What's new shows it too.
   “Reverting…” until the old arrangement is really back, and offers Revert if
   it couldn't be restored. Closing Studio or restarting Mandara during the
   countdown undoes the change too, and `mandara msg display revert` still
-  works afterwards.
+  works afterwards. That now also holds when Studio or Mandara ends while the
+  screens are still changing, when your compositor takes long to answer, and
+  when you quit Mandara. If the old arrangement couldn't be restored and you
+  like what you see, choose Dismiss (or `mandara msg display dismiss`).
+- **An unplugged monitor doesn't come back in a mode you never kept.** Some
+  compositors remember what you tested on it. Mandara gives such a monitor
+  its old settings when you plug it in again.
+- **The desktop weather widget follows your wind unit.** It shows m/s or
+  knots when you chose them, and rounds as the weather panel does.
 - **A monitor that goes dark for a moment keeps its test.** Some do when
   their mode changes, so the countdown waits two seconds for them.
 - **Applying a profile during a test keeps nothing you didn't confirm.**
@@ -66,7 +74,8 @@ About → What's new shows it too.
   pop-up was black on dark.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
-  cut them in the middle of a letter.
+  cut them in the middle of a letter. Texts that fit, above all in Hindi
+  and Bengali, no longer lose their last words to it.
 - **Filter chips stay on the right in Arabic.** When a search left fewer
   chips than fit the row, they could sit at the left until something else
   moved. They go to their place right away.

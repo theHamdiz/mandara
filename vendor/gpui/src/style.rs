@@ -707,7 +707,7 @@ impl Style {
         }
     }
 
-    /// Mandara patch 20: [`Self::overflow_mask`] with room for letters that
+    /// Mandara patch 21: [`Self::overflow_mask`] with room for letters that
     /// leave their line. Text that is shortened ("…") ends by itself at the
     /// element's sides; above and below, the mask cut what reaches out of
     /// the line's box, such as the dots under a final Arabic yeh, which then
@@ -1386,7 +1386,7 @@ fn with_letter_room(mask: ContentMask<Pixels>, bounds: Bounds<Pixels>, font_size
 mod tests {
     use crate::{blue, green, px, red, yellow};
 
-    /// Mandara patch 20.
+    /// Mandara patch 21.
     #[test]
     fn shortened_text_keeps_letters_that_leave_their_line() {
         let bounds = Bounds::from_corners(point(px(10.), px(20.)), point(px(110.), px(40.)));

@@ -257,6 +257,15 @@ impl DisplaysStudio {
             Err(error) => self.message = Some((error, true)),
         }
     }
+    /// Someone settled for what is on the screens.
+    fn dismissed(&mut self, result: Result<(), String>) {
+        self.finish_change();
+        self.heads_at = None;
+        match result {
+            Ok(()) => (self.testing, self.message) = (None, None),
+            Err(error) => self.message = Some((error, true)),
+        }
+    }
     /// Someone undid it, or tried to; `was` before that.
     fn reverted(&mut self, result: Result<bool, String>, was: Option<Testing>) {
         self.finish_change();
@@ -656,6 +665,26 @@ fn test_banner(testing: Testing, p: &MandaraPalette, cx: &mut Context<StudioView
                         let r = task.await;
                         let _ = this.update(cx, |_, cx| {
                             st(cx).reverted(r, was);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                    cx.notify();
+                },
+            )),
+        ))
+        .children((testing == Testing::Failed).then(||
+            button("display-dismiss", "check", t("Dismiss"), false, p).on_click(cx.listener(
+                |_, _: &ClickEvent, _, cx| {
+                    if st(cx).busy {
+                        return;
+                    }
+                    st(cx).begin_change();
+                    let task = super::display_control::dismiss(cx);
+                    cx.spawn(async move |this, cx| {
+                        let result = task.await;
+                        let _ = this.update(cx, |_, cx| {
+                            st(cx).dismissed(result);
                             cx.notify();
                         });
                     })
@@ -2534,6 +2563,12 @@ mod persistence_tests {
         assert_eq!((state.testing, state.message.take()), (Some(Testing::Failed), Some(("no".into(), true))));
         state.reverted(Ok(true), Some(Testing::Failed));
         assert_eq!((state.testing, state.message.take()), (None, Some((t("Reverted").into(), false))));
+        // Or what is on the screens will do.
+        state.testing = Some(Testing::Failed);
+        state.dismissed(Err("no".into()));
+        assert_eq!((state.testing, state.message.clone()), (Some(Testing::Failed), Some(("no".into(), true))));
+        state.dismissed(Ok(()));
+        assert_eq!((state.testing, state.message.take()), (None, None));
 
         // Kept a moment too late.
         state.applied(Vec::new(), 1);

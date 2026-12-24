@@ -6,7 +6,11 @@
 //! once a monitor it shows something on stays away, and gives up when
 //! undoing it keeps failing. A connected display is left on, and what was
 //! there before stays at hand ([`Slot::Owed`]) until it, or an arrangement
-//! someone asks for, has reached the screens. [`Trials::follow`] looks
+//! someone asks for, has reached the screens. Monitors that aren't
+//! connected then keep theirs until they are ([`Away`]).
+//!
+//! The way back is on disk before a change is sent to the screens, so it
+//! outlives this process at any moment. [`Trials::follow`] looks
 //! again at monitors that came or went meanwhile: it is woken by the end
 //! of the trial, nothing polls.
 
@@ -15,11 +19,11 @@ use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant};
 
 use async_channel::{Receiver, Sender};
-use futures::future::{Either, pending, select};
+use futures::future::{BoxFuture, Either, FutureExt as _, pending, select};
 use mandara_config::outputs::DisplayProfile;
 use parking_lot::Mutex;
 
-use super::way_back::WayBack;
+use super::way_back::{Absent, Taken, WayBack};
 use super::*;
 
 /// The displays a trial runs on, and what it waits and works with.
@@ -28,15 +32,19 @@ pub(super) trait Screens: Send + Sync + 'static {
     type Watch: Send;
     fn heads(&self) -> Result<Vec<Head>, String>;
     /// Applies `configs` on top of the current state and returns the state
-    /// before the change.
-    fn apply(&self, configs: &[OutputConfig]) -> Result<Vec<Head>, String>;
+    /// before the change. `first` hears of that state before anything is
+    /// sent, and may still refuse.
+    fn apply(&self, configs: &[OutputConfig], first: &mut dyn FnMut(&[Head]) -> Result<(), String>) -> Result<Vec<Head>, Unapplied>;
+    fn arrange(&self, configs: &[OutputConfig]) -> Result<Vec<Head>, Unapplied> {
+        self.apply(configs, &mut |_| Ok(()))
+    }
     /// Reports the monitors, now and each time one comes or goes.
     fn watch(&self, on_change: Box<dyn FnMut(Vec<Head>) + Send>) -> Result<Self::Watch, String>;
     /// Whether this is a laptop with its lid closed.
     fn lid_closed(&self) -> bool;
     /// Keeps the way back for the next process, should this one end; `None`
     /// once it is no longer needed.
-    fn note(&self, way_back: Option<&WayBack>);
+    fn note(&self, way_back: Option<&WayBack>) -> Result<(), Taken>;
     /// The way back a process that ended has left. It is this one's now.
     fn left_behind(&self) -> Option<WayBack>;
 
@@ -56,6 +64,27 @@ pub(super) trait Screens: Send + Sync + 'static {
     /// [`Self::unblock`], in turn with the other display operations.
     fn queue<T: Send + 'static>(&self, work: impl FnOnce() -> Result<T, String> + Send + 'static) -> impl Future<Output = Result<T, String>> + Send {
         jobs::run(work)
+    }
+}
+
+/// Why an arrangement isn't known to be on the screens.
+#[derive(Debug)]
+pub(super) struct Unapplied {
+    pub error: String,
+    /// It was sent, but nobody said what became of it: a compositor that is
+    /// busy changing the mode may still get there.
+    pub in_doubt: bool,
+}
+
+impl From<String> for Unapplied {
+    fn from(error: String) -> Self {
+        Self { error, in_doubt: false }
+    }
+}
+
+impl From<Unapplied> for String {
+    fn from(unapplied: Unapplied) -> Self {
+        unapplied.error
     }
 }
 
@@ -127,13 +156,36 @@ enum Slot {
 }
 
 impl Slot {
-    fn way_back(&self) -> Option<WayBack> {
+    fn before(&self) -> Option<&[OutputConfig]> {
         match self {
             Slot::Settled | Slot::Undone => None,
-            Slot::Trial(Trial { before, .. }) => Some(WayBack { before: before.clone(), failed: false }),
-            Slot::Owed(Owed { before, trying, .. }) => Some(WayBack { before: before.clone(), failed: trying.is_none() }),
+            Slot::Trial(Trial { before, .. }) | Slot::Owed(Owed { before, .. }) => Some(before),
         }
     }
+
+    /// Whether restoring it was given up.
+    fn failed(&self) -> bool {
+        matches!(self, Slot::Owed(Owed { trying: None, .. }))
+    }
+}
+
+/// How monitors were that went away before a change to them was undone: a
+/// compositor may remember that change, and bring it back with them.
+#[derive(Default)]
+struct Away {
+    before: Vec<Absent>,
+    /// Held while someone waits for them; dropping it wakes that.
+    waiting: Option<Sender<()>>,
+}
+
+/// Whether one that went away is among `heads`: on its own connector, or
+/// found on another for the first time. Another monitor there isn't it.
+fn is_back(absent: &Absent, heads: &[Head]) -> bool {
+    let config = &absent.config;
+    heads.iter().any(|head| {
+        (&head.make, &head.model) == (&config.make, &config.model)
+            && (head.name == config.name || !absent.elsewhere && wanted(head, heads, std::slice::from_ref(config)).is_some())
+    })
 }
 
 /// The monitors connected, twins counted, whichever connector they are on.
@@ -280,6 +332,9 @@ pub(super) struct Trials<S> {
     operation: Mutex<()>,
     /// Only ever held for a moment: the interface asks for the countdown.
     slot: Mutex<Slot>,
+    away: Mutex<Away>,
+    /// The process is about to end: no test begins any more.
+    closing: AtomicBool,
     generation: AtomicU64,
     /// Counts explicit changes, as they are asked for.
     revision: AtomicU64,
@@ -296,6 +351,8 @@ impl<S: Screens> Trials<S> {
             screens,
             operation: Mutex::default(),
             slot: Mutex::default(),
+            away: Mutex::default(),
+            closing: AtomicBool::new(false),
             generation: AtomicU64::new(0),
             revision: AtomicU64::new(0),
             ended: AtomicU64::new(0),
@@ -341,26 +398,80 @@ impl<S: Screens> Trials<S> {
 
     /// Fills the slot, and what is on disk with it.
     fn put(&self, slot: Slot) {
-        self.screens.note(slot.way_back().as_ref());
         *self.slot.lock() = slot;
+        self.note();
     }
 
-    /// Takes over what a process that ended has left to undo. Under
-    /// `operation`.
-    fn take_over(&self) -> Option<WayBack> {
+    /// Notes what this process would leave behind. Another that is still at
+    /// a change of its own keeps its note.
+    fn note(&self) {
+        let _ = self.screens.note(self.left(&self.slot.lock()).as_ref());
+    }
+
+    fn left(&self, slot: &Slot) -> Option<WayBack> {
+        let away = self.away.lock().before.clone();
+        let before = slot.before().unwrap_or_default().to_vec();
+        (slot.before().is_some() || !away.is_empty()).then(|| WayBack { before, failed: slot.failed(), away })
+    }
+
+    /// Takes over what a process that ended has left to undo, and begins to.
+    /// One that couldn't undo it leaves that to whoever asks. Under
+    /// `operation`, which the undoing waits for.
+    fn take_over(&'static self) {
         if self.can_revert() {
-            return None;
+            return;
         }
-        let way_back = self.screens.left_behind()?;
-        let generation = self.next_generation();
-        self.put(Slot::Owed(Owed { before: way_back.before.clone(), generation, trying: None }));
-        Some(way_back)
+        let Some(WayBack { before, failed, away }) = self.screens.left_behind() else { return };
+        self.away.lock().before = away;
+        if before.is_empty() {
+            self.note();
+        } else if failed {
+            self.put(Slot::Owed(Owed { before, generation: self.next_generation(), trying: None }));
+        } else {
+            tracing::info!("displays: undoing a change whose countdown ended with its process");
+            self.undo_from_now(before);
+        }
+        self.wait_for_those_away();
+    }
+
+    /// Ends a change that was tested with `slot`, now that an arrangement
+    /// for `heads` is on the screens. Monitors that aren't there keep theirs
+    /// until they are.
+    fn end(&'static self, slot: Slot, heads: &[Head]) {
+        let ended = std::mem::replace(&mut *self.slot.lock(), slot);
+        self.sort_away(ended.before().unwrap_or_default(), heads);
+        self.note();
+    }
+
+    /// How those among `heads` were that went away and that nobody has got
+    /// to since they are back.
+    fn those_back(&self, heads: &[Head]) -> Vec<OutputConfig> {
+        self.away.lock().before.iter().filter(|absent| is_back(absent, heads)).map(|absent| absent.config.clone()).collect()
+    }
+
+    /// Those of `before` that aren't among `heads` are away now, and `heads`
+    /// no longer are. One on another connector is, for its own.
+    fn sort_away(&'static self, before: &[OutputConfig], heads: &[Head]) {
+        let same = |a: &OutputConfig, b: &OutputConfig| (&a.name, &a.make, &a.model, &a.serial) == (&b.name, &b.make, &b.model, &b.serial);
+        {
+            let mut away = self.away.lock();
+            for config in before {
+                if !away.before.iter().any(|known| same(&known.config, config)) {
+                    away.before.push(Absent { config: config.clone(), elsewhere: false });
+                }
+            }
+            for absent in &mut away.before {
+                absent.elsewhere |= is_back(absent, heads);
+            }
+            away.before.retain(|absent| !is_back(absent, heads));
+        }
+        self.wait_for_those_away();
     }
 
     /// [`Self::resume`], unless the screens are changing right now.
     pub fn look_up(&'static self) {
         if let Some(_operation) = self.operation.try_lock() {
-            self.go_on();
+            self.take_over();
         }
     }
 
@@ -368,14 +479,7 @@ impl<S: Screens> Trials<S> {
     /// couldn't be undone waits for someone to ask.
     pub fn resume(&'static self) {
         let _operation = self.operation.lock();
-        self.go_on();
-    }
-
-    fn go_on(&'static self) {
-        if let Some(WayBack { before, failed: false }) = self.take_over() {
-            tracing::info!("displays: undoing a change whose countdown ended with its process");
-            self.undo_from_now(before);
-        }
+        self.take_over();
     }
 
     /// Starts undoing a change right away, as a countdown that is up.
@@ -386,20 +490,34 @@ impl<S: Screens> Trials<S> {
         self.screens.spawn(self.countdown(generation, self.screens.now(), cancelled));
     }
 
-    /// Undoes what is still on trial, and returns once it is or can't be.
-    pub async fn finish(&'static self) {
-        let ends = self.ends();
-        let begin = move || {
-            let _operation = self.operation.lock();
-            if matches!(self.state(), TestState::Counting | TestState::Reverting)
-                && let Some(before) = self.before()
-            {
-                self.asked();
-                self.undo_from_now(before);
+    /// Undoes what is still on trial, or is about to be, and returns once it
+    /// is undone or can't be. What was asked for but hasn't begun won't.
+    pub fn finish(&'static self) -> BoxFuture<'static, ()> {
+        // Boxed here: only for screens of any kind can the compiler tell
+        // that this may move between threads.
+        async move {
+            self.closing.store(true, Ordering::SeqCst);
+            let ends = self.ends();
+            let begin = move || {
+                // An arrangement on its way to the screens gets there first.
+                let _operation = self.operation.lock();
+                let before = self.slot.lock().before().map(<[_]>::to_vec);
+                if let Some(before) = before
+                    && matches!(self.state(), TestState::Counting | TestState::Reverting)
+                {
+                    self.asked();
+                    self.undo_from_now(before);
+                }
+                Ok::<_, String>(())
+            };
+            // Behind whatever waits for its turn, unless that is too much.
+            if self.screens.queue(begin).await.is_err() {
+                self.screens.unblock(begin).await.ok();
             }
-        };
-        self.screens.unblock(begin).await;
-        while self.state() == TestState::Reverting && ends.recv().await.is_ok() {}
+            while self.state() == TestState::Reverting && ends.recv().await.is_ok() {}
+            self.closing.store(false, Ordering::SeqCst);
+        }
+        .boxed()
     }
 
     fn next_generation(&self) -> u64 {
@@ -408,12 +526,9 @@ impl<S: Screens> Trials<S> {
 
     /// What was there before the last tested change, until that is kept,
     /// undone or replaced. Under `operation`.
-    fn before(&self) -> Option<Vec<OutputConfig>> {
+    fn before(&'static self) -> Option<Vec<OutputConfig>> {
         self.take_over();
-        match &*self.slot.lock() {
-            Slot::Trial(Trial { before, .. }) | Slot::Owed(Owed { before, .. }) => Some(before.clone()),
-            Slot::Settled | Slot::Undone => None,
-        }
+        self.slot.lock().before().map(<[_]>::to_vec)
     }
 
     pub fn can_revert(&self) -> bool {
@@ -459,16 +574,33 @@ impl<S: Screens> Trials<S> {
     }
 
     fn arrange_and_snapshot(&self, configs: &[OutputConfig]) -> Result<Vec<Head>, String> {
-        let before = self.screens.apply(configs)?;
-        accepted_snapshot(&before, || self.screens.heads(), |outputs| self.screens.apply(outputs).map(|_| ()))
+        let mut before = Vec::new();
+        let applied = self.screens.apply(configs, &mut |heads| {
+            before = heads.to_vec();
+            Ok(())
+        });
+        let accepted = match applied {
+            Ok(_) => self.screens.heads(),
+            // It may still get there, and nobody would know.
+            Err(Unapplied { error, in_doubt: true }) => Err(error),
+            Err(refused) => return Err(refused.error),
+        };
+        accepted_snapshot(&before, || accepted, |outputs| Ok(self.screens.arrange(outputs).map(|_| ())?))
     }
 
     /// `configs`, taking the place of a change that wasn't kept: whatever
     /// they don't mention goes back to how it was before that, so nothing
     /// untested stays.
-    fn in_its_place<'a>(&self, configs: &'a [OutputConfig]) -> Result<Cow<'a, [OutputConfig]>, String> {
-        let Some(before) = self.before() else { return Ok(Cow::Borrowed(configs)) };
+    fn in_its_place<'a>(&'static self, configs: &'a [OutputConfig]) -> Result<Cow<'a, [OutputConfig]>, String> {
+        let mut before = self.before().unwrap_or_default();
+        if before.is_empty() && self.away.lock().before.is_empty() {
+            return Ok(Cow::Borrowed(configs));
+        }
         let heads = self.screens.heads()?;
+        before.extend(self.those_back(&heads));
+        if before.is_empty() {
+            return Ok(Cow::Borrowed(configs));
+        }
         let all = on_top_of(&heads, &before, configs);
         // Only an arrangement that is all off by itself is refused as such.
         let lit = heads.iter().any(|h| stays_on(h, &heads, configs));
@@ -477,17 +609,17 @@ impl<S: Screens> Trials<S> {
 
     /// An arrangement reached the screens in place of the last tested
     /// change: there is nothing left to undo.
-    fn settled(&self) {
-        self.put(Slot::Settled);
+    fn settled(&'static self, heads: &[Head]) {
+        self.end(Slot::Settled, heads);
     }
 
     /// Applies an arrangement someone asked for. It replaces a change on
     /// trial, whose countdown must not undo it later.
-    pub fn apply_and_snapshot(&self, configs: &[OutputConfig]) -> Result<Applied, String> {
+    pub fn apply_and_snapshot(&'static self, configs: &[OutputConfig]) -> Result<Applied, String> {
         let revision = self.asked();
         let _operation = self.operation.lock();
         let heads = self.in_its_place(configs).and_then(|configs| self.arrange_and_snapshot(&configs)).inspect_err(|_| self.refused())?;
-        self.settled();
+        self.settled(&heads);
         self.over(Some(monitors(&heads)));
         Ok(Applied { revision, heads })
     }
@@ -495,7 +627,7 @@ impl<S: Screens> Trials<S> {
     /// Applies an automatic arrangement unless its owner stopped or someone
     /// began a change of their own since `expected`, or ended one after the
     /// first `since`.
-    pub fn apply_if_active(&self, configs: &[OutputConfig], (expected, since): (Revision, u64), stop: &AtomicBool) -> Result<Automatic, String> {
+    pub fn apply_if_active(&'static self, configs: &[OutputConfig], (expected, since): (Revision, u64), stop: &AtomicBool) -> Result<Automatic, String> {
         let _operation = self.operation.lock();
         if stop.load(Ordering::Acquire) {
             return Ok(Automatic::Stopped);
@@ -505,11 +637,11 @@ impl<S: Screens> Trials<S> {
         }
         let revision = self.asked();
         let heads = self.arrange_and_snapshot(&self.in_its_place(configs)?)?;
-        self.settled();
+        self.settled(&heads);
         Ok(Automatic::Applied(Applied { revision, heads }))
     }
 
-    pub fn restore(&self, saved: &[OutputConfig], profiles: Option<&mandara_config::outputs::DisplaysConfig>, expected: Revision) -> Result<(), String> {
+    pub fn restore(&'static self, saved: &[OutputConfig], profiles: Option<&mandara_config::outputs::DisplaysConfig>, expected: Revision) -> Result<(), String> {
         let _operation = self.operation.lock();
         if self.revision() != expected || self.testing() {
             return Ok(());
@@ -518,13 +650,13 @@ impl<S: Screens> Trials<S> {
         let profile = profiles.and_then(|profiles| profiles.matching_profile(&identities(&heads)));
         let saved = profile.map_or(saved, |profile| profile.outputs.as_slice());
         if self.revision() == expected && !saved.is_empty() {
-            self.screens.apply(&self.in_its_place(saved)?)?;
-            self.settled();
+            self.screens.arrange(&self.in_its_place(saved)?)?;
+            self.settled(&heads);
         }
         Ok(())
     }
 
-    pub fn reload_preserving<T>(&self, saved: &[OutputConfig], preserve_current: bool, expected: Revision, reload: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    pub fn reload_preserving<T>(&'static self, saved: &[OutputConfig], preserve_current: bool, expected: Revision, reload: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let _operation = self.operation.lock();
         let live = self.screens.heads().ok();
         let preserved = live.as_ref().filter(|_| preserve_current || self.revision() != expected || self.testing()).map(|heads| heads.iter().map(Head::to_config).collect::<Vec<_>>());
@@ -532,13 +664,14 @@ impl<S: Screens> Trials<S> {
         match preserved {
             // The same arrangement as before: whatever is still to undo is.
             Some(current) if !current.is_empty() => {
-                self.screens.apply(&current)?;
+                self.screens.arrange(&current)?;
             }
-            None if live.is_some() && !saved.is_empty() => {
-                self.screens.apply(&self.in_its_place(saved)?)?;
-                self.settled();
+            _ => {
+                if let Some(heads) = live.filter(|_| !saved.is_empty()) {
+                    self.screens.arrange(&self.in_its_place(saved)?)?;
+                    self.settled(&heads);
+                }
             }
-            _ => {}
         }
         Ok(result)
     }
@@ -561,21 +694,67 @@ impl<S: Screens> Trials<S> {
     /// Applies `configs` and starts the countdown. The state from before
     /// the first of several chained trials is the one restored, with the
     /// monitors that came since as they were found.
+    ///
+    /// The way back is there before anything is sent: this process may end
+    /// while the screens change.
     fn begin(&'static self, configs: &[OutputConfig], wait: Duration) -> Result<(), String> {
-        let heads = self.screens.apply(configs).inspect_err(|_| self.refused())?;
+        if self.closing.load(Ordering::SeqCst) {
+            return Err(mandara_i18n::t("The displays changed meanwhile; try again").into());
+        }
+        self.take_over();
         let generation = self.next_generation();
         let (wake, cancelled) = async_channel::bounded(1);
+        let mut wake = Some(wake);
+        let mut earlier = None;
+        let applied = self.screens.apply(configs, &mut |heads| {
+            let trial = Slot::Trial(Trial {
+                before: self.before_with(heads),
+                deadline: self.screens.now() + wait,
+                generation,
+                monitors: monitors(heads),
+                needs: heads.iter().filter(|h| stays_on(h, heads, configs)).map(link).collect(),
+                wake: wake.take().ok_or("asked twice")?,
+            });
+            self.screens.note(self.left(&trial).as_ref()).map_err(|Taken| mandara_i18n::t("Another display change is still being tested; keep or revert it first"))?;
+            earlier = Some((std::mem::replace(&mut *self.slot.lock(), trial), heads.to_vec()));
+            Ok(())
+        });
+        let earlier = match (applied, earlier) {
+            // In doubt, it counts as applied: the countdown undoes it.
+            (Ok(_) | Err(Unapplied { in_doubt: true, .. }), Some(earlier)) => earlier,
+            (applied, earlier) => {
+                if let Some((slot, _)) = earlier {
+                    self.put(slot);
+                }
+                self.refused();
+                return applied.map(|_| ()).map_err(String::from);
+            }
+        };
         let deadline = self.screens.now() + wait;
-        let mut before = self.before().unwrap_or_default();
-        let new: Vec<OutputConfig> = heads.iter().filter(|h| wanted(h, &heads, &before).is_none()).map(Head::to_config).collect();
-        before.extend(new);
-        let needs = heads.iter().filter(|h| stays_on(h, &heads, configs)).map(link).collect();
-        self.put(Slot::Trial(Trial { before, deadline, generation, monitors: monitors(&heads), needs, wake }));
+        if let Slot::Trial(trial) = &mut *self.slot.lock() {
+            trial.deadline = deadline;
+        }
+        let (slot, heads) = earlier;
+        self.sort_away(slot.before().filter(|_| slot.failed()).unwrap_or_default(), &heads);
+        self.note();
         self.screens.spawn(self.countdown(generation, deadline, cancelled));
         Ok(())
     }
 
-    pub fn confirm_and_snapshot(&self) -> Result<Option<Vec<Head>>, String> {
+    /// What a test that begins with `heads` restores. An arrangement that
+    /// couldn't be restored may be days old: what is on the screens now is
+    /// what someone sees and works with, unless that is nothing.
+    fn before_with(&self, heads: &[Head]) -> Vec<OutputConfig> {
+        let slot = self.slot.lock();
+        let stale = slot.failed() && heads.iter().any(|h| h.enabled);
+        let mut before = slot.before().filter(|_| !stale).unwrap_or_default().to_vec();
+        before.extend(self.those_back(heads));
+        let came: Vec<_> = heads.iter().filter(|h| wanted(h, heads, &before).is_none()).map(Head::to_config).collect();
+        before.extend(came);
+        before
+    }
+
+    pub fn confirm_and_snapshot(&'static self) -> Result<Option<Vec<Head>>, String> {
         let _operation = self.operation.lock();
         if !self.testing() {
             return Ok(None);
@@ -590,13 +769,26 @@ impl<S: Screens> Trials<S> {
             Slot::Trial(trial) => trial.monitors.clone(),
             _ => return Ok(None),
         };
-        self.settled();
+        self.settled(&heads);
         self.over(Some(made_for));
         Ok(Some(heads))
     }
 
+    /// What is on the screens stays, and the arrangement that couldn't be
+    /// restored is forgotten. A change still on trial isn't.
+    pub fn dismiss(&'static self) -> bool {
+        let _operation = self.operation.lock();
+        self.take_over();
+        let failed = self.slot.lock().failed();
+        if failed {
+            self.put(Slot::Settled);
+            self.over(None);
+        }
+        failed
+    }
+
     /// Undoes a change on trial, or one that couldn't be undone by itself.
-    pub fn revert_now(&self) -> Result<bool, String> {
+    pub fn revert_now(&'static self) -> Result<bool, String> {
         let _operation = self.operation.lock();
         let Some(before) = self.before() else { return Ok(false) };
         self.asked();
@@ -608,13 +800,14 @@ impl<S: Screens> Trials<S> {
 
     /// Restores `before` as far as the connected monitors allow, which ends
     /// the trial.
-    fn settle(&self, before: &[OutputConfig]) -> Result<Settled, String> {
+    fn settle(&'static self, before: &[OutputConfig]) -> Result<Settled, String> {
         let heads = self.screens.heads()?;
         if heads.is_empty() {
             return Ok(Settled::NoMonitor);
         }
-        self.screens.apply(&with_a_display_on(&heads, before, || self.screens.lid_closed()))?;
-        self.put(Slot::Undone);
+        let before = [before, &self.those_back(&heads)].concat();
+        self.screens.arrange(&with_a_display_on(&heads, &before, || self.screens.lid_closed()))?;
+        self.end(Slot::Undone, &heads);
         self.over(None);
         Ok(Settled::Restored)
     }
@@ -626,7 +819,7 @@ impl<S: Screens> Trials<S> {
             if heads.is_empty() || heads.iter().any(|h| h.enabled) {
                 return Ok(());
             }
-            self.screens.apply(&with_a_display_on(&heads, &[], || self.screens.lid_closed())).map(|_| ())
+            Ok(self.screens.arrange(&with_a_display_on(&heads, &[], || self.screens.lid_closed())).map(|_| ())?)
         });
         if let Err(error) = lit {
             tracing::warn!("displays: turning a display on failed: {error}");
@@ -636,23 +829,22 @@ impl<S: Screens> Trials<S> {
     /// The trial is over for everyone who waits for it, though its way back
     /// is still owed. `trying`: the countdown goes on restoring it.
     fn owe(&self, trying: bool) {
-        let way_back = {
+        {
             let mut slot = self.slot.lock();
             *slot = match std::mem::take(&mut *slot) {
                 Slot::Trial(Trial { before, generation, wake, .. }) => Slot::Owed(Owed { before, generation, trying: trying.then_some(wake) }),
                 Slot::Owed(Owed { before, generation, trying: wake }) => Slot::Owed(Owed { before, generation, trying: wake.filter(|_| trying) }),
                 other => other,
             };
-            slot.way_back()
-        };
-        self.screens.note(way_back.as_ref());
+        }
+        self.note();
         self.over(None);
     }
 
     /// Undoes the change of the countdown `generation`, for the `attempts`th
     /// time. `cut`: monitors went away, so nothing may wait for it any
     /// longer, whether or not it can be undone right now.
-    fn undo(&self, generation: u64, attempts: usize, watched: bool, cut: bool) -> Next {
+    fn undo(&'static self, generation: u64, attempts: usize, watched: bool, cut: bool) -> Next {
         let _operation = self.operation.lock();
         let Some(before) = self.before_of(generation) else { return Next::Done };
         let error = match self.settle(&before) {
@@ -752,6 +944,55 @@ impl<S: Screens> Trials<S> {
                 }
             }
         }
+    }
+
+    // ── Monitors that went away during a test ───────────────────────────────
+
+    /// Waits for them while there are any.
+    fn wait_for_those_away(&'static self) {
+        let mut away = self.away.lock();
+        if away.before.is_empty() {
+            away.waiting = None;
+        } else if away.waiting.as_ref().is_none_or(Sender::is_closed) {
+            let (wake, cancelled) = async_channel::bounded(1);
+            away.waiting = Some(wake);
+            self.screens.spawn(self.welcome_back(cancelled));
+        }
+    }
+
+    /// Follows the monitors, and gives each that is back the arrangement it
+    /// had before the test.
+    async fn welcome_back(&'static self, cancelled: Receiver<()>) {
+        let Some((_watch, monitors)) = self.monitors() else { return };
+        let mut attempts = 0;
+        let mut due = None;
+        loop {
+            match self.next_event(&cancelled, Some(&monitors), due).await {
+                Event::Cancelled | Event::Unwatched => return,
+                Event::Monitors(_) => attempts = 0,
+                Event::Due => {}
+            }
+            attempts += 1;
+            due = match self.screens.unblock(|| self.restore_those_back()).await {
+                Ok(()) => None,
+                Err(error) => {
+                    tracing::debug!("displays: restoring a monitor that is back: {error}");
+                    revert_retry_delay(attempts).map(|delay| self.screens.now() + delay)
+                }
+            };
+        }
+    }
+
+    fn restore_those_back(&'static self) -> Result<(), String> {
+        let _operation = self.operation.lock();
+        let heads = self.screens.heads()?;
+        let back = self.those_back(&heads);
+        if !back.is_empty() {
+            self.screens.arrange(&with_a_display_on(&heads, &back, || self.screens.lid_closed()))?;
+            self.sort_away(&[], &heads);
+            self.note();
+        }
+        Ok(())
     }
 
     async fn next_event(&self, cancelled: &Receiver<()>, monitors: Option<&Receiver<BTreeSet<Link>>>, wake: Option<Instant>) -> Event {
