@@ -113,6 +113,31 @@ fn board_px(width: f32) -> f32 {
     cell_px(width) * 9.0 + 6.0 * THIN + 2.0 * THICK + 2.0 * BOARD_FRAME
 }
 
+/// The board in whole device px, so that every line of a kind is as wide as
+/// the next one at any width and scale.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Grid {
+    cell: f32,
+    thin: f32,
+    thick: f32,
+    frame: f32,
+}
+
+impl Grid {
+    /// At most `width` wide, its lines in proportion at width scale `u`.
+    fn new(width: f32, u: f32, scale: f32) -> Self {
+        let line = |v: f32| (v * u * scale).round().max(1.0);
+        let (thin, frame) = (line(THIN), line(BOARD_FRAME));
+        let thick = line(THICK).max(thin + 1.0);
+        let cell = ((width * scale - 6.0 * thin - 2.0 * thick - 2.0 * frame) / 9.0 + 1e-3).floor().max(1.0);
+        Self { cell: cell / scale, thin: thin / scale, thick: thick / scale, frame: frame / scale }
+    }
+
+    fn side(&self) -> f32 {
+        self.cell * 9.0 + 6.0 * self.thin + 2.0 * self.thick + 2.0 * self.frame
+    }
+}
+
 pub struct SudokuView {
     model: Entity<Sudoku>,
     focus: FocusHandle,
@@ -424,7 +449,9 @@ impl SudokuView {
                     cx.notify();
                 })),
         );
-        let board_w = s(board_px(REF_W - 2.0 * PAD));
+        let grid = Grid::new(s(REF_W - 2.0 * PAD), u, scale);
+        let board_w = grid.side();
+        let board_h = s(board_px(REF_W - 2.0 * PAD));
         let overlay = if g.won && celebrating.is_none() {
             let best = model.stats[g.difficulty.index()].best_ms;
             let lines = [
@@ -438,7 +465,7 @@ impl SudokuView {
             None
         };
         // The card is opaque: the board under it isn't drawn.
-        let board = overlay.unwrap_or_else(|| self.board(model, g, accent, p, u, celebrating, cx));
+        let board = overlay.unwrap_or_else(|| self.board(model, g, accent, p, (u, grid), celebrating, cx));
         let board = div().relative().w(px(board_w)).h(px(board_w)).child(board);
         div()
             .flex()
@@ -451,9 +478,9 @@ impl SudokuView {
             .into_any_element()
     }
 
-    fn board(&self, model: &Sudoku, g: &Game, accent: Color, p: &MandaraPalette, u: f32, celebrating: Option<Duration>, cx: &Context<Self>) -> AnyElement {
+    fn board(&self, model: &Sudoku, g: &Game, accent: Color, p: &MandaraPalette, (u, grid): (f32, Grid), celebrating: Option<Duration>, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
-        let cell = s(cell_px(REF_W - 2.0 * PAD));
+        let cell = grid.cell;
         let m = marks(model, g);
         let set = model.settings;
         let origin = m.selected.unwrap_or(40);
@@ -512,21 +539,21 @@ impl SudokuView {
         // Three bands of three boxes of three rows of three cells: the
         // board's colour shows between boxes, a fainter one between cells.
         let boxes = |band: usize| {
-            div().ltr_row().gap(px(s(THICK))).children((0..3).map(move |b| {
+            div().ltr_row().gap(px(grid.thick)).children((0..3).map(move |b| {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(s(THIN)))
+                    .gap(px(grid.thin))
                     .rounded(px(s(CELL_RADIUS)))
                     .bg(p.on_surface.with_alpha(LINE_ALPHA).hsla())
-                    .children((0..3).map(move |r| div().ltr_row().gap(px(s(THIN))).children((0..3).map(move |c| cell_el((band * 3 + r) * 9 + b * 3 + c)))))
+                    .children((0..3).map(move |r| div().ltr_row().gap(px(grid.thin)).children((0..3).map(move |c| cell_el((band * 3 + r) * 9 + b * 3 + c)))))
             }))
         };
         div()
             .flex()
             .flex_col()
-            .gap(px(s(THICK)))
-            .p(px(s(BOARD_FRAME)))
+            .gap(px(grid.thick))
+            .p(px(grid.frame))
             .rounded(px(s(BOARD_RADIUS)))
             .bg(p.on_surface.with_alpha(BOX_LINE_ALPHA).hsla())
             .children((0..3).map(boxes))
@@ -716,6 +743,18 @@ mod tests {
         let inner = REF_W - 2.0 * PAD;
         assert!(board_px(inner) <= inner);
         assert!(board_px(inner) > inner - 9.0);
+        // No line goes missing between two pixels, however narrow the card.
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for width in 240..=460 {
+                let u = width as f32 / REF_W;
+                let g = Grid::new(inner * u, u, scale);
+                for v in [g.cell, g.thin, g.thick, g.frame] {
+                    let dev = v * scale;
+                    assert!(dev > 0.99 && (dev - dev.round()).abs() < 1e-3, "{g:?} at {width}, scale {scale}");
+                }
+                assert!(g.thick > g.thin && g.side() <= inner * u + 0.02 && g.side() > inner * u - 10.0 / scale, "{g:?} at {width}, scale {scale}");
+            }
+        }
         let (w, h) = size(1.5);
         assert_eq!(w, REF_W * 1.5);
         assert!(h > w, "taller than wide: the pad and tools sit under the board");
