@@ -485,6 +485,23 @@ mandara msg ocr ~/Pictures/shot.png arabic
 mandara msg color-picker pick        # replies with the picked color; show|select <#hex>, history, clear
 ```
 
+## Fonts
+
+The font library of the Typography plugin ([what it
+contacts](configuration.md#font-library)). Replies are JSON.
+
+```bash
+mandara msg fonts sources refresh            # fetch the lists; search needs them once
+mandara msg fonts search naskh --script Arab # --category sans|serif|display|handwriting|monospace, --variable, --sort name|styles|size, --limit 50
+mandara msg fonts install Amiri, Noto Sans   # as many families as you like, separated by commas
+mandara msg fonts install ~/Downloads/fonts.zip
+mandara msg fonts list                       # what Mandara installed: source, license, size
+mandara msg fonts remove Amiri
+mandara msg fonts sources                    # where fonts are listed, and when each list was fetched
+mandara msg fonts sources add https://example.org/index.json   # not checked by Mandara; sources remove <address>
+mandara msg fonts sync                       # push the fonts in use to GTK, Qt and Fontconfig
+```
+
 ## Wallpaper generator
 
 The `wallpaper-generator` plugin (opt-in: `plugins enable wallpaper-generator`).

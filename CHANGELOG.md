@@ -6,6 +6,18 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **A font library in Studio.** Typography → Font library lists the free Google
+  Fonts and Noto families, each drawn in its own face. Search, filter by
+  kind or script (Arabic included), pick as many as you like and install or
+  remove them together. They work in Mandara's font lists right away,
+  without a restart. It is off until you agree to browse online.
+- **Install your own fonts.** The library also takes `.ttf`, `.otf` and
+  `.ttc` files, and `.zip` archives with them.
+- **Fonts from the terminal.** `mandara msg fonts search`, `list`,
+  `install`, `remove` and `sources` do the same, with JSON replies.
+
 ## 0.63.0 — 2026-12-24
 
 About lists every recent contributor, Update all stays in the shell, video wallpapers follow the GPU, and the bar gains a shortcuts menu, edge menus, per-item capsules, a visualizer and a preset switcher.
