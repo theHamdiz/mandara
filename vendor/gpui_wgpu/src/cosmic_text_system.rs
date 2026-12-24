@@ -1323,8 +1323,6 @@ impl CosmicTextSystemState {
             {
                 widened_spaces.push((glyph.x, min_space - glyph.w));
             }
-        }
-        for glyph in &layout.glyphs {
             let mut font_id = FontId(glyph.metadata);
             let mut loaded_font = self.loaded_font(font_id);
             if loaded_font.font.id() != glyph.font_id {
@@ -1355,21 +1353,14 @@ impl CosmicTextSystemState {
                 continue;
             }
 
-            // Mandara patch 6: everything visually after a widened space
-            // moves by the difference, and the font's own offsets apply:
-            // they put marks on their letters and draw kerned right-to-left
-            // letters (Cairo's «في») where their shorter advance expects them.
-            let shift: f32 = widened_spaces
-                .iter()
-                .filter(|(space_x, _)| *space_x < glyph.x)
-                .map(|(_, extra)| extra)
-                .sum();
-            let x = glyph.x + shift + glyph.x_offset * glyph.font_size;
-            let y = glyph.y - glyph.y_offset * glyph.font_size;
-
             let shaped_glyph = ShapedGlyph {
                 id: GlyphId(glyph.glyph_id as u32),
-                position: point(x.into(), y.into()),
+                position: point(glyph.x.into(), glyph.y.into()),
+                // Mandara patch 26: fonts measure up, the line goes down.
+                offset: point(
+                    (glyph.x_offset * glyph.font_size).into(),
+                    (-glyph.y_offset * glyph.font_size).into(),
+                ),
                 index: glyph.start,
                 is_emoji,
             };
@@ -1391,7 +1382,21 @@ impl CosmicTextSystemState {
             sink.report(missing_glyphs);
         }
 
-        let width = layout.w + widened_spaces.iter().map(|(_, extra)| extra).sum::<f32>();
+        // Mandara patch 6: open up word spaces in fallback (Arabic) text,
+        // shifting everything visually after each widened space.
+        let mut width = layout.w;
+        if !widened_spaces.is_empty() {
+            for glyph in runs.iter_mut().flat_map(|run| run.glyphs.iter_mut()) {
+                let x = f32::from(glyph.position.x);
+                let shift: f32 = widened_spaces
+                    .iter()
+                    .filter(|(space_x, _)| *space_x < x)
+                    .map(|(_, extra)| extra)
+                    .sum();
+                glyph.position.x = (x + shift).into();
+            }
+            width += widened_spaces.iter().map(|(_, extra)| extra).sum::<f32>();
+        }
 
         LineLayout {
             font_size,
@@ -1988,24 +1993,6 @@ mod tests {
     }
 
     // Mandara patch 23.
-    // Mandara patch 6.
-    #[test]
-    fn marks_sit_where_the_font_puts_them() -> Result<()> {
-        let system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
-        system.add_fonts(vec![Cow::Borrowed(NOTO_DEVANAGARI)])?;
-        let mut state = system.0.write();
-        let font = state.load_chain_face("Noto Sans Devanagari").expect("the test font");
-        // The anusvara of "ठं" is attached above its letter: the font moves
-        // it back over the letter and says nothing about its advance.
-        let text = "ठं";
-        let layout = state.layout_line_no_separators(text, gpui::px(100.0), &[FontRun { len: text.len(), font_id: font }]);
-        let glyphs: Vec<_> = layout.runs.iter().flat_map(|run| &run.glyphs).collect();
-        let [letter, mark] = glyphs.as_slice() else { panic!("a letter and its mark: {glyphs:?}") };
-        let pen = f32::from(letter.position.x) + state.advance(font, letter.id)?.width / 10.0;
-        assert!((f32::from(mark.position.x) - pen).abs() > 1.0, "the mark is drawn at the pen ({pen}), not at its anchor");
-        Ok(())
-    }
-
     #[test]
     fn a_primary_font_loads_only_the_faces_it_matches() -> Result<()> {
         let system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");

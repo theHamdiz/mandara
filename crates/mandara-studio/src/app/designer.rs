@@ -252,6 +252,12 @@ const NO_BAR: &[&str] = &[
     mandara_ui::plugins::app_templates::ID,
     mandara_ui::plugins::date_time::ID,
     mandara_ui::plugins::shortcuts::ID,
+    mandara_ui::osd::ID,
+    mandara_ui::plugins::displays::ID,
+    mandara_ui::powerctl::hooks::ID,
+    mandara_ui::plugins::users::ID,
+    mandara_ui::plugins::input_devices::ID,
+    mandara_ui::plugins::default_apps::ID,
 ];
 
 /// Desktop-only families and service plugins have no bar view. A missing

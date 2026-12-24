@@ -394,7 +394,7 @@ pub(super) fn caption(name: String, line: String, on: bool, p: &MandaraPalette) 
         .text_size(px(TEXT_12_PX))
         .line_height(px(LEADING_17_PX))
         .text_color(p.on_surface_variant.hsla())
-        .line_clamp(CAPTION_LINES)
+        .clamp_text(CAPTION_LINES)
         .child(mandara_ui::bidi::paragraph(line));
     [title.into_any_element(), body.into_any_element()]
 }

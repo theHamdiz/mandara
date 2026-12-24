@@ -16,8 +16,7 @@ fn available(result: Result<Value, QueryError>) -> Result<Option<Value>, String>
 
 fn request(arguments: Vec<String>, cx: &mut App) -> Task<Result<Option<Value>, String>> {
     // A standalone test keeps its original owner if the shell starts later.
-    let query = outputs::revert_remaining()
-        .is_none()
+    let query = (!outputs::can_revert())
         .then(|| cx.try_global::<ShellQuery>().cloned())
         .flatten();
     cx.spawn(async move |_| {
@@ -31,6 +30,14 @@ fn request(arguments: Vec<String>, cx: &mut App) -> Task<Result<Option<Value>, S
 pub(super) struct Snapshot {
     pub heads: Vec<outputs::Head>,
     pub remaining: Option<std::time::Duration>,
+    pub state: outputs::TestState,
+}
+
+/// How a test stands by the shell's answer. A shell from before an update
+/// only tells the time left.
+fn state_of(answer: &Value) -> outputs::TestState {
+    let told = serde_json::from_value(answer["revert"].clone()).ok();
+    told.unwrap_or(if answer["revert_pending_secs"].is_null() { outputs::TestState::Idle } else { outputs::TestState::Counting })
 }
 
 pub(super) fn heads(cx: &mut App) -> Task<Result<Snapshot, String>> {
@@ -38,6 +45,7 @@ pub(super) fn heads(cx: &mut App) -> Task<Result<Snapshot, String>> {
     cx.spawn(async move |_| {
         if let Some(value) = remote.await? {
             return Ok(Snapshot {
+                state: state_of(&value),
                 heads: serde_json::from_value(value["heads"].clone())
                     .map_err(|error| error.to_string())?,
                 remaining: value["revert_pending_secs"]
@@ -48,6 +56,7 @@ pub(super) fn heads(cx: &mut App) -> Task<Result<Snapshot, String>> {
         outputs::jobs::run(|| {
             outputs::heads().map(|heads| Snapshot {
                 heads,
+                state: outputs::test_state(),
                 remaining: outputs::revert_remaining(),
             })
         })
@@ -105,6 +114,18 @@ pub(super) fn revert(cx: &mut App) -> Task<Result<bool, String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use outputs::TestState;
+
+    #[test]
+    fn the_shell_tells_how_a_test_stands_and_an_older_one_only_the_time_left() {
+        let states = [TestState::Idle, TestState::Counting, TestState::Reverting, TestState::Reverted, TestState::Failed];
+        for state in states {
+            assert_eq!(state_of(&json!({"revert": state, "revert_pending_secs": null})), state);
+        }
+        assert_eq!(state_of(&json!({"revert_pending_secs": 3})), TestState::Counting);
+        assert_eq!(state_of(&json!({"revert_pending_secs": null})), TestState::Idle);
+    }
+
     #[test]
     fn only_an_unavailable_shell_allows_a_standalone_transaction() {
         assert!(

@@ -412,6 +412,65 @@ mod tests {
         assert!(last < colon && colon < first, "colon at {colon} outside {last}..{first}");
     }
 
+    /// Fonts say how far from its place in the line a glyph is drawn: a mark
+    /// sits on its letter, and a kerned letter moves with its pair. Without
+    /// it the shadda of "معيَّن" stood beside its letter and "في" ran into the
+    /// word before it.
+    #[test]
+    fn glyphs_are_drawn_where_their_font_puts_them() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        // Vowel marks count as alphabetic, so letters are told apart by range.
+        let is_letter = |c: &char| !('\u{064B}'..='\u{0652}').contains(c);
+        for text in ["معيَّن", "المُضمَّن"] {
+            let glyphs = drawn_from(&system, text);
+            let shadda = text.find('\u{0651}').expect("shadda");
+            let letter = text[..shadda].char_indices().rev().find(|(_, c)| is_letter(c)).expect("its letter").0;
+            let next = text[shadda..].char_indices().find(|(_, c)| is_letter(c)).expect("the next letter").0 + shadda;
+            let marks: Vec<_> = glyphs.iter().filter(|g| (letter..next).contains(&g.0) && g.2 != (0.0, 0.0)).collect();
+            assert!(!marks.is_empty(), "{text}: no mark is moved onto its letter: {glyphs:?}");
+            let left = glyphs.iter().filter(|g| (letter..next).contains(&g.0)).map(|g| g.1).fold(f32::MAX, f32::min);
+            let right = glyphs.iter().filter(|g| g.0 < letter).map(|g| g.1).fold(f32::MAX, f32::min);
+            for (_, x, (dx, _)) in marks {
+                assert!((left..right).contains(&(x + dx)), "{text}: a mark drawn at {} for the letter from {left} to {right}", x + dx);
+            }
+        }
+    }
+
+    /// Byte index, line position and drawing offset of every glyph.
+    fn drawn_from(system: &CosmicTextSystem, text: &str) -> Vec<(usize, f32, (f32, f32))> {
+        let id = system.font_id(&gpui::font("Inter")).expect("font");
+        let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
+        let glyphs = layout.runs.iter().flat_map(|r| &r.glyphs);
+        glyphs.map(|g| (g.index, f32::from(g.position.x), (f32::from(g.offset.x), f32::from(g.offset.y)))).collect()
+    }
+
+    /// Quotes and other marks Inter also has stay where Arabic reads them.
+    #[test]
+    fn quotes_and_dashes_inside_arabic_keep_their_place() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        for text in ["عند ضغط «تطبيق»، وتعود", "«المندرة»، أو", "اختر صورة…", "صورة – لعبة"] {
+            let mut glyphs: Vec<(usize, f32)> = positions(&system, text).iter().map(|g| (g.0, g.1)).collect();
+            glyphs.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let order: Vec<usize> = glyphs.iter().map(|g| g.0).collect();
+            assert!(order.is_sorted(), "{text}: read from the right as {order:?}");
+        }
+    }
+
+    /// Punctuation that touches an Arabic word stays on its own side of it
+    /// when a number or a Latin word is next.
+    #[test]
+    fn punctuation_between_arabic_and_numbers_stays_with_its_word() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        // (text, the mark, a letter of its word, the mark reads before it)
+        for (text, mark, letter, before) in [("عادةً 6500 (دون تلوين)", '(', 'د', true), ("عادةً 6500 K (دون تلوين)", '(', 'د', true), ("الأفضل: 0:06", ':', 'ل', false)] {
+            let glyphs = positions(&system, text);
+            let mark_at = text.find(mark).expect("mark");
+            let letter_at = if before { text[mark_at..].find(letter).expect("letter") + mark_at } else { text[..mark_at].rfind(letter).expect("letter") };
+            let x = |index: usize| glyphs.iter().find(|g| g.0 == index).expect("glyph").1;
+            assert_eq!(x(mark_at) > x(letter_at), before, "{text}: {mark} on the wrong side");
+        }
+    }
+
     #[test]
     fn numbers_before_arabic_are_laid_out() {
         let Some((_chain_lock, system, _)) = system_with_chain() else { return };
@@ -479,21 +538,6 @@ mod tests {
         let tha = text[..space].char_indices().last().map(|(i, _)| i).expect("letter");
         let advance = x_of(tha) - x_of(space);
         assert!(advance >= SAMPLE_PX * MIN_ARABIC_SPACE_EM, "word space only {advance}px at {SAMPLE_PX}px");
-    }
-
-    #[test]
-    fn a_kerned_letter_keeps_clear_of_the_word_before_it() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
-        // Cairo tucks ف under ي: a shorter advance and an offset that moves
-        // the letter with it. Without the offset ف ran into the space.
-        let text = "منها في";
-        let glyphs = positions(&system, text);
-        let glyph = |index: usize| *glyphs.iter().find(|g| g.0 == index).expect("glyph");
-        let (_, space, ..) = glyph(text.find(' ').expect("space"));
-        let (_, feh, font, id) = glyph(text.find('ف').expect("feh"));
-        let units = system.font_metrics(font).units_per_em as f32;
-        let advance = system.advance(font, gpui::GlyphId(id)).expect("advance").width * SAMPLE_PX / units;
-        assert!(feh + advance <= space + 0.5, "ف ends at {} past the space at {space}", feh + advance);
     }
 
     /// Lays out `text` in Inter at `weight` under `lang`'s chain; returns

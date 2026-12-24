@@ -287,7 +287,7 @@ fn globe(w: &SkyWidget, (lat, lon): (f64, f64), has_place: bool, now: &DateTime<
         let (zz, x) = (p[0] * c + p[1] * s, -p[0] * s + p[1] * c);
         let y = p[2];
         let (v, z) = (y * cl - zz * sl, y * sl + zz * cl);
-        (z > 0.0).then(|| (((x + 1.0) / 2.0) as f32 * size, ((1.0 - v) / 2.0) as f32 * size))
+        (z > 0.0).then_some((((x + 1.0) / 2.0) as f32 * size, ((1.0 - v) / 2.0) as f32 * size))
     };
     if has_place && let Some(c) = project(lat, lon) {
         marks.push(Mark::new(MarkKind::Disc { c, r: size * PLACE_DOT * 1.8 }, InkRole::Fg).dim(GLOW_ALPHA));

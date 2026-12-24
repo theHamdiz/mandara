@@ -236,7 +236,7 @@ impl Element for Paragraph {
         let rem = window.rem_size();
         let font_size = style.font_size.to_pixels(rem);
         let line_height = window.pixel_snap(style.line_height.to_pixels(font_size.into(), rem));
-        let rtl = super::text_is_rtl(&self.text);
+        let rtl = super::paragraph_is_rtl(&self.text, super::rtl());
         let inputs = Rc::new(Inputs {
             runs: with_families(runs(&self.text, &style, std::mem::take(&mut self.highlights)), &self.families),
             text: self.text.clone(),
@@ -798,8 +798,8 @@ mod tests {
         let text = "الأفضل: 0:06، 21 حركة";
         let mut measure = |r: Range<usize>| if r.is_empty() { 0.0 } else { text[r].chars().count() as f32 + 0.5 };
         let whole = measure(0..text.len());
-        let rows = break_rows(text, Some(whole), &mut measure);
-        assert_eq!((rows.len(), &rows[0]), (1, &(0..text.len())));
+        let kept: Vec<&str> = break_rows(text, Some(whole), &mut measure).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(kept, [text]);
         assert_eq!(break_rows(text, Some(whole - 1.0), &mut measure).len(), 2, "a narrower row still wraps");
     }
 

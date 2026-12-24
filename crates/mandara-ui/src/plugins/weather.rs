@@ -646,14 +646,14 @@ fn deg(units: Units, celsius: f32) -> SharedString {
 
 /// A km/h wind speed in the user's units.
 fn wind(units: Units, kmh: f32, unit: mandara_config::desktop::WindUnit) -> String {
-    if let Some((v, u)) = unit.convert(kmh) {
-        return format!("{v:.0} {u}");
-    }
-    let (v, _) = units.speed(kmh);
+    use mandara_config::desktop::WindUnit;
+    let (v, _) = unit.convert(kmh).unwrap_or_else(|| units.speed(kmh));
     let v = format!("{v:.0}");
-    match units {
-        Units::Metric => mandara_i18n::tf("{speed} km/h", &[("speed", &v)]),
-        Units::Imperial => mandara_i18n::tf("{speed} mph", &[("speed", &v)]),
+    match (unit, units) {
+        (WindUnit::MetersPerSecond, _) => mandara_i18n::tf("{speed} m/s", &[("speed", &v)]),
+        (WindUnit::Knots, _) => mandara_i18n::tf("{speed} kn", &[("speed", &v)]),
+        (WindUnit::Auto, Units::Metric) => mandara_i18n::tf("{speed} km/h", &[("speed", &v)]),
+        (WindUnit::Auto, Units::Imperial) => mandara_i18n::tf("{speed} mph", &[("speed", &v)]),
     }
 }
 
@@ -1128,5 +1128,14 @@ mod tests {
     fn precipitation_shows_from_threshold() {
         assert!(precip_text(PRECIP_SHOWN_PCT - 1).is_none());
         assert_eq!(precip_text(PRECIP_SHOWN_PCT).as_deref(), Some("20%"));
+    }
+
+    #[test]
+    fn wind_speeds_speak_the_interface_language() {
+        use mandara_config::desktop::WindUnit;
+        let wind = |lang, unit| mandara_i18n::with_language(Some(lang), || wind(Units::Metric, 36.0, unit));
+        let (en, ar) = (mandara_i18n::Lang::En, mandara_i18n::Lang::Ar);
+        assert_eq!([wind(en, WindUnit::MetersPerSecond), wind(en, WindUnit::Knots)], ["10 m/s", "19 kn"]);
+        assert_eq!([wind(ar, WindUnit::MetersPerSecond), wind(ar, WindUnit::Knots)], ["10 م/ث", "19 عقدة"]);
     }
 }

@@ -637,7 +637,7 @@ impl StudioView {
                         .gap(px(SPACE_4_PX))
                         .child(div().flex_1().min_w_0()
                             .text_size(px(TEXT_12_PX)).line_height(px(LEADING_16_PX))
-                            .line_clamp(TILE_LABEL_LINES)
+                            .clamp_text(TILE_LABEL_LINES)
                             .text_color(if on_desktop { p.primary.hsla() } else { p.on_surface.hsla() })
                             .child(mandara_ui::bidi::paragraph(if on_desktop { tf("{name} · on the desktop", &[("name", &label)]) } else { label })))
                         .when(example, |el| {
@@ -2063,7 +2063,7 @@ fn slider(id: &str, what: &str, value: f32, (min, max): (f32, f32), step: f32, u
     // The readout follows the fill while the slider is held.
     let snap = move |f: f32| ((min + (max - min) * f) / step).round() * step;
     let text = {
-        let unit = unit.to_string();
+        let unit = super::unit_text(unit);
         move |v: f32| {
             if step >= 1.0 { format!("{v:.0}{unit}") } else if step >= 0.05 { format!("{v:.2}{unit}") } else { format!("{v:.3}{unit}")
             }

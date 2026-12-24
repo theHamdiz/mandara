@@ -5,9 +5,10 @@
 //! * `network vpn|hotspot|saved|ipv4|devices …` — NetworkManager profiles
 //!   (`mandara_services::nm_admin`), run on worker threads.
 //! * `bluetooth pair|trust|rename|forget|adapter|auto-connect …`.
-//! * `apps defaults|default set|autostart …|preferred` — `mimeapps.list`
-//!   and XDG autostart, edited non-destructively (`mandara_config::apps`).
-//! * `input cursor-themes|layouts` — what Studio → Input offers.
+//! * `apps defaults|default set|autostart …` (the Default apps & startup
+//!   plugin's) and `apps preferred` — `mimeapps.list` and XDG autostart,
+//!   edited non-destructively (`mandara_config::apps`).
+//! * `input layouts` (the Input devices plugin's) and `input cursor-themes`.
 //! * `cursor list|install|apply|remove|import` — Studio → Themes → Cursors
 //!   (the opt-in `cursors` plugin's commands).
 //! * `icons list|install|apply|remove|import` — Studio → Themes → Icons
@@ -34,6 +35,8 @@ use crate::state::{config, update_config};
 const NETWORK: &str = super::network::ID;
 const BLUETOOTH: &str = "bluetooth";
 const CORE: &str = "core";
+const DEFAULT_APPS: &str = super::default_apps::ID;
+const INPUT: &str = super::input_devices::ID;
 /// The cursor commands belong to the opt-in cursor themes plugin (refused
 /// while it is off).
 const CURSORS: &str = super::cursors::ID;
@@ -488,7 +491,7 @@ fn register_bluetooth(r: &mut PluginRegistry) {
 
 fn register_apps(r: &mut PluginRegistry) {
     r.command(
-        CORE,
+        DEFAULT_APPS,
         CommandSpec::new("apps defaults", tk("Default apps per category (from mimeapps.list)"), |_, _| {
             let file = apps::mimeapps_file();
             Ok(Value::Array(
@@ -498,7 +501,7 @@ fn register_apps(r: &mut PluginRegistry) {
     );
     let ids: Vec<&'static str> = apps::APP_CATEGORIES.iter().map(|c| c.id).collect();
     r.command(
-        CORE,
+        DEFAULT_APPS,
         CommandSpec::new("apps default set", tk("Make an app the default for a category (edits only those keys of mimeapps.list)"), |a, _| {
             let cat = apps::category(a.str(0)?).ok_or_else(|| t("Unknown category").to_string())?;
             let mut id = a.str(1)?.trim().to_string();
@@ -515,9 +518,9 @@ fn register_apps(r: &mut PluginRegistry) {
         .arg(ArgSpec::required("app", ArgKind::String, tk("desktop id, e.g. firefox or org.gnome.Nautilus")))
         .example("apps default set browser firefox"),
     );
-    r.command(CORE, CommandSpec::new("apps autostart list", tk("Apps started when you log in"), |_, _| Ok(super::json(apps::autostart_entries()))));
+    r.command(DEFAULT_APPS, CommandSpec::new("apps autostart list", tk("Apps started when you log in"), |_, _| Ok(super::json(apps::autostart_entries()))));
     r.command(
-        CORE,
+        DEFAULT_APPS,
         CommandSpec::new("apps autostart enable", tk("Start an app at login again"), |a, _| {
             apps::set_autostart_enabled(&desktop_id(&a.rest(0)), true).map_err(err)?;
             Ok(json!("enabled"))
@@ -525,7 +528,7 @@ fn register_apps(r: &mut PluginRegistry) {
         .arg(ArgSpec::required("entry", ArgKind::String, tk("autostart entry id"))),
     );
     r.command(
-        CORE,
+        DEFAULT_APPS,
         CommandSpec::new("apps autostart disable", tk("Stop an app from starting at login (Hidden=true, nothing is deleted)"), |a, _| {
             apps::set_autostart_enabled(&desktop_id(&a.rest(0)), false).map_err(err)?;
             Ok(json!("disabled"))
@@ -533,7 +536,7 @@ fn register_apps(r: &mut PluginRegistry) {
         .arg(ArgSpec::required("entry", ArgKind::String, tk("autostart entry id"))),
     );
     r.command(
-        CORE,
+        DEFAULT_APPS,
         CommandSpec::new("apps autostart add", tk("Start an installed app (desktop id) or a command at login"), |a, _| {
             let what = a.rest(0);
             let id = desktop_id(&what);
@@ -544,7 +547,7 @@ fn register_apps(r: &mut PluginRegistry) {
         .example("apps autostart add org.keepassxc.KeePassXC"),
     );
     r.command(
-        CORE,
+        DEFAULT_APPS,
         CommandSpec::new("apps autostart remove", tk("Remove an autostart entry Mandara added"), |a, _| {
             apps::remove_autostart(&desktop_id(&a.rest(0))).map_err(err)?;
             Ok(json!("removed"))
@@ -584,7 +587,7 @@ fn register_apps(r: &mut PluginRegistry) {
     super::sound_themes::register_commands(r);
     r.command(CORE, CommandSpec::new("input cursor-themes", tk("Installed cursor themes"), |_, _| Ok(json!(mandara_config::input::cursor_themes()))));
     r.command(
-        CORE,
+        INPUT,
         CommandSpec::new("input layouts", tk("Keyboard layouts (xkb) matching a search"), |a, _| {
             let q = a.rest(0).to_lowercase();
             let cat = mandara_config::input::xkb_catalog();

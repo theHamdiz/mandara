@@ -118,23 +118,18 @@ Arabic. Which face that is depends on the machine.
 * ASCII spaces and punctuation between two chain spans join them
   (`absorb_neutral_spans`). cosmic-text resolves the direction of a
   punctuation-only span on its own, which moved the ":" of RTL text to the end
-  of the line.
-  "…", dashes and typographic quotation marks join too when they touch a
-  right-to-left letter, and marks between such a word and the space before a
-  number or a Latin word leave that number's span first
-  (`split_touching_marks`): differently-fonted spans inside one word are laid
-  out in typing order, which drew the "…" of «اختر صورة…» between its words and
-  the ":" of «الأفضل: 0:06» on the wrong side.
+  of the line. Marks outside ASCII ("«", "»", "…", "–") join a chain span too
+  when they touch right-to-left letters: Inter has them, and cosmic-text lays
+  the spans of one word out in typing order, so the quotes of "«تطبيق»،" were
+  drawn on the wrong sides of the word. Marks between such a word and the
+  space before a number or a Latin word leave that number's span first
+  (`split_touching_marks`), or the ":" of «الأفضل: 0:06» and the "(" of
+  «6500 (دون تلوين)» end up on the wrong side of the word.
 * Lines are laid out with `Wrap::Word` and no width instead of `Wrap::None`.
   cosmic-text 0.19's `Wrap::None` path gives a leading run whose direction
   differs from the line's an empty range, so the "5" of Arabic "5 د" (and the
   digits of every "{n} min" chip) vanished. With no width the word-wrapping path
   never wraps, so the output is still a single line.
-* Glyphs are drawn at the font's own offsets (`x_offset`, `y_offset`, as
-  cosmic-text's `LayoutGlyph::physical` does). GPUI dropped them, so marks sat
-  at the pen instead of on their letters (Arabic vowel signs, Devanagari and
-  Bengali signs) and a kerned right-to-left letter ran into the space before
-  its word: Cairo shortens ف before ي by 0.2 em and moves it by as much.
 * Word spaces drawn by a fallback-chain face are at least
   `FALLBACK_MIN_WORD_SPACE_EM` (0.34 em) wide; glyphs visually after a
   widened space shift by the difference. Cairo's 0.22 em space and its kerning
@@ -559,6 +554,16 @@ distinct font files the text system has mapped.
 each mark alone in Inter: a Noto Sans CJK face draws it, and at most ten
 more files get mapped (it failed with the platform fallback: Noto Sans
 Mongolian drew `、`).
+
+## 26. Glyph offsets (`cosmic_text_system.rs`)
+
+`layout_line` kept a glyph's place in the line and dropped the offset its font
+asks for (`x_offset`, `y_offset` of GPOS). Arabic marks stood beside their
+letters instead of on them, and a kerned pair such as "في" was drawn as far to
+the right as its kerning should have pulled it left, into the word space.
+The offset goes to `ShapedGlyph::offset` (`gpui` patch 18), scaled to the font
+size. `glyphs_are_drawn_where_their_font_puts_them` in `mandara-ui/src/fonts.rs`
+checks the marks.
 
 ## Tests
 

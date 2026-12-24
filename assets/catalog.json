@@ -912,5 +912,53 @@
     "motif": "bars",
     "angle": 4,
     "panel": null
+  },
+  {
+    "id": "osd",
+    "name": "On-screen displays",
+    "palette": "corniche",
+    "motif": "signal",
+    "angle": -5,
+    "panel": null
+  },
+  {
+    "id": "displays",
+    "name": "Displays",
+    "palette": "twilight",
+    "motif": "frame",
+    "angle": 5,
+    "panel": null
+  },
+  {
+    "id": "input-devices",
+    "name": "Input devices",
+    "palette": "obsidian",
+    "motif": "keys",
+    "angle": -4,
+    "panel": null
+  },
+  {
+    "id": "default-apps",
+    "name": "Default apps & startup",
+    "palette": "corniche",
+    "motif": "tiles",
+    "angle": 4,
+    "panel": null
+  },
+  {
+    "id": "automations",
+    "name": "Automations",
+    "palette": "twilight",
+    "motif": "orbits",
+    "angle": -6,
+    "panel": null
+  },
+  {
+    "id": "users",
+    "name": "Users",
+    "palette": "obsidian",
+    "motif": "peers",
+    "angle": 5,
+    "panel": null
   }
 ]

@@ -2,11 +2,27 @@
 //! automatic revert unless kept, saved profiles (applied on hotplug when
 //! enabled), persistence to the compositor drop-ins, and external-monitor
 //! brightness over DDC/CI.
+//!
+//! Displays is a first-party plugin, on by default. It owns the
+//! arrangement, profiles and monitor brightness of Studio → Displays and
+//! the `display …` commands. Switched off or removed, the hotplug watcher
+//! ends, so no profile applies itself (a profile being applied is
+//! cancelled), and Studio stops asking monitors about their brightness.
+//! The screens stay exactly as they are: the saved arrangement is still
+//! restored at start and written to the compositor, the brightness keys
+//! still reach external monitors, and a change being tested still reverts
+//! by itself, on or off: no profile applies over it, and it ends at once
+//! when its monitor goes away, with a display left on. The brightness keys'
+//! settings and software dimming stay on the page too. Recovery never
+//! waits for the plugin: `display list`, `confirm`, `revert` and
+//! `unpersist` always run. Which displays show the bar and other parts,
+//! and the night light, aren't the plugin's.
 
 use gpui::{App, Global};
 use mandara_config::outputs::{DisplayProfile, OutputConfig, Transform, VrrMode};
+use mandara_config::{PluginsConfig, ShellConfig};
 use mandara_i18n::{t, tf, tk};
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
+use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_services::{ddc, outputs};
 use serde_json::json;
 use std::sync::Arc;
@@ -14,7 +30,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::state::{config, update_config};
 
-const OWNER: &str = "displays";
+/// The plugin's id; it owns the commands below.
+pub const ID: &str = "displays";
 /// Properties `display set` changes.
 const PROPERTIES: &[&str] = &["mode", "scale", "transform", "position", "vrr", "enabled"];
 /// Hertz per millihertz.
@@ -348,23 +365,60 @@ fn prime_ddc_level(cx: &mut App) {
 struct Hotplug(Option<outputs::Watch>);
 impl Global for Hotplug {}
 
-/// Starts (or stops) the hotplug watcher to match `displays.auto_profiles`
-/// and whether any profile exists.
+/// Whether the plugin is on in `plugins`, readable where the registry
+/// isn't. It ships switched on, so only switching it off or removing it
+/// turns it off.
+pub fn on(plugins: &PluginsConfig) -> bool {
+    !plugins.disabled.iter().any(|d| d == ID) && !plugins.is_removed(ID)
+}
+
+/// Whether saved profiles apply by themselves when monitors come and go.
+fn auto_profiles(cfg: &ShellConfig) -> bool {
+    on(&cfg.plugins) && cfg.displays.auto_profiles
+}
+
+/// Whether anything needs the hotplug watcher.
+fn wants_hotplug(cfg: &ShellConfig) -> bool {
+    auto_profiles(cfg) && !cfg.displays.profiles.is_empty()
+}
+
+/// The saved profile to apply by itself for the monitors `connected`.
+fn profile_to_apply<'a>(cfg: &'a ShellConfig, connected: &std::collections::BTreeSet<String>) -> Option<&'a DisplayProfile> {
+    if !auto_profiles(cfg) {
+        return None;
+    }
+    cfg.displays.matching_profile(connected)
+}
+
+/// Ends the hotplug watcher; a profile it was applying is cancelled.
+pub(crate) fn stop(cx: &mut App) {
+    drop(cx.default_global::<Hotplug>().0.take());
+}
+
+/// Starts (or stops) the hotplug watcher to match the plugin,
+/// `displays.auto_profiles` and whether any profile exists.
 pub fn ensure_hotplug(cx: &mut App) {
-    let cfg = config(cx).read(cx).snapshot();
-    let want = cfg.displays.auto_profiles && !cfg.displays.profiles.is_empty();
+    ensure_hotplug_with(outputs::watch, cx);
+}
+
+/// What a hotplug watcher calls with the monitors, now and on each change.
+type OnHeads = Box<dyn FnMut(Vec<outputs::Head>) + Send>;
+
+/// [`ensure_hotplug`], starting the watcher with `watch`.
+fn ensure_hotplug_with(watch: impl FnOnce(OnHeads) -> Result<outputs::Watch, String>, cx: &mut App) {
+    let want = wants_hotplug(config(cx).read(cx).get());
     let running = cx.try_global::<Hotplug>().is_some_and(|h| h.0.as_ref().is_some_and(outputs::Watch::is_alive));
     if want == running {
         return;
     }
     if !want {
-        drop(cx.default_global::<Hotplug>().0.take());
+        stop(cx);
         return;
     }
     let (tx, rx) = async_channel::bounded::<Vec<outputs::Head>>(1);
-    let watch = match outputs::watch(move |heads| {
+    let watch = match watch(Box::new(move |heads| {
         let _ = tx.force_send(heads);
-    }) {
+    })) {
         Ok(watch) => watch,
         Err(error) => {
             tracing::warn!("display hotplug watcher: {error}");
@@ -374,49 +428,16 @@ pub fn ensure_hotplug(cx: &mut App) {
     let stop = watch.stopped();
     cx.default_global::<Hotplug>().0 = Some(watch);
     cx.spawn(async move |cx| {
-        while let Ok(mut heads) = rx.recv().await {
-            while let Ok(newer) = rx.try_recv() {
-                heads = newer;
-            }
-            let profile = cx.update(|cx| {
-                let cfg = config(cx).read(cx).snapshot();
-                cfg.displays.auto_profiles.then(|| {
-                        cfg.displays.matching_profile(&outputs::identities(&heads)).cloned()
-                    }).flatten()
+        let store = cx.clone();
+        let matching = |connected: &std::collections::BTreeSet<String>| cx.update(|cx| profile_to_apply(config(cx).read(cx).get(), connected).cloned());
+        let applied = |profile: DisplayProfile, applied: outputs::Applied| {
+            store.update(|cx| {
+                let mut saved = profile.outputs;
+                mandara_config::outputs::remember(&mut saved, applied.heads.iter().map(outputs::Head::to_config));
+                update_config(cx, |config| mandara_config::outputs::remember(&mut config.compositor.outputs, saved));
             });
-            if let Some(profile) = profile {
-                tracing::info!("displays: applying profile {:?}", profile.name);
-                let cancellation = stop.clone();
-                let expected = outputs::current_revision();
-                let preferences = profile.outputs.clone();
-                let result = outputs::jobs::run(move || {
-                    outputs::apply_if_active(&profile.outputs, expected, &cancellation)
-                })
-                .await;
-                match result {
-                    Ok(Some(applied))
-                        if !stop.load(std::sync::atomic::Ordering::Acquire)
-                            && outputs::current_revision() == applied.revision =>
-                    {
-                        cx.update(|cx| {
-                            let mut saved = preferences;
-                            mandara_config::outputs::remember(
-                                &mut saved,
-                                applied.heads.iter().map(outputs::Head::to_config),
-                            );
-                            update_config(cx, |config| {
-                                mandara_config::outputs::remember(
-                                    &mut config.compositor.outputs,
-                                    saved,
-                                )
-                            });
-                        });
-                    }
-                    Ok(_) => {}
-                    Err(error) => tracing::warn!("applying automatic display profile: {error}"),
-                }
-            }
-        }
+        };
+        outputs::follow_profiles(rx, stop, matching, applied).await;
     })
     .detach();
 }
@@ -428,24 +449,21 @@ pub fn init(cx: &mut App) {
     prime_ddc_level(cx);
     let cfg = config(cx).read(cx).snapshot();
     let output_revision = outputs::current_revision();
-    // The hotplug watcher handles an enabled profile, including its first snapshot.
-    if !cfg.compositor.outputs.is_empty() {
-        cx.spawn(async move |_| {
-            mandara_services::runtime::unblock(move || {
-                if outputs::supported()
-                    && let Err(err) = outputs::restore(
-                        &cfg.compositor.outputs,
-                        cfg.displays.auto_profiles.then_some(&cfg.displays),
-                        output_revision,
-                    )
-                {
-                    tracing::warn!("displays: restoring the saved arrangement: {err}");
-                }
-            })
-            .await;
+    cx.spawn(async move |_| {
+        mandara_services::runtime::unblock(move || {
+            // A test that the shell before this one was running.
+            outputs::resume();
+            // The hotplug watcher handles an enabled profile, including its first snapshot.
+            if !cfg.compositor.outputs.is_empty()
+                && outputs::supported()
+                && let Err(err) = outputs::restore(&cfg.compositor.outputs, auto_profiles(&cfg).then_some(&cfg.displays), output_revision)
+            {
+                tracing::warn!("displays: restoring the saved arrangement: {err}");
+            }
         })
-        .detach();
-    }
+        .await;
+    })
+    .detach();
     let store = config(cx);
     // Turning "Control external monitors" on live reads the monitors'
     // level again, so the next brightness key starts from it (it was only
@@ -483,16 +501,18 @@ fn queue_output_preferences(cx: &mut App, wait: bool) -> Option<async_channel::R
 }
 
 pub fn register(r: &mut PluginRegistry) {
+    r.register(PluginManifest::builtin(ID, tk("Displays"), tk("Arrange your screens, save them as profiles and set monitor brightness"), None), |_, _, _| PluginInstance::empty());
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new_output("display list", tk("Connected displays with modes, position, scale and rotation (wlr-output-management)"), |_, _| {
             Ok(pending(|| {
             let heads = outputs::heads()?;
-            Ok(json!({ "outputs": heads.iter().map(head_json).collect::<Vec<_>>(), "heads":heads, "revert_pending_secs": outputs::revert_remaining().map(|d| d.as_secs()) }))
+            Ok(json!({ "outputs": heads.iter().map(head_json).collect::<Vec<_>>(), "heads":heads, "revert": outputs::test_state(), "revert_pending_secs": outputs::revert_remaining().map(|d| d.as_secs()) }))
         }))
-        }),
+        })
+        .works_when_off(),
     );
-    r.command(OWNER,CommandSpec::new_output("display test",tk("Test a display arrangement from JSON, keeping unrelated changes made since the draft"),|arguments,cx| {
+    r.command(ID,CommandSpec::new_output("display test",tk("Test a display arrangement from JSON, keeping unrelated changes made since the draft"),|arguments,cx| {
         let request: outputs::TestRequest = serde_json::from_str(&arguments.rest(0)).map_err(|error|error.to_string())?;
         let seconds = config(cx).read(cx).get().displays.revert_secs();
         Ok(pending(move || {
@@ -504,7 +524,7 @@ pub fn register(r: &mut PluginRegistry) {
         }))
     }).arg(ArgSpec::required("json",ArgKind::String,tk("display draft as JSON"))));
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new_output("display set", tk("Change one display property; it reverts after the countdown unless `display confirm` keeps it"), |a, cx| {
             let (name, property, value) = (a.str(0)?.to_string(), a.str(1)?.to_string(), a.str(2)?.to_string());
             let secs = config(cx).read(cx).get().displays.revert_secs();
@@ -522,7 +542,7 @@ pub fn register(r: &mut PluginRegistry) {
         .arg(ArgSpec::required("value", ArgKind::String, tk("e.g. 2560x1440@144, 1.5, 90, 1920,0, on")))
         .example("display set DP-1 mode 2560x1440@144"),
     );
-    r.command(OWNER, CommandSpec::new_output("display confirm", tk("Keep the display change being tested"), |_, cx| {
+    r.command(ID, CommandSpec::new_output("display confirm", tk("Keep the display change being tested"), |_, cx| {
                 let task = keep(cx);
                 let (tx, rx) = async_channel::bounded(1);
                 cx.spawn(async move |_| {
@@ -530,19 +550,21 @@ pub fn register(r: &mut PluginRegistry) {
                     let _ = tx.send(result).await;
                 })
                 .detach();
-                Ok(Output::Pending(rx)) }),
+                Ok(Output::Pending(rx)) })
+        .works_when_off(),
     );
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new_output("display revert", tk("Undo the display change being tested right away"), |_, _| {
                 Ok(pending(|| {
                     outputs::revert_now().map(|r| json!({ "reverted": r }))
                 }))
             },
-        ),
+        )
+        .works_when_off(),
     );
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new_output("display persist", tk("Write the current display arrangement to the compositor drop-in so it survives restarts"), |_, cx| {
             let (tx,rx) = async_channel::bounded(1);
             cx.spawn(async move |cx| {
@@ -559,14 +581,15 @@ pub fn register(r: &mut PluginRegistry) {
         }),
     );
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new("display unpersist", tk("Stop writing display settings to the compositor drop-in (your own config decides again)"), |_, cx| {
             update_config(cx, |c| c.compositor.outputs.clear());
             Ok(json!({ "persisted": [] }))
-        }),
+        })
+        .works_when_off(),
     );
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new_output("display profile list", tk("Saved display profiles and which one matches the connected monitors"), |_, cx| {
             let cfg = config(cx).read(cx).snapshot();
             Ok(pending(move || {
@@ -577,7 +600,7 @@ pub fn register(r: &mut PluginRegistry) {
         }),
     );
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new_output("display profile save", tk("Save the current arrangement as a profile (applied automatically when the same monitors connect)"), |a, cx| {
             let name = a.rest(0);
             if name.trim().is_empty() {
@@ -598,7 +621,7 @@ pub fn register(r: &mut PluginRegistry) {
         .example("display profile save Desk"),
     );
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new_output("display profile apply", tk("Apply a saved display profile"), |a, cx| {
             let name = a.rest(0);
             let profile = config(cx).read(cx).get().displays.profiles.iter().find(|p| p.name == name.trim()).cloned().ok_or_else(|| tf("No profile named {name}", &[("name", &name)]))?;
@@ -634,7 +657,7 @@ pub fn register(r: &mut PluginRegistry) {
         .arg(ArgSpec::required("name", ArgKind::String, tk("profile name"))),
     );
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new("display profile delete", tk("Delete a saved display profile"), |a, cx| {
             let name = a.rest(0).trim().to_string();
             let existed = config(cx).read(cx).get().displays.profiles.iter().any(|p| p.name == name);
@@ -644,7 +667,7 @@ pub fn register(r: &mut PluginRegistry) {
         .arg(ArgSpec::required("name", ArgKind::String, tk("profile name"))),
     );
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new_output("display brightness status", tk("External monitors answering DDC/CI and their brightness (JSON text)"), |_, _| {
             Ok(pending(|| {
                 let access = ddc::access();
@@ -654,7 +677,7 @@ pub fn register(r: &mut PluginRegistry) {
         }),
     );
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new_output("display brightness", tk("Set an external monitor's brightness over DDC/CI (or `all`)"), |a, cx| {
             let target = a.str(0)?.to_string();
             let percent = a.number(1)?;
@@ -756,6 +779,123 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn it_is_on_until_switched_off_or_removed() {
+        let mut plugins = PluginsConfig::default();
+        assert!(on(&plugins));
+        plugins.disabled.push(ID.into());
+        assert!(!on(&plugins));
+        plugins.disabled.clear();
+        plugins.removed.push(ID.into());
+        assert!(!on(&plugins));
+    }
+
+    /// Off, nothing new changes a display, but a change being tested can be
+    /// kept or undone and a saved arrangement dropped.
+    #[test]
+    fn only_recovery_commands_work_while_off() {
+        let mut r = PluginRegistry::default();
+        crate::plugins::register_builtin(&mut r);
+        assert!(r.is_enabled(ID, &PluginsConfig::default()));
+        let paths = |off: bool| {
+            let mut list: Vec<&str> = r.commands.all().iter().filter(|c| c.path.split(' ').next() == Some("display") && c.works_when_off == off).map(|c| c.path).collect();
+            list.sort_unstable();
+            list
+        };
+        assert!(r.commands.all().iter().filter(|c| c.path.starts_with("display ")).all(|c| c.owner == ID));
+        assert_eq!(paths(true), ["display confirm", "display list", "display revert", "display unpersist"]);
+        assert_eq!(
+            paths(false),
+            ["display brightness", "display brightness status", "display persist", "display profile apply", "display profile delete", "display profile list", "display profile save", "display set", "display test"]
+        );
+    }
+
+    #[test]
+    fn switching_it_off_stops_automatic_profiles_and_keeps_the_arrangement() {
+        let mut cfg = ShellConfig::default();
+        cfg.displays.auto_profiles = true;
+        assert!(!wants_hotplug(&cfg), "no profile, nothing to watch for");
+        let desk = OutputConfig { name: "DP-1".into(), scale: Some(1.5), ..Default::default() };
+        cfg.displays.profiles.push(DisplayProfile::new("Desk".into(), vec![desk.clone()]));
+        cfg.compositor.outputs.push(desk);
+        assert!(wants_hotplug(&cfg));
+        let (displays, outputs) = (cfg.displays.clone(), cfg.compositor.outputs.clone());
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, ID, "Displays", false, None).unwrap();
+        assert!(!auto_profiles(&cfg) && !wants_hotplug(&cfg));
+        assert!(cfg.displays == displays && cfg.compositor.outputs == outputs, "profiles and the arrangement stay saved");
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, ID, "Displays", true, None).unwrap();
+        assert!(wants_hotplug(&cfg), "on again, profiles apply again");
+        mandara_plugins::lifecycle::remove(&mut cfg, ID, "Displays").unwrap();
+        assert!(!wants_hotplug(&cfg));
+        assert!(cfg.displays == displays && cfg.compositor.outputs == outputs);
+    }
+
+    /// (That a profile waits for a change being tested is `outputs`' own.)
+    #[test]
+    fn profiles_apply_by_themselves_only_while_wanted() {
+        let mut cfg = ShellConfig::default();
+        let output = OutputConfig { name: "DP-1".into(), ..Default::default() };
+        cfg.displays.profiles.push(DisplayProfile::new("desk".into(), vec![output]));
+        cfg.displays.auto_profiles = true;
+        let connected = cfg.displays.profiles[0].outputs.iter().map(|o| o.name.clone()).collect();
+        let name = |cfg: &ShellConfig| profile_to_apply(cfg, &connected).map(|p| p.name.clone());
+        assert_eq!(name(&cfg).as_deref(), Some("desk"));
+        cfg.displays.auto_profiles = false;
+        assert_eq!(name(&cfg), None);
+        cfg.displays.auto_profiles = true;
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, ID, "Displays", false, None).unwrap();
+        assert_eq!(name(&cfg), None, "switched off");
+    }
+
+    /// Letting go really ends the watcher: its connection to the display
+    /// server closes. Starting again opens another, only while on.
+    #[test]
+    fn stopping_ends_the_hotplug_watcher_and_resuming_starts_another() {
+        use std::io::Read as _;
+        use std::os::unix::net::UnixStream;
+        /// Longer than ending takes, shorter than the watcher's own limit
+        /// for a display server that never answers.
+        const ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+        /// Starts the watcher on a display server that never answers.
+        fn start(cx: &mut App) -> Option<UnixStream> {
+            let (server, client) = UnixStream::pair().unwrap();
+            let mut used = false;
+            ensure_hotplug_with(
+                |on_heads| {
+                    used = true;
+                    outputs::watch_on(Some(client), on_heads)
+                },
+                cx,
+            );
+            used.then_some(server)
+        }
+        fn running(cx: &App) -> bool {
+            cx.try_global::<Hotplug>().is_some_and(|h| h.0.as_ref().is_some_and(outputs::Watch::is_alive))
+        }
+        fn closed(mut server: UnixStream) -> bool {
+            server.set_read_timeout(Some(ENDS_WITHIN)).unwrap();
+            server.read_to_end(&mut Vec::new()).is_ok()
+        }
+        crate::test_app::run(&[|cx| {
+            assert!(start(cx).is_none() && !running(cx), "no profile: nothing to watch for");
+            config(cx).update(cx, |store, _| {
+                store.update(|c| {
+                    c.displays.auto_profiles = true;
+                    c.displays.profiles.push(DisplayProfile::new("desk".into(), vec![OutputConfig { name: "DP-1".into(), ..Default::default() }]));
+                })
+            });
+            let first = start(cx).expect("a watcher");
+            assert!(running(cx));
+            assert!(start(cx).is_none(), "one at a time");
+            stop(cx);
+            assert!(!running(cx) && closed(first), "its thread and connection end");
+            let second = start(cx).expect("another watcher");
+            assert!(running(cx));
+            crate::test_app::switch(ID, false, cx);
+            assert!(start(cx).is_none() && !running(cx) && closed(second), "off: starting again lets go instead");
+        }]);
+    }
 
     #[test]
     fn parses_property_values() {

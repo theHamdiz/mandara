@@ -470,6 +470,12 @@ fn plugin_line(id: &str) -> String {
         crate::plugins::app_templates::ID => "studio templates".into(),
         crate::plugins::date_time::ID => "studio date".into(),
         crate::plugins::shortcuts::ID => "studio keyboard-shortcuts".into(),
+        crate::osd::ID => "studio on-screen-displays".into(),
+        crate::plugins::displays::ID => "studio displays".into(),
+        crate::powerctl::hooks::ID => "studio power/hooks".into(),
+        crate::plugins::users::ID => "studio users".into(),
+        crate::plugins::input_devices::ID => "studio input".into(),
+        crate::plugins::default_apps::ID => "studio applications/defaults".into(),
         "quick-settings" => "sidebar open".into(),
         "keyboard-layout" | "workspaces" | "active-window" => format!("studio plugins/{id}"),
         _ => format!("panel open {id}"),
@@ -5606,6 +5612,12 @@ mod tests {
         assert_eq!(plugin_line(crate::plugins::app_templates::ID), "studio templates");
         assert_eq!(plugin_line(crate::plugins::date_time::ID), "studio date");
         assert_eq!(plugin_line(crate::plugins::shortcuts::ID), "studio keyboard-shortcuts");
+        assert_eq!(plugin_line(crate::osd::ID), "studio on-screen-displays");
+        assert_eq!(plugin_line(crate::plugins::displays::ID), "studio displays");
+        assert_eq!(plugin_line(crate::powerctl::hooks::ID), "studio power/hooks");
+        assert_eq!(plugin_line(crate::plugins::users::ID), "studio users");
+        assert_eq!(plugin_line(crate::plugins::input_devices::ID), "studio input");
+        assert_eq!(plugin_line(crate::plugins::default_apps::ID), "studio applications/defaults");
         // Plugins with a panel keep opening it.
         assert_eq!(plugin_line("media"), "panel open media");
     }

@@ -1011,7 +1011,7 @@ impl StudioView {
                         Some(a) => format!("{line} · {a}"),
                         None => line,
                     }))
-                    .child(div().h(px(DIM_32_PX)).overflow_hidden().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).line_clamp(2).child(mandara_ui::bidi::paragraph(description)))
+                    .child(div().h(px(DIM_32_PX)).overflow_hidden().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).clamp_text(2).child(mandara_ui::bidi::paragraph(description)))
                     .child(tries)
                     .children(progress)
                     .children(error_row),
