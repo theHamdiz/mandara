@@ -281,7 +281,7 @@ pub(super) fn register(r: &mut PluginRegistry) {
             Ok(job(cx, move || install(&env, &text, &cfg), answer_reloaded))
         })
         .arg(ArgSpec::required("fonts", ArgKind::String, tk("family names or file paths, separated by commas")))
-        .example("fonts install Amiri, Cairo"),
+        .example("fonts install Amiri, Rubik"),
     );
     r.command(
         id,

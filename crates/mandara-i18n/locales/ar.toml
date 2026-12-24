@@ -489,7 +489,6 @@
 "Installed folder" = "مجلد التثبيت"
 "Installed {fonts} into {folder} — restart the shell to use them" = "تم تثبيت {fonts} في {folder} — أعد تشغيل الواجهة لاستخدامها"
 "Integration" = "التكامل"
-"Inter, Cairo, Alexandria and JetBrains Mono are installed" = "خطوط Inter وCairo وAlexandria وJetBrains Mono مثبّتة"
 "Interface font" = "خط الواجهة"
 "Invalid PID" = "PID غير صالح"
 "Invoke a notification action" = "تنفيذ إجراء إشعار"

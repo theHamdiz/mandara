@@ -697,8 +697,8 @@ With `programs.mandara.enable` you get:
 The module doesn't enable a compositor (`programs.hyprland.enable`,
 `programs.niri.enable`, … stay yours), PipeWire, NetworkManager or
 Bluetooth: turn those on as usual for the sound, Network and Bluetooth
-panels. The Alexandria and Cairo display fonts are Google Fonts; add them
-with `fonts.packages = [ (pkgs.google-fonts.override { fonts = [ "Alexandria" "Cairo" ]; }) ];`.
+panels. Alexandria, the display and Arabic font, is a Google Font; add it
+with `fonts.packages = [ (pkgs.google-fonts.override { fonts = [ "Alexandria" ]; }) ];`.
 
 Then hook Mandara into your compositor, as on any distribution:
 

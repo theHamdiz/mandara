@@ -351,7 +351,6 @@
 "Installed folder" = "インストール先フォルダ"
 "Installed {fonts} into {folder} — restart the shell to use them" = "{fonts} を {folder} にインストールしました — 使用するにはシェルを再起動してください"
 "Integration" = "連携"
-"Inter, Cairo, Alexandria and JetBrains Mono are installed" = "Inter、Cairo、Alexandria、JetBrains Mono はインストール済みです"
 "Interface font" = "インターフェイスフォント"
 "Invalid PID" = "無効な PID"
 "Invoke a notification action" = "通知のアクションを実行"

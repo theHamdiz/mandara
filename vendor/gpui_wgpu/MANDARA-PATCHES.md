@@ -110,7 +110,7 @@ Arabic. Which face that is depends on the machine.
 
 * `set_default_font_fallbacks(families)`: a process-wide chain used for every
   font that has no chain of its own. Mandara sets it from
-  `mandara_ui::fonts::fallback_chain`: the configured Arabic font, then Cairo,
+  `mandara_ui::fonts::fallback_chain`: the configured Arabic font, then
   Alexandria, Noto Sans Arabic, and so on.
 * Chain spans ask each family for the weight it actually has (CSS Fonts 4
   § 5.2 matching, `css_nearest_weight`), or the exact weight when the family is
@@ -132,7 +132,7 @@ Arabic. Which face that is depends on the machine.
   never wraps, so the output is still a single line.
 * Word spaces drawn by a fallback-chain face are at least
   `FALLBACK_MIN_WORD_SPACE_EM` (0.34 em) wide; glyphs visually after a
-  widened space shift by the difference. Cairo's 0.22 em space and its kerning
+  widened space shift by the difference. A font's 0.22 em space and kerning
   around initial forms made «البحث في» read as one word at 12–13 px.
 * Variable faces are shaped and drawn at the requested weight. Upstream
   shaped and drew every variable face at its default instance, so Alexandria
@@ -252,7 +252,7 @@ to keep one of them: the upright face nearest to regular, whose charmap
 decides coverage. Text in the chain's script asks cosmic-text for the face
 it needs at its weight anyway (`fallback_weight`), so the rest were never
 used unless that text appeared. For an English interface the chain is the
-Arabic one: Cairo, Noto Sans Arabic (UI), Noto Naskh / Kufi Arabic, 53
+Arabic one (Noto Sans Arabic (UI), Noto Naskh / Kufi Arabic and more), 53
 files mapped and parsed at the first frame.
 
 `load_chain_face` ranks faces upright first, then nearest to 400, keeping
@@ -543,10 +543,10 @@ marks, ended the walk.
 The text system's `FontSystem` now uses `MandaraFallback`: cosmic-text's
 `PlatformFallback`, with the CJK families appended to the common list (the
 locale's Noto Sans CJK region first, then the other regions, Source Han
-Sans, WenQuanYi and Droid Sans Fallback). Script fallbacks and the forbidden
-list are cosmic-text's own, and the walk over the whole database still runs
-for a character no listed family draws. `unicode-script` is a direct
-dependency for the `Script` type of the `Fallback` trait (the version
+Sans, WenQuanYi and Droid Sans Fallback). Script fallbacks are
+cosmic-text's own, the forbidden list is ours (below), and the walk over the
+whole database still runs for a character no listed family draws.
+`unicode-script` is a direct dependency for the `Script` type of the `Fallback` trait (the version
 cosmic-text already uses). `CosmicTextSystem::mapped_font_files` counts the
 distinct font files the text system has mapped.
 
@@ -554,6 +554,11 @@ distinct font files the text system has mapped.
 each mark alone in Inter: a Noto Sans CJK face draws it, and at most ten
 more files get mapped (it failed with the platform fallback: Noto Sans
 Mongolian drew `、`).
+
+`NEVER_FALLBACK` names families cosmic-text must not end up at by itself:
+Mandara sets Arabic in Alexandria or the system's Arabic font, and Cairo only
+where someone picked it. `system_font_system` is public so the lock screen's
+and the desktop's own painter falls back the same way.
 
 ## 25. Font files that come and go (`cosmic_text_system.rs`)
 

@@ -352,7 +352,6 @@
 "Installed folder" = "Kurulum klasörü"
 "Installed {fonts} into {folder} — restart the shell to use them" = "{fonts} kuruldu ({folder}) — kullanmak için shell'i yeniden başlatın"
 "Integration" = "Entegrasyon"
-"Inter, Cairo, Alexandria and JetBrains Mono are installed" = "Inter, Cairo, Alexandria ve JetBrains Mono kurulu"
 "Interface font" = "Arayüz yazı tipi"
 "Invalid PID" = "Geçersiz PID"
 "Invoke a notification action" = "Bildirim eylemini çalıştır"

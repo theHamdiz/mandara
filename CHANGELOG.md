@@ -96,6 +96,9 @@ About → What's new shows it too.
   and routines are translated too. The card that installs an app keeps
   names, sizes and folders in order as well, and names in the launcher's
   grid no longer lose the lowest part of their letters.
+- **Arabic is set in Alexandria alone.** Mandara no longer uses or downloads
+  Cairo. The Montaza Crimson and Raml Line looks switch to Alexandria, and
+  Cairo stays wherever you picked it yourself.
 - **Short Arabic lines stay on one row.** On scaled displays, a line that fits
   no longer drops its last word to a second one.
 

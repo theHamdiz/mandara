@@ -351,7 +351,6 @@
 "Installed folder" = "Папка установки"
 "Installed {fonts} into {folder} — restart the shell to use them" = "{fonts} установлены в {folder} — перезапустите оболочку, чтобы использовать их"
 "Integration" = "Интеграция"
-"Inter, Cairo, Alexandria and JetBrains Mono are installed" = "Inter, Cairo, Alexandria и JetBrains Mono установлены"
 "Interface font" = "Шрифт интерфейса"
 "Invalid PID" = "Недопустимый PID"
 "Invoke a notification action" = "Вызвать действие уведомления"

@@ -277,7 +277,7 @@ impl TextPainter {
     /// language. Loading the font database is the expensive part; it happens
     /// once per painter, which then serves a whole surface or export.
     pub fn new() -> Self {
-        let fonts = FontSystem::new();
+        let fonts = gpui_wgpu::system_font_system();
         let mut installed: Vec<String> =
             fonts.db().faces().filter_map(|face| face.families.first().map(|(name, _)| name.clone())).collect();
         installed.sort_unstable();

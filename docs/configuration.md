@@ -1378,7 +1378,8 @@ looks like the hugging rail.
 `[looks]` remembers which one-click look is applied (`active`: a built-in
 look's id or one of yours, empty = your own setup) and `wallpaper_colors`
 (take the palette from the current wallpaper with the look's scheme
-instead of the look's own seed).
+instead of the look's own seed). `fonts_version` is Mandara's own note of
+which fonts the Looks came with.
 
 **What a Look owns, and what stays yours.** A look
 (`crates/mandara-config/src/looks.rs`) owns exactly what it writes: the
@@ -1480,7 +1481,7 @@ unset = []                 # look-owned settings you unset (dotted paths)
 position = "bottom"
 
 [settings.typography]
-ui_font = "Cairo"
+ui_font = "Rubik"
 
 # [[widgets]] …            # only when the desktop's widgets differ from the parent's
 ```

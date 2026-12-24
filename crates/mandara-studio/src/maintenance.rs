@@ -228,15 +228,6 @@ pub const FONTS: &[Font] = &[
         sha256: "ae598e9401e2846aa3ee364513715de0490b844a4b54f0768991f45f23aa8369",
     },
     Font {
-        family: "Cairo",
-        file: "Cairo[slnt,wght].ttf",
-        url: font_url!("cairo/Cairo%5Bslnt,wght%5D.ttf"),
-        size: 599_548,
-        package: FontPackage::File,
-        aliases: &[],
-        sha256: "667c987182391c91f4e57a2f455b1794fb5e3ee6ca4ef3383e86bb690fa9c964",
-    },
-    Font {
         family: "JetBrains Mono",
         file: "JetBrainsMono[wght].ttf",
         url: font_url!("jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf"),

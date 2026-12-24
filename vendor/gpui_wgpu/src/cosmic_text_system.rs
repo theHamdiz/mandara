@@ -91,8 +91,12 @@ fn locale_cjk_family(locale: &str) -> &'static str {
     }
 }
 
+/// Families drawn only where they were asked for by name, never picked as a
+/// fallback, however few fonts are installed (Mandara patch 24).
+pub const NEVER_FALLBACK: &[&str] = &["Cairo"];
+
 /// cosmic-text's platform fallback with the CJK families appended to its
-/// common list (the locale's first).
+/// common list (the locale's first) and without [`NEVER_FALLBACK`].
 struct MandaraFallback {
     common: Vec<&'static str>,
 }
@@ -116,7 +120,7 @@ impl cosmic_text::Fallback for MandaraFallback {
     }
 
     fn forbidden_fallback(&self) -> &[&'static str] {
-        cosmic_text::Fallback::forbidden_fallback(&cosmic_text::PlatformFallback)
+        NEVER_FALLBACK
     }
 
     fn script_fallback(&self, script: unicode_script::Script, locale: &str) -> &[&'static str] {
@@ -125,16 +129,16 @@ impl cosmic_text::Fallback for MandaraFallback {
 }
 
 /// A font system with every installed face and [`MandaraFallback`].
-fn system_font_system() -> FontSystem {
+pub fn system_font_system() -> FontSystem {
     let (locale, db) = FontSystem::new().into_locale_and_db();
     let fallback = MandaraFallback::new(&locale);
     FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback)
 }
 
-/// Narrowest word space (em) in text drawn by a fallback-chain face. Cairo's
+/// Narrowest word space (em) in text drawn by a fallback-chain face. A
 /// 0.22 em space, next to Arabic letters that overhang their advance (a
 /// final ح), made «البحث في» read as one word at 12–13 px; Noto Sans Arabic
-/// uses 0.26 em and Inter 0.28 em.
+/// uses 0.26 em, Alexandria 0.27 em and Inter 0.28 em.
 const FALLBACK_MIN_WORD_SPACE_EM: f32 = 0.34;
 
 /// The `wght` axis tag.
@@ -1848,7 +1852,7 @@ fn compute_run_spans(
 /// Mandara patch 6: moves spans made only of ASCII spaces and punctuation
 /// into a neighbouring fallback span that can draw them. cosmic-text
 /// resolves the direction of a punctuation-only span on its own, so the ":"
-/// in Arabic "مجدول: التبديل" (Inter between two Cairo spans) was laid out
+/// in Arabic "مجدول: التبديل" (Inter between two Arabic spans) was laid out
 /// left-to-right and drawn at the wrong end of the line. Typographic marks
 /// ("…", "–", "»") move too when they touch right-to-left letters: the spans
 /// of one word are laid out in typing order, so the "…" of "اختر صورة…" was

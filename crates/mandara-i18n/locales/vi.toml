@@ -352,7 +352,6 @@
 "Installed folder" = "Thư mục bản cài"
 "Installed {fonts} into {folder} — restart the shell to use them" = "Đã cài {fonts} vào {folder} — khởi động lại shell để dùng"
 "Integration" = "Tích hợp"
-"Inter, Cairo, Alexandria and JetBrains Mono are installed" = "Inter, Cairo, Alexandria và JetBrains Mono đã được cài"
 "Interface font" = "Phông giao diện"
 "Invalid PID" = "PID không hợp lệ"
 "Invoke a notification action" = "Gọi một hành động của thông báo"

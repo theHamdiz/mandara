@@ -351,7 +351,6 @@
 "Installed folder" = "安装文件夹"
 "Installed {fonts} into {folder} — restart the shell to use them" = "已将 {fonts} 安装到 {folder} — 重启 Shell 后生效"
 "Integration" = "集成"
-"Inter, Cairo, Alexandria and JetBrains Mono are installed" = "Inter、Cairo、Alexandria 和 JetBrains Mono 已安装"
 "Interface font" = "界面字体"
 "Invalid PID" = "无效的 PID"
 "Invoke a notification action" = "执行通知操作"

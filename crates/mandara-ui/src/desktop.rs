@@ -1,5 +1,5 @@
 //! Depth layer 2 of the wallpaper canvas: the typographic desktop clock
-//! (Alexandria / Cairo / Inter, tabular numerals), a Gregorian + Hijri date
+//! (Alexandria, tabular numerals), a Gregorian + Hijri date
 //! pill, a compact weather summary and a subtle audio ring around the clock
 //! that breathes with the music — all tucked between the wallpaper and its
 //! foreground subject mask ([`crate::depth`]).

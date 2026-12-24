@@ -170,7 +170,7 @@ const MONOGRAM_SCALE_ONE: f32 = 0.50;
 const MONOGRAM_SCALE_TWO: f32 = 0.40;
 const GRADIENT_STEPS: usize = 256;
 /// Fonts tried for the monogram, in order (Latin + Arabic first).
-const MONOGRAM_FAMILIES: &[&str] = &["Alexandria", "Inter", "Cairo", "Noto Sans", "Noto Sans Arabic", "Noto Sans CJK SC", "Noto Sans Devanagari", "DejaVu Sans"];
+const MONOGRAM_FAMILIES: &[&str] = &["Alexandria", "Inter", "Noto Sans", "Noto Sans Arabic", "Noto Sans CJK SC", "Noto Sans Devanagari", "DejaVu Sans"];
 const MONOGRAM_WEIGHT: u16 = 600;
 
 /// The system font list, while a monogram is being drawn: shared by the
