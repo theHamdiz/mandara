@@ -468,3 +468,47 @@ fn real_pinnacle_switches_composes_and_moves() {
     driver.select_primary(&monitor, 3).unwrap();
     assert!(settled(&|| driver.get_navigation_state().is_ok_and(|nav| nav[0].1.active_ids().collect::<Vec<_>>() == [3])), "tags answer after the reload: {:#?}", driver.get_navigation_state());
 }
+
+/// Runs against an isolated Pinnacle with two outputs. Its nested session
+/// has one, so this takes a build with Pinnacle's own test backend
+/// (`--features testing`) that adds two; the windows are as above.
+#[test]
+#[ignore = "requires an isolated Pinnacle with two outputs and its marker"]
+fn two_real_outputs_keep_their_own_tags() {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap();
+    assert!(runtime.starts_with("/tmp") || runtime.starts_with("/var/tmp"), "not the desktop's runtime directory");
+    assert_eq!(std::fs::read_to_string(runtime.join(".mandara-pinnacle-test")).unwrap().trim(), "mandara isolated pinnacle test");
+    let driver = PinnacleDriver::from_env().unwrap();
+    let events = driver.subscribe_events();
+    let settled = |done: &dyn Fn() -> bool| until(|| {
+        while events.try_recv().is_ok() {}
+        done()
+    });
+    let nav = driver.get_navigation_state().unwrap();
+    eprintln!("navigation: {nav:#?}\nmonitors: {:#?}", driver.get_monitors().unwrap());
+    let [(left, _), (right, _)] = &nav[..] else { panic!("two outputs expected") };
+    assert_ne!(left, right);
+    for (name, model) in &nav {
+        let NavigationModel::BitmaskTags { tags, .. } = model else { panic!("tags expected") };
+        assert!(tags.len() >= 4 && tags.iter().zip(1..).all(|(tag, id)| tag.id == id), "{name} counts its own tags: {tags:?}");
+    }
+    let monitors = driver.get_monitors().unwrap();
+    assert_eq!(monitors.len(), 2, "{monitors:#?}");
+    driver.select_primary(left, 2).unwrap();
+    driver.select_primary(right, 1).unwrap();
+    assert!(settled(&|| active(&driver, 0) == [2] && active(&driver, 1) == [1]));
+    driver.toggle_secondary(right, 3).unwrap();
+    assert!(settled(&|| active(&driver, 1) == [1, 3]));
+    assert_eq!(active(&driver, 0), [2], "the other output's tags stay");
+    driver.select_primary(left, 4).unwrap();
+    assert!(settled(&|| active(&driver, 0) == [4]));
+    assert_eq!(active(&driver, 1), [1, 3]);
+    // A window stays on its output when it goes to another tag there.
+    let find = || driver.query(State::clients).unwrap().into_iter().find(|c| c.app_id == "one");
+    assert!(settled(&|| find().is_some()), "{:#?}", driver.get_all_clients());
+    let one = find().unwrap();
+    driver.move_client_to(Some(one.id), 2).unwrap();
+    assert!(settled(&|| find().is_some_and(|c| c.tags == [2])), "{:#?}", find());
+    assert_eq!(find().unwrap().monitor, one.monitor);
+    eprintln!("clients: {:#?}", driver.get_all_clients().unwrap());
+}

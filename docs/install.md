@@ -1195,7 +1195,8 @@ so instead.
 [Pinnacle](https://github.com/pinnacle-comp/pinnacle) is recognised by the
 program that owns your display, by `PINNACLE_GRPC_SOCKET` and by
 `XDG_CURRENT_DESKTOP=pinnacle`. Mandara's driver was tested with Pinnacle
-0.2.2 in test sessions with one display, not yet on real hardware; please
+0.2.2 in test sessions, not yet on real hardware. Two displays were tested
+only with a test build of Pinnacle that simulates them; please
 [report](https://github.com/theHamdiz/mandara/issues) what you see on yours.
 Pinnacle is built from source; its login session appears in Mandara Login like
 any other.
