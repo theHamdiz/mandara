@@ -30,6 +30,7 @@ use super::board::{Face, Game, Level, MAX_CELLS, State};
 use super::model::Mines;
 use crate::bidi::Bidi as _;
 use crate::games::sudoku::view::Surface;
+use crate::kit::tokens;
 
 /// The card's width at scale 1.
 pub const REF_W: f32 = 340.0;
@@ -37,6 +38,9 @@ const INNER_W: f32 = REF_W - 2.0 * PAD;
 /// Largest cell, and the most room a field takes in the panel.
 const MAX_CELL: f32 = 34.0;
 const MAX_FIELD: (f32, f32) = (760.0, 560.0);
+/// The most height a field takes in a card of the reference width: just
+/// enough for an Expert field on its side.
+const MAX_CARD_FIELD: f32 = 580.0;
 /// A card turns a wide field on its side when its cells would be smaller.
 const TURN_BELOW: f32 = 18.0;
 /// Shares of a cell: the line between cells, corners, digits and glyphs.
@@ -80,11 +84,12 @@ impl Layout {
         Self { cols: w.into(), rows: h.into(), cell, turned: false }
     }
 
-    /// In a card with `room` px across.
-    pub fn card((w, h): (u8, u8), room: f32) -> Self {
+    /// In a card with `room` px across, at width scale `u`: cells as large
+    /// as fit across, unless that makes them huge or the card too tall.
+    pub fn card((w, h): (u8, u8), room: f32, u: f32) -> Self {
         let turned = w > h && room / f32::from(w) < TURN_BELOW;
         let (cols, rows) = if turned { (h, w) } else { (w, h) };
-        Self { cols: cols.into(), rows: rows.into(), cell: room / f32::from(cols), turned }
+        Self { cols: cols.into(), rows: rows.into(), cell: (room / f32::from(cols)).min(MAX_CELL * u).min(MAX_CARD_FIELD * u / f32::from(rows)), turned }
     }
 
     pub fn field(&self) -> (f32, f32) {
@@ -113,10 +118,15 @@ pub fn panel_size(field: (u8, u8)) -> (f32, f32) {
     (REF_W.max(w + 2.0 * (PAD + FIELD_PAD)), card_height(h, 1.0))
 }
 
+fn set_panel(cell: &Cell<Size<Pixels>>, field: (u8, u8)) {
+    let (w, h) = panel_size(field);
+    cell.set(size(px(w), px(h)));
+}
+
 /// A card's size at `width` px for a field.
 pub fn card_size(field: (u8, u8), width: f32) -> (f32, f32) {
     let u = width / REF_W;
-    (width, card_height(Layout::card(field, (INNER_W - 2.0 * FIELD_PAD) * u).field().1, u))
+    (width, card_height(Layout::card(field, (INNER_W - 2.0 * FIELD_PAD) * u, u).field().1, u))
 }
 
 pub fn level_name(level: Level) -> SharedString {
@@ -144,6 +154,16 @@ pub struct MinesView {
 
 impl MinesView {
     pub fn new(model: Entity<Mines>, surface: Surface, panel: Option<Rc<Cell<Size<Pixels>>>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        if let Some(size) = panel.clone() {
+            // The panel reads its size before this view draws: set it as the
+            // field changes, or it would follow a frame late.
+            cx.observe(&model, move |_, m, cx| {
+                if let Some(g) = &m.read(cx).game {
+                    set_panel(&size, (g.shape.w, g.shape.h));
+                }
+            })
+            .detach();
+        }
         Self { frame: Frame::new(model, surface, window, cx), panel, field: no_bounds(), layout: Layout::panel((9, 9)), hover: None, pressed: None, cursor: None, choosing: false }
     }
 
@@ -340,12 +360,12 @@ impl Render for MinesView {
             self.layout = Layout::panel(shape);
             let card = panel_size(shape);
             if let Some(cell) = &self.panel {
-                cell.set(size(px(card.0), px(card.1)));
+                set_panel(cell, shape);
             }
             (card, 1.0)
         } else {
             let u = width / REF_W;
-            self.layout = Layout::card(shape, (INNER_W - 2.0 * FIELD_PAD) * u);
+            self.layout = Layout::card(shape, (INNER_W - 2.0 * FIELD_PAD) * u, u);
             (card_size(shape, width), u)
         };
         if !self.frame.begin(card, window, cx) {
@@ -409,7 +429,7 @@ impl MinesView {
         let view = cx.entity();
         let over = self.choosing.then(|| {
             let levels = Level::ALL.into_iter().map(|level| look.chip(("mines-level", level as usize), level_name(level), level == g.level).on_click(cx.listener(move |this, _, _, cx| this.start(Some(level), cx))));
-            let best = m.records().filter(|r| r.best_ms > 0).map(|r| tf("Best {time}", &[("time", &format_ms(r.best_ms))]));
+            let best = m.records().filter(|r| r.best_ms > 0).map(|r| tf("Best: {time}", &[("time", &format_ms(r.best_ms))]));
             look.over(t("New game"))
                 .child(look.chips(levels))
                 .children(best.map(|b| look.line(b)))
@@ -511,6 +531,11 @@ impl MinesView {
             .flex()
             .justify_center()
             .child(div().p(look.px(FIELD_PAD)).rounded(look.px(FIELD_RADIUS)).when(!self.choosing, |el| el.bg(plate.hsla())).child(field))
+            .when(m.preparing && !self.choosing, |el| {
+                // A quiet word over the field while it is worked out.
+                let word = div().px(look.px(PAD)).py(look.px(tokens::SM)).rounded_full().bg(p.surface_container.hsla()).child(look.line(t("Preparing…")));
+                el.child(div().absolute().inset_0().flex().items_center().justify_center().child(word))
+            })
             .children(over)
             .into_any_element()
     }
@@ -521,12 +546,13 @@ impl MinesView {
             let line = match (g.state, best) {
                 (State::Won, Some(_)) if m.new_best => t("Your best time yet").to_string(),
                 (State::Won, _) if g.assisted => t("A click was taken back, so this time isn't a record").to_string(),
-                (_, Some(r)) => tf("Best {time}", &[("time", &format_ms(r.best_ms))]),
+                (_, Some(r)) => tf("Best: {time}", &[("time", &format_ms(r.best_ms))]),
                 _ => String::new(),
             };
             let level = g.level;
             return look
                 .tools()
+                .gap(look.px(tokens::SM))
                 .items_center()
                 .child(div().flex_1().min_w(px(0.0)).child(look.line(line).text_start()))
                 .when(m.can_undo(), |el| el.child(look.chip(("mines", ID_UNDO), t("Undo"), false).on_click(cx.listener(|this, _, _, cx| this.act(Mines::undo, cx)))))
@@ -559,10 +585,31 @@ mod tests {
     }
 
     #[test]
+    fn a_cards_field_is_never_taller_than_a_screen_nor_wider_than_the_card() {
+        for u in [0.8, 1.0, 1.5] {
+            for w in 6..=30 {
+                for h in 6..=24 {
+                    let room = (INNER_W - 2.0 * FIELD_PAD) * u;
+                    let l = Layout::card((w, h), room, u);
+                    let (across, down) = l.field();
+                    assert!(across <= room + 0.01 && down <= MAX_CARD_FIELD * u + 0.01, "{w} × {h}: {l:?}");
+                    assert!(l.cell <= MAX_CELL * u, "{w} × {h}: {l:?}");
+                }
+            }
+        }
+        // The classic levels still fill the card.
+        let room = INNER_W - 2.0 * FIELD_PAD;
+        for level in [Level::Beginner, Level::Intermediate, Level::Expert] {
+            let s = level.shape().unwrap();
+            assert!((Layout::card((s.w, s.h), room, 1.0).field().0 - room).abs() < 0.01, "{level:?}");
+        }
+    }
+
+    #[test]
     fn a_narrow_card_turns_a_wide_field_and_keeps_every_cell() {
-        let l = Layout::card((30, 16), 320.0);
-        assert!(l.turned && l.cols == 16 && l.cell == 20.0);
-        let wide = Layout::card((30, 16), 600.0);
+        let l = Layout::card((30, 16), 304.0, 1.0);
+        assert!(l.turned && l.cols == 16 && l.cell == 19.0);
+        let wide = Layout::card((30, 16), 600.0, 2.0);
         assert!(!wide.turned && wide.cols == 30);
         for l in [l, wide] {
             let mut seen = [false; 480];

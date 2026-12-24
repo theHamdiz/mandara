@@ -4,14 +4,16 @@
 //! never need a guess are worked out on the blocking pool.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Instant;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Context, Entity};
 
 use super::super::Accent;
 use super::super::attention::{self, Attention, Played};
 use super::super::clock::PlayClock;
+use super::super::jobs::Jobs;
 use super::super::save_io::{self, Persist, Saver};
 use super::board::{Face, Game, Level, RECORDS, Shape, State, Stats};
 use super::save::{self, Loaded};
@@ -81,6 +83,21 @@ pub fn live_size() -> (u8, u8) {
     }
 }
 
+/// A field takes this long before the game says it is being prepared:
+/// most are there sooner, and a word that flashes past only distracts.
+const PREPARING_AFTER: Duration = Duration::from_millis(200);
+
+/// A field to work out for a first click.
+struct Lay {
+    field: Box<Game>,
+    cell: usize,
+    seed: u64,
+    /// The game it is for.
+    dealt: u64,
+    /// Set once that game is gone.
+    stop: Arc<AtomicBool>,
+}
+
 pub struct Mines {
     pub loaded: bool,
     loading: bool,
@@ -92,6 +109,11 @@ pub struct Mines {
     pub flag_mode: bool,
     /// The first click, while a field without guesses is worked out for it.
     pub laying: Option<usize>,
+    /// It takes long enough to say so.
+    pub preparing: bool,
+    /// Fields being worked out, one at a time, and how to stop the latest.
+    jobs: Jobs<Lay>,
+    stop: Arc<AtomicBool>,
     /// Tells the latest game's worker from an older one's.
     dealt: u64,
     /// The seed of the field to lay (`None`: a fresh one).
@@ -166,22 +188,29 @@ impl Mines {
             })
             .detach();
             attention::follow_panel(cx);
-            Self {
-                loaded: false,
-                loading: false,
-                game: None,
-                stats: [Stats::default(); RECORDS],
-                clock: PlayClock::default(),
-                attention: Attention::default(),
-                flag_mode: false,
-                laying: None,
-                dealt: 0,
-                seed: None,
-                new_best: false,
-                settings,
-                saver: Saver::default(),
-            }
+            Self::new(settings)
         })
+    }
+
+    fn new(settings: Settings) -> Self {
+        Self {
+            loaded: false,
+            loading: false,
+            game: None,
+            stats: [Stats::default(); RECORDS],
+            clock: PlayClock::default(),
+            attention: Attention::default(),
+            flag_mode: false,
+            laying: None,
+            preparing: false,
+            jobs: Jobs::default(),
+            stop: Arc::default(),
+            dealt: 0,
+            seed: None,
+            new_best: false,
+            settings,
+            saver: Saver::default(),
+        }
     }
 
     fn on_loaded(&mut self, parsed: Option<Loaded>, cx: &mut Context<Self>) {
@@ -211,6 +240,7 @@ impl Mines {
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         LIVE.store(0, Ordering::Relaxed);
+        self.call_off();
         self.attention = Attention::default();
         if attention::sync(self) {
             save_io::changed(self, cx);
@@ -223,14 +253,21 @@ impl Mines {
     pub fn new_game(&mut self, level: Option<Level>, seed: Option<u64>, cx: &mut Context<Self>) {
         let level = level.unwrap_or(self.settings.level);
         self.game = Some(Game::new(level, self.settings.shape(level)));
-        self.dealt += 1;
-        self.laying = None;
+        self.call_off();
         self.seed = seed;
         self.clock = PlayClock::default();
         self.new_best = false;
         self.resized(cx);
         save_io::changed(self, cx);
         cx.notify();
+    }
+
+    /// Nobody waits for the field being worked out any more.
+    fn call_off(&mut self) {
+        self.dealt += 1;
+        (self.laying, self.preparing) = (None, false);
+        self.stop.store(true, Ordering::Relaxed);
+        self.jobs.forget_waiting();
     }
 
     /// Opens `cell`; the first click lays the mines. Whether it did (or
@@ -253,28 +290,18 @@ impl Mines {
             return self.play(|g| g.open(cell), cx);
         }
         self.laying = Some(cell);
-        let (mut field, dealt) = (Box::new(g.clone()), self.dealt);
+        self.stop = Arc::default();
+        let (dealt, job) = (self.dealt, Lay { field: Box::new(g.clone()), cell, seed, dealt: self.dealt, stop: self.stop.clone() });
+        if let Some(job) = self.jobs.ask(job) {
+            Self::work_out(job, cx);
+        }
         cx.spawn(async move |weak, cx| {
-            let field = mandara_services::runtime::unblock(move || {
-                solver::lay(&mut field, cell, seed);
-                field
-            })
-            .await;
+            cx.background_executor().timer(PREPARING_AFTER).await;
             let _ = weak.update(cx, |m, cx| {
-                // Another game started meanwhile: its field is its own.
-                if m.dealt != dealt {
-                    return;
+                if m.dealt == dealt && m.laying.is_some() {
+                    m.preparing = true;
+                    cx.notify();
                 }
-                m.laying = None;
-                if let Some(g) = m.game.as_mut() {
-                    // Flags set while waiting stay.
-                    let marks: Vec<_> = (0..g.len()).map(|c| g.mark(c)).collect();
-                    *g = *field;
-                    for (c, mark) in marks.into_iter().enumerate() {
-                        g.set_mark(c, mark);
-                    }
-                }
-                m.play(|g| g.open(cell), cx);
             });
         })
         .detach();
@@ -282,12 +309,55 @@ impl Mines {
         true
     }
 
+    /// Works a field out on the blocking pool, then the one waiting.
+    fn work_out(mut job: Lay, cx: &mut Context<Self>) {
+        cx.spawn(async move |weak, cx| {
+            let job = mandara_services::runtime::unblock(move || {
+                solver::lay(&mut job.field, job.cell, job.seed, &job.stop);
+                job
+            })
+            .await;
+            let _ = weak.update(cx, |m, cx| {
+                if let Some(next) = m.jobs.done() {
+                    Self::work_out(next, cx);
+                }
+                let cell = job.cell;
+                if m.laid(job) {
+                    m.play(|g| g.open(cell), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A field was worked out: puts its mines into the game that asked for
+    /// them; whether it is still on.
+    fn laid(&mut self, job: Lay) -> bool {
+        // Another game started meanwhile: its field is its own.
+        if self.dealt != job.dealt {
+            return false;
+        }
+        (self.laying, self.preparing) = (None, false);
+        let Some(g) = self.game.as_mut() else { return false };
+        // Flags set while waiting stay.
+        let marks: Vec<_> = (0..g.len()).map(|c| g.mark(c)).collect();
+        *g = *job.field;
+        for (c, mark) in marks.into_iter().enumerate() {
+            g.set_mark(c, mark);
+        }
+        true
+    }
+
     pub fn chord(&mut self, cell: usize, cx: &mut Context<Self>) -> bool {
         self.play(|g| g.chord(cell), cx)
     }
 
-    /// Flag, question mark, nothing.
+    /// Flag, question mark, nothing. Not on the cell a field is being
+    /// worked out for: it opens as soon as that is done.
     pub fn mark(&mut self, cell: usize, cx: &mut Context<Self>) -> bool {
+        if self.laying == Some(cell) {
+            return false;
+        }
         let questions = self.settings.questions;
         self.play(|g| g.cycle_mark(cell, questions), cx)
     }
@@ -380,3 +450,43 @@ impl Mines {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::super::board::Mark;
+    use super::*;
+
+    fn waiting() -> (Mines, Lay) {
+        let mut m = Mines::new(Settings::of(&mandara_config::ShellConfig::default()));
+        let game = Game::new(Level::Beginner, m.settings.shape(Level::Beginner));
+        let mut field = Box::new(game.clone());
+        field.lay(40, 3);
+        m.game = Some(game);
+        m.laying = Some(40);
+        let job = Lay { field, cell: 40, seed: 3, dealt: m.dealt, stop: m.stop.clone() };
+        (m, job)
+    }
+
+    #[test]
+    fn flags_set_while_a_field_is_worked_out_stay() {
+        let (mut m, job) = waiting();
+        assert!(m.game.as_mut().unwrap().set_mark(7, Mark::Flag));
+        assert!(m.laid(job) && m.laying.is_none());
+        let g = m.game.as_mut().unwrap();
+        assert_eq!((g.mark(7), g.flags, g.state), (Mark::Flag, 1, State::Playing));
+        assert!(g.open(40));
+    }
+
+    #[test]
+    fn a_new_game_calls_the_field_being_worked_out_off() {
+        let (mut m, job) = waiting();
+        m.preparing = true;
+        m.jobs.ask(Lay { field: job.field.clone(), stop: job.stop.clone(), ..job });
+        m.jobs.ask(Lay { field: job.field.clone(), stop: job.stop.clone(), ..job });
+        m.call_off();
+        assert!(job.stop.load(Ordering::Relaxed), "its worker ends at once");
+        assert!(m.jobs.done().is_none(), "and nothing waits behind it");
+        assert_eq!((m.laying, m.preparing), (None, false));
+        assert!(!m.laid(job), "a field that still arrives belongs to no game");
+        assert_eq!(m.game.as_ref().unwrap().state, State::Fresh);
+    }
+}

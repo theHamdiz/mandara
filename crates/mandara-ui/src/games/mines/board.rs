@@ -389,12 +389,13 @@ pub struct Stats {
 }
 
 impl Stats {
-    /// Notes a win; whether it is the fastest so far.
+    /// Notes a win; whether it is the fastest so far. A clock that never
+    /// ran (nobody was looking: a command played) is no time.
     pub fn record_win(&mut self, ms: u64, assisted: bool) -> bool {
         self.won = self.won.saturating_add(1);
-        let best = !assisted && (self.best_ms == 0 || ms < self.best_ms);
+        let best = !assisted && ms > 0 && (self.best_ms == 0 || ms < self.best_ms);
         if best {
-            self.best_ms = ms.max(1);
+            self.best_ms = ms;
         }
         best
     }
@@ -513,7 +514,8 @@ mod tests {
         let mut s = Stats::default();
         assert!(!s.record_win(10, g.assisted));
         assert_eq!((s.won, s.best_ms), (1, 0));
-        assert!(s.record_win(900, false) && !s.record_win(901, false));
+        assert!(!s.record_win(0, false) && s.best_ms == 0, "a clock that never ran is no time");
+        assert!(s.record_win(900, false) && !s.record_win(901, false) && !s.record_win(0, false));
     }
 
     #[test]

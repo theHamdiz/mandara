@@ -9,6 +9,9 @@
 //! field marked as guess-free is one. The work is bounded: a field too
 //! crowded to manage is dealt as it is, and says so.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
 use super::super::rng::Rng;
 use super::board::{Game, MAX_CELLS, Shape};
 
@@ -199,19 +202,28 @@ fn repair(mines: &mut [u16], stuck: &Player, first: usize, rng: &mut Rng) -> Opt
     Some(())
 }
 
+/// How long [`lay`] may look (an ordinary processor tries everything it
+/// would in half of it): past it an ordinary field is dealt.
+const BUDGET: Duration = Duration::from_millis(2500);
+
 /// Lays `game`'s mines away from `first` so that it never needs a guess,
 /// if such a field turns up in time ([`Game::no_guess`]); else an ordinary
-/// one. The same seed deals the same field.
-pub fn lay(game: &mut Game, first: usize, seed: u64) {
+/// one. The same seed deals the same field. It ends at once when `stop`
+/// is set: nobody waits for the field any more.
+pub fn lay(game: &mut Game, first: usize, seed: u64, stop: &AtomicBool) {
+    let until = Instant::now() + BUDGET;
     let mut rng = Rng::new(seed);
     let mut plain = game.clone();
     plain.lay(first, seed);
     let mut mines = Vec::with_capacity(usize::from(game.shape.mines));
-    for _ in 0..DEALS {
+    'deals: for _ in 0..DEALS {
         game.lay(first, rng.next_u64());
         mines.clear();
         mines.extend((0..game.len()).filter(|c| game.mine(*c)).map(|c| c as u16));
         for _ in 0..REPAIRS {
+            if stop.load(Ordering::Relaxed) || Instant::now() >= until {
+                break 'deals;
+            }
             let mut p = Player::new(game);
             p.open(first);
             if p.run() {
@@ -278,12 +290,12 @@ mod tests {
             for seed in 0..12u64 {
                 let first = (seed as usize * 53) % shape.cells();
                 let mut g = Game::new(level, shape);
-                lay(&mut g, first, seed);
+                lay(&mut g, first, seed, &AtomicBool::new(false));
                 assert!(g.no_guess, "{level:?} {seed}");
                 assert!(solves(&g, first) && g.near(first) == 0 && !g.mine(first));
                 assert!(g.valid());
                 let mut again = Game::new(level, shape);
-                lay(&mut again, first, seed);
+                lay(&mut again, first, seed, &AtomicBool::new(false));
                 assert_eq!(g, again, "a seed deals one field");
             }
         }
@@ -292,10 +304,20 @@ mod tests {
     #[test]
     fn a_crowded_field_is_dealt_as_it_is_and_says_so() {
         let mut g = Game::new(Level::Custom, Shape::custom(30, 24, 700));
-        let t = std::time::Instant::now();
-        lay(&mut g, 0, 1);
-        eprintln!("worst case: {:?}", t.elapsed());
+        lay(&mut g, 0, 1, &AtomicBool::new(false));
         assert!(!g.no_guess && g.valid() && g.state == State::Playing);
+    }
+
+    /// A field nobody waits for any more is not worked out: 350 mines on
+    /// the largest one take over a second to try.
+    #[test]
+    fn a_field_no_longer_wanted_stops_at_once_and_is_still_a_field() {
+        let mut g = Game::new(Level::Custom, Shape::custom(30, 24, 350));
+        lay(&mut g, 40, 1, &AtomicBool::new(true));
+        assert!(!g.no_guess && g.valid() && g.near(40) == 0 && !g.mine(40));
+        let mut plain = Game::new(Level::Custom, Shape::custom(30, 24, 350));
+        plain.lay(40, 1);
+        assert_eq!(g, plain, "the ordinary field of that seed");
     }
 
     /// `cargo test --release -p mandara-ui guess_free_timing -- --ignored --nocapture`
@@ -307,7 +329,7 @@ mod tests {
                 .map(|seed| {
                     let mut g = Game::new(level, level.shape().unwrap());
                     let t = std::time::Instant::now();
-                    lay(&mut g, 40, seed);
+                    lay(&mut g, 40, seed, &AtomicBool::new(false));
                     t.elapsed()
                 })
                 .collect();
