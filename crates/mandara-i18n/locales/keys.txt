@@ -482,6 +482,7 @@ Add the launcher
 Add the subscriptions of an OPML file (from another feed reader)
 Add the sunnah prayers
 Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.
+Add time
 Add to PATH as {name}
 Add to PATH by default
 Add to bar
@@ -761,6 +762,8 @@ Applies instantly
 Applies live on {compositor}; apps started from now on use it too.
 Applies now; reverts after {seconds} s unless you keep it
 Applies when password symbols morph from shapes into dots.
+Applies when reminders are spread through the day.
+Applies when reminders come at exact times.
 Apply
 Apply Mandara fonts to the desktop
 Apply a Studio window design without changing the desktop Look
@@ -858,6 +861,7 @@ Articles per feed
 Articles you already have show at once; new ones follow.
 As
 As a solid rock is not shaken by the wind, wise people falter not amidst blame and praise.
+As many as you like, on the 24-hour clock
 As tall as its buttons, or as tall as the panel beside it with the buttons spread evenly over it
 Ask a window to close
 Ask for KeePassXC at login
@@ -886,7 +890,6 @@ Assistant
 Asymmetric
 At a glance
 At exact times
-At exact times: as many as you like, separated by commas, on the 24-hour clock
 At least one administrator must remain
 At least one display must stay on
 At most {count} outputs can have their own preset
@@ -1339,6 +1342,7 @@ Center tile
 Centre
 Certificate password
 Chain of narrators
+Chain of narrators not shown
 Chamfer
 Change
 Change GRUB settings
@@ -3582,6 +3586,7 @@ How many of the newest files a stack shows
 How many recent apps
 How many recent log lines the logs view loads
 How many windows are listed
+How many, evenly apart from the first to the last
 How meters and progress bars are drawn
 How much of it has passed
 How much of the screen edge the notch spans
@@ -5377,6 +5382,7 @@ No projects with a picture match this search
 No randomness available: {error}
 No readable volumes — insert media or format the drive
 No release yet
+No reminder comes until you add a time.
 No removable drives
 No repositories found
 No repositories to watch
@@ -6457,7 +6463,7 @@ Quiet hours
 Quiet hours end
 Quiet hours start
 Quiet in do not disturb
-Quiet notifications with a fresh verse or hadith: one each morning, as many as you like spread evenly through the day, or at the exact times you list. After sleep or a late start at most one is caught up
+Quiet notifications with a fresh verse or hadith
 Quiet while a fullscreen app is focused
 Quiet while media plays
 Quiet while your screen is shared
@@ -7827,9 +7833,6 @@ Spoiler
 Spoilers
 Spread salam
 Spread through the day
-Spread through the day: how many, evenly apart from the first to the last
-Spread through the day: when the first one comes
-Spread through the day: when the last one comes; earlier than the first means after midnight
 Spring feel
 Springs
 Springs, speed and reduced motion
@@ -9882,7 +9885,9 @@ When no task is running, draw a quiet dim light instead of leaving the pill empt
 When pointed at
 When the Trash is emptied
 When the app you copied from quits, its last copy can still be pasted
+When the first one comes
 When the gh CLI is signed in, use its token for private repositories and higher rate limits (else GITHUB_TOKEN)
+When the last one comes; earlier than the first means after midnight
 When the monitors of a saved profile are connected, switch to it
 When the outer ring of widgets appears
 When the skwird file index runs, the best matching names in your whole home join the file results. Hidden folders and node_modules stay out

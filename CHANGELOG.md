@@ -10,7 +10,8 @@ About → What's new shows it too.
 
 - **As many Jannah reminders a day as you want.** Studio → Plugins → Jannah →
   Reminders sends a fresh verse or hadith each morning, spread evenly between
-  two times, or at the exact times you list. `mandara msg jannah reminders`
+  two times, or at exact times: add a row for each and set it with the
+  arrows. `mandara msg jannah reminders`
   shows when the next one comes and lets you add and remove times. If you had
   the morning reminder on, it stays as it was.
 
@@ -21,6 +22,11 @@ About → What's new shows it too.
   *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same.
 - **A reminder opens what it shows.** Click a Jannah notification to read that
   very verse or hadith in full.
+- **You can tell when the narrators are left out.** Cards, desktop widgets and
+  copied images of a hadith now say when its chain of narrators isn't shown,
+  and one click shows it.
+- **One number for one hadith.** The Hadith reader shows its place in the book
+  and no second, slightly different count beside it.
 
 ### Fixed
 
@@ -32,6 +38,13 @@ About → What's new shows it too.
   long narration used to open at its first quoted words and end at its last
   ones, so the story before and after them was missing. Now only the names of
   the narrators are set aside, in the Hadith and Jannah plugins alike.
+- **Arabic looks right in the faith plugins.** *Next* stands at the left edge,
+  icons and links in the sidebar cards are on the correct side, and one card no
+  longer mixes ١٢٣ with 123.
+- **Long texts fit narrow desktop widgets.** Japanese, Chinese and very long
+  words go on over the next line, so no letter is cut off.
+- **Jannah's arch stays whole while you scroll.** The soft edge of the text no
+  longer paints over its gold lines.
 - **Jannah notifications say when a text goes on.** A long one used to stop
   after its first sentence as if that were all of it. Now it ends in an
   ellipsis.

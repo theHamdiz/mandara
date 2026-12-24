@@ -421,9 +421,15 @@ These four opt-in plugins share these things (the last two are for Jannah, the Q
   *Next verse*. The wheel moves the text first; at its end it moves the
   panel or sidebar around it. Lists show one line of each, ending in an
   ellipsis, and open the whole of it.
+- **The narrators, when you want them.** A hadith's words begin after its
+  chain of narrators. Where the chain isn't shown, a quiet line says so (on
+  the cards, the desktop widgets and copied images too), and *Show the chain
+  of narrators* or a click opens the full text. If Mandara can't tell where
+  the chain ends, it shows everything.
 - **On the desktop too.** A widget shows the whole text when it fits. A
   longer one scrolls in place under the wheel, with a slim mark for where
-  you are, and a click opens it in its reader (`desktop widgets press <id>
+  you are and its own *End of the hadith*, and a click opens it in its
+  reader (`desktop widgets press <id>
   read:<jannah|quran|hadith>:<ref>` does the same).
 
 **Jannah's reminders.** Studio → Plugins → Jannah → *Reminders* sends a
@@ -433,7 +439,11 @@ quiet notification with a fresh verse or hadith:
 - *Spread through the day*: as many as you like, evenly apart from the first
   time to the last. A last time earlier than the first runs past midnight,
   and the same time twice means the whole day.
-- *At exact times*: list as many as you like, such as `08:00, 13:30, 21:00`.
+- *At exact times*: one row for each time, as many as you like. **Add time**
+  adds one, the arrows change it and the cross removes it. With no times
+  listed, Studio says that no reminder comes. In the config file, times may
+  also be written `٠٨:٠٠، ١٣:٣٠` or `08：00、13：30`; one that can't be read is
+  named in Studio and the others still work.
 
 Each one follows your sources, your language and Do not disturb. The
 notification shows the first lines, with an ellipsis when there is more, and

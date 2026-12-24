@@ -415,6 +415,8 @@ pub enum Control {
     Icon,
     /// A daily time `HH:MM`, edited with hour / minute steppers.
     Time,
+    /// A list of daily times `HH:MM`: a stepper for each, add and remove.
+    Times,
     /// A number that may be unset (`null` = "keep my compositor's value").
     OptionalSlider {
         min: f64,
@@ -1083,6 +1085,14 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         return Some(reason);
     }
     match setting.path {
+        "/plugins/settings/jannah/reminder_count" | "/plugins/settings/jannah/reminder_start" | "/plugins/settings/jannah/reminder_end"
+            if cfg.plugins.setting_str("jannah", "reminders") != Some(jannah_reminders::SPREAD) =>
+        {
+            Some(tk("Applies when reminders are spread through the day."))
+        }
+        "/plugins/settings/jannah/reminder_times" if cfg.plugins.setting_str("jannah", "reminders") != Some(jannah_reminders::TIMES) => {
+            Some(tk("Applies when reminders come at exact times."))
+        }
         "/lock/clock_style"
             if setting.control.has_value()
                 && cfg.lock.design != mandara_config::desktop::LockDesign::Mandara =>
@@ -3766,9 +3776,7 @@ fn build() -> Vec<Setting> {
             tk("Jannah"),
             JANNAH_REMINDERS_PATH,
             tk("Reminders"),
-            tk(
-                "Quiet notifications with a fresh verse or hadith: one each morning, as many as you like spread evenly through the day, or at the exact times you list. After sleep or a late start at most one is caught up",
-            ),
+            tk("Quiet notifications with a fresh verse or hadith"),
             Choice(
                 const {
                     &[
@@ -3786,7 +3794,7 @@ fn build() -> Vec<Setting> {
             tk("Jannah"),
             "/plugins/settings/jannah/reminder_count",
             tk("Reminders a day"),
-            tk("Spread through the day: how many, evenly apart from the first to the last"),
+            tk("How many, evenly apart from the first to the last"),
             Number {
                 min: 1.0,
                 max: jannah_reminders::MAX_COUNT as f64,
@@ -3798,7 +3806,7 @@ fn build() -> Vec<Setting> {
             tk("Jannah"),
             "/plugins/settings/jannah/reminder_start",
             tk("First reminder"),
-            tk("Spread through the day: when the first one comes"),
+            tk("When the first one comes"),
             Time,
             Value::from(jannah_reminders::DEFAULT_START),
         ),
@@ -3807,7 +3815,7 @@ fn build() -> Vec<Setting> {
             tk("Jannah"),
             "/plugins/settings/jannah/reminder_end",
             tk("Last reminder"),
-            tk("Spread through the day: when the last one comes; earlier than the first means after midnight"),
+            tk("When the last one comes; earlier than the first means after midnight"),
             Time,
             Value::from(jannah_reminders::DEFAULT_END),
         ),
@@ -3816,10 +3824,8 @@ fn build() -> Vec<Setting> {
             tk("Jannah"),
             "/plugins/settings/jannah/reminder_times",
             tk("Reminder times"),
-            tk("At exact times: as many as you like, separated by commas, on the 24-hour clock"),
-            List {
-                placeholder: "08:00, 13:30, 21:00",
-            },
+            tk("As many as you like, on the 24-hour clock"),
+            Times,
             Value::Array(Vec::new()),
         ),
         sd(
@@ -5374,6 +5380,18 @@ mod tests {
                         setting.path
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_rows_of_the_chosen_reminders_can_be_changed() {
+        let row = |key: &str| settings().iter().find(|s| s.path.strip_prefix("/plugins/settings/jannah/reminder") == Some(key)).unwrap();
+        for (mode, open) in [("off", &[][..]), ("morning", &[]), ("spread", &["_count", "_start", "_end"]), ("times", &["_times"])] {
+            let cfg = set(&ShellConfig::default(), row("s"), Value::from(mode)).unwrap();
+            assert!(locked(row("s"), &cfg).is_none());
+            for key in ["_count", "_start", "_end", "_times"] {
+                assert_eq!(locked(row(key), &cfg).is_none(), open.contains(&key), "{mode} {key}");
             }
         }
     }
