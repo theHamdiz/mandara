@@ -2239,46 +2239,46 @@ impl Default for LauncherConfig {
             commands: vec![
                 cmd(
                     "g",
-                    "Search the web",
+                    mandara_i18n::tk("Search the web"),
                     "url:https://duckduckgo.com/?q={query}",
                     "search",
                 ),
                 cmd(
                     "yt",
-                    "Search YouTube",
+                    mandara_i18n::tk("Search YouTube"),
                     "url:https://www.youtube.com/results?search_query={query}",
                     "play",
                 ),
                 cmd(
                     "wiki",
-                    "Search Wikipedia",
+                    mandara_i18n::tk("Search Wikipedia"),
                     "url:https://en.wikipedia.org/w/index.php?search={query}",
                     "note",
                 ),
                 cmd(
                     "gh",
-                    "Search GitHub",
+                    mandara_i18n::tk("Search GitHub"),
                     "url:https://github.com/search?q={query}",
                     "grid",
                 ),
                 cmd(
                     "todo",
-                    "Add a to-do",
+                    mandara_i18n::tk("Add a to-do"),
                     "mandara:todo add {query}",
                     "list-check",
                 ),
-                cmd("note", "New note", "mandara:notes add {query}", "note"),
+                cmd("note", mandara_i18n::tk("New note"), "mandara:notes add {query}", "note"),
             ],
             skills: vec![
                 Skill {
-                    name: "Focus".into(),
-                    description: "Do not disturb on and a Pomodoro started".into(),
+                    name: mandara_i18n::tk("Focus").into(),
+                    description: mandara_i18n::tk("Do not disturb on and a Pomodoro started").into(),
                     steps: vec!["notifications dnd on".into(), "pomodoro start".into()],
                     icon: "timer".into(),
                 },
                 Skill {
-                    name: "Wind down".into(),
-                    description: "Do not disturb off, timer reset, dark appearance".into(),
+                    name: mandara_i18n::tk("Wind down").into(),
+                    description: mandara_i18n::tk("Do not disturb off, timer reset, dark appearance").into(),
                     steps: vec![
                         "notifications dnd off".into(),
                         "pomodoro reset".into(),

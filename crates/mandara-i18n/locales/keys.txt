@@ -444,6 +444,7 @@ Add a task
 Add a task; a leading #List files it there (the list is created if missing)
 Add a task…
 Add a task… (#list to file it)
+Add a to-do
 Add a user
 Add a widget
 Add an account
@@ -2318,7 +2319,9 @@ Do not carry tales
 Do not disturb
 Do not disturb every day between the times below
 Do not disturb is on
+Do not disturb off, timer reset, dark appearance
 Do not disturb on / off / toggle, optionally for a while (30m, 2h, 1h30m)
+Do not disturb on and a Pomodoro started
 Do not disturb state, server status and counts
 Do not disturb until {time}
 Do not disturb watches screen sharing
@@ -3068,6 +3071,7 @@ Fonts
 Fonts and text sizes everywhere
 Fonts and zip archives
 Fonts in use
+Fonts left to do: {count}
 For Liquid glass
 For developers
 For everyone (--system)
@@ -5169,6 +5173,7 @@ New keyring
 New layout (shuffle the seed)
 New moon
 New name
+New note
 New password
 New reminder
 New shelf
@@ -7291,7 +7296,10 @@ Search Arabic or meaning…
 Search Arabic, meaning or reference…
 Search GPUI Universe projects and return each match with the link that opens it
 Search GPUI projects…
+Search GitHub
 Search Wallhaven
+Search Wikipedia
+Search YouTube
 Search accounts…
 Search actions and settings
 Search and download wallpapers from wallhaven.cc right in the wallpaper picker
@@ -7337,6 +7345,7 @@ Search the downloaded collections: Arabic without diacritics, the meaning or a r
 Search the font library's list (fetched before with `fonts sources refresh`); --script Arab, --category serif, --variable, --sort name|styles|size, --limit 50
 Search the library
 Search the verses and hadith (Arabic without diacritics, or the meaning)
+Search the web
 Search the whole Qur'an
 Search themes…
 Search this community
@@ -8054,6 +8063,8 @@ Studio isn't running inside a Wayland session.
 Studio look id (see studio look list)
 Studio runs as its own process, so its usage is measured separately and never counted in the shell figures above.
 Studio shows them in your plugin's settings modal
+Studio was closed before this was done
+Studio was closed first. Its font library offers to go on.
 Study
 Style
 Styles
@@ -10056,6 +10067,7 @@ Width when attached
 Wiggle
 William Shakespeare
 Wind
+Wind down
 Wind ripples
 Wind speed
 Window
