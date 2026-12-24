@@ -126,7 +126,7 @@ one (see [No compositor yet](#no-compositor-yet)).
 | `--no-autostart` | Don't start Mandara with the compositor |
 | `--no-greeter` | Keep your login screen |
 | `--no-skwir` | Don't install [skwir](#files-app-skwir), Mandara's Files app |
-| `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
+| `--compositor mango\|niri\|hyprland\|umbriel\|sway\|river\|kwin\|aqueous\|labwc\|cosmic\|driftwm\|jay\|pinnacle` | Pick the compositor to integrate with. Missing compositors can be installed from your distribution's repositories after asking (`--yes` accepts); KWin requires an existing Plasma installation. |
 | `--repo OWNER/NAME` | Releases and sources from another repository |
 | `--dry-run` | Show everything that would happen, change nothing |
 | `--yes` | Don't ask; take every default |
@@ -281,14 +281,14 @@ The setup screen's *Compositor* row covers this in a terminal: leave it on
 back to this numbered list. It still needs an interactive terminal for your
 answer, but it does not need arrow keys or the setup screen.
 
-When none of MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc or COSMIC is
+When none of MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay or Pinnacle is
 installed, the installer
 lists the ones your distribution's own repositories carry and asks which
 to install, with the first one as the recommended default:
 
 ```text
 ==> Installing a compositor
-    No supported compositor is installed (MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC).
+    No supported compositor is installed (MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle).
       1) MangoWM (recommended) · mangowm
       2) Niri · niri
       3) Hyprland · hyprland
@@ -774,14 +774,14 @@ nothing in the read-only config; it prints the line to add instead.
 
 ## Compositors
 
-Mandara supports **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC and DriftWM** (River 0.3, `river-classic`; see below).
+Mandara supports **MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle** (River 0.3, `river-classic`; see below).
 `mandara setup` (run by the installer) hooks Mandara into your compositor
 with **one include line** in your own config, writes everything else to
 `~/.config/mandara/generated/`, starts Mandara at login with an absolute
 path, and checks the result with the compositor's own validator
 (`mango -p`, `niri validate`, `Hyprland --verify-config`,
 `umbriel config validate`, `sway --validate`), rolling back if it objects
-(see [Config doctor](#config-doctor)). **River, KWin, Aqueous, labwc and COSMIC do not use include lines.** River’s
+(see [Config doctor](#config-doctor)). **River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle do not use include lines.** River’s
 `init` is a program, not a config file, so there is no include line and
 no checker. Mandara never edits `init`; it sends River's settings over
 `river-control` while it runs, and you add the one autostart line
@@ -790,7 +790,10 @@ for workspaces and windows; its settings remain in Plasma System Settings.
 Aqueous is followed over its own IPC socket and keeps its settings in its
 own files ([see below](#aqueous)). labwc and COSMIC are followed over
 standard Wayland protocols; their settings stay in labwc's own files and in
-COSMIC Settings ([labwc](#labwc), [COSMIC](#cosmic)).
+COSMIC Settings ([labwc](#labwc), [COSMIC](#cosmic)). Jay is followed over
+Wayland protocols and Pinnacle over its own socket; their settings stay in
+Jay's `config.toml` and in your Pinnacle config program ([Jay](#jay),
+[Pinnacle](#pinnacle)).
 
 | | Include line in your config | Autostart |
 |---|---|---|
@@ -805,6 +808,9 @@ COSMIC Settings ([labwc](#labwc), [COSMIC](#cosmic)).
 | **Aqueous** | none: Mandara writes nothing in `~/.config/aqueous` | a systemd user unit you add ([see below](#aqueous)) |
 | **labwc** 0.8.3+ | none for shell settings; imported app colours can use `themerc-override` | the line you add to `~/.config/labwc/autostart`: `mandara &` |
 | **COSMIC** | none: COSMIC's settings stay in COSMIC Settings | add `mandara` in COSMIC Settings → Applications → Startup applications |
+| **DriftWM** | none: its settings stay in `~/.config/driftwm/config.toml` | add `mandara` to `autostart` in that file |
+| **Jay** | none: its settings stay in `~/.config/jay/config.toml` | an entry you add there, with a rule that lets Mandara see your workspaces ([see below](#jay)) |
+| **Pinnacle** | none: its settings are your own program in `~/.config/pinnacle` | one line you add to that program ([see below](#pinnacle)) |
 
 The setup picker offers KWin only when `kwin_wayland` is installed, and
 the installer warns when Plasma’s login session is missing
@@ -1086,6 +1092,117 @@ Desktop → Dock, and set COSMIC's panel to hide automatically in Desktop →
 Panel. The Config doctor reports whether `cosmic-comp` is installed;
 COSMIC has no standalone configuration checker.
 
+### Jay
+
+[Jay](https://github.com/mahkoh/jay) is recognised by the program that owns
+your display and by `XDG_CURRENT_DESKTOP=jay`. Mandara's driver was tested
+with Jay 1.15. Install Jay from its own packages; its login session appears
+in Mandara Login like any other.
+
+Jay lets an ordinary program draw its own surfaces and nothing more.
+Workspaces, windows, the clipboard, the lock screen, idle, screenshots,
+night light and displays each need a permission from
+`~/.config/jay/config.toml`. Mandara never edits that file and never works
+around it: run
+
+```sh
+mandara setup --compositor jay
+```
+
+and it prints the lines that are still missing. They are an entry for the
+`on-graphics-initialized` list,
+
+```toml
+{ type = "exec", exec = "/path/to/mandara" },
+```
+
+and this rule at the end of the file:
+
+```toml
+[[clients]]
+match.comm = "mandara"
+capabilities = [
+    "layer-shell",
+    "workspace-manager",
+    "foreign-toplevel-list",
+    "foreign-toplevel-manager",
+    "data-control",
+    "virtual-keyboard",
+    "idle-notifier",
+    "session-lock",
+    "screencopy",
+    "gamma-control-manager",
+    "head-manager",
+    "virtual-pointer",
+]
+```
+
+If you have no `config.toml` yet, run `jay config init` first: a file of your
+own replaces all of Jay's defaults, its shortcuts included. Then log in
+again, or reload Jay's config and restart Mandara: Jay tells a program what it
+may use only when the program connects. The rule covers Mandara only, not the
+programs you start from it.
+
+With the rule in place Mandara follows Jay's workspaces and windows over
+`ext-workspace-v1` and the wlr foreign-toplevel protocol on one background
+connection. Jay's workspaces exist while they are shown or have windows;
+choosing a number that doesn't exist yet creates it. The rule can't tell
+Mandara which workspace a window is on, so pills don't show app icons and
+Alt+Tab can't group by workspace. Jay offers that only to programs it starts
+with `privileged = true`, which also lets everything started from Mandara
+use every one of Jay's protocols; Mandara uses it when you choose to.
+
+Moving a window to another workspace, switching the keyboard layout, the
+layout pill, the Overview action, turning displays off when idle and
+reloading Jay's config aren't available on Jay. Its own `idle` setting turns
+displays off.
+
+Jay has no config checker of its own, so the Config doctor starts a private,
+hidden Jay on a copy of your config without the programs it starts, and shows
+what Jay says about it. A compiled `config.so` is never run; the doctor says
+so instead.
+
+### Pinnacle
+
+[Pinnacle](https://github.com/pinnacle-comp/pinnacle) is recognised by the
+program that owns your display, by `PINNACLE_GRPC_SOCKET` and by
+`XDG_CURRENT_DESKTOP=pinnacle`. Mandara's driver was tested with Pinnacle
+0.2.2. Pinnacle is built from source; its login session appears in Mandara
+Login like any other.
+
+Pinnacle's config is a program of your own, so Mandara writes nothing there.
+To start Mandara with Pinnacle, add one line at the end of its setup
+function, after the tags. In a Rust config:
+
+```rust
+pinnacle_api::process::Command::new("mandara").once().spawn();
+```
+
+In a Lua config:
+
+```lua
+require("pinnacle.process").spawn_once("mandara")
+```
+
+Either line starts Mandara once, also when you reload your config.
+`mandara setup --compositor pinnacle` prints both with Mandara's full path.
+
+Mandara follows Pinnacle's outputs, tags and windows over its gRPC socket on
+one background connection. Every output has its own tags, as many as your
+config adds and under the names it gives them:
+
+- **Left-click** a tag to show only that one, **right-click** to show it
+  together with others, or to hide it.
+- **Middle-click** puts the focused window on the tag too, or takes it off.
+- The keyboard-layout switch and **Reload compositor** work.
+- The shortcut sheet lists the shortcuts of the running config, with the
+  descriptions you gave them.
+
+The layout pill and the Overview action aren't available: layouts are part of
+your config program, and Pinnacle has no request for them. The Config doctor
+checks that `pinnacle.toml` can be read and which program it starts; it never
+runs that program.
+
 ## Coming from another setup
 
 Mandara never rewrites your compositor config; it only adds one include
@@ -1238,7 +1355,7 @@ From a clone, `cargo xtask build && target/release/mandara install`
 installs that checkout (or `mandara install --from-source` builds it).
 
 **Requirements:** Linux or [FreeBSD](#freebsd) with a Wayland compositor (MangoWM, Niri,
-Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc or COSMIC; the installer can install one), a Vulkan-capable
+Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay or Pinnacle; the installer can install one), a Vulkan-capable
 GPU, and PipeWire or PulseAudio for sound features.
 
 ## Versioning

@@ -505,6 +505,17 @@ compositor settings it cannot apply and explains why. See
 [labwc](install.md#labwc) and [COSMIC](install.md#cosmic) for setup and what
 the bar can control.
 
+## Jay and Pinnacle integration
+
+Jay is followed with the same standard Wayland protocols as labwc, once its
+own config lets Mandara use them. Pinnacle is followed over its gRPC socket
+(`$PINNACLE_GRPC_SOCKET`). Jay keeps its settings in
+`~/.config/jay/config.toml` and Pinnacle in your own Rust or Lua program in
+`~/.config/pinnacle`: Mandara writes neither, and Studio locks the
+compositor settings it cannot apply and explains why. See
+[Jay](install.md#jay) and [Pinnacle](install.md#pinnacle) for setup and what
+the bar can control.
+
 ## Desktop widgets
 
 `[desktop.widgets]` lists everything painted on the wallpaper layer

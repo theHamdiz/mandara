@@ -6,6 +6,34 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **Jay is supported.** Mandara follows Jay's workspaces and windows and
+  switches between them. Jay asks you to allow this in its own config:
+  `mandara setup --compositor jay` prints the lines to add, and the Config
+  doctor checks your Jay config in a hidden Jay without starting your
+  programs.
+- **Pinnacle is supported.** Every output shows its own tags under the names
+  your config gives them, however many there are. Show several at once, put a
+  window on more than one, switch the keyboard layout, reload your config,
+  and see its shortcuts in the shortcut sheet. `mandara setup --compositor
+  pinnacle` prints the line that starts Mandara from a Rust or Lua config.
+
+### Fixed
+
+- On compositors that keep their own settings (KWin, Aqueous, labwc, COSMIC,
+  DriftWM, Jay and Pinnacle), Studio's Mandara shortcuts tab no longer claims
+  to add them for you. It says where they go instead.
+- On those compositors you can switch off the notice about config problems.
+- The shortcuts sheet reads right to left in Arabic and the other
+  right-to-left languages: columns, rows and titles are mirrored, and
+  brackets and slashes sit where they belong. So do the search boxes in
+  Mandara's panels.
+- In Studio, the reason a setting is locked wraps beside its switch instead
+  of pushing the switch over the edge of the card.
+- The dot that marks the running compositor in Studio shows in the light
+  theme too.
+
 ## 0.63.0 — 2026-12-24
 
 About lists every recent contributor, Update all stays in the shell, video wallpapers follow the GPU, and the bar gains a shortcuts menu, edge menus, per-item capsules, a visualizer and a preset switcher.
