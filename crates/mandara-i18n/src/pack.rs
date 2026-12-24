@@ -174,6 +174,9 @@ fn align(n: usize, to: usize) -> usize {
 /// Unicode Right-to-Left Mark (zero width, strong direction).
 const RLM: char = '\u{200F}';
 
+/// Unicode Left-to-Right Mark, the same for left to right.
+const LRM: char = '\u{200E}';
+
 fn is_rtl_letter(c: char) -> bool {
     matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
 }
@@ -181,14 +184,32 @@ fn is_rtl_letter(c: char) -> bool {
 /// `value` as the pack of a right-to-left language stores it. A translation
 /// that opens with a Latin name or a placeholder ("MangoWM وNiri", "{name}
 /// جاهز") would take the name's direction and be laid out left to right;
-/// a leading mark says which way the sentence reads.
+/// a leading mark says which way the sentence reads. So does one after a
+/// separator that a name or a number follows: in "{engine} · {count} قيد
+/// التشغيل" the number would otherwise join the engine's name. The second
+/// mark there keeps a part such as "24 Dec 2026" in one piece.
 pub(crate) fn directed(lang: Lang, value: &str) -> Cow<'_, str> {
     let opens_latin = || value.chars().find(|c| c.is_alphabetic() || *c == RLM).is_some_and(|c| c != RLM && !is_rtl_letter(c));
-    if lang.is_rtl() && opens_latin() && value.chars().any(|c| c.is_alphabetic() && is_rtl_letter(c)) {
-        Cow::Owned(format!("{RLM}{value}"))
-    } else {
-        Cow::Borrowed(value)
+    if !lang.is_rtl() || !value.chars().any(|c| c.is_alphabetic() && is_rtl_letter(c)) {
+        return Cow::Borrowed(value);
     }
+    let mut out = if opens_latin() { Cow::Owned(format!("{RLM}{value}")) } else { Cow::Borrowed(value) };
+    for separator in [" · ", " — "] {
+        if out.split(separator).skip(1).any(joins_what_precedes) {
+            out = Cow::Owned(out.split(separator).enumerate().map(|(i, part)| match i {
+                0 => part.to_string(),
+                _ if joins_what_precedes(part) => format!("{separator}{RLM}{LRM}{part}"),
+                _ => format!("{separator}{part}"),
+            }).collect());
+        }
+    }
+    out
+}
+
+/// Whether text after a separator starts with a number, a Latin name or a
+/// placeholder, which continue a Latin text before the separator.
+fn joins_what_precedes(part: &str) -> bool {
+    part.chars().next().is_some_and(|c| c != RLM && !is_rtl_letter(c))
 }
 
 /// Builds a pack for `lang` and Mandara `version` from `(english, translation)`
@@ -514,6 +535,14 @@ mod tests {
         let arabic = Pack::parse(&arabic, "1.0.0", Lang::Ar).unwrap();
         assert_eq!(arabic.get("a"), Some("\u{200f}MangoWM وNiri"));
         assert_eq!(arabic.get("b"), Some("\u{200f}{name} جاهز"));
+        for (value, stored) in [
+            ("{engine} · {n} قيد التشغيل", "\u{200f}{engine} · \u{200f}\u{200e}{n} قيد التشغيل"),
+            ("{n} اختصار · المندرة و{name}", "\u{200f}{n} اختصار · المندرة و{name}"),
+            ("{a} · {b}", "{a} · {b}"),
+        ] {
+            assert_eq!(directed(Lang::Ar, value), stored);
+            assert_eq!(directed(Lang::Fr, value), value);
+        }
         for (key, value) in &entries[2..] {
             assert_eq!(arabic.get(key), Some(*value));
         }

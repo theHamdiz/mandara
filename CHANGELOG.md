@@ -241,7 +241,10 @@ right in many more places.
   of pushing the switch over the edge of the card.
 - The Processes, Services, Containers and Updates panels run from right to left
   in Arabic, Persian and Urdu, down to every row, button and arrow. Versions
-  and logs still read left to right.
+  and logs still read left to right. The captions of their tiles are no
+  longer cut at the bottom.
+- In Arabic, Persian and Urdu, a number after “·” or “—” no longer moves over
+  to the English name before it, as in “Podman 6.2.1 · 0 running”.
 - Text lined up at the right or in the middle reaches its edge in every row.
   Rows that went on below stood a few pixels short of it.
 - The dot that marks the running compositor in Studio shows in the light
