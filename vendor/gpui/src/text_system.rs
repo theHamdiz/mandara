@@ -307,6 +307,22 @@ impl TextSystem {
         Ok(())
     }
 
+    /// Mandara patch 17: makes the fonts read from files below `dir` exactly
+    /// `files`: new files are added by path (mapped only once text needs
+    /// them), and what was read from files no longer listed is freed.
+    /// Returns whether anything changed; cached font resolution and line
+    /// layouts are then invalidated as in [`Self::add_fonts`].
+    pub fn sync_font_files(&self, dir: &std::path::Path, files: &[std::path::PathBuf]) -> Result<bool> {
+        let changed = self.platform_text_system.sync_font_files(dir, files)?;
+        if changed {
+            self.font_ids_by_font.write().clear();
+            self.font_metrics.write().clear();
+            self.missing_glyph_reporter.reset();
+            self.font_generation.fetch_add(1, Ordering::Release);
+        }
+        Ok(changed)
+    }
+
     /// Takes the receiver for missing-glyph reports.
     ///
     /// Only one receiver is available for each text system. Returns `None` when

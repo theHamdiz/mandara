@@ -313,6 +313,43 @@ impl CosmicTextSystem {
         paths.len()
     }
 
+    /// Mandara patch 25: makes the faces read from files below `dir` exactly
+    /// those of `files`. The new files are read before the lock is taken, so
+    /// a call from a background thread never holds up drawing for them. See
+    /// `MANDARA-PATCHES.md` § 25.
+    fn sync_files(&self, dir: &std::path::Path, files: &[std::path::PathBuf]) -> bool {
+        use cosmic_text::fontdb::{Database, ID, Source};
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let wanted: collections::HashSet<&std::path::Path> = files.iter().map(|file| file.as_path()).collect();
+        let mut known: collections::HashSet<std::path::PathBuf> = Default::default();
+        let mut gone: Vec<ID> = Vec::new();
+        for face in self.0.read().font_system.db().faces() {
+            let (Source::File(path) | Source::SharedFile(path, _)) = &face.source else {
+                continue;
+            };
+            if !path.starts_with(dir) {
+                continue;
+            }
+            if wanted.contains(path.as_path()) {
+                known.insert(path.clone());
+            } else {
+                gone.push(face.id);
+            }
+        }
+        let mut new = Database::new();
+        for file in files.iter().filter(|file| !known.contains(*file)) {
+            if let Err(error) = new.load_font_file(file) {
+                log::warn!("font file {}: {error}", file.display());
+            }
+        }
+        if gone.is_empty() && new.is_empty() {
+            return false;
+        }
+        self.0.write().change_faces(&gone, new.faces().cloned().collect());
+        true
+    }
+
     /// Builds reports for unresolved source indices after an outer text system
     /// has applied its own fallback.
     pub fn missing_glyphs(
@@ -377,6 +414,11 @@ impl CosmicTextSystem {
 impl PlatformTextSystem for CosmicTextSystem {
     fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.0.write().add_fonts(fonts)
+    }
+
+    // Mandara patch 25.
+    fn sync_font_files(&self, dir: &std::path::Path, files: &[std::path::PathBuf]) -> Result<bool> {
+        Ok(self.sync_files(dir, files))
     }
 
     fn set_missing_glyph_sink(&self, sink: Option<Arc<dyn MissingGlyphSink>>) {
@@ -544,6 +586,72 @@ impl CosmicTextSystemState {
             db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(bytes)));
         }
         Ok(())
+    }
+
+    /// Mandara patch 25: takes the faces `gone` out of the database and puts
+    /// `new` in.
+    fn change_faces(&mut self, gone: &[cosmic_text::fontdb::ID], new: Vec<cosmic_text::fontdb::FaceInfo>) {
+        use cosmic_text::fontdb::Source;
+        self.font_ids_by_family_cache.clear();
+        self.family_faces_cache.clear();
+        self.fallback_weight_cache.clear();
+        self.default_chain_generation = u64::MAX;
+        let db = self.font_system.db_mut();
+        // Only a face text was drawn with has its file mapped.
+        let read = gone.iter().any(|id| db.face(*id).is_some_and(|face| matches!(face.source, Source::SharedFile(..))));
+        for id in gone {
+            db.remove_face(*id);
+        }
+        for face in new {
+            db.push_face_info(face);
+        }
+        if read {
+            self.forget_faces(gone);
+        }
+    }
+
+    /// Mandara patch 25: lets go of everything read from the faces `gone`,
+    /// which are no longer in the database. cosmic-text keeps every font it
+    /// has read and has no way to drop one, so its system is built anew
+    /// around the same database, and the fonts in use are taken from it. A
+    /// `FontId` is an index others hold on to, so a removed font's entry
+    /// stays, drawing with another font until the next layout asks again.
+    fn forget_faces(&mut self, gone: &[cosmic_text::fontdb::ID]) {
+        let empty = FontSystem::new_with_locale_and_db(String::new(), cosmic_text::fontdb::Database::new());
+        let (locale, db) = std::mem::replace(&mut self.font_system, empty).into_locale_and_db();
+        let fallback = MandaraFallback::new(&locale);
+        self.font_system = FontSystem::new_with_locale_and_db_and_fallback(locale, db, fallback);
+        for id in gone {
+            self.wght_axis_cache.remove(id);
+        }
+        let removed: Vec<bool> = self.loaded_fonts.iter().map(|loaded| gone.contains(&loaded.font.id())).collect();
+        self.loaded_font_ids_by_key.retain(|key, _| !gone.contains(&key.database_id));
+        self.weight_instances.retain(|(base, _), _| !removed[base.0]);
+        self.pending_glyph_images.retain(|params, _| !removed[params.font_id.0]);
+        for (loaded, removed) in self.loaded_fonts.iter_mut().zip(&removed) {
+            if !removed {
+                let weight = loaded.instance_weight.unwrap_or(Weight::NORMAL);
+                if let Some(font) = self.font_system.get_font(loaded.font.id(), weight) {
+                    loaded.font = font;
+                }
+            }
+        }
+        let stand_in = removed.iter().position(|removed| !removed).map(|ix| Arc::clone(&self.loaded_fonts[ix].font));
+        let empty_chain: Arc<[(FontId, SharedString)]> = Arc::from(Vec::new());
+        self.default_chain = Arc::clone(&empty_chain);
+        for ix in 0..self.loaded_fonts.len() {
+            let loaded = &mut self.loaded_fonts[ix];
+            if removed[ix] {
+                if let Some(font) = &stand_in {
+                    loaded.font = Arc::clone(font);
+                }
+                loaded.instance_weight = None;
+                loaded.coords = SmallVec::new();
+                loaded.user_fallback_chain = Arc::clone(&empty_chain);
+            } else if loaded.user_fallback_chain.iter().any(|(id, _)| removed[id.0]) {
+                loaded.user_fallback_chain = loaded.user_fallback_chain.iter().filter(|(id, _)| !removed[id.0]).cloned().collect();
+            }
+        }
     }
 
     /// Mandara patch 23: the face of `font.family` that best matches its
@@ -1985,6 +2093,44 @@ mod tests {
             Cow::Borrowed(include_bytes!("../../../assets/fonts/lilex/Lilex-Bold.ttf")),
         ])?;
         assert_eq!(text_system.all_font_names(), ["IBM Plex Sans", "Lilex"]);
+        Ok(())
+    }
+
+    /// Mandara patch 25: a font file added and removed while running.
+    #[test]
+    fn font_files_come_and_go_with_everything_read_from_them() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("gpui-wgpu-font-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("devanagari.ttf");
+        std::fs::write(&file, NOTO_DEVANAGARI)?;
+        let system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        system.add_fonts(vec![Cow::Borrowed(IBM_PLEX)])?;
+        let files = [file.clone()];
+        assert!(system.sync_font_files(&dir, &files)?);
+        assert!(!system.sync_font_files(&dir, &files)?, "nothing new");
+        assert!(system.all_font_names().iter().any(|name| name == "Noto Sans Devanagari"));
+        let plex = system.font_id(&gpui::font("IBM Plex Sans"))?;
+        let runs = |id| [FontRun { len: "नमस्ते".len(), font_id: id }];
+        let line = system.layout_line("नमस्ते", px(16.), &runs(plex));
+        let used = line.runs[0].font_id;
+        assert_ne!(used, plex);
+        assert_eq!(system.mapped_font_files(), 1);
+        let data = {
+            let state = system.0.read();
+            Arc::downgrade(&state.loaded_fonts[used.0].font)
+        };
+
+        assert!(system.sync_font_files(&dir, &[])?);
+        assert!(data.upgrade().is_none(), "the removed font is freed");
+        assert_eq!(system.mapped_font_files(), 0);
+        assert!(!system.all_font_names().iter().any(|name| name == "Noto Sans Devanagari"));
+        // Ids handed out before stay usable, and the other font works on.
+        system.font_metrics(used);
+        assert_eq!(system.font_id(&gpui::font("IBM Plex Sans"))?, plex);
+        system.layout_line("नमस्ते abc", px(16.), &[FontRun { len: "नमस्ते abc".len(), font_id: used }]);
+        // A file elsewhere is never touched.
+        assert!(!system.sync_font_files(std::path::Path::new("/elsewhere"), &[])?);
+        std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
 

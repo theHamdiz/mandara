@@ -505,6 +505,14 @@ reached with Tab into view.
 
 Mandara Studio uses it to scroll its settings page after Tab.
 
+## 17. Font files that come and go (`platform.rs`, `text_system.rs`)
+
+`TextSystem::sync_font_files(dir, files)` makes the fonts read from files
+below `dir` exactly `files`, through a `PlatformTextSystem` method of the same
+name (by default nothing happens and it says so). When something changed, the
+font resolution, metrics and line layout caches are invalidated as
+`add_fonts` does. `gpui_wgpu` patch 25 implements it.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

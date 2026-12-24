@@ -549,6 +549,27 @@ each mark alone in Inter: a Noto Sans CJK face draws it, and at most ten
 more files get mapped (it failed with the platform fallback: Noto Sans
 Mongolian drew `、`).
 
+## 25. Font files that come and go (`cosmic_text_system.rs`)
+
+Mandara installs and removes fonts while it runs. `add_fonts` holds whole
+files in memory and nothing could be taken out again.
+`PlatformTextSystem::sync_font_files(dir, files)` (`gpui` patch 17) makes the
+faces read from files below `dir` exactly those of `files`:
+
+* new files are added by path, like the system's own, so a file is mapped
+  only once text needs one of its faces. They are read before the lock is
+  taken: called from a background thread, it doesn't hold up drawing;
+* faces of files no longer listed leave the database. When text was drawn
+  with one, everything read from it goes too. cosmic-text keeps every font
+  it has read and offers no way to drop one, so its `FontSystem` is built
+  anew around the same database and the fonts in use are taken from the new
+  one. A `FontId` is an index that layouts and glyph caches hold on to, so a
+  removed font's entry stays, standing in with another font until the next
+  layout resolves the font again.
+
+`font_files_come_and_go_with_everything_read_from_them` checks that the
+removed font is really freed and that ids handed out before stay usable.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid
