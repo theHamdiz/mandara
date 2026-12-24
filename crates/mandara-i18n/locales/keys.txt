@@ -1,5 +1,6 @@
  +{count} more
 "English" = "Translation" pairs, one file per language
+"{time}" isn't a time like 08:00 or 21:30
 "{value}" isn't a duration like 30m, 2h or 1h30m
 #{n} of {total}
 %-d %B
@@ -46,20 +47,34 @@
 1 = top (default: bottom)
 1 app
 1 area
+1 ayah
+1 book
 1 day
+1 good step this week
+1 hadith
 1 hour
+1 khatm completed
+1 match
+1 more in collections that aren't downloaded
+1 notification
+1 path
 1 plugin
 1 plugin folder checked
 1 plugin update
 1 problem — checked {when} with {compositor}
 1 px glass edge highlight
+1 read
 1 session
 1 setting · changes apply live
 1 shortcut
 1 shortcut · Mandara and {compositor}
 1 star
+1 surah
 1 thing to look at
+1 unread
+1 unread notification
 1 update
+1 verse
 1 when left out: another at random; negative: that many back through what was shown
 1 window
 100% CPU
@@ -478,6 +493,7 @@ Add one from an otpauth:// link or a QR code
 Add or remove a favourite station
 Add owner/name repositories in Studio → Plugins → CI status
 Add people to this computer and look after their accounts and photos
+Add reminders at exact times; the ones you have stay
 Add rule
 Add skill
 Add slash command
@@ -488,6 +504,7 @@ Add the launcher
 Add the subscriptions of an OPML file (from another feed reader)
 Add the sunnah prayers
 Add the “{name}” plugin to the bar (Studio → Bars → Bar) to see the indicator there; on-screen displays work either way.
+Add time
 Add to PATH as {name}
 Add to PATH by default
 Add to bar
@@ -768,6 +785,8 @@ Applies instantly
 Applies live on {compositor}; apps started from now on use it too.
 Applies now; reverts after {seconds} s unless you keep it
 Applies when password symbols morph from shapes into dots.
+Applies when reminders are spread through the day.
+Applies when reminders come at exact times.
 Apply
 Apply Mandara fonts to the desktop
 Apply a Studio window design without changing the desktop Look
@@ -866,6 +885,7 @@ Articles per feed
 Articles you already have show at once; new ones follow.
 As
 As a solid rock is not shaken by the wind, wise people falter not amidst blame and praise.
+As many as you like, on the 24-hour clock
 As tall as its buttons, or as tall as the panel beside it with the buttons spread evenly over it
 Ask a window to close
 Ask for KeePassXC at login
@@ -893,6 +913,7 @@ Asr school
 Assistant
 Asymmetric
 At a glance
+At exact times
 At least one administrator must remain
 At least one display must stay on
 At most {count} outputs can have their own preset
@@ -1345,6 +1366,8 @@ Center panels under their button, on the screen, or push them to the screen edge
 Center tile
 Centre
 Certificate password
+Chain of narrators
+Chain of narrators not shown
 Chamfer
 Change
 Change GRUB settings
@@ -1510,6 +1533,7 @@ Choose an installed app and its installation from permissions apps.
 Choose an operation for this filesystem. Each action is reviewed before administrator approval.
 Choose another…
 Choose at most 32 source folders, using absolute paths.
+Choose between 1 and {max} reminders a day
 Choose displays
 Choose it again to make it your wallpaper.
 Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay or pinnacle (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
@@ -2485,6 +2509,7 @@ EVIDENCE
 Each app runs in app-mandara-<app>.scope: tracked resources, survives shell restarts
 Each character pops in as a random shape then morphs into a dot, stays a shape, or uses plain dots
 Each group of bar items sits on a soft capsule of its own
+Each morning
 Each new one replaces the current wallpaper
 Each note is a Markdown file, each topic a folder in here — point it at a synced folder or an Obsidian vault (empty: Mandara's data folder)
 Each one is its own small surface, created only while it shows; visualizers listen only while music plays and stop after a moment of silence.
@@ -2590,6 +2615,9 @@ Encrypted backups, local snapshots and reviewed disk cleanup
 End
 End a process by PID (SIGTERM; --force sends SIGKILL)
 End all
+End of the hadith
+End of the surah
+End of the verse
 End the process listening on a port (SIGTERM)
 Ending…
 Energy now
@@ -2915,6 +2943,7 @@ First frame only
 First line beside the rest
 First match wins: when the same id is in several folders, the one higher in this list is used and the others are skipped.
 First quarter
+First reminder
 First say to yourself what you would be; and then do what you have to do.
 First shape
 First {shown} of {n} matches
@@ -3269,6 +3298,7 @@ GitHub's limit for anonymous requests was reached. Try again in {seconds} s.
 GitHub's rate limit was reached; checking again in {minutes} min
 Give an app your own icon (theme icon name or image path; empty restores it)
 Give an output its own preset: headphones and speakers rarely want the same curve
+Give at least one time, like 08:00
 Give generously
 Give one bar a style preset's look (its items stay), or none for plain
 Give one display its own wallpaper (clear = follow the main one)
@@ -3593,6 +3623,7 @@ How many of the newest files a stack shows
 How many recent apps
 How many recent log lines the logs view loads
 How many windows are listed
+How many, evenly apart from the first to the last
 How meters and progress bars are drawn
 How much of it has passed
 How much of the screen edge the notch spans
@@ -4187,6 +4218,7 @@ Largest
 Largest image
 Largest text
 Last quarter
+Last reminder
 Last signed in on {date}
 Last third
 Last {count} lines
@@ -4945,7 +4977,6 @@ More widgets
 More windows wrap onto further rows
 Morning
 Morning greeting
-Morning reminder
 Morph from the bar
 Most apps
 Most entries kept in collections; they survive clears like pinned ones
@@ -5173,17 +5204,22 @@ News headlines
 News unavailable
 Next
 Next boot
+Next day
 Next edge
 Next favourite station
+Next hadith
+Next reminder
+Next step
+Next surah: {name}
 Next theme
 Next to the edge
 Next track
+Next verse
 Next wallpaper
 Next wallpaper at {time} · {count} in the rotation
 Next wallpaper {when}
 Next wallpaper: due now (shortly after the shell starts)
 Next window (Alt+Tab)
-Next: {name}
 Nicomachean Ethics, Book II
 Night
 Night Citrine
@@ -5409,6 +5445,7 @@ No projects with a picture match this search
 No randomness available: {error}
 No readable volumes — insert media or format the drive
 No release yet
+No reminder comes until you add a time.
 No removable drives
 No repositories found
 No repositories to watch
@@ -5768,7 +5805,7 @@ One of choices: plain strings or { value, label } tables
 One of your settings as JSON: the user's value, or the declared default.
 One outlined group with fine dividers; the chosen option is tinted
 One path with its evidence
-One quiet notification each morning with today's reminder
+One reminder each morning
 One switch for talks and screen sharing: quiet, awake and tidy
 One tiny pill at the top
 One-bit dither
@@ -5831,6 +5868,7 @@ Open as a floating window
 Open at Login
 Open folder
 Open in Files
+Open in Jannah
 Open in Mandara Studio
 Open in Studio
 Open in editor
@@ -6387,8 +6425,13 @@ Previewing {preset}: {feel}
 Previews per row
 Previews use sample data.
 Previous
+Previous day
 Previous favourite station
+Previous hadith
+Previous reminder
+Previous step
 Previous track
+Previous verse
 Previous window
 Pride, even a grain of it, stands in the way; choose humility.
 Primary
@@ -6493,6 +6536,7 @@ Quiet hours
 Quiet hours end
 Quiet hours start
 Quiet in do not disturb
+Quiet notifications with a fresh verse or hadith
 Quiet while a fullscreen app is focused
 Quiet while media plays
 Quiet while your screen is shared
@@ -6568,9 +6612,9 @@ Read a setting by JSON pointer (whole config when omitted)
 Read an installed app's native sandbox grants
 Read and change {setting}
 Read files inside folders you choose for it
+Read it all
 Read it, build it, fork it
 Read local snapshots
-Read more
 Read on the website
 Read the configured Home Assistant favourites
 Read the exact reviewed paths in bounded pages
@@ -6756,7 +6800,9 @@ Remember you will stand before Him
 Remind me
 Remind me later
 Reminder
+Reminder times
 Reminders
+Reminders a day
 Reminders from
 Reminders paused
 Remix
@@ -6804,6 +6850,7 @@ Remove photo
 Remove snapshot…
 Remove the downloaded text, meanings and cached recitations
 Remove the last line
+Remove the reminders at these times; the others stay
 Remove the text, the meanings and the cached recitations; the panel offers to download them again
 Remove themes it didn't install
 Remove themes it didn't install, or touch your settings while it is off
@@ -7261,6 +7308,7 @@ Scroll method
 Scroll on empty bar space
 Scroll right
 Scroll speed
+Scroll to read on, click to open
 Scroll up
 Scroller
 Scroller column width
@@ -7399,10 +7447,12 @@ Send a notification when a check goes down or comes back up
 Send a sample notification
 Send apps to their own output
 Send clipboard text
+Send no reminders
 Send notifications
 Send one app stream to another output
 Send text to a paired, connected device
 Send the clipboard, a screenshot or a file to your phone with a QR code
+Send this many reminders a day, spread evenly between two times
 Send to
 Seneca
 Sensor
@@ -7871,6 +7921,7 @@ Split-flap clock
 Spoiler
 Spoilers
 Spread salam
+Spread through the day
 Spring feel
 Springs
 Springs, speed and reduced motion
@@ -8535,6 +8586,7 @@ The date next to the time
 The date under the clock
 The date, the weather and the one thing worth knowing now
 The day
+The day's reminders and when the next one is due
 The default NixOS configuration was not found. Use your own rebuild command; Flatpak updates remain available.
 The default NixOS flake could not be verified offline. Refresh or use your own rebuild command.
 The default flake has no configuration matching this hostname. Use your own rebuild command; Flatpak updates remain available.
@@ -8945,6 +8997,7 @@ There is already a collection called {name}
 There is no app permission change to undo.
 There is no default keyring; create one in your keyring app
 There is no display named {name}
+There is no reminder at {time}
 There is no rule {n}
 There is no text to send
 There is no text to share
@@ -9194,7 +9247,6 @@ Today's events disappear once they end
 Today's hadith in Amiri with its meaning and reference
 Today's prayer times
 Today's range next to the temperature
-Today's reminder
 Today's screen time per app
 Today's step
 Today's step and this week's done days
@@ -9936,7 +9988,9 @@ When no task is running, draw a quiet dim light instead of leaving the pill empt
 When pointed at
 When the Trash is emptied
 When the app you copied from quits, its last copy can still be pasted
+When the first one comes
 When the gh CLI is signed in, use its token for private repositories and higher rate limits (else GITHUB_TOKEN)
+When the last one comes; earlier than the first means after midnight
 When the monitors of a saved profile are connected, switch to it
 When the outer ring of widgets appears
 When the skwird file index runs, the best matching names in your whole home join the file results. Hidden folders and node_modules stay out
@@ -10055,7 +10109,6 @@ Wired and Wi-Fi adapters appear here.
 Wired connection
 With Apply to apps: GTK's sound theme (gsettings and existing settings.ini files) and KDE's kdeglobals. Turning the plugin off puts them back.
 With a picture
-With its chain of narrators
 With my image as the wallpaper
 With the anchor
 With your approval each time: backs up and changes the boot menu and splash files, then runs the bootloader's and initramfs tools
@@ -10478,6 +10531,7 @@ how long
 how long, e.g. 45m or 2h
 how long, in minutes
 how many (default 50)
+how many a day
 how many ahead (1 when left out; negative looks back)
 how many days ahead (1 when left out; negative looks back)
 how many lines (default from Studio)
@@ -10656,6 +10710,7 @@ on, off or toggle
 on, off or toggle (default)
 on, off, toggle or an interval
 one of your presets
+one or more times, like 08:00 13:30
 one sound source
 one source only
 only this rule (its position in [[hooks.rules]], from 0), even when off
@@ -10814,7 +10869,9 @@ the file was switched, but it couldn't be saved to disk for certain ({error}); i
 the files were switched, but removing the record of the switch couldn't be saved to disk for certain ({error}); the next install removes the copies kept to undo it (if the machine goes down first, it puts the previous files back instead)
 the files were switched, but the record of the switch couldn't be removed ({error}); the next install or uninstall puts the previous files back first, so run the install again
 the files were switched, but they couldn't be saved to disk for certain ({error}); the next install or uninstall puts the previous files back first, so run the install again
+the first one, like 08:00
 the installed copy isn't the published {version} build
+the last one, like 22:00 (before the start: after midnight)
 the new name
 the new preset's name
 the new version is in place, but the folder couldn't be saved to disk for certain ({error}), so the update isn't complete: if the machine goes down before it is, the previous version comes back
@@ -11014,7 +11071,6 @@ your default
 {count} more folders
 {count} more replies
 {count} new articles
-{count} notifications
 {count} of {max} feeds
 {count} of {total} down
 {count} on
@@ -11046,7 +11102,6 @@ your default
 {count} themes · add your own in {folder}
 {count} to delete
 {count} unread
-{count} unread notifications
 {count} untracked
 {count} updates
 {count} updates available
@@ -11238,6 +11293,7 @@ your default
 {n} theme files in {folder}
 {n} things to look at
 {n} unread
+{n} unread notifications
 {n} verses
 {n} waiting
 {n} windows

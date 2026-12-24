@@ -35,7 +35,7 @@ use gpui::{
 };
 use mandara_config::ShellConfig;
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
-use mandara_i18n::{t, tf, tk, tr};
+use mandara_i18n::{t, tf, tk, tn, tr};
 use mandara_plugins::{
     ManifestSetting, PluginManifest, PluginOrigin, PluginRegistry, SettingKind, Zone,
 };
@@ -849,12 +849,14 @@ fn areas_label(count: usize) -> String {
     }
 }
 
-/// How many settings a plugin has, in words; one has its own string.
+/// How many settings a plugin has, in words.
 fn settings_label(count: usize) -> String {
-    match count {
-        1 => t("1 setting · changes apply live").to_string(),
-        _ => tf("{n} settings · changes apply live", &[("n", &count)]),
-    }
+    tn("1 setting · changes apply live", "{n} settings · changes apply live", count, &[("n", &count)])
+}
+
+/// Its settings lead back to a plugin's page, so the arrow points back.
+fn about_icon() -> &'static str {
+    mandara_ui::bidi::dir_icon("chevron-left")
 }
 
 /// Whether the registry setting at `path` belongs to plugin `id`.
@@ -2486,7 +2488,7 @@ impl StudioView {
             .child(
                 action(
                     "plugin-modal-about",
-                    mandara_ui::bidi::dir_icon("chevron-right"),
+                    about_icon(),
                     t("About").into(),
                     false,
                     p,
@@ -2873,6 +2875,15 @@ mod tests {
         let one = |lang| with_language(Some(lang), || settings_label(1));
         assert!(one(Lang::En).starts_with("1 setting ·"), "{}", one(Lang::En));
         assert!(one(Lang::Ar).starts_with("إعداد واحد ·"), "{}", one(Lang::Ar));
+        let two = with_language(Some(Lang::Ar), || settings_label(2));
+        assert!(two.starts_with("إعدادان ·"), "{two}");
+    }
+
+    #[test]
+    fn the_way_back_to_a_plugin_points_back() {
+        use mandara_i18n::{Lang, with_language};
+        assert_eq!(with_language(Some(Lang::En), about_icon), "chevron-left");
+        assert_eq!(with_language(Some(Lang::Ar), about_icon), "chevron-right");
     }
 
     /// The plugin detail tells you which built-ins go online.

@@ -10,7 +10,6 @@ use mandara_i18n::{t, tk};
 
 use super::data::{self, Collection, Hadith, Theme, Verse};
 use super::paths::{PATHS, Path, PathGroup};
-use super::search::fold;
 
 /// A reminder, by its place in the [`Catalog`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -55,6 +54,14 @@ impl Item {
             Source::Verse(v) => &v.text,
             Source::Hadith(h) => &h.arabic,
         }
+    }
+
+    /// A hadith's chain of narrators, when it was set apart from
+    /// [`Item::arabic`].
+    pub fn chain(&self) -> Option<&'static str> {
+        let whole = self.hadith()?.arabic.as_str();
+        let start = self.arabic.as_ptr() as usize - whole.as_ptr() as usize;
+        Some(crate::hadith::chain::before(whole, start)).filter(|chain| !chain.is_empty())
     }
 
     /// `(surah, ayah)` of a verse.
@@ -137,47 +144,10 @@ fn build() -> Catalog {
     let verses = items.len();
     for h in data::all_hadith() {
         let id = ItemId(items.len() as u32);
-        let arabic = matn(&h.arabic);
+        let arabic = crate::hadith::chain::words(&h.arabic);
         items.push(Item { id, key: h.id.clone(), source: Source::Hadith(h), arabic, len: arabic.chars().count() });
     }
     Catalog { items, verses }
-}
-
-// ── The words of a hadith ────────────────────────────────────────────────
-
-/// The quotation marks the dataset puts around the Prophet's words.
-const QUOTE: char = '"';
-/// Words that open a chain of narrators (compared without diacritics): a
-/// second chain after the words (`… "‏ ‏.‏ وحدثني …`) is not part of them.
-const CHAIN_OPENERS: [&str; 6] = ["حدثنا", "حدثني", "وحدثنا", "وحدثني", "أخبرنا", "وأخبرنا"];
-/// Shorter quoted runs are a word or two inside the chain, not the saying.
-const MIN_MATN_CHARS: usize = 12;
-/// Trimmed off both ends of the words: spaces, direction marks, the
-/// dataset's punctuation.
-const MATN_TRIM: [char; 6] = [' ', '\u{200F}', '\u{200E}', '.', '،', '\u{2009}'];
-
-/// A hadith's words without its chain of narrators: from the first
-/// quotation mark to the last one before any second chain. The whole text
-/// when it has no such quotation.
-pub fn matn(arabic: &str) -> &str {
-    let Some(first) = arabic.find(QUOTE) else { return arabic.trim() };
-    let start = first + QUOTE.len_utf8();
-    let rest = &arabic[start..];
-    let openers: Vec<String> = CHAIN_OPENERS.iter().map(|w| fold(w)).collect();
-    let chain = rest.split_inclusive(char::is_whitespace).scan(start, |at, word| {
-        let here = *at;
-        *at += word.len();
-        Some((here, word))
-    });
-    let chain = chain.filter(|(_, w)| openers.contains(&fold(w))).map(|(i, _)| i).next();
-    let end = arabic.match_indices(QUOTE).map(|(i, _)| i).rfind(|i| *i >= start && chain.is_none_or(|c| *i < c));
-    match end {
-        Some(end) => {
-            let words = arabic[start..end].trim_matches(&MATN_TRIM[..]);
-            if words.chars().count() >= MIN_MATN_CHARS { words } else { arabic.trim() }
-        }
-        None => arabic.trim(),
-    }
 }
 
 // ── References ───────────────────────────────────────────────────────────
@@ -221,7 +191,7 @@ pub fn reference(item: &Item, arabic: bool) -> String {
         }
         Source::Hadith(h) => {
             let (name, ar) = collection_name(h.collection);
-            if arabic { format!("{ar} {}", arabic_digits(h.reference())) } else { format!("{} {}", t(name), h.reference()) }
+            if arabic { crate::hadith::refs::arabic_citation(ar, h.reference()) } else { format!("{} {}", t(name), h.reference()) }
         }
     }
 }
@@ -241,13 +211,17 @@ pub fn citation(item: &Item, arabic: bool) -> String {
 }
 
 /// The whole item to paste: the Arabic, its meaning (when there is one)
-/// and the reference.
-pub fn copy_text(item: &Item, meaning: Option<&str>, arabic: bool) -> String {
-    let mark = item.verse_ref().map(|(_, a)| format!(" {}", ayah_mark(a))).unwrap_or_default();
-    match meaning.filter(|m| !m.trim().is_empty()) {
-        Some(m) => format!("{}{mark}\n\n{}\n\n— {}", item.arabic, m.trim(), reference(item, arabic)),
-        None => format!("{}{mark}\n\n— {}", item.arabic, reference(item, arabic)),
-    }
+/// and the reference. A hadith whose narrators are left out says so with
+/// `chain_note` and links to the whole text.
+pub fn copy_text(item: &Item, meaning: Option<&str>, chain_note: &str, arabic: bool) -> String {
+    let words = match item.verse_ref() {
+        Some((_, ayah)) => format!("{} {}", item.arabic, ayah_mark(ayah)),
+        None => item.arabic.to_string(),
+    };
+    let aside = item.chain().is_some();
+    let cite = if aside { citation(item, arabic) } else { reference(item, arabic) };
+    let parts = [Some(words.as_str()), meaning.map(str::trim).filter(|m| !m.is_empty()), aside.then_some(chain_note)];
+    format!("{}\n\n— {cite}", parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
 }
 
 // ── Paths ────────────────────────────────────────────────────────────────
@@ -290,6 +264,7 @@ pub fn evidence(p: &Path) -> Vec<ItemId> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::search::fold;
     use super::*;
 
     #[test]
@@ -316,19 +291,14 @@ mod tests {
     }
 
     #[test]
-    fn a_hadith_card_shows_the_words_not_the_chain() {
-        // Made-up words in the dataset's layout (no scripture typed here).
-        let text = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ قَالَ ‏ \"‏ كَلاَمٌ طَيِّبٌ جَمِيلٌ ‏\"‏‏.‏";
-        assert_eq!(matn(text), "كَلاَمٌ طَيِّبٌ جَمِيلٌ");
-        // A second chain after the words is left out.
-        let two = format!("{text} وَحَدَّثَنِي فُلاَنٌ ‏\"‏ كَلاَمٌ آخَرُ هُنَا ‏\"‏");
-        assert_eq!(matn(&two), "كَلاَمٌ طَيِّبٌ جَمِيلٌ");
-        // No quotation: the whole text.
-        assert_eq!(matn(" قَالَ كَذَا وَكَذَا "), "قَالَ كَذَا وَكَذَا");
+    fn a_hadith_card_opens_with_its_speaker_not_the_chain() {
         let c = catalog();
         let h = c.get(c.find("bukhari-6474").unwrap()).unwrap();
-        assert!(!h.arabic.contains('"') && !fold(h.arabic).contains(&fold("حدثنا")) && h.full_arabic().contains(h.arabic), "{}", h.arabic);
-        assert!(h.arabic.chars().count() * 2 < h.full_arabic().chars().count());
+        assert!(!fold(h.arabic).contains(&fold("حدثنا")) && h.full_arabic().ends_with(h.arabic), "{}", h.arabic);
+        // Whose words they are comes first.
+        let said = h.arabic.split('"').next().unwrap();
+        assert!(fold(said).contains(&fold("رسول الله")), "{}", h.arabic);
+        assert!(h.arabic.chars().count() < h.full_arabic().chars().count());
         assert!(h.full_arabic().split_whitespace().next().is_some_and(|w| fold(w) == fold("حدثنا")));
     }
 
@@ -345,9 +315,24 @@ mod tests {
         assert_eq!(reference(h, false), "Sahih al-Bukhari 3245");
         assert_eq!(reference(h, true), "صحيح البخاري ٣٢٤٥");
         assert_eq!(link(h), "https://sunnah.com/bukhari:3245");
-        let copied = copy_text(v, Some("And give good tidings"), false);
+        let copied = copy_text(v, Some("And give good tidings"), "(note)", false);
         assert!(copied.starts_with(v.arabic) && copied.contains("﴿٢٥﴾") && copied.contains("And give good tidings") && copied.ends_with("— Al-Baqara 2:25"));
-        assert!(!copy_text(h, None, true).contains("\n\n\n"));
+        assert!(!copied.contains("(note)") && !copy_text(h, None, "(note)", true).contains("\n\n\n"));
+    }
+
+    /// A copy without the narrators says so, and where the whole text is.
+    #[test]
+    fn a_copy_says_when_the_narrators_are_left_out() {
+        let c = catalog();
+        for item in &c.items {
+            let aside = item.chain().is_some();
+            for meaning in [None, Some("words")] {
+                let copied = copy_text(item, meaning, "(note)", false);
+                assert_eq!(copied.contains("\n\n(note)\n\n— "), aside, "{}", item.key);
+                assert_eq!(copied.ends_with(&link(item)), aside, "{}", item.key);
+            }
+        }
+        assert!(c.items.iter().any(|i| i.is_verse()) && c.items.iter().any(|i| i.chain().is_some()));
     }
 
     #[test]

@@ -273,7 +273,7 @@ pub(super) fn tilde(path: &std::path::Path) -> String {
 }
 
 /// A round icon button with a tooltip (coral on hover when `danger`).
-fn icon_button(id: SharedString, glyph: &'static str, tooltip: &'static str, danger: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+pub(super) fn icon_button(id: SharedString, glyph: &'static str, tooltip: &'static str, danger: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
     use mandara_ui::components::buttons::{Ink, designed};
     let hover = if danger { p.urgent_coral.with_alpha(ALPHA_14) } else { p.on_surface.with_alpha(ALPHA_8) };
     let id = gpui::ElementId::from(id);

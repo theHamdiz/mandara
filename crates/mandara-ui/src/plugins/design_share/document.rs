@@ -150,7 +150,7 @@ impl Document {
             };
             let paragraph = painter
                 .paragraph(
-                    &block.text,
+                    &crate::bidi::breaks::with_held_spaces(&block.text),
                     &font,
                     inner,
                     block.line_height * k,

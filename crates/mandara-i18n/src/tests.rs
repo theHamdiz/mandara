@@ -60,10 +60,11 @@ fn literal(s: &str) -> Option<String> {
     None
 }
 
-/// Keys used through `t("…")`, `tf("…"`, `tr("…")` and `tk("…")`.
+/// Keys used through `t("…")`, `tf("…"`, `tr("…")`, `tk("…")` and, both of
+/// them, `tn("…", "…"`.
 fn keys_in(source: &str) -> Vec<String> {
     let mut keys = Vec::new();
-    for marker in ["t(", "tf(", "tr(", "tk("] {
+    for marker in ["t(", "tf(", "tr(", "tk(", "tn("] {
         let mut from = 0;
         while let Some(pos) = source[from..].find(marker) {
             let at = from + pos;
@@ -71,6 +72,9 @@ fn keys_in(source: &str) -> Vec<String> {
             let ident_before = prev.is_some_and(|c| c.is_alphanumeric() || c == '_');
             let argument = source[at + marker.len()..].trim_start();
             if !ident_before && let Some(k) = argument.strip_prefix('"').and_then(literal) {
+                if marker == "tn(" && let Some(other) = argument.split_once("\",").and_then(|(_, rest)| rest.trim_start().strip_prefix('"')).and_then(literal) {
+                    keys.push(other);
+                }
                 keys.push(k);
             }
             from = at + marker.len();
@@ -171,6 +175,11 @@ fn scanner_reads_literals() {
 }
 
 #[test]
+fn scanner_reads_both_texts_of_a_count() {
+    assert_eq!(keys_in(r#"tn("1 file", "{n} files", n, &[]); column("x", "y")"#), vec!["{n} files", "1 file"]);
+}
+
+#[test]
 fn scanner_keeps_translation_coverage_after_multiline_formatting() {
     assert_eq!(
         keys_in(
@@ -206,6 +215,29 @@ fn lists_use_the_comma_of_their_language() {
             assert_eq!(list::<&str>(&[]), "");
         });
     }
+}
+
+/// Arabic has a singular, a dual, and one form for 3 to 10 and another for
+/// 11 to 99; Russian goes by the last digits, except for 11 to 14. An Arabic
+/// text that opens with the number starts with a right-to-left mark.
+#[test]
+fn counts_agree_with_their_number() {
+    let say = |lang, n: usize| with_language(Some(lang), || tn("1 notification", "{n} notifications", n, &[("n", &n)]));
+    assert_eq!([1, 2, 21].map(|n| say(Lang::En, n)), ["1 notification", "2 notifications", "21 notifications"]);
+    assert_eq!(
+        [1, 2, 3, 10, 11, 99, 100, 102, 103, 111].map(|n| say(Lang::Ar, n)),
+        ["إشعار واحد", "إشعاران", "\u{200f}3 إشعارات", "\u{200f}10 إشعارات", "\u{200f}11 إشعارًا", "\u{200f}99 إشعارًا", "\u{200f}100 إشعار", "\u{200f}102 إشعار", "\u{200f}103 إشعارات", "\u{200f}111 إشعارًا"]
+    );
+    assert_eq!(
+        [1, 2, 5, 11, 12, 21, 22, 25, 111, 121].map(|n| say(Lang::Ru, n)),
+        ["1 уведомление", "2 уведомления", "5 уведомлений", "11 уведомлений", "12 уведомлений", "21 уведомление", "22 уведомления", "25 уведомлений", "111 уведомлений", "121 уведомление"]
+    );
+    for (lang, one, more) in [(Lang::De, "1 Benachrichtigung", "3 Benachrichtigungen"), (Lang::Fr, "1 notification", "3 notifications"), (Lang::Ja, "1 件の通知", "3 件の通知")] {
+        assert_eq!([say(lang, 1), say(lang, 3)], [one, more]);
+    }
+    // A text without forms of its own keeps the one it has.
+    assert_eq!(with_language(Some(Lang::Ar), || tn("1 verse", "{n} verses", 6, &[("n", &6)])), "الآيات: 6");
+    assert_eq!(with_language(Some(Lang::Ar), || tn("1 verse", "{n} verses", 2, &[("n", &2)])), "آيتان");
 }
 
 #[test]
@@ -280,7 +312,27 @@ fn catalogs_parse_and_keep_placeholders() {
         let c = source_catalog(lang);
         for k in c.keys() {
             let v = c.get(k).unwrap();
+            // A dual says the number in the word itself.
+            if let Some(counted) = k.strip_prefix("two:") {
+                assert!(c.get(counted).is_some() && !v.contains('{'), "{}: {k:?} → {v:?}", lang.code());
+                continue;
+            }
             assert_eq!(placeholders(k), placeholders(v), "{}: placeholders differ in {k:?} → {v:?}", lang.code());
+        }
+    }
+}
+
+/// A number form belongs to a counted text the code asks for, in a language
+/// that has such forms: a typo would never be shown.
+#[test]
+fn number_forms_belong_to_a_counted_text() {
+    let keys = source_keys();
+    for lang in Lang::ALL.into_iter().filter(|l| *l != Lang::En) {
+        let used: BTreeSet<&str> = (0..200).filter_map(|n| form(lang, n)).collect();
+        for key in source_catalog(lang).keys() {
+            if let Some((form, counted)) = FORMS.iter().find_map(|form| Some((*form, key.strip_prefix(form)?))) {
+                assert!(keys.contains(counted) && used.contains(form), "{}: {key}", lang.code());
+            }
         }
     }
 }

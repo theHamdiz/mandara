@@ -93,15 +93,50 @@ pub fn date(date: NaiveDate, pattern: &'static str) -> String {
     date.format_localized(t(pattern), chrono::Locale::try_from(lang.posix()).unwrap_or(chrono::Locale::en_US)).to_string()
 }
 
+/// Numbers as the interface writes them: Eastern Arabic digits in Arabic,
+/// so one card never mixes two kinds.
+pub(crate) fn digits(s: impl Into<String>) -> String {
+    let s = s.into();
+    if mandara_i18n::language() == Lang::Ar { arabic_numbers(&s) } else { s }
+}
+
+/// Digits, and the signs of a number, which have Arabic forms too: beside `٠`
+/// a `%` or a `.` reads as another digit.
+fn arabic_numbers(s: &str) -> String {
+    let digit_at = |i: Option<usize>| i.and_then(|i| s.as_bytes().get(i)).is_some_and(u8::is_ascii_digit);
+    let signs: String = s
+        .char_indices()
+        .map(|(i, c)| match c {
+            '%' => '٪',
+            ',' if digit_at(i.checked_sub(1)) && digit_at(Some(i + 1)) => '٬',
+            '.' if digit_at(i.checked_sub(1)) && digit_at(Some(i + 1)) => '٫',
+            c => c,
+        })
+        .collect();
+    // A number alone has no letter to say it is Arabic, where the percent sign
+    // stands to its left: the mark after it does.
+    super::panel_fx::arabic_digits(&signs).replace('٪', "٪\u{200F}")
+}
+
+/// A translated label in capitals, by the language's own rule: Turkish `i`
+/// is `İ`.
+pub(crate) fn caps(s: &str) -> String {
+    caps_in(s, mandara_i18n::language())
+}
+
+fn caps_in(s: &str, lang: Lang) -> String {
+    if lang == Lang::Tr { s.replace('i', "İ").to_uppercase() } else { s.to_uppercase() }
+}
+
 // ── The peek bar ─────────────────────────────────────────────────────────
 
 /// One step of the peek bar: -1, +1, or back to today (`-offset`).
 pub type Step = Rc<dyn Fn(i64, &mut App)>;
 
-/// The bar: "Previous" at the reading start, "Next" at the end, and in the
-/// middle `here` (at today) or, while peeking, `away` and the way `back`
+/// The bar: `prev` at the reading start, `next` at the end (catalog keys
+/// naming what they go to: "Previous day"), and in the middle `here` (at today) or, while peeking, `away` and the way `back`
 /// (a catalog key: "Back to today").
-pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<SharedString>, back: &'static str, tint: Color, palette: &MandaraPalette, step: Step) -> AnyElement {
+pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<SharedString>, back: &'static str, (prev, next): (&'static str, &'static str), tint: Color, palette: &MandaraPalette, step: Step) -> AnyElement {
     let ink = palette.on_surface_variant;
     let button = |key: (&'static str, usize), label: &'static str, glyph: &'static str, start: bool, by: i64| {
         let step = step.clone();
@@ -144,15 +179,27 @@ pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<
         .row()
         .items_center()
         .gap(px(tokens::XS))
-        .child(button((id, 0), tk("Previous"), "chevron-left", true, -1))
+        .child(button((id, 0), prev, "chevron-left", true, -1))
         .child(middle)
-        .child(button((id, 1), tk("Next"), "chevron-right", false, 1))
+        .child(button((id, 1), next, "chevron-right", false, 1))
         .into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arabic_numbers_have_arabic_signs() {
+        assert_eq!(arabic_numbers("7,580 · 6.6 · 12%"), "٧٬٥٨٠ · ٦٫٦ · ١٢٪\u{200F}");
+        assert_eq!(arabic_numbers("2:255-257, 3."), "٢:٢٥٥-٢٥٧, ٣.");
+    }
+
+    #[test]
+    fn capitals_follow_the_language() {
+        assert_eq!(caps_in("Kitap 32, hadis ılık", Lang::Tr), "KİTAP 32, HADİS ILIK");
+        assert_eq!(caps_in("Livre 32, hadith", Lang::Fr), "LIVRE 32, HADITH");
+    }
 
     #[test]
     fn own_languages_follow_unless_set() {
