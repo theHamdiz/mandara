@@ -3528,6 +3528,8 @@
 "Revert after" = "Hoàn lại sau"
 "Reverted" = "Đã hoàn lại"
 "Reverted to the previous arrangement" = "Đã trở về bố trí trước đó"
+"Reverting…" = "Đang hoàn lại…"
+"The previous arrangement couldn't be restored" = "Không thể khôi phục bố trí trước đó"
 "Rich text" = "Chữ có định dạng"
 "Right (vertical)" = "Phải (dọc)"
 "Right / bottom" = "Phải / dưới"

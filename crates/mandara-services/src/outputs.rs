@@ -27,6 +27,8 @@ const REFRESH_TOLERANCE_MHZ: i64 = 500;
 mod io;
 pub mod jobs;
 mod trial;
+mod way_back;
+pub use trial::TestState;
 
 /// One display mode.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +127,32 @@ impl Head {
 /// The identities of the connected heads (for profile matching).
 pub fn identities(heads: &[Head]) -> BTreeSet<String> {
     heads.iter().map(Head::identity).collect()
+}
+
+/// A connected monitor and where it is connected: monitors of the same make
+/// and model without a serial number of their own share an identity.
+type Link = (String, String);
+
+fn link(head: &Head) -> Link {
+    (head.identity(), head.name.clone())
+}
+
+fn links(heads: &[Head]) -> BTreeSet<Link> {
+    heads.iter().map(link).collect()
+}
+
+/// Tells a monitor that came or went from a change to one that stayed (its
+/// mode, say).
+#[derive(Default)]
+struct Connected(Option<BTreeSet<Link>>);
+
+impl Connected {
+    fn changed(&mut self, heads: &[Head]) -> bool {
+        let now = Some(links(heads));
+        let changed = self.0 != now;
+        self.0 = now;
+        changed
+    }
 }
 
 /// What to send for one head.
@@ -483,7 +511,9 @@ pub fn heads() -> Result<Vec<Head>, String> {
 }
 
 /// The session's displays.
-struct SessionScreens;
+struct SessionScreens {
+    store: way_back::Store,
+}
 
 impl trial::Screens for SessionScreens {
     type Watch = Watch;
@@ -499,9 +529,21 @@ impl trial::Screens for SessionScreens {
     fn watch(&self, on_change: Box<dyn FnMut(Vec<Head>) + Send>) -> Result<Watch, String> {
         watch(on_change)
     }
+
+    fn lid_closed(&self) -> bool {
+        crate::sleep::lid_closed()
+    }
+
+    fn note(&self, way_back: Option<&way_back::WayBack>) {
+        self.store.note(way_back);
+    }
+
+    fn left_behind(&self) -> Option<way_back::WayBack> {
+        self.store.left_behind()
+    }
 }
 
-static TRIALS: LazyLock<trial::Trials<SessionScreens>> = LazyLock::new(|| trial::Trials::new(SessionScreens));
+static TRIALS: LazyLock<trial::Trials<SessionScreens>> = LazyLock::new(|| trial::Trials::new(SessionScreens { store: way_back::Store::of_this_session() }));
 
 /// Studio sends field edits to the shell, which owns the revert countdown.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -516,7 +558,8 @@ pub struct Applied {
 }
 
 /// Applies `configs` and reads what was accepted while no other display
-/// operation can begin. It replaces a change being tested.
+/// operation can begin. It replaces a change being tested: what `configs`
+/// don't mention goes back to how it was before the test.
 pub fn apply_and_snapshot(configs: &[OutputConfig]) -> Result<Applied, String> {
     TRIALS.apply_and_snapshot(configs)
 }
@@ -694,9 +737,35 @@ pub fn reload_preserving<T>(
     TRIALS.reload_preserving(saved, preserve_current, expected, reload)
 }
 
-/// Restores the arrangement from before a pending test right away.
+/// Restores the arrangement from before the last test right away, also when
+/// it couldn't be restored by itself.
 pub fn revert_now() -> Result<bool, String> {
     TRIALS.revert_now()
+}
+
+/// How the last tested change stands, also one whose process ended before
+/// it was undone.
+pub fn test_state() -> TestState {
+    TRIALS.look_up();
+    TRIALS.state()
+}
+
+/// Whether a change tested in this process is neither kept nor undone.
+pub fn can_revert() -> bool {
+    TRIALS.can_revert()
+}
+
+/// The shell starts: undoes a change whose countdown ended with the process
+/// that ran it, such as the shell before a restart.
+pub fn resume() {
+    TRIALS.resume();
+}
+
+/// This process is about to end: undoes a change being tested right away,
+/// and waits until that is done, or given up. The way back is then left to
+/// the shell ([`revert_now`]).
+pub async fn finish() {
+    TRIALS.finish().await;
 }
 
 /// Seconds left before a pending test reverts.
@@ -750,7 +819,8 @@ pub fn watch_on(socket: Option<std::os::unix::net::UnixStream>, mut on_change: i
             };
         let mut seen = s.state.dones;
         let initial = s.state.snapshot();
-            let mut last = identities(&initial);
+            let mut connected = Connected::default();
+            connected.changed(&initial);
             on_change(initial);
         while !cancel.load(Ordering::Acquire) && !s.state.finished {
             if io::dispatch(&mut s.queue, &mut s.state, None, Some(&reader)).is_err() {
@@ -759,10 +829,8 @@ pub fn watch_on(socket: Option<std::os::unix::net::UnixStream>, mut on_change: i
             if s.state.dones != seen {
                 seen = s.state.dones;
                 let heads = s.state.snapshot();
-                let ids = identities(&heads);
                 // Only connection changes matter (mode tweaks also send `done`).
-                if ids != last {
-                    last = ids;
+                if connected.changed(&heads) {
                     on_change(heads);
                 }
             }

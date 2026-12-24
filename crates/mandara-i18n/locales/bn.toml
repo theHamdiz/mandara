@@ -4348,6 +4348,8 @@
 "Revert after" = "এত সময় পর আগের অবস্থায় ফেরান"
 "Reverted" = "আগের অবস্থায় ফেরানো হয়েছে"
 "Reverted to the previous arrangement" = "আগের বিন্যাসে ফেরানো হয়েছে"
+"Reverting…" = "আগের অবস্থায় ফেরানো হচ্ছে…"
+"The previous arrangement couldn't be restored" = "আগের বিন্যাস ফেরানো যায়নি"
 "Review" = "পর্যালোচনা করুন"
 "Review each" = "একে একে পর্যালোচনা করুন"
 "Rich text" = "রিচ টেক্সট"

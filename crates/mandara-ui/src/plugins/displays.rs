@@ -449,24 +449,21 @@ pub fn init(cx: &mut App) {
     prime_ddc_level(cx);
     let cfg = config(cx).read(cx).snapshot();
     let output_revision = outputs::current_revision();
-    // The hotplug watcher handles an enabled profile, including its first snapshot.
-    if !cfg.compositor.outputs.is_empty() {
-        cx.spawn(async move |_| {
-            mandara_services::runtime::unblock(move || {
-                if outputs::supported()
-                    && let Err(err) = outputs::restore(
-                        &cfg.compositor.outputs,
-                        auto_profiles(&cfg).then_some(&cfg.displays),
-                        output_revision,
-                    )
-                {
-                    tracing::warn!("displays: restoring the saved arrangement: {err}");
-                }
-            })
-            .await;
+    cx.spawn(async move |_| {
+        mandara_services::runtime::unblock(move || {
+            // A test that the shell before this one was running.
+            outputs::resume();
+            // The hotplug watcher handles an enabled profile, including its first snapshot.
+            if !cfg.compositor.outputs.is_empty()
+                && outputs::supported()
+                && let Err(err) = outputs::restore(&cfg.compositor.outputs, auto_profiles(&cfg).then_some(&cfg.displays), output_revision)
+            {
+                tracing::warn!("displays: restoring the saved arrangement: {err}");
+            }
         })
-        .detach();
-    }
+        .await;
+    })
+    .detach();
     let store = config(cx);
     // Turning "Control external monitors" on live reads the monitors'
     // level again, so the next brightness key starts from it (it was only
@@ -510,7 +507,7 @@ pub fn register(r: &mut PluginRegistry) {
         CommandSpec::new_output("display list", tk("Connected displays with modes, position, scale and rotation (wlr-output-management)"), |_, _| {
             Ok(pending(|| {
             let heads = outputs::heads()?;
-            Ok(json!({ "outputs": heads.iter().map(head_json).collect::<Vec<_>>(), "heads":heads, "revert_pending_secs": outputs::revert_remaining().map(|d| d.as_secs()) }))
+            Ok(json!({ "outputs": heads.iter().map(head_json).collect::<Vec<_>>(), "heads":heads, "revert": outputs::test_state(), "revert_pending_secs": outputs::revert_remaining().map(|d| d.as_secs()) }))
         }))
         })
         .works_when_off(),

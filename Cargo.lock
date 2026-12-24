@@ -4616,6 +4616,7 @@ dependencies = [
  "chrono-tz",
  "dirs",
  "gpui",
+ "gpui_platform",
  "image",
  "kdl 6.7.1",
  "mandara-compositor",

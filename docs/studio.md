@@ -447,9 +447,11 @@ and verifies models, and provides a dry-run test bench. See
   resolution, refresh rate, scale, rotation, adaptive sync and on / off over
   `wlr-output-management` (MangoWM, Niri, Hyprland). Every change applies
   with a 15-second "Keep or revert" countdown, which ends early when the
-  monitor you're testing is unplugged and always leaves a connected display
-  on; saved profiles switch automatically when the same monitors are
-  plugged in (matched by EDID make / model / serial), after a countdown if
+  monitor you're testing stays unplugged and always leaves a connected
+  display on. If the old arrangement can't be restored right away, **Revert**
+  (or `mandara msg display revert`) stays until it is, also after Studio
+  closes or Mandara restarts. Saved profiles switch automatically when the
+  same monitors are plugged in (matched by EDID make / model / serial), after a countdown if
   one is running, and *Keep after restart* writes monitor lines to
   the compositor drop-in. **Shell on each display** chooses where the bar,
   dock, OSDs, notifications and wallpaper appear (all, the main display, or

@@ -3582,6 +3582,8 @@
 "Revert after" = "多久后还原"
 "Reverted" = "已还原"
 "Reverted to the previous arrangement" = "已还原到之前的排列"
+"Reverting…" = "正在还原…"
+"The previous arrangement couldn't be restored" = "无法还原到之前的排列"
 "Rich text" = "富文本"
 "Right (vertical)" = "右侧（竖向）"
 "Right / bottom" = "右 / 下"

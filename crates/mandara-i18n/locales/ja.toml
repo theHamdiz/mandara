@@ -3586,6 +3586,8 @@
 "Revert after" = "元に戻すまでの時間"
 "Reverted" = "元に戻しました"
 "Reverted to the previous arrangement" = "以前の配置に戻しました"
+"Reverting…" = "元に戻しています…"
+"The previous arrangement couldn't be restored" = "以前の配置に戻せませんでした"
 "Rich text" = "リッチテキスト"
 "Right (vertical)" = "右（縦）"
 "Right / bottom" = "右／下"

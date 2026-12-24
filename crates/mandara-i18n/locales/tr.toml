@@ -3536,6 +3536,8 @@
 "Revert after" = "Şu süre sonra geri döndür"
 "Reverted" = "Geri döndürüldü"
 "Reverted to the previous arrangement" = "Önceki yerleşime geri dönüldü"
+"Reverting…" = "Geri alınıyor…"
+"The previous arrangement couldn't be restored" = "Önceki yerleşim geri yüklenemedi"
 "Rich text" = "Zengin metin"
 "Right (vertical)" = "Sağ (dikey)"
 "Right / bottom" = "Sağ / alt"

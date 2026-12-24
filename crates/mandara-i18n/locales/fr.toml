@@ -3536,6 +3536,8 @@
 "Revert after" = "Rétablir après"
 "Reverted" = "Rétabli"
 "Reverted to the previous arrangement" = "Disposition précédente rétablie"
+"Reverting…" = "Rétablissement…"
+"The previous arrangement couldn't be restored" = "Impossible de rétablir la disposition précédente"
 "Rich text" = "Texte enrichi"
 "Right (vertical)" = "Droite (vertical)"
 "Right / bottom" = "Droite / bas"

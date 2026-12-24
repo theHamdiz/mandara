@@ -3535,6 +3535,8 @@
 "Revert after" = "Откатывать через"
 "Reverted" = "Откачено"
 "Reverted to the previous arrangement" = "Восстановлено прежнее расположение"
+"Reverting…" = "Откат изменений…"
+"The previous arrangement couldn't be restored" = "Не удалось восстановить прежнее расположение"
 "Rich text" = "Форматированный текст"
 "Right (vertical)" = "Справа (вертикально)"
 "Right / bottom" = "Справа / снизу"

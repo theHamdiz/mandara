@@ -4348,6 +4348,8 @@
 "Revert after" = "برگرداندن پس از"
 "Reverted" = "برگردانده شد"
 "Reverted to the previous arrangement" = "به چینش قبلی برگردانده شد"
+"Reverting…" = "در حال برگرداندن…"
+"The previous arrangement couldn't be restored" = "چینش قبلی برگردانده نشد"
 "Review" = "بازبینی"
 "Review each" = "بازبینی تک‌تک"
 "Rich text" = "متن قالب‌بندی‌شده"

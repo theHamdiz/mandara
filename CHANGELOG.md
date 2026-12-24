@@ -20,8 +20,18 @@ About → What's new shows it too.
 - **Unplugging a monitor while you test a display change never leaves you
   without a screen.** The countdown ends at once and the profile for the
   displays you still have applies. Without a profile, Mandara turns on a
-  connected display, such as your laptop's own. A monitor you plug in during
-  the countdown now gets its profile once you keep or revert.
+  connected display, such as your laptop's own, or another one while its lid
+  is closed. A monitor you plug in during the countdown now gets its profile
+  once you keep or revert.
+- **A display change you didn't keep can always be undone.** Studio says
+  “Reverting…” until the old arrangement is really back, and offers Revert if
+  it couldn't be restored. Closing Studio or restarting Mandara during the
+  countdown undoes the change too, and `mandara msg display revert` still
+  works afterwards.
+- **A monitor that goes dark for a moment keeps its test.** Some do when
+  their mode changes, so the countdown waits two seconds for them.
+- **Applying a profile during a test keeps nothing you didn't confirm.**
+  Displays the profile doesn't mention go back to how they were.
 - **A plugin sheet's close button no longer covers what you scroll.** Once
   you scroll, a slim strip at the top holds the plugin's name and the
   button. Every sheet also opens at its top, wherever the last one was.

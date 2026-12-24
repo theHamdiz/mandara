@@ -29,7 +29,7 @@ use mandara_config::outputs::{
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::gamma::GammaSupport;
-use mandara_services::{ddc, outputs};
+use mandara_services::{ddc, outputs::{self, TestState}};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
 use mandara_ui::plugins::{displays, lifecycle::is_on};
@@ -63,6 +63,8 @@ const MAX_RATES: usize = 6;
 const SCALE_EPSILON: f32 = 0.005;
 /// Re-read outputs this often while the page shows (hotplug, other tools).
 const HEADS_REFRESH: Duration = Duration::from_secs(10);
+/// Re-read them this often while a change is being undone.
+const UNDO_REFRESH: Duration = Duration::from_secs(1);
 /// Night-light status refresh.
 const NIGHT_REFRESH: Duration = Duration::from_secs(5);
 /// Page tick (countdown text, refreshes).
@@ -119,6 +121,17 @@ const DISPLAYS_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
 /// The label column of the selected display's rows.
 const OUTPUT_LABEL_W_PX: f32 = DIM_140_PX;
 
+/// A tested change that is neither kept nor undone.
+#[derive(Copy, Clone, Debug, PartialEq)]
+enum Testing {
+    /// It is undone at this instant unless kept.
+    Until(Instant),
+    /// Time is up: undoing it may take a few attempts.
+    Reverting,
+    /// It couldn't be undone. Reverting tries again.
+    Failed,
+}
+
 #[derive(Default)]
 struct DisplaysStudio {
     heads: Option<Result<Vec<outputs::Head>, String>>,
@@ -135,8 +148,7 @@ struct DisplaysStudio {
     drag: Option<(usize, gpui::Point<gpui::Pixels>, (i32, i32))>,
     busy: bool,
     message: Option<(String, bool)>,
-    /// A tested change reverts at this instant unless kept.
-    revert_at: Option<Instant>,
+    testing: Option<Testing>,
     support: Option<GammaSupport>,
     night: Option<serde_json::Value>,
     night_at: Option<Instant>,
@@ -183,7 +195,7 @@ impl DisplaysStudio {
             output_names: self.output_names,
             generation: self.generation.wrapping_add(1),
             busy: self.busy,
-            revert_at: self.revert_at,
+            testing: self.testing,
             support: self.support,
             night: self.night,
             night_at: self.night_at,
@@ -204,7 +216,63 @@ impl DisplaysStudio {
     }
     fn applied(&mut self, submitted: Vec<OutputConfig>, seconds: u32) {
         self.baseline = submitted;
-        self.revert_at = Some(Instant::now() + Duration::from_secs(seconds.into()));
+        self.testing = Some(Testing::Until(Instant::now() + Duration::from_secs(seconds.into())));
+    }
+    /// Time is up. Whether the change is undone is asked, not assumed.
+    fn tick(&mut self, now: Instant) {
+        if matches!(self.testing, Some(Testing::Until(at)) if now >= at) {
+            self.testing = Some(Testing::Reverting);
+            self.generation = self.generation.wrapping_add(1);
+            self.heads_at = None;
+        }
+    }
+    fn heads_due(&self, now: Instant) -> bool {
+        let every = if self.testing == Some(Testing::Reverting) { UNDO_REFRESH } else { HEADS_REFRESH };
+        self.heads_at.is_none_or(|at| now.saturating_duration_since(at) >= every)
+    }
+    /// How the change stands, by the one who undoes it.
+    fn heard(&mut self, state: TestState, remaining: Option<Duration>) {
+        let was = self.testing.take();
+        self.testing = match state {
+            TestState::Counting => Some(Testing::Until(Instant::now() + remaining.unwrap_or_default())),
+            TestState::Reverting => Some(Testing::Reverting),
+            TestState::Failed => Some(Testing::Failed),
+            TestState::Idle | TestState::Reverted => None,
+        };
+        if was.is_some() && state == TestState::Reverted {
+            self.message = Some((t("Reverted to the previous arrangement").into(), false));
+        }
+    }
+    /// Someone kept the change.
+    fn kept(&mut self, result: Result<bool, String>) {
+        self.finish_change();
+        self.heads_at = None;
+        match result {
+            Ok(true) => {
+                self.testing = None;
+                self.message = Some((t("Kept").into(), false));
+            }
+            // Too late: it is being undone.
+            Ok(false) => self.testing = Some(Testing::Reverting),
+            Err(error) => self.message = Some((error, true)),
+        }
+    }
+    /// Someone undid it, or tried to; `was` before that.
+    fn reverted(&mut self, result: Result<bool, String>, was: Option<Testing>) {
+        self.finish_change();
+        self.heads_at = None;
+        match result {
+            Ok(true) => {
+                self.testing = None;
+                self.message = Some((t("Reverted").into(), false));
+            }
+            // It ended meanwhile: how is what the next answer tells.
+            Ok(false) => {}
+            Err(error) => {
+                self.testing = was;
+                self.message = Some((error, true));
+            }
+        }
     }
 }
 
@@ -527,8 +595,16 @@ fn shell_output_names(
 }
 
 /// The banner of a change being tested: the seconds left, Keep and Revert.
-fn countdown(at: Instant, p: &MandaraPalette, cx: &mut Context<StudioView>) -> gpui::Div {
-    let left = at.saturating_duration_since(Instant::now()).as_secs() + 1;
+/// Afterwards, that it is being undone, or couldn't be.
+fn test_banner(testing: Testing, p: &MandaraPalette, cx: &mut Context<StudioView>) -> gpui::Div {
+    let (symbol, text) = match testing {
+        Testing::Until(at) => {
+            let left = at.saturating_duration_since(Instant::now()).as_secs() + 1;
+            ("timer", tf("Keep these display settings? Reverting in {seconds} s", &[("seconds", &left)]))
+        }
+        Testing::Reverting => ("timer", t("Reverting…").into()),
+        Testing::Failed => ("alert", t("The previous arrangement couldn't be restored").into()),
+    };
     div()
         .row()
         .flex_wrap()
@@ -537,19 +613,16 @@ fn countdown(at: Instant, p: &MandaraPalette, cx: &mut Context<StudioView>) -> g
         .p(px(SPACE_12_PX))
         .rounded(px(RADIUS_14_PX))
         .bg(p.warning_amber.with_alpha(ALPHA_14).hsla())
-        .child(icon("timer", ICON_16_PX, p.warning_amber))
+        .child(icon(symbol, ICON_16_PX, p.warning_amber))
         .child(
             div()
                 .flex_1()
                 .min_w(px(DIM_200_PX))
                 .font_weight(FontWeight::MEDIUM)
                 .font_features(mandara_ui::fonts::tabular_nums())
-                .child(mandara_ui::bidi::paragraph(tf(
-                    "Keep these display settings? Reverting in {seconds} s",
-                    &[("seconds", &left)],
-                ))),
+                .child(mandara_ui::bidi::paragraph(text)),
         )
-        .child(
+        .children(matches!(testing, Testing::Until(_)).then(||
             button("display-keep", "check", t("Keep"), true, p).on_click(cx.listener(
                 |_, _: &ClickEvent, _, cx| {
                     if st(cx).busy {
@@ -560,20 +633,7 @@ fn countdown(at: Instant, p: &MandaraPalette, cx: &mut Context<StudioView>) -> g
                     cx.spawn(async move |this, cx| {
                         let result = keep.await;
                         let _ = this.update(cx, |_, cx| {
-                            let s = st(cx);
-                            s.finish_change();
-                            s.heads_at = None;
-                            s.message = Some(match result {
-                                Ok(true) => {
-                                    s.revert_at = None;
-                                    (t("Kept").into(), false)
-                                }
-                                Ok(false) => {
-                                    s.revert_at = None;
-                                    (t("Reverted").into(), false)
-                                }
-                                Err(err) => (err, true),
-                            });
+                            st(cx).kept(result);
                             cx.notify();
                         });
                     })
@@ -581,33 +641,29 @@ fn countdown(at: Instant, p: &MandaraPalette, cx: &mut Context<StudioView>) -> g
                     cx.notify();
                 },
             )),
-        )
-        .child(
+        ))
+        .children((testing != Testing::Reverting).then(||
             button("display-revert", "undo", t("Revert"), false, p).on_click(cx.listener(
                 |_, _: &ClickEvent, _, cx| {
                     if st(cx).busy {
                         return;
                     }
                     st(cx).begin_change();
-                    st(cx).revert_at = None;
+                    st(cx).message = None;
+                    let was = st(cx).testing.replace(Testing::Reverting);
                     let task = super::display_control::revert(cx);
                     cx.spawn(async move |this, cx| {
                         let r = task.await;
                         let _ = this.update(cx, |_, cx| {
-                            let s = st(cx);
-                            s.finish_change();
-                            s.message = Some(match r {
-                                Ok(_) => (t("Reverted").into(), false),
-                                Err(e) => (e, true),
-                            });
-                            s.heads_at = None;
+                            st(cx).reverted(r, was);
                             cx.notify();
                         });
                     })
                     .detach();
+                    cx.notify();
                 },
             )),
-        )
+        ))
 }
 
 impl StudioView {
@@ -618,10 +674,7 @@ impl StudioView {
         let task = super::display_control::heads(cx);
         cx.spawn(async move |this, cx| {
             let snapshot = task.await;
-            let remaining = snapshot
-                .as_ref()
-                .ok()
-                .and_then(|snapshot| snapshot.remaining);
+            let (state, remaining) = snapshot.as_ref().map(|snapshot| (snapshot.state, snapshot.remaining)).unwrap_or_default();
             let result = snapshot.map(|snapshot| snapshot.heads);
             let fallback = if result.is_err() {
                 mandara_services::runtime::unblock(|| {
@@ -643,7 +696,7 @@ impl StudioView {
                     s.refresh_draft(fresh);
                     s.selected = s.selected.min(heads.len().saturating_sub(1));
                 }
-                s.revert_at = remaining.map(|remaining| Instant::now() + remaining);
+                s.heard(state, remaining);
                 s.heads = Some(result);
                 s.output_names = names;
                 cx.notify();
@@ -780,14 +833,9 @@ impl StudioView {
                 }
                 let _ = this.update(cx, |_, cx| {
                     let s = st(cx);
-                    if s.revert_at.is_some_and(|at| Instant::now() >= at) {
-                        s.revert_at = None;
-                        s.generation = s.generation.wrapping_add(1);
-                        s.message = Some((t("Reverted to the previous arrangement").into(), false));
-                        s.heads_at = None;
-                    }
+                    s.tick(Instant::now());
                     let (heads_due, night_due) = (
-                        s.heads_at.is_none_or(|t| t.elapsed() >= HEADS_REFRESH),
+                        s.heads_due(Instant::now()),
                         s.night_at.is_none_or(|t| t.elapsed() >= NIGHT_REFRESH),
                     );
                     if heads_due {
@@ -796,7 +844,7 @@ impl StudioView {
                     if night_due {
                         Self::load_night(cx);
                     }
-                    if st(cx).revert_at.is_some() {
+                    if st(cx).testing.is_some() {
                         cx.notify();
                     }
                 });
@@ -886,10 +934,9 @@ impl StudioView {
     fn pending_change(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = st(cx);
         let message = s.message.clone();
-        if let Some(at) = s.revert_at {
-            return Some(countdown(at, p, cx).into_any_element());
-        }
-        message.map(|(text, error)| super::form::note(&text, error, p))
+        let banner = s.testing.map(|testing| test_banner(testing, p, cx).into_any_element());
+        let note = message.map(|(text, error)| super::form::note(&text, error, p));
+        (banner.is_some() || note.is_some()).then(|| div().row().flex_col().gap(px(SPACE_10_PX)).children(banner).children(note).into_any_element())
     }
 
     // ── Arrangement ─────────────────────────────────────────────────────────
@@ -948,7 +995,7 @@ impl StudioView {
         let draft = s.draft.clone();
         let selected = s.selected.min(draft.len().saturating_sub(1));
         let dirty = s.baseline != draft;
-        let (busy, message, revert_at) = (s.busy, s.message.clone(), s.revert_at);
+        let (busy, message, testing) = (s.busy, s.message.clone(), s.testing);
 
         // Canvas.
         let canvas_w = (self.page.column_w - 2.0 * SPACE_18_PX).max(DIM_200_PX);
@@ -1126,12 +1173,14 @@ impl StudioView {
             );
         }
 
-        // Countdown banner or action row.
-        let actions = if let Some(at) = revert_at {
-            countdown(at, p, cx)
+        // The banner of a change being tested, or the action row; both once
+        // it couldn't be undone, as another arrangement may help.
+        let banner = testing.map(|testing| test_banner(testing, p, cx));
+        let actions = if matches!(testing, Some(Testing::Until(_) | Testing::Reverting)) {
+            message.filter(|(_, error)| *error).map(|(text, _)| div().row().child(badge(text, p.urgent_coral)))
         } else {
             let secs = cfg.displays.revert_secs();
-            div()
+            Some(div()
                 .row()
                 .flex_wrap()
                 .items_center()
@@ -1204,7 +1253,7 @@ impl StudioView {
                             p.success_emerald
                         },
                     ))
-                })
+                }))
         };
 
         // A card per display under the canvas: picks the one edited below
@@ -1319,7 +1368,8 @@ impl StudioView {
                 .gap(px(SPACE_14_PX))
                 .child(canvas)
                 .children(picker)
-                .child(actions)
+                .children(banner)
+                .children(actions)
                 .into_any_element()]
             .into_iter()
             .chain(selected_card),
@@ -2397,7 +2447,7 @@ mod tests {
 
 #[cfg(test)]
 mod persistence_tests {
-    use super::{DisplaysStudio, OutputConfig, ShellConfig};
+    use super::{DisplaysStudio, Instant, OutputConfig, ShellConfig, TestState, Testing, UNDO_REFRESH, t};
     #[test]
     fn saved_arrangements_do_not_require_compositor_management() {
         let mut config = mandara_config::ShellConfig::default();
@@ -2420,10 +2470,10 @@ mod persistence_tests {
     #[test]
     fn leaving_the_page_forgets_how_the_last_change_went_but_not_a_pending_one() {
         let at = std::time::Instant::now();
-        let mut state = DisplaysStudio { message: Some(("Kept".into(), false)), revert_at: Some(at), alive: true, ..Default::default() };
+        let mut state = DisplaysStudio { message: Some(("Kept".into(), false)), testing: Some(Testing::Until(at)), alive: true, ..Default::default() };
         state.left();
         assert!(state.message.is_none() && !state.alive);
-        assert_eq!(state.revert_at, Some(at), "a change still being tested can be kept on the next visit");
+        assert_eq!(state.testing, Some(Testing::Until(at)), "a change still being tested can be kept on the next visit");
     }
     #[test]
     fn live_refresh_retains_the_original_baseline_for_only_the_users_edits() {
@@ -2455,6 +2505,49 @@ mod persistence_tests {
         assert_eq!(merged.compositor.outputs[0].scale, Some(1.25));
     }
 
+    #[test]
+    fn a_change_is_called_undone_only_once_it_is() {
+        let asked = |state: &mut DisplaysStudio| state.heads_at = Some(Instant::now());
+        let undone = Some((t("Reverted to the previous arrangement").to_string(), false));
+        let mut state = DisplaysStudio::default();
+        state.applied(Vec::new(), 0);
+        asked(&mut state);
+        let generation = state.generation;
+        state.tick(Instant::now());
+        assert_eq!((state.testing, state.message.clone()), (Some(Testing::Reverting), None), "time is up, no more");
+        assert!(state.heads_due(Instant::now()) && !state.accepts(generation), "asked again, and nothing older counts");
+        asked(&mut state);
+        assert!(!state.heads_due(Instant::now()) && state.heads_due(Instant::now() + UNDO_REFRESH));
+        state.heard(TestState::Reverting, None);
+        assert_eq!((state.testing, state.message.clone()), (Some(Testing::Reverting), None));
+        state.heard(TestState::Reverted, None);
+        assert_eq!((state.testing, state.message.take()), (None, undone.clone()));
+        state.heard(TestState::Reverted, None);
+        assert_eq!(state.message, None, "said once");
+        assert!(!state.heads_due(Instant::now() + UNDO_REFRESH), "and asked no more often than usual");
+
+        // It gave up: Revert stays, and says so if it fails again.
+        state.testing = Some(Testing::Reverting);
+        state.heard(TestState::Failed, None);
+        assert_eq!((state.testing, state.message.clone()), (Some(Testing::Failed), None));
+        state.reverted(Err("no".into()), Some(Testing::Failed));
+        assert_eq!((state.testing, state.message.take()), (Some(Testing::Failed), Some(("no".into(), true))));
+        state.reverted(Ok(true), Some(Testing::Failed));
+        assert_eq!((state.testing, state.message.take()), (None, Some((t("Reverted").into(), false))));
+
+        // Kept a moment too late.
+        state.applied(Vec::new(), 1);
+        state.kept(Ok(false));
+        assert_eq!((state.testing, state.message.clone()), (Some(Testing::Reverting), None));
+        state.heard(TestState::Reverted, None);
+        assert_eq!(state.message, undone);
+        // Something else took its place.
+        state.message = None;
+        state.testing = Some(Testing::Reverting);
+        state.heard(TestState::Idle, None);
+        assert!(state.testing.is_none() && state.message.is_none());
+    }
+
     /// Switched off mid-test: the arrangement and the monitors' brightness
     /// go, a late answer is dropped, and the change being tested can still
     /// be kept or undone.
@@ -2470,7 +2563,7 @@ mod persistence_tests {
         assert!(!state.accepts(asked), "an arrangement read before the switch-off is dropped");
         assert_ne!(state.ddc_epoch, epoch, "and so is a monitor's late answer");
         assert!(state.draft.is_empty() && state.heads.is_none() && state.ddc.is_none() && state.ddc_shown.is_empty());
-        assert!(state.revert_at.is_some(), "the countdown and its Revert stay");
+        assert!(state.testing.is_some(), "the countdown and its Revert stay");
         assert_eq!(state.output_names, ["DP-1"], "the shell's placement still lists the displays");
         assert!(state.alive, "the page's one loop is not started twice");
         assert!(state.heads_at.is_none(), "on again, the displays are read afresh");

@@ -399,6 +399,29 @@ fn open_window(cx: &mut App) -> Option<WindowHandle<StudioView>> {
     }
 }
 
+/// Quits once the last window is closed and what `left_to_do` gives then is
+/// done, unless a window is open again by that time.
+fn quit_when_closed<F: Future<Output = ()> + 'static>(left_to_do: impl Fn() -> Option<F> + 'static, cx: &mut App) {
+    // Else GPUI quits with the last window, whatever still runs.
+    cx.set_quit_mode(gpui::QuitMode::Explicit);
+    cx.on_window_closed(move |cx, _| {
+        if !cx.windows().is_empty() {
+            return;
+        }
+        let Some(work) = left_to_do() else { return cx.quit() };
+        cx.spawn(async move |cx| {
+            work.await;
+            cx.update(|cx| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            });
+        })
+        .detach();
+    })
+    .detach();
+}
+
 /// Opens the Studio window and quits the process once it closes.
 pub fn run(section: Option<&str>, state: ui_state::UiState, cx: &mut App) {
     cx.set_global(state);
@@ -412,19 +435,10 @@ pub fn run(section: Option<&str>, state: ui_state::UiState, cx: &mut App) {
     // Links Studio opens (plugin pages, docs) use the browser picked in
     // Applications, like the shell's.
     mandara_ui::plugins::system_admin::init_openers(cx);
-    cx.on_window_closed(|cx, _| {
-        if cx.windows().is_empty() {
-            // A display test's revert timer lives in this process: closing
-            // Studio mid-countdown must not make an untested mode stick
-            // (the monitor might not show it), so revert now.
-            if mandara_services::outputs::revert_remaining().is_some()
-                && let Err(err) = mandara_services::outputs::revert_now() {
-                    tracing::warn!("reverting the display test on close: {err}");
-                }
-            cx.quit();
-        }
-    })
-    .detach();
+    // A display test this process runs ends with it: closing Studio
+    // mid-countdown must not make an untested mode stick (the monitor
+    // might not show it), so it is undone first.
+    quit_when_closed(|| mandara_services::outputs::can_revert().then(mandara_services::outputs::finish), cx);
     // Customizing an applied Look keeps it as a look of yours.
     app::looks_yours_watch(cx);
     open_at(section, cx);
@@ -432,6 +446,31 @@ pub fn run(section: Option<&str>, state: ui_state::UiState, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    /// What is left to do outlives the window (a display test being undone).
+    #[test]
+    fn studio_ends_only_once_what_is_left_to_do_is_done() {
+        use std::{cell::Cell, rc::Rc, time::Duration};
+        const UNDOING_TAKES: Duration = Duration::from_millis(50);
+        let done = Rc::new(Cell::new(false));
+        let seen = done.clone();
+        gpui_platform::headless().run(move |cx| {
+            let timer = cx.background_executor().clone();
+            super::quit_when_closed(
+                move || {
+                    let (timer, done) = (timer.clone(), done.clone());
+                    Some(async move {
+                        timer.timer(UNDOING_TAKES).await;
+                        done.set(true);
+                    })
+                },
+                cx,
+            );
+            let window = cx.open_window(gpui::WindowOptions::default(), |_, cx| gpui::AppContext::new(cx, |_| gpui::Empty)).unwrap();
+            cx.spawn(async move |cx| window.update(cx, |_, window, _| window.remove_window()).unwrap()).detach();
+        });
+        assert!(seen.get());
+    }
+
     #[test]
     fn auth_page_accepts_new_tabs_and_old_page_links() {
         use registry::Section;

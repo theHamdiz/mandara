@@ -4348,6 +4348,8 @@
 "Revert after" = "다음 시간 후 되돌리기"
 "Reverted" = "되돌렸습니다"
 "Reverted to the previous arrangement" = "이전 배치로 되돌렸습니다"
+"Reverting…" = "되돌리는 중…"
+"The previous arrangement couldn't be restored" = "이전 배치로 되돌리지 못했습니다"
 "Review" = "검토"
 "Review each" = "하나씩 검토"
 "Rich text" = "서식 있는 텍스트"

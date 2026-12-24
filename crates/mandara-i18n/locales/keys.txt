@@ -6909,6 +6909,7 @@ Revert
 Revert after
 Reverted
 Reverted to the previous arrangement
+Reverting…
 Review
 Review & apply
 Review Flatpak app access and change personal sandbox grants with Undo
@@ -8693,6 +8694,7 @@ The prayer times of another day (days after today, or before it when negative)
 The preamp is {low} to {high} dB
 The preset has {count} bands; Mandara's equalizer has 10
 The preset's band frequencies aren't Mandara's ten bands
+The previous arrangement couldn't be restored
 The private compositor shortcut checker could not start.
 The project is outside the approved folder.
 The provider returned no language list

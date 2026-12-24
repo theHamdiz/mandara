@@ -3540,6 +3540,8 @@
 "Revert after" = "التراجع بعد"
 "Reverted" = "تم التراجع"
 "Reverted to the previous arrangement" = "تمت العودة إلى الترتيب السابق"
+"Reverting…" = "جارٍ التراجع…"
+"The previous arrangement couldn't be restored" = "تعذّرت استعادة الترتيب السابق"
 "Rich text" = "نص منسَّق"
 "Right (vertical)" = "يمين (رأسي)"
 "Right / bottom" = "يمين / أسفل"
