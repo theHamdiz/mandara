@@ -1,0 +1,214 @@
+use std::collections::VecDeque;
+
+use super::*;
+
+/// A real answer, cut down to three photos.
+const REPLY: &str = include_str!("reply.json");
+const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+const THUMB: &str = "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/X.jpg/1920px-X.jpg";
+
+/// Answers from a list and notes what was asked.
+#[derive(Default)]
+struct Fake {
+    answers: VecDeque<Result<Reply, Failure>>,
+    asked: Vec<String>,
+}
+
+impl Transport for Fake {
+    fn get(&mut self, url: &str, _: u64, _: &AtomicBool) -> Result<Reply, Failure> {
+        self.asked.push(url.into());
+        self.answers.pop_front().expect("a request too many")
+    }
+}
+
+fn ok(body: &[u8]) -> Result<Reply, Failure> {
+    Ok(Reply { status: 200, body: body.into(), ..Reply::default() })
+}
+
+fn to(location: &str) -> Result<Reply, Failure> {
+    Ok(Reply { status: 302, location: Some(location.into()), ..Reply::default() })
+}
+
+fn commons(answers: impl IntoIterator<Item = Result<Reply, Failure>>) -> Commons<Fake> {
+    Commons::new(Fake { answers: answers.into_iter().collect(), ..Fake::default() })
+}
+
+fn ask(c: &mut Commons<Fake>) -> Result<Photo, Failure> {
+    c.photo(Subject::Animals, 1600, 0, Instant::now(), &AtomicBool::new(false))
+}
+
+/// [`REPLY`] with one photo, changed by `f`.
+fn changed(f: impl Fn(&mut serde_json::Value)) -> Vec<u8> {
+    let mut v: serde_json::Value = serde_json::from_str(REPLY).unwrap();
+    let pages = v["query"]["pages"].as_array_mut().unwrap();
+    pages.truncate(1);
+    f(&mut pages[0]["imageinfo"][0]);
+    serde_json::to_vec(&v).unwrap()
+}
+
+#[test]
+fn a_real_answer_gives_photos_with_plain_credits() {
+    let all = candidates(Subject::Animals, REPLY.as_bytes()).unwrap();
+    assert_eq!(all.len(), 3);
+    let cat = &all[0];
+    assert_eq!((cat.title.as_str(), cat.author.as_str(), cat.licence.as_str()), ("Six weeks old cat (aka)", "André Karwath aka Aka", "CC BY-SA 2.5"));
+    assert_eq!(cat.image.as_str(), "https://thumb.wikimedia.org/wikipedia/commons/thumb/c/c1/Six_weeks_old_cat_%28aka%29.jpg/1920px-Six_weeks_old_cat_%28aka%29.jpg", "without the tracking note");
+    assert_eq!(cat.page, "https://commons.wikimedia.org/wiki/File:Six_weeks_old_cat_(aka).jpg");
+    for c in &all {
+        assert!(!c.author.contains(['<', '>', '&']) && is_free(&c.licence) && is_image(&c.image), "{c:?}");
+    }
+}
+
+#[test]
+fn a_handful_is_used_up_before_commons_is_asked_again() {
+    let mut c = commons([ok(REPLY.as_bytes()), ok(JPEG), ok(JPEG), ok(JPEG), ok(REPLY.as_bytes()), ok(JPEG)]);
+    let titles: Vec<String> = (0..3).map(|_| ask(&mut c).unwrap().credit.title).collect();
+    assert!(titles[0] != titles[1] && titles[1] != titles[2]);
+    let questions = |c: &Commons<Fake>| c.net.asked.iter().filter(|u| u.contains("api.php")).count();
+    assert_eq!((questions(&c), c.net.asked.len()), (1, 4));
+    ask(&mut c).unwrap();
+    assert_eq!(questions(&c), 2);
+}
+
+#[test]
+fn the_question_names_the_subject_and_nothing_else() {
+    for subject in Subject::ALL.into_iter().skip(1) {
+        let mut named = std::collections::HashSet::new();
+        for turn in 0..subject.categories().len() as u64 {
+            let u = question(subject, 1600, turn << 8);
+            assert!(is_api(&u) && secure(u.as_str()).is_some());
+            let search = u.query_pairs().find(|(k, _)| k == "gsrsearch").unwrap().1.into_owned();
+            let categories = search.strip_prefix("incategory:\"").and_then(|s| s.strip_suffix("\" filetype:bitmap")).unwrap();
+            assert!(search.len() < 300, "Commons refuses longer searches: {search}");
+            named.extend(categories.split('|').map(|c| c.strip_prefix("Featured pictures of ").unwrap().to_owned()));
+        }
+        assert_eq!(named.len(), subject.categories().len(), "every category gets its turn");
+    }
+    let user = std::env::var("USER").unwrap_or_default();
+    assert!(user.is_empty() || !USER_AGENT.contains(&user));
+}
+
+#[test]
+fn a_surprise_is_one_of_the_subjects_and_every_name_parses() {
+    for seed in 0..40 {
+        assert!(!Subject::Surprise.picked(seed).categories().is_empty());
+    }
+    let some: std::collections::HashSet<_> = (0..8).map(|s| Subject::Surprise.picked(s)).collect();
+    assert_eq!(some.len(), 8, "each in turn");
+    for s in Subject::ALL {
+        assert_eq!((Subject::parse(s.id()), serde_json::to_value(s).unwrap()), (Some(s), s.id().into()));
+        assert_eq!(s.picked(3) == s, s != Subject::Surprise);
+    }
+    assert_eq!((Subject::parse(" Birds "), Subject::parse("people")), (Some(Subject::Birds), None));
+}
+
+#[test]
+fn photos_without_a_free_licence_or_an_author_are_passed_over() {
+    let meta = |key: &'static str, value: &'static str| changed(move |i| i["extmetadata"][key]["value"] = value.into());
+    assert_eq!(candidates(Subject::Animals, &meta("Artist", "Jane")).unwrap().len(), 1);
+    for (key, value) in [("LicenseShortName", ""), ("LicenseShortName", "Fair use"), ("LicenseShortName", "CC BY-NC 2.0"), ("LicenseShortName", "CC BY-ND 4.0"), ("Artist", " "), ("Artist", "<script>x</script>"), ("Artist", "Unknown author")] {
+        assert!(candidates(Subject::Animals, &meta(key, value)).unwrap().is_empty(), "{key} {value}");
+    }
+    for key in ["LicenseShortName", "Artist"] {
+        assert!(candidates(Subject::Animals, &changed(|i| drop(i["extmetadata"].as_object_mut().unwrap().remove(key)))).unwrap().is_empty());
+    }
+    for free in ["CC0", "CC BY 4.0", "CC BY-SA 3.0 de", "CC-BY-SA-3.0", "Public domain", "FAL"] {
+        assert!(is_free(free), "{free}");
+    }
+}
+
+#[test]
+fn a_strangers_text_is_one_plain_line() {
+    let c = |html: &'static str| candidates(Subject::Animals, &changed(|i| i["extmetadata"]["Artist"]["value"] = html.into())).unwrap().remove(0).author;
+    assert_eq!(c("<a href='javascript:x()' onclick=y>Ann &amp; Bo</a>\n<script>alert(1)</script>"), "Ann & Bo");
+    assert_eq!(c("A\u{202e}nn\u{2066}\u{7}"), "Ann");
+    assert_eq!(c("علی\u{200c}رضا"), "علی\u{200c}رضا", "a joiner is part of a name's spelling");
+    assert!(c(Box::leak("<b>é".repeat(9_000).into_boxed_str())).chars().count() <= MAX_AUTHOR + 1);
+    let untitled = candidates(Subject::Animals, &changed(|i| drop(i["extmetadata"].as_object_mut().unwrap().remove("ObjectName")))).unwrap();
+    assert_eq!(untitled[0].title, "Six weeks old cat (aka)", "its file's name");
+}
+
+#[test]
+fn only_wikimedias_own_secure_addresses_are_used() {
+    for url in [
+        "http://upload.wikimedia.org/wikipedia/commons/a.jpg",
+        "https://upload.wikimedia.org.evil.example/wikipedia/commons/a.jpg",
+        "https://evil.example/wikipedia/commons/a.jpg",
+        "https://upload.wikimedia.org@evil.example/wikipedia/commons/a.jpg",
+        "https://me:pw@upload.wikimedia.org/wikipedia/commons/a.jpg",
+        "https://upload.wikimedia.org:8443/wikipedia/commons/a.jpg",
+        "https://upload.wikimedia.org/wikipedia/en/a.jpg",
+        "https://127.0.0.1/wikipedia/commons/a.jpg",
+        "file:///etc/passwd",
+        "",
+    ] {
+        assert!(candidates(Subject::Animals, &changed(|i| i["thumburl"] = url.into())).unwrap().is_empty(), "{url}");
+    }
+    for url in ["https://evil.example/wiki/File:A.jpg", "http://commons.wikimedia.org/wiki/File:A.jpg", "https://commons.wikimedia.org/w/index.php?title=File:A.jpg", "javascript:alert(1)"] {
+        assert!(candidates(Subject::Animals, &changed(|i| i["descriptionurl"] = url.into())).unwrap().is_empty(), "{url}");
+        let credit = Credit { subject: Subject::Food, title: String::new(), author: String::new(), licence: String::new(), page: url.into() };
+        assert_eq!(credit.link(), None, "nor from a save: {url}");
+    }
+}
+
+#[test]
+fn redirects_stay_on_wikimedias_hosts_and_end() {
+    let mut c = commons([ok(REPLY.as_bytes()), to(THUMB), ok(JPEG)]);
+    assert_eq!(ask(&mut c).unwrap().bytes, JPEG);
+    assert_eq!(c.net.asked[2], THUMB);
+    for bad in ["https://evil.example/a.jpg", "http://thumb.wikimedia.org/wikipedia/commons/a.jpg", "//evil.example/wikipedia/commons/a.jpg", "https://commons.wikimedia.org/wiki/File:A.jpg"] {
+        let mut c = commons([ok(REPLY.as_bytes()), to(bad)]);
+        assert!(matches!(ask(&mut c), Err(Failure::Unusable(_))), "{bad}");
+        assert_eq!(c.net.asked.len(), 2, "{bad} is never asked");
+    }
+    let mut c = commons(std::iter::once(ok(REPLY.as_bytes())).chain((0..=MAX_REDIRECTS).map(|_| to(THUMB))));
+    assert!(matches!(ask(&mut c), Err(Failure::Unusable(_))));
+}
+
+#[test]
+fn small_long_or_foreign_pictures_are_passed_over() {
+    for (key, value) in [("mime", "image/svg+xml".into()), ("mime", "image/tiff".into()), ("mime", "image/gif".into()), ("height", 300.into()), ("height", 900.into())] {
+        let value: serde_json::Value = value;
+        assert!(candidates(Subject::Animals, &changed(|i| i[key] = value.clone())).unwrap().is_empty(), "{key} {value}");
+    }
+}
+
+#[test]
+fn answers_that_are_no_photo_end_without_another_try() {
+    for (answers, asked) in [
+        (vec![ok(b"<html>busy</html>")], 1),
+        (vec![ok(br#"{"batchcomplete":true}"#)], 1),
+        (vec![Ok(Reply { status: 500, ..Reply::default() })], 1),
+        (vec![ok(REPLY.as_bytes()), ok(b"<html>not a photo</html>")], 2),
+        (vec![ok(REPLY.as_bytes()), ok(b"GIF89a")], 2),
+        (vec![ok(REPLY.as_bytes()), Ok(Reply { status: 404, ..Reply::default() })], 2),
+    ] {
+        let mut c = commons(answers);
+        assert!(matches!(ask(&mut c), Err(Failure::Unusable(_))));
+        assert_eq!(c.net.asked.len(), asked);
+    }
+    let mut c = commons([Err(Failure::Unreachable("no route".into()))]);
+    assert_eq!(ask(&mut c).unwrap_err(), Failure::Unreachable("no route".into()));
+}
+
+#[test]
+fn a_busy_server_gets_the_quiet_it_asked_for() {
+    let busy = |after: Option<&str>| Ok(Reply { status: 429, retry_after: after.map(Into::into), ..Reply::default() });
+    let never = AtomicBool::new(false);
+    for (after, quiet) in [(Some("120"), Duration::from_secs(120)), (None, QUIET), (Some("Thu, 24 Dec 2026 10:00:00 GMT"), QUIET), (Some("99999999"), MAX_QUIET)] {
+        let mut c = commons([busy(after), ok(REPLY.as_bytes()), ok(JPEG)]);
+        let t = Instant::now();
+        let mut at = |now| c.photo(Subject::Animals, 1600, 0, now, &never).map(|_| ());
+        assert_eq!(at(t), Err(Failure::Busy));
+        assert_eq!(at(t + quiet - Duration::from_secs(1)), Err(Failure::Busy), "without asking");
+        assert_eq!(at(t + quiet), Ok(()));
+        assert_eq!(c.net.asked.len(), 3);
+    }
+}
+
+#[test]
+fn cancelled_asks_nothing_more() {
+    let mut c = commons([]);
+    assert_eq!(c.photo(Subject::Animals, 1600, 0, Instant::now(), &AtomicBool::new(true)).unwrap_err(), Failure::Cancelled);
+    assert!(c.net.asked.is_empty());
+}

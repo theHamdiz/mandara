@@ -29,6 +29,7 @@ pub mod ci;
 pub mod clipboard;
 pub mod color_picker;
 pub mod command_agent;
+pub mod commons;
 pub mod companion_run;
 pub mod compositor_config;
 pub mod config_save;
