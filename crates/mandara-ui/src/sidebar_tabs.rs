@@ -246,6 +246,18 @@ fn last_tab(cx: &mut App) -> String {
     cx.global::<LastTab>().0.clone()
 }
 
+/// Set as a sidebar shows another tab. The cards of the tab before stay
+/// (coming back shows them at once) and are never drawn, so they can't tell:
+/// whoever holds something large for a card asks anew who is on show.
+#[derive(Default)]
+pub struct TabShown;
+impl gpui::Global for TabShown {}
+
+fn tab_shown(cx: &mut App) {
+    // After this frame: the sidebar is being drawn.
+    cx.defer(|cx| cx.set_global(TabShown));
+}
+
 /// Whether the sidebar's selected tab is the Notifications tab.
 pub fn notifications_selected(cx: &App) -> bool {
     cx.try_global::<LastTab>().is_some_and(|l| l.0 == NOTIFICATIONS_TAB)
@@ -302,6 +314,8 @@ fn order(cfg: &SidebarConfig, notifications: bool) -> Vec<Sel> {
 /// The sidebar's tab state, owned by each shell view.
 pub struct SidebarTabs {
     sel: Sel,
+    /// The tab drawn last (`None`: its cards may have changed).
+    shown: Option<Sel>,
     /// The card instances (only while the sidebar shows).
     cards: CardPool<AnyView>,
     /// The Notifications tab's view (only while it shows), and whether the
@@ -348,6 +362,7 @@ impl SidebarTabs {
         anim.snap_to(1.0);
         Self {
             sel: Sel::Tab(String::new()),
+            shown: None,
             cards: CardPool::default(),
             notifications: None,
             notifications_tab: false,
@@ -390,6 +405,7 @@ impl SidebarTabs {
         let registry = cx.global::<PluginRegistry>();
         self.cards.set_layout(layout, |id| registry.get(id).map(|f| f.generation));
         self.notifications_tab = notifications_tab;
+        self.shown = None;
         // A plugin reload or a switch makes the tab's view anew.
         self.notifications = None;
         self.base_cx = base_cx.clone();
@@ -502,6 +518,8 @@ impl SidebarTabs {
                 OpenTab::Notifications => Sel::Notifications,
                 OpenTab::Tab(i) => Sel::Tab(cfg.tabs.get(i).map(|t| t.id.clone()).unwrap_or_default()),
             };
+            // Nothing was on show before.
+            self.shown = Some(self.sel.clone());
             self.anim.snap_to(1.0);
             // Opening shows the tab at once (right-to-left: from the end).
             self.reveal = Some((false, 1));
@@ -512,6 +530,10 @@ impl SidebarTabs {
         };
         if !valid {
             self.sel = Sel::Tab(cfg.tabs.first().map(|t| t.id.clone()).unwrap_or_default());
+        }
+        if self.shown.as_ref() != Some(&self.sel) {
+            self.shown = Some(self.sel.clone());
+            tab_shown(cx);
         }
         self.sel.clone()
     }
@@ -665,21 +687,23 @@ impl SidebarTabs {
             let show_label = !compact || (active && label_max != Some(0.0));
             let (fg, bg) = if active { (palette.on_primary, Some(palette.primary)) } else { (palette.on_surface_variant, None) };
             let menu_key = key.clone();
+            let share = shown.get(if rtl { total.saturating_sub(1).saturating_sub(ix) } else { ix }).copied().unwrap_or(1.0);
+            let seen = takes_clicks(share);
             div()
                 .id(("sidebar-tab", ix))
                 .h(px(tab_h))
                 .px(px(if show_label { TAB_PAD_X_PX } else { compact_pad }))
-                .opacity(shown.get(if rtl { total.saturating_sub(1).saturating_sub(ix) } else { ix }).copied().unwrap_or(1.0))
+                .opacity(share)
                 .flex_none()
                 .rounded_full()
                 .row()
                 .items_center()
                 .gap(px(tokens::XS + TAB_GAP_PX))
-                .cursor_pointer()
+                .when(seen, |el| el.cursor_pointer())
                 .text_size(px(text::BODY_S))
                 .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .when_some(bg, |el, bg| el.bg(bg.hsla()).text_color(fg.hsla()))
-                .when(!active, |el| el.text_color(fg.hsla()).hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
+                .when(!active, |el| el.text_color(fg.hsla()).when(seen, |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla()))))
                 .child(any_icon(ic, TAB_ICON_PX, fg))
                 .when(show_label, |el| el.child(div().when_some(label_max, |el, w| el.max_w(px(w)).truncate()).child(label)))
                 .when(badge > 0 && !active, |el| {
@@ -702,14 +726,14 @@ impl SidebarTabs {
                 })
                 .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
                     // The press panned the strip: not a tab switch.
-                    if std::mem::take(&mut get(v).panned) {
+                    if std::mem::take(&mut get(v).panned) || !seen {
                         return;
                     }
                     let cfg = config(cx).read(cx).snapshot();
                     get(v).select(key.clone(), &cfg.sidebar, notifications, cx);
                     cx.notify();
                 }))
-                .when_some(match menu_key { Sel::Tab(id) => Some(id), Sel::Notifications => None }, |el, id| {
+                .when_some(match menu_key { Sel::Tab(id) => Some(id), Sel::Notifications => None }.filter(|_| seen), |el, id| {
                     el.on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |v, _: &gpui::MouseDownEvent, _, cx| {
@@ -1148,6 +1172,14 @@ fn whole_share(item: (f32, f32), view: (f32, f32)) -> f32 {
     ((share - GONE) / (1.0 - GONE)).clamp(0.0, 1.0)
 }
 
+/// Whether a tab that shows this strongly can be clicked: nobody means to
+/// press what they can't see.
+fn takes_clicks(share: f32) -> bool {
+    /// Fainter than this, a tab is as good as gone.
+    const SEEN: f32 = 0.25;
+    share >= SEEN
+}
+
 /// The tabs' viewport inside a strip row `row_w` wide (minus "+" and the
 /// track's padding).
 pub(crate) fn strip_viewport(row_w: f32, tab_h: f32, add_button: bool) -> f32 {
@@ -1535,6 +1567,8 @@ mod tests {
         let most = whole_share((165.0, 205.0), view);
         assert!(most > 0.0 && most < 1.0);
         assert_eq!(whole_share((0.0, 0.0), view), 1.0, "not laid out yet");
+        assert!(!takes_clicks(whole_share((185.0, 225.0), view)) && !takes_clicks(0.05), "nobody sees it");
+        assert!(takes_clicks(most) && takes_clicks(1.0));
     }
 
     #[test]
