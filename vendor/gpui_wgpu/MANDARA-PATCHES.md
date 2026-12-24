@@ -118,7 +118,10 @@ Arabic. Which face that is depends on the machine.
 * ASCII spaces and punctuation between two chain spans join them
   (`absorb_neutral_spans`). cosmic-text resolves the direction of a
   punctuation-only span on its own, which moved the ":" of RTL text to the end
-  of the line.
+  of the line. Punctuation that touches an Arabic letter joins it too when the
+  rest of its span is Latin or digits ("ينجح: 5"): cosmic-text lays out the
+  pieces of a right-to-left word set in two fonts in logical order, which drew
+  the mark on the wrong side of the word.
 * Lines are laid out with `Wrap::Word` and no width instead of `Wrap::None`.
   cosmic-text 0.19's `Wrap::None` path gives a leading run whose direction
   differs from the line's an empty range, so the "5" of Arabic "5 د" (and the

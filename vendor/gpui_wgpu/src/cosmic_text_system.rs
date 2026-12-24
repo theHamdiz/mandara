@@ -1854,14 +1854,53 @@ fn absorb_neutral_spans(
             spans[ix].font_id = font_id;
         }
     }
+    // Punctuation that touches an Arabic word belongs to it even when the
+    // rest of its span is Latin or digits ("ينجح: 5"): cosmic-text puts the
+    // pieces of a right-to-left word set in two fonts in logical order, so
+    // the mark would be drawn before the word it ends.
+    for ix in 1..spans.len() {
+        let (before, after) = spans.split_at_mut(ix);
+        let (Some(left), Some(right)) = (before.last_mut(), after.first_mut()) else {
+            continue;
+        };
+        if left.end != right.start {
+            continue;
+        }
+        let (left_text, right_text) = (&text[left.start..left.end], &text[right.start..right.end]);
+        let joins = |slot: usize, ch: char| {
+            is_word_punctuation(ch) && fallback_chain.get(slot).is_some_and(|(id, _)| covers(*id, ch))
+        };
+        let moved = match (left.slot, right.slot) {
+            (Some(slot), None) if left_text.chars().next_back().is_some_and(is_arabic_codepoint) => {
+                right_text.chars().take_while(|ch| joins(slot, *ch)).map(char::len_utf8).sum::<usize>()
+            }
+            (None, Some(slot)) if right_text.chars().next().is_some_and(is_arabic_codepoint) => {
+                let len: usize = left_text.chars().rev().take_while(|ch| joins(slot, *ch)).map(char::len_utf8).sum();
+                left.end -= len;
+                right.start -= len;
+                continue;
+            }
+            _ => 0,
+        };
+        left.end += moved;
+        right.start += moved;
+    }
     let mut merged: SmallVec<[RunSpan; 4]> = SmallVec::with_capacity(spans.len());
-    for span in spans.drain(..) {
+    for span in spans.drain(..).filter(|span| span.start < span.end) {
         match merged.last_mut() {
             Some(last) if last.slot == span.slot && last.end == span.start => last.end = span.end,
             _ => merged.push(span),
         }
     }
     *spans = merged;
+}
+
+/// ASCII, Latin-1 and general punctuation: marks that stand on their own,
+/// never the joiners and variation selectors inside an emoji.
+fn is_word_punctuation(ch: char) -> bool {
+    ch.is_ascii_punctuation()
+        || matches!(ch, '\u{A1}'..='\u{BF}' | '\u{D7}' | '\u{2010}'..='\u{2027}' | '\u{2030}'..='\u{205E}')
+            && !ch.is_alphanumeric()
 }
 
 fn slot_font_id(
@@ -2766,6 +2805,34 @@ mod tests {
         let text = "字字字";
         let spans = compute_run_spans(text, 0, text.len(), primary, &fb, false, &covers);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
+    }
+
+    /// The pieces of `text`, each with the slot that draws it, for a Latin
+    /// primary beside an Arabic face that also has punctuation.
+    fn arabic_pieces(text: &str) -> Vec<(&str, Option<usize>)> {
+        let primary = fid(0);
+        let covers = |id: FontId, ch: char| {
+            if id == primary {
+                !is_arabic_codepoint(ch) && ch != '😀'
+            } else {
+                is_arabic_codepoint(ch) || is_word_punctuation(ch)
+            }
+        };
+        compute_run_spans(text, 0, text.len(), primary, &chain(&[1]), true, &covers)
+            .iter()
+            .map(|span| (&text[span.start..span.end], span.slot))
+            .collect()
+    }
+
+    #[test]
+    fn punctuation_stays_in_the_font_of_the_arabic_word_it_touches() {
+        assert_eq!(arabic_pieces("ينجح: 5"), [("ينجح:", Some(0)), (" 5", None)]);
+        assert_eq!(arabic_pieces("المكتب, Fontconfig"), [("المكتب,", Some(0)), (" Fontconfig", None)]);
+        assert_eq!(arabic_pieces("5 (خط) MB"), [("5 ", None), ("(خط)", Some(0)), (" MB", None)]);
+        assert_eq!(arabic_pieces("الخطوط…"), [("الخطوط…", Some(0))]);
+        assert_eq!(arabic_pieces("أول «Inter»"), [("أول", Some(0)), (" «Inter»", None)]);
+        // Nothing Arabic beside it: left alone.
+        assert_eq!(arabic_pieces("Size: 5"), [("Size: 5", None)]);
     }
 
     #[test]
