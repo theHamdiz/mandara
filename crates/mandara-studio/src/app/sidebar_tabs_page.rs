@@ -377,7 +377,9 @@ impl StudioView {
             .child(icon_button)
             .child(
                 div()
-                    .row()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
                     .flex_col()
                     .child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).child(tf("Widgets on “{tab}”", &[("tab", &tab_label(tab))])))
                     .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Top to bottom. Drag to reorder, onto another tab to move, × to take off")))),
