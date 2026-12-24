@@ -121,7 +121,9 @@ impl Tiles {
             self.stats = stats;
             self.game = game;
         }
-        if self.game.is_none() {
+        // An untouched board dealt before the size setting changed follows
+        // it, unless its size was picked in the game.
+        if self.game.as_ref().is_none_or(|g| g.moves == 0 && !g.picked && g.side != self.settings.side) {
             self.new_game(None, cx);
         }
         self.epoch += 1;
@@ -135,7 +137,8 @@ impl Tiles {
     /// A new game (`side`: that size, else the setting's).
     pub fn new_game(&mut self, side: Option<u8>, cx: &mut Context<Self>) {
         let side = board::clamp_side(side.unwrap_or(self.settings.side));
-        let game = Game::new(side, super::super::rng::fresh_seed());
+        let mut game = Game::new(side, super::super::rng::fresh_seed());
+        game.picked = side != self.settings.side;
         let s = &mut self.stats[size_index(side)];
         s.played = s.played.saturating_add(1);
         self.game = Some(game);

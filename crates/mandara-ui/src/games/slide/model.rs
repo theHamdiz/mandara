@@ -58,6 +58,12 @@ fn follows(was: &Settings, next: &Settings, g: &Game) -> bool {
     was.side != next.side && g.moves == 0 && !g.won && g.side != next.side
 }
 
+/// Whether a saved board was dealt before the size setting changed, and
+/// nobody has touched it since or picked its size.
+fn outdated(now: &Settings, g: &Game) -> bool {
+    g.moves == 0 && !g.won && !g.picked && g.side != now.side
+}
+
 pub struct Slide {
     pub loaded: bool,
     loading: bool,
@@ -160,7 +166,7 @@ impl Slide {
             }
         }
         self.epoch += 1;
-        if self.game.is_none() {
+        if self.game.as_ref().is_none_or(|g| outdated(&self.settings, g)) {
             self.new_game(None, None, cx);
         }
         attention::sync(self);
@@ -179,7 +185,8 @@ impl Slide {
     /// board, else a fresh one).
     pub fn new_game(&mut self, side: Option<u8>, seed: Option<u64>, cx: &mut Context<Self>) {
         let side = clamp_side(side.unwrap_or(self.settings.side));
-        self.game = Some(Game::new(side, seed.unwrap_or_else(super::super::rng::fresh_seed)));
+        let game = Game::new(side, seed.unwrap_or_else(super::super::rng::fresh_seed));
+        self.game = Some(Game { picked: side != self.settings.side, ..game });
         self.clock = PlayClock::default();
         self.new_best = false;
         self.epoch += 1;
@@ -267,5 +274,16 @@ mod tests {
         assert!(!follows(&was, &Settings { side: 6, ..was }, &g), "it has that size");
         assert!((0..36).any(|c| g.tap(c)));
         assert!(!follows(&was, &next, &g), "in play");
+    }
+
+    #[test]
+    fn a_size_set_while_the_game_was_away_counts_for_an_untouched_board() {
+        let now = Settings::of(&toml::from_str("[plugins.settings.number-slide]\nsize = 5").unwrap());
+        assert_eq!(now.side, 5);
+        let mut g = Game::new(4, 1);
+        assert!(outdated(&now, &g) && !outdated(&now, &Game::new(5, 1)));
+        assert!(!outdated(&now, &Game { picked: true, ..g.clone() }), "its size was picked in the game");
+        assert!((0..16).any(|c| g.tap(c)));
+        assert!(!outdated(&now, &g), "in play");
     }
 }

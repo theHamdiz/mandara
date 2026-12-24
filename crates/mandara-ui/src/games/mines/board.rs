@@ -146,11 +146,13 @@ pub struct Game {
     pub assisted: bool,
     /// The field was checked: it can be finished without a guess.
     pub no_guess: bool,
+    /// Its level was picked in the game, not taken from the settings.
+    pub picked: bool,
 }
 
 impl Game {
     pub fn new(level: Level, shape: Shape) -> Self {
-        Self { level, shape, cells: [0; MAX_CELLS], state: State::Fresh, opened: 0, flags: 0, assisted: false, no_guess: false }
+        Self { level, shape, cells: [0; MAX_CELLS], state: State::Fresh, opened: 0, flags: 0, assisted: false, no_guess: false, picked: false }
     }
 
     pub fn len(&self) -> usize {

@@ -86,6 +86,8 @@ pub struct Game {
     pub won: bool,
     /// Playing on past 2048.
     pub keep_going: bool,
+    /// Its size was picked in the game, not taken from the settings.
+    pub picked: bool,
     pub undo: Option<Snapshot>,
 }
 
@@ -108,7 +110,7 @@ impl Game {
     }
 
     pub fn empty(side: u8, seed: u64) -> Self {
-        Self { side: clamp_side(side), cells: [0; MAX_CELLS], ids: [0; MAX_CELLS], next_id: 1, score: 0, moves: 0, rng: Rng::new(seed), won: false, keep_going: false, undo: None }
+        Self { side: clamp_side(side), cells: [0; MAX_CELLS], ids: [0; MAX_CELLS], next_id: 1, score: 0, moves: 0, rng: Rng::new(seed), won: false, keep_going: false, picked: false, undo: None }
     }
 
     pub fn len(&self) -> usize {

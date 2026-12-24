@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn a_drag_moves_the_tile_it_started_on_only_toward_the_gap() {
-        let g = Game { side: 3, cells: super::super::board::solved(3), moves: 0, won: false, counted: false, undo: Vec::new() };
+        let g = Game { side: 3, cells: super::super::board::solved(3), moves: 0, won: false, counted: false, picked: false, undo: Vec::new() };
         assert_eq!(toward_gap(&g, 6), Some(Dir::Right));
         assert_eq!(toward_gap(&g, 2), Some(Dir::Down));
         assert_eq!(toward_gap(&g, 0), None);

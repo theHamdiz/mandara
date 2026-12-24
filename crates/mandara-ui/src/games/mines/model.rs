@@ -98,6 +98,12 @@ struct Lay {
     stop: Arc<AtomicBool>,
 }
 
+/// Whether a saved field was made before the level setting changed, and
+/// nobody has touched it since or picked its level.
+fn outdated(now: &Settings, g: &Game) -> bool {
+    g.state == State::Fresh && g.flags == 0 && !g.picked && (g.level, g.shape) != (now.level, now.shape(now.level))
+}
+
 pub struct Mines {
     pub loaded: bool,
     loading: bool,
@@ -223,7 +229,7 @@ impl Mines {
                 self.resized(cx);
             }
         }
-        if self.game.is_none() {
+        if self.game.as_ref().is_none_or(|g| outdated(&self.settings, g)) {
             self.new_game(None, None, cx);
         }
         attention::sync(self);
@@ -252,7 +258,7 @@ impl Mines {
     /// field, else a fresh one).
     pub fn new_game(&mut self, level: Option<Level>, seed: Option<u64>, cx: &mut Context<Self>) {
         let level = level.unwrap_or(self.settings.level);
-        self.game = Some(Game::new(level, self.settings.shape(level)));
+        self.game = Some(Game { picked: level != self.settings.level, ..Game::new(level, self.settings.shape(level)) });
         self.call_off();
         self.seed = seed;
         self.clock = PlayClock::default();
@@ -464,6 +470,16 @@ mod tests {
         m.laying = Some(40);
         let job = Lay { field, cell: 40, seed: 3, dealt: m.dealt, stop: m.stop.clone() };
         (m, job)
+    }
+
+    #[test]
+    fn a_level_set_while_the_game_was_away_counts_for_an_untouched_field() {
+        let now = Settings::of(&toml::from_str("[plugins.settings.minesweeper]\nlevel = \"expert\"").unwrap());
+        let of = |level| Game::new(level, now.shape(level));
+        let mut g = of(Level::Beginner);
+        assert!(outdated(&now, &g) && !outdated(&now, &of(Level::Expert)));
+        assert!(!outdated(&now, &Game { picked: true, ..g.clone() }), "its level was picked in the game");
+        assert!(g.set_mark(3, Mark::Flag) && !outdated(&now, &g), "in play");
     }
 
     #[test]

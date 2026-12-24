@@ -33,6 +33,9 @@ pub struct GameFile {
     pub assisted: bool,
     #[serde(default)]
     pub no_guess: bool,
+    /// Its level was picked in the game, not taken from the settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked: bool,
 }
 
 /// What a save holds: the game with its time, and the records.
@@ -46,7 +49,7 @@ impl GameFile {
         }
         let mut cells = [0; MAX_CELLS];
         cells[..bytes.len()].copy_from_slice(&bytes);
-        let game = Game { level: self.level, shape: self.shape, cells, state: self.state, opened: self.opened, flags: self.flags, assisted: self.assisted, no_guess: self.no_guess };
+        let game = Game { level: self.level, shape: self.shape, cells, state: self.state, opened: self.opened, flags: self.flags, assisted: self.assisted, no_guess: self.no_guess, picked: self.picked };
         game.valid().then_some((game, self.elapsed_ms))
     }
 }
@@ -62,6 +65,7 @@ pub fn to_bytes(game: Option<&Game>, elapsed_ms: u64, stats: &[Stats; RECORDS]) 
         elapsed_ms,
         assisted: g.assisted,
         no_guess: g.no_guess,
+        picked: g.picked,
     });
     serde_json::to_vec(&File { v: VERSION, game, stats: *stats }).unwrap_or_default()
 }

@@ -72,6 +72,8 @@ pub struct Game {
     /// It counts among the games played, once, however often the first
     /// move is taken back.
     pub counted: bool,
+    /// Its size was picked in the game, not taken from the settings.
+    pub picked: bool,
     /// Where the gap was before each move, oldest first.
     pub undo: Vec<u8>,
 }
@@ -114,7 +116,7 @@ impl Game {
                 }
             }
         }
-        Self { side, cells, moves: 0, won: false, counted: false, undo: Vec::new() }
+        Self { side, cells, moves: 0, won: false, counted: false, picked: false, undo: Vec::new() }
     }
 
     pub fn len(&self) -> usize {
@@ -251,7 +253,7 @@ mod tests {
         while let Some(cells) = queue.pop() {
             assert!(solvable(&cells[..9], 3));
             for dir in Dir::ALL {
-                let mut g = Game { side: 3, cells, moves: 0, won: false, counted: false, undo: Vec::new() };
+                let mut g = Game { side: 3, cells, moves: 0, won: false, counted: false, picked: false, undo: Vec::new() };
                 if g.slide(dir, false) && seen.insert(key(&g.cells[..9])) {
                     queue.push(g.cells);
                 }
@@ -265,7 +267,7 @@ mod tests {
     fn walks_stay_solvable_and_a_swap_leaves_the_reachable_half_at_every_size() {
         for side in MIN_SIDE..=MAX_SIDE {
             let mut rng = Rng::new(u64::from(side));
-            let mut g = Game { side, cells: solved(side), moves: 0, won: false, counted: false, undo: Vec::new() };
+            let mut g = Game { side, cells: solved(side), moves: 0, won: false, counted: false, picked: false, undo: Vec::new() };
             for _ in 0..500 {
                 g.slide(Dir::ALL[rng.below(4) as usize], rng.below(2) == 0);
                 g.won = false;
@@ -301,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_tap_slides_the_whole_line_as_one_move_and_undo_brings_it_back() {
-        let mut g = Game { side: 4, cells: solved(4), moves: 0, won: false, counted: false, undo: Vec::new() };
+        let mut g = Game { side: 4, cells: solved(4), moves: 0, won: false, counted: false, picked: false, undo: Vec::new() };
         let before = g.cells;
         assert!(g.tap(12), "the far end of the gap's row");
         assert_eq!(&g.cells[12..16], &[0, 13, 14, 15]);
@@ -317,7 +319,7 @@ mod tests {
 
     #[test]
     fn arrows_move_the_tile_beside_the_gap() {
-        let mut g = Game { side: 3, cells: solved(3), moves: 0, won: false, counted: false, undo: Vec::new() };
+        let mut g = Game { side: 3, cells: solved(3), moves: 0, won: false, counted: false, picked: false, undo: Vec::new() };
         assert!(!g.slide(Dir::Left, false) && !g.slide(Dir::Up, false), "the gap is in the corner");
         assert!(g.slide(Dir::Right, false));
         assert_eq!(&g.cells[6..9], &[7, 0, 8]);
@@ -327,7 +329,7 @@ mod tests {
 
     #[test]
     fn the_last_slide_wins_and_the_board_then_rests() {
-        let mut g = Game { side: 3, cells: solved(3), moves: 0, won: false, counted: false, undo: Vec::new() };
+        let mut g = Game { side: 3, cells: solved(3), moves: 0, won: false, counted: false, picked: false, undo: Vec::new() };
         g.slide(Dir::Right, false);
         assert!(!g.won);
         assert!(g.slide(Dir::Left, false) && g.won);
