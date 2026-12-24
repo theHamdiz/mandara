@@ -50,6 +50,8 @@ pub struct HStrip {
     drag: Rc<Cell<Option<Drag>>>,
     /// Right to left: the scroll range the position was last set for.
     rtl_range: Rc<Cell<f32>>,
+    /// Right to left: how far the strip was scrolled from its right end then.
+    rtl_gone: Rc<Cell<f32>>,
 }
 
 /// The offset (≤ 0) and range to keep for a strip whose scroll range is
@@ -83,6 +85,13 @@ impl HStrip {
         (range - seen).abs() > EDGE_EPSILON_PX
     }
 
+    /// The offset the strip was left at. GPUI clamps it as soon as fewer
+    /// chips are laid out, which would lose the place from the right end.
+    fn left_at(&self, max: f32) -> f32 {
+        let (offset, seen) = (f32::from(self.scroll.offset().x), self.rtl_range.get());
+        if max < seen && offset <= EDGE_EPSILON_PX - max { self.rtl_gone.get() - seen } else { offset }
+    }
+
     /// Moves to `x` (≤ 0), clamped to the content.
     fn set_x(scroll: &ScrollHandle, x: f32) {
         let max = f32::from(scroll.max_offset().x).max(0.0);
@@ -97,8 +106,10 @@ impl HStrip {
             (self.scroll.clone(), self.scroll.clone(), self.scroll.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone());
         let rtl = crate::bidi::rtl();
         let old = self.scroll.offset();
-        let (x, range) = settled(old.x.into(), self.rtl_range.get(), self.scroll.max_offset().x.into(), rtl);
+        let max = f32::from(self.scroll.max_offset().x);
+        let (x, range) = settled(self.left_at(max), self.rtl_range.get(), max, rtl);
         self.rtl_range.set(range);
+        self.rtl_gone.set(range + x);
         if x != f32::from(old.x) {
             self.scroll.set_offset(point(px(x), old.y));
         }
@@ -246,6 +257,8 @@ mod tests {
                 assert_eq!(draw(1), (false, WIDTH), "fits from the start");
                 assert!(draw(5).0, "too many now");
                 assert_eq!(draw(5), (false, WIDTH), "one more frame shows the first chip");
+                assert!(draw(4).0, "fewer, still too many");
+                assert_eq!(draw(4), (false, WIDTH), "the first chip stays in sight");
                 assert!(draw(2).0, "filtered: they fit");
                 assert_eq!(draw(2), (false, WIDTH), "at the right edge after one more frame");
                 assert_eq!(draw(1), (false, WIDTH), "still fitting: nothing more to ask");
