@@ -1,5 +1,5 @@
 {
-  description = "Mandara Shell: a design-first Wayland desktop shell for MangoWM, Niri, Hyprland, Sway, River Classic and Umbriel";
+  description = "Mandara Shell: a design-first desktop shell for thirteen Wayland compositors";
 
   # Prebuilt Mandara from the binary cache (.github/workflows/nix-cache.yml).
   # Nix asks before it uses these, and only honours them for trusted users;

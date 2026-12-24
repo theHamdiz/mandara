@@ -10,13 +10,13 @@
 //! live in the open switcher only and go with it.
 //!
 //! Every compositor reports through the shared model: the client list and
-//! each output's [`NavigationModel`]. MangoWM has tags, the others
-//! workspaces. A window on several tags or desktops (MangoWM, KWin's "all
+//! each output's [`NavigationModel`]. MangoWM, River and Pinnacle have tags,
+//! DriftWM bookmarks, the others workspaces. A window on several tags or desktops (MangoWM, KWin's "all
 //! desktops") is listed once, under the first of them in its output's
 //! order, so cycling never meets it twice. Windows the compositor can't
 //! place go to a final "Other" section and are never dropped: River's
-//! protocol, DriftWM and labwc don't say which workspace a window is on,
-//! and special or scratchpad workspaces aren't in the model.
+//! protocol, DriftWM and labwc don't say which workspace a window is on, nor
+//! does Jay to a program without its full permission, and special or scratchpad workspaces aren't in the model.
 //!
 //! [`Grid`] lays the sections out for drawing; it computes positions
 //! without allocating, so the grouped view costs the same per frame as the
@@ -406,7 +406,7 @@ mod tests {
         let sections = group(&mut list, &places, false);
         assert_eq!(ids(&list), [4, 1, 2, 3]);
         assert_eq!(labels(&sections), [("Workspace 2".into(), None, false, 0..1), ("Other".into(), None, false, 1..4)]);
-        // A compositor that places nothing at all (River, DriftWM, labwc).
+        // A compositor that places nothing at all (River, DriftWM, labwc, Jay with the plain rule).
         let mut list = vec![window(1, "zed", "DP-1"), window(2, "firefox", "DP-1")];
         let none = HashMap::new();
         let sections = group(&mut list, &Places { clients: &[], navigation: &none, positions: &[], focused_output: None }, false);

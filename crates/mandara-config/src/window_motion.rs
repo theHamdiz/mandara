@@ -354,7 +354,9 @@ mod tests {
         // Out-of-range speeds are bounded.
         let wild = WindowMotion { style: WindowStyle::Fade, speed: f32::NAN };
         assert_eq!(mango(&wild), mango(&WindowMotion { style: WindowStyle::Fade, speed: 1.0 }));
-        assert!(supported(Target::Mango) && supported(Target::Niri) && supported(Target::Hyprland));
-        assert!(!supported(Target::Sway) && !supported(Target::River) && !supported(Target::Labwc) && !supported(Target::Cosmic) && !supported(Target::KWin));
+        for target in Target::ALL {
+            let written = matches!(target, Target::Mango | Target::Niri | Target::Hyprland);
+            assert_eq!(supported(target), written, "{target:?}");
+        }
     }
 }

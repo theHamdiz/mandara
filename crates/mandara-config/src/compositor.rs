@@ -22,9 +22,10 @@
 //!   ([`river_commands`]; `river.conf` keeps a record of them). The one
 //!   line a user adds is the one that starts Mandara from `init`
 //!   ([`river_spawn_line`]).
-//! * KWin, Aqueous, labwc and COSMIC — none ([`Target::self_configured`]):
-//!   their settings stay in Plasma System Settings, Aqueous's own TOML
-//!   files, labwc's `rc.xml` and COSMIC Settings.
+//! * KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle — none
+//!   ([`Target::self_configured`]): their settings stay in Plasma System
+//!   Settings, Aqueous's own TOML files, labwc's `rc.xml`, COSMIC Settings,
+//!   DriftWM's and Jay's `config.toml` and Pinnacle's config program.
 //!
 //! Keybinds that collide with binds already in the user's config are
 //! skipped and reported instead of silently overriding them.
@@ -583,7 +584,7 @@ pub struct TagRule {
 }
 
 /// Window-rule options and the compositors whose drop-in honours them
-/// (`[MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC]`). Studio greys out the rest.
+/// (a column each, by [`Target::index`]). Studio greys out the rest.
 /// Umbriel's `global` is its `default_pinned` (above other windows on every
 /// workspace of the output, like Hyprland's `pin`); Sway's is `sticky` (a
 /// floating window shown on every workspace of its output); River's is a
