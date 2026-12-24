@@ -92,6 +92,15 @@ const SIDEBAR_ARABIC_PX: f32 = 19.0;
 const SIDEBAR_CHECK_PX: f32 = 26.0;
 /// Arabic line height (em): room for tashkeel above and below.
 pub(crate) const ARABIC_LINE_EM: f32 = 1.95;
+/// The same for a verse with pause signs: they rise 1.8 em above the
+/// baseline and a deep tail falls 0.6 em below it.
+pub(crate) const VERSE_LINE_EM: f32 = 2.4;
+
+/// The line height (em) `words` need.
+pub(crate) fn line_em(words: &str) -> f32 {
+    if crate::fonts::has_pause_signs(words) { VERSE_LINE_EM } else { ARABIC_LINE_EM }
+}
+
 /// Ticks land this far past the boundary they wait for.
 const TICK_MARGIN: Duration = Duration::from_millis(250);
 /// What was shown is written this long after the last pick (a burst of
@@ -1071,7 +1080,8 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
     let body = item.map(|i| {
         use super::reading::{compact, link};
         let tint = readable(palette.primary, palette);
-        let arabic = (div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), panel::words(i));
+        let words = panel::words(i);
+        let arabic = (div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(line_em(&words))).text_right(), words);
         let meaning = meaning.map(|m| (div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()), m.text));
         let id = i.id;
         let open = link("jannah-sidebar-open", t("Open in the reader"), tint, move |cx| open_item(id, cx));

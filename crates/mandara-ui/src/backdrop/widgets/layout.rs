@@ -554,7 +554,7 @@ pub fn wrap_whole(text: &str, st: &TextStyle, width: f32, m: &mut dyn Measure) -
     let mut lines: Vec<String> = Vec::new();
     for para in text.lines() {
         let mut cur = String::new();
-        for word in para.split_whitespace() {
+        for word in breaks::words(para) {
             let mut rest = word;
             if !cur.is_empty() {
                 let next = format!("{cur} {word}");

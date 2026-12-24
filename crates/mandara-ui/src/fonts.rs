@@ -139,6 +139,12 @@ pub fn sync_fallbacks(arabic: &str, cx: &App) {
     gpui_wgpu::set_default_font_fallbacks(language_chain(mandara_i18n::language(), arabic, &cx.text_system().all_font_names()));
 }
 
+/// Whether `text` has the Qur'an's pause signs (`ۖ` to `ۜ`): the fonts set
+/// them high above the letters, so its lines need more room.
+pub fn has_pause_signs(text: &str) -> bool {
+    text.chars().any(|c| matches!(c, '\u{06D6}'..='\u{06DC}'))
+}
+
 /// Scripture faces, best first: Studio downloads the two Amiri families
 /// on demand (Maintenance → Fonts); until then a Naskh, then the Arabic
 /// face, sets the verses.

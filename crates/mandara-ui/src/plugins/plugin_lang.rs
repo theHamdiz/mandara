@@ -97,7 +97,8 @@ pub fn date(date: NaiveDate, pattern: &'static str) -> String {
 /// so one card never mixes two kinds.
 pub(crate) fn digits(s: impl Into<String>) -> String {
     let s = s.into();
-    if mandara_i18n::language() == Lang::Ar { super::panel_fx::arabic_digits(&s) } else { s }
+    // The percent sign has an Arabic form too: beside `٠` a `%` reads as a dot.
+    if mandara_i18n::language() == Lang::Ar { super::panel_fx::arabic_digits(&s).replace('%', "٪") } else { s }
 }
 
 /// A translated label in capitals, by the language's own rule: Turkish `i`

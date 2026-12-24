@@ -33,13 +33,49 @@ fn is_mark(c: char) -> bool {
     matches!(c as u32, 0x0300..=0x036F | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED | 0x200B..=0x200F | 0xFE00..=0xFE0F)
 }
 
+/// Whether the spaces before `after` hold it to the word they follow: a pause
+/// sign of the Qur'an, or a full stop or closing quotation mark set apart from
+/// its word (`قَدِيرٌ ۗ`, `سَلَمَةُ " .`), never starts a row.
+pub fn held(after: &str) -> bool {
+    let mut rest = after.chars().skip_while(|c| c.is_whitespace() || matches!(c, '"' | '”' | '’' | '»' | '}' | ')' | ']'));
+    match rest.next() {
+        Some('\u{06D6}'..='\u{06DC}') => true,
+        // `.5` and `:name` begin something of their own.
+        Some('.' | ',' | ':' | ';' | '!' | '?' | '،' | '؛' | '؟' | '۔') => rest.next().is_none_or(|c| !c.is_alphanumeric()),
+        _ => false,
+    }
+}
+
+/// The words of `line`, each with what it holds ([`held`]).
+pub fn words(line: &str) -> impl Iterator<Item = &str> {
+    let mut rest = line.trim();
+    std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest
+            .char_indices()
+            .find(|(i, c)| c.is_whitespace() && !held(&rest[*i..]))
+            .map_or(rest.len(), |(i, _)| i);
+        let (word, after) = rest.split_at(end);
+        rest = after.trim_start();
+        Some(word)
+    })
+}
+
+/// `text` for a layout with its own line breaking: the spaces that hold are
+/// no-break spaces.
+pub fn with_held_spaces(text: &str) -> String {
+    text.char_indices().map(|(i, c)| if c == ' ' && held(&text[i..]) { '\u{A0}' } else { c }).collect()
+}
+
 /// Whether `text` reads well broken at byte `at`.
 fn reads_well(text: &str, at: usize) -> bool {
     let (Some(before), Some(after)) = (text[..at].chars().rev().find(|c| !is_mark(*c)), text[at..].chars().next()) else { return true };
-    if before == WORD_JOINER {
+    if before == WORD_JOINER || before == ' ' {
         return true;
     }
-    if after == WORD_JOINER || NOT_FIRST.contains(after) || NOT_LAST.contains(before) {
+    if after == WORD_JOINER || after == ' ' || NOT_FIRST.contains(after) || NOT_LAST.contains(before) {
         return false;
     }
     is_cjk(before) || is_cjk(after) || NOT_JOINED.contains(before) || matches!(before, '-' | '/' | '‐' | '–' | '—')
@@ -107,8 +143,19 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_or_a_full_stop_stays_with_its_word() {
+        let list = |line| words(line).collect::<Vec<_>>();
+        assert_eq!(list("ٱلْأَرْضِ ۗ وَوَيْلٌ"), ["ٱلْأَرْضِ ۗ", "وَوَيْلٌ"]);
+        assert_eq!(list("يَا سَلَمَةُ \" . قَالَ \" وَأَيْضًا \" ."), ["يَا", "سَلَمَةُ \" .", "قَالَ", "\"", "وَأَيْضًا \" ."]);
+        assert_eq!(list("  a  b\tc "), ["a", "b", "c"]);
+        assert_eq!(list("open .config at .5 :name"), ["open", ".config", "at", ".5", ":name"]);
+        assert!(list(" ").is_empty());
+        assert_eq!(with_held_spaces("ضِ ۗ وَ"), "ضِ\u{A0}ۗ وَ");
+    }
+
+    #[test]
     fn nothing_is_lost_however_narrow() {
-        for text in ["神様は、慈悲深い。「はい」", "فَسَيَكْفِيكَهُمُ", "Unbelievable-things/and", "👩‍👩‍👧‍👦a", "x"] {
+        for text in ["神様は、慈悲深い。「はい」", "فَسَيَكْفِيكَهُمُ", "Unbelievable-things/and", "👩‍👩‍👧‍👦a", "ضِ ۗ", "x"] {
             for width in 0..12 {
                 assert_eq!(rows(text, width).concat(), text, "{width}");
             }

@@ -27,6 +27,9 @@ About → What's new shows it too.
   and one click shows it.
 - **One number for one hadith.** The Hadith reader shows its place in the book
   and no second, slightly different count beside it.
+- **Hadith in Arabic, down to the reference.** The books of al-Bukhari and
+  Muslim have their Arabic names, and a reference reads صحيح مسلم ١٨٠٧أ. You
+  can type it that way too, and البقرة ٢٥٥ or ٢:٢٥٥ in the Qur'an.
 
 ### Fixed
 
@@ -40,7 +43,14 @@ About → What's new shows it too.
   the narrators are set aside, in the Hadith and Jannah plugins alike.
 - **Arabic looks right in the faith plugins.** *Next* stands at the left edge,
   icons and links in the sidebar cards are on the correct side, and one card no
-  longer mixes ١٢٣ with 123.
+  longer mixes ١٢٣ with 123. Lists of surahs, books and hadith start at the
+  right edge, and so do the search box and the filters above them.
+- **Arabic vowel marks stand on their letters.** Everywhere in the shell, a
+  fatha now sits on its shadda instead of beside it, and the comma after ﷺ
+  follows it.
+- **Every mark of a verse has its room.** Pause signs no longer run into the
+  line above, vowel marks aren't cut off in lists, and a line never starts with
+  a pause sign or a full stop.
 - **Long texts fit narrow desktop widgets.** Japanese, Chinese and very long
   words go on over the next line, so no letter is cut off.
 - **Jannah's arch stays whole while you scroll.** The soft edge of the text no

@@ -173,9 +173,17 @@ pub(crate) fn title(c: Collection) -> String {
 }
 
 /// How a hadith is cited in the interface language: `Sahih al-Bukhari
-/// 774b`, `صحيح البخاري ٧٧٤b`.
+/// 774b`, `صحيح البخاري ٧٧٤ب`.
 pub(crate) fn citation(c: Collection, reference: &str) -> String {
-    if arabic_ui() { format!("{} {}", info(c).arabic, super::panel_fx::arabic_digits(reference)) } else { refs::citation(t(info(c).title), reference) }
+    if arabic_ui() { refs::arabic_citation(info(c).arabic, reference) } else { refs::citation(t(info(c).title), reference) }
+}
+
+/// A book's name in the interface language. The dataset names books in
+/// English only: Arabic has its own names for Bukhari's and Muslim's, and
+/// the book's number for the others.
+pub(crate) fn book_title(c: Collection, number: u32, name: &str) -> String {
+    let own = if arabic_ui() { mandara_services::hadith::books::arabic_name(c, number) } else { Some(name).filter(|n| !n.is_empty()) };
+    own.map_or_else(|| super::plugin_lang::digits(tf("Book {n}", &[("n", &number)])), str::to_string)
 }
 
 /// The short reference on chips: `Bukhari 774b`.
@@ -800,7 +808,7 @@ pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::HadithInfo>
         english: c.english,
         narrator: c.narrator.clone().filter(|_| wants_meaning(&s)),
         reference: refs::citation(t(info(c.collection).title), &c.reference),
-        reference_ar: format!("{} {}", info(c.collection).arabic, super::panel_fx::arabic_digits(&c.reference)),
+        reference_ar: refs::arabic_citation(info(c.collection).arabic, &c.reference),
         grade: c.grade.as_ref().map(|g| (g.class, g.grade.clone(), rgb(g.class))),
         open: c.key.clone(),
     });

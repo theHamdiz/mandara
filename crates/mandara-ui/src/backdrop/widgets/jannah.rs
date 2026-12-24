@@ -29,6 +29,9 @@ use super::productive::{AUTHOR_TRACKING, QUOTE_AUTHOR, QUOTE_GAP, QUOTE_MARK};
 
 /// Arabic lines advance this many line heights (room for tashkeel).
 const ARABIC_LEADING: f32 = 1.32;
+/// The same for a verse with pause signs, which stand high above the
+/// letters and would run into the line before.
+const SIGNS_LEADING: f32 = 2.0;
 /// How far below the top of the ornate opening mark the Arabic starts (of
 /// the mark's height).
 const ARABIC_MARK_DROP: f32 = 1.2;
@@ -60,6 +63,9 @@ const BLOCK_GAP: f32 = 16.0;
 const FINIAL_R: f32 = 9.0;
 const FINIAL_ALPHA: f32 = 0.8;
 const DIVIDER_R: f32 = 5.0;
+/// Room under the Arabic for its deep tails and the marks below them, of
+/// the text's size: the star stands clear of them.
+const ARABIC_FOOT: f32 = 0.35;
 /// Content starts this share of the crown down.
 const CONTENT_START: f32 = 0.78;
 /// The crown's lattice: star size, spacing and alpha.
@@ -114,9 +120,10 @@ fn arabic_text(info: &JannahInfo) -> String {
 /// Arabic lines placed in `width` (right to left, each aligned by `align`
 /// where 1 is the right edge), all of them, from `y`; returns the bottom.
 pub(crate) fn arabic_block(text: &str, st: &TextStyle, width: f32, align: f32, mut y: f32, marks: &mut Vec<Mark>, m: &mut dyn Measure) -> f32 {
+    let leading = arabic_leading(text);
     for line in wrap_whole(text, st, width, m) {
         let (lw, lh) = m.measure(&line, st);
-        let lead = lh * (ARABIC_LEADING - 1.0);
+        let lead = lh * (leading - 1.0);
         marks.push(Mark::new(MarkKind::Text { text: line, style: st.clone(), x: (width - lw) * align, y: y + lead / 2.0, w: lw, h: lh }, InkRole::Fg));
         y += lh + lead;
     }
@@ -125,7 +132,11 @@ pub(crate) fn arabic_block(text: &str, st: &TextStyle, width: f32, align: f32, m
 
 /// The height a card has for the Arabic `text` before it scrolls.
 pub(crate) fn text_room(text: &str, st: &TextStyle, m: &mut dyn Measure) -> f32 {
-    lines_room(text, ARABIC_LINES, st, m) * ARABIC_LEADING
+    lines_room(text, ARABIC_LINES, st, m) * arabic_leading(text)
+}
+
+fn arabic_leading(text: &str) -> f32 {
+    if crate::fonts::has_pause_signs(text) { SIGNS_LEADING } else { ARABIC_LEADING }
 }
 
 /// The height of `lines` lines like `text`'s first word: all of `text`
@@ -250,8 +261,9 @@ fn verse(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, m: &mut dyn Mea
     let divider = |y: f32| Mark::new(MarkKind::Poly { pts: art::star((inner_w / 2.0, y), px(DIVIDER_R)) }, InkRole::Accent).dim(FINIAL_ALPHA);
     if info.meaning.is_some() {
         // The star between the words and their meaning belongs to the text.
-        rows.push(divider(bottom + px(BLOCK_GAP)));
-        let gap = px(BLOCK_GAP) * 2.0 + px(DIVIDER_R);
+        let foot = size * ARABIC_FOOT;
+        rows.push(divider(bottom + foot + px(BLOCK_GAP)));
+        let gap = foot + px(BLOCK_GAP) * 2.0 + px(DIVIDER_R);
         let (end, room) = meaning(info, w, size * MEANING_SCALE, inner_w, 0.5, l, bottom + gap, &mut rows, m);
         (bottom, max) = (end, max + gap + room);
     }
@@ -260,6 +272,9 @@ fn verse(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, m: &mut dyn Mea
     let (mut y, mut long) = flow::place(rows, bottom, &flow::Room { y: 0.0, max, width: inner_w, rtl: l.rtl, k }, |y| flow::end_row(&end, &rs, inner_w, 0.5, y, m), &mut content);
     y += px(BLOCK_GAP);
     if info.meaning.is_none() {
+        if long.is_none() {
+            y += size * ARABIC_FOOT;
+        }
         content.push(divider(y));
         y += px(DIVIDER_R) + px(BLOCK_GAP);
     }
@@ -425,6 +440,22 @@ mod tests {
                 assert!(!c.hits.is_empty());
             }
         }
+    }
+
+    /// A pause sign stands 1.8 em above the baseline, a deep tail of the line
+    /// before falls 0.6 em below its own.
+    #[test]
+    fn pause_signs_do_not_reach_the_line_before() {
+        let st = style(FontRole::Scripture, 30.0, face::REGULAR);
+        let gap = |text: &str| {
+            let mut rows = Vec::new();
+            arabic_block(text, &st, 200.0, RIGHT, 0.0, &mut rows, &mut Fixed);
+            let y = |m: &Mark| if let MarkKind::Text { y, .. } = m.kind { y } else { panic!("text") };
+            (y(&rows[1]) - y(&rows[0])) / st.size
+        };
+        let plain = "مَا فِى ٱلسَّمَٰوَٰتِ وَمَا فِى ٱلْأَرْضِ وَوَيْلٌ";
+        assert!(gap(plain) < 2.0);
+        assert!(gap(&plain.replace("ضِ", "ضِ ۗ")) > 2.3);
     }
 
     #[test]

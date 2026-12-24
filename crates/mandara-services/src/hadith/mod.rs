@@ -7,6 +7,7 @@
 //!   translations each has;
 //! * [`data`]: parses an edition, checks it and builds a [`data::Library`]
 //!   (books, hadith, references, grades, the meaning);
+//! * [`books`]: the Arabic names of Bukhari's and Muslim's books;
 //! * [`refs`]: sunnah.com references and links, and reading what people
 //!   type (`bukhari 1`, `muslim 2699a`);
 //! * [`chain`]: where a hadith's chain of narrators ends and the
@@ -17,6 +18,7 @@
 //!   [`rotation`]: the hadith of the day; [`state`]: bookmarks, reading
 //!   progress and today's card.
 
+pub mod books;
 pub mod chain;
 pub mod collections;
 pub mod data;

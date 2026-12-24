@@ -67,8 +67,6 @@ const ROW_PAD_X: f32 = 10.0;
 const ROW_RADIUS: f32 = 12.0;
 const ROW_HOVER: (f32, f32) = (0.045, 0.04);
 const LIST_ARABIC_PX: f32 = 16.5;
-/// One list line of Arabic: tall enough for its marks.
-const LIST_ARABIC_LINE_PX: f32 = LIST_ARABIC_PX * 1.75;
 const NUMBER_BADGE: f32 = 32.0;
 const READ_DOT: f32 = 6.0;
 /// Gap between a row's Arabic line and its caption line.
@@ -449,7 +447,7 @@ fn home(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     let shown = if peek == 0 { today } else { super::peek(c.shared, peek, cx) };
     match shown {
         Some(card) => {
-            let book = if card.book_name.is_empty() { digits(tf("Book {n}", &[("n", &card.book)])) } else { card.book_name.clone() };
+            let book = super::book_title(card.collection, card.book, &card.book_name);
             let kicker = match peek {
                 0 => t("HADITH OF THE DAY"),
                 p if p > 0 => t("COMING NEXT"),
@@ -780,7 +778,7 @@ fn crumb_name(col: Collection) -> String {
 }
 
 fn book_name(lib: &Library, book: u32) -> String {
-    lib.books.get(book as usize).map(|b| if b.name.is_empty() { digits(tf("Book {n}", &[("n", &b.number)])) } else { b.name.clone() }).unwrap_or_default()
+    lib.books.get(book as usize).map(|b| super::book_title(lib.collection, b.number, &b.name)).unwrap_or_default()
 }
 
 /// Shown while a collection is being opened (or why it couldn't be).
@@ -846,6 +844,7 @@ fn book_row(lib: &Arc<Library>, col: Collection, b: u32, palette: &MandaraPalett
     let (ui, shared) = (ui.clone(), shared.clone());
     div()
         .id(("hadith-book", b as usize))
+        .w_full()
         .h(px(BOOK_ROW_H))
         .px(px(ROW_PAD_X))
         .rounded(px(ROW_RADIUS))
@@ -940,7 +939,13 @@ fn hadith_row(
     let col = lib.collection;
     let g = gold(palette);
     let hover = wash(ROW_HOVER, palette);
-    let reference = if labelled { short_ref(col, &h.reference) } else { digits(&h.reference) };
+    let reference = if labelled {
+        short_ref(col, &h.reference)
+    } else if arabic_ui() {
+        mandara_services::hadith::refs::arabic_reference(&h.reference)
+    } else {
+        h.reference.clone()
+    };
     let meaning = h.meaning_body().filter(|_| show_meaning).map(|m| m.chars().take(160).collect::<String>());
     let class = h.class(col);
     // From a single book: the reader walks the list; from search or
@@ -950,6 +955,7 @@ fn hadith_row(
     let (ui, shared) = (ui.clone(), shared.clone());
     div()
         .id(id)
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .rounded(px(ROW_RADIUS))
@@ -959,7 +965,7 @@ fn hadith_row(
         .flex_col()
         .justify_center()
         .gap(px(LINE_GAP))
-        .child(div().w_full().h(px(LIST_ARABIC_LINE_PX)).overflow_hidden().line_clamp(1).font_family(font.clone()).text_size(px(LIST_ARABIC_PX)).line_height(px(LIST_ARABIC_LINE_PX)).text_right().child(crate::bidi::paragraph(h.words().to_string())))
+        .child(reading::list_line(h.words(), font, LIST_ARABIC_PX, reading::HADITH_TRIM))
         .child(
             div()
                 .w_full()

@@ -241,7 +241,8 @@ fn document(entry: Entry<'_>, design: Design) -> Document {
         Family::Ui,
         super::reader::SHARE_LABEL_PX,
         accent,
-        None,
+        // Over the Arabic words' first letters in Arabic.
+        super::arabic_ui().then_some(cosmic_text::Align::Right),
         super::reader::SHARE_GAP * 2.0
             + width * super::reader::SHARE_HEADPIECE_SHARE * super::art::HEADPIECE_VIEW.1
                 / super::art::HEADPIECE_VIEW.0,
@@ -382,7 +383,7 @@ pub(super) fn command(
             design.label = loaded
                 .library
                 .book_of(index)
-                .map(|book| book.name.to_uppercase())
+                .map(|book| super::book_title(collection, book.number, &book.name).to_uppercase())
                 .unwrap_or_default();
             Source::Library {
                 library: Arc::downgrade(&loaded.library),

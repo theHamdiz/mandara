@@ -191,7 +191,7 @@ pub fn reference(item: &Item, arabic: bool) -> String {
         }
         Source::Hadith(h) => {
             let (name, ar) = collection_name(h.collection);
-            if arabic { format!("{ar} {}", arabic_digits(h.reference())) } else { format!("{} {}", t(name), h.reference()) }
+            if arabic { crate::hadith::refs::arabic_citation(ar, h.reference()) } else { format!("{} {}", t(name), h.reference()) }
         }
     }
 }

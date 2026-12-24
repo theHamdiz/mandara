@@ -781,7 +781,7 @@ fn words(line: &str, offset: usize) -> Vec<Word> {
     let mut out: Vec<Word> = Vec::new();
     let mut in_word = false;
     for (i, c) in line.char_indices() {
-        let space = c == ' ' || c == '\t';
+        let space = (c == ' ' || c == '\t') && !(in_word && super::breaks::held(&line[i..]));
         match (space, in_word) {
             (false, false) => {
                 in_word = true;
@@ -822,6 +822,13 @@ mod tests {
     /// Every character is one unit wide.
     fn chars(text: &str) -> impl FnMut(Range<usize>) -> f32 + '_ {
         move |r| text[r].chars().count() as f32
+    }
+
+    #[test]
+    fn a_row_never_starts_with_a_pause_sign() {
+        assert_eq!(rows("كتب ۗ وفي", Some(5.0)), ["كتب ۗ", "وفي"]);
+        assert_eq!(rows("ان كتب ۗ وفي", Some(6.0)), ["ان", "كتب ۗ", "وفي"]);
+        assert_eq!(rows("قال \" نعم \" . ثم", Some(9.0)), ["قال \"", "نعم \" .", "ثم"]);
     }
 
     fn rows(text: &str, max: Option<f32>) -> Vec<&str> {

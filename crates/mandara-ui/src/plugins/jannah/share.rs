@@ -117,16 +117,16 @@ fn document(
         fonts,
         blocks: Vec::with_capacity(7),
     };
-    let block = |text, family, size, color, gap| Block {
-        text,
-        family,
-        size,
+    let block = |text: String, family, size, color, gap| Block {
         line_height: size
             * if matches!(family, Family::Scripture) {
-                super::ARABIC_LINE_EM
+                super::line_em(&text)
             } else {
                 MEANING_LINE_EM
             },
+        text,
+        family,
+        size,
         weight: 400,
         tabular: false,
         align: Some(cosmic_text::Align::Center),

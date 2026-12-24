@@ -85,8 +85,9 @@ const SIDEBAR_ARABIC_PX: f32 = 19.0;
 const SIDEBAR_NAME_PX: f32 = 20.0;
 const SIDEBAR_RING_PX: f32 = 40.0;
 const SIDEBAR_RING_STROKE: f32 = 3.5;
-/// Arabic line height (em): room for tashkeel above and below.
-pub(crate) const ARABIC_LINE_EM: f32 = super::jannah::ARABIC_LINE_EM;
+/// Arabic line height (em): room for the pause signs above and the deep
+/// tails below, the same for every verse.
+pub(crate) const ARABIC_LINE_EM: f32 = super::jannah::VERSE_LINE_EM;
 /// Reading positions are written at most this often.
 const SAVE_DELAY: Duration = Duration::from_millis(1500);
 /// Results a search returns at most.
@@ -236,11 +237,21 @@ impl Book {
         daily::pick(&self.daily, Local::now().date_naive() + chrono::Duration::days(days))
     }
 
+    /// Where ayah `g` is, beside its surah's name in calligraphy: the
+    /// reference, or in Arabic (where that would say the name twice) the
+    /// ayah's place in the surah.
+    pub fn place(&self, g: u16) -> String {
+        match self.q.at(g).and_then(|r| Some((r, self.q.surah(r.surah)?))) {
+            Some((r, s)) if arabic_ui() => digits(tf("Ayah {ayah} of {ayahs} · Juz {juz}", &[("ayah", &r.ayah), ("ayahs", &s.ayahs), ("juz", &self.q.ayah(r).map_or(1, |a| a.juz))])),
+            _ => self.reference(g),
+        }
+    }
+
     /// `Al-Baqara 2:255`, or `البقرة ٢:٢٥٥` in Arabic.
     pub fn reference(&self, g: u16) -> String {
         let Some(r) = self.q.at(g) else { return String::new() };
         let Some(s) = self.q.surah(r.surah) else { return r.to_string() };
-        if arabic_ui() { format!("{} {}", s.short_name(), arabic_digits(&r.to_string())) } else { format!("{} {r}", s.transliteration) }
+        if arabic_ui() { format!("{} {}", s.plain_name(), arabic_digits(&r.to_string())) } else { format!("{} {r}", s.transliteration) }
     }
 }
 
@@ -811,7 +822,7 @@ pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::QuranInfo> 
         },
         reference_ar: {
             let s = book.q.surah(r.surah)?;
-            format!("{} {}", s.short_name(), arabic_digits(&r.to_string()))
+            format!("{} {}", s.plain_name(), arabic_digits(&r.to_string()))
         },
         open: r.to_string(),
         progress: m.state.progress(),
@@ -951,7 +962,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
                     .items_baseline()
                     .gap(px(tokens::SM))
                     .child(div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_NAME_PX)).text_color(accent.hsla()).child(surah.map(|s| s.short_name().to_string()).unwrap_or_default()))
-                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).child(book.reference(last))),
+                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).child(book.place(last))),
             )
             .on_click(move |_, _, cx| open_at(&shared, last, cx))
     };
@@ -1338,7 +1349,7 @@ pub fn register(r: &mut PluginRegistry) {
 /// A surah's name for a heading: Arabic in Arabic, else the
 /// transliteration.
 pub(crate) fn surah_title(book: &Book, n: u16) -> SharedString {
-    book.q.surah(n).map(|s| if arabic_ui() { s.short_name().to_string() } else { s.transliteration.clone() }).unwrap_or_default().into()
+    book.q.surah(n).map(|s| if arabic_ui() { s.plain_name() } else { s.transliteration.clone() }).unwrap_or_default().into()
 }
 
 #[cfg(test)]

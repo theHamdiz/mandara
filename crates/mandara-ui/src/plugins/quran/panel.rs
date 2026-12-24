@@ -107,8 +107,6 @@ const MEDALLION_PX: f32 = 38.0;
 const MEDALLION_ALPHA: f32 = 0.75;
 const SURAH_ARABIC_PX: f32 = 21.0;
 const LIST_ARABIC_PX: f32 = 17.0;
-/// One list line of Arabic: tall enough for its marks above and below.
-const LIST_ARABIC_LINE_PX: f32 = LIST_ARABIC_PX * 1.75;
 const CHIPS_H: f32 = 28.0;
 const FILTER_CHIP_PAD: f32 = 12.0;
 const CHIP_GAP: f32 = 6.0;
@@ -298,7 +296,7 @@ impl View {
             };
             segmented(
                 "quran-tabs",
-                vec![seg(tk("Home"), "home", Tab::Home), seg(tk("Surahs"), "list-check", Tab::Surahs), seg(tk("Read"), "book", Tab::Reader), seg(tk("Saved"), "pin", Tab::Saved), seg(tk("Search"), "search", Tab::Search)],
+                vec![seg(tk("Home"), "home", Tab::Home), seg(tk("Surahs"), "list-check", Tab::Surahs), seg(tk("Read"), "book", Tab::Reader), seg(tk("Favorites"), "pin", Tab::Saved), seg(tk("Search"), "search", Tab::Search)],
                 palette,
             )
         };
@@ -749,8 +747,8 @@ fn continue_hero(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     let name = s.map(|s| s.short_name().to_string()).unwrap_or_default();
     let title: String = match s {
         Some(s) if !arabic_ui() => s.title(),
-        Some(s) => s.name.clone(),
-        None => String::new(),
+        // In Arabic the name in calligraphy above says it already.
+        _ => String::new(),
     };
     let detail = digits(tf("Ayah {ayah} of {ayahs} · Juz {juz}", &[("ayah", &r.ayah), ("ayahs", &s.map(|s| s.ayahs).unwrap_or(0)), ("juz", &juz)]));
     let ring = div()
@@ -816,8 +814,8 @@ fn continue_hero(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
                                 .flex()
                                 .flex_col()
                                 .gap(px(tokens::XS))
-                                .child(div().font_family(c.scripture.clone()).text_size(px(HERO_NAME_PX)).line_height(gpui::relative(1.5)).text_color(g.hsla()).child(crate::bidi::paragraph(name)))
-                                .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
+                                .child(div().font_family(c.scripture.clone()).text_size(px(HERO_NAME_PX)).line_height(gpui::relative(super::reader::NAME_LINE)).mt(px(-HERO_NAME_PX * super::reader::NAME_TRIM)).text_color(g.hsla()).child(crate::bidi::paragraph(name)))
+                                .when(!title.is_empty(), |el| el.child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(title)))
                                 .child(div().text_size(px(text::BODY_S)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(detail)),
                         )
                         .child(ring),
@@ -999,7 +997,7 @@ fn surah_row(n: u16, book: &Arc<Book>, here: bool, palette: &MandaraPalette, scr
         .child(svg().path(super::art::STAR_PATH).absolute().top_0().left_0().size(px(MEDALLION_PX)).text_color(g.with_alpha(MEDALLION_ALPHA).hsla()))
         .child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(g.hsla()).child(digits(n.to_string())));
     let (first, second, trailing): (AnyElement, String, Option<String>) = if arabic_ui() {
-        (div().font_family(scripture.clone()).text_size(px(SURAH_ARABIC_PX)).text_color(if here { g.hsla() } else { palette.on_surface.hsla() }).child(s.short_name().to_string()).into_any_element(), format!("{rev} · {count}"), None)
+        (div().font_family(scripture.clone()).text_size(px(SURAH_ARABIC_PX)).line_height(gpui::relative(super::reader::NAME_LINE)).mt(px(-SURAH_ARABIC_PX * super::reader::NAME_TRIM)).text_color(if here { g.hsla() } else { palette.on_surface.hsla() }).child(s.short_name().to_string()).into_any_element(), format!("{rev} · {count}"), None)
     } else {
         (
             div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().text_color(if here { g.hsla() } else { palette.on_surface.hsla() }).child(s.transliteration.clone()).into_any_element(),
@@ -1011,6 +1009,7 @@ fn surah_row(n: u16, book: &Arc<Book>, here: bool, palette: &MandaraPalette, scr
     let first_g = s.first;
     div()
         .id(("quran-surah", usize::from(n)))
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .rounded(px(ROW_RADIUS))
@@ -1043,6 +1042,7 @@ pub(super) fn ayah_row(
     let meaning = book.meaning_of(g).filter(|_| !arabic_ui()).map(str::to_string);
     div()
         .id(id)
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .rounded(px(ROW_RADIUS))
@@ -1053,18 +1053,7 @@ pub(super) fn ayah_row(
         .justify_center()
         // One right-aligned line of Arabic, laid out right to left, ending
         // on a whole word with an ellipsis when there is more.
-        .child(
-            div()
-                .w_full()
-                .h(px(LIST_ARABIC_LINE_PX))
-                .overflow_hidden()
-                .line_clamp(1)
-                .font_family(scripture.clone())
-                .text_size(px(LIST_ARABIC_PX))
-                .line_height(px(LIST_ARABIC_LINE_PX))
-                .text_right()
-                .child(crate::bidi::paragraph(a.text.clone())),
-        )
+        .child(reading::list_line(&a.text, scripture, LIST_ARABIC_PX, reading::SCRIPTURE_TRIM))
         .child(
             div()
                 .w_full()
@@ -1085,7 +1074,7 @@ fn saved(c: &Ctx) -> AnyElement {
     let palette = c.palette;
     let marks: Vec<u16> = c.shared.borrow().state.bookmarks.iter().filter_map(|b| c.book.q.global(b.at_ref)).collect();
     if marks.is_empty() {
-        return empty_state("pin", t("No bookmarks yet"), t("Tap an ayah in the reader and bookmark it to keep it here"), BODY_MIN, palette).into_any_element();
+        return empty_state("pin", t("Nothing saved yet"), t("Tap an ayah in the reader and bookmark it to keep it here"), BODY_MIN, palette).into_any_element();
     }
     glass_card(palette)
         .rounded(px(c.radius))

@@ -257,6 +257,8 @@ fn key_target(key: &str, now: f32, seen: f32, max: f32) -> Option<f32> {
 
 /// The same cue over a virtualized list (the Qur'an's reader): its edges
 /// fade into `ground` while there is more that way. Lay it over the list.
+/// A row that starts right at the top is whole, so nothing dims its first
+/// line (a verse just opened).
 pub(crate) fn list_cue(list: &gpui::ListState, ground: Color) -> impl IntoElement + use<> {
     let list = list.clone();
     canvas(
@@ -264,7 +266,8 @@ pub(crate) fn list_cue(list: &gpui::ListState, ground: Color) -> impl IntoElemen
         move |bounds, (), window, _| {
             let max = f32::from(list.max_offset_for_scrollbar().y);
             let scrolled = -f32::from(list.scroll_px_offset_for_scrollbar().y);
-            paint_cues(bounds, (scrolled, max - scrolled), (ground, ground), window);
+            let above = if f32::from(list.logical_scroll_top().offset_in_item) <= REST_PX { 0.0 } else { scrolled };
+            paint_cues(bounds, (above, max - scrolled), (ground, ground), window);
         },
     )
     .absolute()
@@ -370,6 +373,31 @@ pub(crate) fn link(id: &'static str, label: impl Into<SharedString>, tint: Color
             }
         })
         .into_any_element()
+}
+
+/// The line of an Arabic list row (em): marks and tails stay inside it.
+const LIST_LINE: f32 = 2.4;
+/// What a row's line has too much above and below its letters (em), by
+/// where the font sets them: a Qur'an font keeps its room above.
+pub(super) const SCRIPTURE_TRIM: (f32, f32) = (0.4, 0.1);
+pub(super) const HADITH_TRIM: (f32, f32) = (0.1, 0.4);
+
+/// One line of `text` for a list row, right to left, ending on a whole word
+/// with an ellipsis when there is more: it is a way in, not the text.
+pub(super) fn list_line(text: &str, font: &SharedString, size: f32, trim: (f32, f32)) -> Div {
+    div()
+        .w_full()
+        .flex_none()
+        .h(px(size * LIST_LINE))
+        .mt(px(-size * trim.0))
+        .mb(px(-size * trim.1))
+        .overflow_hidden()
+        .line_clamp(1)
+        .font_family(font.clone())
+        .text_size(px(size))
+        .line_height(px(size * LIST_LINE))
+        .text_right()
+        .child(crate::bidi::paragraph(text.to_string()))
 }
 
 #[cfg(test)]

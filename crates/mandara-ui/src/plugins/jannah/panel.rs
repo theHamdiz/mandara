@@ -29,7 +29,7 @@ use super::super::plugin_lang::digits;
 use super::super::reading;
 use super::super::panel_fx::{HEADER_H, PanelShape, alpha, empty_state, glass_card, glass_card_top, glow, header, pill_button, readable, rim, section, wash, WASH_SOFT};
 use super::art;
-use super::{ARABIC_LINE_EM, Fetch, Shared, arabic_ui, chip_text, ensure_meanings, ensure_timer, gold, meaning_of, model, open_link, settings, toggle_saved, wants_meaning};
+use super::{ARABIC_LINE_EM, Fetch, Shared, arabic_ui, chip_text, ensure_meanings, ensure_timer, gold, line_em, meaning_of, model, open_link, settings, toggle_saved, wants_meaning};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
@@ -119,8 +119,6 @@ const DOT_OFF: (f32, f32) = (0.16, 0.14);
 
 // Lists.
 const LIST_ARABIC_PX: f32 = 16.5;
-/// One list line of Arabic: tall enough for its marks above and below.
-const LIST_ARABIC_LINE_PX: f32 = LIST_ARABIC_PX * 1.75;
 const HEAD_ARABIC_PX: f32 = 20.0;
 const ROW_PAD_X: f32 = 10.0;
 const ROW_RADIUS: f32 = 12.0;
@@ -543,14 +541,15 @@ fn hero(c: &Ctx, item: &Item, full: bool, place: Option<String>, window: &mut Wi
     let fetch = m.fetch.clone();
     let saved = m.state.is_saved(&item.key);
     drop(m);
+    let item_words = words(item);
     let arabic = div()
         .w_full()
         .font_family(c.scripture.clone())
         .text_size(px(c.arabic_px))
-        .line_height(gpui::relative(ARABIC_LINE_EM))
+        .line_height(gpui::relative(line_em(&item_words)))
         .text_center()
         .text_color(palette.on_surface.hsla())
-        .child(page.paragraph(&words(item)));
+        .child(page.paragraph(&item_words));
     let meaning_el: Option<AnyElement> = match (&meaning, c.show_meaning, item.is_verse()) {
         (Some(m), _, _) => Some(meaning_block(m, &page, palette)),
         (None, true, true) => Some(meaning_status(c, &fetch, palette)),
@@ -791,7 +790,7 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     let (_, group) = catalog::group_label(&p.group);
     let evidence = evidence_text(c, p).map(|(item, text_, is_arabic, reference)| {
         let style = if is_arabic {
-            div().font_family(c.scripture.clone()).text_size(px(text::BODY + 2.0)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right()
+            div().font_family(c.scripture.clone()).text_size(px(text::BODY + 2.0)).line_height(gpui::relative(line_em(&text_))).text_right()
         } else {
             div().text_size(px(text::BODY_S)).text_color(palette.on_surface.hsla())
         };
@@ -964,10 +963,13 @@ fn group_rows(items: &[&Item], quran: bool) -> Vec<Row> {
 }
 
 fn surah_head(n: u16, count: usize, palette: &MandaraPalette, scripture: &SharedString) -> AnyElement {
+    // In Arabic the heading is the Arabic name; it isn't said twice.
     let (name, arabic) = catalog::surah_names(n);
+    let (name, arabic) = if arabic_ui() { (arabic, None) } else { (name, Some(arabic)) };
     let meaning = mandara_services::jannah::data::surah(n).map(|s| s.meaning.clone()).unwrap_or_default();
     let g = gold(palette);
     div()
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .row()
@@ -984,7 +986,7 @@ fn surah_head(n: u16, count: usize, palette: &MandaraPalette, scripture: &Shared
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(name))
                 .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(if arabic_ui() { digits(tf("{n} verses", &[("n", &count)])) } else { format!("{meaning} · {}", tf("{n} verses", &[("n", &count)])) })),
         )
-        .child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic))
+        .when_some(arabic, |el, arabic| el.child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic)))
         .into_any_element()
 }
 
@@ -992,6 +994,7 @@ fn collection_head(col: Collection, count: usize, palette: &MandaraPalette, scri
     let g = gold(palette);
     let (name, arabic) = catalog::collection_name(col);
     div()
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .row()
@@ -1007,7 +1010,7 @@ fn collection_head(col: Collection, count: usize, palette: &MandaraPalette, scri
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(t(name)))
                 .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(digits(tf("{n} hadith", &[("n", &count)])))),
         )
-        .child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic))
+        .when(!arabic_ui(), |el| el.child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic)))
         .into_any_element()
 }
 
@@ -1032,6 +1035,7 @@ fn item_row(
     let (ui, shared) = (ui.clone(), shared.clone());
     div()
         .id(id)
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .rounded(px(ROW_RADIUS))
@@ -1044,18 +1048,7 @@ fn item_row(
         // One right-aligned line of Arabic, laid out right to left (the bidi
         // paragraph), ending on a whole word with an ellipsis when there is
         // more: it is a way in, not the text.
-        .child(
-            div()
-                .w_full()
-                .h(px(LIST_ARABIC_LINE_PX))
-                .overflow_hidden()
-                .line_clamp(1)
-                .font_family(scripture.clone())
-                .text_size(px(LIST_ARABIC_PX))
-                .line_height(px(LIST_ARABIC_LINE_PX))
-                .text_right()
-                .child(crate::bidi::paragraph(item.arabic.to_string())),
-        )
+        .child(reading::list_line(&item.arabic, scripture, LIST_ARABIC_PX, reading::SCRIPTURE_TRIM))
         .child(
             div()
                 .w_full()
