@@ -6,10 +6,10 @@
 //! while no one asks; [`watch`] keeps one thread for profile auto-apply.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 
-use mandara_config::outputs::{OutputConfig, Transform, VrrMode, identity};
+use mandara_config::outputs::{DisplayProfile, OutputConfig, Transform, VrrMode, identity};
 use serde::{Deserialize, Serialize};
 use wayland_client::protocol::{wl_callback, wl_registry};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, event_created_child};
@@ -26,6 +26,7 @@ const ADAPTIVE_SYNC_SINCE: u32 = 4;
 const REFRESH_TOLERANCE_MHZ: i64 = 500;
 mod io;
 pub mod jobs;
+mod trial;
 
 /// One display mode.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +164,15 @@ fn config_for<'a>(head: &Head, configs: &'a [OutputConfig]) -> Option<&'a Output
             && (config.make.trim().is_empty() || config.serial.trim().is_empty())))
 }
 
+/// The entry of `configs` for `head`, one of `heads`: a monitor on another
+/// connector is recognised only when no other has the same identity.
+fn wanted<'a>(head: &Head, heads: &[Head], configs: &'a [OutputConfig]) -> Option<&'a OutputConfig> {
+    config_for(head, configs).filter(|config| {
+        config.name == head.name
+            || heads.iter().filter(|other| other.make.trim() == head.make.trim() && other.model.trim() == head.model.trim() && other.serial.trim() == head.serial.trim()).count() == 1
+    })
+}
+
 /// The best mode index for a requested size / refresh.
 fn pick_mode(head: &Head, width: i32, height: i32, refresh: Option<i32>) -> Option<usize> {
     let same: Vec<(usize, &Mode)> = head.modes.iter().enumerate().filter(|(_, m)| m.width == width && m.height == height).collect();
@@ -207,7 +217,7 @@ pub fn plan(heads: &[Head], configs: &[OutputConfig]) -> Result<Vec<Planned>, St
     }
     let mut out = Vec::with_capacity(heads.len());
     for h in heads {
-        let c = config_for(h, configs).filter(|config| config.name == h.name || heads.iter().filter(|other| other.make.trim() == h.make.trim() && other.model.trim() == h.model.trim() && other.serial.trim() == h.serial.trim()).count() == 1);
+        let c = wanted(h, heads, configs);
         let enabled = c.map(|c| c.enabled).unwrap_or(h.enabled);
         if !enabled {
             out.push(Planned::Disable);
@@ -472,13 +482,26 @@ pub fn heads() -> Result<Vec<Head>, String> {
     Ok(heads)
 }
 
-/// Tests (`test_only`) or applies `configs` on top of the current state.
-/// Returns the state *before* the change, for reverting.
-pub fn apply(configs: &[OutputConfig], test_only: bool) -> Result<Vec<Head>, String> {
-    revision().fetch_add(1, Ordering::SeqCst);
-    let _operation = operation().lock();
-    apply_unlocked(configs, test_only)
+/// The session's displays.
+struct SessionScreens;
+
+impl trial::Screens for SessionScreens {
+    type Watch = Watch;
+
+    fn heads(&self) -> Result<Vec<Head>, String> {
+        heads()
+    }
+
+    fn apply(&self, configs: &[OutputConfig]) -> Result<Vec<Head>, String> {
+        apply(configs)
+    }
+
+    fn watch(&self, on_change: Box<dyn FnMut(Vec<Head>) + Send>) -> Result<Watch, String> {
+        watch(on_change)
+    }
 }
+
+static TRIALS: LazyLock<trial::Trials<SessionScreens>> = LazyLock::new(|| trial::Trials::new(SessionScreens));
 
 /// Studio sends field edits to the shell, which owns the revert countdown.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -492,38 +515,23 @@ pub struct Applied {
     pub heads: Vec<Head>,
 }
 
-/// Snapshot the accepted arrangement while no other display operation can begin.
+/// Applies `configs` and reads what was accepted while no other display
+/// operation can begin. It replaces a change being tested.
 pub fn apply_and_snapshot(configs: &[OutputConfig]) -> Result<Applied, String> {
-    let revision = Revision(revision().fetch_add(1, Ordering::SeqCst) + 1);
-    let _operation = operation().lock();
-    let before = apply_unlocked(configs, false)?;
-    let heads = accepted_snapshot(&before, heads, |outputs| apply_unlocked(outputs, false).map(|_| ()))?;
-    Ok(Applied { revision, heads })
+    TRIALS.apply_and_snapshot(configs)
 }
 
-/// An automatic profile waiting behind a slow reload must yield to a newer
-/// explicit change, or a subscription that has since been switched off.
-pub fn apply_if_active(
-    configs: &[OutputConfig],
-    expected: Revision,
-    stop: &AtomicBool,
-) -> Result<Option<Applied>, String> {
-    let _operation = operation().lock();
-    // A test that began after the caller looked is pending by now: it is
-    // set while this lock is held.
-    if !may_apply(stop.load(Ordering::Acquire), current_revision() == expected, pending().lock().is_some()) {
-        return Ok(None);
-    }
-    let revision = Revision(revision().fetch_add(1, Ordering::SeqCst) + 1);
-    let before = apply_unlocked(configs, false)?;
-    let heads = accepted_snapshot(&before, heads, |outputs| apply_unlocked(outputs, false).map(|_| ()))?;
-    Ok(Some(Applied { revision, heads }))
-}
-
-/// Whether an automatic arrangement may still go on the screens: its owner
-/// hasn't stopped, nothing changed them since, and no change is being tested.
-fn may_apply(stopped: bool, unchanged: bool, testing: bool) -> bool {
-    !stopped && unchanged && !testing
+/// Applies saved profiles by themselves for the monitors that arrive on
+/// `heads`, until it closes: `matching` picks one, `applied` hears of it. A
+/// change someone asked for always wins, `stop` cancels one being applied,
+/// and monitors that come or go during a test are looked at once it ends.
+pub fn follow_profiles(
+    heads: async_channel::Receiver<Vec<Head>>,
+    stop: Arc<AtomicBool>,
+    matching: impl FnMut(&BTreeSet<String>) -> Option<DisplayProfile>,
+    applied: impl FnMut(DisplayProfile, Applied),
+) -> impl Future<Output = ()> {
+    TRIALS.follow(heads, stop, matching, applied)
 }
 
 /// An apply without a readable accepted snapshot cannot be persisted safely.
@@ -545,7 +553,8 @@ fn accepted_snapshot<T>(
     }
 }
 
-fn apply_unlocked(configs: &[OutputConfig], test_only: bool) -> Result<Vec<Head>, String> {
+/// Applies `configs` on top of the current state. Returns the state before.
+fn apply(configs: &[OutputConfig]) -> Result<Vec<Head>, String> {
     let mut s = connect()?;
     let before = s.state.snapshot();
     let planned = plan(&before, configs)?;
@@ -580,11 +589,7 @@ fn apply_unlocked(configs: &[OutputConfig], test_only: bool) -> Result<Vec<Head>
             }
         }
     }
-    if test_only {
-        config.test();
-    } else {
-        config.apply();
-    }
+    config.apply();
     let deadline = std::time::Instant::now() + io::QUERY_TIMEOUT;
     while s.state.verdict.is_none() {
         io::dispatch(&mut s.queue, &mut s.state, Some(deadline), None)?;
@@ -606,38 +611,12 @@ fn apply_unlocked(configs: &[OutputConfig], test_only: bool) -> Result<Vec<Head>
 
 // ── Test with automatic revert ──────────────────────────────────────────────
 
-struct PendingRevert {
-    /// What to restore.
-    before: Vec<OutputConfig>,
-    deadline: std::time::Instant,
-    /// Bumped by every new test / confirm / revert, so a stale timer thread
-    /// never restores over a newer change.
-    generation: u64,
-    _cancel: async_channel::Sender<()>,
-}
-
-fn pending() -> &'static parking_lot::Mutex<Option<PendingRevert>> {
-    static PENDING: std::sync::OnceLock<parking_lot::Mutex<Option<PendingRevert>>> = std::sync::OnceLock::new();
-    PENDING.get_or_init(Default::default)
-}
-
-/// A test, its confirmation and a compositor reload must not interleave.
-fn operation() -> &'static parking_lot::Mutex<()> {
-    static OPERATION: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
-    &OPERATION
-}
-
 /// Identifies the arrangement before a background startup or reload job begins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Revision(u64);
 
-fn revision() -> &'static std::sync::atomic::AtomicU64 {
-    static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    &REVISION
-}
-
 pub fn current_revision() -> Revision {
-    Revision(revision().load(Ordering::SeqCst))
+    TRIALS.revision()
 }
 
 /// Restore once at startup, unless a newer explicit change has begun.
@@ -647,26 +626,16 @@ pub fn restore(
     profiles: Option<&mandara_config::outputs::DisplaysConfig>,
     expected: Revision,
 ) -> Result<(), String> {
-    let _operation = operation().lock();
-    if current_revision() != expected {
-        return Ok(());
-    }
-    let heads = heads()?;
-    let profile = profiles.and_then(|profiles| profiles.matching_profile(&identities(&heads)));
-    let saved = profile.map_or(saved, |profile| profile.outputs.as_slice());
-    if current_revision() == expected && !saved.is_empty() {
-        apply_unlocked(saved, false)?;
-    }
-    Ok(())
+    TRIALS.restore(saved, profiles, expected)
 }
 
-static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn revert_after(secs: u32) -> u32 {
+    secs.clamp(
+        mandara_config::outputs::defaults::MIN_REVERT_SECONDS,
+        mandara_config::outputs::defaults::MAX_REVERT_SECONDS,
+    )
+}
 
-/// Applies `configs` and restores the previous arrangement after `secs`
-/// seconds unless [`confirm`] is called — so a mode the monitor can't show
-/// never leaves the user stranded. A pending test's original state is kept
-/// when tests are chained. Blocks for the apply; the countdown runs on its
-/// own thread.
 /// Merge only the fields edited in a Studio draft onto the current arrangement.
 /// A change on another output, or an unrelated external change, stays intact.
 pub fn apply_edits_with_revert(
@@ -674,11 +643,9 @@ pub fn apply_edits_with_revert(
     draft: &[OutputConfig],
     secs: u32,
 ) -> Result<u32, String> {
-    revision().fetch_add(1, Ordering::SeqCst);
-    let _operation = operation().lock();
-    let current = heads()?.iter().map(Head::to_config).collect::<Vec<_>>();
-    let edits = merge_edits(before, draft, &current)?;
-    apply_with_revert_unlocked(&edits, secs)
+    let secs = revert_after(secs);
+    TRIALS.try_edits(before, draft, std::time::Duration::from_secs(secs.into()))?;
+    Ok(secs)
 }
 
 fn merge_edits(
@@ -698,82 +665,21 @@ fn merge_edits(
         .map_err(|error| error.to_string())
 }
 
+/// Applies `configs` and restores the previous arrangement after `secs`
+/// seconds unless it is kept — so a mode the monitor can't show never
+/// leaves the user stranded. A pending test's original state is kept when
+/// tests are chained. Blocks for the apply; the countdown runs on its own.
 pub fn apply_with_revert(configs: &[OutputConfig], secs: u32) -> Result<u32, String> {
-    revision().fetch_add(1, Ordering::SeqCst);
-    let _operation = operation().lock();
-    apply_with_revert_unlocked(configs, secs)
-}
-
-fn apply_with_revert_unlocked(configs: &[OutputConfig], secs: u32) -> Result<u32, String> {
-    let secs = secs.clamp(
-        mandara_config::outputs::defaults::MIN_REVERT_SECONDS,
-        mandara_config::outputs::defaults::MAX_REVERT_SECONDS,
-    );
-    let before = apply_unlocked(configs, false)?;
-    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    let wait = std::time::Duration::from_secs(secs as u64);
-    let (cancel, cancelled) = async_channel::bounded::<()>(1);
-    {
-        let mut p = pending().lock();
-        let before = match p.take() {
-            Some(old) => old.before,
-            None => before.iter().map(Head::to_config).collect(),
-        };
-        *p = Some(PendingRevert { before, deadline: std::time::Instant::now() + wait, generation,
-            _cancel: cancel,
-        });
-    }
-    crate::runtime::spawn("display-revert", async move {
-        let mut delay = wait;
-        let mut attempts = 0;
-        loop {
-            if matches!(futures::future::select(
-                Box::pin(cancelled.recv()), Box::pin(crate::runtime::sleep(delay))
-            ).await, futures::future::Either::Left(_)) { return; }
-            let finished = crate::runtime::unblock(move || {
-                let _operation = operation().lock();
-                if GENERATION.load(Ordering::SeqCst) != generation { return true; }
-                let mut pending = pending().lock();
-                match try_revert(&mut pending, generation, |before| apply_unlocked(before, false).map(|_| ())) {
-                    Ok(_) => true,
-                    Err(error) => {
-                        if attempts + 1 == MAX_REVERT_ATTEMPTS { tracing::warn!("displays: automatic revert failed; manual retry is still available: {error}"); }
-                        false
-                    }
-                }
-            }).await;
-            if finished { return; }
-            attempts += 1;
-            let Some(next) = revert_retry_delay(attempts) else { return };
-            delay = next;
-        }
-    });
+    let secs = revert_after(secs);
+    TRIALS.try_change(configs, std::time::Duration::from_secs(secs.into()))?;
     Ok(secs)
 }
 
-/// Keeps a tested change. Returns whether one was pending.
-pub fn confirm() -> bool {
-    revision().fetch_add(1, Ordering::SeqCst);
-    let _operation = operation().lock();
-    GENERATION.fetch_add(1, Ordering::SeqCst);
-    pending().lock().take().is_some()
-}
-
-/// Capture exactly the tested arrangement before another test can start.
-/// A failed read leaves the countdown active rather than saving a draft.
+/// Keeps a tested change. Captures exactly the tested arrangement before
+/// another test can start; a failed read leaves the countdown active rather
+/// than saving a draft. `None` when nothing was being tested.
 pub fn confirm_and_snapshot() -> Result<Option<Vec<Head>>, String> {
-    revision().fetch_add(1, Ordering::SeqCst);
-    let _operation = operation().lock();
-    if pending().lock().is_none() {
-        return Ok(None);
-    }
-    let heads = heads()?;
-    if heads.is_empty() {
-        return Err(mandara_i18n::t("The displays changed meanwhile; try again").into());
-    }
-    GENERATION.fetch_add(1, Ordering::SeqCst);
-    pending().lock().take();
-    Ok(Some(heads))
+    TRIALS.confirm_and_snapshot()
 }
 
 /// A palette or border reload must keep a live display test intact. At
@@ -785,64 +691,17 @@ pub fn reload_preserving<T>(
     expected: Revision,
     reload: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    let _operation = operation().lock();
-    let live = heads().ok();
-    let current;
-    let restore =
-        if (preserve_current || current_revision() != expected || pending().lock().is_some())
-            && let Some(heads) = &live
-        {
-            current = heads.iter().map(Head::to_config).collect::<Vec<_>>();
-            current.as_slice()
-        } else {
-            saved
-        };
-    let result = reload()?;
-    if live.is_some() && !restore.is_empty() {
-        apply_unlocked(restore, false)?;
-    }
-    Ok(result)
+    TRIALS.reload_preserving(saved, preserve_current, expected, reload)
 }
 
 /// Restores the arrangement from before a pending test right away.
 pub fn revert_now() -> Result<bool, String> {
-    revision().fetch_add(1, Ordering::SeqCst);
-    let _operation = operation().lock();
-    let mut pending = pending().lock();
-    let Some(generation) = pending.as_ref().map(|pending| pending.generation) else { return Ok(false) };
-    let restored = try_revert(&mut pending, generation, |before| apply_unlocked(before, false).map(|_| ()))?;
-    GENERATION.fetch_add(1, Ordering::SeqCst);
-    Ok(restored)
-}
-
-/// Retry only a failed, still-pending display test; no work remains after
-/// confirmation, a successful revert, or replacement by another test.
-const REVERT_RETRY_SECONDS: u64 = 1;
-/// Four attempts cover short compositor reloads without leaving an idle job.
-const MAX_REVERT_ATTEMPTS: usize = 4;
-fn revert_retry_delay(attempts: usize) -> Option<std::time::Duration> {
-    (attempts < MAX_REVERT_ATTEMPTS).then(|| std::time::Duration::from_secs(REVERT_RETRY_SECONDS << attempts.saturating_sub(1)))
-}
-
-
-fn try_revert(
-    pending: &mut Option<PendingRevert>,
-    generation: u64,
-    restore: impl FnOnce(&[OutputConfig]) -> Result<(), String>,
-) -> Result<bool, String> {
-    if !pending.as_ref().is_some_and(|pending| pending.generation == generation) { return Ok(false); }
-    let Some(previous) = pending.take() else { return Ok(false) };
-    match restore(&previous.before) {
-        Ok(()) => Ok(true),
-        Err(error) => { *pending = Some(previous); Err(error) }
-    }
+    TRIALS.revert_now()
 }
 
 /// Seconds left before a pending test reverts.
 pub fn revert_remaining() -> Option<std::time::Duration> {
-    pending().lock().as_ref().map(|p| {
-        p.deadline.saturating_duration_since(std::time::Instant::now())
-    })
+    TRIALS.remaining()
 }
 
 /// Dropping the subscription wakes its worker, including while discovery is waiting.
@@ -921,7 +780,7 @@ pub fn watch_on(socket: Option<std::os::unix::net::UnixStream>, mut on_change: i
 mod tests {
     use super::*;
 
-    fn head(name: &str) -> Head {
+    pub(super) fn head(name: &str) -> Head {
         Head {
             name: name.into(),
             description: String::new(),
@@ -945,30 +804,6 @@ mod tests {
     }
 
     #[test]
-    fn an_automatic_arrangement_never_replaces_a_change_being_tested() {
-        assert!(may_apply(false, true, false));
-        assert!(!may_apply(false, true, true), "a test is counting down");
-        assert!(!may_apply(true, true, false), "switched off meanwhile");
-        assert!(!may_apply(false, false, false), "the screens changed meanwhile");
-    }
-
-    #[test]
-    fn permanent_revert_failures_stop_automatically_but_remain_manually_retryable() {
-        let (cancel, _) = async_channel::bounded(1);
-        let mut pending = Some(PendingRevert { before: vec![head("DP-1").to_config()], deadline: std::time::Instant::now(), generation: 7, _cancel: cancel });
-        let mut attempts = 0;
-        loop {
-            attempts += 1;
-            assert!(try_revert(&mut pending, 7, |_| Err("mode unavailable".into())).is_err());
-            if revert_retry_delay(attempts).is_none() { break; }
-        }
-        assert_eq!(attempts, MAX_REVERT_ATTEMPTS);
-        assert!(pending.is_some());
-        assert!(try_revert(&mut pending, 7, |_| Ok(())).unwrap());
-        assert!(pending.is_none());
-    }
-
-    #[test]
     fn an_anonymous_head_does_not_restore_an_unrelated_saved_edid() {
         let mut actual = head("DP-1");
         let saved = actual.to_config();
@@ -989,19 +824,6 @@ mod tests {
         let error = result.unwrap_err();
         assert!(error.contains("timeout") && error.contains("offline"));
         assert_eq!(accepted_snapshot(&before, || Ok(42), |_| panic!("successful snapshot needs no rollback")).unwrap(), 42);
-    }
-
-    #[test]
-    fn failed_reverts_keep_the_same_cancellable_test_for_retry() {
-        let (cancel, cancelled) = async_channel::bounded(1);
-        let mut pending = Some(PendingRevert { before: vec![head("DP-1").to_config()], deadline: std::time::Instant::now(), generation: 7, _cancel: cancel });
-        assert!(try_revert(&mut pending, 7, |_| Err("temporarily offline".into())).is_err());
-        assert_eq!(pending.as_ref().unwrap().generation, 7);
-        assert!(!cancelled.is_closed());
-        assert!(!try_revert(&mut pending, 6, |_| panic!("stale timer")).unwrap());
-        assert!(try_revert(&mut pending, 7, |outputs| { assert_eq!(outputs[0].name, "DP-1"); Ok(()) }).unwrap());
-        assert!(pending.is_none());
-        assert!(cancelled.is_closed());
     }
 
     #[test]

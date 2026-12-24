@@ -17,6 +17,11 @@ About → What's new shows it too.
 
 ### Fixed
 
+- **Unplugging a monitor while you test a display change never leaves you
+  without a screen.** The countdown ends at once and the profile for the
+  displays you still have applies. Without a profile, Mandara turns on a
+  connected display, such as your laptop's own. A monitor you plug in during
+  the countdown now gets its profile once you keep or revert.
 - **skwir installs right after another finishes.** An install or update that
   started just as another ended could be told skwir was still busy.
 - **A pill with a title alone shows just that.** `osd show "Backup"` no longer

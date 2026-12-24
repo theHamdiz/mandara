@@ -11,10 +11,12 @@
 //! The screens stay exactly as they are: the saved arrangement is still
 //! restored at start and written to the compositor, the brightness keys
 //! still reach external monitors, and a change being tested still reverts
-//! by itself (no profile applies over it, on or off). The brightness keys'
-//! settings and software dimming stay on the page too. Recovery never waits for the plugin: `display list`,
-//! `confirm`, `revert` and `unpersist` always run. Which displays show the
-//! bar and other parts, and the night light, aren't the plugin's.
+//! by itself, on or off: no profile applies over it, and it ends at once
+//! when its monitor goes away, with a display left on. The brightness keys'
+//! settings and software dimming stay on the page too. Recovery never
+//! waits for the plugin: `display list`, `confirm`, `revert` and
+//! `unpersist` always run. Which displays show the bar and other parts,
+//! and the night light, aren't the plugin's.
 
 use gpui::{App, Global};
 use mandara_config::outputs::{DisplayProfile, OutputConfig, Transform, VrrMode};
@@ -381,10 +383,8 @@ fn wants_hotplug(cfg: &ShellConfig) -> bool {
 }
 
 /// The saved profile to apply by itself for the monitors `connected`.
-/// None while a display change is being tested: keeping or undoing it
-/// comes first, and the next connection change looks again.
-fn profile_to_apply<'a>(cfg: &'a ShellConfig, connected: &std::collections::BTreeSet<String>, testing: bool) -> Option<&'a DisplayProfile> {
-    if testing || !auto_profiles(cfg) {
+fn profile_to_apply<'a>(cfg: &'a ShellConfig, connected: &std::collections::BTreeSet<String>) -> Option<&'a DisplayProfile> {
+    if !auto_profiles(cfg) {
         return None;
     }
     cfg.displays.matching_profile(connected)
@@ -428,47 +428,16 @@ fn ensure_hotplug_with(watch: impl FnOnce(OnHeads) -> Result<outputs::Watch, Str
     let stop = watch.stopped();
     cx.default_global::<Hotplug>().0 = Some(watch);
     cx.spawn(async move |cx| {
-        while let Ok(mut heads) = rx.recv().await {
-            while let Ok(newer) = rx.try_recv() {
-                heads = newer;
-            }
-            let profile = cx.update(|cx| {
-                let cfg = config(cx).read(cx).snapshot();
-                profile_to_apply(&cfg, &outputs::identities(&heads), outputs::revert_remaining().is_some()).cloned()
+        let store = cx.clone();
+        let matching = |connected: &std::collections::BTreeSet<String>| cx.update(|cx| profile_to_apply(config(cx).read(cx).get(), connected).cloned());
+        let applied = |profile: DisplayProfile, applied: outputs::Applied| {
+            store.update(|cx| {
+                let mut saved = profile.outputs;
+                mandara_config::outputs::remember(&mut saved, applied.heads.iter().map(outputs::Head::to_config));
+                update_config(cx, |config| mandara_config::outputs::remember(&mut config.compositor.outputs, saved));
             });
-            if let Some(profile) = profile {
-                tracing::info!("displays: applying profile {:?}", profile.name);
-                let cancellation = stop.clone();
-                let expected = outputs::current_revision();
-                let preferences = profile.outputs.clone();
-                let result = outputs::jobs::run(move || {
-                    outputs::apply_if_active(&profile.outputs, expected, &cancellation)
-                })
-                .await;
-                match result {
-                    Ok(Some(applied))
-                        if !stop.load(std::sync::atomic::Ordering::Acquire)
-                            && outputs::current_revision() == applied.revision =>
-                    {
-                        cx.update(|cx| {
-                            let mut saved = preferences;
-                            mandara_config::outputs::remember(
-                                &mut saved,
-                                applied.heads.iter().map(outputs::Head::to_config),
-                            );
-                            update_config(cx, |config| {
-                                mandara_config::outputs::remember(
-                                    &mut config.compositor.outputs,
-                                    saved,
-                                )
-                            });
-                        });
-                    }
-                    Ok(_) => {}
-                    Err(error) => tracing::warn!("applying automatic display profile: {error}"),
-                }
-            }
-        }
+        };
+        outputs::follow_profiles(rx, stop, matching, applied).await;
     })
     .detach();
 }
@@ -865,24 +834,21 @@ mod tests {
         assert!(cfg.displays == displays && cfg.compositor.outputs == outputs);
     }
 
-    /// Switching the plugin off and on starts the watcher afresh; the first
-    /// thing it reports must not replace a change still being tested.
+    /// (That a profile waits for a change being tested is `outputs`' own.)
     #[test]
-    fn a_profile_waits_for_the_display_change_being_tested() {
+    fn profiles_apply_by_themselves_only_while_wanted() {
         let mut cfg = ShellConfig::default();
         let output = OutputConfig { name: "DP-1".into(), ..Default::default() };
         cfg.displays.profiles.push(DisplayProfile::new("desk".into(), vec![output]));
         cfg.displays.auto_profiles = true;
         let connected = cfg.displays.profiles[0].outputs.iter().map(|o| o.name.clone()).collect();
-        let name = |cfg: &ShellConfig, testing| profile_to_apply(cfg, &connected, testing).map(|p| p.name.clone());
-        assert_eq!(name(&cfg, false).as_deref(), Some("desk"));
-        assert_eq!(name(&cfg, true), None, "the test comes first");
-        assert_eq!(name(&cfg, false).as_deref(), Some("desk"), "kept or undone: the next change applies it");
+        let name = |cfg: &ShellConfig| profile_to_apply(cfg, &connected).map(|p| p.name.clone());
+        assert_eq!(name(&cfg).as_deref(), Some("desk"));
         cfg.displays.auto_profiles = false;
-        assert_eq!(name(&cfg, false), None);
+        assert_eq!(name(&cfg), None);
         cfg.displays.auto_profiles = true;
         mandara_plugins::lifecycle::set_enabled(&mut cfg, ID, "Displays", false, None).unwrap();
-        assert_eq!(name(&cfg, false), None, "switched off");
+        assert_eq!(name(&cfg), None, "switched off");
     }
 
     /// Letting go really ends the watcher: its connection to the display
