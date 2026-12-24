@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use mandara_i18n::{Lang, tk};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -505,11 +505,19 @@ struct Known {
     /// Photos found and not used yet.
     left: Vec<Candidate>,
     quiet_until: Option<Instant>,
+    /// Counts how often they were let go of: what was asked for before is
+    /// not kept after.
+    forgotten: u64,
 }
 
 impl Known {
     const fn new() -> Self {
-        Self { left: Vec::new(), quiet_until: None }
+        Self { left: Vec::new(), quiet_until: None, forgotten: 0 }
+    }
+
+    fn forget(&mut self) {
+        self.left = Vec::new();
+        self.forgotten += 1;
     }
 
     /// The next photo of `of`, if one is left. An error while Commons is
@@ -523,9 +531,66 @@ impl Known {
     }
 }
 
+/// One request at a time, and one that waits for it: a key held down asks
+/// for a photo many times a second, and a request that is still connecting
+/// can't be ended.
+struct Line {
+    state: Mutex<Waiting>,
+    moved: Condvar,
+}
+
+struct Waiting {
+    running: bool,
+    /// The newest one to come: only that one still waits.
+    newest: u64,
+}
+
+/// The request whose turn it is; dropped, the next one goes.
+struct Turn<'a>(&'a Line);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().running = false;
+        self.0.moved.notify_all();
+    }
+}
+
+impl Line {
+    const fn new() -> Self {
+        Self { state: Mutex::new(Waiting { running: false, newest: 0 }), moved: Condvar::new() }
+    }
+
+    /// Waits for the request before this one to end. Called off, or
+    /// overtaken by a newer one, it doesn't get a turn.
+    fn turn(&self, cancel: &AtomicBool) -> Result<Turn<'_>, Failure> {
+        let mut state = self.state.lock();
+        state.newest += 1;
+        let me = state.newest;
+        // The one that waited so far makes way.
+        self.moved.notify_all();
+        while state.running && state.newest == me && !cancel.load(Ordering::Relaxed) {
+            self.moved.wait(&mut state);
+        }
+        if state.newest != me || cancel.load(Ordering::Relaxed) {
+            return Err(Failure::Cancelled);
+        }
+        state.running = true;
+        Ok(Turn(self))
+    }
+
+    /// Sets `cancel`, and sends home whoever waits with it.
+    fn call_off(&self, cancel: &AtomicBool) {
+        // Under the lock: one about to wait sees it.
+        let _state = self.state.lock();
+        cancel.store(true, Ordering::Relaxed);
+        self.moved.notify_all();
+    }
+}
+
 struct Commons<'a, T> {
     net: T,
     known: &'a Mutex<Known>,
+    line: &'a Line,
 }
 
 impl<T: Transport> Commons<'_, T> {
@@ -556,15 +621,22 @@ impl<T: Transport> Commons<'_, T> {
     /// A photo of `subject`, about `px` long: at most one question and one
     /// picture.
     fn photo(&mut self, subject: Subject, px: u32, seed: u64, now: Instant, cancel: &AtomicBool) -> Result<Photo, Failure> {
+        let _turn = self.line.turn(cancel)?;
         let of = subject.picked(seed);
-        let found = self.known.lock().next(of, now)?;
+        let (found, forgotten) = {
+            let mut known = self.known.lock();
+            (known.next(of, now)?, known.forgotten)
+        };
         let c = match found {
             Some(c) => c,
             None => {
                 let reply = self.get(question(of, px, seed), MAX_REPLY_BYTES, is_api, now, cancel)?;
                 let mut found = candidates(of, &reply, mandara_i18n::language())?.into_iter();
                 let first = found.next().ok_or_else(|| Failure::Unusable("none with a free licence and an author".into()))?;
-                self.known.lock().left.extend(found);
+                let mut known = self.known.lock();
+                if known.forgotten == forgotten {
+                    known.left.extend(found);
+                }
                 first
             }
         };
@@ -577,22 +649,28 @@ impl<T: Transport> Commons<'_, T> {
 }
 
 static KNOWN: Mutex<Known> = Mutex::new(Known::new());
+static LINE: Line = Line::new();
 /// Connections kept between two requests.
 static HTTPS: Mutex<Option<ureq::Agent>> = Mutex::new(None);
 
 /// Fetches a photo of `subject` that fits in about `px` × `px` (blocking,
-/// refused in offline mode). `seed` decides a surprise; setting `cancel`
-/// ends it at the next chunk, and before that no other photo waits for it.
+/// refused in offline mode). `seed` decides a surprise; [`call_off`] ends it
+/// at the next chunk, or at once while it waits for the one before it.
 pub fn photo(subject: Subject, px: u32, seed: u64, cancel: &AtomicBool) -> Result<Photo, Failure> {
     crate::offline::check().map_err(|_| Failure::Offline)?;
     let agent = HTTPS.lock().get_or_insert_with(|| Https::new(true).0).clone();
-    Commons { net: Https(agent), known: &KNOWN }.photo(subject, px, seed, Instant::now(), cancel)
+    Commons { net: Https(agent), known: &KNOWN, line: &LINE }.photo(subject, px, seed, Instant::now(), cancel)
+}
+
+/// Calls off the photo asked for with `cancel`.
+pub fn call_off(cancel: &AtomicBool) {
+    LINE.call_off(cancel);
 }
 
 /// Lets go of the photos found and the connection: nobody plays any more. A
 /// pause Commons asked for still holds.
 pub fn forget() {
-    KNOWN.lock().left = Vec::new();
+    KNOWN.lock().forget();
     *HTTPS.lock() = None;
 }
 

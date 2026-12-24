@@ -32,7 +32,7 @@ fn to(location: &str) -> Result<Reply, Failure> {
 }
 
 fn commons(answers: impl IntoIterator<Item = Result<Reply, Failure>>) -> Commons<'static, Fake> {
-    Commons { net: Fake { answers: answers.into_iter().collect(), ..Fake::default() }, known: Box::leak(Box::new(Mutex::new(Known::new()))) }
+    Commons { net: Fake { answers: answers.into_iter().collect(), ..Fake::default() }, known: Box::leak(Box::new(Mutex::new(Known::new()))), line: Box::leak(Box::new(Line::new())) }
 }
 
 fn ask(c: &mut Commons<'_, Fake>) -> Result<Photo, Failure> {
@@ -135,32 +135,81 @@ fn a_request_says_mandara_and_nothing_else() {
     assert!(matches!(Https::new(true).get(&url, 10, &AtomicBool::new(false)), Err(Failure::Unreachable(_))), "and only over HTTPS");
 }
 
-/// Connecting can't be interrupted, so nobody may wait for it.
-#[test]
-fn a_photo_called_off_while_it_connects_holds_up_no_other() {
-    /// Connects until it is told to go on.
-    struct Stuck(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
-    impl Transport for Stuck {
-        fn get(&mut self, _: &str, _: u64, _: &AtomicBool) -> Result<Reply, Failure> {
-            self.0.send(()).unwrap();
-            let _ = self.1.recv();
-            Err(Failure::Unreachable("no route".into()))
+/// A server that takes its time, and how many it serves at once.
+#[derive(Default)]
+struct Slow {
+    now: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+    asked: std::sync::atomic::AtomicUsize,
+    go_on: AtomicBool,
+}
+
+impl Transport for &Slow {
+    fn get(&mut self, _: &str, _: u64, _: &AtomicBool) -> Result<Reply, Failure> {
+        let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+        self.most.fetch_max(now, Ordering::SeqCst);
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        while !self.go_on.load(Ordering::SeqCst) {
+            std::thread::yield_now();
         }
+        self.now.fetch_sub(1, Ordering::SeqCst);
+        ok(REPLY.as_bytes())
     }
-    let known = Mutex::new(Known::new());
-    let (connects, connecting) = std::sync::mpsc::channel();
-    let (go_on, wait) = std::sync::mpsc::channel();
-    let cancel = AtomicBool::new(false);
+}
+
+fn until(what: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !what() {
+        assert!(Instant::now() < end, "nothing happened");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A key held down: each photo calls off the one before it, and what still
+/// connects can't be ended.
+#[test]
+fn a_held_key_has_one_request_running_and_one_waiting() {
+    let (server, known, line) = (Slow::default(), Mutex::new(Known::new()), Line::new());
+    let cancels: Vec<AtomicBool> = (0..12).map(|_| AtomicBool::new(false)).collect();
     std::thread::scope(|s| {
-        let first = s.spawn(|| Commons { net: Stuck(connects, wait), known: &known }.photo(Subject::Birds, 1600, 0, Instant::now(), &cancel));
-        connecting.recv().unwrap();
-        cancel.store(true, Ordering::Relaxed);
-        assert!(known.try_lock().is_some(), "the next photo goes ahead");
-        let mut next = Commons { net: Fake { answers: [ok(REPLY.as_bytes()), ok(JPEG)].into(), ..Fake::default() }, known: &known };
-        assert!(ask(&mut next).is_ok());
-        go_on.send(()).unwrap();
-        assert!(matches!(first.join().unwrap(), Err(Failure::Unreachable(_))));
+        let mut threads = Vec::new();
+        for (i, cancel) in cancels.iter().enumerate() {
+            if i > 0 {
+                line.call_off(&cancels[i - 1]);
+            }
+            let (server, known, line) = (&server, &known, &line);
+            threads.push(s.spawn(move || Commons { net: server, known, line }.photo(Subject::Birds, 1600, 0, Instant::now(), cancel).map(|_| ())));
+            match i {
+                0 => until(|| server.now.load(Ordering::SeqCst) == 1),
+                _ => until(|| line.state.lock().newest as usize == i + 1 || server.now.load(Ordering::SeqCst) == i + 1),
+            }
+        }
+        // All but the first and the last went home without a request.
+        until(|| threads.iter().filter(|t| !t.is_finished()).count() <= 2 || server.most.load(Ordering::SeqCst) > 1);
+        server.go_on.store(true, Ordering::SeqCst);
+        let ends: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        assert_eq!(server.most.load(Ordering::SeqCst), 1, "at once");
+        // The first one's answer, and the last one's question and picture.
+        assert!(server.asked.load(Ordering::SeqCst) <= 3);
+        assert!(ends[..11].iter().all(|e| *e == Err(Failure::Cancelled)), "{ends:?}");
+        assert!(!matches!(ends[11], Err(Failure::Cancelled)));
     });
+    assert!(!line.state.lock().running, "the next one goes at once");
+}
+
+/// The game is let go of while its photo is still being looked for.
+#[test]
+fn what_an_older_request_found_is_not_kept_after_letting_go() {
+    let (server, known, line, cancel) = (Slow::default(), Mutex::new(Known::new()), Line::new(), AtomicBool::new(false));
+    std::thread::scope(|s| {
+        let photo = s.spawn(|| Commons { net: &server, known: &known, line: &line }.photo(Subject::Animals, 1600, 0, Instant::now(), &cancel));
+        until(|| server.now.load(Ordering::SeqCst) == 1);
+        line.call_off(&cancel);
+        known.lock().forget();
+        server.go_on.store(true, Ordering::SeqCst);
+        assert_eq!(photo.join().unwrap().unwrap_err(), Failure::Cancelled);
+    });
+    assert!(known.lock().left.is_empty());
 }
 
 #[test]
