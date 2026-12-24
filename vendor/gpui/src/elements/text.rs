@@ -712,19 +712,22 @@ impl TextLayout {
                         // Mandara patch: as below, the summed advances of single
                         // characters say too much for text whose letters join
                         // (Hindi, Bengali) or are kerned; what fits stays whole.
-                        if window.text_system().fits_wrapped(
-                            &text, font_size, &runs, wrap_width, max_lines,
-                        ) {
+                        let cut = line_wrapper.truncate_wrapped_line(
+                            text.clone(),
+                            wrap_width,
+                            max_lines,
+                            &truncation_affix,
+                            &runs,
+                            truncate_from,
+                        );
+                        if cut.0 != text
+                            && window.text_system().fits_wrapped(
+                                &text, &cut.0, font_size, &runs, wrap_width, max_lines,
+                            )
+                        {
                             (text.clone(), Cow::Borrowed(&*runs))
                         } else {
-                            line_wrapper.truncate_wrapped_line(
-                                text.clone(),
-                                wrap_width,
-                                max_lines,
-                                &truncation_affix,
-                                &runs,
-                                truncate_from,
-                            )
+                            cut
                         }
                     } else if let Some(unclipped) = window
                         .text_system()
@@ -1474,5 +1477,55 @@ mod tests {
             let (text, rows) = shown(cut);
             assert!(text.ends_with('…') && rows <= 2, "{text}: {rows}");
         }
+    }
+
+    /// Mandara patch: taffy asks for the size of a text several times while it
+    /// lays out one frame.
+    #[test]
+    fn a_text_cut_off_is_laid_out_again_only_for_other_widths() {
+        use crate::{
+            AvailableSpace, IntoElement as _, Styled as _, StyledText, div, point, px, size,
+        };
+        const ROW: f32 = 48.;
+        let system = std::sync::Arc::new(Joining::default());
+        let mut cx =
+            crate::TestAppContext::build_with_text_system(crate::TestDispatcher::new(0), None, system.clone());
+        let cx = cx.add_empty_window();
+        let shaped = || system.shaped.load(std::sync::atomic::Ordering::Relaxed);
+        let styled = StyledText::new("seventeen letters and a few more");
+        let layout = styled.layout().clone();
+        // Another height each time, or nobody would ask the text again.
+        let row = |width, height| size(AvailableSpace::Definite(px(width)), AvailableSpace::Definite(px(height)));
+        let mut style = div().line_clamp(2).text_ellipsis();
+        cx.draw(point(px(0.), px(0.)), row(ROW, 100.), |window, cx| {
+            window.with_text_style(
+                Some(style.text_style().clone()),
+                |window| {
+                    let mut text = styled.into_any_element();
+                    let first = text.layout_as_root(row(ROW, 100.), window, cx);
+                    let (lines, after) = (layout.text(), shaped());
+                    // Nothing is taken from the caches of lines, which a new
+                    // frame may have emptied.
+                    window.text_system().finish_frame();
+                    window.text_system().finish_frame();
+                    assert_eq!(text.layout_as_root(row(ROW, 200.), window, cx), first);
+                    assert_eq!((layout.text(), shaped()), (lines.clone(), after));
+                    text.layout_as_root(row(ROW * 1.5, 100.), window, cx);
+                    assert!(layout.text().len() > lines.len() && shaped() > after);
+                },
+            );
+            div()
+        });
+    }
+
+    /// Mandara patch.
+    #[test]
+    fn a_text_far_too_long_is_not_shaped_as_a_whole() {
+        let system = std::sync::Arc::new(Joining::default());
+        let text_system = std::sync::Arc::new(crate::TextSystem::new(system.clone()));
+        let window = crate::WindowTextSystem::new(text_system);
+        let long = "word ".repeat(200);
+        assert!(!window.fits_wrapped(&long, "word word…", crate::px(16.), &[], crate::px(48.), 2));
+        assert_eq!(system.shaped.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 }

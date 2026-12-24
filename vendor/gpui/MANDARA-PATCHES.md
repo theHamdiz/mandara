@@ -545,11 +545,15 @@ the right edge, where the row starts: a switch that is on kept its knob on the
 Text with `line_clamp` and `text_ellipsis` decided what to cut from the summed
 advances of single characters. Letters that join (Hindi, Bengali) or are
 kerned take less room once shaped, so text that fits its lines got a `…` and
-lost its last words. `WindowTextSystem::fits_wrapped` asks the shaped, cached
-lines first, and only text that doesn't fit is cut. A layout measured again
-with the very widths it was laid out for is reused, truncated or not: upstream
-shaped every truncated text again on each measure pass.
-`a_clamped_text_that_fits_once_shaped_is_shown_whole` covers both sides.
+lost its last words. Now, when that would cut something,
+`WindowTextSystem::fits_wrapped` asks the shaped, cached lines whether all of
+it fits; a text more than twice as long as what was left of it isn't shaped at
+all. `layout_line` copies a text only when it isn't cached. A layout measured
+again with the very widths it was laid out for is reused, truncated or not:
+upstream shaped every truncated text again on each measure pass. Covered by
+`a_clamped_text_that_fits_once_shaped_is_shown_whole`,
+`a_text_far_too_long_is_not_shaped_as_a_whole` and
+`a_text_cut_off_is_laid_out_again_only_for_other_widths`.
 
 ## Packaging changes
 
