@@ -54,6 +54,9 @@ About → What's new shows it too.
 - **Paths and options stay whole in Arabic, Persian and Urdu.** Texts with
   `~/.local/share/icons`, `--force` or `.zip` no longer move the first signs
   to the other end.
+- **A shortened Arabic text keeps its lowest dots.** The dots under a final
+  “ي” were cut off in titles and in a text's last line, such as in
+  notifications, and it read as “ى”.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
   cut them in the middle of a letter.

@@ -707,6 +707,20 @@ impl Style {
         }
     }
 
+    /// Mandara patch 20: [`Self::overflow_mask`] with room for letters that
+    /// leave their line. Text that is shortened ("…") ends by itself at the
+    /// element's sides; above and below, the mask cut what reaches out of
+    /// the line's box, such as the dots under a final Arabic yeh, which then
+    /// read as another letter.
+    pub(crate) fn content_mask(&self, bounds: Bounds<Pixels>, window: &Window) -> Option<ContentMask<Pixels>> {
+        let rem_size = window.rem_size();
+        let mask = self.overflow_mask(bounds, rem_size)?;
+        if self.text.text_overflow.is_none() && self.text.line_clamp.is_none() {
+            return Some(mask);
+        }
+        Some(with_letter_room(mask, bounds, window.text_style().font_size.to_pixels(rem_size)))
+    }
+
     /// Paints the background of an element styled with this style.
     pub fn paint(
         &self,
@@ -1351,9 +1365,48 @@ impl From<Position> for taffy::style::Position {
     }
 }
 
+/// How far (em) above and below its box shortened text may be drawn: the
+/// lowest dots stand 0.53 em under the baseline, a line 1.2 em high has
+/// 0.24 em there.
+const LETTER_ROOM_EM: f32 = 0.35;
+
+/// `mask` of the element at `bounds`, reaching [`LETTER_ROOM_EM`] further up
+/// and down; one with a border or round corners is a shape to stay inside of.
+fn with_letter_room(mask: ContentMask<Pixels>, bounds: Bounds<Pixels>, font_size: Pixels) -> ContentMask<Pixels> {
+    // The mask's size went through its corners and is a hair off the
+    // element's; its origin moves only with a border.
+    if mask.bounds.origin != bounds.origin || mask.corner_radii != Corners::default() {
+        return mask;
+    }
+    let room = point(Pixels::ZERO, font_size * LETTER_ROOM_EM);
+    ContentMask::rect(Bounds::from_corners(bounds.origin - room, bounds.bottom_right() + room))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{blue, green, px, red, yellow};
+
+    /// Mandara patch 20.
+    #[test]
+    fn shortened_text_keeps_letters_that_leave_their_line() {
+        let bounds = Bounds::from_corners(point(px(10.), px(20.)), point(px(110.), px(40.)));
+        let roomy = with_letter_room(ContentMask::rect(bounds), bounds, px(20.));
+        assert_eq!(roomy.bounds, Bounds::from_corners(point(px(10.), px(13.)), point(px(110.), px(47.))));
+        // Where layout puts most text: sides that floats can't hold exactly.
+        for top in (0..200).map(|i| 0.3 + i as f32 * 7.7) {
+            let bounds = Bounds::new(point(px(33.1), px(top)), size(px(81.7), px(18.2)));
+            let mut style = Style::default();
+            style.overflow = point(Overflow::Hidden, Overflow::Hidden);
+            let mask = style.overflow_mask(bounds, px(16.)).unwrap();
+            let roomy = with_letter_room(mask, bounds, px(20.)).bounds;
+            assert!((roomy.origin.y - px(top - 7.)).abs() < px(0.01) && (roomy.bottom() - px(top + 25.2)).abs() < px(0.01), "at {top}: {roomy:?}");
+        }
+        let mut pill = ContentMask::rect(bounds);
+        pill.corner_radii = Corners::all(px(4.));
+        assert_eq!(with_letter_room(pill.clone(), bounds, px(20.)), pill);
+        let bordered = ContentMask::rect(Bounds::from_corners(point(px(11.), px(21.)), point(px(109.), px(39.))));
+        assert_eq!(with_letter_room(bordered.clone(), bounds, px(20.)), bordered);
+    }
 
     use super::*;
 

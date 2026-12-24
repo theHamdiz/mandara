@@ -550,6 +550,16 @@ which is how Mandara lays out right-to-left languages, taffy keeps `End` at
 the right edge, where the row starts: a switch that is on kept its knob on the
 "off" side in Arabic, and dialog buttons stayed at the reading start.
 
+## 20. Shortened text keeps its lowest dots (`style.rs`, `elements/div.rs`)
+
+`truncate` and `line_clamp` hide what overflows, so an element's mask cut
+letters at the top and bottom of its line box. Latin letters fit in it; in
+Alexandria the dots of a final yeh stand 0.53 em under the baseline, and "ي"
+read as "ى" in every shortened title and in the last row of every clamped
+text. `Style::content_mask` lets such text (with `text_overflow` or
+`line_clamp`) reach 0.35 em further up and down. Sideways nothing changes,
+and an element with a border or round corners keeps its shape.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with
