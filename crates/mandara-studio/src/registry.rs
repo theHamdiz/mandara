@@ -623,6 +623,22 @@ const MINES_LEVELS: &[(&str, &str)] = &[
     ("expert", tk("Expert")),
     ("custom", tk("Custom")),
 ];
+/// Where the picture of a new puzzle comes from.
+const PUZZLE_PICTURES: &[(&str, &str)] = &[("online", tk("Online photo")), ("built-in", tk("Built-in picture"))];
+/// What online photos show.
+const PUZZLE_SUBJECTS: &[(&str, &str)] = {
+    const ALL: [mandara_services::commons::Subject; 9] = mandara_services::commons::Subject::ALL;
+    const CHOICES: [(&str, &str); ALL.len()] = {
+        let mut all = [("", ""); ALL.len()];
+        let mut i = 0;
+        while i < ALL.len() {
+            all[i] = (ALL[i].id(), ALL[i].name());
+            i += 1;
+        }
+        all
+    };
+    &CHOICES
+};
 /// The looks of a game's sidebar card.
 const GAME_STYLES: &[(&str, &str)] = &[
     ("solid", tk("Solid")),
@@ -3292,6 +3308,24 @@ fn build() -> Vec<Setting> {
             tk("About how many pieces a new puzzle has; an untouched puzzle follows at once"),
             Choice(PUZZLE_PIECES),
             Value::from("24"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/picture",
+            tk("Picture of a new puzzle"),
+            tk("Used until you choose a picture of your own"),
+            Choice(PUZZLE_PICTURES),
+            Value::from("online"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/subject",
+            tk("Subject of online photos"),
+            tk("What the photos from Wikimedia Commons show; used for the next puzzle"),
+            Choice(PUZZLE_SUBJECTS),
+            Value::from("surprise"),
         ),
         sd(
             Plugins,

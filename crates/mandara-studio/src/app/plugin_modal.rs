@@ -459,12 +459,20 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
     ),
     (
         "picture-puzzle",
-        &[(
-            Access::Files,
-            tk(
-                "Reads the picture you choose and keeps a smaller private copy of it in Mandara's data folder; the copy is deleted once a puzzle of another picture is saved. Your game and best times are saved too",
+        &[
+            (
+                Access::Network,
+                tk(
+                    "Contacts Wikimedia Commons when a puzzle you open or start needs an online photo, and at no other time. Nothing about you is sent, only the subject you chose. The photo is kept as a private copy, like a picture of yours",
+                ),
             ),
-        )],
+            (
+                Access::Files,
+                tk(
+                    "Reads the picture you choose and keeps a smaller private copy of it in Mandara's data folder; the copy is deleted once a puzzle of another picture is saved. Your game and best times are saved too",
+                ),
+            ),
+        ],
     ),
     (
         "number-slide",
