@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use gpui::{App, AppContext as _, Context, Entity, FocusHandle, RenderImage, ScrollStrategy, SharedString, UniformListScrollHandle, WeakEntity, Window};
+use gpui::{App, AppContext as _, Context, Entity, FocusHandle, RenderImage, ScrollStrategy, SharedString, Task, UniformListScrollHandle, WeakEntity, Window};
 use mandara_i18n::t;
 use mandara_services::font_library::catalog::{Builder, Catalog, Detail, Entry, FontFile, SourceMeta};
 use mandara_services::font_library::preview::{Drawn, Look, Origin, Previews, Want};
@@ -29,15 +29,19 @@ use mandara_ui::text_field::TextField;
 
 use super::popover::{Appear, TriggerBounds};
 
+mod folder;
 mod installs;
 mod view;
 
+use folder::Folder;
 use view::{List, Status};
 
 /// Rows kept with their pictures: a few screens' worth.
 const MAX_ROWS: usize = 48;
 /// Previews are asked for once the list rests this long.
 const PREVIEW_SETTLE: Duration = Duration::from_millis(60);
+/// The folder is looked at once its changes rest this long.
+const FOLDER_SETTLE: Duration = Duration::from_millis(300);
 /// Pictures that arrive within this time are shown in one frame.
 const PREVIEW_BATCH: Duration = Duration::from_millis(80);
 
@@ -150,6 +154,10 @@ pub(super) struct FontLibrary {
     anchor: usize,
     /// Installed fonts not in any list changed: read the folder again.
     unlisted: bool,
+    /// The folder changed while Studio was busy: look when it's done.
+    unseen: bool,
+    /// Follows the folder; goes with the page, and the watch with it.
+    _folder: Task<()>,
 
     rows: Vec<Row>,
     tick: u32,
@@ -171,6 +179,16 @@ pub(super) struct FontLibrary {
     width: f32,
     list: Entity<List>,
     status: Entity<Status>,
+}
+
+/// Whether both name the same installs, in any order.
+fn same_receipts(a: &[Installed], b: &[Installed]) -> bool {
+    fn sorted(list: &[Installed]) -> Vec<&Installed> {
+        let mut list: Vec<&Installed> = list.iter().collect();
+        list.sort_unstable_by(|a, b| a.family.cmp(&b.family).then_with(|| a.source.cmp(&b.source)));
+        list
+    }
+    a.len() == b.len() && sorted(a) == sorted(b)
 }
 
 /// Reads the lists and the installed fonts. Installed families no list
@@ -242,6 +260,7 @@ impl FontLibrary {
         })
         .detach();
         let library = Library::new(Vec::new());
+        let folder = Self::follow_folder(env.store.root().to_path_buf(), cx);
         let mut this = Self {
             env,
             sources: Vec::new(),
@@ -260,6 +279,8 @@ impl FontLibrary {
             selected_bytes: 0,
             anchor: 0,
             unlisted: false,
+            unseen: false,
+            _folder: folder,
             rows: Vec::new(),
             tick: 0,
             visible: 0..0,
@@ -281,6 +302,58 @@ impl FontLibrary {
         };
         this.load(kept, cx);
         this
+    }
+
+    /// Keeps up with fonts installed or removed outside Studio, until the
+    /// page goes.
+    fn follow_folder(root: std::path::PathBuf, cx: &mut Context<Self>) -> Task<()> {
+        let start = cx.background_executor().spawn(async move { Folder::watch(root) });
+        cx.spawn(async move |this, cx| {
+            let (mut folder, changes) = match start.await {
+                Ok(started) => started,
+                Err(e) => return tracing::warn!("font library: watching the fonts folder: {e}"),
+            };
+            while changes.recv().await.is_ok() {
+                cx.background_executor().timer(FOLDER_SETTLE).await;
+                let _ = changes.try_recv();
+                let moved;
+                (folder, moved) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let moved = folder.follow();
+                        (folder, moved)
+                    })
+                    .await;
+                if let Err(e) = moved {
+                    tracing::warn!("font library: watching the fonts folder: {e}");
+                }
+                if this.update(cx, |this, cx| this.look_at_folder(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+    }
+
+    /// Shows what the folder holds now, if that isn't what is shown.
+    fn look_at_folder(&mut self, cx: &mut Context<Self>) {
+        // Studio's own installs are followed one by one.
+        self.unseen = self.loading || installs::summary(cx).active();
+        if self.unseen {
+            return;
+        }
+        let (visit, store) = (self.visit, self.env.store.clone());
+        let read = cx.background_executor().spawn(async move { store.installed() });
+        cx.spawn(async move |this, cx| {
+            let receipts = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.visit != visit || same_receipts(&this.receipts, &receipts) {
+                    return;
+                }
+                mandara_ui::font_library::reload(|c| c.studio_typography(), |_, _| {}, cx);
+                this.reload(cx);
+            });
+        })
+        .detach();
     }
 
     /// What to come back to.
@@ -362,6 +435,9 @@ impl FontLibrary {
         self.scroll.scroll_to_item(kept.top.min(self.shown.len().saturating_sub(1)), ScrollStrategy::Top);
         if self.state == State::Missing && self.online(cx) && self.error.is_none() {
             self.fetch(false, cx);
+        }
+        if self.unseen {
+            self.look_at_folder(cx);
         }
         cx.notify();
     }
@@ -651,6 +727,8 @@ impl FontLibrary {
             Event::Idle { .. } => {
                 if self.unlisted {
                     self.reload(cx);
+                } else if std::mem::take(&mut self.unseen) {
+                    self.look_at_folder(cx);
                 }
                 true
             }

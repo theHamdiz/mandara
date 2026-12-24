@@ -3,7 +3,7 @@ use mandara_services::font_library::store::{FROM_FILES, Installed, InstalledFile
 use mandara_services::font_library::view::Filter;
 use mandara_services::font_library::{Env, Sort, State};
 
-use super::read;
+use super::{read, same_receipts};
 
 fn receipt(source: &str, family: &str) -> Installed {
     let file = InstalledFile { name: format!("{family}-Regular.ttf"), size: 7, sha256: "0".repeat(64), license: false };
@@ -34,4 +34,15 @@ fn installed_fonts_no_list_names_get_lists_of_their_own() {
     // Nothing is known of their kind, so a filter for one leaves them out.
     loaded.library.select(&Filter { category: Some(Category::Serif), ..Filter::default() }, Sort::Name, &mut shown);
     assert!(shown.is_empty());
+}
+
+/// Studio's own installs change the folder too; they are no news.
+#[test]
+fn only_other_receipts_are_news() {
+    let (a, b) = (receipt("s", "A"), receipt("s", "B"));
+    assert!(same_receipts(&[a.clone(), b.clone()], &[b.clone(), a.clone()]));
+    assert!(!same_receipts(&[a.clone(), b.clone()], &[a.clone()]));
+    assert!(!same_receipts(&[a.clone()], &[b]));
+    let updated = Installed { version: 2, ..a.clone() };
+    assert!(!same_receipts(&[a], &[updated]));
 }
