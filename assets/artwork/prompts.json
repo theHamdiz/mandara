@@ -211,13 +211,13 @@
       "panel": null
     },
     "displays": {
-      "glyph": "Two side-by-side monitors of different sizes with their lower edges aligned; the larger left display has a sand frame and a centered stand, while the smaller cream display sits beside it. Twilight violet tile with the shared light, rim and shoreline. Broad bezels keep the arrangement legible at 32 px.",
+      "glyph": "A centered large landscape monitor with a broad sand frame and short stand, overlapped at the lower right by a smaller cream-framed landscape monitor with its own short stand. A clean 18-unit cut-out around the front screen and stand separates it from the rear monitor without a painted patch; the rear stand remains visible to the left. Twilight violet tile with the shared light, rim and shoreline. Both screens read clearly at 32 px.",
       "palette": "twilight",
       "motif": "frame",
       "panel": null
     },
     "input-devices": {
-      "glyph": "A compact cream keyboard with broad rows of keys beside a vertical sand mouse with a visible scroll mark; Obsidian charcoal tile with the shared light, rim and shoreline. The upright mouse clearly separates this desk-device glyph from keyboard layout and shortcut diagrams; no letters or digits.",
+      "glyph": "A centered wide cream landscape keyboard with four broad square keys in the top row and one key plus a wide space bar below. A large egg-shaped sand mouse overlaps the lower right corner, with a dark charcoal scroll mark 18 units wide and 34 tall. An 18-unit silhouette cut-out separates the mouse from the keyboard; no narrow partial key remains beside it. Obsidian charcoal tile with the shared light, rim and shoreline. No letters or digits.",
       "palette": "obsidian",
       "motif": "keys",
       "panel": null
@@ -229,7 +229,7 @@
       "panel": null
     },
     "automations": {
-      "glyph": "A cream trigger node with a gold center follows one straight path and arrow into a rounded action tile holding a gold play triangle; Twilight violet tile with the shared light, rim and shoreline. A single left-to-right route keeps the event and action clear at 32 px.",
+      "glyph": "A compact centered diagonal: a sand event disc at upper left, a cream elbow arrow with a rounded turn and separate down-pointing head, and an outlined rounded action tile at lower right. A broad sand play triangle is optically centered inside the tile. Keep a clear gap between disc and arrow and about 20 units between the arrowhead and tile. Twilight violet tile with the shared light, rim and shoreline. Trigger and action read immediately at 32 px.",
       "palette": "twilight",
       "motif": "orbits",
       "panel": null

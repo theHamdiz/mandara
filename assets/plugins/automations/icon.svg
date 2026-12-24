@@ -10,12 +10,12 @@
   <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
   <g clip-path="url(#tile-clip)"><path d="M-28 324C126 476 349 518 544 274v238H-28z" fill="#FFFFFF" opacity=".045"/></g>
   <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
-  <g transform="translate(256 256) scale(.94) translate(-256 -256)">
-  <circle cx="154" cy="256" r="52" fill="#FFF2D5" fill-opacity=".08" stroke="#FFF2D5" stroke-width="24"/>
-  <circle cx="154" cy="256" r="15" fill="#FFD58A"/>
-  <path d="M207 256h70" stroke="#FFF2D5" stroke-width="22" stroke-linecap="round"/>
-  <path d="M254 231l23 25-23 25" stroke="#FFD58A" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
-  <rect x="314" y="194" width="112" height="124" rx="28" fill="#FFF2D5" fill-opacity=".08" stroke="#FFF2D5" stroke-width="24"/>
-  <path d="M353 216l52 40-52 40z" fill="#FFD58A"/>
+  <g transform="translate(-2 -6)">
+    <circle cx="142" cy="140" r="50" fill="#FFD58A"/>
+    <path d="M230 140h68a40 40 0 0 1 40 40v16" stroke="#FFF2D5" stroke-width="30" stroke-linecap="butt" stroke-linejoin="round"/>
+    <circle cx="230" cy="140" r="15" fill="#FFF2D5"/>
+    <path d="M294 186l44 50 44-50z" fill="#FFF2D5" stroke="#FFF2D5" stroke-width="10" stroke-linejoin="round"/>
+    <rect x="264" y="274" width="148" height="148" rx="32" fill="none" stroke="#FFF2D5" stroke-width="24"/>
+    <path d="M316 315v66l66-33z" fill="#FFD58A"/>
   </g>
 </svg>

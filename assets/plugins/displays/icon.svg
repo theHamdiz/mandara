@@ -5,14 +5,27 @@
     <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(98 48) rotate(45) scale(440 354)" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
     <linearGradient id="rim" x1="76" y1="28" x2="446" y2="482" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".72"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".24"/></linearGradient>
     <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+    <mask id="display-gap" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x="0" y="0" width="512" height="512">
+      <rect x="0" y="0" width="512" height="512" fill="#FFFFFF"/>
+      <g fill="#000000" stroke="#000000" stroke-width="36">
+        <rect x="271" y="215" width="158" height="110" rx="27"/>
+        <rect x="338" y="316" width="24" height="40"/>
+        <rect x="314" y="351" width="72" height="22" rx="11"/>
+      </g>
+    </mask>
   </defs>
   <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
   <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
   <g clip-path="url(#tile-clip)"><path d="M-28 324C126 476 349 518 544 274v238H-28z" fill="#FFFFFF" opacity=".045"/></g>
   <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
-  <g transform="translate(256 256) scale(.82) translate(-256 -256)">
-  <rect x="84" y="142" width="214" height="164" rx="24" fill="#FFD58A" fill-opacity=".1" stroke="#FFD58A" stroke-width="22"/>
-  <rect x="326" y="198" width="102" height="108" rx="18" fill="#FFF2D5" fill-opacity=".08" stroke="#FFF2D5" stroke-width="20"/>
-  <path d="M191 306v38m-40 12h80" stroke="#FFF2D5" stroke-width="20" stroke-linecap="round"/>
+  <g transform="translate(-8.5 10.5)">
+    <g mask="url(#display-gap)">
+      <rect x="183" y="304" width="70" height="22" rx="11" fill="#FFD58A"/>
+      <rect x="192" y="276" width="36" height="30" fill="#FFD58A"/>
+      <rect x="112" y="130" width="206" height="136" rx="18" fill="#FFD58A" fill-opacity=".06" stroke="#FFD58A" stroke-width="24"/>
+    </g>
+    <rect x="338" y="318" width="24" height="38" fill="#FFF2D5"/>
+    <rect x="314" y="351" width="72" height="22" rx="11" fill="#FFF2D5"/>
+    <rect x="282" y="226" width="136" height="88" rx="16" fill="#FFF2D5" fill-opacity=".06" stroke="#FFF2D5" stroke-width="22"/>
   </g>
 </svg>
