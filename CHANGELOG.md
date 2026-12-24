@@ -22,6 +22,8 @@ About → What's new shows it too.
   displays you still have applies. Without a profile, Mandara turns on a
   connected display, such as your laptop's own. A monitor you plug in during
   the countdown now gets its profile once you keep or revert.
+- **°C and °F read right in Arabic, Persian and Urdu.** The degree sign no
+  longer jumps to the other end of “°C، km/h” in the units choice.
 - **Filter chips stay on the right in Arabic.** When a search left fewer
   chips than fit the row, they could sit at the left until something else
   moved. They go to their place right away.

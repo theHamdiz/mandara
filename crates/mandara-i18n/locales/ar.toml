@@ -224,7 +224,7 @@
 "{name} is ready" = "{name} جاهز"
 "{name} isn't AV1 video, so Mandara can't play it directly. {fix}" = "{name} ليس فيديو AV1، لذا لا يستطيع Mandara تشغيله مباشرةً. {fix}"
 "{path} can't be read" = "تتعذّر قراءة {path}"
-"°F instead of °C" = "°F بدلًا من °C"
+"°F instead of °C" = "‎°F بدلًا من ‎°C"
 
 # ── General ───────────────────────────────────────────────────
 "1 thing to look at" = "أمر واحد يحتاج مراجعة"
@@ -1267,11 +1267,11 @@
 "Group" = "تجميع"
 "Hotspot" = "نقطة الاتصال"
 "Hottest core" = "أسخن نواة"
-"Imperial (°F, mph)" = "إمبريالي (°F، mph)"
+"Imperial (°F, mph)" = "إمبريالي (‎°F، mph)"
 "Integrated" = "مدمجة"
 "Lowest" = "الأدنى"
 "MEMORY" = "الذاكرة"
-"Metric (°C, km/h)" = "متري (°C، km/h)"
+"Metric (°C, km/h)" = "متري (‎°C، km/h)"
 "Motherboard" = "اللوحة الأم"
 "NVMe {n}" = "NVMe {n}"
 "No load data" = "لا توجد بيانات حمل"
