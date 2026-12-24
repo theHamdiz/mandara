@@ -285,7 +285,8 @@ fn actions(c: &Ctx, s: &Shown, mode: &Mode) -> AnyElement {
     let g = gold(palette);
     let ink = palette.on_surface_variant;
     let cite = citation(s.collection, s.reference);
-    let chip_text: SharedString = if super::arabic_ui() { cite.clone().into() } else { format!("{} · {}", short_ref(s.collection, s.reference), mandara_services::hadith::collections::info(s.collection).arabic).into() };
+    // "Read" takes the room of the collection's Arabic name.
+    let chip_text: SharedString = if super::arabic_ui() || matches!(mode, Mode::Hero) { short_ref(s.collection, s.reference).into() } else { format!("{} · {}", short_ref(s.collection, s.reference), mandara_services::hadith::collections::info(s.collection).arabic).into() };
     let plain = super::copy_text(s.collection, s.reference, s.url, s.words, None);
     let full = super::copy_text(s.collection, s.reference, s.url, s.words, s.meaning_full);
     let has_meaning = s.meaning_full.is_some_and(|m| !m.trim().is_empty());
@@ -357,4 +358,4 @@ pub(super) const SHARE_CENTRED_MAX: usize = CENTRED_MEANING_MAX;
 pub(super) fn share_ground(palette: &MandaraPalette) -> (Color, Color) { ground(palette) }
 
 /// The manuscript glow keeps the same origin in both renderers.
-pub(super) const SHARE_DAWN_TOP: f32 = DAWN_TOP;
+pub(super) const SHARE_DAWN_TOP: f32 = DAWN_TOP + DAWN_H / 2.0;

@@ -8,9 +8,53 @@ use super::super::document::{Document, Layout, Ornament};
 use super::{Decoration, Ground, Raster};
 use crate::lock::paint as lp;
 use crate::plugins::jannah::art;
+use crate::plugins::jannah::panel::{DAWN_GLOW, DAWN_H, DAWN_TOP_SHARE, DAWN_W};
 
 /// Include every antialiased edge outside the vector's stroke bounds.
 const EDGE_ROOM: f32 = 2.0;
+
+/// The dawn light reaches this many blur radii; past it nothing shows.
+const DAWN_REACH: f32 = 2.0;
+/// Steps that draw its bell curve.
+const DAWN_STEPS: usize = 8;
+
+/// How strong the panel's dawn light is `reach` (`0..=1`) of the way out: a
+/// small box blurred far beyond its size, so even its middle is faint.
+fn dawn_alpha(reach: f32) -> f32 {
+    let (alpha, blur, spread) = DAWN_GLOW;
+    // The share of a blurred side left in its middle (the error function,
+    // whose first two terms are exact enough for sides below the blur).
+    let left = |side: f32| {
+        let x = (side + spread * 2.0) / (2.0 * std::f32::consts::SQRT_2 * blur);
+        std::f32::consts::FRAC_2_SQRT_PI * (x - x.powi(3) / 3.0)
+    };
+    let bell = |reach: f32| (-(reach * DAWN_REACH).powi(2) / 2.0).exp();
+    alpha * left(DAWN_W) * left(DAWN_H) * (bell(reach) - bell(1.0)) / (1.0 - bell(1.0))
+}
+
+/// The dawn light behind the ornament, as the panels draw it.
+fn dawn(image: &mut tiny_skia::PixmapMut<'_>, x: f32, y: f32, radius: f32, color: Color) {
+    let stops = (0..=DAWN_STEPS)
+        .map(|step| {
+            let reach = step as f32 / DAWN_STEPS as f32;
+            tiny_skia::GradientStop::new(reach, lp::skia(color, dawn_alpha(reach)))
+        })
+        .collect();
+    let centre = tiny_skia::Point::from_xy(x, y);
+    let shader = tiny_skia::RadialGradient::new(
+        centre,
+        centre,
+        radius,
+        stops,
+        tiny_skia::SpreadMode::Pad,
+        Transform::identity(),
+    );
+    let area = tiny_skia::Rect::from_xywh(x - radius, y - radius, radius * 2.0, radius * 2.0);
+    if let (Some(shader), Some(area)) = (shader, area) {
+        let paint = tiny_skia::Paint { shader, ..tiny_skia::Paint::default() };
+        image.fill_rect(area, &paint, Transform::identity(), None);
+    }
+}
 
 /// Parses a bundled ornament SVG with its black ink replaced by `color`.
 fn tinted(source: Option<String>, color: Color) -> Result<resvg::usvg::Tree, String> {
@@ -54,7 +98,7 @@ impl Decoration {
                     Transform::from_row(k, 0.0, 0.0, k, inset, inset),
                     Some(
                         inset
-                            + art::CROWN_VIEW.1 * k * crate::plugins::jannah::panel::DAWN_TOP_SHARE,
+                            + art::CROWN_VIEW.1 * k * DAWN_TOP_SHARE,
                     ),
                 )
             }
@@ -81,13 +125,13 @@ impl Decoration {
                 .transform(transform)
                 .map(|bounds| bounds.bottom() + EDGE_ROOM)
         };
-        let dawn = crate::plugins::jannah::panel::DAWN_GLOW;
+        let reach = DAWN_GLOW.1 * DAWN_REACH * scale;
         let bottom = lattice
             .as_ref()
             .and_then(|tree| bounds(tree, lattice_transform))
             .into_iter()
             .chain(head.as_ref().and_then(|tree| bounds(tree, transform)))
-            .chain(glow_y.map(|y| y + dawn.1 * scale + EDGE_ROOM))
+            .chain(glow_y.map(|y| y + reach + EDGE_ROOM))
             .fold(0.0, f32::max)
             .ceil()
             .min(layout.height as f32) as u32;
@@ -98,13 +142,7 @@ impl Decoration {
                 resvg::render(&tree, lattice_transform, &mut image.as_mut());
             }
             if let Some(y) = glow_y {
-                lp::glow(
-                    &mut image.as_mut(),
-                    width / 2.0,
-                    y,
-                    dawn.1 * scale,
-                    lp::skia(doc.accent, dawn.0),
-                );
+                dawn(&mut image.as_mut(), width / 2.0, y, reach, doc.accent);
             }
             if let Some(tree) = head {
                 resvg::render(&tree, transform, &mut image.as_mut());
@@ -171,4 +209,21 @@ fn rim(doc: &Document, layout: &Layout) -> Result<[Option<Raster>; 4], String> {
         });
     }
     Ok(rasters)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dawn_light_is_as_faint_as_in_the_panel() {
+        // A 92 x 26 box blurred by 64 keeps 0.528 x 0.161 of its middle.
+        assert!((dawn_alpha(0.0) - 0.34 * 0.528 * 0.161).abs() < 0.001);
+        assert_eq!(dawn_alpha(1.0), 0.0);
+        let mut image = tiny_skia::Pixmap::new(256, 256).unwrap();
+        dawn(&mut image.as_mut(), 128.0, 128.0, 128.0, Color::hex("#806000"));
+        let alpha = |x: u32, y: u32| image.pixel(x, y).unwrap().alpha();
+        assert!((6..=9).contains(&alpha(128, 128)), "{}", alpha(128, 128));
+        assert_eq!((alpha(0, 0), alpha(128, 2)), (0, 0));
+    }
 }
