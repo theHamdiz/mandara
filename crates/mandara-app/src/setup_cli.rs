@@ -198,9 +198,11 @@ pub fn setup(o: Options) -> Result<()> {
             if let Some(note) = target.settings_elsewhere() {
                 println!("{}", mandara_i18n::t(note));
             }
+            // Studio and the docs send people here for these lines, so they
+            // show whether or not autostart is on.
             if target == Target::Jay && !o.check {
-                print!("{}", jay_hint(cfg.compositor.autostart, &target.user_config())?);
-            } else if target == Target::Pinnacle && cfg.compositor.autostart && !o.check {
+                print!("{}", jay_hint(&target.user_config())?);
+            } else if target == Target::Pinnacle && !o.check {
                 print!("{}", pinnacle_hint());
             } else if cfg.compositor.autostart && !o.check {
                 let command = mandara_config::compositor::shell_quote(
@@ -570,6 +572,11 @@ pub fn setup(o: Options) -> Result<()> {
     Ok(())
 }
 
+/// Whether a finding only says something, about no file in particular.
+fn is_note(d: &doctor::Diagnostic) -> bool {
+    d.severity == doctor::Severity::Info && d.file.is_none()
+}
+
 /// The Config doctor's findings for a terminal: grouped by file, each with
 /// its line, explanation and the commands that fix it.
 fn print_report(report: &Report) {
@@ -613,6 +620,14 @@ fn print_report(report: &Report) {
         println!("  config doctor: all good — {name}{version} accepts the config");
         return;
     }
+    // A compositor without a checker of its own only explains itself: a
+    // sentence, not a problem with a file.
+    for note in report.diagnostics.iter().filter(|d| is_note(d)) {
+        println!("  config doctor: {}", note.message);
+    }
+    if report.diagnostics.iter().all(is_note) {
+        return;
+    }
     let unverified = if report.verified_parser {
         ""
     } else {
@@ -624,6 +639,10 @@ fn print_report(report: &Report) {
         report.warnings()
     );
     for (file, list) in report.by_file() {
+        let list: Vec<_> = list.into_iter().filter(|d| !is_note(d)).collect();
+        if list.is_empty() {
+            continue;
+        }
         match &file {
             Some(f) if mandara_config::compositor::is_generated(f) => {
                 println!("    {} (Mandara's drop-in)", f.display())
@@ -652,10 +671,10 @@ fn print_report(report: &Report) {
     }
 }
 
-/// What a person changes in Jay's config: the entry that starts Mandara
-/// (with autostart on), Jay's own bar, notifications and tray, and the rule
+/// What a person changes in Jay's config: the entry that starts Mandara,
+/// Jay's own bar, notifications and tray, and the rule
 /// that lets Mandara see workspaces and windows. Each only while it applies.
-fn jay_hint(autostart: bool, config: &Path) -> Result<String> {
+fn jay_hint(config: &Path) -> Result<String> {
     use mandara_config::jay;
     let text = match std::fs::read_to_string(config) {
         Ok(text) => text,
@@ -678,7 +697,7 @@ fn jay_hint(autostart: bool, config: &Path) -> Result<String> {
         }
         hint += "\n";
     };
-    if autostart && !jay::starts_mandara(&text) {
+    if !jay::starts_mandara(&text) {
         let program = mandara_config::paths::self_exe().display().to_string();
         match jay::start_list(&text, &program) {
             Some(list) => add(
@@ -741,21 +760,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_remark_about_no_file_is_not_listed_as_a_problem() {
+        use doctor::{Diagnostic, Severity};
+        assert!(is_note(&Diagnostic::new(Severity::Info, "Pinnacle's settings are your own program")));
+        assert!(!is_note(&Diagnostic::new(Severity::Error, "the config was refused")));
+        assert!(!is_note(&Diagnostic::new(Severity::Info, "both use this chord").at(Path::new("/config.toml"), 3, None)));
+    }
+
+    #[test]
     fn jay_setup_shows_only_the_lines_that_are_missing() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("config.toml");
-        assert!(jay_hint(true, &config).unwrap().contains("jay config init"), "a new file would drop Jay's defaults");
+        assert!(jay_hint(&config).unwrap().contains("jay config init"), "a new file would drop Jay's defaults");
         std::fs::write(&config, "[shortcuts]\nalt-q = \"quit\"\n").unwrap();
-        let both = jay_hint(true, &config).unwrap();
+        let both = jay_hint(&config).unwrap();
         assert!(both.contains("type = \"exec\"") && both.contains("match.comm = \"mandara\""), "{both}");
-        assert!(!jay_hint(false, &config).unwrap().contains("type = \"exec\""), "autostart off");
         assert!(both.contains("on-graphics-initialized = [ {") && both.contains("show-bar = false"), "{both}");
         std::fs::write(&config, "on-graphics-initialized = [ { type = \"exec\", exec = \"mako\" } ]\n").unwrap();
-        let stock = jay_hint(true, &config).unwrap();
+        let stock = jay_hint(&config).unwrap();
         assert!(stock.contains("    { type = \"exec\"") && stock.contains("    mako\n"), "{stock}");
         let done = format!("show-bar = false\non-graphics-initialized = [{}]\n{}", mandara_config::jay::start_entry("mandara"), mandara_config::jay::client_rule());
         std::fs::write(&config, done).unwrap();
-        assert_eq!(jay_hint(true, &config).unwrap(), "");
+        assert_eq!(jay_hint(&config).unwrap(), "");
     }
 
     #[test]
