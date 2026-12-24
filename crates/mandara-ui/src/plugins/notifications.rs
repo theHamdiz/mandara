@@ -391,7 +391,7 @@ pub fn notification_icon(n: &Notification, size_px: f32, palette: &MandaraPalett
                 .flex_none()
                 .rounded(px(crate::style::radius(size_px * ICON_RADIUS_FRAC)))
                 .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, accent.with_alpha(ICON_FILL.0), panel_fx::partner(accent).with_alpha(ICON_FILL.1)))
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .child(icon(crate::icons::ICON_NAMES.iter().find(|n| **n == path).copied().unwrap_or("bell"), size_px * ICON_GLYPH_FRAC, accent))
@@ -435,11 +435,6 @@ impl CardStyle {
             click_action: cfg.click_action,
         }
     }
-}
-
-/// A gradient's angle along the reading direction.
-fn angle_onward() -> f32 {
-    if crate::bidi::rtl() { -ANGLE_RIGHT_DEG } else { ANGLE_RIGHT_DEG }
 }
 
 /// The body with its markup spans as GPUI highlights; links are tinted and
@@ -504,7 +499,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
             el.rounded_full().bg(accent.with_alpha(ACTION_FILL_ALPHA).hsla()).hover(move |s| s.bg(accent.with_alpha(ACTION_HOVER_ALPHA).hsla()))
         });
         actions = actions.child(
-            el.flex()
+            el.row()
                 .items_center()
                 .cursor_pointer()
                 .text_color(accent.hsla())
@@ -528,7 +523,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
             el.rounded_full().border_1().border_color(accent.with_alpha(ACTION_HOVER_ALPHA).hsla()).hover(move |s| s.bg(accent.with_alpha(ACTION_FILL_ALPHA).hsla()))
         });
         actions = actions.child(
-            el.flex()
+            el.row()
                 .items_center()
                 .gap(z(TITLE_GAP_PX / 2.0))
                 .cursor_pointer()
@@ -554,6 +549,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
     let show_body = !n.body.is_empty() && !style.hide_body;
     base.id(("notification", id))
         .relative()
+        .text_start()
         .p(z(CARD_PAD_PX))
         .row()
         .gap(z(CARD_GAP_PX))
@@ -570,7 +566,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                 .flex_col()
                 .gap(z(TEXT_GAP_PX))
                 .when(style.show_app_name && !n.app_name.is_empty(), |el| {
-                    el.child(div().pad_end(z(DISMISS_CLEARANCE_PX)).text_start().truncate().text_size(z(APP_NAME_TEXT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(n.app_name.clone()))
+                    el.child(div().pad_end(z(DISMISS_CLEARANCE_PX)).truncate().text_size(z(APP_NAME_TEXT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(n.app_name.clone()))
                 })
                 .child(
                     div()
@@ -579,14 +575,14 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                         .gap(z(TITLE_GAP_PX))
                         .pad_end(z(DISMISS_CLEARANCE_PX))
                         .when(!n.read, |el| el.child(div().size(z(UNREAD_DOT_PX)).flex_none().rounded_full().bg(accent.hsla())))
-                        .child(div().flex_1().min_w(px(0.0)).text_start().truncate().font_weight(FontWeight::SEMIBOLD).text_size(z(text::BODY)).text_color(palette.on_surface.hsla()).child(n.summary.clone()))
+                        .child(div().flex_1().min_w(px(0.0)).truncate().font_weight(FontWeight::SEMIBOLD).text_size(z(text::BODY)).text_color(palette.on_surface.hsla()).child(crate::bidi::paragraph(n.summary.clone())))
                         .when(n.repeats > 0, |el| {
-                            el.child(div().flex_none().px(z(COUNT_PAD_X_PX)).rounded_full().bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla()).text_size(z(COUNT_TEXT_PX)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(format!("×{}", n.repeats + 1)))
+                            el.child(div().flex_none().px(z(COUNT_PAD_X_PX)).rounded_full().bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla()).text_size(z(COUNT_TEXT_PX)).font_features(tabular_nums()).child(format!("×{}", n.repeats + 1)))
                         })
-                        .child(div().flex_none().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
+                        .child(div().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
                 )
                 .when(show_body, |el| {
-                    el.child(div().text_start().text_size(z(text::BODY_S)).line_height(z(BODY_LINE_PX)).text_color(palette.on_surface_variant.hsla()).line_clamp(style.body_lines).child(body_text(n, accent, style.markup)))
+                    el.child(div().text_size(z(text::BODY_S)).line_height(z(BODY_LINE_PX)).text_color(palette.on_surface_variant.hsla()).line_clamp(style.body_lines).child(body_text(n, accent, style.markup)))
                 })
                 .when_some(n.progress, |el, pct| {
                     let v = f32::from(pct) / PERCENT;
@@ -600,10 +596,10 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                             .mt(z(TEXT_GAP_PX))
                             .w_full()
                             .h(z(PROGRESS_H_PX))
-                            .row()
                             .rounded_full()
                             .bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla())
-                            .child(div().h_full().w(gpui::relative(v)).rounded_full().bg(oklab_gradient(angle_onward(), accent, panel_fx::partner(accent)))),
+                            .row()
+                            .child(div().h_full().w(gpui::relative(v)).rounded_full().bg(oklab_gradient(ANGLE_RIGHT_DEG, accent, panel_fx::partner(accent)))),
                     )
                 })
                 .when(has_actions, |el| el.child(div().pt(z(ACTIONS_TOP_PX)).child(actions))),
@@ -666,7 +662,7 @@ fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraP
                 .px(px(CLEAR_PAD_X_PX))
                 .h(px(LINK_H_PX))
                 .rounded_full()
-                .flex()
+                .row()
                 .items_center()
                 .text_size(px(text::LABEL))
                 .font_weight(FontWeight::MEDIUM)
@@ -780,7 +776,7 @@ fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     div()
         .h(px(MORE_H))
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .child(
@@ -789,7 +785,7 @@ fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette) -> AnyElement {
                 .px(px(CLEAR_PAD_X_PX))
                 .h(px(LINK_H_PX))
                 .rounded_full()
-                .flex()
+                .row()
                 .items_center()
                 .cursor_pointer()
                 .text_size(px(text::LABEL))
@@ -880,7 +876,7 @@ fn reply_composer(state: &NotificationsState, palette: &MandaraPalette, window: 
             .flex()
             .flex_col()
             .gap(px(TEXT_GAP_PX * 2.0))
-            .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).text_start().truncate().child(tf("Reply to {app}: {summary}", &[("app", &n.app_name), ("summary", &n.summary)])))
+            .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(tf("Reply to {app}: {summary}", &[("app", &n.app_name), ("summary", &n.summary)])))
             .child(
                 div()
                     .row()
