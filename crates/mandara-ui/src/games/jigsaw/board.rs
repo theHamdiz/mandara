@@ -58,6 +58,7 @@ struct Before {
     pieces: Vec<Piece>,
     tray: Vec<u16>,
     loose: Vec<u16>,
+    moves: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +76,9 @@ pub struct Game {
     pub tray: Vec<u16>,
     pub loose: Vec<u16>,
     pub moves: u32,
+    /// It counts among the puzzles played, once, however often the first
+    /// move is taken back.
+    pub counted: bool,
     undo: Vec<Before>,
 }
 
@@ -132,7 +136,7 @@ impl Game {
         let mut tray: Vec<u16> = (0..n).collect();
         rng.shuffle(&mut tray);
         let pieces = (0..n).map(|i| Piece { at: (0, 0), group: i, turn: if turned { rng.below(4) as u8 } else { 0 }, place: Place::Tray }).collect();
-        Self { cols, rows, count, seed, turned, pieces, tray, loose: Vec::new(), moves: 0, undo: Vec::new() }
+        Self { cols, rows, count, seed, turned, pieces, tray, loose: Vec::new(), moves: 0, counted: false, undo: Vec::new() }
     }
 
     pub fn len(&self) -> usize {
@@ -180,10 +184,15 @@ impl Game {
         !self.undo.is_empty() && !self.won()
     }
 
+    /// Where a piece is (`None`: this puzzle has no such piece).
+    pub fn place(&self, piece: usize) -> Option<Place> {
+        self.pieces.get(piece).map(|p| p.place)
+    }
+
     /// The pieces joined with `piece`, itself included.
     pub fn members(&self, piece: usize) -> impl Iterator<Item = usize> + '_ {
-        let group = self.pieces[piece].group;
-        self.pieces.iter().enumerate().filter(move |(_, p)| p.group == group).map(|(i, _)| i)
+        let group = self.pieces.get(piece).map(|p| p.group);
+        self.pieces.iter().enumerate().filter(move |(_, p)| Some(p.group) == group).map(|(i, _)| i)
     }
 
     fn neighbours(&self, piece: usize) -> impl Iterator<Item = usize> + use<> {
@@ -207,7 +216,7 @@ impl Game {
         if self.undo.len() >= MAX_UNDO {
             self.undo.remove(0);
         }
-        self.undo.push(Before { pieces: self.pieces.clone(), tray: self.tray.clone(), loose: self.loose.clone() });
+        self.undo.push(Before { pieces: self.pieces.clone(), tray: self.tray.clone(), loose: self.loose.clone(), moves: self.moves });
         self.moves = self.moves.saturating_add(1);
     }
 
@@ -311,9 +320,12 @@ impl Game {
         if was == Some(slot) {
             return false;
         }
+        let moves = self.moves;
         self.remember();
-        // Rearranging the tray isn't a move.
-        self.moves -= u32::from(was.is_some());
+        if was.is_some() {
+            // Rearranging the tray isn't a move.
+            self.moves = moves;
+        }
         self.tray.retain(|p| usize::from(*p) != piece);
         self.loose.retain(|p| usize::from(*p) != piece);
         self.pieces[piece].place = Place::Tray;
@@ -328,8 +340,7 @@ impl Game {
             return false;
         }
         let Some(b) = self.undo.pop() else { return false };
-        (self.pieces, self.tray, self.loose) = (b.pieces, b.tray, b.loose);
-        self.moves = self.moves.saturating_sub(1);
+        (self.pieces, self.tray, self.loose, self.moves) = (b.pieces, b.tray, b.loose, b.moves);
         true
     }
 
@@ -381,12 +392,13 @@ pub struct Stats {
 }
 
 impl Stats {
-    /// Notes a finished puzzle; whether it is the fastest so far.
+    /// Notes a finished puzzle; whether it is the fastest so far. A clock
+    /// that never ran (nobody was looking: a command played) is no time.
     pub fn record_win(&mut self, ms: u64) -> bool {
         self.won = self.won.saturating_add(1);
-        let best = self.best_ms == 0 || ms < self.best_ms;
+        let best = ms > 0 && (self.best_ms == 0 || ms < self.best_ms);
         if best {
-            self.best_ms = ms.max(1);
+            self.best_ms = ms;
         }
         best
     }
@@ -536,6 +548,37 @@ mod tests {
         assert_eq!(g.moves, 4);
         while g.take_back() {}
         assert_eq!((g.pieces, g.tray, g.loose, g.moves), (start.pieces, start.tray, start.loose, 0));
+    }
+
+    #[test]
+    fn taking_back_a_new_order_in_the_tray_leaves_the_moves_alone() {
+        let mut g = game();
+        g.put(3, off(&g, 3, 1500, 900));
+        let last = usize::from(*g.tray.last().unwrap());
+        assert!(g.to_tray(last, 0));
+        assert_eq!(g.moves, 1);
+        assert!(g.take_back());
+        assert_eq!((g.moves, g.tray.last()), (1, Some(&(last as u16))));
+        assert!(g.take_back());
+        assert_eq!(g.moves, 0);
+    }
+
+    /// A view may still hold a piece of the puzzle before.
+    #[test]
+    fn a_piece_of_a_larger_puzzle_is_no_piece_of_this_one() {
+        let mut g = game();
+        assert_eq!((g.place(299), g.members(299).count()), (None, 0));
+        assert!(g.put(299, (0, 0)).is_none() && g.turn(299).is_none() && !g.to_tray(299, 0));
+        assert_eq!((g.moves, g.can_undo()), (0, false));
+    }
+
+    #[test]
+    fn a_clock_that_never_ran_sets_no_record() {
+        let mut s = Stats::default();
+        assert!(!s.record_win(0));
+        assert_eq!((s.won, s.best_ms), (1, 0));
+        assert!(s.record_win(5_000) && !s.record_win(0) && !s.record_win(5_000));
+        assert_eq!((s.won, s.best_ms), (4, 5_000));
     }
 
     #[test]

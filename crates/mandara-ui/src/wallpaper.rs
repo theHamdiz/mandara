@@ -746,19 +746,21 @@ fn decode_bounded(path: &Path, pixels: u64, metadata: u64) -> Result<image::Dyna
     image::DynamicImage::from_decoder(decoder).map_err(failed)
 }
 
-/// Decodes a picture someone chose within the same budget, the way up its
-/// camera says it goes: a photo's EXIF orientation is applied, an animated
-/// file gives its first picture and a video its first frame.
-pub(crate) fn open_upright(path: &Path) -> Result<image::DynamicImage, String> {
+/// Decodes a picture someone chose within the same budget, with the way its
+/// camera says it is to be turned (turn it once it is small: turning takes
+/// a second picture). An animated file gives its first picture and a video
+/// its first frame; a pipe or a device, which may never end, is refused.
+pub(crate) fn open_turned(path: &Path) -> Result<(image::DynamicImage, image::metadata::Orientation), String> {
     use image::ImageDecoder as _;
+    if !std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.is_file() {
+        return Err(format!("{}: not a regular file", path.display()));
+    }
     if mandara_media::is_video(path) {
-        return mandara_media::first_frame(path).map(image::DynamicImage::ImageRgba8);
+        return Ok((image::DynamicImage::ImageRgba8(mandara_media::first_frame(path)?), image::metadata::Orientation::NoTransforms));
     }
     // Some decoders can't say (or hold broken EXIF): the picture as it is.
     let orientation = bounded_reader(path, FIT_MAX_METADATA_BYTES)?.into_decoder().ok().and_then(|mut d| d.orientation().ok()).unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut picture = decode_bounded(path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES)?;
-    picture.apply_orientation(orientation);
-    Ok(picture)
+    Ok((decode_bounded(path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES)?, orientation))
 }
 
 /// Byte budget of the `plugin-images` cache: plugins can draw one picture

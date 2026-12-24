@@ -45,10 +45,11 @@ const CARD_TRAY_H: f32 = 88.0;
 /// Room for the tray's page buttons on both sides.
 const TRAY_SIDE: f32 = 30.0;
 const PAGE_BUTTON: f32 = 24.0;
-/// A tray slot's pitch in cells: room for a knob on each side.
-const SLOT: f32 = 1.0 + 1.9 * REACH;
 /// Pieces lie a little askew in the tray, in radians either way.
 const ASKEW: f32 = 0.12;
+/// A tray slot in cells: a piece with a knob on each side, lying askew, and
+/// a gap, so neighbours never touch.
+const SLOT: f32 = 1.0 + 2.0 * REACH + 0.08;
 /// The finished picture under the pieces.
 const GHOST_ALPHA: f32 = 0.22;
 const FRAME_ALPHA: f32 = 0.06;
@@ -132,10 +133,11 @@ struct Stage {
     frame: Point<Pixels>,
     table: Bounds<Pixels>,
     tray: Bounds<Pixels>,
-    /// A tray piece's size against the table's, the slots' pitch and how
-    /// many rows of them there are.
+    /// A tray piece's size against the table's, and the slots' pitch along
+    /// the tray and across it. The tray is a whole number of them each way.
     shrink: f32,
-    pitch: f32,
+    pitch: (f32, f32),
+    slots: usize,
     lines: usize,
     /// The tray runs from the right (the board never mirrors).
     rtl: bool,
@@ -154,10 +156,11 @@ impl Stage {
         );
         let side = TRAY_SIDE * layout.u;
         let tray = Bounds { origin: bounds.origin + point(px(side), px(layout.table_h + GAP * layout.u)), size: size(px(layout.inner - 2.0 * side), px(layout.tray_h)) };
-        let shrink = (layout.tray_h / (cell * (1.0 + 2.0 * REACH))).min(1.0);
-        let lines = ((layout.tray_h / (cell * shrink * SLOT)) as usize).max(1);
-        let pitch = if lines == 1 { cell * shrink * SLOT } else { layout.tray_h / lines as f32 };
-        Self { cell, frame, table, tray, shrink, pitch, lines, rtl }
+        let shrink = (layout.tray_h / (cell * SLOT)).min(1.0);
+        let fit = |length: f32| ((length / (cell * shrink * SLOT)) as usize).max(1);
+        let (width, height) = (f32::from(tray.size.width), layout.tray_h);
+        let (slots, lines) = (fit(width), fit(height));
+        Self { cell, frame, table, tray, shrink, pitch: (width / slots as f32, height / lines as f32), slots, lines, rtl }
     }
 
     fn at(&self, (x, y): (i32, i32)) -> Point<Pixels> {
@@ -183,19 +186,24 @@ impl Stage {
     /// The middle of a tray slot, with the tray scrolled by `scroll`.
     fn slot(&self, i: usize, scroll: f32) -> Point<Pixels> {
         let (col, line) = (i / self.lines, i % self.lines);
-        let top = (f32::from(self.tray.size.height) - self.pitch * self.lines as f32) / 2.0;
-        self.tray.origin + point(px(self.along((col as f32 + 0.5) * self.pitch - scroll)), px(top + (line as f32 + 0.5) * self.pitch))
+        self.tray.origin + point(px(self.along((col as f32 + 0.5) * self.pitch.0 - scroll)), px((line as f32 + 0.5) * self.pitch.1))
     }
 
     fn slot_at(&self, at: Point<Pixels>, scroll: f32) -> usize {
-        let col = ((self.along(f32::from(at.x - self.tray.origin.x)) + scroll) / self.pitch).max(0.0) as usize;
-        let line = (f32::from(at.y - self.tray.origin.y) / self.pitch).max(0.0) as usize;
+        let col = ((self.along(f32::from(at.x - self.tray.origin.x)) + scroll) / self.pitch.0).max(0.0) as usize;
+        let line = (f32::from(at.y - self.tray.origin.y) / self.pitch.1).max(0.0) as usize;
         col * self.lines + line.min(self.lines - 1)
     }
 
     /// How far a tray of `n` pieces scrolls.
     fn scroll_max(&self, n: usize) -> f32 {
-        (n.div_ceil(self.lines) as f32 * self.pitch - f32::from(self.tray.size.width)).max(0.0)
+        n.div_ceil(self.lines).saturating_sub(self.slots) as f32 * self.pitch.0
+    }
+
+    /// Columns of slots before the first one on show: the tray shows whole
+    /// ones only, however far it was scrolled.
+    fn passed(&self, scroll: f32) -> usize {
+        (scroll / self.pitch.0).round().max(0.0) as usize
     }
 }
 
@@ -282,7 +290,7 @@ impl JigsawView {
     fn piece_at(&self, at: Point<Pixels>, m: &Jigsaw) -> Option<(usize, bool)> {
         let (g, stage) = (m.game.as_ref()?, self.stage.get()?);
         if stage.tray.contains(&at) {
-            return self.shown.get(stage.slot_at(at, self.scroll)).map(|p| (usize::from(*p), true));
+            return self.shown.get(stage.slot_at(at, self.resting(&stage))).map(|p| (usize::from(*p), true));
         }
         let sheet = m.sheet.as_ref()?;
         let from = |p: usize| {
@@ -304,13 +312,38 @@ impl JigsawView {
         stage.table.contains(&at).then(|| hit.or_else(near)).flatten().map(|p| (p, false))
     }
 
+    /// The tray's scroll at whole slots.
+    fn resting(&self, stage: &Stage) -> f32 {
+        stage.passed(self.scroll) as f32 * stage.pitch.0
+    }
+
+    /// Lets go of everything that belongs to another puzzle than the one on
+    /// the table: a new one may have come since the last frame.
+    fn catch_up(&mut self, epoch: u64) {
+        if std::mem::replace(&mut self.epoch, epoch) != epoch {
+            (self.hand, self.selected, self.scroll) = (None, None, 0.0);
+            self.shown.clear();
+            self.finish_glide();
+        }
+    }
+
+    /// Whether a card lies over the table: the choices for a new game, a
+    /// message, or a puzzle on its way. Nothing under it can be played.
+    fn covered(&self, m: &Jigsaw) -> bool {
+        self.choosing.is_some() || m.missing || m.error.is_some() || m.making()
+    }
+
     fn press(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        self.finish_glide();
         let model = self.frame.model.clone();
         let m = model.read(cx);
+        self.catch_up(m.epoch);
+        self.finish_glide();
+        if self.covered(m) {
+            return;
+        }
         let (Some((piece, from_tray)), Some(stage), Some(g)) = (self.piece_at(at, m), self.stage.get(), &m.game) else { return };
         let middle = match self.shown.iter().position(|p| usize::from(*p) == piece).filter(|_| from_tray) {
-            Some(slot) => stage.slot(slot, self.scroll),
+            Some(slot) => stage.slot(slot, self.resting(&stage)),
             None => stage.at(g.centre(piece)),
         };
         let grab = (at - middle) * if from_tray { 1.0 / stage.shrink } else { 1.0 };
@@ -319,6 +352,7 @@ impl JigsawView {
     }
 
     fn dragged(&mut self, at: Point<Pixels>, touch: bool, cx: &mut Context<Self>) {
+        self.catch_up(self.frame.model.read(cx).epoch);
         match &mut self.hand {
             Some(Hand::Piece(d)) => {
                 d.at = at;
@@ -349,6 +383,7 @@ impl JigsawView {
     }
 
     fn lifted(&mut self, cx: &mut Context<Self>) {
+        self.catch_up(self.frame.model.read(cx).epoch);
         let (Some(Hand::Piece(d)), Some(stage)) = (self.hand.take(), self.stage.get()) else {
             cx.notify();
             return;
@@ -362,7 +397,7 @@ impl JigsawView {
         }
         let joined = self.frame.model.read(cx).game.as_ref().is_some_and(|g| g.members(d.piece).nth(1).is_some());
         if stage.tray.contains(&d.at) && !joined {
-            let slot = if self.edges { usize::MAX } else { stage.slot_at(d.at, self.scroll) };
+            let slot = if self.edges { usize::MAX } else { stage.slot_at(d.at, self.resting(&stage)) };
             self.frame.model.update(cx, |m, cx| m.to_tray(d.piece, slot, cx));
             return;
         }
@@ -421,8 +456,9 @@ impl JigsawView {
         self.selected = all().nth(next);
         // Keep a tray piece in sight.
         if let (Some(stage), true) = (self.stage.get(), next < self.shown.len()) {
-            let (x, w) = ((next / stage.lines) as f32 * stage.pitch, f32::from(stage.tray.size.width));
-            self.scroll = self.scroll.clamp((x + stage.pitch - w).max(0.0), x.max(0.0));
+            let col = next / stage.lines;
+            let passed = stage.passed(self.scroll).clamp((col + 1).saturating_sub(stage.slots), col);
+            self.scroll = passed as f32 * stage.pitch.0;
         }
         cx.notify();
     }
@@ -431,39 +467,54 @@ impl JigsawView {
     /// of the table first.
     fn nudge(&mut self, by: (i32, i32), cx: &mut Context<Self>) {
         let (Some(piece), Some(stage)) = (self.selected, self.stage.get()) else { return self.select(0, cx) };
-        let to = {
-            let m = self.frame.model.read(cx);
-            let Some(g) = m.game.as_ref().filter(|g| g.pieces[piece].place != Place::Placed) else { return };
-            if g.pieces[piece].place == Place::Tray {
-                // On the grid's half steps, so arrows reach any place.
-                let home = g.home(piece);
-                let middle = |cells: u8, h: i32| h.rem_euclid(STEP.0) + i32::from(cells) * CELL / 2 / STEP.0 * STEP.0;
-                (middle(g.cols, home.0), middle(g.rows, home.1))
-            } else {
-                let c = g.centre(piece);
-                (c.0 + by.0, c.1 + by.1)
-            }
-        };
+        let Some(to) = self.frame.model.read(cx).game.as_ref().and_then(|g| nudged(g, piece, by)) else { return };
         self.put(piece, stage.at(to), cx);
         self.glide = None;
         // A placed piece is done with: on to the next one.
-        if self.frame.model.read(cx).game.as_ref().is_some_and(|g| g.pieces[piece].place == Place::Placed) {
+        if self.frame.model.read(cx).game.as_ref().is_some_and(|g| g.place(piece) == Some(Place::Placed)) {
             self.selected = None;
         }
     }
 
+    /// Opens the choices for a new game, or puts them (or the message they
+    /// carry) away.
     fn choose(&mut self, cx: &mut Context<Self>) {
-        let s = self.frame.model.read(cx).settings;
-        self.choosing = if self.choosing.is_some() { None } else { Some((s.count, s.turned)) };
+        let m = self.frame.model.read(cx);
+        self.choosing = if self.choosing.is_some() || m.error.is_some() { None } else { Some((m.settings.count, m.settings.turned)) };
+        self.frame.model.update(cx, |m, cx| m.forget_error(cx));
         cx.notify();
+    }
+
+    /// The piece count and the turning picked, or what they start from.
+    fn choice(&self, m: &Jigsaw) -> (u8, bool) {
+        self.choosing.unwrap_or(if m.error.is_some() { m.asked } else { (m.settings.count, m.settings.turned) })
     }
 
     /// Starts a puzzle with the chosen count.
     fn start(&mut self, start: impl FnOnce(&mut Jigsaw, u8, bool, &mut Context<Jigsaw>), cx: &mut Context<Self>) {
-        let s = self.frame.model.read(cx).settings;
-        let (count, turned) = self.choosing.take().unwrap_or((s.count, s.turned));
+        let (count, turned) = self.choice(self.frame.model.read(cx));
+        self.choosing = None;
         self.frame.model.update(cx, |m, cx| start(m, count, turned, cx));
         cx.notify();
+    }
+}
+
+/// Where the keyboard moves `piece` by `by` units: one from the tray first
+/// to the middle of the table. `None`: it is placed, or no piece of this
+/// puzzle.
+fn nudged(g: &Game, piece: usize, by: (i32, i32)) -> Option<(i32, i32)> {
+    match g.place(piece)? {
+        Place::Placed => None,
+        Place::Table => {
+            let c = g.centre(piece);
+            Some((c.0 + by.0, c.1 + by.1))
+        }
+        Place::Tray => {
+            // On the grid's half steps, so arrows reach any place.
+            let home = g.home(piece);
+            let middle = |cells: u8, h: i32| h.rem_euclid(STEP.0) + i32::from(cells) * CELL / 2 / STEP.0 * STEP.0;
+            Some((middle(g.cols, home.0), middle(g.rows, home.1)))
+        }
     }
 }
 
@@ -524,18 +575,22 @@ impl GameView for JigsawView {
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let Some(action) = key_action(&k.key, k.modifiers.control || k.modifiers.platform, k.modifiers.shift) else { return };
+        let model = self.frame.model.clone();
+        let m = model.read(cx);
+        self.catch_up(m.epoch);
+        let (covered, message) = (self.covered(m), m.error.is_some());
+        let lies = |view: &Self, place: Place, cx: &gpui::App| view.selected.and_then(|p| view.frame.model.read(cx).game.as_ref()?.place(p)) == Some(place);
         match action {
             Key::New => self.choose(cx),
-            Key::Escape if self.choosing.is_some() => self.choose(cx),
+            Key::Escape if self.choosing.is_some() || message => self.choose(cx),
             Key::Escape if self.selected.take().is_some() => cx.notify(),
             Key::Escape if self.frame.release(window, cx) => {}
             Key::Escape => return,
-            _ if self.choosing.is_some() => {}
+            _ if covered => {}
             Key::Next(by) => self.select(by, cx),
             Key::Move(x, y) => {
                 // In the tray the arrows walk along it.
-                let in_tray = self.selected.is_some_and(|p| self.frame.model.read(cx).game.as_ref().is_some_and(|g| g.pieces.get(p).is_some_and(|p| p.place == Place::Tray)));
-                match in_tray {
+                match lies(self, Place::Tray, cx) {
                     true if x != 0 => {
                         let by = self.stage.get().map_or(1, |s| s.forward(x.signum() as f32) as isize * s.lines as isize);
                         self.select(by, cx);
@@ -545,8 +600,7 @@ impl GameView for JigsawView {
                 }
             }
             Key::Put => {
-                let on_table = self.selected.is_some_and(|p| self.frame.model.read(cx).game.as_ref().is_some_and(|g| g.pieces.get(p).is_some_and(|p| p.place == Place::Table)));
-                if on_table { self.select(1, cx) } else { self.nudge((0, 0), cx) }
+                if lies(self, Place::Table, cx) { self.select(1, cx) } else { self.nudge((0, 0), cx) }
             }
             Key::Turn => {
                 if let Some(p) = self.selected {
@@ -644,14 +698,13 @@ impl JigsawView {
         };
         window.with_content_mask(Some(ContentMask::rect(stage.tray)), |window| {
             let small = stage.cell * stage.shrink;
-            let first = (self.scroll / stage.pitch) as usize * stage.lines;
-            let across = (f32::from(stage.tray.size.width) / stage.pitch) as usize + 2;
-            for (i, p) in self.shown.iter().enumerate().skip(first.saturating_sub(stage.lines)).take((across + 1) * stage.lines) {
+            let scroll = self.resting(&stage);
+            for (i, p) in self.shown.iter().enumerate().skip(stage.passed(self.scroll) * stage.lines).take(stage.slots * stage.lines) {
                 let p = usize::from(*p);
                 if held_group == Some(g.pieces[p].group) {
                     continue;
                 }
-                let middle = stage.slot(i, self.scroll);
+                let middle = stage.slot(i, scroll);
                 sprite(sheet, p, middle, small, quarter(g.pieces[p].turn) + askew(p), window);
                 if self.selected == Some(p) {
                     outline(middle, small, window);
@@ -691,11 +744,7 @@ impl Render for JigsawView {
             model.update(cx, |m, cx| m.need(id, need, on, cx));
         }
         let m = model.read(cx);
-        if self.epoch != m.epoch {
-            self.epoch = m.epoch;
-            (self.hand, self.selected, self.scroll) = (None, None, 0.0);
-            self.glide = None;
-        }
+        self.catch_up(m.epoch);
         self.shown.clear();
         let stage = m.game.as_ref().map(|g| {
             self.shown.extend(g.tray.iter().filter(|p| !self.edges || g.is_edge(usize::from(**p))));
@@ -711,8 +760,8 @@ impl Render for JigsawView {
         let m = model.read(cx);
         let look = Look { p: &palette, accent: m.settings.accent.color(&palette), u: layout.u };
         let body = match &m.game {
-            None if m.making || !m.loaded() => look.message(t("Preparing…")),
-            None => look.message(m.error.clone().unwrap_or_else(|| t("Loading…").into()).to_string()),
+            None if m.making() || !m.loaded() => look.message(t("Preparing…")),
+            None => div().relative().flex_1().child(self.chooser(m, look, cx)).into_any_element(),
             Some(g) => div().flex().flex_col().gap(look.px(GAP)).child(self.header(m, g, look)).child(self.table(m, g, layout, look, cx)).child(self.tools(m, g, look, cx)).into_any_element(),
         };
         self.frame.wrap("picture-puzzle", body, card, look, style, cx).into_any_element()
@@ -731,15 +780,9 @@ impl JigsawView {
 
     fn table(&self, m: &Jigsaw, g: &Game, layout: Layout, look: Look, cx: &Context<Self>) -> AnyElement {
         let p = look.p;
-        let over = if self.choosing.is_some() || m.missing {
-            Some(self.chooser(m, look, cx))
-        } else if m.making {
-            Some(look.over(t("Preparing…")))
-        } else {
-            None
-        };
         // Nothing shows through the card over the table.
-        let covered = over.is_some();
+        let covered = self.covered(m);
+        let over = covered.then(|| if m.making() && self.choosing.is_none() { look.over(t("Preparing…")) } else { self.chooser(m, look, cx) });
         let plate = |top: f32, h: f32| div().absolute().left_0().top(px(top)).w(px(layout.inner)).h(px(h)).rounded(look.px(BOARD_RADIUS)).bg(p.surface_container_high.hsla());
         let tray_top = layout.table_h + GAP * layout.u;
         let view = cx.entity();
@@ -839,7 +882,7 @@ impl JigsawView {
         .absolute()
         .inset_0();
         let page = |id: usize, glyph: &'static str, way: f32| {
-            let more = self.stage.get().is_some_and(|s| if way < 0.0 { self.scroll > 0.5 } else { self.scroll + 0.5 < s.scroll_max(self.shown.len()) });
+            let more = self.stage.get().is_some_and(|s| if way < 0.0 { s.passed(self.scroll) > 0 } else { s.passed(self.scroll) < s.passed(s.scroll_max(self.shown.len())) });
             div()
                 .absolute()
                 .top(px(tray_top + (layout.tray_h - look.s(PAGE_BUTTON)) / 2.0))
@@ -897,7 +940,9 @@ impl JigsawView {
                     cx.stop_propagation();
                     this.frame.touched(cx);
                     let model = this.frame.model.clone();
-                    if let Some((piece, _)) = this.piece_at(e.position, model.read(cx)) {
+                    let m = model.read(cx);
+                    this.catch_up(m.epoch);
+                    if let Some((piece, _)) = this.piece_at(e.position, m).filter(|_| !this.covered(m)) {
                         model.update(cx, |m, cx| m.turn(piece, cx));
                     }
                 }),
@@ -908,7 +953,7 @@ impl JigsawView {
     /// The message in the empty tray once the picture is whole.
     fn finished(&self, m: &Jigsaw, layout: Layout, top: f32, look: Look, cx: &Context<Self>) -> gpui::Div {
         let best = m.records().best_ms;
-        let line = if m.new_best { t("Your best time yet").to_string() } else if best > 0 { tf("Best {time}", &[("time", &format_ms(best))]) } else { String::new() };
+        let line = if m.new_best { t("Your best time yet").to_string() } else if best > 0 { tf("Best: {time}", &[("time", &format_ms(best))]) } else { String::new() };
         div()
             .absolute()
             .left_0()
@@ -933,10 +978,10 @@ impl JigsawView {
     }
 
     fn tools(&self, m: &Jigsaw, g: &Game, look: Look, cx: &Context<Self>) -> AnyElement {
-        let playing = !g.won() && !m.making;
+        let playing = !g.won() && !self.covered(m);
         look.tools()
             .when(m.settings.undo, |el| {
-                el.child(look.tool(("jigsaw", ID_UNDO), "undo", t("Undo"), m.can_undo(), false).on_click(cx.listener(|this, _, _, cx| {
+                el.child(look.tool(("jigsaw", ID_UNDO), "undo", t("Undo"), playing && m.can_undo(), false).on_click(cx.listener(|this, _, _, cx| {
                     this.finish_glide();
                     this.frame.model.update(cx, |m, cx| m.undo(cx));
                 })))
@@ -963,14 +1008,14 @@ impl JigsawView {
                 }),
             ))
             // With Turn in the row, a card has no room for the longer words.
-            .child(look.tool(("jigsaw", ID_NEW), "refresh", if g.turned { t("New") } else { t("New game") }, true, self.choosing.is_some()).on_click(cx.listener(|this, _, _, cx| this.choose(cx))))
+            .child(look.tool(("jigsaw", ID_NEW), "refresh", if g.turned { t("New") } else { t("New game") }, true, self.choosing.is_some() || m.error.is_some()).on_click(cx.listener(|this, _, _, cx| this.choose(cx))))
             .into_any_element()
     }
 
     /// How many pieces, turned or not, and which picture: picking one
     /// starts the puzzle.
     fn chooser(&self, m: &Jigsaw, look: Look, cx: &Context<Self>) -> gpui::Div {
-        let (count, turned) = self.choosing.unwrap_or((m.settings.count, m.settings.turned));
+        let (count, turned) = self.choice(m);
         let counts = COUNTS.iter().enumerate().map(|(i, n)| {
             look.chip(("jigsaw-count", i), n.to_string(), i == usize::from(count)).on_click(cx.listener(move |this, _, _, cx| {
                 this.choosing = Some((i as u8, turned));
@@ -978,19 +1023,21 @@ impl JigsawView {
             }))
         });
         let pictures = [
-            (!m.missing).then(|| look.chip(("jigsaw", ID_SAME), t("Same picture"), false).on_click(cx.listener(|this, _, _, cx| this.start(Jigsaw::again, cx)))),
-            Some(look.chip(("jigsaw", ID_PICK), t("Choose a picture"), true).on_click(cx.listener(|this, _, _, cx| this.start(Jigsaw::pick, cx)))),
-            Some(look.chip(("jigsaw", ID_WALLPAPER), t("My wallpaper"), false).on_click(cx.listener(|this, _, _, cx| {
+            (m.game.is_some() && !m.missing).then(|| look.chip(("jigsaw", ID_SAME), t("Same picture"), false).on_click(cx.listener(|this, _, _, cx| this.start(Jigsaw::again, cx)))),
+            Some(look.lead(("jigsaw", ID_PICK), t("Choose a picture")).on_click(cx.listener(|this, _, _, cx| this.start(Jigsaw::pick, cx)))),
+            Some(look.chip(("jigsaw", ID_WALLPAPER), t("My wallpaper"), false).on_click(cx.listener(|this, _, window, cx| {
+                // The one on this screen.
+                let monitor = crate::outputs::output_of(window, cx).or_else(|| crate::outputs::focused_monitor(cx));
                 this.start(
                     |m, count, turned, cx| {
-                        m.use_wallpaper(count, turned, cx);
+                        m.use_wallpaper(count, turned, monitor.as_deref(), cx);
                     },
                     cx,
                 );
             }))),
             Some(look.chip(("jigsaw", ID_BUILTIN), t("Built-in picture"), false).on_click(cx.listener(|this, _, _, cx| this.start(|m, count, turned, cx| m.start(Source::Builtin, count, turned, cx), cx)))),
         ];
-        let title = if m.missing { t("The puzzle's picture is gone") } else { t("New game") };
+        let title = m.error.clone().unwrap_or_else(|| if m.missing { t("The puzzle's picture is gone") } else { t("New game") }.into());
         look.over(title)
             .child(look.line(t("Pieces")))
             .child(look.chips(counts))
@@ -1000,7 +1047,7 @@ impl JigsawView {
             })))
             .child(look.line(t("Picture")))
             .child(look.chips(pictures.into_iter().flatten()))
-            .when(!m.missing, |el| el.child(look.quiet(("jigsaw", ID_CANCEL), t("Keep playing")).on_click(cx.listener(|this, _, _, cx| this.choose(cx)))))
+            .when(m.game.is_some() && !m.missing, |el| el.child(look.quiet(("jigsaw", ID_CANCEL), t("Keep playing")).on_click(cx.listener(|this, _, _, cx| this.choose(cx)))))
     }
 }
 
@@ -1021,8 +1068,11 @@ mod tests {
                     let s = stage(&g, layout);
                     let end = s.at((i32::from(g.cols) * CELL, i32::from(g.rows) * CELL));
                     assert!(s.table.contains(&s.frame) && s.table.contains(&end), "{count} at {aspect}: {layout:?}");
-                    let small = s.cell * s.shrink * (1.0 + 2.0 * REACH);
-                    assert!(small <= f32::from(s.tray.size.height) + 0.5, "a tray piece is no taller than the tray");
+                    // A knob's tip, askew, reaches a little further.
+                    let small = s.cell * s.shrink * (1.0 + 2.0 * REACH + ASKEW * 0.4);
+                    assert!(small < s.pitch.0 && small < s.pitch.1, "{count} at {aspect}: neighbours in the tray never touch");
+                    let filled = (s.pitch.0 * s.slots as f32, s.pitch.1 * s.lines as f32);
+                    assert!((filled.0 - f32::from(s.tray.size.width)).abs() < 0.1 && (filled.1 - f32::from(s.tray.size.height)).abs() < 0.1, "{count} at {aspect}: whole slots only");
                     // A dropped piece's middle can be anywhere on the table.
                     let ((x0, x1), (y0, y1)) = g.table();
                     let grown = s.table.dilate(px(2.0 + s.cell));
@@ -1040,7 +1090,7 @@ mod tests {
         let ltr = stage(&g, Layout::panel());
         assert!(ltr.lines >= 2, "small pieces lie in rows");
         for s in [ltr, Stage { rtl: true, ..ltr }] {
-            for scroll in [0.0, 37.0] {
+            for scroll in [0.0, s.pitch.0 * 2.0] {
                 for i in s.lines * 2..s.lines * 6 {
                     assert_eq!(s.slot_at(s.slot(i, scroll), scroll), i);
                 }
@@ -1052,7 +1102,25 @@ mod tests {
         assert_eq!((ltr.forward(1.0), s.forward(1.0)), (1.0, -1.0), "an arrow walks the way it points");
         assert_eq!(s.at((1500, 0)), ltr.at((1500, 0)), "the board never mirrors");
         assert!(s.scroll_max(294) > 0.0 && s.scroll_max(3) == 0.0);
+        // However far it is scrolled, the first slot on show is whole; at
+        // the end the last piece is on show.
+        assert_eq!([0.0, 0.4, 0.6, 2.0].map(|k| s.passed(k * s.pitch.0)), [0, 0, 1, 2]);
+        assert_eq!(s.passed(s.scroll_max(294)) + s.slots, 294usize.div_ceil(s.lines));
         assert_eq!(s.units(s.at((1500, -250))), (1500, -250));
+    }
+
+    /// The keyboard's piece of a large puzzle, after a small one took its
+    /// place.
+    #[test]
+    fn the_keyboard_moves_only_pieces_of_this_puzzle() {
+        let mut g = Game::new(0, (4, 3), 1, false);
+        assert_eq!(nudged(&g, 299, (500, 0)), None);
+        let first = nudged(&g, 5, (500, 0)).unwrap();
+        assert!(g.table().0.0 < first.0 && first.0 < g.table().0.1);
+        g.put(5, (3000, 100));
+        assert_eq!(nudged(&g, 5, (500, 100)), Some((3500, 200)));
+        g.put(5, g.home(5));
+        assert_eq!(nudged(&g, 5, (500, 0)), None, "placed for good");
     }
 
     #[test]

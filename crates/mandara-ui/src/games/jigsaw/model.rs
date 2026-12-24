@@ -4,10 +4,10 @@
 //!
 //! The sheet is cut on the blocking pool at the size the largest view on
 //! show draws it, once, and freed (memory and texture) shortly after the
-//! last view closes. Results of work for an older puzzle are dropped.
+//! last view closes. One puzzle is made and one sheet cut at a time;
+//! results of work for an older puzzle are dropped.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, Context, Entity, EntityId, SharedString, Task};
@@ -17,6 +17,7 @@ use smallvec::SmallVec;
 use super::super::Accent;
 use super::super::attention::{self, Attention, Played};
 use super::super::clock::PlayClock;
+use super::super::jobs::Jobs;
 use super::super::save_io::{self, Persist, Saver};
 use super::board::{CELL, COUNTS, DEFAULT_COUNT, Dropped, Game, Place, Stats};
 use super::picture::{self, Sheet, Source};
@@ -71,11 +72,50 @@ impl Settings {
     }
 }
 
+/// A new puzzle asked for.
+#[derive(Debug)]
+struct Request {
+    source: Source,
+    count: u8,
+    turned: bool,
+}
+
+impl Request {
+    /// Makes the puzzle (blocking), and the copy `id` of a picture that has
+    /// none yet.
+    fn make(self, seed: u64, id: u64) -> Result<Made, String> {
+        let picture = picture::read(&self.source)?;
+        let grid = picture::grid_for(&picture, COUNTS[usize::from(self.count).min(COUNTS.len() - 1)]);
+        let (copy, wrote) = match self.source {
+            Source::Builtin => (None, None),
+            // The copy is the whole picture: another cut leaves it alone.
+            Source::Kept(id) => (Some(id), None),
+            Source::File(_) => {
+                picture::keep(&picture, &picture::kept_path(id))?;
+                (Some(id), Some(id))
+            }
+        };
+        Ok(Made { game: Game::new(self.count, grid, seed, self.turned), copy, wrote, picture })
+    }
+}
+
 /// A puzzle fresh from the worker.
 struct Made {
     game: Game,
-    builtin: bool,
-    picture: Arc<RgbImage>,
+    /// The private copy of its picture, and the one written for it.
+    copy: Option<u64>,
+    wrote: Option<u64>,
+    /// The whole picture.
+    picture: RgbImage,
+}
+
+/// Reads a save (blocking), and removes the copies it doesn't name: left
+/// behind if the shell ended between a new puzzle and its save. Nothing is
+/// made before the save is read, so no copy here is a new one.
+fn read_save(bytes: &[u8]) -> Option<Loaded> {
+    let loaded = save::parse(bytes);
+    picture::forget_others(loaded.as_ref().and_then(|(saved, _)| saved.as_ref()).and_then(|s| s.copy));
+    loaded
 }
 
 /// Where a view that draws pieces sits.
@@ -128,28 +168,34 @@ pub struct Jigsaw {
     pub loaded: bool,
     loading: bool,
     pub game: Option<Game>,
-    builtin: bool,
+    /// The private copy of its picture (`None`: the bundled one).
+    copy: Option<u64>,
+    /// Copies of earlier pictures the save on disk may still name.
+    leftovers: Vec<PathBuf>,
     pub ghost: bool,
     pub stats: [Stats; RECORDS],
     pub clock: PlayClock,
     attention: Attention,
     pub new_best: bool,
     pub settings: Settings,
-    /// Counts puzzles: work done for another one is stale.
+    /// Counts puzzles: work done for another one is stale, and so is a
+    /// piece a view holds.
     pub epoch: u64,
-    /// A new puzzle is being prepared.
-    pub making: bool,
+    /// New puzzles being made.
+    jobs: Jobs<Request>,
+    /// The piece count and the turning last asked for.
+    pub asked: (u8, bool),
     /// The file picker is open.
     picking: bool,
     /// Why the last picture couldn't be used.
     pub error: Option<SharedString>,
     pub sheet: Option<Sheet>,
-    /// The puzzle and cell size being cut.
-    cutting: Option<(u64, u32)>,
+    /// Pieces are being cut.
+    cutting: bool,
     /// The puzzle's copy of its picture is gone.
     pub missing: bool,
     /// The picture of a puzzle just made, until its pieces are cut.
-    fresh: Option<Arc<RgbImage>>,
+    fresh: Option<RgbImage>,
     /// Views on show and the device px they draw a cell at.
     needs: SmallVec<[Need; 3]>,
     release: Option<Task<()>>,
@@ -162,11 +208,15 @@ impl Persist for Jigsaw {
     }
 
     fn snapshot(&self) -> Vec<u8> {
-        save::to_bytes(self.game.as_ref().map(|g| (g, self.builtin, self.ghost, self.clock.elapsed_ms(Instant::now()))), &self.stats)
+        save::to_bytes(self.game.as_ref().map(|g| (g, self.copy, self.ghost, self.clock.elapsed_ms(Instant::now()))), &self.stats)
     }
 
     fn file(&self) -> PathBuf {
         save_io::path(FILE)
+    }
+
+    fn leftovers(&mut self) -> Option<&mut Vec<PathBuf>> {
+        Some(&mut self.leftovers)
     }
 }
 
@@ -191,7 +241,7 @@ impl Played for Jigsaw {
 
     fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.loading, true) {
-            save_io::load(FILE, save::parse, cx, Self::on_loaded);
+            save_io::load(FILE, read_save, cx, Self::on_loaded);
         }
     }
 
@@ -211,7 +261,7 @@ impl Jigsaw {
                     let was = std::mem::replace(&mut m.settings, next);
                     // An untouched puzzle follows the settings at once; one
                     // in play stays as it is until the next one.
-                    if (was.count, was.turned) != (next.count, next.turned) && !m.making && m.game.as_ref().is_some_and(|g| g.moves == 0) {
+                    if (was.count, was.turned) != (next.count, next.turned) && !m.making() && m.game.as_ref().is_some_and(|g| g.moves == 0) {
                         m.again(next.count, next.turned, cx);
                     }
                     cx.notify();
@@ -226,30 +276,36 @@ impl Jigsaw {
                 }
             })
             .detach();
-            Self {
-                loaded: false,
-                loading: false,
-                game: None,
-                builtin: true,
-                ghost: settings.ghost,
-                stats: [Stats::default(); RECORDS],
-                clock: PlayClock::default(),
-                attention: Attention::default(),
-                new_best: false,
-                settings,
-                epoch: 0,
-                making: false,
-                picking: false,
-                error: None,
-                sheet: None,
-                cutting: None,
-                missing: false,
-                fresh: None,
-                needs: SmallVec::new(),
-                release: None,
-                saver: Saver::default(),
-            }
+            Self::new(settings)
         })
+    }
+
+    fn new(settings: Settings) -> Self {
+        Self {
+            loaded: false,
+            loading: false,
+            game: None,
+            copy: None,
+            leftovers: Vec::new(),
+            ghost: settings.ghost,
+            stats: [Stats::default(); RECORDS],
+            clock: PlayClock::default(),
+            attention: Attention::default(),
+            new_best: false,
+            settings,
+            epoch: 0,
+            jobs: Jobs::default(),
+            asked: (settings.count, settings.turned),
+            picking: false,
+            error: None,
+            sheet: None,
+            cutting: false,
+            missing: false,
+            fresh: None,
+            needs: SmallVec::new(),
+            release: None,
+            saver: Saver::default(),
+        }
     }
 
     fn on_loaded(&mut self, parsed: Option<Loaded>, cx: &mut Context<Self>) {
@@ -258,17 +314,13 @@ impl Jigsaw {
             self.stats = stats;
             if let Some(saved) = saved {
                 self.clock = PlayClock::starting_at(saved.elapsed_ms);
-                (self.game, self.builtin, self.ghost) = (Some(saved.game), saved.builtin, saved.ghost);
+                (self.game, self.copy, self.ghost) = (Some(saved.game), saved.copy, saved.ghost);
                 self.epoch += 1;
-                let keep: Vec<PathBuf> = self.copy().into_iter().collect();
-                cx.background_executor().spawn(mandara_services::runtime::unblock(move || picture::forget_others(&keep))).detach();
             }
         }
         match &self.game {
             Some(_) => self.cut(cx),
-            // The first puzzle, unless a command already asked for one.
-            None if !self.making => self.start(Source::Builtin, self.settings.count, self.settings.turned, cx),
-            None => {}
+            None => self.start(Source::Builtin, self.settings.count, self.settings.turned, cx),
         }
         attention::sync(self);
         cx.notify();
@@ -280,18 +332,14 @@ impl Jigsaw {
             save_io::changed(self, cx);
         }
         self.epoch += 1;
+        self.jobs.forget_waiting();
         self.needs.clear();
         self.free(cx);
         save_io::flush_in_background(self, cx);
     }
 
-    /// The private copy of the puzzle's picture (`None`: the bundled one).
-    fn copy(&self) -> Option<PathBuf> {
-        self.game.as_ref().filter(|_| !self.builtin).map(|g| picture::kept_path(g.seed))
-    }
-
     fn source(&self) -> Source {
-        self.copy().map_or(Source::Builtin, Source::Kept)
+        self.copy.map_or(Source::Builtin, Source::Kept)
     }
 
     /// The same picture again, with another cut.
@@ -302,58 +350,89 @@ impl Jigsaw {
 
     /// Makes a new puzzle of `source` in the background; the one on the
     /// table stays until it is ready, and if the picture can't be used.
+    /// Asked again meanwhile, only the newest request follows.
     pub fn start(&mut self, source: Source, count: u8, turned: bool, cx: &mut Context<Self>) {
-        self.epoch += 1;
-        self.making = true;
-        self.error = None;
-        let (epoch, seed) = (self.epoch, super::super::rng::fresh_seed());
-        let current = self.copy();
-        cx.spawn(async move |weak, cx| {
-            let made = mandara_services::runtime::unblock(move || -> Result<Made, String> {
-                let picture = picture::read(&source)?;
-                let grid = picture::grid_for(&picture, COUNTS[usize::from(count).min(COUNTS.len() - 1)]);
-                let picture = picture::crop(picture, grid);
-                let builtin = source == Source::Builtin;
-                if !builtin {
-                    let copy = picture::kept_path(seed);
-                    picture::keep(&picture, &copy)?;
-                    // The puzzle on the table keeps its copy: it is the one
-                    // saved until this one is.
-                    picture::forget_others(&current.into_iter().chain([copy]).collect::<Vec<_>>());
-                }
-                Ok(Made { game: Game::new(count, grid, seed, turned), builtin, picture: Arc::new(picture) })
-            })
-            .await;
-            let _ = weak.update(cx, |m, cx| m.made(epoch, made, cx));
-        })
-        .detach();
+        (self.error, self.asked) = (None, (count, turned));
+        if let Some(job) = self.jobs.ask(Request { source, count, turned }) {
+            self.make(job, cx);
+        }
         cx.notify();
     }
 
-    fn made(&mut self, epoch: u64, made: Result<Made, String>, cx: &mut Context<Self>) {
-        if self.epoch != epoch {
-            return;
+    fn make(&mut self, job: Request, cx: &mut Context<Self>) {
+        let (epoch, seed, id) = (self.epoch, super::super::rng::fresh_seed(), super::super::rng::fresh_seed());
+        cx.spawn(async move |weak, cx| {
+            let made = mandara_services::runtime::unblock(move || {
+                let made = job.make(seed, id);
+                // A photo's pixels are many times what the shell keeps.
+                mandara_services::memory::request_trim();
+                made
+            })
+            .await;
+            let wrote = made.as_ref().ok().and_then(|m| m.wrote);
+            let taken = weak.update(cx, |m, cx| m.made(epoch, made, cx)).unwrap_or(false);
+            if let Some(id) = wrote.filter(|_| !taken) {
+                mandara_services::runtime::unblock(move || {
+                    let _ = std::fs::remove_file(picture::kept_path(id));
+                })
+                .await;
+            }
+        })
+        .detach();
+    }
+
+    /// The puzzle asked for is there; whether it is the one on the table
+    /// now. It isn't if another was asked for since, or the game was let go.
+    fn made(&mut self, epoch: u64, made: Result<Made, String>, cx: &mut Context<Self>) -> bool {
+        if let Some(next) = self.jobs.done() {
+            self.make(next, cx);
+            return false;
         }
-        self.making = false;
+        cx.notify();
+        if self.epoch != epoch {
+            return false;
+        }
         match made {
             Ok(made) => {
                 self.free(cx);
-                (self.game, self.builtin) = (Some(made.game), made.builtin);
-                self.ghost = self.settings.ghost;
-                self.fresh = (!self.needs.is_empty()).then_some(made.picture);
-                self.missing = false;
-                self.clock = PlayClock::default();
-                self.new_best = false;
+                self.install(made);
                 self.cut(cx);
                 save_io::changed(self, cx);
+                true
             }
             Err(e) => {
                 tracing::warn!("picture puzzle: {e}");
                 self.error = Some(t("That picture can't be used").into());
-                self.cut(cx);
+                false
             }
         }
-        cx.notify();
+    }
+
+    /// Puts a new puzzle on the table: a new epoch, so nothing held or being
+    /// cut of the old one touches it. The old picture's copy goes with the
+    /// next save, which no longer names it.
+    fn install(&mut self, made: Made) {
+        self.epoch += 1;
+        if let Some(old) = self.copy.filter(|old| made.copy != Some(*old)) {
+            self.leftovers.push(picture::kept_path(old));
+        }
+        (self.game, self.copy) = (Some(made.game), made.copy);
+        self.ghost = self.settings.ghost;
+        self.fresh = (!self.needs.is_empty()).then_some(made.picture);
+        (self.missing, self.error, self.new_best) = (false, None, false);
+        self.clock = PlayClock::default();
+    }
+
+    /// The message about the last picture was read.
+    pub fn forget_error(&mut self, cx: &mut Context<Self>) {
+        if self.error.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// A new puzzle is being prepared.
+    pub fn making(&self) -> bool {
+        self.jobs.busy()
     }
 
     /// Asks for a picture file, then makes a puzzle of it.
@@ -361,6 +440,8 @@ impl Jigsaw {
         if std::mem::replace(&mut self.picking, true) {
             return;
         }
+        self.error = None;
+        self.asked = (count, turned);
         let from_panel = self.attention.panel_open;
         cx.spawn(async move |weak, cx| {
             let picked = mandara_services::runtime::unblock(|| {
@@ -390,10 +471,11 @@ impl Jigsaw {
         .detach();
     }
 
-    /// A puzzle of the wallpaper on show.
-    pub fn use_wallpaper(&mut self, count: u8, turned: bool, cx: &mut Context<Self>) -> bool {
+    /// A puzzle of the wallpaper `monitor` shows.
+    pub fn use_wallpaper(&mut self, count: u8, turned: bool, monitor: Option<&str>, cx: &mut Context<Self>) -> bool {
         let cfg = crate::state::config(cx).read(cx).get();
-        let Some(path) = mandara_config::desktop::effective_wallpaper(cfg.wallpaper.path.as_ref(), &cfg.wallpaper.variants, None, cfg.theme.mode.is_dark()) else {
+        self.asked = (count, turned);
+        let Some(path) = mandara_config::desktop::effective_wallpaper(cfg.wallpaper.path.as_ref(), &cfg.wallpaper.variants, monitor, cfg.theme.mode.is_dark()) else {
             self.error = Some(t("No wallpaper is set").into());
             cx.notify();
             return false;
@@ -433,47 +515,55 @@ impl Jigsaw {
         }
     }
 
-    /// Cuts the pieces unless they are there, or being cut, large enough.
+    /// Cuts the pieces unless they are there large enough, one sheet at a
+    /// time: what is wanted by the time it lands is looked at again then.
     fn cut(&mut self, cx: &mut Context<Self>) {
         let Some(g) = &self.game else { return };
         let Some(wanted) = self.needs.iter().map(|n| n.cell).max() else { return };
         let (grid, seed, epoch) = ((g.cols, g.rows), g.seed, self.epoch);
         let cell = picture::sheet_cell(grid, wanted);
-        if self.missing || self.sheet.as_ref().is_some_and(|s| s.cell >= cell) || self.cutting.is_some_and(|(e, c)| e == epoch && c >= cell) {
+        if self.cutting || self.missing || self.sheet.as_ref().is_some_and(|s| s.cell >= cell) {
             return;
         }
-        self.cutting = Some((epoch, cell));
+        self.cutting = true;
         let (fresh, source) = (self.fresh.take(), self.source());
         cx.spawn(async move |weak, cx| {
             let sheet = mandara_services::runtime::unblock(move || {
-                let picture = match fresh {
+                let whole = match fresh {
                     Some(p) => p,
-                    None => Arc::new(picture::crop(picture::read(&source)?, grid)),
+                    None => picture::read(&source)?,
                 };
-                Ok::<_, String>(picture::cut(&picture, grid, seed, cell))
+                Ok::<_, String>(picture::cut(&picture::crop(whole, grid), grid, seed, cell))
             })
             .await;
             let _ = weak.update(cx, |m, cx| {
-                if m.cutting != Some((epoch, cell)) {
-                    return;
+                if let Some(sheet) = m.landed(epoch, sheet) {
+                    m.free(cx);
+                    m.sheet = Some(sheet);
                 }
-                m.cutting = None;
-                match sheet {
-                    // Nobody looks any more: it isn't worth a texture.
-                    Ok(_) if m.needs.is_empty() || m.epoch != epoch => {}
-                    Ok(sheet) => {
-                        m.free(cx);
-                        m.sheet = Some(sheet);
-                    }
-                    Err(e) => {
-                        tracing::warn!("picture puzzle: {e}");
-                        m.missing = true;
-                    }
-                }
+                m.cut(cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The pieces cut for puzzle `epoch` are there: the sheet to draw from,
+    /// unless another puzzle is on the table by now or nobody looks any
+    /// more (it isn't worth a texture).
+    fn landed(&mut self, epoch: u64, sheet: Result<Sheet, String>) -> Option<Sheet> {
+        self.cutting = false;
+        if self.epoch != epoch {
+            return None;
+        }
+        match sheet {
+            Ok(sheet) => (!self.needs.is_empty()).then_some(sheet),
+            Err(e) => {
+                tracing::warn!("picture puzzle: {e}");
+                self.missing = true;
+                None
+            }
+        }
     }
 
     /// Frees the pieces' pixels and their texture.
@@ -504,11 +594,12 @@ impl Jigsaw {
     }
 
     fn play(&mut self, act: impl FnOnce(&mut Game) -> Option<Dropped>, cx: &mut Context<Self>) -> Option<Dropped> {
+        self.error = None;
         let g = self.game.as_mut()?;
-        let (before, was_won) = (g.moves, g.won());
+        let was_won = g.won();
         let done = act(g)?;
-        let (record, first) = (record(g.count, g.turned), before == 0 && g.moves > 0);
-        if first {
+        let record = record(g.count, g.turned);
+        if g.moves > 0 && !std::mem::replace(&mut g.counted, true) {
             self.stats[record].played = self.stats[record].played.saturating_add(1);
         }
         let won = !was_won && self.game.as_ref().is_some_and(Game::won);
@@ -540,7 +631,7 @@ impl Jigsaw {
     /// its number (counted in reading order from 1), where it lies in cells
     /// of the picture (`1,1` is the first place) and its quarter turns.
     pub fn status(&self) -> serde_json::Value {
-        let Some(g) = &self.game else { return serde_json::json!({ "loaded": self.loaded, "making": self.making, "error": self.error.as_deref() }) };
+        let Some(g) = &self.game else { return serde_json::json!({ "loaded": self.loaded, "making": self.making(), "error": self.error.as_deref() }) };
         let place = |v: i32| f64::from(v + CELL / 2) / f64::from(CELL);
         let pieces: Vec<serde_json::Value> = g
             .pieces
@@ -562,9 +653,9 @@ impl Jigsaw {
             "placed": g.placed(),
             "solved": g.won(),
             "turned": g.turned,
-            "picture": if self.builtin { "built-in" } else { "own copy" },
+            "picture": if self.copy.is_none() { "built-in" } else { "own copy" },
             "picture_missing": self.missing,
-            "making": self.making,
+            "making": self.making(),
             "error": self.error.as_deref(),
             "moves": g.moves,
             "elapsed_ms": self.clock.elapsed_ms(Instant::now()),
@@ -580,6 +671,73 @@ impl Jigsaw {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn jigsaw() -> Jigsaw {
+        Jigsaw::new(Settings::of(&mandara_config::ShellConfig::default()))
+    }
+
+    fn picture() -> RgbImage {
+        RgbImage::from_pixel(60, 40, image::Rgb([9, 90, 200]))
+    }
+
+    fn puzzle(count: u8, grid: (u8, u8), copy: Option<u64>) -> Made {
+        Made { game: Game::new(count, grid, 1, false), copy, wrote: copy, picture: picture() }
+    }
+
+    /// Views drop the piece they hold when the epoch changes; it changed
+    /// only when a new puzzle was asked for, not when it arrived.
+    #[test]
+    fn a_new_puzzle_is_a_new_epoch_the_moment_it_lies_on_the_table() {
+        let mut m = jigsaw();
+        m.install(puzzle(5, (20, 15), None));
+        let large = m.epoch;
+        (m.missing, m.error, m.new_best) = (true, Some("no".into()), true);
+        m.install(puzzle(0, (4, 3), None));
+        assert_ne!(m.epoch, large);
+        assert_eq!((m.missing, m.error.is_some(), m.new_best, m.clock), (false, false, false, PlayClock::default()));
+    }
+
+    #[test]
+    fn pieces_cut_from_the_old_picture_never_reach_the_new_puzzle() {
+        let mut m = jigsaw();
+        m.needs.push(Need { view: EntityId::from(1), cell: 10, on: On::Panel });
+        m.install(puzzle(1, (6, 4), Some(1)));
+        let old = m.epoch;
+        let sheet = || picture::cut(&picture(), (6, 4), 1, 10);
+        m.cutting = true;
+        assert!(m.landed(old, Ok(sheet())).is_some() && !m.cutting);
+        // A new puzzle lands while the old one is being cut.
+        m.cutting = true;
+        m.install(puzzle(1, (6, 4), Some(2)));
+        assert!(m.landed(old, Ok(sheet())).is_none() && !m.cutting, "dropped, and the new one may be cut");
+        // Nor does the old picture being gone say anything about the new.
+        assert!(m.landed(old, Err("gone".into())).is_none() && !m.missing);
+        assert!(m.landed(m.epoch, Err("gone".into())).is_none() && m.missing);
+        m.needs.clear();
+        assert!(m.landed(m.epoch, Ok(sheet())).is_none(), "nobody looks any more");
+    }
+
+    #[test]
+    fn an_old_copy_waits_for_the_save_and_the_same_picture_keeps_its_own() {
+        let mut m = jigsaw();
+        m.install(puzzle(1, (6, 4), Some(7)));
+        assert!(m.leftovers.is_empty());
+        m.install(Made { wrote: None, ..puzzle(2, (8, 6), Some(7)) });
+        assert_eq!((m.copy, m.leftovers.len()), (Some(7), 0), "the same picture cut anew");
+        m.install(puzzle(2, (8, 6), Some(8)));
+        assert_eq!(m.leftovers, [picture::kept_path(7)]);
+        m.install(puzzle(2, (8, 6), None));
+        assert_eq!((m.copy, m.leftovers.len()), (None, 2), "the bundled picture needs none");
+        assert_eq!(m.leftovers[1], picture::kept_path(8));
+    }
+
+    #[test]
+    fn only_a_picture_from_a_file_is_copied() {
+        let made = Request { source: Source::Builtin, count: 1, turned: false }.make(3, 4).unwrap();
+        assert_eq!((made.copy, made.wrote, made.game.seed), (None, None, 3));
+        let gone = Request { source: Source::File("/nowhere/a.jpg".into()), count: 1, turned: false }.make(3, 4);
+        assert!(gone.is_err() && !picture::kept_path(4).exists());
+    }
 
     #[test]
     fn any_number_finds_the_closest_count() {

@@ -139,6 +139,53 @@ pub trait Persist: Sized + 'static {
     /// The bytes to write now (tiny: serialised on the UI thread).
     fn snapshot(&self) -> Vec<u8>;
     fn file(&self) -> PathBuf;
+    /// Files the save on disk may still name and the game no longer does:
+    /// they are deleted once a save without them is written.
+    fn leftovers(&mut self) -> Option<&mut Vec<PathBuf>> {
+        None
+    }
+}
+
+/// A save on its way to the disk.
+struct Snapshot {
+    file: PathBuf,
+    ticket: u64,
+    bytes: Vec<u8>,
+    leftovers: Vec<PathBuf>,
+}
+
+impl Snapshot {
+    fn take<T: Persist>(this: &mut T) -> Self {
+        let leftovers = this.leftovers().map(std::mem::take).unwrap_or_default();
+        Self { file: this.file(), ticket: ticket(), bytes: this.snapshot(), leftovers }
+    }
+
+    /// Writes it (blocking), then deletes what it no longer needs. The
+    /// leftovers come back with the error, for the next write.
+    fn write(self) -> Result<(), (String, Vec<PathBuf>)> {
+        if let Err(e) = write_in_order(&self.file, self.ticket, &self.bytes) {
+            return Err((e, self.leftovers));
+        }
+        for file in &self.leftovers {
+            if let Err(e) = std::fs::remove_file(file) {
+                tracing::debug!("games: {}: {e}", file.display());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Notes how a write ended.
+fn written<T: Persist>(this: &mut T, result: Result<(), (String, Vec<PathBuf>)>) {
+    let Err((e, left)) = result else {
+        this.saver().error = None;
+        return;
+    };
+    tracing::warn!("games: saving: {e}");
+    if let Some(leftovers) = this.leftovers() {
+        leftovers.extend(left);
+    }
+    this.saver().error = Some(e);
 }
 
 /// Coalesced saving for one model.
@@ -167,24 +214,15 @@ pub fn changed<T: Persist>(this: &mut T, cx: &mut Context<T>) {
         loop {
             cx.background_executor().timer(SAVE_DEBOUNCE).await;
             let Ok(Some(snap)) = weak.update(cx, |t, _| {
-                let s = t.saver();
-                if !s.dirty {
-                    return None;
-                }
-                s.dirty = false;
-                Some((t.file(), ticket(), t.snapshot()))
+                std::mem::take(&mut t.saver().dirty).then(|| Snapshot::take(t))
             }) else {
                 break;
             };
-            let (file, n, bytes) = snap;
-            let result = mandara_services::runtime::unblock(move || write_in_order(&file, n, &bytes)).await;
+            let result = mandara_services::runtime::unblock(move || snap.write()).await;
             let again = weak
                 .update(cx, |t, _| {
+                    written(t, result);
                     let s = t.saver();
-                    if let Err(e) = &result {
-                        tracing::warn!("games: saving: {e}");
-                    }
-                    s.error = result.err();
                     if s.dirty {
                         true
                     } else {
@@ -207,12 +245,12 @@ pub fn flush_in_background<T: Persist>(this: &mut T, cx: &mut Context<T>) {
     if !this.saver().dirty {
         return;
     }
-    let (file, n, bytes) = (this.file(), ticket(), this.snapshot());
+    let snap = Snapshot::take(this);
     let saver = this.saver();
     saver.dirty = false;
     saver.task = None;
     cx.spawn(async move |_, _| {
-        if let Err(e) = mandara_services::runtime::unblock(move || write_in_order(&file, n, &bytes)).await {
+        if let Err((e, _)) = mandara_services::runtime::unblock(move || snap.write()).await {
             tracing::warn!("games: saving: {e}");
         }
     })
@@ -227,27 +265,24 @@ pub fn flush<T: Persist>(this: &mut T) {
     if !this.saver().dirty && this.saver().task.is_none() {
         return;
     }
-    let (file, n, bytes) = (this.file(), ticket(), this.snapshot());
-    let result = write_in_order(&file, n, &bytes);
+    let result = Snapshot::take(this).write();
     let saver = this.saver();
     saver.task = None;
     saver.dirty = result.is_err();
-    if let Err(e) = &result {
-        tracing::warn!("games: saving: {e}");
-    }
-    saver.error = result.err();
+    written(this, result);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    struct Model { saver: Saver, file: PathBuf, state: Vec<u8> }
+    struct Model { saver: Saver, file: PathBuf, state: Vec<u8>, leftovers: Vec<PathBuf> }
 
     impl Persist for Model {
         fn saver(&mut self) -> &mut Saver { &mut self.saver }
         fn snapshot(&self) -> Vec<u8> { self.state.clone() }
         fn file(&self) -> PathBuf { self.file.clone() }
+        fn leftovers(&mut self) -> Option<&mut Vec<PathBuf>> { Some(&mut self.leftovers) }
     }
 
     /// A restart while the debounced write is still running (its snapshot
@@ -256,13 +291,33 @@ mod tests {
     fn a_flush_during_a_write_in_flight_still_writes() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("games").join("2048.json");
-        let mut model = Model { saver: Saver::default(), file: file.clone(), state: b"latest".to_vec() };
+        let mut model = Model { saver: Saver::default(), file: file.clone(), state: b"latest".to_vec(), leftovers: Vec::new() };
         flush(&mut model);
         assert_eq!(read(&file), Read::Missing, "nothing changed, nothing in flight: no write");
         model.saver.task = Some(Task::ready(()));
         flush(&mut model);
         assert_eq!(read(&file), Read::Bytes(b"latest".to_vec()));
         assert!(model.saver.task.is_none() && !model.saver.dirty());
+    }
+
+    /// The save on disk names a picture: it goes once a save without it is
+    /// there, never before, and never because a write failed.
+    #[test]
+    fn a_replaced_file_goes_once_the_new_save_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.jpg");
+        std::fs::write(&old, "picture").unwrap();
+        // A file where the folder should be: the write fails.
+        let blocked = dir.path().join("blocked");
+        std::fs::write(&blocked, "").unwrap();
+        let mut model = Model { saver: Saver { dirty: true, ..Saver::default() }, file: blocked.join("game.json"), state: b"new".to_vec(), leftovers: vec![old.clone()] };
+        flush(&mut model);
+        assert!(old.exists() && model.saver.dirty() && model.saver.error.is_some());
+        assert_eq!(model.leftovers, [old.clone()], "the next write tries again");
+        model.file = dir.path().join("game.json");
+        flush(&mut model);
+        assert!(!old.exists() && model.leftovers.is_empty() && model.saver.error.is_none());
+        assert_eq!(read(&model.file), Read::Bytes(b"new".to_vec()));
     }
 
     #[test]

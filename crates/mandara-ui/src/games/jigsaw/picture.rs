@@ -1,16 +1,18 @@
 //! From a picture to pieces, off the UI thread.
 //!
-//! A chosen picture is decoded once within the shell's decode limits,
-//! turned the way up its camera says, laid on paper if it is see-through,
-//! cropped to the grid and kept as a small private copy, so the puzzle goes
-//! on when the original is moved or deleted. All pieces are then cut into
-//! one sheet: one bitmap and one texture, whatever their number.
+//! A chosen picture is decoded within the shell's decode limits, shrunk
+//! straight from the decoded pixels, laid on paper if it is see-through,
+//! turned the way up its camera says and kept as a small private copy, so
+//! the puzzle goes on when the original is moved or deleted. The copy is
+//! the whole picture and written once: every puzzle of it crops it to its
+//! own grid in memory. All pieces are then cut into one sheet: one bitmap
+//! and one texture, whatever their number.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::RenderImage;
-use image::{DynamicImage, RgbImage, RgbaImage};
+use image::{DynamicImage, GenericImageView as _, RgbImage, RgbaImage};
 use tiny_skia::{FillRule, Mask, Transform};
 
 use super::board::grid;
@@ -40,40 +42,108 @@ const BUILTIN: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../.
 pub enum Source {
     File(PathBuf),
     Builtin,
-    /// The puzzle's own copy again.
-    Kept(PathBuf),
+    /// A private copy made earlier.
+    Kept(u64),
 }
 
-/// The private copy of puzzle `seed`'s picture.
-pub fn kept_path(seed: u64) -> PathBuf {
-    mandara_config::paths::data_dir().join("games").join(format!("{KEPT_PREFIX}{seed:016x}.jpg"))
+/// The private copy `id`.
+pub fn kept_path(id: u64) -> PathBuf {
+    folder().join(format!("{KEPT_PREFIX}{id:016x}.jpg"))
+}
+
+fn folder() -> PathBuf {
+    mandara_config::paths::data_dir().join("games")
 }
 
 const KEPT_PREFIX: &str = "picture-puzzle-";
 
-/// Removes the copies of earlier puzzles, all but `keep` (blocking).
-pub fn forget_others(keep: &[PathBuf]) {
-    let Ok(dir) = std::fs::read_dir(mandara_config::paths::data_dir().join("games")) else { return };
+/// Removes every copy but `keep`, left behind when the shell ended before
+/// it could (blocking).
+pub fn forget_others(keep: Option<u64>) {
+    forget_in(&folder(), keep.map(kept_path).as_deref());
+}
+
+fn forget_in(folder: &Path, keep: Option<&Path>) {
+    let Ok(dir) = std::fs::read_dir(folder) else { return };
     for file in dir.flatten() {
         let path = file.path();
         let ours = file.file_name().to_str().is_some_and(|n| n.starts_with(KEPT_PREFIX) && n.ends_with(".jpg"));
-        if ours && !keep.contains(&path) {
+        if ours && keep != Some(&path) {
             let _ = std::fs::remove_file(path);
         }
     }
 }
 
-/// A picture without transparency.
-fn on_paper(picture: DynamicImage) -> RgbImage {
-    if !picture.color().has_alpha() {
-        return picture.into_rgb8();
+/// Lays a pixel on paper.
+fn on_paper([r, g, b, a]: [u8; 4]) -> [u8; 3] {
+    let a = u32::from(a);
+    let mix = |v: u8, paper: u8| ((u32::from(v) * a + u32::from(paper) * (255 - a) + 127) / 255) as u8;
+    [mix(r, PAPER[0]), mix(g, PAPER[1]), mix(b, PAPER[2])]
+}
+
+/// `picture` without transparency at `to`, no larger than it is: every new
+/// pixel is the mean of the ones it covers. Besides the result it holds
+/// three rows of sums, whatever the picture's size.
+fn shrink(picture: &DynamicImage, to: (u32, u32)) -> RgbImage {
+    match picture {
+        DynamicImage::ImageRgb8(p) => shrink_rows(p.dimensions(), to, |y| line(p, p.width(), y).iter().copied()),
+        DynamicImage::ImageRgba8(p) => shrink_rows(p.dimensions(), to, |y| line(p, p.width(), y).iter().copied().map(on_paper)),
+        p => shrink_rows((p.width(), p.height()), to, |y| (0..p.width()).map(move |x| on_paper(p.get_pixel(x, y).0))),
     }
-    let rgba = picture.into_rgba8();
-    let mut out = RgbImage::new(rgba.width(), rgba.height());
-    for (to, from) in out.as_chunks_mut::<3>().0.iter_mut().zip(rgba.as_chunks::<4>().0) {
-        let a = u32::from(from[3]);
-        for i in 0..to.len() {
-            to[i] = ((u32::from(from[i]) * a + u32::from(PAPER[i]) * (255 - a) + 127) / 255) as u8;
+}
+
+/// Row `y` of tightly packed pixels.
+fn line<const N: usize>(pixels: &[u8], width: u32, y: u32) -> &[[u8; N]] {
+    let len = width as usize * N;
+    pixels[y as usize * len..][..len].as_chunks::<N>().0
+}
+
+/// [`shrink`] over the rows `row` reads. Exact: a source pixel counts in
+/// whole parts, `width` of the result to each across and `height` down.
+fn shrink_rows<R: Iterator<Item = [u8; 3]>>((w, h): (u32, u32), (to_w, to_h): (u32, u32), row: impl Fn(u32) -> R) -> RgbImage {
+    let (to_w, to_h) = (to_w.clamp(1, w), to_h.clamp(1, h));
+    let mut out = RgbImage::new(to_w, to_h);
+    // One place more: the last pixel's share past the end, always nothing.
+    let places = to_w as usize + 1;
+    let mut across = vec![[0u32; 3]; places];
+    let (mut now, mut next) = (vec![[0u64; 3]; places], vec![[0u64; 3]; places]);
+    let whole = u64::from(w) * u64::from(h);
+    let mut lines = out.rows_mut();
+    // How much of the current place is still to fill.
+    let mut left_y = h;
+    for y in 0..h {
+        across.fill([0; 3]);
+        let (mut at, mut left) = (0, w);
+        for pixel in row(y) {
+            let first = left.min(to_w);
+            for (c, v) in pixel.into_iter().enumerate() {
+                across[at][c] += u32::from(v) * first;
+            }
+            left -= first;
+            if left == 0 {
+                (at, left) = (at + 1, w - (to_w - first));
+                if first < to_w {
+                    for (c, v) in pixel.into_iter().enumerate() {
+                        across[at][c] += u32::from(v) * (to_w - first);
+                    }
+                }
+            }
+        }
+        let first = left_y.min(to_h);
+        for ((now, next), sum) in now.iter_mut().zip(&mut next).zip(&across) {
+            for c in 0..sum.len() {
+                now[c] += u64::from(sum[c]) * u64::from(first);
+                next[c] += u64::from(sum[c]) * u64::from(to_h - first);
+            }
+        }
+        left_y -= first;
+        if left_y == 0 {
+            left_y = h - (to_h - first);
+            for (to, sum) in lines.next().into_iter().flatten().zip(&now) {
+                to.0 = sum.map(|v| ((v + whole / 2) / whole) as u8);
+            }
+            std::mem::swap(&mut now, &mut next);
+            next.fill([0; 3]);
         }
     }
     out
@@ -86,29 +156,29 @@ fn draw_builtin(width: u32) -> Result<RgbImage, String> {
     resvg::render(&tree, Transform::from_scale(k, k), &mut drawn.as_mut());
     let (w, h) = (drawn.width(), drawn.height());
     // The picture covers its canvas: premultiplied is straight.
-    RgbaImage::from_raw(w, h, drawn.take()).map(|p| on_paper(p.into())).ok_or_else(|| "bad picture buffer".to_string())
+    RgbaImage::from_raw(w, h, drawn.take()).map(|p| shrink(&p.into(), (w, h))).ok_or_else(|| "bad picture buffer".to_string())
 }
 
 /// Reads a picture, upright and without transparency, at most [`KEEP_PX`]
 /// long (blocking).
 pub fn read(source: &Source) -> Result<RgbImage, String> {
-    let picture = match source {
+    let (picture, orientation) = match source {
         Source::Builtin => return draw_builtin(KEEP_PX),
-        Source::File(path) | Source::Kept(path) => crate::wallpaper::open_upright(path)?,
+        Source::File(path) => crate::wallpaper::open_turned(path)?,
+        Source::Kept(id) => crate::wallpaper::open_turned(&kept_path(*id))?,
     };
     let (w, h) = (picture.width(), picture.height());
     if w.min(h) < MIN_PX {
         return Err(format!("{w} × {h} is too small for a puzzle"));
     }
     let k = (KEEP_PX as f32 / w.max(h) as f32).min(1.0);
-    if k == 1.0 {
-        return Ok(on_paper(picture));
-    }
     let side = |v: u32| ((v as f32 * k).round() as u32).max(1);
-    let small = picture.resize_exact(side(w), side(h), image::imageops::FilterType::Triangle);
+    let small = shrink(&picture, (side(w), side(h)));
     // The full-size pixels go before anything else is made.
     drop(picture);
-    Ok(on_paper(small))
+    let mut small = DynamicImage::ImageRgb8(small);
+    small.apply_orientation(orientation);
+    Ok(small.into_rgb8())
 }
 
 /// The grid for about `count` pieces of a picture this size.
@@ -116,7 +186,7 @@ pub fn grid_for(picture: &RgbImage, count: u16) -> (u8, u8) {
     grid(count, picture.width() as f32 / picture.height() as f32)
 }
 
-/// Cuts the picture's middle to the grid's shape.
+/// The picture's middle in the grid's shape.
 pub fn crop(picture: RgbImage, (cols, rows): (u8, u8)) -> RgbImage {
     let (w, h) = picture.dimensions();
     let cell = (w as f32 / f32::from(cols)).min(h as f32 / f32::from(rows));
@@ -206,7 +276,11 @@ pub fn cut(picture: &RgbImage, grid: (u8, u8), seed: u64, cell: u32) -> Sheet {
     let picture = if picture.dimensions() == (pw, ph) {
         picture
     } else {
-        scaled = image::imageops::resize(picture, pw, ph, image::imageops::FilterType::Triangle);
+        scaled = if pw <= picture.width() && ph <= picture.height() {
+            shrink_rows(picture.dimensions(), (pw, ph), |y| line(picture, picture.width(), y).iter().copied())
+        } else {
+            image::imageops::resize(picture, pw, ph, image::imageops::FilterType::Triangle)
+        };
         &scaled
     };
     let outlines = Cut::new(grid.0, grid.1, seed);
@@ -314,20 +388,42 @@ mod tests {
     }
 
     #[test]
+    fn shrinking_takes_the_mean_of_what_a_pixel_covers() {
+        // Two dark, one light, across; one row light, two dark, down.
+        let p = RgbImage::from_fn(3, 3, |x, y| image::Rgb([if x == 2 { 255 } else { 0 }, if y == 0 { 240 } else { 0 }, 60]));
+        assert_eq!(shrink(&p.clone().into(), (1, 1)).get_pixel(0, 0).0, [85, 80, 60]);
+        let half = shrink(&p.clone().into(), (2, 2));
+        // 1.5 source pixels each way: a third of the second is the light one.
+        assert_eq!((half.get_pixel(0, 0).0, half.get_pixel(1, 1).0), ([0, 160, 60], [170, 0, 60]));
+        assert_eq!(shrink(&p.clone().into(), (3, 3)), p, "the same size changes nothing");
+        // Any pixel format, and never past the picture's own size.
+        let deep = DynamicImage::ImageRgb8(p.clone()).into_rgba16();
+        assert_eq!(shrink(&deep.into(), (9, 9)), p);
+        for (w, h, to) in [(4001, 7, (1600, 3)), (17, 900, (5, 899)), (1600, 1067, (561, 374))] {
+            let flat = RgbImage::from_pixel(w, h, image::Rgb([255, 1, 128]));
+            let small = shrink(&flat.into(), to);
+            assert_eq!(small.dimensions(), to);
+            assert!(small.pixels().all(|p| p.0 == [255, 1, 128]), "{w} × {h} to {to:?}");
+        }
+    }
+
+    /// Opening a pipe waits for someone to write to it, for ever.
+    #[test]
+    fn a_pipe_or_a_folder_is_refused_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("photo.jpg");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        for path in [pipe.as_path(), dir.path(), Path::new("/dev/zero")] {
+            assert!(read_file(path).unwrap_err().contains("not a regular file"), "{}", path.display());
+        }
+    }
+
+    #[test]
     fn a_sideways_photo_is_turned_upright() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.jpg");
-        let mut jpeg = Vec::new();
-        stripes(64, 32).write_with_encoder(image::codecs::jpeg::JpegEncoder::new(&mut jpeg)).unwrap();
-        // An EXIF block saying "rotate 90° clockwise" (orientation 6).
-        let tiff: &[u8] = &[b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
-        let mut with = jpeg[..2].to_vec();
-        with.extend([0xFF, 0xE1]);
-        with.extend((2 + 6 + tiff.len() as u16).to_be_bytes());
-        with.extend(b"Exif\0\0");
-        with.extend(tiff);
-        with.extend(&jpeg[2..]);
-        std::fs::write(&path, with).unwrap();
+        // EXIF 6: rotate 90° clockwise.
+        save_photo(&stripes(64, 32), 6, &path);
         let p = read_file(&path).unwrap();
         assert_eq!(p.dimensions(), (32, 64));
         // Red grew to the right; turned, it grows downward.
@@ -352,19 +448,36 @@ mod tests {
     }
 
     #[test]
-    fn the_copy_outlives_the_original_and_older_copies_go() {
+    fn the_copy_is_the_whole_picture_whatever_the_puzzle() {
         let dir = tempfile::tempdir().unwrap();
         let original = dir.path().join("a.png");
-        stripes(900, 600).save(&original).unwrap();
+        stripes(1000, 610).save(&original).unwrap();
         let p = read_file(&original).unwrap();
-        let grid = grid_for(&p, 24);
-        let p = crop(p, grid);
         let copy = dir.path().join("copy.jpg");
         keep(&p, &copy).unwrap();
         std::fs::remove_file(&original).unwrap();
-        let again = read(&Source::Kept(copy)).unwrap();
-        assert_eq!(again.dimensions(), p.dimensions());
-        assert_eq!(crop(again, grid).dimensions(), p.dimensions(), "cropped once");
+        let again = read_file(&copy).unwrap();
+        assert_eq!(again.dimensions(), (1000, 610));
+        // One puzzle after another loses nothing: each crops the whole.
+        for count in super::super::board::COUNTS {
+            let grid = grid_for(&again, count);
+            assert_eq!((grid, crop(again.clone(), grid).dimensions()), (grid_for(&p, count), crop(p.clone(), grid).dimensions()));
+        }
+    }
+
+    #[test]
+    fn only_the_current_puzzles_copy_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| dir.path().join(name);
+        let (kept, old, other) = (file("picture-puzzle-000000000000000a.jpg"), file("picture-puzzle-000000000000000b.jpg"), file("notes.jpg"));
+        for f in [&kept, &old, &other] {
+            std::fs::write(f, "x").unwrap();
+        }
+        forget_in(dir.path(), Some(&kept));
+        assert!(kept.exists() && !old.exists() && other.exists());
+        forget_in(dir.path(), None);
+        assert!(!kept.exists() && other.exists());
+        forget_in(&file("nowhere"), None);
     }
 
     #[test]
@@ -398,6 +511,43 @@ mod tests {
         for (grid, wanted) in [((20, 15), 400), ((2, 2), 9_999), ((25, 14), 1)] {
             let cell = sheet_cell(grid, wanted);
             assert!(layout(u32::from(grid.0) * u32::from(grid.1), cell).2 <= MAX_SHEET_PX && cell >= CELL_PX.0);
+        }
+    }
+
+    /// `photo` saved as a JPEG whose EXIF block says `orientation`.
+    fn save_photo(photo: &RgbImage, orientation: u8, path: &Path) {
+        let mut jpeg = Vec::new();
+        photo.write_with_encoder(image::codecs::jpeg::JpegEncoder::new(&mut jpeg)).unwrap();
+        let tiff: [u8; 26] = [b'M', b'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0];
+        let mut with = jpeg[..2].to_vec();
+        with.extend([0xFF, 0xE1]);
+        with.extend((2 + 6 + tiff.len() as u16).to_be_bytes());
+        with.extend(b"Exif\0\0");
+        with.extend(tiff);
+        with.extend(&jpeg[2..]);
+        std::fs::write(path, with).unwrap();
+    }
+
+    /// `cargo test -p mandara-ui photo_memory -- --ignored --nocapture`
+    #[test]
+    #[ignore = "prints memory"]
+    fn photo_memory() {
+        let mib = |key: &str| {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            status.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.split_whitespace().next()?.parse::<f32>().ok()).unwrap() / 1024.0
+        };
+        let dir = tempfile::tempdir().unwrap();
+        // Grain, as a camera's: the file is as large as a real one.
+        let grain = |x: u32, y: u32| (x.wrapping_mul(2_654_435_761) ^ y.wrapping_mul(1_597_334_677)).wrapping_mul(3_266_489_917) >> 28;
+        for (name, orientation) in [("upright", 1), ("on its side", 6)] {
+            let path = dir.path().join("photo.jpg");
+            save_photo(&RgbImage::from_fn(6000, 4000, |x, y| image::Rgb([(x / 24) as u8, (y / 16) as u8, 90].map(|v: u8| v.saturating_add(grain(x, y) as u8)))), orientation, &path);
+            let size = std::fs::metadata(&path).unwrap().len();
+            let before = mib("VmRSS:");
+            std::fs::write("/proc/self/clear_refs", "5").unwrap();
+            let t = std::time::Instant::now();
+            let picture = read_file(&path).unwrap();
+            eprintln!("24 MP {name}, {:.1} MiB file: {:?} in {:?}, peak {:+.0} MiB over {before:.0}", size as f32 / 1_048_576.0, picture.dimensions(), t.elapsed(), mib("VmHWM:") - before);
         }
     }
 

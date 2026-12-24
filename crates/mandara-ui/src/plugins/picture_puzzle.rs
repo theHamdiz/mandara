@@ -90,7 +90,9 @@ pub fn register(r: &mut PluginRegistry) {
                     }
                     "wallpaper" => {
                         let count = count(value)?;
-                        m.use_wallpaper(count, turned, cx)
+                        // The one on the monitor you are on.
+                        let monitor = crate::outputs::focused_monitor(cx);
+                        m.use_wallpaper(count, turned, monitor.as_deref(), cx)
                     }
                     "built-in" => {
                         let count = count(value)?;

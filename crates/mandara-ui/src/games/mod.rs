@@ -22,6 +22,7 @@ pub mod attention;
 pub(crate) mod chrome;
 pub mod clock;
 pub mod jigsaw;
+pub mod jobs;
 pub mod mines;
 pub mod rng;
 pub mod save_io;

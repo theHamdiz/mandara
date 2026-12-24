@@ -33,11 +33,15 @@ pub struct GameFile {
     pub count: u8,
     pub seed: u64,
     pub turned: bool,
-    /// The bundled picture (else the private copy named after the seed).
-    pub builtin: bool,
+    /// The private copy of its picture (none: the bundled one).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<u64>,
     /// The finished picture shows faintly on the table.
     pub ghost: bool,
     pub moves: u32,
+    /// It counts among the puzzles played.
+    #[serde(default)]
+    pub counted: bool,
     pub elapsed_ms: u64,
     /// `[place, group, turn, x, y]` per piece; place 0 tray, 1 table,
     /// 2 placed.
@@ -50,7 +54,7 @@ pub struct GameFile {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Saved {
     pub game: Game,
-    pub builtin: bool,
+    pub copy: Option<u64>,
     pub ghost: bool,
     pub elapsed_ms: u64,
 }
@@ -60,7 +64,7 @@ pub type Loaded = (Option<Saved>, [Stats; RECORDS]);
 impl GameFile {
     fn saved(self) -> Option<Saved> {
         let mut game = Game::new(0, (2, 2), self.seed, self.turned);
-        (game.cols, game.rows, game.count, game.moves) = (self.grid.0, self.grid.1, self.count, self.moves);
+        (game.cols, game.rows, game.count, game.moves, game.counted) = (self.grid.0, self.grid.1, self.count, self.moves, self.counted);
         game.pieces = self
             .pieces
             .into_iter()
@@ -70,19 +74,20 @@ impl GameFile {
             })
             .collect::<Option<_>>()?;
         (game.tray, game.loose) = (self.tray, self.loose);
-        game.valid().then_some(Saved { game, builtin: self.builtin, ghost: self.ghost, elapsed_ms: self.elapsed_ms })
+        game.valid().then_some(Saved { game, copy: self.copy, ghost: self.ghost, elapsed_ms: self.elapsed_ms })
     }
 }
 
-pub fn to_bytes(saved: Option<(&Game, bool, bool, u64)>, stats: &[Stats; RECORDS]) -> Vec<u8> {
-    let game = saved.map(|(g, builtin, ghost, elapsed_ms)| GameFile {
+pub fn to_bytes(saved: Option<(&Game, Option<u64>, bool, u64)>, stats: &[Stats; RECORDS]) -> Vec<u8> {
+    let game = saved.map(|(g, copy, ghost, elapsed_ms)| GameFile {
         grid: (g.cols, g.rows),
         count: g.count,
         seed: g.seed,
         turned: g.turned,
-        builtin,
+        copy,
         ghost,
         moves: g.moves,
+        counted: g.counted,
         elapsed_ms,
         pieces: g.pieces.iter().map(|p| (p.place as u8, p.group, p.turn, p.at.0, p.at.1)).collect(),
         tray: g.tray.clone(),
@@ -114,19 +119,20 @@ mod tests {
 
     #[test]
     fn a_puzzle_round_trips_with_every_piece_where_it_was() {
-        let g = played();
+        let mut g = played();
+        g.counted = true;
         let mut stats = [Stats::default(); RECORDS];
         stats[record(1, true)].record_win(77_000);
-        let (saved, back) = parse(&to_bytes(Some((&g, true, false, 9_000)), &stats)).unwrap();
+        let (saved, back) = parse(&to_bytes(Some((&g, Some(u64::MAX - 1), false, 9_000)), &stats)).unwrap();
         let saved = saved.unwrap();
-        assert_eq!((saved.game.pieces, saved.game.tray, saved.game.loose, saved.game.moves), (g.pieces, g.tray, g.loose, g.moves));
-        assert_eq!((saved.builtin, saved.ghost, saved.elapsed_ms, back), (true, false, 9_000, stats));
+        assert_eq!((saved.game.pieces, saved.game.tray, saved.game.loose, saved.game.moves, saved.game.counted), (g.pieces, g.tray, g.loose, g.moves, true));
+        assert_eq!((saved.copy, saved.ghost, saved.elapsed_ms, back), (Some(u64::MAX - 1), false, 9_000, stats));
     }
 
     #[test]
     fn tables_play_cannot_reach_are_dropped_and_the_records_kept() {
         let stats = [Stats { best_ms: 3, ..Stats::default() }; RECORDS];
-        let good: File = serde_json::from_slice(&to_bytes(Some((&played(), true, false, 0)), &stats)).unwrap();
+        let good: File = serde_json::from_slice(&to_bytes(Some((&played(), None, false, 0)), &stats)).unwrap();
         let tampers: [fn(&mut GameFile); 10] = [
             |f| f.grid = (255, 255),
             |f| f.grid = (4, 7),
