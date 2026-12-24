@@ -167,8 +167,8 @@ const WAVE_SOFTEN: f32 = 0.3;
 const SOUND_QUIET_PX: f32 = 6.0;
 const SOUND_CAP_GAP_PX: f32 = 4.0;
 const SOUND_GRIP_GAP_PX: f32 = 2.0;
-/// A wave's columns overlap by this much, so no seam shows between them.
-const SOUND_LAP_PX: f32 = 1.0;
+/// Keeps an edge that sits between two device pixels from going either way.
+const EDGE_BIAS: f32 = 1e-2;
 /// The part past the value, over the plain track's wash `(dark, light)`.
 const SOUND_REST: (f32, f32) = (0.24, 0.2);
 /// The track position slider `(compact, full)`: track, knob, the slot's
@@ -483,19 +483,27 @@ pub fn sound_cap(field: &Field, presence: f32) -> Piece {
     Piece { kind: PieceKind::Fill { t0: 0.0, t1: (w / field.fill_end.max(1.0)).min(1.0) }, x: 0.0, y: field.centre - r, w, h: field.track_h, start_r: r.min(w / 2.0), end_r: (r * presence).min(w / 2.0) }
 }
 
+/// `x` on the nearest device pixel. The two sides of a shared edge land on
+/// the same one, though rounding may tell them apart.
+fn device_px(x: f32, scale: f32) -> f32 {
+    (x * scale + EDGE_BIAS).round() / scale
+}
+
 /// Paints `field` from `sound`: `fill` up to its end (its gradient's two
 /// colours), `rest` past it.
 fn paint_sound(window: &mut Window, field: Field, style: SliderVisualizerStyle, sound: Sound, bounds: Bounds<Pixels>, rtl: bool, fill: (Color, Color), rest: Color) {
-    let lap = if style == SliderVisualizerStyle::Wave { SOUND_LAP_PX } else { 0.0 };
+    let scale = window.scale_factor();
     for bit in field.pieces(style, sound) {
         let ink = if bit.filled <= 0.0 { rest } else { rest.mix(fill.0.mix(fill.1, bit.at), bit.filled) };
-        let b = Bounds::new(point(bounds.origin.x + px(bit.left(field.width, rtl) - lap / 2.0), bounds.origin.y + px(bit.y)), gpui::size(px(bit.w + lap), px(bit.h)));
-        let quad = gpui::fill(b, ink.hsla()).corner_radii(px(bit.r));
+        let left = f32::from(bounds.origin.x) + bit.left(field.width, rtl);
+        let (top, h) = (bounds.origin.y + px(bit.y), px(bit.h));
         if style == SliderVisualizerStyle::Wave {
-            // Unsnapped, so the curve stays smooth.
-            window.paint_subpixel_quad(quad);
+            // Columns meet on whole device pixels, without a seam or an
+            // overlap; their heights stay unsnapped, so the curve is smooth.
+            let (x0, x1) = (device_px(left, scale), device_px(left + bit.w, scale));
+            window.paint_subpixel_quad(gpui::fill(Bounds::new(point(px(x0), top), gpui::size(px(x1 - x0), h)), ink.hsla()));
         } else {
-            window.paint_quad(quad);
+            window.paint_quad(gpui::fill(Bounds::new(point(px(left), top), gpui::size(px(bit.w), h)), ink.hsla()).corner_radii(px(bit.r)));
         }
     }
 }

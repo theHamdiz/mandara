@@ -27,7 +27,7 @@ pub use mandara_config::desktop::{SliderVisualizer, SliderVisualizerStyle};
 use mandara_services::spectrum::BANDS;
 use smallvec::SmallVec;
 
-use crate::plugins::panel_fx::{SpectrumTap, redraw_in};
+use crate::plugins::panel_fx::{BEAT, SpectrumTap, redraw_in, redraw_on_beat};
 use crate::plugins::visualizer::spline;
 
 // ── The rule ─────────────────────────────────────────────────────────────
@@ -115,7 +115,7 @@ pub enum Place {
 
 /// The FFT runs at about 60 Hz; drawing faster would repeat frames.
 const PANEL_FRAME: Duration = Duration::from_millis(16);
-const SIDEBAR_FRAME: Duration = Duration::from_millis(33);
+const SIDEBAR_FRAME: Duration = BEAT;
 /// An app holds a stream open but it is silent: look again this often.
 const QUIET_POLL: Duration = Duration::from_millis(500);
 /// The track turns into the visualizer, and back, over this long.
@@ -270,7 +270,9 @@ pub fn output_sound(kind: Kind, visible: bool, own: bool, place: Place, window: 
         (fade.step(bands, now), fade.next_frame(bands.is_some(), own && heard, place))
     });
     if let Some(next) = next {
-        redraw_in(next, window, cx);
+        // Sidebar cards keep one beat, so several of them moving cost the
+        // sidebar no more frames than one.
+        if place == Place::Sidebar && next == SIDEBAR_FRAME { redraw_on_beat(window, cx) } else { redraw_in(next, window, cx) }
     }
     sound
 }

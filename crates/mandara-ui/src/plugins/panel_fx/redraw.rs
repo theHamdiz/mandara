@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use gpui::{App, EntityId, Window};
+use smallvec::SmallVec;
 
 /// Nearby deadlines share the earlier redraw.
 const SLACK: Duration = Duration::from_millis(4);
@@ -48,9 +49,67 @@ pub fn redraw_in(delay: Duration, window: &mut Window, cx: &mut App) {
     }).detach();
 }
 
+/// The rate of small, long-lived motion: drifting weather, a sidebar
+/// slider moving with the music. It reads smoothly at about 30 fps.
+pub const BEAT: Duration = Duration::from_millis(33);
+
+/// Views waiting at once without an allocation.
+const WAITING_INLINE: usize = 8;
+
+/// The views waiting for the next beat. One timer wakes them all.
+#[derive(Default)]
+struct Waiting(SmallVec<[EntityId; WAITING_INLINE]>);
+
+impl Waiting {
+    /// Adds `view`; whether it is the first, which sets the timer.
+    fn join(&mut self, view: EntityId) -> bool {
+        let first = self.0.is_empty();
+        if !self.0.contains(&view) {
+            self.0.push(view);
+        }
+        first
+    }
+}
+
+thread_local! { static WAITING: RefCell<Waiting> = RefCell::default(); }
+
+/// Redraws this view on the next [`BEAT`]. Every view waiting for it is
+/// woken together, so cards moving side by side share one frame instead of
+/// each asking for its own. Schedule from a visible render: nothing waits
+/// once no view asks.
+pub fn redraw_on_beat(window: &mut Window, cx: &mut App) {
+    let view = window.current_view();
+    if !WAITING.with(|waiting| waiting.borrow_mut().join(view)) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(BEAT).await;
+        let views = WAITING.with(|waiting| waiting.take()).0;
+        cx.update(|cx| {
+            for view in views {
+                cx.notify(view);
+            }
+        });
+    })
+    .detach();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn views_waiting_for_a_beat_share_one_timer() {
+        let mut waiting = Waiting::default();
+        let (a, b) = (EntityId::from(1), EntityId::from(2));
+        assert!(waiting.join(a), "the first sets the timer");
+        assert!(!waiting.join(b));
+        assert!(!waiting.join(a), "asking twice in one frame waits once");
+        let woken = std::mem::take(&mut waiting).0;
+        assert_eq!(woken.as_slice(), [a, b]);
+        assert!(!woken.spilled(), "without an allocation");
+        assert!(waiting.join(b), "the next frame sets its own");
+    }
 
     #[test]
     fn a_superseded_deadline_cannot_redraw_or_remove_its_replacement() {

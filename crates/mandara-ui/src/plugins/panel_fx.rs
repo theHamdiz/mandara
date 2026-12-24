@@ -7,7 +7,7 @@
 //! screen, and the design tokens every built-in plugin shares.
 
 mod redraw;
-pub use redraw::redraw_in;
+pub use redraw::{BEAT, redraw_in, redraw_on_beat};
 pub(super) mod controls;
 pub(super) mod visibility;
 

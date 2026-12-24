@@ -8,21 +8,20 @@
 //! global `[general] units` (the old per-plugin `fahrenheit = true` still
 //! reads as Imperial, see [`ShellConfig::units`]).
 //!
-//! The scene repaints at [`SCENE_FRAME`] only while it is painted, and
+//! The scene repaints at [`super::panel_fx::BEAT`] only while it is painted, and
 //! only the view that painted it is notified. Because each scene frame
 //! re-renders that view, every label is formatted once per weather update
 //! (or units / language / config change) and the scene's colours are
 //! parsed once.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::f32::consts::TAU;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, EntityId, FontWeight, Global, IntoElement, ParentElement, PathBuilder, Pixels, SharedString, Styled, Window,
+    AnyElement, App, Bounds, ContentMask, FontWeight, Global, IntoElement, ParentElement, PathBuilder, Pixels, SharedString, Styled, Window,
     canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size,
 };
 use mandara_config::{ShellConfig, Units};
@@ -44,10 +43,6 @@ use crate::kit::{card, icon_button, reveal, text, tokens};
 use crate::state::config;
 
 pub const ID: &str = "weather";
-
-/// Scene frame interval: drifting weather reads smoothly at 30 fps and
-/// costs a fraction of a full-rate redraw.
-const SCENE_FRAME: Duration = Duration::from_millis(33);
 
 // ── Layout ───────────────────────────────────────────────────────────────
 
@@ -307,25 +302,11 @@ fn clock() -> f32 {
     START.get_or_init(Instant::now).elapsed().as_secs_f32()
 }
 
-thread_local! {
-    /// Views with a scene frame pending.
-    static PENDING: RefCell<HashSet<EntityId>> = RefCell::new(HashSet::new());
-}
-
-/// Re-renders the view painting a scene one scene frame from now
-/// (coalesced per view). Only called while a scene is being painted, so
-/// hidden scenes cost nothing, and only that view redraws.
+/// Re-renders the view painting a scene one beat from now
+/// (coalesced per view, and in step with the other cards that move). Only
+/// called while a scene is being painted, so hidden scenes cost nothing.
 fn schedule_frame(window: &mut Window, cx: &mut App) {
-    let view = window.current_view();
-    if !PENDING.with(|p| p.borrow_mut().insert(view)) {
-        return;
-    }
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(SCENE_FRAME).await;
-        PENDING.with(|p| p.borrow_mut().remove(&view));
-        cx.update(|cx| cx.notify(view));
-    })
-    .detach();
+    super::panel_fx::redraw_on_beat(window, cx);
 }
 
 /// Deterministic pseudo-random in `0..1` for particle `i`, channel `k`.
