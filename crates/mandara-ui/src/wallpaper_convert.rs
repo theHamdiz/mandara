@@ -219,6 +219,14 @@ fn inherit_choice(
     }
 }
 
+/// Whether the codec or decode setting changed after a conversion check.
+fn settings_changed(
+    checked: &mandara_config::desktop::WallpaperVideo,
+    now: &mandara_config::desktop::WallpaperVideo,
+) -> bool {
+    checked.codec != now.codec || checked.decode != now.decode
+}
+
 /// Join only the attempt that is converting this file, at this codec.
 fn same_conversion(
     job: &Job,
@@ -937,6 +945,21 @@ fn start_soon(source: PathBuf, apply: bool, request_token: u64, cx: &mut App) {
                 }
                 return;
             };
+            let video_now = crate::state::config(cx)
+                .read(cx)
+                .get()
+                .wallpaper
+                .video
+                .clone();
+            if settings_changed(&video, &video_now) {
+                // Ready and Refuse belong to the settings this probe used.
+                // A newer codec keeps the pending choice and checks again.
+                start_soon(source, pending.apply, pending.request_token, cx);
+                if cx.default_global::<Conversions>().resolving == 0 {
+                    next_waiting(cx);
+                }
+                return;
+            }
             match checked {
                 (Verdict::Convert, Some(codec)) => start(
                     source,
@@ -1637,6 +1660,29 @@ mod tests {
             mandara_media::Codec::Vp9,
             &same
         ));
+    }
+
+    /// A recheck that used the previous codec must not decide for the new one.
+    #[test]
+    fn a_codec_change_invalidates_the_recheck() {
+        let av1 = mandara_config::desktop::WallpaperVideo {
+            codec: mandara_config::desktop::VideoCodec::Av1,
+            decode: mandara_config::desktop::VideoDecode::Auto,
+            ..Default::default()
+        };
+        let vp9 = mandara_config::desktop::WallpaperVideo {
+            codec: mandara_config::desktop::VideoCodec::Vp9,
+            decode: mandara_config::desktop::VideoDecode::Auto,
+            ..Default::default()
+        };
+        assert!(!settings_changed(&av1, &av1));
+        assert!(settings_changed(&av1, &vp9));
+        let hardware = mandara_config::desktop::WallpaperVideo {
+            codec: mandara_config::desktop::VideoCodec::Av1,
+            decode: mandara_config::desktop::VideoDecode::Hardware,
+            ..Default::default()
+        };
+        assert!(settings_changed(&av1, &hardware));
     }
 
     /// A failed clip stays suppressed for the same file and settings.

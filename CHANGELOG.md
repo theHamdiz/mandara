@@ -48,7 +48,8 @@ About lists every recent contributor, Update all stays in the shell, video wallp
   Auto counts a codec only when the GPU can decode it. A clip you chose
   still becomes the wallpaper if its conversion retargets, a file replaced
   in place converts again, and a clip that no longer needs converting
-  under the current codec is left as it is.
+  under the current codec is left as it is. A codec change while that
+  check is running is checked again.
 
 ## 0.62.3 — 2026-12-23
 
