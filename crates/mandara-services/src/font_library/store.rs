@@ -22,6 +22,9 @@ use serde::{Deserialize, Serialize};
 /// The receipt in a family's folder; the leading dot keeps fontconfig away.
 const RECEIPT: &str = ".mandara-font.json";
 const STAGING: &str = ".staging";
+/// Ends the names of files in a family being put together: a program that
+/// looks for fonts in hidden folders too doesn't take them for some.
+const PART: &str = ".part";
 const LOCK: &str = ".lock";
 /// Version of the receipt.
 const VERSION: u32 = 1;
@@ -150,6 +153,31 @@ fn fingerprint(files: &[InstalledFile]) -> String {
     crate::models::hex(&hash.finalize()[..FINGERPRINT_BYTES])
 }
 
+/// The folder name for the files of `receipt`.
+fn name_for(receipt: &Installed) -> String {
+    format!("{}-{}", folder_name(&receipt.family), fingerprint(&receipt.files))
+}
+
+/// Whether [`Store::commit`] gave `folder` its name, for these very files.
+/// A copy the person made has the receipt too, and is theirs.
+fn placed(folder: &str, receipt: &Installed) -> bool {
+    folder.strip_prefix(&name_for(receipt)).is_some_and(|rest| {
+        rest.is_empty() || rest.strip_prefix('-').is_some_and(|n| !n.starts_with('0') && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// Deletes what is in `dir` under a name that begins with `prefix`, when
+/// it hasn't changed for a day: its process ended halfway.
+pub(super) fn sweep(dir: &Path, prefix: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten().filter(|e| e.file_name().as_encoded_bytes().starts_with(prefix.as_bytes())) {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > STAGING_AGE) {
+            let _ = if meta.is_dir() { std::fs::remove_dir_all(entry.path()) } else { std::fs::remove_file(entry.path()) };
+        }
+    }
+}
+
 /// `name`, or `name-2`, `name-3`… until `free` says so.
 fn unused(name: &str, mut free: impl FnMut(&str) -> bool) -> String {
     if free(name) {
@@ -167,11 +195,16 @@ pub struct Staged {
 }
 
 impl Staged {
-    /// A path for a new file called like `name`, and the name it got.
+    /// A path to write a new file called like `name` to, and the name it
+    /// will have once the family is in place.
     pub fn slot(&mut self, name: &str) -> (PathBuf, String) {
         let name = unused(&file_name(name), |n| !self.names.contains(&n.to_lowercase()));
         self.names.insert(name.to_lowercase());
-        (self.dir.path().join(&name), name)
+        (self.part(&name), name)
+    }
+
+    fn part(&self, name: &str) -> PathBuf {
+        self.dir.path().join(format!("{name}{PART}"))
     }
 
     /// Only the folder, for files that aren't sorted into families yet.
@@ -237,7 +270,7 @@ impl Store {
         let mut receipt: Installed = serde_json::from_slice(&text).ok()?;
         receipt.files.retain(|f| plain(&f.name) && f.name != RECEIPT);
         receipt.folder = folder.into();
-        (receipt.version == VERSION).then_some(receipt)
+        (receipt.version == VERSION && placed(folder, &receipt)).then_some(receipt)
     }
 
     /// Every installed family, by name.
@@ -279,13 +312,7 @@ impl Store {
 
     /// Removes staging folders of processes that ended halfway.
     pub fn sweep(&self) {
-        let Ok(entries) = std::fs::read_dir(self.root.join(STAGING)) else { return };
-        for entry in entries.flatten() {
-            let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > STAGING_AGE);
-            if old {
-                let _ = std::fs::remove_dir_all(entry.path());
-            }
-        }
+        sweep(&self.root.join(STAGING), "");
     }
 
     /// Moves a finished family into the font folder, in place of an earlier
@@ -326,7 +353,10 @@ impl Store {
         // its own: programs know fonts by path, so a path must never come
         // to hold another font.
         let free = |name: &str| std::fs::symlink_metadata(self.root.join(name)).is_err();
-        let folder = unused(&format!("{}-{}", folder_name(&family), fingerprint(&staged.receipt.files)), free);
+        let folder = unused(&name_for(&staged.receipt), free);
+        for file in &staged.receipt.files {
+            std::fs::rename(staged.part(&file.name), staged.dir.path().join(&file.name)).map_err(|e| self.failed(&e))?;
+        }
         std::fs::rename(staged.dir.path(), self.root.join(&folder)).map_err(|e| self.failed(&e))?;
         let _ = File::open(&self.root).and_then(|d| d.sync_all());
         for before in &before {
@@ -351,7 +381,7 @@ impl Store {
         entries
             .flatten()
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|folder| folder.strip_prefix(name.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('-')))
+            .filter(|folder| folder.starts_with(name.as_str()))
             .filter_map(|folder| self.read(&folder))
             .filter(|i| i.source == source && super::catalog::compare_names(&i.family, family).is_eq())
             .collect()

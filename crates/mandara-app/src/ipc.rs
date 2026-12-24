@@ -74,8 +74,9 @@ fn reply_timeout(args: &[String]) -> Duration {
         (Some("ai"), Some("load" | "unload")) => MODEL_REPLY_TIMEOUT,
         (Some("models"), Some("download")) => MODEL_REPLY_TIMEOUT,
         (Some("theme"), Some("apps" | "export")) => THEME_REPLY_TIMEOUT,
-        // Any number of downloads, or a slow server's list.
-        (Some("fonts"), Some("install" | "sources")) => THEME_REPLY_TIMEOUT,
+        // Any number of downloads, a slow server's list, or a slow disk
+        // where every file is read before it is removed.
+        (Some("fonts"), Some("install" | "remove" | "sources" | "reload")) => THEME_REPLY_TIMEOUT,
         (Some("display"), _) => DISPLAY_REPLY_TIMEOUT,
         (Some("icons" | "cursor"), Some("install" | "import")) => THEME_REPLY_TIMEOUT,
         // Boot look downloads themes, waits for your password and rebuilds
@@ -374,6 +375,10 @@ mod tests {
         assert_eq!(reply_timeout(&words("icons install papirus/dark")),THEME_REPLY_TIMEOUT);
         assert_eq!(reply_timeout(&words("cursor import https://example.org/c.tar.xz --unverified")),THEME_REPLY_TIMEOUT);
         assert_eq!(reply_timeout(&words("icons list")),REPLY_TIMEOUT);
+        for command in ["fonts install Amiri", "fonts remove Amiri, Cairo", "fonts sources refresh", "fonts reload"] {
+            assert_eq!(reply_timeout(&words(command)), THEME_REPLY_TIMEOUT, "{command}");
+        }
+        assert_eq!(reply_timeout(&words("fonts list")), REPLY_TIMEOUT);
         assert_eq!(
             reply_timeout(&words("theme apps enable community:rofi")),
             THEME_REPLY_TIMEOUT

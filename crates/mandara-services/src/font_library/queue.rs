@@ -15,8 +15,10 @@ use std::time::{Duration, Instant};
 
 use mandara_i18n::{t, tf};
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 
 use super::import::{self, Report};
+use super::left::Left;
 use super::net::{Expect, Net};
 use super::source::{self, Sources};
 use super::store::{Installed, InstalledFile, Removed, Store};
@@ -32,7 +34,7 @@ pub const PROGRESS_EVERY: Duration = Duration::from_millis(200);
 const SPARE_SPACE: u64 = 64 << 20;
 
 /// A family of a source.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Key {
     pub source: String,
     pub family: String,
@@ -58,7 +60,7 @@ impl Key {
 }
 
 /// What to do with a family.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Work {
     Install,
     Remove,
@@ -128,7 +130,7 @@ struct Running {
     stop: Arc<AtomicBool>,
     done: Arc<AtomicU64>,
     bytes: u64,
-    removing: bool,
+    work: Work,
 }
 
 enum Status {
@@ -159,12 +161,14 @@ pub struct Env {
     /// Added index addresses.
     pub added: Vec<String>,
     pub net: Net,
+    /// Notes what was left to do when Studio closed.
+    pub left: PathBuf,
 }
 
 impl Env {
     /// The person's real folders and the default servers.
     pub fn current(added: Vec<String>) -> Self {
-        Self { store: Store::default(), catalogs: source::cache_dir(), added, net: Net::default() }
+        Self { store: Store::default(), catalogs: source::cache_dir(), added, net: Net::default(), left: mandara_config::paths::state_dir().join("fonts-left.json") }
     }
 
     pub fn sources(&self) -> Sources<'_> {
@@ -200,6 +204,10 @@ impl Queue {
         let (events, rx) = async_channel::unbounded();
         let added = Mutex::new(env.added.clone());
         (Self(Arc::new(Shared { env, added, inner: Mutex::default(), library: Mutex::default(), events, since: Instant::now(), told: AtomicU64::new(0) })), rx)
+    }
+
+    pub fn env(&self) -> &Env {
+        &self.0.env
     }
 
     /// The added index addresses to look fonts up in from now on.
@@ -270,6 +278,35 @@ impl Queue {
         }
     }
 
+    /// Starts nothing new: the running jobs end, the waiting ones are taken
+    /// off. Returns every job that isn't done, the running and failed ones
+    /// included.
+    pub fn finish(&self) -> Vec<Left> {
+        let mut inner = self.0.inner.lock();
+        let waiting = std::mem::take(&mut inner.waiting);
+        for job in &waiting {
+            inner.leave_out(job);
+        }
+        if !waiting.is_empty() {
+            let _ = self.0.events.try_send(Event::Cancelled);
+        }
+        let mut out: Vec<Left> = inner.running.iter().map(|r| Left { key: (*r.key).clone(), work: r.work.clone(), bytes: r.bytes }).collect();
+        let failed = inner.states.values().filter_map(|status| if let Status::Failed(job, _) = status { Some(job) } else { None });
+        out.extend(waiting.iter().chain(failed).map(|job| Left { key: (*job.key).clone(), work: job.work.clone(), bytes: job.bytes }));
+        out
+    }
+
+    /// Lists jobs an earlier run left as failed, because of `why`, so they
+    /// can be tried again.
+    pub fn add_failed(&self, left: Vec<Left>, why: &str) {
+        let why: Arc<str> = why.into();
+        let mut inner = self.0.inner.lock();
+        for Left { key, work, bytes } in left {
+            let key = Arc::new(key);
+            inner.states.entry(key.clone()).or_insert_with(|| Status::Failed(Job { key, work, bytes }, why.clone()));
+        }
+    }
+
     /// Tries failed jobs again: one, or all.
     pub fn retry(&self, key: Option<&Key>) {
         let failed = self.take_failed(key);
@@ -319,7 +356,7 @@ impl Queue {
             failed: inner.states.values().filter(|s| matches!(s, Status::Failed(..))).count(),
             finished: inner.finished,
             jobs: inner.jobs,
-            removing: inner.waiting.iter().all(|job| job.work == Work::Remove) && inner.running.iter().all(|r| r.removing) && inner.waiting.len() + inner.running.len() > 0,
+            removing: inner.waiting.iter().all(|job| job.work == Work::Remove) && inner.running.iter().all(|r| r.work == Work::Remove) && inner.waiting.len() + inner.running.len() > 0,
             bytes_done: inner.bytes_done + inner.running.iter().map(|r| r.done.load(Ordering::Relaxed)).sum::<u64>(),
             bytes: inner.bytes,
         }
@@ -328,7 +365,7 @@ impl Queue {
 
 impl Running {
     fn state(&self) -> JobState {
-        JobState::Running { done: self.done.load(Ordering::Relaxed), total: self.bytes, removing: self.removing }
+        JobState::Running { done: self.done.load(Ordering::Relaxed), total: self.bytes, removing: self.work == Work::Remove }
     }
 }
 
@@ -358,7 +395,7 @@ impl Shared {
         let mut inner = self.inner.lock();
         if let Some(job) = inner.waiting.pop_front() {
             let (stop, done) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
-            inner.running.push(Running { key: job.key.clone(), stop: stop.clone(), done: done.clone(), bytes: job.bytes, removing: job.work == Work::Remove });
+            inner.running.push(Running { key: job.key.clone(), stop: stop.clone(), done: done.clone(), bytes: job.bytes, work: job.work.clone() });
             inner.states.insert(job.key.clone(), Status::Running);
             return Some((job, stop, done));
         }

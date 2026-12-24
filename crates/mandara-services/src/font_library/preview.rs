@@ -11,6 +11,7 @@
 //! scrolled away before its turn is never fetched, and one being fetched is
 //! abandoned.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +35,12 @@ const MAX_CACHE: u64 = 24 << 20;
 const MAX_CACHED: usize = 4000;
 /// Their folder, below the catalogues'.
 const FOLDER: &str = "previews";
+/// Begins the names of files being written there.
+const PART: &str = ".part-";
+/// Kept for a family without a preview.
+const NO_PREVIEW: &[u8] = b"none";
+/// The first bytes of a font file say its kind.
+const MAGIC_BYTES: usize = 4;
 /// Bytes of the hash a cut-down font is named by.
 const NAME_BYTES: usize = 16;
 /// Where the baseline sits in a picture, from the top.
@@ -221,13 +228,15 @@ fn font(net: &Net, cache: &Path, want: &Want, stop: &AtomicBool) -> Result<Optio
     }
     let file = cache.join(hex(&key.finalize()[..NAME_BYTES]));
     if let Ok(meta) = std::fs::metadata(&file) {
-        // An empty file notes that there is no preview; that is asked again
-        // now and then.
         let old = meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > STALE_AFTER);
-        match meta.len() {
-            0 if !old => return Ok(None),
-            0 => {}
-            _ => return std::fs::read(&file).map(|bytes| Some(fontdb::Source::Binary(Arc::new(bytes)))).map_err(|e| e.to_string()),
+        let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+        match bytes.as_slice() {
+            // Asked again now and then.
+            NO_PREVIEW if !old => return Ok(None),
+            NO_PREVIEW => {}
+            // Empty or blank: the computer went off before it was written.
+            bytes if bytes.iter().take(MAGIC_BYTES).all(|b| *b == 0) => {}
+            _ => return Ok(Some(fontdb::Source::Binary(Arc::new(bytes)))),
         }
     }
     let bytes = match net.bytes_if_any(&css_address(&net.hosts.css, want), MAX_CSS, stop)? {
@@ -238,11 +247,19 @@ fn font(net: &Net, cache: &Path, want: &Want, stop: &AtomicBool) -> Result<Optio
         None => None,
     };
     let bytes = bytes.unwrap_or_default();
-    let _ = std::fs::create_dir_all(cache);
-    if let Err(e) = mandara_config::store::write_atomic(&file, &bytes) {
+    if let Err(e) = keep(cache, &file, if bytes.is_empty() { NO_PREVIEW } else { &bytes }) {
         tracing::debug!("font preview cache: {e}");
     }
     Ok((!bytes.is_empty()).then(|| fontdb::Source::Binary(Arc::new(bytes))))
+}
+
+/// Writes `bytes` to `file`, whole or not at all. Nothing waits for the
+/// disk: what a power cut spoils is fetched again.
+fn keep(cache: &Path, file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    std::fs::create_dir_all(cache)?;
+    let mut new = tempfile::Builder::new().prefix(PART).tempfile_in(cache)?;
+    new.write_all(bytes)?;
+    new.persist(file).map(|_| ()).map_err(|e| e.error)
 }
 
 /// Whether `name` is one [`font`] gives.
@@ -253,6 +270,7 @@ fn ours(name: &std::ffi::OsStr) -> bool {
 /// Keeps the cache of cut-down fonts within bounds, oldest out first.
 /// Any other file in the folder is left alone.
 fn prune(cache: &Path) {
+    super::store::sweep(cache, PART);
     let Ok(entries) = std::fs::read_dir(cache) else { return };
     let mut files: Vec<(SystemTime, u64, PathBuf)> = entries.flatten().filter(|e| ours(&e.file_name())).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.metadata().ok()?.len(), e.path()))).collect();
     let mut bytes: u64 = files.iter().map(|f| f.1).sum();

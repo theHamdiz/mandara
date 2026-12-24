@@ -380,7 +380,7 @@ struct Setup {
 fn setup(families: &[&str]) -> Setup {
     let dir = tempfile::tempdir().unwrap();
     let server = library_server(families);
-    let env = Env { store: Store::at(dir.path().join("fonts")), catalogs: dir.path().join("cache"), added: Vec::new(), net: server.net() };
+    let env = Env { store: Store::at(dir.path().join("fonts")), catalogs: dir.path().join("cache"), added: Vec::new(), net: server.net(), left: dir.path().join("left.json") };
     assert_eq!(env.sources().fetch_default(&env.net, true, &RUNNING).unwrap(), families.len() * 2);
     Setup { dir, server, env }
 }
@@ -707,7 +707,7 @@ fn removing_takes_every_copy_of_a_family() {
     let one = install_bytes(&store, "s", "Twice", &[("a.ttf", b"one".to_vec())]);
     let other = install_bytes(&store, "s", "Twice Over", &[("a.ttf", b"one".to_vec())]);
     // What a crash between placing a new copy and deleting the old leaves.
-    let copy = store.root().join(format!("{}-copy", one.folder));
+    let copy = store.root().join(format!("{}-2", one.folder));
     std::fs::create_dir(&copy).unwrap();
     for file in ["a.ttf", ".mandara-font.json"] {
         std::fs::copy(store.root().join(&one.folder).join(file), copy.join(file)).unwrap();
@@ -717,6 +717,138 @@ fn removing_takes_every_copy_of_a_family() {
     assert!(removed.kept.is_empty() && removed.names == ["Twice"], "{removed:?}");
     assert_eq!(store.installed(), std::slice::from_ref(&other));
     assert!(!copy.exists());
+}
+
+/// A copy the person made in a file manager, receipt and all, is theirs.
+#[test]
+fn a_copy_the_person_made_is_never_touched() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("library"));
+    let one = install_bytes(&store, "s", "Cairo", &[("a.ttf", b"one".to_vec())]);
+    let copies = [" (copy)", "-copy", "-02", "-", "2", "-backup-2"].map(|end| store.root().join(format!("{}{end}", one.folder))).into_iter().chain([store.root().join("cairo"), store.root().join("cairo-1a2b3c4d")]).collect::<Vec<_>>();
+    let copy = |to: &PathBuf| {
+        std::fs::create_dir(to).unwrap();
+        for file in ["a.ttf", ".mandara-font.json"] {
+            std::fs::copy(store.root().join(&one.folder).join(file), to.join(file)).unwrap();
+        }
+    };
+    copies.iter().for_each(copy);
+    assert_eq!(store.installed(), std::slice::from_ref(&one), "a copy isn't an install");
+    // An update puts the new files in place of the old.
+    let two = install_bytes(&store, "s", "Cairo", &[("a.ttf", b"two".to_vec())]);
+    assert!(!store.root().join(&one.folder).exists() && store.root().join(&two.folder).exists());
+    store.remove("s", "Cairo").unwrap();
+    assert!(store.installed().is_empty());
+    for copy in copies {
+        assert!(copy.join("a.ttf").exists() && copy.join(".mandara-font.json").exists(), "{}", copy.display());
+    }
+}
+
+/// Programs that look into hidden folders too must not take a font for
+/// installed while it is still being put together.
+#[test]
+fn a_family_being_put_together_has_no_font_files_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("library"));
+    let mut staged = store.stage(Installed { family: "A".into(), source: "s".into(), ..Installed::default() }).unwrap();
+    let bytes = font("A", 400, false);
+    let (to, name) = staged.slot("A.ttf");
+    std::fs::write(&to, &bytes).unwrap();
+    staged.add(InstalledFile { name, size: bytes.len() as u64, sha256: sha256(&bytes), license: false });
+    let faces = || {
+        let mut db = fontdb::Database::new();
+        db.load_fonts_dir(store.root());
+        db.len()
+    };
+    assert_eq!(faces(), 0);
+    let installed = store.commit(staged, false).unwrap();
+    assert_eq!(faces(), 1);
+    assert_eq!(store.font_files(), [store.root().join(installed.folder).join("A.ttf")]);
+}
+
+#[test]
+fn work_folders_of_a_process_that_ended_are_removed_after_a_day() {
+    let s = setup(&["Alpha"]);
+    let old = std::time::SystemTime::now() - Duration::from_secs(25 * 60 * 60);
+    let folder = |name: &str, at: Option<std::time::SystemTime>| {
+        let folder = s.env.catalogs.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("index"), b"half").unwrap();
+        if let Some(at) = at {
+            std::fs::File::open(&folder).unwrap().set_modified(at).unwrap();
+        }
+        folder
+    };
+    let (gone, busy, other) = (folder(".index-old", Some(old)), folder(".index-new", None), folder("mine", Some(old)));
+    s.env.sources().fetch_default(&s.env.net, true, &RUNNING).unwrap();
+    assert!(!gone.exists() && busy.exists() && other.exists());
+}
+
+#[test]
+fn a_source_is_found_the_way_it_was_typed() {
+    let typed = ["https://Fonts.Example", " https://fonts.example:443/a/../index.json "];
+    let kept: Vec<String> = typed.iter().map(|a| super::source::check_address(a).unwrap()).collect();
+    assert_ne!(kept[0], typed[0]);
+    for (typed, kept_as) in typed.iter().zip(&kept) {
+        assert_eq!(super::source::find_added(&kept, typed), Some(kept_as));
+        assert_eq!(super::source::find_added(&kept, kept_as), Some(kept_as));
+    }
+    assert_eq!(super::source::find_added(&kept, "https://fonts.example/other"), None);
+    assert_eq!(super::source::find_added(&kept, "fonts"), None);
+}
+
+/// Closing Studio ends what runs, starts nothing more and says what is left.
+#[test]
+fn a_batch_that_is_closed_can_be_gone_on_with() {
+    let families = ["A", "B", "C", "D", "E", "F"];
+    let s = setup(&families);
+    s.server.slow(true);
+    let (queue, events) = Queue::new(s.env.clone());
+    queue.add(families.map(|f| (google(f), Work::Install, 1000)));
+    until(&events, |e| matches!(e, Event::Progress));
+    let left = queue.finish();
+    assert_eq!(left.len(), families.len(), "the running ones too");
+    until(&events, |e| matches!(e, Event::Idle { changed: true }));
+    let done = s.env.store.installed().len();
+    assert!((1..=super::queue::CONCURRENT).contains(&done), "{done} finished");
+    drop(queue);
+
+    super::left::save(&s.env.left, &left);
+    let left = super::left::load(&s.env.left, &s.env.store);
+    assert_eq!(left.len(), families.len() - done, "what is installed isn't left");
+    s.server.slow(false);
+    let (queue, events) = Queue::new(s.env.clone());
+    let all = left.len();
+    queue.add_failed(left, "closed");
+    assert_eq!((queue.summary().failed, queue.summary().active()), (all, false));
+    assert!(queue.failed().iter().all(|(_, why)| **why == *"closed"));
+    queue.retry(None);
+    until(&events, |e| matches!(e, Event::Idle { changed: true }));
+    assert_eq!(s.env.store.installed().len(), families.len());
+    assert!(super::left::load(&s.env.left, &s.env.store).is_empty());
+    super::left::save(&s.env.left, &[]);
+    assert!(!s.env.left.exists());
+    std::fs::write(&s.env.left, b"[{\"key\":").unwrap();
+    assert!(super::left::load(&s.env.left, &s.env.store).is_empty());
+}
+
+/// A kept preview spoiled by a power cut is fetched again.
+#[test]
+fn a_blank_preview_file_is_fetched_again() {
+    let server = Server::start();
+    server.put("/css2?family=Alpha&text=Al", format!("@font-face {{ src: url({}) format('truetype'); }}", server.url("/subset/1")));
+    server.put("/subset/1", font("Alpha", 400, false));
+    let dir = tempfile::tempdir().unwrap();
+    let (previews, rx) = Previews::start(server.net(), dir.path()).unwrap();
+    previews.want(vec![want(1, "Alpha", "Al")], LOOK);
+    assert!(matches!(next(&rx), (1, Drawn::Ready(_))));
+    let kept: Vec<PathBuf> = std::fs::read_dir(dir.path().join("previews")).unwrap().flatten().map(|e| e.path()).collect();
+    let [kept] = kept.as_slice() else { panic!("{kept:?}") };
+    for spoiled in [Vec::new(), vec![0; 4096]] {
+        std::fs::write(kept, spoiled).unwrap();
+        previews.want(vec![want(2, "Alpha", "Al")], LOOK);
+        assert!(matches!(next(&rx), (2, Drawn::Ready(_))));
+    }
 }
 
 #[test]
@@ -819,7 +951,7 @@ fn cancelling_a_long_list_is_told_once() {
 #[test]
 fn two_archives_of_the_same_name_are_both_imported() {
     let dir = tempfile::tempdir().unwrap();
-    let env = Env { store: Store::at(dir.path().join("fonts")), catalogs: dir.path().join("cache"), added: Vec::new(), net: Server::start().net() };
+    let env = Env { store: Store::at(dir.path().join("fonts")), catalogs: dir.path().join("cache"), added: Vec::new(), net: Server::start().net(), left: dir.path().join("left.json") };
     let archives = ["One", "Two"].map(|name| {
         let folder = dir.path().join(name);
         std::fs::create_dir(&folder).unwrap();

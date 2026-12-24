@@ -12,7 +12,7 @@ use gpui::{App, AsyncApp};
 use mandara_config::ShellConfig;
 use mandara_i18n::{t, tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
-use mandara_services::font_library::source::{added_id, check_address, MAX_ADDED};
+use mandara_services::font_library::source::{added_id, check_address, find_added, MAX_ADDED};
 use mandara_services::font_library::{queue, view, Category, Env, Filter, Installed, Key, Library, Outcome, Script, Sort, State, Work};
 use serde_json::{Value, json};
 
@@ -152,10 +152,26 @@ fn family_list(text: &str) -> Vec<&str> {
     text.split(',').map(str::trim).filter(|n| !n.is_empty()).collect()
 }
 
-/// Whether the words name files rather than families.
+/// The files `text` names, when it begins with a path. File names have
+/// commas too (`Inter[opsz,wght].ttf`): only one before another path
+/// parts two.
 fn as_files(text: &str) -> Option<Vec<PathBuf>> {
-    let list = family_list(text);
-    (!list.is_empty() && list.iter().all(|p| p.starts_with(['/', '~']))).then(|| list.into_iter().map(mandara_config::paths::expand_tilde).collect())
+    const PATH: [char; 2] = ['/', '~'];
+    let text = text.trim();
+    if !text.starts_with(PATH) {
+        return None;
+    }
+    let whole = mandara_config::paths::expand_tilde(text);
+    if whole.exists() {
+        return Some(vec![whole]);
+    }
+    let (mut files, mut from) = (Vec::new(), 0);
+    let ends = text.match_indices(',').map(|(at, _)| at).filter(|at| text[at + 1..].trim_start().starts_with(PATH)).chain([text.len()]);
+    for end in ends {
+        files.push(mandara_config::paths::expand_tilde(text[from..end].trim().trim_end_matches(',')));
+        from = end + 1;
+    }
+    Some(files)
 }
 
 /// How a batch of jobs went, as the answer. An error when none went well.
@@ -322,11 +338,8 @@ pub(super) fn register(r: &mut PluginRegistry) {
     r.command(
         id,
         CommandSpec::new_output("fonts sources remove", tk("Take an added font index off the list; its installed fonts stay"), |a, cx| {
-            let address = a.str(0)?.to_owned();
             let env = env(cx);
-            if !env.added.contains(&address) {
-                return Err(t("This address isn't one of your sources").into());
-            }
+            let address = find_added(&env.added, a.str(0)?).ok_or_else(|| t("This address isn't one of your sources").to_string())?.clone();
             let gone = address.clone();
             update_config(cx, move |c| c.font_library.sources.retain(|s| *s != gone));
             Ok(job(
@@ -370,6 +383,25 @@ mod tests {
         assert_eq!(family_list(" Noto Sans , Amiri,,"), ["Noto Sans", "Amiri"]);
         assert_eq!(as_files("/a/b c.ttf, /d.zip").unwrap(), [PathBuf::from("/a/b c.ttf"), "/d.zip".into()]);
         assert!(as_files("Amiri").is_none() && as_files("").is_none());
+        assert_eq!(as_files("/a/Inter[opsz,wght].ttf,~/b.zip ,/c, d.otf").unwrap(), [PathBuf::from("/a/Inter[opsz,wght].ttf"), mandara_config::paths::expand_tilde("~/b.zip"), "/c, d.otf".into()]);
+        // One file that is there, whatever its name.
+        let dir = tempfile::tempdir().unwrap();
+        let odd = dir.path().join("a, ");
+        std::fs::create_dir_all(&odd).unwrap();
+        let odd = odd.join("b.ttf");
+        std::fs::write(&odd, "font").unwrap();
+        assert_eq!(as_files(odd.to_str().unwrap()).unwrap(), [odd]);
+    }
+
+    /// A path never asks the network, not even when it is wrong.
+    #[test]
+    fn a_path_never_fetches_the_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("Inter[opsz,wght].ttf");
+        let env = Env { store: mandara_services::font_library::Store::at(dir.path().join("fonts")), catalogs: dir.path().join("lists"), ..Env::current(Vec::new()) };
+        let error = install(&env, missing.to_str().unwrap(), &ShellConfig::default()).unwrap_err();
+        assert!(error.starts_with("Inter[opsz,wght].ttf: "), "{error}");
+        assert!(!env.catalogs.exists());
     }
 
     #[test]

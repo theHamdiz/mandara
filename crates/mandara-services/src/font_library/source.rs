@@ -34,6 +34,8 @@ pub const STALE_AFTER: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_LIST: u64 = 1 << 20;
 /// Largest index file downloaded.
 const MAX_DOWNLOAD: u64 = index::MAX_INDEX;
+/// Begins the names of the folders indexes are compiled in.
+const WORK: &str = ".index-";
 /// An index's name while it is compiled.
 const INDEX: &str = "index";
 /// Digits of a commit id.
@@ -115,6 +117,13 @@ pub fn check_address(text: &str) -> Result<String, String> {
 /// The id of an added address: its host and path.
 pub fn added_id(address: &str) -> String {
     format!("user:{}", address.trim_start_matches("https://"))
+}
+
+/// The address in `added` that `typed` means: as it is kept, or the way it
+/// was typed when it was added.
+pub fn find_added<'a>(added: &'a [String], typed: &str) -> Option<&'a String> {
+    let kept = check_address(typed).ok();
+    added.iter().find(|address| **address == typed.trim() || Some(*address) == kept.as_ref())
 }
 
 /// The library's own folder in the cache.
@@ -205,7 +214,13 @@ impl Sources<'_> {
 
     /// A folder to download and compile an index in.
     fn work(&self) -> Result<tempfile::TempDir, String> {
-        std::fs::create_dir_all(self.dir).and_then(|()| tempfile::Builder::new().prefix(".index-").tempdir_in(self.dir)).map_err(|e| e.to_string())
+        self.sweep();
+        std::fs::create_dir_all(self.dir).and_then(|()| tempfile::Builder::new().prefix(WORK).tempdir_in(self.dir)).map_err(|e| e.to_string())
+    }
+
+    /// Removes the work folders of processes that ended halfway.
+    pub fn sweep(&self) {
+        super::store::sweep(self.dir, WORK);
     }
 
     /// Downloads one gzip index of the default at `commit`.

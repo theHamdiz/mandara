@@ -15,6 +15,7 @@
 pub mod catalog;
 pub mod import;
 pub mod index;
+pub mod left;
 pub mod net;
 pub mod preview;
 pub mod queue;
@@ -29,6 +30,7 @@ mod fixture;
 mod tests;
 
 pub use catalog::{Catalog, Category, Detail, Family, Script, SourceMeta};
+pub use left::Left;
 pub use queue::{Env, Event, JobState, Key, Outcome, Queue, Work};
 pub use source::{Sources, State};
 pub use store::{Installed, Store};
