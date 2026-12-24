@@ -33,11 +33,40 @@ fn is_mark(c: char) -> bool {
     matches!(c as u32, 0x0300..=0x036F | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06ED | 0x200B..=0x200F | 0xFE00..=0xFE0F)
 }
 
-/// Whether the spaces before `after` hold it to the word they follow: a pause
-/// sign of the Qur'an, or a full stop or closing quotation mark set apart from
-/// its word (`قَدِيرٌ ۗ`, `سَلَمَةُ " .`), never starts a row.
-pub fn held(after: &str) -> bool {
-    let mut rest = after.chars().skip_while(|c| c.is_whitespace() || matches!(c, '"' | '”' | '’' | '»' | '}' | ')' | ']'));
+/// Whether the spaces at byte `at` of `line` hold what is on either side of
+/// them together: a pause sign of the Qur'an, or a full stop or closing
+/// quotation mark set apart from its word (`قَدِيرٌ ۗ`, `سَلَمَةُ " .`), never
+/// starts a row, and an opening one (`قَالَ " أَيُّكُمْ`) never ends it.
+pub fn held(line: &str, at: usize) -> bool {
+    ends_the_word(&line[at..]) || quote_holds(line, at)
+}
+
+/// Whether a `"` is open at byte `at` of `line`. Each one opens or closes in
+/// turn, but one before a full stop or a comma always closes: a text may
+/// begin inside a quotation.
+fn quoted(line: &str, at: usize) -> bool {
+    line[..at].match_indices('"').fold(false, |open, (i, _)| {
+        let next = line[i + 1..].chars().find(|c| !c.is_whitespace() && !matches!(c, '\u{200E}' | '\u{200F}'));
+        !open && !matches!(next, Some('.' | ',' | ';' | '!' | '?' | '،' | '؛' | '؟' | '۔'))
+    })
+}
+
+/// Whether the space at `at` stands inside a pair of `"`, next to one of them
+/// that has spaces on both sides.
+fn quote_holds(line: &str, at: usize) -> bool {
+    let sign = |c: &char| !matches!(c, '\u{200E}' | '\u{200F}');
+    let space = |c: char| c.is_whitespace();
+    let (before, after) = line.split_at(at);
+    let mut back = before.chars().rev().filter(sign);
+    let mut on = after.chars().filter(sign).skip_while(|c| c.is_whitespace());
+    let opened = back.next() == Some('"') && back.next().is_none_or(space);
+    let closes = on.next() == Some('"') && on.next().is_none_or(space);
+    (opened || closes) && quoted(line, at)
+}
+
+/// Whether `after`, spaces and all, begins with a sign that ends a word.
+fn ends_the_word(after: &str) -> bool {
+    let mut rest = after.chars().skip_while(|c| c.is_whitespace() || matches!(c, '\u{200E}' | '\u{200F}' | '"' | '”' | '’' | '»' | '}' | ')' | ']'));
     match rest.next() {
         Some('\u{06D6}'..='\u{06DC}') => true,
         // `.5` and `:name` begin something of their own.
@@ -48,17 +77,19 @@ pub fn held(after: &str) -> bool {
 
 /// The words of `line`, each with what it holds ([`held`]).
 pub fn words(line: &str) -> impl Iterator<Item = &str> {
-    let mut rest = line.trim();
+    let line = line.trim();
+    let mut start = 0;
     std::iter::from_fn(move || {
+        let rest = &line[start..];
         if rest.is_empty() {
             return None;
         }
         let end = rest
             .char_indices()
-            .find(|(i, c)| c.is_whitespace() && !held(&rest[*i..]))
+            .find(|(i, c)| c.is_whitespace() && !held(line, start + i))
             .map_or(rest.len(), |(i, _)| i);
         let (word, after) = rest.split_at(end);
-        rest = after.trim_start();
+        start = line.len() - after.trim_start().len();
         Some(word)
     })
 }
@@ -66,7 +97,7 @@ pub fn words(line: &str) -> impl Iterator<Item = &str> {
 /// `text` for a layout with its own line breaking: the spaces that hold are
 /// no-break spaces.
 pub fn with_held_spaces(text: &str) -> String {
-    text.char_indices().map(|(i, c)| if c == ' ' && held(&text[i..]) { '\u{A0}' } else { c }).collect()
+    text.char_indices().map(|(i, c)| if c == ' ' && held(text, i) { '\u{A0}' } else { c }).collect()
 }
 
 /// Whether `text` reads well broken at byte `at`.
@@ -146,8 +177,14 @@ mod tests {
     fn a_sign_or_a_full_stop_stays_with_its_word() {
         let list = |line| words(line).collect::<Vec<_>>();
         assert_eq!(list("ٱلْأَرْضِ ۗ وَوَيْلٌ"), ["ٱلْأَرْضِ ۗ", "وَوَيْلٌ"]);
-        assert_eq!(list("يَا سَلَمَةُ \" . قَالَ \" وَأَيْضًا \" ."), ["يَا", "سَلَمَةُ \" .", "قَالَ", "\"", "وَأَيْضًا \" ."]);
+        assert_eq!(list("يَا سَلَمَةُ \" . قَالَ \" وَأَيْضًا \" ."), ["يَا", "سَلَمَةُ \" .", "قَالَ", "\" وَأَيْضًا \" ."]);
+        // The first of a pair goes with what it opens, the second with what
+        // it closes.
+        assert_eq!(list("قَالَ \" لَوْ تَأَخَّرَ \" كَذَا"), ["قَالَ", "\" لَوْ", "تَأَخَّرَ \"", "كَذَا"]);
+        assert_eq!(list("5\" and \"so\" on"), ["5\"", "and", "\"so\"", "on"]);
         assert_eq!(list("  a  b\tc "), ["a", "b", "c"]);
+        // The datasets put direction marks around their punctuation.
+        assert_eq!(list("سَلَمَةُ \u{200F}\"\u{200F} \u{200F}.\u{200F} قَالَ").len(), 2);
         assert_eq!(list("open .config at .5 :name"), ["open", ".config", "at", ".5", ":name"]);
         assert!(list(" ").is_empty());
         assert_eq!(with_held_spaces("ضِ ۗ وَ"), "ضِ\u{A0}ۗ وَ");
