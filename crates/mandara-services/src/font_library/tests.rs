@@ -669,3 +669,32 @@ fn the_real_index_stays_small() {
         println!("{what}: {} of {} in {:?}", out.len(), library.len(), started.elapsed());
     }
 }
+
+/// Runs `work` on a thread of its own, so one that never ends fails the
+/// test instead of holding it.
+fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(work()));
+    rx.recv_timeout(TIMEOUT).expect("it never ended")
+}
+
+#[test]
+fn a_file_name_is_bounded_whatever_its_parts() {
+    let names = [
+        format!("OFL.{}", "x".repeat(130)),
+        format!("{}.{}", "a".repeat(400), "b".repeat(400)),
+        format!(".{}", "é".repeat(200)),
+        format!("خط.{}", "ط".repeat(300)),
+        format!("{}.ttf", "ق".repeat(200)),
+        "字".repeat(100),
+        "....".into(),
+        "a.".into(),
+    ];
+    for name in names {
+        let given = name.clone();
+        let safe = in_time(move || file_name(&given));
+        assert!(!safe.is_empty() && !safe.starts_with('.') && safe.len() <= 121, "{name}: {safe}");
+    }
+    assert_eq!(file_name("....ttf"), "ttf");
+    assert!(file_name(&format!("{}.ttf", "ق".repeat(200))).ends_with("ق.ttf"));
+}

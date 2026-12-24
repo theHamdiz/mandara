@@ -32,6 +32,7 @@ const STAGING_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Longest file and folder names given.
 const MAX_FOLDER: usize = 60;
 const MAX_FILE_NAME: usize = 120;
+const MAX_EXTENSION: usize = 12;
 /// The source of fonts installed from the person's own files.
 pub const FROM_FILES: &str = "file";
 
@@ -101,6 +102,11 @@ fn plain(name: &str) -> bool {
     matches!((parts.next(), parts.next()), (Some(Component::Normal(_)), None)) && !name.contains('/')
 }
 
+/// The start of `text`, at most `max` bytes of it.
+fn cut(text: &str, max: usize) -> &str {
+    &text[..text.floor_char_boundary(max)]
+}
+
 /// `name` as a file name: letters, digits and a few marks, a bounded
 /// length, the extension kept, never hidden.
 pub fn file_name(name: &str) -> String {
@@ -108,10 +114,8 @@ pub fn file_name(name: &str) -> String {
     let safe: String = base.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | '[' | ']' | ',' | '+' | ' ') { c } else { '_' }).collect();
     let safe = safe.trim_start_matches(['.', ' ']).trim_end();
     let (stem, ext) = safe.rsplit_once('.').unwrap_or((safe, ""));
-    let mut stem: &str = if stem.is_empty() { "font" } else { stem };
-    while stem.len() + ext.len() > MAX_FILE_NAME {
-        stem = &stem[..stem.char_indices().next_back().map_or(0, |(i, _)| i)];
-    }
+    let ext = cut(ext, MAX_EXTENSION);
+    let stem = if stem.is_empty() { "font" } else { cut(stem, MAX_FILE_NAME - ext.len()) };
     if ext.is_empty() { stem.into() } else { format!("{stem}.{ext}") }
 }
 
