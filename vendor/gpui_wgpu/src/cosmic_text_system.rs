@@ -227,6 +227,10 @@ struct LoadedFont {
     /// shaped at and the normalized axis coordinates it is drawn with.
     instance_weight: Option<Weight>,
     coords: SmallVec<[i16; 4]>,
+    /// Mandara patch 25: its own font was removed and `font` stands in for
+    /// it. Never handed out again: glyph caches still hold the old one's
+    /// pictures under this id.
+    removed: bool,
 }
 
 struct FontMatchProperties {
@@ -645,6 +649,7 @@ impl CosmicTextSystemState {
                 if let Some(font) = &stand_in {
                     loaded.font = Arc::clone(font);
                 }
+                loaded.removed = true;
                 loaded.instance_weight = None;
                 loaded.coords = SmallVec::new();
                 loaded.user_fallback_chain = Arc::clone(&empty_chain);
@@ -708,6 +713,7 @@ impl CosmicTextSystemState {
                 user_fallback_chain,
                 instance_weight: None,
                 coords: SmallVec::new(),
+                removed: false,
             });
             self.loaded_font_ids_by_key.insert(key, font_id);
             return Ok(font_id);
@@ -848,6 +854,7 @@ impl CosmicTextSystemState {
                 user_fallback_chain: Arc::clone(&user_fallback_chain),
                 instance_weight: None,
                 coords: SmallVec::new(),
+                removed: false,
             });
             self.loaded_font_ids_by_key.insert(key, font_id);
         }
@@ -919,6 +926,7 @@ impl CosmicTextSystemState {
             user_fallback_chain: Arc::from(Vec::new()),
             instance_weight: None,
             coords: SmallVec::new(),
+            removed: false,
         });
         self.loaded_font_ids_by_key.insert(key, font_id);
         Some(font_id)
@@ -1027,6 +1035,7 @@ impl CosmicTextSystemState {
             user_fallback_chain: Arc::clone(&base_font.user_fallback_chain),
             instance_weight: Some(weight),
             coords,
+            removed: false,
         };
         let instance_id = FontId(self.loaded_fonts.len());
         self.loaded_fonts.push(instance);
@@ -1158,7 +1167,7 @@ impl CosmicTextSystemState {
         if let Some(ix) = self
             .loaded_fonts
             .iter()
-            .position(|loaded_font| loaded_font.font.id() == id)
+            .position(|loaded_font| !loaded_font.removed && loaded_font.font.id() == id)
         {
             Ok(FontId(ix))
         } else {
@@ -1180,6 +1189,7 @@ impl CosmicTextSystemState {
                 user_fallback_chain: Arc::from(Vec::new()),
                 instance_weight: None,
                 coords: SmallVec::new(),
+                removed: false,
             });
 
             Ok(font_id)
@@ -2169,6 +2179,65 @@ mod tests {
         system.layout_line("नमस्ते abc", gpui::px(16.), &[FontRun { len: "नमस्ते abc".len(), font_id: used }]);
         // A file elsewhere is never touched.
         assert!(!system.sync_font_files(std::path::Path::new("/elsewhere"), &[])?);
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// Glyph caches are keyed by `FontId`: the id of a removed font must
+    /// never come back for the font that stands in for it.
+    #[test]
+    fn a_removed_font_is_never_taken_for_its_stand_in() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("gpui-wgpu-stand-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("lilex.ttf");
+        std::fs::write(&file, LILEX)?;
+        let system = CosmicTextSystem::new_without_system_fonts("IBM Plex Sans");
+        assert!(system.sync_font_files(&dir, std::slice::from_ref(&file))?);
+        // Loaded before the font that will stand in for it.
+        let removed = system.font_id(&gpui::font("Lilex"))?;
+        system.add_fonts(vec![Cow::Borrowed(IBM_PLEX), Cow::Borrowed(NOTO_DEVANAGARI)])?;
+        let plex = system.font_id(&gpui::font("IBM Plex Sans"))?;
+        assert_eq!(removed, FontId(0));
+        assert!(system.sync_font_files(&dir, &[])?);
+        {
+            let mut state = system.0.write();
+            let id = state.loaded_fonts[plex.0].font.id();
+            assert_eq!(state.loaded_fonts[removed.0].font.id(), id, "it stands in");
+            assert_eq!(state.font_id_for_cosmic_id(id)?, plex);
+        }
+        // A letter Devanagari's face lacks falls back to the same id.
+        let text = "नमस्ते abc";
+        for run in system.layout_line(text, gpui::px(16.), &[FontRun { len: text.len(), font_id: plex }]).runs {
+            assert_ne!(run.font_id, removed);
+        }
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+
+    /// A wrapper kept from before knows the widths letters had without the
+    /// new font.
+    #[test]
+    fn lines_wrap_by_the_fonts_there_are_now() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("gpui-wgpu-wrap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("devanagari.ttf");
+        std::fs::write(&file, NOTO_DEVANAGARI)?;
+        let breaks = |system: &Arc<gpui::TextSystem>| -> Vec<usize> {
+            let text = "कखगघ ".repeat(12);
+            let mut wrapper = system.line_wrapper(gpui::font("IBM Plex Sans"), gpui::px(16.));
+            let fragments = [gpui::LineFragment::text(&text)];
+            wrapper.wrap_line(&fragments, gpui::px(150.), Default::default()).map(|boundary| boundary.ix).collect()
+        };
+        let system = Arc::new(gpui::TextSystem::new(Arc::new(text_system()?)));
+        let before = breaks(&system);
+        assert!(system.sync_font_files(&dir, std::slice::from_ref(&file))?);
+        let fresh = {
+            let platform = text_system()?;
+            platform.sync_font_files(&dir, std::slice::from_ref(&file))?;
+            breaks(&Arc::new(gpui::TextSystem::new(Arc::new(platform))))
+        };
+        assert_ne!(before, fresh, "the letters are as wide with the font as without");
+        assert_eq!(breaks(&system), fresh);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

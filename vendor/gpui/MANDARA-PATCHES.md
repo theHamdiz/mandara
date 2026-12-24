@@ -511,7 +511,9 @@ Mandara Studio uses it to scroll its settings page after Tab.
 below `dir` exactly `files`, through a `PlatformTextSystem` method of the same
 name (by default nothing happens and it says so). When something changed, the
 font resolution, metrics and line layout caches are invalidated as
-`add_fonts` does. `gpui_wgpu` patch 25 implements it.
+`add_fonts` does. Glyph bounds go too, or a removed font's would stay for
+good, and so do pooled line wrappers, which remember letter widths that may
+have come from a font that is gone. `gpui_wgpu` patch 25 implements it.
 
 ## 18. `justify_start` / `justify_end` follow the row (`styled.rs`)
 

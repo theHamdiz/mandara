@@ -568,10 +568,14 @@ faces read from files below `dir` exactly those of `files`:
   anew around the same database and the fonts in use are taken from the new
   one. A `FontId` is an index that layouts and glyph caches hold on to, so a
   removed font's entry stays, standing in with another font until the next
-  layout resolves the font again.
+  layout resolves the font again. Such an entry is marked, so its id is never
+  handed out for the font that stands in: the glyph atlas still holds the old
+  font's pictures under it.
 
 `font_files_come_and_go_with_everything_read_from_them` checks that the
-removed font is really freed and that ids handed out before stay usable.
+removed font is really freed and that ids handed out before stay usable,
+`a_removed_font_is_never_taken_for_its_stand_in` that they don't come back,
+and `lines_wrap_by_the_fonts_there_are_now` that kept wrappers are dropped.
 
 ## Tests
 
