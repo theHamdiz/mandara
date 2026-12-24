@@ -1,21 +1,31 @@
-//! Where a hadith's chain of narrators (isnad) ends and the hadith itself
-//! begins, so the reader can set the hadith first and the chain quietly.
-//! Nothing is changed or removed: the text is only split into two verbatim
-//! slices, and only what is certainly the chain is set apart.
+//! Where a hadith's chain of narrators (isnad) ends, so the reader can set
+//! the hadith first and the chain quietly. Nothing is changed or removed: the
+//! text is only split into two verbatim slices, and only what is certainly
+//! the chain is set apart.
+//!
+//! Who is speaking always stays in view. The text shown never opens at a
+//! quotation mark but at the clause of the last speaker: `قال رسول الله ﷺ`,
+//! `سمعت النبي ﷺ يقول`, or the last narrator's own link (`عن عائشة …`) when the
+//! words that follow are the narrator's. What is set apart never holds a
+//! mention of the Prophet ﷺ ([`Lead::prophet`]), whatever the reason.
 //!
 //! The chain is read word by word from the start: links (`حدثنا`, `عن`…), a
 //! name where a name can stand (right after a link, `بن`, `أبي`, a relative…),
-//! "he said", a mention of the Prophet ﷺ, blessings and asides between
-//! dashes. The first word that has no such place begins the hadith, from the
-//! start of its clause. When the chain leads straight to a quoted saying, the
-//! hadith begins at the quotation mark. It always runs to the end of the
-//! text: what the people of the story did and said before, between and after
-//! the quoted words is part of it.
+//! "he said", a mention of the Prophet, blessings and asides between dashes.
+//! The scan stops at the first word that has no such place, so it stops too
+//! early rather than too late; the speaker is then the last one it is sure
+//! of. In doubt the whole text is shown. The hadith always runs to the end of
+//! the text: what the people of the story did and said before, between and
+//! after the quoted words is part of it.
 //!
-//! What is guaranteed is the grammar, not an understanding of the text: the
-//! scan gives up at the first word it can't place, so it ends too early
-//! rather than too late. Narrators may stay in view; a word of the story
-//! would have to stand where only a name can to be set apart with them.
+//! That grammar was read against the collections of [`AUDITED`]; the others
+//! are shown whole ([`split_of`]).
+
+use super::collections::Collection;
+
+/// The collections whose every hadith went through the audit (the test
+/// `every_local_edition_keeps_its_speakers`). Any other is shown whole.
+pub const AUDITED: [Collection; 2] = [Collection::Bukhari, Collection::Muslim];
 
 /// The quotation mark the dataset puts around spoken words.
 const QUOTE: char = '"';
@@ -25,10 +35,10 @@ const DASH: char = '-';
 const MAX_ASIDE_WORDS: usize = 8;
 /// Clause separators in the dataset's Arabic.
 const SEPARATORS: [char; 2] = ['،', ','];
-/// A rest of fewer letters (`بمثله`: "the like of it") is not set apart from
-/// its chain.
+/// A telling of fewer letters (`بمثله`: "the like of it") is not set apart
+/// from its chain.
 const MIN_REST_LETTERS: usize = 8;
-/// Spaces, direction marks and punctuation around a saying.
+/// Spaces, direction marks and punctuation between a chain and its hadith.
 const TRIM: [char; 7] = [' ', '\u{200F}', '\u{200E}', '.', '،', '\u{2009}', ':'];
 /// "And" / "then", written onto the next word.
 const PREFIXES: [char; 2] = ['و', 'ف'];
@@ -60,11 +70,26 @@ const SAID: &[&str] = &[
 const JOINTS: &[&str] = &[
     "ابا", "ابن", "ابنا", "ابنة", "ابني", "ابو", "ابي", "ام", "بن", "بنت", "بني", "عبد", "عبيد", "عم",
 ];
-/// Words that go on about the narrator just named: a clause that starts with one is not a beginning by itself.
+/// Openers that tell of hearing ("he heard Anas"): the narrator named after
+/// one speaks only once "he said" follows.
 #[rustfmt::skip]
-const FOLLOWS: &[&str] = &[
-    "ابن", "ابنة", "اخت", "اخو", "اخي", "بن", "بنت", "تحدث", "تسال", "تقول", "زوج", "صاحب", "فيما", "كاتب", "كاتبه", "مولاة",
-    "مولاه", "مولى", "وسالته", "وساله", "وكان", "وكانت", "وهو", "وهي", "يحدث", "يخبر", "يذكر", "يسال", "يقول",
+const HEARD: &[&str] = &["سمع", "سمعا", "سمعت", "سمعنا", "سمعه", "سمعهما"];
+/// Of those, the ones whose own subject is a "he": `سمع النبي يقول` alone
+/// could be read as the Prophet hearing.
+const HE_HEARD: &[&str] = &["سمع", "سمعا", "سمعه", "سمعهما"];
+/// "That he", which gives such a clause its subject.
+const THAT_HE: &[&str] = &["انه", "انها", "انهم", "انهما"];
+/// Openers that name nobody: another road of the chain, "all of them".
+const NAMELESS: &[&str] = &["جميعا", "ح", "عمن", "كلاهما", "كلهم", "وكلاهما"];
+/// The verbs of a speaker's words.
+const SPEAKS: &[&str] = &["قال", "يقول"];
+/// "The chain", wherever it is named before the first quotation.
+const CHAIN: &[&str] = &["الاسناد", "باسناد", "باسناده", "باسنادهم"];
+/// Words that point back at the chain ("with this chain", "the like of it"):
+/// it is not set apart from them.
+#[rustfmt::skip]
+const REFERS: &[&str] = &[
+    "بمثل", "بمثله", "بمعناه", "بمعنى", "بنحو", "بنحوه", "بهذا", "مثله", "نحوه",
 ];
 /// Relatives and companions that stand for a name or come before one
 /// (`عن أبيه`, `عن عمه واسع`).
@@ -129,6 +154,8 @@ struct Lead<'a> {
     ends: Vec<usize>,
 }
 
+/// The blessing on the Prophet as one sign.
+const HONORIFIC: char = 'ﷺ';
 /// How far the scan looks past the word it is at.
 const AHEAD: usize = MAX_ASIDE_WORDS + 4;
 
@@ -260,41 +287,78 @@ impl<'a> Lead<'a> {
         word.starts_with("ال") && !listed(NARRATIVE, word)
     }
 
-    /// Whether word `i` is the chain's next step: a link or "he said".
-    fn goes_on(&self, i: usize) -> bool {
-        let word = self.word(i);
-        listed_after(OPENERS, word, &PREFIXES[..1]) || listed_after(SAID, word, &PREFIXES[..1])
+    /// Whether word `i` speaks of the Prophet: by title, in any of its forms,
+    /// or by his blessing. Wider than [`Self::mention`]: it guards what is
+    /// set apart, so a name that only looks like it stays in view.
+    fn prophet(&self, i: usize) -> bool {
+        const TITLES: [&str; 5] = ["نبي", "نبينا", "نبيه", "نبيكم", "نبيهم"];
+        let (word, next) = (self.word(i), self.word(i + 1));
+        word.contains("رسول")
+            || word.contains(HONORIFIC)
+            || TITLES.iter().any(|t| word.ends_with(t))
+            || word == "صلى" && next == "الله"
+            || word == "عليه" && matches!(next, "السلام" | "الصلاة")
     }
 
-    /// Whether the hadith can begin with word `i`: never at a blessing (its
-    /// name would be left behind) or at an aside.
-    fn begins(&self, i: usize) -> bool {
-        !self.word(i).is_empty() && self.blessing(i) == 0 && !self.raw[i].contains(DASH)
+    /// Where a clause that opens with the link at `i` begins; `None` when its
+    /// verb would be left without its subject.
+    fn opening(&self, i: usize) -> Option<usize> {
+        if !listed_after(HE_HEARD, self.word(i), &PREFIXES[..1]) {
+            return Some(self.at(i));
+        }
+        i.checked_sub(1).filter(|p| listed(THAT_HE, self.word(*p))).map(|p| self.at(p))
     }
 
-    /// Where the hadith begins: 0 without a chain. `quoted`: a quotation
-    /// mark follows the last word.
-    fn end(&mut self, quoted: bool) -> usize {
+    /// Where the text to show begins: 0 without a chain that can be set
+    /// apart. `quoted`: a quotation mark follows the last word.
+    fn begin(&mut self, quoted: bool) -> usize {
+        let (stop, told) = self.scan();
+        // Nothing is told after the chain, or only "the like of it".
+        let letters = |text: &str| text.chars().filter(|c| c.is_alphabetic() && !is_mark(*c)).take(MIN_REST_LETTERS).count();
+        if !quoted && letters(&self.text[self.at(stop)..]) < MIN_REST_LETTERS || (stop..stop + 2).any(|i| listed(REFERS, self.word(i))) || self.cites_a_chain(stop) {
+            return 0;
+        }
+        let first = (0..stop).find(|i| self.prophet(*i)).map_or(usize::MAX, |i| self.at(i));
+        let ends_at_quote = quoted && stop == self.raw.len();
+        if let Some(from) = told.prophet.filter(|p| (p.says || ends_at_quote) && p.from <= first) {
+            return from.from;
+        }
+        // "From Ayyub, and he said", "he said, he said": it isn't said who did.
+        let mut said = (0..stop).rev().map(|i| self.word(i)).filter(|w| !w.is_empty());
+        let (last, one) = (said.next().unwrap_or_default(), said.next().unwrap_or_default());
+        let and_said = last.strip_prefix(PREFIXES[0]).is_some_and(|w| listed(SPEAKS, w));
+        if ends_at_quote && (and_said || listed(SPEAKS, last) && listed(SPEAKS, one)) {
+            return 0;
+        }
+        told.narrators.into_iter().rev().find(|n| n.speaks(ends_at_quote) && n.from <= first).map_or(0, |n| n.from)
+    }
+
+    /// Whether the words from `i` on, up to the first quotation mark, speak
+    /// of "this chain".
+    fn cites_a_chain(&mut self, mut i: usize) -> bool {
+        while self.reach(i) {
+            if listed(CHAIN, self.word(i)) {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Reads the chain: the word it stops at (the first of the telling, or
+    /// the end) and who spoke on the way.
+    fn scan(&mut self) -> (usize, Told) {
+        let mut told = Told::default();
         let mut after = After::Start;
-        // The start of the clause being read, once there was a link.
-        let mut clause = 0;
-        // Where the last link was.
-        let mut link = 0;
         // A clause ended just before word `i`.
         let mut ended = false;
         let mut i = 0;
         while self.reach(i) {
-            if ended && self.begins(i) {
-                // `عن أخت، لعمرة`: what follows a relative may be the name.
-                let apart = !listed(FOLLOWS, self.word(i)) && (after != After::Kin || self.goes_on(i));
-                clause = if apart { self.at(i) } else { link };
-                ended = false;
-            }
             if self.raw[i].contains(DASH) {
                 if after == After::Start {
-                    return 0;
+                    return (0, told);
                 }
-                let Some(next) = self.aside(i) else { return clause };
+                let Some(next) = self.aside(i) else { return (i, told) };
                 ended |= self.separated(next - 1);
                 i = next;
                 continue;
@@ -308,17 +372,18 @@ impl<'a> Lead<'a> {
             // `أبي` may be "my father", with his story right after it.
             let parent = i > 0 && !matches!(self.word(i - 1), "بن" | "ابن" | "بنت" | "ابنة");
             let mut words = 1;
+            let before = after;
             after = if blessing > 0 && matches!(after, After::Kin | After::Name | After::Said) {
                 words = blessing;
                 after
             } else if listed_after(OPENERS, word, &PREFIXES[..1]) {
-                link = self.at(i);
+                told.link(self.opening(i), listed_after(HEARD, word, &PREFIXES[..1]), listed_after(NAMELESS, word, &PREFIXES[..1]));
                 After::Link
             } else if after == After::Start {
-                return 0;
+                return (0, told);
             } else if after == After::Joint && !(parent && listed_after(SAID, word, &PREFIXES[..1])) {
                 if parent && listed_after(NARRATIVE, word, &PREFIXES) {
-                    return clause;
+                    return (i, told);
                 }
                 if listed_after(JOINTS, word, &PREFIXES[..1]) { After::Joint } else { After::Name }
             } else if listed_after(SAID, word, &PREFIXES[..1]) {
@@ -332,7 +397,7 @@ impl<'a> Lead<'a> {
                 } else if self.teller(i) {
                     if listed(JOINTS, word) { After::Joint } else { After::Name }
                 } else {
-                    return clause;
+                    return (i, told);
                 }
             } else if listed(JOINTS, word) || self.and_name(i) || after == After::Name && self.teller(i) {
                 if listed_after(JOINTS, word, &PREFIXES[..1]) { After::Joint } else { After::Name }
@@ -341,30 +406,115 @@ impl<'a> Lead<'a> {
             } else if matches!(after, After::Link | After::Kin) && self.name(i) || after == After::Name && !ended && self.nisba(word) {
                 After::Name
             } else {
-                return clause;
+                return (i, told);
             };
+            if mention > 0 && after == After::Said {
+                // `زوج النبي`, `مولى رسول الله`: he is no speaker there.
+                let verb = |p: &usize| listed_after(OPENERS, self.word(*p), &PREFIXES[..1]) || listed_after(SAID, self.word(*p), &PREFIXES[..1]);
+                let from = i.checked_sub(1).filter(verb).and_then(|p| self.opening(p));
+                let says = i > 0 && listed_after(SPEAKS, self.word(i - 1), &PREFIXES[..1]);
+                told.prophet = from.map(|from| Prophet { from, says });
+            } else {
+                told.word(after, before, word);
+            }
             // A comma inside a name (`ابن، بشار`) ends nothing.
             ended = (i..i + words).any(|j| self.separated(j)) && after != After::Joint;
             i += words;
         }
-        if quoted && !matches!(after, After::Link | After::Joint) { self.text.len() } else { clause }
+        (self.raw.len(), told)
     }
 }
 
-/// Byte range of the hadith without its chain in `arabic`: the whole text
-/// when no chain can be told apart. Only punctuation around it (a closing
-/// quotation mark, spaces, a full stop) may be left out.
+/// A narrator the scan came by.
+struct Narrator {
+    /// Where the link that names the narrator begins.
+    from: usize,
+    /// A name follows the link, not only "his father".
+    named: bool,
+    /// `سمعت فلانا`: what follows is the narrator's own only after "he said".
+    heard: bool,
+    said: bool,
+}
+
+impl Narrator {
+    fn speaks(&self, at_quote: bool) -> bool {
+        self.named && (!self.heard || self.said || at_quote)
+    }
+}
+
+/// The Prophet as the chain's last speaker.
+struct Prophet {
+    /// Where the clause that names him begins.
+    from: usize,
+    /// "He said" stands before or after his name.
+    says: bool,
+}
+
+/// Who spoke on the way through a chain.
+#[derive(Default)]
+struct Told {
+    narrators: Vec<Narrator>,
+    /// `None` as soon as anyone else comes after him.
+    prophet: Option<Prophet>,
+}
+
+impl Told {
+    fn link(&mut self, from: Option<usize>, heard: bool, nameless: bool) {
+        self.prophet = None;
+        // A link that can't open the text gives way to the one before it.
+        if let Some(from) = from.filter(|_| !nameless) {
+            self.narrators.push(Narrator { from, named: false, heard, said: false });
+        }
+    }
+
+    /// The scan went from `before` to `after` with `word`.
+    fn word(&mut self, after: After, before: After, word: &str) {
+        match after {
+            After::Name => {
+                self.prophet = None;
+                if matches!(before, After::Link | After::Joint)
+                    && let Some(n) = self.narrators.last_mut()
+                {
+                    n.named = true;
+                }
+            }
+            After::Said => {
+                if listed_after(SPEAKS, word, &PREFIXES[..1]) {
+                    if let Some(p) = &mut self.prophet {
+                        p.says = true;
+                    }
+                } else if listed_after(SAID, word, &PREFIXES[..1]) && !listed(THAT_HE, word) {
+                    self.prophet = None;
+                }
+                if let Some(n) = self.narrators.last_mut() {
+                    n.said = true;
+                }
+            }
+            After::Kin | After::Joint => self.prophet = None,
+            After::Start | After::Link => {}
+        }
+    }
+}
+
+/// Byte range of the text to show in `arabic`: all of it when no chain can
+/// be told apart, else from the last speaker's clause to the very end.
 pub fn split(arabic: &str) -> (usize, usize) {
     let text = arabic.trim();
     let from = arabic.len() - arabic.trim_start().len();
-    let whole = (from, from + text.len());
-    let start = hadith_start(text);
-    if start == 0 || text[start..].chars().filter(|c| c.is_alphabetic() && !is_mark(*c)).count() < MIN_REST_LETTERS {
-        return whole;
+    let quote = text.find(QUOTE);
+    let start = Lead::new(&text[..quote.unwrap_or(text.len())]).begin(quote.is_some());
+    // A direction mark before the first word stays with the chain.
+    let shown = text[start..].trim_start_matches(&TRIM[..]).len();
+    (from + if start == 0 { 0 } else { text.len() - shown }, from + text.len())
+}
+
+/// [`split`] for a hadith of `c`: the whole text unless `c` was audited.
+pub fn split_of(c: Collection, arabic: &str) -> (usize, usize) {
+    if AUDITED.contains(&c) {
+        return split(arabic);
     }
-    let rest = saying(&text[start..]).unwrap_or_else(|| text[start..].trim_start_matches(&TRIM[..]));
-    let at = from + (rest.as_ptr() as usize - text.as_ptr() as usize);
-    (at, at + rest.len())
+    let from = arabic.len() - arabic.trim_start().len();
+    (from, from + arabic.trim().len())
 }
 
 /// The hadith without its chain, verbatim.
@@ -373,23 +523,9 @@ pub fn words(arabic: &str) -> &str {
     &arabic[start..end]
 }
 
-/// The chain in front of a hadith that starts at byte `start`, without the
-/// quotation mark that opens the saying after it.
+/// The chain in front of a hadith that starts at byte `start`.
 pub fn before(arabic: &str, start: usize) -> &str {
-    arabic[..start].trim().trim_end_matches(|c: char| c == QUOTE || TRIM.contains(&c))
-}
-
-/// The inside of `rest` when it is one quoted saying and nothing else.
-fn saying(rest: &str) -> Option<&str> {
-    let (_, inside) = rest.split_once(QUOTE).filter(|(before, _)| before.chars().all(|c| TRIM.contains(&c)))?;
-    let (said, after) = inside.split_once(QUOTE).unwrap_or((inside, ""));
-    after.chars().all(|c| TRIM.contains(&c)).then(|| said.trim_matches(&TRIM[..]))
-}
-
-/// Where the hadith begins in `text`: 0 without a chain.
-fn hadith_start(text: &str) -> usize {
-    let quote = text.find(QUOTE);
-    Lead::new(&text[..quote.unwrap_or(text.len())]).end(quote.is_some())
+    arabic[..start].trim().trim_end_matches(&TRIM[..])
 }
 
 #[cfg(test)]
@@ -398,7 +534,7 @@ mod tests {
 
     #[test]
     fn the_word_lists_are_sorted_and_bare() {
-        for list in [OPENERS, TOLD, SAID, JOINTS, KIN, FOLLOWS, NARRATIVE] {
+        for list in [OPENERS, TOLD, SAID, JOINTS, KIN, HEARD, HE_HEARD, THAT_HE, NAMELESS, SPEAKS, CHAIN, REFERS, NARRATIVE] {
             assert!(list.is_sorted(), "{list:?}");
             let mut out = String::new();
             for word in list {
@@ -410,80 +546,183 @@ mod tests {
     }
 
     // Made-up words in the dataset's layouts (no hadith text typed here).
+
+    /// The Prophet's own clause opens the text, in each way it is written.
     #[test]
-    fn a_chain_that_leads_to_a_saying_ends_at_its_quotation_mark() {
-        let text = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ قَالَ ‏ \"‏ كَلاَمٌ طَيِّبٌ جَمِيلٌ ‏\"‏‏.‏";
-        assert_eq!(words(text), "كَلاَمٌ طَيِّبٌ جَمِيلٌ");
-        assert_eq!(before(text, split(text).0), "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ قَالَ");
-        let prophet = "حَدَّثَنَا فُلاَنٌ، - يَعْنِي ابْنَ فُلاَنٍ - عَنْ فُلاَنٍ، رضى الله عنه أَنَّ النَّبِيَّ صلى الله عليه وسلم قَالَ \" كَلاَمٌ طَيِّبٌ جَمِيلٌ \" .";
-        assert_eq!(words(prophet), "كَلاَمٌ طَيِّبٌ جَمِيلٌ");
-        // An opening mark without its closing one runs to the end.
-        let open = "حَدَّثَنَا فُلاَنٌ، قَالَ : \" كَلاَمٌ طَيِّبٌ جَمِيلٌ وَحَسَنٌ";
-        assert_eq!(words(open), "كَلاَمٌ طَيِّبٌ جَمِيلٌ وَحَسَنٌ");
+    fn a_saying_of_the_prophet_opens_with_his_name() {
+        let chain = "حَدَّثَنَا فُلاَنٌ، - يَعْنِي ابْنَ فُلاَنٍ - عَنْ فُلاَنٍ، رضى الله عنه";
+        for clause in [
+            "أَنَّ النَّبِيَّ صلى الله عليه وسلم قَالَ",
+            "عَنِ النَّبِيِّ صلى الله عليه وسلم",
+            "عَنِ النَّبِيِّ صلى الله عليه وسلم أَنَّهُ قَالَ",
+            "قَالَ رَسُولُ اللَّهِ صلى الله عليه وسلم",
+            "سَمِعْتُ النَّبِيَّ صلى الله عليه وسلم يَقُولُ",
+            "أَنَّهُ سَمِعَ رَسُولَ اللَّهِ صلى الله عليه وسلم يَقُولُ",
+        ] {
+            let shown = format!("{clause} \" كَلاَمٌ طَيِّبٌ جَمِيلٌ \" .");
+            let text = format!("{chain} {shown}");
+            assert_eq!(words(&text), shown);
+            assert_eq!(before(&text, split(&text).0), chain);
+        }
+        // Without quotation marks, "he said" is what tells.
+        let plain = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، قَالَ قَالَ رَسُولُ اللَّهِ صلى الله عليه وسلم كَلاَمٌ طَيِّبٌ جَمِيلٌ";
+        assert_eq!(words(plain), "قَالَ رَسُولُ اللَّهِ صلى الله عليه وسلم كَلاَمٌ طَيِّبٌ جَمِيلٌ");
+    }
+
+    /// A Companion's own words never appear without a speaker: they could be
+    /// taken for the Prophet's.
+    #[test]
+    fn a_narrators_own_words_open_with_the_narrator() {
+        let quoted = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، عَنْ عُمَرَ، قَالَ \" كَلاَمٌ طَيِّبٌ جَمِيلٌ \" .";
+        assert_eq!(words(quoted), "عَنْ عُمَرَ، قَالَ \" كَلاَمٌ طَيِّبٌ جَمِيلٌ \" .");
+        let told = "حَدَّثَنَا فُلاَنٌ، عَنْ عُمَرَ، قَالَ كُنَّا فِي السُّوقِ فَقَالَ فُلاَنٌ \" كَلاَمٌ طَيِّبٌ \"";
+        assert_eq!(words(told), "عَنْ عُمَرَ، قَالَ كُنَّا فِي السُّوقِ فَقَالَ فُلاَنٌ \" كَلاَمٌ طَيِّبٌ \"");
+        // "He said", after a mention of the Prophet, is someone else's.
+        let she = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، أَنَّ النَّبِيَّ صلى الله عليه وسلم قَالَتْ لَهُ امْرَأَةٌ \" كَلاَمٌ طَيِّبٌ \"";
+        assert!(words(she).starts_with("عَنْ فُلاَنٍ، أَنَّ النَّبِيَّ"), "{}", words(she));
+        // "His father", "my father": the one they belong to stays too.
+        let father = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، عَنْ سَالِمٍ، عَنْ أَبِيهِ، قَالَ \" كَلاَمٌ طَيِّبٌ \"";
+        assert_eq!(words(father), "عَنْ سَالِمٍ، عَنْ أَبِيهِ، قَالَ \" كَلاَمٌ طَيِّبٌ \"");
+        let mine = "حَدَّثَنَا فُلاَنٌ، حَدَّثَنِي أَبِي قَالَ قَدِمْنَا السُّوقَ وَنَحْنُ جَمَاعَةٌ فَقَالَ فُلاَنٌ \" كَلاَمٌ طَيِّبٌ \"";
+        assert_eq!(words(mine), mine);
+        // "And he said", with nobody named: all of it stays.
+        for said in ["وَقَالَ، ‏ ", "قَالَ قَالَ ‏"] {
+            let who = format!("حَدَّثَنَا فُلاَنٌ، حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، {said} \"‏ كَلاَمٌ طَيِّبٌ جَمِيلٌ \"");
+            assert_eq!(words(&who), who);
+        }
+    }
+
+    /// `عن عائشة، أن رسول الله ﷺ، كان …`: the comma after the blessing begins
+    /// no sentence, so the telling keeps its subject and its teller.
+    #[test]
+    fn a_telling_about_the_prophet_keeps_its_subject() {
+        for comma in ["", "،"] {
+            let text = format!("حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، عَنْ عَائِشَةَ، أَنَّ رَسُولَ اللَّهِ صلى الله عليه وسلم{comma} كَانَ إِذَا خَرَجَ إِلَى السُّوقِ أَبْعَدَ");
+            assert_eq!(words(&text), format!("عَنْ عَائِشَةَ، أَنَّ رَسُولَ اللَّهِ صلى الله عليه وسلم{comma} كَانَ إِذَا خَرَجَ إِلَى السُّوقِ أَبْعَدَ"));
+        }
+    }
+
+    /// What is set apart never mentions the Prophet, not even as the husband
+    /// or the master of a narrator.
+    #[test]
+    fn no_mention_of_the_prophet_is_set_apart() {
+        for epithet in ["زَوْجِ النَّبِيِّ صلى الله عليه وسلم", "مَوْلَى رَسُولِ اللَّهِ ﷺ", "- وَكَانَ صَاحِبًا لِرَسُولِ اللَّهِ -", "- خَالِ نَبِيِّكُمْ -"] {
+            let kept = format!("عَنْ فُلاَنٍ، {epithet} قَالَ سَمِعْتُ رَسُولَ اللَّهِ صلى الله عليه وسلم يَقُولُ \" كَلاَمٌ طَيِّبٌ \"");
+            assert_eq!(words(&format!("حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، {kept}")), kept);
+        }
+        let roads = "حَدَّثَنَا فُلاَنٌ، عَنْ أَنَسٍ، عَنِ النَّبِيِّ صلى الله عليه وسلم ح وَحَدَّثَنَا فُلاَنٌ، عَنْ أَنَسٍ، قَالَ قَالَ النَّبِيُّ صلى الله عليه وسلم \" كَلاَمٌ طَيِّبٌ \"";
+        assert!(words(roads).starts_with("عَنْ أَنَسٍ، عَنِ النَّبِيِّ"), "{}", words(roads));
     }
 
     #[test]
-    fn the_story_around_the_quoted_words_is_never_set_apart() {
-        // Before the first quotation mark …
-        let story = "حَدَّثَنَا فُلاَنٌ، حَدَّثَنِي أَبِي قَالَ قَدِمْنَا السُّوقَ وَنَحْنُ جَمَاعَةٌ فَقَالَ فُلاَنٌ \" كَلاَمٌ طَيِّبٌ \" . قَالَ فَرَجَعْنَا إِلَى الْبَيْتِ .";
-        assert_eq!(words(story), "حَدَّثَنِي أَبِي قَالَ قَدِمْنَا السُّوقَ وَنَحْنُ جَمَاعَةٌ فَقَالَ فُلاَنٌ \" كَلاَمٌ طَيِّبٌ \" . قَالَ فَرَجَعْنَا إِلَى الْبَيْتِ .");
-        // … and after the last one, with both marks kept.
-        let after = "حَدَّثَنَا فُلاَنٌ، قَالَ \" كَلاَمٌ طَيِّبٌ جَمِيلٌ \" . وَحَدَّثَنِي فُلاَنٌ بِمِثْلِهِ وَزَادَ \" كَلاَمٌ آخَرُ \" .";
-        assert_eq!(words(after), "\" كَلاَمٌ طَيِّبٌ جَمِيلٌ \" . وَحَدَّثَنِي فُلاَنٌ بِمِثْلِهِ وَزَادَ \" كَلاَمٌ آخَرُ \" .");
+    fn a_heard_narrator_speaks_only_after_he_said() {
+        let heard = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، قَالَ سَمِعْتُ أَنَسًا، يَقُولُ كَانَ الْكَلاَمُ طَيِّبًا";
+        assert_eq!(words(heard), "سَمِعْتُ أَنَسًا، يَقُولُ كَانَ الْكَلاَمُ طَيِّبًا");
+        // The one who asks is not the one who tells.
+        let asked = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، قَالَ سَمِعْتُ أَنَسًا يَسْأَلُ فُلاَنًا، عَنِ الْكَلاَمِ الطَّيِّبِ";
+        assert_eq!(words(asked), "عَنْ فُلاَنٍ، قَالَ سَمِعْتُ أَنَسًا يَسْأَلُ فُلاَنًا، عَنِ الْكَلاَمِ الطَّيِّبِ");
+        // "Heard the Prophet say", with no "that he", could be misread.
+        let bare = "حَدَّثَنَا فُلاَنٌ، عَنْ جَابِرٍ، سَمِعَ النَّبِيَّ صلى الله عليه وسلم يَقُولُ \" كَلاَمٌ طَيِّبٌ \"";
+        assert_eq!(words(bare), "عَنْ جَابِرٍ، سَمِعَ النَّبِيَّ صلى الله عليه وسلم يَقُولُ \" كَلاَمٌ طَيِّبٌ \"");
     }
 
     #[test]
-    fn unquoted_chains_end_where_the_telling_begins() {
-        let text = "حَدَّثَنَا فُلاَنٌ، حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنِ بْنِ فُلاَنٍ، أَنَّهُ قَالَ جَاءَ رَجُلٌ إِلَى الْمَسْجِدِ فَسَأَلَ عَنْ أَمْرٍ";
-        assert_eq!(words(text), "أَنَّهُ قَالَ جَاءَ رَجُلٌ إِلَى الْمَسْجِدِ فَسَأَلَ عَنْ أَمْرٍ");
+    fn everything_after_the_chain_is_kept() {
+        let after = "حَدَّثَنَا فُلاَنٌ، عَنْ عُمَرَ، قَالَ \" كَلاَمٌ طَيِّبٌ جَمِيلٌ \" . وَحَدَّثَنِي فُلاَنٌ بِكَلاَمٍ وَزَادَ \" كَلاَمٌ آخَرُ \" .";
+        assert_eq!(words(after), after.split_once(' ').and_then(|(_, r)| r.split_once(' ')).unwrap().1);
         // A comma inside a name, a parenthetical and "he said" stay in the chain.
         let aside = "حَدَّثَنَا فُلاَنُ بْنُ، فُلاَنٍ أَخْبَرَنَا فُلاَنٌ، - يَعْنِي ابْنَ فُلاَنٍ - عَنْ فُلاَنٍ، قَالَ حَدَّثَنَا فُلاَنٌ، أَنَّ رَجُلاً كَانَ إِذَا ذَهَبَ إِلَى السُّوقِ أَبْعَدَ";
-        assert_eq!(words(aside), "أَنَّ رَجُلاً كَانَ إِذَا ذَهَبَ إِلَى السُّوقِ أَبْعَدَ");
-        // A telling right after a narrator's name, with no "he said".
-        let bare = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، كَانَ الْكَلاَمُ طَيِّبًا، وَكَانَ جَمِيلاً";
-        assert_eq!(words(bare), "كَانَ الْكَلاَمُ طَيِّبًا، وَكَانَ جَمِيلاً");
-        // A dash that opens no parenthetical ends the chain.
-        let dash = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ - ثُمَّ كَلاَمٌ طَيِّبٌ جَمِيلٌ حَسَنٌ وَكَلاَمٌ آخَرُ";
-        assert_eq!(words(dash), "عَنْ فُلاَنٍ - ثُمَّ كَلاَمٌ طَيِّبٌ جَمِيلٌ حَسَنٌ وَكَلاَمٌ آخَرُ");
+        assert_eq!(words(aside), "حَدَّثَنَا فُلاَنٌ، أَنَّ رَجُلاً كَانَ إِذَا ذَهَبَ إِلَى السُّوقِ أَبْعَدَ");
+        // A telling right after a narrator's name, a deed, a prayer that is no
+        // blessing, a dash that opens no parenthetical.
+        for telling in ["، كَانَ الْكَلاَمُ طَيِّبًا، وَكَانَ جَمِيلاً", "، خَطَبَنَا عُمَرُ فَقَالَ \" كَلاَمٌ \"", "، صَلَّى بِنَا فُلاَنٌ فَقَالَ \" كَلاَمٌ \"", " - ثُمَّ كَلاَمٌ طَيِّبٌ جَمِيلٌ حَسَنٌ وَكَلاَمٌ آخَرُ"] {
+            assert_eq!(words(&format!("حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ{telling}")), format!("عَنْ فُلاَنٍ{telling}"));
+        }
+        // What the report is about, not whom it is from.
+        let topic = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، عَنْ رُؤْيَا، رَسُولِ اللَّهِ صلى الله عليه وسلم فِي الْمَدِينَةِ";
+        assert_eq!(words(topic), "عَنْ فُلاَنٍ، عَنْ رُؤْيَا، رَسُولِ اللَّهِ صلى الله عليه وسلم فِي الْمَدِينَةِ");
     }
 
     #[test]
-    fn a_text_without_a_chain_is_whole() {
-        for text in [" الْكَلاَمُ الطَّيِّبُ صَدَقَةٌ وَالْبِرُّ ", "حَدَّثَنَا فُلاَنٌ، بِمِثْلِهِ", "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ،", ""] {
+    fn a_text_in_doubt_is_whole() {
+        for text in [
+            " الْكَلاَمُ الطَّيِّبُ صَدَقَةٌ وَالْبِرُّ ",
+            "",
+            // One narrator only.
+            "حَدَّثَنَا فُلاَنٌ، قَالَ : \" كَلاَمٌ طَيِّبٌ جَمِيلٌ وَحَسَنٌ",
+            // Nothing but a chain, or one that is spoken of.
+            "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ،",
+            "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، بِمِثْلِهِ",
+            "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، بِهَذَا الإِسْنَادِ وَقَالَ \" كَلاَمٌ طَيِّبٌ \"",
+            "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، ذَكَرَ فُلاَنًا بِهَذَا الإِسْنَادِ وَزَادَ كَلاَمًا",
+        ] {
             assert_eq!(words(text), text.trim());
         }
     }
 
-    // The six kinds of cut a review found, in made-up words.
-    #[test]
-    fn a_story_right_after_a_name_is_never_set_apart() {
-        let deed = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، خَطَبَنَا عُمَرُ فَقَالَ \" كَلاَمٌ طَيِّبٌ \"";
-        assert_eq!(words(deed), "خَطَبَنَا عُمَرُ فَقَالَ \" كَلاَمٌ طَيِّبٌ \"");
-        // "He prayed" is no blessing.
-        let prayed = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، صَلَّى بِنَا فُلاَنٌ فَقَالَ \" كَلاَمٌ طَيِّبٌ \"";
-        assert_eq!(words(prayed), "صَلَّى بِنَا فُلاَنٌ فَقَالَ \" كَلاَمٌ طَيِّبٌ \"");
-        // What the report is about, not whom it is from.
-        let topic = "حَدَّثَنَا فُلاَنٌ، عَنْ رُؤْيَا، رَسُولِ اللَّهِ صلى الله عليه وسلم فِي الْمَدِينَةِ";
-        assert_eq!(words(topic), "عَنْ رُؤْيَا، رَسُولِ اللَّهِ صلى الله عليه وسلم فِي الْمَدِينَةِ");
-        // "My father", and what he did.
-        let father = "حَدَّثَنَا فُلاَنٌ، قَالَ سَمِعْتُ أَبِي يَسْأَلُ فُلاَنًا، عَنِ الْكَلاَمِ الطَّيِّبِ";
-        assert_eq!(words(father), "قَالَ سَمِعْتُ أَبِي يَسْأَلُ فُلاَنًا، عَنِ الْكَلاَمِ الطَّيِّبِ");
-    }
-
     #[test]
     fn a_misplaced_comma_never_cuts_a_name_or_its_blessing() {
-        for text in [
-            "حَدَّثَنَا فُلاَنٌ، عَنِ ابْنِ، فُلاَنٍ خَرَجْنَا إِلَى السُّوقِ",
-            "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، بْنِ فُلاَنٍ خَرَجْنَا إِلَى السُّوقِ",
-            "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، مَوْلَى فُلاَنٍ خَرَجْنَا إِلَى السُّوقِ",
-            "حَدَّثَنَا فُلاَنٌ، عَنْ أُخْتٍ، لِفُلاَنٍ خَرَجْنَا إِلَى السُّوقِ",
-            "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، رضى الله عنه خَرَجْنَا إِلَى السُّوقِ",
-            "حَدَّثَنَا فُلاَنٌ، عَنِ النَّبِيِّ، صلى الله عليه وسلم أَحْسَنَ الْكَلاَمَ",
-        ] {
-            assert!(words(text).starts_with("عَنْ") || words(text).starts_with("عَنِ"), "{}", words(text));
+        for name in ["ابْنِ، فُلاَنٍ", "فُلاَنٍ، بْنِ فُلاَنٍ", "فُلاَنٍ، مَوْلَى فُلاَنٍ", "فُلاَنٍ، رضى الله عنه"] {
+            let kept = format!("عَنْ {name} خَرَجْنَا إِلَى السُّوقِ");
+            assert_eq!(words(&format!("حَدَّثَنَا فُلاَنٌ، {kept}")), kept);
         }
         let stop = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، ‏.‏ أَنَّ رَجُلاً خَرَجَ إِلَى السُّوقِ";
-        assert_eq!(words(stop), "أَنَّ رَجُلاً خَرَجَ إِلَى السُّوقِ");
+        assert_eq!(words(stop), "عَنْ فُلاَنٍ، ‏.‏ أَنَّ رَجُلاً خَرَجَ إِلَى السُّوقِ");
+        let mark = "حَدَّثَنَا فُلاَنٌ، ‏{‏عَنْ فُلاَنٍ،‏}‏ قَالَ خَرَجْنَا إِلَى السُّوقِ";
+        assert_eq!(words(mark), "{‏عَنْ فُلاَنٍ،‏}‏ قَالَ خَرَجْنَا إِلَى السُّوقِ");
+    }
+
+    fn plain(raw: &str) -> String {
+        let mut out = String::new();
+        bare(raw, &mut out);
+        out
+    }
+
+    /// Whether `text` mentions the Prophet, read apart from the scan: a title
+    /// after any prefix, or his blessing.
+    fn mentions_the_prophet(text: &str) -> bool {
+        const TITLES: [&str; 6] = ["نبي", "نبينا", "نبيه", "نبيها", "نبيكم", "نبيهم"];
+        const BEFORE: [&str; 14] = ["", "و", "ف", "ب", "ك", "ل", "ال", "وال", "فال", "بال", "كال", "لل", "ول", "وب"];
+        let words: Vec<String> = text.split_whitespace().map(plain).filter(|w| !w.is_empty()).collect();
+        text.contains('ﷺ')
+            || words.iter().any(|w| w.contains("رسول") || BEFORE.iter().any(|b| w.strip_prefix(b).is_some_and(|rest| TITLES.contains(&rest))))
+            || words.windows(2).any(|w| w[0] == "صلى" && w[1] == "الله" || w[0] == "عليه" && matches!(w[1].as_str(), "الصلاة" | "السلام"))
+    }
+
+    /// Whether what is said before the first quotation of `shown` names who
+    /// says it: the Prophet, or a narrator by name.
+    fn names_a_speaker(shown: &str) -> bool {
+        let head = shown.split(QUOTE).next().unwrap_or_default();
+        let words: Vec<String> = head.split_whitespace().map(plain).filter(|w| !w.is_empty()).collect();
+        let named = |w: &[String]| {
+            let kin = w.get(1).is_some_and(|n| listed(KIN, n));
+            let name = w.get(if kin { 2 } else { 1 });
+            listed_after(OPENERS, &w[0], &PREFIXES[..1]) && name.is_some_and(|n| !listed_after(OPENERS, n, &PREFIXES[..1]) && !listed(SAID, n))
+        };
+        mentions_the_prophet(head) || (0..words.len()).any(|i| named(&words[i..]))
+    }
+
+    /// What must hold for every hadith; whether a chain was set apart.
+    fn audit(text: &str) -> Result<bool, &'static str> {
+        let (start, end) = split(text);
+        let (chain, shown) = (&text[..start], &text[start..end]);
+        if !text[end..].trim().is_empty() || !text.starts_with(chain) || !text[start..].starts_with(shown) {
+            return Err("something is missing");
+        }
+        if chain.trim().is_empty() {
+            return Ok(false);
+        }
+        if mentions_the_prophet(chain) {
+            return Err("the Prophet is set apart");
+        }
+        if shown.starts_with(TRIM) || shown.starts_with(QUOTE) || !names_a_speaker(shown) {
+            return Err("nobody is named as the speaker");
+        }
+        let first = plain(shown.split_whitespace().next().unwrap_or_default());
+        if ![OPENERS, SAID].iter().any(|l| listed_after(l, &first, &PREFIXES[..1])) {
+            return Err("it doesn't open with a speaker's clause");
+        }
+        Ok(true)
     }
 
     /// Every word set apart from a bundled hadith is a link of the chain or
@@ -493,40 +732,70 @@ mod tests {
     #[test]
     fn no_bundled_hadith_loses_a_part_of_its_story() {
         let read: std::collections::HashSet<&str> = include_str!("chain_names.txt").lines().collect();
-        let link = |w: &str| {
-            [OPENERS, SAID, JOINTS, KIN].iter().any(|l| listed_after(l, w, &PREFIXES[..1]))
-                || matches!(w, "النبي" | "رسول" | "نبي" | "الله" | "صلى" | "عليه" | "وسلم" | "رضى" | "رضي" | "عنه" | "عنها" | "عنهما" | "عنهم" | "تعالى" | "لنا" | "لي")
-        };
-        let plain = |raw: &str| {
-            let mut out = String::new();
-            bare(raw, &mut out);
-            out
-        };
         let mut unread = std::collections::BTreeSet::new();
         for h in crate::jannah::data::all_hadith() {
-            let (start, end) = split(&h.arabic);
-            let (chain, after) = (&h.arabic[..start], &h.arabic[end..]);
-            assert!(after.chars().all(|c| TRIM.contains(&c) || c == QUOTE), "{}: {after}", h.id);
-            if chain.trim().is_empty() {
-                continue;
-            }
-            for (i, part) in chain.split(DASH).enumerate() {
-                let words: Vec<String> = part.split_whitespace().map(plain).filter(|w| !w.is_empty()).collect();
-                if i % 2 == 1 {
-                    let aside = format!("- {}", words.join(" "));
+            audit(&h.arabic).unwrap_or_else(|e| panic!("{}: {e}", h.id));
+            let chain = &h.arabic[..split(&h.arabic).0];
+            for (n, part) in chain.split(DASH).enumerate() {
+                let mut lead = Lead::new(part);
+                while lead.reach(lead.raw.len()) {}
+                if n % 2 == 1 {
+                    let aside: Vec<&str> = (0..lead.raw.len()).map(|i| lead.word(i)).filter(|w| !w.is_empty()).collect();
+                    let aside = format!("- {}", aside.join(" "));
                     if !read.contains(aside.as_str()) {
                         unread.insert(aside);
                     }
-                } else {
-                    unread.extend(words.into_iter().filter(|w| !link(w) && !read.contains(w.as_str())));
+                    continue;
+                }
+                let mut i = 0;
+                while i < lead.raw.len() {
+                    // "May Allah be pleased with him" as a whole, never its words.
+                    let blessing = lead.blessing(i);
+                    let word = lead.word(i);
+                    let of_allah = word == "الله" && i > 0 && matches!(lead.word(i - 1).trim_start_matches('و'), "عبد" | "عبيد");
+                    let link = [OPENERS, SAID, JOINTS, KIN].iter().any(|l| listed_after(l, word, &PREFIXES[..1])) || matches!(word, "لنا" | "لي");
+                    if blessing == 0 && !word.is_empty() && !of_allah && !link && !read.contains(word) {
+                        unread.insert(word.to_string());
+                    }
+                    i += blessing.max(1);
                 }
             }
-            // It never opens inside a name, at a blessing or at a full stop.
-            let first = plain(h.arabic[start..].split_whitespace().next().unwrap_or_default());
-            assert!(!matches!(first.as_str(), "بن" | "رضى" | "رضي" | "ﷺ") && !h.arabic[start..].starts_with(TRIM), "{}: {first}", h.id);
             let last = chain.split_whitespace().map(plain).rfind(|w| !w.is_empty()).unwrap_or_default();
             assert!(!matches!(last.as_str(), "بن" | "ابن" | "ابو" | "ابا" | "عبد"), "{}: {last}", h.id);
         }
         assert!(unread.is_empty(), "read these first: {unread:#?}");
+    }
+
+    /// The audit of [`AUDITED`]: every hadith of every Arabic edition on this
+    /// machine, when there is one. An edition of another collection is only
+    /// reported on; it stays whole until its texts were read.
+    #[test]
+    fn every_local_edition_keeps_its_speakers() {
+        for c in Collection::ALL {
+            let Ok(json) = std::fs::read_to_string(super::super::store::file(c, "ara")) else { continue };
+            let edition = super::super::data::parse(&json).unwrap_or_else(|e| panic!("{c:?}: {e}"));
+            let (mut hadith, mut apart, mut wrong) = (0, 0, Vec::new());
+            for h in edition.hadiths.iter().filter(|h| !h.text.trim().is_empty()) {
+                hadith += 1;
+                match audit(&h.text) {
+                    Ok(set) => apart += usize::from(set),
+                    Err(e) => wrong.push(format!("{} {e}", h.hadithnumber)),
+                }
+                if !AUDITED.contains(&c) {
+                    assert_eq!(&h.text[split_of(c, &h.text).0..], h.text.trim_start(), "{c:?} {}", h.hadithnumber);
+                }
+            }
+            println!("{c:?}: {hadith} hadith, {apart} with the chain set apart, {} whole, {} wrong", hadith - apart, wrong.len());
+            assert!(!AUDITED.contains(&c) || wrong.is_empty(), "{c:?}: {wrong:#?}");
+        }
+    }
+
+    #[test]
+    fn a_collection_nobody_audited_is_whole() {
+        let text = "حَدَّثَنَا فُلاَنٌ، عَنْ فُلاَنٍ، عَنِ النَّبِيِّ صلى الله عليه وسلم قَالَ \" كَلاَمٌ طَيِّبٌ \"";
+        for c in Collection::ALL {
+            assert_eq!(split_of(c, text) == split(text), AUDITED.contains(&c), "{c:?}");
+        }
+        assert_ne!(split(text).0, 0);
     }
 }

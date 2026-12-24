@@ -781,13 +781,14 @@ pub fn open_reference(key: &str, cx: &mut App) -> Result<(), String> {
 }
 
 /// The text to paste: the words and the citation, with the meaning when
-/// asked.
-pub(crate) fn copy_text(c: Collection, reference: &str, url: &str, words: &str, meaning: Option<&str>) -> String {
+/// asked. `aside`: narrators come before the words, so the copy says that
+/// they are left out and links to the whole text.
+pub(crate) fn copy_text(c: Collection, reference: &str, url: &str, words: &str, aside: bool, meaning: Option<&str>) -> String {
     let cite = citation(c, reference);
-    match meaning.filter(|m| !m.trim().is_empty()) {
-        Some(m) => format!("{words}\n\n{}\n\n— {cite} · {url}", m.trim()),
-        None => format!("{words}\n\n— {cite}"),
-    }
+    let meaning = meaning.map(str::trim).filter(|m| !m.is_empty());
+    let link = if aside || meaning.is_some() { format!(" · {url}") } else { String::new() };
+    let parts = [Some(words), meaning, aside.then(|| t(super::reading::CHAIN_NOTE))];
+    format!("{}\n\n— {cite}{link}", parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
 }
 
 // ── Desktop widgets ──────────────────────────────────────────────────────
@@ -1356,10 +1357,25 @@ mod tests {
 
     #[test]
     fn copies_carry_the_citation() {
-        let plain = copy_text(Collection::Bukhari, "1", "https://sunnah.com/bukhari:1", "كَلاَمٌ", None);
+        let plain = copy_text(Collection::Bukhari, "1", "https://sunnah.com/bukhari:1", "كَلاَمٌ", false, None);
         assert!(plain.starts_with("كَلاَمٌ") && plain.contains("— ") && !plain.contains("sunnah.com"));
-        let full = copy_text(Collection::Bukhari, "1", "https://sunnah.com/bukhari:1", "كَلاَمٌ", Some(" words "));
+        let full = copy_text(Collection::Bukhari, "1", "https://sunnah.com/bukhari:1", "كَلاَمٌ", false, Some(" words "));
         assert!(full.contains("\n\nwords\n\n") && full.ends_with("https://sunnah.com/bukhari:1"));
+    }
+
+    /// Text that leaves the shell without its narrators says so, and where
+    /// the whole of it is, in every language.
+    #[test]
+    fn copies_say_when_the_narrators_are_left_out() {
+        for lang in Lang::ALL {
+            let _lang = mandara_i18n::scoped(Some(lang));
+            let note = t(super::super::reading::CHAIN_NOTE);
+            for meaning in [None, Some("words")] {
+                let copy = |aside| copy_text(Collection::Bukhari, "1", "https://sunnah.com/bukhari:1", "كَلاَمٌ", aside, meaning);
+                assert!(copy(true).contains(&format!("\n\n{note}\n\n— ")) && copy(true).ends_with(" · https://sunnah.com/bukhari:1"), "{lang:?}: {}", copy(true));
+                assert!(!copy(false).contains(note), "{lang:?}");
+            }
+        }
     }
 
     #[test]

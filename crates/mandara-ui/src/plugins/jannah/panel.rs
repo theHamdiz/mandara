@@ -695,7 +695,7 @@ fn reference_row(c: &Ctx, item: &Item, meaning: Option<meanings::Meaning>, saved
     let g = gold(palette);
     let arabic = arabic_ui();
     let citation = catalog::citation(item, arabic);
-    let copied = catalog::copy_text(item, meaning.as_ref().map(|meaning| meaning.text.as_str()), arabic);
+    let copied = catalog::copy_text(item, meaning.as_ref().map(|meaning| meaning.text.as_str()), t(super::super::reading::CHAIN_NOTE), arabic);
     let link = catalog::link(item);
     let key = item.key.clone();
     let (ui1, ui2, shared) = (c.ui.clone(), c.ui.clone(), c.shared.clone());

@@ -211,13 +211,17 @@ pub fn citation(item: &Item, arabic: bool) -> String {
 }
 
 /// The whole item to paste: the Arabic, its meaning (when there is one)
-/// and the reference.
-pub fn copy_text(item: &Item, meaning: Option<&str>, arabic: bool) -> String {
-    let mark = item.verse_ref().map(|(_, a)| format!(" {}", ayah_mark(a))).unwrap_or_default();
-    match meaning.filter(|m| !m.trim().is_empty()) {
-        Some(m) => format!("{}{mark}\n\n{}\n\n— {}", item.arabic, m.trim(), reference(item, arabic)),
-        None => format!("{}{mark}\n\n— {}", item.arabic, reference(item, arabic)),
-    }
+/// and the reference. A hadith whose narrators are left out says so with
+/// `chain_note` and links to the whole text.
+pub fn copy_text(item: &Item, meaning: Option<&str>, chain_note: &str, arabic: bool) -> String {
+    let words = match item.verse_ref() {
+        Some((_, ayah)) => format!("{} {}", item.arabic, ayah_mark(ayah)),
+        None => item.arabic.to_string(),
+    };
+    let aside = item.chain().is_some();
+    let cite = if aside { citation(item, arabic) } else { reference(item, arabic) };
+    let parts = [Some(words.as_str()), meaning.map(str::trim).filter(|m| !m.is_empty()), aside.then_some(chain_note)];
+    format!("{}\n\n— {cite}", parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
 }
 
 // ── Paths ────────────────────────────────────────────────────────────────
@@ -287,11 +291,14 @@ mod tests {
     }
 
     #[test]
-    fn a_hadith_card_shows_the_words_not_the_chain() {
+    fn a_hadith_card_opens_with_its_speaker_not_the_chain() {
         let c = catalog();
         let h = c.get(c.find("bukhari-6474").unwrap()).unwrap();
-        assert!(!h.arabic.contains('"') && !fold(h.arabic).contains(&fold("حدثنا")) && h.full_arabic().contains(h.arabic), "{}", h.arabic);
-        assert!(h.arabic.chars().count() * 2 < h.full_arabic().chars().count());
+        assert!(!fold(h.arabic).contains(&fold("حدثنا")) && h.full_arabic().ends_with(h.arabic), "{}", h.arabic);
+        // Whose words they are comes first.
+        let said = h.arabic.split('"').next().unwrap();
+        assert!(fold(said).contains(&fold("رسول الله")), "{}", h.arabic);
+        assert!(h.arabic.chars().count() < h.full_arabic().chars().count());
         assert!(h.full_arabic().split_whitespace().next().is_some_and(|w| fold(w) == fold("حدثنا")));
     }
 
@@ -308,9 +315,24 @@ mod tests {
         assert_eq!(reference(h, false), "Sahih al-Bukhari 3245");
         assert_eq!(reference(h, true), "صحيح البخاري ٣٢٤٥");
         assert_eq!(link(h), "https://sunnah.com/bukhari:3245");
-        let copied = copy_text(v, Some("And give good tidings"), false);
+        let copied = copy_text(v, Some("And give good tidings"), "(note)", false);
         assert!(copied.starts_with(v.arabic) && copied.contains("﴿٢٥﴾") && copied.contains("And give good tidings") && copied.ends_with("— Al-Baqara 2:25"));
-        assert!(!copy_text(h, None, true).contains("\n\n\n"));
+        assert!(!copied.contains("(note)") && !copy_text(h, None, "(note)", true).contains("\n\n\n"));
+    }
+
+    /// A copy without the narrators says so, and where the whole text is.
+    #[test]
+    fn a_copy_says_when_the_narrators_are_left_out() {
+        let c = catalog();
+        for item in &c.items {
+            let aside = item.chain().is_some();
+            for meaning in [None, Some("words")] {
+                let copied = copy_text(item, meaning, "(note)", false);
+                assert_eq!(copied.contains("\n\n(note)\n\n— "), aside, "{}", item.key);
+                assert_eq!(copied.ends_with(&link(item)), aside, "{}", item.key);
+            }
+        }
+        assert!(c.items.iter().any(|i| i.is_verse()) && c.items.iter().any(|i| i.chain().is_some()));
     }
 
     #[test]

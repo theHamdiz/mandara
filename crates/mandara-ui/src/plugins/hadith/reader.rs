@@ -287,8 +287,10 @@ fn actions(c: &Ctx, s: &Shown, mode: &Mode) -> AnyElement {
     let cite = citation(s.collection, s.reference);
     // "Read" takes the room of the collection's Arabic name.
     let chip_text: SharedString = if super::arabic_ui() || matches!(mode, Mode::Hero) { short_ref(s.collection, s.reference).into() } else { format!("{} · {}", short_ref(s.collection, s.reference), mandara_services::hadith::collections::info(s.collection).arabic).into() };
-    let plain = super::copy_text(s.collection, s.reference, s.url, s.words, None);
-    let full = super::copy_text(s.collection, s.reference, s.url, s.words, s.meaning_full);
+    // Only the words are copied, also while the narrators are in view.
+    let aside = s.chain_aside || s.chain.is_some_and(|chain| !chain.is_empty());
+    let plain = super::copy_text(s.collection, s.reference, s.url, s.words, aside, None);
+    let full = super::copy_text(s.collection, s.reference, s.url, s.words, aside, s.meaning_full);
     let has_meaning = s.meaning_full.is_some_and(|m| !m.trim().is_empty());
     let bookmarked = c.shared.borrow().state.is_bookmarked(s.key);
     let (url, key) = (s.url.to_string(), s.key.to_string());

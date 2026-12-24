@@ -16,9 +16,9 @@ const SEED: u64 = 0x6861_6469_7468_0001;
 /// enough to stand alone, short enough for a card.
 pub const MIN_WORDS: usize = 40;
 pub const MAX_WORDS: usize = 600;
-/// The version of [`super::chain::split`]: a saved card holds the words as
+/// The version of [`super::chain::split_of`]: a saved card holds the words as
 /// an earlier rule cut them.
-const WORDS_RULE: u8 = 3;
+const WORDS_RULE: u8 = 4;
 /// The dataset's quotation mark: a quoted saying.
 const QUOTE: char = '"';
 
@@ -98,12 +98,15 @@ mod tests {
     #[test]
     fn the_pool_keeps_quoted_sayings_of_a_readable_length() {
         let c = Collection::Nawawi;
-        let lib = Library::build(c, parse(&sample(c, 42, "ara")).unwrap(), None).unwrap();
-        // The samples' words are short: none qualifies.
+        let mut short = parse(&sample(c, 42, "ara")).unwrap();
+        short.hadiths.iter_mut().for_each(|h| h.text = "قَالَ \" كَلاَمٌ \"".into());
+        let lib = Library::build(c, short, None).unwrap();
+        // The samples' texts are short: none qualifies.
         assert!(eligible(&lib).is_empty());
         assert!(pool(&[(c, &lib)]).is_empty());
         // Two long enough quoted sayings, one unquoted, one far too long.
         let mut raw = parse(&sample(c, 42, "ara")).unwrap();
+        raw.hadiths.iter_mut().for_each(|h| h.text = "قَالَ \" كَلاَمٌ \"".into());
         let words = "كَلِمَةٌ طَيِّبَةٌ ".repeat(4);
         raw.hadiths[3].text = format!("حَدَّثَنَا فُلاَنٌ، قَالَ \" {words} \"");
         raw.hadiths[9].text = format!("حَدَّثَنَا فُلاَنٌ، قَالَ \" {words} \"");
@@ -112,7 +115,7 @@ mod tests {
         let lib = Library::build(c, raw, None).unwrap();
         assert_eq!(eligible(&lib), vec![3, 9]);
         assert_eq!(pool(&[(c, &lib)]), vec![(c, 3), (c, 9)]);
-        assert_eq!(pool_key(&[Collection::Muslim, Collection::Bukhari], Some("eng")), "bukhari,muslim|eng|3");
-        assert_eq!(pool_key(&[Collection::Bukhari], None), "bukhari|ara|3");
+        assert_eq!(pool_key(&[Collection::Muslim, Collection::Bukhari], Some("eng")), "bukhari,muslim|eng|4");
+        assert_eq!(pool_key(&[Collection::Bukhari], None), "bukhari|ara|4");
     }
 }

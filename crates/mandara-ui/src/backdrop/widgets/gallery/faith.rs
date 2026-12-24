@@ -12,8 +12,9 @@ use super::super::{HadithCard, HadithInfo, HadithProgress, JannahInfo, QuranInfo
 const VERSE: &str = "وَٱدْخُلِى جَنَّتِى";
 const VERSE_REFERENCE: &str = "Al-Fajr 89:30 · tanzil.net";
 const VERSE_REFERENCE_AR: &str = "الفجر ٨٩:٣٠ · tanzil.net";
-/// Verbatim words of Sahih al-Bukhari 3251, checked against bundled content.
-const HADITH: &str = "إِنَّ فِي الْجَنَّةِ لَشَجَرَةً يَسِيرُ الرَّاكِبُ فِي ظِلِّهَا مِائَةَ عَامٍ لاَ يَقْطَعُهَا";
+/// Verbatim words of Sahih al-Bukhari 3251 after its chain of narrators,
+/// checked against bundled content.
+const HADITH: &str = "عَنِ النَّبِيِّ صلى الله عليه وسلم قَالَ \u{200F} \"\u{200F} إِنَّ فِي الْجَنَّةِ لَشَجَرَةً يَسِيرُ الرَّاكِبُ فِي ظِلِّهَا مِائَةَ عَامٍ لاَ يَقْطَعُهَا \u{200F}\"\u{200F}\u{200F}.\u{200F}";
 const HADITH_NUMBER: u32 = 3251;
 /// An illustrative reading position near the end of the khatm.
 const KHATM_SHARE: f32 = 0.97;
@@ -36,6 +37,7 @@ pub(super) fn populate(scene: &mut WidgetScene, kind: &WidgetKind) {
             match options.layout {
                 JannahLayout::Quote => {
                     sample.arabic = HADITH.into();
+                    sample.chain_aside = true;
                     sample.reference = format!("{} {HADITH_NUMBER}", t("Sahih al-Bukhari"));
                     sample.reference_ar = format!("صحيح البخاري {}", catalog::arabic_digits(&HADITH_NUMBER.to_string()));
                 }
@@ -53,7 +55,7 @@ pub(super) fn populate(scene: &mut WidgetScene, kind: &WidgetKind) {
             let collection = collections::info(options.collection);
             scene.data.hadith = Some(HadithInfo {
                 today: Some(HadithCard {
-                    words: HADITH.into(), reference: format!("{} {HADITH_NUMBER}", t("Sahih al-Bukhari")),
+                    words: HADITH.into(), chain_aside: true, reference: format!("{} {HADITH_NUMBER}", t("Sahih al-Bukhari")),
                     reference_ar: format!("صحيح البخاري {}", catalog::arabic_digits(&HADITH_NUMBER.to_string())),
                     ..Default::default()
                 }),

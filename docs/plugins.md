@@ -421,14 +421,18 @@ These four opt-in plugins share these things (the last two are for Jannah, the Q
   *Next verse*. The wheel moves the text first; at its end it moves the
   panel or sidebar around it. Lists show one line of each, ending in an
   ellipsis, and open the whole of it.
-- **The narrators, when you want them.** A hadith's words begin after its
-  chain of narrators. Where the chain isn't shown, a quiet line says so (on
-  the cards, the desktop widgets and copied images too), and *Show the chain
-  of narrators* or a click opens the full text. If Mandara can't tell where
-  the chain ends, it shows everything.
+- **The narrators, when you want them.** A hadith opens with whoever is
+  speaking: "The Messenger of Allah ﷺ said", or the Companion who tells it.
+  Only the chain of narrators before that is set aside, and never a mention
+  of the Prophet ﷺ. Where the chain isn't shown, a quiet line says so (on
+  the cards, the desktop widgets, reminders, copied text and copied images
+  too), and *Show the chain of narrators* or a click opens the full text. If
+  Mandara can't tell where the chain ends, it shows everything. Every hadith of
+  al-Bukhari and Muslim went through a check of this; the other collections
+  always show the whole text.
 - **On the desktop too.** A widget shows the whole text when it fits. A
-  longer one scrolls in place under the wheel, with a slim mark for where
-  you are and its own *End of the hadith*, and a click opens it in its
+  longer one scrolls in place under the wheel or your finger, with a slim
+  mark for where you are and its own *End of the hadith*, and a click opens it in its
   reader (`desktop widgets press <id>
   read:<jannah|quran|hadith>:<ref>` does the same).
 
@@ -446,8 +450,9 @@ quiet notification with a fresh verse or hadith:
   named in Studio and the others still work.
 
 Each one follows your sources, your language and Do not disturb. The
-notification shows the first lines, with an ellipsis when there is more, and
-a click on it opens that very verse or hadith in full. After sleep or a late
+notification shows the whole text; a very long one ends in an ellipsis with
+the button *Read it all*. A click on it opens that very verse or hadith in
+full. After sleep or a late
 start at most one missed reminder is sent, and a restart never repeats one. A
 time the clocks skip in spring comes right after the change, and one that
 happens twice in autumn comes once. From the command line: `jannah reminders`
