@@ -871,6 +871,45 @@ pub fn user_entry(target: Target, chord: &str, body: &str, source: String, line:
     )
 }
 
+/// The binds in a compositor's own config that run a Mandara command
+/// (`mandara msg …`), in the words Mandara uses for its own shortcuts.
+pub fn mandara_binds(scan: &mandara_config::keybinds::Scan) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for source in &scan.sources {
+        for bind in &source.bindings {
+            // A key whose modifier only the compositor's config defines
+            // (DriftWM's `mod+space`) is shown as it is written.
+            let written = || bind.fields.iter().find(|field| field.label == "Shortcut").map(|field| field.value.to_lowercase());
+            let Some(chord) = bind.chord.clone().or_else(written).filter(|chord| !chord.is_empty()) else { continue };
+            let words = bind
+                .fields
+                .iter()
+                .filter(|field| matches!(field.label, "Action" | "Argument"))
+                .find_map(|field| mandara_words(&field.value));
+            let Some(words) = words else { continue };
+            let description = mandara_label(words).unwrap_or(words).to_string();
+            let action = format!("{MANDARA_MSG}{words}");
+            let group = group_of(&action, &chord);
+            entries.push(Entry::new(chord, action, description, group, source.file.display().to_string(), Some(bind.line)));
+        }
+    }
+    entries
+}
+
+const MANDARA_MSG: &str = "mandara msg ";
+
+/// The Mandara command in a command line, in whatever quotes or call the
+/// compositor's config wraps it.
+fn mandara_words(command: &str) -> Option<&str> {
+    let at = command.match_indices(MANDARA_MSG).map(|(at, _)| at).find(|at| {
+        // `/usr/bin/mandara`, not `mymandara`.
+        !command[..*at].ends_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    })?;
+    let words = &command[at + MANDARA_MSG.len()..];
+    let end = words.find(['"', '\'', ')', ';', '&', '|', '<', '>', '\n']).unwrap_or(words.len());
+    Some(words[..end].trim()).filter(|words| !words.is_empty())
+}
+
 /// `text` for sorting: lowercase, with numbers by value ("Go to workspace
 /// 2" before "Go to workspace 10").
 fn sort_key(text: &str) -> String {
@@ -930,6 +969,31 @@ mod tests {
         ] {
             let entry = user_entry(Target::Jay, "alt+x", body, String::new(), 1);
             assert_eq!((entry.description.as_str(), entry.group), (description, group), "{body}");
+        }
+    }
+
+    /// Mandara binds nothing on the compositors that keep their own
+    /// settings: the sheet lists what the person bound there to a Mandara
+    /// command, read from the compositor's own file.
+    #[test]
+    fn a_persons_own_binds_that_run_mandara_are_found_in_every_native_format() {
+        let samples = [
+            (Target::Labwc, "<labwc_config><keyboard><keybind key='W-space'><action name='Execute' command='mandara msg launcher toggle'/></keybind><keybind key='W-q'><action name='Close'/></keybind><keybind key='W-n'><action name='Execute'><command>mandara msg notes add x &amp;&amp; foot</command></action></keybind></keyboard></labwc_config>", vec![("super+space", "Launcher", 1), ("super+n", "notes add x", 1)]),
+            (Target::Cosmic, "{\n (modifiers: [Super], key: \"space\"): Spawn(\"/usr/bin/mandara msg launcher toggle\"),\n (modifiers: [Super], key: \"q\"): Close,\n}\n", vec![("super+space", "Launcher", 2)]),
+            (Target::Drift, "[keybindings]\n\"mod+space\" = \"exec mandara msg launcher toggle\"\n\"mod+q\" = \"close-window\"\n", vec![("mod+space", "Launcher", 2)]),
+            (Target::Aqueous, "[keybinds.custom]\n\"Super+Space\" = \"spawn:mandara msg launcher toggle\"\n\"Super+M\" = \"spawn:mymandara msg x\"\n", vec![("super+space", "Launcher", 2)]),
+            (Target::KWin, "[kwin]\nWindow Close=Meta+Q,Alt+F4,Close\n", vec![]),
+        ];
+        for (target, text, wanted) in samples {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("config");
+            std::fs::write(&file, text).unwrap();
+            let scan = mandara_config::keybinds::scan_from(target, &file);
+            assert!(scan.errors.is_empty(), "{target:?}: {:?}", scan.errors);
+            let found = mandara_binds(&scan);
+            let seen: Vec<_> = found.iter().map(|e| (e.chord.as_str(), e.description.as_str(), e.line.unwrap())).collect();
+            assert_eq!(seen, wanted, "{target:?}");
+            assert!(found.iter().all(|e| e.source == file.display().to_string() && e.action.starts_with("mandara msg ")));
         }
     }
 

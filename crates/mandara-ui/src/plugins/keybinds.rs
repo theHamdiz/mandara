@@ -25,11 +25,11 @@ use std::time::{Duration, Instant};
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::{
     AnyElement, App, AppContext as _, BoxShadow, Context, Entity, FontWeight, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement,
-    Render, SharedString, StatefulInteractiveElement as _, Styled, Window, WindowHandle, div, point, prelude::FluentBuilder as _, px,
+    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled, Window, WindowHandle, div, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
 };
 use mandara_compositor::CompositorKind;
 use mandara_config::ShellConfig;
-use mandara_config::compositor::{BindAction, Target};
+use mandara_config::compositor::{BindAction, Keybind, Target};
 use mandara_core::{LayerSurfaceSpec, SurfaceRole, ToGpui};
 use mandara_i18n::{t, tf, tk};
 use mandara_plugins::{CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry, Zone};
@@ -88,6 +88,9 @@ const KEY_GAP_PX: f32 = 3.0;
 const KEY_TEXT_PX: f32 = 10.5;
 const KEY_EDGE: (f32, f32, f32) = (0.22, 1.5, 1.5);
 const KEY_EDGE_LIGHT: f32 = 0.6;
+/// Rows running on past the sheet's edge fade into the card there.
+const SCROLL_FADE_PX: f32 = 28.0;
+const SCROLL_EPSILON_PX: f32 = 0.5;
 /// Bar chip glyph.
 const BAR_ICON_PX: f32 = 15.0;
 
@@ -100,13 +103,9 @@ fn compositor(cx: &App) -> Option<CompositorKind> {
 
 /// Mandara's own binds, described by the commands they run (only the ones
 /// its drop-in writes; `skip` holds chords your config binds itself).
-fn mandara_entries(cfg: &ShellConfig, skip: &[String], cx: &App) -> Vec<Entry> {
-    if !cfg.compositor.manage {
-        return Vec::new();
-    }
+fn mandara_entries(cfg: &ShellConfig, target: Option<Target>, skip: &[String], cx: &App) -> Vec<Entry> {
     let registry = &cx.global::<PluginRegistry>().commands;
-    cfg.compositor
-        .keybinds
+    written(cfg, target)
         .iter()
         .filter(|b| b.problem().is_none() && !skip.contains(&b.chord()))
         .map(|b| {
@@ -126,8 +125,26 @@ fn mandara_entries(cfg: &ShellConfig, skip: &[String], cx: &App) -> Vec<Entry> {
         .collect()
 }
 
+/// The shortcuts Mandara writes for the running compositor: none for one
+/// that keeps its own settings.
+fn written(cfg: &ShellConfig, target: Option<Target>) -> &[Keybind] {
+    if cfg.compositor.manage && !target.is_some_and(Target::self_configured) { &cfg.compositor.keybinds } else { &[] }
+}
+
 /// The user's binds for `target` (reads files: call off the UI thread).
 fn user_entries(target: Target, cfg: &mandara_config::compositor::CompositorConfig) -> Vec<Entry> {
+    // KWin, Aqueous, labwc, COSMIC and DriftWM: the keys the person gave
+    // Mandara's commands in the compositor's own shortcuts, by hand or in
+    // Studio's Compositor tab.
+    if target.self_configured() && !matches!(target, Target::Jay | Target::Pinnacle) {
+        return match mandara_services::shortcuts::load() {
+            Ok(session) => kb::mandara_binds(&session.scan),
+            Err(err) => {
+                tracing::warn!("shortcuts: {err:#}");
+                Vec::new()
+            }
+        };
+    }
     mandara_config::conflicts::user_binds(target, cfg)
         .into_values()
         .map(|b| kb::user_entry(target, &b.chord, &b.body, b.file.display().to_string(), b.line))
@@ -164,7 +181,7 @@ fn load(cx: &mut App, done: impl FnOnce(Vec<Entry>, &mut App) + 'static) {
         let user = scan.await;
         cx.update(|cx| {
             let chords: Vec<String> = user.iter().map(|e| e.chord.clone()).collect();
-            let mut all = mandara_entries(&cfg, &chords, cx);
+            let mut all = mandara_entries(&cfg, target, &chords, cx);
             all.extend(user);
             done(all, cx);
         });
@@ -296,6 +313,26 @@ fn bind_row(e: &Entry, palette: &MandaraPalette) -> AnyElement {
         .into_any_element()
 }
 
+/// The card's colour over the rows at the sheet's top or bottom edge.
+fn scroll_fade(top: bool, palette: &MandaraPalette) -> AnyElement {
+    let card = palette.surface_container_low;
+    let angle = if top { 0.0 } else { 180.0 };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(px(SCROLL_FADE_PX))
+        .map(|el| if top { el.top_0() } else { el.bottom_0() })
+        .bg(linear_gradient(angle, linear_color_stop(card.with_alpha(0.0).hsla(), 0.0), linear_color_stop(card.hsla(), 1.0)))
+        .into_any_element()
+}
+
+/// Which edges of a sheet `content` px tall, `shown` px of it visible and
+/// scrolled down by `scrolled`, have more rows past them.
+fn more_rows(content: f32, shown: f32, scrolled: f32) -> (bool, bool) {
+    (scrolled > SCROLL_EPSILON_PX, content - shown - scrolled > SCROLL_EPSILON_PX)
+}
+
 /// The loaded sheet.
 struct Sheet {
     entries: Rc<[Entry]>,
@@ -312,6 +349,8 @@ struct Laid {
     entries: Rc<[Entry]>,
     cols: Rc<[Vec<Slot>]>,
     shown: usize,
+    /// The tallest column.
+    height: f32,
 }
 
 fn sheet_height(cols: &[Vec<Slot>]) -> f32 {
@@ -327,6 +366,7 @@ pub struct SheetView {
     /// The output's logical size (the card fits inside it).
     output: (f32, f32),
     focused: bool,
+    scroll: ScrollHandle,
 }
 
 #[derive(Default)]
@@ -356,7 +396,7 @@ impl SheetView {
                 cx.notify();
             });
         });
-        Self { field, sheet: None, laid: None, opened: Instant::now(), output, focused: false }
+        Self { field, sheet: None, laid: None, opened: Instant::now(), output, focused: false, scroll: ScrollHandle::new() }
     }
 
     /// The columns for `query`, laid out once per query (not per frame).
@@ -367,7 +407,10 @@ impl SheetView {
         }
         let groups = kb::grouped(&entries, query);
         let shown = groups.iter().map(|(_, l)| l.len()).sum();
-        let laid = Laid { query: query.to_string(), entries, cols: columns(&groups, COLUMNS).into(), shown };
+        let cols = columns(&groups, COLUMNS);
+        let laid = Laid { query: query.to_string(), entries, height: sheet_height(&cols), cols: cols.into(), shown };
+        // Another search starts at its first rows.
+        self.scroll.set_offset(point(px(0.0), px(0.0)));
         self.laid = Some(laid.clone());
         laid
     }
@@ -386,7 +429,7 @@ impl Render for SheetView {
         }
         let eased = p * p * (3.0 - 2.0 * p);
         let query = self.field.read(cx).value.trim().to_string();
-        let Laid { entries, cols, shown, .. } = self.laid(&query);
+        let Laid { entries, cols, shown, height: content_h, .. } = self.laid(&query);
         let (kind, height) = self.sheet.as_ref().map_or((compositor(cx), EMPTY_H), |s| (s.compositor, s.height));
         let tags = matches!(kind, Some(CompositorKind::MangoWM | CompositorKind::River | CompositorKind::Pinnacle));
         let accent = readable(palette.primary, &palette);
@@ -404,10 +447,13 @@ impl Render for SheetView {
         } else if shown == 0 {
             empty_state("search", t("Nothing matches"), tf("No shortcut matches \u{201c}{query}\u{201d}", &[("query", &query)]), sheet_h, &palette).into_any_element()
         } else {
-            div()
+            let (above, below) = more_rows(content_h, sheet_h, -f32::from(self.scroll.offset().y));
+            let rows = div()
                 .id("keybinds-sheet")
                 .h(px(sheet_h))
                 .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
                 .row()
                 .items_start()
                 .gap(px(COLUMN_GAP_PX))
@@ -418,7 +464,12 @@ impl Render for SheetView {
                     }))
                 }))
                 // Fewer columns than the layout holds keep their width.
-                .children((cols.len()..COLUMNS).map(|_| div().flex_1()))
+                .children((cols.len()..COLUMNS).map(|_| div().flex_1()));
+            div()
+                .relative()
+                .child(rows)
+                .when(above, |el| el.child(scroll_fade(true, &palette)))
+                .when(below, |el| el.child(scroll_fade(false, &palette)))
                 .into_any_element()
         };
         let card = div()
@@ -533,6 +584,25 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_fade_only_at_an_edge_that_hides_more() {
+        assert_eq!(more_rows(500.0, 560.0, 0.0), (false, false), "everything shows");
+        assert_eq!(more_rows(900.0, 560.0, 0.0), (false, true));
+        assert_eq!(more_rows(900.0, 560.0, 100.0), (true, true));
+        assert_eq!(more_rows(900.0, 560.0, 340.0), (true, false), "scrolled to the end");
+    }
+
+    #[test]
+    fn mandaras_shortcuts_are_listed_only_where_it_writes_them() {
+        let mut cfg = ShellConfig::default();
+        assert!(cfg.compositor.manage && !cfg.compositor.keybinds.is_empty());
+        for target in Target::ALL {
+            assert_eq!(written(&cfg, Some(target)).is_empty(), target.self_configured(), "{target:?}");
+        }
+        cfg.compositor.manage = false;
+        assert!(written(&cfg, Some(Target::Niri)).is_empty());
+    }
 
     fn entry(group: Group, desc: &str) -> Entry {
         Entry::new("super+x".into(), "x".into(), desc.into(), group, "mandara".into(), None)

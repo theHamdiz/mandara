@@ -703,30 +703,19 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new(
-            "compositor clients",
-            mandara_i18n::tk("All windows"),
-            |_, cx| {
-                Ok(json(
-                    backend(cx)?
-                        .get_all_clients()
-                        .map_err(|e| format!("{e:#}"))?,
-                ))
-            },
-        )
+        CommandSpec::new_output("compositor clients", mandara_i18n::tk("All windows"), |_, cx| {
+            let backend = backend(cx)?;
+            // The compositor may be slow to answer: never on the UI thread.
+            Ok(pending(move || backend.get_all_clients().map(json).map_err(|e| format!("{e:#}"))))
+        })
         .works_when_off(),
     );
     r.command(
         ID,
-        CommandSpec::new(
-            "compositor monitors",
-            mandara_i18n::tk("Outputs as the compositor sees them"),
-            |_, cx| {
-                Ok(json(
-                    backend(cx)?.get_monitors().map_err(|e| format!("{e:#}"))?,
-                ))
-            },
-        )
+        CommandSpec::new_output("compositor monitors", mandara_i18n::tk("Outputs as the compositor sees them"), |_, cx| {
+            let backend = backend(cx)?;
+            Ok(pending(move || backend.get_monitors().map(json).map_err(|e| format!("{e:#}"))))
+        })
         .works_when_off(),
     );
     r.command(
