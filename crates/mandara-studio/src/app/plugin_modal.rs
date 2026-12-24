@@ -1723,7 +1723,7 @@ impl StudioView {
             (true, true) => t("Bar and sidebar"),
             (true, false) => t("Bar"),
             (false, true) => t("Sidebar"),
-            (false, false) => t("Works in the background"),
+            (false, false) => t("In the background"),
         };
         let info = |label: &'static str, value: String, glyph: &'static str| {
             div()

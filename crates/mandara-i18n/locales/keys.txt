@@ -3755,6 +3755,7 @@ In Mandara: progress in the panel and Mandara's password dialog. In a terminal: 
 In a terminal
 In front
 In logical pixels; apps and the compositor scale it on HiDPI screens
+In the background
 In the bar
 In the middle
 In the slideshow playlist: click to remove
