@@ -3158,6 +3158,8 @@ impl Render for StudioView {
             .when(shortcut_workspace, |el| el.overflow_hidden())
             .track_scroll(&self.content_scroll)
             .px(px(gutter))
+            // The marks stacked on a large Arabic title reach above its line.
+            .pt(px(SPACE_6_PX))
             .pb(px(SPACE_30_PX))
             .child(
                 div()

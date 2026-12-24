@@ -659,7 +659,7 @@ impl StudioView {
                             div()
                                 .text_size(px(TEXT_12_PX))
                                 .text_color(p.on_surface_variant.hsla())
-                                .child(t("The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter.")),
+                                .child(mandara_ui::bidi::paragraph(t("The built-in catalogs ship with Mandara; catalogs you add use HTTPS. Edit their names and URLs, then save with Ctrl+Enter."))),
                         )
                         .child(field.clone());
                 }

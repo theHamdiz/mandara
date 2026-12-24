@@ -5,6 +5,9 @@
 //!
 //! Every other mention is listed in [`KNOWN`] with its count: most are the
 //! city.
+//!
+//! Long sentences have to go through `bidi::paragraph` as well: given to an
+//! element as plain text, an Arabic one breaks inside its words.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -81,6 +84,44 @@ fn nothing_depends_on_the_font_cairo() {
     }
     let known: BTreeMap<String, usize> = KNOWN.iter().map(|(path, count, _)| ((*path).to_string(), *count)).collect();
     assert_eq!(found, known, "Arabic is set in Alexandria; a new mention that isn't the font goes into KNOWN");
+}
+
+/// Sentences this long (in English) wrap in a card or a narrow panel.
+const LONG: usize = 45;
+
+/// The long sentences `code` hands to an element as plain text, though they
+/// may wrap (one that is shortened to its row can't).
+fn plain_sentences(code: &str) -> Vec<&str> {
+    code.match_indices(".child(")
+        .filter_map(|(at, child)| {
+            let inner = code[at + child.len()..].trim_start();
+            let literal = ["t(\"", "tr(\"", "tl(\""].iter().find_map(|call| inner.strip_prefix(call))?;
+            let sentence = &literal[..literal.match_indices('"').find(|(i, _)| !literal[..*i].ends_with('\\'))?.0];
+            let element = &code[code[..at].rfind("div()")?..at];
+            (sentence.len() >= LONG && !element.contains("truncate") && !element.contains("clamp")).then_some(sentence)
+        })
+        .collect()
+}
+
+#[test]
+fn long_sentences_are_paragraphs() {
+    let long = "A sentence that is long enough to wrap in a card.";
+    assert_eq!(plain_sentences(&format!("div().child(t(\"{long}\"))")), [long]);
+    assert!(plain_sentences(&format!("div().truncate().child(t(\"{long}\"))")).is_empty());
+    assert!(plain_sentences(&format!("div().child(paragraph(t(\"{long}\")))")).is_empty());
+    let mut sources = Vec::new();
+    for dir in ["crates/mandara-studio/src", "crates/mandara-ui/src"] {
+        files(&root().join(dir), &["rs"], &mut sources);
+    }
+    assert!(sources.len() > 200);
+    let plain: Vec<String> = sources
+        .iter()
+        .flat_map(|path| {
+            let code = code(&std::fs::read_to_string(path).expect("source"));
+            plain_sentences(&code).into_iter().map(|s| format!("{}: {s}", path.display())).collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(plain.is_empty(), "wrap these in bidi::paragraph: {plain:#?}");
 }
 
 /// No text shown to people names it beside Mandara's own fonts.

@@ -57,7 +57,11 @@ About → What's new shows it too.
   “184 MB”, keeps its order too.
 - **A shortened Arabic text keeps its lowest dots.** The dots under a final
   “ي” were cut off in titles and in a text's last line, such as in
-  notifications, and it read as “ى”.
+  notifications, and it read as “ى”. The marks on top of Studio's large
+  page titles are whole as well.
+- **Long Arabic texts no longer break inside a word.** The descriptions of
+  the lock and login screen designs ran out of their cards, and other long
+  notes did the same in narrow windows.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
   cut them in the middle of a letter.

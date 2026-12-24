@@ -183,10 +183,10 @@ fn comments_header(m: &Model, p: &MandaraPalette) -> AnyElement {
         column = column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(t("No comments yet")));
     }
     if reader.limited && !reader.loading {
-        column = column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(t("Limited mode shows comments as one list, without scores or replies' structure")));
+        column = column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Limited mode shows comments as one list, without scores or replies' structure"))));
     }
     if reader.truncated {
-        column = column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(t("This thread is very long; open it on Reddit to read the rest")));
+        column = column.child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("This thread is very long; open it on Reddit to read the rest"))));
     }
     column.into_any_element()
 }

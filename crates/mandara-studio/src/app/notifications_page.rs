@@ -328,7 +328,7 @@ impl StudioView {
                     .px(px(SPACE_4_PX))
                     .text_size(px(TEXT_12_PX))
                     .text_color(p.on_surface_variant.hsla())
-                    .child(t("No rules yet: every app follows the settings above.")),
+                    .child(mandara_ui::bidi::paragraph(t("No rules yet: every app follows the settings above."))),
             );
         }
         // One-click rules for apps that notified recently.

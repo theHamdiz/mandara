@@ -737,7 +737,7 @@ impl StudioView {
             .child(div().row().gap(px(SPACE_6_PX)).child(set_method("ip-auto", t("Automatic (DHCP)"), "auto", !manual, cx)).child(set_method("ip-manual", t("Manual"), "manual", manual, cx)))
             .when(manual, |el| el.child(super::grid::pair(self.page.column_w, DIM_220_PX, SPACE_8_PX, div().flex_1().child(address), div().flex_1().child(gateway))))
             .child(dns)
-            .child(div().row().items_center().gap(px(SPACE_10_PX)).child(save).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("Changes apply the next time this network connects."))))
+            .child(div().row().items_center().gap(px(SPACE_10_PX)).child(save).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Changes apply the next time this network connects.")))))
             .into_any_element()
     }
 

@@ -165,9 +165,9 @@ impl StudioView {
             .flex_shrink_1()
             .min_h_0()
             .child(layout::controls_row().flex_shrink_0().text_size(px(TEXT_13_5_PX)).child(t("Review")).child(review.id.clone()).child(div().flex_1()).child(close))
-            .child(div().flex_shrink_0().text_size(px(TEXT_12_PX)).child(t("Review files and commands before enabling this template. Commands can change other files too. Updates need a new review.")));
+            .child(div().flex_shrink_0().text_size(px(TEXT_12_PX)).child(mandara_ui::bidi::paragraph(t("Review files and commands before enabling this template. Commands can change other files too. Updates need a new review."))));
         if review.shared_palette {
-            panel = panel.child(div().flex_shrink_0().text_size(px(TEXT_12_PX)).text_color(warning_ink(palette).hsla()).child(t("Review and approve the shared browser palette first. Other Pywal apps will read these colors too.")));
+            panel = panel.child(div().flex_shrink_0().text_size(px(TEXT_12_PX)).text_color(warning_ink(palette).hsla()).child(mandara_ui::bidi::paragraph(t("Review and approve the shared browser palette first. Other Pywal apps will read these colors too."))));
         }
         let focused = palette.surface_container_high.hsla();
         let mut rows = div()
