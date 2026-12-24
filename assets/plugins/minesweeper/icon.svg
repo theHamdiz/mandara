@@ -25,10 +25,7 @@
   <path d="M151 138v80m-19 0h38" stroke="#30265E" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M151 141 232 166l-81 41Z" fill="#FFD58A" stroke="#B77E3C" stroke-width="6" stroke-linejoin="round"/>
   <path d="M321 158 333 147v50m-12 0h28" stroke="#FFF2D5" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
-  <g stroke="#40C8BD" stroke-width="9" stroke-linecap="round">
-    <path d="M142 333h18m38 0h18M179 296v18m0 38v18"/>
-    <path d="m153 307 13 13m26 26 13 13m-52 0 13-13m26-26 13-13"/>
-  </g>
-  <circle cx="179" cy="333" r="21" fill="#40C8BD"/>
-  <circle cx="171" cy="325" r="5" fill="#FFF2D5"/>
+  <path d="M125 333 233 333M143 297 215 369M179 279 179 387M215 297 143 369" stroke="#40C8BD" stroke-width="18" stroke-linecap="round"/>
+  <circle cx="179" cy="333" r="39" fill="#40C8BD"/>
+  <circle cx="166" cy="319" r="10" fill="#FFF2D5"/>
 </svg>
