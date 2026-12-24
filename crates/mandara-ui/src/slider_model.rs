@@ -16,6 +16,9 @@
 //!   time; values that arrive meanwhile replace each other, and the latest
 //!   goes out when the write in flight completes. Nothing queues up, so the
 //!   server never falls behind and the last position always lands.
+//! - **Or one write per drag** ([`Commit::OnRelease`]): a track position
+//!   only previews while you drag, and the player seeks once, when you let
+//!   go.
 //! - **Capture.** Once pressed, the slider follows the pointer anywhere in
 //!   the window (above, below or past its ends) until the button is
 //!   released; a press on the track jumps straight to that value. A finger
@@ -97,9 +100,20 @@ enum Phase {
     Released(Instant),
 }
 
+/// When a drag writes its value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Commit {
+    /// All along, one write in flight (volume, brightness).
+    #[default]
+    Live,
+    /// Once, when you let go (a seek).
+    OnRelease,
+}
+
 /// One slider's drag state and write coalescing.
 #[derive(Clone, Debug, Default)]
 pub struct LiveValue {
+    commit: Commit,
     phase: Phase,
     /// The value you set (shown while [`Self::holding`]).
     value: f32,
@@ -120,6 +134,11 @@ fn same(a: f32, b: Option<f32>) -> bool {
 }
 
 impl LiveValue {
+    /// A slider that writes at `commit`.
+    pub fn new(commit: Commit) -> Self {
+        Self { commit, ..Default::default() }
+    }
+
     /// The button went down on the track at `value`: the drag starts there.
     /// Returns a value to write now, if any.
     pub fn press(&mut self, value: f32, now: Instant) -> Option<f32> {
@@ -141,17 +160,19 @@ impl LiveValue {
             return None;
         }
         if !held {
-            self.release(now);
-            return None;
+            return self.release(now);
         }
         self.offer(value, now)
     }
 
-    /// The button was released: hold your value until it settles.
-    pub fn release(&mut self, now: Instant) {
-        if self.phase == Phase::Dragging {
-            self.phase = Phase::Released(now);
+    /// The button was released: hold your value until it settles. Returns
+    /// the value to write now ([`Commit::OnRelease`]), if any.
+    pub fn release(&mut self, now: Instant) -> Option<f32> {
+        if self.phase != Phase::Dragging {
+            return None;
         }
+        self.phase = Phase::Released(now);
+        (self.commit == Commit::OnRelease).then(|| self.offer(self.value, now)).flatten()
     }
 
     /// The write in flight completed. Returns the next value to write (the
@@ -276,6 +297,9 @@ impl LiveValue {
     fn offer(&mut self, value: f32, now: Instant) -> Option<f32> {
         self.value = value;
         self.expire_write(now);
+        if self.commit == Commit::OnRelease && self.dragging() {
+            return None;
+        }
         if self.in_flight.is_some() {
             // Back at the value in flight: nothing more to write after it.
             self.pending = (!same(value, self.sent)).then_some(value);
@@ -469,7 +493,7 @@ fn slot_dragging(slots: &HashMap<ElementId, Slot>, key: &ElementId) -> bool {
     slots.get(key).is_some_and(|slot| slot.model.dragging())
 }
 
-fn press(key: &ElementId, value: f32, view: Option<EntityId>, writer: Writer, window: &mut Window, cx: &mut App) {
+fn press(key: &ElementId, value: f32, view: Option<EntityId>, (writer, commit): (Writer, Commit), window: &mut Window, cx: &mut App) {
     let now = Instant::now();
     let mut dropped = Vec::new();
     let to_write = SLOTS.with(|s| {
@@ -483,7 +507,7 @@ fn press(key: &ElementId, value: f32, view: Option<EntityId>, writer: Writer, wi
         });
         let slot = s.entry(key.clone()).or_insert_with(|| {
             let id = NEXT_SLOT.with(|n| n.replace(n.get() + 1));
-            Slot { model: LiveValue::default(), id, writer: writer.clone(), view, window: window.window_handle() }
+            Slot { model: LiveValue::new(commit), id, writer: writer.clone(), view, window: window.window_handle() }
         });
         slot.writer = writer;
         slot.view = view.or(slot.view);
@@ -527,17 +551,28 @@ fn pointer_moved(key: &ElementId, value: f32, held: bool, writer: Writer, window
     }
 }
 
-fn release(key: &ElementId, window: &mut Window, cx: &mut App) {
-    let view = SLOTS.with(|s| {
+/// The button was released; `writer` is the slider's current one (a seek
+/// scales by the length the track has now).
+fn release(key: &ElementId, writer: Writer, window: &mut Window, cx: &mut App) {
+    let released = SLOTS.with(|s| {
         let mut s = s.borrow_mut();
         let slot = s.get_mut(key)?;
-        slot.model.release(Instant::now());
-        Some(slot.view)
+        slot.writer = writer;
+        Some((slot.model.release(Instant::now()), slot.view))
     });
-    if let Some(view) = view {
+    if let Some((to_write, view)) = released {
         notify(view, window, cx);
+        if let Some(v) = to_write {
+            write(key, v, window, cx);
+        }
         schedule_reconcile(key, cx);
     }
+}
+
+/// Forgets the drag on `key`: it can't be moved any more (the player took
+/// seeking away mid-drag), so nothing is written.
+pub fn cancel(key: &ElementId) {
+    SLOTS.with(|s| s.borrow_mut().remove(key));
 }
 
 /// A single step to `value` for the value `key` (a scroll notch on a bar
@@ -546,8 +581,8 @@ fn release(key: &ElementId, window: &mut Window, cx: &mut App) {
 /// returning the stepped value until the owner has caught up. Step from
 /// [`target`], not from the owner's value, so quick notches add up.
 pub fn nudge(key: &ElementId, value: f32, writer: Writer, window: &mut Window, cx: &mut App) {
-    press(key, value, None, writer, window, cx);
-    release(key, window, cx);
+    press(key, value, None, (writer.clone(), Commit::Live), window, cx);
+    release(key, writer, window, cx);
 }
 
 /// Makes `el` (the slider's root, positioned `relative`) a slider: a press
@@ -555,13 +590,19 @@ pub fn nudge(key: &ElementId, value: f32, writer: Writer, window: &mut Window, c
 /// pointer anywhere in the window until release, with the drag model above.
 /// `key` must be the element's id; `on_change` writes a value (`0..=1`).
 pub fn bind<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
-    bind_on(el, key, track, Axis::Horizontal { rtl: crate::bidi::rtl() }, on_change)
+    bind_on(el, key, track, Axis::Horizontal { rtl: crate::bidi::rtl() }, Commit::Live, on_change)
+}
+
+/// [`bind`] for a track position: it runs left to right in every language,
+/// like the player buttons under it, and writes once, when you let go.
+pub fn bind_seek<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, on_seek: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
+    bind_on(el, key, track, Axis::Horizontal { rtl: false }, Commit::OnRelease, on_seek)
 }
 
 /// [`bind`] for an upright slider: value 0 at the bottom, 1 at the top
 /// (the same in either reading direction; `track`'s start is the bottom).
 pub fn bind_vertical<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
-    bind_on(el, key, track, Axis::Vertical, on_change)
+    bind_on(el, key, track, Axis::Vertical, Commit::Live, on_change)
 }
 
 /// Which way a slider's values run.
@@ -584,7 +625,7 @@ impl Axis {
     }
 }
 
-fn bind_on<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, axis: Axis, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
+fn bind_on<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, axis: Axis, commit: Commit, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
     let writer: Writer = Rc::new(move |v, window, cx| on_change(v, window, cx).into_write());
     let bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>> = Rc::default();
     let view: Rc<Cell<Option<EntityId>>> = Rc::default();
@@ -616,18 +657,18 @@ fn bind_on<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: T
                         TouchPhase::Started if hitbox.is_hovered(window) && !window.default_prevented() => {
                             window.prevent_default();
                             cx.stop_propagation();
-                            press(&touch_key, value_at(e.start_position, b), touch_view.get(), touch_writer.clone(), window, cx);
+                            press(&touch_key, value_at(e.start_position, b), touch_view.get(), (touch_writer.clone(), commit), window, cx);
                         }
                         TouchPhase::Moved if dragging(&touch_key) => {
                             pointer_moved(&touch_key, value_at(e.position, b), true, touch_writer.clone(), window, cx);
                         }
-                        TouchPhase::Ended | TouchPhase::Cancelled if dragging(&touch_key) => release(&touch_key, window, cx),
+                        TouchPhase::Ended | TouchPhase::Cancelled if dragging(&touch_key) => release(&touch_key, touch_writer.clone(), window, cx),
                         _ => {}
                     }
                 });
                 // Window-wide listeners: the drag keeps following the pointer
                 // after it leaves the track.
-                let (move_key, up_key) = (paint_key.clone(), paint_key);
+                let (move_key, up_key, up_writer) = (paint_key.clone(), paint_key, paint_writer.clone());
                 window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && dragging(&move_key) {
                         pointer_moved(&move_key, value_at(e.position, b), e.pressed_button == Some(MouseButton::Left), paint_writer.clone(), window, cx);
@@ -635,7 +676,7 @@ fn bind_on<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: T
                 });
                 window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
                     if phase == DispatchPhase::Bubble && e.button == MouseButton::Left && dragging(&up_key) {
-                        release(&up_key, window, cx);
+                        release(&up_key, up_writer.clone(), window, cx);
                     }
                 });
             },
@@ -646,7 +687,7 @@ fn bind_on<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: T
         .size_full(),
     )
     .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-        press(&key, value_at(e.position, bounds.get()), view.get(), writer.clone(), window, cx);
+        press(&key, value_at(e.position, bounds.get()), view.get(), (writer.clone(), commit), window, cx);
     })
 }
 
@@ -714,6 +755,32 @@ mod tests {
             let b = t.value_at(1500.0 + 0.5 / scale, origin, width, false);
             assert!((b - a).abs() < 0.01, "scale {scale}");
         }
+    }
+
+    /// A seek previews under the pointer and is sent once, on release, at
+    /// the last position; the preview then holds until the player follows.
+    #[test]
+    fn a_seek_is_written_once_when_you_let_go() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut m = LiveValue::new(Commit::OnRelease);
+        assert_eq!(m.press(0.2, t0), None, "pressing only previews");
+        for (n, v) in [0.3, 0.45, 0.7].into_iter().enumerate() {
+            assert_eq!(m.pointer_moved(v, true, ms(n as u64)), None);
+            assert_eq!(m.shown(0.1, ms(n as u64)), v, "the preview follows the pointer");
+        }
+        assert_eq!(m.release(ms(10)), Some(0.7));
+        assert_eq!(m.release(ms(11)), None, "once");
+        assert_eq!(m.write_done(ms(12)), None);
+        assert_eq!(m.shown(0.1, ms(20)), 0.7, "held while the player catches up");
+        assert_eq!(m.shown(0.71, ms(12) + SETTLE), 0.71);
+        assert_eq!(m.press(0.7, ms(2000)), None);
+        assert_eq!(m.release(ms(2001)), Some(0.7), "the same spot again seeks again");
+        // A release lost outside the window lands where it was last seen.
+        let mut m = LiveValue::new(Commit::OnRelease);
+        m.press(0.5, t0);
+        assert_eq!(m.pointer_moved(0.9, false, ms(5)), Some(0.5));
+        assert_eq!(LiveValue::default().commit, Commit::Live, "every other slider writes all along");
     }
 
     #[test]

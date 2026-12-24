@@ -1,7 +1,8 @@
 //! Audio plugin: volume icon + level in the bar (scroll to adjust, right
 //! click mutes the output, middle click mutes all sound); a sound panel with
 //! a global "Mute all" switch, thick output / microphone sliders, mute pills,
-//! device names and a live output spectrum while it is open, and an Apps
+//! device names and a live output spectrum while it is open (or the output
+//! slider as the visualizer, [`crate::slider_visualizer`]), and an Apps
 //! card with each app's own volume, mute and output ([`apps`]); a compact
 //! sidebar card.
 //!
@@ -27,7 +28,7 @@ mod device_picker;
 
 use apps::{AppsTap, Presence, RowCx};
 
-use super::panel_fx::{HEADER_H, PanelShape, SpectrumTap, TINT_FILL, alpha, big_slider, glass_card, header, icon_chip, partner, pill_button, readable, redraw_in, spectrum_bars};
+use super::panel_fx::{HEADER_H, PanelShape, SpectrumTap, TINT_FILL, alpha, big_slider, glass_card, header, icon_chip, partner, pill_button, readable, redraw_in, spectrum_bars, volume_slider};
 use crate::hub::Domains;
 use super::{domain_view, domain_view_observing, json};
 use crate::bidi::Bidi as _;
@@ -35,6 +36,7 @@ use crate::fonts::{fonts, tabular_nums};
 use crate::hub::hub;
 use crate::icons::icon;
 use crate::kit::{card, reveal, text, tokens};
+use crate::slider_visualizer::{External, Kind, Place, Sound, external, output_sound};
 
 pub const ID: &str = "audio";
 
@@ -301,9 +303,9 @@ fn channel_head(
         ))
 }
 
-/// The output card; `bands` draws the spectrum in it (`None`: an app row
-/// shows it instead).
-fn output_card(s: &AudioState, bands: Option<Option<&[f32]>>, palette: &MandaraPalette, radius: f32, display: gpui::SharedString, (devices, lim): (device_picker::Controls, f32)) -> impl IntoElement {
+/// The output card; `spectrum` draws the spectrum in it (`None`: an app row
+/// shows it instead, or the slider does, from `sound`).
+fn output_card(s: &AudioState, sound: Option<Sound>, spectrum: Option<(&External, Option<&[f32]>)>, palette: &MandaraPalette, radius: f32, display: gpui::SharedString, (devices, lim): (device_picker::Controls, f32)) -> impl IntoElement {
     let o = &s.output;
     let volume = shown_volume(OUT_SLIDER, o, lim);
     let from = readable(palette.primary, palette);
@@ -315,8 +317,8 @@ fn output_card(s: &AudioState, bands: Option<Option<&[f32]>>, palette: &MandaraP
         .child(channel_head("audio-out-mute", t("OUTPUT"), o, devices.name, ("volume-high", "volume-mute"), AudioCommand::ToggleMute, palette, (display, volume)))
         .children(devices.list)
         .child(div().h(px(ROW_GAP)))
-        .child(big_slider(OUT_SLIDER, o.volume / lim, volume_icon(volume, o.muted), o.muted, palette, move |v, _, cx| write(cx, AudioCommand::SetVolume(v * lim))))
-        .when_some(bands, |el, bands| el.child(div().h(px(ROW_GAP))).child(spectrum_bars(bands.unwrap_or(&[]), from, readable(partner(palette.primary), palette), palette, VIZ_H, VIZ_BAR_GAP_PX)))
+        .child(volume_slider(OUT_SLIDER, o.volume / lim, volume_icon(volume, o.muted), o.muted, sound, palette, move |v, _, cx| write(cx, AudioCommand::SetVolume(v * lim))))
+        .when_some(spectrum, |el, (external, bands)| el.child(div().h(px(ROW_GAP))).child(spectrum_bars(external, bands.unwrap_or(&[]), from, readable(partner(palette.primary), palette), palette, VIZ_H, VIZ_BAR_GAP_PX)))
 }
 
 fn input_card(s: &AudioState, palette: &MandaraPalette, radius: f32, display: gpui::SharedString, (devices, lim): (device_picker::Controls, f32)) -> impl IntoElement {
@@ -333,9 +335,11 @@ fn input_card(s: &AudioState, palette: &MandaraPalette, radius: f32, display: gp
         .child(big_slider(IN_SLIDER, i.volume / lim, if i.muted { "mic-off" } else { "mic" }, i.muted, palette, move |v, _, cx| write(cx, AudioCommand::SetMicVolume(v * lim))))
 }
 
-/// The main menu's volume row: the output slider and its level.
-pub fn volume_row(palette: &MandaraPalette, cx: &App) -> AnyElement {
+/// The main menu's volume row: the output slider and its level. `visible`
+/// is whether the menu shows.
+pub fn volume_row(visible: bool, palette: &MandaraPalette, window: &mut gpui::Window, cx: &mut App) -> AnyElement {
     const KEY: &str = "menu-volume";
+    let sound = output_sound(Kind::Volume, visible, true, Place::Panel, window, cx);
     let o = hub(cx).read(cx).audio.output.clone();
     let lim = limit(cx);
     let volume = shown_volume(KEY, &o, lim);
@@ -343,7 +347,7 @@ pub fn volume_row(palette: &MandaraPalette, cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(tokens::SM))
-        .child(div().flex_1().min_w(px(0.0)).child(big_slider(KEY, o.volume / lim, volume_icon(volume, o.muted), o.muted, palette, move |v, _, cx| write(cx, AudioCommand::SetVolume(v * lim)))))
+        .child(div().flex_1().min_w(px(0.0)).child(volume_slider(KEY, o.volume / lim, volume_icon(volume, o.muted), o.muted, sound, palette, move |v, _, cx| write(cx, AudioCommand::SetVolume(v * lim)))))
         .child(div().w(px(VOLUME_LABEL_W)).flex().justify_end().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(volume_text(volume)))
         .into_any_element()
 }
@@ -465,8 +469,9 @@ fn player_level<'a>(groups: &'a [apps::AppGroup], media: Option<&mandara_service
 /// The Apps card: one row per app playing sound, or a muted empty line;
 /// scrolls once it would push the panel past [`MAX_PANEL_H`]. Returns the
 /// card and its height.
-fn apps_card(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>, radius: f32, max_list_h: f32, (host, bands): (Option<&str>, Option<&[f32]>), cx: &App) -> (AnyElement, f32) {
+fn apps_card(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>, radius: f32, max_list_h: f32, spectrum: Option<(&str, &External, Option<&[f32]>)>, cx: &App) -> (AnyElement, f32) {
     let palette = rc.palette;
+    let host = spectrum.map(|(host, ..)| host);
     let content_h = if rows.is_empty() { APPS_EMPTY_H } else { apps_content_h(rows, apps::ROW_H, APP_ROW_GAP, host) };
     let list_h = content_h.min(max_list_h.max(0.0));
     let list = if rows.is_empty() {
@@ -475,9 +480,9 @@ fn apps_card(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>, radius: f32, ma
         let from = readable(palette.primary, palette);
         let items = rows.iter().enumerate().map(|(i, (g, a))| {
             let gap = if i == 0 { 0.0 } else { APP_ROW_GAP };
-            let hosts = host == Some(g.key.as_str());
-            let viz = hosts.then(|| div().pt(px(ROW_GAP)).child(spectrum_bars(bands.unwrap_or(&[]), from, readable(partner(palette.primary), palette), palette, VIZ_H, VIZ_BAR_GAP_PX)));
-            let h = apps::ROW_H + gap + if hosts { OUT_VIZ_H } else { 0.0 };
+            let hosted = spectrum.filter(|(host, ..)| *host == g.key.as_str());
+            let viz = hosted.map(|(_, external, bands)| div().pt(px(ROW_GAP)).child(spectrum_bars(external, bands.unwrap_or(&[]), from, readable(partner(palette.primary), palette), palette, VIZ_H, VIZ_BAR_GAP_PX)));
+            let h = apps::ROW_H + gap + if viz.is_some() { OUT_VIZ_H } else { 0.0 };
             div().flex_none().h(px(a * h)).overflow_hidden().opacity(*a).child(div().pt(px(gap)).child(apps::panel_row(g, rc, cx)).children(viz))
         });
         let list = div().id("audio-apps-list").h(px(list_h)).flex().flex_col().children(items);
@@ -503,8 +508,12 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, apps_ta
         let visible = p.progress() > 0.0;
         if !visible { picker.borrow_mut().close(); }
         let muted = hub(cx).read(cx).audio.output.muted;
+        // The output slider is this panel's: as a visualizer itself, it is
+        // the only one, and the spectrum's room is given back.
+        let external = external(&[Kind::Volume]);
         // The capture tap lives only while the panel is on screen.
-        let bands = SpectrumTap::bands(&tap, visible && !muted, cx);
+        let bands = SpectrumTap::bands(&tap, external.is_some() && visible && !muted, cx);
+        let sound = output_sound(Kind::Volume, visible, true, Place::Panel, window, cx);
         if visible {
             redraw_in(if bands.is_some() { SPECTRUM_FRAME } else { SILENCE_POLL }, window, cx);
         }
@@ -526,15 +535,15 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, apps_ta
         let rows = presence.borrow_mut().frame(&snapshot.groups, window);
         let outputs = visible_outputs(&snapshot.outputs, cx);
         let player = hub.read(cx).media.as_ref().filter(|m| m.status == mandara_services::PlaybackStatus::Playing).map(|m| m.identity.clone());
-        let host = spectrum_host(&snapshot.groups, player.as_deref()).map(|g| g.key.clone());
+        let host = external.as_ref().and_then(|_| spectrum_host(&snapshot.groups, player.as_deref())).map(|g| g.key.clone());
         let s = &hub.read(cx).audio;
         let all = s.all_muted;
-        let base_h = if all { PANEL_H_MUTED } else { PANEL_H } - if host.is_some() { OUT_VIZ_H } else { 0.0 } + picker_h;
+        let base_h = if all { PANEL_H_MUTED } else { PANEL_H } - if host.is_some() || external.is_none() { OUT_VIZ_H } else { 0.0 } + picker_h;
         let default_sink = snapshot.outputs.iter().find(|d| d.is_default).map(|d| d.index);
         let player = player_level(&snapshot.groups, hub.read(cx).media.as_ref());
         let rc = RowCx { tap: &apps_tap, limit: lim, all_muted: all, outputs: &outputs, default_sink, palette, id_prefix: "audio-app", player };
         let band_slice = bands.as_ref().map(|b| &b[..]);
-        let (apps, apps_h) = apps_card(&rows, &rc, r, MAX_PANEL_H - base_h - GAP - APPS_CARD_CHROME_H, (host.as_deref(), band_slice), cx);
+        let (apps, apps_h) = apps_card(&rows, &rc, r, MAX_PANEL_H - base_h - GAP - APPS_CARD_CHROME_H, host.as_deref().zip(external.as_ref()).map(|(host, external)| (host, external, band_slice)), cx);
         size_cell.set(size(px(PANEL_W), px(base_h + GAP + apps_h)));
         let subtitle = if !s.available { t("Audio server unavailable").into() } else { out_name.clone() };
         let chip_tint = if all { readable(palette.urgent_coral, palette) } else { accent };
@@ -547,7 +556,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, apps_ta
             .child(reveal(&p, 0, header(audio_icon(s), chip_tint, t("Sound"), subtitle, palette, trailing)))
             .child(div().h(px(HEADER_GAP)))
             .when(all, |el| el.child(reveal(&p, 1, muted_banner(palette, r))).child(div().h(px(GAP))))
-            .child(reveal(&p, 2, output_card(s, host.is_none().then_some(band_slice), palette, r, display.clone(), (out_devices, lim))))
+            .child(reveal(&p, 2, output_card(s, sound, external.as_ref().filter(|_| host.is_none()).map(|external| (external, band_slice)), palette, r, display.clone(), (out_devices, lim))))
             .child(div().h(px(GAP)))
             .child(reveal(&p, 3, input_card(s, palette, r, display, (in_devices, lim))))
             .child(div().h(px(GAP)))
@@ -649,6 +658,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let snapshot = AppsTap::snapshot(&apps_tap, window, cx);
                 super::panel_fx::redraw_in(apps::KEEPALIVE, window, cx);
                 let playing: smallvec::SmallVec<[&apps::AppGroup; SIDEBAR_MAX_APPS]> = snapshot.groups.iter().filter(|g| !g.corked).take(SIDEBAR_MAX_APPS).collect();
+                let sound = output_sound(Kind::Volume, true, true, Place::Sidebar, window, cx);
                 let app_rows = side_presence.borrow_mut().frame(&playing, window);
                 let lim = limit(cx);
                 let names = {
@@ -676,7 +686,7 @@ pub fn register(r: &mut PluginRegistry) {
                                 .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(volume_text(volume))),
                         )
                         .children(devices.list)
-                        .child(big_slider(id, ch.volume / lim, icon_name, ch.muted, palette, move |v, _, cx| write(cx, set(v * lim))))
+                        .child(volume_slider(id, ch.volume / lim, icon_name, ch.muted, sound.filter(|_| !mic), palette, move |v, _, cx| write(cx, set(v * lim))))
                 };
                 let out_devices = device_picker::controls("side-out-device", device_picker::Kind::Output, names.0, &snapshot, &side_picker, palette, cx);
                 let in_devices = device_picker::controls("side-in-device", device_picker::Kind::Input, names.1, &snapshot, &side_picker, palette, cx);

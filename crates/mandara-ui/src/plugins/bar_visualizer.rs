@@ -14,6 +14,7 @@ use mandara_theme::MandaraPalette;
 
 use super::fn_view;
 use super::panel_fx::{SpectrumTap, spectrum_bars};
+use crate::slider_visualizer::External;
 
 pub const ID: &str = "bar-visualizer";
 
@@ -61,7 +62,7 @@ fn view(
     div()
         .w(px(WIDTH))
         .h(px(HEIGHT))
-        .child(spectrum_bars(&shown, p.primary, p.tertiary, p, HEIGHT, GAP))
+        .child(spectrum_bars(&External::PLACED, &shown, p.primary, p.tertiary, p, HEIGHT, GAP))
         .into_any_element()
 }
 

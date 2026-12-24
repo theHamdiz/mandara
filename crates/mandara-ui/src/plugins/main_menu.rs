@@ -909,7 +909,7 @@ fn home(
             ..*tc
         },
     )
-    .child(super::audio::volume_row(palette, cx));
+    .child(super::audio::volume_row(p.progress() > 0.0, palette, window, cx));
     div()
         .flex_1()
         .flex()

@@ -95,6 +95,7 @@ pub mod progress_fill;
 pub mod sidebar_tabs;
 pub mod slider;
 pub mod slider_model;
+pub mod slider_visualizer;
 mod swipe;
 pub mod todo_lists;
 pub mod recorder;

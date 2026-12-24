@@ -191,7 +191,7 @@ pub fn smooth_dt(state: &mut Vec<f32>, next: &[f32], smoothing: f32, dt: f32) {
 }
 
 /// Catmull-Rom sample of `values` at fractional index `x`.
-fn spline(values: &[f32], x: f32) -> f32 {
+pub(crate) fn spline(values: &[f32], x: f32) -> f32 {
     let n = values.len();
     if n == 0 {
         return 0.0;
@@ -345,9 +345,11 @@ fn ring(levels: &[f32], n: usize, from: Color, to: Color, palette: &MandaraPalet
 /// The media panel's visualizer in the configured style. `bands` are live
 /// levels `0..=1` (empty = silence / paused / no capture); `art` is the
 /// panel's decoded cover for the ring style. Levels are smoothed once per
-/// frame with the real frame interval, into reused buffers.
+/// frame with the real frame interval, into reused buffers. Panels get
+/// their [`External`](crate::slider_visualizer::External) from
+/// [`crate::slider_visualizer::external`].
 #[allow(clippy::too_many_arguments)]
-pub fn media_visualizer(bands: &[f32], art: Option<ImageSource>, from: Color, to: Color, palette: &MandaraPalette, height: f32, cx: &App) -> AnyElement {
+pub fn media_visualizer(_: &crate::slider_visualizer::External, bands: &[f32], art: Option<ImageSource>, from: Color, to: Color, palette: &MandaraPalette, height: f32, cx: &App) -> AnyElement {
     let settings = Settings::cached(&crate::state::config(cx).read(cx).snapshot());
     LIVE.with(|live| {
         let mut live = live.borrow_mut();

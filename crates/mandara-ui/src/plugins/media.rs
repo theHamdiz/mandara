@@ -21,9 +21,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, FontWeight, ImageSource, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement,
-    RenderImage, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Window,
-    canvas, div, img, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, size,
+    ObjectFit, ParentElement, RenderImage, SharedString, StatefulInteractiveElement, Styled,
+    StyledImage as _, Window, div, img, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, size,
 };
 use image::imageops::FilterType;
 use mandara_core::{ToGpui, oklab_gradient};
@@ -41,17 +40,16 @@ use super::render_image::PreparedImage;
 use crate::hub::Domains;
 mod jobs;
 pub(crate) mod lyrics_view;
-mod scrub_state;
 use super::panel_fx::{
-    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, Cached, PanelShape, SpectrumTap, alpha,
+    ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, Cached, PanelShape, SpectrumTap, alpha,
     glow, readable, redraw_in, wash,
 };
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
+use crate::slider_visualizer::{External, Kind, Place, Sound, external, marked, output_sound};
 use crate::kit::{card, ellipsize, format_duration, reveal, text, tokens};
 use lyrics_view::LyricsPane;
-use scrub_state::ScrubState;
 
 pub const ID: &str = "media";
 
@@ -70,18 +68,19 @@ const HEAD_GAP: f32 = 14.0;
 const INFO_GAP: f32 = 12.0;
 const VIZ_GAP: f32 = 8.0;
 const SCRUB_GAP: f32 = 4.0;
-/// The playing panel without lyrics: every row has a fixed height (the
-/// title clamps to [`TITLE_MAX_LINES`], the info row is the art box).
-const PLAYING_H: f32 = PAD * 2.0
-    + HEAD_H
-    + HEAD_GAP
-    + ART
-    + INFO_GAP
-    + VIZ_H
-    + VIZ_GAP
-    + SCRUB_H
-    + SCRUB_GAP
-    + TRANSPORT_H;
+/// The scrubber's row when the slider is the visualizer: as much taller as
+/// the slider.
+const SOUND_SCRUB_H: f32 =
+    SCRUB_H + crate::slider::progress_h(false, true) - crate::slider::progress_h(false, false);
+/// The playing panel's rows without lyrics, the visualizer and the
+/// scrubber: every row has a fixed height (the title clamps to
+/// [`TITLE_MAX_LINES`], the info row is the art box).
+const ROWS_H: f32 =
+    PAD * 2.0 + HEAD_H + HEAD_GAP + ART + INFO_GAP + SCRUB_GAP + TRANSPORT_H;
+/// The playing panel without lyrics: with a visualizer above the scrubber,
+/// or with the scrubber as the visualizer.
+const PLAYING_H: f32 = ROWS_H + VIZ_H + VIZ_GAP + SCRUB_H;
+const PLAYING_SOUND_H: f32 = ROWS_H + SOUND_SCRUB_H;
 const EMPTY_H: f32 = 216.0;
 /// Space above the lyrics pane.
 const LYRICS_GAP: f32 = 12.0;
@@ -134,19 +133,11 @@ const ALBUM_ICON_ALPHA: f32 = 0.7;
 const ART_PLACEHOLDER_FILL: (f32, f32) = (0.35, 0.18);
 const ART_PLACEHOLDER_GLYPH: f32 = 0.36;
 
-/// Scrubber: track height / knob size (compact, full), label gap, knob
-/// headroom, track wash `(dark, light)`, knob colours and glows.
-const TRACK_H_PX: (f32, f32) = (4.0, 6.0);
-const KNOB_PX: (f32, f32) = (12.0, 15.0);
+/// Scrubber ([`crate::slider::progress`]): its labels' gap (compact, full).
 const SCRUB_LABEL_GAP_PX: (f32, f32) = (3.0, 5.0);
-const KNOB_HEADROOM_PX: f32 = 4.0;
-const SCRUB_TRACK_WASH: (f32, f32) = (0.12, 0.1);
-/// Knob OKLCH lightness / chroma on dark (tinted by the accent hue) and
-/// on light themes.
-const KNOB_DARK: (f32, f32) = (0.97, 0.01);
-const KNOB_LIGHT_L: f32 = 0.99;
-const KNOB_GLOW: (f32, f32) = (0.5, 8.0);
-const KNOB_SHADOW: (f32, f32, f32) = (0.2, 3.0, 1.0);
+/// The scrubbers' element ids (and drag-state keys).
+const PANEL_SCRUBBER: &str = "media-progress";
+const SIDEBAR_SCRUBBER: &str = "media-progress-s";
 /// Shown instead of the remaining time when the length is unknown.
 const UNKNOWN_TIME: &str = "--:--";
 /// The live dot's size, and its gap to "Live", as a share of the text size.
@@ -845,7 +836,7 @@ pub(crate) fn art(
 }
 
 /// Small live level glyph for the header: low / mid / high band averages.
-fn level_glyph(bands: &[f32], color: Color) -> impl IntoElement {
+fn level_glyph(_: &External, bands: &[f32], color: Color) -> impl IntoElement {
     let n = bands.len();
     let level = |k: usize| -> f32 {
         let s = &bands[k * n / LEVEL_BANDS..(k + 1) * n / LEVEL_BANDS];
@@ -874,7 +865,7 @@ fn level_glyph(bands: &[f32], color: Color) -> impl IntoElement {
 
 fn head(
     snap: &Snap,
-    bands: Option<&[f32]>,
+    level: Option<(&External, &[f32])>,
     m: &ArtTheme,
     palette: &MandaraPalette,
 ) -> impl IntoElement {
@@ -934,8 +925,8 @@ fn head(
                 })
                 .child(status),
         )
-        .when_some(bands.filter(|_| playing), |el, b| {
-            el.child(level_glyph(b, m.a))
+        .when_some(level.filter(|_| playing), |el, (external, bands)| {
+            el.child(level_glyph(external, bands, m.a))
         })
 }
 
@@ -1030,24 +1021,26 @@ struct ScrubLabels {
     remaining: Cached<Option<u64>>,
 }
 
-/// Seek scrubber: click or drag (the knob previews while dragging; the seek
-/// is sent on release).
+/// The track position slider with its times: click or drag (it previews
+/// while dragging; the seek is sent on release). Drawn from `sound` when
+/// the slider is the visualizer.
 fn scrubber(
     id: &'static str,
     state: &MediaState,
     m: &ArtTheme,
     palette: &MandaraPalette,
-    drag: Rc<ScrubState>,
     labels: &RefCell<ScrubLabels>,
     compact: bool,
+    sound: Option<Sound>,
 ) -> AnyElement {
-    if state.is_live() {
+    let visualizer = marked(Kind::Progress);
+    let live = state.is_live();
+    if live && !visualizer {
         // No progress, no times: a live stream only says it's live.
-        let row = if compact { KNOB_PX.0 } else { KNOB_PX.1 } + KNOB_HEADROOM_PX;
         return div()
             .w_full()
             .h_full()
-            .min_h(px(row))
+            .min_h(px(crate::slider::progress_h(compact, false)))
             .flex()
             .items_center()
             .justify_center()
@@ -1057,35 +1050,42 @@ fn scrubber(
     let now = Instant::now();
     let length = state.length;
     let seekable = state.can_seek && length.is_some();
-    let frac = drag
-        .drag
-        .get()
-        .filter(|_| seekable)
-        .unwrap_or_else(|| state.progress(now));
-    let shown_pos = match (drag.drag.get(), length) {
-        (Some(t), Some(len)) if seekable => len.mul_f32(t),
-        _ => state.position_now(now),
+    let key = gpui::ElementId::from(id);
+    let held = crate::slider_model::held(&key).filter(|_| seekable);
+    let look = crate::slider::Progress {
+        value: (!live).then(|| held.unwrap_or_else(|| state.progress(now))),
+        known: length.is_some(),
+        seekable,
+        compact,
+        colors: (m.a, m.b),
+        visualizer,
+        sound,
+        sound_style: None,
     };
-    let bounds = drag.clone();
-    let pick = {
-        let drag = drag.clone();
-        move |x: gpui::Pixels| drag.fraction(x)
-    };
-    let (pick_down, pick_move, pick_up, pick_out) =
-        (pick.clone(), pick.clone(), pick.clone(), pick);
-    let (d_down, d_move, d_up, d_out) = (drag.clone(), drag.clone(), drag.clone(), drag);
-    let commit = move |t: f32, cx: &mut App| {
-        if let (Some(len), true) = (length, seekable) {
+    let slider = crate::slider::progress(key, look, palette, move |t, _, cx| {
+        if let Some(len) = length {
             send(cx, MediaCommand::SeekTo(len.mul_f32(t)));
         }
-    };
-    let pick_size = |(small, big): (f32, f32)| if compact { small } else { big };
-    let track_h = pick_size(TRACK_H_PX);
-    let knob = pick_size(KNOB_PX);
-    let knob_color = if palette.is_dark {
-        Color::oklch(KNOB_DARK.0, KNOB_DARK.1, m.a.hue())
+    });
+    let gap = if compact {
+        SCRUB_LABEL_GAP_PX.0
     } else {
-        Color::oklch(KNOB_LIGHT_L, 0.0, 0.0)
+        SCRUB_LABEL_GAP_PX.1
+    };
+    let column = div().flex().flex_col().gap(px(gap)).child(slider);
+    if live {
+        return column
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .child(live_label(text::LABEL, palette)),
+            )
+            .into_any_element();
+    }
+    let shown_pos = match (held, length) {
+        (Some(t), Some(len)) => len.mul_f32(t),
+        _ => state.position_now(now),
     };
     let (elapsed, remaining) = {
         let mut l = labels.borrow_mut();
@@ -1099,83 +1099,7 @@ fn scrubber(
         );
         (elapsed, remaining)
     };
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(pick_size(SCRUB_LABEL_GAP_PX)))
-        .child(
-            div()
-                .id(id)
-                .relative()
-                .h(px(knob + KNOB_HEADROOM_PX))
-                .flex()
-                .items_center()
-                .when(seekable, |el| el.cursor_pointer())
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(track_h))
-                        .rounded_full()
-                        .bg(wash(SCRUB_TRACK_WASH, palette).hsla())
-                        .child(
-                            div()
-                                .h_full()
-                                .w(gpui::relative(frac))
-                                .min_w(px(track_h))
-                                .rounded_full()
-                                .bg(oklab_gradient(ANGLE_RIGHT_DEG, m.a, m.b)),
-                        ),
-                )
-                .when(length.is_some(), |el| {
-                    el.child(
-                        div()
-                            .absolute()
-                            .left(gpui::relative(frac))
-                            .ml(px(-knob / 2.0))
-                            .size(px(knob))
-                            .rounded_full()
-                            .bg(knob_color.hsla())
-                            .shadow(vec![
-                                glow(m.b.with_alpha(KNOB_GLOW.0), KNOB_GLOW.1, 0.0, 0.0),
-                                glow(
-                                    Color::oklch(0.0, 0.0, 0.0).with_alpha(KNOB_SHADOW.0),
-                                    KNOB_SHADOW.1,
-                                    0.0,
-                                    KNOB_SHADOW.2,
-                                ),
-                            ]),
-                    )
-                })
-                .child(
-                    canvas(move |b, _, _| bounds.bounds.set(b), |_, _, _, _| {})
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                )
-                .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, _| {
-                    if seekable {
-                        d_down.drag.set(Some(pick_down(e.position.x)));
-                        window.refresh();
-                    }
-                })
-                .on_mouse_move(move |e: &MouseMoveEvent, window, _| {
-                    if d_move.drag.get().is_some() && e.pressed_button == Some(MouseButton::Left) {
-                        d_move.drag.set(Some(pick_move(e.position.x)));
-                        window.refresh();
-                    }
-                })
-                .on_mouse_up(MouseButton::Left, move |e: &MouseUpEvent, _, cx| {
-                    if d_up.drag.take().is_some() {
-                        commit(pick_up(e.position.x), cx);
-                    }
-                })
-                .on_mouse_up_out(MouseButton::Left, move |e: &MouseUpEvent, _, cx| {
-                    if d_out.drag.take().is_some() {
-                        commit(pick_out(e.position.x), cx);
-                    }
-                }),
-        )
+    column
         .child(
             div()
                 .flex()
@@ -1386,7 +1310,15 @@ fn empty(p: &PanelCx, palette: &MandaraPalette, idle_player: Option<&str>) -> An
         .into_any_element()
 }
 
-fn active_audio(p: &PanelCx, palette: &MandaraPalette, bands: &[f32], cx: &App) -> AnyElement {
+/// Sound without a player: there is no track, so no slider to draw it, and
+/// this visualizer always shows.
+fn active_audio(
+    p: &PanelCx,
+    palette: &MandaraPalette,
+    visualizer: &External,
+    bands: &[f32],
+    cx: &App,
+) -> AnyElement {
     let accent = readable(palette.primary, palette);
     let accent_end = readable(palette.secondary, palette);
     div()
@@ -1427,7 +1359,7 @@ fn active_audio(p: &PanelCx, palette: &MandaraPalette, bands: &[f32], cx: &App) 
             p,
             1,
             super::visualizer::media_visualizer(
-                bands, None, accent, accent_end, palette, VIZ_H, cx,
+                visualizer, bands, None, accent, accent_end, palette, VIZ_H, cx,
             ),
         ))
         .into_any_element()
@@ -1447,16 +1379,22 @@ enum PanelState {
     Track,
 }
 
-/// The panel's height. It depends only on whether a track is shown and
-/// on the lyrics setting (`Some(rows)` when lyrics are on) — never on the
+/// The panel's height. It depends only on whether a track is shown, on
+/// the lyrics setting (`Some(rows)` when lyrics are on) and on whether the
+/// scrubber is the visualizer (`!visualizer` row) — never on the
 /// track's metadata, its art, the playback status or the lyrics lookup —
 /// so a track change, late metadata or a press on play / pause never
 /// resizes the panel under the pointer.
-fn panel_height(state: PanelState, lyrics_rows: Option<u32>) -> f32 {
+fn panel_height(state: PanelState, lyrics_rows: Option<u32>, visualizer: bool) -> f32 {
     match state {
         PanelState::Empty => EMPTY_H,
         PanelState::Track => {
-            PLAYING_H + lyrics_rows.map_or(0.0, |rows| LYRICS_GAP + lyrics_view::pane_height(rows))
+            let rows_h = if visualizer {
+                PLAYING_H
+            } else {
+                PLAYING_SOUND_H
+            };
+            rows_h + lyrics_rows.map_or(0.0, |rows| LYRICS_GAP + lyrics_view::pane_height(rows))
         }
     }
 }
@@ -1509,7 +1447,6 @@ fn set_size(cell: &Cell<gpui::Size<gpui::Pixels>>, height: f32) {
 fn panel_view(
     p: PanelCx,
     size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>,
-    drag: Rc<ScrubState>,
 ) -> impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement {
     let fx = Rc::new(RefCell::new(Fx::new()));
     let tap = Rc::new(RefCell::new(SpectrumTap::default()));
@@ -1535,8 +1472,8 @@ fn panel_view(
         }
         let audio_active = crate::wallpaper::audio_playing(cx);
         let Some(snap) = snap else {
-            set_size(&size_cell, panel_height(PanelState::Empty, None));
-            if audio_active {
+            set_size(&size_cell, panel_height(PanelState::Empty, None, true));
+            if let Some(external) = external(&[]).filter(|_| audio_active) {
                 let bands = SpectrumTap::bands(&tap, visible, cx);
                 if visible {
                     redraw_in(
@@ -1549,7 +1486,13 @@ fn panel_view(
                         cx,
                     );
                 }
-                return active_audio(&p, palette, bands.as_ref().map_or(&[][..], |b| &b[..]), cx);
+                return active_audio(
+                    &p,
+                    palette,
+                    &external,
+                    bands.as_ref().map_or(&[][..], |b| &b[..]),
+                    cx,
+                );
             }
             SpectrumTap::bands(&tap, false, cx);
             let idle = snapshot(cx);
@@ -1576,7 +1519,13 @@ fn panel_view(
             lyrics.borrow_mut().set_rows(rows);
             LyricsPane::sync(&lyrics, state, visible, window, cx);
         }
-        set_size(&size_cell, panel_height(PanelState::Track, lyrics_rows));
+        // The scrubber is this panel's slider: as a visualizer itself, it
+        // is the only one.
+        let external = external(&[Kind::Progress]);
+        set_size(
+            &size_cell,
+            panel_height(PanelState::Track, lyrics_rows, external.is_some()),
+        );
         let shape = PanelShape::of(cx);
         let (attached, bottom_bar) = {
             let cfg = crate::state::config(cx).read(cx).get();
@@ -1603,13 +1552,18 @@ fn panel_view(
             (None, false)
         };
         let art = backdrop(&fx, state.art_path.as_deref(), window, cx);
-        let bands = SpectrumTap::bands(&tap, visible && (playing || audio_active), cx);
+        let bands = SpectrumTap::bands(
+            &tap,
+            external.is_some() && visible && (playing || audio_active),
+            cx,
+        );
+        let sound = output_sound(Kind::Progress, visible, playing, Place::Panel, window, cx);
         if visible {
             let frame = if bands.is_some()
                 || theme_moving
                 || art.fading
                 || lyrics_moving
-                || drag.drag.get().is_some()
+                || crate::slider_model::dragging(&PANEL_SCRUBBER.into())
             {
                 LIVE_FRAME
             } else if playing {
@@ -1686,7 +1640,12 @@ fn panel_view(
                     .child(reveal(
                         &p,
                         0,
-                        head(&snap, bands.as_ref().map(|b| &b[..]), &m, palette),
+                        head(
+                            &snap,
+                            external.as_ref().zip(bands.as_ref().map(|b| &b[..])),
+                            &m,
+                            palette,
+                        ),
                     ))
                     .child(div().h(px(HEAD_GAP)))
                     .child(reveal(
@@ -1698,32 +1657,41 @@ fn panel_view(
                         el.child(div().h(px(LYRICS_GAP))).child(reveal(&p, 2, lyr))
                     })
                     .child(div().h(px(INFO_GAP)))
-                    .child(reveal(
-                        &p,
-                        2,
-                        super::visualizer::media_visualizer(
-                            bands.as_ref().map_or(&[][..], |b| &b[..]),
-                            ring_art,
-                            m.a,
-                            m.b,
-                            palette,
-                            VIZ_H,
-                            cx,
-                        ),
-                    ))
-                    .child(div().h(px(VIZ_GAP)))
+                    .when_some(external.as_ref(), |el, external| {
+                        el.child(reveal(
+                            &p,
+                            2,
+                            super::visualizer::media_visualizer(
+                                external,
+                                bands.as_ref().map_or(&[][..], |b| &b[..]),
+                                ring_art,
+                                m.a,
+                                m.b,
+                                palette,
+                                VIZ_H,
+                                cx,
+                            ),
+                        ))
+                        .child(div().h(px(VIZ_GAP)))
+                    })
                     .child(reveal(
                         &p,
                         3,
-                        div().h(px(SCRUB_H)).child(scrubber(
-                            "media-progress",
-                            state,
-                            &m,
-                            palette,
-                            drag.clone(),
-                            &labels,
-                            false,
-                        )),
+                        div()
+                            .h(px(if external.is_some() {
+                                SCRUB_H
+                            } else {
+                                SOUND_SCRUB_H
+                            }))
+                            .child(scrubber(
+                                PANEL_SCRUBBER,
+                                state,
+                                &m,
+                                palette,
+                                &labels,
+                                false,
+                                sound,
+                            )),
                     ))
                     .child(div().h(px(SCRUB_GAP)))
                     .child(reveal(
@@ -1808,11 +1776,10 @@ pub fn register(r: &mut PluginRegistry) {
             let panel = domain_view(
                 Domains::MEDIA.union(Domains::AUDIO),
                 None,
-                panel_view(panel_cx.clone(), size_cell.clone(), Rc::default()),
+                panel_view(panel_cx.clone(), size_cell.clone()),
                 window,
                 cx,
             );
-            let side_drag: Rc<ScrubState> = Rc::default();
             let side_labels = Rc::new(RefCell::new(ScrubLabels::default()));
             let side_cover = Rc::new(RefCell::new(CoverSlot::default()));
             SIDE_COVERS.with(|c| {
@@ -1841,6 +1808,14 @@ pub fn register(r: &mut PluginRegistry) {
                     if snap.playing() && !state.is_live() {
                         redraw_in(SIDEBAR_TICK, window, cx);
                     }
+                    let sound = output_sound(
+                        Kind::Progress,
+                        true,
+                        snap.playing(),
+                        Place::Sidebar,
+                        window,
+                        cx,
+                    );
                     let m = ArtTheme::of(state, palette);
                     let cover = CoverSlot::get(
                         &side_cover,
@@ -1890,13 +1865,13 @@ pub fn register(r: &mut PluginRegistry) {
                                 ),
                         )
                         .child(scrubber(
-                            "media-progress-s",
+                            SIDEBAR_SCRUBBER,
                             state,
                             &m,
                             palette,
-                            side_drag.clone(),
                             &side_labels,
                             true,
+                            sound,
                         ))
                         .child(transport(
                             Transport::Sidebar,
@@ -2193,7 +2168,14 @@ mod tests {
         const { assert!(PLAYING_H < 420.0) };
         // The rows a playing panel stacks, all fixed: it can't be taller
         // than this sum, nor shorter.
-        assert_eq!(panel_height(PanelState::Track, None), PLAYING_H);
+        assert_eq!(panel_height(PanelState::Track, None, true), PLAYING_H);
+        // The scrubber as the visualizer gives the row above it back.
+        assert_eq!(
+            panel_height(PanelState::Track, None, true)
+                - panel_height(PanelState::Track, None, false),
+            VIZ_H + VIZ_GAP - (SOUND_SCRUB_H - SCRUB_H)
+        );
+        const { assert!(PLAYING_SOUND_H < PLAYING_H) };
         assert!(
             TITLE_MAX_LINES as f32 * TITLE_LINE_PX
                 + text::BODY
@@ -2227,7 +2209,7 @@ mod tests {
             Some(lyrics_view::DEFAULT_ROWS),
             Some(lyrics_view::MAX_ROWS),
         ] {
-            let expected = panel_height(PanelState::Track, rows);
+            let expected = panel_height(PanelState::Track, rows, true);
             let base = snap("org.mpris.MediaPlayer2.demo", "Short One");
             let mut states = vec![base.state.clone()];
             let mut s = base.state.clone();
@@ -2258,7 +2240,7 @@ mod tests {
                     PanelState::Track
                 };
                 assert_eq!(
-                    panel_height(shown, rows),
+                    panel_height(shown, rows, true),
                     expected,
                     "{:?} / {:?}",
                     st.title,
@@ -2267,8 +2249,8 @@ mod tests {
             }
         }
         assert!(
-            panel_height(PanelState::Track, Some(lyrics_view::DEFAULT_ROWS))
-                > panel_height(PanelState::Track, None)
+            panel_height(PanelState::Track, Some(lyrics_view::DEFAULT_ROWS), true)
+                > panel_height(PanelState::Track, None, true)
         );
     }
 
