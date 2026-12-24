@@ -37,6 +37,7 @@ use mandara_core::{SpringConfig, SpringValue, ToGpui};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PanelCx, PluginRegistry};
 use mandara_theme::MandaraPalette;
 use serde_json::json;
+use smallvec::SmallVec;
 
 use crate::bidi::Bidi as _;
 use crate::icons::{any_icon, icon};
@@ -159,6 +160,10 @@ const TAB_SPRING: SpringConfig = SpringConfig::GENTLE;
 // Strip.
 const TAB_PAD_X_PX: f32 = 12.0;
 const TAB_COMPACT_PAD_X_PX: f32 = 9.0;
+/// The least an icon-only tab keeps beside its icon in a narrow strip.
+const TAB_MIN_PAD_X_PX: f32 = 5.0;
+/// The least of its name the active tab keeps there.
+const TAB_MIN_LABEL_PX: f32 = 28.0;
 const TAB_ICON_PX: f32 = 15.0;
 const TAB_GAP_PX: f32 = 2.0;
 const STRIP_PAD_PX: f32 = 3.0;
@@ -645,16 +650,25 @@ impl SidebarTabs {
         let full_w = strip_width(widths, badge_at, active_ix);
         let avail = strip_viewport(row_w, tab_h, sc.add_tab_button);
         let compact = total > 1 && full_w > avail;
+        let (compact_pad, label_max) = if compact { squeeze(widths, badge_at, active_ix, avail) } else { (TAB_COMPACT_PAD_X_PX, None) };
+        // Too many tabs for the strip even so: one cut off by its end fades
+        // away with what is left of it.
+        let shown: SmallVec<[f32; 8]> = self.strip_scroll.as_ref().map_or_else(SmallVec::new, |h| {
+            let (view, by) = (h.bounds(), h.offset().x);
+            let shown = |i: usize| h.bounds_for_item(i).map_or(1.0, |item| whole_share((f32::from(item.left() + by), f32::from(item.right() + by)), (f32::from(view.left()), f32::from(view.right()))));
+            (0..total).map(shown).collect()
+        });
         let mut items: Vec<AnyElement> = Vec::with_capacity(total);
         let tab_button = |key: Sel, ic: &str, label: String, badge: usize, ix: usize, cx: &mut Context<V>| -> AnyElement {
             let active = *sel == key;
-            let show_label = active || !compact;
+            let show_label = !compact || (active && label_max != Some(0.0));
             let (fg, bg) = if active { (palette.on_primary, Some(palette.primary)) } else { (palette.on_surface_variant, None) };
             let menu_key = key.clone();
             div()
                 .id(("sidebar-tab", ix))
                 .h(px(tab_h))
-                .px(px(if show_label { TAB_PAD_X_PX } else { TAB_COMPACT_PAD_X_PX }))
+                .px(px(if show_label { TAB_PAD_X_PX } else { compact_pad }))
+                .opacity(shown.get(if rtl { total.saturating_sub(1).saturating_sub(ix) } else { ix }).copied().unwrap_or(1.0))
                 .flex_none()
                 .rounded_full()
                 .row()
@@ -666,7 +680,7 @@ impl SidebarTabs {
                 .when_some(bg, |el, bg| el.bg(bg.hsla()).text_color(fg.hsla()))
                 .when(!active, |el| el.text_color(fg.hsla()).hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
                 .child(any_icon(ic, TAB_ICON_PX, fg))
-                .when(show_label, |el| el.child(label))
+                .when(show_label, |el| el.child(div().when_some(label_max, |el, w| el.max_w(px(w)).truncate()).child(label)))
                 .when(badge > 0 && !active, |el| {
                     el.child(
                         div()
@@ -1083,6 +1097,44 @@ pub(crate) fn strip_width(labels: &[f32], badge_at: Option<usize>, active: Optio
     tabs + TAB_GAP_PX * labels.len().saturating_sub(1) as f32 + LABEL_SLACK_PX
 }
 
+/// How a compact strip `avail` wide holds its tabs whole: what the icon-only
+/// ones keep beside their icon, and how wide the active one's name may be
+/// (`None`: as wide as it is; nothing: its icon alone, no room to read it).
+fn squeeze(labels: &[f32], badge_at: Option<usize>, active: Option<usize>, avail: f32) -> (f32, Option<f32>) {
+    let badge = if badge_at.is_some() && badge_at != active { BADGE_PX + tokens::XS + TAB_GAP_PX } else { 0.0 };
+    // All but the tabs that are icons only.
+    let bare = badge + TAB_GAP_PX * labels.len().saturating_sub(1) as f32 + LABEL_SLACK_PX;
+    let pad = |icons: usize, rest: f32| ((avail - rest) / icons.max(1) as f32 - TAB_ICON_PX) / 2.0;
+    let fits = |pad: f32| pad.clamp(TAB_MIN_PAD_X_PX, TAB_COMPACT_PAD_X_PX);
+    let Some(name) = active.map(|i| labels[i]) else {
+        return (fits(pad(labels.len(), bare)), None);
+    };
+    let idle = labels.len() - 1;
+    let lead = bare + TAB_PAD_X_PX * 2.0 + TAB_ICON_PX + tokens::XS + TAB_GAP_PX;
+    let beside = fits(pad(idle, lead + name));
+    let room = avail - lead - idle as f32 * (TAB_ICON_PX + 2.0 * beside);
+    if room >= name {
+        (beside, None)
+    } else if room >= TAB_MIN_LABEL_PX {
+        (beside, Some(room))
+    } else {
+        (fits(pad(labels.len(), bare)), Some(0.0))
+    }
+}
+
+/// How strongly a tab that spans `item` shows in a strip that shows `view`:
+/// whole, or fading out as its end leaves it.
+fn whole_share(item: (f32, f32), view: (f32, f32)) -> f32 {
+    /// Shows less than this of itself: nothing worth seeing.
+    const GONE: f32 = 0.7;
+    let w = item.1 - item.0;
+    if w <= 0.0 || view.1 <= view.0 {
+        return 1.0;
+    }
+    let share = (item.1.min(view.1) - item.0.max(view.0)).max(0.0) / w;
+    ((share - GONE) / (1.0 - GONE)).clamp(0.0, 1.0)
+}
+
 /// The tabs' viewport inside a strip row `row_w` wide (minus "+" and the
 /// track's padding).
 pub(crate) fn strip_viewport(row_w: f32, tab_h: f32, add_button: bool) -> f32 {
@@ -1441,6 +1493,39 @@ mod tests {
         assert_eq!(scroll_into_view(100.0, 400.0, view, 0.0, max, m), 100.0);
         // No overflow: never scrolls.
         assert_eq!(scroll_into_view(150.0, 190.0, view, 0.0, 0.0, m), 0.0);
+    }
+
+    #[test]
+    fn a_narrow_strip_holds_its_tabs_whole() {
+        // Three tabs and Notifications in the narrowest sidebar.
+        let labels = [10.0_f32, 11.0, 12.0, 80.0];
+        let width = |active: usize, badge: Option<usize>, (pad, max): (f32, Option<f32>)| {
+            let icon_only = TAB_ICON_PX + 2.0 * pad;
+            let lead = if max == Some(0.0) { icon_only } else { TAB_PAD_X_PX * 2.0 + TAB_ICON_PX + tokens::XS + TAB_GAP_PX + labels[active].min(max.unwrap_or(f32::MAX)) };
+            lead + 3.0 * icon_only + 3.0 * TAB_GAP_PX + if badge.is_some_and(|b| b != active) { BADGE_PX + tokens::XS + TAB_GAP_PX } else { 0.0 }
+        };
+        for avail in 132..=260 {
+            for active in 0..labels.len() {
+                for badge in [None, Some(3)] {
+                    let fit = squeeze(&labels, badge, Some(active), avail as f32);
+                    assert!(width(active, badge, fit) <= avail as f32, "{active} in {avail}: {fit:?}");
+                    assert!((TAB_MIN_PAD_X_PX..=TAB_COMPACT_PAD_X_PX).contains(&fit.0));
+                    assert!(fit.1.is_none_or(|w| w == 0.0 || w >= TAB_MIN_LABEL_PX), "a name nobody can read: {fit:?}");
+                }
+            }
+        }
+        // Room for them all: nothing changes.
+        assert_eq!(squeeze(&labels, None, Some(0), 300.0), (TAB_COMPACT_PAD_X_PX, None));
+    }
+
+    #[test]
+    fn a_tab_that_leaves_the_strip_is_no_sliver() {
+        let view = (100.0, 200.0);
+        assert_eq!((whole_share((100.0, 140.0), view), whole_share((160.0, 200.0), view)), (1.0, 1.0));
+        assert_eq!((whole_share((185.0, 225.0), view), whole_share((60.0, 110.0), view)), (0.0, 0.0));
+        let most = whole_share((165.0, 205.0), view);
+        assert!(most > 0.0 && most < 1.0);
+        assert_eq!(whole_share((0.0, 0.0), view), 1.0, "not laid out yet");
     }
 
     #[test]
