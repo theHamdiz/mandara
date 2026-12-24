@@ -21,6 +21,12 @@ struct FakeShared {
     actions: Mutex<Vec<(String, Vec<u8>)>>,
     asked: AtomicUsize,
     streams: AtomicUsize,
+    /// HTTP/2 streams a connection may have open.
+    limit: u32,
+    /// How long the first answer of a connection takes.
+    slow: Duration,
+    /// The service whose requests are never answered.
+    mute: &'static str,
     signals: tokio::sync::broadcast::Sender<(&'static str, Vec<u8>)>,
 }
 
@@ -115,6 +121,12 @@ async fn respond(shared: Arc<FakeShared>, request: http::Request<h2::RecvStream>
         return;
     }
     let request = message(&mut body, &mut buffer).await.unwrap();
+    if !shared.mute.is_empty() && path.contains(shared.mute) {
+        return std::future::pending().await;
+    }
+    if path.ends_with("OutputService/Get") {
+        tokio::time::sleep(shared.slow).await;
+    }
     let answer = shared.answer(&path, &request);
     let mut send = respond.send_response(response, false).unwrap();
     send.send_data(framed(&answer), false).unwrap();
@@ -127,9 +139,13 @@ fn ok() -> http::HeaderMap {
 
 impl Fake {
     fn start(state: State) -> Self {
+        Self::with(state, 1000, Duration::ZERO, "")
+    }
+
+    fn with(state: State, limit: u32, slow: Duration, mute: &'static str) -> Self {
         let mut fake = Self {
             dir: tempfile::tempdir().unwrap(),
-            shared: Arc::new(FakeShared { state: Mutex::new(state), actions: Mutex::default(), asked: AtomicUsize::new(0), streams: AtomicUsize::new(0), signals: tokio::sync::broadcast::channel(64).0 }),
+            shared: Arc::new(FakeShared { state: Mutex::new(state), actions: Mutex::default(), asked: AtomicUsize::new(0), streams: AtomicUsize::new(0), limit, slow, mute, signals: tokio::sync::broadcast::channel(64).0 }),
             stop: None,
             thread: None,
         };
@@ -158,7 +174,7 @@ impl Fake {
                     };
                     let shared = shared.clone();
                     tokio::spawn(async move {
-                        let mut connection = h2::server::handshake(stream).await.unwrap();
+                        let mut connection = h2::server::Builder::new().max_concurrent_streams(shared.limit).handshake(stream).await.unwrap();
                         while let Some(Ok((request, send))) = connection.accept().await {
                             tokio::spawn(respond(shared.clone(), request, send));
                         }
@@ -249,6 +265,47 @@ fn the_first_state_is_whole_and_later_queries_make_no_requests() {
     // A window's tag changes without a signal: the list reads it.
     fake.shared.state.lock().unwrap().windows.get_mut(&3).unwrap().tags = vec![20];
     assert_eq!(driver.get_all_clients().unwrap()[1].tags, [1]);
+}
+
+/// The bar subscribes and asks for the tags in the same moment: the answer
+/// waits for the state that is on its way.
+#[test]
+fn a_query_waits_for_the_first_state_another_call_asked_for() {
+    let fake = Fake::with(fixture(), 1000, Duration::from_millis(200), "");
+    let driver = PinnacleDriver::new(fake.socket());
+    let _events = driver.subscribe_events();
+    assert_eq!(driver.get_navigation_state().unwrap(), fixture().navigation());
+}
+
+/// Pinnacle stops answering while no further request fits on the
+/// connection: the driver gives up on it and connects again.
+#[test]
+fn a_connection_without_room_for_a_request_is_given_up() {
+    let fake = Fake::with(fixture(), 14, Duration::ZERO, "TagService");
+    let driver = PinnacleDriver::new(fake.socket());
+    let start = std::time::Instant::now();
+    assert!(driver.get_navigation_state().is_err());
+    assert!(start.elapsed() < crate::REQUEST_TIMEOUT * 2, "the driver itself gave up: {:?}", start.elapsed());
+    assert!(driver.shared.live().failures > 0);
+}
+
+/// Pinnacle sends no signal when a tag moves to another output, so every
+/// refresh reads which output has which tags.
+#[test]
+fn a_tag_moved_to_another_output_shows_after_the_next_signal() {
+    let fake = Fake::start(fixture());
+    let driver = PinnacleDriver::new(fake.socket());
+    let _events = driver.subscribe_events();
+    fake.quiet();
+    let moved = {
+        let mut state = fake.shared.state.lock().unwrap();
+        let tag = state.outputs[0].tags.pop().unwrap();
+        state.outputs[1].tags.push(tag);
+        state.clone()
+    };
+    assert_ne!(driver.get_navigation_state().unwrap(), moved.navigation());
+    fake.signal("WindowFocused", &Id { id: 0 });
+    assert!(until(|| driver.get_navigation_state().unwrap() == moved.navigation()));
 }
 
 #[test]

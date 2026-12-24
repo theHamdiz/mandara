@@ -8,9 +8,9 @@
 //!   focus) is applied as it is. The rest is asked for once things settle,
 //!   so a burst costs one round of small requests.
 //! * Pinnacle sends no signal when a window moves to another tag or is
-//!   dragged. A window's tags and place are read again after every signal
-//!   and every action of Mandara's, and whenever the window list is asked
-//!   for.
+//!   dragged, nor when a tag moves to another output. All of these are read
+//!   again after every signal and every action of Mandara's, and whenever
+//!   the window list is asked for.
 //! * Clicks never wait: they go through a bounded queue and are resolved
 //!   against the current state (a tag's number is its place on its output).
 //!
@@ -55,6 +55,9 @@ const SETTLE: Duration = Duration::from_millis(40);
 /// streams and is over in a moment.
 const FIRST_DELAY: Duration = Duration::from_millis(250);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
+/// What a query waits for a first state that is already on its way: a local
+/// answer takes a few milliseconds.
+const FIRST_STATE: Duration = Duration::from_millis(500);
 /// A connection that lasted this long starts the pauses over.
 const STEADY: Duration = Duration::from_secs(10);
 
@@ -91,6 +94,8 @@ enum Signal {
 struct Live {
     state: State,
     ready: bool,
+    /// A connection is being made and its first state read.
+    connecting: bool,
     failures: u32,
 }
 
@@ -143,6 +148,7 @@ impl PinnacleDriver {
             },
         };
         let (jobs, queue) = tokio::sync::mpsc::channel(COMMAND_QUEUE);
+        self.shared.live().connecting = true;
         jobs.try_send(job).map_err(|_| anyhow!("pinnacle: the thread stopped"))?;
         let shared = self.shared.clone();
         std::thread::Builder::new().name("pinnacle-tags".into()).spawn(move || run(&shared, queue)).context("pinnacle: starting its thread")?;
@@ -150,15 +156,15 @@ impl PinnacleDriver {
         Ok(true)
     }
 
-    /// `f` over the published state. Only the call that starts the thread
-    /// waits, for the first state.
+    /// `f` over the published state. The call that starts the thread waits
+    /// for the first state, and any other only shortly while one is on its
+    /// way; once Pinnacle is lost a query fails at once.
     fn query<T>(&self, f: impl FnOnce(&State) -> T) -> Result<T> {
         let idle = self.jobs.lock().unwrap_or_else(PoisonError::into_inner).as_ref().is_none_or(Sender::is_closed);
         let started = idle && self.submit(Job::Resend)?;
         let live = self.shared.live();
-        let wait = if started { crate::REQUEST_TIMEOUT * 2 } else { Duration::ZERO };
-        let failures = live.failures;
-        let (live, _) = self.shared.changed.wait_timeout_while(live, wait, |l| !l.ready && l.failures == failures).unwrap_or_else(PoisonError::into_inner);
+        let wait = if started { crate::REQUEST_TIMEOUT * 2 } else { FIRST_STATE };
+        let (live, _) = self.shared.changed.wait_timeout_while(live, wait, |l| !l.ready && l.connecting).unwrap_or_else(PoisonError::into_inner);
         if !live.ready {
             bail!("{}", mandara_i18n::t("The compositor did not respond in time"));
         }
@@ -181,7 +187,10 @@ fn run(shared: &Shared, mut jobs: Receiver<Job>) {
         Ok(runtime) => runtime,
         Err(err) => {
             tracing::warn!("pinnacle: {err}");
-            shared.live().failures += 1;
+            let mut live = shared.live();
+            live.failures += 1;
+            live.connecting = false;
+            drop(live);
             shared.changed.notify_all();
             return;
         }
@@ -190,6 +199,7 @@ fn run(shared: &Shared, mut jobs: Receiver<Job>) {
         let mut delay = FIRST_DELAY;
         loop {
             let started = Instant::now();
+            shared.live().connecting = true;
             match serve(shared, &mut jobs).await {
                 Ok(()) => return,
                 Err(err) => tracing::debug!("pinnacle: {err:#}"),
@@ -198,6 +208,7 @@ fn run(shared: &Shared, mut jobs: Receiver<Job>) {
                 let mut live = shared.live();
                 live.failures = live.failures.wrapping_add(1);
                 live.ready = false;
+                live.connecting = false;
             }
             shared.changed.notify_all();
             if started.elapsed() >= STEADY {
@@ -233,6 +244,7 @@ async fn serve(shared: &Shared, jobs: &mut Receiver<Job>) -> Result<()> {
                 let mut live = shared.live();
                 live.state.clone_from(&state);
                 live.ready = true;
+                live.connecting = false;
             }
             shared.changed.notify_all();
             let sender = shared.events().clone();
@@ -438,9 +450,16 @@ fn extent(size: MaybeSize) -> (i32, i32) {
     (i32::try_from(size.width).unwrap_or(0), i32::try_from(size.height).unwrap_or(0))
 }
 
-/// What changes without a signal: every window's tags and the focus, and
-/// where the windows on screen are.
+/// What changes without a signal: which output has which tags, every
+/// window's tags and the focus, and where the windows on screen are.
 async fn read_places(client: &Client, state: &mut State) -> Result<()> {
+    let outputs: Vec<Text> = state.outputs.iter().map(|output| Text { text: output.name.clone() }).collect();
+    let tags: Vec<Ids> = each(client, &path(OUTPUTS, "GetTagIds"), &outputs).await?;
+    for (output, tags) in state.outputs.iter_mut().zip(tags) {
+        // A tag that isn't known yet comes with its own signal, which reads
+        // everything.
+        output.tags = tags.ids.into_iter().filter(|id| state.tags.contains_key(id)).collect();
+    }
     let windows: Vec<Id> = state.windows.keys().map(|id| Id { id: *id }).collect();
     let tags: Vec<Ids> = each(client, &path(WINDOWS, "GetTagIds"), &windows).await?;
     let focused: Vec<Flag> = each(client, &path(WINDOWS, "GetFocused"), &windows).await?;
