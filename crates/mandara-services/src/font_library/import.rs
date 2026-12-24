@@ -200,6 +200,37 @@ impl Import<'_> {
         }
         self.font(file, &name)
     }
+
+    /// Installs what was found, a family per folder. One that fails is
+    /// reported and doesn't stop the others.
+    fn place(mut self, store: &Store) -> Report {
+        for (family, fonts) in std::mem::take(&mut self.families) {
+            match self.place_family(store, &family, fonts) {
+                Ok(installed) => self.report.installed.push(installed),
+                Err(reason) => self.report.skipped.push((family, reason)),
+            }
+        }
+        self.report
+    }
+
+    fn place_family(&self, store: &Store, family: &str, fonts: Vec<Font>) -> Result<Installed, String> {
+        let mut staged = store.stage(Installed { family: family.into(), source: FROM_FILES.into(), source_name: t("Your own files").into(), ..Installed::default() })?;
+        for font in fonts {
+            let (to, name) = staged.slot(&font.name);
+            std::fs::rename(&font.path, &to).map_err(|e| e.to_string())?;
+            staged.add(InstalledFile { name, size: font.size, sha256: font.sha256, license: false });
+            for name in &font.families {
+                staged.name(name);
+            }
+        }
+        for (path, name, size, sha256) in &self.licenses {
+            let (to, name) = staged.slot(name);
+            if std::fs::copy(path, &to).is_ok() {
+                staged.add(InstalledFile { name, size: *size, sha256: sha256.clone(), license: true });
+            }
+        }
+        store.commit(staged, true)
+    }
 }
 
 /// Installs the fonts in `paths`, a family per folder. Files that can't be
@@ -216,33 +247,38 @@ pub fn import(store: &Store, paths: &[PathBuf], stop: &AtomicBool) -> Result<Rep
         }
     }
     work.over()?;
-    for (family, fonts) in std::mem::take(&mut work.families) {
-        let mut staged = store.stage(Installed { family: family.clone(), source: FROM_FILES.into(), source_name: t("Your own files").into(), ..Installed::default() })?;
-        for font in fonts {
-            let (to, name) = staged.slot(&font.name);
-            std::fs::rename(&font.path, &to).map_err(|e| e.to_string())?;
-            staged.add(InstalledFile { name, size: font.size, sha256: font.sha256, license: false });
-            for name in &font.families {
-                staged.name(name);
-            }
-        }
-        for (path, name, size, sha256) in &work.licenses {
-            let (to, name) = staged.slot(name);
-            if std::fs::copy(path, &to).is_ok() {
-                staged.add(InstalledFile { name, size: *size, sha256: sha256.clone(), license: true });
-            }
-        }
-        match store.commit(staged, true) {
-            Ok(installed) => work.report.installed.push(installed),
-            Err(reason) => work.report.skipped.push((family, reason)),
-        }
-    }
-    if work.report.installed.is_empty()
-        && let Some((name, reason)) = work.report.skipped.first()
+    let report = work.place(store);
+    if report.installed.is_empty()
+        && let Some((name, reason)) = report.skipped.first()
     {
         // The caller names the file it asked for itself.
         let asked = matches!(paths, [only] if only.file_name().is_some_and(|f| f.to_string_lossy() == *name));
         return Err(if asked { reason.clone() } else { tf("{name}: {reason}", &[("name", name), ("reason", reason)]) });
     }
-    Ok(work.report)
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A family that is in place is told of, whatever becomes of the next:
+    /// that is what makes programs look for it.
+    #[test]
+    fn a_family_that_fails_leaves_the_others_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().join("library"));
+        let stop = AtomicBool::new(false);
+        let work = store.stage(Installed::default()).unwrap().into_dir();
+        let font = |name: &str| Font { path: work.path().join(name), name: format!("{name}.ttf"), size: 4, sha256: "0".repeat(64), families: vec![name.into()] };
+        let families = ["A", "Lost", "Z"].map(|name| (name.to_owned(), vec![font(name)])).into();
+        for name in ["A", "Z"] {
+            std::fs::write(work.path().join(name), "font").unwrap();
+        }
+        let import = Import { dir: work, stop: &stop, unpacked: 0, count: 0, families, licenses: Vec::new(), report: Report::default() };
+        let report = import.place(&store);
+        assert_eq!(report.installed.iter().map(|i| i.family.as_str()).collect::<Vec<_>>(), ["A", "Z"]);
+        assert_eq!(report.skipped.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["Lost"]);
+        assert_eq!(store.installed().len(), 2);
+    }
 }

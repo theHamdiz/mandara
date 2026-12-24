@@ -363,6 +363,8 @@ impl Shared {
         match &outcome {
             Outcome::Cancelled => inner.leave_out(&job),
             Outcome::Failed(why) => {
+                // Some of its files may be gone already.
+                inner.changed |= job.work == Work::Remove;
                 inner.finished += 1;
                 inner.bytes_done += job.bytes;
                 inner.states.insert(key.clone(), Status::Failed(job, why.as_str().into()));
