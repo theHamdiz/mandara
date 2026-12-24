@@ -453,7 +453,7 @@ fn actions() -> Vec<Item> {
 
 /// Plugins whose bar item has no panel: what opening them from the
 /// launcher does instead (the rest open their panel).
-fn plugin_line(id: &str) -> String {
+pub(crate) fn plugin_line(id: &str) -> String {
     match id {
         "session" => "session menu open".into(),
         "wallpaper" => "wallpaper picker open".into(),

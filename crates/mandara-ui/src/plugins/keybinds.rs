@@ -131,12 +131,40 @@ fn written(cfg: &ShellConfig, target: Option<Target>) -> &[Keybind] {
     if cfg.compositor.manage && !target.is_some_and(Target::self_configured) { &cfg.compositor.keybinds } else { &[] }
 }
 
+/// Whether the sheet shows of `target`'s own shortcuts only those that run
+/// Mandara. KWin's can't even say that: `kglobalshortcutsrc` names a key's
+/// action, never the command behind it.
+fn only_mandaras(target: Target) -> bool {
+    target.self_configured() && !matches!(target, Target::Jay | Target::Pinnacle)
+}
+
+/// The words for a sheet without a single shortcut.
+fn nothing_listed(target: Option<Target>) -> (&'static str, String) {
+    match target {
+        Some(Target::KWin) => (
+            t("Your shortcuts are in System Settings"),
+            t("Shortcuts you give Mandara in Plasma's System Settings can't be listed here. Look for them there, and add one with a Mandara command such as “mandara msg launcher toggle”.").into(),
+        ),
+        Some(target) if only_mandaras(target) => (
+            t("No shortcut runs Mandara yet"),
+            tf(
+                "Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as “mandara msg launcher toggle”.",
+                &[("target_name", &target.name())],
+            ),
+        ),
+        _ => (t("No shortcuts found"), t("Mandara's shortcuts and your compositor's appear here").into()),
+    }
+}
+
 /// The user's binds for `target` (reads files: call off the UI thread).
 fn user_entries(target: Target, cfg: &mandara_config::compositor::CompositorConfig) -> Vec<Entry> {
-    // KWin, Aqueous, labwc, COSMIC and DriftWM: the keys the person gave
-    // Mandara's commands in the compositor's own shortcuts, by hand or in
-    // Studio's Compositor tab.
-    if target.self_configured() && !matches!(target, Target::Jay | Target::Pinnacle) {
+    if target == Target::KWin {
+        return Vec::new();
+    }
+    // Aqueous, labwc, COSMIC and DriftWM: the keys the person gave Mandara's
+    // commands in the compositor's own shortcuts, by hand or in Studio's
+    // Compositor tab.
+    if only_mandaras(target) {
         return match mandara_services::shortcuts::load() {
             Ok(session) => kb::mandara_binds(&session.scan),
             Err(err) => {
@@ -448,7 +476,8 @@ impl Render for SheetView {
         let body: AnyElement = if self.sheet.is_none() {
             div().h(px(sheet_h)).into_any_element()
         } else if entries.is_empty() {
-            empty_state("keyboard", t("No shortcuts found"), t("Mandara's shortcuts and your compositor's appear here"), sheet_h, &palette).into_any_element()
+            let (title, text) = nothing_listed(kind.map(CompositorKind::target));
+            empty_state("keyboard", title, text, sheet_h, &palette).into_any_element()
         } else if shown == 0 {
             empty_state("search", t("Nothing matches"), tf("No shortcut matches \u{201c}{query}\u{201d}", &[("query", &query)]), sheet_h, &palette).into_any_element()
         } else {
@@ -667,6 +696,19 @@ mod tests {
                 assert!(!matches!(col.last(), Some(Slot::Head { .. })), "{binds} shortcuts: {cols:?}");
             }
             assert!(matches!(cols[0][..2], [Slot::Head { continued: false, .. }, Slot::Bind(0)]), "{binds} shortcuts: {cols:?}");
+        }
+    }
+
+    #[test]
+    fn an_empty_sheet_says_what_to_do_on_each_compositor() {
+        let (title, text) = nothing_listed(Some(Target::KWin));
+        assert!(title.contains("System Settings") && text.contains("mandara msg launcher toggle"), "{title}: {text}");
+        for target in [Target::Aqueous, Target::Labwc, Target::Cosmic, Target::Drift] {
+            let (title, text) = nothing_listed(Some(target));
+            assert!(title.contains("runs Mandara") && text.contains(target.name()), "{target:?} {title}: {text}");
+        }
+        for target in [Some(Target::Jay), Some(Target::Pinnacle), Some(Target::Sway), None] {
+            assert_eq!(nothing_listed(target).0, "No shortcuts found", "{target:?}");
         }
     }
 }
