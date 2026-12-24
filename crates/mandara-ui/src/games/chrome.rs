@@ -46,7 +46,7 @@ const CHIP_PAD_X: f32 = 14.0;
 const HOVER_OPACITY: f32 = 0.86;
 const OFF_OPACITY: f32 = 0.4;
 /// A message over the board lets a little of it through.
-const OVERLAY_ALPHA: f32 = 0.94;
+const OVERLAY_ALPHA: f32 = 0.98;
 const TOOL_ON_ALPHA: f32 = 0.2;
 /// The play clock is redrawn as its seconds change.
 const TICK: Duration = Duration::from_secs(1);
