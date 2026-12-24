@@ -40,6 +40,7 @@ use serde_json::json;
 use super::extras::{CONTROL_H, caption, search_box};
 use super::fn_view;
 use super::panel_fx::{CARD_RADIUS_PX, HEADER_H, chip, elevation, empty_state, header, readable, rim};
+use crate::bidi::{Bidi as _, paragraph};
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::text;
@@ -240,8 +241,9 @@ fn column_height(col: &[Slot]) -> f32 {
 fn keycaps(keys: &[String], palette: &MandaraPalette) -> AnyElement {
     let (edge_alpha, edge_dy, edge_blur) = KEY_EDGE;
     let edge = BoxShadow { color: palette.on_surface.with_alpha(edge_alpha * if palette.is_dark { 1.0 } else { KEY_EDGE_LIGHT }).hsla(), offset: point(px(0.0), px(edge_dy)), blur_radius: px(edge_blur), spread_radius: px(0.0), inset: false };
+    // A chord reads left to right in every language.
     div()
-        .flex()
+        .ltr_row()
         .flex_none()
         .items_center()
         .gap(px(KEY_GAP_PX))
@@ -271,11 +273,11 @@ fn group_head(group: Group, count: usize, continued: bool, top: bool, tags: bool
     div()
         .h(px(GROUP_H))
         .when(!top, |el| el.mt(px(GROUP_GAP)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX / 2.0))
         .child(icon(group.icon(), GROUP_ICON_PX, accent))
-        .child(div().flex_1().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(label))
+        .child(div().flex_1().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(paragraph(label)))
         .child(caption(count.to_string(), palette).font_features(tabular_nums()))
         .into_any_element()
 }
@@ -286,10 +288,10 @@ fn bind_row(e: &Entry, palette: &MandaraPalette) -> AnyElement {
         .px(px(ROW_PAD_X_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
         .hover(|s| s.bg(palette.on_surface.with_alpha(ROW_HOVER_ALPHA).hsla()))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(SharedString::from(e.description.clone())))
+        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(paragraph(SharedString::from(e.description.clone()))))
         .child(keycaps(&e.keys, palette))
         .into_any_element()
 }
@@ -418,7 +420,7 @@ impl Render for SheetView {
                 .id("keybinds-sheet")
                 .h(px(sheet_h))
                 .overflow_y_scroll()
-                .flex()
+                .row()
                 .items_start()
                 .gap(px(COLUMN_GAP_PX))
                 .children(cols.iter().map(|col| {
@@ -454,6 +456,7 @@ impl Render for SheetView {
             .opacity(eased)
             .font_family(fonts(cx).ui.clone())
             .text_color(palette.on_surface.hsla())
+            .text_start()
             .flex()
             .items_center()
             .justify_center()

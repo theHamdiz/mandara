@@ -871,9 +871,13 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(SPACE_8_PX))
+                    // A long reason wraps instead of pushing the switch
+                    // over the card's edge.
                     .child(
                         div()
+                            .max_w(px(LOCKED_NOTE_MAX_W_PX))
                             .text_size(px(TEXT_12_PX))
+                            .line_height(px(LEADING_17_PX))
                             .text_color(p.on_surface_variant.hsla())
                             .child(mandara_ui::bidi::paragraph(tr(reason))),
                     )

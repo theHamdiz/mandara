@@ -1117,21 +1117,41 @@ impl StudioView {
     /// then those that keep their own settings. The running one is marked.
     fn comp_targets(&mut self, live: Option<Target>, tab: Target, p: &MandaraPalette, cx: &mut Context<Self>) -> Div {
         let line = |label: &'static str, targets: Vec<Target>, cx: &mut Context<Self>| {
-            div()
+            // Chips that don't fit wrap under the first chip, not under the label.
+            let chips = div()
                 .row()
+                .flex_1()
+                .min_w_0()
                 .flex_wrap()
-                .items_center()
                 .gap(px(SPACE_6_PX))
-                .child(div().min_w(px(DIM_150_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(tr(label)))
                 .children(targets.into_iter().map(|target| {
+                    // On the chosen chip's accent the dot takes the label's colour.
+                    let dot = if target == tab && mandara_ui::style::chip_design() == mandara_ui::components::ChipDesign::Classic { p.on_primary } else { p.success_emerald };
                     chip(SharedString::from(format!("comp-tab-{}", target.id())), target_name(target), target == tab, p)
-                        .when(live == Some(target), |el| el.child(div().size(px(SPACE_6_PX)).rounded_full().bg(p.success_emerald.hsla())))
+                        .when(live == Some(target), |el| el.child(div().size(px(SPACE_6_PX)).rounded_full().bg(dot.hsla())))
                         .when(live == Some(target), |el| el.tooltip(tip(t("Running"), p)))
                         .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                             Self::comp_state(cx).tab = Some(target);
                             cx.notify();
                         }))
-                }))
+                }));
+            div()
+                .row()
+                .cross_start()
+                .gap(px(SPACE_6_PX))
+                .child(
+                    div()
+                        .row()
+                        .flex_none()
+                        .items_center()
+                        .w(px(DIM_150_PX))
+                        .min_h(px(DIM_30_PX))
+                        .text_size(px(TEXT_12_PX))
+                        .line_height(px(LEADING_17_PX))
+                        .text_color(p.on_surface_variant.hsla())
+                        .child(mandara_ui::bidi::paragraph(tr(label))),
+                )
+                .child(chips)
         };
         let (written, own): (Vec<Target>, Vec<Target>) = Target::ALL.into_iter().partition(|t| !t.self_configured());
         let first = line(tk("Mandara writes for"), written, cx);
