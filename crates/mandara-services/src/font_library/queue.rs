@@ -38,6 +38,25 @@ pub struct Key {
     pub family: String,
 }
 
+impl Key {
+    /// Names an import: by its first file, and apart from every other
+    /// import, one with a file of the same name included.
+    pub fn import(paths: &[PathBuf]) -> Self {
+        use sha2::Digest as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        let mut hash = sha2::Sha256::new();
+        for path in paths {
+            hash.update((path.as_os_str().len() as u64).to_le_bytes());
+            hash.update(path.as_os_str().as_bytes());
+        }
+        let first = paths.first().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        Self {
+            source: format!("{}:{}", super::store::FROM_FILES, crate::models::hex(&hash.finalize())),
+            family: if paths.len() > 1 { format!("{first} (+{})", paths.len() - 1) } else { first },
+        }
+    }
+}
+
 /// What to do with a family.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Work {

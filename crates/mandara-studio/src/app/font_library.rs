@@ -23,7 +23,7 @@ use gpui::{App, AppContext as _, Context, Entity, FocusHandle, RenderImage, Scro
 use mandara_i18n::t;
 use mandara_services::font_library::catalog::{Builder, Catalog, Detail, Entry, FontFile, SourceMeta};
 use mandara_services::font_library::preview::{Drawn, Look, Origin, Previews, Want};
-use mandara_services::font_library::{Category, Env, Event, FamilyRef, FamilySet, Filter, Installed, Key, Library, Outcome, Script, Sort, State, Work, source, store};
+use mandara_services::font_library::{Category, Env, Event, FamilyRef, FamilySet, Filter, Installed, Key, Library, Outcome, Script, Sort, State, Work, source};
 use mandara_ui::state::{config, update_config};
 use mandara_ui::text_field::TextField;
 
@@ -677,9 +677,7 @@ impl FontLibrary {
                 match picked {
                     Ok(files) if files.is_empty() => {}
                     Ok(files) => {
-                        let first = files[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        let family = if files.len() == 1 { first } else { format!("{first} (+{})", files.len() - 1) };
-                        installs::add(&this.env, [(Key { source: store::FROM_FILES.into(), family }, Work::Import(files), 0)], cx);
+                        installs::add(&this.env, [(Key::import(&files), Work::Import(files), 0)], cx);
                         this.status.update(cx, |_, cx| cx.notify());
                     }
                     Err(e) => this.error = Some(e.into()),

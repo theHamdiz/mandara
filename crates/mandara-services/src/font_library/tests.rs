@@ -814,3 +814,21 @@ fn cancelling_a_long_list_is_told_once() {
     assert!(seen.len() < 20, "{} events", seen.len());
     assert_eq!(queue.summary().jobs, queue.summary().finished);
 }
+
+#[test]
+fn two_archives_of_the_same_name_are_both_imported() {
+    let dir = tempfile::tempdir().unwrap();
+    let env = Env { store: Store::at(dir.path().join("fonts")), catalogs: dir.path().join("cache"), added: Vec::new(), net: Server::start().net() };
+    let archives = ["One", "Two"].map(|name| {
+        let folder = dir.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        write_zip(&folder.join("fonts.zip"), &[("a.ttf", &font(name, 400, false), None)]);
+        vec![folder.join("fonts.zip")]
+    });
+    let jobs = archives.map(|paths| (Key::import(&paths), Work::Import(paths), 0));
+    assert_eq!(jobs[0].0.family, "fonts.zip");
+    assert!(jobs[0].0 != jobs[1].0);
+    let out = run(env.clone(), jobs.into());
+    assert_eq!(out.len(), 2);
+    assert_eq!(env.store.installed().len(), 2);
+}

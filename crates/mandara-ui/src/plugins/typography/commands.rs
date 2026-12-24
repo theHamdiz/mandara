@@ -191,8 +191,7 @@ fn library(env: &Env) -> Result<Library, String> {
 
 fn install(env: &Env, text: &str, cfg: &ShellConfig) -> Result<Value, String> {
     if let Some(files) = as_files(text) {
-        let key = Key { source: mandara_services::font_library::store::FROM_FILES.into(), family: text.into() };
-        return outcome(queue::run(env.clone(), vec![(key, Work::Import(files), 0)]), cfg);
+        return outcome(queue::run(env.clone(), vec![(Key::import(&files), Work::Import(files), 0)]), cfg);
     }
     let library = library(env)?;
     let mut jobs = Vec::new();
