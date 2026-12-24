@@ -156,17 +156,18 @@ pub fn uniform(n: usize, draw: &mut impl FnMut() -> u64) -> usize {
 
 /// A fresh item from `pool`, uniformly at random among those that are
 /// neither one of `recent`'s latest [`window`] (counting only the pool's
-/// own items) nor in `avoid` (what is on screen now). A pool too small for
-/// all of that only keeps clear of the newest and what is on screen (the
-/// first [`ON_SCREEN`] of `avoid`), then of the
-/// newest alone; one item is always itself. `None` for an empty pool.
+/// own items) nor in `avoid` (what is on screen now, then what reminders
+/// brought). A pool too small for all of that keeps clear of the newest and
+/// what is on screen (the first [`ON_SCREEN`] of `avoid`), then of what is on
+/// screen, then of the first of those alone; one item is always itself.
+/// `None` for an empty pool.
 pub fn pick(pool: &Pool, recent: &Recent, avoid: &[ItemId], draw: &mut impl FnMut() -> u64) -> Option<ItemId> {
     let n = pool.len();
     if n <= 1 {
         return pool.iter().next();
     }
     // Strict first, then gentler where the pool can't satisfy it.
-    for strictness in [window(n), 1, 0] {
+    for (latest, on_screen) in [(window(n), AVOID_MAX), (1, ON_SCREEN), (0, ON_SCREEN), (0, 1)] {
         let mut skip = [ItemId(u32::MAX); RING + AVOID_MAX];
         let mut len = 0;
         let mut add = |id: ItemId, len: &mut usize| {
@@ -175,13 +176,11 @@ pub fn pick(pool: &Pool, recent: &Recent, avoid: &[ItemId], draw: &mut impl FnMu
                 *len += 1;
             }
         };
-        for id in recent.newest_first().filter(|id| pool.contains(*id)).take(strictness) {
+        for id in recent.newest_first().filter(|id| pool.contains(*id)).take(latest) {
             add(id, &mut len);
         }
-        if strictness > 0 {
-            for id in avoid.iter().take(if strictness == window(n) { AVOID_MAX } else { ON_SCREEN }) {
-                add(*id, &mut len);
-            }
+        for id in avoid.iter().take(on_screen) {
+            add(*id, &mut len);
         }
         let skip = &skip[..len];
         let left = n - len;
@@ -840,6 +839,32 @@ mod tests {
         for _ in 0..2000 {
             let pick = r.look(&pool, 1, &mut draw).unwrap();
             assert!(!sent.contains(&pick) && !shown.contains(&pick));
+        }
+    }
+
+    /// What is on screen never comes again while the pool has anything else,
+    /// even when reminders already brought every item of it.
+    #[test]
+    fn a_small_pool_never_repeats_what_is_on_screen() {
+        let c = catalog();
+        for size in 2..=12 {
+            let limit = (1..2000).find(|l| Pool::new(c, Sources::Both, Some(*l)).len() >= size).unwrap();
+            let pool = Pool::new(c, Sources::Both, Some(limit));
+            let n = pool.len();
+            let mut draw = seeded(size as u64);
+            let mut r = Reminders::default();
+            for period in 0..60 {
+                let before = r.memory.widget.map(|(_, id)| id);
+                let current = r.next(&pool, &mut draw);
+                assert!(n < 3 || current != before, "{n}: the widgets show it");
+                let (widget, _) = r.widget(&pool, period, &mut draw);
+                assert_ne!(widget, current, "{n}: the panel shows it");
+                for _ in 0..SENT_RING {
+                    let sent = r.notify(&pool, &mut draw);
+                    assert!(n < 2 || sent != r.shown(), "{n}: a reminder brought what the panel shows");
+                    assert!(n < 3 || sent != widget, "{n}: a reminder brought what the widgets show");
+                }
+            }
         }
     }
 

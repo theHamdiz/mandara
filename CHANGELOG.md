@@ -71,6 +71,8 @@ About → What's new shows it too.
 - **Jannah notifications say when a text goes on.** A long one used to stop
   after its first sentence as if that were all of it. Now it ends in an
   ellipsis.
+- **A reminder never repeats what you are looking at.** With only a few short
+  texts to choose from, it could bring the one already on your desktop.
 
 ## 0.63.0 — 2026-12-24
 
