@@ -316,10 +316,19 @@
     <path d="M-48 26h96" stroke="#4E8582" stroke-width="5"/>
   </g>
 
-  <g fill="none" stroke="#936C58" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M216 917q15-22 31 0-16 21-31 0Zm-12 1q12-19 24 0" stroke-width="4"/>
-    <path d="M864 945q17-25 34 0-17 24-34 0Zm-12 1q13-21 26 0" stroke-width="4"/>
-    <path d="M1384 862q14-21 29 0-15 20-29 0Zm-11 1q11-18 22 0" stroke-width="4"/>
+  <g fill="none" stroke="#936C58" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(190 946) rotate(-14) scale(1)">
+      <path d="M-5 15-19 1C-22-13-11-21 0-21S22-13 19 1L5 15q-5 4-10 0Z" fill="#F6CFA8"/>
+      <path d="M0 13V-17M-4 12-11-13M4 12 11-13"/>
+    </g>
+    <g transform="translate(880 944) rotate(16) scale(1.05)">
+      <path d="M-5 15-19 1C-22-13-11-21 0-21S22-13 19 1L5 15q-5 4-10 0Z" fill="#EDA58C"/>
+      <path d="M0 13V-17M-4 12-11-13M4 12 11-13"/>
+    </g>
+    <g transform="translate(1394 862) rotate(-10) scale(.9)">
+      <path d="M-5 15-19 1C-22-13-11-21 0-21S22-13 19 1L5 15q-5 4-10 0Z" fill="#F6CFA8"/>
+      <path d="M0 13V-17M-4 12-11-13M4 12 11-13"/>
+    </g>
   </g>
 
   <g fill="#916B58" opacity=".42">
@@ -327,9 +336,9 @@
     <ellipse cx="298" cy="914" rx="4" ry="7" transform="rotate(-18 298 914)"/><ellipse cx="256" cy="957" rx="4" ry="7" transform="rotate(-18 256 957)"/>
   </g>
 
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M371 948q13-10 27 0m-14-9v18m-9-13 9 5 10-5" stroke="#F7E0A8" stroke-width="5"/>
-    <path d="M604 944q11-9 22 0m-11-8v16m-8-11 8 4 9-4" stroke="#F7E0A8" stroke-width="5"/>
-    <path d="M1443 954q13-10 26 0m-13-9v18m-9-13 9 5 10-5" stroke="#F7E0A8" stroke-width="5"/>
+  <g fill="#F7E0A8">
+    <ellipse cx="378" cy="948" rx="11" ry="7"/><ellipse cx="396" cy="955" rx="7" ry="5" fill="#C99A70"/>
+    <ellipse cx="612" cy="944" rx="10" ry="6"/><ellipse cx="628" cy="950" rx="6" ry="4" fill="#C99A70"/>
+    <ellipse cx="1450" cy="952" rx="11" ry="7"/><ellipse cx="1433" cy="959" rx="7" ry="5" fill="#C99A70"/>
   </g>
 </svg>
