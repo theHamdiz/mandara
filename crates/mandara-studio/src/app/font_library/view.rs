@@ -12,7 +12,7 @@ use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::font_library::catalog::{FontFile, SourceMeta};
 use mandara_services::font_library::preview::Look;
-use mandara_services::font_library::{Category, FamilyRef, JobState, Sort, State, Work, source, store};
+use mandara_services::font_library::{Category, Env, FamilyRef, JobState, Key, Sort, State, Work, source, store};
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::components::surfaces::{CardSurface as _, Fill};
@@ -731,11 +731,11 @@ impl FontLibrary {
                 .child(words(t("Failed").into(), p.urgent_coral))
                 .child(icon_button(("font-retry", at), "refresh", format!("{why} · {}", t("Retry")), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
-                    this.act(family, |key, cx| installs::retry(Some(key), cx), cx);
+                    this.act(family, |env, key, cx| installs::retry(env, Some(key), cx), cx);
                 }))),
             Some(state) => end.child(words(installs::progress(&state), p.on_surface_variant)).child(icon_button(("font-cancel", at), "close", t("Cancel"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.act(family, |key, cx| installs::cancel(Some(key), cx), cx);
+                this.act(family, |_, key, cx| installs::cancel(Some(key), cx), cx);
             }))),
             None if self.installed.contains(family) => end.gap(px(SPACE_6_PX)).child(icon("check", ICON_13_PX, p.success_emerald)).child(words(t("Installed").into(), p.on_surface_variant)),
             None => end.child(icon_button(("font-install", at), "download", t("Install"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -746,9 +746,9 @@ impl FontLibrary {
         .into_any_element()
     }
 
-    fn act(&mut self, family: FamilyRef, act: impl FnOnce(&mandara_services::font_library::Key, &App), cx: &mut Context<Self>) {
+    fn act(&mut self, family: FamilyRef, act: impl FnOnce(&Env, &Key, &App), cx: &mut Context<Self>) {
         if let Some(key) = self.key(family) {
-            act(&key, cx);
+            act(&self.env, &key, cx);
         }
         self.list.update(cx, |_, cx| cx.notify());
         self.status.update(cx, |_, cx| cx.notify());
@@ -786,7 +786,7 @@ impl FontLibrary {
                 why.push(tf("{name}: {reason}", &[("name", &key.family), ("reason", reason)]));
             }
             let retry = pill("fonts-retry", Some("refresh"), t("Retry"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                installs::retry(None, cx);
+                installs::retry(&this.env, None, cx);
                 this.selection_changed(cx);
             }));
             let dismiss = pill("fonts-dismiss", None, t("Dismiss"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -887,10 +887,10 @@ impl FontLibrary {
         let state = self.key(family).and_then(|key| installs::state(&key, cx));
         let button = |id: &'static str, glyph, label: SharedString, tone| pill(id, Some(glyph), label, tone, ButtonSize::Large, p).w_full();
         let action = match &state {
-            Some(JobState::Failed(_)) => button("font-pane-retry", "refresh", t("Retry").into(), Tone::Primary).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.act(family, |key, cx| installs::retry(Some(key), cx), cx))),
+            Some(JobState::Failed(_)) => button("font-pane-retry", "refresh", t("Retry").into(), Tone::Primary).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.act(family, |env, key, cx| installs::retry(env, Some(key), cx), cx))),
             Some(state) => {
                 let label = format!("{} · {}", installs::progress(state), t("Cancel"));
-                button("font-pane-cancel", "close", label.into(), Tone::Glass).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.act(family, |key, cx| installs::cancel(Some(key), cx), cx)))
+                button("font-pane-cancel", "close", label.into(), Tone::Glass).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.act(family, |_, key, cx| installs::cancel(Some(key), cx), cx)))
             }
             None if self.installed.contains(family) => button("font-pane-remove", "trash", t("Remove").into(), Tone::Glass).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.start_one(family, &Work::Remove, cx))),
             None => button("font-pane-install", "download", t("Install").into(), Tone::Primary).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.start_one(family, &Work::Install, cx))),

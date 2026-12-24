@@ -775,3 +775,42 @@ fn a_family_wanted_with_other_letters_is_drawn_again() {
     assert_eq!(next(&rx), (1, Drawn::Unavailable));
     assert_eq!(server.asked(), ["/css2?family=One&text=F", "/css2?family=One&text=G"]);
 }
+
+#[test]
+fn a_source_added_while_fonts_install_is_known_to_the_queue() {
+    let s = setup(&["A", "B", "C", "D"]);
+    let bytes = font("Extra", 400, false);
+    s.server.put("/files/x/Extra.ttf", bytes.clone());
+    let json = index_json(&family_json("Extra", "x/Extra.ttf", &bytes)).replace("https://evil.example/{path}", &s.server.url("/files/{path}"));
+    s.server.put("/index.json", json);
+    let address = s.server.url("/index.json");
+    let extra = Key { source: super::source::added_id(&address), family: "Extra".into() };
+    s.server.slow(true);
+    let (queue, events) = Queue::new(s.env.clone());
+    queue.add(["A", "B", "C", "D"].map(|f| (google(f), Work::Install, 1000)));
+    until(&events, |e| matches!(e, Event::Progress));
+    // Not a source yet: this fails, and is tried again once it is one.
+    queue.add([(extra.clone(), Work::Install, 1000)]);
+    until(&events, |e| matches!(e, Event::Finished(key, outcome) if **key == extra && matches!(**outcome, Outcome::Failed(_))));
+    s.env.sources().fetch_added(&s.env.net, &address, &RUNNING).unwrap();
+    queue.add(["A", "B", "C", "D"].map(|f| (google(f), Work::Install, 1000)));
+    queue.set_sources(vec![address]);
+    queue.retry(Some(&extra));
+    until(&events, |e| matches!(e, Event::Finished(key, outcome) if **key == extra && matches!(**outcome, Outcome::Installed(_))));
+}
+
+#[test]
+fn cancelling_a_long_list_is_told_once() {
+    let s = setup(&["A", "B", "C"]);
+    s.server.slow(true);
+    let (queue, events) = Queue::new(s.env.clone());
+    queue.add(["A", "B", "C"].map(|f| (google(f), Work::Install, 1000)));
+    until(&events, |e| matches!(e, Event::Progress));
+    queue.add((0..3000).map(|i| (google(&format!("Font {i}")), Work::Install, 1000)));
+    queue.cancel_all();
+    let seen = until(&events, |e| matches!(e, Event::Idle { .. }));
+    assert_eq!(seen.iter().filter(|e| matches!(e, Event::Cancelled)).count(), 1);
+    // The ones that had been started end one by one.
+    assert!(seen.len() < 20, "{} events", seen.len());
+    assert_eq!(queue.summary().jobs, queue.summary().finished);
+}

@@ -698,13 +698,16 @@ impl FontLibrary {
         let redraw = match event {
             Event::Progress => installs::running(cx).iter().any(|(key, _)| on_screen(self, key)),
             Event::Started(key) => on_screen(self, key),
+            Event::Cancelled => true,
             Event::Finished(key, outcome) => {
                 let family = self.find(key);
+                let mut changed = false;
                 match (&**outcome, family) {
                     (Outcome::Installed(receipt), Some(family)) => {
                         self.receipts.retain(|r| r.source != receipt.source || r.family != receipt.family);
                         self.receipts.push(receipt.clone());
                         self.installed.set(family, true);
+                        changed = true;
                         // Its own file can draw it now.
                         if self.try_preview_again(family, true) {
                             self.settle(cx);
@@ -713,16 +716,18 @@ impl FontLibrary {
                     (Outcome::Removed(_), Some(family)) => {
                         self.receipts.retain(|r| r.source != key.source || r.family != key.family);
                         self.installed.set(family, false);
+                        changed = true;
                         // A family only the folder knew goes from the list.
                         self.unlisted |= self.sources.get(family.catalog()).is_some_and(|s| s.fetched_at == 0);
                     }
                     (Outcome::Installed(_) | Outcome::Removed(_) | Outcome::Imported(_), _) => self.unlisted = true,
                     _ => {}
                 }
-                if self.asked.installed {
+                let listed = self.asked.installed && changed;
+                if listed {
                     self.relist(cx);
                 }
-                family.is_some() && (self.asked.installed || on_screen(self, key))
+                family.is_some() && (listed || on_screen(self, key))
             }
             Event::Idle { .. } => {
                 if self.unlisted {

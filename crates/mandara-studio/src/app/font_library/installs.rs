@@ -55,6 +55,7 @@ pub(super) fn add(env: &Env, jobs: impl IntoIterator<Item = (Key, Work, u64)>, c
         .detach();
     }
     if let Some(queue) = &cx.global::<Installs>().queue {
+        queue.set_sources(env.added.clone());
         queue.add(jobs);
     }
 }
@@ -93,8 +94,9 @@ pub(super) fn cancel(key: Option<&Key>, cx: &App) {
 }
 
 /// Tries `key` again, or everything that failed.
-pub(super) fn retry(key: Option<&Key>, cx: &App) {
+pub(super) fn retry(env: &Env, key: Option<&Key>, cx: &App) {
     if let Some(queue) = queue(cx) {
+        queue.set_sources(env.added.clone());
         queue.retry(key);
     }
 }

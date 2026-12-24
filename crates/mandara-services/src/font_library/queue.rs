@@ -63,6 +63,8 @@ pub enum Event {
     /// Bytes arrived for a running job.
     Progress,
     Finished(Arc<Key>, Box<Outcome>),
+    /// Every waiting job was taken off the list.
+    Cancelled,
     /// Everything is done; whether any font came or went.
     Idle { changed: bool },
 }
@@ -151,6 +153,9 @@ impl Env {
 
 struct Shared {
     env: Env,
+    /// Added index addresses as they are now; the ones in `env` are from
+    /// when the queue began.
+    added: Mutex<Vec<String>>,
     inner: Mutex<Inner>,
     /// The catalogues, open only while something is installed.
     library: Mutex<Option<Arc<Library>>>,
@@ -172,13 +177,22 @@ impl Drop for Queue {
 impl Queue {
     pub fn new(env: Env) -> (Self, async_channel::Receiver<Event>) {
         let (events, rx) = async_channel::unbounded();
-        (Self(Arc::new(Shared { env, inner: Mutex::default(), library: Mutex::default(), events, since: Instant::now(), told: AtomicU64::new(0) })), rx)
+        let added = Mutex::new(env.added.clone());
+        (Self(Arc::new(Shared { env, added, inner: Mutex::default(), library: Mutex::default(), events, since: Instant::now(), told: AtomicU64::new(0) })), rx)
+    }
+
+    /// The added index addresses to look fonts up in from now on.
+    pub fn set_sources(&self, added: Vec<String>) {
+        *self.0.added.lock() = added;
+        self.0.library.lock().take();
     }
 
     /// Adds jobs of `bytes` each to the end of the list. A family already
     /// waiting or worked on is left as it is; one that failed is tried
     /// again.
     pub fn add(&self, jobs: impl IntoIterator<Item = (Key, Work, u64)>) {
+        // The lists may have been fetched again since they were opened.
+        self.0.library.lock().take();
         let mut inner = self.0.inner.lock();
         if inner.waiting.is_empty() && inner.running.is_empty() {
             (inner.finished, inner.jobs, inner.bytes_done, inner.bytes) = (0, 0, 0, 0);
@@ -226,9 +240,12 @@ impl Queue {
         for running in &inner.running {
             running.stop.store(true, Ordering::Release);
         }
-        for job in std::mem::take(&mut inner.waiting) {
-            inner.leave_out(&job);
-            let _ = self.0.events.try_send(Event::Finished(job.key, Box::new(Outcome::Cancelled)));
+        let waiting = std::mem::take(&mut inner.waiting);
+        for job in &waiting {
+            inner.leave_out(job);
+        }
+        if !waiting.is_empty() {
+            let _ = self.0.events.try_send(Event::Cancelled);
         }
     }
 
@@ -380,7 +397,7 @@ impl Shared {
     }
 
     fn library(&self) -> Arc<Library> {
-        self.library.lock().get_or_insert_with(|| Arc::new(self.env.sources().open())).clone()
+        self.library.lock().get_or_insert_with(|| Arc::new(Sources { dir: &self.env.catalogs, added: &self.added.lock() }.open())).clone()
     }
 
     fn install(&self, key: &Key, stop: &AtomicBool, done: &AtomicU64) -> Result<Installed, String> {
@@ -447,7 +464,7 @@ pub fn run(env: Env, jobs: Vec<(Key, Work, u64)>) -> Vec<(Arc<Key>, Outcome)> {
         match event {
             Event::Finished(key, outcome) => out.push((key, *outcome)),
             Event::Idle { .. } => break,
-            Event::Started(_) | Event::Progress => {}
+            Event::Started(_) | Event::Progress | Event::Cancelled => {}
         }
     }
     out
