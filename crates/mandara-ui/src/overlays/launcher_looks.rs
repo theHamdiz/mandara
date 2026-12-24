@@ -886,7 +886,7 @@ impl LauncherView {
                 if e.click_count >= 2 {
                     this.select_all = !this.query.is_empty();
                 } else {
-                    this.caret_at(e.position.x, window, cx);
+                    this.caret_at(e.position, window, cx);
                 }
                 cx.notify();
             }));
