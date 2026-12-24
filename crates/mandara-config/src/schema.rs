@@ -80,6 +80,8 @@ pub struct ShellConfig {
     pub legacy_bar: Option<BarConfig>,
     pub motion: MotionConfig,
     pub typography: TypographyConfig,
+    /// The Typography plugin's font library.
+    pub font_library: FontLibraryConfig,
     pub wallpaper: WallpaperConfig,
     pub launcher: LauncherConfig,
     /// Grain over Studio, cards, bars, the launcher and panels (each off
@@ -1888,6 +1890,19 @@ impl Default for FontSyncConfig {
             browsers: true,
         }
     }
+}
+
+/// The font library (Studio → Typography → Library).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FontLibraryConfig {
+    /// The person agreed to browse the online catalogues: opening the
+    /// library may fetch the list and the previews of what is on screen.
+    /// Off, nothing is contacted.
+    pub online: bool,
+    /// Font index addresses (https) added to Google Fonts and Noto. They
+    /// aren't checked by Mandara, and are shown as such.
+    pub sources: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
