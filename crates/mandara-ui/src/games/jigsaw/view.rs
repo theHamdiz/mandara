@@ -1036,7 +1036,7 @@ impl JigsawView {
     /// The message in the empty tray once the picture is whole.
     fn finished(&self, m: &Jigsaw, layout: Layout, top: f32, look: Look, cx: &Context<Self>) -> gpui::Div {
         let best = m.records().best_ms;
-        let line = if m.new_best { t("Your best time yet").to_string() } else if best > 0 { tf("Best: {time}", &[("time", &format_ms(best))]) } else { String::new() };
+        let line = if m.new_best { Some(t("Your best time yet").to_string()) } else { (best > 0).then(|| tf("Best: {time}", &[("time", &format_ms(best))])) };
         div()
             .absolute()
             .left_0()
@@ -1055,7 +1055,7 @@ impl JigsawView {
                     .flex_col()
                     .gap(look.px(tokens::XS))
                     .child(look.line(tf("Solved in {time}", &[("time", &format_ms(m.clock.elapsed_ms(Instant::now())))])).text_start().text_color(look.p.on_surface.hsla()))
-                    .child(look.line(line).text_start()),
+                    .children(line.map(|line| look.line(line).text_start())),
             )
             .child(look.chip(("jigsaw", ID_NEW + ID_FORTH), t("New game"), true).on_click(cx.listener(|this, _, _, cx| this.choose(cx))))
     }
@@ -1090,8 +1090,8 @@ impl JigsawView {
                     cx.notify();
                 }),
             ))
-            // With Turn in the row, a card has no room for the longer words.
-            .child(look.tool(("jigsaw", ID_NEW), "refresh", if g.turned { t("New") } else { t("New game") }, true, self.choosing.is_some() || m.error.is_some()).on_click(cx.listener(|this, _, _, cx| this.choose(cx))))
+            // A card, or a row with Turn in it, has no room for the longer words.
+            .child(look.tool(("jigsaw", ID_NEW), "refresh", if g.turned || !self.frame.is_panel() { t("New") } else { t("New game") }, true, self.choosing.is_some() || m.error.is_some()).on_click(cx.listener(|this, _, _, cx| this.choose(cx))))
             .into_any_element()
     }
 
