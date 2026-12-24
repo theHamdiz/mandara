@@ -31,11 +31,11 @@ fn to(location: &str) -> Result<Reply, Failure> {
     Ok(Reply { status: 302, location: Some(location.into()), ..Reply::default() })
 }
 
-fn commons(answers: impl IntoIterator<Item = Result<Reply, Failure>>) -> Commons<Fake> {
-    Commons::new(Fake { answers: answers.into_iter().collect(), ..Fake::default() })
+fn commons(answers: impl IntoIterator<Item = Result<Reply, Failure>>) -> Commons<'static, Fake> {
+    Commons { net: Fake { answers: answers.into_iter().collect(), ..Fake::default() }, known: Box::leak(Box::new(Mutex::new(Known::new()))) }
 }
 
-fn ask(c: &mut Commons<Fake>) -> Result<Photo, Failure> {
+fn ask(c: &mut Commons<'_, Fake>) -> Result<Photo, Failure> {
     c.photo(Subject::Animals, 1600, 0, Instant::now(), &AtomicBool::new(false))
 }
 
@@ -66,7 +66,7 @@ fn a_handful_is_used_up_before_commons_is_asked_again() {
     let mut c = commons([ok(REPLY.as_bytes()), ok(JPEG), ok(JPEG), ok(JPEG), ok(REPLY.as_bytes()), ok(JPEG)]);
     let titles: Vec<String> = (0..3).map(|_| ask(&mut c).unwrap().credit.title).collect();
     assert!(titles[0] != titles[1] && titles[1] != titles[2]);
-    let questions = |c: &Commons<Fake>| c.net.asked.iter().filter(|u| u.contains("api.php")).count();
+    let questions = |c: &Commons<'_, Fake>| c.net.asked.iter().filter(|u| u.contains("api.php")).count();
     assert_eq!((questions(&c), c.net.asked.len()), (1, 4));
     ask(&mut c).unwrap();
     assert_eq!(questions(&c), 2);
@@ -86,8 +86,81 @@ fn the_question_names_the_subject_and_nothing_else() {
         }
         assert_eq!(named.len(), subject.categories().len(), "every category gets its turn");
     }
-    let user = std::env::var("USER").unwrap_or_default();
-    assert!(user.is_empty() || !USER_AGENT.contains(&user));
+    let keys: Vec<String> = question(Subject::Birds, 1600, 7).query_pairs().map(|(k, v)| if k == "gsrsearch" { k.into_owned() } else { format!("{k}={v}") }).collect();
+    let all = [
+        "action=query",
+        "format=json",
+        "formatversion=2",
+        "generator=search",
+        "gsrnamespace=6",
+        "gsrsort=random",
+        "gsrlimit=8",
+        "gsrsearch",
+        "prop=imageinfo",
+        "iiprop=url|size|mime|extmetadata",
+        "iiurlwidth=1600",
+        "iiurlheight=1600",
+        "iiextmetadatamultilang=1",
+        "iiextmetadatafilter=LicenseShortName|Artist|ObjectName|ImageDescription",
+    ];
+    assert_eq!(keys, all);
+}
+
+/// What a server really gets: Mandara's name and version, and nothing about
+/// whose it is.
+#[test]
+fn a_request_says_mandara_and_nothing_else() {
+    use std::io::Write as _;
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/w/api.php?a=b", server.local_addr().unwrap());
+    let request = std::thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8];
+        while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap() == 1 {
+            head.push(byte[0]);
+        }
+        stream.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi").unwrap();
+        String::from_utf8(head).unwrap()
+    });
+    let reply = Https::new(false).get(&url, 10, &AtomicBool::new(false)).unwrap();
+    assert_eq!((reply.status, reply.body.as_slice()), (200, b"hi".as_slice()));
+    let request = request.join().unwrap();
+    let mut lines = request.trim_end().lines();
+    assert_eq!(lines.next(), Some("GET /w/api.php?a=b HTTP/1.1"));
+    let mut headers: Vec<(String, &str)> = lines.map(|l| l.split_once(": ").unwrap()).map(|(k, v)| (k.to_lowercase(), v)).filter(|(k, _)| k != "host").collect();
+    headers.sort();
+    let agent = concat!("mandara-shell/", env!("CARGO_PKG_VERSION"), " (https://github.com/theHamdiz/mandara)");
+    assert_eq!(headers, [("accept".to_owned(), "*/*"), ("user-agent".to_owned(), agent)]);
+    assert!(matches!(Https::new(true).get(&url, 10, &AtomicBool::new(false)), Err(Failure::Unreachable(_))), "and only over HTTPS");
+}
+
+/// Connecting can't be interrupted, so nobody may wait for it.
+#[test]
+fn a_photo_called_off_while_it_connects_holds_up_no_other() {
+    /// Connects until it is told to go on.
+    struct Stuck(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
+    impl Transport for Stuck {
+        fn get(&mut self, _: &str, _: u64, _: &AtomicBool) -> Result<Reply, Failure> {
+            self.0.send(()).unwrap();
+            let _ = self.1.recv();
+            Err(Failure::Unreachable("no route".into()))
+        }
+    }
+    let known = Mutex::new(Known::new());
+    let (connects, connecting) = std::sync::mpsc::channel();
+    let (go_on, wait) = std::sync::mpsc::channel();
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let first = s.spawn(|| Commons { net: Stuck(connects, wait), known: &known }.photo(Subject::Birds, 1600, 0, Instant::now(), &cancel));
+        connecting.recv().unwrap();
+        cancel.store(true, Ordering::Relaxed);
+        assert!(known.try_lock().is_some(), "the next photo goes ahead");
+        let mut next = Commons { net: Fake { answers: [ok(REPLY.as_bytes()), ok(JPEG)].into(), ..Fake::default() }, known: &known };
+        assert!(ask(&mut next).is_ok());
+        go_on.send(()).unwrap();
+        assert!(matches!(first.join().unwrap(), Err(Failure::Unreachable(_))));
+    });
 }
 
 #[test]

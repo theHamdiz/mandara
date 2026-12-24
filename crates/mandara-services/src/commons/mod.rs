@@ -200,23 +200,29 @@ trait Transport {
     fn get(&mut self, url: &str, limit: u64, cancel: &AtomicBool) -> Result<Reply, Failure>;
 }
 
-struct Https(Option<ureq::Agent>);
+struct Https(ureq::Agent);
 
-impl Transport for Https {
-    fn get(&mut self, url: &str, limit: u64, cancel: &AtomicBool) -> Result<Reply, Failure> {
-        let agent = self.0.get_or_insert_with(|| {
+impl Https {
+    fn new(https_only: bool) -> Self {
+        Self(
             ureq::Agent::config_builder()
-                .https_only(true)
+                .https_only(https_only)
                 .http_status_as_error(false)
                 .max_redirects(0)
                 .max_redirects_will_error(false)
+                .user_agent(USER_AGENT)
                 .timeout_connect(Some(CONNECT_TIMEOUT))
                 .timeout_global(Some(REQUEST_TIMEOUT))
                 .build()
-                .into()
-        });
+                .into(),
+        )
+    }
+}
+
+impl Transport for Https {
+    fn get(&mut self, url: &str, limit: u64, cancel: &AtomicBool) -> Result<Reply, Failure> {
         let lost = |e: &dyn std::fmt::Display| Failure::Unreachable(e.to_string());
-        let mut response = agent.get(url).header("User-Agent", USER_AGENT).call().map_err(|e| lost(&e))?;
+        let mut response = self.0.get(url).call().map_err(|e| lost(&e))?;
         let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
         let mut reply = Reply { status: response.status().as_u16(), location: header("location"), retry_after: header("retry-after"), body: Vec::new() };
         if reply.status == 200 {
@@ -492,18 +498,37 @@ fn looks_like_photo(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
 }
 
-struct Commons<T> {
-    net: T,
+/// What is known between two photos. Locked for a moment only, never while
+/// a request is under way: a photo called off while it still connects holds
+/// up nobody.
+struct Known {
     /// Photos found and not used yet.
     left: Vec<Candidate>,
     quiet_until: Option<Instant>,
 }
 
-impl<T: Transport> Commons<T> {
-    const fn new(net: T) -> Self {
-        Self { net, left: Vec::new(), quiet_until: None }
+impl Known {
+    const fn new() -> Self {
+        Self { left: Vec::new(), quiet_until: None }
     }
 
+    /// The next photo of `of`, if one is left. An error while Commons is
+    /// left alone.
+    fn next(&mut self, of: Subject, now: Instant) -> Result<Option<Candidate>, Failure> {
+        if self.quiet_until.is_some_and(|t| now < t) {
+            return Err(Failure::Busy);
+        }
+        self.quiet_until = None;
+        Ok(self.left.iter().position(|c| c.of == of).map(|at| self.left.remove(at)))
+    }
+}
+
+struct Commons<'a, T> {
+    net: T,
+    known: &'a Mutex<Known>,
+}
+
+impl<T: Transport> Commons<'_, T> {
     /// Gets `url`, following redirects to places `trusted` too.
     fn get(&mut self, mut url: Url, limit: u64, trusted: fn(&Url) -> bool, now: Instant, cancel: &AtomicBool) -> Result<Vec<u8>, Failure> {
         for _ in 0..=MAX_REDIRECTS {
@@ -519,7 +544,7 @@ impl<T: Transport> Commons<T> {
                 }
                 429 | 503 => {
                     let wait = reply.retry_after.and_then(|s| s.trim().parse().ok()).map_or(QUIET, Duration::from_secs);
-                    self.quiet_until = Some(now + wait.min(MAX_QUIET));
+                    self.known.lock().quiet_until = Some(now + wait.min(MAX_QUIET));
                     return Err(Failure::Busy);
                 }
                 status => return Err(Failure::Unusable(format!("status {status}"))),
@@ -531,17 +556,18 @@ impl<T: Transport> Commons<T> {
     /// A photo of `subject`, about `px` long: at most one question and one
     /// picture.
     fn photo(&mut self, subject: Subject, px: u32, seed: u64, now: Instant, cancel: &AtomicBool) -> Result<Photo, Failure> {
-        if self.quiet_until.is_some_and(|t| now < t) {
-            return Err(Failure::Busy);
-        }
-        self.quiet_until = None;
         let of = subject.picked(seed);
-        if !self.left.iter().any(|c| c.of == of) {
-            let reply = self.get(question(of, px, seed), MAX_REPLY_BYTES, is_api, now, cancel)?;
-            self.left.extend(candidates(of, &reply, mandara_i18n::language())?);
-        }
-        let at = self.left.iter().position(|c| c.of == of).ok_or_else(|| Failure::Unusable("none with a free licence and an author".into()))?;
-        let c = self.left.remove(at);
+        let found = self.known.lock().next(of, now)?;
+        let c = match found {
+            Some(c) => c,
+            None => {
+                let reply = self.get(question(of, px, seed), MAX_REPLY_BYTES, is_api, now, cancel)?;
+                let mut found = candidates(of, &reply, mandara_i18n::language())?.into_iter();
+                let first = found.next().ok_or_else(|| Failure::Unusable("none with a free licence and an author".into()))?;
+                self.known.lock().left.extend(found);
+                first
+            }
+        };
         let bytes = self.get(c.image, MAX_IMAGE_BYTES, is_image, now, cancel)?;
         if !looks_like_photo(&bytes) {
             return Err(Failure::Unusable("not a JPEG or PNG picture".into()));
@@ -550,29 +576,24 @@ impl<T: Transport> Commons<T> {
     }
 }
 
-/// One conversation with Commons: requests come one after another.
-static COMMONS: Mutex<Commons<Https>> = Mutex::new(Commons::new(Https(None)));
+static KNOWN: Mutex<Known> = Mutex::new(Known::new());
+/// Connections kept between two requests.
+static HTTPS: Mutex<Option<ureq::Agent>> = Mutex::new(None);
 
 /// Fetches a photo of `subject` that fits in about `px` × `px` (blocking,
 /// refused in offline mode). `seed` decides a surprise; setting `cancel`
-/// ends it at the next chunk.
+/// ends it at the next chunk, and before that no other photo waits for it.
 pub fn photo(subject: Subject, px: u32, seed: u64, cancel: &AtomicBool) -> Result<Photo, Failure> {
     crate::offline::check().map_err(|_| Failure::Offline)?;
-    let mut commons = COMMONS.lock();
-    if cancel.load(Ordering::Relaxed) {
-        return Err(Failure::Cancelled);
-    }
-    commons.photo(subject, px, seed, Instant::now(), cancel)
+    let agent = HTTPS.lock().get_or_insert_with(|| Https::new(true).0).clone();
+    Commons { net: Https(agent), known: &KNOWN }.photo(subject, px, seed, Instant::now(), cancel)
 }
 
 /// Lets go of the photos found and the connection: nobody plays any more. A
 /// pause Commons asked for still holds.
 pub fn forget() {
-    // Busy: the request that holds it was cancelled, and ends by itself.
-    if let Some(mut commons) = COMMONS.try_lock() {
-        commons.left = Vec::new();
-        commons.net = Https(None);
-    }
+    KNOWN.lock().left = Vec::new();
+    *HTTPS.lock() = None;
 }
 
 #[cfg(test)]
