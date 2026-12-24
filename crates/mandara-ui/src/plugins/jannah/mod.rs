@@ -891,6 +891,7 @@ fn reminder(item: &Item, words: &str) -> mandara_services::NotificationCommand {
         summary: catalog::reference(item, arabic_ui()),
         body: body.into_owned(),
         note: if item.chain().is_some() { t(super::reading::CHAIN_NOTE).into() } else { String::new() },
+        whole: true,
         actions: vec![("default".into(), open.into()), (format!("{READ_ACTION}{}", item.key), open.into())],
     }
 }
@@ -1512,15 +1513,20 @@ mod tests {
     }
 
     #[test]
-    fn a_reminder_says_when_the_narrators_are_left_out() {
+    fn a_reminder_says_what_it_leaves_out() {
         let mut seen = [false; 2];
-        for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
+        for lang in mandara_i18n::Lang::ALL {
             let _interface = mandara_i18n::scoped(Some(lang));
             for item in catalog().verse_ids().chain(catalog().hadith_ids()).filter_map(|id| catalog().get(id)) {
-                let mandara_services::NotificationCommand::PostActions { note, body, .. } = reminder(item, &panel::words(item)) else { panic!("a reminder has actions") };
+                let mandara_services::NotificationCommand::PostActions { note, body, whole, actions, .. } = reminder(item, &panel::words(item)) else { panic!("a reminder has actions") };
                 let aside = item.chain().is_some();
                 assert_eq!(!note.is_empty(), aside, "{}", item.key);
                 assert!(!body.contains(super::super::reading::CHAIN_NOTE), "never among the words");
+                // Its card cuts nothing more, and a text that goes on says so.
+                assert!(whole);
+                let more = body.ends_with('…');
+                assert_eq!(more, body != panel::words(item).trim(), "{}", item.key);
+                assert!(actions.iter().all(|(_, label)| label == if more { t("Read it all") } else { t("Open in Jannah") }), "{lang:?} {}", item.key);
                 seen[usize::from(aside)] = true;
             }
         }

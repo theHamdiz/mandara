@@ -295,7 +295,7 @@ fn announce(shared: &Shared, prayer: Prayer, cx: &mut App) {
     let actions = if playing { vec![(STOP_ACTION.to_string(), t("Stop the adhan").to_string())] } else { Vec::new() };
     super::notifications::send(
         cx,
-        mandara_services::NotificationCommand::PostActions { app: t("Prayer times").into(), icon: "crescent".into(), summary: name.into(), body, note: String::new(), actions },
+        mandara_services::NotificationCommand::PostActions { app: t("Prayer times").into(), icon: "crescent".into(), summary: name.into(), body, note: String::new(), whole: false, actions },
     );
     changed(shared, cx);
 }

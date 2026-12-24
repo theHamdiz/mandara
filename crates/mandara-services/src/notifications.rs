@@ -90,6 +90,10 @@ pub struct Notification {
     /// ([`NotificationCommand::PostActions`]); empty in every app's.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
+    /// The body is a text of the shell's own that a card never cuts to a few
+    /// lines ([`NotificationCommand::PostActions`]); never set for an app.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -221,8 +225,9 @@ pub enum NotificationCommand {
     Post { app: String, icon: String, summary: String, body: String },
     /// Posts a notification from the shell with action buttons (`(key,
     /// label)`); the shell runs its own keys when they are clicked. `note`
-    /// is a line under the body (empty: none).
-    PostActions { app: String, icon: String, summary: String, body: String, note: String, actions: Vec<(String, String)> },
+    /// is a line under the body (empty: none), and `whole` a body that is
+    /// shown without a limit of lines (so its poster keeps it short).
+    PostActions { app: String, icon: String, summary: String, body: String, note: String, whole: bool, actions: Vec<(String, String)> },
     /// Posts a notification with an urgency (`notifications send --urgency`,
     /// Studio's preview buttons).
     PostUrgent { app: String, icon: String, summary: String, body: String, urgency: Urgency },
@@ -610,6 +615,7 @@ impl Server {
             resident: hint_bool(&hints, "resident"),
             progress,
             note: String::new(),
+            whole: false,
             repeats: 0,
             // Another app's, whatever it claims to be.
             own: false,
@@ -651,13 +657,14 @@ pub fn strip_markup(s: &str) -> String {
 /// A notification the shell posts itself with action buttons
 /// ([`NotificationCommand::PostActions`]): its own, so the shell answers
 /// its actions.
-fn shell_post(app: String, icon: String, summary: String, body: String, note: String, actions: Vec<(String, String)>) -> Notification {
+fn shell_post(app: String, icon: String, summary: String, body: String, note: String, whole: bool, actions: Vec<(String, String)>) -> Notification {
     Notification {
         app_name: app,
         icon,
         summary,
         body,
         note,
+        whole,
         actions,
         own: true,
         timestamp: chrono::Local::now().timestamp(),
@@ -905,8 +912,8 @@ pub fn spawn_notification_service() -> NotificationService {
                     reply(&r, Ok(format!("posted {id}")));
                     continue;
                 }
-                NotificationCommand::PostActions { app, icon, summary, body, note, actions } => {
-                    let id = shared.insert(Draft { n: shell_post(app, icon, summary, body, note, actions), transient_hint: false, suppress_sound: false, sound: None }, 0);
+                NotificationCommand::PostActions { app, icon, summary, body, note, whole, actions } => {
+                    let id = shared.insert(Draft { n: shell_post(app, icon, summary, body, note, whole, actions), transient_hint: false, suppress_sound: false, sound: None }, 0);
                     reply(&r, Ok(format!("posted {id}")));
                     continue;
                 }
@@ -1172,7 +1179,7 @@ mod tests {
         assert_eq!(items[0].display_ms, 0);
         assert!(!items[0].transient && items[0].markup.is_empty());
         assert!(!items[0].own, "an entry saved before the mark is no one's own");
-        assert!(items[0].note.is_empty());
+        assert!(items[0].note.is_empty() && !items[0].whole);
     }
 
     /// A service state for tests: nothing listens to its updates.
@@ -1199,16 +1206,18 @@ mod tests {
     #[test]
     fn only_the_shells_posts_are_its_own() {
         let server = shared(false);
-        let posted = |s: &Server, summary: &str| s.shared.insert(Draft { n: shell_post("Mandara updates".into(), String::new(), summary.into(), "b".into(), "n".into(), vec![("k".into(), "Install".into())]), transient_hint: false, suppress_sound: false, sound: None }, 0);
+        let posted = |s: &Server, summary: &str| s.shared.insert(Draft { n: shell_post("Mandara updates".into(), String::new(), summary.into(), "b".into(), "n".into(), true, vec![("k".into(), "Install".into())]), transient_hint: false, suppress_sound: false, sound: None }, 0);
         let mine = posted(&server, "s");
         assert!(own(&server, mine), "the shell's post");
         let note = |id: u32| server.shared.state.lock().items.iter().find(|n| n.id == id).expect("kept").note.clone();
-        assert_eq!(note(mine), "n");
+        let whole = |id: u32| server.shared.state.lock().items.iter().find(|n| n.id == id).expect("kept").whole;
+        assert_eq!((note(mine).as_str(), whole(mine)), ("n", true));
         let theirs = from_app(&server, 0, "s");
         assert!(!own(&server, theirs), "an app's, whatever it calls itself");
         assert_eq!(from_app(&server, mine, "s"), mine);
         assert!(!own(&server, mine), "replaced by an app: no longer the shell's");
         assert!(note(mine).is_empty() && note(theirs).is_empty(), "an app has no note");
+        assert!(!whole(mine) && !whole(theirs), "an app's body keeps its limit of lines");
         // A repeat folded in takes the newer post's mark, either way.
         let server = shared(true);
         let mine = posted(&server, "s");

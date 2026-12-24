@@ -134,6 +134,9 @@ const EST_TITLE_H: f32 = 18.0;
 const EST_BODY_GAP_H: f32 = 3.0;
 /// Characters per body line at the card width.
 const EST_CHARS_PER_LINE: f32 = 44.0;
+/// The room one of them takes, and what a card has beside its text.
+const EST_CHAR_PX: f32 = 6.8;
+const EST_BESIDE_TEXT_PX: f32 = CARD_PAD_PX * 2.0 + CARD_ICON_PX + CARD_GAP_PX;
 const EST_ACTIONS_H: f32 = 32.0;
 const EST_NOTE_H: f32 = 19.0;
 const EST_MIN_CARD_H: f32 = 62.0;
@@ -409,6 +412,42 @@ fn body_line_px(body: &str) -> f32 {
     if body.chars().any(|c| matches!(c, '\u{064B}'..='\u{0652}' | '\u{0670}')) { BODY_MARKED_LINE_PX } else { BODY_LINE_PX }
 }
 
+/// The most lines `n`'s body may take; `None` for one that is never cut.
+fn lines(n: &Notification, style: &CardStyle) -> Option<usize> {
+    (!n.whole).then_some(style.body_lines)
+}
+
+/// Whether a text of the shell's own goes on where its notification opens
+/// it: the button that says so is then always there.
+fn goes_on(n: &Notification) -> bool {
+    n.whole && n.body.ends_with('…')
+}
+
+/// The columns `text` takes in a line: none for a mark on a letter, two for
+/// a wide letter.
+fn columns(text: &str) -> usize {
+    text.chars()
+        .map(|c| match c {
+            '\u{0610}'..='\u{061A}' | '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{06D6}'..='\u{06ED}' => 0,
+            '\u{1100}'..='\u{115F}' | '\u{2E80}'..='\u{A4CF}' | '\u{AC00}'..='\u{D7A3}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FF60}' => 2,
+            _ => 1,
+        })
+        .sum()
+}
+
+/// How much taller than a common card `n` may be, `width` logical px wide:
+/// the lines of a body that is never cut, and its note.
+pub fn extra_height(n: &Notification, width: f32) -> f32 {
+    if !n.whole {
+        return 0.0;
+    }
+    let per_line = ((width - EST_BESIDE_TEXT_PX) / EST_CHAR_PX).max(1.0);
+    // Lines end at whole words: one more than the letters alone would fill.
+    let lines = (columns(&n.body) as f32 / per_line).ceil() + 1.0;
+    let note = if n.note.is_empty() { 0.0 } else { EST_NOTE_H };
+    (lines - BODY_LINES_COMPACT as f32).max(0.0) * body_line_px(&n.body) + note
+}
+
 /// How a card draws: the panel and sidebar list, or a popup toast.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct CardStyle {
@@ -452,7 +491,7 @@ impl CardStyle {
 fn body_text(n: &Notification, accent: mandara_theme::Color, markup: bool) -> AnyElement {
     if !markup || n.markup.is_empty() {
         // The shell's own words (a verse, a hadith) end on a whole word.
-        if n.own {
+        if n.own && !n.whole {
             return crate::bidi::clamped_paragraph(n.body.clone());
         }
         return crate::bidi::paragraph(n.body.clone());
@@ -550,7 +589,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                 }),
         );
     }
-    let has_actions = style.show_actions && (reply || n.actions.iter().any(|(k, _)| k != "default"));
+    let has_actions = (style.show_actions || goes_on(n)) && (reply || n.actions.iter().any(|(k, _)| k != "default"));
     let can_open = style.click_action && activation::available(n);
     let target = activation::Source::from(n);
     let base = panel_fx::glass_card(palette).rounded(z(CARD_RADIUS_PX));
@@ -595,7 +634,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                         .child(div().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
                 )
                 .when(show_body, |el| {
-                    el.child(div().text_size(z(text::BODY_S)).line_height(z(body_line_px(&n.body))).text_color(palette.on_surface_variant.hsla()).line_clamp(style.body_lines).child(body_text(n, accent, style.markup)))
+                    el.child(div().text_size(z(text::BODY_S)).line_height(z(body_line_px(&n.body))).text_color(palette.on_surface_variant.hsla()).when_some(lines(n, style), |el, most| el.line_clamp(most)).child(body_text(n, accent, style.markup)))
                 })
                 .when(!n.note.is_empty() && !style.hide_body, |el| {
                     el.child(div().text_size(z(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(n.note.clone())))
@@ -631,12 +670,13 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
 
 /// Rough rendered height of a card (for sizing the panel to its content).
 fn card_height(n: &Notification) -> f32 {
-    /// A body takes at least one and at most the compact clamp of lines.
-    const BODY_LINES: (f32, f32) = (1.0, BODY_LINES_COMPACT as f32);
     let body = if n.body.is_empty() {
         0.0
     } else {
-        EST_BODY_GAP_H + body_line_px(&n.body) * (n.body.chars().count() as f32 / EST_CHARS_PER_LINE).ceil().clamp(BODY_LINES.0, BODY_LINES.1)
+        // At least one line and, but for a text that is never cut, at most
+        // the compact clamp.
+        let most = if n.whole { f32::INFINITY } else { BODY_LINES_COMPACT as f32 };
+        EST_BODY_GAP_H + body_line_px(&n.body) * (columns(&n.body) as f32 / EST_CHARS_PER_LINE).ceil().clamp(1.0, most)
     };
     let actions = if n.actions.iter().any(|(k, _)| k != "default") { EST_ACTIONS_H } else { 0.0 };
     let note = if n.note.is_empty() { 0.0 } else { EST_NOTE_H };
@@ -1212,6 +1252,35 @@ mod tests {
         let without = card_height(&n);
         n.note = "Chain of narrators not shown".into();
         assert_eq!(card_height(&n), without + EST_NOTE_H);
+    }
+
+    /// A verse or a hadith is shown to its end, or to a whole word and "…"
+    /// with the button that opens the rest: no setting cuts it silently.
+    #[test]
+    fn a_text_that_is_never_cut_has_room_and_its_button() {
+        let plain = Notification { summary: "s".into(), body: "words of it ".repeat(23), actions: vec![("jannah-read:x".into(), "Read".into())], ..Default::default() };
+        let whole = Notification { whole: true, ..plain.clone() };
+        let mut cfg = mandara_config::alerts::NotificationsConfig { compact: true, show_actions: false, ..Default::default() };
+        for style in [CardStyle::list(&cfg), CardStyle::toast(&cfg)] {
+            assert_eq!(lines(&plain, &style), Some(style.body_lines));
+            assert_eq!(lines(&whole, &style), None);
+        }
+        cfg.compact = false;
+        assert_eq!(lines(&whole, &CardStyle::toast(&cfg)), None);
+        assert!(card_height(&whole) >= card_height(&plain) + 3.0 * BODY_LINE_PX);
+        // The pop-ups' surface makes room for it, more on a narrow card.
+        assert_eq!(extra_height(&plain, 360.0), 0.0);
+        assert!(extra_height(&whole, 260.0) > extra_height(&whole, 360.0) && extra_height(&whole, 360.0) > 3.0 * BODY_LINE_PX);
+        // Its button stays when buttons are off, only while the text goes on.
+        assert!(!goes_on(&whole) && !goes_on(&Notification { body: "cut…".into(), ..plain }));
+        assert!(goes_on(&Notification { body: "cut…".into(), ..whole }));
+    }
+
+    #[test]
+    fn marks_take_no_room_and_wide_letters_take_two() {
+        assert_eq!(columns("abc"), 3);
+        assert_eq!(columns("بِسْمِ"), 3);
+        assert_eq!(columns("字か한"), 6);
     }
 
     #[test]

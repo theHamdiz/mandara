@@ -68,9 +68,9 @@ About → What's new shows it too.
   words go on over the next line, so no letter is cut off.
 - **Jannah's arch stays whole while you scroll.** The soft edge of the text no
   longer paints over its gold lines.
-- **Jannah notifications say when a text goes on.** A long one used to stop
-  after its first sentence as if that were all of it. Now it ends in an
-  ellipsis.
+- **Jannah notifications show the whole text.** A verse or hadith is no longer
+  cut to two lines, in the pop-up or in the list. A very long one ends in an
+  ellipsis, and its button says *Read it all*.
 - **A reminder never repeats what you are looking at.** With only a few short
   texts to choose from, it could bring the one already on your desktop.
 
