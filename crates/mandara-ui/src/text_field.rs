@@ -843,8 +843,10 @@ impl Render for TextField {
                 i
             }
         };
-        let text_el = if empty && !focused {
-            crate::bidi::paragraph(mandara_i18n::tr(&self.placeholder))
+        let hint = (empty && !focused).then(|| mandara_i18n::tr(&self.placeholder));
+        let rtl = hugs_right(&self.value, hint.as_deref());
+        let text_el = if let Some(hint) = hint {
+            crate::bidi::paragraph(hint)
         } else {
             let layout = self.layout.clone();
             let caret_d = display(caret);
@@ -878,12 +880,6 @@ impl Render for TextField {
                 )
                 .into_any_element()
         };
-        // Arabic hugs the right edge, Latin (paths, commands) the left.
-        let rtl = crate::bidi::text_is_rtl(if empty && !focused {
-            &self.placeholder
-        } else {
-            &self.value
-        });
         // Themes → Components → Text fields: the classic box is this one;
         // the other designs draw theirs, or none inside a search box.
         let design = self.design.unwrap_or_else(crate::style::input_design);
@@ -973,9 +969,24 @@ impl Render for TextField {
     }
 }
 
+/// Arabic hugs the right edge, Latin (paths, commands) the left. `hint` is
+/// the translated one, while it shows: its English key says nothing.
+fn hugs_right(value: &str, hint: Option<&str>) -> bool {
+    crate::bidi::text_is_rtl(hint.unwrap_or(value))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hint_sits_where_its_translation_starts() {
+        let hint = |lang| mandara_i18n::tr_in(lang, "Search settings");
+        assert!(hugs_right("", Some(&hint(mandara_i18n::Lang::Ar))));
+        assert!(!hugs_right("", Some(&hint(mandara_i18n::Lang::En))));
+        assert!(hugs_right("خطوط", None));
+        assert!(!hugs_right("~/Fonts", None));
+    }
 
     #[test]
     fn enter_submits_and_shift_enter_breaks_the_line() {

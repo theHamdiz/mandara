@@ -46,11 +46,16 @@ fn mirrored_icon(name: &'static str, rtl: bool) -> &'static str {
 const RTL_RANGES: [std::ops::RangeInclusive<u32>; 3] = [0x0590..=0x08FF, 0xFB1D..=0xFDFF, 0xFE70..=0xFEFF];
 
 /// Whether `text` reads right to left: its first letter is from a
-/// right-to-left script (UAX #9 P2, simplified to letters). Text without
-/// letters (numbers, paths of symbols) follows the UI language.
+/// right-to-left script (UAX #9 P2, simplified to letters), or a direction
+/// mark before it says so: a translated sentence can open with a Latin name.
+/// Text without letters (numbers, paths of symbols) follows the UI language.
 pub fn text_is_rtl(text: &str) -> bool {
-    text.chars().find(|c| c.is_alphabetic()).map_or_else(rtl, is_rtl_char)
+    text.chars().find(|c| c.is_alphabetic() || matches!(*c, LRM | RLM)).map_or_else(rtl, |c| c == RLM || is_rtl_char(c))
 }
+
+/// Left-to-right and right-to-left marks (zero width).
+const LRM: char = '\u{200E}';
+const RLM: char = '\u{200F}';
 
 /// Whether `c` is from a right-to-left script.
 pub fn is_rtl_char(c: char) -> bool {
@@ -143,6 +148,14 @@ impl<T: Styled + Sized> Bidi for T {}
 mod tests {
     use super::*;
 
+    /// The physical sides don't mirror in [`Bidi::row`]: a switch that is on
+    /// kept its knob on the right in Arabic.
+    #[test]
+    fn justifying_follows_a_mirrored_row() {
+        assert_eq!(gpui::div().justify_end().style().justify_content, Some(gpui::JustifyContent::FlexEnd));
+        assert_eq!(gpui::div().justify_start().style().justify_content, Some(gpui::JustifyContent::FlexStart));
+    }
+
     #[test]
     fn icons_and_isolates_follow_the_direction() {
         assert_eq!(mirrored_icon("chevron-right", true), "chevron-left");
@@ -158,5 +171,7 @@ mod tests {
         assert!(text_is_rtl("مرحبا world"));
         assert!(!text_is_rtl("~/Downloads/وثائق"));
         assert!(text_is_rtl("«الاسم» (اختياري)"));
+        assert!(text_is_rtl("\u{200F}Fira Code: وضع عدم الاتصال"));
+        assert!(!text_is_rtl("\u{200E}خط.ttf"));
     }
 }
