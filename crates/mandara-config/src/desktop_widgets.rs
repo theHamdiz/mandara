@@ -2224,12 +2224,11 @@ impl DesktopWidgetsConfig {
         widget.place.depth = Depth::Front;
         let centred =
             widget.place.anchor == Anchor::Center && widget.place.x == 0.0 && widget.place.y == 0.0;
-        let card = matches!(widget.kind, WidgetKind::Card(_));
-        if centred && !card {
+        if centred {
             let taken: Vec<Anchor> = self
                 .items
                 .iter()
-                .filter(|w| w.enabled && !matches!(w.kind, WidgetKind::Card(_)))
+                .filter(|w| w.enabled)
                 .map(|w| w.place.anchor)
                 .collect();
             if taken.contains(&Anchor::Center)
@@ -2938,6 +2937,28 @@ mod tests {
             "the centre is taken: the first free corner"
         );
         assert_eq!((second.place.x, second.place.y), FREE_ANCHORS[0].inset());
+    }
+
+    /// Cards ask for the centre too: one added after another used to cover
+    /// it completely.
+    #[test]
+    fn new_cards_never_land_on_top_of_each_other() {
+        use crate::desktop_cards::{GAMES, new_card};
+        let mut ws = DesktopWidgetsConfig::default();
+        let places: Vec<Placement> = GAMES
+            .into_iter()
+            .map(|g| ws.add_new(new_card(g, Anchor::Center)).unwrap())
+            .map(|id| ws.get(&id).unwrap().place.clone())
+            .collect();
+        assert_eq!(places[0].anchor, Anchor::Center);
+        assert_eq!((places[1].x, places[1].y), FREE_ANCHORS[0].inset());
+        for (i, p) in places.iter().enumerate() {
+            assert!(places[..i].iter().all(|q| q.anchor != p.anchor), "{places:?}");
+        }
+        // One switched off leaves its place free.
+        ws.items[0].enabled = false;
+        let back = ws.add_new(new_card(GAMES[0], Anchor::Center)).unwrap();
+        assert_eq!(ws.get(&back).unwrap().place.anchor, Anchor::Center);
     }
 
     #[test]
