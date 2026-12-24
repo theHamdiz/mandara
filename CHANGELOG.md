@@ -41,6 +41,11 @@ About → What's new shows it too.
   long narration used to open at its first quoted words and end at its last
   ones, so the story before and after them was missing. Now only the names of
   the narrators are set aside, in the Hadith and Jannah plugins alike.
+- **Shared images are as clear as the panel.** The light behind the ornament
+  no longer shows as a brown stain, most of all in light mode.
+- **Notifications read from the right in Arabic.** The icon, the text, the
+  buttons and the countdown start at the right edge, in pop-ups, the
+  notification center and the sidebar.
 - **Arabic looks right in the faith plugins.** *Next* stands at the left edge,
   icons and links in the sidebar cards are on the correct side, and one card no
   longer mixes ١٢٣ with 123. Lists of surahs, books and hadith start at the

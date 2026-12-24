@@ -30,7 +30,9 @@ use super::panel_fx::{
     redraw_in,
 };
 use crate::hub::Domains;
+use super::plugin_lang::digits;
 use super::{domain_view, domain_view_observing, json};
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::hub::hub;
 use crate::icons::icon;
@@ -102,6 +104,8 @@ const TITLE_GAP_PX: f32 = 8.0;
 const DISMISS_CLEARANCE_PX: f32 = 22.0;
 const UNREAD_DOT_PX: f32 = 7.0;
 const BODY_LINE_PX: f32 = 17.0;
+/// The same with Arabic vowel marks, which stand above and below the letters.
+const BODY_MARKED_LINE_PX: f32 = 21.0;
 const BODY_LINES_COMPACT: usize = 2;
 const BODY_LINES_FULL: usize = 5;
 /// Toast body lines in compact mode.
@@ -193,8 +197,8 @@ pub fn ago(ts: i64) -> String {
     let secs = Local::now().timestamp() - ts;
     match secs {
         ..SECS_PER_MIN => t("now").to_string(),
-        SECS_PER_MIN..SECS_PER_HOUR => tf("{n}m", &[("n", &(secs / SECS_PER_MIN))]),
-        SECS_PER_HOUR..SECS_PER_DAY => tf("{n}h", &[("n", &(secs / SECS_PER_HOUR))]),
+        SECS_PER_MIN..SECS_PER_HOUR => digits(tf("{n}m", &[("n", &(secs / SECS_PER_MIN))])),
+        SECS_PER_HOUR..SECS_PER_DAY => digits(tf("{n}h", &[("n", &(secs / SECS_PER_HOUR))])),
         _ => Local.timestamp_opt(ts, 0).single().map(|d| d.format("%d %b").to_string()).unwrap_or_default(),
     }
 }
@@ -390,13 +394,18 @@ pub fn notification_icon(n: &Notification, size_px: f32, palette: &MandaraPalett
                 .flex_none()
                 .rounded(px(crate::style::radius(size_px * ICON_RADIUS_FRAC)))
                 .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, accent.with_alpha(ICON_FILL.0), panel_fx::partner(accent).with_alpha(ICON_FILL.1)))
-                .flex()
+                .row()
                 .items_center()
                 .justify_center()
                 .child(icon(crate::icons::ICON_NAMES.iter().find(|n| **n == path).copied().unwrap_or("bell"), size_px * ICON_GLYPH_FRAC, accent))
                 .into_any_element()
         }
     }
+}
+
+/// The line height `body` needs.
+fn body_line_px(body: &str) -> f32 {
+    if body.chars().any(|c| matches!(c, '\u{064B}'..='\u{0652}' | '\u{0670}')) { BODY_MARKED_LINE_PX } else { BODY_LINE_PX }
 }
 
 /// How a card draws: the panel and sidebar list, or a popup toast.
@@ -489,7 +498,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
     let z = |v: f32| px(v * s);
     let critical = n.urgency == Urgency::Critical;
     let accent = readable(palette.primary, palette);
-    let mut actions = div().flex().flex_wrap().gap(z(ACTION_GAP_PX));
+    let mut actions = div().row().flex_wrap().gap(z(ACTION_GAP_PX));
     let reply = n.can_reply();
     for (i, (key, label)) in n.actions.iter().filter(|(k, _)| k != "default" && k != mandara_services::notifications::INLINE_REPLY).take(MAX_ACTIONS).enumerate() {
         let key = key.clone();
@@ -502,7 +511,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
             el.rounded_full().bg(accent.with_alpha(ACTION_FILL_ALPHA).hsla()).hover(move |s| s.bg(accent.with_alpha(ACTION_HOVER_ALPHA).hsla()))
         });
         actions = actions.child(
-            el.flex()
+            el.row()
                 .items_center()
                 .cursor_pointer()
                 .text_color(accent.hsla())
@@ -526,7 +535,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
             el.rounded_full().border_1().border_color(accent.with_alpha(ACTION_HOVER_ALPHA).hsla()).hover(move |s| s.bg(accent.with_alpha(ACTION_FILL_ALPHA).hsla()))
         });
         actions = actions.child(
-            el.flex()
+            el.row()
                 .items_center()
                 .gap(z(TITLE_GAP_PX / 2.0))
                 .cursor_pointer()
@@ -552,8 +561,9 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
     let show_body = !n.body.is_empty() && !style.hide_body;
     base.id(("notification", id))
         .relative()
+        .text_start()
         .p(z(CARD_PAD_PX))
-        .flex()
+        .row()
         .gap(z(CARD_GAP_PX))
         .when(can_open, |el| el.cursor_pointer())
         .on_click(move |_, _, cx| {
@@ -568,23 +578,23 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                 .flex_col()
                 .gap(z(TEXT_GAP_PX))
                 .when(style.show_app_name && !n.app_name.is_empty(), |el| {
-                    el.child(div().pr(z(DISMISS_CLEARANCE_PX)).truncate().text_size(z(APP_NAME_TEXT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(n.app_name.clone()))
+                    el.child(div().pad_end(z(DISMISS_CLEARANCE_PX)).truncate().text_size(z(APP_NAME_TEXT_PX)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(n.app_name.clone()))
                 })
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(z(TITLE_GAP_PX))
-                        .pr(z(DISMISS_CLEARANCE_PX))
+                        .pad_end(z(DISMISS_CLEARANCE_PX))
                         .when(!n.read, |el| el.child(div().size(z(UNREAD_DOT_PX)).flex_none().rounded_full().bg(accent.hsla())))
                         .child(div().flex_1().min_w(px(0.0)).truncate().font_weight(FontWeight::SEMIBOLD).text_size(z(text::BODY)).text_color(palette.on_surface.hsla()).child(n.summary.clone()))
                         .when(n.repeats > 0, |el| {
-                            el.child(div().flex_none().px(z(COUNT_PAD_X_PX)).rounded_full().bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla()).text_size(z(COUNT_TEXT_PX)).font_features(tabular_nums()).child(format!("×{}", n.repeats + 1)))
+                            el.child(div().flex_none().px(z(COUNT_PAD_X_PX)).rounded_full().bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla()).text_size(z(COUNT_TEXT_PX)).font_features(tabular_nums()).child(digits(format!("×{}", n.repeats + 1))))
                         })
                         .child(div().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
                 )
                 .when(show_body, |el| {
-                    el.child(div().text_size(z(text::BODY_S)).line_height(z(BODY_LINE_PX)).text_color(palette.on_surface_variant.hsla()).line_clamp(style.body_lines).child(body_text(n, accent, style.markup)))
+                    el.child(div().text_size(z(text::BODY_S)).line_height(z(body_line_px(&n.body))).text_color(palette.on_surface_variant.hsla()).line_clamp(style.body_lines).child(body_text(n, accent, style.markup)))
                 })
                 .when_some(n.progress, |el, pct| {
                     let v = f32::from(pct) / PERCENT;
@@ -600,13 +610,14 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                             .h(z(PROGRESS_H_PX))
                             .rounded_full()
                             .bg(palette.on_surface.with_alpha(COUNT_FILL_ALPHA).hsla())
+                            .row()
                             .child(div().h_full().w(gpui::relative(v)).rounded_full().bg(oklab_gradient(ANGLE_RIGHT_DEG, accent, panel_fx::partner(accent)))),
                     )
                 })
                 .when(has_actions, |el| el.child(div().pt(z(ACTIONS_TOP_PX)).child(actions))),
         )
         .child(
-            div().absolute().top(z(DISMISS_INSET_PX)).right(z(DISMISS_INSET_PX)).child(icon_button(("dismiss", id), "close", DISMISS_PX * s, palette.on_surface_variant, None, move |_, cx| {
+            div().absolute().top(z(DISMISS_INSET_PX)).inset_end(z(DISMISS_INSET_PX)).child(icon_button(("dismiss", id), "close", DISMISS_PX * s, palette.on_surface_variant, None, move |_, cx| {
                 cx.stop_propagation();
                 send(cx, NotificationCommand::Dismiss(id))
             })),
@@ -621,7 +632,7 @@ fn card_height(n: &Notification) -> f32 {
     let body = if n.body.is_empty() {
         0.0
     } else {
-        EST_BODY_GAP_H + BODY_LINE_PX * (n.body.chars().count() as f32 / EST_CHARS_PER_LINE).ceil().clamp(BODY_LINES.0, BODY_LINES.1)
+        EST_BODY_GAP_H + body_line_px(&n.body) * (n.body.chars().count() as f32 / EST_CHARS_PER_LINE).ceil().clamp(BODY_LINES.0, BODY_LINES.1)
     };
     let actions = if n.actions.iter().any(|(k, _)| k != "default") { EST_ACTIONS_H } else { 0.0 };
     (EST_PAD_H + EST_TITLE_H + body + actions).max(EST_MIN_CARD_H)
@@ -633,7 +644,7 @@ fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraP
     let app_icon = list.first().and_then(|n| resolve_icon("", &n.app_name));
     div()
         .h(px(GROUP_HEAD_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(GROUP_HEAD_GAP_PX))
         .px(px(GROUP_HEAD_PAD_X_PX))
@@ -654,7 +665,7 @@ fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraP
                 .text_size(px(COUNT_TEXT_PX))
                 .font_features(tabular_nums())
                 .text_color(palette.on_surface_variant.hsla())
-                .child(list.len().to_string()),
+                .child(digits(list.len().to_string())),
         )
         .child(div().flex_1())
         .child(
@@ -663,7 +674,7 @@ fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraP
                 .px(px(CLEAR_PAD_X_PX))
                 .h(px(LINK_H_PX))
                 .rounded_full()
-                .flex()
+                .row()
                 .items_center()
                 .text_size(px(text::LABEL))
                 .font_weight(FontWeight::MEDIUM)
@@ -694,12 +705,12 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
     } else if state.items.is_empty() {
         t("You're all caught up").into()
     } else if unread > 0 {
-        tf("{n} unread", &[("n", &unread)]).into()
+        digits(tf("{n} unread", &[("n", &unread)])).into()
     } else {
-        tf("{n} notifications", &[("n", &state.items.len())]).into()
+        digits(tf("{n} notifications", &[("n", &state.items.len())])).into()
     };
     let controls = div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(CONTROLS_GAP_PX))
         .child(pill_button("notif-dnd", Some("moon"), t("Do not disturb"), if dnd { accent } else { palette.on_surface_variant }, palette, move |_, cx| {
@@ -720,7 +731,7 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
                 .py(px(BANNER_PAD_Y_PX))
                 .rounded(px(radius))
                 .bg(palette.warning_amber.with_alpha(BANNER_FILL_ALPHA).hsla())
-                .flex()
+                .row()
                 .gap(px(BANNER_GAP_PX))
                 .child(icon("bell", BANNER_ICON_PX, readable(palette.warning_amber, palette)))
                 .child(
@@ -777,7 +788,7 @@ fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     div()
         .h(px(MORE_H))
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .child(
@@ -786,7 +797,7 @@ fn show_more(shown: Rc<Cell<usize>>, palette: &MandaraPalette) -> AnyElement {
                 .px(px(CLEAR_PAD_X_PX))
                 .h(px(LINK_H_PX))
                 .rounded_full()
-                .flex()
+                .row()
                 .items_center()
                 .cursor_pointer()
                 .text_size(px(text::LABEL))
@@ -880,7 +891,7 @@ fn reply_composer(state: &NotificationsState, palette: &MandaraPalette, window: 
             .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(tf("Reply to {app}: {summary}", &[("app", &n.app_name), ("summary", &n.summary)])))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(ACTION_GAP_PX))
                     .on_key_down(|ev: &gpui::KeyDownEvent, _, cx| {
@@ -1181,6 +1192,13 @@ mod tests {
         assert_eq!(next_label_change(3601 + 1800), Some(1799));
         assert_eq!(next_label_change(90_000), None);
         assert_eq!(next_label_change(-5), Some(60), "clock skew reads as now");
+    }
+
+    #[test]
+    fn vowel_marks_get_their_room() {
+        assert_eq!(body_line_px("New message"), BODY_LINE_PX);
+        assert_eq!(body_line_px("رسالة جديدة"), BODY_LINE_PX);
+        assert_eq!(body_line_px("بِسْمِ اللَّهِ"), BODY_MARKED_LINE_PX);
     }
 
     #[test]
