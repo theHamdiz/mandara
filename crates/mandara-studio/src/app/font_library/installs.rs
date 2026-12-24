@@ -174,7 +174,10 @@ fn note(outcome: &Outcome, cx: &App) -> Option<Note> {
             Some(Note { ok: true, text: tf("Kept {file}: it isn't the file Mandara installed.", &[("file", &kept.display())]).into() })
         }
         Outcome::Imported(report) => {
-            let mut text = tf("Installed from your files: {count} families", &[("count", &report.installed.len())]);
+            let mut text = match report.installed.len() {
+                1 => t("Installed from your files: 1 family").to_string(),
+                count => tf("Installed from your files: {count} families", &[("count", &count)]),
+            };
             if let Some((file, why)) = report.skipped.first() {
                 text.push_str(". ");
                 text.push_str(&tf("Left out {file}: {reason}", &[("file", file), ("reason", why)]));

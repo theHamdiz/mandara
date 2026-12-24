@@ -74,6 +74,16 @@ pub(super) struct Tabs {
     kept: Kept,
 }
 
+impl Tabs {
+    /// Lets go of the library (its lists, rows and pictures), keeping what
+    /// was typed and picked. Installs go on.
+    pub(super) fn hide_library(&mut self, cx: &gpui::App) {
+        if let Some(library) = self.library.take() {
+            self.kept = library.read(cx).kept();
+        }
+    }
+}
+
 /// The specimen tiles: four across, two by two, or a column.
 const SPECIMEN_GRID: CardGrid = CardGrid { min_w: 220.0, max_w: 1000.0, gap: BENTO_GAP_PX };
 /// A tile's large glyph pair and its glyph line.
@@ -254,20 +264,13 @@ fn admin_followup_plan(need: FontconfigNeed, submitted_families: &Families, live
 impl StudioView {
     pub(crate) fn show_typography_tab(&mut self, tab: TypographyTab, cx: &mut Context<Self>) {
         if self.fonts.tab != tab {
-            self.hide_font_library(cx);
+            self.fonts.hide_library(cx);
             self.fonts.tab = tab;
             self.content_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         }
         cx.notify();
     }
 
-    /// Lets go of the library (its lists, rows and pictures), keeping what
-    /// was typed and picked. Installs go on.
-    pub(super) fn hide_font_library(&mut self, cx: &mut Context<Self>) {
-        if let Some(library) = self.fonts.library.take() {
-            self.fonts.kept = library.read(cx).kept();
-        }
-    }
 
     /// Another page is shown: nothing of the library stays. Coming to this
     /// one, fonts installed from the terminal meanwhile become usable.
@@ -292,7 +295,7 @@ impl StudioView {
     /// The tabs over the library, which exists from here on.
     fn font_library(&mut self, cfg: &ShellConfig, tabs: AnyElement, window: &gpui::Window, cx: &mut Context<Self>) -> AnyElement {
         if !window.is_visible() {
-            self.hide_font_library(cx);
+            self.fonts.hide_library(cx);
             return tabs;
         }
         let width = self.page.column_w;
@@ -638,6 +641,24 @@ const TYPOGRAPHY_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Another tab or a hidden window lets go of the library, its pictures
+    /// and its preview thread; only names stay.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hiding_the_library_releases_all_of_it() {
+        use font_library::tests;
+        tests::in_app(async |dir, cx| {
+            let library = tests::loaded(tests::one_family(dir.path(), "127.0.0.1:9", 4), &cx).await;
+            let weak = library.downgrade();
+            let picture = cx.update(|cx| library.update(cx, |library, cx| library.show_first(cx)));
+            tests::until(&cx, "the preview thread", |_| tests::preview_threads() == 1).await;
+            let mut tabs = Tabs { tab: TypographyTab::Library, library: Some(library), kept: Kept::default() };
+            cx.update(|cx| tabs.hide_library(cx));
+            assert!(tabs.library.is_none());
+            tests::until(&cx, "the library to go", |_| weak.upgrade().is_none() && picture.upgrade().is_none() && tests::preview_threads() == 0).await;
+        });
+    }
 
     /// `fonts sync` keeps working with Typography off and, when Fontconfig
     /// is owned by root, sends you to Studio → Typography to authorize it:

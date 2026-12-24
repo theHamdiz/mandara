@@ -2,6 +2,7 @@
 //! and the bar under it.
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -23,7 +24,7 @@ use mandara_ui::widgets::system::format_bytes;
 use super::super::popover::{self, Anchor, Appear};
 use super::super::store_page::{ButtonSize, Tone, pill};
 use super::super::{compositor_page, contributors, grouped, keyboard};
-use super::{FontLibrary, Menu, OpenMenu, Page, Pane, Preview, installs};
+use super::{FontLibrary, Menu, OpenMenu, Page, Pane, Preview, Removal, installs};
 use crate::tokens::*;
 
 /// A row of the list, and the letters and height of its picture.
@@ -33,6 +34,11 @@ const PREVIEW_PX: f32 = 23.0;
 const PREVIEW_MAX_W_PX: f32 = DIM_420_PX;
 /// From this width the pane sits beside the list.
 const SPLIT_FROM_PX: f32 = 780.0;
+/// From this width the toolbar's pictures have their names beside them.
+const NAMES_FROM_PX: f32 = 960.0;
+/// The fade over text that goes on below the pane's edge.
+const PANE_FADE_PX: f32 = SPACE_24_PX;
+const FADE_DOWN_DEG: f32 = 180.0;
 /// About what fits one line of the details pane.
 const FACT_LINE_CHARS: usize = 40;
 /// The row the pointer rests on.
@@ -88,9 +94,11 @@ fn weight_label(weight: u16) -> &'static str {
 /// Between the parts of a list: neutral in either reading direction.
 const SEPARATOR: &str = " · ";
 
-/// The names of the scripts most fonts are for, which the lists give in
-/// English. Rarer ones stay in English.
-const SCRIPT_NAMES: [&str; 30] = [
+/// The scripts offered in the menu: the ones in everyday use, by the English
+/// names the lists give them. The lists know some 130 more, mostly ancient
+/// ones with a single font, which is named after its script and so found by
+/// searching for it.
+const SCRIPT_NAMES: [&str; 39] = [
     tk("Arabic"),
     tk("Latin"),
     tk("Cyrillic"),
@@ -114,6 +122,15 @@ const SCRIPT_NAMES: [&str; 30] = [
     tk("Georgian"),
     tk("Armenian"),
     tk("Ethiopic"),
+    tk("Syriac"),
+    tk("Thaana"),
+    tk("Mongolian"),
+    tk("Javanese"),
+    tk("Balinese"),
+    tk("Sundanese"),
+    tk("Tifinagh"),
+    tk("N’Ko"),
+    tk("Cherokee"),
     tk("Simplified Han"),
     tk("Traditional Han"),
     tk("Japanese"),
@@ -123,8 +140,8 @@ const SCRIPT_NAMES: [&str; 30] = [
     tk("Emoji"),
 ];
 
-fn script_name(name: &str) -> String {
-    if SCRIPT_NAMES.contains(&name) { tr(name) } else { name.to_owned() }
+pub(super) fn known_script(name: &str) -> bool {
+    SCRIPT_NAMES.contains(&name)
 }
 
 /// The styles of a family in a line: "Regular · Bold · Italic".
@@ -155,6 +172,15 @@ fn count_families(count: usize) -> String {
     if count == 1 { t("1 family").into() } else { tf("{count} families", &[("count", &count)]) }
 }
 
+/// The fonts that failed and why, a line each; the rest is counted.
+fn failures(failed: &[(Arc<Key>, Arc<str>)]) -> String {
+    let mut lines: Vec<String> = failed.iter().take(FAILURES_SHOWN).map(|(key, reason)| tf("{name}: {reason}", &[("name", &key.family), ("reason", reason)])).collect();
+    if let more @ 1.. = failed.len().saturating_sub(FAILURES_SHOWN) {
+        lines.push(tf("…and {count} more", &[("count", &more)]));
+    }
+    lines.join("\n")
+}
+
 /// "Weight 100–900 · Width 75–125".
 fn axes(files: &[FontFile]) -> String {
     let mut out: Vec<String> = Vec::new();
@@ -179,6 +205,7 @@ fn axes(files: &[FontFile]) -> String {
 fn updated(meta: &SourceMeta) -> String {
     match source::age(meta.fetched_at).as_secs() / DAY {
         0 => t("Updated today").into(),
+        1 => t("Updated yesterday").into(),
         days => tf("Updated {count} days ago", &[("count", &days)]),
     }
 }
@@ -221,8 +248,8 @@ impl Render for List {
             .border_1()
             .border_color(gpui::transparent_black())
             .focus_visible(move |s| s.border_color(ring.hsla()))
-            .on_key_down(move |event, _, cx| {
-                let _ = keys.update(cx, |page, cx| page.list_key(event, cx));
+            .on_key_down(move |event, window, cx| {
+                let _ = keys.update(cx, |page, cx| page.list_key(event, page.focus.is_focused(window), cx));
             })
             .child(
                 uniform_list("font-library-rows", count, move |range, window, cx| rows.update(cx, |page, cx| page.draw_rows(range, &palette, window, cx)).unwrap_or_default())
@@ -264,6 +291,7 @@ fn status_row(text: impl Into<SharedString>, detail: Option<SharedString>, tone:
         .flex_wrap()
         .items_center()
         .gap(px(SPACE_8_PX))
+        .font_features(mandara_ui::fonts::tabular_nums())
         .child(
             div()
                 .flex_1()
@@ -301,6 +329,35 @@ fn icon_button(id: impl Into<gpui::ElementId>, glyph: &'static str, label: impl 
     keyboard::key_target(el, p)
 }
 
+/// A control of the toolbar, or of the line under it.
+fn tool(id: impl Into<gpui::ElementId>, on: bool, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+    let hover = p.on_surface.with_alpha(ALPHA_8);
+    let el = div()
+        .id(id)
+        .flex_none()
+        .h(px(CONTROL_PX))
+        .px(px(SPACE_12_PX))
+        .rounded(px(RADIUS_10_PX))
+        .border_1()
+        .border_color(if on { p.primary.with_alpha(ALPHA_55) } else { p.on_surface.with_alpha(ALPHA_10) }.hsla())
+        .when(on, |el| el.bg(p.primary.with_alpha(ALPHA_14).hsla()))
+        .hover(move |s| s.bg(hover.hsla()))
+        .row()
+        .items_center()
+        .gap(px(SPACE_6_PX))
+        .cursor_pointer()
+        .text_size(px(TEXT_12_5_PX))
+        .text_color(if on { p.primary } else { p.on_surface }.hsla())
+        .role(Role::Button);
+    keyboard::key_target(el, p)
+}
+
+/// A button that removes fonts, once it is clicked a second time.
+fn remove_button(id: &'static str, label: SharedString, sure: bool, size: ButtonSize, p: &MandaraPalette) -> gpui::Stateful<gpui::Div> {
+    let label = if sure { t("Click again to remove").into() } else { label };
+    pill(id, Some("trash"), label.clone(), Tone::Glass, size, p).role(Role::Button).aria_label(label).when(sure, |el| el.bg(p.urgent_coral.with_alpha(ALPHA_14).hsla()))
+}
+
 /// A size inside a sentence: "3.8 MB" stays in that order in Arabic too.
 fn size_text(bytes: u64) -> String {
     mandara_ui::bidi::ltr_isolate(&format_bytes(bytes))
@@ -309,9 +366,12 @@ fn size_text(bytes: u64) -> String {
 /// One fact of the details pane.
 fn fact(name: &'static str, value: impl Into<SharedString>, p: &MandaraPalette) -> AnyElement {
     let value: SharedString = value.into();
-    // Latin that wraps (a copyright line, many designers) starts each line
-    // on its own side, in an Arabic page too.
-    let latin = !mandara_ui::bidi::has_rtl(&value) && value.chars().nth(FACT_LINE_CHARS).is_some();
+    let paragraph = |line: &str| {
+        // Latin that wraps (a copyright line, many designers) starts each
+        // line on its own side, in an Arabic page too.
+        let latin = !mandara_ui::bidi::has_rtl(line) && line.chars().nth(FACT_LINE_CHARS).is_some();
+        div().w_full().text_size(px(TEXT_13_PX)).line_height(px(LEADING_19_PX)).when(latin, |el| el.text_left()).child(mandara_ui::bidi::paragraph(line.to_owned()))
+    };
     div()
         .w_full()
         .px(px(GROUP_ROW_PAD_X_PX))
@@ -321,7 +381,7 @@ fn fact(name: &'static str, value: impl Into<SharedString>, p: &MandaraPalette) 
         .cross_start()
         .gap(px(SPACE_3_PX))
         .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(name))
-        .child(div().w_full().text_size(px(TEXT_13_PX)).line_height(px(LEADING_19_PX)).when(latin, |el| el.text_left()).child(mandara_ui::bidi::paragraph(value)))
+        .children(value.lines().map(paragraph))
         .into_any_element()
 }
 
@@ -334,26 +394,14 @@ impl FontLibrary {
 
     fn toolbar(&self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let asked = &self.asked;
-        let script = asked.script.and_then(|code| self.scripts.iter().find(|(c, _)| *c == code)).map_or_else(|| t("All scripts").into(), |(_, name)| script_name(name).into());
-        let toggle = |id: &'static str, label: &'static str, on: bool| {
-            let hover = p.on_surface.with_alpha(ALPHA_8);
-            let el = div()
-                .id(id)
-                .flex_none()
-                .h(px(CONTROL_PX))
-                .px(px(SPACE_12_PX))
-                .rounded(px(RADIUS_10_PX))
-                .border_1()
-                .border_color(if on { p.primary.with_alpha(ALPHA_55) } else { p.on_surface.with_alpha(ALPHA_10) }.hsla())
-                .when(on, |el| el.bg(p.primary.with_alpha(ALPHA_14).hsla()))
-                .hover(move |s| s.bg(hover.hsla()))
-                .row()
-                .items_center()
-                .cursor_pointer()
-                .text_size(px(TEXT_12_5_PX))
-                .text_color(if on { p.primary } else { p.on_surface }.hsla())
-                .child(label);
-            keyboard::key_target(el, p).role(Role::Button).aria_toggled(if on { Toggled::True } else { Toggled::False }).aria_label(label)
+        let script = asked.script.and_then(|code| self.scripts.iter().find(|(c, _)| *c == code)).map_or_else(|| t("All scripts").into(), |(_, name)| tr(name).into());
+        let toggle = |id: &'static str, label: &'static str, on: bool| tool(id, on, p).child(label).aria_toggled(if on { Toggled::True } else { Toggled::False }).aria_label(label);
+        // Its name beside the picture where there is room, else in the tooltip.
+        let named = |id: &'static str, glyph: &'static str, name: &'static str, tip: &'static str, on: bool| {
+            if self.width < NAMES_FROM_PX {
+                return icon_button(id, glyph, tip, on, p);
+            }
+            tool(id, on, p).child(icon(glyph, ICON_14_PX, if on { p.primary } else { p.on_surface_variant })).child(name).aria_label(tip).tooltip(compositor_page::tip(tip, p))
         };
         div()
             .w_full()
@@ -369,8 +417,8 @@ impl FontLibrary {
             .child(self.menu_button(Menu::Sort, sort_label(asked.sort).into(), false, p, cx))
             .child(toggle("font-variable", t("Variable"), asked.variable).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask(|a| a.variable = !a.variable, cx))))
             .child(toggle("font-installed", t("Installed"), asked.installed).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.ask(|a| a.installed = !a.installed, cx))))
-            .child(icon_button("font-files", "folder", t("Install fonts from files"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_files(cx))))
-            .child(icon_button("font-sources", "globe", t("Sources"), self.pane == Pane::Sources, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            .child(named("font-files", "folder", t("From files"), t("Install fonts from files"), false).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.pick_files(cx))))
+            .child(named("font-sources", "globe", t("Sources"), t("Sources"), self.pane == Pane::Sources).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 let pane = if this.pane == Pane::Sources { Pane::None } else { Pane::Sources };
                 this.show_pane(pane, cx);
             })))
@@ -425,7 +473,7 @@ impl FontLibrary {
         let before = at.checked_sub(1);
         match menu {
             Menu::Category => before.and_then(|i| Category::ALL.get(i)).map_or((t("All kinds").into(), self.asked.category.is_none()), |c| (category_label(*c).into(), self.asked.category == Some(*c))),
-            Menu::Script => before.and_then(|i| self.scripts.get(i)).map_or((t("All scripts").into(), self.asked.script.is_none()), |(code, name)| (script_name(name).into(), self.asked.script == Some(*code))),
+            Menu::Script => before.and_then(|i| self.scripts.get(i)).map_or((t("All scripts").into(), self.asked.script.is_none()), |(code, name)| (tr(name).into(), self.asked.script == Some(*code))),
             Menu::Sort => Sort::ALL.get(at).map_or(Default::default(), |s| (sort_label(*s).into(), self.asked.sort == *s)),
         }
     }
@@ -567,7 +615,9 @@ impl FontLibrary {
 
     // ---- the list -----------------------------------------------------
 
-    fn list_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    /// A key pressed in the list, or on a button of one of its rows (then
+    /// the list isn't `focused`, and Enter and Space are the button's).
+    pub(super) fn list_key(&mut self, event: &KeyDownEvent, focused: bool, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         if key.modifiers.alt || key.modifiers.platform || (key.modifiers.control && key.key != "a") {
             return;
@@ -577,6 +627,9 @@ impl FontLibrary {
             0 => PAGE_ROWS,
             rows => rows,
         };
+        if !listens(&key.key, focused) {
+            return;
+        }
         let next = match key.key.as_str() {
             "a" if key.modifiers.control => {
                 self.select_shown(true, cx);
@@ -686,9 +739,9 @@ impl FontLibrary {
                 .items_center()
                 .pad_end(px(SPACE_16_PX))
                 .gap(px(SPACE_12_PX))
-                .border_b_1()
-                .border_color(grouped::hairline(p))
                 .cursor_pointer()
+                // Between two rows only, and clear of the round corners.
+                .when(at + 1 < self.shown.len(), |el| el.child(div().absolute().bottom_0().left(px(GROUP_ROW_PAD_X_PX)).right(px(GROUP_ROW_PAD_X_PX)).h(px(BORDER_1_PX)).bg(grouped::hairline(p))))
                 // Inset, so it keeps clear of the list's round corners.
                 .child(
                     div()
@@ -724,7 +777,7 @@ impl FontLibrary {
     /// What the end of a row says or offers.
     fn row_state(&self, at: usize, family: FamilyRef, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.row(family) else { return div().into_any_element() };
-        let words = |text: SharedString, color: mandara_theme::Color| div().flex_none().text_size(px(TEXT_12_PX)).text_color(color.hsla()).child(text);
+        let words = |text: SharedString, color: mandara_theme::Color| div().flex_none().text_size(px(TEXT_12_PX)).font_features(mandara_ui::fonts::tabular_nums()).text_color(color.hsla()).child(text);
         let end = div().flex_none().row().items_center().gap(px(SPACE_4_PX));
         match installs::state(&row.key, cx) {
             Some(JobState::Failed(why)) => end
@@ -781,10 +834,7 @@ impl FontLibrary {
         }
         let summary = installs::summary(cx);
         if summary.failed > 0 {
-            let mut why = Vec::new();
-            for (key, reason) in installs::failed(cx).iter().take(FAILURES_SHOWN) {
-                why.push(tf("{name}: {reason}", &[("name", &key.family), ("reason", reason)]));
-            }
+
             let retry = pill("fonts-retry", Some("refresh"), t("Retry"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 installs::retry(&this.env, None, cx);
                 this.selection_changed(cx);
@@ -793,13 +843,17 @@ impl FontLibrary {
                 installs::dismiss(cx);
                 this.selection_changed(cx);
             }));
-            rows.push(status_row(tf("Didn't work: {count}", &[("count", &summary.failed)]), Some(why.join("\n").into()), Some(p.urgent_coral), vec![retry.into_any_element(), dismiss.into_any_element()], p));
+            rows.push(status_row(tf("Failed: {count}", &[("count", &summary.failed)]), Some(failures(&installs::failed(cx)).into()), Some(p.urgent_coral), vec![retry.into_any_element(), dismiss.into_any_element()], p));
         }
         if summary.active() {
             let done = if summary.bytes > 0 { summary.bytes_done as f32 / summary.bytes as f32 } else { summary.finished as f32 / summary.jobs.max(1) as f32 };
             let counts: [(&str, &dyn std::fmt::Display); 2] = [("done", &summary.finished), ("count", &summary.jobs)];
             // Only downloads have a size.
-            let text = if summary.bytes > 0 { tf("Installing: {done} of {count} done", &counts) } else { tf("Working: {done} of {count} done", &counts) };
+            let text = match () {
+                () if summary.removing => format!("{} {}", t("Removing…"), tf("{done} of {total}", &[("done", &summary.finished), ("total", &summary.jobs)])),
+                () if summary.bytes > 0 => tf("Installing: {done} of {count} done", &counts),
+                () => tf("Working: {done} of {count} done", &counts),
+            };
             let size = (summary.bytes > 0).then(|| tf("{done} of {total}", &[("done", &size_text(summary.bytes_done.min(summary.bytes))), ("total", &size_text(summary.bytes))]).into());
             let cancel = pill("fonts-cancel", None, t("Cancel all"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 installs::cancel(None, cx);
@@ -824,9 +878,14 @@ impl FontLibrary {
                 );
             }
             if installed > 0 {
+                let sure = self.confirm.0 == Some(Removal::Picked);
                 actions.push(
-                    pill("fonts-remove", Some("trash"), tf("Remove {count}", &[("count", &installed)]), Tone::Glass, ButtonSize::Small, p)
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start_picked(&Work::Remove, cx)))
+                    remove_button("fonts-remove", tf("Remove {count}", &[("count", &installed)]).into(), sure, ButtonSize::Small, p)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            if this.confirmed(Removal::Picked, cx) {
+                                this.start_picked(&Work::Remove, cx);
+                            }
+                        }))
                         .into_any_element(),
                 );
             }
@@ -856,7 +915,20 @@ impl FontLibrary {
             .items_center()
             .child(div().flex_1().min_w(px(0.0)).truncate().text_start().text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
             .child(icon_button("font-pane-close", "close", t("Close"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_pane(Pane::None, cx))));
-        let content = div().id("font-pane").size_full().overflow_y_scroll().track_scroll(&scroll.0).child(body);
+        let content = div().id("font-pane").size_full().overflow_y_scroll().track_scroll(&scroll.0).child(div().w_full().pb(px(SPACE_12_PX)).child(body));
+        let below = scroll.0.max_offset().y + scroll.0.offset().y;
+        let ground = p.surface_container;
+        let fade = (below > px(BORDER_1_PX)).then(|| {
+            let stops = [ground.with_alpha(0.0), ground].map(|c| c.hsla());
+            div()
+                .absolute()
+                .bottom_0()
+                .left(px(BORDER_1_PX))
+                .right(px(BORDER_1_PX))
+                .h(px(PANE_FADE_PX))
+                .rounded_b(px(grouped::radius()))
+                .bg(gpui::linear_gradient(FADE_DOWN_DEG, gpui::linear_color_stop(stops[0], 0.0), gpui::linear_color_stop(stops[1], 1.0)))
+        });
         Some(
             div()
                 .min_h(px(0.0))
@@ -868,7 +940,7 @@ impl FontLibrary {
                 .flex_col()
                 .child(head)
                 .child(div().h(px(BORDER_1_PX)).w_full().flex_none().bg(grouped::hairline(p)))
-                .child(div().relative().flex_1().min_h(px(0.0)).child(mandara_ui::scrollbar::with_scrollbar(content, &scroll.0, &scroll.1, p).size_full()))
+                .child(div().relative().flex_1().min_h(px(0.0)).child(mandara_ui::scrollbar::with_scrollbar(content, &scroll.0, &scroll.1, p).size_full()).children(fade))
                 .into_any_element(),
         )
     }
@@ -885,14 +957,21 @@ impl FontLibrary {
     fn family_pane(&self, family: FamilyRef, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
         let Some(meta) = self.sources.get(family.catalog()) else { return div().into_any_element() };
         let state = self.key(family).and_then(|key| installs::state(&key, cx));
-        let button = |id: &'static str, glyph, label: SharedString, tone| pill(id, Some(glyph), label, tone, ButtonSize::Large, p).w_full();
+        let button = |id: &'static str, glyph, label: SharedString, tone| pill(id, Some(glyph), label, tone, ButtonSize::Large, p).w_full().font_features(mandara_ui::fonts::tabular_nums());
         let action = match &state {
             Some(JobState::Failed(_)) => button("font-pane-retry", "refresh", t("Retry").into(), Tone::Primary).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.act(family, |env, key, cx| installs::retry(env, Some(key), cx), cx))),
             Some(state) => {
                 let label = format!("{} · {}", installs::progress(state), t("Cancel"));
                 button("font-pane-cancel", "close", label.into(), Tone::Glass).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.act(family, |_, key, cx| installs::cancel(Some(key), cx), cx)))
             }
-            None if self.installed.contains(family) => button("font-pane-remove", "trash", t("Remove").into(), Tone::Glass).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.start_one(family, &Work::Remove, cx))),
+            None if self.installed.contains(family) => {
+                let sure = self.confirm.0 == Some(Removal::Family(family));
+                remove_button("font-pane-remove", t("Remove").into(), sure, ButtonSize::Large, p).w_full().on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if this.confirmed(Removal::Family(family), cx) {
+                        this.start_one(family, &Work::Remove, cx);
+                    }
+                }))
+            }
             None => button("font-pane-install", "download", t("Install").into(), Tone::Primary).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.start_one(family, &Work::Install, cx))),
         };
         let mut rows = vec![div().w_full().p(px(GROUP_ROW_PAD_X_PX)).row().flex_col().gap(px(SPACE_14_PX)).child(self.picture(family, p)).child(action).into_any_element()];
@@ -925,7 +1004,7 @@ impl FontLibrary {
             }
         }
         if let (Some(catalog), Some(f)) = (self.library.catalogs().get(family.catalog()), self.library.family(family)) {
-            let scripts: Vec<String> = f.scripts.iter().filter_map(|i| catalog.script(i)).map(|(_, name, _)| script_name(name)).collect();
+            let scripts: Vec<String> = f.scripts.iter().filter_map(|i| catalog.script(i)).filter(|(_, name, _)| known_script(name)).map(|(_, name, _)| tr(name)).collect();
             if !scripts.is_empty() {
                 rows.push(fact(t("Scripts"), scripts.join(SEPARATOR), p));
             }
@@ -1055,6 +1134,10 @@ impl FontLibrary {
             actions.push(close.into_any_element());
             rows.push(status_row(error.clone(), None, Some(p.urgent_coral), actions, p));
         }
+        if self.stopped && self.state == State::Missing && self.online(cx) {
+            let again = pill("fonts-fetch", Some("download"), t("Fetch"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fetch(false, cx)));
+            rows.push(status_row(t("The font lists haven't been fetched yet"), None, None, vec![again.into_any_element()], p));
+        }
         if fetching {
             let stop = pill("fonts-stop", None, t("Stop"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop_fetching(cx)));
             rows.push(status_row(t("Fetching the font lists…"), None, None, vec![stop.into_any_element()], p));
@@ -1066,24 +1149,29 @@ impl FontLibrary {
     }
 
     fn count_line(&self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let all = pill("fonts-all", None, t("Select all"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.select_shown(true, cx)));
+        let all = tool("fonts-all", false, p).child(t("Select all")).aria_label(t("Select all")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.select_shown(true, cx)));
         div()
-            .w_full()
-            .flex_none()
-            .min_h(px(DIM_28_PX))
-            .px(px(SPACE_4_PX))
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(CONTROL_PX))
             .row()
             .items_center()
             .justify_between()
-            .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(count_families(self.shown.len())))
+            .child(div().text_size(px(TEXT_12_PX)).font_features(mandara_ui::fonts::tabular_nums()).text_color(p.on_surface_variant.hsla()).child(count_families(self.shown.len())))
             .when(!self.shown.is_empty(), |el| el.child(all))
             .into_any_element()
     }
 }
 
+/// Whether the list acts on `key`: a button in a row, `focused` instead of
+/// the list, has Enter and Space to itself.
+fn listens(key: &str, focused: bool) -> bool {
+    focused || !matches!(key, "enter" | "space")
+}
+
 /// Where everything comes from, and who sees that you ask.
 fn places() -> &'static str {
-    t("The lists and the font files come from GitHub and jsDelivr, previews from Google Fonts. These services see your internet address. Nothing is contacted until you turn this on or press Install.")
+    t("The lists and the font files come from GitHub and jsDelivr, previews from Google Fonts. These services see your internet address. Nothing is contacted until you turn this on, or press a button that needs it, such as Install or Add. A source you add is contacted at its own address.")
 }
 
 impl Render for FontLibrary {
@@ -1109,13 +1197,17 @@ impl Render for FontLibrary {
                 .h_full()
                 .row()
                 .flex_col()
-                .gap(px(SPACE_8_PX))
-                .when(!self.library.is_empty(), |el| el.child(self.count_line(&p, cx)))
                 .child(match empty {
                     Some(empty) => empty.into_any_element(),
                     None => self.list.clone().cached(StyleRefinement::default().w_full().flex_1().min_h(px(0.0))).into_any_element(),
                 })
         });
+        // As wide as the list, whose card the pane lines up with.
+        let counted = (list.is_some() && !self.library.is_empty()).then(|| {
+            let beside = pane.is_some().then(|| div().flex_none().w(px(PANE_W_PX)));
+            div().w_full().flex_none().row().gap(px(SPACE_16_PX)).child(self.count_line(&p, cx)).children(beside)
+        });
+        let body = div().w_full().flex_1().min_h(px(0.0)).row().flex_col().gap(px(SPACE_8_PX)).children(counted).child(div().w_full().flex_1().min_h(px(0.0)).row().gap(px(SPACE_16_PX)).children(list).children(pane));
         div()
             .size_full()
             .min_h(px(0.0))
@@ -1124,7 +1216,7 @@ impl Render for FontLibrary {
             .gap(px(SPACE_12_PX))
             .child(self.toolbar(&p, cx))
             .children(self.notices(&p, cx))
-            .child(div().w_full().flex_1().min_h(px(0.0)).row().gap(px(SPACE_16_PX)).children(list).children(pane))
+            .child(body)
             .child(self.status.clone())
             .children(menu)
     }
@@ -1134,6 +1226,30 @@ impl Render for FontLibrary {
 mod tests {
     use super::*;
     use mandara_services::font_library::catalog::Axis;
+
+    /// Enter on a row's own button must not open the family under the
+    /// list's cursor as well.
+    #[test]
+    fn a_button_in_a_row_has_enter_and_space_to_itself() {
+        assert!(!listens("enter", false) && !listens("space", false));
+        assert!(listens("enter", true) && listens("space", true));
+        assert!(listens("down", false) && listens("escape", false));
+    }
+
+    #[test]
+    fn failures_beyond_the_first_are_counted() {
+        let failed = |n: usize| (0..n).map(|i| (Arc::new(Key { source: "s".into(), family: format!("F{i}") }), Arc::from("why"))).collect::<Vec<_>>();
+        assert_eq!(failures(&failed(3)), "F0: why\nF1: why\nF2: why");
+        assert_eq!(failures(&failed(5)), "F0: why\nF1: why\nF2: why\n…and 2 more");
+    }
+
+    #[test]
+    fn the_scripts_offered_have_names_in_arabic() {
+        for name in SCRIPT_NAMES {
+            assert!(mandara_ui::bidi::has_rtl(&mandara_i18n::tr_in(mandara_i18n::Lang::Ar, name)), "{name}");
+        }
+        assert!(known_script("Arabic") && !known_script("Kharoshthi"));
+    }
 
     #[test]
     fn styles_and_axes_are_named_once() {

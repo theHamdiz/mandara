@@ -42,6 +42,8 @@ const MAX_ROWS: usize = 48;
 const PREVIEW_SETTLE: Duration = Duration::from_millis(60);
 /// The folder is looked at once its changes rest this long.
 const FOLDER_SETTLE: Duration = Duration::from_millis(300);
+/// How long "Click again to remove" waits for the second click.
+const CONFIRM_FOR: Duration = Duration::from_secs(4);
 /// Pictures that arrive within this time are shown in one frame.
 const PREVIEW_BATCH: Duration = Duration::from_millis(80);
 
@@ -53,6 +55,14 @@ pub(super) struct Kept {
     selected: Vec<Key>,
     open: Option<Key>,
     top: usize,
+}
+
+impl Kept {
+    /// What to come back to while this still waits for the lists to be read:
+    /// what was typed or chosen meanwhile counts, and the rest stays.
+    fn waiting(&self, asked: &Asked) -> Self {
+        Self { asked: asked.clone(), top: if *asked == self.asked { self.top } else { 0 }, ..self.clone() }
+    }
 }
 
 /// Which families to list.
@@ -73,6 +83,26 @@ enum Pane {
     None,
     Family(FamilyRef),
     Sources,
+}
+
+/// What a second click removes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Removal {
+    Family(FamilyRef),
+    Picked,
+}
+
+/// The removal that was clicked once.
+#[derive(Debug, Default)]
+struct Confirm(Option<Removal>);
+
+impl Confirm {
+    /// Whether this click is the second one on the same button.
+    fn click(&mut self, what: Removal) -> bool {
+        let sure = self.0 == Some(what);
+        self.0 = (!sure).then_some(what);
+        sure
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,13 +173,20 @@ pub(super) struct FontLibrary {
     loading: bool,
     fetching: Option<Fetching>,
     error: Option<SharedString>,
+    /// Fetching was stopped by hand: it doesn't start again by itself.
+    stopped: bool,
     /// Counts loads; answers to an earlier one are dropped.
     visit: u64,
 
+    /// What to come back to, until the lists are read for the first time.
+    pending: Option<Kept>,
     asked: Asked,
     shown: Vec<FamilyRef>,
     selected: FamilySet,
     selected_bytes: u64,
+    confirm: Confirm,
+    /// Forgets the first click.
+    _unconfirm: Task<()>,
     /// Where a range selection starts.
     anchor: usize,
     /// Installed fonts not in any list changed: read the folder again.
@@ -273,10 +310,14 @@ impl FontLibrary {
             loading: false,
             fetching: None,
             error: None,
+            stopped: false,
             visit: 0,
-            asked: Asked::default(),
+            asked: kept.asked.clone(),
+            pending: Some(kept),
             shown: Vec::new(),
             selected_bytes: 0,
+            confirm: Confirm::default(),
+            _unconfirm: Task::ready(()),
             anchor: 0,
             unlisted: false,
             unseen: false,
@@ -300,7 +341,7 @@ impl FontLibrary {
             list: cx.new(|cx| List::new(me.clone(), cx)),
             status: cx.new(|cx| Status::new(me, cx)),
         };
-        this.load(kept, cx);
+        this.reload(cx);
         this
     }
 
@@ -358,6 +399,9 @@ impl FontLibrary {
 
     /// What to come back to.
     pub(super) fn kept(&self) -> Kept {
+        if let Some(pending) = &self.pending {
+            return pending.waiting(&self.asked);
+        }
         Kept {
             asked: self.asked.clone(),
             selected: self.selected.iter().filter_map(|f| self.key(f)).collect(),
@@ -379,7 +423,7 @@ impl FontLibrary {
     }
 
     /// Reads the lists from disk in the background.
-    fn load(&mut self, kept: Kept, cx: &mut Context<Self>) {
+    fn reload(&mut self, cx: &mut Context<Self>) {
         self.visit += 1;
         self.loading = true;
         let (visit, env) = (self.visit, self.env.clone());
@@ -388,25 +432,24 @@ impl FontLibrary {
             let loaded = read.await;
             let _ = this.update(cx, |this, cx| {
                 if this.visit == visit {
-                    this.loaded(loaded, kept, cx);
+                    this.loaded(loaded, cx);
                 }
             });
         })
         .detach();
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
-        self.load(self.kept(), cx);
-    }
-
-    fn loaded(&mut self, loaded: Loaded, kept: Kept, cx: &mut Context<Self>) {
+    fn loaded(&mut self, loaded: Loaded, cx: &mut Context<Self>) {
+        // As it is now: reading took a while.
+        let kept = self.kept();
+        self.pending = None;
         self.loading = false;
         self.unlisted = false;
         // References and pictures belong to the lists they were made from.
         self.previews = None;
         self.release_rows(None, cx);
         self.sources = loaded.library.catalogs().iter().map(Catalog::meta).collect();
-        self.scripts = loaded.library.scripts().into_iter().map(|(code, name, _)| (code, name.into())).collect();
+        self.scripts = loaded.library.scripts().into_iter().filter(|(_, name, _)| view::known_script(name)).map(|(code, name, _)| (code, name.into())).collect();
         self.library = Arc::new(loaded.library);
         self.state = loaded.state;
         self.receipts = loaded.receipts;
@@ -423,7 +466,7 @@ impl FontLibrary {
             }
         }
         self.count_selected();
-        self.asked = kept.asked;
+        self.confirm = Confirm::default();
         self.detail = None;
         if self.pane != Pane::Sources {
             self.pane = Pane::None;
@@ -433,7 +476,7 @@ impl FontLibrary {
         }
         self.relist(cx);
         self.scroll.scroll_to_item(kept.top.min(self.shown.len().saturating_sub(1)), ScrollStrategy::Top);
-        if self.state == State::Missing && self.online(cx) && self.error.is_none() {
+        if self.state == State::Missing && self.online(cx) && self.error.is_none() && !self.stopped {
             self.fetch(false, cx);
         }
         if self.unseen {
@@ -470,6 +513,7 @@ impl FontLibrary {
         let stop = Arc::new(AtomicBool::new(false));
         self.fetching = Some(Fetching(stop.clone()));
         self.error = None;
+        self.stopped = false;
         let env = self.env.clone();
         on_thread(
             cx,
@@ -504,8 +548,7 @@ impl FontLibrary {
 
     fn stop_fetching(&mut self, cx: &mut Context<Self>) {
         self.fetching = None;
-        // Not asked again by itself in this visit.
-        self.error = Some(t("Stopped").into());
+        self.stopped = true;
         cx.notify();
     }
 
@@ -643,6 +686,8 @@ impl FontLibrary {
 
     fn selection_changed(&mut self, cx: &mut Context<Self>) {
         self.count_selected();
+        // The button names another number of fonts now.
+        self.confirm = Confirm::default();
         self.list.update(cx, |_, cx| cx.notify());
         self.status.update(cx, |_, cx| cx.notify());
         cx.notify();
@@ -665,12 +710,30 @@ impl FontLibrary {
         self.selection_changed(cx);
     }
 
+    /// Whether to remove `what` now. The first click only asks, for a while.
+    fn confirmed(&mut self, what: Removal, cx: &mut Context<Self>) -> bool {
+        let sure = self.confirm.click(what);
+        if !sure {
+            self._unconfirm = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(CONFIRM_FOR).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.confirm = Confirm::default();
+                    this.status.update(cx, |_, cx| cx.notify());
+                    cx.notify();
+                });
+            });
+        }
+        self.status.update(cx, |_, cx| cx.notify());
+        cx.notify();
+        sure
+    }
+
     /// Asks for font files and archives, and installs what they hold.
     fn pick_files(&mut self, cx: &mut Context<Self>) {
         on_thread(
             cx,
             || {
-                let globs = ["*.ttf", "*.otf", "*.ttc", "*.otc", "*.zip", "*.TTF", "*.OTF", "*.TTC", "*.ZIP"];
+                let globs = ["*.ttf", "*.otf", "*.ttc", "*.otc", "*.zip", "*.TTF", "*.OTF", "*.TTC", "*.OTC", "*.ZIP"];
                 mandara_services::file_chooser::open_files(t("Install fonts from files"), t("Fonts and zip archives"), &["font/ttf", "font/otf", "font/collection", "application/zip"], &globs, None)
             },
             |this, picked, cx| {
@@ -984,4 +1047,4 @@ pub(super) fn stop(cx: &mut App) {
 type Page = WeakEntity<FontLibrary>;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
