@@ -31,7 +31,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
-    prelude::FluentBuilder as _, px, size,
+    prelude::FluentBuilder as _, px,
 };
 use mandara_core::ToGpui as _;
 use mandara_i18n::{t, tk};
@@ -359,11 +359,23 @@ fn cue_strength(hidden: f32) -> f32 {
     if hidden <= REST_PX { 0.0 } else { (hidden / FADE_FULL_AFTER_PX).min(1.0) }
 }
 
+/// Where a fade `h` tall lies at the top or bottom edge of `bounds`. A clip
+/// shows every device pixel it touches while a fill rounds to the nearest, so
+/// the fade reaches to the end of the pixel its edge falls in: a view
+/// scrolled to between two pixels would show a row of its words under it.
+fn fade_area(bounds: Bounds<Pixels>, h: f32, bottom: bool, scale: f32) -> Bounds<Pixels> {
+    let (top, end) = if bottom {
+        (bounds.bottom() - px(h), px((f32::from(bounds.bottom()) * scale).ceil() / scale))
+    } else {
+        (px((f32::from(bounds.top()) * scale).floor() / scale), bounds.top() + px(h))
+    };
+    Bounds::from_corners(point(bounds.left(), top), point(bounds.right(), end))
+}
+
 /// A fade `h` tall at the top or bottom edge of `bounds`, from nothing to
 /// `ground` at the edge.
 fn paint_fade(bounds: Bounds<Pixels>, h: f32, bottom: bool, ground: Color, window: &mut Window) {
-    let top = if bottom { bounds.bottom() - px(h) } else { bounds.top() };
-    let area = Bounds::new(point(bounds.left(), top), size(bounds.size.width, px(h)));
+    let area = fade_area(bounds, h, bottom, window.scale_factor());
     let (from, to) = if bottom { (ground.with_alpha(0.0), ground) } else { (ground, ground.with_alpha(0.0)) };
     window.paint_quad(fill(area, linear_gradient(180.0, linear_color_stop(from.hsla(), 0.0), linear_color_stop(to.hsla(), 1.0))));
 }
@@ -471,6 +483,7 @@ pub(super) fn list_line(text: &str, font: &SharedString, size: f32, trim: (f32, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::size;
 
     #[test]
     fn another_text_starts_at_its_top() {
@@ -510,6 +523,21 @@ mod tests {
         assert_eq!(cue_strength(0.5), 0.0);
         assert!(cue_strength(12.0) > 0.0 && cue_strength(12.0) < 1.0);
         assert_eq!(cue_strength(500.0), 1.0);
+    }
+
+    /// The words show in every device pixel the view touches; so must the
+    /// fade over them, wherever the view stands.
+    #[test]
+    fn no_row_of_words_shows_past_the_fade() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0_f32] {
+            for step in 0..40_u8 {
+                let bounds = Bounds::new(point(px(10.0), px(80.0 + f32::from(step) * 0.17)), size(px(300.0), px(220.3)));
+                let (top, bottom) = (f32::from(bounds.top()) * scale, f32::from(bounds.bottom()) * scale);
+                let above = f32::from(fade_area(bounds, 36.0, false, scale).top()) * scale;
+                let below = f32::from(fade_area(bounds, 36.0, true, scale).bottom()) * scale;
+                assert_eq!((above.round(), below.round()), (top.floor(), bottom.ceil()), "at {step}, scale {scale}");
+            }
+        }
     }
 
     #[test]

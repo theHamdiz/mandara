@@ -71,6 +71,9 @@ About → What's new shows it too.
   in the desktop widget now turns light or dark with the rest of the text.
 - **Long texts fit narrow desktop widgets.** Japanese, Chinese and very long
   words go on over the next line, so no letter is cut off.
+- **Nothing peeks out under a fading line.** Scrolled partway, a sidebar card
+  could show a thin row of dark dots, the feet of the letters, under the soft
+  edge of a long text. The edge now covers the last row too.
 - **Jannah's arch stays whole while you scroll.** The soft edge of the text no
   longer paints over its gold lines.
 - **Jannah notifications show the whole text.** A verse or hadith is no longer
