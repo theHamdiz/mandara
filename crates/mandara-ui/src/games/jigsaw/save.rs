@@ -3,7 +3,7 @@
 //! piece lies, time and the records of each piece count. The picture is a
 //! small copy in Mandara's data folder ([`super::picture::kept_path`]).
 //! Versioned; a table that doesn't check out is ignored and the records
-//! kept.
+//! kept, but one whose pieces only lie too far out gets them back.
 
 use mandara_services::commons::Credit;
 use serde::{Deserialize, Serialize};
@@ -88,7 +88,7 @@ impl GameFile {
             })
             .collect::<Option<_>>()?;
         (game.tray, game.loose) = (self.tray, self.loose);
-        game.valid().then_some(Saved { game, copy: self.copy, credit: self.credit, ghost: self.ghost, elapsed_ms: self.elapsed_ms })
+        Some(Saved { game: game.checked()?, copy: self.copy, credit: self.credit, ghost: self.ghost, elapsed_ms: self.elapsed_ms })
     }
 }
 
@@ -132,6 +132,32 @@ mod tests {
         g
     }
 
+    /// Nobody loses a half-finished puzzle and its picture because a group
+    /// lies too far out.
+    #[test]
+    fn pieces_that_lie_too_far_out_come_back_to_the_table() {
+        for far in [(-30_000, 0), (0, 90_000), (i32::MAX, i32::MIN), (i32::MIN, i32::MIN)] {
+            let mut g = played();
+            let joined: Vec<usize> = g.members(3).collect();
+            for p in &joined {
+                g.pieces[*p].at = far;
+            }
+            assert!(!g.valid());
+            let bytes = to_bytes(Some(Table { game: &g, copy: Some(7), credit: None, ghost: false, elapsed_ms: 5 }), &Default::default());
+            let saved = parse(&bytes).unwrap().0.expect("the puzzle stays");
+            assert!(saved.game.valid());
+            assert_eq!((saved.copy, saved.game.placed(), saved.game.members(3).count()), (Some(7), g.placed(), joined.len()));
+            let ((x0, x1), (y0, y1)) = saved.game.table();
+            let c = saved.game.centre(joined[0]);
+            assert!((x0..=x1).contains(&c.0) && (y0..=y1).contains(&c.1), "{far:?}: {c:?}");
+        }
+        // Anything else that is wrong still isn't a table.
+        let mut g = played();
+        g.pieces[3].at = (-30_000, 0);
+        g.pieces[3].turn = 9;
+        assert!(parse(&to_bytes(Some(Table { game: &g, copy: None, credit: None, ghost: false, elapsed_ms: 0 }), &Default::default())).unwrap().0.is_none());
+    }
+
     #[test]
     fn a_puzzle_round_trips_with_every_piece_where_it_was() {
         let mut g = played();
@@ -150,7 +176,7 @@ mod tests {
     fn tables_play_cannot_reach_are_dropped_and_the_records_kept() {
         let stats = [Stats { best_ms: 3, ..Stats::default() }; RECORDS];
         let good: File = serde_json::from_slice(&to_bytes(Some(Table { game: &played(), copy: None, credit: None, ghost: false, elapsed_ms: 0 }), &stats)).unwrap();
-        let tampers: [fn(&mut GameFile); 10] = [
+        let tampers: [fn(&mut GameFile); 9] = [
             |f| f.grid = (255, 255),
             |f| f.grid = (4, 7),
             |f| f.count = 99,
@@ -158,7 +184,6 @@ mod tests {
             |f| f.pieces[0].0 = 9,
             |f| f.pieces[0].1 = 500,
             |f| f.pieces[3].2 = 7,
-            |f| f.pieces[3].3 = i32::MAX,
             |f| f.tray.push(f.tray[0]),
             |f| f.loose.clear(),
         ];

@@ -237,7 +237,9 @@ impl Game {
         let h = turned(self.home(piece), self.pieces[piece].turn);
         self.set_at(piece, (to.0 - h.0, to.1 - h.1));
         self.raise(piece);
-        Some(self.settle(piece))
+        let done = self.settle(piece);
+        self.bring_back();
+        Some(done)
     }
 
     fn set_at(&mut self, piece: usize, at: (i32, i32)) {
@@ -296,7 +298,11 @@ impl Game {
             return None;
         }
         self.remember();
+        // The piece it turns around lies on the table, or the rest would
+        // swing further out with every turn.
+        let ((x0, x1), (y0, y1)) = self.table();
         let (centre, group) = (self.centre(piece), self.pieces[piece].group);
+        let centre = (centre.0.clamp(x0, x1), centre.1.clamp(y0, y1));
         let turn = (self.pieces[piece].turn + 1) % 4;
         let h = turned(self.home(piece), turn);
         for p in self.pieces.iter_mut().filter(|p| p.group == group) {
@@ -307,7 +313,9 @@ impl Game {
         }
         self.set_at(piece, (centre.0 - h.0, centre.1 - h.1));
         self.raise(piece);
-        Some(self.settle(piece))
+        let done = self.settle(piece);
+        self.bring_back();
+        Some(done)
     }
 
     /// Puts a single loose piece back in the tray before `slot`; whether it
@@ -344,8 +352,56 @@ impl Game {
         true
     }
 
-    /// Whether this is a table play can reach (a save file is checked).
+    /// How far a group reaches past the table at most: the picture's
+    /// length.
+    fn reach(&self) -> i32 {
+        CELL * i32::from(self.cols.max(self.rows))
+    }
+
+    /// Whether a piece lies on the table, or as far past it as a group does
+    /// that has one of its pieces there.
+    fn within(&self, piece: usize) -> bool {
+        let far = self.reach();
+        let (at, lim) = (self.pieces[piece].at, far.unsigned_abs() * 4);
+        at.0.unsigned_abs() < lim && at.1.unsigned_abs() < lim && {
+            let (((x0, x1), (y0, y1)), c) = (self.table(), self.centre(piece));
+            (x0 - far..=x1 + far).contains(&c.0) && (y0 - far..=y1 + far).contains(&c.1)
+        }
+    }
+
+    /// Moves groups that lie too far out until their first piece is on the
+    /// table again.
+    fn bring_back(&mut self) {
+        let ((x0, x1), (y0, y1)) = self.table();
+        for i in 0..self.pieces.len() {
+            let p = self.pieces[i];
+            if p.place != Place::Table || self.within(i) {
+                continue;
+            }
+            let first = self.members(i).next().unwrap_or(i);
+            let h = turned(self.home(first), p.turn);
+            let back = |h: i32, at: i32, from: i32, to: i32| h.saturating_add(at).clamp(from, to) - h;
+            self.set_at(first, (back(h.0, p.at.0, x0, x1), back(h.1, p.at.1, y0, y1)));
+        }
+    }
+
+    /// A table from a save, with pieces that lie too far out brought back
+    /// (`None`: play can't reach it).
+    pub fn checked(mut self) -> Option<Self> {
+        self.sound().then(|| {
+            self.bring_back();
+            self
+        })
+    }
+
+    /// Whether this is a table play can reach.
+    #[cfg(test)]
     pub fn valid(&self) -> bool {
+        self.sound() && (0..self.pieces.len()).all(|i| self.pieces[i].place != Place::Table || self.within(i))
+    }
+
+    /// [`Self::valid`], wherever the pieces lie.
+    fn sound(&self) -> bool {
         let n = usize::from(self.cols) * usize::from(self.rows);
         if self.cols < 2 || self.rows < 2 || n > MAX_PIECES || self.pieces.len() != n || usize::from(self.count) >= COUNTS.len() {
             return false;
@@ -359,22 +415,13 @@ impl Game {
                 }
             }
         }
-        let ((x0, x1), (y0, y1)) = self.table();
-        // A group reaches past the table by at most the picture's length.
-        let far = CELL * i32::from(self.cols.max(self.rows));
         self.pieces.iter().enumerate().all(|(i, p)| {
             let Some(lead) = self.pieces.get(usize::from(p.group)) else { return false };
             let together = usize::from(p.group) <= i && lead.group == p.group && lead.at == p.at && lead.turn == p.turn && lead.place == p.place;
             let spot = match p.place {
                 Place::Tray => seen[i] && p.at == (0, 0) && usize::from(p.group) == i,
                 Place::Placed => !seen[i] && p.at == (0, 0) && p.turn == 0,
-                Place::Table => {
-                    let lim = far.unsigned_abs() * 4;
-                    seen[i] && p.at.0.unsigned_abs() < lim && p.at.1.unsigned_abs() < lim && {
-                        let c = self.centre(i);
-                        (x0 - far..=x1 + far).contains(&c.0) && (y0 - far..=y1 + far).contains(&c.1)
-                    }
-                }
+                Place::Table => seen[i],
             };
             p.turn < 4 && together && spot
         })
@@ -416,6 +463,59 @@ mod tests {
     fn off(g: &Game, piece: usize, dx: i32, dy: i32) -> (i32, i32) {
         let h = g.home(piece);
         (h.0 + dx, h.1 + dy)
+    }
+
+    /// Turned around a piece far off the table, a long group swings even
+    /// further out.
+    #[test]
+    fn turning_a_group_keeps_the_table_one_a_save_takes() {
+        let mut g = Game::new(1, (6, 4), 3, true);
+        for p in &mut g.pieces {
+            p.turn = 0;
+        }
+        for c in 0..6 {
+            g.put(c, off(&g, c, 0, 1500));
+        }
+        assert_eq!(g.members(0).count(), 6, "the top row is joined");
+        let y = g.centre(5).1;
+        g.put(5, (-9_000, y));
+        assert!(g.valid());
+        for _ in 0..4 {
+            g.turn(0);
+            assert!(g.valid(), "{:?}", g.pieces[0]);
+        }
+    }
+
+    #[test]
+    fn whatever_is_played_leaves_a_table_a_save_takes() {
+        for seed in 0..60u64 {
+            let mut rng = Rng::new(seed ^ 0xF00D);
+            let grids = [(6, 4), (4, 6), (4, 3), (2, 12), (12, 2), (8, 6)];
+            let (cols, rows) = grids[seed as usize % grids.len()];
+            let mut g = Game::new(1, (cols, rows), seed, true);
+            let n = u32::from(cols) * u32::from(rows);
+            for step in 0..400 {
+                let p = rng.below(n) as usize;
+                let near = |rng: &mut Rng| rng.below(2 * SNAP as u32) as i32 - SNAP;
+                match rng.below(8) {
+                    0..=2 => drop(g.put(p, (rng.below(40_000) as i32 - 20_000, rng.below(40_000) as i32 - 20_000))),
+                    // Beside a neighbour, turned the way it is.
+                    3 | 4 => {
+                        if let Some(q) = g.neighbours(p).find(|q| g.pieces[*q].place == Place::Table) {
+                            for _ in 0..(4 + g.pieces[q].turn - g.pieces[p].turn) % 4 {
+                                g.turn(p);
+                            }
+                            let (h, at) = (turned(g.home(p), g.pieces[q].turn), g.pieces[q].at);
+                            g.put(p, (h.0 + at.0 + near(&mut rng), h.1 + at.1 + near(&mut rng)));
+                        }
+                    }
+                    5 => drop(g.turn(p)),
+                    6 => drop(g.to_tray(p, rng.below(n) as usize)),
+                    _ => drop(g.take_back()),
+                }
+                assert!(g.valid(), "seed {seed}, step {step}: piece {p}");
+            }
+        }
     }
 
     #[test]
