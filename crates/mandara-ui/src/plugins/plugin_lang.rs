@@ -97,8 +97,25 @@ pub fn date(date: NaiveDate, pattern: &'static str) -> String {
 /// so one card never mixes two kinds.
 pub(crate) fn digits(s: impl Into<String>) -> String {
     let s = s.into();
-    // The percent sign has an Arabic form too: beside `٠` a `%` reads as a dot.
-    if mandara_i18n::language() == Lang::Ar { super::panel_fx::arabic_digits(&s).replace('%', "٪") } else { s }
+    if mandara_i18n::language() == Lang::Ar { arabic_numbers(&s) } else { s }
+}
+
+/// Digits, and the signs of a number, which have Arabic forms too: beside `٠`
+/// a `%` or a `.` reads as another digit.
+fn arabic_numbers(s: &str) -> String {
+    let digit_at = |i: Option<usize>| i.and_then(|i| s.as_bytes().get(i)).is_some_and(u8::is_ascii_digit);
+    let signs: String = s
+        .char_indices()
+        .map(|(i, c)| match c {
+            '%' => '٪',
+            ',' if digit_at(i.checked_sub(1)) && digit_at(Some(i + 1)) => '٬',
+            '.' if digit_at(i.checked_sub(1)) && digit_at(Some(i + 1)) => '٫',
+            c => c,
+        })
+        .collect();
+    // A number alone has no letter to say it is Arabic, where the percent sign
+    // stands to its left: the mark after it does.
+    super::panel_fx::arabic_digits(&signs).replace('٪', "٪\u{200F}")
 }
 
 /// A translated label in capitals, by the language's own rule: Turkish `i`
@@ -171,6 +188,12 @@ pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arabic_numbers_have_arabic_signs() {
+        assert_eq!(arabic_numbers("7,580 · 6.6 · 12%"), "٧٬٥٨٠ · ٦٫٦ · ١٢٪\u{200F}");
+        assert_eq!(arabic_numbers("2:255-257, 3."), "٢:٢٥٥-٢٥٧, ٣.");
+    }
 
     #[test]
     fn capitals_follow_the_language() {

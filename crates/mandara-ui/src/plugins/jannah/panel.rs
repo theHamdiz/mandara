@@ -1245,7 +1245,7 @@ fn path_sheet(c: &Ctx, p: &'static Path) -> AnyElement {
                 .child(div().row().items_center().gap(px(tokens::SM)).child(icon(group_icon(&p.group), PATH_ICON, g)).child(caption(t(group), palette)))
                 .child(div().text_size(px(text::BODY)).child(crate::bidi::paragraph(t(p.line)))),
         )
-        .child(section(t("EVIDENCE"), palette, Some(caption(ids.len().to_string(), palette).font_features(tabular_nums()).into_any_element())))
+        .child(section(t("EVIDENCE"), palette, Some(caption(digits(ids.len().to_string()), palette).font_features(tabular_nums()).into_any_element())))
         .child(glass_card(palette).rounded(px(c.radius)).p(px(tokens::XS)).flex().flex_col().children(ids.iter().enumerate().map(|(i, id)| item_row(("jannah-evidence", i), *id, &m, palette, &c.scripture, c.shared, c.ui, ids.clone(), i))))
         .into_any_element()
 }

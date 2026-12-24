@@ -1305,7 +1305,10 @@ impl StudioView {
                     })
                     .child(
                         div()
-                            .flex_1()
+                            // Above its control the label has the whole row,
+                            // and is as tall as its lines.
+                            .when(stack, |el| el.w_full().flex_none())
+                            .when(!stack, |el| el.flex_1())
                             // A wide control (a long choice list such as a
                             // hot corner's actions) wraps instead of
                             // squeezing its label to one letter per line.

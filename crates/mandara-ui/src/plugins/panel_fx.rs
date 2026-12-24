@@ -898,11 +898,14 @@ pub fn meter_as(
         );
     }
     let v = value.clamp(0.0, 1.0);
+    // It fills from where reading starts.
+    let (from, to) = if crate::bidi::rtl() { (to, from) } else { (from, to) };
     div()
         .w_full()
         .h(px(height))
         .rounded_full()
         .bg(wash(WASH_TRACK, palette).hsla())
+        .row()
         .child(
             div()
                 .h_full()
@@ -1319,6 +1322,8 @@ pub fn empty_state(
         .child(
             div()
                 .flex_none()
+                .max_w_full()
+                .text_center()
                 .text_size(px(text::BODY_S))
                 .line_height(gpui::relative(EMPTY_TEXT_LEADING))
                 .text_color(palette.on_surface_variant.hsla())

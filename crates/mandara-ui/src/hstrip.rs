@@ -129,6 +129,13 @@ impl HStrip {
             .on_mouse_up_out(MouseButton::Left, move |_, _, _| drag_out.set(None))
     }
 
+    /// The language turned left to right: the strip starts over at the left.
+    fn leave_right(&self) {
+        if self.from_right.replace(FromRight::default()) != FromRight::default() {
+            Self::set_x(&self.scroll, 0.0);
+        }
+    }
+
     /// Keeps a right-to-left strip at its place from the right, once the row
     /// before it is laid out.
     fn follow_right(&self) -> impl IntoElement + use<> {
@@ -152,6 +159,10 @@ impl HStrip {
 
     /// `row` with chevrons over the ends that have more beyond them.
     pub fn with_chevrons(&self, id: &'static str, row: Stateful<Div>, height: f32, palette: &MandaraPalette) -> AnyElement {
+        let rtl = crate::bidi::rtl();
+        if !rtl {
+            self.leave_right();
+        }
         let offset = -f32::from(self.scroll.offset().x);
         let max = f32::from(self.scroll.max_offset().x);
         let width = f32::from(self.scroll.bounds().size.width);
@@ -183,7 +194,6 @@ impl HStrip {
         };
         // Right to left, what doesn't fit would hang out at the left, where
         // no scrolling reaches it: the row is packed from its end then.
-        let rtl = crate::bidi::rtl();
         let row = if rtl && self.from_right.get().max > EDGE_EPSILON_PX { row.pack_end() } else { row };
         div()
             .relative()
@@ -212,5 +222,18 @@ mod tests {
         assert_eq!(place.laid_out(-90.0, 160.0).1, Some(-130.0));
         // Everything fits again.
         assert_eq!(place.laid_out(-90.0, 0.0), (FromRight { max: 0.0, gone: 0.0 }, Some(0.0)));
+    }
+
+    #[test]
+    fn a_strip_starts_over_when_the_language_turns_left_to_right() {
+        let strip = HStrip::new();
+        strip.from_right.set(FromRight { max: 120.0, gone: 0.0 });
+        strip.scroll.set_offset(gpui::point(px(-120.0), px(0.0)));
+        strip.leave_right();
+        assert_eq!((f32::from(strip.scroll.offset().x), strip.from_right.get()), (0.0, FromRight::default()));
+        // From then on it stays where it is scrolled to.
+        strip.scroll.set_offset(gpui::point(px(-40.0), px(0.0)));
+        strip.leave_right();
+        assert_eq!(f32::from(strip.scroll.offset().x), -40.0);
     }
 }

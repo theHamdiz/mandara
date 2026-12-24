@@ -205,7 +205,9 @@ fn count(n: usize) -> String {
 }
 
 fn mb(bytes: u64) -> String {
-    digits(crate::widgets::system::format_bytes(bytes))
+    let size = crate::widgets::system::format_bytes(bytes);
+    // A Latin unit would turn the number round to its other side.
+    if arabic_ui() { digits(size.replace("KB", "ك.ب").replace("MB", "م.ب")) } else { size }
 }
 
 impl View {
