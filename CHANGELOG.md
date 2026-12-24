@@ -62,6 +62,8 @@ About → What's new shows it too.
 - **Long Arabic texts no longer break inside a word.** The descriptions of
   the lock and login screen designs ran out of their cards, and other long
   notes did the same in narrow windows.
+- **A notification's repeat count is readable in dark mode.** The “×2” in a
+  pop-up was black on dark.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
   cut them in the middle of a letter.

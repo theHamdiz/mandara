@@ -478,6 +478,12 @@ pub fn notification_card(n: &Notification, palette: &MandaraPalette, compact: bo
     notification_card_styled(n, palette, &style)
 }
 
+/// A card's glass, with the ink of what names none of its own (the count of
+/// repeats): a pop-up has no panel around it to take one from.
+fn card_surface(palette: &MandaraPalette) -> gpui::Div {
+    panel_fx::glass_card(palette).text_color(palette.on_surface.hsla())
+}
+
 /// One notification card drawn with `style` (toasts use their settings).
 pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, style: &CardStyle) -> AnyElement {
     let id = n.id;
@@ -539,7 +545,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
     let has_actions = style.show_actions && (reply || n.actions.iter().any(|(k, _)| k != "default"));
     let can_open = style.click_action && activation::available(n);
     let target = activation::Source::from(n);
-    let base = panel_fx::glass_card(palette).rounded(z(CARD_RADIUS_PX));
+    let base = card_surface(palette).rounded(z(CARD_RADIUS_PX));
     let base = if critical {
         base.bg(oklab_gradient(ANGLE_DOWN_DEG, palette.urgent_coral.with_alpha(CRITICAL_FILL.0), palette.urgent_coral.with_alpha(CRITICAL_FILL.1)))
     } else {
@@ -1177,6 +1183,15 @@ mod tests {
         assert_eq!(next_label_change(3601 + 1800), Some(1799));
         assert_eq!(next_label_change(90_000), None);
         assert_eq!(next_label_change(-5), Some(60), "clock skew reads as now");
+    }
+
+    #[test]
+    fn a_card_brings_its_own_ink() {
+        use gpui::Styled as _;
+        for palette in [true, false].map(mandara_theme::engine::default_palette) {
+            let ink = card_surface(&palette).style().text.color;
+            assert_eq!(ink, Some(palette.on_surface.hsla()), "the count of repeats was black on a dark pop-up");
+        }
     }
 
     #[test]
