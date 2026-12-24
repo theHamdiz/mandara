@@ -16,13 +16,14 @@ use mandara_config::bar_styles::BarStyle;
 use mandara_config::side_bars::SideZone;
 use mandara_config::{BarLayout, BarPosition, ShellConfig};
 use mandara_core::ToGpui;
-use mandara_i18n::{t, tk, tr};
+use mandara_i18n::{t, tf, tk, tr};
 use mandara_plugins::PluginRegistry;
 use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::icons::icon;
 use mandara_ui::state::update_config;
 
+use super::plugin_modal::{ModalView, has_settings};
 use super::plugin_pool::{Menu, MenuFor, zone_title};
 use super::{StudioView, plugin_icon, plugin_tile};
 use crate::tokens::*;
@@ -713,7 +714,7 @@ const SIDE_STYLE_NAMES: [&str; 4] = [
 
 impl StudioView {
     /// One item of a zone: grip, artwork, name, "off" while the plugin is
-    /// off, and × to take it off. Drag to reorder or move it (dropping on
+    /// off, a way to its settings if it has any, and × to take it off. Drag to reorder or move it (dropping on
     /// an item inserts before it); click for the plugin menu.
     fn zone_item(
         &self,
@@ -743,6 +744,29 @@ impl StudioView {
         };
         let (id_rm, id_drop, id_menu, name_menu) =
             (id.to_string(), id.to_string(), id.to_string(), name.clone());
+        let gear = manifest.is_some_and(has_settings).then(|| {
+            let id = id.to_string();
+            let label = tf("{plugin} settings", &[("plugin", &name)]);
+            super::keyboard::key_target(div().id(SharedString::from(format!("zone-settings-{lane:?}-{id}"))), p)
+                .size(px(DIM_22_PX))
+                .flex_none()
+                .rounded_full()
+                .row()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .opacity(ALPHA_45)
+                .group_hover("zone-item", |s| s.opacity(1.0))
+                .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_10).hsla()))
+                .role(gpui::Role::Button)
+                .aria_label(label.clone())
+                .tooltip(super::compositor_page::tip(label, p))
+                .child(icon("sliders", ICON_12_PX, p.on_surface_variant))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_plugin(&id, ModalView::Settings, window, cx);
+                }))
+        });
         let tile = match manifest {
             Some(m) => plugin_tile(m, ZONE_TILE_PX, enabled, scale, p),
             None => div()
@@ -805,6 +829,7 @@ impl StudioView {
                         .child(t("Off")),
                 )
             })
+            .children(gear)
             .child(
                 div()
                     .id(SharedString::from(format!("zone-rm-{lane:?}-{id}")))
