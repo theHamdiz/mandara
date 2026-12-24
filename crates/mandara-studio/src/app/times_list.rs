@@ -34,6 +34,8 @@ const STEP_MINUTES: i32 = 15;
 /// A time's row, and the width that keeps its remove button near it.
 const ROW_H_PX: f32 = 44.0;
 const LIST_W_PX: f32 = 320.0;
+/// The room on each side of the colon between hours and minutes.
+const COLON_PAD_PX: f32 = 2.0;
 /// Beyond this many times the list scrolls in place and draws only the rows
 /// in sight.
 const ROWS_IN_SIGHT: usize = 12;
@@ -112,7 +114,7 @@ pub(super) fn stepper(id: SharedString, label: SharedString, minutes: u16, p: &M
         .child(arrow(0, "‹", -MINUTES_PER_HOUR))
         .child(unit(h))
         .child(arrow(1, "›", MINUTES_PER_HOUR))
-        .child(div().px(px(2.0)).font_weight(FontWeight::SEMIBOLD).child(":"))
+        .child(div().px(px(COLON_PAD_PX)).font_weight(FontWeight::SEMIBOLD).child(":"))
         .child(arrow(2, "‹", -STEP_MINUTES))
         .child(unit(m))
         .child(arrow(3, "›", STEP_MINUTES))
