@@ -76,7 +76,7 @@ The 105 first-party plugins (57 of them ship switched off, marked *opt-in*):
 | **Pomodoro** | Focus timer with breaks and session tracking | *(opt-in)*
 | **Sudoku** | The number puzzle at four levels, with notes, highlights, hints, undo and a timer, in the bar and on the desktop *(opt-in)* |
 | **2048** | Slide and merge tiles to 2048 on a 3 × 3 to 6 × 6 board, with smooth tiles, best scores and undo, in the bar and on the desktop *(opt-in)* |
-| **Picture puzzle** | A jigsaw of any picture you choose, your wallpaper or the one that ships with it, in 12 to 300 pieces that snap together, in the bar and on the desktop *(opt-in)* |
+| **Picture puzzle** | A jigsaw of an online photo of a subject you like, any picture you choose, your wallpaper or the one that ships with it, in 12 to 300 pieces that snap together, in the bar and on the desktop *(opt-in)* |
 | **Number slide** | Slide numbered tiles into order round one gap, on boards from 3 × 3 to 8 × 8, with a best time and move count for every size, in the bar and on the desktop *(opt-in)* |
 | **Minesweeper** | Clear the field at three levels or a size of your own: the first click always opens an area, and fields that never need a guess are one switch away, in the bar and on the desktop *(opt-in)* |
 | **Date, time & location** | Studio → Date, Time & Location's clock side: the system time zone and network time (with a fix when they disagree with your location), the clock and date formats, and `time`, `time zone`, `time zones`, `time auto`. The clock is essential, so switching it off or removing it changes nothing you see: the formats and time zone keep applying and the clock still redraws when the system time changes. The system clock card is released the moment it goes off, the format rows wait behind the plugin's offer and the time commands are refused; the 24-hour clock, week start, location, weather and calendar events stay on the page, and the bar clock's *Show seconds* (also on the Bar page) and *Date in the bar* stay with the Clock plugin. The format rows waiting are *Leading zero*, the bar and lock screen time and date formats, *Date language*, *Week numbers*, *Weekend*, *Hijri dates* and *Eastern Arabic numerals*. The Clock plugin's settings list the bar clock's and its calendar's among them (all but the lock screen formats) while Date, time & location is on. Switched off or removed, its own settings offer it back instead of an empty list. Its details list its access: the system time zone and network time through systemd-timedated (each change asks for your password) and, while Weather is on, a time zone lookup for your location at open-meteo.com |
@@ -364,9 +364,10 @@ sidebar card and the widget, on every display.
   Settings: board size (3–6, used for the next game), animations, undo,
   the accent colour and the score in the bar.
 - **Picture puzzle** cuts any picture into interlocking pieces: PNG, JPEG,
-  WebP, GIF (its first frame) or BMP. It starts with a picture of its own;
-  **New game** offers the *Same picture* cut anew, *Choose a picture*, *My
-  wallpaper* and the *Built-in picture*, with about 12, 24, 48, 96, 150 or 300
+  WebP, GIF (its first frame) or BMP. It starts with an online photo;
+  **New game** offers the *Same picture* cut anew, *Another photo*, an
+  *Online photo* of a subject you pick, *Choose a picture*, *My wallpaper*
+  and the *Built-in picture*, with about 12, 24, 48, 96, 150 or 300
   pieces, dealt upright or turned. Drag pieces out of the tray; they snap
   to their neighbours and into place, and joined pieces move together. A
   single piece can go back into the tray, and the tray scrolls with the
@@ -375,13 +376,25 @@ sidebar card and the widget, on every display.
   shows it whole. In a turned puzzle, click a piece or right-click it to
   turn it. Keys: Tab picks a piece, Enter puts it on the table, arrows move
   it (Shift: a little), R turns it, Backspace returns it, E, G and P are
-  the three buttons, U or Ctrl+Z takes a move back and N starts a new one.
-  **Mandara keeps a smaller private copy of a picture you choose** in
+  the three buttons, I tells whose photo it is, U or Ctrl+Z takes a move back and N starts a new one.
+  **Online photos** come from [Wikimedia Commons](https://commons.wikimedia.org):
+  random *featured pictures* of animals, birds, flowers, food, buildings,
+  landscapes, vehicles or outer space, or a surprise. Click *Online photo* at
+  the top of the puzzle for its title, author and licence, and a button that
+  opens its page. Commons is contacted only when a puzzle you open or start
+  needs a photo, never at login, in the background or for a saved puzzle, and
+  gets nothing about you, only the subject. A widget or a pinned sidebar
+  without a puzzle yet waits with the choices. Offline, or when no photo can
+  be had, you get the built-in picture and a line that says so. *Picture of a
+  new puzzle* and *Subject of online photos* in the settings change what
+  comes first; a picture of your own stays until you choose another.
+  **Mandara keeps a smaller private copy of a picture you choose, or of an
+  online photo,** in
   `~/.local/share/mandara/games/`, so the puzzle survives when the file
   moves or is deleted; the copy goes once another puzzle has taken its
   place. The pieces share one texture, cut at the size they are drawn, and
-  it is freed when the last view closes. Settings: pieces, turned pieces,
-  the faint picture, animations, undo, timer, the accent colour and the
+  it is freed when the last view closes. Settings: picture, subject, pieces,
+  turned pieces, the faint picture, animations, undo, timer, the accent colour and the
   progress in the bar.
 - **Number slide** is the sliding number puzzle. Click a tile in line with
   the gap to move it and every tile between at once; the arrows, WASD, a
@@ -421,7 +434,7 @@ the game starts fresh. Nothing runs while no game is on screen; the
 widgets use the cards' small surfaces and draw only when something
 changes. `mandara msg sudoku status|new|select|digit|note|erase|hint|undo|redo`,
 `mandara msg 2048 status|new|move|undo|continue`,
-`mandara msg picture-puzzle status|new|open|wallpaper|built-in|move|turn|tray|undo`,
+`mandara msg picture-puzzle status|new|online|open|wallpaper|built-in|move|turn|tray|undo`,
 `mandara msg number-slide status|new|move|tap|undo` and
 `mandara msg minesweeper status|new|open|flag|chord|undo|flag-mode` play them
 from a script.

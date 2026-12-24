@@ -8,7 +8,8 @@ About → What's new shows it too.
 
 ### New
 
-- **Picture puzzle.** A new game turns any picture into a jigsaw: one of
+- **Picture puzzle.** A new game turns any picture into a jigsaw: a photo of
+  animals, flowers, castles or another subject from Wikimedia Commons, one of
   yours, your wallpaper, or the seaside scene that ships with it. Pick from
   12 to 300 interlocking pieces, drag them out of the tray and watch them
   snap together. Turn it on in Studio → Plugins → Games.
