@@ -36,9 +36,66 @@ fn is_mark(c: char) -> bool {
 /// Whether the spaces at byte `at` of `line` hold what is on either side of
 /// them together: a pause sign of the Qur'an, or a full stop or closing
 /// quotation mark set apart from its word (`قَدِيرٌ ۗ`, `سَلَمَةُ " .`), never
-/// starts a row, and an opening one (`قَالَ " أَيُّكُمْ`) never ends it.
+/// starts a row, and an opening one (`قَالَ " أَيُّكُمْ`) never ends it. The
+/// dashes around a phrase in Arabic (`- قَالَ -`) are held alike. Only the
+/// text decides, never the direction of the interface.
 pub fn held(line: &str, at: usize) -> bool {
-    ends_the_word(&line[at..]) || quote_holds(line, at)
+    ends_the_word(&line[at..]) || quote_holds(line, at) || dash_holds(line, at)
+}
+
+/// A sign of direction: invisible, and no letter.
+fn is_direction(c: char) -> bool {
+    matches!(c, '\u{200E}' | '\u{200F}')
+}
+
+/// The dashes that set a phrase apart; al-Bukhari's text has the stretch of
+/// the pen (`ـ`) for it.
+fn is_dash(c: char) -> bool {
+    matches!(c, '-' | '–' | '—' | 'ـ')
+}
+
+/// Whether the space at `at` stands inside a phrase between dashes, next to
+/// one of them: the dash goes with the phrase.
+fn dash_holds(line: &str, at: usize) -> bool {
+    let between = |c: char| c.is_whitespace() || is_direction(c);
+    let before = line[..at].trim_end_matches(between);
+    let after = line.len() - line[at..].trim_start_matches(between).len();
+    let opened = before.chars().next_back().filter(|c| is_dash(*c)).map(|c| before.len() - c.len_utf8());
+    let closing = line[after..].chars().next().filter(|c| is_dash(*c)).map(|_| after);
+    opened.is_some_and(|i| dash_opens(line, i) == Some(true)) || closing.is_some_and(|i| dash_opens(line, i) == Some(false))
+}
+
+/// Whether the dash at byte `at` of `line` opens a phrase or closes one;
+/// `None` when it isn't set apart between Arabic words (other scripts put
+/// one dash between two phrases). They come in pairs, but a text may have
+/// lost one: the prayer for a companion (`ـ رضى الله عنه ـ`) says which side
+/// it is on.
+fn dash_opens(line: &str, at: usize) -> Option<bool> {
+    // The words on both sides of the dash at `i`.
+    let around = |i: usize, dash: char| {
+        let between = |c: char| c.is_whitespace() || is_direction(c);
+        let last = line[..i].trim_end_matches(between).rsplit(char::is_whitespace).next().unwrap_or_default();
+        let first = line[i + dash.len_utf8()..].trim_start_matches(between).split(char::is_whitespace).next().unwrap_or_default();
+        (last, first)
+    };
+    let is = |word: &str, bare: &[&str]| bare.iter().any(|b| word.chars().filter(|c| !is_mark(*c)).eq(b.chars()));
+    let (last, first) = around(at, line[at..].chars().next()?);
+    if !super::has_rtl(last) && !super::has_rtl(first) {
+        return None;
+    }
+    let space = |c: Option<char>| c.is_none_or(char::is_whitespace);
+    let apart = |i: usize, dash: char| {
+        space(line[..i].chars().rev().find(|c| !is_direction(*c))) && space(line[i + dash.len_utf8()..].chars().find(|c| !is_direction(*c)))
+    };
+    let mut open = false;
+    for (i, dash) in line.char_indices().take_while(|(i, _)| *i <= at).filter(|(i, c)| is_dash(*c) && apart(*i, *c)) {
+        let (last, first) = around(i, dash);
+        open = is(first, &["رضى", "رضي"]) || (!is(last, &["عنه", "عنها", "عنهما", "عنهم"]) && !open);
+        if i == at {
+            return Some(open);
+        }
+    }
+    None
 }
 
 /// Whether a `"` is open at byte `at` of `line`. Each one opens or closes in
@@ -46,7 +103,7 @@ pub fn held(line: &str, at: usize) -> bool {
 /// begin inside a quotation.
 fn quoted(line: &str, at: usize) -> bool {
     line[..at].match_indices('"').fold(false, |open, (i, _)| {
-        let next = line[i + 1..].chars().find(|c| !c.is_whitespace() && !matches!(c, '\u{200E}' | '\u{200F}'));
+        let next = line[i + 1..].chars().find(|c| !c.is_whitespace() && !is_direction(*c));
         !open && !matches!(next, Some('.' | ',' | ';' | '!' | '?' | '،' | '؛' | '؟' | '۔'))
     })
 }
@@ -54,7 +111,7 @@ fn quoted(line: &str, at: usize) -> bool {
 /// Whether the space at `at` stands inside a pair of `"`, next to one of them
 /// that has spaces on both sides.
 fn quote_holds(line: &str, at: usize) -> bool {
-    let sign = |c: &char| !matches!(c, '\u{200E}' | '\u{200F}');
+    let sign = |c: &char| !is_direction(*c);
     let space = |c: char| c.is_whitespace();
     let (before, after) = line.split_at(at);
     let mut back = before.chars().rev().filter(sign);
@@ -188,6 +245,26 @@ mod tests {
         assert_eq!(list("open .config at .5 :name"), ["open", ".config", "at", ".5", ":name"]);
         assert!(list(" ").is_empty());
         assert_eq!(with_held_spaces("ضِ ۗ وَ"), "ضِ\u{A0}ۗ وَ");
+    }
+
+    #[test]
+    fn a_dash_stays_with_the_phrase_it_opens_or_closes() {
+        let list = |line| words(line).collect::<Vec<_>>();
+        // Muslim 1807a, as the dataset has it.
+        assert_eq!(list("لاَ تُرْوِيهَا - قَالَ - فَقَعَدَ"), ["لاَ", "تُرْوِيهَا", "- قَالَ -", "فَقَعَدَ"]);
+        assert_eq!(list("عَزِلاً - يَعْنِي لَيْسَ مَعَهُ سِلاَحٌ - قَالَ"), ["عَزِلاً", "- يَعْنِي", "لَيْسَ", "مَعَهُ", "سِلاَحٌ -", "قَالَ"]);
+        // al-Bukhari's dash is a stretch of the pen.
+        assert_eq!(list("عَائِشَةَ ـ رضى الله عنها ـ وَالنَّاسُ"), ["عَائِشَةَ", "ـ رضى", "الله", "عنها ـ", "وَالنَّاسُ"]);
+        // A text that begins inside the phrase, or leaves one open.
+        assert_eq!(list("رضى الله عنه ـ أَنَّ رَجُلاً ـ رضى الله عنه"), ["رضى", "الله", "عنه ـ", "أَنَّ", "رَجُلاً", "ـ رضى", "الله", "عنه"]);
+        // A comma before it says nothing: pairs do.
+        assert_eq!(list("مُعَاوِيَةَ، - قَالَ أَبُو مُعَاوِيَةَ، - عَنِ"), ["مُعَاوِيَةَ،", "- قَالَ", "أَبُو", "مُعَاوِيَةَ، -", "عَنِ"]);
+        assert_eq!(list("- قَالَ - ثُمَّ"), ["- قَالَ -", "ثُمَّ"], "a text that opens with one");
+        // The signs of direction the datasets put around it.
+        assert_eq!(list("كَذَا \u{200F}-\u{200F} قَالَ \u{200F}-\u{200F} ثُمَّ").len(), 3);
+        // Other scripts use a single dash, and keep theirs.
+        assert_eq!(list("The word - then this - and that"), ["The", "word", "-", "then", "this", "-", "and", "that"]);
+        assert_eq!(list("مَرَّةً-أُخْرَى ثُمَّ"), ["مَرَّةً-أُخْرَى", "ثُمَّ"], "a hyphen is no dash");
     }
 
     #[test]

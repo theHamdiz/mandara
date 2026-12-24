@@ -55,7 +55,8 @@ About → What's new shows it too.
   follows it.
 - **Every mark of a verse has its room.** Pause signs no longer run into the
   line above, vowel marks aren't cut off in lists, and a line never starts with
-  a pause sign or a full stop.
+  a pause sign, a full stop, a closing quotation mark or the dash that closes a
+  phrase, whatever language the shell speaks.
 - **Long texts fit narrow desktop widgets.** Japanese, Chinese and very long
   words go on over the next line, so no letter is cut off.
 - **Jannah's arch stays whole while you scroll.** The soft edge of the text no

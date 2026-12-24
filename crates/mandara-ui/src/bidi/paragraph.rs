@@ -831,6 +831,48 @@ mod tests {
         assert_eq!(rows("قال \" نعم \" . ثم", Some(9.0)), ["قال", "\" نعم \" .", "ثم"]);
     }
 
+    /// The text's own direction decides, never the interface's: Muslim 1807a
+    /// with the marks its dataset has, in an English and an Arabic interface.
+    #[test]
+    fn scripture_breaks_alike_in_every_interface() {
+        let text = "مِنَ النَّاسِ قَالَ \u{200F}\"\u{200F} بَايِعْ يَا سَلَمَةُ \u{200F}\"\u{200F} \u{200F}.\u{200F} قَالَ قُلْتُ قَدْ بَايَعْتُكَ \u{200F}-\u{200F} قَالَ \u{200F}-\u{200F} فَرَآنِي";
+        for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
+            let _interface = mandara_i18n::scoped(Some(lang));
+            for width in 24..90 {
+                let shown = rows(text, Some(width as f32));
+                for row in &shown {
+                    let bare: String = row.chars().filter(|c| !matches!(c, '\u{200E}' | '\u{200F}')).collect();
+                    assert!(!bare.starts_with("\" .") && !bare.starts_with('.'), "{lang:?} {width}: {bare}");
+                    assert!(!bare.starts_with("- فَرَآنِي") && !bare.ends_with('-') || bare.ends_with("قَالَ -"), "{lang:?} {width}: {bare}");
+                }
+            }
+        }
+    }
+
+    /// The bundled hadith, at every width of a panel or a narrow card.
+    #[test]
+    fn no_row_of_the_collection_starts_with_what_closes_the_one_before() {
+        let catalog = mandara_services::jannah::catalog::catalog();
+        let bare = |s: &str| s.chars().filter(|c| !matches!(c, '\u{200E}' | '\u{200F}')).collect::<String>();
+        let dashes = |s: &str| bare(s).split_whitespace().filter(|w| matches!(*w, "-" | "–" | "ـ")).count();
+        let mut met = 0;
+        for text in catalog.hadith_ids().filter_map(|id| catalog.get(id)).map(|i| i.arabic) {
+            let paired = dashes(text).is_multiple_of(2);
+            for width in [48.0, 61.0, 74.0, 97.0] {
+                for r in break_rows(text, Some(width), &mut chars(text)) {
+                    let row = bare(&text[r.clone()]);
+                    assert!(!row.starts_with(['.', '،', '؛', '؟']) && !row.starts_with("\" ."), "{width}: {row}");
+                    let first = row.split_whitespace().next().unwrap_or_default();
+                    if paired && matches!(first, "-" | "–" | "ـ") {
+                        met += 1;
+                        assert!(dashes(&text[..r.start]).is_multiple_of(2), "{width}: a closing dash starts {row}");
+                    }
+                }
+            }
+        }
+        assert!(met > 0, "the collection has phrases between dashes");
+    }
+
     fn rows(text: &str, max: Option<f32>) -> Vec<&str> {
         break_rows(text, max, &mut chars(text)).into_iter().map(|r| &text[r]).collect()
     }
