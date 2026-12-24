@@ -106,6 +106,16 @@ impl Store {
     }
 }
 
+impl Drop for Store {
+    /// Closing the file isn't enough: a child this process is just starting
+    /// has it open, and so locked, until it becomes another program.
+    fn drop(&mut self) {
+        if let Some(file) = self.held.get_mut() {
+            let _ = file.unlock();
+        }
+    }
+}
+
 fn write(file: &mut File, way_back: &WayBack) -> std::io::Result<()> {
     let text = serde_json::to_vec(way_back)?;
     file.set_len(0)?;
@@ -140,6 +150,18 @@ mod tests {
         assert_eq!(Store::new(path.clone(), None).left_behind(), None);
         shell.note(None);
         assert!(!path.exists(), "gone once used");
+    }
+
+    /// A child has its parent's open files until it becomes another program.
+    #[test]
+    fn a_child_just_started_does_not_hold_on_to_a_way_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("undo.json");
+        let studio = Store::new(path.clone(), None);
+        studio.note(Some(&way_back(false)));
+        let _child = studio.held.lock().as_ref().unwrap().try_clone().unwrap();
+        drop(studio);
+        assert_eq!(Store::new(path, None).left_behind(), Some(way_back(false)));
     }
 
     #[test]
