@@ -771,6 +771,23 @@ and verifies models, and provides a dry-run test bench. See
 - **Performance**: the shell's own CPU, RAM and threads, and a supervisor
   you can turn off.
 
+### Font library (Typography)
+
+The list narrows as you type a family or designer, and by kind (sans serif,
+serif, headlines, handwriting, monospace), by script, to variable fonts or
+to the ones you installed; the previews then spell the script you chose.
+The Scripts menu has the scripts in everyday use; a font for a rarer or
+ancient one is found by its name. Tick families to pick them (Shift picks a
+range, Ctrl+A or **Select all** everything listed) and install or remove
+them together from the bar under the list. The bar shows how many are done
+and how much is downloaded, stops them all with **Cancel all**, and names
+the ones that failed, with **Retry**. Installs go on when you leave the
+page. Click a family for its styles, license, scripts and size. **Remove**
+asks for a second click; it deletes only what Mandara installed and says
+where the font was in use. **From files** installs `.ttf`, `.otf`, `.ttc`
+and `.otc` files and `.zip` archives, and **Sources** (the globe in a narrow
+window) has the online switch, the lists and your own font indexes.
+
 ### Mandara updates (About)
 
 The update card at the top of About is how Mandara updates itself. It shows

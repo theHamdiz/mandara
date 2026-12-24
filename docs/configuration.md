@@ -1584,28 +1584,34 @@ online = false   # true once you agree in Studio → Typography → Font library
 sources = []     # up to 24 extra font indexes, https:// addresses only
 ```
 
-The library belongs to the Typography plugin. Until `online` is on, opening
-it contacts nothing; `fonts install <family>` and `fonts sources refresh`
-fetch because you asked. Mandara's offline mode blocks all of it.
+The library belongs to the Typography plugin. Nothing is contacted until you
+turn `online` on, or ask for something that needs it: a button such as
+Install or Add, or `fonts install <family>`, `fonts sources refresh` and
+`fonts sources add`. Mandara's offline mode blocks all of it.
 
-**Where fonts come from.** The lists of Google Fonts and Noto are read from
-a public font index on GitHub, at one exact revision, and the font files
-from GitHub or jsDelivr. Previews are small pieces of each font from Google
-Fonts. These services see your internet address. Every file is checked
-against the size and SHA-256 hash in the list before it is installed. An
-index you add is checked the same way, but nobody at Mandara has looked at
-it, and Studio says so.
+**Where fonts come from.** The lists of Google Fonts and Noto come from the
+public index
+[storytold/craft-font-index](https://github.com/storytold/craft-font-index),
+at one exact revision: from jsDelivr first, then from GitHub. The font files
+come from the same two services, and previews, small pieces of each font,
+from Google Fonts. An index you add is contacted at its own address, and its
+files at the addresses it gives. All of them see your internet address.
+Every file is checked against the size and SHA-256 hash in the list before
+it is installed. An index you add is checked the same way, but nobody at
+Mandara has looked at it, and Studio says so. An index may be up to 24 MiB
+unpacked.
 
 **Where they go.** Each family gets a folder in
 `$XDG_DATA_HOME/fonts/mandara/library` (normally
 `~/.local/share/fonts/mandara/library`), written whole or not at all, with a
 `.mandara-font.json` beside the files naming what was installed, from where
 and under which license. Removing a family deletes only the files listed
-there that are unchanged; anything you edited or added stays. Your other
-fonts are never touched. Other apps see the fonts as soon as they next ask
+there that are unchanged; anything you edited or added stays. Fonts you put
+into the folder yourself work in Mandara too. Your other fonts are never
+touched. Other apps see the fonts as soon as they next ask
 Fontconfig.
 
-**Your own files.** `.ttf`, `.otf`, `.ttc` and `.zip` archives with them.
+**Your own files.** `.ttf`, `.otf`, `.ttc`, `.otc` and `.zip` archives with them.
 Files are checked to be real fonts; folders inside an archive are ignored,
 and links and archives that unpack to more than 2 GiB are refused.
 

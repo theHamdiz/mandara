@@ -12,9 +12,9 @@ About → What's new shows it too.
   Fonts and Noto families, each drawn in its own face. Search, filter by
   kind or script (Arabic included), pick as many as you like and install or
   remove them together. They work in Mandara's font lists right away,
-  without a restart. It is off until you agree to browse online.
-- **Install your own fonts.** The library also takes `.ttf`, `.otf` and
-  `.ttc` files, and `.zip` archives with them.
+  without a restart. Nothing is downloaded until you agree to browse online.
+- **Install your own fonts.** The library also takes `.ttf`, `.otf`, `.ttc`
+  and `.otc` files, and `.zip` archives with them.
 - **Fonts from the terminal.** `mandara msg fonts search`, `list`,
   `install`, `remove` and `sources` do the same, with JSON replies. An open
   library in Studio keeps up with them.
