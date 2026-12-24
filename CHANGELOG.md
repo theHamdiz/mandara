@@ -6,6 +6,24 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **Picture puzzle.** A new game turns any picture into a jigsaw: one of
+  yours, your wallpaper, or the seaside scene that ships with it. Pick from
+  12 to 300 interlocking pieces, drag them out of the tray and watch them
+  snap together. Turn it on in Studio → Plugins → Games.
+- **Number slide.** Slide the numbered tiles into order on boards from
+  3 × 3 to 8 × 8. Every board can be solved, and each size keeps your best
+  time and move count.
+- **Minesweeper.** Beginner, Intermediate, Expert or a field of your own.
+  The first click always opens an area, and you can ask for fields that
+  never need a guess.
+
+### Fixed
+
+- **Arabic punctuation.** An ellipsis, a dash or a quotation mark at the end
+  of an Arabic word now sits at its end, not between two words.
+
 ## 0.63.0 — 2026-12-24
 
 About lists every recent contributor, Update all stays in the shell, video wallpapers follow the GPU, and the bar gains a shortcuts menu, edge menus, per-item capsules, a visualizer and a preset switcher.
