@@ -18,6 +18,16 @@ About → What's new shows it too.
 - **Fonts from the terminal.** `mandara msg fonts search`, `list`,
   `install`, `remove` and `sources` do the same, with JSON replies.
 
+### Fixed
+
+- **Arabic punctuation sits where it belongs.** A colon or comma between an
+  Arabic word and a number or a Latin name no longer jumps to the other side
+  of the word.
+- **Arabic, Persian and Urdu line up.** Hints in empty text fields start on
+  the right, switches and the buttons of dialogs are mirrored, lists use
+  the Arabic comma, and a short line no longer drops its last word to a
+  second row on scaled displays.
+
 ## 0.63.0 — 2026-12-24
 
 About lists every recent contributor, Update all stays in the shell, video wallpapers follow the GPU, and the bar gains a shortcuts menu, edge menus, per-item capsules, a visualizer and a preset switcher.
