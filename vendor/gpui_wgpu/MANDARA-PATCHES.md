@@ -549,6 +549,13 @@ each mark alone in Inter: a Noto Sans CJK face draws it, and at most ten
 more files get mapped (it failed with the platform fallback: Noto Sans
 Mongolian drew `、`).
 
+## 29. Glyph offsets (`cosmic_text_system.rs`)
+
+`layout_line` passes on cosmic-text's `x_offset` / `y_offset` (in em, upwards)
+as the new `ShapedGlyph::offset` (see patch 17 of the vendored `gpui`). Upstream
+dropped them, so marks placed by the font's GPOS table were drawn at the pen.
+Test: `vowel_marks_stand_where_the_font_puts_them` in `mandara-ui`.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid

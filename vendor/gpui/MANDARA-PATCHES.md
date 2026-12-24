@@ -505,6 +505,19 @@ reached with Tab into view.
 
 Mandara Studio uses it to scroll its settings page after Tab.
 
+## 17. Marks where the font puts them (`text_system/line_layout.rs`, `text_system/line.rs`)
+
+Upstream's `ShapedGlyph` has only the pen position, so what a font's
+positioning table says about a mark (how far from the pen it is drawn) was
+lost: in vocalised Arabic a fatha stood beside its shadda, and the small meem
+of تٌۢ on top of the tanween.
+
+* `ShapedGlyph` gains `offset`, which `paint_line` adds to the glyph's place.
+  Carets, wrapping, hit tests and highlights still go by `position`, so nothing
+  measured changes.
+* The vendored `gpui_wgpu` fills it (its patch 29). Upstream's macOS, Windows
+  and web text systems, never built for Mandara, do not.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

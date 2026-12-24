@@ -49,6 +49,11 @@ pub struct ShapedGlyph {
     /// The position of this glyph in its containing line.
     pub position: Point<Pixels>,
 
+    /// Mandara patch 17: how far from `position` the font draws the glyph (a
+    /// vowel mark over its letter). For painting only: carets, wrapping and
+    /// hit tests go by `position`.
+    pub offset: Point<Pixels>,
+
     /// The index of this glyph in the original text.
     pub index: usize,
 
@@ -158,6 +163,7 @@ impl LineLayout {
                     .map(|g| ShapedGlyph {
                         id: g.id,
                         position: point(g.position.x - x_offset, g.position.y),
+                        offset: g.offset,
                         index: g.index - byte_index,
                         is_emoji: g.is_emoji,
                     })
@@ -843,6 +849,8 @@ mod tests {
         ShapedGlyph {
             id: GlyphId(0),
             position: point(px(x), px(0.)),
+            offset: Point::default(),
+            offset: Point::default(),
             index,
             is_emoji: false,
         }

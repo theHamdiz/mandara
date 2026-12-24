@@ -426,6 +426,30 @@ mod tests {
         assert!(digit > letter, "RTL: the number reads first, at the right");
     }
 
+    /// Vowel marks stand where the font puts them: the fatha of بَّ over its
+    /// shadda, and the small meem of تٌۢ beside the tanween, not on it.
+    #[test]
+    fn vowel_marks_stand_where_the_font_puts_them() {
+        let _lock = lock_chain();
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        if !system.all_font_names().iter().any(|f| f == "Amiri Quran") {
+            eprintln!("Amiri Quran not installed; skipping");
+            return;
+        }
+        let id = system.font_id(&gpui::font("Amiri Quran")).expect("font");
+        let glyphs = |text: &str| -> Vec<(f32, f32, f32)> {
+            let layout = system.layout_line(text, px(100.0), &[FontRun { len: text.len(), font_id: id }]);
+            layout.runs.iter().flat_map(|r| &r.glyphs).map(|g| (f32::from(g.position.x), f32::from(g.offset.x), f32::from(g.offset.y))).collect()
+        };
+        for text in ["بَّ", "تٌۢ"] {
+            let glyphs = glyphs(text);
+            assert!(glyphs.iter().any(|g| g.1 != 0.0 || g.2 != 0.0), "{text}: every mark is at the pen: {glyphs:?}");
+        }
+        // The painter adds the offset; carets and wrapping go by the pen,
+        // which a mark never moves.
+        assert_eq!(glyphs("ب")[0].0, glyphs("بَّ")[0].0);
+    }
+
     /// Glyph x positions by source byte index.
     fn positions(system: &CosmicTextSystem, text: &str) -> Vec<(usize, f32, gpui::FontId, u32)> {
         let id = system.font_id(&gpui::font("Inter")).expect("font");
