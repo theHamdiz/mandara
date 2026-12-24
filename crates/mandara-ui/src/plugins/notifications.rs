@@ -130,7 +130,7 @@ const DISMISS_PX: f32 = 24.0;
 
 // Card height estimate (sizes the panel before layout).
 const EST_PAD_H: f32 = 24.0;
-const EST_TITLE_H: f32 = 18.0;
+const EST_TITLE_H: f32 = 23.0;
 const EST_BODY_GAP_H: f32 = 3.0;
 /// Characters per body line at the card width.
 const EST_CHARS_PER_LINE: f32 = 44.0;
@@ -139,6 +139,8 @@ const EST_CHAR_PX: f32 = 6.8;
 const EST_BESIDE_TEXT_PX: f32 = CARD_PAD_PX * 2.0 + CARD_ICON_PX + CARD_GAP_PX;
 const EST_ACTIONS_H: f32 = 32.0;
 const EST_NOTE_H: f32 = 19.0;
+/// The bar and the gaps above it.
+const EST_PROGRESS_H: f32 = TEXT_GAP_PX * 2.0 + PROGRESS_H_PX;
 const EST_MIN_CARD_H: f32 = 62.0;
 /// Gap between cards in a group.
 const GROUP_GAP_PX: f32 = 6.0;
@@ -690,7 +692,8 @@ fn card_height(n: &Notification) -> f32 {
     };
     let actions = if n.actions.iter().any(|(k, _)| k != "default") { EST_ACTIONS_H } else { 0.0 };
     let note = if n.note.is_empty() { 0.0 } else { EST_NOTE_H };
-    (EST_PAD_H + EST_TITLE_H + body + note + actions).max(EST_MIN_CARD_H)
+    let progress = if n.progress.is_some() { EST_PROGRESS_H } else { 0.0 };
+    (EST_PAD_H + EST_TITLE_H + body + note + progress + actions).max(EST_MIN_CARD_H)
 }
 
 fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraPalette) -> impl IntoElement {
@@ -1299,6 +1302,35 @@ mod tests {
         assert_eq!(say(Lang::Ar, 3), ["3 إشعارات", "3 إشعارات غير مقروءة"]);
         assert_eq!(say(Lang::Ar, 11), ["11 إشعارًا", "11 إشعارًا غير مقروء"]);
         assert_eq!(say(Lang::Ru, 22), ["22 уведомления", "22 непрочитанных уведомления"]);
+    }
+
+    /// The panel is as high as `center` says: a card it counts too low is
+    /// cut off at the panel's edge.
+    #[test]
+    fn the_panel_has_room_for_every_card() {
+        struct List(NotificationsState, Rc<Cell<f32>>);
+        impl gpui::Render for List {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                let (list, _, _) = center(&self.0, &mandara_theme::engine::default_palette(true), None, PAD, PAGE_SIZE, false, None);
+                let height = self.1.clone();
+                div().size_full().child(div().w(px(PANEL_W - 2.0 * PAD)).relative().child(list).child(gpui::canvas(move |b, _, _| height.set(b.size.height.into()), |_, _, _, _| {}).absolute().size_full()))
+            }
+        }
+        crate::test_app::run(&[|cx| {
+            let card = |id, progress| Notification { id, app_name: "mail".into(), summary: "New message".into(), body: "See you at six".into(), progress, ..Default::default() };
+            for progress in [None, Some(40)] {
+                for count in [1, 2, 6] {
+                    let state = NotificationsState { active: true, items: (0..count).map(|id| card(id, progress)).collect(), ..Default::default() };
+                    let (_, said, more) = center(&state, &mandara_theme::engine::default_palette(true), None, PAD, PAGE_SIZE, false, None);
+                    let height = Rc::new(Cell::new(0.0));
+                    let seen = height.clone();
+                    let window = cx.open_window(gpui::WindowOptions::default(), |_, cx| cx.new(|_| List(state, seen))).expect("a window");
+                    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).expect("a frame");
+                    let real = height.get();
+                    assert!(!more && real > 0.0 && said >= real - 1.0 && said <= real + PAD, "{count} cards, progress {progress:?}: {said} for {real}");
+                }
+            }
+        }]);
     }
 
     #[test]
