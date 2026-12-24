@@ -184,6 +184,8 @@ const PREVIEW_MAIN_SHARE: f32 = 0.66;
 const PREVIEW_STACK_BELOW_PX: f32 = 520.0;
 const PREVIEW_RADIUS: f32 = 20.0;
 const RELATED_MAX: usize = 2;
+/// How much of a cover's width is clear of its icon, from the left.
+const CAPTION_SHARE: f32 = 0.56;
 const RELATED_STACKED_ASPECT: f32 = 0.32;
 /// Setting names previewed on the settings card.
 const SETTINGS_PREVIEW_MAX: usize = 4;
@@ -1826,14 +1828,19 @@ impl StudioView {
                         .child(
                             div()
                                 .absolute()
+                                // Covers don't mirror: the icon is on
+                                // their right in every language, so the
+                                // caption keeps to their left.
                                 .left_0()
-                                .right_0()
                                 .bottom_0()
+                                .w(gpui::relative(CAPTION_SHARE))
                                 .p(px(SPACE_12_PX))
-                                .row()
+                                .flex()
                                 .flex_col()
+                                .text_left()
                                 .child(
                                     div()
+                                        .truncate()
                                         .text_size(px(TEXT_10_5_PX))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.on_surface_variant.hsla())
