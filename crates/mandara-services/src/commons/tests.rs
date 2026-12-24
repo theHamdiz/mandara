@@ -197,6 +197,21 @@ fn a_held_key_has_one_request_running_and_one_waiting() {
     assert!(!line.state.lock().running, "the next one goes at once");
 }
 
+/// The newest request waits, and one called off before its thread got to run
+/// comes after it: the player still gets the photo.
+#[test]
+fn a_request_called_off_before_it_came_takes_nobodys_place() {
+    let (line, live, gone) = (Line::new(), AtomicBool::new(false), AtomicBool::new(true));
+    let running = line.turn(&live).unwrap();
+    std::thread::scope(|s| {
+        let waits = s.spawn(|| line.turn(&live).map(|_| ()));
+        until(|| line.state.lock().newest == 2);
+        assert_eq!(line.turn(&gone).map(|_| ()), Err(Failure::Cancelled));
+        drop(running);
+        assert_eq!(waits.join().unwrap(), Ok(()));
+    });
+}
+
 /// The game is let go of while its photo is still being looked for.
 #[test]
 fn what_an_older_request_found_is_not_kept_after_letting_go() {

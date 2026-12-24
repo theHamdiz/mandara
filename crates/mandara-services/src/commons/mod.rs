@@ -564,6 +564,10 @@ impl Line {
     /// overtaken by a newer one, it doesn't get a turn.
     fn turn(&self, cancel: &AtomicBool) -> Result<Turn<'_>, Failure> {
         let mut state = self.state.lock();
+        // Called off before it came: it takes nobody's place.
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Failure::Cancelled);
+        }
         state.newest += 1;
         let me = state.newest;
         // The one that waited so far makes way.
