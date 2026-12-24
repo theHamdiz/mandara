@@ -12,9 +12,10 @@ use super::super::{HadithCard, HadithInfo, HadithProgress, JannahInfo, QuranInfo
 const VERSE: &str = "وَٱدْخُلِى جَنَّتِى";
 const VERSE_REFERENCE: &str = "Al-Fajr 89:30 · tanzil.net";
 const VERSE_REFERENCE_AR: &str = "الفجر ٨٩:٣٠ · tanzil.net";
-/// Verbatim words of Sahih al-Bukhari 574, checked against bundled content.
-const HADITH: &str = "مَنْ صَلَّى الْبَرْدَيْنِ دَخَلَ الْجَنَّةَ";
-const HADITH_NUMBER: u32 = 574;
+/// Verbatim words of Sahih al-Bukhari 3251 from the one who tells it on,
+/// checked against bundled content.
+const HADITH: &str = "حَدَّثَنَا أَنَسُ بْنُ مَالِكٍ ـ رضى الله عنه ـ عَنِ النَّبِيِّ صلى الله عليه وسلم قَالَ \u{200F} \"\u{200F} إِنَّ فِي الْجَنَّةِ لَشَجَرَةً يَسِيرُ الرَّاكِبُ فِي ظِلِّهَا مِائَةَ عَامٍ لاَ يَقْطَعُهَا \u{200F}\"\u{200F}\u{200F}.\u{200F}";
+const HADITH_NUMBER: u32 = 3251;
 /// An illustrative reading position near the end of the khatm.
 const KHATM_SHARE: f32 = 0.97;
 /// Two completed days and the current, unchecked example day.
@@ -36,6 +37,7 @@ pub(super) fn populate(scene: &mut WidgetScene, kind: &WidgetKind) {
             match options.layout {
                 JannahLayout::Quote => {
                     sample.arabic = HADITH.into();
+                    sample.chain_aside = true;
                     sample.reference = format!("{} {HADITH_NUMBER}", t("Sahih al-Bukhari"));
                     sample.reference_ar = format!("صحيح البخاري {}", catalog::arabic_digits(&HADITH_NUMBER.to_string()));
                 }
@@ -53,7 +55,7 @@ pub(super) fn populate(scene: &mut WidgetScene, kind: &WidgetKind) {
             let collection = collections::info(options.collection);
             scene.data.hadith = Some(HadithInfo {
                 today: Some(HadithCard {
-                    words: HADITH.into(), reference: format!("{} {HADITH_NUMBER}", t("Sahih al-Bukhari")),
+                    words: HADITH.into(), chain_aside: true, reference: format!("{} {HADITH_NUMBER}", t("Sahih al-Bukhari")),
                     reference_ar: format!("صحيح البخاري {}", catalog::arabic_digits(&HADITH_NUMBER.to_string())),
                     ..Default::default()
                 }),
@@ -97,7 +99,7 @@ mod tests {
     fn scripture_examples_match_the_bundled_sources_verbatim() {
         let catalog = catalog::catalog();
         assert_eq!(catalog.get(catalog.find("89:30").unwrap()).unwrap().arabic, VERSE);
-        assert_eq!(catalog.get(catalog.find("bukhari-574").unwrap()).unwrap().arabic, HADITH);
+        assert_eq!(catalog.get(catalog.find("bukhari-3251").unwrap()).unwrap().arabic, HADITH);
     }
 
     #[test]

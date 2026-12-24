@@ -29,9 +29,10 @@ pub fn greeter(lang: Lang, key: &str) -> Option<&'static str> {
     crate::packs::pack(lang)?.get_prefixed(GREETER_PREFIX, key)
 }
 
-/// Reverse shell lookups must never return a login-only prefixed key.
+/// Reverse shell lookups must never return a prefixed key: a login-only one
+/// or a number form.
 pub(crate) fn shared_key<'a>(pack: &pack::Pack<'a>, value: &str) -> Option<&'a str> {
-    pack.iter().find(|(key, translation)| !key.starts_with(GREETER_PREFIX) && *translation == value).map(|(key, _)| key)
+    pack.iter().find(|(key, translation)| !key.starts_with(GREETER_PREFIX) && !crate::FORMS.iter().any(|form| key.starts_with(form)) && *translation == value).map(|(key, _)| key)
 }
 
 #[cfg(test)]

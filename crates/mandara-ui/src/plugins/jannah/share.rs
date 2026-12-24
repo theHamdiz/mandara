@@ -115,18 +115,18 @@ fn document(
         },
         palette: palette.clone(),
         fonts,
-        blocks: Vec::with_capacity(6),
+        blocks: Vec::with_capacity(7),
     };
-    let block = |text, family, size, color, gap| Block {
-        text,
-        family,
-        size,
+    let block = |text: String, family, size, color, gap| Block {
         line_height: size
             * if matches!(family, Family::Scripture) {
-                super::ARABIC_LINE_EM
+                super::line_em(&text)
             } else {
                 MEANING_LINE_EM
             },
+        text,
+        family,
+        size,
         weight: 400,
         tabular: false,
         align: Some(cosmic_text::Align::Center),
@@ -163,20 +163,29 @@ fn document(
             ));
         }
     }
-    if full && !item.is_verse() && item.full_arabic() != item.arabic {
+    if let Some(chain) = item.chain().filter(|_| full) {
         doc.blocks.push(block(
-            t("With its chain of narrators").into(),
+            t("Chain of narrators").into(),
             Family::Ui,
             crate::kit::text::LABEL,
             palette.on_surface_variant,
             crate::kit::tokens::XS,
         ));
         doc.blocks.push(block(
-            item.full_arabic().into(),
+            chain.into(),
             Family::Scripture,
             super::panel::SHARE_CHAIN_PX,
             palette.on_surface_variant,
             super::panel::SHARE_GAP,
+        ));
+    }
+    if item.chain().is_some() && !full {
+        doc.blocks.push(block(
+            t(super::super::reading::CHAIN_NOTE).into(),
+            Family::Ui,
+            crate::kit::text::LABEL,
+            palette.on_surface_variant,
+            crate::kit::tokens::XS,
         ));
     }
     let mut reference = block(
@@ -426,7 +435,7 @@ mod tests {
         let item = catalog
             .hadith_ids()
             .filter_map(|id| catalog.get(id))
-            .find(|item| item.full_arabic() != item.arabic)
+            .find(|item| item.chain().is_some())
             .expect("the catalog contains a narrated chain");
         let palette = mandara_theme::engine::default_palette(false);
         let fonts = FontNames::new("Inter", "Inter", "Alexandria", "JetBrains Mono");
@@ -444,7 +453,7 @@ mod tests {
         assert!(
             full.blocks
                 .iter()
-                .any(|block| block.text == item.full_arabic())
+                .any(|block| Some(block.text.as_ref()) == item.chain())
         );
         let collapsed =
             document(&item.key, &None, false, 25.0, 16.0, &palette, fonts, 1.0).unwrap();
@@ -452,7 +461,10 @@ mod tests {
             !collapsed
                 .blocks
                 .iter()
-                .any(|block| block.text == item.full_arabic())
+                .any(|block| Some(block.text.as_ref()) == item.chain())
         );
+        // An image without it says so.
+        let says = |doc: &Document| doc.blocks.iter().any(|b| b.text == t(super::super::super::reading::CHAIN_NOTE));
+        assert!(says(&collapsed) && !says(&full));
     }
 }

@@ -20,8 +20,13 @@ use super::rotation::Sources;
 pub const RING: usize = 16;
 /// The file's format; any other version is ignored (a fresh start).
 pub const VERSION: u32 = 1;
-/// Items a pick may avoid besides the recent ones (what is on screen).
-const AVOID_MAX: usize = 4;
+/// Most recently sent notifications remembered.
+const SENT_RING: usize = 8;
+/// Items on screen: the reminder and the desktop widgets' pick.
+const ON_SCREEN: usize = 2;
+/// Items a pick may avoid besides the recent ones: what is on screen, then
+/// what notifications brought lately.
+const AVOID_MAX: usize = ON_SCREEN + SENT_RING;
 
 /// How many of the latest items a pool of `n` keeps clear of: a third of
 /// the pool, at most [`RING`]. One item is all there is; two alternate.
@@ -102,10 +107,14 @@ pub struct Recent {
 impl Recent {
     /// `id` was shown: it becomes the newest (forgetting the oldest).
     pub fn push(&mut self, id: ItemId) {
+        self.push_within(RING, id);
+    }
+
+    fn push_within(&mut self, most: usize, id: ItemId) {
         if let Some(at) = self.ids.iter().position(|x| *x == id) {
             self.ids.remove(at);
         }
-        if self.ids.len() == RING {
+        while self.ids.len() >= most {
             self.ids.pop_front();
         }
         self.ids.push_back(id);
@@ -147,16 +156,18 @@ pub fn uniform(n: usize, draw: &mut impl FnMut() -> u64) -> usize {
 
 /// A fresh item from `pool`, uniformly at random among those that are
 /// neither one of `recent`'s latest [`window`] (counting only the pool's
-/// own items) nor in `avoid` (what is on screen now). A pool too small for
-/// all of that only keeps clear of the newest and `avoid`, then of the
-/// newest alone; one item is always itself. `None` for an empty pool.
+/// own items) nor in `avoid` (what is on screen now, then what reminders
+/// brought). A pool too small for all of that keeps clear of the newest and
+/// what is on screen (the first [`ON_SCREEN`] of `avoid`), then of what is on
+/// screen, then of the first of those alone; one item is always itself.
+/// `None` for an empty pool.
 pub fn pick(pool: &Pool, recent: &Recent, avoid: &[ItemId], draw: &mut impl FnMut() -> u64) -> Option<ItemId> {
     let n = pool.len();
     if n <= 1 {
         return pool.iter().next();
     }
     // Strict first, then gentler where the pool can't satisfy it.
-    for strictness in [window(n), 1, 0] {
+    for (latest, on_screen) in [(window(n), AVOID_MAX), (1, ON_SCREEN), (0, ON_SCREEN), (0, 1)] {
         let mut skip = [ItemId(u32::MAX); RING + AVOID_MAX];
         let mut len = 0;
         let mut add = |id: ItemId, len: &mut usize| {
@@ -165,13 +176,11 @@ pub fn pick(pool: &Pool, recent: &Recent, avoid: &[ItemId], draw: &mut impl FnMu
                 *len += 1;
             }
         };
-        for id in recent.newest_first().filter(|id| pool.contains(*id)).take(strictness) {
+        for id in recent.newest_first().filter(|id| pool.contains(*id)).take(latest) {
             add(id, &mut len);
         }
-        if strictness > 0 {
-            for id in avoid.iter().take(AVOID_MAX) {
-                add(*id, &mut len);
-            }
+        for id in avoid.iter().take(on_screen) {
+            add(*id, &mut len);
         }
         let skip = &skip[..len];
         let left = n - len;
@@ -209,6 +218,9 @@ pub struct Memory {
     /// The period (see [`super::rotation::period`]) and the item the
     /// desktop widgets show through it.
     pub widget: Option<(i64, ItemId)>,
+    /// What notifications brought lately (at most [`SENT_RING`]). Apart from
+    /// `recent`, so Previous never leads to something that wasn't on screen.
+    pub sent: Recent,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -219,6 +231,9 @@ struct File {
     recent: Vec<String>,
     #[serde(default)]
     widget: Option<WidgetFile>,
+    /// Item keys, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sent: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -239,12 +254,14 @@ impl Memory {
         let Some(file) = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<File>(&b).ok()).filter(|f| f.version == VERSION) else {
             return Memory::default();
         };
-        let mut recent = Recent::default();
-        for id in file.recent.iter().filter_map(|k| find_key(cat, k)) {
-            recent.push(id);
-        }
+        let ring = |keys: &[String]| {
+            let mut ring = Recent::default();
+            keys.iter().filter_map(|k| find_key(cat, k)).for_each(|id| ring.push(id));
+            ring
+        };
+        let (recent, sent) = (ring(&file.recent), ring(&file.sent));
         let widget = file.widget.and_then(|w| Some((w.period, find_key(cat, &w.key)?)));
-        Memory { recent, widget }
+        Memory { recent, widget, sent }
     }
 
     /// Writes the memory to `path` (atomically, compact).
@@ -257,6 +274,7 @@ impl Memory {
             version: VERSION,
             recent: self.recent.oldest_first().filter_map(key).collect(),
             widget: self.widget.and_then(|(period, id)| Some(WidgetFile { period, key: key(id)? })),
+            sent: self.sent.oldest_first().filter_map(key).collect(),
         };
         let json = serde_json::to_vec(&file).map_err(|e| e.to_string())?;
         mandara_config::store::write_atomic(path, &json).map_err(|e| format!("{}: {e:#}", path.display()))
@@ -337,6 +355,14 @@ impl Reminders {
         self.draw(pool, draw)
     }
 
+    /// A fresh reminder for a notification. What is on screen, and where
+    /// Previous and Next lead, stays as it is.
+    pub fn notify(&mut self, pool: &Pool, draw: &mut impl FnMut() -> u64) -> Option<ItemId> {
+        let id = pick(pool, &self.memory.recent, &self.avoid(), draw)?;
+        self.memory.sent.push_within(SENT_RING, id);
+        Some(id)
+    }
+
     /// Previous: the reminder shown before this one (`None`, and nothing
     /// moves, when there is none).
     pub fn prev(&mut self) -> Option<ItemId> {
@@ -357,7 +383,7 @@ impl Reminders {
         match by {
             0 => self.current,
             b if b < 0 => self.memory.recent.nth_newest(self.back + b.unsigned_abs() as usize),
-            _ => pick(pool, &self.memory.recent, &self.on_screen(), draw),
+            _ => pick(pool, &self.memory.recent, &self.avoid(), draw),
         }
     }
 
@@ -371,7 +397,7 @@ impl Reminders {
         {
             return (Some(id), false);
         }
-        let id = pick(pool, &self.memory.recent, &self.on_screen(), draw);
+        let id = pick(pool, &self.memory.recent, &self.avoid(), draw);
         self.memory.widget = id.map(|id| (period, id));
         (id, true)
     }
@@ -383,20 +409,30 @@ impl Reminders {
         for id in mine.oldest_first() {
             self.memory.recent.push(id);
         }
+        let mine = std::mem::replace(&mut self.memory.sent, loaded.sent);
+        for id in mine.oldest_first() {
+            self.memory.sent.push_within(SENT_RING, id);
+        }
         if self.memory.widget.is_none() {
             self.memory.widget = loaded.widget;
         }
     }
 
-    fn on_screen(&self) -> [ItemId; 2] {
-        let none = ItemId(u32::MAX);
-        [self.current.unwrap_or(none), self.memory.widget.map_or(none, |(_, id)| id)]
+    /// What a pick keeps clear of besides what was shown lately: what is on
+    /// screen, then what notifications brought.
+    fn avoid(&self) -> [ItemId; AVOID_MAX] {
+        let mut avoid = [ItemId(u32::MAX); AVOID_MAX];
+        let on_screen = [self.current, self.memory.widget.map(|(_, id)| id)];
+        for (slot, id) in avoid.iter_mut().zip(on_screen.into_iter().chain(self.memory.sent.newest_first().map(Some))) {
+            *slot = id.unwrap_or(*slot);
+        }
+        avoid
     }
 
     fn draw(&mut self, pool: &Pool, draw: &mut impl FnMut() -> u64) -> Option<ItemId> {
         self.fresh = false;
         self.back = 0;
-        let id = pick(pool, &self.memory.recent, &self.on_screen(), draw);
+        let id = pick(pool, &self.memory.recent, &self.avoid(), draw);
         self.current = id;
         if let Some(id) = id {
             self.memory.recent.push(id);
@@ -779,5 +815,76 @@ mod tests {
         assert_eq!(partial.widget, None);
         std::fs::write(&path, br#"{"version":1}"#).unwrap();
         assert_eq!(Memory::load(&path, c), Memory::default());
+    }
+
+    #[test]
+    fn a_notification_leaves_what_is_on_screen_alone() {
+        let c = catalog();
+        let pool = Pool::new(c, Sources::Both, None);
+        let mut draw = seeded(3);
+        let mut r = Reminders::default();
+        let shown: Vec<ItemId> = (0..4).filter_map(|_| r.next(&pool, &mut draw)).collect();
+        // Gone back twice: two are ahead, one before.
+        r.prev();
+        r.prev();
+        assert_eq!(r.shown(), Some(shown[1]));
+        let sent: Vec<ItemId> = (0..SENT_RING).filter_map(|_| r.notify(&pool, &mut draw)).collect();
+        assert_eq!(r.shown(), Some(shown[1]), "a reminder never replaces a text on screen");
+        assert_eq!(r.next(&pool, &mut draw), Some(shown[2]));
+        assert_eq!(r.prev(), Some(shown[1]));
+        assert_eq!(r.prev(), Some(shown[0]));
+        assert!(!r.has_prev());
+        // Each was new, and none comes back soon.
+        assert_eq!(sent.iter().chain(&shown).collect::<HashSet<_>>().len(), SENT_RING + shown.len());
+        for _ in 0..2000 {
+            let pick = r.look(&pool, 1, &mut draw).unwrap();
+            assert!(!sent.contains(&pick) && !shown.contains(&pick));
+        }
+    }
+
+    /// What is on screen never comes again while the pool has anything else,
+    /// even when reminders already brought every item of it.
+    #[test]
+    fn a_small_pool_never_repeats_what_is_on_screen() {
+        let c = catalog();
+        for size in 2..=12 {
+            let limit = (1..2000).find(|l| Pool::new(c, Sources::Both, Some(*l)).len() >= size).unwrap();
+            let pool = Pool::new(c, Sources::Both, Some(limit));
+            let n = pool.len();
+            let mut draw = seeded(size as u64);
+            let mut r = Reminders::default();
+            for period in 0..60 {
+                let before = r.memory.widget.map(|(_, id)| id);
+                let current = r.next(&pool, &mut draw);
+                assert!(n < 3 || current != before, "{n}: the widgets show it");
+                let (widget, _) = r.widget(&pool, period, &mut draw);
+                assert_ne!(widget, current, "{n}: the panel shows it");
+                for _ in 0..SENT_RING {
+                    let sent = r.notify(&pool, &mut draw);
+                    assert!(n < 2 || sent != r.shown(), "{n}: a reminder brought what the panel shows");
+                    assert!(n < 3 || sent != widget, "{n}: a reminder brought what the widgets show");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_notifications_brought_is_remembered() {
+        let c = catalog();
+        let pool = Pool::new(c, Sources::Both, None);
+        let mut draw = seeded(5);
+        let mut r = Reminders::default();
+        let sent: Vec<ItemId> = (0..SENT_RING + 3).filter_map(|_| r.notify(&pool, &mut draw)).collect();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recent.json");
+        r.memory.save(&path, c).unwrap();
+        let mut restarted = Reminders::default();
+        let early = restarted.notify(&pool, &mut draw).unwrap();
+        restarted.merge(Memory::load(&path, c));
+        let kept: Vec<ItemId> = restarted.memory.sent.oldest_first().collect();
+        assert_eq!(kept.len(), SENT_RING);
+        assert_eq!(kept.last(), Some(&early));
+        assert!(sent.ends_with(&kept[..SENT_RING - 1]));
+        assert!(restarted.memory.recent.is_empty() && restarted.shown().is_none());
     }
 }

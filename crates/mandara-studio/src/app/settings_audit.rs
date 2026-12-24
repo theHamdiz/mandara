@@ -34,6 +34,7 @@ const CONSUMER_CRATES: &[&str] = &[
 const UNEXPOSED_READS: &[(&str, &str, &str)] = &[
     // Retired by `general.units`; still read so old configs keep working.
     ("weather", "fahrenheit", "legacy flag replaced by General → Units"),
+    ("jannah", "morning_reminder", "legacy switch replaced by Reminders; read until that is set"),
     ("local-ai", "url", "legacy Ollama address replaced by Local AI → Server address"),
 ];
 
@@ -391,6 +392,7 @@ pub(super) fn changed_value(s: &Setting, current: &Value) -> Option<Value> {
         Control::Choice(choices) => choices.iter().map(|(raw, _)| registry::choice_value(raw)).find(|v| v != current && !v.is_null()),
         Control::Text { .. } | Control::OptionalText { .. } | Control::Font { .. } => Some(Value::from(format!("{}-audit", current.as_str().unwrap_or("x")))),
         Control::List { .. } => Some(Value::from(vec!["audit.example"])),
+        Control::Times => Some(Value::from(vec!["06:15"])),
         Control::Time => Some(Value::from(if current.as_str() == Some("06:15") { "06:45" } else { "06:15" })),
         Control::Device { .. } | Control::Display => Some(Value::from(format!("{}-audit", current.as_str().unwrap_or("x")))),
         Control::Icon | Control::Command { .. } | Control::DepthModel | Control::RecorderBackends | Control::StashEdges => None,

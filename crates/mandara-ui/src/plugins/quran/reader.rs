@@ -40,11 +40,15 @@ const BLOCK_CHARS: usize = 320;
 /// Rows laid out beyond the visible area, px.
 const OVERDRAW_PX: f32 = 700.0;
 /// The head row and its Arabic name.
-const TOP_H: f32 = 44.0;
+const TOP_H: f32 = 52.0;
 const TOP_NAME_PX: f32 = 19.0;
+/// Of its size: the name's line, which holds its lowest tail and mark, and
+/// what the line has too much above its highest mark.
+pub(super) const NAME_LINE: f32 = 2.2;
+pub(super) const NAME_TRIM: f32 = 0.5;
 const MODE_W: f32 = 168.0;
 /// Reading mode's line height (em): the mushaf's open leading.
-const READING_LINE_EM: f32 = 2.2;
+const READING_LINE_EM: f32 = ARABIC_LINE_EM;
 /// The banner.
 const BANNER_PAD: f32 = 18.0;
 const BANNER_NAME_PX: f32 = 31.0;
@@ -250,21 +254,25 @@ impl Reader {
             selected,
             rows: c.ui.borrow().reader.rows.clone(),
         });
+        let cue = list_state.clone();
+        let here = first_ayah(&c.ui.borrow().reader.rows.borrow(), list_state.logical_scroll_top().item_ix);
         let body = list(list_state, {
             let rc = rc.clone();
             // Rows are built at layout, outside the render's language scope.
             let lang = mandara_i18n::language();
             move |ix, window, cx| mandara_i18n::with_language(Some(lang), || row(&rc, ix, window, cx))
         })
-        .w_full()
-        .flex_1();
+        .size_full();
+        // The panel around the text, for the fade over what is out of sight.
+        let ground = crate::shell::frame_color(c.palette);
+        let body = div().relative().w_full().flex_1().min_h(px(0.0)).child(body).child(super::super::reading::list_cue(&cue, ground));
         div()
             .relative()
             .h(px(height))
             .flex()
             .flex_col()
             .gap(px(tokens::SM))
-            .child(top(c, surah, study))
+            .child(top(c, surah, here, study))
             .child(body)
             .when_some(selected, |el, g| el.child(sheet(c, g)))
             .into_any_element()
@@ -323,7 +331,7 @@ fn row(rc: &Rc<RowCx>, ix: usize, window: &mut Window, cx: &mut App) -> AnyEleme
 // ── The head ─────────────────────────────────────────────────────────────
 
 /// Previous / next surah around its name, the mode and play.
-fn top(c: &Ctx, n: u16, study: bool) -> AnyElement {
+fn top(c: &Ctx, n: u16, here: Option<u16>, study: bool) -> AnyElement {
     let palette = c.palette;
     let g = gold(palette);
     let ink = palette.on_surface_variant;
@@ -342,6 +350,12 @@ fn top(c: &Ctx, n: u16, study: bool) -> AnyElement {
         digits(tf("Surah {n} · {count} ayahs", &[("n", &n), ("count", &s.ayahs)]))
     } else {
         digits(tf("{n} · {name} · {count} ayahs", &[("n", &n), ("name", &s.transliteration), ("count", &s.ayahs)]))
+    };
+    // Once past the banner, which ayah is being read (a long one fills the
+    // page, its own number out of sight).
+    let detail = match here.filter(|g| *g > s.first) {
+        Some(g) => c.book.place(g),
+        None => detail,
     };
     let mode = {
         let seg = |label: &'static str, glyph: &'static str, to: bool| {
@@ -376,7 +390,7 @@ fn top(c: &Ctx, n: u16, study: bool) -> AnyElement {
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().font_family(c.scripture.clone()).text_size(px(TOP_NAME_PX)).line_height(gpui::relative(1.3)).text_color(g.hsla()).truncate().child(s.short_name().to_string()))
+                .child(div().font_family(c.scripture.clone()).text_size(px(TOP_NAME_PX)).line_height(gpui::relative(NAME_LINE)).mt(px(-TOP_NAME_PX * NAME_TRIM)).text_color(g.hsla()).truncate().child(s.short_name().to_string()))
                 .child(caption(detail, palette).font_features(tabular_nums()).truncate()),
         )
         .when(n < mandara_services::quran::text::SURAHS, |el| el.child(icon_button("quran-next-surah", crate::bidi::dir_icon("chevron-right"), NAV_BTN, ink, None, go(n + 1))))
@@ -435,7 +449,7 @@ fn banner(rc: &RowCx) -> AnyElement {
                         .items_center()
                         .gap(px(tokens::XS + 2.0))
                         .child(kicker(digits(tf("SURAH {n}", &[("n", &n)])), palette))
-                        .child(div().font_family(rc.scripture.clone()).text_size(px(BANNER_NAME_PX)).line_height(gpui::relative(1.6)).text_color(g.hsla()).child(crate::bidi::paragraph(s.name.clone())))
+                        .child(div().font_family(rc.scripture.clone()).text_size(px(BANNER_NAME_PX)).line_height(gpui::relative(NAME_LINE)).mt(px(-BANNER_NAME_PX * NAME_TRIM)).text_color(g.hsla()).child(crate::bidi::paragraph(s.name.clone())))
                         .when(!arabic_ui(), |el| el.child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child(s.title())))
                         .child(
                             div()
@@ -614,8 +628,10 @@ fn end(rc: &RowCx) -> AnyElement {
     let n = rc.ui.borrow().reader.surah;
     let last = n >= mandara_services::quran::text::SURAHS;
     let to = if last { 1 } else { n + 1 };
-    let label = if last { tf("Back to {name}", &[("name", &surah_title(&rc.book, 1))]) } else { tf("Next: {name}", &[("name", &surah_title(&rc.book, to))]) };
+    let label = if last { tf("Back to {name}", &[("name", &surah_title(&rc.book, 1))]) } else { tf("Next surah: {name}", &[("name", &surah_title(&rc.book, to))]) };
     let (shared, ui) = (rc.shared.clone(), rc.ui.clone());
+    // The arrow stands on the side it points to: the next surah is ahead.
+    let glyph = crate::bidi::dir_icon(if last { "chevron-left" } else { "chevron-right" });
     div()
         .w_full()
         .py(px(GAP))
@@ -623,14 +639,18 @@ fn end(rc: &RowCx) -> AnyElement {
         .flex_col()
         .items_center()
         .gap(px(tokens::SM))
+        .child(super::super::reading::end_mark(t("End of the surah"), g, palette))
         .when(last, |el| el.child(caption(t("The end of the Qur'an. May Allah accept your reading."), palette)))
-        .child(pill_button("quran-next", Some(crate::bidi::dir_icon("chevron-right")), label, g, palette, move |_, cx| {
-            if let Some(b) = book(&shared) {
-                let first = b.q.surah(to).map(|s| s.first).unwrap_or(1);
-                ui.borrow_mut().reader.open(&b, first);
-            }
-            refresh(&shared, cx);
-        }))
+        .child(
+            pill_button("quran-next", last.then_some(glyph), label, g, palette, move |_, cx| {
+                if let Some(b) = book(&shared) {
+                    let first = b.q.surah(to).map(|s| s.first).unwrap_or(1);
+                    ui.borrow_mut().reader.open(&b, first);
+                }
+                refresh(&shared, cx);
+            })
+            .when(!last, |el| el.child(icon(glyph, crate::plugins::panel_fx::PILL_ICON_PX, g))),
+        )
         .into_any_element()
 }
 

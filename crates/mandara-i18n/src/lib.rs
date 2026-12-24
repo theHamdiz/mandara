@@ -382,6 +382,41 @@ pub fn tf(key: &'static str, args: &[(&str, &dyn Display)]) -> String {
     fill(t(key), args)
 }
 
+/// Prefixes of the number forms a catalog can add to a counted text, as in
+/// `"few:{n} notifications"`. A text without them keeps its one form.
+pub(crate) const FORMS: [&str; 4] = ["one:", "two:", "few:", "many:"];
+
+/// The prefix of the form `lang` uses for `count`, if it has one of its own.
+const fn form(lang: Lang, count: usize) -> Option<&'static str> {
+    let [one, two, few, many] = FORMS;
+    match (lang, count % 10, count % 100) {
+        (Lang::Ar, ..) if count == 2 => Some(two),
+        (Lang::Ar, _, 3..=10) => Some(few),
+        (Lang::Ar, _, 11..=99) => Some(many),
+        (Lang::Ru, _, 11..=14) => None,
+        (Lang::Ru, 1, _) => Some(one),
+        (Lang::Ru, 2..=4, _) => Some(few),
+        _ => None,
+    }
+}
+
+/// `count` things in words that agree with the number: `one` for exactly
+/// one, else `other` in the form the current language has for that number.
+///
+/// ```
+/// use mandara_i18n::{Lang, tn, with_language};
+/// let say = |n: usize| tn("1 file", "{n} files", n, &[("n", &n)]);
+/// with_language(Some(Lang::En), || assert_eq!([say(1), say(2)], ["1 file", "2 files"]));
+/// ```
+pub fn tn(one: &'static str, other: &'static str, count: usize, args: &[(&str, &dyn Display)]) -> String {
+    if count == 1 {
+        return tf(one, args);
+    }
+    let lang = requested_language();
+    let own = form(lang, count).and_then(|form| packs::pack(lang)?.get_prefixed(form, other));
+    fill(own.unwrap_or_else(|| t_in(lang, other)), args)
+}
+
 /// What stands between the items of a list in `lang`.
 const fn list_separator(lang: Lang) -> &'static str {
     match lang {

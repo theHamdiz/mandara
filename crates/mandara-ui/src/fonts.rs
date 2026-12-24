@@ -139,6 +139,12 @@ pub fn sync_fallbacks(arabic: &str, cx: &App) {
     gpui_wgpu::set_default_font_fallbacks(language_chain(mandara_i18n::language(), arabic, &cx.text_system().all_font_names()));
 }
 
+/// Whether `text` has the Qur'an's pause signs (`ۖ` to `ۜ`): the fonts set
+/// them high above the letters, so its lines need more room.
+pub fn has_pause_signs(text: &str) -> bool {
+    text.chars().any(|c| matches!(c, '\u{06D6}'..='\u{06DC}'))
+}
+
 /// Scripture faces, best first: Studio downloads the two Amiri families
 /// on demand (Maintenance → Fonts); until then a Naskh, then the Arabic
 /// face, sets the verses.
@@ -249,7 +255,7 @@ pub fn tabular_nums() -> FontFeatures {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gpui::{FontRun, FontWeight, PlatformTextSystem, px};
     use gpui_wgpu::CosmicTextSystem;
@@ -283,7 +289,7 @@ mod tests {
         CHAIN_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn system_with_chain() -> Option<(std::sync::MutexGuard<'static, ()>, CosmicTextSystem, Vec<String>)> {
+    pub(crate) fn system_with_chain() -> Option<(std::sync::MutexGuard<'static, ()>, CosmicTextSystem, Vec<String>)> {
         let lock = lock_chain();
         let system = CosmicTextSystem::new("IBM Plex Sans");
         let installed = system.all_font_names();
@@ -485,8 +491,45 @@ mod tests {
         assert!(digit > letter, "RTL: the number reads first, at the right");
     }
 
+    /// ﷺ is in neither Inter nor Cairo, so another face draws it: a word in
+    /// two faces must still read in order, its comma after the sign.
+    #[test]
+    fn a_word_in_two_arabic_faces_reads_in_order() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        for text in ["قال النبي ﷺ، ثم", "قال النبي ﷺ. ثم", "ﷺ، ثم", "قال (ﷺ) ثم", "قال ﷺ؛ ثم", "(ﷺ)،", "وﷺ"] {
+            let mut glyphs = positions(&system, text);
+            glyphs.sort_by_key(|g| g.0);
+            assert!(glyphs.iter().all(|g| g.3 != 0), "{text}: a sign its word's face lacks is drawn by another: {glyphs:?}");
+            assert!(glyphs.windows(2).all(|w| w[0].0 == w[1].0 || w[1].1 <= w[0].1), "{text}: a letter stands right of the one before it: {glyphs:?}");
+        }
+    }
+
+    /// Vowel marks stand where the font puts them: the fatha of بَّ over its
+    /// shadda, and the small meem of تٌۢ beside the tanween, not on it.
+    #[test]
+    fn vowel_marks_stand_where_the_font_puts_them() {
+        let _lock = lock_chain();
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        if !system.all_font_names().iter().any(|f| f == "Amiri Quran") {
+            eprintln!("Amiri Quran not installed; skipping");
+            return;
+        }
+        let id = system.font_id(&gpui::font("Amiri Quran")).expect("font");
+        let glyphs = |text: &str| -> Vec<(f32, f32, f32)> {
+            let layout = system.layout_line(text, px(100.0), &[FontRun { len: text.len(), font_id: id }]);
+            layout.runs.iter().flat_map(|r| &r.glyphs).map(|g| (f32::from(g.position.x), f32::from(g.offset.x), f32::from(g.offset.y))).collect()
+        };
+        for text in ["بَّ", "تٌۢ"] {
+            let glyphs = glyphs(text);
+            assert!(glyphs.iter().any(|g| g.1 != 0.0 || g.2 != 0.0), "{text}: every mark is at the pen: {glyphs:?}");
+        }
+        // The painter adds the offset; carets and wrapping go by the pen,
+        // which a mark never moves.
+        assert_eq!(glyphs("ب")[0].0, glyphs("بَّ")[0].0);
+    }
+
     /// Glyph x positions by source byte index.
-    fn positions(system: &CosmicTextSystem, text: &str) -> Vec<(usize, f32, gpui::FontId, u32)> {
+    pub(crate) fn positions(system: &CosmicTextSystem, text: &str) -> Vec<(usize, f32, gpui::FontId, u32)> {
         let id = system.font_id(&gpui::font("Inter")).expect("font");
         let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
         layout.runs.iter().flat_map(|r| r.glyphs.iter().map(|g| (g.index, f32::from(g.position.x), r.font_id, g.id.0))).collect()

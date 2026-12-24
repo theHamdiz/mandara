@@ -81,7 +81,16 @@ pub fn alias(name: &str) -> Option<Collection> {
         "nawawi" | "nawawi40" | "forty" => Collection::Nawawi,
         "qudsi" | "qudsi40" => Collection::Qudsi,
         "dehlawi" | "shahwaliullah" | "shahwaliullah40" => Collection::Dehlawi,
-        _ => return None,
+        "" => return None,
+        // The Arabic name as a copied citation has it, or without its first
+        // word (`صحيح`, `سنن`).
+        _ => {
+            let is_key = |name: &str| name.chars().filter(|c| c.is_alphanumeric()).eq(key.chars());
+            return Collection::ALL.into_iter().find(|c| {
+                let name = info(*c).arabic;
+                is_key(name) || name.split_once(' ').is_some_and(|(_, rest)| is_key(rest))
+            });
+        }
     })
 }
 

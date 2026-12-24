@@ -51,7 +51,7 @@ use anyhow::{Context as _, Result};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer, wl_output, wl_pointer, wl_region, wl_registry,
-    wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
+    wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface, wl_touch,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum};
 use wayland_protocols::wp::alpha_modifier::v1::client::{wp_alpha_modifier_surface_v1, wp_alpha_modifier_v1};
@@ -60,6 +60,8 @@ use wayland_protocols::wp::fractional_scale::v1::client::{wp_fractional_scale_ma
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::xdg_output::zv1::client::{zxdg_output_manager_v1, zxdg_output_v1};
 use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_layer_surface_v1};
+
+use crate::finger::{Finger, Swipe};
 
 /// `wp_fractional_scale_v1` reports scales as multiples of 1/120.
 pub const SCALE_DENOMINATOR: u32 = 120;
@@ -87,6 +89,8 @@ const SEAT_VERSION: u32 = 7;
 /// Most button presses queued between two [`Host::take_presses`] calls
 /// (a stuck app must not grow the queue without bound).
 const MAX_PRESSES: usize = 16;
+/// Linux input code of the left button; a finger's tap counts as one.
+const BTN_LEFT: u32 = 0x110;
 /// Pseudo button codes of [`Press`] for a scroll step up / down (beyond
 /// every Linux input code).
 pub const SCROLL_UP: u32 = 0x1_0000;
@@ -255,9 +259,10 @@ pub struct Drag {
     pub released: bool,
 }
 
-/// One seat's pointer and its cursor-shape device.
+/// One seat's pointer and its cursor-shape device, and its touch screen.
 struct Seat {
     seat: wl_seat::WlSeat,
+    touch: Option<wl_touch::WlTouch>,
     pointer: Option<wl_pointer::WlPointer>,
     shape: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
     /// Last shape sent on this seat during the current pointer enter.
@@ -270,6 +275,18 @@ struct Seat {
 }
 
 impl Seat {
+    fn new(seat: wl_seat::WlSeat) -> Self {
+        Self { seat, touch: None, pointer: None, shape: None, cursor_shape: None, data_device: None }
+    }
+
+    fn release_touch(&mut self) {
+        if let Some(t) = self.touch.take()
+            && t.version() >= 3
+        {
+            t.release();
+        }
+    }
+
     fn release_pointer(&mut self) {
         if let Some(d) = self.data_device.take()
             && d.version() >= 2
@@ -617,6 +634,8 @@ struct State {
     /// The canvas under the pointer (its output global) and the position.
     pointer: Option<(u32, f64, f64)>,
     presses: Vec<Press>,
+    /// The finger on a canvas.
+    finger: Finger,
     /// The button held since a press on a canvas (its output global and
     /// code), and the drag to report.
     held: Option<(u32, u32)>,
@@ -705,6 +724,7 @@ impl Host {
             pointer: None,
             scroll: 0.0,
             presses: Vec::new(),
+            finger: Finger::default(),
             held: None,
             drag: None,
             input_events: 0,
@@ -722,7 +742,7 @@ impl Host {
             if input {
                 for g in list.iter().filter(|g| g.interface == "wl_seat") {
                     let seat = globals.registry().bind::<wl_seat::WlSeat, _, _>(g.name, g.version.min(SEAT_VERSION), &qh, g.name);
-                    state.seats.push(Seat { seat, pointer: None, shape: None, cursor_shape: None, data_device: None });
+                    state.seats.push(Seat::new(seat));
                 }
             }
         });
@@ -743,6 +763,13 @@ impl Host {
     /// Button presses on the canvases since the last call, oldest first.
     pub fn take_presses(&mut self) -> Vec<Press> {
         std::mem::take(&mut self.state.presses)
+    }
+
+    /// How far a finger dragged over a canvas since it went down, when it
+    /// moved since the last call (it ends [`Host::wait`] like a press). A tap
+    /// is a left press.
+    pub fn take_swipe(&mut self) -> Option<Swipe> {
+        self.state.finger.take_swipe()
     }
 
     /// Where a held button's pointer went (or was let go) since the last
@@ -1376,7 +1403,7 @@ impl Host {
 
     /// Everything dispatched was pointer input (and nothing else woke us).
     fn input_only(&self, dispatched: usize, other: bool) -> bool {
-        !other && dispatched > 0 && dispatched == self.state.input_events && self.state.presses.is_empty()
+        !other && dispatched > 0 && dispatched == self.state.input_events && self.state.presses.is_empty() && !self.state.finger.has_swipe()
     }
 
     pub fn flush(&self) -> Result<()> {
@@ -1478,6 +1505,7 @@ impl Drop for Host {
         }
         for s in &mut self.state.seats {
             s.release_pointer();
+            s.release_touch();
             if s.seat.version() >= 5 {
                 s.seat.release();
             }
@@ -1498,12 +1526,13 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
             }
             wl_registry::Event::Global { name, interface, version } if interface == "wl_seat" && state.input => {
                 let seat = registry.bind::<wl_seat::WlSeat, _, _>(name, version.min(SEAT_VERSION), qh, name);
-                state.seats.push(Seat { seat, pointer: None, shape: None, cursor_shape: None, data_device: None });
+                state.seats.push(Seat::new(seat));
             }
             wl_registry::Event::GlobalRemove { name } => {
                 if let Some(i) = state.seats.iter().position(|s| s.seat.data::<u32>() == Some(&name)) {
                     let mut seat = state.seats.remove(i);
                     seat.release_pointer();
+                    seat.release_touch();
                     if seat.seat.version() >= 5 {
                         seat.seat.release();
                     }
@@ -1645,6 +1674,13 @@ impl Dispatch<wl_seat::WlSeat, u32> for State {
             entry.release_pointer();
             state.pointer = None;
         }
+        let touches = caps.contains(wl_seat::Capability::Touch);
+        if touches && entry.touch.is_none() {
+            entry.touch = Some(seat.get_touch(qh, ()));
+        } else if !touches && entry.touch.is_some() {
+            entry.release_touch();
+            state.finger.cancel();
+        }
     }
 }
 
@@ -1733,6 +1769,29 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 state.scroll = 0.0;
                 state.shake.reset();
             }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for State {
+    fn event(state: &mut Self, _: &wl_touch::WlTouch, event: wl_touch::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        state.input_events += 1;
+        match event {
+            wl_touch::Event::Down { surface, id, x, y, .. } => {
+                if let Some(output) = state.outputs.iter().find(|o| o.canvas.as_ref().is_some_and(|c| c.surface == surface)).map(|o| o.global) {
+                    state.finger.down(id, output, x, y);
+                }
+            }
+            wl_touch::Event::Motion { id, x, y, .. } => state.finger.moved(id, x, y),
+            wl_touch::Event::Up { id, .. } => {
+                if let Some((output, x, y)) = state.finger.up(id)
+                    && state.presses.len() < MAX_PRESSES
+                {
+                    state.presses.push(Press { output, x, y, button: BTN_LEFT });
+                }
+            }
+            wl_touch::Event::Cancel => state.finger.cancel(),
             _ => {}
         }
     }

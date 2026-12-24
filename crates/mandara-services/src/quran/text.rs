@@ -111,6 +111,31 @@ impl Surah {
         }
     }
 
+    /// The name as headings and citations write it, without vowel marks
+    /// (`البقرة`): the calligraphic one ([`Self::short_name`]) is for the
+    /// scripture's font.
+    pub fn plain_name(&self) -> String {
+        let mut out = String::with_capacity(self.name.len());
+        for c in self.short_name().chars() {
+            match c {
+                // A madda over an alef is a letter of its own: `آل عمران`.
+                '\u{0653}' if out.ends_with('ا') => {
+                    out.pop();
+                    out.push('آ');
+                }
+                '\u{064B}'..='\u{0653}' | '\u{0670}' | '\u{06D6}'..='\u{06ED}' | '\u{0640}' => {}
+                'ٱ' => out.push('ا'),
+                c => out.push(c),
+            }
+        }
+        // `سورةُ سبإٍ` and `النبإِ` are in the genitive; alone they end in أ.
+        if out.ends_with('إ') {
+            out.pop();
+            out.push('أ');
+        }
+        out
+    }
+
     /// The global numbers of its ayahs.
     pub fn globals(&self) -> RangeInclusive<u16> {
         self.first..=self.first + self.ayahs - 1
@@ -196,6 +221,7 @@ impl Quran {
     /// `البقرة`, `سورة البقرة`, `The Cow` (diacritics, case, dashes and the
     /// article don't matter).
     pub fn find_surah(&self, name: &str) -> Option<u16> {
+        let name = &latin_digits(name);
         let name = name.trim();
         if let Ok(n) = name.parse::<u16>() {
             return self.surah(n).map(|s| s.number);
@@ -222,7 +248,8 @@ impl Quran {
     /// Parses `2`, `2:255`, `2:255-260`, `2:255-3:5`, `2:255-` (to the
     /// surah's end), `al-baqara`, `al-baqara:255` or `البقرة 255`.
     pub fn select(&self, text: &str) -> Result<Selection, String> {
-        let text = text.trim();
+        let typed = latin_digits(text);
+        let text = typed.trim();
         let bad = || tf("No surah or ayah {reference} (try 2, 2:255, 2:255-260 or al-baqara)", &[("reference", &text)]);
         let (head, tail) = match text.rsplit_once('-').filter(|(a, _)| a.contains(':')) {
             Some((a, b)) => (a.trim(), Some(b.trim())),
@@ -450,6 +477,19 @@ fn unexpected(e: impl std::fmt::Display) -> String {
     tf("Unexpected answer from the Qur'an service: {error}", &[("error", &e)])
 }
 
+/// `text` with Arabic and Persian digits as `0` to `9`: a reference is typed
+/// the way it is shown.
+fn latin_digits(text: &str) -> String {
+    let digit = |c: char, zero: u32| char::from_digit(c as u32 - zero, 10).unwrap_or(c);
+    text.chars()
+        .map(|c| match c {
+            '\u{660}'..='\u{669}' => digit(c, 0x660),
+            '\u{6F0}'..='\u{6F9}' => digit(c, 0x6F0),
+            c => c,
+        })
+        .collect()
+}
+
 /// The surah metadata (`/v1/meta`), checked: 114 surahs whose counts add
 /// up to 6236 ayahs, and 30 ajza'.
 pub fn parse_meta(json: &str) -> Result<(Vec<Surah>, Vec<Ref>), String> {
@@ -667,6 +707,24 @@ pub(crate) mod tests {
         format!(r#"{{"code":200,"status":"OK","data":{{"surahs":[{}],"edition":{{"identifier":"{identifier}","language":"en","name":"N","englishName":"Saheeh International","format":"text","type":"translation","direction":"ltr"}}}}}}"#, surahs.join(","))
     }
 
+    #[test]
+    fn a_plain_name_is_the_usual_spelling() {
+        let mut s = meta_surahs(&[7]).remove(0);
+        for (name, plain) in [
+            ("سُورَةُ ٱلْفَاتِحَةِ", "الفاتحة"),
+            ("سُورَةُ آلِ عِمۡرَانَ", "آل عمران"),
+            ("سُورَةُ ا\u{0653}لِ عِمۡرَانَ", "آل عمران"),
+            ("سُورَةُ المَائ\u{0640}ِدَةِ", "المائدة"),
+            ("سُورَةُ إِبۡرَاهِيمَ", "إبراهيم"),
+            ("سُورَةُ سَبَإٍ", "سبأ"),
+            ("سُورَةُ النَّبَإِ", "النبأ"),
+            ("سُورَةُ الرَّحۡمَٰنِ", "الرحمن"),
+        ] {
+            s.name = name.into();
+            assert_eq!(s.plain_name(), plain);
+        }
+    }
+
     fn meta_surahs(counts: &[u16]) -> Vec<Surah> {
         let mut first = 1;
         counts
@@ -714,6 +772,14 @@ pub(crate) mod tests {
         assert_eq!(q.find_surah("115"), None);
         assert_eq!(q.find_surah("nowhere"), None);
         assert_eq!(q.find_surah("  "), None);
+    }
+
+    #[test]
+    fn a_reference_can_be_typed_in_arabic_digits() {
+        let q = sample();
+        assert_eq!(q.select("٢:٢٥٥"), q.select("2:255"));
+        assert_eq!(q.select("البقرة ٢٥٥"), q.select("2:255"));
+        assert_eq!(q.find_surah("۲"), Some(2));
     }
 
     #[test]
