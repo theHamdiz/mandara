@@ -8200,7 +8200,7 @@ Take a screenshot
 Take a short break — {minutes} minutes.
 Take an entry out of a collection
 Take an orphan under your wing and you will be close to the Prophet ﷺ.
-Take back a mine
+Undo after a mine
 Take back your last move
 Take screenshot
 Takes effect the next time you log in or restart. Your current session isn't touched.

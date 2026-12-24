@@ -12174,7 +12174,7 @@
 "Show the picture faintly" = "淡淡显示图片"
 "Slide the numbered tiles into order, on boards from 3 × 3 to 8 × 8" = "滑动带数字的方块排好顺序，棋盘从 3 × 3 到 8 × 8"
 "Slide the numbers into order right on the desktop: click a tile, or use the arrows" = "直接在桌面上排好数字：单击方块或使用方向键"
-"Take back a mine" = "撤回踩雷"
+"Undo after a mine" = "踩雷后撤销"
 "That picture can't be used" = "无法使用该图片"
 "The bar item shows how many pieces are in place" = "栏项目会显示已归位的拼图块数"
 "The file chooser couldn't be opened" = "无法打开文件选择器"

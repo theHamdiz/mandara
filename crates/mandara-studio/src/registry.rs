@@ -3538,7 +3538,7 @@ fn build() -> Vec<Setting> {
             Plugins,
             tk("Minesweeper"),
             "/plugins/settings/minesweeper/undo",
-            tk("Take back a mine"),
+            tk("Undo after a mine"),
             tk("After a mine goes off you may take that click back; the time no longer counts as a record"),
             Toggle,
             Value::from(true),

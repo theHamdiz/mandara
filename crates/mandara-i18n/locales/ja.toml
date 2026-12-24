@@ -12180,7 +12180,7 @@
 "Show the picture faintly" = "完成図を薄く表示"
 "Slide the numbered tiles into order, on boards from 3 × 3 to 8 × 8" = "番号の付いたタイルを滑らせて順番に並べます。盤は 3 × 3 から 8 × 8 まで"
 "Slide the numbers into order right on the desktop: click a tile, or use the arrows" = "デスクトップの上で数字を並べます。タイルをクリックするか矢印キーを使います"
-"Take back a mine" = "地雷の取り消し"
+"Undo after a mine" = "地雷を踏んだ後の取り消し"
 "That picture can't be used" = "その画像は使えません"
 "The bar item shows how many pieces are in place" = "正しい位置にあるピースの数をバーに表示します"
 "The file chooser couldn't be opened" = "ファイル選択を開けませんでした"
