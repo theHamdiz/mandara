@@ -33,6 +33,8 @@ const STAGING_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const MAX_FOLDER: usize = 60;
 const MAX_FILE_NAME: usize = 120;
 const MAX_EXTENSION: usize = 12;
+/// Bytes of a folder name's fingerprint.
+const FINGERPRINT_BYTES: usize = 4;
 /// The source of fonts installed from the person's own files.
 pub const FROM_FILES: &str = "file";
 
@@ -131,6 +133,19 @@ fn folder_name(family: &str) -> String {
     }
     let out = out.trim_end_matches('-');
     if out.is_empty() { "font".into() } else { out.into() }
+}
+
+/// A few digits that stand for exactly these files.
+fn fingerprint(files: &[InstalledFile]) -> String {
+    use sha2::Digest as _;
+    let mut hash = sha2::Sha256::new();
+    for file in files {
+        for part in [&file.name, &file.sha256] {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part);
+        }
+    }
+    crate::models::hex(&hash.finalize()[..FINGERPRINT_BYTES])
 }
 
 /// `name`, or `name-2`, `name-3`… until `free` says so.
@@ -289,10 +304,11 @@ impl Store {
         std::fs::write(&receipt, text).and_then(|()| File::open(&receipt)?.sync_all()).map_err(|e| self.failed(&e))?;
         // Temporary folders are private; fonts are for every program.
         std::fs::set_permissions(staged.dir.path(), std::fs::Permissions::from_mode(0o755)).map_err(|e| self.failed(&e))?;
-        // Always a name that was never used by the copy before: programs
-        // that have that copy open keep reading a file that doesn't change.
+        // A name says which files are in it, and a copy still there keeps
+        // its own: programs know fonts by path, so a path must never come
+        // to hold another font.
         let free = |name: &str| std::fs::symlink_metadata(self.root.join(name)).is_err();
-        let folder = unused(&folder_name(&family), free);
+        let folder = unused(&format!("{}-{}", folder_name(&family), fingerprint(&staged.receipt.files)), free);
         std::fs::rename(staged.dir.path(), self.root.join(&folder)).map_err(|e| self.failed(&e))?;
         let _ = File::open(&self.root).and_then(|d| d.sync_all());
         for before in &before {

@@ -717,3 +717,15 @@ fn removing_takes_every_copy_of_a_family() {
     assert_eq!(store.installed(), std::slice::from_ref(&other));
     assert!(!copy.exists());
 }
+
+#[test]
+fn a_folder_name_never_stands_for_other_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("library"));
+    let old = install_bytes(&store, "s", "A", &[("a.ttf", b"one".to_vec())]);
+    store.remove("s", "A").unwrap();
+    // A program that didn't look in between knows files by their path.
+    let new = install_bytes(&store, "s", "A", &[("a.ttf", b"two".to_vec())]);
+    assert_ne!(old.folder, new.folder);
+    assert_eq!(store.find("s", "A").unwrap().folder, new.folder);
+}
