@@ -22,7 +22,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, size, uniform_list,
 };
 use mandara_core::ToGpui;
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{PanelCx, PanelSpec};
 use mandara_services::hadith::collections::{self, Collection, info};
 use mandara_services::hadith::search::Query;
@@ -365,7 +365,7 @@ impl View {
             Some((hits, _)) if hits.is_empty() => (empty_state("search", t("Nothing matches"), t("Try other words, another collection or any grade"), list_h, palette).into_any_element(), None),
             Some((hits, total)) => {
                 let hits = hits.clone();
-                let note = if *total > hits.len() { tf("First {shown} of {n} matches", &[("shown", &count(hits.len())), ("n", &count(*total))]) } else { tf("{n} matches", &[("n", &count(*total))]) };
+                let note = if *total > hits.len() { tf("First {shown} of {n} matches", &[("shown", &count(hits.len())), ("n", &count(*total))]) } else { tn("1 match", "{n} matches", *total, &[("n", &count(*total))]) };
                 (hadith_list(c, "hadith-results", hits, list_h, true, cx), Some(note))
             }
         };
@@ -697,7 +697,7 @@ fn collection_card(c: &Ctx, col: Collection) -> AnyElement {
             .row()
             .items_center()
             .gap(px(tokens::SM))
-            .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(tokens::XS)).child(meter(frac, CARD_METER_H, g, partner(g), palette)).child(caption(tf("{n} read", &[("n", &count(read))]), palette).font_features(tabular_nums())))
+            .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(tokens::XS)).child(meter(frac, CARD_METER_H, g, partner(g), palette)).child(caption(tn("1 read", "{n} read", read, &[("n", &count(read))]), palette).font_features(tabular_nums())))
             .child(remove)
             .into_any_element()
     };
@@ -717,7 +717,7 @@ fn collection_card(c: &Ctx, col: Collection) -> AnyElement {
                 .when(have, |el| el.cursor_pointer().hover(move |st| st.bg(hover.hsla())))
                 .child(div().w_full().font_family(c.hadith_font.clone()).text_size(px(CARD_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM * 0.8)).text_right().text_color(g.hsla()).truncate().child(crate::bidi::paragraph(i.arabic)))
                 .when(!arabic_ui(), |el| el.child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(t(i.title))))
-                .child(caption(format!("{}{graded}", tf("{n} hadith", &[("n", &count(i.hadith))])), palette).font_features(tabular_nums()))
+                .child(caption(format!("{}{graded}", tn("1 hadith", "{n} hadith", i.hadith, &[("n", &count(i.hadith))])), palette).font_features(tabular_nums()))
                 .child(div().pt(px(tokens::XS)).min_h(px(CARD_FOOT_H)).row().items_center().child(foot))
                 .on_click(move |_, _, cx| {
                     if have {
@@ -815,8 +815,8 @@ fn collection_page(c: &Ctx, col: Collection, cx: &mut App) -> AnyElement {
         .gap(px(tokens::XS))
         .child(div().font_family(c.hadith_font.clone()).text_size(px(HEAD_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM * 0.8)).text_color(g.hsla()).child(crate::bidi::paragraph(i.arabic)))
         .when(!arabic_ui(), |el| el.child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(t(i.title))))
-        .child(caption(format!("{} · {}", tf("{n} books", &[("n", &count(lib.books.len()))]), tf("{n} hadith", &[("n", &count(lib.hadith.len()))])), palette).font_features(tabular_nums()))
-        .child(div().w_full().pt(px(tokens::SM)).row().items_center().gap(px(tokens::SM)).child(div().flex_1().child(meter(frac, CARD_METER_H, g, partner(g), palette))).child(caption(tf("{n} read", &[("n", &count(read))]), palette).font_features(tabular_nums())))
+        .child(caption(format!("{} · {}", tn("1 book", "{n} books", lib.books.len(), &[("n", &count(lib.books.len()))]), tn("1 hadith", "{n} hadith", lib.hadith.len(), &[("n", &count(lib.hadith.len()))])), palette).font_features(tabular_nums()))
+        .child(div().w_full().pt(px(tokens::SM)).row().items_center().gap(px(tokens::SM)).child(div().flex_1().child(meter(frac, CARD_METER_H, g, partner(g), palette))).child(caption(tn("1 read", "{n} read", read, &[("n", &count(read))]), palette).font_features(tabular_nums())))
         .when_some(resume, |el, r| el.child(div().pt(px(tokens::XS)).child(r)));
     let rows: Rc<[u32]> = (0..lib.books.len() as u32).collect();
     let (palette_c, shared, ui) = (palette.clone(), c.shared.clone(), c.ui.clone());
@@ -863,7 +863,7 @@ fn book_row(lib: &Arc<Library>, col: Collection, b: u32, palette: &MandaraPalett
                 .flex()
                 .flex_col()
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(book_name(lib, b)))
-                .child(caption(format!("{}{range}", tf("{n} hadith", &[("n", &count(book.hadith.len()))])), palette).font_features(tabular_nums())),
+                .child(caption(format!("{}{range}", tn("1 hadith", "{n} hadith", book.hadith.len(), &[("n", &count(book.hadith.len()))])), palette).font_features(tabular_nums())),
         )
         .child(icon(crate::bidi::dir_icon("chevron-right"), ROW_ICON, palette.on_surface_variant))
         .on_click(move |_, _, cx| {
@@ -1147,7 +1147,7 @@ fn bookmarks(c: &Ctx, cx: &mut App) -> AnyElement {
             None => away += 1,
         }
     }
-    let note = (away > 0).then(|| caption(tf("{n} more in collections that aren't downloaded", &[("n", &count(away))]), palette).into_any_element());
+    let note = (away > 0).then(|| caption(tn("1 more in collections that aren't downloaded", "{n} more in collections that aren't downloaded", away, &[("n", &count(away))]), palette).into_any_element());
     let list_h = LIST_H - if note.is_some() { GAP * 2.0 } else { 0.0 };
     div()
         .flex()

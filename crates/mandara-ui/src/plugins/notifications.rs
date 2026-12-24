@@ -19,7 +19,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, StyledImage as _, UnderlineStyle, Window, div, img, prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::notifications::AutoDnd;
 use mandara_services::{Notification, NotificationCommand, NotificationsState, Urgency};
@@ -742,6 +742,16 @@ fn group_header(gi: usize, app: &str, list: &[&Notification], palette: &MandaraP
 /// The grouped list used by the panel and the sidebar card, showing at
 /// most `limit` cards. Returns the element, its estimated height and
 /// whether more cards exist past the limit.
+/// How many notifications there are, in words.
+pub(crate) fn count_label(n: usize) -> String {
+    tn("1 notification", "{n} notifications", n, &[("n", &n)])
+}
+
+/// How many of them are unread, in words.
+pub(crate) fn unread_label(n: usize) -> String {
+    tn("1 unread notification", "{n} unread notifications", n, &[("n", &n)])
+}
+
 fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&PanelCx>, radius: f32, limit: usize, swipe: Option<&swipe::Frame>) -> (AnyElement, f32, bool) {
     let dnd = state.dnd;
     let quiet = state.quiet();
@@ -756,9 +766,9 @@ fn center(state: &NotificationsState, palette: &MandaraPalette, p: Option<&Panel
     } else if state.items.is_empty() {
         t("You're all caught up").into()
     } else if unread > 0 {
-        digits(tf("{n} unread", &[("n", &unread)])).into()
+        digits(tn("1 unread", "{n} unread", unread, &[("n", &unread)])).into()
     } else {
-        digits(tf("{n} notifications", &[("n", &state.items.len())])).into()
+        digits(count_label(state.items.len())).into()
     };
     let controls = div()
         .row()
@@ -1264,6 +1274,19 @@ mod tests {
             assert!(!own_rows(&theirs));
             assert!(own_rows(&Notification { own: true, ..theirs.clone() }));
         });
+    }
+
+    #[test]
+    fn one_notification_is_not_several() {
+        use mandara_i18n::{Lang, with_language};
+        let say = |lang, n| with_language(Some(lang), || [count_label(n), unread_label(n)]);
+        assert_eq!(say(Lang::En, 1), ["1 notification", "1 unread notification"]);
+        assert_eq!(say(Lang::En, 2), ["2 notifications", "2 unread notifications"]);
+        assert_eq!(say(Lang::Ar, 1), ["إشعار واحد", "إشعار واحد غير مقروء"]);
+        assert_eq!(say(Lang::Ar, 2), ["إشعاران", "إشعاران غير مقروءين"]);
+        assert_eq!(say(Lang::Ar, 3), ["3 إشعارات", "3 إشعارات غير مقروءة"]);
+        assert_eq!(say(Lang::Ar, 11), ["11 إشعارًا", "11 إشعارًا غير مقروء"]);
+        assert_eq!(say(Lang::Ru, 22), ["22 уведомления", "22 непрочитанных уведомления"]);
     }
 
     #[test]

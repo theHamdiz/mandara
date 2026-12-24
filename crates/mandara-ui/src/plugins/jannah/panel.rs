@@ -15,7 +15,7 @@ use gpui::{
     Styled, Window, canvas, div, prelude::FluentBuilder as _, px, size, svg, uniform_list,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{PanelCx, PanelSpec};
 use mandara_services::jannah::catalog::{self, Item, ItemId, catalog};
 use mandara_services::jannah::meanings;
@@ -846,7 +846,7 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
             .when(!*on, |el| el.bg(wash(DOT_OFF, palette).hsla()))
             .when(today && !*on, |el| el.bg(g.with_alpha(alpha(CHECK_FILL, palette)).hsla()))
     }));
-    let week_line = if done_days > 0 { digits(tf("{n} good steps this week", &[("n", &done_days)])) } else { t("Every day is a new beginning").to_string() };
+    let week_line = if done_days > 0 { digits(tn("1 good step this week", "{n} good steps this week", done_days, &[("n", &done_days)])) } else { t("Every day is a new beginning").to_string() };
     let mut card = glass_card(palette)
         .rounded(px(c.radius))
         .p(px(STEP_PAD))
@@ -933,7 +933,8 @@ fn paths(c: &Ctx) -> AnyElement {
                     refresh(&shared, cx);
                 })
         });
-        col = col.child(section(t(label), palette, Some(caption(digits(tf("{n} paths", &[("n", &PATHS.iter().filter(|p| catalog::same_group(&p.group, group)).count())])), palette).font_features(tabular_nums()).into_any_element()))).child(
+        let paths = PATHS.iter().filter(|p| catalog::same_group(&p.group, group)).count();
+        col = col.child(section(t(label), palette, Some(caption(digits(tn("1 path", "{n} paths", paths, &[("n", &paths)])), palette).font_features(tabular_nums()).into_any_element()))).child(
             glass_card(palette).rounded(px(c.radius)).p(px(tokens::XS)).flex().flex_col().children(rows),
         );
     }
@@ -968,6 +969,7 @@ fn surah_head(n: u16, count: usize, palette: &MandaraPalette, scripture: &Shared
     let (name, arabic) = catalog::surah_names(n);
     let (name, arabic) = if arabic_ui() { (arabic, None) } else { (name, Some(arabic)) };
     let meaning = mandara_services::jannah::data::surah(n).map(|s| s.meaning.clone()).unwrap_or_default();
+    let verses = tn("1 verse", "{n} verses", count, &[("n", &count)]);
     let g = gold(palette);
     div()
         .w_full()
@@ -985,7 +987,7 @@ fn surah_head(n: u16, count: usize, palette: &MandaraPalette, scripture: &Shared
                 .flex()
                 .flex_col()
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(if arabic_ui() { digits(tf("{n} verses", &[("n", &count)])) } else { format!("{meaning} · {}", tf("{n} verses", &[("n", &count)])) })),
+                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(if arabic_ui() { digits(verses) } else { format!("{meaning} · {verses}") })),
         )
         .when_some(arabic, |el, arabic| el.child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic)))
         .into_any_element()
@@ -1009,7 +1011,7 @@ fn collection_head(col: Collection, count: usize, palette: &MandaraPalette, scri
                 .flex()
                 .flex_col()
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(t(name)))
-                .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(digits(tf("{n} hadith", &[("n", &count)])))),
+                .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(digits(tn("1 hadith", "{n} hadith", count, &[("n", &count)])))),
         )
         .when(!arabic_ui(), |el| el.child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic)))
         .into_any_element()

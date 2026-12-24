@@ -47,18 +47,32 @@
 1 = top (default: bottom)
 1 app
 1 area
+1 ayah
+1 book
 1 day
+1 good step this week
+1 hadith
 1 hour
+1 khatm completed
+1 match
+1 more in collections that aren't downloaded
+1 notification
+1 path
 1 plugin
 1 plugin folder checked
 1 plugin update
 1 problem — checked {when} with {compositor}
 1 px glass edge highlight
+1 read
 1 session
 1 setting · changes apply live
 1 star
+1 surah
 1 thing to look at
+1 unread
+1 unread notification
 1 update
+1 verse
 1 when left out: another at random; negative: that many back through what was shown
 100% CPU
 100% GPU
@@ -11011,7 +11025,6 @@ your default
 {count} more folders
 {count} more replies
 {count} new articles
-{count} notifications
 {count} of {max} feeds
 {count} of {total} down
 {count} on
@@ -11043,7 +11056,6 @@ your default
 {count} themes · add your own in {folder}
 {count} to delete
 {count} unread
-{count} unread notifications
 {count} untracked
 {count} updates
 {count} updates available
@@ -11235,6 +11247,7 @@ your default
 {n} theme files in {folder}
 {n} things to look at
 {n} unread
+{n} unread notifications
 {n} verses
 {n} waiting
 {n} windows

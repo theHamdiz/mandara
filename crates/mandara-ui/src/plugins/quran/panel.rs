@@ -16,7 +16,7 @@ use gpui::{
     canvas, div, prelude::FluentBuilder as _, px, size, svg, uniform_list,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{PanelCx, PanelSpec};
 use mandara_services::quran::player::Status;
 use mandara_services::quran::search::{self, Hits};
@@ -387,7 +387,7 @@ impl View {
             .child(chip("quran-rev-makki", tk("Makki"), Some(Revelation::Makki)))
             .child(chip("quran-rev-madani", tk("Madani"), Some(Revelation::Madani)))
             .child(div().flex_1())
-            .child(caption(digits(tf("{n} surahs", &[("n", &list.len())])), palette).font_features(tabular_nums()));
+            .child(caption(digits(tn("1 surah", "{n} surahs", list.len(), &[("n", &list.len())])), palette).font_features(tabular_nums()));
         let list_h = LIST_H - CONTROL_H - CHIPS_H - GAP * 2.0;
         let body: AnyElement = if list.is_empty() {
             empty_state("search", t("No surah matches"), t("Try a number, a name or its meaning"), list_h, palette).into_any_element()
@@ -416,7 +416,7 @@ impl View {
         let list_h = LIST_H - CONTROL_H - CHIPS_H - GAP * 2.0;
         let count: AnyElement = match &hits {
             Some(h) if h.total > h.ayahs.len() => caption(digits(tf("{n} ayahs · showing the first {shown}", &[("n", &h.total), ("shown", &h.ayahs.len())])), palette).into_any_element(),
-            Some(h) => caption(digits(tf("{n} ayahs", &[("n", &h.total)])), palette).into_any_element(),
+            Some(h) => caption(digits(tn("1 ayah", "{n} ayahs", h.total, &[("n", &h.total)])), palette).into_any_element(),
             None if pending => caption(t("Searching…"), palette).into_any_element(),
             None => caption(t("Arabic without diacritics, words of the meaning, or 2:255"), palette).into_any_element(),
         };
@@ -802,7 +802,7 @@ fn continue_hero(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
                         .gap(px(LABEL_TRACKING_GAP))
                         .child(kicker(if fresh { t("BEGIN YOUR KHATM") } else { t("CONTINUE READING") }, palette))
                         .child(div().flex_1())
-                        .when(khatms > 0, |el| el.child(caption(digits(tf("{n} khatms completed", &[("n", &khatms)])), palette).font_features(tabular_nums()))),
+                        .when(khatms > 0, |el| el.child(caption(digits(tn("1 khatm completed", "{n} khatms completed", khatms as usize, &[("n", &khatms)])), palette).font_features(tabular_nums()))),
                 )
                 .child(
                     div()
