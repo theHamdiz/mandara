@@ -16,6 +16,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -1307,4 +1308,68 @@ fn a_checker_that_never_ends_is_stopped_with_everything_it_started() {
     let left = std::fs::read_to_string(&pid).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(!std::fs::read_to_string(format!("/proc/{}/stat", left.trim())).is_ok_and(|stat| !stat.contains(") Z ")), "still running");
+}
+
+#[test]
+fn a_message_that_explains_itself_is_not_repeated() {
+    let own = Diagnostic::new(Severity::Warning, "Could not parse a color");
+    assert_eq!(own_words(&own, Target::Jay), None);
+    assert_eq!(own_words(&own, Target::Niri), Some("Could not parse a color"));
+    let mut unknown = Diagnostic::new(Severity::Warning, "Ignoring unknown key bogus");
+    (unknown.kind, unknown.key) = (DiagKind::UnknownOption, Some("bogus".into()));
+    assert_eq!(own_words(&unknown, Target::Jay), Some("Ignoring unknown key bogus"));
+}
+
+const HOLD: &str = "MANDARA_TEST_CHECK_DIR";
+
+/// Not a test of its own: the Mandara that
+/// `no_checker_outlives_mandara` starts, checks with and ends.
+#[test]
+fn hold_a_check_open() {
+    let Some(dir) = std::env::var_os(HOLD) else { return };
+    let dir = Path::new(&dir);
+    std::fs::write(dir.join("config"), "blur=1\n").unwrap();
+    // The checker, and a helper it starts.
+    let script = format!("sleep 60 & echo $$ $! > {0}/new && mv {0}/new {0}/pids; wait", dir.display());
+    check_with(Target::Mango, &dir.join("config"), &CheckEnv { timeout: Duration::from_secs(60), ..shell(&script) });
+}
+
+#[test]
+fn no_checker_outlives_mandara() {
+    use rustix::process::{Pid, Signal, kill_process};
+    fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
+        let start = Instant::now();
+        while !done() {
+            if start.elapsed() > limit {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+    let running = |pid: Pid| {
+        std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero())).is_ok_and(|stat| !stat.contains(") Z "))
+    };
+    // Ctrl+C, the end of a session, a closed terminal, and an end without
+    // any warning, as in a crash.
+    for signal in [Signal::INT, Signal::TERM, Signal::HUP, Signal::KILL] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut mandara = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "doctor::tests::hold_a_check_open"])
+            .env(HOLD, dir.path())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pids = dir.path().join("pids");
+        let began = within(Duration::from_secs(10), || pids.exists());
+        kill_process(Pid::from_child(&mandara), signal).unwrap();
+        mandara.wait().unwrap();
+        assert!(began, "the check never began");
+        let pids: Vec<Pid> = std::fs::read_to_string(&pids).unwrap().split_whitespace().map(|pid| Pid::from_raw(pid.parse().unwrap()).unwrap()).collect();
+        let left: Vec<&Pid> = pids.iter().filter(|pid| !within(Duration::from_secs(2), || !running(**pid))).collect();
+        for pid in &left {
+            let _ = kill_process(**pid, Signal::KILL);
+        }
+        assert!(pids.len() == 2 && left.is_empty(), "{signal:?}: {left:?} of the checker and its helper still run");
+    }
 }

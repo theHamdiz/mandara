@@ -3209,7 +3209,7 @@ pub fn emit(target: Target, cfg: &ManagedConfig) -> Emitted {
         Target::Drift => Emitted { text: "# DriftWM settings remain in ~/.config/driftwm/config.toml. Mandara reads its IPC socket and writes nothing for it.\n".into(), skipped: Vec::new() },
         // Jay reads one config.toml without includes; Pinnacle's config is a
         // program. Neither has a file Mandara could own.
-        Target::Jay => Emitted { text: "# Jay settings remain in ~/.config/jay/config.toml. Mandara follows Jay over Wayland and writes nothing for it.\n".into(), skipped: Vec::new() },
+        Target::Jay => Emitted { text: "# Jay settings remain in ~/.config/jay/config.toml. Mandara follows Jay over Wayland and changes only its colours there, once you turn on Jay in App themes.\n".into(), skipped: Vec::new() },
         Target::Pinnacle => Emitted { text: "# Pinnacle settings remain in your config program in ~/.config/pinnacle. Mandara talks to its gRPC socket and writes nothing for it.\n".into(), skipped: Vec::new() },
     }
 }

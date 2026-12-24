@@ -3981,11 +3981,14 @@ Japanese proverb
 Jay also starts these programs, and Mandara already does their work. Remove their entries from ~/.config/jay/config.toml:
 Jay can't be asked to reload. Use its own reload shortcut.
 Jay doesn't let Mandara see workspaces, windows, the clipboard, the lock screen or displays yet. Run “mandara setup --compositor jay” for the lines to add.
-Jay keeps its settings in ~/.config/jay/config.toml. Mandara follows its workspaces and windows over Wayland protocols, and writes nothing there. Run “mandara setup --compositor jay” for the lines that start Mandara and let it see them.
+Jay keeps its settings in ~/.config/jay/config.toml. Mandara follows its workspaces and windows over Wayland protocols. It changes nothing there but Jay's colours, and only after you turn on Jay in App themes. Run “mandara setup --compositor jay” for the lines that start Mandara and let it see them.
 Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara at the end of the file:
+Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara to the clients list in ~/.config/jay/config.toml:
+Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Remove your clients setting from ~/.config/jay/config.toml and put this near the top instead, before the first [section]:
 Jay runs your compiled config.so instead of config.toml, and Mandara doesn't run it to check it.
 Jay settings stay in ~/.config/jay/config.toml
-Jay settings stay in ~/.config/jay/config.toml. Mandara checks a private copy in a hidden Jay, without the programs it starts, and writes nothing there.
+Jay settings stay in ~/.config/jay/config.toml. Mandara changes nothing there but Jay's colours, and only after you turn on Jay in App themes. It checks a private copy in a hidden Jay, without the programs it starts.
+Jay shows a bar of its own. To see only Mandara's, replace your show-bar line in ~/.config/jay/config.toml with this:
 Jay shows a bar of its own. To see only Mandara's, set this near the top of ~/.config/jay/config.toml, before the first [section]:
 Jay turns displays off itself: set “idle” in ~/.config/jay/config.toml
 Jay's rule for Mandara leaves out: {capabilities}
@@ -4613,6 +4616,7 @@ Mandara can't add shortcuts on {target_name}. Add them in its own settings, and 
 Mandara can't ask Jay to reload its settings. Edit this binding in ~/.config/jay/config.toml.
 Mandara can't play {name}: {reason}
 Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.
+Mandara can't read ~/.config/jay/config.toml, so it can't say which lines are missing. Fix this first, then run this command again:
 Mandara can't run this update here ({command})
 Mandara can't set this on Sway
 Mandara can't set window animations on this compositor yet
@@ -4660,7 +4664,7 @@ Mandara uses native Plasma protocols; KWin’s configuration stays unchanged
 Mandara uses the skwir already installed ({path}) and doesn't install a second copy
 Mandara writes for
 Mandara writes these to its own drop-in for {target_name} (never your config) and reloads it. Chords your own config already uses are skipped and marked “taken”. Click a shortcut, then press the keys; Esc cancels.
-Mandara wrote `{key}`, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.
+Mandara wrote “{key}”, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.
 Mandara {version} has no language packs to download
 Mandara {version} has no published release (a development build?)
 Mandara {version} has no published release to download languages from
@@ -5398,6 +5402,7 @@ No shelf {id}; see `mandara msg stash list`
 No shell sounds over your music or video
 No shelves
 No shortcut matches “{query}”
+No shortcut runs Mandara yet
 No shortcuts found
 No shortcuts found in your compositor config.
 No shortcuts yet
@@ -7519,6 +7524,7 @@ Shortcuts cheatsheet
 Shortcuts menu
 Shortcuts restored.
 Shortcuts saved.
+Shortcuts you give Mandara in Plasma's System Settings can't be listed here. Look for them there, and add one with a Mandara command such as “mandara msg launcher toggle”.
 Show
 Show / hide desktop widgets
 Show All Windows
@@ -9132,7 +9138,9 @@ To live is so startling, it leaves but little room for other occupations.
 To start Mandara with Aqueous, add {command} to Aqueous's own startup settings.
 To start Mandara with COSMIC, add {command} in COSMIC Settings → Applications → Startup applications.
 To start Mandara with DriftWM, add {command} to autostart in ~/.config/driftwm/config.toml.
+To start Mandara with Jay, add this at the end of ~/.config/jay/config.toml:
 To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.config/jay/config.toml:
+To start Mandara with Jay, remove your on-graphics-initialized setting from ~/.config/jay/config.toml and put this near the top instead, before the first [section]. It keeps what you start now:
 To start Mandara with Jay, set this near the top of ~/.config/jay/config.toml, before the first [section]:
 To start Mandara with Pinnacle, add the line for your config's language at the end of its setup function, after the tags:
 To start Mandara with labwc, add the line “{command} &” to ~/.config/labwc/autostart.
@@ -10196,6 +10204,7 @@ Your session starts these (systemd's xdg-autostart).
 Your session's units
 Your settings couldn't be saved
 Your shell at a glance
+Your shortcuts are in System Settings
 Your sound theme
 Your status (empty: Online / Do not disturb)
 Your subscriptions with their folders and unread counts
@@ -10222,8 +10231,6 @@ Zoom
 `{action}` ends the session; repeat as `session do {action} confirm`
 `{command}` failed
 `{command}` hit an internal error (logged); the shell kept running
-`{key}` still works, but {compositor} has deprecated it and a future version may drop it.
-`{key}` worked with your previous version, but {compositor} {version} no longer accepts it: it was probably renamed or removed in this update.
 a .mandara-look.toml file
 a .toml preset file
 a Mandara or icon-theme icon name
@@ -10914,12 +10921,12 @@ your default
 {command} failed ({status})
 {compositor} (installed)
 {compositor} ({package}) arrives with the next boot; pick it on your login screen then.
-{compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or `=`), so it may skip everything after it.
-{compositor} doesn't know `{key}`. It may be misspelled, or it was renamed or removed in a newer version.
+{compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or “=”), so it may skip everything after it.
+{compositor} doesn't know “{key}”. It may be misspelled, or it was renamed or removed in a newer version.
 {compositor} has no config file here yet.
 {compositor} isn't installed here, so its config can't be checked.
 {compositor} keeps its own settings
-{compositor} knows `{key}`, but not the value it is given here.
+{compositor} knows “{key}”, but not the value it is given here.
 {compositor} only
 {compositor} reported a problem here.
 {compositor} reports a problem in your config
@@ -11257,6 +11264,7 @@ your default
 {plugin} can't run on this system: {reason}
 {plugin} failed to start
 {plugin} has no panel
+{plugin} has no panel. Run “mandara msg {command}” instead.
 {plugin} is not floating
 {plugin} is off. Turn it on in Studio → Plugins or with `mandara msg plugins enable {id}`
 {plugin} is off: its settings wait until it is on again
@@ -11376,6 +11384,8 @@ your default
 “{change}” would use an edge where Stash catches drags. Which one keeps the edge?
 “{code}” isn't a currency code
 “{id}” is a built-in plugin id, and built-ins can't be overridden: rename it
+“{key}” still works, but {compositor} has deprecated it and a future version may drop it.
+“{key}” worked with your previous version, but {compositor} {version} no longer accepts it: it was probably renamed or removed in this update.
 “{name}” is not a valid container name
 “{name}” isn't a theme folder name Mandara installs
 “{prefix}” GPUI Universe

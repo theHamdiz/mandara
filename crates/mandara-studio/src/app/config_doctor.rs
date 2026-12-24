@@ -140,9 +140,18 @@ fn show_diagnostic(target: Target, diagnostic: &Diagnostic) -> bool {
 /// DriftWM, Pinnacle): the availability note shown instead of "All good".
 /// Jay's check puts what matters first: that the config keeps Mandara out,
 /// say, or why it wasn't checked.
+/// That stays beside other problems; the general notes don't.
 fn availability_note(report: &Report) -> Option<SharedString> {
-    if report.status != CheckerStatus::Ran || report.problems() != 0 {
+    if report.status != CheckerStatus::Ran {
         return None;
+    }
+    if report.problems() != 0 {
+        let general = t(mandara_config::doctor::JAY_NOTE);
+        return report
+            .diagnostics
+            .iter()
+            .find(|d| report.target == Target::Jay && d.severity == Severity::Info && d.message != general)
+            .map(|d| d.message.clone().into());
     }
     let first = report.diagnostics.iter().find(|d| d.severity == Severity::Info);
     let note = match report.target {
@@ -357,7 +366,8 @@ impl StudioView {
             .unwrap_or_else(|| compositor.to_string());
         let problems = report.as_deref().map_or(0, Report::problems);
         let note = report.as_deref().and_then(availability_note);
-        let (status, tone, glyph) = match (&report, note) {
+        let beside = note.clone().filter(|_| problems > 0);
+        let (status, tone, glyph) = match (&report, note.filter(|_| problems == 0)) {
             (None, _) => (
                 tf(
                     "Checking your {compositor} config…",
@@ -517,6 +527,24 @@ impl StudioView {
             && r.status == CheckerStatus::Ran
         {
             col = col.child(div().text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tf("Mandara reads {compositor}'s checker from its documented output; tell us on GitHub if a problem shows up wrong.", &[("compositor", &compositor)]))));
+        }
+        if let Some(note) = beside {
+            col = col.child(
+                div()
+                    .row()
+                    .items_start()
+                    .gap(px(SPACE_8_PX))
+                    .child(div().flex_none().pt(px(SPACE_3_PX)).child(icon("note", ICON_14_PX, p.on_surface_variant)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(px(TEXT_12_PX))
+                            .line_height(px(LEADING_17_PX))
+                            .text_color(p.on_surface_variant.hsla())
+                            .child(mandara_ui::bidi::paragraph(note)),
+                    ),
+            );
         }
         if let Some((ok, text)) = message {
             let color = if ok {
@@ -679,13 +707,13 @@ impl StudioView {
                 )
         });
         // Some findings are explained in the compositor's own words already.
-        let says = (doctor::explain(d, target, None) != d.message).then(|| div()
+        let says = doctor::own_words(d, target).map(|message| div()
             .text_size(px(TEXT_11_5_PX))
             .line_height(px(LEADING_16_PX))
             .text_color(p.on_surface_variant.hsla())
             .child(tf(
                 "{compositor} says: {message}",
-                &[("compositor", &target.name()), ("message", &d.message)],
+                &[("compositor", &target.name()), ("message", &message)],
             )));
         let related = (!d.related.is_empty()).then(|| {
             let places = d
@@ -900,5 +928,39 @@ mod tests {
                 .count(),
             report.problems()
         );
+    }
+
+    /// A mistake elsewhere in the config doesn't let Mandara in: what keeps
+    /// it out is said beside the problems.
+    #[test]
+    fn jays_access_note_stays_beside_other_problems() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.toml");
+        let note = |config: &str| {
+            std::fs::write(&root, config).unwrap();
+            let output = doctor::Output { stdout: String::new(), stderr: "jay::config::handler] Quitting".into(), success: true };
+            let mut diagnostics = doctor::checker(Target::Jay).parse(&output, &doctor::ParseContext::new(Target::Jay, &root));
+            diagnostics.insert(0, Diagnostic::new(Severity::Warning, "unknown key").at(&root, 1, None));
+            let report = Report {
+                target: Target::Jay,
+                checker: "jay".into(),
+                version: Some("1.15.1".into()),
+                status: CheckerStatus::Ran,
+                verified_parser: true,
+                diagnostics,
+                root: root.clone(),
+                files: Vec::new(),
+                checked_at: 0,
+                duration_ms: 0,
+                raw: String::new(),
+            };
+            assert_eq!(report.problems(), 1);
+            assert_eq!(report.diagnostics.iter().filter(|d| show_diagnostic(Target::Jay, d)).count(), 1, "never twice");
+            availability_note(&report).map(|note| note.to_string())
+        };
+        assert_eq!(note("[shortcuts]\n").as_deref(), Some(t(mandara_config::jay::NO_ACCESS)));
+        let short = note("[[clients]]\nmatch.comm = \"mandara\"\ncapabilities = \"layer-shell\"\n").unwrap();
+        assert!(short.contains("workspace-manager"), "{short}");
+        assert_eq!(note(&mandara_config::jay::client_rule()), None, "the problems speak for themselves");
     }
 }

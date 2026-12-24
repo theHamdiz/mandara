@@ -292,6 +292,29 @@ fn every_key_is_translated() {
     assert!(report.is_empty(), "untranslated strings:\n{}", report.join("\n"));
 }
 
+/// The Config doctor names an option of a person's config between the
+/// quotation marks of their language, never between backticks.
+#[test]
+fn the_config_doctor_quotes_names_as_each_language_does() {
+    let keys: Vec<String> = source_keys().into_iter().filter(|key| key.contains("{compositor}") && (key.contains("{key}") || key.contains("quote or"))).collect();
+    assert_eq!(keys.len(), 6, "{keys:?}");
+    for lang in Lang::ALL {
+        let quoted = |name: &str| match lang {
+            Lang::Ar | Lang::Fa | Lang::Ru => format!("«{name}»"),
+            Lang::Fr => format!("« {name} »"),
+            Lang::De => format!("„{name}“"),
+            Lang::Ja => format!("「{name}」"),
+            _ => format!("“{name}”"),
+        };
+        let catalog = (lang != Lang::En).then(|| source_catalog(lang));
+        for key in &keys {
+            let text = catalog.as_ref().map_or(key.as_str(), |catalog| catalog.get(key).unwrap_or_default());
+            let name = if key.contains("{key}") { "{key}" } else { "=" };
+            assert!(!text.contains('`') && text.contains(&quoted(name)), "{}: {text}", lang.code());
+        }
+    }
+}
+
 #[test]
 fn fill_replaces_known_placeholders_in_one_pass() {
     use super::fill;

@@ -856,15 +856,16 @@ fn run(
     use std::os::unix::process::CommandExt as _;
     use std::process::{Command, Stdio};
     let (program, args) = argv.split_first().ok_or(RunError::NotFound)?;
-    let runtime = PrivateDir::new().map_err(|e| RunError::Other(e.to_string()))?;
+    let failed = |err: std::io::Error| RunError::Other(err.to_string());
+    let runtime = PrivateDir::new().map_err(failed)?;
+    let mut group = Group::new().map_err(failed)?;
     let mut cmd = Command::new(program);
     cmd.args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        // A group of its own, so all of it can be ended at once.
-        .process_group(0)
+        .process_group(group.id())
         .env_clear();
     for var in [
         "PATH",
@@ -895,24 +896,26 @@ fn run(
         if e.kind() == std::io::ErrorKind::NotFound {
             RunError::NotFound
         } else {
-            RunError::Other(e.to_string())
+            failed(e)
         }
     })?;
-    let failed = |err: std::io::Error| RunError::Other(err.to_string());
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
-    let group = Group(child);
+    let child = group.checker.insert(child);
     let mut stdout = Pipe::new(stdout).map_err(failed)?;
     let mut stderr = Pipe::new(stderr).map_err(failed)?;
     let deadline = Instant::now() + env.timeout;
-    while !group.exited().map_err(failed)? {
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(failed)? {
+            break status;
+        }
         stdout.read();
         stderr.read();
         if done() || Instant::now() >= deadline {
             return Err(RunError::TimedOut);
         }
         std::thread::sleep(POLL);
-    }
-    let status = group.end().map_err(failed)?;
+    };
+    drop(group);
     // What the checker wrote is in the pipes, whoever else still holds them.
     stdout.read();
     stderr.read();
@@ -923,36 +926,44 @@ fn run(
     })
 }
 
-/// A checker and whatever it starts, ended together.
-struct Group(std::process::Child);
+/// A process group for a checker and whatever it starts, ended as one. The
+/// first in it is a guard that waits for the end of its input, which only
+/// this process holds: however Mandara ends, by Ctrl+C (which a group of its
+/// own doesn't get), a signal or a crash, the guard ends the whole group.
+struct Group {
+    guard: std::process::Child,
+    checker: Option<std::process::Child>,
+}
 
 impl Group {
-    /// Whether the checker itself is over. It stays a zombie, so its group's
-    /// number can't be anyone else's yet.
-    fn exited(&self) -> std::io::Result<bool> {
-        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
-        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        Ok(waitid(WaitId::Pid(Pid::from_child(&self.0)), options)?.is_some())
+    fn new() -> std::io::Result<Self> {
+        use std::os::unix::process::CommandExt as _;
+        use std::process::{Command, Stdio};
+        let guard = Command::new("/bin/sh")
+            .args(["-c", "read -r _; kill -KILL 0"])
+            .current_dir("/")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .env_clear()
+            .spawn()?;
+        Ok(Self { guard, checker: None })
     }
 
-    fn end(mut self) -> std::io::Result<std::process::ExitStatus> {
-        self.kill();
-        self.0.wait()
-    }
-
-    fn kill(&self) {
-        // Gone already is as good.
-        let _ = rustix::process::kill_process_group(rustix::process::Pid::from_child(&self.0), rustix::process::Signal::KILL);
+    fn id(&self) -> i32 {
+        rustix::process::Pid::from_child(&self.guard).as_raw_nonzero().get()
     }
 }
 
 impl Drop for Group {
     fn drop(&mut self) {
-        // `end` reaped it: its number may belong to another process by now.
-        if self.0.try_wait().is_ok_and(|status| status.is_none()) {
-            self.kill();
-            let _ = self.0.wait();
+        // The guard isn't waited for yet, so the number is still this group's.
+        let _ = rustix::process::kill_process_group(rustix::process::Pid::from_child(&self.guard), rustix::process::Signal::KILL);
+        if let Some(checker) = &mut self.checker {
+            let _ = checker.wait();
         }
+        let _ = self.guard.wait();
     }
 }
 
@@ -1166,11 +1177,11 @@ pub fn explain(d: &Diagnostic, target: Target, version: Option<&str>) -> String 
     let version = version.unwrap_or("?");
     match d.kind {
         DiagKind::UnknownOption => tf(
-            "{compositor} doesn't know `{key}`. It may be misspelled, or it was renamed or removed in a newer version.",
+            "{compositor} doesn't know “{key}”. It may be misspelled, or it was renamed or removed in a newer version.",
             &[("compositor", &compositor), ("key", &key)],
         ),
         DiagKind::RemovedOption => tf(
-            "`{key}` worked with your previous version, but {compositor} {version} no longer accepts it: it was probably renamed or removed in this update.",
+            "“{key}” worked with your previous version, but {compositor} {version} no longer accepts it: it was probably renamed or removed in this update.",
             &[
                 ("compositor", &compositor),
                 ("key", &key),
@@ -1178,7 +1189,7 @@ pub fn explain(d: &Diagnostic, target: Target, version: Option<&str>) -> String 
             ],
         ),
         DiagKind::UnsupportedByVersion => tf(
-            "Mandara wrote `{key}`, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.",
+            "Mandara wrote “{key}”, which {compositor} {version} doesn't support. Regenerating stops Mandara from writing it for this version.",
             &[
                 ("compositor", &compositor),
                 ("key", &key),
@@ -1186,15 +1197,15 @@ pub fn explain(d: &Diagnostic, target: Target, version: Option<&str>) -> String 
             ],
         ),
         DiagKind::Deprecated => tf(
-            "`{key}` still works, but {compositor} has deprecated it and a future version may drop it.",
+            "“{key}” still works, but {compositor} has deprecated it and a future version may drop it.",
             &[("compositor", &compositor), ("key", &key)],
         ),
         DiagKind::SyntaxError => tf(
-            "{compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or `=`), so it may skip everything after it.",
+            "{compositor} can't read this line: something in its syntax is broken (a missing bracket, quote or “=”), so it may skip everything after it.",
             &[("compositor", &compositor)],
         ),
         DiagKind::InvalidValue => tf(
-            "{compositor} knows `{key}`, but not the value it is given here.",
+            "{compositor} knows “{key}”, but not the value it is given here.",
             &[("compositor", &compositor), ("key", &key)],
         ),
         DiagKind::BindConflict => tf(
@@ -1226,6 +1237,12 @@ pub fn explain(d: &Diagnostic, target: Target, version: Option<&str>) -> String 
             &[("compositor", &compositor)],
         ),
     }
+}
+
+/// The checker's own message, unless [`explain`] says just that: shown
+/// together, the two must not repeat each other.
+pub fn own_words(d: &Diagnostic, target: Target) -> Option<&str> {
+    (explain(d, target, None) != d.message).then_some(d.message.as_str())
 }
 
 /// The fixes that make sense for a diagnostic of `target`, best first. None
