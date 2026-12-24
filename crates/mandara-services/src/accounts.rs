@@ -826,23 +826,19 @@ pub fn system_accounts_from_passwd(passwd: &str, uid_min: u64) -> Vec<UserAccoun
 
 // ───────────────────────────── watching ─────────────────────────────
 
-/// Calls `on_change` whenever AccountsService reports `UserAdded`,
-/// `UserDeleted`, a user's `Changed` or a property change; stops once
-/// `on_change` returns `false` (checked on the next signal).
-pub fn watch(on_change: impl Fn() -> bool + Send + 'static) {
+/// Wakes the receiver whenever AccountsService reports `UserAdded`,
+/// `UserDeleted`, a user's `Changed` or a property change (one pending
+/// wake-up stands for a burst). Dropping the receiver ends the watch and
+/// closes its connection at once.
+pub fn watch() -> async_channel::Receiver<()> {
+    let (tx, rx) = async_channel::bounded(1);
     crate::runtime::spawn("accounts-watch", async move {
         let result: zbus::Result<()> = async move {
             // Private connection, closed when the watcher stops.
             let conn = crate::runtime::connect(zbus::connection::Builder::system()?).await?;
             let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).sender(ACCOUNTS_DEST)?.build();
-            let mut stream = zbus::MessageStream::for_match_rule(rule, &conn, None).await?;
-            while let Some(msg) = stream.next().await {
-                let Ok(msg) = msg else { continue };
-                let relevant = msg.header().member().is_some_and(|m| matches!(m.as_str(), "UserAdded" | "UserDeleted" | "Changed" | "PropertiesChanged"));
-                if relevant && !on_change() {
-                    break;
-                }
-            }
+            let signals = zbus::MessageStream::for_match_rule(rule, &conn, None).await?;
+            relay(signals.filter(|msg| std::future::ready(msg.as_ref().is_ok_and(is_account_change))), tx).await;
             Ok(())
         }
         .await;
@@ -850,6 +846,21 @@ pub fn watch(on_change: impl Fn() -> bool + Send + 'static) {
             tracing::debug!("accounts: watcher stopped: {e}");
         }
     });
+    rx
+}
+
+fn is_account_change(msg: &zbus::Message) -> bool {
+    msg.header().member().is_some_and(|m| matches!(m.as_str(), "UserAdded" | "UserDeleted" | "Changed" | "PropertiesChanged"))
+}
+
+/// Wakes `tx`'s receiver for each item of `changes`, until they end or the
+/// receiver is gone (noticed at once, not at the next change).
+async fn relay(changes: impl futures::Stream, tx: async_channel::Sender<()>) {
+    let mut changes = std::pin::pin!(changes);
+    let mut closed = std::pin::pin!(tx.closed());
+    while let futures::future::Either::Left((Some(_), _)) = futures::future::select(changes.next(), closed.as_mut()).await {
+        let _ = tx.try_send(());
+    }
 }
 
 // ───────────────────────────── avatar lookup ─────────────────────────────
@@ -911,6 +922,23 @@ pub fn avatar_candidates(user_name: &str, home: Option<&Path>) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Switching the Users plugin off drops the receiver: the watch (and
+    /// its bus connection) must end then, not at the next account change.
+    #[test]
+    fn the_watch_ends_as_soon_as_nobody_listens() {
+        let (tx, rx) = async_channel::bounded(1);
+        let (done_tx, done) = async_channel::bounded(1);
+        let changes = futures::stream::iter([(), ()]).chain(futures::stream::pending());
+        crate::runtime::spawn("test-relay", async move {
+            relay(changes, tx).await;
+            let _ = done_tx.send(()).await;
+        });
+        assert_eq!(crate::runtime::block_on(rx.recv()), Ok(()), "a change wakes the page");
+        assert!(done.try_recv().is_err(), "still listening");
+        drop(rx);
+        assert_eq!(crate::runtime::block_on(done.recv()), Ok(()));
+    }
     use mock::MockAccounts;
     use zbus::zvariant::Value;
 

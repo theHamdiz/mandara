@@ -256,7 +256,7 @@ pub(crate) fn compact(id: &'static str, item: &str, texts: impl IntoIterator<Ite
         .flex_col()
         .gap(px(tokens::XS))
         .child(view(id, &page, COMPACT_MAX_PX, (ground, ground), palette, content))
-        .child(div().w_full().row().items_center().pack_end().gap(px(tokens::SM)).when(aside, |el| el.child(div().flex_1().min_w(px(0.0)).child(chain_note(palette)))).child(div().flex_none().child(open)))
+        .child(div().w_full().row().items_center().justify_end().gap(px(tokens::SM)).when(aside, |el| el.child(div().flex_1().min_w(px(0.0)).child(chain_note(palette)))).child(div().flex_none().child(open)))
         .into_any_element()
 }
 
@@ -409,7 +409,7 @@ pub(crate) fn nav(id: &'static str, prev: Option<Go>, next: Option<Go>, middle: 
             let button = super::panel_fx::pill_button((id, n), start.then_some(glyph), label, tint, palette, move |_, cx| go(cx));
             if start { button } else { button.child(icon(glyph, super::panel_fx::PILL_ICON_PX, tint)) }
         });
-        div().flex_1().min_w(px(0.0)).row().when(!start, |el| el.pack_end()).when_some(button, |el, b| el.child(b))
+        div().flex_1().min_w(px(0.0)).row().when(!start, |el| el.justify_end()).when_some(button, |el, b| el.child(b))
     };
     div()
         .w_full()

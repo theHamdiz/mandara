@@ -211,6 +211,14 @@ fn notify(summary: String, body: String, icon: &str, cx: &mut App) {
     crate::plugins::notifications::send(cx, mandara_services::NotificationCommand::Post { app: t("Power").into(), icon: icon.into(), summary, body });
 }
 
+/// Whether a battery alert of `style` posts a notification: when the style
+/// says so, and in place of a pill-only alert while the On-screen displays
+/// plugin is off or removed (`pills` false), so a nearly empty battery is
+/// never announced by nothing at all.
+fn posts_notification(style: AlertStyle, pills: bool) -> bool {
+    style.notifies() || (style.shows_osd() && !pills)
+}
+
 /// Shows a battery alert the way `style` says; its sound follows the
 /// `[sounds]` settings (Studio → Audio).
 fn alert(style: AlertStyle, critical: bool, summary: String, body: String, percent: u8, cx: &mut App) {
@@ -218,7 +226,8 @@ fn alert(style: AlertStyle, critical: bool, summary: String, body: String, perce
         use mandara_services::sounds::SoundEvent;
         crate::alerts::play_sound(if critical { SoundEvent::BatteryCritical } else { SoundEvent::BatteryLow }, cx);
     }
-    if style.notifies() {
+    let pills = crate::osd::on(&config(cx).read(cx).get().plugins);
+    if posts_notification(style, pills) {
         notify(summary, body, ICON_BATTERY_LOW, cx);
     }
     if style.shows_osd() {
@@ -633,6 +642,19 @@ mod tests {
         log.borrow_mut().clear();
         let r = before_sleep(budget, true, || Err("no locker".into()), |_| log.borrow_mut().push("hooks".into()), |_| panic!("nothing to wait for"));
         assert_eq!((r, log.borrow().clone()), (None, vec!["hooks".to_string()]));
+    }
+
+    /// Switching the on-screen displays off never silences a battery alert:
+    /// a pill-only one becomes a notification. "Off" stays off.
+    #[test]
+    fn a_pill_only_alert_becomes_a_notification_without_the_pills() {
+        for (style, with_pills, without) in [(AlertStyle::Both, true, true), (AlertStyle::Notification, true, true), (AlertStyle::Osd, false, true), (AlertStyle::Off, false, false)] {
+            assert_eq!(posts_notification(style, true), with_pills, "{style:?}, plugin on");
+            assert_eq!(posts_notification(style, false), without, "{style:?}, plugin off");
+        }
+        let mut cfg = ShellConfig::default();
+        cfg.general.osd = false;
+        assert!(crate::osd::on(&cfg.plugins), "the page's own switch isn't the plugin's: it changes nothing here");
     }
 
     #[test]

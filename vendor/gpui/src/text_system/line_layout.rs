@@ -49,9 +49,9 @@ pub struct ShapedGlyph {
     /// The position of this glyph in its containing line.
     pub position: Point<Pixels>,
 
-    /// Mandara patch 17: how far from `position` the font draws the glyph (a
-    /// vowel mark over its letter). For painting only: carets, wrapping and
-    /// hit tests go by `position`.
+    /// Mandara patch 18: how far from `position` the glyph is drawn, as its
+    /// font asks (a mark on its letter, a kerned pair in right-to-left text).
+    /// Carets, selections and wrapping go by `position` alone.
     pub offset: Point<Pixels>,
 
     /// The index of this glyph in the original text.
@@ -849,7 +849,6 @@ mod tests {
         ShapedGlyph {
             id: GlyphId(0),
             position: point(px(x), px(0.)),
-            offset: Point::default(),
             offset: Point::default(),
             index,
             is_emoji: false,

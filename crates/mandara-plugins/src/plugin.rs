@@ -304,7 +304,7 @@ impl PluginManifest {
             name: name.into(),
             description: description.into(),
             author: "Mandara".into(),
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: mandara_version::version().into(),
             origin: PluginOrigin::Builtin,
             enabled_by_default: true,
             zone,

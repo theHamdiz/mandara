@@ -16,6 +16,7 @@ use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
+use mandara_ui::plugins::lifecycle::is_on;
 use mandara_ui::state::{config, update_config};
 use serde_json::Value;
 
@@ -109,6 +110,7 @@ pub(crate) mod power_page;
 mod profiles_page;
 #[cfg(test)]
 mod settings_audit;
+mod sheet_header;
 mod shell_declined;
 mod sounds_page;
 mod stash_edges;
@@ -1024,11 +1026,7 @@ impl StudioView {
                                     .text_end()
                                     .text_size(px(TEXT_12_PX))
                                     .text_color(p.on_surface_variant.hsla())
-                                    .child(if step >= 1.0 {
-                                        format!("{v:.0}{unit}")
-                                    } else {
-                                        format!("{v:.2}{unit}")
-                                    }),
+                                    .child(slider_text(v, step, unit)),
                             )
                             .child(
                                 div()
@@ -2779,6 +2777,22 @@ const PERFORMANCE_GATE: plugin_gate::Gate = plugin_gate::Gate {
     wont: &[tk("Sample anything while it's off, or keep you from restarting or quitting the shell")],
 };
 
+const OSD_GATE: plugin_gate::Gate = plugin_gate::Gate {
+    will: &[
+        tk("Shows a brief pill when the volume, brightness, keyboard layout or a lock key changes"),
+        tk("Lets scripts and plugins show their own"),
+    ],
+    wont: &[tk("Take over your volume and brightness keys: they work whether it's on or off")],
+};
+
+const USERS_GATE: plugin_gate::Gate = plugin_gate::Gate {
+    will: &[
+        tk("Lists the people who use this computer, with their photos and last sign-in"),
+        tk("Adds and removes accounts and changes names, passwords, photos and automatic login"),
+    ],
+    wont: &[tk("Change an account, a photo or automatic login when you switch it off")],
+};
+
 /// Whether the Date, time & location plugin is on (its registry's word).
 fn date_time_on(cfg: &ShellConfig, cx: &gpui::App) -> bool {
     cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::date_time::on(&cfg.plugins), |r| r.is_enabled(mandara_ui::plugins::date_time::ID, &cfg.plugins))
@@ -2961,13 +2975,17 @@ impl Render for StudioView {
                 Section::Notifications => self.notifications_page(&cfg, &p, cx),
                 Section::Privacy => self.privacy_page(&cfg, &p, window, cx),
                 Section::Network => self.network_page(&cfg, &p, cx),
-                Section::Input => self.input_page(&cfg, &p, cx),
+                Section::Input => self.input_page(&cfg, &p, window, cx),
                 Section::Applications => self.apps_page(&cfg, &p, window, cx),
                 Section::Profiles => self.profiles_page(&cfg, &p, window, cx),
                 Section::Power => self.power_page(&cfg, &p, cx),
-                Section::Displays => self.displays_page(&cfg, &p, cx),
+                Section::Displays => self.displays_page(&cfg, &p, window, cx),
+                // Off, no pill shows and nothing listens for one: the offer.
+                Section::Osd if !is_on(mandara_ui::osd::ID, cx) => self.plugin_gate(mandara_ui::osd::ID, &OSD_GATE, &p, window, cx),
                 Section::Maintenance => self.maintenance(&p, window, cx),
                 Section::LoginScreen | Section::LockScreen => self.auth_page(&cfg, &p, window, cx),
+                // Off, the accounts read before were let go of (`plugin_release`).
+                Section::Users if !is_on(mandara_ui::plugins::users::ID, cx) => self.plugin_gate(mandara_ui::plugins::users::ID, &USERS_GATE, &p, window, cx),
                 Section::Users => {
                     if let Some(scope) = users_page::dialog_open(cx) {
                         self.page_dialog = Some(scope);
@@ -3270,8 +3288,16 @@ fn snap_slider(f: f32, (min, max, step): (f64, f64, f64)) -> f64 {
     keyboard::snap(min + (max - min) * f64::from(f), (min, max, step))
 }
 
+/// A slider's unit in the interface language, as written after its number:
+/// " min" → " د". Symbols such as "px" and "%" are the same everywhere.
+pub(crate) fn unit_text(unit: &str) -> String {
+    let word = unit.trim_start();
+    format!("{}{}", &unit[..unit.len() - word.len()], tr(word))
+}
+
 /// A setting slider's value as its readout and value bubble show it.
 fn slider_text(v: f64, step: f64, unit: &str) -> String {
+    let unit = unit_text(unit);
     if step >= 1.0 {
         format!("{v:.0}{unit}")
     } else if step >= TWO_DECIMAL_STEP {
@@ -3615,5 +3641,22 @@ mod group_order_tests {
             "{:?}",
             bar.iter().map(|(g, l)| (*g, l.len())).collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(test)]
+mod slider_text_tests {
+    use super::slider_text;
+
+    #[test]
+    fn a_readout_speaks_the_interface_language() {
+        let minutes = |lang| mandara_i18n::with_language(Some(lang), || slider_text(30.0, 5.0, " min"));
+        assert_eq!(minutes(mandara_i18n::Lang::En), "30 min");
+        assert_eq!(minutes(mandara_i18n::Lang::Ar), "30 د");
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            assert_eq!(slider_text(0.5, 0.05, "%"), "0.50%", "symbols stay");
+            assert_eq!(slider_text(12.0, 1.0, " px"), "12 px");
+            assert_eq!(slider_text(3.0, 1.0, ""), "3");
+        });
     }
 }

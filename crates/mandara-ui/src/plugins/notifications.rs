@@ -634,7 +634,7 @@ pub fn notification_card_styled(n: &Notification, palette: &MandaraPalette, styl
                         .child(div().text_size(z(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(ago(n.timestamp))),
                 )
                 .when(show_body, |el| {
-                    el.child(div().text_size(z(text::BODY_S)).line_height(z(body_line_px(&n.body))).text_color(palette.on_surface_variant.hsla()).when_some(lines(n, style), |el, most| el.line_clamp(most)).child(body_text(n, accent, style.markup)))
+                    el.child(div().text_size(z(text::BODY_S)).line_height(z(body_line_px(&n.body))).text_color(palette.on_surface_variant.hsla()).when_some(lines(n, style), |el, most| el.clamp_text(most)).child(body_text(n, accent, style.markup)))
                 })
                 .when(!n.note.is_empty() && !style.hide_body, |el| {
                     el.child(div().text_size(z(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(n.note.clone())))

@@ -925,7 +925,7 @@ fn paths(c: &Ctx) -> AnyElement {
                         .flex()
                         .flex_col()
                         .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(t(p.title)))
-                        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).line_clamp(2).child(crate::bidi::paragraph(t(p.line)))),
+                        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).clamp_text(2).child(crate::bidi::paragraph(t(p.line)))),
                 )
                 .child(icon(crate::bidi::dir_icon("chevron-right"), PATH_ICON, palette.on_surface_variant))
                 .on_click(move |_, _, cx| {

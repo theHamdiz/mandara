@@ -662,7 +662,7 @@ fn download_card(shared: &Shared, palette: &MandaraPalette, radius: f32) -> AnyE
                 .child(ring)
                 .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).text_center().child(title))
                 .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).text_center().child(crate::bidi::paragraph(line)))
-                .when_some(fail, |el, e| el.child(div().max_w(px(INNER_W - HERO_PAD * 4.0)).text_size(px(text::LABEL)).text_color(readable(palette.urgent_coral, palette).hsla()).text_center().line_clamp(3).child(e)))
+                .when_some(fail, |el, e| el.child(div().max_w(px(INNER_W - HERO_PAD * 4.0)).text_size(px(text::LABEL)).text_color(readable(palette.urgent_coral, palette).hsla()).text_center().clamp_text(3).child(crate::bidi::paragraph(e))))
                 .when_some(action, |el, a| el.child(a))
                 .child(caption(t("From api.alquran.cloud: the Tanzil Project's text, copied exactly"), palette).text_center()),
         )

@@ -33,6 +33,8 @@ use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::{any_icon, icon};
+use mandara_ui::plugins::lifecycle::is_on;
+use mandara_ui::powerctl::hooks;
 use mandara_ui::powerctl::session_menu::{entry_icon, entry_label, kind_label};
 use mandara_ui::state::update_config;
 use serde_json::Value;
@@ -138,6 +140,8 @@ const IDLE_GROUPS: &[&str] = &[tk("When idle"), tk("Locking")];
 const POWER_GROUPS: &[&str] = &[tk("Battery alerts"), tk("Power profiles")];
 const MENU_GROUPS: &[&str] = &[tk("Session menu")];
 const HOOK_GROUPS: &[&str] = &[tk("Hooks")];
+/// Keys of the hook command fields (`hook-<n>`, `tpl-<template>`).
+const HOOK_FIELD_KEYS: [&str; 2] = ["hook-", "tpl-"];
 
 /// What the shell reported last.
 #[derive(Default)]
@@ -146,6 +150,9 @@ struct PowerStudio {
     status_at: Option<Instant>,
     hooks: Option<Value>,
     hooks_at: Option<Instant>,
+    /// Grows each time Automations is switched off: a list of runs asked
+    /// for before then is dropped when it arrives.
+    hooks_epoch: u64,
     boot: Option<mandara_services::sleep::RebootTargets>,
     /// Hook rule whose event picker is open.
     picking_event: Option<usize>,
@@ -247,12 +254,16 @@ impl StudioView {
                         cx.notify();
                     });
                 }
+                // Off, `hooks status` isn't asked for at all.
                 let hooks_due = this
                     .update(cx, |_, cx| {
-                        st(cx).hooks_at.is_none_or(|t| t.elapsed() >= HOOKS_REFRESH)
+                        let on = is_on(hooks::ID, cx);
+                        let s = st(cx);
+                        (on && s.hooks_at.is_none_or(|t| t.elapsed() >= HOOKS_REFRESH)).then_some(s.hooks_epoch)
                     })
-                    .unwrap_or(false);
-                if hooks_due
+                    .ok()
+                    .flatten();
+                if let Some(epoch) = hooks_due
                     && let Some(task) = this
                         .update(cx, |_, cx| crate::perf::query(&["hooks", "status"], cx))
                         .ok()
@@ -261,6 +272,9 @@ impl StudioView {
                     let result = task.await.ok();
                     let _ = this.update(cx, |_, cx| {
                         let s = st(cx);
+                        if s.hooks_epoch != epoch {
+                            return;
+                        }
                         s.hooks = result;
                         s.hooks_at = Some(Instant::now());
                         cx.notify();
@@ -293,6 +307,15 @@ impl StudioView {
             });
         })
         .detach();
+    }
+
+    /// Automations was switched off or removed: let go of the recent runs,
+    /// an open event picker and the command fields.
+    pub(super) fn release_automations(&mut self, cx: &mut Context<Self>) {
+        let s = st(cx);
+        (s.hooks, s.hooks_at, s.picking_event) = (None, None, None);
+        s.hooks_epoch += 1;
+        self.list_fields.retain(|k, _| !HOOK_FIELD_KEYS.iter().any(|prefix| k.starts_with(prefix)));
     }
 
     /// Runs a shell command from a button and shows its outcome.
@@ -386,8 +409,14 @@ impl StudioView {
         let power_rows = self.rows(in_groups(POWER_GROUPS), cfg, p, cx);
         let menu = self.session_menu_editor(cfg, p, cx);
         let menu_rows = self.rows(in_groups(MENU_GROUPS), cfg, p, cx);
-        let hooks = self.hooks_editor(cfg, p, cx);
-        let hook_rows = self.rows(in_groups(HOOK_GROUPS), cfg, p, cx);
+        let (hook_rows, hooks) = if is_on(hooks::ID, cx) {
+            let editor = self.hooks_editor(cfg, p, cx);
+            (self.rows(in_groups(HOOK_GROUPS), cfg, p, cx), Some(editor))
+        } else {
+            // Off, the offer takes the section's place.
+            let offer = self.plugin_offer(hooks::ID, p, cx);
+            (div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t("Your hooks").to_string(), p)).child(offer).into_any_element(), None)
+        };
         div()
             .row()
             .flex_col()
@@ -400,7 +429,7 @@ impl StudioView {
             .child(anchored("menu", menu_rows))
             .child(menu)
             .child(anchored("hooks", hook_rows))
-            .child(hooks)
+            .children(hooks)
             .into_any_element()
     }
 
@@ -1592,7 +1621,7 @@ impl StudioView {
             );
         }
         let mut unused = div().row().flex_wrap().gap(px(SPACE_4_PX));
-        for key in mandara_ui::powerctl::hooks::TEMPLATE_KEYS
+        for key in hooks::TEMPLATE_KEYS
             .iter()
             .copied()
             .filter(|k| !cfg.hooks.template_post.contains_key(*k))

@@ -118,7 +118,13 @@ Arabic. Which face that is depends on the machine.
 * ASCII spaces and punctuation between two chain spans join them
   (`absorb_neutral_spans`). cosmic-text resolves the direction of a
   punctuation-only span on its own, which moved the ":" of RTL text to the end
-  of the line.
+  of the line. Marks outside ASCII ("«", "»", "…", "–") join a chain span too
+  when they touch right-to-left letters: Inter has them, and cosmic-text lays
+  the spans of one word out in typing order, so the quotes of "«تطبيق»،" were
+  drawn on the wrong sides of the word. Marks between such a word and the
+  space before a number or a Latin word leave that number's span first
+  (`split_touching_marks`), or the ":" of «الأفضل: 0:06» and the "(" of
+  «6500 (دون تلوين)» end up on the wrong side of the word.
 * An Arabic word is one span (`unify_arabic_words`), in the face among its
   spans' that covers the most of it. cosmic-text shapes a word once per span
   and then reverses the whole word for RTL lines, which swaps the parts: with
@@ -553,13 +559,15 @@ each mark alone in Inter: a Noto Sans CJK face draws it, and at most ten
 more files get mapped (it failed with the platform fallback: Noto Sans
 Mongolian drew `、`).
 
-## 29. Glyph offsets (`cosmic_text_system.rs`)
+## 26. Glyph offsets (`cosmic_text_system.rs`)
 
-`layout_line` passes on cosmic-text's `x_offset` / `y_offset` (in em, upwards)
-as the new `ShapedGlyph::offset` (see patch 17 of the vendored `gpui`). Upstream
-dropped them, so marks placed by the font's GPOS table were drawn at the pen.
-Tests: `vowel_marks_stand_where_the_font_puts_them` and
-`a_word_in_two_arabic_faces_reads_in_order` in `mandara-ui`.
+`layout_line` kept a glyph's place in the line and dropped the offset its font
+asks for (`x_offset`, `y_offset` of GPOS). Arabic marks stood beside their
+letters instead of on them, and a kerned pair such as "في" was drawn as far to
+the right as its kerning should have pulled it left, into the word space.
+The offset goes to `ShapedGlyph::offset` (`gpui` patch 18), scaled to the font
+size. `glyphs_are_drawn_where_their_font_puts_them` in `mandara-ui/src/fonts.rs`
+checks the marks.
 
 ## Tests
 

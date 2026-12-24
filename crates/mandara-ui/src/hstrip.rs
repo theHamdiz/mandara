@@ -7,18 +7,23 @@
 //!   inside to ignore the click that ends it;
 //! * small chevron buttons appear at an edge with more beyond it and page
 //!   the strip by most of its width.
+//!
+//! In right-to-left languages the first chip is at the right. GPUI scrolls
+//! only what lies past the right edge, so a strip wider than its place is
+//! packed to the left there and starts scrolled all the way to the right.
+//! Whether it is wider is known once it was laid out, so a change between
+//! the two (a filter, a resize) asks for one more frame.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, canvas, div, point,
+    AnyElement, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, div, point,
     prelude::FluentBuilder as _, px,
 };
 use mandara_core::ToGpui as _;
 use mandara_theme::MandaraPalette;
 
-use crate::bidi::Bidi as _;
 use crate::icons::icon;
 
 /// Movement (logical px) after which a press is a drag, not a click.
@@ -43,29 +48,19 @@ struct Drag {
 pub struct HStrip {
     pub scroll: ScrollHandle,
     drag: Rc<Cell<Option<Drag>>>,
-    from_right: Rc<Cell<FromRight>>,
+    /// Right to left: the scroll range the position was last set for.
+    rtl_range: Rc<Cell<f32>>,
 }
 
-/// Where a right-to-left strip stands. Offsets count from the left, where
-/// its last chips are, so its place is kept from the right, where it starts.
-#[derive(Copy, Clone, Default, PartialEq, Debug)]
-struct FromRight {
-    /// How far the strip could scroll when it was last laid out.
-    max: f32,
-    /// How far it is scrolled from its start.
-    gone: f32,
-}
-
-impl FromRight {
-    /// The place after a layout with `offset` (≤ 0) of `max`, and the offset
-    /// to move to when the content changed under it.
-    fn laid_out(self, offset: f32, max: f32) -> (Self, Option<f32>) {
-        if (max - self.max).abs() > EDGE_EPSILON_PX {
-            let gone = self.gone.min(max);
-            (Self { max, gone }, Some(gone - max))
-        } else {
-            (Self { max, gone: (max + offset).max(0.0) }, None)
-        }
+/// The offset (≤ 0) and range to keep for a strip whose scroll range is
+/// `max`: right to left, the distance from the right end stays the same
+/// when the range changes, so a new strip shows its first chip.
+fn settled(offset: f32, seen: f32, max: f32, rtl: bool) -> (f32, f32) {
+    match (rtl, max > EDGE_EPSILON_PX) {
+        (true, true) => ((offset - (max - seen)).clamp(-max, 0.0), max),
+        (true, false) => (0.0, 0.0),
+        // Back in a left-to-right language: from the left again.
+        (false, _) => (if seen > 0.0 { 0.0 } else { offset }, 0.0),
     }
 }
 
@@ -80,6 +75,14 @@ impl HStrip {
         self.drag.get().is_some_and(|d| d.moved)
     }
 
+    /// Right to left: the row was laid out for another scroll range than
+    /// it turned out to have, so it may be packed to the wrong side.
+    fn unsettled(&self) -> bool {
+        let seen = self.rtl_range.get();
+        let (_, range) = settled(self.scroll.offset().x.into(), seen, self.scroll.max_offset().x.into(), crate::bidi::rtl());
+        (range - seen).abs() > EDGE_EPSILON_PX
+    }
+
     /// Moves to `x` (≤ 0), clamped to the content.
     fn set_x(scroll: &ScrollHandle, x: f32) {
         let max = f32::from(scroll.max_offset().x).max(0.0);
@@ -92,8 +95,22 @@ impl HStrip {
     pub fn row(&self, id: impl Into<ElementId>) -> Stateful<Div> {
         let (wheel, down, moving, drag_down, drag_move, drag_up, drag_out) =
             (self.scroll.clone(), self.scroll.clone(), self.scroll.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone());
+        let rtl = crate::bidi::rtl();
+        let old = self.scroll.offset();
+        let (x, range) = settled(old.x.into(), self.rtl_range.get(), self.scroll.max_offset().x.into(), rtl);
+        self.rtl_range.set(range);
+        if x != f32::from(old.x) {
+            self.scroll.set_offset(point(px(x), old.y));
+        }
+        let strip = self.clone();
         div()
+            .on_children_prepainted(move |_, window, _| {
+                if strip.unsettled() {
+                    window.request_animation_frame();
+                }
+            })
             .id(id)
+            .when(range > 0.0, |el| el.justify_end())
             .overflow_x_scroll()
             .track_scroll(&self.scroll)
             .on_scroll(move |e, window, cx| {
@@ -101,7 +118,9 @@ impl HStrip {
                 // A plain vertical wheel: scroll sideways. Horizontal deltas
                 // (touchpads, tilt wheels) are handled by the scroll itself.
                 if d.y.abs() > d.x.abs() {
-                    Self::set_x(&wheel, f32::from(wheel.offset().x) + f32::from(d.y));
+                    // Down goes on towards the last chip.
+                    let along = if rtl { -d.y } else { d.y };
+                    Self::set_x(&wheel, f32::from(wheel.offset().x) + f32::from(along));
                     window.refresh();
                     cx.stop_propagation();
                 }
@@ -129,40 +148,8 @@ impl HStrip {
             .on_mouse_up_out(MouseButton::Left, move |_, _, _| drag_out.set(None))
     }
 
-    /// The language turned left to right: the strip starts over at the left.
-    fn leave_right(&self) {
-        if self.from_right.replace(FromRight::default()) != FromRight::default() {
-            Self::set_x(&self.scroll, 0.0);
-        }
-    }
-
-    /// Keeps a right-to-left strip at its place from the right, once the row
-    /// before it is laid out.
-    fn follow_right(&self) -> impl IntoElement + use<> {
-        let (scroll, place) = (self.scroll.clone(), self.from_right.clone());
-        canvas(
-            move |_, window, _| {
-                let (next, offset) = place.get().laid_out(scroll.offset().x.into(), f32::from(scroll.max_offset().x).max(0.0));
-                place.set(next);
-                if let Some(x) = offset {
-                    window.on_next_frame(move |window, _| {
-                        Self::set_x(&scroll, x);
-                        window.refresh();
-                    });
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_0()
-    }
-
     /// `row` with chevrons over the ends that have more beyond them.
     pub fn with_chevrons(&self, id: &'static str, row: Stateful<Div>, height: f32, palette: &MandaraPalette) -> AnyElement {
-        let rtl = crate::bidi::rtl();
-        if !rtl {
-            self.leave_right();
-        }
         let offset = -f32::from(self.scroll.offset().x);
         let max = f32::from(self.scroll.max_offset().x);
         let width = f32::from(self.scroll.bounds().size.width);
@@ -192,15 +179,11 @@ impl HStrip {
                     window.refresh();
                 })
         };
-        // Right to left, what doesn't fit would hang out at the left, where
-        // no scrolling reaches it: the row is packed from its end then.
-        let row = if rtl && self.from_right.get().max > EDGE_EPSILON_PX { row.pack_end() } else { row };
         div()
             .relative()
             .w_full()
             .h(px(height))
             .child(row.w_full().h(px(height)))
-            .when(rtl, |el| el.child(self.follow_right()))
             .when(offset > EDGE_EPSILON_PX, |el| el.child(chevron("left", "chevron-left", -1.0)))
             .when(max - offset > EDGE_EPSILON_PX, |el| el.child(chevron("right", "chevron-right", 1.0)))
             .into_any_element()
@@ -209,31 +192,80 @@ impl HStrip {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use gpui::{AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, WindowHandle, WindowOptions, canvas, div, px, size};
 
+    use super::{HStrip, settled};
+    use crate::bidi::Bidi as _;
+
+    const WIDTH: f32 = 200.0;
+    const CHIP: f32 = 80.0;
+
+    /// A strip of `chips` chips in a window [`WIDTH`] wide.
+    struct Strip {
+        strip: HStrip,
+        chips: usize,
+        /// Where the first chip was drawn.
+        first: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    }
+
+    impl Render for Strip {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let first = self.first.clone();
+            let chips = (0..self.chips).map(move |i| {
+                let first = first.clone();
+                let mark = canvas(move |bounds, _, _| if i == 0 { first.set(bounds) }, |_, _, _, _| {}).size_full();
+                div().flex_none().w(px(CHIP)).h_full().child(mark)
+            });
+            div().w(px(WIDTH)).h(px(CHIP)).child(self.strip.row("chips").w_full().h_full().row().children(chips))
+        }
+    }
+
+    /// A filter that makes the chips fit, or not fit any more, moves them
+    /// to the right edge with exactly one more frame.
     #[test]
-    fn a_right_to_left_strip_starts_and_stays_at_its_right_end() {
-        // First laid out with 120 px too much: it starts at the right.
-        let (place, to) = FromRight::default().laid_out(0.0, 120.0);
-        assert_eq!((place, to), (FromRight { max: 120.0, gone: 0.0 }, Some(-120.0)));
-        // Scrolled 30 px on, then a chip is added: the same chips stay.
-        let (place, to) = place.laid_out(-90.0, 120.0);
-        assert_eq!((place.gone, to), (30.0, None));
-        assert_eq!(place.laid_out(-90.0, 160.0).1, Some(-130.0));
-        // Everything fits again.
-        assert_eq!(place.laid_out(-90.0, 0.0), (FromRight { max: 0.0, gone: 0.0 }, Some(0.0)));
+    fn a_right_to_left_strip_repacks_when_a_filter_makes_it_fit() {
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            crate::test_app::run(&[|cx| {
+                let window: WindowHandle<Strip> = cx
+                    .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: HStrip::new(), chips: 1, first: Default::default() }))
+                    .expect("a window");
+                // Draws once: whether another frame is asked for, and where
+                // the first chip ends.
+                let mut draw = |chips: usize| {
+                    window
+                        .update(cx, |view, window, cx| {
+                            view.chips = chips;
+                            window.resize(size(px(WIDTH), px(CHIP)));
+                            cx.notify();
+                        })
+                        .expect("the window");
+                    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).expect("a frame");
+                    let view = window.read(cx).expect("the view");
+                    (view.strip.unsettled(), f32::from(view.first.get().right()))
+                };
+                assert_eq!(draw(1), (false, WIDTH), "fits from the start");
+                assert!(draw(5).0, "too many now");
+                assert_eq!(draw(5), (false, WIDTH), "one more frame shows the first chip");
+                assert!(draw(2).0, "filtered: they fit");
+                assert_eq!(draw(2), (false, WIDTH), "at the right edge after one more frame");
+                assert_eq!(draw(1), (false, WIDTH), "still fitting: nothing more to ask");
+            }]);
+        });
     }
 
     #[test]
-    fn a_strip_starts_over_when_the_language_turns_left_to_right() {
-        let strip = HStrip::new();
-        strip.from_right.set(FromRight { max: 120.0, gone: 0.0 });
-        strip.scroll.set_offset(gpui::point(px(-120.0), px(0.0)));
-        strip.leave_right();
-        assert_eq!((f32::from(strip.scroll.offset().x), strip.from_right.get()), (0.0, FromRight::default()));
-        // From then on it stays where it is scrolled to.
-        strip.scroll.set_offset(gpui::point(px(-40.0), px(0.0)));
-        strip.leave_right();
-        assert_eq!(f32::from(strip.scroll.offset().x), -40.0);
+    fn a_right_to_left_strip_starts_at_its_first_chip() {
+        // Not laid out yet, or everything fits: nothing to scroll.
+        assert_eq!(settled(0.0, 0.0, 0.0, true), (0.0, 0.0));
+        // The first layout found 300 px too many: all the way to the right.
+        assert_eq!(settled(0.0, 0.0, 300.0, true), (-300.0, 300.0));
+        // Scrolled on, then the page got narrower: the same chips stay.
+        assert_eq!(settled(-120.0, 300.0, 300.0, true), (-120.0, 300.0));
+        assert_eq!(settled(-120.0, 300.0, 350.0, true), (-170.0, 350.0));
+        // It fits again.
+        assert_eq!(settled(-120.0, 300.0, 0.0, true), (0.0, 0.0));
+        // Another language: from the left, then left alone.
+        assert_eq!(settled(-120.0, 300.0, 300.0, false), (0.0, 0.0));
+        assert_eq!(settled(-120.0, 0.0, 300.0, false), (-120.0, 0.0));
     }
 }

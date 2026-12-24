@@ -731,7 +731,7 @@ fn paint_line(
 
                 let content_mask = window.content_mask();
                 let vertical_offset = point(px(0.0), glyph.position.y);
-                // Mandara patch 17: marks stand where the font puts them.
+                // Mandara patch 18: where the font puts the glyph from its pen position.
                 let paint_origin = glyph_origin + baseline_offset + vertical_offset + glyph.offset;
                 // Mandara patch 16: a glyph turned by the sprite geometry is
                 // drawn where its turn puts it, so it is culled by where its

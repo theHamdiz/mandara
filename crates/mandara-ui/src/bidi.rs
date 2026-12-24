@@ -4,8 +4,7 @@
 //! * [`Bidi::row`] is a flex row in reading order: start → end, so it runs
 //!   right to left in Arabic. Use it for anything a reader scans (label and
 //!   control, icon and text, button groups, segmented options, cards).
-//!   `gap` mirrors inside it, but GPUI's `justify_start` and `justify_end` name
-//!   the left and the right side: [`Bidi::pack_end`] is the reading end.
+//!   Inside it, `justify_start`/`justify_end` and `gap` mirror on their own.
 //! * [`Bidi::ltr_row`] stays left to right in every language: clock times,
 //!   key chords, code, media transport, charts, QR codes.
 //! * [`Bidi::text_start`], [`Bidi::cross_start`] and the `*_start`/`*_end`
@@ -15,7 +14,7 @@
 //! Windows set [`Bidi::text_start`] at their root, so every text block aligns
 //! to the reading start unless it asks otherwise.
 
-use gpui::{DefiniteLength, JustifyContent, Length, Styled};
+use gpui::{DefiniteLength, Length, Styled};
 
 pub(crate) mod breaks;
 mod paragraph;
@@ -54,6 +53,24 @@ pub fn text_is_rtl(text: &str) -> bool {
     text.chars().find(|c| c.is_alphabetic()).map_or_else(rtl, is_rtl_char)
 }
 
+/// Whether a wrapped paragraph of `text` reads right to left. Like
+/// [`text_is_rtl`], except that in a right-to-left UI a sentence that opens
+/// with a Latin name ("MangoWM وNiri وHyprland") still does: only text with
+/// more left-to-right words than right-to-left ones reads the other way.
+fn paragraph_is_rtl(text: &str, ui_rtl: bool) -> bool {
+    if text_is_rtl(text) {
+        return true;
+    }
+    if !ui_rtl {
+        return false;
+    }
+    let (mut rtl_words, mut ltr_words) = (0, 0);
+    for first in text.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphabetic())) {
+        if is_rtl_char(first) { rtl_words += 1 } else { ltr_words += 1 }
+    }
+    rtl_words > 0 && rtl_words >= ltr_words
+}
+
 /// Whether `c` is from a right-to-left script.
 pub fn is_rtl_char(c: char) -> bool {
     RTL_RANGES.iter().any(|r| r.contains(&(c as u32)))
@@ -88,13 +105,6 @@ pub trait Bidi: Styled + Sized {
         if rtl() { el.flex_row_reverse() } else { el }
     }
 
-    /// Packs the children of a [`Bidi::row`] at its reading end (right, or
-    /// left in RTL), which `justify_end` doesn't: that is always the right.
-    fn pack_end(mut self) -> Self {
-        self.style().justify_content = Some(JustifyContent::FlexEnd);
-        self
-    }
-
     /// A flex row that stays left to right in every language.
     fn ltr_row(self) -> Self {
         self.flex().flex_row()
@@ -108,6 +118,12 @@ pub trait Bidi: Styled + Sized {
     /// Aligns text to the reading end (right, or left in RTL).
     fn text_end(self) -> Self {
         if rtl() { self.text_left() } else { self.text_right() }
+    }
+
+    /// At most `lines` lines of text; one that has more ends with "…"
+    /// instead of in the middle of a letter.
+    fn clamp_text(self, lines: usize) -> Self {
+        self.line_clamp(lines).text_ellipsis()
     }
 
     /// In a column: children hug the reading start.
@@ -152,6 +168,29 @@ impl<T: Styled + Sized> Bidi for T {}
 mod tests {
     use super::*;
 
+    /// A reversed row's `End` is its right edge, where it starts: only
+    /// `FlexEnd` puts an "on" knob, or a dialog's buttons, at the reading end.
+    #[test]
+    fn the_end_of_a_row_is_its_reading_end() {
+        use gpui::{FlexDirection, JustifyContent};
+        for (lang, direction) in [(mandara_i18n::Lang::Ar, FlexDirection::RowReverse), (mandara_i18n::Lang::En, FlexDirection::Row)] {
+            mandara_i18n::with_language(Some(lang), || {
+                let mut end = gpui::div().row().justify_end();
+                assert_eq!((end.style().flex_direction, end.style().justify_content), (Some(direction), Some(JustifyContent::FlexEnd)));
+                let mut start = gpui::div().row().justify_start();
+                assert_eq!(start.style().justify_content, Some(JustifyContent::FlexStart));
+            });
+        }
+    }
+
+    #[test]
+    fn clamped_text_ends_with_an_ellipsis() {
+        let mut el = gpui::div().clamp_text(2);
+        let style = el.text_style();
+        assert_eq!(style.line_clamp, Some(2));
+        assert_eq!(style.text_overflow, Some(gpui::TextOverflow::Truncate("…".into())));
+    }
+
     #[test]
     fn icons_and_isolates_follow_the_direction() {
         assert_eq!(mirrored_icon("chevron-right", true), "chevron-left");
@@ -163,20 +202,18 @@ mod tests {
     }
 
     #[test]
-    fn a_row_packs_its_children_at_the_reading_end() {
-        use gpui::FlexDirection;
-        // Flex-relative, so it turns with the row; `justify_end` doesn't.
-        let mut el = gpui::div().row().pack_end();
-        assert_eq!(el.style().justify_content, Some(JustifyContent::FlexEnd));
-        assert_eq!(el.style().flex_direction, Some(FlexDirection::Row));
-        let mut fixed = gpui::div().justify_end();
-        assert_eq!(fixed.style().justify_content, Some(JustifyContent::End));
-    }
-
-    #[test]
     fn text_direction_follows_the_first_letter() {
         assert!(text_is_rtl("مرحبا world"));
         assert!(!text_is_rtl("~/Downloads/وثائق"));
+        // An Arabic sentence that opens with a Latin name.
+        for text in ["Niri وUmbriel", "MangoWM وNiri وHyprland وSway", "AccountsService لا يعمل"] {
+            assert!(paragraph_is_rtl(text, true), "{text}");
+            assert!(!paragraph_is_rtl(text, false), "{text}: as ever in a left-to-right UI");
+        }
+        // Someone's English sentence with an Arabic name in it, or a path.
+        for text in ["Lunch with أحمد tomorrow at two", "~/Downloads/وثائق"] {
+            assert!(!paragraph_is_rtl(text, true), "{text}");
+        }
         assert!(text_is_rtl("«الاسم» (اختياري)"));
     }
 }
