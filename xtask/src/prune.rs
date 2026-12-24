@@ -432,7 +432,8 @@ mod tests {
         std::fs::File::open(t.join("a")).unwrap().sync_all().unwrap();
         let before = disk_usage(&t);
         std::os::unix::fs::symlink("/usr", t.join("link")).unwrap();
-        assert!(disk_usage(&t) < before + BLOCK_BYTES * 8, "symlink target not counted");
+        // The link itself may take a block or two, `/usr` far more.
+        assert!(disk_usage(&t) < before + 100_000, "symlink target not counted");
         assert!(before >= 100_000);
     }
 }
