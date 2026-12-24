@@ -19,16 +19,25 @@ About → What's new shows it too.
 
 - **skwir installs right after another finishes.** An install or update that
   started just as another ended could be told skwir was still busy.
+- **A pill with a title alone shows just that.** `osd show "Backup"` no longer
+  adds “Unknown” under it.
 - **Plugin details count and date themselves right.** Built-in plugins show
   the version of Mandara they came with, and one area of settings reads
   “1 area”, with the right plural in Arabic too.
 - **Arabic text sits right.** Vowel marks and the shadda stand on their
-  letters, words such as “في” keep the space before them, and quotes, dashes
-  and ellipses stay on their own side of the word.
+  letters, words such as “في” keep the space before them, and quotes,
+  brackets, dashes and ellipses stay on their own side of the word, also next
+  to a number.
 - **Arabic settings read from the right throughout.** Hints inside text
   fields, and sentences that open with a program’s name, start at the right
-  edge. Lists use the Arabic comma, and Default apps names every kind of
-  file in your language.
+  edge. A switch that is on has its knob at the left, and dialog buttons sit
+  at the end of their row. Lists use the Arabic comma, and Default apps names
+  every kind of file in your language.
+- **On-screen pills are mirrored in Arabic.** The icon is at the right and
+  the level grows from there.
+- **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
+  and Chinese, buttons that open something no longer read like an open Wi-Fi
+  network.
 
 ### Under the hood
 

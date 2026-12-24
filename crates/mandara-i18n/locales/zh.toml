@@ -1093,7 +1093,7 @@
 "OUTPUT" = "输出"
 "On · nothing connected" = "已开启 · 未连接设备"
 "One centered island that morphs" = "居中且可变形的单一岛屿"
-"Open" = "开放"
+"Open" = "打开"
 "Output" = "输出"
 "Overview, top to bottom" = "概览，从上到下"
 "PAIRED" = "已配对"
@@ -12159,3 +12159,4 @@
 "Email" = "电子邮件"
 "Videos" = "视频"
 "Documents (PDF)" = "文档 (PDF)"
+"Open network" = "开放网络"

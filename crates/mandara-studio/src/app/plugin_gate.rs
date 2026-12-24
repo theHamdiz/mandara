@@ -170,7 +170,7 @@ impl StudioView {
                     .child(button(SharedString::from(format!("gate-{id}-on")), "check", tf("Turn on {plugin}", &[("plugin", &name)]), true, p).tab_index(0).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.plugin_lifecycle(id, Action::Enable, cx))))
                     .child(button(SharedString::from(format!("gate-{id}-details")), "info", t("Details"), false, p).tab_index(0).on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.open_plugin(id, ModalView::Detail, window, cx)))),
             )
-            .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.with_alpha(ALPHA_80).hsla()).child(t("You can switch it off again here or in Plugins at any time.")));
+            .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.with_alpha(ALPHA_80).hsla()).child(mandara_ui::bidi::paragraph(t("You can switch it off again here or in Plugins at any time."))));
         super::theme_galleries::glass_card(SharedString::from(format!("gate-{id}")), p.primary, 0.0, p)
             .p(px(SPACE_18_PX))
             .row()

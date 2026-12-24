@@ -1741,6 +1741,7 @@ fn absorb_neutral_spans(
     fallback_chain: &[(FontId, SharedString)],
     covers: &impl Fn(FontId, char) -> bool,
 ) {
+    split_touching_marks(text, spans);
     let is_neutral = |span: &RunSpan| {
         let beside_rtl = || {
             text[..span.start].chars().next_back().is_some_and(is_rtl_letter)
@@ -1777,6 +1778,42 @@ fn absorb_neutral_spans(
         }
     }
     *spans = merged;
+}
+
+/// Splits the punctuation touching a right-to-left word off a primary-font
+/// span that goes on with a number or a Latin word: in "الأفضل: 0:06" the
+/// colon belongs to the word before it, not to the time.
+fn split_touching_marks(text: &str, spans: &mut SmallVec<[RunSpan; 4]>) {
+    let is_mark = |ch: char| ch.is_ascii_punctuation() || is_typographic_mark(ch);
+    let mut ix = 0;
+    while ix < spans.len() {
+        let RunSpan { start, end, slot, font_id } = spans[ix];
+        ix += 1;
+        if slot.is_some() {
+            continue;
+        }
+        let part = &text[start..end];
+        let rest = part.trim_start_matches(is_mark);
+        if rest.is_empty() {
+            continue;
+        }
+        let after_word = text[..start].chars().next_back().is_some_and(is_rtl_letter);
+        let before_word = text[end..].chars().next().is_some_and(is_rtl_letter);
+        // Only marks closed off by a space: "word: 5", not "word-5".
+        let head = if after_word && rest.starts_with(char::is_whitespace) { part.len() - rest.len() } else { 0 };
+        let body = part.trim_end_matches(is_mark);
+        let tail = if before_word && body.ends_with(char::is_whitespace) { part.len() - body.len() } else { 0 };
+        if head > 0 {
+            spans.insert(ix - 1, RunSpan { start, end: start + head, slot, font_id });
+            spans[ix].start = start + head;
+            ix += 1;
+        }
+        if tail > 0 {
+            spans[ix - 1].end = end - tail;
+            spans.insert(ix, RunSpan { start: end - tail, end, slot, font_id });
+            ix += 1;
+        }
+    }
 }
 
 fn slot_font_id(
@@ -2667,6 +2704,25 @@ mod tests {
         let text = "صورة…";
         let spans = compute_run_spans(text, 0, text.len(), primary, &fb, true, &bare);
         assert_eq!(spans.last().unwrap().slot, None);
+    }
+
+    // Mandara patch 6.
+    #[test]
+    fn punctuation_touching_a_right_to_left_word_leaves_the_numbers_beside_it() {
+        let primary = fid(0);
+        let fb = chain(&[1]);
+        let covers = |id: FontId, ch: char| id != primary || !is_rtl_letter(ch);
+        let parts = |text: &'static str| -> Vec<(&'static str, bool)> {
+            compute_run_spans(text, 0, text.len(), primary, &fb, true, &covers)
+                .iter()
+                .map(|s| (&text[s.start..s.end], s.slot.is_some()))
+                .collect()
+        };
+        assert_eq!(parts("الأفضل: 0:06"), [("الأفضل:", true), (" 0:06", false)]);
+        assert_eq!(parts("15 (قطعة"), [("15 ", false), ("(قطعة", true)]);
+        // A mark that belongs to the number or the Latin word stays with it.
+        assert_eq!(parts("قطعة (15)"), [("قطعة", true), (" (15)", false)]);
+        assert_eq!(parts("Best: صورة"), [("Best: ", false), ("صورة", true)]);
     }
 
     #[test]

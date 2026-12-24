@@ -1101,7 +1101,12 @@ impl StudioView {
                                     ),
                             )
                             .child(
+                                // An upright display is narrow: the mode wraps
+                                // inside it, clear of its edges.
                                 div()
+                                    .w_full()
+                                    .px(px(SPACE_6_PX))
+                                    .text_center()
                                     .text_size(px(TEXT_11_PX))
                                     .font_features(mandara_ui::fonts::tabular_nums())
                                     .text_color(p.on_surface_variant.hsla())
@@ -2071,7 +2076,7 @@ impl StudioView {
         let soft_note = card(p).child(
             div()
                 .text_color(p.on_surface_variant.hsla())
-                .child(t("Below the hardware floor, dimming is software-based")),
+                .child(mandara_ui::bidi::paragraph(t("Below the hardware floor, dimming is software-based"))),
         );
         page_section(
             section_head(
@@ -2186,10 +2191,10 @@ impl StudioView {
                     })),
             )
             .when(!busy.is_empty(), |el| {
-                el.child(div().row().items_center().gap(px(SPACE_8_PX)).child(icon("alert", ICON_14_PX, p.warning_amber)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(tf(
+                el.child(div().row().items_center().gap(px(SPACE_8_PX)).child(icon("alert", ICON_14_PX, p.warning_amber)).child(div().flex_1().min_w_0().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tf(
                     "{outputs} refused the warmer colours: another night-light app may hold them (wlsunset, gammastep, hyprsunset…), or the compositor or display driver doesn't allow it.",
                     &[("outputs", &mandara_i18n::list(&busy))],
-                ))))
+                )))))
             });
         let body = match support {
             GammaSupport::Unsupported => card(p).child(heading(
@@ -2253,7 +2258,7 @@ impl StudioView {
                 div()
                     .text_size(px(TEXT_12_PX))
                     .text_color(p.on_surface_variant.hsla())
-                    .child(t("Open the app you want to exclude, then come back here")),
+                    .child(mandara_ui::bidi::paragraph(t("Open the app you want to exclude, then come back here"))),
             );
         }
         let exclusions = card(p)

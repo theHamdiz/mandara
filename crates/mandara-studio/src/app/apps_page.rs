@@ -487,7 +487,8 @@ impl StudioView {
 
     /// A tab's one-line introduction.
     fn apps_intro(text: &str, p: &MandaraPalette) -> AnyElement {
-        div().px(px(SPACE_10_PX)).text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(text.to_string())).into_any_element()
+        // In line with the group titles above it.
+        div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(text.to_string())).into_any_element()
     }
 
     // ── Installed ────────────────────────────────────────────────────────
@@ -1246,7 +1247,7 @@ impl StudioView {
             .flex_col()
             .gap(px(SPACE_22_PX))
             .child(defaults)
-            .child(div().row().flex_col().gap(px(SPACE_8_PX)).child(rows).child(div().px(px(SPACE_10_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(detected)))
+            .child(div().row().flex_col().gap(px(SPACE_8_PX)).child(rows).child(div().px(px(SPACE_4_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(detected)))
             .into_any_element()
     }
 
@@ -1266,7 +1267,7 @@ impl StudioView {
             .flex_col()
             .gap(px(SPACE_10_PX))
             .child(runner_rows)
-            .child(div().px(px(SPACE_10_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(runner_note))
+            .child(Self::apps_intro(runner_note, p))
             .child(autostart)
             .into_any_element()
     }

@@ -456,6 +456,21 @@ mod tests {
         }
     }
 
+    /// Punctuation that touches an Arabic word stays on its own side of it
+    /// when a number or a Latin word is next.
+    #[test]
+    fn punctuation_between_arabic_and_numbers_stays_with_its_word() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        // (text, the mark, a letter of its word, the mark reads before it)
+        for (text, mark, letter, before) in [("عادةً 6500 (دون تلوين)", '(', 'د', true), ("عادةً 6500 K (دون تلوين)", '(', 'د', true), ("الأفضل: 0:06", ':', 'ل', false)] {
+            let glyphs = positions(&system, text);
+            let mark_at = text.find(mark).expect("mark");
+            let letter_at = if before { text[mark_at..].find(letter).expect("letter") + mark_at } else { text[..mark_at].rfind(letter).expect("letter") };
+            let x = |index: usize| glyphs.iter().find(|g| g.0 == index).expect("glyph").1;
+            assert_eq!(x(mark_at) > x(letter_at), before, "{text}: {mark} on the wrong side");
+        }
+    }
+
     #[test]
     fn numbers_before_arabic_are_laid_out() {
         let Some((_chain_lock, system, _)) = system_with_chain() else { return };

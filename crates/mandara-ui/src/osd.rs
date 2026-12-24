@@ -44,6 +44,7 @@ use mandara_services::backlight;
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::hub::Hub;
 use crate::icons::{ICON_NAMES, icon};
@@ -96,6 +97,7 @@ const SHEEN_BOTTOM: f32 = -0.008;
 /// CSS gradient angles, in degrees.
 const TOP_TO_BOTTOM_DEG: f32 = 180.0;
 const LEFT_TO_RIGHT_DEG: f32 = 90.0;
+const RIGHT_TO_LEFT_DEG: f32 = 270.0;
 const BOTTOM_TO_TOP_DEG: f32 = 0.0;
 /// Level bar: thickness, track alpha (dark / light), tip glow.
 const LEVEL_BAR_H_PX: f32 = 6.0;
@@ -433,6 +435,16 @@ impl OsdEvent {
             k if k.is_toggle() => if self.muted { t("Off") } else { t("On") }.to_string(),
             _ if self.level.is_none() => String::new(),
             _ => format!("{}%", (self.level.unwrap_or(0.0) * PERCENT).round() as i32),
+        }
+    }
+
+    /// A [`Body::Label`] pill's small first line and its main one. A pill
+    /// someone's script sends with a title alone shows just that.
+    fn lines(&self) -> (Option<String>, String) {
+        match self.label.as_str() {
+            "" if self.kind == OsdKind::Custom => (None, self.title()),
+            "" => (Some(self.title()), t("Unknown").to_string()),
+            label => (Some(self.title()), label.to_string()),
         }
     }
 
@@ -948,12 +960,15 @@ fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, l
             .flex()
             .flex_col()
             .gap(sz(TITLE_GAP_PX))
-            .child(div().text_size(sz(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(event.title()))
-            .child(div().text_size(sz(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(if event.label.is_empty() { t("Unknown").to_string() } else { event.label.clone() })),
+            .map(|el| {
+                let (small, large) = event.lines();
+                el.children(small.map(|line| div().text_size(sz(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(line)))
+                    .child(div().text_size(sz(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(large))
+            }),
         Body::Toggle => div()
             .flex_1()
             .min_w(px(0.0))
-            .flex()
+            .row()
             .items_center()
             .justify_between()
             .gap(sz(BODY_GAP_PX))
@@ -978,7 +993,7 @@ fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, l
                 .gap(sz(BODY_GAP_PX))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .justify_between()
                         .child(div().text_size(sz(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).truncate().child(event.title()))
@@ -986,7 +1001,7 @@ fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, l
                             el.child(
                                 div()
                                     .min_w(sz(VALUE_MIN_W_PX))
-                                    .flex()
+                                    .row()
                                     .justify_end()
                                     .text_size(sz(text::BODY))
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -1008,9 +1023,10 @@ fn pill(event: &OsdEvent, level: f32, presence: f32, palette: &MandaraPalette, l
         .border(px(crate::plugins::panel_fx::edge_px()))
         .border_color(surface_edge(palette, look.rim).hsla())
         .shadow(elevation(palette, presence.clamp(0.0, 1.0)))
-        .pl(sz(PILL_PAD_START_PX))
-        .pr(sz(PILL_PAD_END_PX))
-        .flex()
+        .pad_start(sz(PILL_PAD_START_PX))
+        .pad_end(sz(PILL_PAD_END_PX))
+        .text_start()
+        .row()
         .items_center()
         .gap(sz(PILL_GAP_PX))
         .child(chip(event, palette, s))
@@ -1078,7 +1094,9 @@ fn level_bar(v: f32, from: Color, to: Color, palette: &MandaraPalette, s: f32, v
             .child(fill.w_full().h(gpui::relative(v)).min_h(px(if v > 0.0 { h } else { 0.0 })).bg(oklab_gradient(BOTTOM_TO_TOP_DEG, from, to)))
             .into_any_element()
     } else {
-        div().w_full().h(px(h)).rounded_full().bg(track).child(fill.h_full().w(gpui::relative(v)).bg(oklab_gradient(LEFT_TO_RIGHT_DEG, from, to))).into_any_element()
+        // The level grows from the reading start.
+        let along = if crate::bidi::rtl() { RIGHT_TO_LEFT_DEG } else { LEFT_TO_RIGHT_DEG };
+        div().w_full().h(px(h)).rounded_full().bg(track).row().child(fill.h_full().w(gpui::relative(v)).bg(oklab_gradient(along, from, to))).into_any_element()
     }
 }
 
@@ -1432,6 +1450,11 @@ mod tests {
         assert_eq!(OsdEvent::power_profile("power-saver").body(), Body::Label);
         assert_eq!(OsdEvent::keyboard_backlight(0.5).body(), Body::Level);
         // Unknown custom icons fall back; known ones are used.
+        // A title alone is the message, not a caption over "Unknown".
+        let alone = OsdEvent::new(OsdKind::Custom, OsdPayload::default().with_title("Backup"));
+        assert_eq!(alone.lines(), (None, "Backup".to_string()));
+        let both = OsdEvent::new(OsdKind::Custom, OsdPayload::text("done").with_title("Backup"));
+        assert_eq!(both.lines(), (Some("Backup".to_string()), "done".to_string()));
         let c = OsdEvent::new(OsdKind::Custom, OsdPayload::text("x").with_icon("no-such-icon"));
         assert_eq!(c.icon(), CUSTOM_ICON);
         assert_eq!(OsdEvent::new(OsdKind::Custom, OsdPayload::default().with_icon("check")).icon(), "check");

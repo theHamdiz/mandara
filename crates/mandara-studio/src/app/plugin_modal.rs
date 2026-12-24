@@ -1537,7 +1537,7 @@ impl StudioView {
         } else {
             tf(
                 "by {author} · v{version}",
-                &[("author", &author), ("version", &m.version)],
+                &[("author", &author), ("version", &mandara_ui::bidi::ltr_isolate(&m.version))],
             )
         };
         let has_settings = has_settings(m);
@@ -1711,7 +1711,7 @@ impl StudioView {
             (true, true) => t("Bar and sidebar"),
             (true, false) => t("Bar"),
             (false, true) => t("Sidebar"),
-            (false, false) => t("Background"),
+            (false, false) => t("Works in the background"),
         };
         let info = |label: &'static str, value: String, glyph: &'static str| {
             div()
@@ -1861,6 +1861,15 @@ impl StudioView {
                                 .right_0()
                                 .bottom_0()
                                 .p(px(SPACE_12_PX))
+                                // Covers keep their icon at the right, under
+                                // the caption in right-to-left languages.
+                                .when(mandara_ui::bidi::rtl(), |el| {
+                                    el.pt(px(SPACE_22_PX)).bg(mandara_core::oklab_gradient(
+                                        GRADIENT_VERTICAL_DEG,
+                                        p.surface_dim.with_alpha(0.0),
+                                        p.surface_dim,
+                                    ))
+                                })
                                 .row()
                                 .flex_col()
                                 .child(
@@ -2264,7 +2273,7 @@ impl StudioView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(SPACE_12_PX))
-                    .child(div().flex_1().min_w(px(DIM_200_PX)).text_size(px(TEXT_12_5_PX)).text_color(p.on_surface.hsla()).child(t("A newer release is ready. Your settings and on / off state are kept.")))
+                    .child(div().flex_1().min_w(px(DIM_200_PX)).text_size(px(TEXT_12_5_PX)).text_color(p.on_surface.hsla()).child(mandara_ui::bidi::paragraph(t("A newer release is ready. Your settings and on / off state are kept."))))
                     .child(update),
             )
         });
@@ -2490,7 +2499,7 @@ impl StudioView {
                     div()
                         .text_size(px(TEXT_12_5_PX))
                         .text_color(p.on_surface_variant.hsla())
-                        .child(t("This plugin works without settings.")),
+                        .child(mandara_ui::bidi::paragraph(t("This plugin works without settings."))),
                 )
                 .into_any_element()
         } else {

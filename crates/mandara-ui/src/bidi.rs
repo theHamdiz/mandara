@@ -161,6 +161,21 @@ impl<T: Styled + Sized> Bidi for T {}
 mod tests {
     use super::*;
 
+    /// A reversed row's `End` is its right edge, where it starts: only
+    /// `FlexEnd` puts an "on" knob, or a dialog's buttons, at the reading end.
+    #[test]
+    fn the_end_of_a_row_is_its_reading_end() {
+        use gpui::{FlexDirection, JustifyContent};
+        for (lang, direction) in [(mandara_i18n::Lang::Ar, FlexDirection::RowReverse), (mandara_i18n::Lang::En, FlexDirection::Row)] {
+            mandara_i18n::with_language(Some(lang), || {
+                let mut end = gpui::div().row().justify_end();
+                assert_eq!((end.style().flex_direction, end.style().justify_content), (Some(direction), Some(JustifyContent::FlexEnd)));
+                let mut start = gpui::div().row().justify_start();
+                assert_eq!(start.style().justify_content, Some(JustifyContent::FlexStart));
+            });
+        }
+    }
+
     #[test]
     fn icons_and_isolates_follow_the_direction() {
         assert_eq!(mirrored_icon("chevron-right", true), "chevron-left");

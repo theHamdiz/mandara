@@ -121,7 +121,10 @@ Arabic. Which face that is depends on the machine.
   of the line. Marks outside ASCII ("«", "»", "…", "–") join a chain span too
   when they touch right-to-left letters: Inter has them, and cosmic-text lays
   the spans of one word out in typing order, so the quotes of "«تطبيق»،" were
-  drawn on the wrong sides of the word.
+  drawn on the wrong sides of the word. Marks between such a word and the
+  space before a number or a Latin word leave that number's span first
+  (`split_touching_marks`), or the ":" of «الأفضل: 0:06» and the "(" of
+  «6500 (دون تلوين)» end up on the wrong side of the word.
 * Lines are laid out with `Wrap::Word` and no width instead of `Wrap::None`.
   cosmic-text 0.19's `Wrap::None` path gives a leading run whose direction
   differs from the line's an empty range, so the "5" of Arabic "5 د" (and the

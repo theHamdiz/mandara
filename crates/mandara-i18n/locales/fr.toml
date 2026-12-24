@@ -1094,7 +1094,7 @@
 "OUTPUT" = "SORTIE"
 "On · nothing connected" = "Activé · rien de connecté"
 "One centered island that morphs" = "Un îlot centré qui se métamorphose"
-"Open" = "Ouvert"
+"Open" = "Ouvrir"
 "Output" = "Sortie"
 "Overview, top to bottom" = "Vue d'ensemble, de haut en bas"
 "PAIRED" = "ASSOCIÉS"
@@ -12164,3 +12164,4 @@
 "Email" = "E-mail"
 "Videos" = "Vidéos"
 "Documents (PDF)" = "Documents (PDF)"
+"Open network" = "Réseau ouvert"

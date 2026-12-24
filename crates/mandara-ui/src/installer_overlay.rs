@@ -729,7 +729,7 @@ fn switch(on: bool, p: &MandaraPalette) -> AnyElement {
         .flex_none()
         .rounded_full()
         .p(px((SWITCH_H_PX - KNOB_PX) / 2.0))
-        .flex()
+        .row()
         .when(on, |el| el.justify_end().bg(p.primary.hsla()))
         .when(!on, |el| el.bg(p.on_surface.with_alpha(TRACK_ALPHA).hsla()))
         .child(div().size(px(KNOB_PX)).rounded_full().bg(if on { p.on_primary.hsla() } else { p.surface_base.hsla() }))

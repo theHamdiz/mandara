@@ -512,6 +512,15 @@ Mandara Studio uses it to scroll its settings page after Tab.
 uses it: carets, hit tests, selections, wrapping and forced cell widths go by
 `position`, which stays the pen position. `gpui_wgpu` patch 26 fills it in.
 
+## 19. Reversed rows end where they run to (`styled.rs`)
+
+`justify_start` and `justify_end` set `FlexStart` and `FlexEnd` instead of
+`Start` and `End` (Tailwind's classes mean the former, and `items_start`
+already did). Nothing changes in a plain row or column. In a reversed row,
+which is how Mandara lays out right-to-left languages, taffy keeps `End` at
+the right edge, where the row starts: a switch that is on kept its knob on the
+"off" side in Arabic, and dialog buttons stayed at the reading start.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with
