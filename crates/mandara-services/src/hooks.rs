@@ -179,7 +179,8 @@ static REGISTRY: Mutex<Registry> = Mutex::new(Registry { config: None, skills: V
 
 /// Installs (or replaces) the rules and the skills `skill:` refers to.
 /// `None` switches event hooks off: the rules and the remembered runs are
-/// let go of, and a command already running ends within its time limit.
+/// let go of, a program already running ends within its time limit, and the
+/// steps after it (a skill has several) don't start.
 pub fn configure(config: Option<&HooksConfig>, skills: &[Skill]) {
     {
         let mut reg = REGISTRY.lock();
@@ -226,6 +227,17 @@ struct Job {
     argvs: Result<Vec<Vec<String>>, String>,
     /// The registry's epoch when it was planned.
     epoch: u64,
+    /// A rule's or a template's command: its remaining steps are dropped
+    /// once Automations goes off. Idle and session-menu commands aren't
+    /// Automations' and always finish.
+    automation: bool,
+}
+
+impl Job {
+    /// Whether the next step may start.
+    fn may_go_on(&self) -> bool {
+        !self.automation || REGISTRY.lock().epoch == self.epoch
+    }
 }
 
 /// `mandara msg <words>` as a program invocation.
@@ -257,7 +269,7 @@ fn plan(event: HookEvent) -> Vec<Job> {
         .for_event(event)
         .map(|rule| {
             let argvs = argvs_for(&rule.command, &reg.skills);
-            Job { event, command: rule.command.clone(), timeout: Duration::from_secs(u64::from(config.timeout_of(rule))), argvs, epoch: reg.epoch }
+            Job { event, command: rule.command.clone(), timeout: Duration::from_secs(u64::from(config.timeout_of(rule))), argvs, epoch: reg.epoch, automation: true }
         })
         .collect()
 }
@@ -355,6 +367,9 @@ fn execute_untracked(job: &Job, vars: &[(String, String)]) -> HookRun {
         Ok(argvs) => {
             let deadline = started + job.timeout;
             for argv in argvs {
+                if !job.may_go_on() {
+                    break;
+                }
                 let (code, timed_out, error) = run_argv(argv, vars, deadline);
                 (run.code, run.timed_out, run.error) = (code, timed_out, error);
                 if run.timed_out || run.error.is_some() || run.code != Some(0) {
@@ -397,17 +412,27 @@ pub fn emit(event: HookEvent, vars: &[(&str, String)]) -> usize {
     count
 }
 
-/// Runs one command outside the rule list (idle behaviours, template
-/// post-hooks) with the same safety rules, in the background. `label`
-/// names it in `hooks status`.
+/// Runs one command outside Automations (idle behaviours, the session
+/// menu) with the same safety rules, in the background. `label` names it in
+/// `hooks status`.
 pub fn run_command(label: &'static str, command: &str, vars: &[(&str, String)], timeout: Duration) {
+    run_labelled(label, command, vars, timeout, false);
+}
+
+/// [`run_command`] for a template's post-hook, which is Automations': the
+/// steps still to come are dropped once the plugin goes off.
+pub fn run_template_command(label: &'static str, command: &str, vars: &[(&str, String)], timeout: Duration) {
+    run_labelled(label, command, vars, timeout, true);
+}
+
+fn run_labelled(label: &'static str, command: &str, vars: &[(&str, String)], timeout: Duration, automation: bool) {
     let (argvs, epoch) = {
         let reg = REGISTRY.lock();
         (argvs_for(command, &reg.skills), reg.epoch)
     };
     let mut env = vec![(env_name("event"), label.to_string())];
     env.extend(vars.iter().map(|(k, v)| (env_name(k), v.clone())));
-    let job = Job { event: HookEvent::Started, command: command.to_string(), timeout, argvs, epoch };
+    let job = Job { event: HookEvent::Started, command: command.to_string(), timeout, argvs, epoch, automation };
     let spawned = std::thread::Builder::new().name("mandara-hook".into()).spawn(move || {
         let mut run = execute_untracked(&job, &env);
         run.event = label;
@@ -426,7 +451,7 @@ pub fn test_rule(event: HookEvent, index: usize, vars: &[(&str, String)]) -> Res
         let reg = REGISTRY.lock();
         let config = reg.config.as_ref().ok_or_else(|| mandara_i18n::t("Hooks aren't set up yet").to_string())?;
         let rule = config.rules.get(index).filter(|r| r.event == event).ok_or_else(|| mandara_i18n::t("No such hook").to_string())?;
-        Job { event, command: rule.command.clone(), timeout: Duration::from_secs(u64::from(config.timeout_of(rule))), argvs: argvs_for(&rule.command, &reg.skills), epoch: reg.epoch }
+        Job { event, command: rule.command.clone(), timeout: Duration::from_secs(u64::from(config.timeout_of(rule))), argvs: argvs_for(&rule.command, &reg.skills), epoch: reg.epoch, automation: true }
     };
     let env = environment(event, vars);
     Ok(execute(&job, &env))
@@ -552,6 +577,32 @@ mod tests {
             std::thread::sleep(WAIT_POLL);
         }
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "idle|idle.png");
+        // A skill's steps: Automations going off during the first drops the
+        // rest of a hook's or a template's, never an idle command's.
+        let step = |text: &str| vec!["sh".to_string(), "-c".into(), format!("printf {text} >> '{}'; sleep 0.4", out.display())];
+        let job = |automation| Job {
+            event: HookEvent::Locked,
+            command: "skill:steps".into(),
+            timeout: Duration::from_secs(5),
+            argvs: Ok(vec![step("1"), step("2")]),
+            epoch: REGISTRY.lock().epoch,
+            automation,
+        };
+        for (automation, expected) in [(true, "1"), (false, "12")] {
+            std::fs::remove_file(&out).ok();
+            configure(Some(&cfg), &[]);
+            let job = job(automation);
+            let running = std::thread::spawn(move || execute_untracked(&job, &[]));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while std::fs::read_to_string(&out).map(|t| t.is_empty()).unwrap_or(true) && Instant::now() < deadline {
+                std::thread::sleep(WAIT_POLL);
+            }
+            configure(None, &[]);
+            let run = running.join().unwrap();
+            assert_eq!((run.code, run.error), (Some(0), None), "the step under way finishes");
+            assert_eq!(std::fs::read_to_string(&out).unwrap(), expected, "automation {automation}");
+        }
+
         // On again: the saved rules run, and runs are remembered from here.
         configure(Some(&cfg), &[]);
         execute(&late, &[]);

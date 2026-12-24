@@ -25,6 +25,8 @@ wasmtime-wasi.workspace = true
 sha2.workspace = true
 # `settings:` writes check theme ids and colours the way the shell reads them.
 mandara-theme.workspace = true
+# Built-in plugins ship with the shell and carry its version.
+mandara-version.workspace = true
 
 [dev-dependencies]
 # tests/marketplace.rs: search → install → load against a mock GitHub.

@@ -25,8 +25,10 @@
 //! and the keyboard-light sampling thread ends ([`follow`]). The brightness
 //! level, its keys, the `brightness …` commands, the software dimming that
 //! follows them and the brightness sound belong to the core and carry on;
-//! low-battery notifications do too. Nothing saved changes, and switching
-//! it on again shows only what changes from then on.
+//! so do low-battery alerts, and one set to show only as a pill posts a
+//! notification instead. The `osd …` commands keep answering, with nothing
+//! shown, so a script, hook or skill with a pill step carries on. Nothing
+//! saved changes, and switching it on again shows only what changes from then on.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -1272,7 +1274,8 @@ pub fn register(r: &mut PluginRegistry) {
             Ok(json!({ "shown": shown, "value": event.level, "muted": event.muted, "label": event.label, "enabled": enabled(cx) }))
         })
         .arg(ArgSpec::required("what", ArgKind::Enum, tk("which display")).choices(LIVE_KINDS))
-        .example("osd volume"),
+        .example("osd volume")
+        .works_when_off(),
     );
     r.command(
         ID,
@@ -1305,14 +1308,16 @@ pub fn register(r: &mut PluginRegistry) {
         })
         .arg(ArgSpec::required("title", ArgKind::String, tk("title")))
         .arg(ArgSpec::optional("text", ArgKind::String, tk("text, plus --icon <name> --level <0-100> --on / --off")))
-        .example("osd show Backup --icon check done"),
+        .example("osd show Backup --icon check done")
+        .works_when_off(),
     );
     r.command(
         ID,
         CommandSpec::new("osd kinds", tk("Every on-screen display kind and whether it is on"), |_, cx| {
             let cfg = config(cx).read(cx).snapshot();
             Ok(json!(OsdKind::ALL.iter().map(|k| json!({ "kind": k.id(), "enabled": active(&cfg) && k.enabled_in(&cfg) })).collect::<Vec<_>>()))
-        }),
+        })
+        .works_when_off(),
     );
     r.command(
         CORE,
@@ -1449,8 +1454,9 @@ mod tests {
         assert!(!on(&plugins));
     }
 
-    /// The pill commands are the plugin's; the brightness keys' commands
-    /// are the core's, so no switch can take them away.
+    /// The pill commands are the plugin's, and answer while it is off
+    /// (nothing shows) so a script's next step still runs; the brightness
+    /// keys' commands are the core's, so no switch can take them away.
     #[test]
     fn it_owns_the_pills_but_not_the_brightness_keys() {
         let mut r = PluginRegistry::default();
@@ -1458,7 +1464,7 @@ mod tests {
         assert!(r.is_enabled(ID, &PluginsConfig::default()));
         let owner = |path: &str| r.commands.all().iter().find(|c| c.path == path).map(|c| (c.owner.clone(), c.works_when_off));
         for path in ["osd", "osd show", "osd kinds"] {
-            assert_eq!(owner(path), Some((ID.into(), false)), "{path}");
+            assert_eq!(owner(path), Some((ID.into(), true)), "{path}");
         }
         for path in ["brightness status", "brightness up", "brightness down", "brightness set"] {
             assert_eq!(owner(path), Some((CORE.into(), false)), "{path}");
@@ -1490,6 +1496,73 @@ mod tests {
         cfg.osd.kinds.lock_keys = false;
         cfg.osd.kinds.keyboard_backlight = false;
         assert!(active(&cfg) && !wants_leds(&cfg));
+    }
+
+    /// Changes the keyboard layout in the hub, as the compositor does.
+    fn type_in(layout: &str, cx: &mut App) {
+        crate::hub::hub(cx).update(cx, |hub, cx| {
+            hub.keyboard_layout = layout.into();
+            cx.notify();
+        });
+    }
+
+    fn held(cx: &App) -> (bool, Option<String>, usize) {
+        let entity = osd(cx).expect("the pills' state");
+        let o = entity.read(cx);
+        assert_eq!(o.window.is_some(), !cx.windows().is_empty(), "the open pill is the only window");
+        assert_eq!(o.event.is_some(), o.fade_wake.is_some(), "a pill is waiting to fade");
+        (o.listening.is_some(), o.event.as_ref().map(|e| e.label.clone()), cx.windows().len())
+    }
+
+    /// Letting go ends the listeners, the pill's window and its timer; the
+    /// next change then shows nothing until the plugin starts again.
+    #[test]
+    fn stopping_lets_go_of_the_listeners_and_the_pill_and_resuming_takes_them_up() {
+        crate::test_app::run(&[
+            |cx| {
+                // This machine's own lock keys stay out of the test.
+                config(cx).update(cx, |store, _| {
+                    store.update(|c| {
+                        c.osd.kinds.lock_keys = false;
+                        c.osd.kinds.keyboard_backlight = false;
+                    })
+                });
+                type_in("English", cx);
+                let entity = cx.new(|_| Osd { event: None, shown_at: None, window: None, geometry: None, listening: None, fade_wake: None });
+                cx.set_global(GlobalOsd(entity));
+                resume(cx);
+            },
+            |cx| {
+                assert_eq!(held(cx), (true, None, 0), "listening, nothing to show yet");
+                type_in("Arabic", cx);
+            },
+            |cx| {
+                assert_eq!(held(cx), (true, Some("Arabic".into()), 1));
+                stop(cx);
+            },
+            |cx| {
+                assert_eq!(held(cx), (false, None, 0), "nothing is held");
+                type_in("French", cx);
+            },
+            |cx| {
+                assert_eq!(held(cx), (false, None, 0), "nobody listens");
+                resume(cx);
+            },
+            |cx| {
+                assert_eq!(held(cx), (true, None, 0), "what changed meanwhile shows no pill");
+                type_in("German", cx);
+            },
+            |cx| {
+                assert_eq!(held(cx), (true, Some("German".into()), 1));
+                crate::test_app::switch(ID, false, cx);
+                resume(cx);
+            },
+            |cx| {
+                assert_eq!(held(cx), (false, None, 0), "switched off: resuming lets go instead");
+                assert!(!show(OsdEvent::layout("Greek"), cx), "a script's pill isn't shown");
+                assert_eq!(held(cx), (false, None, 0));
+            },
+        ]);
     }
 
     #[test]

@@ -435,11 +435,14 @@ fn unsupported() -> String {
 }
 
 fn connect() -> Result<Session, String> {
-    connect_until_stopped(None)
+    connect_until_stopped(None, None)
 }
 
-fn connect_until_stopped(stop: Option<&std::io::PipeReader>) -> Result<Session, String> {
-    let conn = Connection::connect_to_env().map_err(|e| e.to_string())?;
+fn connect_until_stopped(socket: Option<std::os::unix::net::UnixStream>, stop: Option<&std::io::PipeReader>) -> Result<Session, String> {
+    let conn = match socket {
+        Some(socket) => Connection::from_socket(socket).map_err(|e| e.to_string())?,
+        None => Connection::connect_to_env().map_err(|e| e.to_string())?,
+    };
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
     let mut state = State::default();
@@ -506,13 +509,21 @@ pub fn apply_if_active(
     stop: &AtomicBool,
 ) -> Result<Option<Applied>, String> {
     let _operation = operation().lock();
-    if stop.load(Ordering::Acquire) || current_revision() != expected {
+    // A test that began after the caller looked is pending by now: it is
+    // set while this lock is held.
+    if !may_apply(stop.load(Ordering::Acquire), current_revision() == expected, pending().lock().is_some()) {
         return Ok(None);
     }
     let revision = Revision(revision().fetch_add(1, Ordering::SeqCst) + 1);
     let before = apply_unlocked(configs, false)?;
     let heads = accepted_snapshot(&before, heads, |outputs| apply_unlocked(outputs, false).map(|_| ()))?;
     Ok(Some(Applied { revision, heads }))
+}
+
+/// Whether an automatic arrangement may still go on the screens: its owner
+/// hasn't stopped, nothing changed them since, and no change is being tested.
+fn may_apply(stopped: bool, unchanged: bool, testing: bool) -> bool {
+    !stopped && unchanged && !testing
 }
 
 /// An apply without a readable accepted snapshot cannot be persisted safely.
@@ -864,14 +875,19 @@ impl Drop for WatchAlive {
 }
 
 /// Follows connection changes on an owned, interruptible Wayland connection.
-pub fn watch(mut on_change: impl FnMut(Vec<Head>) + Send + 'static) -> Result<Watch, String> {
+pub fn watch(on_change: impl FnMut(Vec<Head>) + Send + 'static) -> Result<Watch, String> {
+    watch_on(None, on_change)
+}
+
+/// [`watch`] over `socket` instead of the session's display server.
+pub fn watch_on(socket: Option<std::os::unix::net::UnixStream>, mut on_change: impl FnMut(Vec<Head>) + Send + 'static) -> Result<Watch, String> {
     let (reader, writer) = std::io::pipe().map_err(|error| error.to_string())?;
     let stop = Arc::new(AtomicBool::new(false));
     let alive = Arc::new(AtomicBool::new(true));
     let (cancel, running) = (stop.clone(), alive.clone());
     std::thread::Builder::new().name("mandara-outputs".into()).spawn(move || {
         let _alive = WatchAlive(running);
-            let Ok(mut s) = connect_until_stopped(Some(&reader)) else { return;
+            let Ok(mut s) = connect_until_stopped(socket, Some(&reader)) else { return;
             };
         let mut seen = s.state.dones;
         let initial = s.state.snapshot();
@@ -926,6 +942,14 @@ mod tests {
             scale: 1.5,
             adaptive_sync: Some(false),
         }
+    }
+
+    #[test]
+    fn an_automatic_arrangement_never_replaces_a_change_being_tested() {
+        assert!(may_apply(false, true, false));
+        assert!(!may_apply(false, true, true), "a test is counting down");
+        assert!(!may_apply(true, true, false), "switched off meanwhile");
+        assert!(!may_apply(false, false, false), "the screens changed meanwhile");
     }
 
     #[test]

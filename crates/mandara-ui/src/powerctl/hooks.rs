@@ -9,8 +9,8 @@
 //! or removed, no rule and no template command runs, sleep is no longer
 //! held for "before sleep" rules, the shell stops watching the palette, the
 //! Wi-Fi and Bluetooth switches for events, and the list of recent runs is
-//! dropped; a command already running ends within its time limit. The rules
-//! stay saved and run again once it is back on (`started` only runs when
+//! dropped; a program already running ends within its time limit, and the
+//! remaining steps of a `skill:` hook don't start. The rules stay saved and run again once it is back on (`started` only runs when
 //! the shell starts). The commands of idle behaviours and of the session
 //! menu, and the launcher's skills, aren't hooks: they keep working.
 //!
@@ -208,7 +208,7 @@ pub fn templates_rendered(files: &[PathBuf], cx: &App) {
         let matched = keys.iter().any(|k| key.to_lowercase().starts_with(k) || k.starts_with(key.to_lowercase().as_str()));
         if matched && !command.trim().is_empty() {
             let dir = mandara_config::paths::themes_cache_dir().to_string_lossy().into_owned();
-            hooks::run_command("template-post", command, &[("template", key.clone()), ("theme_dir", dir)], timeout);
+            hooks::run_template_command("template-post", command, &[("template", key.clone()), ("theme_dir", dir)], timeout);
         }
     }
 }
@@ -295,6 +295,32 @@ mod tests {
         mandara_plugins::lifecycle::remove(&mut cfg, ID, "Automations").unwrap();
         let removed = Seen::of(&cfg);
         assert!(!removed.on && removed.hooks == before.hooks && removed.offline);
+    }
+
+    /// Letting go drops the rules and both watchers; starting again brings
+    /// them back, but only while the plugin is on.
+    #[test]
+    fn stopping_drops_the_rules_and_watchers_and_resuming_brings_them_back() {
+        fn held(cx: &App) -> (bool, bool) {
+            (cx.global::<Watching>().0.is_some(), hooks::has_rules(HookEvent::Unlocked))
+        }
+        crate::test_app::run(&[
+            |cx| {
+                config(cx).update(cx, |store, _| {
+                    store.update(|c| c.hooks.rules.push(mandara_config::power::HookRule { event: HookEvent::Unlocked, command: "true".into(), ..Default::default() }));
+                });
+                follow(cx);
+                assert_eq!(held(cx), (true, true));
+                stop(cx);
+                assert_eq!(held(cx), (false, false));
+                resume(cx);
+                assert_eq!(held(cx), (true, true));
+                crate::test_app::switch(ID, false, cx);
+                resume(cx);
+                assert_eq!(held(cx), (false, false), "off: resuming lets go instead");
+                assert!(config(cx).read(cx).get().hooks.rules.len() == 1, "the rule stays saved");
+            },
+        ]);
     }
 
     #[test]

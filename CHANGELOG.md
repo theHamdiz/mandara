@@ -19,6 +19,9 @@ About → What's new shows it too.
 
 - **skwir installs right after another finishes.** An install or update that
   started just as another ended could be told skwir was still busy.
+- **Plugin details count and date themselves right.** Built-in plugins show
+  the version of Mandara they came with, and one area of settings reads
+  “1 area”, with the right plural in Arabic too.
 
 ### Under the hood
 

@@ -267,7 +267,7 @@ mod tests {
     /// restart the same way, the window switcher included.
     #[test]
     fn a_restart_releases_what_switching_off_does() {
-        for id in [super::super::window_switcher::ID, super::super::stash::ID, super::super::tray::ID, crate::productivity::POMODORO_ID] {
+        for id in [super::super::window_switcher::ID, super::super::stash::ID, super::super::tray::ID, crate::osd::ID, crate::powerctl::hooks::ID, super::super::displays::ID, crate::productivity::POMODORO_ID] {
             assert!(super::releaser(id).is_some(), "{id}");
         }
         assert!(super::releaser("clock").is_none(), "only views: nothing to let go");

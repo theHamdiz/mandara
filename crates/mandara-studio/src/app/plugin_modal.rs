@@ -205,6 +205,8 @@ const OWNED_SETTINGS: &[(&str, &[&str])] = &[
     // The privacy indicators' settings are Privacy center's
     // (`registry::required_plugin`); its page links the chip.
     ("privacy-center", &["/general/offline"]),
+    // The brightness keys work without Displays, so it doesn't gate them.
+    ("displays", &["/displays/brightness/", "/displays/soft_brightness/"]),
     (
         "clock",
         &[
@@ -665,6 +667,13 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
         )],
     ),
     (
+        "osd",
+        &[(
+            Access::Files,
+            tk("Reads your keyboard's lock and backlight lights in /sys/class/leds, only while their pills are on"),
+        )],
+    ),
+    (
         "displays",
         &[(
             Access::Compositor,
@@ -821,6 +830,16 @@ fn declared_settings(m: &PluginManifest) -> Vec<Setting> {
         .collect();
     DECLARED.with(|d| d.borrow_mut().insert(key, list.clone()));
     list
+}
+
+/// How many areas of the system a plugin reaches, in words. One and two
+/// have their own strings: Arabic has a singular and a dual.
+fn areas_label(count: usize) -> String {
+    match count {
+        1 => t("1 area").to_string(),
+        2 => t("2 areas").to_string(),
+        _ => tf("{count} areas", &[("count", &count)]),
+    }
 }
 
 /// Whether the registry setting at `path` belongs to plugin `id`.
@@ -1746,7 +1765,7 @@ impl StudioView {
                 if areas == 0 {
                     t("Sandboxed").to_string()
                 } else {
-                    tf("{count} areas", &[("count", &areas)])
+                    areas_label(areas)
                 },
                 if areas == 0 { "shield" } else { "key" },
             ),
@@ -2796,6 +2815,14 @@ mod tests {
         for kind in [Access::DBus, Access::Network, Access::Location] {
             assert!(access.iter().any(|(k, _)| *k == kind), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn areas_are_counted_in_words_that_agree() {
+        use mandara_i18n::{Lang, with_language};
+        let say = |lang, n| with_language(Some(lang), || areas_label(n));
+        assert_eq!([1, 2, 3].map(|n| say(Lang::En, n)), ["1 area", "2 areas", "3 areas"]);
+        assert_eq!([1, 2, 3].map(|n| say(Lang::Ar, n)), ["مجال واحد", "مجالان", "3 مجالات"]);
     }
 
     /// The plugin detail tells you which built-ins go online.

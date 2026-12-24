@@ -269,7 +269,7 @@ own keyboard input.
 
 ```bash
 mandara msg notifications dnd on 45m  # status, list, send [--low|--critical], reply <id> <text>, rules list|add|remove
-mandara msg osd volume                # osd show <title> [--icon x] [--level 0-100] [--on|--off] [text], osd kinds; refused while the On-screen displays plugin is off
+mandara msg osd volume                # osd show <title> [--icon x] [--level 0-100] [--on|--off] [text], osd kinds; with the On-screen displays plugin off they still answer, and nothing shows
 mandara msg sounds preview screenshot # play <event>, status, themes, enable on|off
 mandara msg audio output next         # audio devices, volume up|down|set, mute, mic mute, streams, stream volume
 mandara msg audio mute-all toggle     # on|off|toggle|status: every output and app; off restores your own mutes
@@ -321,6 +321,7 @@ mandara msg power alerts             # power alert-test low|critical
 mandara msg idle status              # idle enable on|off, keep-awake [minutes|0], fade-preview
 mandara msg session entries          # boot-entries, reboot-to <entry|firmware> confirm, do <action> [confirm], menu
 mandara msg hooks list               # hooks status, test <event>; refused while the Automations plugin is off
+mandara msg input layouts            # every keyboard layout and variant; refused while the Input devices plugin is off
 mandara msg lock                     # lock now (--demo previews, --stop-demo closes it)
 mandara msg polkit status            # is the polkit agent registered? (polkit demo previews the dialog)
 mandara msg keyring-prompt status    # does Mandara answer gnome-keyring's unlock prompts? (close cancels one)

@@ -11,7 +11,8 @@
 //! The screens stay exactly as they are: the saved arrangement is still
 //! restored at start and written to the compositor, the brightness keys
 //! still reach external monitors, and a change being tested still reverts
-//! by itself. Recovery never waits for the plugin: `display list`,
+//! by itself (no profile applies over it, on or off). The brightness keys'
+//! settings and software dimming stay on the page too. Recovery never waits for the plugin: `display list`,
 //! `confirm`, `revert` and `unpersist` always run. Which displays show the
 //! bar and other parts, and the night light, aren't the plugin's.
 
@@ -379,6 +380,16 @@ fn wants_hotplug(cfg: &ShellConfig) -> bool {
     auto_profiles(cfg) && !cfg.displays.profiles.is_empty()
 }
 
+/// The saved profile to apply by itself for the monitors `connected`.
+/// None while a display change is being tested: keeping or undoing it
+/// comes first, and the next connection change looks again.
+fn profile_to_apply<'a>(cfg: &'a ShellConfig, connected: &std::collections::BTreeSet<String>, testing: bool) -> Option<&'a DisplayProfile> {
+    if testing || !auto_profiles(cfg) {
+        return None;
+    }
+    cfg.displays.matching_profile(connected)
+}
+
 /// Ends the hotplug watcher; a profile it was applying is cancelled.
 pub(crate) fn stop(cx: &mut App) {
     drop(cx.default_global::<Hotplug>().0.take());
@@ -387,6 +398,14 @@ pub(crate) fn stop(cx: &mut App) {
 /// Starts (or stops) the hotplug watcher to match the plugin,
 /// `displays.auto_profiles` and whether any profile exists.
 pub fn ensure_hotplug(cx: &mut App) {
+    ensure_hotplug_with(outputs::watch, cx);
+}
+
+/// What a hotplug watcher calls with the monitors, now and on each change.
+type OnHeads = Box<dyn FnMut(Vec<outputs::Head>) + Send>;
+
+/// [`ensure_hotplug`], starting the watcher with `watch`.
+fn ensure_hotplug_with(watch: impl FnOnce(OnHeads) -> Result<outputs::Watch, String>, cx: &mut App) {
     let want = wants_hotplug(config(cx).read(cx).get());
     let running = cx.try_global::<Hotplug>().is_some_and(|h| h.0.as_ref().is_some_and(outputs::Watch::is_alive));
     if want == running {
@@ -397,9 +416,9 @@ pub fn ensure_hotplug(cx: &mut App) {
         return;
     }
     let (tx, rx) = async_channel::bounded::<Vec<outputs::Head>>(1);
-    let watch = match outputs::watch(move |heads| {
+    let watch = match watch(Box::new(move |heads| {
         let _ = tx.force_send(heads);
-    }) {
+    })) {
         Ok(watch) => watch,
         Err(error) => {
             tracing::warn!("display hotplug watcher: {error}");
@@ -415,9 +434,7 @@ pub fn ensure_hotplug(cx: &mut App) {
             }
             let profile = cx.update(|cx| {
                 let cfg = config(cx).read(cx).snapshot();
-                auto_profiles(&cfg).then(|| {
-                        cfg.displays.matching_profile(&outputs::identities(&heads)).cloned()
-                    }).flatten()
+                profile_to_apply(&cfg, &outputs::identities(&heads), outputs::revert_remaining().is_some()).cloned()
             });
             if let Some(profile) = profile {
                 tracing::info!("displays: applying profile {:?}", profile.name);
@@ -846,6 +863,75 @@ mod tests {
         mandara_plugins::lifecycle::remove(&mut cfg, ID, "Displays").unwrap();
         assert!(!wants_hotplug(&cfg));
         assert!(cfg.displays == displays && cfg.compositor.outputs == outputs);
+    }
+
+    /// Switching the plugin off and on starts the watcher afresh; the first
+    /// thing it reports must not replace a change still being tested.
+    #[test]
+    fn a_profile_waits_for_the_display_change_being_tested() {
+        let mut cfg = ShellConfig::default();
+        let output = OutputConfig { name: "DP-1".into(), ..Default::default() };
+        cfg.displays.profiles.push(DisplayProfile::new("desk".into(), vec![output]));
+        cfg.displays.auto_profiles = true;
+        let connected = cfg.displays.profiles[0].outputs.iter().map(|o| o.name.clone()).collect();
+        let name = |cfg: &ShellConfig, testing| profile_to_apply(cfg, &connected, testing).map(|p| p.name.clone());
+        assert_eq!(name(&cfg, false).as_deref(), Some("desk"));
+        assert_eq!(name(&cfg, true), None, "the test comes first");
+        assert_eq!(name(&cfg, false).as_deref(), Some("desk"), "kept or undone: the next change applies it");
+        cfg.displays.auto_profiles = false;
+        assert_eq!(name(&cfg, false), None);
+        cfg.displays.auto_profiles = true;
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, ID, "Displays", false, None).unwrap();
+        assert_eq!(name(&cfg, false), None, "switched off");
+    }
+
+    /// Letting go really ends the watcher: its connection to the display
+    /// server closes. Starting again opens another, only while on.
+    #[test]
+    fn stopping_ends_the_hotplug_watcher_and_resuming_starts_another() {
+        use std::io::Read as _;
+        use std::os::unix::net::UnixStream;
+        /// Longer than ending takes, shorter than the watcher's own limit
+        /// for a display server that never answers.
+        const ENDS_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+        /// Starts the watcher on a display server that never answers.
+        fn start(cx: &mut App) -> Option<UnixStream> {
+            let (server, client) = UnixStream::pair().unwrap();
+            let mut used = false;
+            ensure_hotplug_with(
+                |on_heads| {
+                    used = true;
+                    outputs::watch_on(Some(client), on_heads)
+                },
+                cx,
+            );
+            used.then_some(server)
+        }
+        fn running(cx: &App) -> bool {
+            cx.try_global::<Hotplug>().is_some_and(|h| h.0.as_ref().is_some_and(outputs::Watch::is_alive))
+        }
+        fn closed(mut server: UnixStream) -> bool {
+            server.set_read_timeout(Some(ENDS_WITHIN)).unwrap();
+            server.read_to_end(&mut Vec::new()).is_ok()
+        }
+        crate::test_app::run(&[|cx| {
+            assert!(start(cx).is_none() && !running(cx), "no profile: nothing to watch for");
+            config(cx).update(cx, |store, _| {
+                store.update(|c| {
+                    c.displays.auto_profiles = true;
+                    c.displays.profiles.push(DisplayProfile::new("desk".into(), vec![OutputConfig { name: "DP-1".into(), ..Default::default() }]));
+                })
+            });
+            let first = start(cx).expect("a watcher");
+            assert!(running(cx));
+            assert!(start(cx).is_none(), "one at a time");
+            stop(cx);
+            assert!(!running(cx) && closed(first), "its thread and connection end");
+            let second = start(cx).expect("another watcher");
+            assert!(running(cx));
+            crate::test_app::switch(ID, false, cx);
+            assert!(start(cx).is_none() && !running(cx) && closed(second), "off: starting again lets go instead");
+        }]);
     }
 
     #[test]

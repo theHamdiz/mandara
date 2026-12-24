@@ -45,6 +45,7 @@
 1 = first
 1 = top (default: bottom)
 1 app
+1 area
 1 day
 1 hour
 1 plugin
@@ -72,6 +73,7 @@
 17:00
 180°
 1½ hours
+2 areas
 2.4 GHz (range)
 2.4 GHz reaches farther and every device; 5 GHz is faster nearby
 22:00
@@ -6590,6 +6592,7 @@ Reads images from your wallpaper folder
 Reads installed applications
 Reads the focused window's title
 Reads the output level for the spectrum (PipeWire / PulseAudio)
+Reads your keyboard's lock and backlight lights in /sys/class/leds, only while their pills are on
 Reads your wallpaper and caches its subject mask in Mandara's cache folder
 Ready
 Ready to present

@@ -193,6 +193,15 @@ impl DisplaysStudio {
             ..Default::default()
         }
     }
+    /// The page was left: probes start fresh on the next visit, and how the
+    /// last change went is old news by then.
+    fn left(&mut self) {
+        self.alive = false;
+        self.message = None;
+        self.ddc = None;
+        self.clients = None;
+        self.user_rules = None;
+    }
     fn applied(&mut self, submitted: Vec<OutputConfig>, seconds: u32) {
         self.baseline = submitted;
         self.revert_at = Some(Instant::now() + Duration::from_secs(seconds.into()));
@@ -765,12 +774,7 @@ impl StudioView {
                     .unwrap_or(false);
                 if !on_page {
                     let _ = this.update(cx, |_, cx| {
-                        let s = st(cx);
-                        s.alive = false;
-                        // Fresh probes next visit.
-                        s.ddc = None;
-                        s.clients = None;
-                        s.user_rules = None;
+                        st(cx).left();
                     });
                     return;
                 }
@@ -846,7 +850,7 @@ impl StudioView {
             let pending = self.pending_change(p, cx);
             let gate = self.plugin_gate(displays::ID, &DISPLAYS_GATE, p, window, cx);
             let offer = div().row().flex_col().gap(px(SPACE_14_PX)).children(pending).child(gate).into_any_element();
-            vec![("arrangement", offer), ("screens", screens), ("night", night)]
+            vec![("arrangement", offer), ("screens", screens), ("brightness", self.brightness_keys(cfg, p, &display, cx)), ("night", night)]
         };
         if let Some(i) = groups.iter().position(|(name, _)| *name == first_group()) {
             let g = groups.remove(i);
@@ -2081,6 +2085,14 @@ impl StudioView {
         )
     }
 
+    /// Monitor brightness while the plugin is off: the brightness keys,
+    /// their writes to external monitors and software dimming carry on, so
+    /// their settings stay.
+    fn brightness_keys(&mut self, cfg: &ShellConfig, p: &MandaraPalette, display: &SharedString, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self.display_rows(BRIGHTNESS_GROUPS, cfg, p, cx);
+        page_section(section_head(t("Monitor brightness"), t("External monitors over DDC/CI, and how the brightness keys move them"), vec![], display.clone(), p), [rows])
+    }
+
     // ── Night light ─────────────────────────────────────────────────────────
 
     fn night_light_section(
@@ -2399,6 +2411,14 @@ mod persistence_tests {
         assert_eq!(super::persistence_help(&config), saved);
         config.compositor.outputs.clear();
         assert_eq!(super::persistence_help(&config), off);
+    }
+    #[test]
+    fn leaving_the_page_forgets_how_the_last_change_went_but_not_a_pending_one() {
+        let at = std::time::Instant::now();
+        let mut state = DisplaysStudio { message: Some(("Kept".into(), false)), revert_at: Some(at), alive: true, ..Default::default() };
+        state.left();
+        assert!(state.message.is_none() && !state.alive);
+        assert_eq!(state.revert_at, Some(at), "a change still being tested can be kept on the next visit");
     }
     #[test]
     fn live_refresh_retains_the_original_baseline_for_only_the_users_edits() {
