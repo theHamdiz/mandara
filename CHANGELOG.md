@@ -40,7 +40,8 @@ About → What's new shows it too.
 - **2048 and Sudoku.** Closing and reopening a panel always brings the board
   back with the keyboard ready, and a Sudoku whose clock never ran no
   longer sets a best time.
-
+- **Sidebar tabs in Studio.** A tab's name field no longer covers its icon
+  in Arabic, or the number of widgets beside it.
 - **Arabic punctuation.** An ellipsis, a quotation mark or the colon before
   a number now stays at the end of its Arabic word.
 - **Arabic words keep their space.** Words like «في» no longer run into the
