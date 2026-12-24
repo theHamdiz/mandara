@@ -1111,6 +1111,11 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         {
             Some(tk("This design uses its own avatar silhouette."))
         }
+        "/style/slider_visualizer_style"
+            if cfg.style.slider_visualizer == mandara_config::desktop::SliderVisualizer::Off =>
+        {
+            Some(tk("Turn on Sliders as visualizers first"))
+        }
         "/launcher/look/type_in_overview" => overview_typing_locked(running_compositor(), cfg.launcher.enabled),
         "/edges/launcher_bottom" if cfg.dock_enabled() => {
             Some(tk("Click only while the dock is on"))

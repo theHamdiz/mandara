@@ -16,7 +16,7 @@
 //! drawn.
 
 
-use gpui::{AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px};
+use gpui::{AnyElement, ClickEvent, Context, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder as _, px};
 use mandara_config::ShellConfig;
 use mandara_config::components::ComponentPreset;
 use mandara_core::ToGpui;
@@ -24,7 +24,9 @@ use mandara_i18n::{t, tk, tr};
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::components::{ButtonDesign, CardStyle, ChipDesign, InputDesign, ProgressDesign, SurfaceCorners, ToggleDesign};
-use mandara_ui::slider::{Look, Size, SliderDesign};
+use mandara_config::desktop::SliderVisualizer;
+use mandara_ui::slider::{Look, Progress, Size, SliderDesign};
+use mandara_ui::slider_visualizer::Sound;
 use serde_json::Value;
 
 use super::compositor_page::{badge, button_as, card, heading};
@@ -54,6 +56,8 @@ const PREVIEW_ICON: &str = "volume-high";
 const PREVIEW_METER_PX: f32 = DIM_6_PX;
 const PREVIEW_CARD_H_PX: f32 = DIM_48_PX;
 const PREVIEW_CARD_RADIUS_PX: f32 = RADIUS_12_PX;
+/// How often the moving slider preview is redrawn.
+const PREVIEW_FRAME: std::time::Duration = std::time::Duration::from_millis(33);
 /// The check box and radio in a toggle preview.
 const PREVIEW_MARK_PX: f32 = DIM_18_PX;
 /// A text-field preview's sample text (a place name, the same in every
@@ -105,7 +109,7 @@ pub(super) const COMPONENTS: &[Component] = &[
             tk("A gentle wave along the fill that flows while you drag"),
             tk("Ten rounded steps that fill one after another"),
         ],
-        rows: &["/style/slider_handle"],
+        rows: &["/style/slider_handle", "/style/slider_visualizer", "/style/slider_visualizer_style"],
         preview: slider_preview,
     },
     Component {
@@ -249,6 +253,82 @@ fn slider_preview(this: &mut StudioView, index: usize, p: &MandaraPalette, cx: &
         });
     })
     .into_any_element()
+}
+
+/// The sliders a choice of `style.slider_visualizer` turns into
+/// visualizers, as `(progress, volume)` (none while it is off).
+fn visualizer_samples(choice: SliderVisualizer) -> (bool, bool) {
+    (choice.progress(), choice.volume())
+}
+
+/// The marked sliders at work, on made-up movement that says so (never the
+/// sound that is playing). They move only while they are on screen in an
+/// active window, and rest plain with reduced motion, as the real ones do.
+fn visualizer_preview(this: &mut StudioView, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<StudioView>) -> Option<AnyElement> {
+    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    let (progress, volume) = visualizer_samples(cfg.style.slider_visualizer);
+    if !progress && !volume {
+        return None;
+    }
+    let still = mandara_core::spring::motion_profile().reduce;
+    let sound = (!still).then(|| Sound::sample(START.elapsed().as_secs_f32()));
+    let sound_style = Some(cfg.style.slider_visualizer_style);
+    let studio = cx.entity().downgrade();
+    let moved = move |v: f32, cx: &mut gpui::App| {
+        let _ = studio.update(cx, |this, cx| {
+            this.component_preview = v;
+            cx.notify();
+        });
+    };
+    let value = this.component_preview;
+    let volume = volume.then(|| {
+        let moved = moved.clone();
+        let look = Look { icon: Some(PREVIEW_ICON), design: Some(cfg.style.slider_design), sound, sound_style, ..Default::default() };
+        mandara_ui::slider::slider("component-visualizer-volume".into(), value, Size::Large, look, p, move |v, _, cx| moved(v, cx))
+    });
+    let progress = progress.then(|| {
+        let to = mandara_ui::plugins::panel_fx::partner(p.primary).with_lightness(p.primary.lightness());
+        let look = Progress { value: Some(value), known: true, seekable: true, compact: false, colors: (p.primary, to), visualizer: true, sound, sound_style };
+        mandara_ui::slider::progress("component-visualizer-progress".into(), look, p, move |v, _, cx| moved(v, cx))
+    });
+    let line = if still { t("Reduced motion is on, so these stay plain sliders") } else { t("Preview with sample movement, not your music") };
+    let slot = |el: AnyElement| div().flex_1().min_w(px(0.0)).child(el);
+    Some(
+        div()
+            .rounded(px(RADIUS_14_PX))
+            .bg(p.surface_container.hsla())
+            .px(px(SPACE_16_PX))
+            .py(px(SPACE_12_PX))
+            .row()
+            .flex_col()
+            .gap(px(SPACE_10_PX))
+            .child(
+                div()
+                    .relative()
+                    .h(px(DIM_40_PX))
+                    .row()
+                    .items_center()
+                    .gap(px(SPACE_16_PX))
+                    .children(volume.map(|el| slot(el.into_any_element())))
+                    .children(progress.map(|el| slot(el.into_any_element())))
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, cx| {
+                                if !still && window.is_window_active() && bounds.intersects(&window.content_mask().bounds) {
+                                    mandara_ui::plugins::panel_fx::redraw_in(PREVIEW_FRAME, window, cx);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    ),
+            )
+            .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(line))
+            .into_any_element(),
+    )
 }
 
 /// The sample buttons' id prefixes: the design tiles' filled and tonal
@@ -454,7 +534,7 @@ impl StudioView {
                 .into_any_element()
         });
         let grid = grid::fit(inner, PRESET_GRID).render(tiles.collect::<Vec<_>>());
-        let detail = if current.is_some() { t("Sets every component below at once; corner size, shadows, panel edges and the slider handle stay yours") } else { t("Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges and the slider handle stay yours") };
+        let detail = if current.is_some() { t("Sets every component below at once; corner size, shadows, panel edges, the slider handle and sliders as visualizers stay yours") } else { t("Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges, the slider handle and sliders as visualizers stay yours") };
         let rows: Vec<&Setting> = PRESET_ROWS.iter().filter_map(|path| registry::by_path(path)).collect();
         let rows = self.group_card(&rows, inner, cfg, p, cx);
         card(p).child(div().px(px(SPACE_4_PX)).child(heading(t("Presets"), detail, p))).child(grid).child(rows).into_any_element()
@@ -466,9 +546,10 @@ impl StudioView {
         let picker = registry::by_path(component.path).map(|setting| self.design_picker(component, setting, inner, cfg, p, cx));
         let rows: Vec<&Setting> = component.rows.iter().filter_map(|path| registry::by_path(path)).collect();
         let rows = (!rows.is_empty()).then(|| self.group_card(&rows, inner, cfg, p, cx));
+        let sample = (component.path == "/style/slider_design").then(|| visualizer_preview(self, cfg, p, cx)).flatten();
         let note = registry::by_path(component.path).and_then(|s| registry::note(s, cfg));
         let detail = note.unwrap_or(component.detail);
-        card(p).child(div().px(px(SPACE_4_PX)).child(heading(tr(component.title), tr(detail), p))).children(picker).children(rows).into_any_element()
+        card(p).child(div().px(px(SPACE_4_PX)).child(heading(tr(component.title), tr(detail), p))).children(picker).children(rows).children(sample).into_any_element()
     }
 
     /// The designs of `component` (its choice `setting`) as tiles at most
@@ -547,6 +628,8 @@ mod tests {
             }
         }
         lines_up("/style/slider_design", &SliderDesign::ALL);
+        lines_up("/style/slider_visualizer", &SliderVisualizer::ALL);
+        lines_up("/style/slider_visualizer_style", &mandara_config::desktop::SliderVisualizerStyle::ALL);
         lines_up("/style/button_design", &ButtonDesign::ALL);
         lines_up("/style/toggle_design", &ToggleDesign::ALL);
         lines_up("/style/input_design", &InputDesign::ALL);
@@ -593,6 +676,24 @@ mod tests {
             cfg.style.slider_design = design;
             assert_eq!(registry::note(handle, &cfg).is_some(), !design.uses_handle(), "{design:?}");
             assert!(registry::locked(handle, &cfg).is_none(), "{design:?}: it still shapes the thin sliders, so it stays editable");
+        }
+    }
+
+    /// The style row waits for a marked slider, and the preview shows
+    /// exactly the marked ones.
+    #[test]
+    fn the_visualizer_style_waits_for_a_marked_slider() {
+        let style = registry::by_path("/style/slider_visualizer_style").unwrap();
+        let marks = registry::by_path("/style/slider_visualizer").unwrap();
+        let mut cfg = ShellConfig::default();
+        assert_eq!(cfg.style.slider_visualizer, SliderVisualizer::Off);
+        for choice in SliderVisualizer::ALL {
+            cfg.style.slider_visualizer = choice;
+            let off = choice == SliderVisualizer::Off;
+            assert_eq!(registry::locked(style, &cfg).is_some(), off, "{choice:?}");
+            assert!(registry::locked(marks, &cfg).is_none());
+            assert_eq!(visualizer_samples(choice), (choice.progress(), choice.volume()));
+            assert_eq!(visualizer_samples(choice) == (false, false), off);
         }
     }
 

@@ -132,6 +132,11 @@ The rest of what's built in.
   never move under the pointer. When non-MPRIS apps or Steam games play
   unmuted audio without a media player, the panel also shows a **Live audio**
   spectrum synced to the active output sink.
+- **Sliders that are the visualizer** (Studio → Themes → Components →
+  *Sliders as visualizers*, off by default): the media player's track
+  slider, the output's volume, or both draw the live sound along their own
+  track, as bars or a wave. Panels showing one leave out their separate
+  visualizer. Microphone, brightness and per-app sliders stay plain.
 - **Screenshot studio**: region, window, screen, or **All displays** in
   one image with monitor positions and different scales preserved. In
   **Window** mode, hover over a window and press **Enter**, **Ctrl+C** or

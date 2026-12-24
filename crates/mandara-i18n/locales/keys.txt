@@ -46,6 +46,7 @@
 1 = top (default: bottom)
 1 app
 1 day
+1 favourite
 1 hour
 1 plugin
 1 plugin folder checked
@@ -6323,6 +6324,7 @@ Preview the lock screen
 Preview the network password dialog with a fake network (nothing connects)
 Preview the pairing dialog with a fake device (nothing is paired)
 Preview unavailable
+Preview with sample movement, not your music
 Preview — any password unlocks · Esc closes
 Previewing {preset}: {feel}
 Previews per row
@@ -6372,6 +6374,7 @@ Progress
 Progress bars
 Progress design
 Progress reported by an app's notifications, on its icon
+Progress sliders
 Project
 Projects
 Prostration
@@ -6645,6 +6648,7 @@ Reddit's reply was too large
 Redo
 Redraw interval p50
 Reduce motion
+Reduced motion is on, so these stay plain sliders
 References and links follow sunnah.com. Muwatta Malik is numbered as in the dataset and links to its book.
 Refraction
 Refresh
@@ -7345,6 +7349,7 @@ Sent to KeePassXC. It can't confirm the result without its Secret Service integr
 Sentence
 Sentences, 358
 Sentences, 439
+Separate bars, or one smooth wave
 Separate buttons close together; the chosen one fills and rounds fully
 Separate side bars: a glass pill per group, one island, or a slab along the whole edge
 Separate up to 24 entity ids with spaces; empty shows the first available entities
@@ -7391,7 +7396,7 @@ Set up full mode
 Set up in Studio
 Set volume to 40
 Set window animations in Plasma's System Settings
-Sets every component below at once; corner size, shadows, panel edges and the slider handle stay yours
+Sets every component below at once; corner size, shadows, panel edges, the slider handle and sliders as visualizers stay yours
 Sets the cursor and its size live in your compositor and in Mandara's compositor drop-in
 Sets the cursor in Mandara's compositor drop-in and live
 Sets the icon theme for Mandara's launcher, dock and tray and for GTK, Qt and KDE apps, one setting at a time, and puts back what was there when you follow your desktop again
@@ -7683,8 +7688,10 @@ Slide and merge the tiles to reach 2048, in the bar and on the desktop
 Slide the bar away; touch its edge to bring it back
 Slider design
 Slider handle
+Slider visualizer style
 Slider with min and max, otherwise a number field
 Sliders
+Sliders as visualizers
 Slides out from the left edge: its tabs and cards, how it behaves and how it looks.
 Slides out from the right edge: its tabs and cards, how it behaves and how it looks.
 Slides out with tabs and cards
@@ -8756,6 +8763,7 @@ The signed release has no unique checksum for this archive.
 The skwir download has no skwir program, so it wasn't installed
 The skwir download holds an entry Mandara doesn't install ({path}), so it wasn't installed
 The skwir download is larger than Mandara accepts, so it wasn't installed
+The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer
 The slideshow playlist is empty
 The slideshow's settings, source size, next change and pause
 The snapshot destination already exists.
@@ -9253,6 +9261,7 @@ Turn on Separators first
 Turn on Shadow first
 Turn on Show names on hover first
 Turn on Side bars first
+Turn on Sliders as visualizers first
 Turn on group or item capsules first
 Turn on names first
 Turn on the depth effect first
@@ -9405,6 +9414,7 @@ Unknown session action
 Unknown shelf {name}
 Unknown size {size}: use display, 1080p, 1440p, 4k, 5k, 8k, uw1440, portrait4k or WIDTHxHEIGHT
 Unknown sound device {name}
+Unknown source `{source}`
 Unknown state
 Unknown style {style}; see `wallgen styles`
 Unknown target {target}; expected menu, splash or limine
@@ -9665,6 +9675,7 @@ Volume down
 Volume in the bar
 Volume keys, the bar's scroll and `audio volume up / down`
 Volume per station
+Volume sliders
 Volume step
 Volume up
 Volume, brightness and the other pop-up indicators
@@ -10138,7 +10149,7 @@ Your own
 Your own config also sets {outputs}; your line may win over the drop-in
 Your own cursors
 Your own icon sets
-Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges and the slider handle stay yours
+Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges, the slider handle and sliders as visualizers stay yours
 Your own plugins while you build them: enabled automatically and reloaded on every change.
 Your package manager couldn't fit this package with what is already installed.
 Your package manager installs and updates skwir, along with Mandara
@@ -11252,6 +11263,7 @@ your default
 {size} volume
 {size}/s
 {sort} · {count} posts
+{source} is not available here
 {speed} Mb/s
 {speed} km/h
 {speed} mph

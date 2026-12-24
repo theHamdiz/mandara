@@ -6,6 +6,27 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **Sliders that move with the music.** Studio → Themes → Components →
+  **Sliders as visualizers** turns the media player's track slider, the
+  volume slider, or both into their own visualizer, as bars or a smooth
+  wave. Panels showing such a slider leave out their separate visualizer and
+  close the gap. Off by default.
+
+### Fixed
+
+- **Arabic menus and panels line up.** The Mandara menu, the media and
+  sound panels and their sidebar cards now follow the reading direction in
+  Arabic and other right-to-left languages.
+- **Radio in your language.** The status badge is translated in
+  Arabic, German, Persian, Turkish and Urdu, and the favourites start from
+  the right side in right-to-left languages.
+- **Clearer microphone icon at zero volume.** The icon in a volume slider
+  keeps its contrast when the slider is at the very start.
+- **No stray marks along the media panel's edge.** Faint dashes could show
+  on its right and bottom edges.
+
 ## 0.63.0 — 2026-12-24
 
 About lists every recent contributor, Update all stays in the shell, video wallpapers follow the GPU, and the bar gains a shortcuts menu, edge menus, per-item capsules, a visualizer and a preset switcher.

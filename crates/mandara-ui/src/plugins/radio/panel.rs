@@ -634,7 +634,7 @@ fn favourites(shared: &Shared, s: &Settings, palette: &MandaraPalette, flash: &F
         .row()
         .items_center()
         .justify_between()
-        .child(caption(tf("{n} favourites", &[("n", &lib.favourites.len())]), palette))
+        .child(caption(if lib.favourites.len() == 1 { t("1 favourite").into() } else { tf("{n} favourites", &[("n", &lib.favourites.len())]) }, palette))
         .child({
             let shared = shared.clone();
             pill_button("radio-manage", Some(if manage { "check" } else { "pencil" }), if manage { t("Done") } else { t("Reorder") }, accent, palette, move |window, _| {
@@ -678,7 +678,7 @@ fn favourites(shared: &Shared, s: &Settings, palette: &MandaraPalette, flash: &F
             .into_any_element()
     } else {
         div()
-            .flex()
+            .row()
             .flex_wrap()
             .gap(px(tokens::SM))
             .children(lib.favourites.iter().enumerate().filter_map(|(i, id)| {
