@@ -35,6 +35,8 @@ use unicode_segmentation::UnicodeSegmentation as _;
 /// Right-to-left / left-to-right marks (zero width, strong direction).
 const RLM: char = '\u{200F}';
 const LRM: char = '\u{200E}';
+/// The space that keeps the words beside it on one row.
+const NBSP: char = '\u{00A0}';
 /// Appended to a clamped paragraph's last row.
 const ELLIPSIS: &str = "…";
 /// Width slack before a laid-out paragraph is re-wrapped at paint time.
@@ -48,12 +50,73 @@ pub fn paragraph(text: impl Into<SharedString>) -> AnyElement {
 /// [`paragraph`] with styled byte ranges (bold, links, …), sorted and
 /// non-overlapping, on char boundaries.
 pub fn styled_paragraph(text: impl Into<SharedString>, highlights: Vec<(Range<usize>, HighlightStyle)>) -> AnyElement {
-    let text = text.into();
+    let (text, highlights) = hold_commands(text.into(), highlights);
     if !super::has_rtl(&text) {
         return StyledText::new(text).with_highlights(highlights).into_any_element();
     }
     let (text, highlights) = mark_latin(text, highlights);
     Paragraph { text, highlights, families: Vec::new(), links: None, layout: Rc::default(), handle: None, clip: None }.into_any_element()
+}
+
+/// The name every command a sentence can tell you to run starts with.
+const COMMAND: &str = "mandara ";
+/// The longest command (in bytes) kept on one row. A longer one breaks at
+/// its spaces, as it could be wider than the text's column.
+const HELD_COMMAND_MAX: usize = 48;
+/// Quotation marks around a command, opening or closing.
+const QUOTES: [char; 12] = ['`', '"', '“', '”', '„', '«', '»', '‹', '›', '「', '」', '\''];
+
+/// `text` with no-break spaces inside the commands it tells you to run, so
+/// `mandara setup --compositor jay` isn't split over two rows, and
+/// `highlights` moved along. For drawing only: what a button copies is the
+/// command itself.
+fn hold_commands(text: SharedString, mut highlights: Vec<(Range<usize>, HighlightStyle)>) -> (SharedString, Vec<(Range<usize>, HighlightStyle)>) {
+    let mut spaces: Vec<usize> = Vec::new();
+    for (at, _) in text.match_indices(COMMAND) {
+        let before = text[..at].trim_end_matches(NBSP);
+        if spaces.last().is_some_and(|&last| at < last) || before.ends_with(|c: char| c.is_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let command = &text[at..at + command_len(&text[at..], before.ends_with(QUOTES))];
+        if command.len() <= HELD_COMMAND_MAX {
+            spaces.extend(command.match_indices(' ').map(|(i, _)| at + i));
+        }
+    }
+    if spaces.is_empty() {
+        return (text, highlights);
+    }
+    let mut held = String::with_capacity(text.len() + spaces.len());
+    let mut from = 0;
+    for &at in &spaces {
+        held.push_str(&text[from..at]);
+        held.push(NBSP);
+        from = at + 1;
+    }
+    held.push_str(&text[from..]);
+    for (range, _) in &mut highlights {
+        let moved = |at: usize| at + spaces.partition_point(|&space| space < at) * (NBSP.len_utf8() - 1);
+        *range = moved(range.start)..moved(range.end);
+    }
+    (held.into(), highlights)
+}
+
+/// How long the command at the start of `text` is: up to the closing mark
+/// when it is `quoted`, else its subcommand and the options after it.
+fn command_len(text: &str, quoted: bool) -> usize {
+    if quoted && let Some(end) = text.find(QUOTES) && text[..end].trim_end_matches(NBSP).is_ascii() {
+        return text[..end].trim_end_matches(NBSP).len();
+    }
+    let mut len = COMMAND.trim_end().len();
+    let mut takes_value = true;
+    for word in text[len..].split(' ').skip(1) {
+        let option = word.starts_with('-');
+        if word.is_empty() || !word.is_ascii() || !(option || takes_value) {
+            break;
+        }
+        len += 1 + word.len();
+        takes_value = option && word.starts_with("--") && !word.contains('=');
+    }
+    len
 }
 
 /// `text` with a left-to-right mark at each path and flag in it (see
@@ -745,8 +808,10 @@ pub(crate) fn break_rows(text: &str, max_width: Option<f32>, measure: &mut impl 
                 acc = 0.0;
                 continue;
             }
-            // A word wider than a whole row: split it between characters.
+            // A word wider than a whole row: split it after a no-break space
+            // when it has one, else between characters.
             let piece = fit_chars(text, from..w.end, max, measure);
+            let piece = if piece < w.end { text[from..piece].rfind(NBSP).map_or(piece, |at| from + at + NBSP.len_utf8()) } else { piece };
             rows.push(from..piece);
             row_start = piece;
             if piece >= w.end {
@@ -822,6 +887,45 @@ mod tests {
     }
 
     /// Every character is one unit wide.
+    /// A command in a sentence keeps to one row when it fits on one.
+    #[test]
+    fn a_command_in_a_sentence_stays_on_one_row() {
+        let shown = |text: &str| hold_commands(text.to_string().into(), Vec::new()).0.to_string();
+        let command = "mandara setup --compositor jay";
+        let held = command.replace(' ', "\u{a0}");
+        for (before, after) in [
+            ("شغّل «", "» لعرض الأسطر"),
+            ("برای دیدن خط‌ها «", "» را اجرا کنید."),
+            ("سطریں دیکھنے کے لیے “", "” چلائیں"),
+            ("Run “", "” for the lines"),
+            ("Lancez «\u{a0}", "\u{a0}» pour les lignes"),
+            ("运行“", "”可查看"),
+            ("Exécutez `", "` pour la réparer"),
+            ("Add them later with: ", ""),
+        ] {
+            assert_eq!(shown(&format!("{before}{command}{after}")), format!("{before}{held}{after}"));
+        }
+        // Without quotes a command ends where the sentence goes on.
+        assert_eq!(shown("run mandara setup and wait"), "run mandara\u{a0}setup and wait");
+        assert_eq!(shown("mandara setup --restore latest."), "mandara\u{a0}setup\u{a0}--restore\u{a0}latest.");
+        // Nothing else is touched.
+        for text in ["Welcome to Mandara Shell", "add “mandara &” to autostart", "a mandara", "شغّل المندرة"] {
+            assert_eq!(shown(text), text.replace("mandara &", "mandara\u{a0}&"));
+        }
+        // A styled range after a command moves along with its text.
+        let bold = HighlightStyle { font_weight: Some(gpui::FontWeight::BOLD), ..Default::default() };
+        let text = format!("شغّل «{command}» ثم");
+        let word = text.find("ثم").unwrap();
+        let (kept, styles) = hold_commands(text.clone().into(), vec![(word..text.len(), bold)]);
+        assert_eq!(&kept[styles[0].0.clone()], "ثم");
+
+        // The row before it ends early; a row too narrow for the command
+        // breaks it at a space, not inside a word.
+        let text = shown("شغّل «mandara setup --compositor jay» الآن");
+        assert_eq!(rows(&text, Some(34.0)), ["شغّل", &format!("«{held}»"), "الآن"]);
+        assert_eq!(rows(&held, Some(15.0)), ["mandara\u{a0}setup\u{a0}", "--compositor\u{a0}", "jay"]);
+    }
+
     fn chars(text: &str) -> impl FnMut(Range<usize>) -> f32 + '_ {
         move |r| text[r].chars().count() as f32
     }

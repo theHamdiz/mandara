@@ -58,6 +58,9 @@ About → What's new shows it too.
 - **Paths and options stay whole in Arabic, Persian and Urdu.** Texts with
   `~/.local/share/icons`, `--force` or `.zip` no longer move the first signs
   to the other end.
+- **Commands stay in one piece.** A command inside a sentence, such as
+  `mandara setup --compositor jay`, is no longer split over two rows when it
+  fits on one.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
   cut them in the middle of a letter.
