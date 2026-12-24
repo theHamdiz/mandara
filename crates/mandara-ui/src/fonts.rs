@@ -492,6 +492,86 @@ mod tests {
         }
     }
 
+    /// Lays out `text` in Inter with `family` for the letters, right to
+    /// left: the characters in the order they are read, and for each its
+    /// glyph and the font that drew it.
+    fn read_from_the_right(system: &CosmicTextSystem, text: &str) -> Vec<(char, u32, gpui::FontId)> {
+        let mut glyphs = positions(system, text);
+        glyphs.sort_by(|a, b| b.1.total_cmp(&a.1));
+        glyphs.dedup_by_key(|g| g.0);
+        glyphs.iter().map(|&(index, _, font, glyph)| (text[index..].chars().next().expect("a character"), glyph, font)).collect()
+    }
+
+    /// Brackets, quotes and guillemets hold the word they are typed around
+    /// whichever font draws them. Alexandria has them all. Noto Sans Arabic
+    /// has no brackets, so another font draws those: they were put on each
+    /// other's side, `)تابع(`.
+    #[test]
+    fn brackets_and_quotes_hold_their_word_in_every_font() {
+        let _chain_lock = lock_chain();
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        let installed = system.all_font_names();
+        // (family, whether it has brackets); Cairo is in none of the chains.
+        for (family, has_brackets) in [("Alexandria", true), ("Noto Sans Arabic", false)] {
+            if !installed.iter().any(|f| f == family) || !installed.iter().any(|f| f == "Inter") {
+                eprintln!("{family} or Inter not installed; skipping");
+                continue;
+            }
+            gpui_wgpu::set_default_font_fallbacks(vec![family.to_string()]);
+            // Arabic, Persian and Urdu.
+            for word in ["تابع", "پنجره‌ها", "ترتیبات"] {
+                for (open, close, mirrored) in
+                    [('(', ')', true), ('[', ']', true), ('{', '}', true), ('«', '»', true), ('‹', '›', true), ('“', '”', false), ('‘', '’', false)]
+                {
+                    for text in [format!("{open}{word}{close}"), format!("{word} {open}{word}{close}، {word}…"), format!("{word} {open}{word} {word}{close}: 5")] {
+                        let read = read_from_the_right(&system, &text);
+                        let place = |c: char| read.iter().position(|g| g.0 == c).unwrap_or_else(|| panic!("{family}: {c} is missing in {text}"));
+                        let (from, to) = (place(open), place(close));
+                        let held: String = read[from + 1..to].iter().map(|g| g.0).collect();
+                        let wanted: String = text[text.find(open).expect("open") + open.len_utf8()..text.rfind(close).expect("close")].chars().filter(|c| held.contains(*c)).collect();
+                        assert_eq!(held, wanted, "{family}: {text}");
+                        assert!(held.chars().count() >= word.chars().filter(|c| c.is_alphabetic()).count() - 1, "{family}: {text} holds {held}");
+                        for (at, other) in [(from, close), (to, open)] {
+                            let (mark, glyph, font) = read[at];
+                            let shape = if mirrored { other } else { mark };
+                            assert_eq!(system.glyph_for_char(font, shape).map(|g| g.0), Some(glyph), "{family}: {mark} faces the wrong way in {text}");
+                        }
+                        let drawn_by = system.face_summary(read[from].2).expect("face").0;
+                        assert_eq!(drawn_by == family, has_brackets || open == '«', "{family}: {open} drawn by {drawn_by}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A word with a bold part, such as a search match or a name between
+    /// brackets, is shaped in pieces. They still read from the right.
+    #[test]
+    fn a_word_that_is_partly_bold_reads_in_order() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let regular = system.font_id(&gpui::font("Inter")).expect("font");
+        let bold = system.font_id(&gpui::Font { weight: FontWeight::BOLD, ..gpui::font("Inter") }).expect("font");
+        // Right-to-left lines, then a word in a left-to-right one.
+        for (text, part) in [("شغّل (تابع)، ثم", "تابع"), ("«پنجره‌ها»", "پنجره‌ها"), ("ترتیبات", "تیب"), ("Open «تابع» now", "تابع")] {
+            let from = text.find(part).expect("part");
+            let runs = [(from, regular), (part.len(), bold), (text.len() - from - part.len(), regular)];
+            let runs: Vec<FontRun> = runs.into_iter().filter(|r| r.0 > 0).map(|(len, font_id)| FontRun { len, font_id }).collect();
+            let layout = system.layout_line(text, px(SAMPLE_PX), &runs);
+            let mut glyphs: Vec<(usize, f32)> = layout.runs.iter().flat_map(|r| &r.glyphs).map(|g| (g.index, f32::from(g.position.x))).collect();
+            assert!(glyphs.iter().all(|g| (-0.01..f32::from(layout.width)).contains(&g.1)), "{text}: {glyphs:?}");
+            glyphs.retain(|g| text[g.0..].chars().next().is_some_and(|c| !c.is_ascii_alphabetic() && c != ' '));
+            glyphs.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let mut order: Vec<usize> = glyphs.iter().map(|g| g.0).collect();
+            if !text.starts_with('O') {
+                assert!(order.is_sorted(), "{text}: read from the right as {order:?}");
+                continue;
+            }
+            // The quotes belong to the English sentence and stand left to right.
+            order.retain(|&at| text[at..].starts_with(|c: char| c.is_alphabetic()));
+            assert!(order.is_sorted(), "{text}: read from the right as {order:?}");
+        }
+    }
+
     /// Punctuation that touches an Arabic word stays on its own side of it
     /// when a number or a Latin word is next.
     #[test]
@@ -521,8 +601,45 @@ mod tests {
         assert!(digit > letter, "RTL: the number reads first, at the right");
     }
 
+    /// ﷺ is in neither Inter nor Cairo, so another face draws it: a word in
+    /// two faces must still read in order, its comma after the sign.
+    #[test]
+    fn a_word_in_two_arabic_faces_reads_in_order() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        for text in ["قال النبي ﷺ، ثم", "قال النبي ﷺ. ثم", "ﷺ، ثم", "قال (ﷺ) ثم", "قال ﷺ؛ ثم", "(ﷺ)،", "وﷺ"] {
+            let mut glyphs = positions(&system, text);
+            glyphs.sort_by_key(|g| g.0);
+            assert!(glyphs.iter().all(|g| g.3 != 0), "{text}: a sign its word's face lacks is drawn by another: {glyphs:?}");
+            assert!(glyphs.windows(2).all(|w| w[0].0 == w[1].0 || w[1].1 <= w[0].1), "{text}: a letter stands right of the one before it: {glyphs:?}");
+        }
+    }
+
+    /// Vowel marks stand where the font puts them: the fatha of بَّ over its
+    /// shadda, and the small meem of تٌۢ beside the tanween, not on it.
+    #[test]
+    fn vowel_marks_stand_where_the_font_puts_them() {
+        let _lock = lock_chain();
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        if !system.all_font_names().iter().any(|f| f == "Amiri Quran") {
+            eprintln!("Amiri Quran not installed; skipping");
+            return;
+        }
+        let id = system.font_id(&gpui::font("Amiri Quran")).expect("font");
+        let glyphs = |text: &str| -> Vec<(f32, f32, f32)> {
+            let layout = system.layout_line(text, px(100.0), &[FontRun { len: text.len(), font_id: id }]);
+            layout.runs.iter().flat_map(|r| &r.glyphs).map(|g| (f32::from(g.position.x), f32::from(g.offset.x), f32::from(g.offset.y))).collect()
+        };
+        for text in ["بَّ", "تٌۢ"] {
+            let glyphs = glyphs(text);
+            assert!(glyphs.iter().any(|g| g.1 != 0.0 || g.2 != 0.0), "{text}: every mark is at the pen: {glyphs:?}");
+        }
+        // The painter adds the offset; carets and wrapping go by the pen,
+        // which a mark never moves.
+        assert_eq!(glyphs("ب")[0].0, glyphs("بَّ")[0].0);
+    }
+
     /// Glyph x positions by source byte index.
-    fn positions(system: &CosmicTextSystem, text: &str) -> Vec<(usize, f32, gpui::FontId, u32)> {
+    pub(crate) fn positions(system: &CosmicTextSystem, text: &str) -> Vec<(usize, f32, gpui::FontId, u32)> {
         let id = system.font_id(&gpui::font("Inter")).expect("font");
         let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
         layout.runs.iter().flat_map(|r| r.glyphs.iter().map(|g| (g.index, f32::from(g.position.x), r.font_id, g.id.0))).collect()

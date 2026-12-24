@@ -79,6 +79,9 @@ About → What's new shows it too.
   letters, words such as “في” keep the space before them, and quotes,
   brackets, dashes and ellipses stay on their own side of the word, also next
   to a number.
+- **Brackets and quotes hold their Arabic word.** They no longer swap sides
+  when the word between them is bold, or when your Arabic font has none of its
+  own.
 - **Arabic settings read from the right throughout.** Hints inside text
   fields, and sentences that open with a program’s name, start at the right
   edge. A switch that is on has its knob at the left, and dialog buttons sit

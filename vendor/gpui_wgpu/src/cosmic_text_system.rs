@@ -1284,6 +1284,11 @@ impl CosmicTextSystemState {
             cosmic_text::Hinting::Disabled,
         );
 
+        // Mandara patch 6: a right-to-left word in two weights.
+        if let Some(line) = layout_lines.first_mut() {
+            order_right_to_left_glyphs(&mut line.glyphs);
+        }
+
         let Some(layout) = layout_lines.first() else {
             return LineLayout {
                 font_size,
@@ -1724,7 +1729,82 @@ fn compute_run_spans(
         });
     }
     absorb_neutral_spans(text, &mut spans, fallback_chain, covers);
+    unify_arabic_words(text, &mut spans, primary, fallback_chain, covers);
     spans
+}
+
+/// Mandara patch 6: gives every Arabic word one span. cosmic-text shapes a
+/// word once per span and then reverses the whole word for a right-to-left
+/// line, which swaps the parts: with ﷺ in another face than the comma after
+/// it, "ﷺ،" was drawn comma first. The word takes the face of its span that
+/// covers the most of it; cosmic-text finds what that face lacks and keeps
+/// the order.
+fn unify_arabic_words(
+    text: &str,
+    spans: &mut SmallVec<[RunSpan; 4]>,
+    primary: FontId,
+    fallback_chain: &[(FontId, SharedString)],
+    covers: &impl Fn(FontId, char) -> bool,
+) {
+    if spans.len() < 2 {
+        return;
+    }
+    // Latin letters and digits run the other way and are shaped apart.
+    let in_word = |ch: char| !ch.is_whitespace() && !ch.is_ascii_alphanumeric();
+    let mut unified: SmallVec<[RunSpan; 4]> = SmallVec::with_capacity(spans.len());
+    let push = |out: &mut SmallVec<[RunSpan; 4]>, span: RunSpan| {
+        if span.start == span.end {
+            return;
+        }
+        match out.last_mut() {
+            Some(last) if last.slot == span.slot && last.end == span.start => last.end = span.end,
+            _ => out.push(span),
+        }
+    };
+    // The end of what `unified` holds.
+    let mut done = spans[0].start;
+    let run_end = spans[spans.len() - 1].end;
+    for ix in 0..spans.len() {
+        let span = spans[ix];
+        if span.end <= done {
+            continue;
+        }
+        let from = span.start.max(done);
+        let head = text[from..span.end]
+            .char_indices()
+            .rev()
+            .take_while(|(_, ch)| in_word(*ch))
+            .last()
+            .map_or(span.end, |(at, _)| from + at);
+        let tail = text[span.end..run_end]
+            .char_indices()
+            .find(|(_, ch)| !in_word(*ch))
+            .map_or(run_end, |(at, _)| span.end + at);
+        let word = &text[head..tail];
+        if head == span.end || tail == span.end || !word.chars().any(is_arabic_codepoint) {
+            push(&mut unified, RunSpan { start: from, ..span });
+            done = span.end;
+            continue;
+        }
+        let covered = |slot: Option<usize>| {
+            let font_id = slot_font_id(slot, primary, fallback_chain);
+            word.chars().filter(|ch| covers(font_id, *ch)).count()
+        };
+        // The first of equals wins.
+        let mut slot = span.slot;
+        for other in spans[ix + 1..].iter().take_while(|other| other.start < tail) {
+            if covered(other.slot) > covered(slot) {
+                slot = other.slot;
+            }
+        }
+        push(&mut unified, RunSpan { start: from, end: head, ..span });
+        push(
+            &mut unified,
+            RunSpan { start: head, end: tail, slot, font_id: slot_font_id(slot, primary, fallback_chain) },
+        );
+        done = tail;
+    }
+    *spans = unified;
 }
 
 /// Mandara patch 6: moves spans made only of ASCII spaces and punctuation
@@ -1778,6 +1858,50 @@ fn absorb_neutral_spans(
         }
     }
     *spans = merged;
+}
+
+/// Mandara patch 6: puts the glyphs of each right-to-left run into reading
+/// order. [`unify_arabic_words`] keeps a word in one span where one font
+/// was asked for; a word with a bold part has two, and cosmic-text lays
+/// them out in typing order: the brackets around a bold name were drawn as
+/// ")تابع(". Runs already in order are only looked at.
+fn order_right_to_left_glyphs(glyphs: &mut [cosmic_text::LayoutGlyph]) {
+    for run in glyphs.chunk_by_mut(|a, b| a.level == b.level) {
+        let (Some(first), Some(last)) = (run.first(), run.last()) else {
+            continue;
+        };
+        if !first.level.is_rtl() {
+            continue;
+        }
+        // A right-to-left line stores its glyphs from the right edge, a
+        // left-to-right one from the left.
+        let from_right = first.x > last.x;
+        let mut edge = if from_right { first.x + first.w } else { first.x };
+        let in_order = if from_right {
+            run.is_sorted_by_key(|glyph| glyph.start)
+        } else {
+            run.is_sorted_by_key(|glyph| std::cmp::Reverse(glyph.start))
+        };
+        if in_order {
+            continue;
+        }
+        // Stable: the glyphs of one cluster (a letter and its marks) keep
+        // the order their font gave them.
+        if from_right {
+            run.sort_by_key(|glyph| glyph.start);
+        } else {
+            run.sort_by_key(|glyph| std::cmp::Reverse(glyph.start));
+        }
+        for glyph in run {
+            if from_right {
+                edge -= glyph.w;
+                glyph.x = edge;
+            } else {
+                glyph.x = edge;
+                edge += glyph.w;
+            }
+        }
+    }
 }
 
 /// Splits the punctuation touching a right-to-left word off a primary-font
@@ -2699,11 +2823,16 @@ mod tests {
             let spans = compute_run_spans(text, 0, text.len(), primary, &fb, true, &covers);
             assert_eq!(spans.last().unwrap().slot, None, "{text}: only beside right-to-left letters");
         }
-        // A fallback without the mark leaves it to the primary font.
+        // A fallback without the mark doesn't take it for its own, but the
+        // word stays one span: apart, the mark would be drawn before it.
         let bare = |id: FontId, ch: char| (id == primary) != is_rtl_letter(ch);
         let text = "صورة…";
-        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, true, &bare);
+        let at = text.len() - '…'.len_utf8();
+        let mut spans = SmallVec::from_iter([span(0, at, Some(0), fid(1)), span(at, text.len(), None, primary)]);
+        absorb_neutral_spans(text, &mut spans, &fb, &bare);
         assert_eq!(spans.last().unwrap().slot, None);
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, true, &bare);
+        assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
     }
 
     // Mandara patch 6.

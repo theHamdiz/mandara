@@ -1915,6 +1915,7 @@ mod tests {
                             ShapedGlyph {
                                 id: GlyphId(13),
                                 position: point(px(19.0), px(-1.0)),
+                                offset: Point::default(),
                                 index: 1,
                                 is_emoji: false,
                             },
