@@ -22,6 +22,9 @@ About → What's new shows it too.
   displays you still have applies. Without a profile, Mandara turns on a
   connected display, such as your laptop's own. A monitor you plug in during
   the countdown now gets its profile once you keep or revert.
+- **Filter chips stay on the right in Arabic.** When a search left fewer
+  chips than fit the row, they could sit at the left until something else
+  moved. They go to their place right away.
 - **skwir installs right after another finishes.** An install or update that
   started just as another ended could be told skwir was still busy.
 - **A pill with a title alone shows just that.** `osd show "Backup"` no longer

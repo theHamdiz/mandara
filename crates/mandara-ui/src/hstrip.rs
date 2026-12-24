@@ -11,6 +11,8 @@
 //! In right-to-left languages the first chip is at the right. GPUI scrolls
 //! only what lies past the right edge, so a strip wider than its place is
 //! packed to the left there and starts scrolled all the way to the right.
+//! Whether it is wider is known once it was laid out, so a change between
+//! the two (a filter, a resize) asks for one more frame.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -73,6 +75,14 @@ impl HStrip {
         self.drag.get().is_some_and(|d| d.moved)
     }
 
+    /// Right to left: the row was laid out for another scroll range than
+    /// it turned out to have, so it may be packed to the wrong side.
+    fn unsettled(&self) -> bool {
+        let seen = self.rtl_range.get();
+        let (_, range) = settled(self.scroll.offset().x.into(), seen, self.scroll.max_offset().x.into(), crate::bidi::rtl());
+        (range - seen).abs() > EDGE_EPSILON_PX
+    }
+
     /// Moves to `x` (≤ 0), clamped to the content.
     fn set_x(scroll: &ScrollHandle, x: f32) {
         let max = f32::from(scroll.max_offset().x).max(0.0);
@@ -92,7 +102,13 @@ impl HStrip {
         if x != f32::from(old.x) {
             self.scroll.set_offset(point(px(x), old.y));
         }
+        let strip = self.clone();
         div()
+            .on_children_prepainted(move |_, window, _| {
+                if strip.unsettled() {
+                    window.request_animation_frame();
+                }
+            })
             .id(id)
             .when(range > 0.0, |el| el.justify_end())
             .overflow_x_scroll()
@@ -176,7 +192,66 @@ impl HStrip {
 
 #[cfg(test)]
 mod tests {
-    use super::settled;
+    use gpui::{AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, WindowHandle, WindowOptions, canvas, div, px, size};
+
+    use super::{HStrip, settled};
+    use crate::bidi::Bidi as _;
+
+    const WIDTH: f32 = 200.0;
+    const CHIP: f32 = 80.0;
+
+    /// A strip of `chips` chips in a window [`WIDTH`] wide.
+    struct Strip {
+        strip: HStrip,
+        chips: usize,
+        /// Where the first chip was drawn.
+        first: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    }
+
+    impl Render for Strip {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let first = self.first.clone();
+            let chips = (0..self.chips).map(move |i| {
+                let first = first.clone();
+                let mark = canvas(move |bounds, _, _| if i == 0 { first.set(bounds) }, |_, _, _, _| {}).size_full();
+                div().flex_none().w(px(CHIP)).h_full().child(mark)
+            });
+            div().w(px(WIDTH)).h(px(CHIP)).child(self.strip.row("chips").w_full().h_full().row().children(chips))
+        }
+    }
+
+    /// A filter that makes the chips fit, or not fit any more, moves them
+    /// to the right edge with exactly one more frame.
+    #[test]
+    fn a_right_to_left_strip_repacks_when_a_filter_makes_it_fit() {
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            crate::test_app::run(&[|cx| {
+                let window: WindowHandle<Strip> = cx
+                    .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: HStrip::new(), chips: 1, first: Default::default() }))
+                    .expect("a window");
+                // Draws once: whether another frame is asked for, and where
+                // the first chip ends.
+                let mut draw = |chips: usize| {
+                    window
+                        .update(cx, |view, window, cx| {
+                            view.chips = chips;
+                            window.resize(size(px(WIDTH), px(CHIP)));
+                            cx.notify();
+                        })
+                        .expect("the window");
+                    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).expect("a frame");
+                    let view = window.read(cx).expect("the view");
+                    (view.strip.unsettled(), f32::from(view.first.get().right()))
+                };
+                assert_eq!(draw(1), (false, WIDTH), "fits from the start");
+                assert!(draw(5).0, "too many now");
+                assert_eq!(draw(5), (false, WIDTH), "one more frame shows the first chip");
+                assert!(draw(2).0, "filtered: they fit");
+                assert_eq!(draw(2), (false, WIDTH), "at the right edge after one more frame");
+                assert_eq!(draw(1), (false, WIDTH), "still fitting: nothing more to ask");
+            }]);
+        });
+    }
 
     #[test]
     fn a_right_to_left_strip_starts_at_its_first_chip() {
