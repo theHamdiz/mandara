@@ -7973,7 +7973,7 @@
 "Progress sliders" = "İlerleme kaydırıcıları"
 "Volume sliders" = "Ses kaydırıcıları"
 "Sliders as visualizers" = "Görselleştirici olarak kaydırıcılar"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "Kaydırıcının kendisi müzikle hareket eder: parçanın konumu, ses düzeyi ya da ikisi. Böyle bir kaydırıcı gösteren paneller kendi görselleştiricisini göstermez"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "Kaydırıcının kendisi müzikle hareket eder: parçanın konumu, ses düzeyi ya da ikisi. Böyle bir kaydırıcı gösteren paneller kendi görselleştiricisini göstermez. Mikrofon, parlaklık ve uygulama kaydırıcıları sade kalır"
 "Slider visualizer style" = "Kaydırıcı görselleştirici stili"
 "Separate bars, or one smooth wave" = "Ayrı çubuklar ya da tek bir yumuşak dalga"
 "Turn on Sliders as visualizers first" = "Önce “Görselleştirici olarak kaydırıcılar” ayarını açın"

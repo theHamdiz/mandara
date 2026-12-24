@@ -7866,7 +7866,7 @@
 "Progress sliders" = "Thanh tiến trình"
 "Volume sliders" = "Thanh âm lượng"
 "Sliders as visualizers" = "Thanh trượt làm trình phổ nhạc"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "Chính thanh trượt chuyển động theo nhạc: vị trí bài hát, âm lượng hoặc cả hai. Bảng có thanh trượt như vậy sẽ không hiện trình phổ nhạc riêng"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "Chính thanh trượt chuyển động theo nhạc: vị trí bài hát, âm lượng hoặc cả hai. Bảng có thanh trượt như vậy sẽ không hiện trình phổ nhạc riêng. Thanh trượt micrô, độ sáng và ứng dụng vẫn như thường"
 "Slider visualizer style" = "Kiểu phổ nhạc trên thanh trượt"
 "Separate bars, or one smooth wave" = "Các cột tách rời hoặc một làn sóng mượt"
 "Turn on Sliders as visualizers first" = "Hãy bật “Thanh trượt làm trình phổ nhạc” trước"

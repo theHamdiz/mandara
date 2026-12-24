@@ -7866,7 +7866,7 @@
 "Progress sliders" = "प्रगती स्लाइडर"
 "Volume sliders" = "आवाज स्लाइडर"
 "Sliders as visualizers" = "व्हिज्युअलायझर म्हणून स्लाइडर"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "स्लाइडर स्वतःच संगीतासोबत हलतो: गाण्याचे स्थान, आवाज किंवा दोन्ही. असा स्लाइडर दाखवणारे पॅनेल स्वतःचा व्हिज्युअलायझर दाखवत नाहीत"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "स्लाइडर स्वतःच संगीतासोबत हलतो: गाण्याचे स्थान, आवाज किंवा दोन्ही. असा स्लाइडर दाखवणारे पॅनेल स्वतःचा व्हिज्युअलायझर दाखवत नाहीत. मायक्रोफोन, ब्राइटनेस आणि अ‍ॅपचे स्लाइडर साधेच राहतात"
 "Slider visualizer style" = "स्लाइडर व्हिज्युअलायझरची शैली"
 "Separate bars, or one smooth wave" = "वेगवेगळे बार, किंवा एक मऊ लाट"
 "Turn on Sliders as visualizers first" = "आधी ‘व्हिज्युअलायझर म्हणून स्लाइडर’ सुरू करा"

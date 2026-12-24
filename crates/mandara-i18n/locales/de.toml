@@ -7972,7 +7972,7 @@
 "Progress sliders" = "Fortschrittsregler"
 "Volume sliders" = "Lautstärkeregler"
 "Sliders as visualizers" = "Schieberegler als Visualisierung"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "Der Regler selbst bewegt sich zur Musik: die Titelposition, die Lautstärke oder beide. Panels mit so einem Regler lassen ihre eigene Visualisierung weg"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "Der Regler selbst bewegt sich zur Musik: die Titelposition, die Lautstärke oder beide. Panels mit so einem Regler lassen ihre eigene Visualisierung weg. Regler für Mikrofon, Helligkeit und Apps bleiben schlicht"
 "Slider visualizer style" = "Stil der Regler-Visualisierung"
 "Separate bars, or one smooth wave" = "Einzelne Balken oder eine fließende Welle"
 "Turn on Sliders as visualizers first" = "Schalte zuerst „Schieberegler als Visualisierung“ ein"

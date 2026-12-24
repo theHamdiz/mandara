@@ -8763,7 +8763,7 @@ The signed release has no unique checksum for this archive.
 The skwir download has no skwir program, so it wasn't installed
 The skwir download holds an entry Mandara doesn't install ({path}), so it wasn't installed
 The skwir download is larger than Mandara accepts, so it wasn't installed
-The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer
+The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain
 The slideshow playlist is empty
 The slideshow's settings, source size, next change and pause
 The snapshot destination already exists.

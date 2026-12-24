@@ -7729,7 +7729,7 @@
 "Progress sliders" = "অগ্রগতির স্লাইডার"
 "Volume sliders" = "ভলিউমের স্লাইডার"
 "Sliders as visualizers" = "ভিজ্যুয়ালাইজার হিসেবে স্লাইডার"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "স্লাইডার নিজেই গানের সঙ্গে নড়ে: গানের অবস্থান, ভলিউম অথবা দুটোই। এমন স্লাইডার থাকলে প্যানেল নিজের ভিজ্যুয়ালাইজার দেখায় না"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "স্লাইডার নিজেই গানের সঙ্গে নড়ে: গানের অবস্থান, ভলিউম অথবা দুটোই। এমন স্লাইডার থাকলে প্যানেল নিজের ভিজ্যুয়ালাইজার দেখায় না। মাইক্রোফোন, উজ্জ্বলতা ও অ্যাপের স্লাইডার সাধারণই থাকে"
 "Slider visualizer style" = "স্লাইডার ভিজ্যুয়ালাইজারের ধরন"
 "Separate bars, or one smooth wave" = "আলাদা আলাদা বার, অথবা একটি মসৃণ তরঙ্গ"
 "Turn on Sliders as visualizers first" = "আগে ‘ভিজ্যুয়ালাইজার হিসেবে স্লাইডার’ চালু করুন"

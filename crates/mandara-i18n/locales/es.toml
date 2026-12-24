@@ -7968,7 +7968,7 @@
 "Progress sliders" = "Controles de progreso"
 "Volume sliders" = "Controles de volumen"
 "Sliders as visualizers" = "Controles deslizantes como visualizadores"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "El propio control se mueve con la música: la posición de la pista, el volumen o ambos. Los paneles que muestran uno así prescinden de su visualizador"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "El propio control se mueve con la música: la posición de la pista, el volumen o ambos. Los paneles que muestran uno así prescinden de su visualizador. Los de micrófono, brillo y aplicaciones no cambian"
 "Slider visualizer style" = "Estilo del visualizador en el control"
 "Separate bars, or one smooth wave" = "Barras separadas o una onda suave"
 "Turn on Sliders as visualizers first" = "Activa primero «Controles deslizantes como visualizadores»"

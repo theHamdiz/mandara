@@ -7968,7 +7968,7 @@
 "Progress sliders" = "进度滑块"
 "Volume sliders" = "音量滑块"
 "Sliders as visualizers" = "滑块作为可视化"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "滑块本身随音乐而动：播放进度、音量，或两者。显示这种滑块的面板不再显示自己的可视化"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "滑块本身随音乐而动：播放进度、音量，或两者。显示这种滑块的面板不再显示自己的可视化。麦克风、亮度和应用的滑块保持原样"
 "Slider visualizer style" = "滑块可视化样式"
 "Separate bars, or one smooth wave" = "分开的条形，或一条平滑的波形"
 "Turn on Sliders as visualizers first" = "请先开启“滑块作为可视化”"

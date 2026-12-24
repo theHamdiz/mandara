@@ -222,7 +222,7 @@ pub(super) fn entries() -> Vec<Setting> {
         s(Themes, tk("Style"), "/style/backdrop_dim", tk("Dim behind panels"), tk("Darkens the desktop while a panel or the sidebar is open"), slider(0.0, 0.6, 0.02, "")),
         s(Themes, COMPONENTS, "/style/slider_design", tk("Slider design"), tk("How the volume, brightness and mixer sliders look; thin sliders keep the classic look"), Choice(SLIDER_DESIGN)),
         s(Themes, COMPONENTS, "/style/slider_handle", tk("Slider handle"), tk("The upright line between a slider's fill and its track; None shows the fill alone"), Choice(SLIDER_HANDLE)),
-        s(Themes, COMPONENTS, "/style/slider_visualizer", tk("Sliders as visualizers"), tk("The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer"), Choice(SLIDER_VISUALIZER)),
+        s(Themes, COMPONENTS, "/style/slider_visualizer", tk("Sliders as visualizers"), tk("The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain"), Choice(SLIDER_VISUALIZER)),
         s(Themes, COMPONENTS, "/style/slider_visualizer_style", tk("Slider visualizer style"), tk("Separate bars, or one smooth wave"), Choice(SLIDER_VISUALIZER_STYLE)),
         s(Themes, COMPONENTS, "/style/button_design", tk("Button design"), tk("The shape and motion of buttons in panels, the sidebar, the main menu and Studio"), Choice(BUTTON_DESIGN)),
         s(Themes, COMPONENTS, "/style/toggle_design", tk("Toggle design"), tk("How switches, check boxes and radio buttons look and move"), Choice(TOGGLE_DESIGN)),

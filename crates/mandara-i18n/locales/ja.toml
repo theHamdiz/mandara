@@ -7974,7 +7974,7 @@
 "Progress sliders" = "再生位置スライダー"
 "Volume sliders" = "音量スライダー"
 "Sliders as visualizers" = "スライダーをビジュアライザーにする"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "スライダー自体が音楽に合わせて動きます。再生位置、音量、またはその両方を選べます。そのスライダーがあるパネルでは、パネル側のビジュアライザーを表示しません"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "スライダー自体が音楽に合わせて動きます。再生位置、音量、またはその両方を選べます。そのスライダーがあるパネルでは、パネル側のビジュアライザーを表示しません。マイク、明るさ、アプリごとのスライダーは通常のままです"
 "Slider visualizer style" = "スライダーのビジュアライザーの形"
 "Separate bars, or one smooth wave" = "独立したバー、または滑らかな一つの波"
 "Turn on Sliders as visualizers first" = "先に「スライダーをビジュアライザーにする」をオンにしてください"

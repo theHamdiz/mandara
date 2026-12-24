@@ -7866,7 +7866,7 @@
 "Progress sliders" = "Cursori di avanzamento"
 "Volume sliders" = "Cursori del volume"
 "Sliders as visualizers" = "Cursori come visualizzatori"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "È il cursore stesso a muoversi con la musica: la posizione del brano, il volume o entrambi. I pannelli che ne mostrano uno rinunciano al proprio visualizzatore"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "È il cursore stesso a muoversi con la musica: la posizione del brano, il volume o entrambi. I pannelli che ne mostrano uno rinunciano al proprio visualizzatore. Quelli di microfono, luminosità e app restano semplici"
 "Slider visualizer style" = "Stile del visualizzatore nel cursore"
 "Separate bars, or one smooth wave" = "Barre separate o un'onda morbida"
 "Turn on Sliders as visualizers first" = "Attiva prima «Cursori come visualizzatori»"

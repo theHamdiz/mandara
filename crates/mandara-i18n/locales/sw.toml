@@ -7866,7 +7866,7 @@
 "Progress sliders" = "Vitelezi vya maendeleo"
 "Volume sliders" = "Vitelezi vya sauti"
 "Sliders as visualizers" = "Vitelezi kama vionyeshi vya muziki"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "Kitelezi chenyewe husogea na muziki: mahali wimbo ulipofika, sauti, au vyote viwili. Paneli zenye kitelezi kama hicho haziweki kionyeshi chao"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "Kitelezi chenyewe husogea na muziki: mahali wimbo ulipofika, sauti, au vyote viwili. Paneli zenye kitelezi kama hicho haziweki kionyeshi chao. Vitelezi vya maikrofoni, mwangaza na programu hubaki vya kawaida"
 "Slider visualizer style" = "Mtindo wa kionyeshi cha kitelezi"
 "Separate bars, or one smooth wave" = "Vipau tofauti, au wimbi moja laini"
 "Turn on Sliders as visualizers first" = "Washa “Vitelezi kama vionyeshi vya muziki” kwanza"

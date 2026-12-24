@@ -7973,7 +7973,7 @@
 "Progress sliders" = "Ползунки воспроизведения"
 "Volume sliders" = "Ползунки громкости"
 "Sliders as visualizers" = "Ползунки-визуализаторы"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "Сам ползунок движется под музыку: позиция трека, громкость или оба. Панели с таким ползунком не показывают свой визуализатор"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "Сам ползунок движется под музыку: позиция трека, громкость или оба. Панели с таким ползунком не показывают свой визуализатор. Ползунки микрофона, яркости и приложений остаются обычными"
 "Slider visualizer style" = "Вид визуализатора в ползунке"
 "Separate bars, or one smooth wave" = "Отдельные столбики или одна плавная волна"
 "Turn on Sliders as visualizers first" = "Сначала включите «Ползунки-визуализаторы»"

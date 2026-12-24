@@ -274,6 +274,16 @@ fn catalogs_parse_and_keep_placeholders() {
     }
 }
 
+/// The same for a reading put into a sentence: "25°" stays "25°" after a
+/// right-to-left word.
+#[test]
+fn the_days_high_and_low_keep_their_degree_sign_in_right_to_left_languages() {
+    for lang in Lang::ALL.into_iter().filter(|l| l.is_rtl()) {
+        let text = source_catalog(lang).get("H {high}  L {low}").unwrap().to_string();
+        assert!(text.contains("\u{200E}{high}") && text.contains("\u{200E}{low}"), "{}: {text}", lang.code());
+    }
+}
+
 #[test]
 fn every_key_is_translated() {
     let keys = source_keys();

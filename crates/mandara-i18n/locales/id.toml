@@ -7728,7 +7728,7 @@
 "Progress sliders" = "Penggeser progres"
 "Volume sliders" = "Penggeser volume"
 "Sliders as visualizers" = "Penggeser sebagai visualizer"
-"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer" = "Penggeser itu sendiri bergerak mengikuti musik: posisi lagu, volume, atau keduanya. Panel yang menampilkannya tidak memakai visualizer sendiri"
+"The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain" = "Penggeser itu sendiri bergerak mengikuti musik: posisi lagu, volume, atau keduanya. Panel yang menampilkannya tidak memakai visualizer sendiri. Penggeser mikrofon, kecerahan, dan aplikasi tetap biasa"
 "Slider visualizer style" = "Gaya visualizer penggeser"
 "Separate bars, or one smooth wave" = "Batang terpisah, atau satu gelombang halus"
 "Turn on Sliders as visualizers first" = "Aktifkan “Penggeser sebagai visualizer” terlebih dahulu"
