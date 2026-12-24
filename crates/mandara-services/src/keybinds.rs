@@ -192,11 +192,46 @@ impl Group {
 /// What a bind does, read from its config text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BindText {
-    /// The action as written, tidied (`spawn ghostty`, `focus-column-left`).
-    pub action: String,
+    /// The actions as written, tidied (`spawn ghostty`, `focus-column-left`),
+    /// one after the other: a `;` in one is its own.
+    pub actions: Vec<String>,
     /// The bind's own description (Hyprland `bindd`, Niri
     /// `hotkey-overlay-title`), when it has one.
     pub description: Option<String>,
+}
+
+impl BindText {
+    fn one(action: String, description: Option<String>) -> Self {
+        Self { actions: Some(action).filter(|action| !action.is_empty()).into_iter().collect(), description }
+    }
+
+    /// Everything the bind does, on one line.
+    pub fn action(&self) -> String {
+        self.actions.join("; ")
+    }
+}
+
+/// The parts of `text` between the characters `ends` names, quoted ones
+/// aside. `ends` also gets the part so far.
+fn split_unquoted(text: &str, ends: impl Fn(&str, char) -> bool) -> Vec<&str> {
+    let (mut parts, mut from) = (Vec::new(), 0);
+    let (mut quote, mut escaped) = (None::<char>, false);
+    for (at, c) in text.char_indices() {
+        if std::mem::take(&mut escaped) {
+            continue;
+        }
+        match quote {
+            _ if c == '\\' => escaped = true,
+            Some(open) => quote = (c != open).then_some(open),
+            None if ends(&text[from..at], c) => {
+                parts.push(&text[from..at]);
+                from = at + c.len_utf8();
+            }
+            None => quote = matches!(c, '"' | '\'').then_some(c),
+        }
+    }
+    parts.push(&text[from..]);
+    parts
 }
 
 /// Collapses whitespace runs to single spaces.
@@ -215,24 +250,18 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
         | Target::Cosmic
         | Target::Drift
         | Target::Pinnacle => {
-            BindText {
-                action: squash(body),
-                description: None,
-            }
+            BindText::one(squash(body), None)
         }
         Target::Niri => niri_text(body),
         // `alt-q = "quit"`, `alt-F1 = { type = "show-workspace", name = "1" }`.
         Target::Jay => BindText {
-            action: mandara_config::jay::bound_action(body).unwrap_or_else(|| squash(body)),
+            actions: mandara_config::jay::bound_actions(body).unwrap_or_else(|| vec![squash(body)]),
             description: None,
         },
         // `"mod+q" = "close"`.
         Target::Umbriel => {
             let value = body.split_once('=').map(|(_, v)| v.trim()).unwrap_or(body);
-            BindText {
-                action: squash(value.trim_matches(|c| c == '"' || c == '\'')),
-                description: None,
-            }
+            BindText::one(squash(value.trim_matches(|c| c == '"' || c == '\'')), None)
         }
         // `bindsym [--flags] Mod4+q kill`, or `Mod4+q kill` inside a
         // `bindsym { … }` block.
@@ -243,8 +272,12 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
                 .split_whitespace()
                 .skip_while(|w| w.starts_with("--"))
                 .skip(1);
+            let commands = words.collect::<Vec<_>>().join(" ");
+            // Sway takes several, after a `;` or `,`. A program's own comma
+            // stays with it.
+            let parts = split_unquoted(&commands, |so_far, c| c == ';' || (c == ',' && !is_spawn(&verb(so_far).0)));
             BindText {
-                action: words.collect::<Vec<_>>().join(" "),
+                actions: parts.into_iter().map(str::trim).filter(|part| !part.is_empty()).map(str::to_string).collect(),
                 description: None,
             }
         }
@@ -264,18 +297,12 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
                     rest.next();
                 }
             }
-            BindText {
-                action: rest.skip(3).collect::<Vec<_>>().join(" "),
-                description: None,
-            }
+            BindText::one(rest.skip(3).collect::<Vec<_>>().join(" "), None)
         }
         Target::Hyprland if body.contains("hl.bind(") => lua_text(body),
         Target::Hyprland | Target::Mango => {
             let Some((keyword, value)) = body.split_once('=') else {
-                return BindText {
-                    action: squash(body),
-                    description: None,
-                };
+                return BindText::one(squash(body), None);
             };
             let keyword = keyword.trim();
             // Hyprland `bindd` / `binded` …: a description after the key.
@@ -295,8 +322,8 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
             } else {
                 (None, fields.get(2..).unwrap_or_default())
             };
-            BindText {
-                action: squash(
+            BindText::one(
+                squash(
                     &rest
                         .iter()
                         .filter(|s| !s.is_empty())
@@ -304,33 +331,30 @@ pub fn bind_text(target: Target, body: &str) -> BindText {
                         .collect::<Vec<_>>()
                         .join(" "),
                 ),
-                description: description.filter(|d| !d.is_empty()),
-            }
+                description.filter(|d| !d.is_empty()),
+            )
         }
     }
 }
 
 /// `Mod+T hotkey-overlay-title="Open a terminal" { spawn "alacritty"; }`.
 fn niri_text(body: &str) -> BindText {
-    let head = body.split('{').next().unwrap_or_default();
+    let head = split_unquoted(body, |_, c| c == '{')[0];
     let description = head.find("hotkey-overlay-title=").and_then(|at| {
         let rest = head[at + "hotkey-overlay-title=".len()..]
             .trim_start()
             .strip_prefix('"')?;
         rest.find('"').map(|end| rest[..end].to_string())
     });
-    let inner = match (body.find('{'), body.rfind('}')) {
-        (Some(open), Some(close)) if close > open => &body[open + 1..close],
-        _ => "",
-    };
-    let action = inner
-        .split(';')
-        .map(|s| squash(s.trim()))
+    let inner = body.get(head.len() + 1..).unwrap_or_default();
+    let inner = split_unquoted(inner, |_, c| c == '}')[0];
+    let actions = split_unquoted(inner, |_, c| matches!(c, ';' | '\n'))
+        .into_iter()
+        .map(squash)
         .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("; ");
+        .collect();
     BindText {
-        action,
+        actions,
         description,
     }
 }
@@ -362,10 +386,7 @@ fn lua_text(body: &str) -> BindText {
     let action = start
         .map(|s| squash(args[s..end.max(s)].trim().trim_start_matches("hl.")))
         .unwrap_or_default();
-    BindText {
-        action,
-        description: None,
-    }
+    BindText::one(action, None)
 }
 
 /// The first word of an action, lowercased with `-` / `.` read as `_`,
@@ -415,6 +436,48 @@ const SYSTEM_PROGRAMS: &[&str] = &[
     "dunstctl",
     "swaync_client",
 ];
+
+/// What a spawn / exec action runs, as it was written: only the quotes
+/// around the whole of it, those of Niri's list of words and a `sh -c` go.
+fn command_line(action: &str) -> String {
+    let action = action.trim().trim_start_matches("hl.");
+    let rest = action.find(|c: char| c.is_whitespace() || c == '(').map_or("", |at| &action[at..]);
+    // `exec("kitty")`, but not the brackets of a shell's own.
+    let rest = match rest.strip_prefix('(') {
+        Some(call) => call.strip_suffix(')').unwrap_or(call),
+        None => rest,
+    }
+    .trim();
+    let listed = split_unquoted(rest, |_, c| c == ' ');
+    let line = if listed.len() > 1 && listed.iter().all(|word| unquoted(word).is_some()) {
+        listed.iter().filter_map(|word| unquoted(word)).collect::<Vec<_>>().join(" ")
+    } else {
+        unquoted(rest).unwrap_or(rest).to_string()
+    };
+    if !matches!(program(&line).as_str(), "sh" | "bash") {
+        return line;
+    }
+    let mut words = line.splitn(3, ' ').skip(1);
+    match (words.next(), words.next()) {
+        (Some(flag), Some(script)) if flag.starts_with('-') && !flag.starts_with("--") && flag.ends_with('c') => {
+            unquoted(script).unwrap_or(script).trim().to_string()
+        }
+        _ => line,
+    }
+}
+
+/// What is inside `text` when one pair of quotes holds all of it.
+fn unquoted(text: &str) -> Option<&str> {
+    let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let inside = text[1..].strip_suffix(quote)?;
+    let mut escaped = false;
+    let closed_before = inside.chars().any(|c| {
+        let ends = c == quote && !escaped;
+        escaped = c == '\\' && !escaped;
+        ends
+    });
+    (!closed_before && !escaped).then_some(inside)
+}
 
 /// The program a spawn / exec action runs (`spawn "sh" "-c" "…"` keeps `sh`).
 fn program(rest: &str) -> String {
@@ -625,15 +688,7 @@ pub fn describe(action: &str) -> Option<String> {
     };
     Some(match v.as_str() {
         _ if is_spawn(&v) => {
-            let name = rest.trim().trim_matches(|c| c == '"' || c == '\'');
-            let name = if program(name) == "sh" || program(name) == "bash" {
-                name.rsplit(['"', '\''])
-                    .find(|s| !s.trim().is_empty() && !s.contains("-c"))
-                    .unwrap_or(name)
-                    .trim()
-            } else {
-                name
-            };
+            let name = command_line(action);
             if name.is_empty() {
                 return None;
             }
@@ -650,6 +705,9 @@ pub fn describe(action: &str) -> Option<String> {
             t("Toggle floating").to_string()
         }
         "floating" if arg == "toggle" => t("Toggle floating").to_string(),
+        // Sway: `fullscreen disable`; Hyprland: 1 keeps the bar and gaps.
+        "fullscreen" if !matches!(rest.as_str(), "" | "toggle" | "0" | "1") => return None,
+        "fullscreen" if rest == "1" => t("Maximize").to_string(),
         "togglefullscreen"
         | "fullscreen"
         | "fullscreen_window"
@@ -688,7 +746,12 @@ pub fn describe(action: &str) -> Option<String> {
             "Move window to {place} {n}",
             &[("place", &t("workspace")), ("n", &ws_name)],
         ),
-        "focusstack" | "cyclenext" | "focus_next" => t("Focus next window").to_string(),
+        "focusstack" | "cyclenext" => match rest.as_str() {
+            "" | "next" => t("Focus next window").to_string(),
+            "prev" => t("Focus previous window").to_string(),
+            _ => return None,
+        },
+        "focus_next" => t("Focus next window").to_string(),
         "focus_prev" => t("Focus previous window").to_string(),
         "focus_parent" => t("Focus the parent container").to_string(),
         "split_horizontal" => t("Split side by side").to_string(),
@@ -732,8 +795,11 @@ pub fn describe(action: &str) -> Option<String> {
         }
         "toggleview" if !arg.is_empty() => tf("Also show tag {n}", &[("n", &arg)]),
         "toggletag" if !arg.is_empty() => tf("Also put the window on tag {n}", &[("n", &arg)]),
-        "setlayout" | "switch_layout" | "layout" => t("Switch layout").to_string(),
-        "power_off_monitors" | "dpms" => t("Turn the screens off").to_string(),
+        // One layout by name (`layout tabbed`) is shown as written.
+        "layout" if arg == "toggle" => t("Switch layout").to_string(),
+        "switch_layout" if matches!(arg.as_str(), "" | "next") => t("Switch layout").to_string(),
+        "power_off_monitors" => t("Turn the screens off").to_string(),
+        "dpms" if rest == "off" => t("Turn the screens off").to_string(),
         "screenshot" | "screenshot_screen" | "screenshot_window" => {
             t("Take a screenshot").to_string()
         }
@@ -749,6 +815,13 @@ pub fn describe(action: &str) -> Option<String> {
         }
         _ => return None,
     })
+}
+
+/// What a shortcut does in words: each of its actions described on its own,
+/// as written when there are no words for it.
+pub fn in_words<A: AsRef<str>>(actions: &[A]) -> String {
+    let each = actions.iter().map(AsRef::as_ref);
+    each.map(|action| describe(action).unwrap_or_else(|| action.to_owned())).collect::<Vec<_>>().join("; ")
 }
 
 /// A short name for a Mandara command a key runs (`panel toggle clipboard`
@@ -859,15 +932,12 @@ impl Entry {
 /// An entry for a user's bind (`body` from the config file).
 pub fn user_entry(target: Target, chord: &str, body: &str, source: String, line: usize) -> Entry {
     let text = bind_text(target, body);
-    let description = text
-        .description
-        .clone()
-        .or_else(|| describe(&text.action))
-        .unwrap_or_else(|| text.action.clone());
-    let group = group_of(&text.action, chord);
+    let action = text.action();
+    let description = text.description.unwrap_or_else(|| in_words(&text.actions));
+    let group = group_of(&action, chord);
     Entry::new(
         chord.to_string(),
-        text.action,
+        action,
         description,
         group,
         source,
@@ -1051,15 +1121,15 @@ mod tests {
     #[test]
     fn bind_text_reads_each_compositor() {
         assert_eq!(
-            bind_text(Target::Mango, "bind=SUPER,Return,spawn,ghostty").action,
+            bind_text(Target::Mango, "bind=SUPER,Return,spawn,ghostty").action(),
             "spawn ghostty"
         );
         assert_eq!(
-            bind_text(Target::Mango, "bind=SUPER,q,killclient,").action,
+            bind_text(Target::Mango, "bind=SUPER,q,killclient,").action(),
             "killclient"
         );
         assert_eq!(
-            bind_text(Target::Mango, "bind=SUPER,1,view,1").action,
+            bind_text(Target::Mango, "bind=SUPER,1,view,1").action(),
             "view 1"
         );
         let d = bind_text(
@@ -1067,7 +1137,7 @@ mod tests {
             "bindd = SUPER, Q, Open a terminal, exec, kitty --single",
         );
         assert_eq!(
-            (d.action.as_str(), d.description.as_deref()),
+            (d.action().as_str(), d.description.as_deref()),
             ("exec kitty --single", Some("Open a terminal"))
         );
         assert_eq!(
@@ -1075,7 +1145,7 @@ mod tests {
                 Target::Hyprland,
                 "bind = SUPER SHIFT, 2, movetoworkspace, 2"
             )
-            .action,
+            .action(),
             "movetoworkspace 2"
         );
         let n = bind_text(
@@ -1083,11 +1153,11 @@ mod tests {
             "Mod+T hotkey-overlay-title=\"Open a Terminal\" { spawn \"alacritty\"; }",
         );
         assert_eq!(
-            (n.action.as_str(), n.description.as_deref()),
+            (n.action().as_str(), n.description.as_deref()),
             ("spawn \"alacritty\"", Some("Open a Terminal"))
         );
         assert_eq!(
-            bind_text(Target::Niri, "    Mod+Shift+E {\n        quit;\n    }").action,
+            bind_text(Target::Niri, "    Mod+Shift+E {\n        quit;\n    }").action(),
             "quit"
         );
         assert_eq!(
@@ -1095,11 +1165,11 @@ mod tests {
                 Target::Hyprland,
                 "hl.bind(mod .. \" + Return\", hl.exec(\"kitty\"))"
             )
-            .action,
+            .action(),
             "exec(\"kitty\")"
         );
         assert_eq!(
-            bind_text(Target::Umbriel, "\"Mod+T\" = \"spawn foot\"").action,
+            bind_text(Target::Umbriel, "\"Mod+T\" = \"spawn foot\"").action(),
             "spawn foot"
         );
         assert_eq!(
@@ -1107,11 +1177,11 @@ mod tests {
                 Target::Sway,
                 "bindsym --locked --no-warn $mod+Return exec foot -e btop"
             )
-            .action,
+            .action(),
             "exec foot -e btop"
         );
         assert_eq!(
-            bind_text(Target::Sway, "Mod4+Shift+q kill").action,
+            bind_text(Target::Sway, "Mod4+Shift+q kill").action(),
             "kill",
             "a line of a `bindsym {{ … }}` block"
         );
@@ -1120,15 +1190,15 @@ mod tests {
                 Target::River,
                 "riverctl map -repeat normal Super+Shift Return spawn 'foot -e btop'"
             )
-            .action,
+            .action(),
             "spawn foot -e btop"
         );
         // `-layout` takes a value: both go, the action stays whole.
         assert_eq!(
-            bind_text(Target::River, "riverctl map -layout 1 normal Super Q close").action,
+            bind_text(Target::River, "riverctl map -layout 1 normal Super Q close").action(),
             "close"
         );
-        assert_eq!(bind_text(Target::River, "riverctl map -release -layout 0 normal Super H send-layout-cmd rivertile main-ratio -0.05").action, "send-layout-cmd rivertile main-ratio -0.05");
+        assert_eq!(bind_text(Target::River, "riverctl map -release -layout 0 normal Super H send-layout-cmd rivertile main-ratio -0.05").action(), "send-layout-cmd rivertile main-ratio -0.05");
         for (action, want) in [
             ("close", "Close window"),
             ("toggle-float", "Toggle floating"),
@@ -1164,6 +1234,64 @@ mod tests {
             ("reload", "Reload the config"),
         ] {
             assert_eq!(describe(action).as_deref(), Some(want), "sway `{action}`");
+        }
+    }
+
+    #[test]
+    fn an_argument_that_changes_the_meaning_is_never_dropped() {
+        for (action, want) in [
+            ("dpms off", Some("Turn the screens off")),
+            ("dpms on", None),
+            ("dpms toggle", None),
+            ("dpms", None),
+            ("dpms off eDP-1", None),
+            ("power-off-monitors", Some("Turn the screens off")),
+            ("power-on-monitors", None),
+            ("layout tabbed", None),
+            ("layout stacking", None),
+            ("layout splith", None),
+            ("layout toggle all", Some("Switch layout")),
+            ("setlayout tile", None),
+            ("switch_layout", Some("Switch layout")),
+            ("switch-layout \"next\"", Some("Switch layout")),
+            ("switch-layout \"prev\"", None),
+            ("fullscreen", Some("Toggle fullscreen")),
+            ("fullscreen toggle", Some("Toggle fullscreen")),
+            ("fullscreen 0", Some("Toggle fullscreen")),
+            ("fullscreen 1", Some("Maximize")),
+            ("fullscreen disable", None),
+            ("focusstack next", Some("Focus next window")),
+            ("focusstack prev", Some("Focus previous window")),
+            ("cyclenext", Some("Focus next window")),
+            ("cyclenext prev", Some("Focus previous window")),
+            ("cyclenext floating", None),
+        ] {
+            assert_eq!(describe(action).as_deref(), want, "`{action}`");
+        }
+    }
+
+    /// A command is a person's own text: its `;`, quotes and words stay.
+    #[test]
+    fn shell_commands_are_shown_as_written() {
+        for (target, body, want) in [
+            (Target::Sway, "bindsym Mod4+x exec 'grim; kill'", "Run grim; kill"),
+            (Target::Sway, "bindsym Mod4+x exec foot -T \"a; close\"", "Run foot -T \"a; close\""),
+            (Target::Sway, "bindsym Mod4+x exec sh -c 'notify-send \"hi\"; kill'", "Run notify-send \"hi\"; kill"),
+            (Target::Sway, "bindsym Mod4+x exec grim -g 1,2", "Run grim -g 1,2"),
+            (Target::Sway, "bindsym Mod4+x layout tabbed; dpms on, kill; exec foot", "layout tabbed; dpms on; Close window; Run foot"),
+            (Target::Sway, "bindsym Mod4+x workspace 3; focus left", "Go to workspace 3; Focus left"),
+            (Target::Niri, "Mod+X { spawn \"sh\" \"-c\" \"grim; quit\"; }", "Run grim; quit"),
+            (Target::Niri, "Mod+X { spawn \"foot\" \"-e\" \"vi\"; }", "Run foot -e vi"),
+            (Target::Niri, "Mod+X { spawn-sh \"echo {a}; quit\"; }", "Run echo {a}; quit"),
+            (Target::Niri, "Mod+X {\n    close-window\n    quit\n}", "Close window; Quit the compositor"),
+            (Target::Mango, "bind=SUPER,x,spawn_shell,(sleep 1; quit)", "Run (sleep 1; quit)"),
+            (Target::Hyprland, "bind = SUPER, X, exec, grim; close", "Run grim; close"),
+            (Target::River, "riverctl map normal Super X spawn 'grim; close'", "Run grim; close"),
+            (Target::Umbriel, "\"mod+x\" = \"spawn grim; close\"", "Run grim; close"),
+            (Target::Jay, "logo-x = { type = \"exec\", exec = { shell = \"grim; close\" } }", "Run grim; close"),
+            (Target::Jay, "logo-x = [\"close\", { type = \"exec\", exec = { shell = \"grim; close\" } }, \"focus-left\"]", "Close window; Run grim; close; Focus left"),
+        ] {
+            assert_eq!(user_entry(target, "super+x", body, String::new(), 1).description, want, "{body}");
         }
     }
 

@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result};
+use anyhow::Result;
 use mandara_config::compositor::{Emitted, Target, install_include, user_autostarts};
 use mandara_config::conflicts;
 use mandara_config::doctor::{self, CheckEnv, CheckerStatus, Report, fix as dfix, state};
@@ -201,7 +201,7 @@ pub fn setup(o: Options) -> Result<()> {
             // Studio and the docs send people here for these lines, so they
             // show whether or not autostart is on.
             if target == Target::Jay && !o.check {
-                print!("{}", jay_hint(&target.user_config())?);
+                print!("{}", jay_hint(&target.user_config()));
             } else if target == Target::Pinnacle && !o.check {
                 print!("{}", pinnacle_hint());
             } else if cfg.compositor.autostart && !o.check {
@@ -580,6 +580,18 @@ fn is_note(d: &doctor::Diagnostic) -> bool {
 /// The Config doctor's findings for a terminal: grouped by file, each with
 /// its line, explanation and the commands that fix it.
 fn print_report(report: &Report) {
+    print!("{}", report_text(report));
+}
+
+fn report_text(report: &Report) -> String {
+    let mut out = String::new();
+    // Writing to a string never fails.
+    let _ = write_report(&mut out, report);
+    out
+}
+
+fn write_report(out: &mut String, report: &Report) -> std::fmt::Result {
+    use std::fmt::Write as _;
     let name = report.target.name();
     let version = report
         .version
@@ -588,56 +600,60 @@ fn print_report(report: &Report) {
         .unwrap_or_default();
     match &report.status {
         CheckerStatus::NoConfig => {
-            println!(
+            writeln!(
+                out,
                 "{}",
                 mandara_i18n::tf(
                     "No compositor configuration was found at {path}.",
                     &[("path", &report.root.display())]
                 )
-            );
-            return;
+            )?;
+            return Ok(());
         }
         CheckerStatus::NotInstalled => {
-            println!(
+            writeln!(
+                out,
                 "  config doctor: {name}'s checker isn't installed here, so the config wasn't checked"
-            );
-            return;
+            )?;
+            return Ok(());
         }
         CheckerStatus::TimedOut => {
-            println!(
+            writeln!(
+                out,
                 "  config doctor: `{}` didn't finish in time; the config wasn't checked",
                 report.checker
-            );
-            return;
+            )?;
+            return Ok(());
         }
         CheckerStatus::Failed(e) => {
-            println!("  config doctor: `{}` couldn't run: {e}", report.checker);
-            return;
+            writeln!(out, "  config doctor: `{}` couldn't run: {e}", report.checker)?;
+            return Ok(());
         }
         CheckerStatus::Ran => {}
     }
     if report.diagnostics.is_empty() {
-        println!("  config doctor: all good — {name}{version} accepts the config");
-        return;
+        writeln!(out, "  config doctor: all good — {name}{version} accepts the config")?;
+        return Ok(());
     }
     // A compositor without a checker of its own only explains itself: a
     // sentence, not a problem with a file.
     for note in report.diagnostics.iter().filter(|d| is_note(d)) {
-        println!("  config doctor: {}", note.message);
+        writeln!(out, "  config doctor: {}", note.message)?;
     }
     if report.diagnostics.iter().all(is_note) {
-        return;
+        return Ok(());
     }
     let unverified = if report.verified_parser {
         ""
     } else {
         " (reading of its output not verified against a real binary)"
     };
-    println!(
+    writeln!(
+        out,
         "  config doctor: {name}{version} reports {} error(s), {} warning(s){unverified}",
         report.errors(),
         report.warnings()
-    );
+    )?;
     for (file, list) in report.by_file() {
         let list: Vec<_> = list.into_iter().filter(|d| !is_note(d)).collect();
         if list.is_empty() {
@@ -645,49 +661,39 @@ fn print_report(report: &Report) {
         }
         match &file {
             Some(f) if mandara_config::compositor::is_generated(f) => {
-                println!("    {} (Mandara's drop-in)", f.display())
+                writeln!(out, "    {} (Mandara's drop-in)", f.display())?
             }
-            Some(f) => println!("    {}", f.display()),
-            None => println!("    (no file named)"),
+            Some(f) => writeln!(out, "    {}", f.display())?,
+            None => writeln!(out, "    (no file named)")?,
         }
         for d in list {
             let line = d.line.map(|l| format!("line {l}")).unwrap_or_default();
-            println!("      [{}] {} {line} — {}", d.id, d.kind.label(), d.message);
+            writeln!(out, "      [{}] {} {line} — {}", d.id, d.kind.label(), d.message)?;
             if let Some(text) = &d.text {
-                println!("          {text}");
+                writeln!(out, "          {text}")?;
             }
-            let explained = doctor::explain(d, report.target, report.version.as_deref());
-            if explained != d.message {
-                println!("          {explained}");
+            if doctor::own_words(d, report.target).is_some() {
+                writeln!(out, "          {}", doctor::explain(d, report.target, report.version.as_deref()))?;
             }
             let fixes: Vec<String> = doctor::fixes_for(report.target, d)
                 .iter()
                 .map(|f| format!("mandara setup --fix {}={}", d.id, f.id()))
                 .collect();
             if !fixes.is_empty() {
-                println!("          fix: {}", fixes.join("  or  "));
+                writeln!(out, "          fix: {}", fixes.join("  or  "))?;
             }
         }
     }
+    Ok(())
 }
 
 /// What a person changes in Jay's config: the entry that starts Mandara,
 /// Jay's own bar, notifications and tray, and the rule
-/// that lets Mandara see workspaces and windows. Each only while it applies.
-fn jay_hint(config: &Path) -> Result<String> {
-    use mandara_config::jay;
-    let text = match std::fs::read_to_string(config) {
-        Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(format!(
-                "{}\n",
-                mandara_i18n::t(
-                    "You have no Jay config yet, and a new one replaces all of Jay's defaults. Run “jay config init” first, then this command again."
-                )
-            ));
-        }
-        Err(err) => return Err(err).with_context(|| config.display().to_string()),
-    };
+/// that lets Mandara see workspaces and windows. Each only while it applies,
+/// and in the notation the config already uses. A config that can't be read
+/// says why, and setup goes on with the next compositor.
+fn jay_hint(config: &Path) -> String {
+    use mandara_config::jay::{self, Lines};
     let mut hint = String::new();
     let mut add = |note: &str, lines: &str| {
         hint += note;
@@ -697,30 +703,70 @@ fn jay_hint(config: &Path) -> Result<String> {
         }
         hint += "\n";
     };
-    if !jay::starts_mandara(&text) {
-        let program = mandara_config::paths::self_exe().display().to_string();
-        match jay::start_list(&text, &program) {
-            Some(list) => add(
+    let unreadable = mandara_i18n::t(
+        "Mandara can't read ~/.config/jay/config.toml, so it can't say which lines are missing. Fix this first, then run this command again:",
+    );
+    let text = match std::fs::read_to_string(config) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return format!(
+                "{}\n",
                 mandara_i18n::t(
-                    "To start Mandara with Jay, set this near the top of ~/.config/jay/config.toml, before the first [section]:",
-                ),
-                &list,
-            ),
-            None => add(
-                mandara_i18n::t(
-                    "To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.config/jay/config.toml:",
-                ),
-                &format!("{},", jay::start_entry(&program)),
-            ),
+                    "You have no Jay config yet, and a new one replaces all of Jay's defaults. Run “jay config init” first, then this command again."
+                )
+            );
         }
+        Err(err) => {
+            add(unreadable, &err.to_string());
+            return hint;
+        }
+    };
+    if let Some(reason) = jay::unreadable(&text) {
+        add(unreadable, &reason);
+        return hint;
     }
-    if jay::shows_bar(&text) {
-        add(
+    let program = mandara_config::paths::self_exe().display().to_string();
+    match jay::start(&text, &program) {
+        Some(Lines::New(lines)) => add(
+            mandara_i18n::t(
+                "To start Mandara with Jay, set this near the top of ~/.config/jay/config.toml, before the first [section]:",
+            ),
+            &lines,
+        ),
+        Some(Lines::Entry(lines)) => add(
+            mandara_i18n::t(
+                "To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.config/jay/config.toml:",
+            ),
+            &lines,
+        ),
+        Some(Lines::Instead(lines)) => add(
+            mandara_i18n::t(
+                "To start Mandara with Jay, remove your on-graphics-initialized setting from ~/.config/jay/config.toml and put this near the top instead, before the first [section]. It keeps what you start now:",
+            ),
+            &lines,
+        ),
+        Some(Lines::End(lines)) => add(
+            mandara_i18n::t(
+                "To start Mandara with Jay, add this at the end of ~/.config/jay/config.toml:",
+            ),
+            &lines,
+        ),
+        None => {}
+    }
+    match jay::hide_bar(&text) {
+        Some(Lines::Instead(line)) => add(
+            mandara_i18n::t(
+                "Jay shows a bar of its own. To see only Mandara's, replace your show-bar line in ~/.config/jay/config.toml with this:",
+            ),
+            &line,
+        ),
+        Some(Lines::New(line) | Lines::Entry(line) | Lines::End(line)) => add(
             mandara_i18n::t(
                 "Jay shows a bar of its own. To see only Mandara's, set this near the top of ~/.config/jay/config.toml, before the first [section]:",
             ),
-            jay::HIDE_BAR,
-        );
+            &line,
+        ),
+        None => {}
     }
     let twice = jay::started_twice(&text);
     if !twice.is_empty() {
@@ -731,15 +777,28 @@ fn jay_hint(config: &Path) -> Result<String> {
             &twice.join("\n"),
         );
     }
-    if jay::access(&text) != jay::Access::Full {
-        add(
+    match jay::grant(&text) {
+        Some(Lines::Entry(rule)) => add(
+            mandara_i18n::t(
+                "Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara to the clients list in ~/.config/jay/config.toml:",
+            ),
+            &rule,
+        ),
+        Some(Lines::Instead(rules)) => add(
+            mandara_i18n::t(
+                "Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Remove your clients setting from ~/.config/jay/config.toml and put this near the top instead, before the first [section]:",
+            ),
+            &rules,
+        ),
+        Some(Lines::End(rule) | Lines::New(rule)) => add(
             mandara_i18n::t(
                 "Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara at the end of the file:",
             ),
-            &jay::client_rule(),
-        );
+            &rule,
+        ),
+        None => {}
     }
-    Ok(hint)
+    hint
 }
 
 /// The line that starts Mandara from a Pinnacle config, in either language.
@@ -767,21 +826,102 @@ mod tests {
         assert!(!is_note(&Diagnostic::new(Severity::Info, "both use this chord").at(Path::new("/config.toml"), 3, None)));
     }
 
+    fn report(target: Target, status: CheckerStatus, diagnostics: Vec<doctor::Diagnostic>) -> Report {
+        Report {
+            target,
+            checker: "jay".into(),
+            version: Some("1.15.1".into()),
+            status,
+            verified_parser: true,
+            diagnostics,
+            root: "/home/me/config.toml".into(),
+            files: Vec::new(),
+            checked_at: 0,
+            duration_ms: 0,
+            raw: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_report_says_each_thing_once() {
+        use doctor::{DiagKind, Diagnostic, Severity};
+        let file = Path::new("/home/me/config.toml");
+        let own = Diagnostic::new(Severity::Warning, "Could not parse a color").at(file, 3, None);
+        let mut unknown = Diagnostic::new(Severity::Warning, "Ignoring unknown key border-widht").at(file, 4, None);
+        (unknown.kind, unknown.key) = (DiagKind::UnknownOption, Some("border-widht".into()));
+        let note = Diagnostic::new(Severity::Info, "Jay settings stay in your file.");
+        let text = report_text(&report(Target::Jay, CheckerStatus::Ran, vec![own, unknown, note]));
+        for once in [
+            "config doctor: Jay settings stay in your file.",
+            "Jay 1.15.1 reports 0 error(s), 2 warning(s)\n",
+            "    /home/me/config.toml\n",
+            "line 3 — Could not parse a color\n",
+            "line 4 — Ignoring unknown key border-widht\n",
+            "          Jay doesn't know “border-widht”.",
+        ] {
+            assert_eq!(text.matches(once).count(), 1, "{once}\n{text}");
+        }
+        assert_eq!(text.matches("Could not parse a color").count(), 1, "{text}");
+        assert!(!text.contains("not verified") && !text.contains("fix:"), "{text}");
+    }
+
+    #[test]
+    fn the_report_says_what_became_of_the_check() {
+        use doctor::{Diagnostic, Severity};
+        let of = |status, notes| report_text(&report(Target::Jay, status, notes));
+        assert_eq!(of(CheckerStatus::Ran, Vec::new()), "  config doctor: all good — Jay 1.15.1 accepts the config\n");
+        assert_eq!(of(CheckerStatus::Ran, vec![Diagnostic::new(Severity::Info, "A note.")]), "  config doctor: A note.\n");
+        assert!(of(CheckerStatus::NoConfig, Vec::new()).contains("/home/me/config.toml"));
+        assert!(of(CheckerStatus::NotInstalled, Vec::new()).contains("isn't installed"));
+        assert!(of(CheckerStatus::TimedOut, Vec::new()).contains("`jay` didn't finish in time"));
+        assert!(of(CheckerStatus::Failed("no display".into()), Vec::new()).contains("`jay` couldn't run: no display"));
+    }
+
     #[test]
     fn jay_setup_shows_only_the_lines_that_are_missing() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("config.toml");
-        assert!(jay_hint(&config).unwrap().contains("jay config init"), "a new file would drop Jay's defaults");
+        assert!(jay_hint(&config).contains("jay config init"), "a new file would drop Jay's defaults");
         std::fs::write(&config, "[shortcuts]\nalt-q = \"quit\"\n").unwrap();
-        let both = jay_hint(&config).unwrap();
+        let both = jay_hint(&config);
         assert!(both.contains("type = \"exec\"") && both.contains("match.comm = \"mandara\""), "{both}");
         assert!(both.contains("on-graphics-initialized = [ {") && both.contains("show-bar = false"), "{both}");
         std::fs::write(&config, "on-graphics-initialized = [ { type = \"exec\", exec = \"mako\" } ]\n").unwrap();
-        let stock = jay_hint(&config).unwrap();
+        let stock = jay_hint(&config);
         assert!(stock.contains("    { type = \"exec\"") && stock.contains("    mako\n"), "{stock}");
         let done = format!("show-bar = false\non-graphics-initialized = [{}]\n{}", mandara_config::jay::start_entry("mandara"), mandara_config::jay::client_rule());
         std::fs::write(&config, done).unwrap();
-        assert_eq!(jay_hint(&config).unwrap(), "");
+        assert_eq!(jay_hint(&config), "");
+    }
+
+    /// Setup goes on with the next compositor after these: each says what
+    /// is wrong instead of ending the command.
+    #[test]
+    fn a_jay_config_nobody_can_read_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, b"show-bar = \"\xff\"\n").unwrap();
+        let hint = jay_hint(&config);
+        assert!(hint.contains("can't read") && hint.contains("UTF-8"), "{hint}");
+        assert!(jay_hint(dir.path()).contains("can't read"), "a folder in its place");
+        std::fs::write(&config, "show-bar = true\nshow-bar = false\n").unwrap();
+        let hint = jay_hint(&config);
+        assert!(hint.contains("can't read") && hint.contains("line 2"), "{hint}");
+        assert!(!hint.contains("[[clients]]"), "no lines for a file Jay turns down: {hint}");
+    }
+
+    #[test]
+    fn jay_setup_fits_the_way_the_config_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, "show-bar = true\nclients = []\n[on-graphics-initialized]\ntype = \"exec\"\nexec = \"foot\"\n").unwrap();
+        let hint = jay_hint(&config);
+        assert!(hint.contains("replace your show-bar line"), "{hint}");
+        assert!(hint.contains("remove your on-graphics-initialized setting") && hint.contains("exec = \"foot\""), "{hint}");
+        assert!(hint.contains("to the clients list") && !hint.contains("[[clients]]"), "{hint}");
+        std::fs::write(&config, "[[on-graphics-initialized]]\ntype = \"exec\"\nexec = \"foot\"\n").unwrap();
+        let hint = jay_hint(&config);
+        assert!(hint.contains("    [[on-graphics-initialized]]\n") && !hint.contains("on-graphics-initialized = ["), "{hint}");
     }
 
     #[test]

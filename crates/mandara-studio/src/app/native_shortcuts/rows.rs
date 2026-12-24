@@ -5,7 +5,7 @@ use mandara_config::{
     compositor::{self, Keybind, Target},
     keybinds::{self, Binding},
 };
-use mandara_services::{keybinds::describe, shortcuts::Session};
+use mandara_services::{keybinds::in_words, shortcuts::Session};
 
 pub(super) struct Row {
     pub source: usize,
@@ -17,14 +17,23 @@ pub(super) struct Row {
     search: String,
 }
 
-/// `focus-left; close` in the words the shortcuts sheet uses, each action
-/// it has no words for as written.
-fn in_words(actions: &str) -> String {
-    let each: Vec<String> = actions
-        .split("; ")
-        .map(|action| describe(action).unwrap_or_else(|| action.to_owned()))
-        .collect();
-    each.join("; ")
+/// What the shortcut does, action by action, each with its arguments.
+fn actions(row: &Binding) -> Vec<String> {
+    let mut actions: Vec<String> = Vec::new();
+    for field in &row.fields {
+        match field.label {
+            "Action" => actions.push(field.value.clone()),
+            "Argument" | "Arguments" if !field.value.is_empty() => match actions.last_mut() {
+                Some(action) => {
+                    action.push(' ');
+                    action.push_str(&field.value);
+                }
+                None => actions.push(field.value.clone()),
+            },
+            _ => {}
+        }
+    }
+    actions
 }
 
 fn clashes(
@@ -107,22 +116,6 @@ pub(super) fn build(session: &Session, bindings: &[Keybind]) -> Vec<Row> {
                         .or_else(|| row.chord.clone())
                         .unwrap_or_default()
                         .into();
-                    let mut action = String::new();
-                    for field in &row.fields {
-                        match field.label {
-                            "Action" => {
-                                if !action.is_empty() {
-                                    action.push_str("; ");
-                                }
-                                action.push_str(&field.value);
-                            }
-                            "Argument" | "Arguments" if !field.value.is_empty() => {
-                                action.push(' ');
-                                action.push_str(&field.value);
-                            }
-                            _ => {}
-                        }
-                    }
                     let location: SharedString = format!(
                         "{}:{} · {}",
                         source
@@ -140,7 +133,7 @@ pub(super) fn build(session: &Session, bindings: &[Keybind]) -> Vec<Row> {
                         search.push(' ');
                         search.push_str(&field.value.to_lowercase());
                     }
-                    let action = in_words(&action);
+                    let action = in_words(&actions(row));
                     search.push(' ');
                     search.push_str(&action.to_lowercase());
                     Row {
@@ -252,6 +245,32 @@ mod tests {
         assert_eq!(rows[1].action.as_ref(), "Close window; pop-mode");
         assert_eq!(filter(&rows, "focus-left"), [0]);
         assert_eq!(filter(&rows, "close window"), [1]);
+    }
+
+    #[test]
+    fn each_action_keeps_its_own_argument_and_a_command_its_semicolons() {
+        let directory = tempfile::tempdir().unwrap();
+        for (target, text, want) in [
+            (Target::Jay, "[shortcuts]\nalt-x = [\"close\", { type = \"exec\", exec = { shell = \"grim; close\" } }]\n", "Close window; Run grim; close"),
+            (Target::Niri, "binds {\n    Mod+X { spawn \"sh\" \"-c\" \"grim; quit\"; }\n}\n", "Run grim; quit"),
+            (Target::Mango, "bind=SUPER,x,spawn_shell,grim; close\n", "Run grim; close"),
+            (Target::Hyprland, "bind = SUPER, X, dpms, on\n", "dpms on"),
+            (Target::Hyprland, "bind = SUPER, X, dpms, off\n", "Turn the screens off"),
+            (Target::Sway, "bindsym Mod4+x layout tabbed\n", "layout tabbed"),
+        ] {
+            let file = directory.path().join("config");
+            std::fs::write(&file, text).unwrap();
+            let session = Session {
+                environment: Default::default(),
+                target,
+                root: file.clone(),
+                scan: keybinds::scan_from(target, &file),
+                primary_mod_is_alt: false,
+            };
+            let rows = build(&session, &[]);
+            assert_eq!(rows.len(), 1, "{:?}", session.scan);
+            assert_eq!(rows[0].action.as_ref(), want, "{text}");
+        }
     }
 
     #[test]

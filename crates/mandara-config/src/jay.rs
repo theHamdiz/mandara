@@ -5,10 +5,11 @@
 //! Jay gives an ordinary program only `zwlr_layer_shell_v1`. Workspaces,
 //! windows, the clipboard, the session lock, idle, screenshots, night light
 //! and displays each need a capability, granted by a `[[clients]]` rule in
-//! `~/.config/jay/config.toml`. Mandara never edits that file and never
-//! goes around the rule (Jay's second, privileged socket is only used when
-//! the person starts Mandara on it): `mandara setup` and Studio show the
-//! lines to add.
+//! `~/.config/jay/config.toml`. Only the opt-in Jay template under App
+//! themes writes to that file, and only its colours; Mandara never goes
+//! around the rule (Jay's second, privileged socket is only used when the
+//! person starts Mandara on it): `mandara setup` and Studio show the lines
+//! to add.
 
 use toml::Value;
 
@@ -48,14 +49,11 @@ pub enum Access {
 /// The `[[clients]]` rule that lets a program named `mandara`, and nothing
 /// started from it, use [`CAPABILITIES`].
 pub fn client_rule() -> String {
-    let mut rule = String::from("[[clients]]\nmatch.comm = \"mandara\"\ncapabilities = [\n");
-    for name in CAPABILITIES {
-        rule.push_str("    \"");
-        rule.push_str(name);
-        rule.push_str("\",\n");
-    }
-    rule.push_str("]\n");
-    rule
+    format!("[[{CLIENTS}]]\nmatch.comm = \"mandara\"\ncapabilities = [\n{}]\n", capability_lines())
+}
+
+fn capability_lines() -> String {
+    CAPABILITIES.map(|name| format!("    \"{name}\",\n")).concat()
 }
 
 /// The entry for `on-graphics-initialized` that starts Mandara.
@@ -70,22 +68,111 @@ pub fn start_entry(mandara: &str) -> String {
 pub const HIDE_BAR: &str = "show-bar = false";
 const START_LIST: &str = "on-graphics-initialized";
 
-/// Whether Jay shows its own bar next to Mandara's.
-pub fn shows_bar(text: &str) -> bool {
-    toml::from_str::<toml::Table>(text)
-        .is_ok_and(|config| config.get("show-bar").and_then(Value::as_bool) != Some(false))
+const BAR: &str = "show-bar";
+const CLIENTS: &str = "clients";
+
+/// Lines for a person's Jay config, and where they go. TOML takes a setting
+/// once and in one notation: a second one, or a `[[list]]` block next to an
+/// inline list, makes Jay turn the whole config down.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lines {
+    /// A setting the config doesn't have, above its first section.
+    New(String),
+    /// The whole setting, in place of the one that is there.
+    Instead(String),
+    /// The first entry of the inline list that is there.
+    Entry(String),
+    /// A block at the end of the file.
+    End(String),
 }
 
-/// The whole `on-graphics-initialized` setting with Mandara in it, for a
-/// config that has none, or one action there and no list. `None`: there is a
-/// list, and [`start_entry`] is all it needs.
-pub fn start_list(text: &str, mandara: &str) -> Option<String> {
+/// Why Jay can't read `text` at all, when it can't.
+pub fn unreadable(text: &str) -> Option<String> {
+    let err = toml_edit::Document::parse(text).err()?;
+    Some(err.to_string().trim_end().to_owned())
+}
+
+/// What hides Jay's own bar, shown next to Mandara's unless told otherwise.
+pub fn hide_bar(text: &str) -> Option<Lines> {
+    let config = toml::from_str::<toml::Table>(text).ok()?;
+    match config.get(BAR) {
+        None => Some(Lines::New(HIDE_BAR.into())),
+        Some(shown) if shown.as_bool() == Some(false) => None,
+        Some(_) => Some(Lines::Instead(HIDE_BAR.into())),
+    }
+}
+
+/// What starts Mandara (`mandara`: its program), when nothing does yet.
+pub fn start(text: &str, mandara: &str) -> Option<Lines> {
+    use toml_edit::Item;
     let config = toml_edit::Document::parse(text).ok()?;
+    if starts_mandara(text) {
+        return None;
+    }
     let entry = start_entry(mandara);
-    match config.get(START_LIST).and_then(toml_edit::Item::as_value) {
-        Some(value) if value.is_array() => None,
-        Some(value) => Some(format!("{START_LIST} = [ {}, {entry} ]", value.to_string().trim())),
-        None => Some(format!("{START_LIST} = [ {entry} ]")),
+    Some(match config.get(START_LIST) {
+        None | Some(Item::None) => Lines::New(format!("{START_LIST} = [ {entry} ]")),
+        Some(Item::Value(list)) if list.is_array() => Lines::Entry(format!("{entry},")),
+        Some(Item::ArrayOfTables(_)) => Lines::End(format!(
+            "[[{START_LIST}]]\ntype = \"exec\"\nexec = {}\n",
+            crate::compositor::toml_str(mandara)
+        )),
+        Some(one) => Lines::Instead(format!("{START_LIST} = [ {}, {entry} ]", inline(one)?)),
+    })
+}
+
+/// What lets Mandara see workspaces and windows, when the config doesn't.
+pub fn grant(text: &str) -> Option<Lines> {
+    use toml_edit::Item;
+    let config = toml_edit::Document::parse(text).ok()?;
+    if access(text) == Access::Full {
+        return None;
+    }
+    let entry = || format!("{{ match = {{ comm = \"mandara\" }}, capabilities = [\n{}] }}", capability_lines());
+    Some(match config.get(CLIENTS) {
+        None | Some(Item::None | Item::ArrayOfTables(_)) => Lines::End(client_rule()),
+        Some(Item::Value(list)) if list.is_array() => Lines::Entry(format!("{},", entry())),
+        // Jay ignores a rule outside a list: it gets the one it was meant to be.
+        Some(one) => match inline(one).filter(|_| one.is_table_like()) {
+            Some(rule) => Lines::Instead(format!("{CLIENTS} = [ {rule}, {} ]", entry())),
+            None => Lines::Instead(format!("{CLIENTS} = [ {} ]", entry())),
+        },
+    })
+}
+
+/// A setting's value on one line, in whatever notation it was written.
+fn inline(item: &toml_edit::Item) -> Option<String> {
+    let mut value = item.clone().into_value().ok()?;
+    plain(&mut value);
+    Some(value.to_string())
+}
+
+/// Drops the spaces and comments kept around a value and those in it.
+fn plain(value: &mut toml_edit::Value) {
+    use toml_edit::Value;
+    value.decor_mut().clear();
+    match value {
+        Value::Array(list) => {
+            list.set_trailing("");
+            for (index, value) in list.iter_mut().enumerate() {
+                plain(value);
+                if index > 0 {
+                    value.decor_mut().set_prefix(" ");
+                }
+            }
+        }
+        Value::InlineTable(table) => {
+            // Written again from its values: a table of dotted keys has no
+            // braces of its own.
+            let mut whole = toml_edit::InlineTable::new();
+            for (key, value) in table.iter() {
+                let mut value = value.clone();
+                plain(&mut value);
+                whole.insert(key, value);
+            }
+            *table = whole;
+        }
+        _ => {}
     }
 }
 
@@ -119,12 +206,12 @@ pub fn starts_mandara(text: &str) -> bool {
         .any(|action| execs(action).any(names_mandara))
 }
 
-/// What one `chord = action` entry of `[shortcuts]` does, as
-/// `show-workspace 3` or `spawn foot`.
-pub fn bound_action(entry: &str) -> Option<String> {
+/// What one `chord = action` entry of `[shortcuts]` does, one after the
+/// other, as `show-workspace 3` or `spawn foot`.
+pub fn bound_actions(entry: &str) -> Option<Vec<String>> {
     let entry = toml_edit::Document::parse(entry).ok()?;
     let (_, item) = entry.iter().next()?;
-    item.as_value().map(crate::keybinds::jay_action)
+    item.as_value().map(|value| crate::keybinds::jay_actions(value).into_iter().map(|(action, _)| action).collect())
 }
 
 /// What `text` grants Mandara: by the `[[clients]]` rules naming it, or by
@@ -202,7 +289,7 @@ fn program(exec: &Value) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -302,23 +389,123 @@ mod tests {
     #[test]
     fn what_jay_shows_and_starts_next_to_mandara_is_found() {
         let stock = "on-graphics-initialized = [\n    { type = \"exec\", exec = \"mako\" },\n    { type = \"exec\", exec = \"wl-tray-bridge\" },\n]\n";
-        assert!(shows_bar(stock));
+        assert_eq!(hide_bar(stock), Some(Lines::New(HIDE_BAR.into())));
         assert_eq!(started_twice(stock), ["mako", "wl-tray-bridge"]);
-        assert_eq!(start_list(stock, "mandara"), None, "it has a list");
         let done = format!("{HIDE_BAR}\non-graphics-initialized = [{}]\n", start_entry("mandara"));
-        assert!(!shows_bar(&done));
+        assert_eq!(hide_bar(&done), None);
         assert!(started_twice(&done).is_empty());
         let other = "on-startup = { type = \"exec\", exec = { shell = \"/usr/bin/dunst -v\" } }\n";
         assert_eq!(started_twice(other), ["dunst"]);
     }
 
-    #[test]
-    fn a_config_without_a_start_list_gets_the_whole_setting() {
-        for text in ["", "on-graphics-initialized = \"quit\"\n", "on-graphics-initialized = { type = \"exec\", exec = \"foot\" }\n"] {
-            let list = start_list(text, "/usr/bin/mandara").unwrap();
-            assert!(starts_mandara(&list), "{list}");
-            let actions = toml::from_str::<toml::Table>(&list).unwrap()["on-graphics-initialized"].as_array().unwrap().len();
-            assert_eq!(actions, if text.is_empty() { 1 } else { 2 }, "what was there stays: {list}");
+    /// Does to `text` what the hint asks a person to do with `setting`.
+    fn follow(text: &str, setting: &str, lines: Lines) -> String {
+        match lines {
+            Lines::New(new) => format!("{new}\n{text}"),
+            Lines::End(block) => format!("{text}\n{block}"),
+            Lines::Entry(entry) => {
+                let (before, after) = text.split_once(&format!("{setting} = [")).expect("an inline list");
+                format!("{before}{setting} = [\n{entry}{after}")
+            }
+            Lines::Instead(new) => {
+                let mut left: toml_edit::DocumentMut = text.parse().unwrap();
+                assert!(left.remove(setting).is_some(), "nothing to replace in {text}");
+                format!("{new}\n{left}")
+            }
         }
+    }
+
+    /// `text` after its owner followed every hint, one after the other.
+    pub(crate) fn follow_all(text: &str) -> String {
+        let mut text = text.to_string();
+        if let Some(lines) = grant(&text) {
+            text = follow(&text, CLIENTS, lines);
+        }
+        if let Some(lines) = start(&text, "/usr/bin/mandara") {
+            text = follow(&text, START_LIST, lines);
+        }
+        if let Some(lines) = hide_bar(&text) {
+            text = follow(&text, BAR, lines);
+        }
+        text
+    }
+
+    const REST: &str = "[shortcuts]\nalt-q = \"quit\"\n";
+
+    /// However the config already starts something, following the hint leaves
+    /// one that parses, starts Mandara and still starts the rest.
+    #[test]
+    fn the_start_hint_fits_every_way_to_write_the_setting() {
+        let foot = "{ type = \"exec\", exec = \"foot\" }";
+        for (text, others) in [
+            (String::new(), 0),
+            ("on-graphics-initialized = []\n".into(), 0),
+            (format!("on-graphics-initialized = [{foot}]\n"), 1),
+            (format!("on-graphics-initialized = [\n  {foot}, # mine\n  {foot}\n]\n"), 2),
+            ("on-graphics-initialized = \"quit\" # mine\n".into(), 1),
+            (format!("on-graphics-initialized = {foot}\n"), 1),
+            ("on-graphics-initialized.type = \"exec\"\non-graphics-initialized.exec = \"foot\"\n".into(), 1),
+            ("on-graphics-initialized.type = \"exec\"\non-graphics-initialized.exec.prog = \"foot\"\n".into(), 1),
+            ("[on-graphics-initialized]\ntype = \"exec\" # mine\nexec = \"foot\"\n".into(), 1),
+            ("[on-graphics-initialized]\ntype = \"exec\"\n[on-graphics-initialized.exec]\nprog = \"foot\"\nargs = [ \"-e\", # mine\n \"vi\" ]\n".into(), 1),
+            ("[[on-graphics-initialized]]\ntype = \"exec\"\nexec = \"foot\"\n".into(), 1),
+            ("[[on-graphics-initialized]]\ntype = \"exec\"\nexec = \"foot\"\n[[on-graphics-initialized]]\ntype = \"exec\"\nexec = \"mako\"\n".into(), 2),
+        ] {
+            let text = format!("{text}{REST}");
+            let lines = start(&text, "/opt/my \"apps\"/mandara").unwrap();
+            let done = follow(&text, START_LIST, lines);
+            let config: toml::Table = toml::from_str(&done).unwrap_or_else(|err| panic!("{err}\n{done}"));
+            assert_eq!(config[START_LIST].as_array().map(Vec::len), Some(others + 1), "{done}");
+            assert!(starts_mandara(&done) && config.contains_key("shortcuts"), "{done}");
+            let before: toml::Table = toml::from_str(&text).unwrap();
+            for exec in before.get(START_LIST).into_iter().flat_map(execs) {
+                assert!(execs(&config[START_LIST]).any(|kept| kept == exec), "{exec} is gone: {done}");
+            }
+            assert_eq!(start(&done, "/usr/bin/mandara"), None, "nothing is left to say");
+        }
+    }
+
+    #[test]
+    fn the_bar_hint_never_adds_a_second_line() {
+        for text in ["", "show-bar = true\n", "show-bar = \"yes\"\n"] {
+            let text = format!("{text}{REST}");
+            let done = follow(&text, BAR, hide_bar(&text).unwrap());
+            let config: toml::Table = toml::from_str(&done).unwrap_or_else(|err| panic!("{err}\n{done}"));
+            assert_eq!(config[BAR].as_bool(), Some(false));
+            assert_eq!(hide_bar(&done), None);
+        }
+    }
+
+    #[test]
+    fn the_rule_fits_every_way_to_write_the_client_rules() {
+        let other = "{ match.comm = \"foot\", capabilities = \"all\" }";
+        for (text, others) in [
+            (String::new(), 0),
+            ("clients = []\n".into(), 0),
+            (format!("clients = [{other}]\n"), 1),
+            (format!("clients = [\n  {other}\n]\n"), 1),
+            ("clients = \"foot\"\n".into(), 0),
+            (format!("clients = {other}\n"), 1),
+            ("clients.match.comm = \"foot\"\nclients.capabilities = \"all\"\n".into(), 1),
+            ("[clients]\nmatch.comm = \"foot\" # mine\ncapabilities = \"all\"\n".into(), 1),
+            ("[[clients]]\nmatch.comm = \"foot\"\ncapabilities = \"all\"\n".into(), 1),
+            ("[[clients]]\nmatch.comm = \"mandara\"\ncapabilities = \"layer-shell\"\n".into(), 1),
+        ] {
+            let text = format!("{text}{REST}");
+            let done = follow(&text, CLIENTS, grant(&text).unwrap());
+            let config: toml::Table = toml::from_str(&done).unwrap_or_else(|err| panic!("{err}\n{done}"));
+            assert_eq!(config[CLIENTS].as_array().map(Vec::len), Some(others + 1), "{done}");
+            assert_eq!(access(&done), Access::Full, "{done}");
+            assert!(config.contains_key("shortcuts"));
+            assert_eq!(grant(&done), None);
+        }
+    }
+
+    #[test]
+    fn a_config_jay_cannot_read_gets_no_lines_but_the_reason() {
+        let twice = "show-bar = true\nshow-bar = false\n";
+        assert!(unreadable(twice).unwrap().contains("duplicate key"), "{:?}", unreadable(twice));
+        assert_eq!((start(twice, "mandara"), hide_bar(twice), grant(twice)), (None, None, None));
+        assert_eq!(unreadable(REST), None);
     }
 }

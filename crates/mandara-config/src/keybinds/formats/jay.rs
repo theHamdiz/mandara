@@ -5,7 +5,7 @@ use anyhow::{Context as _, Result};
 use mandara_i18n::tk;
 use toml_edit::{Document, Item, TableLike, Value};
 
-use crate::keybinds::{Binding, Encoding, ShortcutFormat, field, line, normalize};
+use crate::keybinds::{Binding, Encoding, MAX_FIELDS, ShortcutFormat, field, line, normalize};
 
 /// Nothing can ask Jay to reload its config: an edited line would sit
 /// unused until the person's own shortcut, unless `auto-reload` is on.
@@ -46,17 +46,13 @@ fn read(source: &str, table: &dyn TableLike, scope: &str, out: &mut Vec<Binding>
             .key(key)
             .and_then(|key| key.span())
             .context("shortcut key has no source span")?;
-        let span = value.span().context("shortcut value has no source span")?;
-        out.push(Binding {
-            line: line(source, key_span.start),
-            scope: scope.to_owned(),
-            chord: chord(key),
-            fields: vec![
-                field(tk("Shortcut"), key, key_span, Encoding::TomlString),
-                field(tk("Action"), action(value), span, Encoding::TomlString),
-            ],
-            read_only: Some(ELSEWHERE),
-        });
+        let line = line(source, key_span.start);
+        let mut fields = vec![field(tk("Shortcut"), key, key_span, Encoding::TomlString)];
+        for (action, span) in actions(value).into_iter().take(MAX_FIELDS - 1) {
+            let span = span.context("shortcut value has no source span")?;
+            fields.push(field(tk("Action"), action, span, Encoding::TomlString));
+        }
+        out.push(Binding { line, scope: scope.to_owned(), chord: chord(key), fields, read_only: Some(ELSEWHERE) });
     }
     Ok(())
 }
@@ -72,9 +68,17 @@ pub(crate) fn chord(keys: &str) -> Option<String> {
     normalize(&parts.join("+"))
 }
 
+/// The actions of a shortcut, those of a list one by one, with their place.
+pub(crate) fn actions(value: &Value) -> Vec<(String, Option<std::ops::Range<usize>>)> {
+    match value {
+        Value::Array(list) => list.iter().flat_map(actions).collect(),
+        one => vec![(action(one), one.span())],
+    }
+}
+
 /// An action in words: its name, what it runs, or its name with the values
 /// it takes (`show-workspace 3`).
-pub(crate) fn action(value: &Value) -> String {
+fn action(value: &Value) -> String {
     let words = |value: &Value| match value {
         Value::Array(list) => list
             .iter()
@@ -96,7 +100,6 @@ pub(crate) fn action(value: &Value) -> String {
         other => other.to_string().trim().to_owned(),
     };
     match value {
-        Value::Array(actions) => actions.iter().map(action).collect::<Vec<_>>().join("; "),
         Value::InlineTable(table) => {
             let kind = table.get("type").and_then(Value::as_str).unwrap_or_default();
             if let Some(exec) = table.get("exec") {
@@ -125,10 +128,11 @@ mod tests {
     #[test]
     fn shortcuts_and_modes_are_listed_with_their_place_chord_and_action() {
         let rows = Jay.parse(CONFIG).unwrap();
-        let seen: Vec<(usize, &str, Option<&str>, &str)> = rows
+        let seen: Vec<(usize, &str, Option<&str>, String)> = rows
             .iter()
-            .map(|row| (row.line, row.scope.as_str(), row.chord.as_deref(), row.fields[1].value.as_str()))
+            .map(|row| (row.line, row.scope.as_str(), row.chord.as_deref(), row.fields[1..].iter().map(|f| f.value.as_str()).collect::<Vec<_>>().join(" | ")))
             .collect();
+        let seen: Vec<_> = seen.iter().map(|(line, scope, chord, actions)| (*line, *scope, *chord, actions.as_str())).collect();
         assert_eq!(
             seen,
             [
@@ -136,7 +140,7 @@ mod tests {
                 (4, "shortcuts", Some("super+return"), "spawn foot"),
                 (5, "shortcuts", Some("super+e"), "spawn foot -e vi"),
                 (6, "shortcuts", Some("alt+f3"), "show-workspace 3"),
-                (7, "shortcuts", Some("ctrl+x"), "close; move-to-workspace 2"),
+                (7, "shortcuts", Some("ctrl+x"), "close | move-to-workspace 2"),
                 (9, "modes.resize.shortcuts", Some("escape"), "pop-mode"),
             ]
         );

@@ -24,7 +24,7 @@ pub struct Jay;
 
 /// The note shown with every check.
 pub const NOTE: &str = mandara_i18n::tk(
-    "Jay settings stay in ~/.config/jay/config.toml. Mandara checks a private copy in a hidden Jay, without the programs it starts, and writes nothing there.",
+    "Jay settings stay in ~/.config/jay/config.toml. Mandara changes nothing there but Jay's colours, and only after you turn on Jay in App themes. It checks a private copy in a hidden Jay, without the programs it starts.",
 );
 
 /// Settings that run something as the config loads.
@@ -483,6 +483,28 @@ mod tests {
         assert_eq!(found[0].severity, Severity::Info);
     }
 
+    /// Jay stays up on its own defaults after it turned the config down. Its
+    /// log says so, and the check ends there instead of at its time limit.
+    #[test]
+    fn a_check_ends_once_jay_goes_on_without_the_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let stage = prepare(dir.path(), "show-bar = false\n", "/nonexistent/jay".into()).unwrap();
+        let logs = stage.dir.path().join("data/jay/logs/jay");
+        assert!(!Jay.given_up(&stage), "nothing is logged yet");
+        std::fs::create_dir_all(&logs).unwrap();
+        let written = LOG.replace(LOADED, "");
+        std::fs::write(logs.join("1.log"), &written).unwrap();
+        assert!(!Jay.given_up(&stage), "mistakes it goes on with");
+        let script = format!("sleep 0.1; echo '{FELL_BACK}' >> {}/1.log; sleep 30", logs.display());
+        let argv = ["sh", "-c", &script].map(OsString::from);
+        let env = super::super::CheckEnv { timeout: std::time::Duration::from_secs(20), ..Default::default() };
+        let start = std::time::Instant::now();
+        let ran = super::super::run(&argv, dir.path(), &env, &[], &|| Jay.given_up(&stage));
+        assert!(matches!(ran, Err(super::super::RunError::TimedOut)));
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+        assert!(Jay.given_up(&stage));
+    }
+
     /// The real thing: `jay` on `PATH`, in a container or sandbox of its own.
     #[test]
     #[ignore = "requires Jay"]
@@ -507,6 +529,29 @@ mod tests {
         assert_eq!(report.problems(), 1, "{report:#?}");
         assert_eq!(report.diagnostics[0].text.as_deref(), Some("border-color = \"nope\""));
         assert!(!marker.exists(), "nothing of the person's was started");
+    }
+
+    /// Followed to the letter, the hints leave a config Jay takes whole,
+    /// however it was written before.
+    #[test]
+    #[ignore = "requires Jay"]
+    fn the_real_jay_takes_every_config_that_followed_the_hints() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.toml");
+        for text in [
+            "",
+            "on-graphics-initialized = \"none\"\nshow-bar = true\nclients = []\n",
+            "on-graphics-initialized = [ { type = \"exec\", exec = \"foot\" } ]\nclients = [ { match.comm = \"foot\", capabilities = [\"layer-shell\"] } ]\n",
+            "on-graphics-initialized.type = \"exec\"\non-graphics-initialized.exec.prog = \"foot\"\n",
+            "[on-graphics-initialized]\ntype = \"exec\"\nexec = \"foot\"\n[clients]\nmatch.comm = \"foot\"\ncapabilities = [\"layer-shell\"]\n",
+            "show-bar = true\n[[on-graphics-initialized]]\ntype = \"exec\"\nexec = \"foot\"\n[[clients]]\nmatch.comm = \"foot\"\ncapabilities = [\"layer-shell\"]\n",
+        ] {
+            let done = crate::jay::tests::follow_all(&format!("{text}[shortcuts]\nalt-q = \"quit\"\n"));
+            std::fs::write(&root, &done).unwrap();
+            let report = super::super::check_with(Target::Jay, &root, &Default::default());
+            assert_eq!((&report.status, report.problems()), (&super::super::CheckerStatus::Ran, 0), "{done}\n{report:#?}");
+            assert!(crate::jay::starts_mandara(&done) && crate::jay::access(&done) == Access::Full, "{done}");
+        }
     }
 
     /// A file Jay turns down whole ends the check at once, with its reason.
