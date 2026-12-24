@@ -12,7 +12,7 @@ use mandara_config::desktop_cards as dc;
 use mandara_config::desktop_widgets::Anchor;
 use mandara_i18n::tk;
 use mandara_services::commons::Subject;
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
 use crate::games;
 use crate::games::jigsaw::board::CELL;
@@ -65,16 +65,12 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new(ID, tk("Play the picture puzzle: a new one from any picture, moving pieces, undo and where they lie"), |a, cx| {
+        super::game_bar::command::<Jigsaw>(ID, tk("Play the picture puzzle: a new one from any picture, moving pieces, undo and where they lie"), |a, model, cx| {
             let action = a.get(0).unwrap_or("status");
             let (value, more) = (a.get(1), a.get(2));
-            let model = super::game_bar::for_command::<Jigsaw>(cx);
             let changed = model.update(cx, |m, cx| -> Result<bool, String> {
                 if action == "status" {
                     return Ok(false);
-                }
-                if !m.loaded {
-                    return Err(mandara_i18n::t("Loading…").into());
                 }
                 let n = m.game.as_ref().map_or(0, games::jigsaw::board::Game::len);
                 let count = |v: Option<&str>| v.map_or(Ok(m.settings.count), |v| v.trim().parse::<u32>().map(count_index).map_err(|_| "a number of pieces (12 to 300)".to_string()));

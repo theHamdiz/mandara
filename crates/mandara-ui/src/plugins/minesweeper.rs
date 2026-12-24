@@ -11,7 +11,7 @@ use gpui::{AppContext as _, px, size};
 use mandara_config::desktop_cards as dc;
 use mandara_config::desktop_widgets::Anchor;
 use mandara_i18n::tk;
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
 use super::number_slide::parse_cell;
 use crate::games::mines::board::{Level, State};
@@ -56,10 +56,9 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new(ID, tk("Play minesweeper: a new field, opening, flags and the field as you see it"), |a, cx| {
+        super::game_bar::command::<Mines>(ID, tk("Play minesweeper: a new field, opening, flags and the field as you see it"), |a, model, cx| {
             let action = a.get(0).unwrap_or("status");
             let value = a.get(1);
-            let model = super::game_bar::for_command::<Mines>(cx);
             let changed = model.update(cx, |m, cx| -> Result<bool, String> {
                 if action == "status" {
                     return Ok(false);

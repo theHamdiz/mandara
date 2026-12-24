@@ -11,7 +11,7 @@ use gpui::{AppContext as _, px, size};
 use mandara_config::desktop_cards as dc;
 use mandara_config::desktop_widgets::Anchor;
 use mandara_i18n::tk;
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
 use crate::games::slide::board::{MAX_SIDE, MIN_SIDE};
 use crate::games::slide::model::Slide;
@@ -62,10 +62,9 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new(ID, tk("Play number slide: a new board, moves, undo and the tiles"), |a, cx| {
+        super::game_bar::command::<Slide>(ID, tk("Play number slide: a new board, moves, undo and the tiles"), |a, model, cx| {
             let action = a.get(0).unwrap_or("status");
             let value = a.get(1);
-            let model = super::game_bar::for_command::<Slide>(cx);
             let changed = model.update(cx, |m, cx| -> Result<bool, String> {
                 if action == "status" {
                     return Ok(false);

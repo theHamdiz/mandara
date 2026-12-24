@@ -1,12 +1,17 @@
-//! The puzzle games' bar items and commands: what the three have in common.
+//! The games' bar items and commands: what they have in common.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+use mandara_i18n::t;
+use mandara_plugins::{Args, CommandSpec, Output};
+use serde_json::Value;
 
 use gpui::{AnyView, App, Entity, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder as _, px};
 
 use super::fn_view_observing;
 use crate::fonts::tabular_nums;
-use crate::games::{self, Game, attention::Played};
+use crate::games::{self, Game};
 use crate::icons::icon;
 
 const BAR_ICON_PX: f32 = 15.0;
@@ -39,11 +44,27 @@ pub(super) fn item<T: Game>(model: &Entity<T>, glyph: &'static str, text: fn(&T,
     )
 }
 
-/// The model for a `mandara msg` command: its save is read on the first
-/// one, and it is let go a while after the last.
-pub(super) fn for_command<T: Game + Played>(cx: &mut App) -> Entity<T> {
-    let model = games::model::<T>(cx);
-    games::keep_for_command::<T>(cx);
-    model.update(cx, |m, cx| m.ensure_loaded(cx));
-    model
+/// A game's `mandara msg` command. Its save is read on the first one, which
+/// waits for it: a key bound to a move works the first time. The model is
+/// let go a while after the last.
+pub(super) fn command<T: Game>(path: &'static str, summary: &'static str, run: impl Fn(&Args, &Entity<T>, &mut App) -> Result<Value, String> + 'static) -> CommandSpec {
+    let run = Rc::new(run);
+    CommandSpec::new_output(path, summary, move |args, cx| {
+        let model = games::model::<T>(cx);
+        games::keep_for_command::<T>(cx);
+        if model.read(cx).is_loaded() {
+            return run(args, &model, cx).map(Output::Value);
+        }
+        let (answer, answered) = async_channel::bounded(1);
+        let later = {
+            // Weak: a game let go meanwhile takes its commands with it.
+            let (run, args, model) = (run.clone(), args.clone(), model.downgrade());
+            move |cx: &mut App| {
+                if let Some(model) = model.upgrade() {
+                    let _ = answer.try_send(run(&args, &model, cx).map(|v| v.to_string()));
+                }
+            }
+        };
+        if games::when_loaded(&model, later, cx) { Ok(Output::Pending(answered)) } else { Err(t("Loading…").into()) }
+    })
 }

@@ -99,11 +99,24 @@ pub struct Slot<T> {
     users: Users,
     /// Lets a command's model go once nothing used it for [`COMMAND_KEEP`].
     idle: Option<Task<()>>,
+    /// What waits for the save to be read.
+    waiting: Option<Waiting>,
 }
+
+/// Commands that came before the save was read, in order, and what notices
+/// that it was.
+struct Waiting {
+    run: Vec<Box<dyn FnOnce(&mut App)>>,
+    _loaded: Subscription,
+}
+
+/// Commands that wait at most. Reading a save takes milliseconds: more is a
+/// key held down.
+const MAX_WAITING: usize = 32;
 
 impl<T> Default for Slot<T> {
     fn default() -> Self {
-        Self { model: None, users: Users::default(), idle: None }
+        Self { model: None, users: Users::default(), idle: None, waiting: None }
     }
 }
 
@@ -144,11 +157,18 @@ pub trait Game: Sized + 'static {
     fn slot(models: &mut Models) -> &mut Slot<Self>;
     fn peek(models: &Models) -> &Slot<Self>;
     fn create(cx: &mut App) -> Entity<Self>;
+    /// The save was read.
+    fn is_loaded(&self) -> bool;
+    /// Reads the save, once.
+    fn load(&mut self, cx: &mut Context<Self>);
     /// Saves and stops the clock (the model is about to go).
     fn stop(&mut self, cx: &mut Context<Self>);
 }
 
 impl Game for sudoku::model::Sudoku {
+    fn is_loaded(&self) -> bool { self.loaded }
+    // It starts as the model is made.
+    fn load(&mut self, _: &mut Context<Self>) {}
     fn slot(models: &mut Models) -> &mut Slot<Self> { &mut models.sudoku }
     fn peek(models: &Models) -> &Slot<Self> { &models.sudoku }
     fn create(cx: &mut App) -> Entity<Self> { Self::create(cx) }
@@ -156,6 +176,9 @@ impl Game for sudoku::model::Sudoku {
 }
 
 impl Game for tiles::model::Tiles {
+    fn is_loaded(&self) -> bool { self.loaded }
+    // It starts as the model is made.
+    fn load(&mut self, _: &mut Context<Self>) {}
     fn slot(models: &mut Models) -> &mut Slot<Self> { &mut models.tiles }
     fn peek(models: &Models) -> &Slot<Self> { &models.tiles }
     fn create(cx: &mut App) -> Entity<Self> { Self::create(cx) }
@@ -166,6 +189,8 @@ impl Game for tiles::model::Tiles {
 macro_rules! game {
     ($model:ty, $slot:ident) => {
         impl Game for $model {
+            fn is_loaded(&self) -> bool { self.loaded }
+            fn load(&mut self, cx: &mut Context<Self>) { attention::Played::ensure_loaded(self, cx) }
             fn slot(models: &mut Models) -> &mut Slot<Self> { &mut models.$slot }
             fn peek(models: &Models) -> &Slot<Self> { &models.$slot }
             fn create(cx: &mut App) -> Entity<Self> { Self::create(cx) }
@@ -220,9 +245,48 @@ pub fn join<V: 'static, T: Game>(cx: &mut Context<V>) -> Subscription {
 /// was switched off).
 pub fn stop<T: Game>(cx: &mut App) {
     let Some(slot) = slot_mut::<T>(cx) else { return };
-    slot.idle = None;
+    (slot.idle, slot.waiting) = (None, None);
     if let Some(m) = slot.model.take() {
         m.update(cx, |m, cx| m.stop(cx));
+    }
+}
+
+/// Runs `then` once the save of `model` was read, after what already waits;
+/// `false`: too much does.
+pub fn when_loaded<T: Game>(model: &Entity<T>, then: impl FnOnce(&mut App) + 'static, cx: &mut App) -> bool {
+    model.update(cx, T::load);
+    if let Some(waiting) = &mut T::slot(cx.default_global::<Models>()).waiting {
+        if waiting.run.len() >= MAX_WAITING {
+            return false;
+        }
+        waiting.run.push(Box::new(then));
+        return true;
+    }
+    let loaded = cx.observe(model, |model, cx| {
+        if model.read(cx).is_loaded()
+            && let Some(waiting) = slot_mut::<T>(cx).and_then(|slot| slot.waiting.take())
+        {
+            for run in waiting.run {
+                run(cx);
+            }
+        }
+    });
+    T::slot(cx.default_global::<Models>()).waiting = Some(Waiting { run: vec![Box::new(then)], _loaded: loaded });
+    true
+}
+
+/// Keeps the model though no view shows it, until [`let_go`].
+pub fn hold<T: Game>(cx: &mut App) {
+    let slot = T::slot(cx.default_global::<Models>());
+    slot.users.join();
+    slot.idle = None;
+}
+
+/// What [`hold`] was for is done: with no view of it, the model goes after
+/// [`COMMAND_KEEP`], and what it began has time to finish.
+pub fn let_go<T: Game>(cx: &mut App) {
+    if slot_mut::<T>(cx).is_some_and(|slot| slot.users.leave()) {
+        keep_for_command::<T>(cx);
     }
 }
 
@@ -270,16 +334,6 @@ pub fn join_sudoku<V: 'static>(cx: &mut Context<V>) -> Subscription {
 /// A 2048 view holds the model while it lives (keep the subscription).
 pub fn join_tiles<V: 'static>(cx: &mut Context<V>) -> Subscription {
     join::<V, tiles::model::Tiles>(cx)
-}
-
-/// `mandara msg sudoku` used the model.
-pub fn sudoku_command_done(cx: &mut App) {
-    keep_for_command::<sudoku::model::Sudoku>(cx);
-}
-
-/// `mandara msg 2048` used the model.
-pub fn tiles_command_done(cx: &mut App) {
-    keep_for_command::<tiles::model::Tiles>(cx);
 }
 
 /// Writes any unsaved game now (the shell is restarting).

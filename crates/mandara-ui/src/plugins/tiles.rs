@@ -10,7 +10,7 @@ use gpui::{AppContext as _, IntoElement, ParentElement, Styled, div, prelude::Fl
 use mandara_config::desktop_cards as dc;
 use mandara_config::desktop_widgets::Anchor;
 use mandara_i18n::tk;
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
 use super::fn_view_observing;
 use crate::fonts::tabular_nums;
@@ -74,15 +74,10 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new("2048", tk("Play 2048: a new game, moves, undo and the board"), |a, cx| {
+        super::game_bar::command::<crate::games::tiles::model::Tiles>("2048", tk("Play 2048: a new game, moves, undo and the board"), |a, model, cx| {
             let action = a.get(0).unwrap_or("status");
             let value = a.get(1);
-            let model = crate::games::tiles(cx);
-            crate::games::tiles_command_done(cx);
             let changed = model.update(cx, |m, cx| -> Result<bool, String> {
-                if !m.loaded && action != "status" {
-                    return Err(mandara_i18n::t("Loading…").to_string());
-                }
                 Ok(match action {
                     "status" => false,
                     "new" => {
