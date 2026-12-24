@@ -12,6 +12,9 @@
 //! * weather requests: `hub::ensure_weather`;
 //! * privacy monitor (Privacy center and the indicators): `alerts::configure_privacy`;
 //! * tray host, soundscapes playback, the equalizer and the Pomodoro timer: [`sync`] here;
+//! * on-screen pills and their triggers: [`crate::osd`];
+//! * event hooks: [`crate::powerctl::hooks`];
+//! * automatic display profiles: [`super::displays`];
 //! * the Alt-Tab switcher's overlay and previews: [`super::window_switcher::stop`];
 //! * screen-time tracking and the dock check the registry themselves.
 
@@ -152,6 +155,9 @@ const RELEASES: &[(&str, fn(&mut App))] = &[
     (super::stash::ID, super::stash::stop),
     (super::window_switcher::ID, super::window_switcher::stop),
     (super::tray::ID, super::tray::stop),
+    (crate::osd::ID, crate::osd::stop),
+    (crate::powerctl::hooks::ID, crate::powerctl::hooks::stop),
+    (super::displays::ID, super::displays::stop),
     (super::soundscapes::ID, |_| super::soundscapes::stop()),
     (super::radio::ID, super::radio::stop),
     // The games save and let their model go.
@@ -195,13 +201,21 @@ fn releaser(id: &str) -> Option<fn(&mut App)> {
 pub fn restart(ids: &[String], cx: &mut App) -> Vec<String> {
     let plan = restarts(ids, |id| is_on(id, cx));
     run_restarts(&plan, cx, releaser, |id, cx| {
-        // Back on: what `sync` starts for an on plugin starts again.
-        if id == super::stash::ID {
-            super::stash::start(cx);
+        // Back on: what an on plugin starts by itself starts again.
+        if let Some((_, resume)) = RESUMES.iter().find(|(owner, _)| *owner == id) {
+            resume(cx);
         }
     });
     plan
 }
+
+/// What starts again after a [`restart`]'s release.
+const RESUMES: &[(&str, fn(&mut App))] = &[
+    (super::stash::ID, super::stash::start),
+    (crate::osd::ID, crate::osd::resume),
+    (crate::powerctl::hooks::ID, crate::powerctl::hooks::resume),
+    (super::displays::ID, super::displays::ensure_hotplug),
+];
 
 /// Runs a restart `plan`: each plugin's release, then `resume` for it.
 fn run_restarts<C>(plan: &[String], cx: &mut C, releaser: impl Fn(&str) -> Option<fn(&mut C)>, resume: impl Fn(&str, &mut C)) {
@@ -257,6 +271,9 @@ mod tests {
             assert!(super::releaser(id).is_some(), "{id}");
         }
         assert!(super::releaser("clock").is_none(), "only views: nothing to let go");
+        for (id, _) in super::RESUMES {
+            assert!(super::releaser(id).is_some(), "{id} starts again only after letting go");
+        }
         let mut seen = std::collections::HashSet::new();
         assert!(super::RELEASES.iter().chain(super::ALWAYS_CHECKED).all(|(id, _)| seen.insert(*id)), "each plugin once");
     }
@@ -346,11 +363,13 @@ mod tests {
         "active-window",
         "app-templates",
         "audio",
+        "automations",
         "bluetooth",
         "clipboard",
         "clock",
         "compositor",
         "date-time",
+        "default-apps",
         "desktop-calendar",
         "desktop-clocks",
         "desktop-countdown",
@@ -365,7 +384,9 @@ mod tests {
         "desktop-visualizers",
         "desktop-weather",
         "desktop-world-clock",
+        "displays",
         "gpui-universe",
+        "input-devices",
         "keyboard-layout",
         "language",
         "launcher",
@@ -375,6 +396,7 @@ mod tests {
         "motion",
         "network",
         "notifications",
+        "osd",
         "performance",
         "power",
         "privacy-center",
@@ -386,6 +408,7 @@ mod tests {
         "shortcuts",
         "tray",
         "typography",
+        "users",
         "wallpaper",
         "wallpaper-depth",
         "weather",

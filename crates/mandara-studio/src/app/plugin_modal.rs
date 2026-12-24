@@ -665,6 +665,41 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
         )],
     ),
     (
+        "displays",
+        &[(
+            Access::Compositor,
+            tk("Changes your display arrangement; a change you don't keep reverts by itself"),
+        )],
+    ),
+    (
+        "input-devices",
+        &[(
+            Access::Compositor,
+            tk("Writes your keyboard, mouse and touchpad settings to Mandara's compositor drop-in"),
+        )],
+    ),
+    (
+        "default-apps",
+        &[(
+            Access::Files,
+            tk("Changes your default apps in mimeapps.list and startup entries in ~/.config/autostart"),
+        )],
+    ),
+    (
+        "automations",
+        &[(
+            Access::Processes,
+            tk("Runs the commands you add when their events happen, each with a time limit"),
+        )],
+    ),
+    (
+        "users",
+        &[(
+            Access::DBus,
+            tk("Reads and changes accounts through the system's AccountsService; changes ask for your password"),
+        )],
+    ),
+    (
         "todo",
         &[(
             Access::Files,

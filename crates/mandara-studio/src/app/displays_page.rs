@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, Global, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use mandara_compositor::ClientInfo;
 use mandara_config::ShellConfig;
@@ -32,6 +32,7 @@ use mandara_services::gamma::GammaSupport;
 use mandara_services::{ddc, outputs};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
+use mandara_ui::plugins::{displays, lifecycle::is_on};
 use mandara_ui::state::update_config;
 
 use super::StudioView;
@@ -106,6 +107,15 @@ const PROFILE_CARD_H_PX: f32 = 2.0 * (PROFILE_PAD_PX + BORDER_2_PX)
     + LEADING_16_PX
     + PROFILE_GAP_PX
     + DIM_34_PX;
+const DISPLAYS_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        tk("Lets you arrange your screens and set resolution, scale and rotation, with an automatic undo"),
+        tk("Saves arrangements as profiles and applies them when the same monitors connect"),
+        tk("Shows and sets the brightness of external monitors"),
+    ],
+    wont: &[tk("Change your screens when you switch it off")],
+};
+
 /// The label column of the selected display's rows.
 const OUTPUT_LABEL_W_PX: f32 = DIM_140_PX;
 
@@ -131,6 +141,9 @@ struct DisplaysStudio {
     night: Option<serde_json::Value>,
     night_at: Option<Instant>,
     ddc: Option<(ddc::Access, Vec<ddc::DdcMonitor>)>,
+    /// Grows each time the Displays plugin is switched off: monitors asked
+    /// before then are dropped when they answer.
+    ddc_epoch: u64,
     ddc_wants: Arc<DdcWrites>,
     ddc_shown: HashMap<String, u32>,
     clients: Option<Vec<String>>,
@@ -159,6 +172,25 @@ impl DisplaysStudio {
         if !same_set || self.draft == self.baseline || self.draft == fresh {
             self.baseline = fresh.clone();
             self.draft = fresh;
+        }
+    }
+    /// What the page keeps once the Displays plugin is off: what the shell's
+    /// placement, the night light and a change being tested need. The
+    /// arrangement, its draft and the monitors' brightness go, and answers
+    /// asked for before are dropped when they arrive.
+    fn released(self) -> Self {
+        Self {
+            output_names: self.output_names,
+            generation: self.generation.wrapping_add(1),
+            busy: self.busy,
+            revert_at: self.revert_at,
+            support: self.support,
+            night: self.night,
+            night_at: self.night_at,
+            clients: self.clients,
+            ddc_epoch: self.ddc_epoch.wrapping_add(1),
+            alive: self.alive,
+            ..Default::default()
         }
     }
     fn applied(&mut self, submitted: Vec<OutputConfig>, seconds: u32) {
@@ -485,6 +517,90 @@ fn shell_output_names(
     }
 }
 
+/// The banner of a change being tested: the seconds left, Keep and Revert.
+fn countdown(at: Instant, p: &MandaraPalette, cx: &mut Context<StudioView>) -> gpui::Div {
+    let left = at.saturating_duration_since(Instant::now()).as_secs() + 1;
+    div()
+        .row()
+        .flex_wrap()
+        .items_center()
+        .gap(px(SPACE_10_PX))
+        .p(px(SPACE_12_PX))
+        .rounded(px(RADIUS_14_PX))
+        .bg(p.warning_amber.with_alpha(ALPHA_14).hsla())
+        .child(icon("timer", ICON_16_PX, p.warning_amber))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(DIM_200_PX))
+                .font_weight(FontWeight::MEDIUM)
+                .font_features(mandara_ui::fonts::tabular_nums())
+                .child(mandara_ui::bidi::paragraph(tf(
+                    "Keep these display settings? Reverting in {seconds} s",
+                    &[("seconds", &left)],
+                ))),
+        )
+        .child(
+            button("display-keep", "check", t("Keep"), true, p).on_click(cx.listener(
+                |_, _: &ClickEvent, _, cx| {
+                    if st(cx).busy {
+                        return;
+                    }
+                    st(cx).begin_change();
+                    let keep = super::display_control::keep(cx);
+                    cx.spawn(async move |this, cx| {
+                        let result = keep.await;
+                        let _ = this.update(cx, |_, cx| {
+                            let s = st(cx);
+                            s.finish_change();
+                            s.heads_at = None;
+                            s.message = Some(match result {
+                                Ok(true) => {
+                                    s.revert_at = None;
+                                    (t("Kept").into(), false)
+                                }
+                                Ok(false) => {
+                                    s.revert_at = None;
+                                    (t("Reverted").into(), false)
+                                }
+                                Err(err) => (err, true),
+                            });
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                    cx.notify();
+                },
+            )),
+        )
+        .child(
+            button("display-revert", "undo", t("Revert"), false, p).on_click(cx.listener(
+                |_, _: &ClickEvent, _, cx| {
+                    if st(cx).busy {
+                        return;
+                    }
+                    st(cx).begin_change();
+                    st(cx).revert_at = None;
+                    let task = super::display_control::revert(cx);
+                    cx.spawn(async move |this, cx| {
+                        let r = task.await;
+                        let _ = this.update(cx, |_, cx| {
+                            let s = st(cx);
+                            s.finish_change();
+                            s.message = Some(match r {
+                                Ok(_) => (t("Reverted").into(), false),
+                                Err(e) => (e, true),
+                            });
+                            s.heads_at = None;
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                },
+            )),
+        )
+}
+
 impl StudioView {
     /// Re-reads the heads (and resets the draft) off the UI thread.
     fn load_heads(cx: &mut Context<Self>) {
@@ -527,9 +643,17 @@ impl StudioView {
         .detach();
     }
 
-    fn load_once(cx: &mut Context<Self>) {
+    /// The Displays plugin was switched off or removed.
+    pub(super) fn release_displays(&mut self, cx: &mut Context<Self>) {
         let s = st(cx);
-        let (need_support, need_ddc) = (s.support.is_none(), s.ddc.is_none());
+        *s = std::mem::take(s).released();
+    }
+
+    /// Reads what the page needs once per visit. Monitors are asked about
+    /// their brightness only while the plugin is `on`.
+    fn load_once(on: bool, cx: &mut Context<Self>) {
+        let s = st(cx);
+        let (need_support, need_ddc, epoch) = (s.support.is_none(), on && s.ddc.is_none(), s.ddc_epoch);
         if need_support {
             s.support = Some(GammaSupport::Unknown);
         }
@@ -565,6 +689,9 @@ impl StudioView {
                     .await;
                 let _ = this.update(cx, |_, cx| {
                     let s = st(cx);
+                    if s.ddc_epoch != epoch {
+                        return;
+                    }
                     s.ddc_shown = found
                         .1
                         .iter()
@@ -577,7 +704,7 @@ impl StudioView {
             .detach();
         }
         let s = st(cx);
-        if s.user_rules.is_none() {
+        if on && s.user_rules.is_none() {
             s.user_rules = Some(running_target().map(user_output_rules).unwrap_or_default());
         }
         if s.clients.is_none() {
@@ -678,39 +805,49 @@ impl StudioView {
         &mut self,
         cfg: &ShellConfig,
         p: &MandaraPalette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let on = is_on(displays::ID, cx);
         Self::ensure_loop(cx);
-        Self::load_once(cx);
+        Self::load_once(on, cx);
         if st(cx).heads.is_none() && st(cx).heads_at.is_none() {
             Self::load_heads(cx);
         }
         let display = mandara_ui::fonts::fonts(cx).display.clone();
         // Arrangement and the selected display, which displays show which
         // parts of the shell, profiles, brightness and the night light.
-        let arrangement = self.arrangement(cfg, p, &display, cx);
         let screens = page_section(
             section_head(
                 t("Shell on each display"),
-                t(
-                    "Pick the displays each part of the shell appears on. Main display follows the one marked as main above.",
-                ),
+                if on {
+                    t("Pick the displays each part of the shell appears on. Main display follows the one marked as main above.")
+                } else {
+                    t("Pick the displays each part of the shell appears on.")
+                },
                 vec![],
                 display.clone(),
                 p,
             ),
             [self.surface_screens(cfg, p, cx)],
         );
-        let profiles = self.profiles_section(cfg, p, &display, cx);
-        let brightness = self.external_brightness(cfg, p, &display, cx);
         let night = self.night_light_section(cfg, p, &display, cx);
-        let mut groups = vec![
-            ("arrangement", arrangement),
-            ("screens", screens),
-            ("profiles", profiles),
-            ("brightness", brightness),
-            ("night", night),
-        ];
+        let mut groups = if on {
+            vec![
+                ("arrangement", self.arrangement(cfg, p, &display, cx)),
+                ("screens", screens),
+                ("profiles", self.profiles_section(cfg, p, &display, cx)),
+                ("brightness", self.external_brightness(cfg, p, &display, cx)),
+                ("night", night),
+            ]
+        } else {
+            // Off, the plugin's offer takes the place of what it owns. A
+            // change still being tested can always be kept or undone first.
+            let pending = self.pending_change(p, cx);
+            let gate = self.plugin_gate(displays::ID, &DISPLAYS_GATE, p, window, cx);
+            let offer = div().row().flex_col().gap(px(SPACE_14_PX)).children(pending).child(gate).into_any_element();
+            vec![("arrangement", offer), ("screens", screens), ("night", night)]
+        };
         if let Some(i) = groups.iter().position(|(name, _)| *name == first_group()) {
             let g = groups.remove(i);
             groups.insert(0, g);
@@ -738,6 +875,17 @@ impl StudioView {
             p,
             cx,
         )
+    }
+
+    /// A change still being tested while the plugin is off, or how keeping
+    /// or undoing it went.
+    fn pending_change(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let s = st(cx);
+        let message = s.message.clone();
+        if let Some(at) = s.revert_at {
+            return Some(countdown(at, p, cx).into_any_element());
+        }
+        message.map(|(text, error)| super::form::note(&text, error, p))
     }
 
     // ── Arrangement ─────────────────────────────────────────────────────────
@@ -971,86 +1119,7 @@ impl StudioView {
 
         // Countdown banner or action row.
         let actions = if let Some(at) = revert_at {
-            let left = at.saturating_duration_since(Instant::now()).as_secs() + 1;
-            div()
-                .row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(SPACE_10_PX))
-                .p(px(SPACE_12_PX))
-                .rounded(px(RADIUS_14_PX))
-                .bg(p.warning_amber.with_alpha(ALPHA_14).hsla())
-                .child(icon("timer", ICON_16_PX, p.warning_amber))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(DIM_200_PX))
-                        .font_weight(FontWeight::MEDIUM)
-                        .font_features(mandara_ui::fonts::tabular_nums())
-                        .child(mandara_ui::bidi::paragraph(tf(
-                            "Keep these display settings? Reverting in {seconds} s",
-                            &[("seconds", &left)],
-                        ))),
-                )
-                .child(
-                    button("display-keep", "check", t("Keep"), true, p).on_click(cx.listener(
-                        |_, _: &ClickEvent, _, cx| {
-                            if st(cx).busy {
-                                return;
-                            }
-                            st(cx).begin_change();
-                            let keep = super::display_control::keep(cx);
-                            cx.spawn(async move |this, cx| {
-                                let result = keep.await;
-                                let _ = this.update(cx, |_, cx| {
-                                    let s = st(cx);
-                                    s.finish_change();
-                                    s.heads_at = None;
-                                    s.message = Some(match result {
-                                        Ok(true) => {
-                                            s.revert_at = None;
-                                            (t("Kept").into(), false)
-                                        }
-                                        Ok(false) => {
-                                            s.revert_at = None;
-                                            (t("Reverted").into(), false)
-                                        }
-                                        Err(err) => (err, true),
-                                    });
-                                    cx.notify();
-                                });
-                            })
-                            .detach();
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(
-                    button("display-revert", "undo", t("Revert"), false, p).on_click(cx.listener(
-                        |_, _: &ClickEvent, _, cx| {
-                            if st(cx).busy {
-                                return;
-                            }
-                            st(cx).begin_change();
-                            st(cx).revert_at = None;
-                            let task = super::display_control::revert(cx);
-                            cx.spawn(async move |this, cx| {
-                                let r = task.await;
-                                let _ = this.update(cx, |_, cx| {
-                                    let s = st(cx);
-                                    s.finish_change();
-                                    s.message = Some(match r {
-                                        Ok(_) => (t("Reverted").into(), false),
-                                        Err(e) => (e, true),
-                                    });
-                                    s.heads_at = None;
-                                    cx.notify();
-                                });
-                            })
-                            .detach();
-                        },
-                    )),
-                )
+            countdown(at, p, cx)
         } else {
             let secs = cfg.displays.revert_secs();
             div()
@@ -2359,6 +2428,27 @@ mod persistence_tests {
             .unwrap();
         assert_eq!(merged.compositor.outputs[0].x, Some(100));
         assert_eq!(merged.compositor.outputs[0].scale, Some(1.25));
+    }
+
+    /// Switched off mid-test: the arrangement and the monitors' brightness
+    /// go, a late answer is dropped, and the change being tested can still
+    /// be kept or undone.
+    #[test]
+    fn switching_the_plugin_off_keeps_only_what_other_sections_and_the_undo_need() {
+        let mut state = DisplaysStudio { output_names: vec!["DP-1".into()], alive: true, ..Default::default() };
+        state.refresh_draft(vec![OutputConfig { name: "DP-1".into(), ..Default::default() }]);
+        state.applied(state.draft.clone(), 15);
+        state.ddc_shown.insert("DP-1".into(), 40);
+        let (asked, epoch) = (state.generation, state.ddc_epoch);
+        assert!(state.accepts(asked));
+        let state = state.released();
+        assert!(!state.accepts(asked), "an arrangement read before the switch-off is dropped");
+        assert_ne!(state.ddc_epoch, epoch, "and so is a monitor's late answer");
+        assert!(state.draft.is_empty() && state.heads.is_none() && state.ddc.is_none() && state.ddc_shown.is_empty());
+        assert!(state.revert_at.is_some(), "the countdown and its Revert stay");
+        assert_eq!(state.output_names, ["DP-1"], "the shell's placement still lists the displays");
+        assert!(state.alive, "the page's one loop is not started twice");
+        assert!(state.heads_at.is_none(), "on again, the displays are read afresh");
     }
 
     #[test]

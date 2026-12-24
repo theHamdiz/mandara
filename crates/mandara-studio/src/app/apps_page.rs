@@ -28,10 +28,12 @@ use gpui::{AnyElement, ClickEvent, Context, FontWeight, Global, InteractiveEleme
 use mandara_config::ShellConfig;
 use mandara_config::apps::{self, APP_CATEGORIES, AppCategory, AutostartEntry, AutostartNew, AutostartOrigin, DesktopEntry};
 use mandara_core::ToGpui;
-use mandara_i18n::{t, tf, tr};
+use mandara_i18n::{t, tf, tk, tr};
 use mandara_services::app_uninstall::{self as un, Choices, InstalledApp, Plan, Source, SystemRunner};
 use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::icons::icon;
+use mandara_ui::plugins::default_apps;
+use mandara_ui::plugins::lifecycle::is_on;
 
 use super::StudioView;
 use super::compositor_page::{badge, button, card, chip, group_title, heading, tip};
@@ -59,6 +61,16 @@ const RELOAD: std::time::Duration = std::time::Duration::from_secs(5);
 const APPS_RELOAD: std::time::Duration = std::time::Duration::from_secs(60);
 /// Launch options that belong to the launcher, not to starting apps.
 const LAUNCHER_ONLY: &[&str] = &["/launcher/launch/auto_paste"];
+/// The Startup tab's fields: the app search, and a command with its name.
+const AUTOSTART_FIELDS: [&str; 3] = ["autostart-search", "autostart-name", "autostart-cmd"];
+
+const DEFAULT_APPS_GATE: super::plugin_gate::Gate = super::plugin_gate::Gate {
+    will: &[
+        tk("Lets you pick the app each kind of file and link opens in"),
+        tk("Lists what starts when you log in, and lets you add, pause and remove entries"),
+    ],
+    wont: &[tk("Change your default apps, or stop anything from starting at login, when you switch it off")],
+};
 /// Segmented tab control (matches the Plugins page).
 const SEGMENT_H_PX: f32 = 34.0;
 const SEGMENT_PAD_PX: f32 = 4.0;
@@ -299,10 +311,24 @@ pub(super) fn checkbox_as(design: mandara_ui::components::ToggleDesign, on: bool
 }
 
 impl StudioView {
-    fn apps_load(cx: &mut Context<Self>) {
+    /// Default apps & startup was switched off or removed: let go of the
+    /// defaults, the startup entries and the fields of both tabs. The apps
+    /// and entries themselves stay as they are.
+    pub(super) fn release_default_apps(&mut self, cx: &mut Context<Self>) {
         let s = st(cx);
-        // Files can change behind Studio's back: re-read now and then.
-        if s.loaded_at.is_none_or(|t| t.elapsed() > RELOAD) {
+        (s.defaults, s.autostart, s.loaded_at, s.picking) = (None, None, None, None);
+        (s.other_desktops, s.systemd_autostart, s.systemd_probed, s.note) = (false, None, false, None);
+        for key in AUTOSTART_FIELDS {
+            form::discard(key, cx);
+        }
+    }
+
+    fn apps_load(cx: &mut Context<Self>) {
+        let on = is_on(default_apps::ID, cx);
+        let s = st(cx);
+        // Files can change behind Studio's back: re-read now and then. The
+        // defaults and startup entries only while their plugin is on.
+        if on && s.loaded_at.is_none_or(|t| t.elapsed() > RELOAD) {
             s.defaults = None;
             s.autostart = None;
             s.loaded_at = Some(std::time::Instant::now());
@@ -313,6 +339,9 @@ impl StudioView {
         }
         if s.entries.is_none() {
             s.entries = Some(apps::desktop_entries().into());
+        }
+        if !on {
+            return;
         }
         if s.defaults.is_none() {
             let file = apps::mimeapps_file();
@@ -326,6 +355,10 @@ impl StudioView {
             cx.spawn(async move |this, cx| {
                 let active = cx.background_executor().spawn(async { mandara_ui::plugins::system_admin::systemd_runs_autostart() }).await;
                 let _ = this.update(cx, |_, cx| {
+                    // Switched off meanwhile: nobody asks any more.
+                    if !st(cx).systemd_probed {
+                        return;
+                    }
                     st(cx).systemd_autostart = Some(active);
                     cx.notify();
                 });
@@ -387,7 +420,8 @@ impl StudioView {
         let bar = self.apps_tab_bar(tab, p, cx);
         let body = match tab {
             AppsTab::Installed => self.apps_installed(cfg, p, cx),
-            AppsTab::Defaults => self.apps_defaults_tab(cfg, p, cx),
+            AppsTab::Defaults => self.apps_defaults_tab(cfg, p, window, cx),
+            AppsTab::Startup if !is_on(default_apps::ID, cx) => self.plugin_gate(default_apps::ID, &DEFAULT_APPS_GATE, p, window, cx),
             AppsTab::Startup => self.apps_startup_tab(cfg, p, cx),
             AppsTab::Launching => self.apps_launching_tab(cfg, p, cx),
         };
@@ -1181,7 +1215,7 @@ impl StudioView {
 
     // ── Defaults / Startup / Launching ───────────────────────────────────
 
-    fn apps_defaults_tab(&mut self, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    fn apps_defaults_tab(&mut self, cfg: &ShellConfig, p: &MandaraPalette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let preferred: Vec<&'static Setting> = registry::in_section(Section::Applications).filter(|s| s.group == PREFERRED).collect();
         let rows = self.rows(preferred, cfg, p, cx);
         let detected = {
@@ -1192,12 +1226,26 @@ impl StudioView {
                 &[("terminal", &value(a.terminal_command())), ("files", &value(a.file_manager_command())), ("browser", &a.browser_command().unwrap_or_else(|| t("your default").into()))],
             )
         };
-        let defaults = self.apps_defaults(p, cx);
+        // Off, the plugin's offer takes the place of the defaults; what
+        // Mandara itself opens stays below.
+        let defaults = if is_on(default_apps::ID, cx) {
+            let defaults = self.apps_defaults(p, cx);
+            div()
+                .row()
+                .flex_col()
+                .gap(px(SPACE_10_PX))
+                .child(group_title(t("Opens files and links"), p))
+                .child(Self::apps_intro(t("The app each kind of file or link opens in, for every app that asks the system (mimeapps.list)."), p))
+                .child(defaults)
+                .into_any_element()
+        } else {
+            self.plugin_gate(default_apps::ID, &DEFAULT_APPS_GATE, p, window, cx)
+        };
         div()
             .row()
             .flex_col()
             .gap(px(SPACE_22_PX))
-            .child(div().row().flex_col().gap(px(SPACE_10_PX)).child(group_title(t("Opens files and links"), p)).child(Self::apps_intro(t("The app each kind of file or link opens in, for every app that asks the system (mimeapps.list)."), p)).child(defaults))
+            .child(defaults)
             .child(div().row().flex_col().gap(px(SPACE_8_PX)).child(rows).child(div().px(px(SPACE_10_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(detected)))
             .into_any_element()
     }

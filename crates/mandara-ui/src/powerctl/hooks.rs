@@ -4,27 +4,52 @@
 //! commands. Lock / power / idle events are emitted where they happen
 //! (`lock`, [`super::battery`], [`super::idle`]).
 //!
-//! Also mirrors `general.offline` into [`mandara_services::offline`].
+//! Event hooks are the Automations plugin, on by default. It owns the event
+//! hooks in Studio → Power & Idle and the `hooks …` commands. Switched off
+//! or removed, no rule and no template command runs, sleep is no longer
+//! held for "before sleep" rules, the shell stops watching the palette, the
+//! Wi-Fi and Bluetooth switches for events, and the list of recent runs is
+//! dropped; a command already running ends within its time limit. The rules
+//! stay saved and run again once it is back on (`started` only runs when
+//! the shell starts). The commands of idle behaviours and of the session
+//! menu, and the launcher's skills, aren't hooks: they keep working.
+//!
+//! Also mirrors `general.offline` into [`mandara_services::offline`],
+//! which has nothing to do with the plugin and never waits for it.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use gpui::App;
+use gpui::{App, Global, Subscription};
 use mandara_config::power::HookEvent;
-use mandara_config::ShellConfig;
+use mandara_config::{PluginsConfig, ShellConfig};
 use mandara_i18n::tk;
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginRegistry};
+use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_services::hooks;
 use serde_json::json;
 
 use crate::state::config;
 
-/// Owner id of the hook commands.
-const OWNER: &str = "core";
+/// The Automations plugin's id; it owns the hook commands.
+pub const ID: &str = "automations";
+
+/// Whether the plugin is on in `plugins`, readable where the registry
+/// isn't. It ships switched on, so only switching it off or removing it
+/// turns it off.
+pub fn on(plugins: &PluginsConfig) -> bool {
+    !plugins.disabled.iter().any(|d| d == ID) && !plugins.is_removed(ID)
+}
+
+/// The palette, Wi-Fi and Bluetooth watchers, held only while hooks can run.
+#[derive(Default)]
+struct Watching(Option<[Subscription; 2]>);
+impl Global for Watching {}
 
 /// What the last observed config said, to detect edges.
 #[derive(Clone, PartialEq)]
 struct Seen {
+    /// The Automations plugin is on.
+    on: bool,
     hooks: mandara_config::power::HooksConfig,
     skills: Vec<mandara_config::Skill>,
     offline: bool,
@@ -34,7 +59,7 @@ struct Seen {
 
 impl Seen {
     fn of(cfg: &ShellConfig) -> Self {
-        Self { hooks: cfg.hooks.clone(), skills: cfg.launcher.skills.clone(), offline: cfg.general.offline, wallpaper: cfg.wallpaper.path.clone(), mode: cfg.theme.mode }
+        Self { on: on(&cfg.plugins), hooks: cfg.hooks.clone(), skills: cfg.launcher.skills.clone(), offline: cfg.general.offline, wallpaper: cfg.wallpaper.path.clone(), mode: cfg.theme.mode }
     }
 }
 
@@ -46,7 +71,7 @@ fn path_text(p: &Option<PathBuf>) -> String {
 pub fn init(cx: &mut App) {
     let store = config(cx);
     let first = Seen::of(store.read(cx).get());
-    hooks::configure(&first.hooks, &first.skills);
+    follow(cx);
     mandara_services::offline::set(first.offline);
     hooks::emit(HookEvent::Started, &[("version", env!("CARGO_PKG_VERSION").to_string())]);
 
@@ -56,8 +81,8 @@ pub fn init(cx: &mut App) {
         if next == seen {
             return;
         }
-        if next.hooks != seen.hooks || next.skills != seen.skills {
-            hooks::configure(&next.hooks, &next.skills);
+        if next.on != seen.on || next.hooks != seen.hooks || next.skills != seen.skills {
+            follow(cx);
         }
         if next.offline != seen.offline {
             mandara_services::offline::set(next.offline);
@@ -72,8 +97,40 @@ pub fn init(cx: &mut App) {
         seen = next;
     })
     .detach();
+}
 
-    // The palette (any source: preset, wallpaper colors, adjustments).
+/// Hands the services the rules and watches for the events they need, or
+/// lets go of both while the plugin is off.
+fn follow(cx: &mut App) {
+    let store = config(cx);
+    let (on, listening) = {
+        let c = store.read(cx).get();
+        let on = on(&c.plugins);
+        hooks::configure(on.then_some(&c.hooks), &c.launcher.skills);
+        (on, on && c.hooks.enabled)
+    };
+    tracing::debug!("automations: on {on}, listening {listening}");
+    if listening != cx.default_global::<Watching>().0.is_some() {
+        let watching = listening.then(|| [watch_palette(cx), watch_radios(cx)]);
+        cx.default_global::<Watching>().0 = watching;
+    }
+}
+
+/// Lets go of the rules, the recent runs and the watchers.
+pub(crate) fn stop(cx: &mut App) {
+    hooks::configure(None, &config(cx).read(cx).get().launcher.skills);
+    cx.default_global::<Watching>().0 = None;
+}
+
+/// Starts again after [`stop`] when the plugin is on (a restart from
+/// Studio).
+pub(crate) fn resume(cx: &mut App) {
+    follow(cx);
+}
+
+/// The palette (any source: preset, wallpaper colors, adjustments), from
+/// what it is now.
+fn watch_palette(cx: &mut App) -> Subscription {
     let theme = mandara_core::theme_entity(cx);
     let key = |cx: &App| {
         let p = mandara_core::theme_entity(cx).read(cx).target().clone();
@@ -91,25 +148,37 @@ pub fn init(cx: &mut App) {
             last = next;
         }
     })
-    .detach();
+}
 
-    // Wi-Fi and Bluetooth switches (edges only, never the first reading).
+/// The Wi-Fi and Bluetooth switches: available and on, each.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Radios {
+    wifi: (bool, bool),
+    bluetooth: (bool, bool),
+}
+
+impl Radios {
+    fn now(h: &crate::hub::Hub) -> Self {
+        Self { wifi: (h.network.available, h.network.wifi_enabled), bluetooth: (h.bluetooth.available, h.bluetooth.powered) }
+    }
+
+    /// The switches flipped since `self` (a radio appearing isn't a flip).
+    fn flipped(self, next: Self) -> impl Iterator<Item = HookEvent> {
+        let flip = |was: (bool, bool), is: (bool, bool), on, off| (was.0 && is.0 && was.1 != is.1).then_some(if is.1 { on } else { off });
+        [flip(self.wifi, next.wifi, HookEvent::WifiOn, HookEvent::WifiOff), flip(self.bluetooth, next.bluetooth, HookEvent::BluetoothOn, HookEvent::BluetoothOff)].into_iter().flatten()
+    }
+}
+
+fn watch_radios(cx: &mut App) -> Subscription {
     let hub = crate::hub::hub(cx);
-    let mut radios: Option<(bool, bool, bool, bool)> = None;
+    let mut radios = Radios::now(hub.read(cx));
     cx.observe(&hub, move |hub, cx| {
-        let h = hub.read(cx);
-        let next = (h.network.available, h.network.wifi_enabled, h.bluetooth.available, h.bluetooth.powered);
-        if let Some((net_ok, wifi, bt_ok, bt)) = radios {
-            if net_ok && next.0 && wifi != next.1 {
-                hooks::emit(if next.1 { HookEvent::WifiOn } else { HookEvent::WifiOff }, &[]);
-            }
-            if bt_ok && next.2 && bt != next.3 {
-                hooks::emit(if next.3 { HookEvent::BluetoothOn } else { HookEvent::BluetoothOff }, &[]);
-            }
+        let next = Radios::now(hub.read(cx));
+        for event in radios.flipped(next) {
+            hooks::emit(event, &[]);
         }
-        radios = Some(next);
+        radios = next;
     })
-    .detach();
 }
 
 /// Template keys `[hooks.template_post]` may use, matched against the
@@ -124,10 +193,10 @@ fn rendered_keys(files: &[PathBuf]) -> Vec<&'static str> {
 /// Theme files for other apps were written: `templates-rendered` hooks and
 /// each written template's `[hooks.template_post]` command.
 pub fn templates_rendered(files: &[PathBuf], cx: &App) {
-    if files.is_empty() {
+    let cfg = config(cx).read(cx).snapshot();
+    if files.is_empty() || !on(&cfg.plugins) {
         return;
     }
-    let cfg = config(cx).read(cx).snapshot();
     let list = files.iter().map(|f| f.to_string_lossy()).collect::<Vec<_>>().join(":");
     let keys = rendered_keys(files);
     hooks::emit(HookEvent::TemplatesRendered, &[("files", list), ("templates", keys.join(","))]);
@@ -145,8 +214,9 @@ pub fn templates_rendered(files: &[PathBuf], cx: &App) {
 }
 
 pub fn register(r: &mut PluginRegistry) {
+    r.register(PluginManifest::builtin(ID, tk("Automations"), tk("Run your own commands when things happen: lock, sleep, wallpaper, Wi-Fi, battery and more"), None), |_, _, _| PluginInstance::empty());
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new("hooks list", tk("Event hooks: every event with its rules (JSON)"), |_, cx| {
             let cfg = config(cx).read(cx).snapshot();
             let events: Vec<_> = HookEvent::ALL
@@ -161,12 +231,12 @@ pub fn register(r: &mut PluginRegistry) {
         .example("hooks list"),
     );
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new("hooks status", tk("Recent hook runs with exit codes and durations (JSON)"), |_, _| Ok(json!(hooks::history()))).example("hooks status"),
     );
     let ids: &'static [&'static str] = Box::leak(HookEvent::ALL.iter().map(|e| e.id()).collect::<Vec<_>>().into_boxed_slice());
     r.command(
-        OWNER,
+        ID,
         CommandSpec::new_output("hooks test", tk("Run an event's hooks now with MANDARA_TEST=1 and report the results"), |a, _| {
             let event = HookEvent::from_id(a.str(0)?).ok_or_else(|| mandara_i18n::t("Unknown event").to_string())?;
             let rule = a.get(1).map(|_| a.int(1)).transpose()?;
@@ -189,6 +259,55 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_is_on_until_switched_off_or_removed() {
+        let mut plugins = PluginsConfig::default();
+        assert!(on(&plugins));
+        plugins.disabled.push(ID.into());
+        assert!(!on(&plugins));
+        plugins.disabled.clear();
+        plugins.removed.push(ID.into());
+        assert!(!on(&plugins));
+    }
+
+    #[test]
+    fn it_owns_the_hook_commands_and_no_idle_or_session_one() {
+        let mut r = PluginRegistry::default();
+        crate::plugins::register_builtin(&mut r);
+        assert!(r.is_enabled(ID, &PluginsConfig::default()));
+        let mut owned: Vec<&str> = r.commands.all().iter().filter(|c| c.owner == ID).map(|c| c.path).collect();
+        owned.sort_unstable();
+        assert_eq!(owned, ["hooks list", "hooks status", "hooks test"]);
+        assert!(r.commands.all().iter().filter(|c| c.owner == ID).all(|c| !c.works_when_off));
+    }
+
+    #[test]
+    fn switching_it_off_keeps_the_rules_and_offline_mode() {
+        let mut cfg = ShellConfig::default();
+        cfg.hooks.rules.push(mandara_config::power::HookRule { event: HookEvent::Locked, command: "true".into(), ..Default::default() });
+        cfg.general.offline = true;
+        let before = Seen::of(&cfg);
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, ID, "Automations", false, None).unwrap();
+        let off = Seen::of(&cfg);
+        assert!(!off.on && off != before, "the shell acts on the switch");
+        assert!(off.hooks == before.hooks && off.offline, "rules and Offline mode stay as they were");
+        mandara_plugins::lifecycle::remove(&mut cfg, ID, "Automations").unwrap();
+        let removed = Seen::of(&cfg);
+        assert!(!removed.on && removed.hooks == before.hooks && removed.offline);
+    }
+
+    #[test]
+    fn radio_switches_report_flips_but_not_a_radio_appearing() {
+        let radios = |wifi, bluetooth| Radios { wifi, bluetooth };
+        let flips = |a: Radios, b: Radios| a.flipped(b).collect::<Vec<_>>();
+        let on = radios((true, true), (true, true));
+        assert!(flips(Radios::default(), on).is_empty(), "the first reading");
+        assert!(flips(on, on).is_empty());
+        assert_eq!(flips(on, radios((true, false), (true, true))), [HookEvent::WifiOff]);
+        assert_eq!(flips(radios((true, false), (true, false)), on), [HookEvent::WifiOn, HookEvent::BluetoothOn]);
+        assert!(flips(on, radios((false, false), (true, true))).is_empty(), "an adapter unplugged");
+    }
 
     #[test]
     fn template_keys_match_written_paths() {

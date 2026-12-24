@@ -17,17 +17,26 @@
 //!
 //! Other modules call [`show`] with an [`OsdEvent`] (or [`show_kind`] with
 //! a kind and an [`OsdPayload`]).
+//!
+//! On-screen displays are a first-party plugin, on by default. It owns
+//! Studio → On-Screen Displays and the `osd …` commands. Switched off or
+//! removed (or with `general.osd` off), no pill shows, an open one closes,
+//! the shell stops comparing audio and keyboard-layout changes for pills,
+//! and the keyboard-light sampling thread ends ([`follow`]). The brightness
+//! level, its keys, the `brightness …` commands, the software dimming that
+//! follows them and the brightness sound belong to the core and carry on;
+//! low-battery notifications do too. Nothing saved changes, and switching
+//! it on again shows only what changes from then on.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
 use gpui::{App, AppContext as _, Context, Entity, FontWeight, Global, IntoElement, ParentElement, Render, Styled, Window, WindowHandle, div, prelude::FluentBuilder as _, px};
-use mandara_config::{OsdPosition, ShellConfig};
+use mandara_config::{OsdPosition, PluginsConfig, ShellConfig};
 use mandara_core::{FrameClock, InputMaskRegistry, LayerSurfaceSpec, SpringConfig, SpringValue, SurfaceRole, ToGpui, oklab_gradient};
 use mandara_i18n::{t, tf, tk};
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
+use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginInstance, PluginManifest, PluginRegistry};
 use mandara_services::AudioState;
 use mandara_services::backlight;
 use mandara_theme::{Color, MandaraPalette};
@@ -39,6 +48,12 @@ use crate::icons::{ICON_NAMES, icon};
 use crate::kit::text;
 use crate::plugins::panel_fx::{elevation, partner, readable, surface_edge};
 use crate::state::config;
+
+/// The plugin's id.
+pub const ID: &str = "osd";
+/// Owner of the brightness commands: the brightness keys use them, so they
+/// work whether pills are on or off.
+const CORE: &str = "core";
 
 /// Volume changes smaller than this (fraction of 100 %) don't pop the OSD.
 const VOLUME_EPSILON: f32 = 0.004;
@@ -455,14 +470,23 @@ pub struct Osd {
     window: Option<WindowHandle<OsdView>>,
     /// The geometry the open surface was created with.
     geometry: Option<Geometry>,
-    /// Keyboard-LED sampling only runs while OSDs are on.
-    leds_enabled: Arc<AtomicBool>,
-    last_audio: Option<AudioState>,
-    last_layout: String,
+    /// The automatic triggers, held only while pills are wanted.
+    listening: Option<Listening>,
     /// The single pending wake-up that fades the OSD out after the hold;
     /// replaced (not stacked) by every new event, so a burst of volume
     /// steps leaves one timer instead of one per step.
     fade_wake: Option<gpui::Task<()>>,
+}
+
+/// What pops pills by itself; dropping it stops the work.
+struct Listening {
+    /// Compares audio and keyboard-layout changes from the hub.
+    _hub: gpui::Subscription,
+    /// Whether the keyboard lights are followed.
+    leds_wanted: bool,
+    /// Receives the keyboard lights (its sampling thread ends with it);
+    /// `None` too on a keyboard without any.
+    _leds: Option<gpui::Task<()>>,
 }
 
 #[derive(Clone)]
@@ -473,13 +497,25 @@ fn osd(cx: &App) -> Option<Entity<Osd>> {
     cx.try_global::<GlobalOsd>().map(|g| g.0.clone())
 }
 
+/// Whether the plugin is on in `plugins`, readable where the registry
+/// isn't. It ships switched on, so only switching it off or removing it
+/// turns it off.
+pub fn on(plugins: &PluginsConfig) -> bool {
+    !plugins.disabled.iter().any(|d| d == ID) && !plugins.is_removed(ID)
+}
+
+/// Whether pills may show at all: the plugin and `general.osd`.
+fn active(c: &ShellConfig) -> bool {
+    c.general.osd && on(&c.plugins)
+}
+
 fn enabled(cx: &App) -> bool {
-    config(cx).read(cx).get().general.osd
+    active(config(cx).read(cx).get())
 }
 
 /// Whether any keyboard light has an on-screen display.
 fn wants_leds(c: &ShellConfig) -> bool {
-    c.general.osd && (c.osd.kinds.lock_keys || c.osd.kinds.keyboard_backlight)
+    active(c) && (c.osd.kinds.lock_keys || c.osd.kinds.keyboard_backlight)
 }
 
 fn hold(cfg: &ShellConfig) -> Duration {
@@ -505,18 +541,18 @@ impl Geometry {
     }
 }
 
-/// Shows `kind` with `payload` (respecting `general.osd` and the kind's
-/// switch). Returns whether it is shown.
+/// Shows `kind` with `payload` (respecting the plugin, `general.osd` and
+/// the kind's switch). Returns whether it is shown.
 pub fn show_kind(kind: OsdKind, payload: OsdPayload, cx: &mut App) -> bool {
     show(OsdEvent::new(kind, payload), cx)
 }
 
-/// Shows `event` (respecting `general.osd` and `[osd.kinds]`). Returns
+/// Shows `event` (respecting the plugin, `general.osd` and `[osd.kinds]`). Returns
 /// whether it is shown.
 pub fn show(event: OsdEvent, cx: &mut App) -> bool {
     let Some(entity) = osd(cx) else { return false };
     let cfg = config(cx).read(cx).snapshot();
-    if !cfg.general.osd || !event.kind.enabled_in(&cfg) {
+    if !active(&cfg) || !event.kind.enabled_in(&cfg) {
         return false;
     }
     entity.update(cx, |o, cx| {
@@ -588,59 +624,11 @@ fn surface_spec(cfg: &ShellConfig, g: Geometry, cx: &App) -> LayerSurfaceSpec {
 
 /// Installs the OSD and its automatic triggers.
 pub fn init(hub: &Entity<Hub>, cx: &mut App) {
-    let leds_enabled = Arc::new(AtomicBool::new(wants_leds(config(cx).read(cx).get())));
-    let entity = cx.new(|_| Osd {
-        event: None,
-        shown_at: None,
-        window: None,
-        geometry: None,
-        leds_enabled: leds_enabled.clone(),
-        last_audio: None,
-        last_layout: String::new(),
-        fade_wake: None,
-    });
-    cx.set_global(GlobalOsd(entity.clone()));
-
-    // Audio and keyboard layout, from the hub.
-    let osd_entity = entity.clone();
-    cx.observe(hub, move |hub, cx| {
-        let (audio, layout) = {
-            let h = hub.read(cx);
-            (h.audio.clone(), h.keyboard_layout.clone())
-        };
-        let (prev_audio, prev_layout) = {
-            let o = osd_entity.read(cx);
-            (o.last_audio.clone(), o.last_layout.clone())
-        };
-        if prev_audio.as_ref() != Some(&audio) || prev_layout != layout {
-            osd_entity.update(cx, |o, _| {
-                o.last_audio = Some(audio.clone());
-                o.last_layout = layout.clone();
-            });
-        }
-        let labels = crate::state::config(cx).read(cx).get().audio.clone();
-        if let Some(event) = prev_audio.as_ref().and_then(|prev| audio_change(prev, &audio, &labels)) {
-            show(event, cx);
-        }
-        if !prev_layout.is_empty() && !layout.is_empty() && layout != prev_layout {
-            show(OsdEvent::layout(&layout), cx);
-        }
-    })
-    .detach();
-
-    // Follow the toggle: pause LED sampling, close a visible pill.
-    let osd_entity = entity.clone();
-    cx.observe(&config(cx), move |cfg, cx| {
-        let c = cfg.read(cx).get();
-        let on = wants_leds(c);
-        let master = c.general.osd;
-        let flag = osd_entity.read(cx).leds_enabled.clone();
-        flag.store(on, Ordering::Relaxed);
-        if !master && let Some(h) = osd_entity.update(cx, |o, _| o.window.take()) {
-            let _ = h.update(cx, |_, window, _| window.remove_window());
-        }
-    })
-    .detach();
+    let entity = cx.new(|_| Osd { event: None, shown_at: None, window: None, geometry: None, listening: None, fade_wake: None });
+    cx.set_global(GlobalOsd(entity));
+    follow(hub, cx);
+    let hub = hub.clone();
+    cx.observe(&config(cx), move |_, cx| follow(&hub, cx)).detach();
 
     if let Some(b) = backlight::primary() {
         remember_backlight(b.level());
@@ -661,21 +649,98 @@ pub fn init(hub: &Entity<Hub>, cx: &mut App) {
         })
         .detach();
     }
-    if let Some(rx) = mandara_services::leds::watch(leds_enabled) {
-        cx.spawn(async move |cx| {
-            use mandara_services::leds::LedChange;
-            while let Ok(change) = rx.recv().await {
-                let event = match change {
-                    LedChange::CapsLock(on) => OsdEvent::caps(on),
-                    LedChange::NumLock(on) => OsdEvent::num_lock(on),
-                    LedChange::ScrollLock(on) => OsdEvent::scroll_lock(on),
-                    LedChange::KeyboardBacklight(level) => OsdEvent::keyboard_backlight(level),
-                };
-                let _ = cx.update(|cx| show(event, cx));
-            }
-        })
-        .detach();
+}
+
+/// Starts or stops the automatic triggers to match the plugin,
+/// `general.osd` and the keyboard-light switches.
+fn follow(hub: &Entity<Hub>, cx: &mut App) {
+    let Some(entity) = osd(cx) else { return };
+    let (on, leds) = {
+        let c = config(cx).read(cx).get();
+        (active(c), wants_leds(c))
+    };
+    if !on {
+        stop(cx);
+        return;
     }
+    if entity.read(cx).listening.is_none() {
+        let hub = watch_hub(hub, cx);
+        entity.update(cx, |o, _| o.listening = Some(Listening { _hub: hub, leds_wanted: false, _leds: None }));
+    }
+    if entity.read(cx).listening.as_ref().is_some_and(|l| l.leds_wanted) != leds {
+        let task = if leds { watch_leds(cx) } else { None };
+        entity.update(cx, |o, _| {
+            if let Some(l) = &mut o.listening {
+                l.leds_wanted = leds;
+                l._leds = task;
+            }
+        });
+    }
+}
+
+/// Lets go of everything pills need: the triggers, the pending fade, the
+/// last event and an open pill.
+pub(crate) fn stop(cx: &mut App) {
+    let Some(entity) = osd(cx) else { return };
+    let window = entity.update(cx, |o, _| {
+        o.listening = None;
+        o.fade_wake = None;
+        o.event = None;
+        o.shown_at = None;
+        o.geometry = None;
+        o.window.take()
+    });
+    if let Some(h) = window {
+        let _ = h.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+/// Starts the triggers again after [`stop`] when the plugin is on (a
+/// restart from Studio).
+pub(crate) fn resume(cx: &mut App) {
+    follow(&crate::hub::hub(cx), cx);
+}
+
+/// Audio and keyboard layout, from the hub. The present state is the
+/// baseline, so switching pills on shows none for what changed before.
+fn watch_hub(hub: &Entity<Hub>, cx: &mut App) -> gpui::Subscription {
+    let (mut last_audio, mut last_layout) = {
+        let h = hub.read(cx);
+        (h.audio.clone(), h.keyboard_layout.clone())
+    };
+    cx.observe(hub, move |hub, cx| {
+        let h = hub.read(cx);
+        let audio = (h.audio != last_audio).then(|| std::mem::replace(&mut last_audio, h.audio.clone()));
+        let layout = (h.keyboard_layout != last_layout).then(|| std::mem::replace(&mut last_layout, h.keyboard_layout.clone()));
+        if let Some(prev) = audio
+            && let Some(event) = audio_change(&prev, &last_audio, &config(cx).read(cx).get().audio)
+        {
+            show(event, cx);
+        }
+        if let Some(prev) = layout
+            && !prev.is_empty()
+            && !last_layout.is_empty()
+        {
+            show(OsdEvent::layout(&last_layout), cx);
+        }
+    })
+}
+
+/// Pills for the lock keys and the keyboard backlight.
+fn watch_leds(cx: &mut App) -> Option<gpui::Task<()>> {
+    use mandara_services::leds::LedChange;
+    let rx = mandara_services::leds::watch()?;
+    Some(cx.spawn(async move |cx| {
+        while let Ok(change) = rx.recv().await {
+            let event = match change {
+                LedChange::CapsLock(on) => OsdEvent::caps(on),
+                LedChange::NumLock(on) => OsdEvent::num_lock(on),
+                LedChange::ScrollLock(on) => OsdEvent::scroll_lock(on),
+                LedChange::KeyboardBacklight(level) => OsdEvent::keyboard_backlight(level),
+            };
+            cx.update(|cx| show(event, cx));
+        }
+    }))
 }
 
 /// What changed between two audio samples, if worth an OSD. A different
@@ -747,7 +812,7 @@ impl Render for OsdView {
         let Some(event) = event else { return div().size_full().child(commit).into_any_element() };
         let cfg = config(cx).read(cx).snapshot();
         let _motion = mandara_core::spring::MotionScope::new(mandara_config::motion::surface_speed(cfg.motion.surfaces.osd));
-        let visible = shown_at.is_some_and(|t| t.elapsed() < hold(&cfg)) && cfg.general.osd;
+        let visible = shown_at.is_some_and(|t| t.elapsed() < hold(&cfg)) && active(&cfg);
         let reduce = mandara_core::spring::motion_profile().reduce;
         self.presence.set_instant(reduce);
         self.level.set_instant(reduce);
@@ -1196,9 +1261,9 @@ async fn first_after_both<T>(first: async_channel::Receiver<T>, then: async_chan
 const LIVE_KINDS: &[&str] = &["volume", "mic", "brightness", "layout", "capslock", "numlock", "scrolllock", "kbd-backlight", "media", "dnd", "privacy", "output-device"];
 
 pub fn register(r: &mut PluginRegistry) {
-    let owner = "osd";
+    r.register(PluginManifest::builtin(ID, tk("On-screen displays"), tk("A brief pill for volume, brightness, keyboard layout, lock keys and more"), None), |_, _, _| PluginInstance::empty());
     r.command(
-        owner,
+        ID,
         CommandSpec::new("osd", tk("Show an on-screen display with the current value"), |a, cx| {
             let what = a.str(0)?;
             let kind = OsdKind::parse(what).ok_or_else(|| tf("Unknown OSD \"{name}\"", &[("name", &what)]))?;
@@ -1210,7 +1275,7 @@ pub fn register(r: &mut PluginRegistry) {
         .example("osd volume"),
     );
     r.command(
-        owner,
+        ID,
         CommandSpec::new("osd show", tk("Show a custom on-screen display (scripts, plugins)"), |a, cx| {
             let title = a.str(0)?.to_string();
             let mut payload = OsdPayload::default().with_title(title);
@@ -1243,14 +1308,14 @@ pub fn register(r: &mut PluginRegistry) {
         .example("osd show Backup --icon check done"),
     );
     r.command(
-        owner,
+        ID,
         CommandSpec::new("osd kinds", tk("Every on-screen display kind and whether it is on"), |_, cx| {
             let cfg = config(cx).read(cx).snapshot();
-            Ok(json!(OsdKind::ALL.iter().map(|k| json!({ "kind": k.id(), "enabled": cfg.general.osd && k.enabled_in(&cfg) })).collect::<Vec<_>>()))
+            Ok(json!(OsdKind::ALL.iter().map(|k| json!({ "kind": k.id(), "enabled": active(&cfg) && k.enabled_in(&cfg) })).collect::<Vec<_>>()))
         }),
     );
     r.command(
-        owner,
+        CORE,
         CommandSpec::new("brightness status", tk("Backlight devices and levels"), |_, cx| {
             let devices = backlight::devices();
             let primary = backlight::primary().map(|b| b.name);
@@ -1259,7 +1324,7 @@ pub fn register(r: &mut PluginRegistry) {
     );
     for (path, summary, sign) in [("brightness up", tk("Raise the screen brightness (percent step, default 5)"), 1.0_f32), ("brightness down", tk("Lower the screen brightness (percent step, default 5)"), -1.0)] {
         r.command(
-            owner,
+            CORE,
             CommandSpec::new_output(path, summary, move |a, cx| {
                 let step = a.get(0).map(|s| s.parse::<f32>().map_err(|_| t("Step must be a number").to_string())).transpose()?.unwrap_or(DEFAULT_STEP_PERCENT);
                 let current = crate::soft_brightness::level(cx)
@@ -1272,7 +1337,7 @@ pub fn register(r: &mut PluginRegistry) {
         );
     }
     r.command(
-        owner,
+        CORE,
         CommandSpec::new_output("brightness set", tk("Set the screen brightness in percent"), |a, cx| set_level(a.number(0)? as f32 / PERCENT, cx))
             .arg(ArgSpec::required("percent", ArgKind::Number, "1-100"))
             .example("brightness set 60"),
@@ -1371,6 +1436,60 @@ mod tests {
         assert_eq!(OsdKind::parse("caps"), Some(OsdKind::CapsLock));
         assert_eq!(OsdKind::parse("nope"), None);
         assert!(LIVE_KINDS.iter().all(|k| OsdKind::parse(k).is_some()));
+    }
+
+    #[test]
+    fn it_is_on_until_switched_off_or_removed() {
+        let mut plugins = PluginsConfig::default();
+        assert!(on(&plugins));
+        plugins.disabled.push(ID.into());
+        assert!(!on(&plugins));
+        plugins.disabled.clear();
+        plugins.removed.push(ID.into());
+        assert!(!on(&plugins));
+    }
+
+    /// The pill commands are the plugin's; the brightness keys' commands
+    /// are the core's, so no switch can take them away.
+    #[test]
+    fn it_owns_the_pills_but_not_the_brightness_keys() {
+        let mut r = PluginRegistry::default();
+        crate::plugins::register_builtin(&mut r);
+        assert!(r.is_enabled(ID, &PluginsConfig::default()));
+        let owner = |path: &str| r.commands.all().iter().find(|c| c.path == path).map(|c| (c.owner.clone(), c.works_when_off));
+        for path in ["osd", "osd show", "osd kinds"] {
+            assert_eq!(owner(path), Some((ID.into(), false)), "{path}");
+        }
+        for path in ["brightness status", "brightness up", "brightness down", "brightness set"] {
+            assert_eq!(owner(path), Some((CORE.into(), false)), "{path}");
+        }
+        assert!(r.manifest(CORE).is_none(), "the core has no switch");
+    }
+
+    #[test]
+    fn switching_it_off_stops_the_pills_and_keeps_their_settings() {
+        let mut cfg = ShellConfig::default();
+        cfg.osd.scale = 1.3;
+        cfg.osd.kinds.media = true;
+        let saved = cfg.osd.clone();
+        assert!(active(&cfg) && wants_leds(&cfg));
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, ID, "On-screen displays", false, None).unwrap();
+        assert!(!active(&cfg) && !wants_leds(&cfg), "nothing shows and no light is sampled");
+        assert!(cfg.osd == saved && cfg.general.osd, "the settings stay as they were");
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, ID, "On-screen displays", true, None).unwrap();
+        assert!(active(&cfg) && wants_leds(&cfg));
+        mandara_plugins::lifecycle::remove(&mut cfg, ID, "On-screen displays").unwrap();
+        assert!(!active(&cfg));
+        assert!(cfg.osd == saved);
+        // The page's own master switch stops the work the same way.
+        let mut cfg = ShellConfig::default();
+        cfg.general.osd = false;
+        assert!(!active(&cfg) && !wants_leds(&cfg));
+        // And without any keyboard-light pill, nothing samples the lights.
+        cfg.general.osd = true;
+        cfg.osd.kinds.lock_keys = false;
+        cfg.osd.kinds.keyboard_backlight = false;
+        assert!(active(&cfg) && !wants_leds(&cfg));
     }
 
     #[test]

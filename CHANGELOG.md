@@ -6,6 +6,20 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **Six more parts of Mandara are plugins.** On-screen displays, Displays,
+  Input devices, Default apps & startup, Automations (your event hooks) and
+  Users can now be switched off or removed in Studio → Plugins, like the
+  rest. All six are on, so nothing changes until you decide. Switching one
+  off stops its background work and leaves your settings, screens, accounts
+  and startup apps exactly as they are.
+
+### Under the hood
+
+- **The lock-key watcher ends when nothing shows it.** With on-screen
+  displays or their lock keys off, its thread stops instead of idling.
+
 ## 0.63.0 — 2026-12-24
 
 About lists every recent contributor, Update all stays in the shell, video wallpapers follow the GPU, and the bar gains a shortcuts menu, edge menus, per-item capsules, a visualizer and a preset switcher.

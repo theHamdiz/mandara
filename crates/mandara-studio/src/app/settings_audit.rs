@@ -327,13 +327,17 @@ fn field(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or_default()
 }
 
+/// Settings read through a method that keeps them in range, instead of
+/// their field.
+const READ_THROUGH: &[(&str, &str)] = &[("/displays/revert_seconds", "revert_secs")];
+
 /// Whether consumer code reads a shell (non-plugin-table) setting: its
-/// field is accessed somewhere outside its definition.
+/// field (or the method in [`READ_THROUGH`]) is used outside its definition.
 fn shell_setting_is_read(s: &Setting) -> bool {
     if !s.control.has_value() {
         return true;
     }
-    let name = field(s.path);
+    let name = READ_THROUGH.iter().find(|(path, _)| *path == s.path).map_or(field(s.path), |(_, method)| method);
     let access = format!(".{name}");
     sources().iter().any(|src| {
         src.text.match_indices(&access).any(|(at, _)| {

@@ -59,13 +59,13 @@ use crate::tokens::*;
 /// plugins get their own group).
 pub(crate) const PLUGIN_CATEGORIES: &[(&str, &[&str])] = &[
     (tk("Bar essentials"), &["workspaces", "active-window", "clock", "language", "keyboard-layout", "main-menu", "session", "quick-settings", "dock"]),
-    (tk("System"), &["network", "bluetooth", "tailscale", "phone-connect", "home-assistant", "compositor", "audio", "tray", "resources", "mini-stats", "bar-visualizer", "processes", "performance", "notifications", "clipboard", "drives", "power", "privacy", "privacy-center"]),
+    (tk("System"), &["network", "bluetooth", "tailscale", "phone-connect", "home-assistant", "compositor", "audio", "tray", "resources", "mini-stats", "bar-visualizer", "processes", "performance", "notifications", "osd", "clipboard", "drives", "displays", "input-devices", "power", "privacy", "privacy-center", "users"]),
     (tk("Maintenance"), &["maintenance", "updates", "services", "containers", "app-installer", "app-permissions", "backups", "profiles", "uptime", "crashes"]),
     (tk("Developer tools"), &["progress", "ports", "git-repos", "ci", "local-ai", "gpui-universe"]),
     (tk("Media & capture"), &["media", "equalizer", "radio", "screenshot", "color-picker", "soundscapes", "share"]),
     (tk("Look & feel"), &["typography", "motion", "app-templates", "wallpaper", "wallpaper-depth", "wallpaper-generator", "wallhaven", "cursors", "icon-themes", "boot-look"]),
     (tk("Desktop widgets"), &["desktop-clocks", "desktop-monitor", "desktop-decorations", "desktop-visualizers", "desktop-now-playing", "desktop-calendar", "desktop-weather", "desktop-world-clock", "desktop-countdown", "desktop-productivity", "desktop-sky", "desktop-identity", "desktop-fun", "desktop-info"]),
-    (tk("Productivity"), &["todo", "notes", "stash", "translator", "pomodoro", "authenticator", "screen-time", "window-switcher", "shortcuts", "keybinds", "breaks", "presentation"]),
+    (tk("Productivity"), &["todo", "notes", "stash", "translator", "pomodoro", "authenticator", "screen-time", "window-switcher", "shortcuts", "automations", "default-apps", "keybinds", "breaks", "presentation"]),
     (tk("Everyday info"), &["date-time", "weather", "feeds", "reddit", "prayer-times", "jannah", "quran", "hadith", "world-clock", "net-speed"]),
     (tk("Games"), &["sudoku", "2048"]),
     (tk("Third-party"), &[]),

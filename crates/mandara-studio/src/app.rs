@@ -16,6 +16,7 @@ use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tk, tr};
 use mandara_theme::MandaraPalette;
 use mandara_ui::icons::icon;
+use mandara_ui::plugins::lifecycle::is_on;
 use mandara_ui::state::{config, update_config};
 use serde_json::Value;
 
@@ -2827,6 +2828,22 @@ const PERFORMANCE_GATE: plugin_gate::Gate = plugin_gate::Gate {
     wont: &[tk("Sample anything while it's off, or keep you from restarting or quitting the shell")],
 };
 
+const OSD_GATE: plugin_gate::Gate = plugin_gate::Gate {
+    will: &[
+        tk("Shows a brief pill when the volume, brightness, keyboard layout or a lock key changes"),
+        tk("Lets scripts and plugins show their own"),
+    ],
+    wont: &[tk("Take over your volume and brightness keys: they work whether it's on or off")],
+};
+
+const USERS_GATE: plugin_gate::Gate = plugin_gate::Gate {
+    will: &[
+        tk("Lists the people who use this computer, with their photos and last sign-in"),
+        tk("Adds and removes accounts and changes names, passwords, photos and automatic login"),
+    ],
+    wont: &[tk("Change an account, a photo or automatic login when you switch it off")],
+};
+
 /// Whether the Date, time & location plugin is on (its registry's word).
 fn date_time_on(cfg: &ShellConfig, cx: &gpui::App) -> bool {
     cx.try_global::<mandara_plugins::PluginRegistry>().map_or_else(|| mandara_ui::plugins::date_time::on(&cfg.plugins), |r| r.is_enabled(mandara_ui::plugins::date_time::ID, &cfg.plugins))
@@ -3009,13 +3026,17 @@ impl Render for StudioView {
                 Section::Notifications => self.notifications_page(&cfg, &p, cx),
                 Section::Privacy => self.privacy_page(&cfg, &p, window, cx),
                 Section::Network => self.network_page(&cfg, &p, cx),
-                Section::Input => self.input_page(&cfg, &p, cx),
+                Section::Input => self.input_page(&cfg, &p, window, cx),
                 Section::Applications => self.apps_page(&cfg, &p, window, cx),
                 Section::Profiles => self.profiles_page(&cfg, &p, window, cx),
                 Section::Power => self.power_page(&cfg, &p, cx),
-                Section::Displays => self.displays_page(&cfg, &p, cx),
+                Section::Displays => self.displays_page(&cfg, &p, window, cx),
+                // Off, no pill shows and nothing listens for one: the offer.
+                Section::Osd if !is_on(mandara_ui::osd::ID, cx) => self.plugin_gate(mandara_ui::osd::ID, &OSD_GATE, &p, window, cx),
                 Section::Maintenance => self.maintenance(&p, window, cx),
                 Section::LoginScreen | Section::LockScreen => self.auth_page(&cfg, &p, window, cx),
+                // Off, the accounts read before were let go of (`plugin_release`).
+                Section::Users if !is_on(mandara_ui::plugins::users::ID, cx) => self.plugin_gate(mandara_ui::plugins::users::ID, &USERS_GATE, &p, window, cx),
                 Section::Users => {
                     if let Some(scope) = users_page::dialog_open(cx) {
                         self.page_dialog = Some(scope);

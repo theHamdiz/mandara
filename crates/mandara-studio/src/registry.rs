@@ -942,8 +942,8 @@ const BAR_SHOW_DATE: &str = "/datetime/bar_show_date";
 /// Motion's accessibility switches: they never wait behind the plugin.
 pub const MOTION_ACCESSIBILITY: [&str; 3] = ["/motion/follow_system", "/motion/intensity", "/motion/reduce_motion"];
 
-/// The opt-in plugin a setting belongs to: its rows show only while that
-/// plugin is on (Wallhaven's search options, the cursor settings).
+/// The plugin a setting belongs to: its rows show only while that plugin
+/// is on (Wallhaven's search options, the cursor settings, the pills).
 pub fn required_plugin(path: &str) -> Option<&'static str> {
     if path.starts_with("/wallpaper/wallhaven") {
         Some(mandara_config::upgrade::WALLHAVEN_ID)
@@ -978,6 +978,20 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
     } else if path.starts_with("/motion/") && !MOTION_ACCESSIBILITY.contains(&path) {
         // The accessibility switches stay reachable while Motion is off.
         Some(mandara_ui::plugins::motion::ID)
+    } else if path.starts_with("/osd/") || matches!(path, "/general/osd" | "/general/osd_position") {
+        Some(mandara_ui::osd::ID)
+    } else if path.starts_with("/displays/") && !path.starts_with("/displays/surfaces/") {
+        // Where the bar and the other parts show, and the night light,
+        // stay reachable while Displays is off.
+        Some(mandara_ui::plugins::displays::ID)
+    } else if path.starts_with("/compositor/input/") {
+        // The cursor's rows matched above.
+        Some(mandara_ui::plugins::input_devices::ID)
+    } else if path == "/apps/run_autostart" {
+        // The terminal, file manager and browser Mandara opens stay.
+        Some(mandara_ui::plugins::default_apps::ID)
+    } else if path.starts_with("/hooks/") {
+        Some(mandara_ui::powerctl::hooks::ID)
     } else {
         None
     }
@@ -5102,6 +5116,28 @@ mod tests {
         assert_eq!(super::required_plugin("/dock/motion/hover"), None, "the dock's own animations");
     }
 
+    /// Areas that became plugins hide their own rows while off, and leave
+    /// the rows of their neighbours on the same page alone.
+    #[test]
+    fn area_rows_belong_to_their_plugins_and_shared_rows_stay() {
+        use mandara_ui::plugins::{default_apps, displays, input_devices};
+        for (id, paths) in [
+            (mandara_ui::osd::ID, &["/general/osd", "/general/osd_position", "/osd/hold_ms", "/osd/kinds/volume"][..]),
+            (displays::ID, &["/displays/auto_profiles", "/displays/revert_seconds", "/displays/brightness/ddc", "/displays/soft_brightness/enabled"]),
+            (input_devices::ID, &["/compositor/input/keyboard/repeat_rate", "/compositor/input/touchpad/tap_to_click", "/compositor/input/focus_follows_mouse"]),
+            (default_apps::ID, &["/apps/run_autostart"]),
+            (mandara_ui::powerctl::hooks::ID, &["/hooks/enabled", "/hooks/timeout_s"]),
+        ] {
+            for path in paths {
+                assert!(super::settings().iter().any(|s| s.path == *path), "{path} is a setting");
+                assert_eq!(super::required_plugin(path), Some(id), "{path}");
+            }
+        }
+        for path in ["/night_light/enabled", "/displays/surfaces/osd", "/apps/terminal", "/apps/file_manager", "/apps/browser", "/idle/enabled", "/general/offline"] {
+            assert_eq!(super::required_plugin(path), None, "{path}");
+        }
+    }
+
     #[test]
     fn compositor_rows_belong_to_the_compositor_plugin_but_input_stays() {
         use mandara_ui::plugins::compositor::ID;
@@ -5114,13 +5150,10 @@ mod tests {
         ] {
             assert_eq!(super::required_plugin(path), Some(ID), "{path}");
         }
-        for path in [
-            "/compositor/input/keyboard/repeat_rate",
-            "/compositor/look/windows/style",
-            "/compositor/mango_overview/style",
-        ] {
+        for path in ["/compositor/look/windows/style", "/compositor/mango_overview/style"] {
             assert_eq!(super::required_plugin(path), None, "{path}");
         }
+        assert_eq!(super::required_plugin("/compositor/input/keyboard/repeat_rate"), Some(mandara_ui::plugins::input_devices::ID));
         assert_eq!(super::required_plugin("/compositor/mango_overview/gap"), Some(ID), "only the drop-in carries it");
         assert_eq!(super::required_plugin("/compositor/mango_overview/gap_inner"), Some(ID), "only the drop-in carries it");
         assert_eq!(
