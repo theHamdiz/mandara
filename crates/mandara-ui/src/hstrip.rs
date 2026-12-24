@@ -50,6 +50,15 @@ pub struct HStrip {
     drag: Rc<Cell<Option<Drag>>>,
     /// Right to left: the scroll range the position was last set for.
     rtl_range: Rc<Cell<f32>>,
+    /// The offset the row was last built with.
+    last: Rc<Cell<f32>>,
+}
+
+/// The offset before the layout cut it from the range `seen` to a smaller
+/// `max`: `last` when `now` is what that leaves of it, else `now`, which a
+/// scroll set.
+fn before_the_cut(last: f32, now: f32, seen: f32, max: f32) -> f32 {
+    if max < seen && (now - last.clamp(-max.max(0.0), 0.0)).abs() < EDGE_EPSILON_PX { last } else { now }
 }
 
 /// The offset (≤ 0) and range to keep for a strip whose scroll range is
@@ -97,8 +106,12 @@ impl HStrip {
             (self.scroll.clone(), self.scroll.clone(), self.scroll.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone());
         let rtl = crate::bidi::rtl();
         let old = self.scroll.offset();
-        let (x, range) = settled(old.x.into(), self.rtl_range.get(), self.scroll.max_offset().x.into(), rtl);
+        let max = f32::from(self.scroll.max_offset().x);
+        let seen = self.rtl_range.get();
+        let from = if rtl { before_the_cut(self.last.get(), old.x.into(), seen, max) } else { old.x.into() };
+        let (x, range) = settled(from, seen, max, rtl);
         self.rtl_range.set(range);
+        self.last.set(x);
         if x != f32::from(old.x) {
             self.scroll.set_offset(point(px(x), old.y));
         }
@@ -194,7 +207,7 @@ impl HStrip {
 mod tests {
     use gpui::{AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, WindowHandle, WindowOptions, canvas, div, px, size};
 
-    use super::{HStrip, settled};
+    use super::{HStrip, before_the_cut, settled};
     use crate::bidi::Bidi as _;
 
     const WIDTH: f32 = 200.0;
@@ -249,8 +262,20 @@ mod tests {
                 assert!(draw(2).0, "filtered: they fit");
                 assert_eq!(draw(2), (false, WIDTH), "at the right edge after one more frame");
                 assert_eq!(draw(1), (false, WIDTH), "still fitting: nothing more to ask");
+                draw(5);
+                assert_eq!(draw(5), (false, WIDTH), "too many again");
+                draw(3);
+                assert_eq!(draw(3), (false, WIDTH), "fewer, still too many: the first chip stays in place");
             }]);
         });
+    }
+
+    #[test]
+    fn a_cut_offset_is_told_from_a_scroll() {
+        assert_eq!(before_the_cut(-200.0, -40.0, 200.0, 40.0), -200.0, "cut to the smaller range");
+        assert_eq!(before_the_cut(-200.0, -120.0, 200.0, 200.0), -120.0, "scrolled");
+        assert_eq!(before_the_cut(-200.0, -199.6, 200.0, 200.0), -199.6, "scrolled a little");
+        assert_eq!(before_the_cut(-200.0, -30.0, 200.0, 100.0), -30.0, "scrolled as the range changed");
     }
 
     #[test]

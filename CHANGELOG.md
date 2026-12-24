@@ -96,7 +96,8 @@ About → What's new shows it too.
   the level grows from there.
 - **Filter chips scroll in Arabic.** Plugins and the other chip rows start at
   the first chip and scroll on to the last one; before, a button covered the
-  first and the last ones were out of reach.
+  first and the last ones were out of reach. Making the window wider keeps
+  the first chip in place.
 - **Plugin cards read in Arabic.** A long description no longer breaks inside
   its first word or runs out of the card.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
