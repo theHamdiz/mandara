@@ -110,11 +110,11 @@ the panel. Press **Update all**, or **Update** on one source:
 - **Cargo-installed packages** are checked against crates.io and update as
   you, no password needed: Mandara's own job uses `cargo install-update -a`
   when that tool is installed, otherwise `cargo install` per outdated crate.
-  **Update all** in the panel includes them; `updates apply all` updates the
-  system sources only — run `updates apply cargo` for Cargo. In a terminal
-  (`updates run cargo` or **Run updates → In a terminal**) Cargo updates need
-  `cargo-install-update`; without it, install the outdated crates with
-  `cargo install` yourself.
+  **Update all** in the panel and `updates run` include them; `updates apply all`
+  updates the system sources only — run `updates apply cargo` or
+  `updates run cargo` for Cargo. Both stay in Mandara and never open a
+  terminal. The Cargo job uses `cargo-install-update` when that tool is
+  installed; otherwise it installs each outdated crate with `cargo install`.
 
 | Family | Refresh | Download | Install |
 |---|---|---|---|

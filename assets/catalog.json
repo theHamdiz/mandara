@@ -880,5 +880,13 @@
     "motif": "bars",
     "angle": -5,
     "panel": null
+  },
+  {
+    "id": "bar-visualizer",
+    "name": "Bar visualizer",
+    "palette": "corniche",
+    "motif": "bars",
+    "angle": 4,
+    "panel": null
   }
 ]

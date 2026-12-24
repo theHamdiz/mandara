@@ -287,6 +287,7 @@ mod tests {
         "app-permissions",
         "authenticator",
         "backups",
+        "bar-visualizer",
         "boot-look",
         "breaks",
         "ci",

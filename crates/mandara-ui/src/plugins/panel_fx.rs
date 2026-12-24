@@ -1388,6 +1388,9 @@ impl SpectrumTap {
         let mut s = this.borrow_mut();
         if !want {
             s.tap = None;
+            // The next show may subscribe at once. The retry wait is only
+            // for a subscribe that failed while the view was still asking.
+            s.tried = None;
             return None;
         }
         s.last_render = Some(Instant::now());

@@ -528,6 +528,9 @@ impl StudioView {
                 self.contributors.generation = self.contributors.generation.wrapping_add(1);
                 self.contributors.people.clear();
                 self.contributors.error = None;
+                self.contributors.query.clear();
+                self.contributors.show_all = false;
+                self.contributors.search = None;
             }
             if self.section == crate::registry::Section::GpuiUniverse {
                 // The catalog, its search text and the card focus go with
@@ -2893,6 +2896,9 @@ impl Render for StudioView {
                 self.contributors.generation = self.contributors.generation.wrapping_add(1);
                 self.contributors.people.clear();
                 self.contributors.error = None;
+                self.contributors.query.clear();
+                self.contributors.show_all = false;
+                self.contributors.search = None;
                 cx.defer(contributors::release);
             }
             self.universe_reset(cx);

@@ -6,6 +6,52 @@ About → What's new shows it too.
 
 ## Unreleased
 
+About lists every recent contributor, Update all stays in the shell, video wallpapers follow the GPU, and the bar gains a shortcuts menu, edge menus, per-item capsules, a visualizer and a preset switcher.
+
+### New
+
+- **Shortcuts on the bar.** Right-click can open a menu you arrange in
+  Studio → Bars: built-in shortcuts, saved profiles, and your own programs.
+- **Hover menus on screen edges.** Studio → Bars → Edges & corners can add
+  a menu that opens when the pointer rests on an edge.
+- **A capsule on one bar item.** Studio can put a capsule under a single
+  widget without turning capsules on for the whole group.
+- **Bar visualizer.** An opt-in bar item that draws the live audio spectrum.
+- **Preset switcher.** Profiles & backups now has a bar item: click to apply
+  the next saved profile.
+
+### Fixed
+
+- **About lists every contributor.** Studio → About refreshes GitHub’s list
+  and also includes recent commit authors and co-authors, so people who
+  joined in the last few days show up. Long lists use compact rows, search,
+  and *Show more*.
+- **Update all stays in Mandara.** Updating every source from the Updates
+  panel or `updates run` runs in the shell, with progress and Mandara’s
+  password dialog. It never opens a terminal. `updates apply all` updates
+  the system sources only; Cargo is included by `updates run`. A machine
+  that has never installed a Cargo program still updates everything else.
+  A Cargo list that cannot be read is still reported.
+- **Video wallpapers follow the GPU.** Auto plays a codec this GPU can
+  decode in hardware and converts only when it must. Polaris and other
+  cards without AV1 decode use H.264 or VP9, and VA-API keeps the CPU
+  quieter. A covered or fullscreen desktop drops the decoder at once.
+- **Turned clips stand upright.** A video tagged with a display rotation
+  plays, and its poster and thumbnail match, the way a phone recorded it.
+- **The bar visualizer rests when the bar hides.** Auto-hide and `bar hide`
+  stop its spectrum capture until the bar comes back.
+- **A video that only plays from its cached copy keeps playing.** If the
+  original clip cannot be decoded, the desktop opens that copy. Choosing
+  another wallpaper while a conversion is being checked keeps the newer
+  choice. If that newer choice is refused, the finished clip can still
+  become the wallpaper. A covered desktop also stops the playback check.
+  Auto counts a codec only when the GPU can decode it. A clip you chose
+  still becomes the wallpaper if its conversion retargets, a file replaced
+  in place converts again, and a clip that no longer needs converting
+  under the current codec is left as it is. A codec change while that
+  check is running is checked again. Choosing a clip checks it again if
+  the codec changes while that choice is still being read.
+
 ## 0.62.3 — 2026-12-23
 
 Updating Mandara Login works on system images with a read-only `/usr`.

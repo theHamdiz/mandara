@@ -126,6 +126,7 @@ A brief pill when volume, brightness, keyboard layout and more change
 A bright, macOS-inspired desktop look with matching icons
 A broader grant overlaps this access. Review that grant and the native details first.
 A bundled Mandara icon by name, such as sun or timer
+A capsule under just these bar items, without turning capsules on for the whole group.
 A card for the sidebar, or none.
 A cel-shaded comic desktop: thick ink outlines, hard shadows, halftone shading, bold colour and bouncy motion.
 A centred glass search bar in the style of macOS Spotlight; grouped results open under it as you type
@@ -284,6 +285,7 @@ A rounded surface around its children
 A rounded track with the fill over it
 A rounded-rectangle track and knob, crisp square check boxes
 A row of dots that light up one after another
+A saved profile
 A saying that changes every day, or your own
 A second, stronger warning
 A sense of humour is a sense of proportion.
@@ -416,11 +418,13 @@ Add a command
 Add a community to start
 Add a community to your list
 Add a community, like r/linux
+Add a custom action
 Add a feed
 Add a folder
 Add a folder, e.g. ~/Documents — Enter
 Add a header to use text settings with this layout.
 Add a hook
+Add a hover menu
 Add a layout to manage them here; the first one is the default.
 Add a layout: search “arabic”, “german”, “dvorak”…
 Add a line
@@ -510,6 +514,7 @@ Address
 Address, e.g. 192.168.1.20/24
 Addresses with a user name or password aren't supported
 Adds GPUI projects to the launcher's search, under their own prefix
+Adds a row that applies that profile.
 Adds a window rule (edit or remove it below)
 Adds the one include line to your config when you ask, with a backup
 Adhan at prayer times
@@ -699,6 +704,7 @@ Another compositor shortcut already uses this key. Edit that shortcut or choose 
 Another notification daemon (e.g. mako) is running. Mandara takes over app notifications as soon as it exits.
 Another program is using the package manager. Wait for it to finish (or close it), then try again.
 Another translation in your language, by its identifier (`mandara msg quran editions` lists them); empty uses the default. Arabic shows no translation
+Another wallpaper was chosen first
 Answer a notification that offers an inline reply
 Answered in {ms} ms
 Answers the motion preset commands
@@ -907,6 +913,8 @@ Authenticator
 Authorization cancelled or denied
 Auto
 Auto (Latin + Arabic)
+Auto (follow the GPU)
+Auto plays a codec this GPU can decode in hardware, and converts only when it must
 Auto-continue
 Auto-copy
 Auto-hide
@@ -997,6 +1005,7 @@ Bar radius
 Bar text relative to the interface text size
 Bar thickness
 Bar time format
+Bar visualizer
 Bar, dock, launcher and popups
 Bare icons
 Bare icons, every item on its own pill, or each group on one island
@@ -1272,6 +1281,7 @@ Caps Lock is on
 Caps Lock, Num Lock and Scroll Lock
 Capsule
 Capsule colour
+Capsule on one item
 Capsule outline
 Capsule strength
 Capsules
@@ -1300,6 +1310,7 @@ Cards show bigger thumbnails and flair, compact fits more posts and the grid put
 Cards side by side, wrapping onto more rows when they don't fit, or one above the other, wrapping into more columns
 Care for an orphan
 Cargo Cult Science
+Cargo updates run in Mandara from Update or Update all
 Carousel
 Carousel: how much bigger the middle wallpaper is
 Cascade
@@ -2074,6 +2085,7 @@ Decide per wallpaper what stands in front of the clock
 Decide what each app can reach
 Decimals
 Deck
+Decode
 Decoration
 Decorations & fun
 Deeds
@@ -3352,6 +3364,8 @@ Hangs from the top edge with curved shoulders
 Hard
 Hard disk
 Hard shadow
+Hardware (VA-API)
+Hardware decode uses the GPU when VA-API can; each frame is still painted on the CPU
 Hasan
 Hatred does not cease by hatred at any time: hatred ceases by love, this is an old rule.
 He who has begun has half done. Dare to be wise; begin!
@@ -3500,6 +3514,7 @@ Hours; 0 keeps them until you clear them
 Hover
 Hover highlight
 Hover lift
+Hover menus
 Hovering never moves the selection
 How Mandara starts apps from the launcher, dock and bar: a prefix such as uwsm app --, a systemd scope per app, and the terminal for terminal apps.
 How a community opens; change it any time in the panel
@@ -4331,6 +4346,7 @@ Live CPU and memory of running containers (JSON)
 Live CPU, GPU, memory, temperatures, disk and network on the desktop, as a column or ring gauges
 Live CPU, memory and frame times for the shell and Studio
 Live audio
+Live audio spectrum on the bar
 Live preview
 Live previews
 Live state from the running shell
@@ -4579,10 +4595,12 @@ Mandara asks for your keyring password when an app needs a saved secret (gnome-k
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
 Mandara can't play {name}: {reason}
 Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.
+Mandara can't run this update here ({command})
 Mandara can't set this on Sway
 Mandara can't set window animations on this compositor yet
 Mandara can't tell which bootloader starts this machine ({why}), so the menu can't be changed safely. The splash still can.
 Mandara can't uninstall itself from here
+Mandara can't update every pending source here
 Mandara can't update this distribution itself yet; use its own package manager
 Mandara command, e.g. launcher toggle
 Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again
@@ -4605,7 +4623,6 @@ Mandara looks for plugins in these folders, in this order. Each plugin is a sub-
 Mandara makes no network requests of its own: weather, lyrics, album art, Wallhaven, the plugin marketplace, public IP, update news and downloads stay off
 Mandara manages users through AccountsService (accounts-daemon): {error}
 Mandara paints the desktop background (replaces swww / awww / swaybg)
-Mandara plays AV1 video, so it converts this clip once with ffmpeg. Your wallpaper stays until it's ready.
 Mandara plugins
 Mandara plugins are Rust crates compiled to sandboxed WebAssembly components. Everything below is read from this system and this build of Mandara.
 Mandara presets
@@ -5107,6 +5124,7 @@ News headlines
 News unavailable
 Next
 Next boot
+Next edge
 Next favourite station
 Next theme
 Next to the edge
@@ -5753,7 +5771,6 @@ Open a community or a post in the Reddit panel
 Open a copied image in your image editor (`[clipboard] image_command`)
 Open a hadith in the panel's reader and return it
 Open a new shelf (in the middle of the focused output, or at x y)
-Open a terminal running the update command (all sources with updates, or one)
 Open a verse or hadith in the Jannah panel and return it
 Open a volume in the file manager (mounting it first if needed)
 Open animation
@@ -6805,6 +6822,7 @@ Resolve the shortcut configuration errors before saving.
 Resources
 Respect the desktop's reduced-motion preference
 Rest the pointer in a screen corner to run an action; replaces your compositor's own hot corner
+Rest the pointer on a screen edge to open a shortcuts menu or the sidebar. Each shortcuts menu has its own items.
 Rest the pointer on the bottom edge
 Restart
 Restart Mandara
@@ -6897,6 +6915,7 @@ Right-click empty desktop to open it; changes apply the next time it opens.
 Right-click on empty bar space
 Right-clicking between a split bar's pieces opens the main menu; the rest of the desktop, and Main menu → Apps & tools → Desktop menu, still open the desktop's menu
 Right-clicking empty bar space opens the desktop's menu
+Right-clicking empty bar space opens the shortcuts menu
 Rim brightness
 Rim intensity
 Rim light
@@ -7206,6 +7225,7 @@ Search below to add a city or time zone
 Search by service or account name
 Search cancelled.
 Search cities (English or Arabic) and IANA time zones
+Search contributors…
 Search cursor themes…
 Search depth
 Search every icon in your theme…
@@ -7468,6 +7488,7 @@ Shortcut
 Shortcut backup: {file}
 Shortcuts
 Shortcuts cheatsheet
+Shortcuts menu
 Shortcuts restored.
 Shortcuts saved.
 Show
@@ -7551,6 +7572,7 @@ Show the upload rate next to download in the bar chip
 Show the value
 Show the volume display
 Show video wallpapers as a still image: no decoding, no extra power
+Show {count} more
 Showing and hiding
 Showing the {shown} most-starred of {total} plugins. Search to narrow it down.
 Shown
@@ -7704,6 +7726,7 @@ Soft touch
 Soft wash
 Softens the background
 Softness
+Software
 Software cursor
 Software dimming
 Solid
@@ -8890,6 +8913,7 @@ This app is gone
 This article has no web address
 This article is no longer in the feed
 This battery's charge limit can't be changed from here
+This clip is converted once with ffmpeg so your GPU can play it. Your wallpaper stays until it's ready.
 This clock face only shows the time.
 This collection is empty
 This command is too long
@@ -9381,7 +9405,6 @@ Unknown session action
 Unknown shelf {name}
 Unknown size {size}: use display, 1080p, 1440p, 4k, 5k, 8k, uw1440, portrait4k or WIDTHxHEIGHT
 Unknown sound device {name}
-Unknown source `{source}`
 Unknown state
 Unknown style {style}; see `wallgen styles`
 Unknown target {target}; expected menu, splash or limine
@@ -9455,6 +9478,7 @@ Upcoming events listed under the calendar
 Update
 Update all
 Update cancelled
+Update in Mandara (all sources with updates, or one); never opens a terminal
 Update installed
 Update it from Login & Lock Screens → Login.
 Update it from Studio → Plugins.
@@ -9526,6 +9550,7 @@ Use the folder button on an entry to add it here
 Use the gh sign-in
 Use the named key Comma in an Aqueous shortcut list.
 Use the preset's items
+Use the shortcuts menu on right-click
 Use the time an app asks for instead of the values above
 Use this location publicly
 Use this variation
@@ -9764,6 +9789,7 @@ Were the diver to think on the jaws of the shark, he would never lay hands on th
 Western (123)
 What a middle click between and around the bar's items does
 What a new game deals; the game's New button can pick another
+What a right-click opens when Bars → Right-click is Shortcuts menu. Turn rows off, reorder them, add a saved profile, or add a program.
 What changed between two NixOS generations (packages and closure size)
 What clicking an entry does
 What do we live for, if it is not to make life less difficult to each other?
@@ -11063,8 +11089,8 @@ your default
 {name} is down
 {name} is idle — start something to see it here
 {name} is ready
-{name} isn't AV1 video, so Mandara can't play it directly. {fix}
 {name} isn't installed — Install & use adds it (package {package})
+{name} needs converting before it can play. {fix}
 {name} now points to another repository ({page}). Mandara doesn't follow moved plugins; install it again from its new home if you trust it.
 {name} won't be able to sign in any more. This can't be undone.
 {name} · changed
@@ -11226,7 +11252,6 @@ your default
 {size} volume
 {size}/s
 {sort} · {count} posts
-{source} is not available here
 {speed} Mb/s
 {speed} km/h
 {speed} mph

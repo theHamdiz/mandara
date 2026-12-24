@@ -29,7 +29,7 @@ clean. Pass `--check` in CI when a browser is available to catch stale exports.
 
 ## Plugins
 
-The 101 artwork entries below cover 100 of Mandara’s 101 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
+The 103 artwork entries below cover 102 of Mandara’s 102 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
 
 | Preview | Files | Notes |
 | --- | --- | --- |
@@ -134,6 +134,7 @@ The 101 artwork entries below cover 100 of Mandara’s 101 built-in plugins and 
 | <img src="plugins/date-time/icon.png" width="40" alt="Date, time & location icon"> <img src="plugins/date-time/cover.png" width="128" alt="Date, time & location cover"> | **Date, time & location** · [SVG](plugins/date-time/icon.svg) · [256 PNG](plugins/date-time/icon.png) · [Cover](plugins/date-time/cover.png) | Twilight · illustration |
 | <img src="plugins/shortcuts/icon.png" width="40" alt="Keyboard shortcuts icon"> <img src="plugins/shortcuts/cover.png" width="128" alt="Keyboard shortcuts cover"> | **Keyboard shortcuts** · [SVG](plugins/shortcuts/icon.svg) · [256 PNG](plugins/shortcuts/icon.png) · [Cover](plugins/shortcuts/cover.png) | Obsidian · illustration |
 | <img src="plugins/equalizer/icon.png" width="40" alt="Equalizer icon"> <img src="plugins/equalizer/cover.png" width="128" alt="Equalizer cover"> | **Equalizer** · [SVG](plugins/equalizer/icon.svg) · [256 PNG](plugins/equalizer/icon.png) · [Cover](plugins/equalizer/cover.png) | Twilight · sliders and bars · placeholder |
+| <img src="plugins/bar-visualizer/icon.png" width="40" alt="Bar visualizer icon"> <img src="plugins/bar-visualizer/cover.png" width="128" alt="Bar visualizer cover"> | **Bar visualizer** · [SVG](plugins/bar-visualizer/icon.svg) · [256 PNG](plugins/bar-visualizer/icon.png) · [Cover](plugins/bar-visualizer/cover.png) | Corniche · cream spectrum bars on sea glass · illustration |
 
 ## Launcher alternatives
 
@@ -229,7 +230,7 @@ The whole pipeline is Rust (`xtask/src/art.rs`): SVGs render with [resvg](https:
 
 `cargo xtask art` turns every built-in plugin's art into the compact set the shell and Studio embed, in [`crates/mandara-ui/assets/plugin-art/<id>/`](../crates/mandara-ui/assets/plugin-art): `icon.webp` (128 px, rendered from the SVG), `icon@2x.webp` (256 px) and `cover.jpg` (960×540, JPEG quality 82; lossless `cover.webp` when the cover has transparency), plus the generated `index.rs` table. The generated files are committed — they are build inputs. Example plugins in `plugins/examples/` ship their own `icon.png` / `cover.png` inside their package instead.
 
-The embedded-art ceiling is **9,950,000 bytes (9.49 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 99 artwork sets use **9,839,090 bytes (9.38 MiB)**, leaving **110,910 bytes (108 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
+The embedded-art ceiling is **10,150,000 bytes (9.68 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 102 artwork sets use **10,032,322 bytes (9.57 MiB)**, leaving **117,678 bytes (115 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
 
 ```sh
 cargo xtask art --compose            # render source icons and compose covers (--only ID)

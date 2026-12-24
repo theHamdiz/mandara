@@ -214,6 +214,11 @@ impl SideBar {
         self.shown.value().clamp(0.0, 1.0)
     }
 
+    /// The side bar is (mostly) off its edge.
+    pub(super) fn hidden(&self) -> bool {
+        self.shown() < STRIP_BELOW
+    }
+
     /// The bar's group pill radius right now.
     pub(super) fn pill_radius(&self) -> f32 {
         f32::from(self.pill_radius.value())
@@ -246,6 +251,8 @@ pub(super) struct ZoneLook {
     /// One capsule under the whole group / one under every item.
     pub group_capsule: bool,
     pub item_capsules: bool,
+    /// Plugin ids that wear a capsule when [`Self::item_capsules`] is off.
+    pub capsule_ids: Vec<String>,
     pub fill: Color,
     pub edge: Option<Color>,
     pub accent: Color,
@@ -488,6 +495,7 @@ impl ShellView {
             room: self.sides[s].chip,
             group_capsule: items.chips == SideBarChips::Island,
             item_capsules: items.chips == SideBarChips::Pills,
+            capsule_ids: Vec::new(),
             fill: accent.with_alpha(CHIP_WASH_ALPHA * sb.chip_fill()),
             edge: None,
             accent,
@@ -962,19 +970,28 @@ impl ShellView {
                     .map(|s| content_length(s, vertical, m.height - m.chip_inset() * 2.0))
                     .collect()
             });
+            let capsules: [smallvec::SmallVec<[bool; 16]>; 3] = std::array::from_fn(|g| {
+                extra.zones[g]
+                    .iter()
+                    .map(|s| m.capsule_min > 0.0 && extra.bar.item_has_capsule(&s.id))
+                    .collect()
+            });
             if m.notch() {
                 // The notch grows to hold its items: a copy, not the config.
                 let mut grown = m;
-                grown.notch_fit =
-                    layout::notch_fit(&grown, [&lengths[0], &lengths[1], &lengths[2]]);
+                grown.notch_fit = layout::notch_fit_for(
+                    &grown,
+                    [&lengths[0], &lengths[1], &lengths[2]],
+                    [&capsules[0], &capsules[1], &capsules[2]],
+                );
                 extra.metrics = grown;
             }
             let m = &extra.metrics;
             let wanted: [f32; 3] = std::array::from_fn(|g| {
                 if g == 0 {
-                    layout::start_zone_width(&lengths[g], m)
+                    layout::start_zone_width_for(&lengths[g], &capsules[g], m)
                 } else {
-                    layout::zone_width(&lengths[g], m)
+                    layout::zone_width_for(&lengths[g], &capsules[g], m)
                 }
             });
             let limits = layout::zone_limits(m, extra.along, wanted);
@@ -985,16 +1002,16 @@ impl ShellView {
                 } else {
                     limits[g]
                 };
-                let fit = layout::fit_slots(&lengths[g], m, limit, g == 2);
+                let fit = layout::fit_slots_for(&lengths[g], &capsules[g], m, limit, g == 2);
                 let mut kept: smallvec::SmallVec<[f32; 16]> = smallvec::SmallVec::new();
                 for ((slot, lim), len) in extra.zones[g].iter().zip(fit).zip(&lengths[g]) {
                     slot.limit.set(lim);
                     kept.push(lim.map_or(0.0, |l| len.min(l)));
                 }
                 widths[g] = if g == 0 {
-                    layout::start_zone_width(&kept, m)
+                    layout::start_zone_width_for(&kept, &capsules[g], m)
                 } else {
-                    layout::zone_width(&kept, m)
+                    layout::zone_width_for(&kept, &capsules[g], m)
                 };
             }
             extra.geometry = layout::compute(m, extra.along, widths);
@@ -1063,7 +1080,10 @@ impl ShellView {
                 out.push(None);
                 continue;
             }
-            let chip_w = m.chip_length(w);
+            let chip_w = m.chip_length_for(
+                w,
+                m.capsule_min > 0.0 && bar.bar.item_has_capsule(&slot.id),
+            );
             let r = Bounds {
                 origin: point(px(x), px(y)),
                 size: size(px(chip_w), px(h)),
@@ -1090,8 +1110,16 @@ impl ShellView {
             m,
             pill_radius: f32::from(bar.geometry.pill_radius),
             room: m.height - m.chip_inset() * 2.0,
-            group_capsule: b.capsules && m.attached() && !b.item_capsules,
+            group_capsule: b.capsules
+                && m.attached()
+                && !b.item_capsules
+                && !bar
+                    .zones
+                    .iter()
+                    .flatten()
+                    .any(|slot| b.item_has_capsule(&slot.id)),
             item_capsules: b.item_capsules,
+            capsule_ids: b.item_capsule.clone(),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(palette))

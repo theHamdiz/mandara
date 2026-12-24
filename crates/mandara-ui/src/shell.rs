@@ -192,6 +192,18 @@ pub struct ShellView {
     panel_tab_rect: Option<crate::dismiss::Rect>,
     panel_bridge_rect: Option<crate::dismiss::Rect>,
     edge_task: Option<Task<()>>,
+    /// A hover menu was opened from this edge. Stay closed after Escape or
+    /// an outside click until the pointer leaves the strip.
+    edge_menu_hold: bool,
+    /// The shell has seen the pointer since the hover menu opened. A later
+    /// leave then means the pointer left the strip, even if it went to
+    /// another window.
+    edge_hold_seen: bool,
+    /// One frame has already seen the closed menu with the shell unhovered.
+    /// A second such frame means the pointer left through the input mask.
+    edge_hold_wait: bool,
+    /// Plugin ids that wear their own capsule on the primary bar.
+    capsule_ids: Vec<String>,
     menu_anchor: f32,
     /// Last mouse press anywhere on this surface. Focus/activation changes
     /// shortly after one (e.g. pressing play makes the player window emit
@@ -366,6 +378,14 @@ pub struct ChipHost {
     /// The bar's `icon_scale`, so its icons follow the bar it sits on.
     icon_scale: f32,
     shell: EntityId,
+    /// The bar holding this chip is slid away.
+    away: bool,
+}
+
+impl Drop for ChipHost {
+    fn drop(&mut self) {
+        crate::bar::autohide::note_chip_away(self.view.entity_id(), false);
+    }
 }
 
 impl Render for ChipHost {
@@ -431,6 +451,60 @@ impl Render for ChipHost {
 /// travel toward the edge produce motion events inside the strip (an edge-
 /// clamped pointer sends no further motion after entering).
 const EDGE_STRIP: f32 = 4.0;
+
+/// An edge-menu hold ends after the overlay closes, once this surface can
+/// see the pointer and that pointer is no longer on a menu strip. A hold
+/// kept while the overlay covers the shell must survive until then.
+fn edge_hold_ends(
+    hold: bool,
+    menu_open: bool,
+    window_hovered: bool,
+    on_strip: bool,
+    seen_hover: bool,
+) -> bool {
+    // A render can run after Escape before this surface sees the pointer
+    // again. Clearing then would reopen the menu under a pointer that
+    // never left the edge. Once the shell has seen the pointer, leaving
+    // the surface is leaving the strip.
+    hold && !menu_open && ((window_hovered && !on_strip) || (!window_hovered && seen_hover))
+}
+
+/// Whether `pointer` is on an enabled hover-menu strip of `surface`.
+fn pointer_on_menu_strip(
+    window: &Window,
+    cfg: &mandara_config::ShellConfig,
+    surface: (f32, f32),
+) -> bool {
+    if !window.is_window_hovered() {
+        return false;
+    }
+    let pointer = window.mouse_position();
+    let (x, y) = (f32::from(pointer.x), f32::from(pointer.y));
+    let (sw, sh) = surface;
+    cfg.edges.menus.iter().filter(|menu| menu.enabled).any(|menu| {
+        let (left, top, w, h) = match menu.edge {
+            mandara_config::bar_menu::EdgeSide::Left => {
+                (0.0, sh * EDGE_TRIGGER_START, EDGE_STRIP, sh * EDGE_TRIGGER_SPAN)
+            }
+            mandara_config::bar_menu::EdgeSide::Right => (
+                sw - EDGE_STRIP,
+                sh * EDGE_TRIGGER_START,
+                EDGE_STRIP,
+                sh * EDGE_TRIGGER_SPAN,
+            ),
+            mandara_config::bar_menu::EdgeSide::Top => {
+                (sw * EDGE_TRIGGER_START, 0.0, sw * EDGE_TRIGGER_SPAN, EDGE_STRIP)
+            }
+            mandara_config::bar_menu::EdgeSide::Bottom => (
+                sw * EDGE_TRIGGER_START,
+                sh - EDGE_STRIP,
+                sw * EDGE_TRIGGER_SPAN,
+                EDGE_STRIP,
+            ),
+        };
+        x >= left && x < left + w && y >= top && y < top + h
+    })
+}
 // Shared focus-out settle (see `crate::dismiss`).
 use crate::dismiss::DEACTIVATE_SETTLE;
 
@@ -483,6 +557,17 @@ pub(crate) fn panel_spring(cfg: &ShellConfig) -> (SpringConfig, bool) {
 /// how far it trails the morph, in px.
 const PANEL_ENTRANCE_PX: f32 = 18.0;
 const PANEL_PARALLAX_PX: f32 = 22.0;
+
+/// Whether an enabled hover menu owns `edge`.
+fn edge_menu_owns(
+    cfg: &mandara_config::ShellConfig,
+    edge: mandara_config::bar_menu::EdgeSide,
+) -> bool {
+    cfg.edges
+        .menus
+        .iter()
+        .any(|menu| menu.enabled && menu.edge == edge)
+}
 
 /// The direction a panel opens from: out of the bar it came from.
 fn panel_origin(vertical: bool, right: bool, bottom: bool) -> (f32, f32) {
@@ -576,6 +661,11 @@ impl ShellView {
         cx.observe(&config, |_: &mut Self, _, cx| cx.notify())
             .detach();
         cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify())
+            .detach();
+        if !cx.has_global::<crate::bar_menu::Shown>() {
+            cx.set_global(crate::bar_menu::Shown(false));
+        }
+        cx.observe_global::<crate::bar_menu::Shown>(|_, cx| cx.notify())
             .detach();
         cx.observe_in(&shell, window, |this: &mut Self, shell, window, cx| {
             // Only the output showing them takes the keyboard (two bars
@@ -713,6 +803,10 @@ impl ShellView {
             panel_tab_rect: None,
             panel_bridge_rect: None,
             edge_task: None,
+            edge_menu_hold: false,
+            edge_hold_seen: false,
+            edge_hold_wait: false,
+            capsule_ids: Vec::new(),
             last_press: None,
             deactivate_task: None,
             menu_anchor: 0.0,
@@ -821,6 +915,50 @@ impl ShellView {
         self.applied = None;
     }
 
+    /// A capsule id that is not on the bar must not hide the group capsules.
+    fn placed_capsule<'a>(
+        bar: &mandara_config::schema::BarConfig,
+        slots: impl Iterator<Item = &'a Slot>,
+    ) -> bool {
+        slots.into_iter().any(|slot| bar.item_has_capsule(&slot.id))
+    }
+
+    /// Whether the bar that owns zone `z` is slid away.
+    fn zone_bar_hidden(&self, z: usize) -> bool {
+        match side_bars::zone_kind(z, self.extras.len()) {
+            Some(side_bars::Zone::Main(_)) => self.autohide.is_hidden(),
+            Some(side_bars::Zone::Extra(e, _)) => self.extras[e].autohide.is_hidden(),
+            Some(side_bars::Zone::Side(s, _)) => self.sides[s].hidden(),
+            None => false,
+        }
+    }
+
+    /// Cached chips do not re-render when their bar only slides. Mark each
+    /// chip and notify it when its own bar hides or comes back.
+    fn sync_chip_away(&mut self, cx: &mut Context<Self>) {
+        for z in 0..side_bars::zone_count(self.extras.len()) {
+            let away = self.zone_bar_hidden(z);
+            let Some(slots) = self.zone_mut(z) else {
+                continue;
+            };
+            for slot in slots {
+                let Some(host) = slot.host.as_ref() else {
+                    continue;
+                };
+                if host.read(cx).away == away {
+                    continue;
+                }
+                host.clone().update(cx, |host, cx| {
+                    host.away = away;
+                    let view = host.view.entity_id();
+                    crate::bar::autohide::note_chip_away(view, away);
+                    cx.notify();
+                    gpui::App::notify(cx, view);
+                });
+            }
+        }
+    }
+
     /// Updates retained chip hosts when only the bar's icon scale changed.
     fn refresh_icon_scales<'a>(
         slots: impl Iterator<Item = &'a mut Slot>,
@@ -884,6 +1022,7 @@ impl ShellView {
                 vertical,
                 icon_scale,
                 shell: shell_id,
+                away: false,
             })
         });
         Some(Slot {
@@ -913,10 +1052,15 @@ impl ShellView {
                 .map(|s| self.slot_extent(s))
                 .collect::<smallvec::SmallVec<[f32; 16]>>()
         };
+        let capsules = |zone: &[Slot]| {
+            zone.iter()
+                .map(|s| self.slot_capsule(s))
+                .collect::<smallvec::SmallVec<[bool; 16]>>()
+        };
         [
-            layout::start_zone_width(&extents(&self.zones[0]), &m),
-            layout::zone_width(&extents(&self.zones[1]), &m),
-            layout::zone_width(&extents(&self.zones[2]), &m),
+            layout::start_zone_width_for(&extents(&self.zones[0]), &capsules(&self.zones[0]), &m),
+            layout::zone_width_for(&extents(&self.zones[1]), &capsules(&self.zones[1]), &m),
+            layout::zone_width_for(&extents(&self.zones[2]), &capsules(&self.zones[2]), &m),
         ]
     }
 
@@ -934,23 +1078,39 @@ impl ShellView {
         };
         let lengths: [smallvec::SmallVec<[f32; 16]>; 3] =
             std::array::from_fn(|z| self.zones[z].iter().map(|s| self.slot_length(s)).collect());
+        let capsules: [smallvec::SmallVec<[bool; 16]>; 3] = std::array::from_fn(|z| {
+            self.zones[z]
+                .iter()
+                .map(|s| self.slot_capsule(s))
+                .collect()
+        });
         if self.metrics.notch() {
-            self.metrics.notch_fit =
-                layout::notch_fit(&self.metrics, [&lengths[0], &lengths[1], &lengths[2]]);
+            self.metrics.notch_fit = layout::notch_fit_for(
+                &self.metrics,
+                [&lengths[0], &lengths[1], &lengths[2]],
+                [&capsules[0], &capsules[1], &capsules[2]],
+            );
         }
         // The start zone's first item may sit in a joined rail's corner.
         if self.metrics.corner > 0.0 {
             self.metrics.corner_item = lengths[0]
                 .iter()
-                .find(|w| **w >= 1.0)
-                .map_or(0.0, |w| self.metrics.corner_length(*w));
+                .zip(capsules[0].iter())
+                .find(|(w, _)| **w >= 1.0)
+                .map_or(0.0, |(w, capsule)| {
+                    if *capsule {
+                        self.metrics.chip_length_for(*w, true)
+                    } else {
+                        self.metrics.corner_length(*w)
+                    }
+                });
         }
         let m = &self.metrics;
         let wanted: [f32; 3] = std::array::from_fn(|z| {
             if z == 0 {
-                layout::start_zone_width(&lengths[z], m)
+                layout::start_zone_width_for(&lengths[z], &capsules[z], m)
             } else {
-                layout::zone_width(&lengths[z], m)
+                layout::zone_width_for(&lengths[z], &capsules[z], m)
             }
         });
         let limits = layout::zone_limits(m, along, wanted);
@@ -961,7 +1121,13 @@ impl ShellView {
             } else {
                 limits[z]
             };
-            let fit = layout::fit_slots(&lengths[z], m, limit, z == layout::Group::Right.index());
+            let fit = layout::fit_slots_for(
+                &lengths[z],
+                &capsules[z],
+                m,
+                limit,
+                z == layout::Group::Right.index(),
+            );
             for (slot, limit) in zone.iter().zip(fit) {
                 slot.limit.set(limit);
             }
@@ -981,6 +1147,11 @@ impl ShellView {
     fn slot_length(&self, slot: &Slot) -> f32 {
         let m = &self.metrics;
         content_length(slot, m.vertical, m.height - m.chip_inset() * 2.0)
+    }
+
+    /// Whether this primary-bar slot wears its own capsule.
+    fn slot_capsule(&self, slot: &Slot) -> bool {
+        self.metrics.capsule_min > 0.0 && self.capsule_ids.iter().any(|id| id == &slot.id)
     }
 
     fn update_targets(&mut self, cfg: &ShellConfig) {
@@ -1070,7 +1241,7 @@ impl ShellView {
                     if w < 1.0 {
                         return None;
                     }
-                    let chip_w = m.chip_length(w);
+                    let chip_w = m.chip_length_for(w, self.slot_capsule(slot));
                     let r = Bounds {
                         origin: point(px(x), px(y)),
                         size: size(px(chip_w), px(h)),
@@ -1118,7 +1289,7 @@ impl ShellView {
                 let chip_w = if in_corner {
                     m.corner_item
                 } else {
-                    m.chip_length(w)
+                    m.chip_length_for(w, self.slot_capsule(slot))
                 };
                 let r = Bounds {
                     origin: point(px(x), px(y)),
@@ -1596,6 +1767,15 @@ impl ShellView {
                 let along = if position.is_vertical() { y } else { x };
                 toggle_main_menu(&self.monitor, along, cx);
             }
+            mandara_config::surfaces::BarRightClick::Menu => {
+                let (_, out_h) = crate::plugins::dock::output_size(&self.monitor, cx);
+                let dy = if position == BarPosition::Bottom {
+                    out_h - self.surface.1
+                } else {
+                    0.0
+                };
+                crate::bar_menu::open_bar(&self.monitor, (x, y + dy), position.is_vertical(), cx);
+            }
         }
     }
 
@@ -2022,11 +2202,20 @@ impl ShellView {
             let _ = this.update(cx, |this, cx| {
                 // The dock may have been switched on during the dwell.
                 let launcher_hover = config(cx).read(cx).get().launcher_hover_enabled();
+                let monitor = this.monitor.clone();
                 this.shell.update(cx, |s, cx| match which {
                     EdgeAction::Launcher if !launcher_hover => {}
                     EdgeAction::Launcher => s.set_launcher(true, cx),
                     EdgeAction::Session => s.set_session(true, cx),
+                    EdgeAction::Sidebar => s.hover_sidebar(&monitor, cx),
+                    EdgeAction::Menu(_) => {}
                 });
+                if let EdgeAction::Menu(which) = which {
+                    crate::bar_menu::open_edge(&monitor, which, cx);
+                    this.edge_menu_hold = true;
+                    this.edge_hold_seen = false;
+                    this.edge_hold_wait = false;
+                }
             });
         }));
     }
@@ -2098,6 +2287,8 @@ pub(crate) fn toggle_main_menu(monitor: &str, along: f32, cx: &mut App) {
 enum EdgeAction {
     Launcher,
     Session,
+    Sidebar,
+    Menu(usize),
 }
 
 /// Rounds the auto-hide shift to device pixels (no blurry bar edges).
@@ -2331,6 +2522,7 @@ impl Render for ShellView {
         // Resolved once per frame: geometry, radii (global roundness) and
         // the panel / sidebar springs follow Studio edits immediately.
         self.metrics = Metrics::of(&cfg, crate::style::radius_scale());
+        self.capsule_ids.clone_from(&cfg.bar().item_capsule);
         let (panel_spring, panel_custom) = spring_for(PANEL_SPRING, &cfg.panels.spring);
         self.panel.set_config(panel_spring);
         self.panel_custom = panel_custom;
@@ -2396,21 +2588,27 @@ impl Render for ShellView {
             } else {
                 None
             };
-        let shell_state = self.shell.read(cx);
-        let panel_open = shell_state.panel_on(&self.monitor).is_some();
+        let (panel_open, panel_pinned) = {
+            let shell_state = self.shell.read(cx);
+            (
+                shell_state.panel_on(&self.monitor).is_some(),
+                shell_state.panel_pinned,
+            )
+        };
         self.autohide
             .update(&cfg, &self.monitor, panel_open || sidebar_up);
         crate::bar::autohide::note_slid_away(
             window.window_handle().window_id(),
             self.autohide.is_hidden(),
         );
+        self.sync_chip_away(cx);
         // The corner tab shows on a settled plugin panel while hovered, and
         // always while pinned.
         let tab_wanted = panel_open
             && self.panel_visible
             && self.panel_slot.is_some()
             && self.panel_progress(&cfg) > PANEL_SETTLED_PROGRESS
-            && (self.panel_hovered || self.tab_hovered || shell_state.panel_pinned);
+            && (self.panel_hovered || self.tab_hovered || panel_pinned);
         self.tab.set_target(if tab_wanted { 1.0 } else { 0.0 });
         let dt = self.clock.tick_vsync(now, window.refresh_interval(cx));
         if self.step(dt, panel_open, &cfg.motion.surfaces) {
@@ -2684,9 +2882,9 @@ impl Render for ShellView {
         // sees a hover-out, and a click on the already-focused window gives
         // no focus change either — the sidebar would stay open.
         // A pinned panel lets clicks through to your windows.
-        let catcher_active = (panel_open && !shell_state.panel_pinned)
+        let catcher_active = (panel_open && !panel_pinned)
             || (cfg.sidebar_active()
-                && shell_state.sidebar_visible_on(&self.monitor)
+                && self.shell.read(cx).sidebar_visible_on(&self.monitor)
                 && !cfg.sidebar.pinned());
         self.release_panel_frames(window, cx);
         if catcher_active {
@@ -3727,8 +3925,12 @@ impl Render for ShellView {
             m,
             pill_radius: f32::from(pill_radius),
             room: m.height - m.chip_inset() * 2.0,
-            group_capsule: cfg.bar().capsules && attached && !cfg.bar().item_capsules,
+            group_capsule: cfg.bar().capsules
+                && attached
+                && !cfg.bar().item_capsules
+                && !Self::placed_capsule(cfg.bar(), self.zones.iter().flatten()),
             item_capsules: cfg.bar().item_capsules,
+            capsule_ids: cfg.bar().item_capsule.clone(),
             fill: capsule_fill,
             edge: if crate::style::ink_outline() > 0.0 {
                 Some(crate::plugins::panel_fx::ink(&palette))
@@ -3818,20 +4020,32 @@ impl Render for ShellView {
             // Their shapes (`bar.item_shape` / `bar.icon_shape`), one per
             // visible item in screen order.
             let tiles: smallvec::SmallVec<[Option<crate::bar::items::Placed>; 16]> =
-                if look.item_capsules {
+                if look.item_capsules || !look.capsule_ids.is_empty() {
                     let item_look = crate::bar::items::ItemLook {
                         radius: chip_radius,
                         ..look.items
                     };
-                    let count = rects.iter().flatten().count();
-                    let mut k = 0;
+                    let slots = self.zone(z);
+                    let mut on: smallvec::SmallVec<[bool; 16]> = smallvec::SmallVec::new();
+                    let mut visible: smallvec::SmallVec<[usize; 16]> = smallvec::SmallVec::new();
+                    for (i, r) in rects.iter().enumerate() {
+                        if r.is_none() {
+                            continue;
+                        }
+                        let id = slots.and_then(|s| s.get(i)).map(|s| s.id.as_str());
+                        visible.push(i);
+                        on.push(
+                            look.item_capsules
+                                || id.is_some_and(|id| look.capsule_ids.iter().any(|c| c == id)),
+                        );
+                    }
                     rects
                         .iter()
-                        .map(|r| {
-                            r.map(|r| {
-                                k += 1;
-                                crate::bar::items::tile(&item_look, r, k - 1, count)
-                            })
+                        .enumerate()
+                        .map(|(i, r)| {
+                            let pos = visible.iter().position(|&slot| slot == i)?;
+                            let (index, count) = crate::bar::items::capsule_run(&on, pos)?;
+                            r.map(|r| crate::bar::items::tile(&item_look, r, index, count))
                         })
                         .collect()
                 } else {
@@ -3998,7 +4212,9 @@ impl Render for ShellView {
                 let natural = content_length(slot, zone_vertical, look.room);
                 let clamped = rects[i].is_some() && natural >= limit - SQUEEZED_EPSILON_PX;
                 // Padded along the bar, or centred in a squared-up item.
-                let lead = zm.content_inset(natural.min(limit));
+                let capsule = zm.capsule_min > 0.0
+                    && look.capsule_ids.iter().any(|id| id == &slot.id);
+                let lead = zm.content_inset_for(natural.min(limit), capsule);
                 let (x, y, w, h) = match rects[i] {
                     // A side bar's chip: content centred across, padded along.
                     Some(r) if zone_vertical => (
@@ -4445,6 +4661,14 @@ impl Render for ShellView {
             && cfg.sidebar.hover_reveal
             && sidebar_p < 0.5
             && !bar_on_sidebar_edge
+            && !edge_menu_owns(
+                &cfg,
+                if sidebar_right {
+                    mandara_config::bar_menu::EdgeSide::Right
+                } else {
+                    mandara_config::bar_menu::EdgeSide::Left
+                },
+            )
         {
             let h = free_h;
             root = root.child(
@@ -4509,7 +4733,16 @@ impl Render for ShellView {
         let (sw, sh) = self.surface;
         // The dock owns the bottom edge while it's on: the launcher is then
         // click-only (`ShellConfig::launcher_hover_enabled`).
-        if cfg.launcher_hover_enabled() {
+        if cfg.launcher_hover_enabled()
+            && !edge_menu_owns(
+                &cfg,
+                if bottom {
+                    mandara_config::bar_menu::EdgeSide::Top
+                } else {
+                    mandara_config::bar_menu::EdgeSide::Bottom
+                },
+            )
+        {
             root = root.child(
                 div()
                     .id("edge-bottom")
@@ -4547,7 +4780,18 @@ impl Render for ShellView {
         // A side bar on the session dock's edge owns that edge.
         let bar_on_session_edge =
             (vertical && right_bar != sidebar_right) || self.sides[usize::from(!sidebar_right)].on;
-        if cfg.edges.session_right && !niri && !bar_on_session_edge {
+        if cfg.edges.session_right
+            && !niri
+            && !bar_on_session_edge
+            && !edge_menu_owns(
+                &cfg,
+                if sidebar_right {
+                    mandara_config::bar_menu::EdgeSide::Left
+                } else {
+                    mandara_config::bar_menu::EdgeSide::Right
+                },
+            )
+        {
             // The session dock takes the edge opposite the sidebar.
             root = root.child(
                 div()
@@ -4576,9 +4820,149 @@ impl Render for ShellView {
                     .child(self.mask.region()),
             );
         }
-
         // ── Unpinned side bars: edge reveal strips / hover bands (on top) ─
         root = root.children(self.side_triggers(&cfg, cx));
+
+        // Hover menus sit on top so the edge the person chose opens them.
+        // Built-in edge actions on that edge stay off while the menu is on.
+        // The overlay covers this surface, so a hover leave is not the
+        // pointer leaving the strip. End the hold only once the overlay is
+        // gone and the shell can see the pointer off the strip.
+        if self.edge_menu_hold && window.is_window_hovered() {
+            self.edge_hold_seen = true;
+            self.edge_hold_wait = false;
+        }
+        let menu_open = crate::bar_menu::shown(cx);
+        if edge_hold_ends(
+            self.edge_menu_hold,
+            menu_open,
+            window.is_window_hovered(),
+            pointer_on_menu_strip(window, &cfg, self.surface),
+            self.edge_hold_seen,
+        ) {
+            self.edge_menu_hold = false;
+            self.edge_hold_seen = false;
+            self.edge_hold_wait = false;
+        } else if self.edge_menu_hold
+            && !menu_open
+            && !window.is_window_hovered()
+            && !self.edge_hold_seen
+        {
+            // The overlay can close while the pointer is already over an
+            // application, so this surface never sees a hovered leave.
+            // Wait one frame: Escape with the pointer still on the strip
+            // becomes hovered again before that frame.
+            if self.edge_hold_wait {
+                self.edge_menu_hold = false;
+                self.edge_hold_wait = false;
+            } else {
+                self.edge_hold_wait = true;
+                window.request_animation_frame();
+            }
+        }
+        for (i, menu) in cfg.edges.menus.iter().enumerate() {
+            if !menu.enabled {
+                continue;
+            }
+            let (left, top, w, h) = match menu.edge {
+                mandara_config::bar_menu::EdgeSide::Left => {
+                    (0.0, sh * edge_start, EDGE_STRIP, sh * edge_span)
+                }
+                mandara_config::bar_menu::EdgeSide::Right => {
+                    (sw - EDGE_STRIP, sh * edge_start, EDGE_STRIP, sh * edge_span)
+                }
+                mandara_config::bar_menu::EdgeSide::Top => {
+                    (sw * edge_start, 0.0, sw * edge_span, EDGE_STRIP)
+                }
+                mandara_config::bar_menu::EdgeSide::Bottom => {
+                    (sw * edge_start, sh - EDGE_STRIP, sw * edge_span, EDGE_STRIP)
+                }
+            };
+            root = root.child(
+                div()
+                    .id(("edge-menu", i))
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(w))
+                    .h(px(h))
+                    .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                        if *hovered && !window.is_window_hovered() {
+                            return;
+                        }
+                        if *hovered {
+                            if this.edge_menu_hold {
+                                return;
+                            }
+                            let sidebar = crate::state::config(cx)
+                                .read(cx)
+                                .get()
+                                .edges
+                                .menus
+                                .get(i)
+                                .is_some_and(|m| {
+                                    m.open == mandara_config::bar_menu::EdgeOpen::Sidebar
+                                });
+                            this.arm_edge(
+                                if sidebar {
+                                    EdgeAction::Sidebar
+                                } else {
+                                    EdgeAction::Menu(i)
+                                },
+                                dwell,
+                                cx,
+                            );
+                        } else {
+                            this.edge_task = None;
+                            // The overlay stole the pointer: keep the hold
+                            // so Escape or a click does not reopen the menu
+                            // while the pointer is still on this edge.
+                            if window.is_window_hovered() {
+                                this.edge_menu_hold = false;
+                            }
+                            let sidebar = crate::state::config(cx)
+                                .read(cx)
+                                .get()
+                                .edges
+                                .menus
+                                .get(i)
+                                .is_some_and(|m| {
+                                    m.open == mandara_config::bar_menu::EdgeOpen::Sidebar
+                                });
+                            if sidebar
+                                && window.is_window_hovered()
+                                && !this.shell.read(cx).sidebar_open
+                                && !crate::state::config(cx).read(cx).get().sidebar.pinned()
+                            {
+                                this.schedule_sidebar_leave(window, cx);
+                            }
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(move |this, _: &gpui::MouseMoveEvent, _, cx| {
+                        if this.edge_task.is_none() && !this.edge_menu_hold {
+                            let sidebar = crate::state::config(cx)
+                                .read(cx)
+                                .get()
+                                .edges
+                                .menus
+                                .get(i)
+                                .is_some_and(|m| {
+                                    m.open == mandara_config::bar_menu::EdgeOpen::Sidebar
+                                });
+                            this.arm_edge(
+                                if sidebar {
+                                    EdgeAction::Sidebar
+                                } else {
+                                    EdgeAction::Menu(i)
+                                },
+                                dwell,
+                                cx,
+                            );
+                        }
+                    }))
+                    .child(self.mask.region()),
+            );
+        }
 
         // ── Stash: edge catchers, the shake gesture, data drops ──────────
         window.set_accepts_data_drops(crate::plugins::stash::running(cx));
@@ -4923,6 +5307,28 @@ fn panel_opacity(base: f32, opacity: f32, over_sidebar: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edge_menu_hold_survives_the_overlay_and_ends_off_the_strip() {
+        assert!(
+            !edge_hold_ends(true, true, false, false, false),
+            "the overlay covering the shell is not the pointer leaving"
+        );
+        assert!(
+            !edge_hold_ends(true, false, true, true, true),
+            "dismissing with the pointer still on the strip keeps the hold"
+        );
+        assert!(edge_hold_ends(true, false, true, false, true));
+        assert!(
+            !edge_hold_ends(true, false, false, false, false),
+            "a render before the shell sees the pointer again keeps the hold"
+        );
+        assert!(
+            edge_hold_ends(true, false, false, false, true),
+            "leaving the surface after the shell saw the pointer ends the hold"
+        );
+        assert!(!edge_hold_ends(false, false, true, false, true));
+    }
 
     #[test]
     fn sidebar_overlap_overrides_both_bar_and_panel_opacity() {

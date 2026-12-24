@@ -3,21 +3,137 @@
 //! and import, page resets and the support report) and the `profile
 //! list|save|apply|delete` commands.
 //!
-//! Switched off or removed, `profile …` is refused, Studio stops keeping
-//! its list of recent changes and lets go of the settings copies it held
-//! for Undo, and the page offers the plugin. Saved profiles stay on disk.
-//! Recovery never depends on the plugin: "Reset a page" stays on the page
-//! under the offer, and `config export|import|reset` belong to the core,
-//! so settings can always be backed up and put back from a terminal.
+//! The bar item cycles saved profiles. Switched off or removed, `profile …`
+//! is refused, Studio stops keeping its list of recent changes and lets go
+//! of the settings copies it held for Undo, and the page offers the plugin.
+//! Saved profiles stay on disk. Recovery never depends on the plugin:
+//! "Reset a page" stays on the page under the offer, and `config
+//! export|import|reset` belong to the core, so settings can always be backed
+//! up and put back from a terminal.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Window, div, px,
+};
 use mandara_config::PluginsConfig;
-use mandara_i18n::tk;
-use mandara_plugins::{PluginInstance, PluginManifest, PluginRegistry};
+use mandara_i18n::{t, tk};
+use mandara_plugins::{PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_theme::MandaraPalette;
+
+use super::fn_view;
+use crate::fonts::tabular_nums;
+use crate::icons::icon;
 
 pub const ID: &str = "profiles";
 
+/// Chip icon size.
+const ICON_PX: f32 = 14.0;
+/// Gap between the icon and the preset name.
+const GAP_PX: f32 = 6.0;
+/// Label size.
+const LABEL_PX: f32 = 12.0;
+
+fn profile_names() -> Vec<String> {
+    thread_local! {
+        static CACHE: std::cell::RefCell<(Option<std::time::SystemTime>, Vec<String>)> = const { std::cell::RefCell::new((None, Vec::new())) };
+    }
+    let dir = mandara_config::profiles::profiles_dir();
+    let stamp = std::fs::metadata(&dir).and_then(|m| m.modified()).ok();
+    CACHE.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.0 != stamp {
+            slot.1 = mandara_config::profiles::list()
+                .into_iter()
+                .map(|p| p.name)
+                .collect();
+            slot.0 = stamp;
+        }
+        slot.1.clone()
+    })
+}
+
+fn view(
+    at: &Rc<Cell<usize>>,
+    p: &MandaraPalette,
+    _window: &mut Window,
+    _cx: &mut App,
+) -> AnyElement {
+    let names = profile_names();
+    let label = if names.is_empty() {
+        t("Presets").to_string()
+    } else {
+        let i = at.get() % names.len();
+        names[i].clone()
+    };
+    let names_click = names.clone();
+    let at_click = at.clone();
+    div()
+        .id("profiles-bar")
+        .flex()
+        .items_center()
+        .gap(px(GAP_PX))
+        .cursor_pointer()
+        .font_features(tabular_nums())
+        .on_click(move |_, _, cx| {
+            if names_click.is_empty() {
+                crate::state::open_studio_at(Some("profiles".into()), cx);
+                return;
+            }
+            let (i, next) = shown_then_next(at_click.get(), names_click.len());
+            apply(&names_click[i], cx);
+            at_click.set(next);
+        })
+        .child(icon("layers", ICON_PX, p.on_surface))
+        .child(
+            div()
+                .text_size(px(LABEL_PX))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+        )
+        .into_any_element()
+}
+
+/// The profile the chip shows, and the index it moves to after a click.
+fn shown_then_next(at: usize, len: usize) -> (usize, usize) {
+    let i = at % len;
+    (i, (i + 1) % len)
+}
+
+fn apply(name: &str, cx: &mut App) {
+    let Some(profile) = mandara_config::profiles::find(name) else {
+        return;
+    };
+    let cfg = crate::state::config(cx).read(cx).snapshot();
+    if let Ok(next) = mandara_config::profiles::apply(&cfg, &profile) {
+        crate::state::update_config(cx, |c| *c = next);
+    }
+}
+
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, tk("Profiles & backups"), tk("Undo recent changes, switch between saved setups, export and import"), None), |_, _, _| PluginInstance::empty());
+    r.register(
+        PluginManifest::builtin(
+            ID,
+            tk("Profiles & backups"),
+            tk("Undo recent changes, switch between saved setups, export and import"),
+            Some(Zone::Right),
+        ),
+        |window, cx, _| {
+            let at = Rc::new(Cell::new(0));
+            let bar = fn_view(
+                None,
+                move |palette, window, cx| view(&at, palette, window, cx),
+                window,
+                cx,
+            );
+            PluginInstance {
+                bar: Some(bar),
+                ..PluginInstance::empty()
+            }
+        },
+    );
 }
 
 /// Whether the plugin is on in `plugins`, readable where the registry
@@ -38,6 +154,12 @@ mod tests {
     }
 
     #[test]
+    fn a_click_applies_the_profile_on_the_chip() {
+        assert_eq!(shown_then_next(0, 3), (0, 1));
+        assert_eq!(shown_then_next(2, 3), (2, 0));
+    }
+
+    #[test]
     fn on_until_switched_off_or_removed() {
         let mut plugins = PluginsConfig::default();
         assert!(on(&plugins));
@@ -52,13 +174,28 @@ mod tests {
     fn the_plugin_owns_profiles_but_never_backup_or_reset() {
         let r = registry();
         assert!(r.is_enabled(ID, &PluginsConfig::default()));
-        let owner = |path: &str| r.commands.all().iter().find(|c| c.path == path).map(|c| c.owner.clone()).unwrap_or_else(|| panic!("{path} is registered"));
-        for path in ["profile list", "profile save", "profile apply", "profile delete"] {
+        let owner = |path: &str| {
+            r.commands
+                .all()
+                .iter()
+                .find(|c| c.path == path)
+                .map(|c| c.owner.clone())
+                .unwrap_or_else(|| panic!("{path} is registered"))
+        };
+        for path in [
+            "profile list",
+            "profile save",
+            "profile apply",
+            "profile delete",
+        ] {
             assert_eq!(owner(path), ID, "{path} is refused while the plugin is off");
         }
         for path in ["config export", "config import", "config reset"] {
             let owner = owner(path);
-            assert!(r.manifest(&owner).is_none(), "{path} keeps working with the plugin off ({owner} has no switch)");
+            assert!(
+                r.manifest(&owner).is_none(),
+                "{path} keeps working with the plugin off ({owner} has no switch)"
+            );
         }
     }
 
@@ -77,9 +214,23 @@ mod tests {
         assert!(on(&profiles::import_text(&text, &mine).unwrap().plugins));
         // Removed here, settings that never removed it keep it removed.
         let mine = theirs;
-        let clean = profiles::snapshot(&mandara_config::ShellConfig::default(), "Clean", "", ProfileScope::Full, "").unwrap();
-        let (text, _) = profiles::export_text(&mandara_config::ShellConfig::default(), ExportOptions::default()).unwrap();
-        for next in [profiles::apply(&mine, &clean).unwrap(), profiles::import_text(&text, &mine).unwrap()] {
+        let clean = profiles::snapshot(
+            &mandara_config::ShellConfig::default(),
+            "Clean",
+            "",
+            ProfileScope::Full,
+            "",
+        )
+        .unwrap();
+        let (text, _) = profiles::export_text(
+            &mandara_config::ShellConfig::default(),
+            ExportOptions::default(),
+        )
+        .unwrap();
+        for next in [
+            profiles::apply(&mine, &clean).unwrap(),
+            profiles::import_text(&text, &mine).unwrap(),
+        ] {
             assert!(!on(&next.plugins) && next.plugins.is_removed(ID));
         }
     }
@@ -88,12 +239,22 @@ mod tests {
     fn switching_it_off_or_removing_it_changes_nothing_else() {
         let before = mandara_config::ShellConfig::default();
         let mut cfg = before.clone();
-        mandara_plugins::lifecycle::set_enabled(&mut cfg, ID, "Profiles & backups", false, None).unwrap();
+        mandara_plugins::lifecycle::set_enabled(&mut cfg, ID, "Profiles & backups", false, None)
+            .unwrap();
         assert!(!on(&cfg.plugins));
-        let rest = |c: &mandara_config::ShellConfig| mandara_config::ShellConfig { plugins: before.plugins.clone(), ..c.clone() };
+        let rest = |c: &mandara_config::ShellConfig| mandara_config::ShellConfig {
+            plugins: before.plugins.clone(),
+            ..c.clone()
+        };
         assert!(rest(&cfg) == before);
         mandara_plugins::lifecycle::remove(&mut cfg, ID, "Profiles & backups").unwrap();
         assert!(!on(&cfg.plugins));
         assert!(rest(&cfg) == before);
+    }
+
+    #[test]
+    fn the_bar_item_is_placed_on_the_right() {
+        let r = registry();
+        assert_eq!(r.manifest(ID).and_then(|m| m.zone), Some(Zone::Right));
     }
 }

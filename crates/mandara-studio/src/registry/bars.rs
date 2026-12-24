@@ -116,7 +116,7 @@ impl BarsTab {
         else if path.starts_with("/panels/") || path == "/bar/panel_radius" { Some(Self::Panels) }
         else if path.starts_with("/edges/") || path.starts_with("/hot_corners/") || path.starts_with("/screen_corners/") || path == "/sidebar/hover_reveal" { Some(Self::Edges) }
         else if path.starts_with("/sidebar/") { Some(Self::Sidebars) }
-        else if path.starts_with("/bar/") { Some(Self::Bar) }
+        else if path.starts_with("/bar/") || path.starts_with("/bar_menu/") { Some(Self::Bar) }
         else { None }
     }
 

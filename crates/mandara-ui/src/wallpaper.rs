@@ -99,6 +99,10 @@ pub fn directory(cx: &App) -> PathBuf {
     mandara_config::paths::wallpaper_dir(&config(cx).read(cx).get().wallpaper.directory)
 }
 
+/// Bumped when a video still is decoded differently, so a cached poster
+/// or thumbnail made the old way is not reused. Image keys ignore it.
+const VIDEO_STILL_REV: u32 = 1;
+
 /// A cache key that changes when the file does.
 pub(crate) fn cache_key(path: &Path, tag: &str) -> String {
     let meta = std::fs::metadata(path).ok();
@@ -107,6 +111,9 @@ pub(crate) fn cache_key(path: &Path, tag: &str) -> String {
     tag.hash(&mut h);
     meta.as_ref().map(|m| m.len()).hash(&mut h);
     meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).hash(&mut h);
+    if mandara_media::is_video(path) {
+        VIDEO_STILL_REV.hash(&mut h);
+    }
     format!("{:016x}.jpg", h.finish())
 }
 
@@ -158,11 +165,30 @@ fn thumbnail_frames(src: (u32, u32), w: u32, h: u32) -> bool {
     cw <= tw && ch <= th
 }
 
+/// Pixel size of the file playback actually opens: the converted copy in
+/// the codec this GPU plays, or the source. A leftover copy in another
+/// codec is ignored, because conversion can scale a clip down.
+fn video_size(path: &Path) -> Option<(u32, u32)> {
+    let video = crate::wallpaper_playback::current_video();
+    let play = crate::wallpaper_playback::sized_file(path, &video);
+    clip_size(&play).or_else(|| (play != path).then(|| clip_size(path)).flatten())
+}
+
+fn clip_size(path: &Path) -> Option<(u32, u32)> {
+    if let Ok(demux) = mandara_media::Demuxer::open_native(path) {
+        let info = demux.info();
+        return Some((info.width, info.height));
+    }
+    mandara_media::ffmpeg::probe(path)
+        .ok()
+        .map(|probe| (probe.width, probe.height))
+}
+
 /// A wallpaper's size in pixels from its header (a video's from its
 /// stream), without decoding it.
 fn source_size(path: &Path) -> Option<(u32, u32)> {
     if mandara_media::is_video(path) {
-        return mandara_media::Demuxer::open(path).ok().map(|d| d.info()).map(|i| (i.width, i.height));
+        return video_size(path);
     }
     image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()
 }
@@ -330,7 +356,7 @@ pub fn preview(path: &Path) -> Result<Preview, String> {
     let video = mandara_media::is_video(path);
     let bytes = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.len();
     let size = if video {
-        mandara_media::Demuxer::open(path).map(|d| d.info()).map(|i| (i.width, i.height)).map_err(|e| format!("{}: {e}", path.display()))?
+        video_size(path).ok_or_else(|| format!("{}: unreadable video", path.display()))?
     } else {
         image::image_dimensions(path).map_err(|e| format!("{}: {e}", path.display()))?
     };
@@ -5650,8 +5676,8 @@ mod tests {
     /// again the same way. Skipped without ffmpeg.
     #[test]
     fn an_unconverted_video_shows_its_first_frame_everywhere() {
-        let Some(ffmpeg) = mandara_services::video_convert::ffmpeg() else {
-            eprintln!("skipped: no ffmpeg");
+        let Some((ffmpeg, _)) = mandara_media::hw::ffmpeg_tools() else {
+            eprintln!("skipped: no ffmpeg or ffprobe");
             return;
         };
         let dir = tempfile::tempdir().unwrap();
@@ -5662,7 +5688,8 @@ mod tests {
             .status()
             .unwrap();
         assert!(made.success());
-        assert!(open_still(&src).is_err(), "not readable natively before it is converted");
+        assert!(mandara_media::Demuxer::open_native(&src).is_err(), "not readable natively before it is converted");
+        assert!(open_still(&src).is_ok(), "ffmpeg still supplies the first frame");
         // Larger than the thumbnail: not made from it.
         let (w, h) = (THUMB_W * 2, THUMB_H * 2);
         assert!(!thumbnail_covers(w, h));

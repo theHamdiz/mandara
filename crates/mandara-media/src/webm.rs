@@ -29,6 +29,8 @@ const DEFAULT_DURATION: u32 = 0x23_E383;
 const VIDEO: u32 = 0xE0;
 const PIXEL_WIDTH: u32 = 0xB0;
 const PIXEL_HEIGHT: u32 = 0xBA;
+const PROJECTION: u32 = 0x7670;
+const PROJECTION_POSE_ROLL: u32 = 0x7675;
 const CONTENT_ENCODINGS: u32 = 0x6D80;
 const CLUSTER: u32 = 0x1F43_B675;
 const CLUSTER_TIMECODE: u32 = 0xE7;
@@ -37,7 +39,7 @@ const BLOCK_GROUP: u32 = 0xA0;
 const BLOCK: u32 = 0xA1;
 
 /// Masters whose children we read in place.
-const TRANSPARENT: [u32; 7] = [SEGMENT, INFO, TRACKS, TRACK_ENTRY, VIDEO, CLUSTER, BLOCK_GROUP];
+const TRANSPARENT: [u32; 8] = [SEGMENT, INFO, TRACKS, TRACK_ENTRY, VIDEO, PROJECTION, CLUSTER, BLOCK_GROUP];
 /// Largest leaf we are willing to buffer (a 4K keyframe is a few MB).
 const MAX_LEAF: u64 = 64 << 20;
 
@@ -50,6 +52,9 @@ struct Track {
     default_duration_ns: u64,
     width: u32,
     height: u32,
+    /// Matroska `ProjectionPoseRoll`, degrees. A quarter turn is the
+    /// display rotation phones and ffmpeg write.
+    rotation: i32,
     encoded: bool,
 }
 
@@ -76,7 +81,7 @@ fn invalid(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
 
-/// A readable file the decoder can't play: it plays once converted to AV1.
+/// A readable file the native decoder can't play.
 fn unsupported(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, msg.into())
 }
@@ -158,7 +163,8 @@ impl<R: Read + Seek> WebmDemuxer<R> {
         let v = self.video.clone().unwrap_or_default();
         let fps = if v.default_duration_ns > 0 { 1e9 / v.default_duration_ns as f64 } else { 0.0 };
         let duration = self.duration.filter(|d| *d > 0.0).map(|d| Duration::from_nanos((d * self.timecode_scale as f64) as u64));
-        ClipInfo { width: v.width, height: v.height, fps: fps as f32, duration, codec_config: config_obus(&v.private) }
+        let (width, height) = crate::display_size(v.width, v.height, v.rotation);
+        ClipInfo { width, height, fps: fps as f32, duration, codec_config: config_obus(&v.private), rotation: v.rotation }
     }
 
     /// Back to the first cluster (for looping).
@@ -292,6 +298,14 @@ impl<R: Read + Seek> WebmDemuxer<R> {
                 let v = be_uint(&self.body(size)?) as u32;
                 if let Some(t) = self.track() {
                     t.height = v;
+                }
+            }
+            PROJECTION_POSE_ROLL => {
+                if let Some(roll) = be_float(&self.body(size)?)
+                    && roll.is_finite()
+                    && let Some(t) = self.track()
+                {
+                    t.rotation = roll.round() as i32;
                 }
             }
             CONTENT_ENCODINGS => {
@@ -441,5 +455,21 @@ mod tests {
     #[test]
     fn rejects_non_matroska() {
         assert!(WebmDemuxer::new(std::io::Cursor::new(b"RIFF....WAVE".to_vec())).is_err());
+    }
+
+    #[test]
+    fn projection_roll_swaps_the_display_size() {
+        let roll = 90f64.to_be_bytes();
+        let projection = el(&[0x76, 0x70], &el(&[0x76, 0x75], &roll));
+        let video = el(&[0xE0], &[el(&[0xB0], &[128]), el(&[0xBA], &[64]), projection].concat());
+        let entry = [el(&[0xD7], &[1]), el(&[0x83], &[1]), el(&[0x86], b"V_AV1"), video].concat();
+        let tracks = el(&[0x16, 0x54, 0xAE, 0x6B], &el(&[0xAE], &entry));
+        let mut file = el(&[0x1A, 0x45, 0xDF, 0xA3], &el(&[0x42, 0x82], b"webm"));
+        file.extend_from_slice(&[0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
+        file.extend(tracks);
+        file.extend(el(&[0x1F, 0x43, 0xB6, 0x75], &el(&[0xE7], &[0])));
+        let demux = WebmDemuxer::new(std::io::Cursor::new(file)).unwrap();
+        let info = demux.info();
+        assert_eq!((info.width, info.height, info.rotation), (64, 128, 90));
     }
 }

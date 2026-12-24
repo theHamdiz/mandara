@@ -64,7 +64,7 @@ impl<R: Read + Seek> IvfDemuxer<R> {
         let duration = (self.frames > 0).then(|| Duration::from_secs_f64(self.frames as f64 * self.num as f64 / self.den as f64));
         // Time bases like 1/1000 (ms pts) aren't frame rates.
         let fps = if (1.0..=240.0).contains(&fps) { fps as f32 } else { 0.0 };
-        ClipInfo { width: self.width, height: self.height, fps, duration: if fps > 0.0 { duration } else { None }, codec_config: Vec::new() }
+        ClipInfo { width: self.width, height: self.height, fps, duration: if fps > 0.0 { duration } else { None }, codec_config: Vec::new(), rotation: 0 }
     }
 
     pub fn rewind(&mut self) -> io::Result<()> {

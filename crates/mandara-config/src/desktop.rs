@@ -1312,8 +1312,32 @@ pub enum VideoPause {
     Never,
 }
 
-/// Video wallpapers (`[wallpaper.video]`): AV1 `.webm`, `.mkv` and `.ivf`
-/// clips play as the desktop background, looping.
+/// Codec a video wallpaper plays or is converted to.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VideoCodec {
+    /// Pick a codec this GPU can hardware-decode; AV1 when none can.
+    #[default]
+    Auto,
+    Av1,
+    Vp9,
+    H264,
+}
+
+/// How a video wallpaper is decoded.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VideoDecode {
+    /// VA-API when the GPU can decode the playing codec, else software.
+    #[default]
+    Auto,
+    Hardware,
+    Software,
+}
+
+/// Video wallpapers (`[wallpaper.video]`): clips play as the desktop
+/// background, looping. AV1 always plays; other codecs play when ffmpeg
+/// can read them, or after a one-time conversion.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WallpaperVideo {
@@ -1325,11 +1349,15 @@ pub struct WallpaperVideo {
     pub max_fps: u32,
     /// Show the clip's first frame only: no decoding, a still's cost.
     pub still_frame: bool,
+    /// Playback codec (`auto` follows the GPU).
+    pub codec: VideoCodec,
+    /// Hardware (VA-API) or software decode.
+    pub decode: VideoDecode,
 }
 
 impl Default for WallpaperVideo {
     fn default() -> Self {
-        Self { pause_on_battery: true, pause_when: VideoPause::Covered, max_fps: defaults::VIDEO_MAX_FPS, still_frame: false }
+        Self { pause_on_battery: true, pause_when: VideoPause::Covered, max_fps: defaults::VIDEO_MAX_FPS, still_frame: false, codec: VideoCodec::Auto, decode: VideoDecode::Auto }
     }
 }
 

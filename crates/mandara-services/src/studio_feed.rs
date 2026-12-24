@@ -16,6 +16,15 @@ use serde::{Deserialize, Serialize};
 const CACHE_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 /// Contributor pages are 100 entries; stop after this many pages.
 const MAX_CONTRIBUTOR_PAGES: u32 = 20;
+/// How far back About looks for commit authors and co-authors GitHub's
+/// contributor graph has not listed yet. A busy month is about a thousand
+/// commits, and a co-author from last week can sit past the first 500.
+const CONTRIBUTOR_LOOKBACK: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Commit pages fetched while looking back (100 commits each). Twenty
+/// pages covers a busy month with room to spare.
+const MAX_COMMIT_PAGES: u32 = 20;
+/// GitHub answers 202 while it rebuilds the contributor list.
+const CONTRIBUTOR_RETRY: Duration = Duration::from_millis(400);
 /// Contributors returned to Studio, after bots are removed.
 const MAX_CONTRIBUTORS: usize = 400;
 /// Projects kept from the awesome-gpui archive.
@@ -109,12 +118,16 @@ struct ApiContributor {
     kind: String,
 }
 
+/// Last saved contributor list, even when it is older than the cache TTL.
+pub fn contributors_cached() -> Option<Vec<Contributor>> {
+    read_any::<Vec<Contributor>>(&cache_file("contributors.json"))
+}
+
 /// Contributors of `theHamdiz/mandara`, bots removed, most contributions first.
+/// Always asks GitHub: the contributor graph lags, and a six-hour cache
+/// left About showing yesterday's names.
 pub fn contributors() -> Result<Vec<Contributor>, String> {
     let path = cache_file("contributors.json");
-    if let Some(items) = read_fresh::<Vec<Contributor>>(&path) {
-        return Ok(items);
-    }
     match fetch_contributors() {
         Ok(items) => {
             write_cache(&path, &items);
@@ -214,15 +227,80 @@ fn over_limits(mut files: Vec<(PathBuf, u64, SystemTime)>, max_bytes: u64, max_f
 pub fn keep_people(raw: Vec<Contributor>) -> Vec<Contributor> {
     let mut out: Vec<Contributor> = raw
         .into_iter()
-        .filter(|c| !is_bot(&c.login, &c.kind))
-        .take(MAX_CONTRIBUTORS)
+        .filter(|c| !c.login.is_empty() && !is_bot(&c.login, &c.kind) && !is_assistant(&c.login))
         .collect();
     out.sort_by(|a, b| {
         b.contributions
             .cmp(&a.contributions)
             .then_with(|| a.login.cmp(&b.login))
     });
+    out.truncate(MAX_CONTRIBUTORS);
     out
+}
+
+/// Adds commit counts that arrived on separate GitHub pages. The same
+/// login on two pages is one person, and both pages' commits count.
+pub fn combine_commit_authors(people: Vec<Contributor>) -> Vec<Contributor> {
+    let mut by_login: std::collections::BTreeMap<String, Contributor> =
+        std::collections::BTreeMap::new();
+    for person in people {
+        if person.login.is_empty()
+            || is_bot(&person.login, &person.kind)
+            || is_assistant(&person.login)
+        {
+            continue;
+        }
+        let key = person.login.to_ascii_lowercase();
+        by_login
+            .entry(key)
+            .and_modify(|have| {
+                have.contributions = have.contributions.saturating_add(person.contributions);
+                if have.avatar_url.is_empty() {
+                    have.avatar_url = person.avatar_url.clone();
+                }
+                if have.html_url.is_empty() {
+                    have.html_url = person.html_url.clone();
+                }
+            })
+            .or_insert(person);
+    }
+    by_login.into_values().collect()
+}
+
+/// Adds people who committed but are missing from GitHub's contributor
+/// list, counting the commits seen on the pages that were fetched.
+pub fn merge_commit_authors(
+    listed: Vec<Contributor>,
+    commits: Vec<Contributor>,
+) -> Vec<Contributor> {
+    let mut by_login: std::collections::BTreeMap<String, Contributor> = listed
+        .into_iter()
+        .map(|c| (c.login.to_ascii_lowercase(), c))
+        .collect();
+    for person in commits {
+        if person.login.is_empty()
+            || is_bot(&person.login, &person.kind)
+            || is_assistant(&person.login)
+        {
+            continue;
+        }
+        let key = person.login.to_ascii_lowercase();
+        by_login
+            .entry(key)
+            .and_modify(|have| {
+                if have.contributions == 0 {
+                    have.contributions = person.contributions;
+                }
+                if have.avatar_url.is_empty() {
+                    have.avatar_url = person.avatar_url.clone();
+                }
+                if have.html_url.is_empty() {
+                    have.html_url = person.html_url.clone();
+                }
+            })
+            .or_insert(person);
+    }
+    keep_people(by_login.into_values().collect())
 }
 
 /// Parses one contributors API page.
@@ -375,9 +453,9 @@ fn fetch_contributors() -> Result<Vec<Contributor>, String> {
     let mut all = Vec::new();
     for page in 1..=MAX_CONTRIBUTOR_PAGES {
         let url = format!(
-            "https://api.github.com/repos/theHamdiz/mandara/contributors?per_page=100&page={page}"
+            "https://api.github.com/repos/theHamdiz/mandara/contributors?per_page=100&page={page}&anon=0"
         );
-        let bytes = get(&url, MAX_JSON_BYTES, "application/vnd.github+json")?;
+        let bytes = get_contributors_page(&url)?;
         let parsed = parse_contributor_page(&bytes)?;
         let n = parsed.len();
         all.extend(parsed);
@@ -385,7 +463,207 @@ fn fetch_contributors() -> Result<Vec<Contributor>, String> {
             break;
         }
     }
-    Ok(keep_people(all))
+    let listed = keep_people(all);
+    match fetch_commit_authors() {
+        Ok(extra) => Ok(merge_commit_authors(listed, extra)),
+        // The graph alone would drop co-authors a previous save already
+        // found. Keep those names, and let the fresh graph update counts.
+        Err(_) => Ok(match contributors_cached() {
+            Some(cached) => merge_commit_authors(listed, cached),
+            None => listed,
+        }),
+    }
+}
+
+fn get_contributors_page(url: &str) -> Result<Vec<u8>, String> {
+    match get_status(url, MAX_JSON_BYTES, "application/vnd.github+json")? {
+        (202, _) => {
+            std::thread::sleep(CONTRIBUTOR_RETRY);
+            let (status, bytes) = get_status(url, MAX_JSON_BYTES, "application/vnd.github+json")?;
+            if (200..300).contains(&status) {
+                Ok(bytes)
+            } else {
+                Err(mandara_i18n::tf(
+                    "The request failed ({status})",
+                    &[("status", &status.to_string())],
+                ))
+            }
+        }
+        (status, bytes) if (200..300).contains(&status) => Ok(bytes),
+        (status, _) => Err(mandara_i18n::tf(
+            "The request failed ({status})",
+            &[("status", &status.to_string())],
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+struct ApiCommit {
+    #[serde(default)]
+    author: Option<ApiContributor>,
+    #[serde(default)]
+    commit: ApiCommitBody,
+}
+
+#[derive(Default, Deserialize)]
+struct ApiCommitBody {
+    #[serde(default)]
+    message: String,
+}
+
+/// People named on recent commits, with how many of those commits they made.
+/// GitHub's contributor graph ignores co-authors, so `Co-authored-by` lines
+/// count too. Automation and coding-assistant trailers are dropped.
+pub fn parse_commit_authors(bytes: &[u8]) -> Result<Vec<Contributor>, String> {
+    let page: Vec<ApiCommit> = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    let mut counts: std::collections::BTreeMap<String, Contributor> =
+        std::collections::BTreeMap::new();
+    for commit in page {
+        // One commit counts once per person, even when the author is also
+        // named on a Co-authored-by line or the trailer is repeated.
+        let mut seen = std::collections::BTreeSet::new();
+        if let Some(author) = commit.author
+            && !author.login.is_empty()
+            && seen.insert(author.login.to_ascii_lowercase())
+        {
+            bump_author(
+                &mut counts,
+                author.login,
+                author.avatar_url,
+                author.html_url,
+                author.kind,
+            );
+        }
+        for person in coauthors(&commit.commit.message) {
+            if !seen.insert(person.login.to_ascii_lowercase()) {
+                continue;
+            }
+            bump_author(
+                &mut counts,
+                person.login,
+                person.avatar_url,
+                person.html_url,
+                person.kind,
+            );
+        }
+    }
+    Ok(counts.into_values().collect())
+}
+
+fn bump_author(
+    counts: &mut std::collections::BTreeMap<String, Contributor>,
+    login: String,
+    avatar_url: String,
+    html_url: String,
+    kind: String,
+) {
+    if login.is_empty() || is_bot(&login, &kind) || is_assistant(&login) {
+        return;
+    }
+    let key = login.to_ascii_lowercase();
+    counts
+        .entry(key)
+        .and_modify(|c| c.contributions = c.contributions.saturating_add(1))
+        .or_insert(Contributor {
+            login,
+            contributions: 1,
+            avatar_url,
+            html_url,
+            kind,
+        });
+}
+
+/// Coding assistants that show up on `Co-authored-by` trailers.
+fn is_assistant(login: &str) -> bool {
+    matches!(
+        login.to_ascii_lowercase().as_str(),
+        "claude" | "grok" | "codex" | "copilot" | "cursor" | "cursoragent" | "anthropic" | "openai"
+    )
+}
+
+/// GitHub logins from `Co-authored-by` trailers. A noreply address
+/// `id+login@users.noreply.github.com` carries the login; other addresses
+/// are skipped because they are not a GitHub account.
+fn coauthors(message: &str) -> Vec<Contributor> {
+    let mut out = Vec::new();
+    for line in message.lines() {
+        let line = line.trim();
+        let Some(rest) = line
+            .strip_prefix("Co-authored-by:")
+            .or_else(|| line.strip_prefix("Co-Authored-By:"))
+            .or_else(|| line.strip_prefix("co-authored-by:"))
+        else {
+            continue;
+        };
+        let Some(login) = noreply_login(rest) else {
+            continue;
+        };
+        if is_bot(&login, "User") || is_assistant(&login) {
+            continue;
+        }
+        out.push(Contributor {
+            html_url: format!("https://github.com/{login}"),
+            avatar_url: format!("https://github.com/{login}.png"),
+            login,
+            contributions: 1,
+            kind: "User".into(),
+        });
+    }
+    out
+}
+
+fn noreply_login(rest: &str) -> Option<String> {
+    let email = rest.rsplit_once('<')?.1.strip_suffix('>')?.trim();
+    let local = email.strip_suffix("@users.noreply.github.com")?;
+    let login = local
+        .rsplit_once('+')
+        .map(|(_, login)| login)
+        .unwrap_or(local);
+    let login = login.trim();
+    (!login.is_empty()
+        && login
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    .then(|| login.to_string())
+}
+
+/// UTC timestamp GitHub's `since` filter accepts.
+fn contributor_since() -> String {
+    let since = SystemTime::now()
+        .checked_sub(CONTRIBUTOR_LOOKBACK)
+        .unwrap_or(UNIX_EPOCH);
+    let secs = since
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    chrono::DateTime::from_timestamp(secs as i64, 0)
+        .unwrap_or(chrono::DateTime::UNIX_EPOCH)
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
+}
+
+fn commit_page_url(page: u32, since: &str) -> String {
+    format!(
+        "https://api.github.com/repos/theHamdiz/mandara/commits?per_page=100&page={page}&since={since}"
+    )
+}
+
+fn fetch_commit_authors() -> Result<Vec<Contributor>, String> {
+    let mut all = Vec::new();
+    let since = contributor_since();
+    for page in 1..=MAX_COMMIT_PAGES {
+        let url = commit_page_url(page, &since);
+        let bytes = get(&url, MAX_JSON_BYTES, "application/vnd.github+json")?;
+        let parsed = parse_commit_authors(&bytes)?;
+        all.extend(parsed);
+        // A short page is the last one; GitHub still returns up to 100 commits
+        // whose unique authors can be fewer than 100.
+        let commits: Vec<ApiCommit> = serde_json::from_slice(&bytes).unwrap_or_default();
+        if commits.len() < 100 {
+            break;
+        }
+    }
+    Ok(combine_commit_authors(all))
 }
 
 fn fetch_universe() -> Result<Vec<UniverseProject>, String> {
@@ -467,6 +745,18 @@ fn next_image_url(current: &str, location: &str) -> Result<String, String> {
 }
 
 fn get(url: &str, limit: u64, accept: &str) -> Result<Vec<u8>, String> {
+    let (status, bytes) = get_status(url, limit, accept)?;
+    if (200..300).contains(&status) {
+        Ok(bytes)
+    } else {
+        Err(mandara_i18n::tf(
+            "The request failed ({status})",
+            &[("status", &status.to_string())],
+        ))
+    }
+}
+
+fn get_status(url: &str, limit: u64, accept: &str) -> Result<(u16, Vec<u8>), String> {
     crate::offline::check()?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(REQUEST_TIMEOUT))
@@ -483,12 +773,7 @@ fn get(url: &str, limit: u64, accept: &str) -> Result<Vec<u8>, String> {
         .header("X-GitHub-Api-Version", "2022-11-28")
         .call()
         .map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(mandara_i18n::tf(
-            "The request failed ({status})",
-            &[("status", &response.status().to_string())],
-        ));
-    }
+    let status = response.status().as_u16();
     let mut out = Vec::new();
     response
         .body_mut()
@@ -497,7 +782,7 @@ fn get(url: &str, limit: u64, accept: &str) -> Result<Vec<u8>, String> {
         .reader()
         .read_to_end(&mut out)
         .map_err(|e| e.to_string())?;
-    Ok(out)
+    Ok((status, out))
 }
 
 fn safe_https(url: &str) -> bool {
@@ -570,8 +855,12 @@ fn now_secs() -> u64 {
 }
 
 fn read_fresh<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
+    read_fresh_for(path, CACHE_TTL)
+}
+
+fn read_fresh_for<T: for<'de> Deserialize<'de>>(path: &Path, ttl: Duration) -> Option<T> {
     let cached: Cached<T> = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
-    (now_secs().saturating_sub(cached.saved_at) < CACHE_TTL.as_secs()).then_some(cached.items)
+    (now_secs().saturating_sub(cached.saved_at) < ttl.as_secs()).then_some(cached.items)
 }
 
 fn read_any<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
@@ -701,6 +990,87 @@ mod tests {
             people.iter().map(|c| c.login.as_str()).collect::<Vec<_>>(),
             ["grace", "ada"]
         );
+    }
+
+    #[test]
+    fn commit_authors_fill_people_the_contributor_list_missed() {
+        let listed = vec![Contributor {
+            login: "ada".into(),
+            contributions: 4,
+            avatar_url: String::new(),
+            html_url: "https://github.com/ada".into(),
+            kind: "User".into(),
+        }];
+        let extra = parse_commit_authors(
+            br#"[{"author":{"login":"ada","avatar_url":"https://avatars.githubusercontent.com/u/1?v=4","html_url":"https://github.com/ada","type":"User"}},{"author":{"login":"grace","avatar_url":"","html_url":"https://github.com/grace","type":"User"}},{"author":{"login":"dependabot[bot]","type":"Bot"}},{"author":null}]"#,
+        )
+        .unwrap();
+        let merged = merge_commit_authors(listed, extra);
+        assert_eq!(
+            merged.iter().map(|c| c.login.as_str()).collect::<Vec<_>>(),
+            ["ada", "grace"]
+        );
+        assert_eq!(merged[0].contributions, 4);
+        assert_eq!(merged[1].contributions, 1);
+    }
+
+    #[test]
+    fn commit_counts_add_up_across_pages() {
+        let first = parse_commit_authors(
+            br#"[{"author":{"login":"grace","avatar_url":"","html_url":"https://github.com/grace","type":"User"}},{"author":{"login":"grace","type":"User"}}]"#,
+        )
+        .unwrap();
+        let second = parse_commit_authors(
+            br#"[{"author":{"login":"Grace","avatar_url":"https://example.com/g.png","html_url":"","type":"User"}}]"#,
+        )
+        .unwrap();
+        let mut pages = first;
+        pages.extend(second);
+        let combined = combine_commit_authors(pages);
+        assert_eq!(combined.len(), 1);
+        assert_eq!(combined[0].contributions, 3);
+    }
+
+    #[test]
+    fn a_commit_counts_its_author_once() {
+        let extra = parse_commit_authors(
+            br#"[{"author":{"login":"grace","avatar_url":"","html_url":"https://github.com/grace","type":"User"},"commit":{"message":"Ship it\n\nCo-authored-by: Grace <grace@users.noreply.github.com>\nCo-authored-by: Grace <grace@users.noreply.github.com>"}}]"#,
+        )
+        .unwrap();
+        assert_eq!(extra.len(), 1);
+        assert_eq!(extra[0].login, "grace");
+        assert_eq!(extra[0].contributions, 1);
+    }
+
+    #[test]
+    fn coauthors_count_and_assistants_do_not() {
+        let extra = parse_commit_authors(
+            br#"[{"author":{"login":"ada","type":"User"},"commit":{"message":"fix\n\nCo-authored-by: kayshan1 <219321494+kayshan1@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Grok Build <cursoragent@cursor.com>\n"}}]"#,
+        )
+        .unwrap();
+        let logins: Vec<_> = extra.iter().map(|c| c.login.as_str()).collect();
+        assert!(logins.contains(&"ada"));
+        assert!(logins.contains(&"kayshan1"));
+        assert!(!logins.contains(&"cursoragent"));
+        assert!(
+            !parse_commit_authors(
+                br#"[{"author":{"login":"grokfan","type":"User"},"commit":{"message":"x"}}]"#,
+            )
+            .unwrap()
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn about_looks_back_far_enough_for_last_week() {
+        const {
+            assert!(CONTRIBUTOR_LOOKBACK.as_secs() >= 14 * 24 * 60 * 60);
+            assert!(MAX_COMMIT_PAGES >= 10);
+        }
+        let url = commit_page_url(2, "2026-11-23T12:00:00Z");
+        assert!(url.contains("page=2"));
+        assert!(url.contains("since=2026-11-23T12:00:00Z"));
+        assert!(contributor_since().ends_with('Z'));
     }
 
     #[test]

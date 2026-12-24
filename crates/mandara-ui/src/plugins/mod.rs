@@ -9,6 +9,7 @@ pub mod audio;
 pub mod equalizer;
 pub mod bluetooth;
 pub mod bar_chip;
+pub mod bar_visualizer;
 pub mod clipboard;
 pub mod clock;
 pub mod keyboard;
@@ -182,6 +183,7 @@ pub fn register_builtin(registry: &mut PluginRegistry) {
     prayer::register(registry);
     resources::register(registry);
     mini_stats::register(registry);
+    bar_visualizer::register(registry);
     processes::register(registry);
     drives::register(registry);
     containers::register(registry);

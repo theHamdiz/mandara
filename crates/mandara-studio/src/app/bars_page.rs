@@ -18,6 +18,7 @@ use super::{StudioView, page_tabs};
 use crate::registry::{self, Section, bars::BarsTab};
 use crate::tokens::*;
 
+mod menus;
 mod sidebars;
 
 impl page_tabs::PageTab for BarsTab {
@@ -139,16 +140,32 @@ impl StudioView {
                     .child(designer)
                     .child(rows)
                     .child(displays)
+                    .child(self.bar_menu_editor(&view, p, cx))
                     .into_any_element()
             }
             BarsTab::Sidebars => self.sidebars_tab(cfg, p, window, cx),
-            BarsTab::Panels | BarsTab::Edges => self.rows(
+            BarsTab::Panels => self.rows(
                 registry::in_section(Section::Bars)
                     .filter(|setting| BarsTab::for_path(setting.path) == Some(tab)),
                 cfg,
                 p,
                 cx,
             ),
+            BarsTab::Edges => div()
+                .row()
+                .flex_col()
+                .gap(px(SPACE_22_PX))
+                .child(
+                    self.rows(
+                        registry::in_section(Section::Bars)
+                            .filter(|setting| BarsTab::for_path(setting.path) == Some(tab)),
+                        cfg,
+                        p,
+                        cx,
+                    ),
+                )
+                .child(self.edge_menu_editor(cfg, p, cx))
+                .into_any_element(),
         };
         div()
             .row()
