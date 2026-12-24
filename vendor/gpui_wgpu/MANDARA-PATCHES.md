@@ -119,6 +119,12 @@ Arabic. Which face that is depends on the machine.
   (`absorb_neutral_spans`). cosmic-text resolves the direction of a
   punctuation-only span on its own, which moved the ":" of RTL text to the end
   of the line.
+  "…", dashes and typographic quotation marks join too when they touch a
+  right-to-left letter, and marks between such a word and the space before a
+  number or a Latin word leave that number's span first
+  (`split_touching_marks`): differently-fonted spans inside one word are laid
+  out in typing order, which drew the "…" of «اختر صورة…» between its words and
+  the ":" of «الأفضل: 0:06» on the wrong side.
 * Lines are laid out with `Wrap::Word` and no width instead of `Wrap::None`.
   cosmic-text 0.19's `Wrap::None` path gives a leading run whose direction
   differs from the line's an empty range, so the "5" of Arabic "5 د" (and the

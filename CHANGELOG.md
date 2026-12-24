@@ -21,8 +21,10 @@ About → What's new shows it too.
 
 ### Fixed
 
-- **Arabic punctuation.** An ellipsis, a dash or a quotation mark at the end
-  of an Arabic word now sits at its end, not between two words.
+- **Arabic punctuation.** An ellipsis, a quotation mark or the colon before
+  a number now stays at the end of its Arabic word.
+- **Short Arabic lines stay whole.** A centred line that fits no longer
+  breaks its last word onto a second row.
 
 ## 0.63.0 — 2026-12-24
 
