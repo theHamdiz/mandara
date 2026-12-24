@@ -56,6 +56,7 @@
 1 khatm completed
 1 match
 1 more in collections that aren't downloaded
+1 move
 1 notification
 1 path
 1 plugin
@@ -1087,7 +1088,7 @@ Beside the ring
 Bessie Head
 Best
 Best: {time}
-Best: {time}, {count} moves
+Best: {time}, {moves}
 Between focus sessions
 Between the others
 Between the sides
@@ -11330,6 +11331,7 @@ your default
 {n} matches
 {n} min
 {n} more in collections that aren't downloaded
+{n} moves
 {n} need attention
 {n} notifications
 {n} of 30 this khatm
@@ -11458,7 +11460,6 @@ your default
 {size} MB
 {size} in {secs} s · first byte {ms} ms
 {size} volume
-{size} · {count} moves
 {size}/s
 {sort} · {count} posts
 {source} is not available here

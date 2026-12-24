@@ -16,7 +16,7 @@ use gpui::{
     Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tf, tn};
 use mandara_theme::{Color, MandaraPalette};
 
 use super::super::chrome::{BOARD_RADIUS, Frame, GAP, GameView, HEADER_H, Look, PAD, no_bounds, track_bounds};
@@ -282,7 +282,7 @@ impl SlideView {
         let small = look.u < 1.0;
         let name = if g.won { t("Solved!") } else { t("Number slide") };
         let size = size_label(g.side);
-        let detail = if small { crate::bidi::paragraph(tf("{size} · {count} moves", &[("size", &size), ("count", &g.moves)])) } else { size.into_any_element() };
+        let detail = if small { crate::bidi::paragraph(format!("{size} · {}", moves(g.moves))) } else { size.into_any_element() };
         look.header()
             .child(look.title(name, detail))
             .when(!small, |el| el.child(look.value(t("Moves"), g.moves.to_string(), false)))
@@ -419,15 +419,29 @@ impl SlideView {
     }
 }
 
+/// `count` moves, in words that agree with the number.
+fn moves(count: u32) -> String {
+    tn("1 move", "{n} moves", count as usize, &[("n", &count)])
+}
+
 /// The best results of the size being played.
 fn records(m: &Slide) -> Option<String> {
     let r = m.records();
-    (r.best_ms > 0).then(|| tf("Best: {time}, {count} moves", &[("time", &format_ms(r.best_ms)), ("count", &r.best_moves)]))
+    (r.best_ms > 0).then(|| tf("Best: {time}, {moves}", &[("time", &format_ms(r.best_ms)), ("moves", &moves(r.best_moves))]))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moves_agree_with_their_number() {
+        use mandara_i18n::{Lang, with_language};
+        let say = |lang, counts: [u32; 5]| with_language(Some(lang), || counts.map(moves));
+        assert_eq!(say(Lang::En, [0, 1, 2, 11, 21]), ["0 moves", "1 move", "2 moves", "11 moves", "21 moves"]);
+        assert_eq!(say(Lang::Ar, [0, 1, 2, 7, 11]), ["0 حركة", "حركة واحدة", "حركتان", "7 حركات", "11 حركة"]);
+        assert_eq!(say(Lang::Ru, [1, 3, 5, 12, 21]), ["1 ход", "3 хода", "5 ходов", "12 ходов", "21 ход"]);
+    }
 
     #[test]
     fn keys_slide_tiles_and_pick_sizes() {
