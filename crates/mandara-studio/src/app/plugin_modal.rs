@@ -1731,10 +1731,10 @@ impl StudioView {
             ),
             info(
                 t("Access"),
-                if areas == 0 {
-                    t("Sandboxed").to_string()
-                } else {
-                    tf("{count} areas", &[("count", &areas)])
+                match areas {
+                    0 => t("Sandboxed").to_string(),
+                    1 => t("1 area").to_string(),
+                    _ => tf("{count} areas", &[("count", &areas)]),
                 },
                 if areas == 0 { "shield" } else { "key" },
             ),
