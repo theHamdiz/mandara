@@ -64,6 +64,11 @@ pub(super) fn clear(key: &str, cx: &mut App) {
     }
 }
 
+/// Lets go of input `key` and its text.
+pub(super) fn discard(key: &str, cx: &mut App) {
+    cx.default_global::<Inputs>().fields.remove(key);
+}
+
 /// Sets input `key`'s text (pre-filling an editor).
 pub(super) fn fill(key: &str, text: &str, cx: &mut App) {
     let field = cx.try_global::<Inputs>().and_then(|i| i.fields.get(key)).map(|(f, _)| f.clone());

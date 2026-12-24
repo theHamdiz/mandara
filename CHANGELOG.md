@@ -22,15 +22,81 @@ About → What's new shows it too.
   pinnacle` prints the line that starts Mandara from a Rust or Lua config.
   Every display keeps its own tags. Tested with Pinnacle 0.2.2 in test
   sessions, two displays only simulated, not yet on real hardware.
+- **Six more parts of Mandara are plugins.** On-screen displays, Displays,
+  Input devices, Default apps & startup, Automations (your event hooks) and
+  Users can now be switched off or removed in Studio → Plugins, like the
+  rest. All six are on, so nothing changes until you decide. Switching one
+  off stops its background work and leaves your settings, screens, accounts
+  and startup apps exactly as they are.
 
 ### Fixed
 
+- **Unplugging a monitor while you test a display change never leaves you
+  without a screen.** The countdown ends at once and the profile for the
+  displays you still have applies. Without a profile, Mandara turns on a
+  connected display, such as your laptop's own, or another one while its lid
+  is closed. A monitor you plug in during the countdown now gets its profile
+  once you keep or revert.
+- **A display change you didn't keep can always be undone.** Studio says
+  “Reverting…” until the old arrangement is really back, and offers Revert if
+  it couldn't be restored. Closing Studio or restarting Mandara during the
+  countdown undoes the change too, and `mandara msg display revert` still
+  works afterwards.
+- **A monitor that goes dark for a moment keeps its test.** Some do when
+  their mode changes, so the countdown waits two seconds for them.
+- **Applying a profile during a test keeps nothing you didn't confirm.**
+  Displays the profile doesn't mention go back to how they were.
+- **A plugin sheet's close button no longer covers what you scroll.** Once
+  you scroll, a slim strip at the top holds the plugin's name and the
+  button. Every sheet also opens at its top, wherever the last one was.
+- **Units and commands read right in Arabic, Persian and Urdu.** The degree
+  sign no longer jumps to the other end of “°C، km/h”, `sh -c '…'` keeps its
+  order, and sliders in Studio say minutes, seconds, hours and days in every
+  language instead of “min”. Wind speeds use your language's units as well,
+  such as “م/ث” and “كم/س” in Arabic, in Studio, the weather panel and the
+  desktop widget.
+- **Paths and options stay whole in Arabic, Persian and Urdu.** Texts with
+  `~/.local/share/icons`, `--force` or `.zip` no longer move the first signs
+  to the other end.
+- **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
+  sets and wallpapers, and in the shell's panels, such as feeds and updates,
+  cut them in the middle of a letter.
+- **Filter chips stay on the right in Arabic.** When a search left fewer
+  chips than fit the row, they could sit at the left until something else
+  moved. They go to their place right away.
+- **`osd capslock` reads nothing while its pill is off.** With the On-screen
+  displays plugin or the lock keys' pill switched off, the command no longer
+  looks at the keyboard's lights and answers without a value.
+- **skwir installs right after another finishes.** An install or update that
+  started just as another ended could be told skwir was still busy.
+- **A pill with a title alone shows just that.** `osd show "Backup"` no longer
+  adds “Unknown” under it.
+- **Plugin details count and date themselves right.** Built-in plugins show
+  the version of Mandara they came with, one area of settings reads “1 area”
+  and one setting “1 setting”, with the right plural in Arabic too. Long
+  names wrap instead of losing their end.
+- **Arabic text sits right.** Vowel marks and the shadda stand on their
+  letters, words such as “في” keep the space before them, and quotes,
+  brackets, dashes and ellipses stay on their own side of the word, also next
+  to a number.
+- **Arabic settings read from the right throughout.** Hints inside text
+  fields, and sentences that open with a program’s name, start at the right
+  edge. A switch that is on has its knob at the left, and dialog buttons sit
+  at the end of their row. Lists use the Arabic comma, and Default apps names
+  every kind of file in your language.
+- **On-screen pills are mirrored in Arabic.** The icon is at the right and
+  the level grows from there.
+- **Filter chips scroll in Arabic.** Plugins and the other chip rows start at
+  the first chip and scroll on to the last one; before, a button covered the
+  first and the last ones were out of reach.
+- **Plugin cards read in Arabic.** A long description no longer breaks inside
+  its first word or runs out of the card.
+- **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
+  and Chinese, buttons that open something no longer read like an open Wi-Fi
+  network.
 - The shortcuts sheet keeps a short group's heading together with its
   shortcuts, and names the Super, Ctrl, Alt and Shift keys when one of them is
   a shortcut by itself. A single shortcut is counted as one.
-- Buttons that open something say so in Arabic, Spanish, French, Hindi,
-  Japanese and Chinese, where they showed the word for a network without a
-  password.
 - On compositors that keep their own settings (KWin, Aqueous, labwc, COSMIC,
   DriftWM, Jay and Pinnacle), Studio's Mandara shortcuts tab no longer claims
   to add them for you. It says where they go instead.
@@ -63,12 +129,6 @@ About → What's new shows it too.
   right-to-left languages: columns, rows and titles are mirrored, and
   brackets and slashes sit where they belong. So do the search boxes in
   Mandara's panels.
-- In right-to-left languages a switch that is on moves its knob to the other
-  side, a dialog's buttons sit at the reading end, search hints start at the
-  right, and paths such as `~/.config` keep their order inside a sentence.
-- Arabic, Persian and Urdu sentences that begin with a name such as MangoWM
-  read right to left, quotes and trailing dots point the right way, and
-  Studio's sliders show their units in your language.
 - The shortcuts sheet lists numbered shortcuts by number, so workspace 2
   comes before workspace 10, and has room for the whole name.
 - On wide Studio pages in right-to-left languages, the second column of cards
@@ -86,6 +146,11 @@ About → What's new shows it too.
   of pushing the switch over the edge of the card.
 - The dot that marks the running compositor in Studio shows in the light
   theme too.
+
+### Under the hood
+
+- **The lock-key watcher ends when nothing shows it.** With on-screen
+  displays or their lock keys off, its thread stops instead of idling.
 
 ## 0.63.0 — 2026-12-24
 

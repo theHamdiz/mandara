@@ -1,3 +1,3 @@
-// The 102-plugin artwork set occupies 10,032,322 bytes. Keep about 70 KiB
+// The 107 plugin artwork sets occupy 10,593,811 bytes. Keep about 70 KiB
 // for artwork revisions, rounded to the next 50,000-byte boundary.
-10_150_000
+10_700_000

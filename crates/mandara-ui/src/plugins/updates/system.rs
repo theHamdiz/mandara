@@ -31,6 +31,7 @@ use super::super::panel_fx::{
     alpha, glass_card, meter, partner, pill_button, readable, section, wash,
 };
 use super::{Shared, alive, notify};
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::text;
@@ -904,9 +905,9 @@ fn finished_card(
             el.child(
                 div()
                     .h(px(ADVICE_H))
-                    .line_clamp(ADVICE_LINES)
+                    .clamp_text(ADVICE_LINES)
                     .text_size(px(text::BODY_S))
-                    .child(a),
+                    .child(crate::bidi::paragraph(a)),
             )
         })
         .when_some(failure_detail, |el, d| {

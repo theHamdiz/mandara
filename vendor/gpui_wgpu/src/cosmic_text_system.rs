@@ -1356,6 +1356,11 @@ impl CosmicTextSystemState {
             let shaped_glyph = ShapedGlyph {
                 id: GlyphId(glyph.glyph_id as u32),
                 position: point(glyph.x.into(), glyph.y.into()),
+                // Mandara patch 26: fonts measure up, the line goes down.
+                offset: point(
+                    (glyph.x_offset * glyph.font_size).into(),
+                    (-glyph.y_offset * glyph.font_size).into(),
+                ),
                 index: glyph.start,
                 is_emoji,
             };
@@ -1603,6 +1608,16 @@ fn is_arabic_codepoint(ch: char) -> bool {
     )
 }
 
+/// Mandara patch 6: a letter (or mark) of a right-to-left script.
+fn is_rtl_letter(ch: char) -> bool {
+    is_arabic_codepoint(ch) || matches!(ch as u32, 0x0590..=0x05FF | 0xFB1D..=0xFB4F)
+}
+
+/// Mandara patch 6: punctuation outside ASCII with no direction of its own.
+fn is_typographic_mark(ch: char) -> bool {
+    matches!(ch, '…' | '–' | '—' | '·' | '•' | '«' | '»' | '‹' | '›' | '“' | '”' | '‘' | '’')
+}
+
 fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
     let n = needle.as_bytes();
     if n.is_empty() {
@@ -1712,35 +1727,31 @@ fn compute_run_spans(
     spans
 }
 
-/// Whether `ch` takes its direction from the text around it: spaces, ASCII
-/// punctuation, and marks such as « » “ ” … · –.
-fn is_direction_neutral(ch: char) -> bool {
-    if ch.is_ascii() {
-        return !ch.is_ascii_alphanumeric();
-    }
-    use unicode_bidi::BidiClass::{CS, ES, ET, ON, WS};
-    matches!(unicode_bidi::bidi_class(ch), CS | ES | ET | ON | WS)
-}
-
-/// Mandara patch 6: moves spans made only of spaces and punctuation
+/// Mandara patch 6: moves spans made only of ASCII spaces and punctuation
 /// into a neighbouring fallback span that can draw them. cosmic-text
 /// resolves the direction of a punctuation-only span on its own, so the ":"
 /// in Arabic "مجدول: التبديل" (Inter between two Cairo spans) was laid out
-/// left-to-right and drawn at the wrong end of the line. Marks touching a
-/// right-to-left letter move the same way out of a span that also holds
-/// other text (the ":" in "الاختصارات: 81 · ").
+/// left-to-right and drawn at the wrong end of the line. Typographic marks
+/// ("…", "–", "»") move too when they touch right-to-left letters: the spans
+/// of one word are laid out in typing order, so the "…" of "اختر صورة…" was
+/// drawn between the two words.
 fn absorb_neutral_spans(
     text: &str,
     spans: &mut SmallVec<[RunSpan; 4]>,
     fallback_chain: &[(FontId, SharedString)],
     covers: &impl Fn(FontId, char) -> bool,
 ) {
+    split_touching_marks(text, spans);
     let is_neutral = |span: &RunSpan| {
-        text[span.start..span.end]
-            .chars()
-            .all(is_direction_neutral)
+        let beside_rtl = || {
+            text[..span.start].chars().next_back().is_some_and(is_rtl_letter)
+                || text[span.end..].chars().next().is_some_and(is_rtl_letter)
+        };
+        let marks = &text[span.start..span.end];
+        marks.chars().all(|ch| {
+            (ch.is_ascii() && !ch.is_ascii_alphanumeric()) || is_typographic_mark(ch)
+        }) && (marks.is_ascii() || beside_rtl())
     };
-    split_touching_marks(text, spans, fallback_chain, covers);
     for ix in 0..spans.len() {
         if spans[ix].slot.is_some() || !is_neutral(&spans[ix]) {
             continue;
@@ -1769,54 +1780,40 @@ fn absorb_neutral_spans(
     *spans = merged;
 }
 
-/// Whether `ch` is a letter of a right-to-left script.
-fn is_right_to_left(ch: char) -> bool {
-    use unicode_bidi::BidiClass::{AL, R};
-    matches!(unicode_bidi::bidi_class(ch), AL | R)
-}
-
-/// Mandara patch 6: moves the marks between a right-to-left letter and the
-/// next space from a primary span's ends to the letter's span, when its font
-/// can draw them. A mark shaped apart from the word it touches is drawn at
-/// that word's wrong end.
-fn split_touching_marks(
-    text: &str,
-    spans: &mut SmallVec<[RunSpan; 4]>,
-    fallback_chain: &[(FontId, SharedString)],
-    covers: &impl Fn(FontId, char) -> bool,
-) {
-    let font_of = |span: &RunSpan| Some(fallback_chain.get(span.slot?)?.0);
-    let moves = |font_id: FontId, ch: &char| {
-        is_direction_neutral(*ch) && !ch.is_whitespace() && covers(font_id, *ch)
-    };
-    for ix in 1..spans.len() {
-        let boundary = spans[ix].start;
-        if spans[ix].slot.is_none()
-            && text[..boundary].chars().next_back().is_some_and(is_right_to_left)
-            && let Some(font_id) = font_of(&spans[ix - 1])
-        {
-            let len: usize = text[boundary..spans[ix].end]
-                .chars()
-                .take_while(|ch| moves(font_id, ch))
-                .map(char::len_utf8)
-                .sum();
-            spans[ix - 1].end += len;
-            spans[ix].start += len;
-        } else if spans[ix - 1].slot.is_none()
-            && text[boundary..].chars().next().is_some_and(is_right_to_left)
-            && let Some(font_id) = font_of(&spans[ix])
-        {
-            let len: usize = text[spans[ix - 1].start..boundary]
-                .chars()
-                .rev()
-                .take_while(|ch| moves(font_id, ch))
-                .map(char::len_utf8)
-                .sum();
-            spans[ix - 1].end -= len;
-            spans[ix].start -= len;
+/// Splits the punctuation touching a right-to-left word off a primary-font
+/// span that goes on with a number or a Latin word: in "الأفضل: 0:06" the
+/// colon belongs to the word before it, not to the time.
+fn split_touching_marks(text: &str, spans: &mut SmallVec<[RunSpan; 4]>) {
+    let is_mark = |ch: char| ch.is_ascii_punctuation() || is_typographic_mark(ch);
+    let mut ix = 0;
+    while ix < spans.len() {
+        let RunSpan { start, end, slot, font_id } = spans[ix];
+        ix += 1;
+        if slot.is_some() {
+            continue;
+        }
+        let part = &text[start..end];
+        let rest = part.trim_start_matches(is_mark);
+        if rest.is_empty() {
+            continue;
+        }
+        let after_word = text[..start].chars().next_back().is_some_and(is_rtl_letter);
+        let before_word = text[end..].chars().next().is_some_and(is_rtl_letter);
+        // Only marks closed off by a space: "word: 5", not "word-5".
+        let head = if after_word && rest.starts_with(char::is_whitespace) { part.len() - rest.len() } else { 0 };
+        let body = part.trim_end_matches(is_mark);
+        let tail = if before_word && body.ends_with(char::is_whitespace) { part.len() - body.len() } else { 0 };
+        if head > 0 {
+            spans.insert(ix - 1, RunSpan { start, end: start + head, slot, font_id });
+            spans[ix].start = start + head;
+            ix += 1;
+        }
+        if tail > 0 {
+            spans[ix - 1].end = end - tail;
+            spans.insert(ix, RunSpan { start: end - tail, end, slot, font_id });
+            ix += 1;
         }
     }
-    spans.retain(|span| span.start < span.end);
 }
 
 fn slot_font_id(
@@ -2683,6 +2680,49 @@ mod tests {
         let text = "字字字";
         let spans = compute_run_spans(text, 0, text.len(), primary, &fb, false, &covers);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
+    }
+
+    // Mandara patch 6.
+    #[test]
+    fn typographic_marks_stay_with_right_to_left_letters() {
+        let primary = fid(0);
+        let fb = chain(&[1]);
+        // Inter has the marks and no Arabic; the fallback has both.
+        let covers = |id: FontId, ch: char| {
+            id != primary || !(is_rtl_letter(ch) || ch == '字')
+        };
+        for text in ["اختر صورة…", "«الإسكندرية»", "صورة – لعبة"] {
+            let spans = compute_run_spans(text, 0, text.len(), primary, &fb, true, &covers);
+            assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))], "{text}");
+        }
+        for text in ["Loading…", "字…"] {
+            let spans = compute_run_spans(text, 0, text.len(), primary, &fb, true, &covers);
+            assert_eq!(spans.last().unwrap().slot, None, "{text}: only beside right-to-left letters");
+        }
+        // A fallback without the mark leaves it to the primary font.
+        let bare = |id: FontId, ch: char| (id == primary) != is_rtl_letter(ch);
+        let text = "صورة…";
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, true, &bare);
+        assert_eq!(spans.last().unwrap().slot, None);
+    }
+
+    // Mandara patch 6.
+    #[test]
+    fn punctuation_touching_a_right_to_left_word_leaves_the_numbers_beside_it() {
+        let primary = fid(0);
+        let fb = chain(&[1]);
+        let covers = |id: FontId, ch: char| id != primary || !is_rtl_letter(ch);
+        let parts = |text: &'static str| -> Vec<(&'static str, bool)> {
+            compute_run_spans(text, 0, text.len(), primary, &fb, true, &covers)
+                .iter()
+                .map(|s| (&text[s.start..s.end], s.slot.is_some()))
+                .collect()
+        };
+        assert_eq!(parts("الأفضل: 0:06"), [("الأفضل:", true), (" 0:06", false)]);
+        assert_eq!(parts("15 (قطعة"), [("15 ", false), ("(قطعة", true)]);
+        // A mark that belongs to the number or the Latin word stays with it.
+        assert_eq!(parts("قطعة (15)"), [("قطعة", true), (" (15)", false)]);
+        assert_eq!(parts("Best: صورة"), [("Best: ", false), ("صورة", true)]);
     }
 
     #[test]

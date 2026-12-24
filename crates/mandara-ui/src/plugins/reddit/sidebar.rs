@@ -68,7 +68,7 @@ pub(super) fn render(p: &MandaraPalette, window: &mut Window, cx: &mut App) -> A
                     .rounded(px(crate::style::radius(tokens::SM))).px(px(tokens::XS)).py(px(tokens::XS))
                     .hover(|s| s.bg(p.primary.with_alpha(alpha::HOVER).hsla()))
                     .flex().flex_col().gap(px(tokens::XS))
-                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).line_clamp(2).child(crate::bidi::paragraph(post.title.to_string())))
+                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).clamp_text(2).child(crate::bidi::paragraph(post.title.to_string())))
                     .child(meta)
                     .on_click(move |_, _, cx| {
                         let shared = model::model();

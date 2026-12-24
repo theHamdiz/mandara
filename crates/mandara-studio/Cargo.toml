@@ -47,6 +47,8 @@ regex-syntax = { version = "0.8", default-features = false, features = ["std"] }
 [dev-dependencies]
 tempfile.workspace = true
 kdl.workspace = true
+# A real app without a display.
+gpui_platform.workspace = true
 
 [lints]
 workspace = true

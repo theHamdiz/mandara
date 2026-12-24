@@ -57,6 +57,24 @@ pub fn text_is_rtl(text: &str) -> bool {
 /// Unicode Right-to-Left Mark (zero width, strong direction).
 const RLM: char = '\u{200F}';
 
+/// Whether a wrapped paragraph of `text` reads right to left. Like
+/// [`text_is_rtl`], except that in a right-to-left UI a sentence that opens
+/// with a Latin name ("MangoWM وNiri وHyprland") still does: only text with
+/// more left-to-right words than right-to-left ones reads the other way.
+fn paragraph_is_rtl(text: &str, ui_rtl: bool) -> bool {
+    if text_is_rtl(text) {
+        return true;
+    }
+    if !ui_rtl {
+        return false;
+    }
+    let (mut rtl_words, mut ltr_words) = (0, 0);
+    for first in text.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphabetic())) {
+        if is_rtl_char(first) { rtl_words += 1 } else { ltr_words += 1 }
+    }
+    rtl_words > 0 && rtl_words >= ltr_words
+}
+
 /// Whether `c` is from a right-to-left script.
 pub fn is_rtl_char(c: char) -> bool {
     RTL_RANGES.iter().any(|r| r.contains(&(c as u32)))
@@ -134,6 +152,12 @@ pub trait Bidi: Styled + Sized {
         if rtl() { self.text_left() } else { self.text_right() }
     }
 
+    /// At most `lines` lines of text; one that has more ends with "…"
+    /// instead of in the middle of a letter.
+    fn clamp_text(self, lines: usize) -> Self {
+        self.line_clamp(lines).text_ellipsis()
+    }
+
     /// In a column: children hug the reading start.
     fn cross_start(self) -> Self {
         if rtl() { self.items_end() } else { self.items_start() }
@@ -175,6 +199,29 @@ impl<T: Styled + Sized> Bidi for T {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A reversed row's `End` is its right edge, where it starts: only
+    /// `FlexEnd` puts an "on" knob, or a dialog's buttons, at the reading end.
+    #[test]
+    fn the_end_of_a_row_is_its_reading_end() {
+        use gpui::{FlexDirection, JustifyContent};
+        for (lang, direction) in [(mandara_i18n::Lang::Ar, FlexDirection::RowReverse), (mandara_i18n::Lang::En, FlexDirection::Row)] {
+            mandara_i18n::with_language(Some(lang), || {
+                let mut end = gpui::div().row().justify_end();
+                assert_eq!((end.style().flex_direction, end.style().justify_content), (Some(direction), Some(JustifyContent::FlexEnd)));
+                let mut start = gpui::div().row().justify_start();
+                assert_eq!(start.style().justify_content, Some(JustifyContent::FlexStart));
+            });
+        }
+    }
+
+    #[test]
+    fn clamped_text_ends_with_an_ellipsis() {
+        let mut el = gpui::div().clamp_text(2);
+        let style = el.text_style();
+        assert_eq!(style.line_clamp, Some(2));
+        assert_eq!(style.text_overflow, Some(gpui::TextOverflow::Truncate("…".into())));
+    }
 
     #[test]
     fn icons_and_isolates_follow_the_direction() {
@@ -219,6 +266,15 @@ mod tests {
         assert!(!text_is_rtl("MangoWM وNiri"));
         assert!(text_is_rtl("مرحبا world"));
         assert!(!text_is_rtl("~/Downloads/وثائق"));
+        // An Arabic sentence that opens with a Latin name.
+        for text in ["Niri وUmbriel", "MangoWM وNiri وHyprland وSway", "AccountsService لا يعمل"] {
+            assert!(paragraph_is_rtl(text, true), "{text}");
+            assert!(!paragraph_is_rtl(text, false), "{text}: as ever in a left-to-right UI");
+        }
+        // Someone's English sentence with an Arabic name in it, or a path.
+        for text in ["Lunch with أحمد tomorrow at two", "~/Downloads/وثائق"] {
+            assert!(!paragraph_is_rtl(text, true), "{text}");
+        }
         assert!(text_is_rtl("«الاسم» (اختياري)"));
     }
 }

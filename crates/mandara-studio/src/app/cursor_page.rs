@@ -768,7 +768,7 @@ impl StudioView {
                     )
                     .child(div().row().items_center().gap(px(SPACE_6_PX)).child(div().flex_1().min_w(px(0.0)).truncate().text_start().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(theme.author)).child(badge(theme.license, p.tertiary)))
                     .child(div().row().items_center().gap(px(SPACE_8_PX)).child(dots).child(div().flex_1().min_w(px(0.0)).truncate().text_start().text_size(px(TEXT_12_PX)).font_weight(FontWeight::MEDIUM).child(tr(variant.label))))
-                    .child(div().h(px(DIM_32_PX)).text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).line_clamp(2).child(mandara_ui::bidi::paragraph(tr(theme.description))))
+                    .child(div().h(px(DIM_32_PX)).text_size(px(TEXT_11_5_PX)).line_height(px(LEADING_16_PX)).text_color(p.on_surface_variant.hsla()).clamp_text(2).child(mandara_ui::bidi::paragraph(tr(theme.description))))
                     .children(progress)
                     .children(error_row),
             )
