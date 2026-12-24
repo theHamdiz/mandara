@@ -1623,6 +1623,11 @@ fn notify_failure(command: &str, err: String, cx: &mut App) {
     notify(tf("`{command}` failed", &[("command", &command)]), err, cx);
 }
 
+/// What a reply that came later says: the same as one that came at once.
+fn reply_text(reply: String) -> String {
+    summarize(&mandara_plugins::reply_value(reply))
+}
+
 /// Runs a command line through the documented command registry; errors
 /// (and pending failures) surface as notifications, and so do the replies of
 /// read-only commands ([`OUTPUT_COMMANDS`], `… status`). `gesture`: the
@@ -1654,7 +1659,7 @@ fn run_command(words: Vec<String>, gesture: bool, cx: &mut App) {
             cx.spawn(async move |cx| {
                 let result = rx.recv().await;
                 cx.update(|cx| match result {
-                    Ok(Ok(reply)) if show => notify(label, reply, cx),
+                    Ok(Ok(reply)) if show => notify(label, reply_text(reply), cx),
                     Ok(Err(err)) => notify_failure(&label, err, cx),
                     _ => {}
                 });
@@ -5067,6 +5072,16 @@ fn complete_spilled_clipboard_lookup<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A game's first command answers once its save is read: as text.
+    #[test]
+    fn a_reply_that_comes_later_reads_like_one_that_comes_at_once() {
+        let status = serde_json::json!({ "size": 4, "score": 120, "board": [[2, 4], [0, 8]] });
+        assert_eq!(reply_text(status.to_string()), summarize(&status));
+        assert!(!reply_text(status.to_string()).contains('{'));
+        assert_eq!(reply_text("Timer set".into()), "Timer set");
+        assert_eq!(reply_text("{not json".into()), "{not json");
+    }
     use mandara_plugins::PluginRegistry;
 
     #[test]
