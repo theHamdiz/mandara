@@ -184,7 +184,8 @@ const PREVIEW_MAIN_SHARE: f32 = 0.66;
 const PREVIEW_STACK_BELOW_PX: f32 = 520.0;
 const PREVIEW_RADIUS: f32 = 20.0;
 const RELATED_MAX: usize = 2;
-/// How much of a cover's width is clear of its icon, from the left.
+/// How much of a cover's width a right-to-left caption has, clear of the
+/// cover's icon.
 const CAPTION_SHARE: f32 = 0.56;
 const RELATED_STACKED_ASPECT: f32 = 0.32;
 /// Setting names previewed on the settings card.
@@ -1837,18 +1838,18 @@ impl StudioView {
                             div()
                                 .absolute()
                                 // Covers don't mirror: the icon is on
-                                // their right in every language, so the
-                                // caption keeps to their left.
+                                // their right in every language, where a
+                                // right-to-left caption would start.
                                 .left_0()
                                 .bottom_0()
-                                .w(gpui::relative(CAPTION_SHARE))
+                                .map(|el| if mandara_ui::bidi::rtl() { el.w(gpui::relative(CAPTION_SHARE)) } else { el.right_0() })
                                 .p(px(SPACE_12_PX))
                                 .flex()
                                 .flex_col()
                                 .text_left()
                                 .child(
                                     div()
-                                        .truncate()
+                                        .when(mandara_ui::bidi::rtl(), |el| el.truncate())
                                         .text_size(px(TEXT_10_5_PX))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.on_surface_variant.hsla())
