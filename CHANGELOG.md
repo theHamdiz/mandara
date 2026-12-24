@@ -16,7 +16,8 @@ About → What's new shows it too.
 - **Install your own fonts.** The library also takes `.ttf`, `.otf` and
   `.ttc` files, and `.zip` archives with them.
 - **Fonts from the terminal.** `mandara msg fonts search`, `list`,
-  `install`, `remove` and `sources` do the same, with JSON replies.
+  `install`, `remove` and `sources` do the same, with JSON replies. An open
+  library in Studio keeps up with them.
 
 ### Fixed
 
