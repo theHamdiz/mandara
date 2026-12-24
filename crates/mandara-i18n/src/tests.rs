@@ -198,6 +198,17 @@ fn scoped_languages_nest_and_end() {
 }
 
 #[test]
+fn lists_use_the_comma_of_their_language() {
+    for (lang, wanted) in [(Lang::En, "a, b, c"), (Lang::De, "a, b, c"), (Lang::Ar, "a، b، c"), (Lang::Ur, "a، b، c"), (Lang::Ja, "a、b、c")] {
+        with_language(Some(lang), || {
+            assert_eq!(list(&["a", "b", "c"]), wanted);
+            assert_eq!(list(&["a"]), "a");
+            assert_eq!(list::<&str>(&[]), "");
+        });
+    }
+}
+
+#[test]
 fn language_codes() {
     assert_eq!(Lang::from_code("ar_EG.UTF-8"), Some(Lang::Ar));
     assert_eq!(Lang::from_code("zh-CN"), Some(Lang::Zh));

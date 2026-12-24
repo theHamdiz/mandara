@@ -22,6 +22,13 @@ About → What's new shows it too.
 - **Plugin details count and date themselves right.** Built-in plugins show
   the version of Mandara they came with, and one area of settings reads
   “1 area”, with the right plural in Arabic too.
+- **Arabic text sits right.** Vowel marks and the shadda stand on their
+  letters, words such as “في” keep the space before them, and quotes, dashes
+  and ellipses stay on their own side of the word.
+- **Arabic settings read from the right throughout.** Hints inside text
+  fields, and sentences that open with a program’s name, start at the right
+  edge. Lists use the Arabic comma, and Default apps names every kind of
+  file in your language.
 
 ### Under the hood
 

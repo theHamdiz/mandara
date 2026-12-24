@@ -145,7 +145,7 @@ impl StudioView {
             (Some(t), None) => tf("Written to Mandara's {compositor} drop-in; “Your config” keeps your own setting.", &[("compositor", &target_name(t))]),
             (None, _) => {
                 let targets = mandara_config::compositor::Target::ALL.into_iter().filter(|t| mandara_config::input::INPUT_OPTIONS.iter().any(|(_, support)| support[t.index()]));
-                tf("Saved now; applied the next time Mandara runs under a supported compositor ({compositors}).", &[("compositors", &targets.map(mandara_config::compositor::Target::name).collect::<Vec<_>>().join(", "))])
+                tf("Saved now; applied the next time Mandara runs under a supported compositor ({compositors}).", &[("compositors", &mandara_i18n::list(&targets.map(mandara_config::compositor::Target::name).collect::<Vec<_>>()))])
             }
         };
         let layouts = self.input_layouts(cfg, p, cx);

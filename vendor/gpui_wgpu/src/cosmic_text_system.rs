@@ -1356,6 +1356,11 @@ impl CosmicTextSystemState {
             let shaped_glyph = ShapedGlyph {
                 id: GlyphId(glyph.glyph_id as u32),
                 position: point(glyph.x.into(), glyph.y.into()),
+                // Mandara patch 26: fonts measure up, the line goes down.
+                offset: point(
+                    (glyph.x_offset * glyph.font_size).into(),
+                    (-glyph.y_offset * glyph.font_size).into(),
+                ),
                 index: glyph.start,
                 is_emoji,
             };
@@ -1603,6 +1608,16 @@ fn is_arabic_codepoint(ch: char) -> bool {
     )
 }
 
+/// Mandara patch 6: a letter (or mark) of a right-to-left script.
+fn is_rtl_letter(ch: char) -> bool {
+    is_arabic_codepoint(ch) || matches!(ch as u32, 0x0590..=0x05FF | 0xFB1D..=0xFB4F)
+}
+
+/// Mandara patch 6: punctuation outside ASCII with no direction of its own.
+fn is_typographic_mark(ch: char) -> bool {
+    matches!(ch, '…' | '–' | '—' | '·' | '•' | '«' | '»' | '‹' | '›' | '“' | '”' | '‘' | '’')
+}
+
 fn contains_ascii_ignore_case(haystack: &str, needle: &str) -> bool {
     let n = needle.as_bytes();
     if n.is_empty() {
@@ -1716,7 +1731,10 @@ fn compute_run_spans(
 /// into a neighbouring fallback span that can draw them. cosmic-text
 /// resolves the direction of a punctuation-only span on its own, so the ":"
 /// in Arabic "مجدول: التبديل" (Inter between two Cairo spans) was laid out
-/// left-to-right and drawn at the wrong end of the line.
+/// left-to-right and drawn at the wrong end of the line. Typographic marks
+/// ("…", "–", "»") move too when they touch right-to-left letters: the spans
+/// of one word are laid out in typing order, so the "…" of "اختر صورة…" was
+/// drawn between the two words.
 fn absorb_neutral_spans(
     text: &str,
     spans: &mut SmallVec<[RunSpan; 4]>,
@@ -1724,9 +1742,14 @@ fn absorb_neutral_spans(
     covers: &impl Fn(FontId, char) -> bool,
 ) {
     let is_neutral = |span: &RunSpan| {
-        text[span.start..span.end]
-            .chars()
-            .all(|ch| ch.is_ascii() && !ch.is_ascii_alphanumeric())
+        let beside_rtl = || {
+            text[..span.start].chars().next_back().is_some_and(is_rtl_letter)
+                || text[span.end..].chars().next().is_some_and(is_rtl_letter)
+        };
+        let marks = &text[span.start..span.end];
+        marks.chars().all(|ch| {
+            (ch.is_ascii() && !ch.is_ascii_alphanumeric()) || is_typographic_mark(ch)
+        }) && (marks.is_ascii() || beside_rtl())
     };
     for ix in 0..spans.len() {
         if spans[ix].slot.is_some() || !is_neutral(&spans[ix]) {
@@ -2620,6 +2643,30 @@ mod tests {
         let text = "字字字";
         let spans = compute_run_spans(text, 0, text.len(), primary, &fb, false, &covers);
         assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
+    }
+
+    // Mandara patch 6.
+    #[test]
+    fn typographic_marks_stay_with_right_to_left_letters() {
+        let primary = fid(0);
+        let fb = chain(&[1]);
+        // Inter has the marks and no Arabic; the fallback has both.
+        let covers = |id: FontId, ch: char| {
+            id != primary || !(is_rtl_letter(ch) || ch == '字')
+        };
+        for text in ["اختر صورة…", "«الإسكندرية»", "صورة – لعبة"] {
+            let spans = compute_run_spans(text, 0, text.len(), primary, &fb, true, &covers);
+            assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(0), fid(1))], "{text}");
+        }
+        for text in ["Loading…", "字…"] {
+            let spans = compute_run_spans(text, 0, text.len(), primary, &fb, true, &covers);
+            assert_eq!(spans.last().unwrap().slot, None, "{text}: only beside right-to-left letters");
+        }
+        // A fallback without the mark leaves it to the primary font.
+        let bare = |id: FontId, ch: char| (id == primary) != is_rtl_letter(ch);
+        let text = "صورة…";
+        let spans = compute_run_spans(text, 0, text.len(), primary, &fb, true, &bare);
+        assert_eq!(spans.last().unwrap().slot, None);
     }
 
     #[test]

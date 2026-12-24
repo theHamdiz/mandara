@@ -2325,6 +2325,7 @@ Dock material
 Dock settings…
 Docker and Podman containers: status, live usage, logs and controls
 Doctor Brodie's Report
+Documents (PDF)
 Doesn't match
 Doesn't parse: {error}
 Dokkodo
@@ -2535,6 +2536,7 @@ Electronic
 Elevated
 Elevation tint
 Eleven
+Email
 Emerald
 Emily Dickinson
 Emma
@@ -4643,7 +4645,7 @@ Mandara itself updates from About.
 Mandara lock screen
 Mandara looks for plugins in these folders, in this order. Each plugin is a sub-folder.
 Mandara makes no network requests of its own: weather, lyrics, album art, Wallhaven, the plugin marketplace, public IP, update news and downloads stay off
-Mandara manages users through AccountsService (accounts-daemon): {error}
+Mandara manages users through AccountsService.
 Mandara paints the desktop background (replaces swww / awww / swaybg)
 Mandara plugins
 Mandara plugins are Rust crates compiled to sandboxed WebAssembly components. Everything below is read from this system and this build of Mandara.
@@ -9668,6 +9670,7 @@ Video loop
 Video memory
 Video of the focused window
 Video of the whole screen
+Videos
 Videos play in your browser
 View as
 Views
@@ -9800,6 +9803,7 @@ Weather unavailable
 Weather, prayer times, world clocks and more at a glance
 Web & shortcuts
 Web addresses as colourful tiles
+Web browser
 Web browsers
 WebAssembly component
 WebM holds AV1 video only: pick AV1, or MP4 or MKV

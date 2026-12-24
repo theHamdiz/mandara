@@ -1441,7 +1441,7 @@ impl StudioView {
                 (false, AutostartOrigin::System) => badge(t("System"), p.on_surface_variant),
                 (false, AutostartOrigin::User) => badge(t("Yours"), p.tertiary),
             };
-            let limited = (!e.only_show_in.is_empty()).then(|| badge(tf("Only in {desktops}", &[("desktops", &e.only_show_in.join(", "))]), p.warning_amber));
+            let limited = (!e.only_show_in.is_empty()).then(|| badge(tf("Only in {desktops}", &[("desktops", &mandara_i18n::list(&e.only_show_in))]), p.warning_amber));
             let remove = e.mandara.then(|| {
                 div()
                     .id(SharedString::from(format!("autostart-rm-{}", e.id)))

@@ -1781,7 +1781,7 @@ impl Render for UsersPage {
         match self.load.clone() {
             Load::Loading => page = page.child(card(&p).child(div().text_color(p.on_surface_variant.hsla()).child(t("Reading accounts…")))),
             Load::Failed(e) => {
-                page = page.child(card(&p).child(heading(t("Accounts aren't available"), tf("Mandara manages users through AccountsService (accounts-daemon): {error}", &[("error", &e)]), &p)));
+                page = page.child(card(&p).child(heading(t("Accounts aren't available"), t("Mandara manages users through AccountsService."), &p)).child(super::form::note(&e, true, &p)));
             }
             Load::Ready => {
                 let users = self.users.clone();

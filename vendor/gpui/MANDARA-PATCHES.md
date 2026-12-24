@@ -505,6 +505,13 @@ reached with Tab into view.
 
 Mandara Studio uses it to scroll its settings page after Tab.
 
+## 18. Glyph offsets (`text_system/line_layout.rs`, `text_system/line.rs`)
+
+`ShapedGlyph::offset` is how far from its place in the line a glyph is drawn
+(a mark on its letter, a kerned pair in right-to-left text). Only painting
+uses it: carets, hit tests, selections, wrapping and forced cell widths go by
+`position`, which stays the pen position. `gpui_wgpu` patch 26 fills it in.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

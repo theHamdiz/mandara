@@ -52,6 +52,24 @@ pub fn text_is_rtl(text: &str) -> bool {
     text.chars().find(|c| c.is_alphabetic()).map_or_else(rtl, is_rtl_char)
 }
 
+/// Whether a wrapped paragraph of `text` reads right to left. Like
+/// [`text_is_rtl`], except that in a right-to-left UI a sentence that opens
+/// with a Latin name ("MangoWM وNiri وHyprland") still does: only text with
+/// more left-to-right words than right-to-left ones reads the other way.
+fn paragraph_is_rtl(text: &str, ui_rtl: bool) -> bool {
+    if text_is_rtl(text) {
+        return true;
+    }
+    if !ui_rtl {
+        return false;
+    }
+    let (mut rtl_words, mut ltr_words) = (0, 0);
+    for first in text.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphabetic())) {
+        if is_rtl_char(first) { rtl_words += 1 } else { ltr_words += 1 }
+    }
+    rtl_words > 0 && rtl_words >= ltr_words
+}
+
 /// Whether `c` is from a right-to-left script.
 pub fn is_rtl_char(c: char) -> bool {
     RTL_RANGES.iter().any(|r| r.contains(&(c as u32)))
@@ -157,6 +175,15 @@ mod tests {
     fn text_direction_follows_the_first_letter() {
         assert!(text_is_rtl("مرحبا world"));
         assert!(!text_is_rtl("~/Downloads/وثائق"));
+        // An Arabic sentence that opens with a Latin name.
+        for text in ["Niri وUmbriel", "MangoWM وNiri وHyprland وSway", "AccountsService لا يعمل"] {
+            assert!(paragraph_is_rtl(text, true), "{text}");
+            assert!(!paragraph_is_rtl(text, false), "{text}: as ever in a left-to-right UI");
+        }
+        // Someone's English sentence with an Arabic name in it, or a path.
+        for text in ["Lunch with أحمد tomorrow at two", "~/Downloads/وثائق"] {
+            assert!(!paragraph_is_rtl(text, true), "{text}");
+        }
         assert!(text_is_rtl("«الاسم» (اختياري)"));
     }
 }

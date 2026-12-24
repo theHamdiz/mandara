@@ -438,7 +438,7 @@ fn assignment_summary(cfg: &ShellConfig, kind: SurfaceKind, bar: Option<&str>) -
         return t("First display").into();
     }
     match set.show_on {
-        ScreenChoice::Selected if !set.outputs.is_empty() => set.outputs.join(", "),
+        ScreenChoice::Selected if !set.outputs.is_empty() => mandara_i18n::list(&set.outputs),
         ScreenChoice::Primary => t("Main display").into(),
         _ => t("All displays").into(),
     }
@@ -1848,7 +1848,7 @@ impl StudioView {
                         .rounded(px(RADIUS_12_PX))
                         .bg(p.warning_amber.with_alpha(ALPHA_10).hsla())
                         .child(icon("alert", ICON_14_PX, p.warning_amber))
-                        .child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tf("Your own config also sets {outputs}; your line may win over the drop-in", &[("outputs", &overlap.join(", "))])))),
+                        .child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(tf("Your own config also sets {outputs}; your line may win over the drop-in", &[("outputs", &mandara_i18n::list(&overlap))])))),
                 )
             });
         page_section(
@@ -2188,7 +2188,7 @@ impl StudioView {
             .when(!busy.is_empty(), |el| {
                 el.child(div().row().items_center().gap(px(SPACE_8_PX)).child(icon("alert", ICON_14_PX, p.warning_amber)).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(tf(
                     "{outputs} refused the warmer colours: another night-light app may hold them (wlsunset, gammastep, hyprsunset…), or the compositor or display driver doesn't allow it.",
-                    &[("outputs", &busy.join(", "))],
+                    &[("outputs", &mandara_i18n::list(&busy))],
                 ))))
             });
         let body = match support {

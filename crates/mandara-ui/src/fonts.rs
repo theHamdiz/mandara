@@ -412,6 +412,50 @@ mod tests {
         assert!(last < colon && colon < first, "colon at {colon} outside {last}..{first}");
     }
 
+    /// Fonts say how far from its place in the line a glyph is drawn: a mark
+    /// sits on its letter, and a kerned letter moves with its pair. Without
+    /// it the shadda of "معيَّن" stood beside its letter and "في" ran into the
+    /// word before it.
+    #[test]
+    fn glyphs_are_drawn_where_their_font_puts_them() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        // Vowel marks count as alphabetic, so letters are told apart by range.
+        let is_letter = |c: &char| !('\u{064B}'..='\u{0652}').contains(c);
+        for text in ["معيَّن", "المُضمَّن"] {
+            let glyphs = drawn_from(&system, text);
+            let shadda = text.find('\u{0651}').expect("shadda");
+            let letter = text[..shadda].char_indices().rev().find(|(_, c)| is_letter(c)).expect("its letter").0;
+            let next = text[shadda..].char_indices().find(|(_, c)| is_letter(c)).expect("the next letter").0 + shadda;
+            let marks: Vec<_> = glyphs.iter().filter(|g| (letter..next).contains(&g.0) && g.2 != (0.0, 0.0)).collect();
+            assert!(!marks.is_empty(), "{text}: no mark is moved onto its letter: {glyphs:?}");
+            let left = glyphs.iter().filter(|g| (letter..next).contains(&g.0)).map(|g| g.1).fold(f32::MAX, f32::min);
+            let right = glyphs.iter().filter(|g| g.0 < letter).map(|g| g.1).fold(f32::MAX, f32::min);
+            for (_, x, (dx, _)) in marks {
+                assert!((left..right).contains(&(x + dx)), "{text}: a mark drawn at {} for the letter from {left} to {right}", x + dx);
+            }
+        }
+    }
+
+    /// Byte index, line position and drawing offset of every glyph.
+    fn drawn_from(system: &CosmicTextSystem, text: &str) -> Vec<(usize, f32, (f32, f32))> {
+        let id = system.font_id(&gpui::font("Inter")).expect("font");
+        let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
+        let glyphs = layout.runs.iter().flat_map(|r| &r.glyphs);
+        glyphs.map(|g| (g.index, f32::from(g.position.x), (f32::from(g.offset.x), f32::from(g.offset.y)))).collect()
+    }
+
+    /// Quotes and other marks Inter also has stay where Arabic reads them.
+    #[test]
+    fn quotes_and_dashes_inside_arabic_keep_their_place() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        for text in ["عند ضغط «تطبيق»، وتعود", "«المندرة»، أو", "اختر صورة…", "صورة – لعبة"] {
+            let mut glyphs: Vec<(usize, f32)> = positions(&system, text).iter().map(|g| (g.0, g.1)).collect();
+            glyphs.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let order: Vec<usize> = glyphs.iter().map(|g| g.0).collect();
+            assert!(order.is_sorted(), "{text}: read from the right as {order:?}");
+        }
+    }
+
     #[test]
     fn numbers_before_arabic_are_laid_out() {
         let Some((_chain_lock, system, _)) = system_with_chain() else { return };

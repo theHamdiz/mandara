@@ -236,7 +236,7 @@ impl Element for Paragraph {
         let rem = window.rem_size();
         let font_size = style.font_size.to_pixels(rem);
         let line_height = window.pixel_snap(style.line_height.to_pixels(font_size.into(), rem));
-        let rtl = super::text_is_rtl(&self.text);
+        let rtl = super::paragraph_is_rtl(&self.text, super::rtl());
         let inputs = Rc::new(Inputs {
             runs: with_families(runs(&self.text, &style, std::mem::take(&mut self.highlights)), &self.families),
             text: self.text.clone(),

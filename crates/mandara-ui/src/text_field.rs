@@ -815,6 +815,12 @@ impl TextField {
     }
 }
 
+/// Whether the hint `key` (its English text) reads right to left as shown.
+/// Arabic hugs the right edge, Latin (paths, commands) the left.
+fn hint_is_rtl(key: &str) -> bool {
+    crate::bidi::text_is_rtl(&mandara_i18n::tr(key))
+}
+
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = mandara_core::frame_palette(window, cx);
@@ -878,12 +884,11 @@ impl Render for TextField {
                 )
                 .into_any_element()
         };
-        // Arabic hugs the right edge, Latin (paths, commands) the left.
-        let rtl = crate::bidi::text_is_rtl(if empty && !focused {
-            &self.placeholder
+        let rtl = if empty && !focused {
+            hint_is_rtl(&self.placeholder)
         } else {
-            &self.value
-        });
+            crate::bidi::text_is_rtl(&self.value)
+        };
         // Themes → Components → Text fields: the classic box is this one;
         // the other designs draw theirs, or none inside a search box.
         let design = self.design.unwrap_or_else(crate::style::input_design);
@@ -976,6 +981,15 @@ impl Render for TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hint_hugs_the_edge_its_translation_reads_from() {
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            assert!(hint_is_rtl("Search settings"), "translated");
+            assert!(!hint_is_rtl("~/Videos"), "a path");
+        });
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || assert!(!hint_is_rtl("Search settings")));
+    }
 
     #[test]
     fn enter_submits_and_shift_enter_breaks_the_line() {
