@@ -9,6 +9,7 @@
 
 use mandara_i18n::tk;
 
+use super::jannah::lines_block;
 use super::lingo::Lingo;
 use super::layout::{face, Composition, InkRole, Mark, MarkKind, Measure, TextStyle};
 
@@ -125,17 +126,29 @@ pub fn place(mut rows: Vec<Mark>, bottom: f32, room: &Room, end: impl FnOnce(f32
 /// the rows that end at `y`.
 pub fn end_row(label: &str, st: &TextStyle, width: f32, align: f32, y: f32, m: &mut dyn Measure) -> Mark {
     let text = format!("— {label} —");
-    let (w, h) = m.measure(&text, st);
-    Mark::new(MarkKind::Text { text, style: st.clone(), x: (width - w) * align, y: y + h * END_GAP, w, h }, InkRole::Accent).dim(face::DIM)
+    // One row on the narrowest card too.
+    let mut st = st.clone();
+    let (mut w, mut h) = m.measure(&text, &st);
+    if w > width && w > 0.0 {
+        st.size *= width / w;
+        (w, h) = m.measure(&text, &st);
+    }
+    Mark::new(MarkKind::Text { text, style: st, x: (width - w) * align, y: y + h * END_GAP, w, h }, InkRole::Accent).dim(face::DIM)
 }
 
 /// The line under a scrolling text; returns the bottom.
 pub fn cue(st: &TextStyle, width: f32, align: f32, mut y: f32, l: &Lingo, marks: &mut Vec<Mark>, m: &mut dyn Measure) -> f32 {
     let text = l.word(tk("Scroll to read on, click to open"));
-    let (w, h) = m.measure(&text, st);
-    y += h * CUE_GAP;
-    marks.push(Mark::new(MarkKind::Text { text, style: st.clone(), x: (width - w) * align, y, w, h }, InkRole::Accent));
-    y + h
+    y += m.measure(&text, st).1 * CUE_GAP;
+    lines_block(&text, st, width, align, InkRole::Accent, 1.0, y, marks, m)
+}
+
+/// A line under a card: that these words begin after their narrators;
+/// returns the bottom.
+pub fn chain_note(st: &TextStyle, width: f32, align: f32, mut y: f32, l: &Lingo, marks: &mut Vec<Mark>, m: &mut dyn Measure) -> f32 {
+    let text = l.word(crate::plugins::reading::CHAIN_NOTE);
+    y += m.measure(&text, st).1 * CUE_GAP;
+    lines_block(&text, st, width, align, InkRole::Fg, face::DIM, y, marks, m)
 }
 
 impl Composition {

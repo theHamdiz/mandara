@@ -32,6 +32,8 @@ struct Entry<'a> {
     reference: &'a str,
     words: &'a str,
     chain: Option<&'a str>,
+    /// There is a chain, shown or not.
+    has_chain: bool,
     meaning: Option<&'a str>,
     narrator: Option<&'a str>,
     english: bool,
@@ -71,6 +73,7 @@ impl Source {
                     reference: &card.reference,
                     words: &card.words,
                     chain: None,
+                    has_chain: card.chain_aside(),
                     meaning: card.meaning.as_deref(),
                     narrator: card.narrator.as_deref(),
                     english: card.english,
@@ -87,6 +90,7 @@ impl Source {
                     reference: &hadith.reference,
                     words: hadith.words(),
                     chain: Some(hadith.chain()),
+                    has_chain: !hadith.chain().is_empty(),
                     meaning: hadith.meaning_body(),
                     narrator: hadith.narrator.as_deref(),
                     english: meaning.is_some_and(|meaning| meaning.fallback),
@@ -317,6 +321,16 @@ fn document(entry: Entry<'_>, design: Design) -> Document {
             ));
         }
     }
+    if entry.has_chain && !(chain && entry.chain.is_some()) {
+        doc.blocks.push(block(
+            t(super::super::reading::CHAIN_NOTE).into(),
+            Family::Ui,
+            crate::kit::text::LABEL,
+            palette.on_surface_variant,
+            Some(cosmic_text::Align::Center),
+            crate::kit::tokens::XS,
+        ));
+    }
     let mut reference = block(
         super::citation(collection, entry.reference),
         Family::Ui,
@@ -477,5 +491,29 @@ mod tests {
             .is_none(),
             "a discarded daily source cannot select another entry"
         );
+    }
+
+    #[test]
+    fn an_image_without_the_narrators_says_so() {
+        let palette = mandara_theme::engine::default_palette(true);
+        for (has_chain, chain, said) in [(true, true, false), (true, false, true), (false, true, false)] {
+            let doc = document(
+                Entry { reference: "1", words: "كلماتٌ", chain: Some(if has_chain { "حدثنا" } else { "" }), has_chain, meaning: None, narrator: None, english: false, translator: None, class: None, grades: &[] },
+                Design {
+                    palette: palette.clone(),
+                    fonts: FontNames::new("Inter", "Inter", "Alexandria", "JetBrains Mono"),
+                    width: 452.0,
+                    size: 25.0,
+                    radius: 16.0,
+                    show_meaning: true,
+                    chain,
+                    hero: false,
+                    label: String::new(),
+                    collection: Collection::Nawawi,
+                    scale: 1.0,
+                },
+            );
+            assert_eq!(doc.blocks.iter().any(|b| b.text == t(super::super::super::reading::CHAIN_NOTE)), said);
+        }
     }
 }

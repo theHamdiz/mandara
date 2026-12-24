@@ -115,7 +115,7 @@ fn document(
         },
         palette: palette.clone(),
         fonts,
-        blocks: Vec::with_capacity(6),
+        blocks: Vec::with_capacity(7),
     };
     let block = |text, family, size, color, gap| Block {
         text,
@@ -177,6 +177,15 @@ fn document(
             super::panel::SHARE_CHAIN_PX,
             palette.on_surface_variant,
             super::panel::SHARE_GAP,
+        ));
+    }
+    if item.chain().is_some() && !full {
+        doc.blocks.push(block(
+            t(super::super::reading::CHAIN_NOTE).into(),
+            Family::Ui,
+            crate::kit::text::LABEL,
+            palette.on_surface_variant,
+            crate::kit::tokens::XS,
         ));
     }
     let mut reference = block(
@@ -454,5 +463,8 @@ mod tests {
                 .iter()
                 .any(|block| Some(block.text.as_ref()) == item.chain())
         );
+        // An image without it says so.
+        let says = |doc: &Document| doc.blocks.iter().any(|b| b.text == t(super::super::super::reading::CHAIN_NOTE));
+        assert!(says(&collapsed) && !says(&full));
     }
 }

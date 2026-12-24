@@ -289,8 +289,9 @@ pub struct HadithInfo {
 /// The hadith of the day as the desktop shows it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HadithCard {
-    /// The words without the chain, verbatim.
+    /// The words without the chain, verbatim, and whether there is one.
     pub words: String,
+    pub chain_aside: bool,
     /// The meaning (without "Narrated X:") when shown, and its narrator.
     pub meaning: Option<String>,
     /// English stands in for the interface language.
@@ -324,8 +325,10 @@ pub struct HadithProgress {
 /// today's step.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JannahInfo {
-    /// The Arabic (a hadith's words without its chain), verbatim.
+    /// The Arabic (a hadith's words without its chain), verbatim, and
+    /// whether there is a chain.
     pub arabic: String,
+    pub chain_aside: bool,
     /// A verse's ornate number (`﴿٢٥﴾`); none for a hadith.
     pub ayah_mark: Option<String>,
     /// The meaning in the interface language, when shown and known.

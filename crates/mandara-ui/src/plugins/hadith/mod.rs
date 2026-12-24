@@ -242,6 +242,8 @@ pub(crate) struct Model {
     auto_for: Option<Vec<Collection>>,
     /// A hadith a command asked the panel to open.
     pub open_request: Option<(Collection, String)>,
+    /// It opens with its chain of narrators shown.
+    pub open_chain: bool,
     /// A look at another slot's hadith: `(slot, pool)` and its card
     /// (`None` while it is picked). Never saved, never marked read.
     peeked: Option<((i64, String), Option<Card>)>,
@@ -276,6 +278,7 @@ pub(crate) fn model(cx: &mut App) -> Shared {
         today_tried: None,
         auto_for: None,
         open_request: None,
+        open_chain: false,
         peeked: None,
     }));
     cx.set_global(GlobalHadith(shared.clone()));
@@ -735,10 +738,21 @@ pub(crate) fn open_panel(cx: &mut App) {
 /// Opens the panel's reader on `key` (`bukhari:1`).
 pub(crate) fn open_key(shared: &Shared, key: &str, cx: &mut App) {
     if let Some((c, r)) = refs::parse(key) {
-        shared.borrow_mut().open_request = Some((c, r));
+        {
+            let mut m = shared.borrow_mut();
+            m.open_request = Some((c, r));
+            m.open_chain = false;
+        }
         open_panel(cx);
         notify(shared, cx);
     }
+}
+
+/// [`open_key`] with the chain of narrators shown, whatever the settings
+/// say.
+pub(crate) fn open_with_chain(shared: &Shared, key: &str, cx: &mut App) {
+    open_key(shared, key, cx);
+    shared.borrow_mut().open_chain = true;
 }
 
 /// Opens the reader on the hadith `key` names (`bukhari:1`), e.g. from a
@@ -781,6 +795,7 @@ pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::HadithInfo>
     let m = shared.borrow();
     let today = card.map(|c| HadithCard {
         words: c.words.clone(),
+        chain_aside: c.chain_aside(),
         meaning: c.meaning.clone().filter(|_| wants_meaning(&s)),
         english: c.english,
         narrator: c.narrator.clone().filter(|_| wants_meaning(&s)),
@@ -818,7 +833,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
     let ink = if busy { gold(palette) } else { palette.on_surface_variant };
     let label = card.filter(|_| s.bar_reference).map(|c| short_ref(c.collection, &c.reference));
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .font_features(tabular_nums())
@@ -843,7 +858,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         (m.state.last.clone(), m.statuses_lang.is_some() && on_disk(&m).is_empty())
     };
     let head = div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::SM))
         .child(icon("hadith", SIDEBAR_ICON_PX, accent))
@@ -859,7 +874,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
             let (shared, key) = (shared.clone(), c.key.clone());
             reading_link("hadith-sidebar-open", t("Open in the reader"), link, move |cx| open_key(&shared, &key, cx))
         };
-        compact("hadith-sidebar-text", &c.key, std::iter::once(arabic).chain(meaning), t("End of the hadith"), accent, palette.surface_container, open, palette, window, cx)
+        compact("hadith-sidebar-text", &c.key, std::iter::once(arabic).chain(meaning), t("End of the hadith"), accent, palette.surface_container, c.chain_aside(), open, palette, window, cx)
     });
     let hint = (nothing && body.is_none()).then(|| {
         div()
@@ -874,7 +889,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         let key = refs::key(c, &r);
         div()
             .id("hadith-sidebar-continue")
-            .flex()
+            .row()
             .items_center()
             .gap(px(tokens::SM))
             .pt(px(tokens::XS))
@@ -938,6 +953,7 @@ fn hadith_json(lib: &Library, index: u32) -> Option<Value> {
         "arabic": h.arabic,
         "words": h.words(),
         "chain": h.chain(),
+        "after_words": h.after_words(),
         "meaning": h.meaning,
         "meaning_language": lib.meaning.as_ref().map(|m| m.lang.clone()),
         "english_fallback": lib.meaning.as_ref().is_some_and(|m| m.fallback),

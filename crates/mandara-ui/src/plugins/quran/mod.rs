@@ -172,11 +172,7 @@ pub(crate) fn arabic_ui() -> bool {
     mandara_i18n::language() == Lang::Ar
 }
 
-/// Numbers as the interface writes them (Eastern Arabic digits in Arabic).
-pub(crate) fn digits(s: impl Into<String>) -> String {
-    let s = s.into();
-    if arabic_ui() { arabic_digits(&s) } else { s }
-}
+pub(crate) use super::plugin_lang::digits;
 
 /// The meaning edition the settings and language ask for.
 pub(crate) fn wanted_edition(cx: &App) -> Option<String> {
@@ -872,7 +868,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
     });
     let label = book(&shared).and_then(|b| b.q.at(g)).map(|r| digits(r.to_string())).unwrap_or_default();
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .font_features(tabular_nums())
@@ -892,7 +888,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
     let muted = palette.on_surface_variant;
     let head = |trailing: Option<AnyElement>| {
         div()
-            .flex()
+            .row()
             .items_center()
             .gap(px(tokens::SM))
             .child(icon("book", SIDEBAR_ICON_PX, accent))
@@ -951,7 +947,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
             .child(div().text_size(px(text::LABEL)).text_color(muted.hsla()).child(t("Continue reading")))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_baseline()
                     .gap(px(tokens::SM))
                     .child(div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_NAME_PX)).text_color(accent.hsla()).child(surah.map(|s| s.short_name().to_string()).unwrap_or_default()))
@@ -986,7 +982,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
                     .child(div().flex_1().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Ayah of the day")))
                     .child(div().text_size(px(text::LABEL)).text_color(muted.hsla()).font_features(tabular_nums()).child(key.clone())),
             )
-            .child(compact("quran-sidebar-text", &key, std::iter::once(arabic).chain(meaning), t("End of the verse"), accent, palette.surface_container, open, palette, window, cx))
+            .child(compact("quran-sidebar-text", &key, std::iter::once(arabic).chain(meaning), t("End of the verse"), accent, palette.surface_container, false, open, palette, window, cx))
     });
     card(palette).text_start().flex().flex_col().gap(px(tokens::SM)).child(head(Some(ring))).child(resume).when_some(today, |el, x| el.child(x)).into_any_element()
 }

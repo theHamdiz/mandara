@@ -33,7 +33,6 @@ use super::panel::Ctx;
 use super::{ARABIC_LINE_EM, citation, grade_color, grade_label, short_ref};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
-use crate::icons::icon;
 use crate::kit::{icon_button, text, tokens};
 
 // ── Layout ───────────────────────────────────────────────────────────────
@@ -94,6 +93,8 @@ pub(super) struct Shown<'a> {
     pub words: &'a str,
     /// The chain before the words (`None`: folded).
     pub chain: Option<&'a str>,
+    /// There is a chain and it isn't shown here.
+    pub chain_aside: bool,
     /// The meaning without "Narrated X:", and verbatim (for copying).
     pub meaning: Option<&'a str>,
     pub meaning_full: Option<&'a str>,
@@ -200,22 +201,17 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
     let mut body = div().w_full().flex().flex_col().items_center().gap(px(BLOCK_GAP));
     // The way to the chain comes first: with the chain away, the hadith
     // still says where it begins.
-    if let Mode::Reader { chain_shown, toggle, has_chain: true } = &mode {
-        let toggle = toggle.clone();
-        body = body.child(
-            div()
-                .id("hadith-chain-toggle")
-                .flex()
-                .items_center()
-                .gap(px(tokens::XS))
-                .cursor_pointer()
-                .text_size(px(text::LABEL))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(g.hsla())
-                .child(icon(if *chain_shown { "eye-off" } else { "eye" }, text::LABEL + 1.0, g))
-                .child(if *chain_shown { t("Hide the chain of narrators") } else { t("Show the chain of narrators") })
-                .on_click(move |_, _, cx| toggle(cx)),
-        );
+    let chain_toggle: Option<(bool, std::rc::Rc<dyn Fn(&mut App)>)> = match &mode {
+        Mode::Reader { chain_shown, toggle, has_chain: true } => Some((*chain_shown, toggle.clone())),
+        // On Home it leads to the whole text, chain first.
+        Mode::Hero if s.chain_aside => {
+            let (shared, key) = (c.shared.clone(), s.key.to_string());
+            Some((false, std::rc::Rc::new(move |cx| super::open_with_chain(&shared, &key, cx))))
+        }
+        _ => None,
+    };
+    if let Some((shown, toggle)) = chain_toggle {
+        body = body.child(reading::chain_toggle("hadith-chain-toggle", shown, g, move |cx| toggle(cx)));
     }
     if let Some(chain) = s.chain.filter(|c| !c.is_empty()) {
         body = body.child(arabic(chain, CHAIN_PX, quiet, false));

@@ -19,7 +19,7 @@ use mandara_i18n::{fill, tk};
 use super::HadithInfo;
 use super::actions::Action;
 use super::flow;
-use super::jannah::{arabic_align, arabic_block, lines_room, open_action, text_block, text_room, whole_block};
+use super::jannah::{arabic_align, arabic_block, lines_block, lines_room, open_action, text_block, text_room, whole_block};
 use super::layout::{Composition, Hit, InkRole, Mark, MarkKind, Measure, caps, face, style, tracked};
 use super::lingo::Lingo;
 use super::productive::{AUTHOR_TRACKING, QUOTE_AUTHOR, QUOTE_GAP, QUOTE_MARK};
@@ -67,16 +67,19 @@ fn today(w: &HadithWidget, info: &HadithInfo, l: &Lingo, k: f32, align: f32, m: 
     // The label, and the grade in its colour at the other edge.
     let ls = tracked(style(w.look.font, size * LABEL_SCALE, face::BOLD), LABEL_TRACKING);
     let label = caps(&l.word(tk("Hadith of the day")));
+    let start = if l.rtl { 1.0 } else { 0.0 };
     let (lw, lh) = m.measure(&label, &ls);
-    let start = |wd: f32| if l.rtl { width - wd } else { 0.0 };
-    let end = |wd: f32| if l.rtl { 0.0 } else { width - wd };
-    marks.push(Mark::new(MarkKind::Text { text: label, style: ls.clone(), x: start(lw), y: 0.0, w: lw, h: lh }, InkRole::Accent));
+    let mut y = lines_block(&label, &ls, width, start, InkRole::Accent, 1.0, 0.0, &mut marks, m);
     if let Some((_, words, rgb)) = &card.grade {
         let g = caps(&if words.is_empty() { l.word(tk("Sahih")) } else { words.clone() });
-        let (gw, gh) = m.measure(&g, &ls);
-        marks.push(Mark::new(MarkKind::Text { text: g, style: ls, x: end(gw), y: 0.0, w: gw, h: gh }, InkRole::Rgb(*rgb)));
+        // On the label's line while both fit, else under it.
+        if lw + lh + m.measure(&g, &ls).0 <= width {
+            lines_block(&g, &ls, width, 1.0 - start, InkRole::Rgb(*rgb), 1.0, 0.0, &mut marks, m);
+        } else {
+            y = lines_block(&g, &ls, width, start, InkRole::Rgb(*rgb), 1.0, y, &mut marks, m);
+        }
     }
-    let mut y = lh + px(QUOTE_GAP) / 2.0;
+    y += px(QUOTE_GAP) / 2.0;
     // The guillemet at the Arabic's start.
     let ms = style(FontRole::Hadith, size * QUOTE_MARK * MARK_SCALE, face::REGULAR);
     let (gw, gh) = m.measure("«", &ms);
@@ -110,9 +113,10 @@ fn today(w: &HadithWidget, info: &HadithInfo, l: &Lingo, k: f32, align: f32, m: 
     let (mut y, long) = flow::place(rows, bottom, &room, |y| flow::end_row(&end, &st, width, align, y, m), &mut marks);
     y += px(QUOTE_GAP);
     let a = format!("— {}", if l.arabic() { card.reference_ar.clone() } else { l.digits(card.reference.clone()) });
-    let (aw, ah) = m.measure(&a, &st);
-    marks.push(Mark::new(MarkKind::Text { text: a, style: st.clone(), x: (width - aw) * align, y, w: aw, h: ah }, InkRole::Accent).dim(face::DIM));
-    y += ah;
+    y = whole_block(&a, &st, width, align, InkRole::Accent, y, &mut marks, m);
+    if card.chain_aside {
+        y = flow::chain_note(&st, width, align, y, l, &mut marks, m);
+    }
     if long.is_some() {
         y = flow::cue(&st, width, align, y, l, &mut marks, m);
     }
@@ -173,6 +177,7 @@ mod tests {
         HadithInfo {
             today: Some(HadithCard {
                 words,
+                chain_aside: true,
                 meaning: Some("A meaning in the reader's language, long enough to wrap onto a second line.".into()),
                 english: true,
                 narrator: Some("Someone".into()),
@@ -242,6 +247,33 @@ mod tests {
     /// How many of `c`'s first `marks` marks are texts.
     fn texts_in(c: &Composition, marks: usize) -> usize {
         c.marks[..marks].iter().filter(|m| matches!(m.kind, MarkKind::Text { .. })).count()
+    }
+
+    #[test]
+    fn a_card_says_when_the_narrators_are_not_shown() {
+        for (aside, rtl) in [(true, false), (true, true), (false, false)] {
+            let mut i = info("كَلِمَاتٌ".into());
+            i.today.as_mut().unwrap().chain_aside = aside;
+            let c = hadith(&HadithWidget::default(), &i, &lingo(rtl), 1.0, 0.0, &mut Fixed).unwrap();
+            assert_eq!(texts(&c).join(" ").contains(crate::plugins::reading::CHAIN_NOTE), aside);
+        }
+    }
+
+    #[test]
+    fn nothing_leaves_the_narrowest_card_or_runs_into_its_neighbour() {
+        let w = HadithWidget { width: ranges::WIDTH_PX.0, text_size: ranges::TEXT_PX.1, ..Default::default() };
+        for rtl in [false, true] {
+            let mut i = info("كَلِمَاتٌ عَرَبِيَّةٌ طَوِيلَةٌ ".repeat(60));
+            i.today.as_mut().unwrap().grade = Some((GradeClass::Hasan, "Isnaad Hasan".into(), 0));
+            let mut c = hadith(&w, &i, &lingo(rtl), 1.0, 0.0, &mut Fixed).unwrap();
+            c.show(usize::MAX);
+            assert!(c.size.0 <= w.width + 16.0, "only the position mark stands beside the text: {}", c.size.0);
+            let boxes: Vec<_> = c.marks.iter().filter(|m| matches!(m.kind, MarkKind::Text { .. })).map(|m| (m.bounds(), m)).collect();
+            for (n, ((x0, y0, x1, y1), a)) in boxes.iter().enumerate() {
+                assert!(x1 - x0 <= w.width + 0.5, "{a:?}");
+                assert!(boxes[n + 1..].iter().all(|((a0, b0, a1, b1), _)| x1.min(*a1) - x0.max(*a0) < 0.5 || y1.min(*b1) - y0.max(*b0) < 0.5), "{a:?} is covered");
+            }
+        }
     }
 
     #[test]

@@ -25,6 +25,7 @@ use mandara_theme::{Color, MandaraPalette};
 
 use super::super::extras::{CONTROL_H, Flash, Segment, caption, search_box, segmented, toast};
 use super::super::fn_view;
+use super::super::plugin_lang::digits;
 use super::super::reading;
 use super::super::panel_fx::{HEADER_H, PanelShape, alpha, empty_state, glass_card, glass_card_top, glow, header, pill_button, readable, rim, section, wash, WASH_SOFT};
 use super::art;
@@ -475,7 +476,7 @@ fn peek_bar(c: &Ctx, id: &'static str, offset: i64, here: &'static str, field: f
 /// is, not a place in any order.
 pub(crate) fn number_label(n: usize, of: usize) -> String {
     let s = tf("#{n} of {total}", &[("n", &n), ("total", &of)]);
-    if arabic_ui() { super::super::panel_fx::arabic_digits(&s) } else { s }
+    digits(s)
 }
 
 /// The step to `at + step` in a list of `len`, or `None` past either end
@@ -563,6 +564,14 @@ fn hero(c: &Ctx, item: &Item, full: bool, place: Option<String>, window: &mut Wi
             .child(caption(t("Chain of narrators"), palette))
             .child(div().font_family(c.scripture.clone()).text_size(px(CHAIN_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right().text_color(palette.on_surface_variant.hsla()).child(page.paragraph(chain)))
     });
+    // On Today the words begin after their narrators; the reader has both.
+    let to_chain = item.chain().filter(|_| !full).map(|_| {
+        let (ui, shared, id) = (c.ui.clone(), c.shared.clone(), item.id);
+        reading::chain_toggle("jannah-chain", false, g, move |cx| {
+            ui.borrow_mut().stack.push(Sheet::Reader { list: Rc::from([id]), at: 0 });
+            refresh(&shared, cx);
+        })
+    });
     let actions = reference_row(c, item, meaning, saved, full);
     let content = div()
         .relative()
@@ -588,6 +597,7 @@ fn hero(c: &Ctx, item: &Item, full: bool, place: Option<String>, window: &mut Wi
                 .flex_col()
                 .items_center()
                 .gap(px(BLOCK_GAP))
+                .when_some(to_chain, |el, x| el.child(x))
                 .child(arabic)
                 .when_some(meaning_el, |el, m| el.child(m))
                 .when_some(chain, |el, ch| el.child(ch))
@@ -614,13 +624,14 @@ fn hero(c: &Ctx, item: &Item, full: bool, place: Option<String>, window: &mut Wi
                 .rounded_full()
                 .shadow(vec![glow(g.with_alpha(DAWN_GLOW.0), DAWN_GLOW.1, DAWN_GLOW.2, 0.0)]),
         )
+        .child(content)
+        // The arch stands over the scrolling words and their fades.
         .child(svg().path(art::CROWN_PATH).absolute().top(px(ARCH_INSET)).left(px(ARCH_INSET)).w(px(crown_w)).h(px(crown_h)).text_color(arch.hsla()))
         .child(side(outer_l, stroke, arch, ARCH_INSET))
         .child(side(INNER_W - outer_l - stroke, stroke, arch, ARCH_INSET))
         .child(side(ARCH_INSET + inner_off, inner_w, inner, ARCH_INSET + art::CROWN_INNER * scale))
         .child(side(INNER_W - ARCH_INSET - inner_off - inner_w, inner_w, inner, ARCH_INSET + art::CROWN_INNER * scale))
         .child(div().absolute().left(px(outer_l)).w(px(outer_r - outer_l + stroke)).bottom(px(ARCH_INSET)).h(px(stroke)).bg(arch.hsla()))
-        .child(content)
         .into_any_element()
 }
 
@@ -791,7 +802,7 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
             ui.borrow_mut().stack.push(Sheet::Reader { list: ids.clone(), at });
             refresh(&shared, cx);
         });
-        let words = reading::compact("jannah-step-text", &item.key, [(style, text_)], end_label(item), g, glass_card_top(palette), open, palette, window, cx);
+        let words = reading::compact("jannah-step-text", &item.key, [(style, text_)], end_label(item), g, glass_card_top(palette), is_arabic && item.chain().is_some(), open, palette, window, cx);
         (words, reference)
     });
     // The calm glow after ticking it.
@@ -835,7 +846,7 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
             .when(!*on, |el| el.bg(wash(DOT_OFF, palette).hsla()))
             .when(today && !*on, |el| el.bg(g.with_alpha(alpha(CHECK_FILL, palette)).hsla()))
     }));
-    let week_line = if done_days > 0 { tf("{n} good steps this week", &[("n", &done_days)]) } else { t("Every day is a new beginning").to_string() };
+    let week_line = if done_days > 0 { digits(tf("{n} good steps this week", &[("n", &done_days)])) } else { t("Every day is a new beginning").to_string() };
     let mut card = glass_card(palette)
         .rounded(px(c.radius))
         .p(px(STEP_PAD))
@@ -850,13 +861,13 @@ fn step_card(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
                 .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).text_color(g.hsla()).child(if peek == 0 {
                     t("TODAY'S STEP").to_string()
                 } else {
-                    tf("STEP FOR {date}", &[("date", &super::plugin_lang::date(peeked, tk("%a %-d %b")).to_uppercase())])
+                    digits(tf("STEP FOR {date}", &[("date", &super::plugin_lang::caps(&super::plugin_lang::date(peeked, tk("%a %-d %b"))))]))
                 }))
                 .child(caption(t(group), palette)),
         )
         .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).child(t(p.title)))
         .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t(p.line))))
-        .when_some(evidence, |el, (words, reference)| el.child(div().pl(px(tokens::SM)).flex().flex_col().gap(px(LINE_GAP)).child(caption(reference, palette)).child(words)))
+        .when_some(evidence, |el, (words, reference)| el.child(div().pad_start(px(tokens::SM)).flex().flex_col().gap(px(LINE_GAP)).child(caption(reference, palette)).child(words)))
         .child(div().pt(px(tokens::XS)).child(action))
         .child(peek_bar(c, "jannah-step-peek", peek, t("Peek at the coming days' steps"), |u| &mut u.step_peek))
         .child(div().pt(px(tokens::SM)).row().items_center().justify_between().child(dots).child(caption(week_line, palette).font_features(tabular_nums())));
@@ -922,7 +933,7 @@ fn paths(c: &Ctx) -> AnyElement {
                     refresh(&shared, cx);
                 })
         });
-        col = col.child(section(t(label), palette, Some(caption(tf("{n} paths", &[("n", &PATHS.iter().filter(|p| catalog::same_group(&p.group, group)).count())]), palette).font_features(tabular_nums()).into_any_element()))).child(
+        col = col.child(section(t(label), palette, Some(caption(digits(tf("{n} paths", &[("n", &PATHS.iter().filter(|p| catalog::same_group(&p.group, group)).count())])), palette).font_features(tabular_nums()).into_any_element()))).child(
             glass_card(palette).rounded(px(c.radius)).p(px(tokens::XS)).flex().flex_col().children(rows),
         );
     }
@@ -963,7 +974,7 @@ fn surah_head(n: u16, count: usize, palette: &MandaraPalette, scripture: &Shared
         .items_end()
         .pb(px(tokens::SM))
         .gap(px(tokens::MD))
-        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).font_features(tabular_nums()).text_color(g.hsla()).child(n.to_string()))
+        .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::BOLD).font_features(tabular_nums()).text_color(g.hsla()).child(digits(n.to_string())))
         .child(
             div()
                 .flex_1()
@@ -971,7 +982,7 @@ fn surah_head(n: u16, count: usize, palette: &MandaraPalette, scripture: &Shared
                 .flex()
                 .flex_col()
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(if arabic_ui() { tf("{n} verses", &[("n", &count)]) } else { format!("{meaning} · {}", tf("{n} verses", &[("n", &count)])) })),
+                .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).truncate().child(if arabic_ui() { digits(tf("{n} verses", &[("n", &count)])) } else { format!("{meaning} · {}", tf("{n} verses", &[("n", &count)])) })),
         )
         .child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic))
         .into_any_element()
@@ -994,7 +1005,7 @@ fn collection_head(col: Collection, count: usize, palette: &MandaraPalette, scri
                 .flex()
                 .flex_col()
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(t(name)))
-                .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(tf("{n} hadith", &[("n", &count)]))),
+                .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(digits(tf("{n} hadith", &[("n", &count)])))),
         )
         .child(div().font_family(scripture.clone()).text_size(px(HEAD_ARABIC_PX)).text_color(g.hsla()).child(arabic))
         .into_any_element()
@@ -1185,7 +1196,7 @@ fn reader(c: &Ctx, list: Rc<[ItemId]>, at: usize, window: &mut Window, cx: &mut 
     let at = at.min(list.len().saturating_sub(1));
     let Some(item) = list.get(at).and_then(|id| catalog().get(*id)) else { return div().into_any_element() };
     let n = list.len();
-    let position = (n > 1).then(|| caption(tf("{n} of {total}", &[("n", &(at + 1)), ("total", &n)]), c.palette).font_features(tabular_nums()).into_any_element());
+    let position = (n > 1).then(|| caption(digits(tf("{n} of {total}", &[("n", &(at + 1)), ("total", &n)])), c.palette).font_features(tabular_nums()).into_any_element());
     let nav = (n > 1).then(|| {
         // Paging stops at either end: Next never wraps round to the first.
         let go = |step: isize| -> Option<reading::Go> {

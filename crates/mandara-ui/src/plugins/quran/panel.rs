@@ -853,7 +853,7 @@ fn today_card(c: &Ctx, window: &mut Window, cx: &mut App) -> Option<AnyElement> 
     let ink = palette.on_surface_variant;
     let (s1, s2, s3, ui1, ui2, ui3) = (c.shared.clone(), c.shared.clone(), c.shared.clone(), c.ui.clone(), c.ui.clone(), c.ui.clone());
     let copied = copy_text(&c.book, g, true);
-    let heading = if day_peek == 0 { t("AYAH OF THE DAY").to_string() } else { tf("AYAH FOR {date}", &[("date", &super::plugin_lang::date(chrono::Local::now().date_naive() + chrono::Duration::days(day_peek), tk("%a %-d %b")).to_uppercase())]) };
+    let heading = if day_peek == 0 { t("AYAH OF THE DAY").to_string() } else { digits(tf("AYAH FOR {date}", &[("date", &super::plugin_lang::caps(&super::plugin_lang::date(chrono::Local::now().date_naive() + chrono::Duration::days(day_peek), tk("%a %-d %b"))))])) };
     let copy_image = super::share::button("quran-today-image", c, g, INNER_W, super::share::Style::Today(heading.clone()));
     let actions = div()
         .w_full()
@@ -921,13 +921,14 @@ fn today_card(c: &Ctx, window: &mut Window, cx: &mut App) -> Option<AnyElement> 
             .shadow(rim(palette))
             .child(lattice(INNER_W, palette))
             .child(dawn(INNER_W, ARCH_INSET + crown_h * DAWN_TOP_SHARE, palette))
+            .child(content)
+            // The arch stands over the scrolling words and their fades.
             .child(svg().path(jart::CROWN_PATH).absolute().top(px(ARCH_INSET)).left(px(ARCH_INSET)).w(px(crown_w)).h(px(crown_h)).text_color(arch.hsla()))
             .child(side(outer_l, stroke, arch, ARCH_INSET))
             .child(side(INNER_W - outer_l - stroke, stroke, arch, ARCH_INSET))
             .child(side(ARCH_INSET + inner_off, inner_w, inner, ARCH_INSET + jart::CROWN_INNER * scale))
             .child(side(INNER_W - ARCH_INSET - inner_off - inner_w, inner_w, inner, ARCH_INSET + jart::CROWN_INNER * scale))
             .child(div().absolute().left(px(outer_l)).w(px(INNER_W - 2.0 * outer_l)).bottom(px(ARCH_INSET)).h(px(stroke)).bg(arch.hsla()))
-            .child(content)
             .into_any_element(),
     )
 }

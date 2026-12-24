@@ -146,11 +146,16 @@ pub(crate) fn text_block(text: &str, st: &TextStyle, width: f32, align: f32, max
     y
 }
 
-/// [`text_block`] with every line of `text`, dimmed.
-pub(crate) fn whole_block(text: &str, st: &TextStyle, width: f32, align: f32, ink: InkRole, mut y: f32, marks: &mut Vec<Mark>, m: &mut dyn Measure) -> f32 {
+/// [`lines_block`], dimmed.
+pub(crate) fn whole_block(text: &str, st: &TextStyle, width: f32, align: f32, ink: InkRole, y: f32, marks: &mut Vec<Mark>, m: &mut dyn Measure) -> f32 {
+    lines_block(text, st, width, align, ink, face::DIM, y, marks, m)
+}
+
+/// [`text_block`] with every line of `text`.
+pub(crate) fn lines_block(text: &str, st: &TextStyle, width: f32, align: f32, ink: InkRole, alpha: f32, mut y: f32, marks: &mut Vec<Mark>, m: &mut dyn Measure) -> f32 {
     for line in wrap_whole(text, st, width, m) {
         let (lw, lh) = m.measure(&line, st);
-        marks.push(Mark::new(MarkKind::Text { text: line, style: st.clone(), x: (width - lw) * align, y, w: lw, h: lh }, ink).dim(face::DIM));
+        marks.push(Mark::new(MarkKind::Text { text: line, style: st.clone(), x: (width - lw) * align, y, w: lw, h: lh }, ink).dim(alpha));
         y += lh;
     }
     y
@@ -179,10 +184,10 @@ fn meaning(info: &JannahInfo, w: &JannahWidget, size: f32, width: f32, align: f3
     if info.ai {
         let cs = style(w.look.font, size * AI_CAPTION, face::MEDIUM);
         let caption = l.word(tk("AI rendering of the meaning"));
-        let (cw, ch) = m.measure(&caption, &cs);
-        marks.push(Mark::new(MarkKind::Text { text: caption, style: cs, x: (width - cw) * align, y: y + ch * 0.3, w: cw, h: ch }, InkRole::Accent).dim(face::DIM));
-        y += ch * 1.3;
-        room += ch * 1.3;
+        let top = y;
+        y += m.measure(&caption, &cs).1 * 0.3;
+        y = whole_block(&caption, &cs, width, align, InkRole::Accent, y, marks, m);
+        room += y - top;
     }
     (y, room)
 }
@@ -218,10 +223,10 @@ fn quote(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, align: f32, m: 
     let st = tracked(style(w.look.font, size * QUOTE_AUTHOR, face::SEMIBOLD), AUTHOR_TRACKING);
     let (mut y, long) = flow::place(rows, bottom, &flow::Room { y, max, width, rtl: l.rtl, k }, |y| flow::end_row(&end, &st, width, align, y, m), &mut marks);
     y += px(QUOTE_GAP);
-    let a = format!("— {}", reference(info, l));
-    let (aw, ah) = m.measure(&a, &st);
-    marks.push(Mark::new(MarkKind::Text { text: a, style: st.clone(), x: (width - aw) * align, y, w: aw, h: ah }, InkRole::Accent).dim(face::DIM));
-    y += ah;
+    y = whole_block(&format!("— {}", reference(info, l)), &st, width, align, InkRole::Accent, y, &mut marks, m);
+    if info.chain_aside {
+        y = flow::chain_note(&st, width, align, y, l, &mut marks, m);
+    }
     if long.is_some() {
         y = flow::cue(&st, width, align, y, l, &mut marks, m);
     }
@@ -258,10 +263,10 @@ fn verse(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, m: &mut dyn Mea
         content.push(divider(y));
         y += px(DIVIDER_R) + px(BLOCK_GAP);
     }
-    let r = caps(&reference(info, l));
-    let (rw, rh) = m.measure(&r, &rs);
-    content.push(Mark::new(MarkKind::Text { text: r, style: rs.clone(), x: (inner_w - rw) / 2.0, y, w: rw, h: rh }, InkRole::Accent));
-    y += rh;
+    y = lines_block(&caps(&reference(info, l)), &rs, inner_w, CENTRED, InkRole::Accent, 1.0, y, &mut content, m);
+    if info.chain_aside {
+        y = flow::chain_note(&rs, inner_w, CENTRED, y, l, &mut content, m);
+    }
     if long.is_some() {
         y = flow::cue(&rs, inner_w, 0.5, y, l, &mut content, m);
     }
@@ -379,6 +384,7 @@ mod tests {
     fn info() -> JannahInfo {
         JannahInfo {
             arabic: "كَلِمَاتٌ عَرَبِيَّةٌ طَوِيلَةٌ ".repeat(6),
+            chain_aside: false,
             ayah_mark: Some("\u{FD3F}٢٥\u{FD3E}".into()),
             meaning: Some("A meaning in the reader's language, long enough to wrap onto a second line.".into()),
             ai: true,
@@ -396,6 +402,18 @@ mod tests {
 
     fn lingo(rtl: bool) -> Lingo {
         Lingo { rtl, ..Lingo::of(&Default::default(), rtl, None) }
+    }
+
+    #[test]
+    fn a_hadith_card_says_when_its_narrators_are_not_shown() {
+        for layout in [JannahLayout::Verse, JannahLayout::Quote] {
+            for aside in [true, false] {
+                let w = JannahWidget { layout, ..Default::default() };
+                let c = jannah(&w, &JannahInfo { chain_aside: aside, ayah_mark: None, ..info() }, &lingo(false), 1.0, 0.0, &mut Fixed);
+                let said: String = c.marks.iter().filter_map(|m| if let MarkKind::Text { text, .. } = &m.kind { Some(format!("{text} ")) } else { None }).collect();
+                assert_eq!(said.contains(crate::plugins::reading::CHAIN_NOTE), aside, "{layout:?}");
+            }
+        }
     }
 
     #[test]

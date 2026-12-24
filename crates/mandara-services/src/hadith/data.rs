@@ -152,6 +152,12 @@ impl Hadith {
         chain::before(&self.arabic, self.words.0 as usize)
     }
 
+    /// What follows the words: a closing mark or nothing, as they run to the
+    /// hadith's end.
+    pub fn after_words(&self) -> &str {
+        self.arabic[self.words.1 as usize..].trim()
+    }
+
     /// The meaning without an opening "Narrated X:" (the narrator is shown
     /// on its own).
     pub fn meaning_body(&self) -> Option<&str> {
@@ -406,6 +412,11 @@ pub(crate) mod tests {
         let h = &lib.hadith[5];
         assert_eq!(h.reference, "6");
         assert_eq!(h.words(), "كَلاَمٌ طَيِّبٌ رَقْمُ 5");
+        assert_eq!(h.after_words(), "\"", "only the closing mark");
+        // The card knows that its words begin after narrators.
+        let card = crate::hadith::state::Card::of(&lib, 5).unwrap();
+        assert!(card.chain_aside());
+        assert!(!crate::hadith::state::Card { words: card.arabic.clone(), ..card }.chain_aside());
         assert_eq!(h.narrator.as_deref(), Some("Someone 5"));
         assert_eq!(h.meaning_body(), Some("words 5"));
         assert_eq!(h.class(c), Some(GradeClass::Hasan));

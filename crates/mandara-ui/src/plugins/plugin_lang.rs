@@ -93,6 +93,23 @@ pub fn date(date: NaiveDate, pattern: &'static str) -> String {
     date.format_localized(t(pattern), chrono::Locale::try_from(lang.posix()).unwrap_or(chrono::Locale::en_US)).to_string()
 }
 
+/// Numbers as the interface writes them: Eastern Arabic digits in Arabic,
+/// so one card never mixes two kinds.
+pub(crate) fn digits(s: impl Into<String>) -> String {
+    let s = s.into();
+    if mandara_i18n::language() == Lang::Ar { super::panel_fx::arabic_digits(&s) } else { s }
+}
+
+/// A translated label in capitals, by the language's own rule: Turkish `i`
+/// is `İ`.
+pub(crate) fn caps(s: &str) -> String {
+    caps_in(s, mandara_i18n::language())
+}
+
+fn caps_in(s: &str, lang: Lang) -> String {
+    if lang == Lang::Tr { s.replace('i', "İ").to_uppercase() } else { s.to_uppercase() }
+}
+
 // ── The peek bar ─────────────────────────────────────────────────────────
 
 /// One step of the peek bar: -1, +1, or back to today (`-offset`).
@@ -153,6 +170,12 @@ pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capitals_follow_the_language() {
+        assert_eq!(caps_in("Kitap 32, hadis ılık", Lang::Tr), "KİTAP 32, HADİS ILIK");
+        assert_eq!(caps_in("Livre 32, hadith", Lang::Fr), "LIVRE 32, HADITH");
+    }
 
     #[test]
     fn own_languages_follow_unless_set() {
