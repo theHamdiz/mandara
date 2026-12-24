@@ -5803,6 +5803,7 @@ Open in editor
 Open in terminal
 Open in the reader
 Open link
+Open network
 Open notes as preview
 Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on
 Open on hover

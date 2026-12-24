@@ -19,11 +19,17 @@ About → What's new shows it too.
   window on more than one, switch the keyboard layout, reload your config,
   and see its shortcuts in the shortcut sheet. `mandara setup --compositor
   pinnacle` prints the line that starts Mandara from a Rust or Lua config.
-  Tested with Pinnacle 0.2.2 in test sessions with one display, not yet on
-  real hardware.
+  Every display keeps its own tags. Tested with Pinnacle 0.2.2 in test
+  sessions, two displays only simulated, not yet on real hardware.
 
 ### Fixed
 
+- The shortcuts sheet keeps a short group's heading together with its
+  shortcuts, and names the Super, Ctrl, Alt and Shift keys when one of them is
+  a shortcut by itself.
+- Buttons that open something say so in Arabic, Spanish, French, Hindi,
+  Japanese and Chinese, where they showed the word for a network without a
+  password.
 - On compositors that keep their own settings (KWin, Aqueous, labwc, COSMIC,
   DriftWM, Jay and Pinnacle), Studio's Mandara shortcuts tab no longer claims
   to add them for you. It says where they go instead.
