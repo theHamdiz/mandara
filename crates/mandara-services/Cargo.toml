@@ -28,6 +28,7 @@ mandara-i18n.workspace = true
 zbus.workspace = true
 oo7.workspace = true
 async-io.workspace = true
+async-signal.workspace = true
 # One shared executor for every service actor (see runtime.rs).
 async-executor = "1.14.1"
 async-lock = "3.5"

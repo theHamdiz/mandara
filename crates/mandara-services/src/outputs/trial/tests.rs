@@ -35,6 +35,16 @@ struct Desk {
     watchers: Mutex<Vec<Watcher>>,
     now: Mutex<Instant>,
     sleepers: Mutex<Vec<(Instant, Sender<()>)>>,
+    /// Whether a monitor comes back as it was arranged last, as with
+    /// compositors that keep what was applied.
+    remembers: AtomicBool,
+    remembered: Mutex<Vec<Head>>,
+    /// Arrangements to take without an answer in time.
+    unanswered: AtomicUsize,
+    /// What these come to, some time.
+    landing: Mutex<Option<Vec<Head>>>,
+    /// Runs while the screens change.
+    meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Where the way back is noted.
     folder: tempfile::TempDir,
     /// When something tried to arrange the monitors, and whether it could.
@@ -49,6 +59,11 @@ impl Default for Desk {
             unseen: AtomicUsize::new(0),
             unwatchable: AtomicBool::new(false),
             lid_closed: AtomicBool::new(false),
+            remembers: AtomicBool::new(false),
+            remembered: Mutex::default(),
+            unanswered: AtomicUsize::new(0),
+            landing: Mutex::default(),
+            meanwhile: Mutex::default(),
             watchers: Mutex::default(),
             now: Mutex::new(Instant::now()),
             sleepers: Mutex::default(),
@@ -61,6 +76,13 @@ impl Default for Desk {
 impl Desk {
     fn undo_file(&self) -> std::path::PathBuf {
         self.folder.path().join("undo.json")
+    }
+
+    fn arranged(&self, heads: Vec<Head>) {
+        let mut remembered = self.remembered.lock();
+        remembered.retain(|known| !heads.iter().any(|h| h.name == known.name));
+        remembered.extend(heads.iter().cloned());
+        *self.heads.lock() = heads;
     }
 
     /// The displays that are on, and their scale.
@@ -101,15 +123,16 @@ impl Screens for Arc<Process> {
         Ok(if take_one(&self.unseen) { Vec::new() } else { self.heads.lock().clone() })
     }
 
-    fn apply(&self, configs: &[OutputConfig]) -> Result<Vec<Head>, String> {
-        let mut heads = self.heads.lock();
-        let before = heads.clone();
+    fn apply(&self, configs: &[OutputConfig], first: &mut dyn FnMut(&[Head]) -> Result<(), String>) -> Result<Vec<Head>, Unapplied> {
+        let before = self.heads.lock().clone();
         let planned = plan(&before, configs)?;
+        first(&before)?;
         let refused = take_one(&self.refuse);
         self.tries.lock().push((self.now(), !refused));
         if refused {
-            return Err("not now".into());
+            return Err("not now".to_string().into());
         }
+        let mut heads = before.clone();
         for (head, planned) in heads.iter_mut().zip(planned) {
             head.enabled = matches!(planned, Planned::Enable { .. });
             if let Planned::Enable { mode, scale, .. } = planned {
@@ -118,6 +141,18 @@ impl Screens for Arc<Process> {
                     head.current_mode = Some(i);
                 }
             }
+        }
+        if take_one(&self.unanswered) {
+            *self.landing.lock() = Some(heads);
+            return Err(Unapplied { error: "no answer".into(), in_doubt: true });
+        }
+        // A compositor does one thing after the other: with this answered,
+        // nothing older is still to come.
+        self.landing.lock().take();
+        self.arranged(heads);
+        let meanwhile = self.meanwhile.lock().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
         }
         Ok(before)
     }
@@ -139,8 +174,8 @@ impl Screens for Arc<Process> {
         self.lid_closed.load(Ordering::SeqCst)
     }
 
-    fn note(&self, way_back: Option<&WayBack>) {
-        self.store.lock().as_ref().unwrap().note(way_back);
+    fn note(&self, way_back: Option<&WayBack>) -> Result<(), Taken> {
+        self.store.lock().as_ref().unwrap().note(way_back)
     }
 
     fn left_behind(&self) -> Option<WayBack> {
@@ -276,6 +311,20 @@ impl Rig {
         may_end
     }
 
+    /// The compositor gets to what it gave no answer for.
+    fn lands(&self) {
+        let heads = self.desk.landing.lock().take().expect("something on its way");
+        self.desk.arranged(heads);
+    }
+
+    /// The process ends while the screens change to `configs`, which they do.
+    fn dies_during(&mut self, configs: &[OutputConfig]) {
+        *self.desk.meanwhile.lock() = Some(Box::new(|| std::panic::resume_unwind(Box::new("the end"))));
+        let (trials, configs) = (self.trials, configs.to_vec());
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| trials.try_change(&configs, WAIT))).unwrap_err();
+        self.ends();
+    }
+
     /// Runs everything that can run without time passing.
     fn quiet(&self) {
         while self.process.tasks.try_tick() {}
@@ -309,8 +358,26 @@ impl Rig {
         *self.desk.heads.lock() = heads;
     }
 
-    /// The monitors are `heads` from now on.
+    /// The monitors are `heads` from now on, new ones as the compositor
+    /// remembers them.
     fn plug(&self, heads: Vec<Head>) {
+        self.connect(self.recalled(heads));
+    }
+
+    fn recalled(&self, mut heads: Vec<Head>) -> Vec<Head> {
+        if self.desk.remembers.load(Ordering::SeqCst) {
+            let here = self.desk.heads.lock().clone();
+            let remembered = self.desk.remembered.lock().clone();
+            for head in heads.iter_mut().filter(|h| !here.iter().any(|other| other.name == h.name)) {
+                if let Some(known) = remembered.iter().find(|known| known.name == head.name) {
+                    *head = known.clone();
+                }
+            }
+        }
+        heads
+    }
+
+    fn connect(&self, heads: Vec<Head>) {
         self.silently(heads.clone());
         let mut watchers = self.desk.watchers.lock();
         watchers.retain(|w| !w.held.is_closed());
@@ -451,14 +518,223 @@ fn an_arrangement_someone_asks_for_clears_the_way_back_once_it_is_on_the_screens
 }
 
 #[test]
-fn a_test_after_giving_up_restores_what_was_there_before_the_first() {
-    let rig = docked(Vec::new());
-    rig.refuse(usize::MAX);
-    rig.pass(WAIT * 2);
-    rig.refuse(0);
+fn a_test_after_giving_up_restores_what_was_on_the_screens_by_then() {
+    let gave_up = || {
+        let rig = docked(Vec::new());
+        rig.refuse(usize::MAX);
+        rig.pass(WAIT * 2);
+        rig.refuse(0);
+        rig
+    };
+    let rig = gave_up();
+    rig.test(&[scaled("DP-1", 1.0)]);
+    rig.pass(WAIT);
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 2.0), TestState::Reverted), "days may have passed");
+    // Nobody works with screens that are dark.
+    let rig = gave_up();
+    rig.silently(vec![off("DP-1")]);
     rig.test(&[scaled("DP-1", 1.0)]);
     rig.pass(WAIT);
     assert_eq!(rig.on(), is_on("DP-1", 1.5));
+    // One that is refused leaves the first at hand.
+    let rig = gave_up();
+    rig.refuse(1);
+    assert!(rig.trials.try_change(&[scaled("DP-1", 1.0)], WAIT).is_err());
+    assert_eq!((rig.trials.state(), rig.revert(), rig.on()), (TestState::Failed, Ok(true), is_on("DP-1", 1.5)));
+}
+
+#[test]
+fn what_could_not_be_restored_can_be_dismissed() {
+    let mut rig = docked(Vec::new());
+    assert!(!rig.trials.dismiss() && rig.trials.testing(), "a test isn't");
+    rig.refuse(usize::MAX);
+    rig.pass(WAIT * 2);
+    rig.refuse(0);
+    // The shell started again meanwhile.
+    rig.restart();
+    assert!(rig.trials.dismiss() && !rig.trials.dismiss());
+    assert_eq!((rig.trials.state(), rig.revert(), rig.on()), (TestState::Idle, Ok(false), is_on("DP-1", 2.0)));
+    assert!(!rig.desk.undo_file().exists());
+}
+
+// ── A compositor that takes its time ────────────────────────────────────────
+
+#[test]
+fn a_change_that_is_answered_too_late_is_on_trial_like_any_other() {
+    let rig = Rig::new(vec![head("DP-1")], Vec::new());
+    rig.desk.unanswered.store(1, Ordering::SeqCst);
+    rig.test(&[scaled("DP-1", 2.0)]);
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 1.5), TestState::Counting), "not there yet");
+    rig.pass(SECOND * 3);
+    rig.lands();
+    assert_eq!(rig.on(), is_on("DP-1", 2.0));
+    rig.pass(WAIT);
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 1.5), TestState::Reverted));
+}
+
+#[test]
+fn an_arrangement_that_is_answered_too_late_is_taken_back() {
+    let rig = Rig::new(vec![head("DP-1")], Vec::new());
+    rig.desk.unanswered.store(1, Ordering::SeqCst);
+    assert!(rig.apply(&[scaled("DP-1", 1.0)]).is_err());
+    assert_eq!(rig.tries(rig.now()).len(), 2, "whoever asked was told it isn't there, so it must not be");
+}
+
+#[test]
+fn a_process_that_ends_while_the_screens_change_leaves_the_way_back() {
+    let mut rig = Rig::new(vec![head("DP-1")], Vec::new());
+    rig.dies_during(&[scaled("DP-1", 2.0)]);
+    assert_eq!(rig.on(), is_on("DP-1", 2.0));
+    rig.restart();
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 1.5), TestState::Reverted));
+}
+
+#[test]
+fn a_refused_test_leaves_nothing_on_disk_and_an_earlier_one_as_it_was() {
+    let rig = Rig::new(vec![head("DP-1")], Vec::new());
+    rig.refuse(1);
+    assert!(rig.trials.try_change(&[scaled("DP-1", 2.0)], WAIT).is_err());
+    assert_eq!((rig.trials.state(), rig.desk.undo_file().exists(), rig.due()), (TestState::Idle, false, None));
+    rig.test(&[scaled("DP-1", 2.0)]);
+    let noted = std::fs::read(rig.desk.undo_file()).unwrap();
+    rig.pass(SECOND * 5);
+    rig.refuse(1);
+    assert!(rig.trials.try_change(&[scaled("DP-1", 1.0)], WAIT).is_err());
+    assert_eq!((rig.trials.remaining(), std::fs::read(rig.desk.undo_file()).unwrap()), (Some(WAIT - SECOND * 5), noted));
+    rig.pass(WAIT - SECOND * 5);
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 1.5), TestState::Reverted));
+}
+
+/// Studio is closed, or the shell told to quit, on the black screen a mode
+/// change begins with.
+#[test]
+fn ending_while_the_screens_change_waits_and_undoes_it() {
+    let rig = Rig::new(vec![head("DP-1")], Vec::new());
+    let (reached, change) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    *rig.desk.meanwhile.lock() = Some(Box::new(move || {
+        reached.send(()).unwrap();
+        wait.recv().unwrap();
+    }));
+    let trials = rig.trials;
+    let test = std::thread::spawn(move || trials.try_change(&[scaled("DP-1", 2.0)], WAIT));
+    change.recv().unwrap();
+    assert!(trials.can_revert() && rig.desk.undo_file().exists(), "whatever happens now");
+    let (tx, may_end) = async_channel::bounded(1);
+    finish(trials, tx);
+    std::thread::spawn(move || {
+        std::thread::sleep(MOMENT * 20);
+        go.send(()).unwrap();
+    });
+    rig.quiet();
+    test.join().unwrap().unwrap();
+    rig.quiet();
+    assert_eq!((rig.on(), rig.trials.state(), may_end.is_closed()), (is_on("DP-1", 1.5), TestState::Reverted, true));
+}
+
+#[test]
+fn no_test_begins_in_a_process_that_is_about_to_end() {
+    let rig = docked(Vec::new());
+    rig.refuse(1);
+    let may_end = rig.close();
+    assert!(rig.trials.try_change(&[scaled("DP-1", 1.0)], WAIT).is_err() && !may_end.is_closed());
+    rig.pass(SECOND);
+    assert_eq!((rig.on(), may_end.is_closed()), (is_on("DP-1", 1.5), true));
+    // Its window was opened again meanwhile.
+    rig.test(&[scaled("DP-1", 1.0)]);
+}
+
+// ── Monitors that keep what was tested on them ──────────────────────────────
+
+#[test]
+fn a_monitor_unplugged_during_its_test_comes_back_as_it_was_before() {
+    for saved in [Vec::new(), vec![profile("Laptop", vec![scaled("eDP-1", 1.25)])]] {
+        for restart in [false, true] {
+            let mut rig = docked(saved.clone());
+            rig.desk.remembers.store(true, Ordering::SeqCst);
+            rig.plug(vec![off("eDP-1")]);
+            rig.pass(LINK_DROP_GRACE);
+            assert!(!rig.trials.can_revert() && rig.on().len() == 1, "over for everyone else");
+            if restart {
+                rig.restart();
+            }
+            assert_eq!(rig.due(), None, "nothing polls");
+            // Busy for a moment, as after any hotplug.
+            rig.refuse(1);
+            let here = rig.desk.heads.lock().clone();
+            rig.plug([here, vec![head("DP-1")]].concat());
+            assert!(rig.on().contains(&("DP-1".to_string(), 2.0)), "it remembers");
+            rig.pass(SECOND);
+            assert!(rig.on().contains(&("DP-1".to_string(), 1.5)), "{:?}", rig.on());
+            assert!(!rig.desk.undo_file().exists() && rig.trials.away.lock().waiting.is_none(), "and that is that");
+        }
+    }
+}
+
+#[test]
+fn a_monitor_tried_on_another_connector_is_as_it_was_on_its_own_too() {
+    let mut rig = docked(Vec::new());
+    rig.desk.remembers.store(true, Ordering::SeqCst);
+    rig.plug(vec![head("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    let here = |name: &str| vec![head("eDP-1"), Head { scale: 2.0, ..twin(name) }];
+    rig.plug(here("DP-2"));
+    assert!(rig.on().contains(&("DP-2".to_string(), 1.5)), "{:?}", rig.on());
+    // From now on it is as someone wants it there, whatever comes or goes.
+    assert_eq!(rig.apply(&[scaled("DP-2", 1.25)]), Ok(()));
+    rig.restart();
+    rig.plug([here("DP-2"), vec![head("HDMI-A-1")]].concat());
+    assert!(rig.on().contains(&("DP-2".to_string(), 2.0)), "{:?}", rig.on());
+    rig.plug(vec![head("eDP-1")]);
+    rig.plug(here("DP-1"));
+    assert!(rig.on().contains(&("DP-1".to_string(), 1.5)), "{:?}", rig.on());
+    assert!(!rig.desk.undo_file().exists());
+}
+
+#[test]
+fn undoing_a_test_also_restores_a_monitor_that_came_back_during_it() {
+    let rig = docked(Vec::new());
+    rig.desk.remembers.store(true, Ordering::SeqCst);
+    rig.plug(vec![head("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    rig.test(&[scaled("eDP-1", 1.25)]);
+    // Nobody gets to it on its own.
+    rig.refuse(usize::MAX);
+    rig.plug(vec![head("eDP-1"), head("DP-1")]);
+    rig.pass(WAIT - SECOND);
+    rig.refuse(0);
+    rig.pass(SECOND);
+    assert!(rig.on().contains(&("DP-1".to_string(), 1.5)), "{:?}", rig.on());
+    assert!(!rig.desk.undo_file().exists());
+}
+
+#[test]
+fn another_monitor_on_its_connector_is_not_taken_for_the_one_that_left() {
+    let mut nameless = head("DP-1");
+    nameless.serial.clear();
+    let rig = Rig::new(vec![nameless.clone(), head("eDP-1")], Vec::new());
+    rig.test(&[OutputConfig { scale: Some(2.0), ..nameless.to_config() }]);
+    rig.plug(vec![head("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    let other = Head { model: "Another".into(), scale: 1.0, ..nameless };
+    rig.plug(vec![other, head("eDP-1")]);
+    assert_eq!(rig.on()[0], ("DP-1".to_string(), 1.0));
+    assert!(rig.desk.undo_file().exists(), "that one may still come");
+}
+
+#[test]
+fn an_arrangement_for_a_monitor_that_is_back_wins_over_what_it_had() {
+    let rig = docked(Vec::new());
+    rig.plug(vec![off("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    // Back, and arranged before anyone heard of it.
+    rig.silently(vec![Head { scale: 2.0, ..head("DP-1") }, head("eDP-1")]);
+    assert_eq!(rig.apply(&[scaled("DP-1", 1.0)]), Ok(()));
+    let here = rig.desk.heads.lock().clone();
+    rig.plug(here);
+    rig.pass(WAIT);
+    assert_eq!(rig.on()[0], ("DP-1".to_string(), 1.0));
+    assert!(!rig.desk.undo_file().exists());
 }
 
 #[test]
@@ -984,6 +1260,30 @@ fn a_shell_that_restarts_applies_its_saved_arrangement_over_the_test() {
     assert!(!shell.trials.can_revert() && !shell.desk.undo_file().exists());
 }
 
+/// A profile or the saved arrangement may come first, and be refused.
+#[test]
+fn a_test_whose_process_died_is_undone_even_when_an_arrangement_in_its_place_is_refused() {
+    let mut studio = docked(Vec::new());
+    let shell = studio.beside();
+    studio.ends();
+    shell.refuse(1);
+    assert!(shell.trials.restore(&[scaled("DP-1", 1.25)], None, shell.trials.revision()).is_err());
+    shell.quiet();
+    assert_eq!((shell.on(), shell.trials.state()), (is_on("DP-1", 1.5), TestState::Reverted));
+}
+
+#[test]
+fn only_one_process_tests_at_a_time() {
+    let mut studio = docked(Vec::new());
+    let shell = studio.beside();
+    let refused = shell.trials.try_change(&[scaled("DP-1", 1.0)], WAIT).unwrap_err();
+    assert_eq!(refused, mandara_i18n::t("Another display change is still being tested; keep or revert it first"));
+    assert_eq!((shell.on(), shell.trials.state()), (is_on("DP-1", 2.0), TestState::Idle));
+    assert!(studio.keep());
+    studio.ends();
+    shell.test(&[scaled("DP-1", 1.0)]);
+}
+
 /// Whoever looks first goes on where the other left.
 #[test]
 fn a_test_whose_process_died_is_undone_by_the_next_that_looks() {
@@ -1018,6 +1318,7 @@ fn a_run(seed: u64) {
     let fresh = |name: &str| if name == "DP-2" { twin(name) } else { head(name) };
     let saved = if seed.is_multiple_of(2) { profiles() } else { Vec::new() };
     let mut rig = Rig::new(vec![head("DP-1"), off("eDP-1")], saved);
+    rig.desk.remembers.store(seed.is_multiple_of(3), Ordering::SeqCst);
     let mut untested: Vec<f64> = Vec::new();
     let mut next = 0u16;
     let mut log = Vec::new();
@@ -1028,7 +1329,7 @@ fn a_run(seed: u64) {
     for _ in 0..60 {
         let names: Vec<String> = rig.desk.heads.lock().iter().map(|h| h.name.clone()).collect();
         let any = |dice: &mut Dice| (!names.is_empty()).then(|| names[dice.roll(names.len())].clone());
-        match dice.roll(13) {
+        match dice.roll(16) {
             0..3 => {
                 let mut heads = rig.desk.heads.lock().clone();
                 let name = pool[dice.roll(pool.len())];
@@ -1038,12 +1339,13 @@ fn a_run(seed: u64) {
                     let on = dice.roll(2) == 0;
                     heads.push(Head { enabled: on, current_mode: on.then_some(0), ..fresh(name) });
                 }
+                let mut heads = rig.recalled(heads);
                 // With nobody else about, the compositor keeps one on.
                 if !rig.trials.can_revert() && !heads.iter().any(|h| h.enabled) && let Some(first) = heads.first_mut() {
                     *first = fresh(&first.name);
                 }
                 log.push(format!("plug {:?}", heads.iter().map(|h| (&h.name, h.enabled)).collect::<Vec<_>>()));
-                rig.plug(heads);
+                rig.connect(heads);
             }
             3..6 => {
                 let Some(name) = any(&mut dice) else { continue };
@@ -1051,7 +1353,13 @@ fn a_run(seed: u64) {
                 let mut change = OutputConfig { scale: Some(tried), ..fresh(&name).to_config() };
                 change.enabled = dice.roll(5) > 0;
                 log.push(format!("test {name} at {tried}, on: {}", change.enabled));
+                let gave_up = rig.trials.state() == TestState::Failed;
+                let seen = rig.on();
                 if rig.trials.try_change(&[change], WAIT).is_ok() {
+                    if gave_up {
+                        // What someone works with is no test any more.
+                        untested.retain(|scale| !seen.iter().any(|(_, on)| on == scale));
+                    }
                     untested.push(f64::from(tried));
                 }
                 rig.quiet();
@@ -1083,15 +1391,50 @@ fn a_run(seed: u64) {
                 log.push("restart".into());
                 rig.restart();
             }
+            12 => {
+                let seen = rig.on();
+                if rig.trials.dismiss() {
+                    log.push("dismiss".into());
+                    untested.retain(|scale| !seen.iter().any(|(_, on)| on == scale));
+                }
+            }
+            13 => {
+                let Some(name) = any(&mut dice) else { continue };
+                let tried = scale();
+                log.push(format!("end while testing {name} at {tried}"));
+                if take_one(&rig.desk.refuse) {
+                    continue;
+                }
+                untested.push(f64::from(tried));
+                rig.desk.unanswered.store(0, Ordering::SeqCst);
+                rig.dies_during(&[OutputConfig { scale: Some(tried), ..fresh(&name).to_config() }]);
+                rig.restart();
+            }
+            14 => {
+                log.push("slow".into());
+                rig.desk.unanswered.store(1, Ordering::SeqCst);
+            }
             _ => {
                 let seconds = dice.roll(20) as u32;
                 log.push(format!("{seconds} s"));
                 rig.pass(SECOND * seconds);
             }
         }
+        // What the compositor was slow with gets there now.
+        let landing = rig.desk.landing.lock().take();
+        if let Some(late) = landing {
+            let mut heads = rig.desk.heads.lock().clone();
+            for head in &mut heads {
+                if let Some(late) = late.iter().find(|late| late.name == head.name) {
+                    *head = late.clone();
+                }
+            }
+            rig.desk.arranged(heads);
+        }
         let shows_untested = rig.desk.heads.lock().iter().any(|h| h.enabled && untested.contains(&h.scale));
-        assert!(!shows_untested || rig.trials.can_revert(), "seed {seed}: no way back from a change nobody kept, after {log:#?}");
-        assert_eq!(rig.trials.can_revert(), rig.desk.undo_file().exists(), "seed {seed}: what is on disk is stale after {log:#?}");
+        let away = !rig.trials.away.lock().before.is_empty();
+        assert!(!shows_untested || rig.trials.can_revert() || away, "seed {seed}: no way back from a change nobody kept, after {log:#?}");
+        assert_eq!(rig.trials.can_revert() || away, rig.desk.undo_file().exists(), "seed {seed}: what is on disk is stale after {log:#?}");
         assert_eq!(rig.trials.can_revert(), matches!(rig.trials.state(), TestState::Counting | TestState::Reverting | TestState::Failed));
         if dice.roll(4) == 0 {
             // Everything that waits for time has had it.
@@ -1101,6 +1444,8 @@ fn a_run(seed: u64) {
                 rig.pass(at.saturating_duration_since(rig.now()));
             }
             let heads = rig.desk.heads.lock().clone();
+            let shows_untested = heads.iter().any(|h| h.enabled && untested.contains(&h.scale));
+            assert!(!shows_untested || rig.trials.can_revert(), "seed {seed}: a monitor kept what was tested after {log:#?}");
             assert!(heads.is_empty() || heads.iter().any(|h| h.enabled), "seed {seed}: every display is off after {log:#?}");
             if heads.is_empty() {
                 assert_ne!(rig.trials.state(), TestState::Counting, "seed {seed}: {log:#?}");
