@@ -1,4 +1,5 @@
-//! The game plugins' shared parts: Sudoku and 2048.
+//! The game plugins' shared parts: Sudoku, 2048, number slide, minesweeper
+//! and the picture puzzle.
 //!
 //! Each game has one model (one game in progress, its history and its
 //! records) shared by every surface that shows it: the bar's drop-down
@@ -13,12 +14,18 @@
 //!
 //! Resources: boards are fixed arrays of `u8` cells with bitmask notes;
 //! nothing runs while no view is visible (the Sudoku clock runs only while
-//! its panel is open or its desktop widget has the keyboard, 2048's tiles
-//! request frames only while they move).
+//! its panel is open or its desktop widget has the keyboard, tiles and
+//! pieces request frames only while they move). The newer games read their
+//! save only once something first shows them.
 
+pub mod attention;
+pub(crate) mod chrome;
 pub mod clock;
+pub mod jigsaw;
+pub mod mines;
 pub mod rng;
 pub mod save_io;
+pub mod slide;
 pub mod sudoku;
 pub mod swipe;
 pub mod tiles;
@@ -120,15 +127,18 @@ impl Users {
 
 /// The live models (`None` until something shows the game).
 #[derive(Default)]
-struct Models {
+pub struct Models {
     sudoku: Slot<sudoku::model::Sudoku>,
     tiles: Slot<tiles::model::Tiles>,
+    slide: Slot<slide::model::Slide>,
+    mines: Slot<mines::model::Mines>,
+    jigsaw: Slot<jigsaw::model::Jigsaw>,
 }
 
 impl Global for Models {}
 
-/// The two games, for the helpers below.
-trait Game: Sized + 'static {
+/// The games, for the helpers below.
+pub trait Game: Sized + 'static {
     fn slot(models: &mut Models) -> &mut Slot<Self>;
     fn peek(models: &Models) -> &Slot<Self>;
     fn create(cx: &mut App) -> Entity<Self>;
@@ -150,7 +160,24 @@ impl Game for tiles::model::Tiles {
     fn stop(&mut self, cx: &mut Context<Self>) { Self::stop(self, cx) }
 }
 
-fn model<T: Game>(cx: &mut App) -> Entity<T> {
+/// One implementation per game: its slot, and the model's own functions.
+macro_rules! game {
+    ($model:ty, $slot:ident) => {
+        impl Game for $model {
+            fn slot(models: &mut Models) -> &mut Slot<Self> { &mut models.$slot }
+            fn peek(models: &Models) -> &Slot<Self> { &models.$slot }
+            fn create(cx: &mut App) -> Entity<Self> { Self::create(cx) }
+            fn stop(&mut self, cx: &mut Context<Self>) { Self::stop(self, cx) }
+        }
+    };
+}
+
+game!(slide::model::Slide, slide);
+game!(mines::model::Mines, mines);
+game!(jigsaw::model::Jigsaw, jigsaw);
+
+/// A game's model, created on first use.
+pub fn model<T: Game>(cx: &mut App) -> Entity<T> {
     if let Some(m) = cx.try_global::<Models>().and_then(|m| T::peek(m).model.clone()) {
         return m;
     }
@@ -163,12 +190,13 @@ fn slot_mut<T: Game>(cx: &mut App) -> Option<&mut Slot<T>> {
     cx.has_global::<Models>().then(|| T::slot(cx.global_mut::<Models>()))
 }
 
-fn if_live<T: Game>(cx: &App) -> Option<Entity<T>> {
+/// A game's model if it exists (never creates it).
+pub fn if_live<T: Game>(cx: &App) -> Option<Entity<T>> {
     cx.try_global::<Models>().and_then(|m| T::peek(m).model.clone())
 }
 
 /// A view of the game was made: it holds the model until it is dropped.
-fn join<V: 'static, T: Game>(cx: &mut Context<V>) -> Subscription {
+pub fn join<V: 'static, T: Game>(cx: &mut Context<V>) -> Subscription {
     let slot = T::slot(cx.default_global::<Models>());
     slot.users.join();
     slot.idle = None;
@@ -188,7 +216,7 @@ fn join<V: 'static, T: Game>(cx: &mut Context<V>) -> Subscription {
 
 /// Saves the game and lets its model go (no view shows it, or the plugin
 /// was switched off).
-fn stop<T: Game>(cx: &mut App) {
+pub fn stop<T: Game>(cx: &mut App) {
     let Some(slot) = slot_mut::<T>(cx) else { return };
     slot.idle = None;
     if let Some(m) = slot.model.take() {
@@ -198,7 +226,7 @@ fn stop<T: Game>(cx: &mut App) {
 
 /// A command used the model: with no view of it, let it go after
 /// [`COMMAND_KEEP`] without another command.
-fn keep_for_command<T: Game>(cx: &mut App) {
+pub fn keep_for_command<T: Game>(cx: &mut App) {
     if !cx.try_global::<Models>().is_some_and(|m| T::peek(m).users.none() && T::peek(m).model.is_some()) {
         return;
     }
@@ -258,6 +286,16 @@ pub fn flush_all(cx: &mut App) {
         m.update(cx, |m, _| save_io::flush(m));
     }
     if let Some(m) = tiles_if_live(cx) {
+        m.update(cx, |m, _| save_io::flush(m));
+    }
+    flush::<slide::model::Slide>(cx);
+    flush::<mines::model::Mines>(cx);
+    flush::<jigsaw::model::Jigsaw>(cx);
+}
+
+/// Writes one game's unsaved play now.
+fn flush<T: Game + save_io::Persist>(cx: &mut App) {
+    if let Some(m) = if_live::<T>(cx) {
         m.update(cx, |m, _| save_io::flush(m));
     }
 }

@@ -88,7 +88,7 @@ fn the_readme_keeps_its_feature_lists_and_key_capabilities() {
         "profiles",
         "20 bar presets",
         "34 pages",
-        "102 built-in plugins",
+        "105 built-in plugins",
         "webassembly",
         "natural language",
         "backups",

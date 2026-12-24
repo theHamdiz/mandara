@@ -135,6 +135,7 @@ A clean blue gradient with rounded selection and coloured OS icons
 A clear night. Look up, the stars are out.
 A clear sky. A good day to be outside.
 A click opens the launcher
+A click was taken back, so this time isn't a record
 A clock on the desktop
 A collection needs a name
 A compositor shortcut change failed
@@ -228,6 +229,7 @@ A man does not attain everything that he desires; the winds convey whither the s
 A man who dares to waste one hour of time has not discovered the value of life.
 A manual configuration needs an address
 A mark between neighbouring bar items
+A mine went off
 A moment while the collection is read
 A new procedural wallpaper from the generator
 A newer release is ready. Your settings and on / off state are kept.
@@ -254,6 +256,7 @@ A pastel spinner with a matching password prompt
 A permission this version of Mandara doesn't know; it has no effect
 A picture file (PNG with a transparent background looks best)
 A picture in a white print border, a little crooked
+A piece glides the last bit into place (it jumps with reduced motion)
 A pilgrimage done well and sincerely has a reward beyond measure.
 A pill per group
 A pill per item
@@ -363,6 +366,7 @@ Abdulrashid Sufi
 Aborted
 About
 About Jannah
+About how many pieces a new puzzle has; an untouched puzzle follows at once
 About the library
 Above fullscreen windows
 Above or below the results
@@ -527,6 +531,7 @@ Advanced or scoped grant; inspect its native details below.
 Adwaita-style icons with many extra app icons; no longer maintained
 Aeneid, Book V
 Aesop
+After a mine goes off you may take that click back; the time no longer counts as a record
 After an automatic lock, moving the mouse or pressing a key within this time unlocks without a password (0 = always ask)
 After app themes are written
 After installing
@@ -1038,6 +1043,7 @@ Beam: a quick sideways sweep
 Before the end group
 Begin
 Begin at the beginning, and go on till you come to the end: then stop.
+Beginner
 Behaviour
 Behind Fit and Center (hex)
 Behind the subject
@@ -1049,6 +1055,7 @@ Beside the ring
 Bessie Head
 Best
 Best {time}
+Best: {time}, {count} moves
 Between focus sessions
 Between the others
 Between the sides
@@ -1192,6 +1199,7 @@ Built-in
 Built-in encoder
 Built-in encoder width
 Built-in ids can't be overridden: a plugin whose id matches a built-in plugin is skipped.
+Built-in picture
 Built-in plugin · off
 Bukhari
 Bundled, your distro's logo, any icon from your theme, or your own image
@@ -1472,6 +1480,7 @@ Choose a model or workspace in Studio
 Choose a non-negative file offset.
 Choose a password for the new keyring
 Choose a photo…
+Choose a picture
 Choose a preset (for the output you hear when it has its own)
 Choose a profile photo
 Choose a project from this plugin's project list.
@@ -1542,6 +1551,7 @@ Cleaning up
 Cleanup
 Cleanup stopped after removing {count} files. Inspect {path} if it remains.
 Clear
+Clear a minefield right on the desktop: click to open, right click to flag
 Clear all
 Clear all, or one app's notifications
 Clear at startup
@@ -1551,8 +1561,10 @@ Clear finished
 Clear notes automatically
 Clear rule
 Clear the current chat and start a new server session
+Clear the field without setting off a mine, from beginner to expert or a size of your own
 Clear them
 Clear when locking
+Cleared!
 Clears today's screen time
 Click
 Click a code to copy it
@@ -1579,6 +1591,7 @@ Click to end and put everything back
 Click to pick · arrows nudge a pixel · scroll zooms · Esc cancels
 Click to write one.
 Click windows to select or deselect · {enter}
+Clicking a number with all its flags set opens the cells around it
 Clicking a popup runs its default action
 Clicks between bar items reach the window below (no main menu on right-click there)
 Client id
@@ -1652,6 +1665,7 @@ Colours, light and dark, shapes and app themes
 Column
 Columns
 Columns & outputs
+Columns of a custom field
 Come, seek, for search is the foundation of fortune: every success depends upon focusing the heart.
 Comic
 Comic burst
@@ -2007,11 +2021,14 @@ Custom bitrate
 Custom colour
 Custom command
 Custom greetd greeter
+Custom height
+Custom mines
 Custom mix
 Custom outline
 Custom shadow
 Custom spring
 Custom tape
+Custom width
 Custom: {time}
 Customized
 Customized: your own mix of the settings below. Pick a look to start over from it.
@@ -2491,6 +2508,7 @@ Edge lines
 Edge to edge
 Edge-frame panels hang from the bar
 Edge-to-edge frame, everything at hand
+Edges
 Edges & corners
 Edges snap together. Changes apply only when you press Apply, and come back on their own unless you keep them.
 Edit Mandara's shortcuts and your compositor's own
@@ -2910,6 +2928,7 @@ Fixed for this preset
 Fixed schedule: end of the night
 Fixed schedule: start of the night
 Fixed times
+Flag mode
 Flags
 Flake · {path}
 Flare radius
@@ -3326,6 +3345,7 @@ Group tab height
 Grow
 Gruvbox
 Guard what you say and keep your desires within what is lawful.
+Guide
 Gulistan II
 Gulistan III
 H {high}  L {low}
@@ -3875,6 +3895,7 @@ Interactive cards stay upright: they can't be turned or mirrored.
 Interface
 Interface font
 Interface weight
+Intermediate
 Internet
 Internet radio: curated stations by genre, your own stations and favourites, with live now-playing
 Interview, 1929
@@ -4460,6 +4481,7 @@ Look at the ayah of another day (days after today, or before it when negative) w
 Look at the hadith a few days (or hours) after today's, or before it when negative, without marking anything read
 Look at the step of a day after today (before it when negative) without marking anything
 Look far away
+Look for fields that can be cleared by thinking alone; very dense fields may still need a guess
 Look for this app as a Flatpak (Flathub) or an AppImage instead.
 Look into every folder inside it (otherwise one level, like the picker)
 Look only
@@ -4695,6 +4717,7 @@ Mark every article of a feed read, or of every feed when no address is given
 Mark every article of every feed read
 Mark every crash as seen (clears the bar badge)
 Mark read when opened
+Mark tiles in place
 Mark today's step done
 Markdown
 Markdown notes in topics, saved as .md files
@@ -4702,6 +4725,7 @@ Marker shape
 Marketplace
 Marketplace installs and plugins you copy in by hand: off until you turn them on.
 Marketplace plugins update with a small binary patch when there is one; their settings and on / off state are kept. Mandara's own plugins update with Mandara.
+Marking a flagged cell again puts a question mark on it
 Mary Shelley
 Mary Wollstonecraft
 Masnavi I
@@ -4802,6 +4826,9 @@ Midnight sun
 Midnight violet: a side bar framing the screen, a greeting, calendar and bars.
 Mighty is he who has knowledge.
 Miguel de Cervantes
+Mines
+Mines in a custom field; at least a few cells always stay free
+Minesweeper
 Mini stats
 Minimal
 Minimal flat icons with soft pastel colors
@@ -4953,6 +4980,7 @@ Move up
 Move window to {place} {n}
 Move window {direction}
 Move your subscriptions between feed readers as an OPML file. Importing adds feeds you don't follow yet, with their folders.
+Moves
 Moves here from the other edge
 Moves with the music
 Moving clouds, rain and stars (off with reduced motion)
@@ -4980,6 +5008,7 @@ Muted
 Muwatta Malik
 My command
 My recipe, new layout
+My wallpaper
 N
 NE
 NEARBY
@@ -5080,6 +5109,7 @@ Never dim a screen below this
 Never follow these players
 Never harm your neighbour
 Never list an app in the launcher
+Never needs a guess
 Never pass words between people to set them against each other.
 Never record
 Never record from
@@ -5103,6 +5133,8 @@ New layout (shuffle the seed)
 New moon
 New name
 New password
+New puzzles deal their pieces turned; click a piece, or press R, to turn it
+New puzzles start with the finished picture as a guide on the board
 New reminder
 New shelf
 New shelf height
@@ -5432,6 +5464,7 @@ No upcoming events
 No verse or hadith {reference} in Jannah
 No visible volumes
 No volume matching "{query}"
+No wallpaper is set
 No wallpaper yet
 No wallpapers in {folder} yet: add images or videos (AV1 .webm, .mkv and .ivf play directly; .mp4 and .mov are converted with ffmpeg), or pick another folder.
 No wallpapers to show
@@ -5597,6 +5630,7 @@ Num Lock
 Num Lock on at login
 Number
 Number of bars
+Number slide
 Number, or a short name
 Number-key hints
 Numbers
@@ -5774,6 +5808,7 @@ Open a new shelf (in the middle of the focused output, or at x y)
 Open a verse or hadith in the Jannah panel and return it
 Open a volume in the file manager (mounting it first if needed)
 Open animation
+Open around a number
 Open articles in
 Open as a floating window
 Open at Login
@@ -6027,6 +6062,7 @@ Paused: offline mode is on
 Paused: {reason}
 Pausing…
 Peak size of the icon under the pointer
+Peek
 Peek at the coming days' ayahs
 Peek at the coming days' hadith
 Peek at the coming days' steps
@@ -6110,6 +6146,7 @@ Pick “installed app”, give it any name and use http://localhost as the redir
 Picked colors, newest first
 Picker
 Picture
+Picture puzzle
 Picture shape
 Picture-in-picture floats on every workspace
 Picture: {alt}
@@ -6117,6 +6154,7 @@ Pictures
 Pictures and video loops are made by mandara-wallgen, a separate program beside Mandara that is always the same version. Updates to Mandara update it too.
 Pictures from a folder, a new one every so often
 Pictures, text and data kept by closed shelves are removed oldest first beyond this; what open shelves hold is never removed without asking
+Pieces
 Pill
 Pill labels
 Pills
@@ -6174,11 +6212,14 @@ Play a sound for
 Play a station (by id or name), or the usual one
 Play from here
 Play live wallpapers from folders you choose for it, with a renderer installed on your computer
+Play minesweeper: a new field, opening, flags and the field as you see it
 Play music or video in any MPRIS player
+Play number slide: a new board, moves, undo and the tiles
 Play one event's sound from a theme (the active one by default), even while sounds are off; answers with its length and level outline
 Play or pause
 Play or pause the radio
 Play the adhan now (to hear it; it must be downloaded)
+Play the picture puzzle: a new one from any picture, moving pieces, undo and where they lie
 Play, pause, skip and seek media
 Playback speed for this surface; zero applies transitions instantly
 Playback speed of the menu; zero opens and closes it at once
@@ -6371,6 +6412,7 @@ Programming
 Progress
 Progress bars
 Progress design
+Progress in the bar
 Progress reported by an app's notifications, on its icon
 Project
 Projects
@@ -6398,6 +6440,7 @@ Purple
 Push
 Pushes text and surfaces apart to WCAG AAA (7:1)
 Put a device in pairing mode, then search
+Put a jigsaw of your own picture together right on the desktop
 Put a plugin's card on a tab (turns the plugin on)
 Put back what a Boot look apply changed (default: the latest), with your approval; --dry-run lists the files
 Put before every app's command, e.g. uwsm app -- or app2unit --
@@ -6421,6 +6464,7 @@ Quarter past {hour}
 Quarter to {hour}
 Qudsi
 Queried once when the panel opens; must answer with the address as plain text
+Question marks
 Queued
 Queues a Mandara command, the same ones as mandara msg.
 Quick and firm, settling almost at once
@@ -6568,6 +6612,7 @@ Reads images from your wallpaper folder
 Reads installed applications
 Reads the focused window's title
 Reads the output level for the spectrum (PipeWire / PulseAudio)
+Reads the picture you choose once and keeps a smaller private copy of it in Mandara's data folder, so the puzzle survives if the file moves; the copy goes when you start another puzzle
 Reads your wallpaper and caches its subject mask in Mandara's cache folder
 Ready
 Ready to present
@@ -6976,6 +7021,7 @@ Roundness of the pills, island, slab and items
 Route traffic through a peer, or stop with none
 Row
 Rows
+Rows of a custom field
 Rows shown before the list scrolls
 Royal indigo dusk over the palace gardens, coral sky and an amber lighthouse.
 Rubaiyat
@@ -7053,6 +7099,7 @@ Same as items
 Same as the bar
 Same as the desktop
 Same fontconfig aliases browsers use for page text on Linux
+Same picture
 Same time
 Sample anything while it's off, or keep you from restarting or quitting the shell
 Sample levels — play something to see it live
@@ -7563,6 +7610,7 @@ Show the meaning
 Show the minutes left next to the playing indicator
 Show the next slideshow wallpaper now
 Show the next wallpaper each time Mandara starts
+Show the picture faintly
 Show the power profile, or switch to one (polkit may ask)
 Show the radio to media keys, the media panel and other apps' controls
 Show the rendered Markdown first; the pencil switches to the editor
@@ -7681,6 +7729,8 @@ Slices: slanted strips around a big preview. Carousel: floating cards. Rays: wed
 Slide
 Slide and merge the tiles to reach 2048, in the bar and on the desktop
 Slide the bar away; touch its edge to bring it back
+Slide the numbered tiles into order, on boards from 3 × 3 to 8 × 8
+Slide the numbers into order right on the desktop: click a tile, or use the arrows
 Slider design
 Slider handle
 Slider with min and max, otherwise a number field
@@ -8126,6 +8176,7 @@ Take a screenshot
 Take a short break — {minutes} minutes.
 Take an entry out of a collection
 Take an orphan under your wing and you will be close to the Prophet ﷺ.
+Take back a mine
 Take back your last move
 Take screenshot
 Takes effect the next time you log in or restart. Your current session isn't touched.
@@ -8249,6 +8300,7 @@ That link is not a GPUI Universe project
 That local time does not exist today
 That made {compositor} report more problems, so it was undone.
 That name belongs to a built-in preset
+That picture can't be used
 That project has no link to open
 That station isn't in your list
 That theme is already in your sounds folder
@@ -8365,6 +8417,7 @@ The bar isn't at the bottom, so the dock rises from the screen edge
 The bar isn't at the top, so the dock hangs from the screen edge
 The bar item
 The bar item goes away while nothing is playing
+The bar item shows how many pieces are in place
 The bar item shows the clock while you play
 The bar item shows your score while you play
 The bar item, or none for no bar item.
@@ -8505,6 +8558,7 @@ The equalizer stopped; starting it again
 The feed address
 The feed belongs to another address
 The feed server returned no content
+The file chooser couldn't be opened
 The file chooser failed: {error}
 The file is larger than this location allows.
 The files were restored, but the compositor could not reload them: {error}
@@ -8659,6 +8713,7 @@ The project is outside the approved folder.
 The provider returned no language list
 The provider returned no translation
 The public IP endpoint must be an http(s) URL
+The puzzle's picture is gone
 The reader
 The reader shows a clean copy of the article, without scripts, frames or trackers
 The reader shows the Prophet's words first; the chain opens with a tap
@@ -8791,6 +8846,7 @@ The system clock's time zone and network time, plus clock and date formats
 The terminal, file manager and browser Mandara launches
 The text and the meaning in your language, about {size} MB, kept on this computer
 The text: Tanzil's Uthmani script
+The theme colour the game uses
 The theme colour the tiles ripen toward
 The theme colour your digits and highlights use
 The theme has too many files
@@ -9050,9 +9106,12 @@ Tile surface
 Tiles and steps: square buttons and switches, crisp corners
 Tiles per row in the grid style
 Tiles per side for a new game (a game in play keeps its size)
+Tiles slide (they jump with reduced motion)
 Tiles slide and pop (they jump with reduced motion)
+Tiles that are where they belong take the accent colour
 Tiling layout
 Tilt
+Time
 Time between forecast updates
 Time between wallpapers, in minutes
 Time for a break
@@ -9223,11 +9282,13 @@ Trying again without the optional packages: {packages}
 Tue
 Tuning
 Turbulence
+Turn
 Turn Mandara's everyday words for apps on or off (Files, File manager and Folders find skwir)
 Turn Mandara's idle stages (fade, lock, screens off, sleep) on or off
 Turn a plugin off; it stops everything it runs
 Turn a plugin on (a removed Mandara plugin is restored)
 Turn a slideshow option on or off
+Turn any picture into a jigsaw and put it together piece by piece
 Turn back to Him
 Turn every minute
 Turn it on below, or toggle it from quick settings
@@ -9281,6 +9342,7 @@ Turn the screens off
 Turn the screens off after this much idle time on the lock screen, even while a video keeps the session awake (0 = never)
 Turn the wallpaper slideshow on or off, or set its interval (minutes, or 30m, 2h, 1d)
 Turn to Him morning and evening with a sincere plea for forgiveness.
+Turned pieces
 Turning on and off
 Turning on and off, including automatically
 Turning the launcher on, dimming the screen, the keyboard and how apps start
@@ -9405,6 +9467,7 @@ Unknown session action
 Unknown shelf {name}
 Unknown size {size}: use display, 1080p, 1440p, 4k, 5k, 8k, uw1440, portrait4k or WIDTHxHEIGHT
 Unknown sound device {name}
+Unknown source `{source}`
 Unknown state
 Unknown style {style}; see `wallgen styles`
 Unknown target {target}; expected menu, splash or limine
@@ -10075,6 +10138,7 @@ Your apps in a Launchpad-style grid, on the right of the dock; drop an app on it
 Your avatar above the password field
 Your backup archive
 Your backups will appear here
+Your best time yet
 Your bind wins; Mandara leaves this chord out of its drop-in
 Your bookmarked ayahs, newest first
 Your bookmarked hadith, newest first
@@ -10187,6 +10251,7 @@ a .mandara-look.toml file
 a .toml preset file
 a Mandara or icon-theme icon name
 a board size 3–6 for new, a direction for move
+a board size 3–8 for new, a direction for move, a cell (row,column) for tap
 a closed shelf's id (see `stash list`)
 a collection id (bukhari, muslim, abudawud, tirmidhi, nasai, ibnmajah, malik, nawawi, qudsi, dehlawi) or all
 a collection id or all
@@ -10196,7 +10261,9 @@ a folder, a .tar.* / .zip archive, or an https:// link
 a folder, or clear
 a fullscreen window is focused
 a generated wallpaper
+a level for new, a cell (row,column) for open, flag and chord
 a level for new, a cell (row,column) for select, a digit for digit and note
+a number of pieces for new, wallpaper and built-in, a file for open, a piece for move, turn and tray
 a path key from `jannah paths`
 a preset from `equalizer presets`
 a reference: bukhari 1, muslim 2699a
@@ -10799,6 +10866,7 @@ what to do (default: status)
 what to list
 what went wrong
 where the wallpapers come from
+where to move the piece (column,row), or how many pieces to cut an opened picture into
 where to write (never overwritten)
 where to write it (default: your Downloads folder)
 which alert
@@ -11252,6 +11320,7 @@ your default
 {size} volume
 {size}/s
 {sort} · {count} posts
+{source} is not available here
 {speed} Mb/s
 {speed} km/h
 {speed} mph

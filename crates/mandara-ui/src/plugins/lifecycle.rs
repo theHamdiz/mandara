@@ -157,6 +157,9 @@ const RELEASES: &[(&str, fn(&mut App))] = &[
     // The games save and let their model go.
     (super::sudoku::ID, crate::games::stop_sudoku),
     (super::tiles::ID, crate::games::stop_tiles),
+    (super::picture_puzzle::ID, crate::games::stop::<crate::games::jigsaw::model::Jigsaw>),
+    (super::number_slide::ID, crate::games::stop::<crate::games::slide::model::Slide>),
+    (super::minesweeper::ID, crate::games::stop::<crate::games::mines::model::Mines>),
     (crate::productivity::POMODORO_ID, pause_pomodoro),
 ];
 
@@ -306,10 +309,13 @@ mod tests {
         "jannah",
         "keybinds",
         "local-ai",
+        "minesweeper",
         "mini-stats",
         "net-speed",
         "notes",
+        "number-slide",
         "phone-connect",
+        "picture-puzzle",
         "pomodoro",
         "ports",
         "prayer-times",

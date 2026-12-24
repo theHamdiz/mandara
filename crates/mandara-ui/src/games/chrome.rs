@@ -1,0 +1,391 @@
+//! What the puzzle games' views share: the surface they sit on (panel,
+//! sidebar card or desktop widget) with its size, keyboard focus and clock
+//! ticks, and the small controls around a board.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, SharedString, Stateful,
+    Styled, Subscription, Task, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
+};
+use mandara_config::desktop_cards as dc;
+use mandara_core::ToGpui;
+use mandara_theme::{Color, MandaraPalette};
+
+use super::attention::{self, Played};
+use super::sudoku::view::{GameStyle, Surface};
+use super::{Game, SIDEBAR_WIDTH_PX, measure_width};
+use crate::bidi::Bidi as _;
+use crate::fonts::tabular_nums;
+use crate::icons::icon;
+use crate::kit::tokens;
+
+/// Reference sizes (logical px at scale 1).
+pub const PAD: f32 = tokens::LG;
+pub const GAP: f32 = tokens::MD;
+pub const HEADER_H: f32 = 48.0;
+pub const BOARD_RADIUS: f32 = 16.0;
+pub const TOOLS_H: f32 = 44.0;
+const TOOL_ICON: f32 = 17.0;
+const TOOL_LABEL: f32 = 10.5;
+const TOOL_RADIUS: f32 = 10.0;
+const BOX_RADIUS: f32 = 10.0;
+const BOX_PAD_X: f32 = 10.0;
+const BOX_LABEL: f32 = 9.5;
+const BOX_VALUE: f32 = 16.0;
+const TITLE: f32 = 22.0;
+const BUTTON: f32 = 34.0;
+const OVERLAY_TITLE: f32 = 20.0;
+/// A quiet button stands this far off the plates it lies on.
+const CHIP_LIFT: f32 = 0.10;
+pub const TEXT: f32 = 12.5;
+const CHIP_H: f32 = 32.0;
+const CHIP_PAD_X: f32 = 14.0;
+const HOVER_OPACITY: f32 = 0.86;
+const OFF_OPACITY: f32 = 0.4;
+/// A message over the board lets a little of it through.
+const OVERLAY_ALPHA: f32 = 0.94;
+const TOOL_ON_ALPHA: f32 = 0.2;
+/// The play clock is redrawn as its seconds change.
+const TICK: Duration = Duration::from_secs(1);
+
+/// A game's palette, accent and width scale, for its controls.
+#[derive(Copy, Clone)]
+pub struct Look<'a> {
+    pub p: &'a MandaraPalette,
+    pub accent: Color,
+    pub u: f32,
+}
+
+impl Look<'_> {
+    pub fn s(&self, v: f32) -> f32 {
+        v * self.u
+    }
+
+    pub fn px(&self, v: f32) -> Pixels {
+        px(v * self.u)
+    }
+
+    pub fn on_accent(&self) -> Color {
+        self.accent.best_on(self.p.on_primary, self.p.on_surface)
+    }
+
+    /// The game's name or size at the head of the card.
+    pub fn title(&self, text: impl Into<SharedString>) -> Div {
+        div().flex_1().min_w(px(0.0)).truncate().text_start().text_size(self.px(TITLE)).font_weight(FontWeight::BOLD).text_color(self.accent.hsla()).font_features(tabular_nums()).child(words(text))
+    }
+
+    /// A small labelled number.
+    pub fn value(&self, label: impl Into<SharedString>, value: impl Into<SharedString>, lit: bool) -> Div {
+        div()
+            .h_full()
+            .flex_none()
+            .px(self.px(BOX_PAD_X))
+            .rounded(self.px(BOX_RADIUS))
+            .bg(self.p.surface_container_high.hsla())
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(div().text_size(self.px(BOX_LABEL)).text_color(self.p.on_surface_variant.hsla()).child(label.into()))
+            .child(div().text_size(self.px(BOX_VALUE)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(if lit { self.accent.hsla() } else { self.p.on_surface.hsla() }).child(value.into()))
+    }
+
+    /// A round icon button in the header.
+    pub fn round(&self, id: impl Into<ElementId>, glyph: &'static str, enabled: bool) -> Stateful<Div> {
+        div()
+            .id(id)
+            .size(self.px(BUTTON))
+            .flex_none()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(self.p.surface_container_high.hsla())
+            .when(enabled, |el| el.cursor_pointer().hover(|st| st.opacity(HOVER_OPACITY)))
+            .when(!enabled, |el| el.opacity(OFF_OPACITY))
+            .child(icon(glyph, self.s(BUTTON) * crate::kit::metrics::ICON_BUTTON_GLYPH, self.p.on_surface_variant))
+    }
+
+    pub fn header(&self) -> Div {
+        div().h(self.px(HEADER_H)).flex_none().row().items_center().gap(self.px(tokens::SM))
+    }
+
+    /// The row of [`Self::tool`]s under a board.
+    pub fn tools(&self) -> Div {
+        div().h(self.px(TOOLS_H)).flex_none().row().gap(self.px(tokens::XS))
+    }
+
+    /// An icon with its name under it; `on`: a mode that is switched on.
+    pub fn tool(&self, id: impl Into<ElementId>, glyph: &'static str, label: impl Into<SharedString>, enabled: bool, on: bool) -> Stateful<Div> {
+        let hover = self.p.on_surface.with_alpha(crate::kit::alpha::HOVER);
+        div()
+            .id(id)
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .rounded(self.px(TOOL_RADIUS))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .when(on, |el| el.bg(self.accent.with_alpha(TOOL_ON_ALPHA).hsla()))
+            .when(enabled, |el| el.cursor_pointer().hover(move |st| st.bg(hover.hsla())))
+            .when(!enabled, |el| el.opacity(OFF_OPACITY))
+            .child(icon(glyph, self.s(TOOL_ICON), if on { self.accent } else { self.p.on_surface_variant }))
+            .child(div().max_w_full().truncate().text_size(self.px(TOOL_LABEL)).text_color(self.p.on_surface_variant.hsla()).child(label.into()))
+    }
+
+    /// A round-ended button; `main`: the one the eye should land on.
+    pub fn chip(&self, id: impl Into<ElementId>, text: impl Into<SharedString>, main: bool) -> Stateful<Div> {
+        div()
+            .id(id)
+            .h(self.px(CHIP_H))
+            .px(self.px(CHIP_PAD_X))
+            .flex_none()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .cursor_pointer()
+            .text_size(self.px(TEXT))
+            .font_features(tabular_nums())
+            .bg(if main { self.accent.hsla() } else { self.p.surface_container_high.mix(self.p.on_surface, CHIP_LIFT).hsla() })
+            .text_color(if main { self.on_accent().hsla() } else { self.p.on_surface.hsla() })
+            .hover(|st| st.opacity(HOVER_OPACITY))
+            .whitespace_nowrap()
+            .child(words(text))
+    }
+
+    /// A wrapping, centred row of [`Self::chip`]s.
+    pub fn chips(&self, chips: impl IntoIterator<Item = Stateful<Div>>) -> Div {
+        div().row().flex_wrap().justify_center().gap(self.px(tokens::SM)).children(chips)
+    }
+
+    /// A quiet text button (closing a chooser).
+    pub fn quiet(&self, id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+        div().id(id).text_size(self.px(TEXT)).text_color(self.p.on_surface_variant.hsla()).cursor_pointer().hover(|st| st.opacity(HOVER_OPACITY)).child(words(text))
+    }
+
+    /// A line of secondary text.
+    pub fn line(&self, text: impl Into<String>) -> Div {
+        div().text_size(self.px(TEXT)).text_center().text_color(self.p.on_surface_variant.hsla()).font_features(tabular_nums()).child(crate::bidi::paragraph(text.into()))
+    }
+
+    /// A card covering the board: a message or the choices for a new game.
+    pub fn over(&self, title: impl Into<SharedString>) -> Div {
+        div()
+            .absolute()
+            .inset_0()
+            // Clicks here don't reach the board.
+            .occlude()
+            .rounded(self.px(BOARD_RADIUS))
+            .bg(self.p.surface_container.with_alpha(OVERLAY_ALPHA).hsla())
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(self.px(GAP))
+            .p(self.px(PAD))
+            .child(div().text_size(self.px(OVERLAY_TITLE)).text_center().font_weight(FontWeight::SEMIBOLD).text_color(self.accent.hsla()).child(words(title)))
+    }
+
+    /// A message in place of the game (loading).
+    pub fn message(&self, text: impl Into<String>) -> AnyElement {
+        div().flex_1().flex().items_center().justify_center().child(self.line(text)).into_any_element()
+    }
+}
+
+/// Text whose closing "…" or "!" stays at the end in either direction.
+fn words(text: impl Into<SharedString>) -> AnyElement {
+    crate::bidi::paragraph(text)
+}
+
+/// Whether a press on a board is a keyboard's Enter or Space.
+pub fn is_press(key: &str) -> bool {
+    matches!(key, "enter" | "space" | " ")
+}
+
+/// A view of one game: which model it shows, and its [`Frame`].
+pub trait GameView: Render + Sized + 'static {
+    type Model: Played + Game;
+    fn frame(&mut self) -> &mut Frame<Self::Model>;
+    fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>);
+    /// The panel closed: forget a half-made choice, a held piece, a cursor.
+    fn closed(&mut self);
+}
+
+/// The surface a game's view sits on.
+pub struct Frame<T: 'static> {
+    pub model: Entity<T>,
+    pub focus: FocusHandle,
+    surface: Surface,
+    opened: bool,
+    /// The input region last set on the desktop.
+    input: Option<(f32, f32)>,
+    /// Ends play on the desktop widget once the keyboard stays away.
+    settle: Option<Task<()>>,
+    /// The sidebar card's laid-out width.
+    measured: Rc<Cell<f32>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl<T: Played + Game> Frame<T> {
+    pub fn new<V: GameView<Model = T>>(model: Entity<T>, surface: Surface, window: &mut Window, cx: &mut Context<V>) -> Self {
+        let mut subscriptions = Vec::with_capacity(5);
+        subscriptions.push(super::join::<V, T>(cx));
+        subscriptions.push(cx.observe(&model, |_, _, cx| cx.notify()));
+        subscriptions.push(cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()));
+        if matches!(surface, Surface::Panel(_)) {
+            // A closed panel isn't drawn again until it opens, so it can't
+            // notice by itself.
+            subscriptions.push(cx.observe(&crate::state::shell(cx), |this: &mut V, _, cx| {
+                if this.frame().opened && !attention::panel_open(T::ID, cx) {
+                    this.frame().opened = false;
+                    this.closed();
+                }
+            }));
+        }
+        if matches!(surface, Surface::Desktop { .. }) {
+            subscriptions.push(cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()));
+            // Some compositors take the keyboard away and give it back
+            // around a click, so a loss counts once it lasts.
+            subscriptions.push(cx.observe_window_activation(window, |this: &mut V, window, cx| {
+                if window.is_window_active() {
+                    this.frame().settle = None;
+                    return;
+                }
+                this.frame().settle = Some(cx.spawn_in(window, async move |this, cx| {
+                    cx.background_executor().timer(crate::dismiss::DEACTIVATE_SETTLE).await;
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.frame().settle = None;
+                        if !window.is_window_active() {
+                            this.frame().model.clone().update(cx, |m, cx| attention::left(m, cx));
+                        }
+                    });
+                }));
+            }));
+        }
+        Self { model, focus: cx.focus_handle(), surface, opened: false, input: None, settle: None, measured: Rc::new(Cell::new(SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+    }
+
+    pub fn is_panel(&self) -> bool {
+        matches!(self.surface, Surface::Panel(_))
+    }
+
+    /// The card's width in logical px and its style: the panel at reference
+    /// size, a card in the sidebar as wide as it is, a widget by its options.
+    pub fn width(&self, reference: f32, cx: &App) -> (f32, GameStyle) {
+        match &self.surface {
+            Surface::Panel(_) => (reference, GameStyle::Solid),
+            Surface::Sidebar => (self.measured.get().max(1.0), GameStyle::Solid),
+            Surface::Desktop { widget } => {
+                let cfg = crate::state::config(cx).read(cx).get();
+                cfg.desktop.widgets.get(widget).map_or((reference, GameStyle::default()), |w| {
+                    let o: dc::GameCardOptions = dc::as_card(w).map(dc::options).unwrap_or_default();
+                    (o.width(T::ID) * w.place.scale(), o.style)
+                })
+            }
+        }
+    }
+
+    /// Per-frame upkeep before the view draws at `card` size: focus as the
+    /// panel opens, the desktop's input region, loading the save and the
+    /// clock's next tick. `false`: the panel is closed, draw nothing.
+    pub fn begin<V: GameView<Model = T>>(&mut self, card: (f32, f32), window: &mut Window, cx: &mut Context<V>) -> bool {
+        match &self.surface {
+            Surface::Panel(p) => {
+                if p.progress() <= 0.0 {
+                    return false;
+                }
+                // Not again in the last frames of a closing panel.
+                if !self.opened && attention::panel_open(T::ID, cx) {
+                    self.opened = true;
+                    self.focus.focus(window, cx);
+                }
+            }
+            Surface::Desktop { .. } => crate::cards::now_playing::card_input(&mut self.input, card.0, card.1, window),
+            Surface::Sidebar => {}
+        }
+        if !self.model.read(cx).loaded() {
+            self.model.update(cx, |m, cx| m.ensure_loaded(cx));
+        }
+        let now = Instant::now();
+        let clock = self.model.read(cx).clock();
+        if clock.running() && self.model.read(cx).shows_clock() {
+            let into = Duration::from_millis(clock.elapsed_ms(now) % TICK.as_millis() as u64);
+            crate::plugins::panel_fx::redraw_in(TICK - into, window, cx);
+            if !self.is_panel() {
+                // A card left alone stops its clock.
+                self.model.update(cx, |m, cx| attention::resync(m, cx));
+            }
+        }
+        true
+    }
+
+    /// Wraps the game's `body` in the surface's plate, keys and focus.
+    pub fn wrap<V: GameView<Model = T>>(&self, id: &'static str, body: impl IntoElement, card: (f32, f32), look: Look, style: GameStyle, cx: &Context<V>) -> Stateful<Div> {
+        let p = look.p;
+        let radius = crate::style::card_radius();
+        let plate = match (style, &self.surface) {
+            (_, Surface::Panel(_)) | (GameStyle::Minimal, Surface::Desktop { .. }) => div(),
+            (_, Surface::Sidebar) => div().rounded(px(radius)).bg(p.surface_container.hsla()),
+            (GameStyle::Glass, _) => crate::cards::now_playing::glass(p, radius * look.u, 1.0),
+            (GameStyle::Solid, _) => div().rounded(px(radius * look.u)).bg(p.surface_container.hsla()).shadow(crate::plugins::panel_fx::elevation(p, 1.0)),
+        };
+        let root = div()
+            .id(id)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
+                if e.keystroke.key != "escape" {
+                    this.frame().touched(cx);
+                }
+                this.key(e, window, cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| {
+                    this.frame().focus.clone().focus(window, cx);
+                    this.frame().touched(cx);
+                }),
+            )
+            .font_family(crate::fonts::fonts(cx).ui.clone())
+            .text_color(p.on_surface.hsla())
+            .child(plate.w(px(card.0)).h(px(card.1)).p(look.px(PAD)).flex().flex_col().gap(look.px(GAP)).child(body));
+        match self.surface {
+            Surface::Panel(_) => root.size_full(),
+            Surface::Desktop { .. } => root.size_full().p(px(crate::cards::SHADOW_PAD_PX)),
+            Surface::Sidebar => root.relative().w_full().h(px(card.1)).child(measure_width(self.measured.clone())),
+        }
+    }
+
+    /// A key or a click on a card keeps its clock going.
+    pub fn touched<V: 'static>(&mut self, cx: &mut Context<V>) {
+        if !self.is_panel() {
+            self.model.update(cx, |m, cx| attention::touched(m, cx));
+        }
+    }
+
+    /// Escape on the desktop widget lets go of the keyboard; whether it was
+    /// taken (elsewhere Escape closes the panel or the sidebar).
+    pub fn release<V: 'static>(&mut self, window: &mut Window, cx: &mut Context<V>) -> bool {
+        if !matches!(self.surface, Surface::Desktop { .. }) {
+            return false;
+        }
+        window.blur(cx);
+        self.model.update(cx, |m, cx| attention::left(m, cx));
+        true
+    }
+}
+
+/// Reports a board's bounds in the window as it is laid out, for pointer
+/// positions.
+pub fn track_bounds(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+    canvas(move |bounds, _, _| cell.set(bounds), |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+}
+
+/// Bounds of nothing, before a board is laid out.
+pub fn no_bounds() -> Rc<Cell<Bounds<Pixels>>> {
+    Rc::new(Cell::new(Bounds { origin: point(px(0.0), px(0.0)), size: size(px(0.0), px(0.0)) }))
+}

@@ -67,7 +67,7 @@ pub(crate) const PLUGIN_CATEGORIES: &[(&str, &[&str])] = &[
     (tk("Desktop widgets"), &["desktop-clocks", "desktop-monitor", "desktop-decorations", "desktop-visualizers", "desktop-now-playing", "desktop-calendar", "desktop-weather", "desktop-world-clock", "desktop-countdown", "desktop-productivity", "desktop-sky", "desktop-identity", "desktop-fun", "desktop-info"]),
     (tk("Productivity"), &["todo", "notes", "stash", "translator", "pomodoro", "authenticator", "screen-time", "window-switcher", "shortcuts", "keybinds", "breaks", "presentation"]),
     (tk("Everyday info"), &["date-time", "weather", "feeds", "reddit", "prayer-times", "jannah", "quran", "hadith", "world-clock", "net-speed"]),
-    (tk("Games"), &["sudoku", "2048"]),
+    (tk("Games"), &["sudoku", "2048", "picture-puzzle", "number-slide", "minesweeper"]),
     (tk("Third-party"), &[]),
 ];
 
@@ -448,6 +448,9 @@ pub(crate) fn plugin_icon(id: &str) -> &'static str {
         "stash" => "stash",
         "sudoku" => "sudoku",
         "2048" => "game-2048",
+        "picture-puzzle" => "jigsaw",
+        "number-slide" => "number-slide",
+        "minesweeper" => "minesweeper",
         "weather" => "cloud-sun",
         "prayer-times" => "crescent",
         "jannah" => "arch",

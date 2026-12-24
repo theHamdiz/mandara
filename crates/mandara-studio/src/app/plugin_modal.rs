@@ -456,6 +456,29 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
         )],
     ),
     (
+        "picture-puzzle",
+        &[(
+            Access::Files,
+            tk(
+                "Reads the picture you choose once and keeps a smaller private copy of it in Mandara's data folder, so the puzzle survives if the file moves; the copy goes when you start another puzzle",
+            ),
+        )],
+    ),
+    (
+        "number-slide",
+        &[(
+            Access::Files,
+            tk("Saves your game and best scores in Mandara's state folder"),
+        )],
+    ),
+    (
+        "minesweeper",
+        &[(
+            Access::Files,
+            tk("Saves your game and best scores in Mandara's state folder"),
+        )],
+    ),
+    (
         "network",
         &[(
             Access::DBus,
@@ -2735,7 +2758,7 @@ mod tests {
     /// The games say where their saves go.
     #[test]
     fn the_games_declare_their_save_files() {
-        for id in ["sudoku", "2048"] {
+        for id in ["sudoku", "2048", "picture-puzzle", "number-slide", "minesweeper"] {
             let access = BUILTIN_ACCESS
                 .iter()
                 .find(|(entry, _)| *entry == id)

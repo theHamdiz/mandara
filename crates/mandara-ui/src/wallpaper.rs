@@ -746,6 +746,21 @@ fn decode_bounded(path: &Path, pixels: u64, metadata: u64) -> Result<image::Dyna
     image::DynamicImage::from_decoder(decoder).map_err(failed)
 }
 
+/// Decodes a picture someone chose within the same budget, the way up its
+/// camera says it goes: a photo's EXIF orientation is applied, an animated
+/// file gives its first picture and a video its first frame.
+pub(crate) fn open_upright(path: &Path) -> Result<image::DynamicImage, String> {
+    use image::ImageDecoder as _;
+    if mandara_media::is_video(path) {
+        return mandara_media::first_frame(path).map(image::DynamicImage::ImageRgba8);
+    }
+    // Some decoders can't say (or hold broken EXIF): the picture as it is.
+    let orientation = bounded_reader(path, FIT_MAX_METADATA_BYTES)?.into_decoder().ok().and_then(|mut d| d.orientation().ok()).unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut picture = decode_bounded(path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES)?;
+    picture.apply_orientation(orientation);
+    Ok(picture)
+}
+
 /// Byte budget of the `plugin-images` cache: plugins can draw one picture
 /// at several sizes, so the oldest copies go past this.
 const FIT_CACHE_BYTES: u64 = 400 * 1024 * 1024;

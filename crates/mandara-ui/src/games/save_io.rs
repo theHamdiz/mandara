@@ -60,6 +60,50 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     mandara_config::store::write_atomic(path, bytes).map_err(|e| format!("{}: {e:#}", path.display()))
 }
 
+/// Reads the file `name` off the UI thread and hands `done` what `parse`
+/// made of it (`None`: no file, or one that was set aside).
+pub fn load<T: 'static, P: Send + 'static>(name: &'static str, parse: fn(&[u8]) -> Option<P>, cx: &mut Context<T>, done: impl FnOnce(&mut T, Option<P>, &mut Context<T>) + 'static) {
+    cx.spawn(async move |weak, cx| {
+        let file = path(name);
+        let parsed = mandara_services::runtime::unblock(move || match read(&file) {
+            Read::Missing => None,
+            Read::Bytes(bytes) => {
+                let parsed = parse(&bytes);
+                if parsed.is_none() {
+                    tracing::warn!("games: {} isn't a save Mandara can read; starting fresh", file.display());
+                    quarantine(&file);
+                }
+                parsed
+            }
+            Read::Unreadable(e) => {
+                tracing::warn!("games: {}: {e}", file.display());
+                None
+            }
+        })
+        .await;
+        let _ = weak.update(cx, |t, cx| done(t, parsed, cx));
+    })
+    .detach();
+}
+
+/// Cells as text: two hex digits a byte.
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
+
+/// [`hex`] read back (`None`: not pairs of hex digits).
+pub fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
+}
+
 /// A snapshot's place in line, taken on the UI thread together with the
 /// snapshot: a later snapshot always has a larger one.
 fn ticket() -> u64 {
@@ -219,6 +263,16 @@ mod tests {
         flush(&mut model);
         assert_eq!(read(&file), Read::Bytes(b"latest".to_vec()));
         assert!(model.saver.task.is_none() && !model.saver.dirty());
+    }
+
+    #[test]
+    fn cells_read_back_from_hex_and_junk_does_not() {
+        let bytes: Vec<u8> = (0..=255).collect();
+        assert_eq!(unhex(&hex(&bytes)), Some(bytes));
+        assert_eq!(unhex(""), Some(Vec::new()));
+        for bad in ["0", "zz", "+1", "é"] {
+            assert_eq!(unhex(bad), None, "{bad}");
+        }
     }
 
     #[test]

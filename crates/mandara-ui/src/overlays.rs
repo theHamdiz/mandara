@@ -807,6 +807,9 @@ const PLUGIN_SYNONYMS: &[(&str, &str)] = &[
     (crate::plugins::radio::ID, RADIO_WORDS),
     (crate::plugins::sudoku::ID, GAME_WORDS),
     (crate::plugins::tiles::ID, GAME_WORDS),
+    (crate::plugins::picture_puzzle::ID, JIGSAW_WORDS),
+    (crate::plugins::number_slide::ID, SLIDE_WORDS),
+    (crate::plugins::minesweeper::ID, MINES_WORDS),
     (crate::plugins::equalizer::ID, EQUALIZER_WORDS),
 ];
 
@@ -872,9 +875,19 @@ const RADIO_WORDS: &str =
 
 /// Words people type for a game.
 const GAME_WORDS: &str = "game games puzzle puzzles play number numbers tiles";
+const JIGSAW_WORDS: &str = "game games puzzle puzzles play jigsaw picture photo pieces";
+const SLIDE_WORDS: &str = "game games puzzle puzzles play number numbers tiles sliding sort 15 fifteen";
+const MINES_WORDS: &str = "game games puzzle puzzles play mines mine sweeper bombs flags";
 /// Opt-in plugins the launcher offers to switch on when they're off and
 /// searched for (the games and the equalizer: nobody guesses they ship).
-const OFFER_WHEN_OFF: &[&str] = &[crate::plugins::sudoku::ID, crate::plugins::tiles::ID, crate::plugins::equalizer::ID];
+const OFFER_WHEN_OFF: &[&str] = &[
+    crate::plugins::sudoku::ID,
+    crate::plugins::tiles::ID,
+    crate::plugins::picture_puzzle::ID,
+    crate::plugins::number_slide::ID,
+    crate::plugins::minesweeper::ID,
+    crate::plugins::equalizer::ID,
+];
 
 fn build_index(cx: &App) -> Vec<Item> {
     let cfg = config(cx).read(cx).snapshot();

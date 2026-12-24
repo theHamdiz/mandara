@@ -50,7 +50,7 @@ use crate::text_field::TextField;
 /// offer only these (a test checks the list against the sources).
 pub const SIDEBAR_WIDGETS: &[&str] = &[
     "quick-settings", "weather", "notifications", "media", "pomodoro", "todo", "notes", "audio", "resources", "prayer-times", "jannah", "hadith", "quran", "radio",
-    "sudoku", "2048", "feeds", "reddit",
+    "sudoku", "2048", "picture-puzzle", "number-slide", "minesweeper", "feeds", "reddit",
 ];
 
 /// Whether the plugin of `manifest` can put a card on a sidebar tab.
@@ -1470,8 +1470,11 @@ mod tests {
         ("plugins/hadith/mod.rs", crate::plugins::hadith::ID),
         ("plugins/jannah/mod.rs", crate::plugins::jannah::ID),
         ("plugins/media.rs", crate::plugins::media::ID),
+        ("plugins/minesweeper.rs", crate::plugins::minesweeper::ID),
         ("plugins/notes.rs", crate::plugins::notes::ID),
         ("plugins/notifications.rs", crate::plugins::notifications::ID),
+        ("plugins/number_slide.rs", crate::plugins::number_slide::ID),
+        ("plugins/picture_puzzle.rs", crate::plugins::picture_puzzle::ID),
         ("plugins/pomodoro.rs", crate::productivity::POMODORO_ID),
         ("plugins/prayer.rs", crate::plugins::prayer::ID),
         ("plugins/quick_settings.rs", crate::plugins::quick_settings::ID),
@@ -1520,7 +1523,16 @@ mod tests {
         r
     }
 
-    const NEW_CARDS: [&str; 5] = [crate::plugins::feeds::ID, crate::plugins::reddit::ID, crate::plugins::radio::ID, crate::plugins::sudoku::ID, crate::plugins::tiles::ID];
+    const NEW_CARDS: [&str; 8] = [
+        crate::plugins::feeds::ID,
+        crate::plugins::reddit::ID,
+        crate::plugins::radio::ID,
+        crate::plugins::sudoku::ID,
+        crate::plugins::tiles::ID,
+        crate::plugins::picture_puzzle::ID,
+        crate::plugins::number_slide::ID,
+        crate::plugins::minesweeper::ID,
+    ];
 
     #[test]
     fn the_picker_lists_every_card_plugin() {
