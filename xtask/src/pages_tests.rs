@@ -1063,8 +1063,7 @@ impl StripBefore for str {
     }
 }
 
-/// Compositors and languages match the README and the locale catalogs. The
-/// website is updated on its own and doesn't show Jay and Pinnacle yet.
+/// Compositors and languages match the README and the locale catalogs.
 #[test]
 fn compositors_and_languages_match_the_project() {
     let source = homepage();
@@ -1087,7 +1086,9 @@ fn compositors_and_languages_match_the_project() {
             "Aqueous",
             "labwc",
             "COSMIC",
-            "DriftWM"
+            "DriftWM",
+            "Jay",
+            "Pinnacle"
         ]
     );
     let readme = std::fs::read_to_string(crate::root().join("README.md")).unwrap();
