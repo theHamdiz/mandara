@@ -791,7 +791,7 @@ impl Render for JigsawView {
         });
         self.stage.set(stage);
         self.scroll_by(0.0);
-        if self.step_glide(Instant::now()) {
+        if self.step_glide(Instant::now()) || model.read(cx).revealed(Instant::now()) < 1.0 {
             window.request_animation_frame();
         }
         let palette = mandara_core::frame_palette(window, cx);
@@ -873,6 +873,20 @@ impl JigsawView {
                 ))
             })
         };
+        // Solved, the picture shows whole, over its pieces while it fades in.
+        let whole = m.whole.as_ref().filter(|_| !covered).map(|whole| {
+            let (view, image, grid) = (view.clone(), whole.image.clone(), (g.cols, g.rows));
+            let picture = canvas(
+                |_, _, _| {},
+                move |_, _, window, cx| {
+                    if let Some(stage) = view.read(cx).stage.get() {
+                        let bounds = Bounds { origin: stage.frame, size: size(px(stage.cell * f32::from(grid.0)), px(stage.cell * f32::from(grid.1))) };
+                        let _ = window.paint_image(bounds, bounds, Corners::default(), image.clone(), 0, false);
+                    }
+                },
+            );
+            div().absolute().inset_0().opacity(m.revealed(Instant::now())).child(picture.size_full())
+        });
         // Lays the stage out where the table really is, then paints the
         // picture's place.
         let (place, grid, tint) = (self.stage.clone(), (g.cols, g.rows), p.on_surface.with_alpha(FRAME_ALPHA));
@@ -985,8 +999,9 @@ impl JigsawView {
             .child(frame)
             .children(ghost)
             .child(pieces)
+            .children(whole)
             .when(!covered, |el| el.child(page(ID_BACK, "chevron-left", -1.0)).child(page(ID_FORTH, "chevron-right", 1.0)))
-            .when(m.sheet.is_none() && !covered, |el| {
+            .when(m.sheet.is_none() && m.whole.is_none() && !covered, |el| {
                 el.child(div().absolute().left_0().top_0().w_full().h(px(layout.table_h)).flex().items_center().justify_center().child(look.line(t("Preparing…"))))
             })
             .when_some(m.instead.filter(|_| !covered), |el, instead| {

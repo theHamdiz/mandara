@@ -8,12 +8,13 @@
 //! own grid in memory. All pieces are then cut into one sheet: one bitmap
 //! and one texture, whatever their number.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::RenderImage;
 use image::{DynamicImage, GenericImageView as _, RgbImage, RgbaImage};
-use tiny_skia::{FillRule, Mask, Transform};
+use tiny_skia::{FillRule, Mask, Paint, Pixmap, Stroke, Transform};
 
 use super::board::grid;
 use super::shape::{Cut, REACH};
@@ -32,10 +33,14 @@ const MIN_PX: u32 = 16;
 /// Device px of a cell: enough to see, and a sheet a texture can hold.
 const CELL_PX: (u32, u32) = (8, 400);
 const MAX_SHEET_PX: u32 = 4096;
-/// The rounded look of a piece's edge: its width as a share of a cell, and
-/// how much the light side gains and the dark side loses.
-const BEVEL_FRAC: f32 = 0.028;
+/// The rounded look of a piece's edge: how much the light side gains and the
+/// dark side loses, and one px of it for so many of the picture's longest
+/// side, whether that is cut into 12 pieces or 300.
 const BEVEL: (f32, f32) = (0.34, 0.42);
+const BEVEL_PER_PX: f32 = 700.0;
+/// The seams of a finished picture: black, this wide and this strong.
+const SEAM_PX: f32 = 1.0;
+const SEAM_ALPHA: f32 = 0.16;
 
 /// The picture that ships with the game.
 const BUILTIN: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/games/picture-puzzle/default.svg"));
@@ -271,6 +276,52 @@ fn layout(pieces: u32, cell: u32) -> (u32, u32, u32) {
     (margin, across, across.max(pieces.div_ceil(across)) * (cell + 2 * margin))
 }
 
+/// `picture` at `cell` device px for each cell of `grid`.
+fn fit(picture: &RgbImage, grid: (u8, u8), cell: u32) -> Cow<'_, RgbImage> {
+    let (w, h) = (u32::from(grid.0) * cell, u32::from(grid.1) * cell);
+    if picture.dimensions() == (w, h) {
+        Cow::Borrowed(picture)
+    } else if w <= picture.width() && h <= picture.height() {
+        Cow::Owned(shrink_rows(picture.dimensions(), (w, h), |y| line(picture, picture.width(), y).iter().copied()))
+    } else {
+        Cow::Owned(image::imageops::resize(picture, w, h, image::imageops::FilterType::Triangle))
+    }
+}
+
+/// Width of the pieces' rounded edge.
+fn bevel(grid: (u8, u8), cell: u32) -> usize {
+    ((u32::from(grid.0.max(grid.1)) * cell) as f32 / BEVEL_PER_PX).round().max(1.0) as usize
+}
+
+/// The finished picture in one piece.
+#[derive(Clone)]
+pub struct Whole {
+    pub image: Arc<RenderImage>,
+    /// Device px of a cell.
+    pub cell: u32,
+}
+
+/// A cropped picture as it is once the puzzle is solved: whole, its seams a
+/// hairline, `cell` device px for each cell (blocking).
+pub fn whole(picture: &RgbImage, grid: (u8, u8), seed: u64, cell: u32) -> Result<Whole, String> {
+    let prepared = PreparedImage::new();
+    let picture = fit(picture, grid, cell);
+    let mut drawn = Pixmap::new(picture.width(), picture.height()).ok_or("no room for the picture")?;
+    for (to, from) in drawn.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(line::<3>(&picture, picture.width() * picture.height(), 0)) {
+        *to = [from[0], from[1], from[2], u8::MAX];
+    }
+    drop(picture);
+    if let Some(seams) = Cut::new(grid.0, grid.1, seed).seams(cell as f32) {
+        let mut ink = Paint { anti_alias: true, ..Paint::default() };
+        ink.set_color(tiny_skia::Color::from_rgba(0.0, 0.0, 0.0, SEAM_ALPHA).ok_or("bad seam")?);
+        drawn.stroke_path(&seams, &ink, &Stroke { width: SEAM_PX, ..Stroke::default() }, Transform::identity(), None);
+    }
+    let (w, h) = (drawn.width(), drawn.height());
+    // Opaque: premultiplied is straight.
+    let image = RgbaImage::from_raw(w, h, drawn.take()).ok_or("bad picture buffer")?;
+    Ok(Whole { image: prepared.finish(image), cell })
+}
+
 /// Cuts a cropped picture into its pieces, `cell` device px each
 /// (blocking).
 pub fn cut(picture: &RgbImage, grid: (u8, u8), seed: u64, cell: u32) -> Sheet {
@@ -282,20 +333,9 @@ pub fn cut(picture: &RgbImage, grid: (u8, u8), seed: u64, cell: u32) -> Sheet {
     let side = cell + 2 * margin;
     let (w, h) = (across * side, pieces.div_ceil(across) * side);
     let mut sheet = RgbaImage::new(w, h);
-    let (pw, ph) = (cols * cell, rows * cell);
-    let scaled;
-    let picture = if picture.dimensions() == (pw, ph) {
-        picture
-    } else {
-        scaled = if pw <= picture.width() && ph <= picture.height() {
-            shrink_rows(picture.dimensions(), (pw, ph), |y| line(picture, picture.width(), y).iter().copied())
-        } else {
-            image::imageops::resize(picture, pw, ph, image::imageops::FilterType::Triangle)
-        };
-        &scaled
-    };
+    let picture = &*fit(picture, grid, cell);
     let outlines = Cut::new(grid.0, grid.1, seed);
-    let bevel = ((cell as f32 * BEVEL_FRAC).round() as usize).max(1);
+    let bevel = bevel(grid, cell);
     if let Some(mut mask) = Mask::new(side, side) {
         for piece in 0..pieces {
             let Some(path) = outlines.outline(piece as usize, cell as f32, margin as f32) else { continue };
@@ -398,6 +438,39 @@ mod tests {
         std::fs::write(&path, claiming(11_000, 11_000)).unwrap();
         let e = read_file(&path).unwrap_err();
         assert!(e.contains("more than") || e.contains("limit"), "{e}");
+    }
+
+    #[test]
+    fn a_pieces_edge_is_as_wide_at_12_pieces_as_at_300() {
+        for longest in [560, 1120, 2240] {
+            assert_eq!(bevel((4, 3), longest / 4), bevel((20, 15), longest / 20));
+        }
+        assert_eq!((bevel((4, 3), 140), bevel((4, 3), 280)), (1, 2));
+    }
+
+    /// Finished, the picture is the reward: no frame, no bevel, and seams
+    /// that hardly darken it.
+    #[test]
+    fn the_finished_picture_has_faint_seams_and_no_edge() {
+        let picture = RgbImage::from_pixel(240, 160, image::Rgb([200, 160, 120]));
+        let w = whole(&picture, (6, 4), 9, 40).unwrap();
+        let size = w.image.size(0);
+        assert_eq!((size.width.0, size.height.0, w.cell), (240, 160, 40));
+        let bytes = w.image.as_bytes(0).unwrap();
+        // Blue first, as the renderer wants it.
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&bytes[(y * 240 + x) * 4..][..4]).unwrap();
+        let (plain, mut touched) = ([120, 160, 200, 255], 0);
+        for y in 0..160 {
+            for x in 0..240 {
+                let [b, g, r, a] = at(x, y);
+                assert!(a == 255 && b >= 96 && g >= 128 && r >= 160, "{:?} at {x},{y}", at(x, y));
+                touched += usize::from(at(x, y) != plain);
+            }
+        }
+        assert!((800..6000).contains(&touched), "{touched} px of seams");
+        // Only where a seam ends does it reach the edge.
+        let edge = (0..240).flat_map(|x| [(x, 0), (x, 159)]).chain((0..160).flat_map(|y| [(0, y), (239, y)]));
+        assert!(edge.filter(|(x, y)| at(*x, *y) != plain).count() <= 16 * 3);
     }
 
     /// A photo is refused by the size in its header, long before one of

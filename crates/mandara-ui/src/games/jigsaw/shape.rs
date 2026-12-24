@@ -94,6 +94,33 @@ impl Cut {
         Self { cols, rows, below: edges(cols * (rows - 1)), right: edges((cols - 1) * rows) }
     }
 
+    /// Every inner edge once, for cells `cell` long: the seams of the whole
+    /// picture, without a frame around it.
+    pub fn seams(&self, cell: f32) -> Option<Path> {
+        let mut path = PathBuilder::new();
+        let mut draw = |edge: &Edge, place: &dyn Fn(Point) -> Point| {
+            let at = |p: Point| {
+                let (x, y) = place(p);
+                (x * cell, y * cell)
+            };
+            let start = at(edge.0[0]);
+            path.move_to(start.0, start.1);
+            for s in edge.0[1..].as_chunks::<3>().0 {
+                let [a, b, e] = s.map(at);
+                path.cubic_to(a.0, a.1, b.0, b.1, e.0, e.1);
+            }
+        };
+        for (i, edge) in self.below.iter().enumerate() {
+            let (c, r) = ((i % self.cols) as f32, (i / self.cols + 1) as f32);
+            draw(edge, &|(a, d)| (c + a, r + d));
+        }
+        for (i, edge) in self.right.iter().enumerate() {
+            let (c, r) = ((i % (self.cols - 1) + 1) as f32, (i / (self.cols - 1)) as f32);
+            draw(edge, &|(a, d)| (c + d, r + a));
+        }
+        path.finish()
+    }
+
     /// A piece's outline, its cell's side `cell` long and its cell's corner
     /// at `origin`.
     pub fn outline(&self, piece: usize, cell: f32, origin: f32) -> Option<Path> {

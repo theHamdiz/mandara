@@ -26,7 +26,7 @@ use super::super::clock::PlayClock;
 use super::super::jobs::Jobs;
 use super::super::save_io::{self, Persist, Saver};
 use super::board::{CELL, COUNTS, DEFAULT_COUNT, Dropped, Game, Place, Stats};
-use super::picture::{self, Sheet, Source};
+use super::picture::{self, Sheet, Source, Whole};
 use super::save::{self, Loaded, RECORDS, record};
 use mandara_i18n::t;
 
@@ -261,6 +261,22 @@ impl Open {
     }
 }
 
+/// The finished picture's fade over its pieces.
+const REVEAL: Duration = Duration::from_millis(700);
+
+/// What the table is drawn from: the pieces, or the picture once it is
+/// whole.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum Draw {
+    Pieces,
+    Whole,
+}
+
+enum Drawn {
+    Pieces(Sheet),
+    Whole(Whole),
+}
+
 /// A sheet cut at this many times the size needed is cut again: it takes
 /// ten times the room.
 const TOO_LARGE: u32 = 3;
@@ -316,6 +332,10 @@ pub struct Jigsaw {
     /// Why the last picture couldn't be used.
     pub error: Option<SharedString>,
     pub sheet: Option<Sheet>,
+    /// The finished picture, which takes the pieces' place.
+    pub whole: Option<Whole>,
+    /// Since when it fades in over them, and what lets go of them after.
+    fade: Option<(Instant, Task<()>)>,
     /// Pieces are being cut.
     cutting: bool,
     /// The puzzle's copy of its picture is gone.
@@ -437,6 +457,8 @@ impl Jigsaw {
             picking: false,
             error: None,
             sheet: None,
+            whole: None,
+            fade: None,
             cutting: false,
             missing: false,
             fresh: None,
@@ -803,33 +825,43 @@ impl Jigsaw {
         }
     }
 
-    /// The cell size to cut the pieces at now (`None`: nothing to cut).
-    fn to_cut(&self) -> Option<u32> {
+    /// What to draw now, and the size of its cells (`None`: it is there).
+    fn to_cut(&self) -> Option<(Draw, u32)> {
         let g = self.game.as_ref().filter(|_| !self.cutting && !self.missing)?;
         let cell = picture::sheet_cell((g.cols, g.rows), self.needs.iter().map(|n| n.cell).max().filter(|cell| *cell > 0)?);
-        self.sheet.as_ref().is_none_or(|s| s.cell < cell || s.cell > cell * TOO_LARGE).then_some(cell)
+        let (what, there) = if g.won() { (Draw::Whole, self.whole.as_ref().map(|w| w.cell)) } else { (Draw::Pieces, self.sheet.as_ref().map(|s| s.cell)) };
+        there.is_none_or(|there| there < cell || there > cell * TOO_LARGE).then_some((what, cell))
     }
 
-    /// Cuts the pieces unless they are there large enough, one sheet at a
-    /// time: what is wanted by the time it lands is looked at again then.
+    /// Cuts the pieces, or draws the finished picture, unless it is there
+    /// large enough; one at a time: what is wanted by the time it lands is
+    /// looked at again then.
     fn cut(&mut self, cx: &mut Context<Self>) {
         let (Some(g), Some(cell)) = (&self.game, self.to_cut()) else { return };
         let (grid, seed, epoch) = ((g.cols, g.rows), g.seed, self.epoch);
         self.cutting = true;
         let (fresh, source) = (self.fresh.take(), self.source());
         cx.spawn(async move |weak, cx| {
-            let sheet = mandara_services::runtime::unblock(move || {
-                let whole = match fresh {
+            let drawn = mandara_services::runtime::unblock(move || {
+                let picture = match fresh {
                     Some(p) => p,
                     None => picture::read(&source)?,
                 };
-                Ok::<_, String>(picture::cut(&picture::crop(whole, grid), grid, seed, cell))
+                let picture = picture::crop(picture, grid);
+                match what {
+                    Draw::Pieces => Ok(Drawn::Pieces(picture::cut(&picture, grid, seed, cell))),
+                    Draw::Whole => picture::whole(&picture, grid, seed, cell).map(Drawn::Whole),
+                }
             })
             .await;
             let _ = weak.update(cx, |m, cx| {
-                if let Some(sheet) = m.landed(epoch, sheet) {
-                    m.free(cx);
-                    m.sheet = Some(sheet);
+                match m.landed(epoch, drawn) {
+                    Some(Drawn::Pieces(sheet)) => {
+                        m.free(cx);
+                        m.sheet = Some(sheet);
+                    }
+                    Some(Drawn::Whole(whole)) => m.reveal(whole, cx),
+                    None => {}
                 }
                 m.cut(cx);
                 cx.notify();
@@ -838,16 +870,44 @@ impl Jigsaw {
         .detach();
     }
 
-    /// The pieces cut for puzzle `epoch` are there: the sheet to draw from,
-    /// unless another puzzle is on the table by now or nobody looks any
+    /// The finished picture fades in over the pieces, if they are on
+    /// screen, and takes their place.
+    fn reveal(&mut self, whole: Whole, cx: &mut Context<Self>) {
+        let fades = self.whole.is_none() && self.sheet.is_some() && self.settings.animations && !mandara_core::spring::motion_profile().reduce;
+        if !fades {
+            self.free(cx);
+            self.whole = Some(whole);
+            return;
+        }
+        self.whole = Some(whole);
+        let end = cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(REVEAL).await;
+            let _ = weak.update(cx, |m, cx| {
+                m.fade = None;
+                m.free_pieces(cx);
+                cx.notify();
+            });
+        });
+        self.fade = Some((Instant::now(), end));
+    }
+
+    /// How much of the finished picture shows over the pieces.
+    pub fn revealed(&self, now: Instant) -> f32 {
+        self.fade.as_ref().map_or(1.0, |(since, _)| {
+            let t = (now.saturating_duration_since(*since).as_secs_f32() / REVEAL.as_secs_f32()).min(1.0);
+            t * t * (3.0 - 2.0 * t)
+        })
+    }
+
+    /// What was drawn for puzzle `epoch` is there: worth keeping unless another puzzle is on the table by now or nobody looks any
     /// more (it isn't worth a texture).
-    fn landed(&mut self, epoch: u64, sheet: Result<Sheet, String>) -> Option<Sheet> {
+    fn landed<T>(&mut self, epoch: u64, drawn: Result<T, String>) -> Option<T> {
         self.cutting = false;
         if self.epoch != epoch {
             return None;
         }
-        match sheet {
-            Ok(sheet) => (!self.needs.is_empty()).then_some(sheet),
+        match drawn {
+            Ok(drawn) => (!self.needs.is_empty()).then_some(drawn),
             Err(e) => {
                 tracing::warn!("picture puzzle: {e}");
                 self.missing = true;
@@ -858,7 +918,15 @@ impl Jigsaw {
 
     /// Frees the pieces' pixels and their texture.
     fn free(&mut self, cx: &mut Context<Self>) {
-        self.fresh = None;
+        (self.fresh, self.fade) = (None, None);
+        if let Some(whole) = self.whole.take() {
+            cx.drop_image(whole.image, None);
+            mandara_services::memory::request_trim();
+        }
+        self.free_pieces(cx);
+    }
+
+    fn free_pieces(&mut self, cx: &mut Context<Self>) {
         if let Some(sheet) = self.sheet.take() {
             cx.drop_image(sheet.image, None);
             mandara_services::memory::request_trim();
@@ -896,6 +964,7 @@ impl Jigsaw {
         attention::sync(self);
         if won {
             self.new_best = self.stats[record].record_win(self.clock.elapsed_ms(Instant::now()));
+            self.cut(cx);
         }
         save_io::changed(self, cx);
         cx.notify();
@@ -957,6 +1026,7 @@ impl Jigsaw {
             "elapsed_ms": self.clock.elapsed_ms(Instant::now()),
             "clock_running": self.clock.running(),
             "sheet_px": self.sheet.as_ref().map(|s| [s.size.0, s.size.1]),
+            "whole_px": self.whole.as_ref().map(|w| [u32::from(g.cols) * w.cell, u32::from(g.rows) * w.cell]),
             "stats": self.records(),
             "tray": g.tray.iter().map(|p| p + 1).collect::<Vec<_>>(),
             "pieces": pieces,
@@ -1007,8 +1077,8 @@ mod tests {
         m.install(puzzle(1, (6, 4), Some(2)));
         assert!(m.landed(old, Ok(sheet())).is_none() && !m.cutting, "dropped, and the new one may be cut");
         // Nor does the old picture being gone say anything about the new.
-        assert!(m.landed(old, Err("gone".into())).is_none() && !m.missing);
-        assert!(m.landed(m.epoch, Err("gone".into())).is_none() && m.missing);
+        assert!(m.landed::<Sheet>(old, Err("gone".into())).is_none() && !m.missing);
+        assert!(m.landed::<Sheet>(m.epoch, Err("gone".into())).is_none() && m.missing);
         m.needs.clear();
         assert!(m.landed(m.epoch, Ok(sheet())).is_none(), "nobody looks any more");
     }
@@ -1026,7 +1096,7 @@ mod tests {
                 m.sheet = None;
                 assert_eq!(m.to_cut(), None, "{grid:?}: no view has seen it yet");
                 m.needs[0].cell = size;
-                assert_eq!(m.to_cut(), Some(size));
+                assert_eq!(m.to_cut(), Some((Draw::Pieces, size)));
                 m.sheet = Some(picture::cut(&picture(), grid, 1, size));
                 assert_eq!(m.to_cut(), None);
             }
@@ -1040,7 +1110,14 @@ mod tests {
         m.sheet = Some(picture::cut(&picture(), (4, 3), 1, 90));
         assert_eq!(m.to_cut(), None);
         m.sheet = Some(picture::cut(&picture(), (4, 3), 1, 200));
-        assert_eq!(m.to_cut(), Some(40));
+        assert_eq!(m.to_cut(), Some((Draw::Pieces, 40)));
+        // Solved, the whole picture takes the pieces' place.
+        for p in &mut m.game.as_mut().unwrap().pieces {
+            p.place = super::super::board::Place::Placed;
+        }
+        assert_eq!(m.to_cut(), Some((Draw::Whole, 40)));
+        m.whole = Some(picture::whole(&picture(), (4, 3), 1, 40).unwrap());
+        assert_eq!((m.to_cut(), m.revealed(Instant::now())), (None, 1.0));
     }
 
     #[test]
