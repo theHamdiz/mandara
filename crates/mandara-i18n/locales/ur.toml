@@ -4393,7 +4393,7 @@
 "Run a session-menu action the way the menu would, with its before-hooks (destructive ones need confirm)" = "سیشن مینو کا ایکشن مینو کی طرح چلائیں، اس کے پہلے والے ہُکس کے ساتھ (تباہ کن ایکشنز کے لیے تصدیق درکار)"
 "Run again" = "دوبارہ چلائیں"
 "Run an event's hooks now with MANDARA_TEST=1 and report the results" = "کسی ایونٹ کے ہُکس ابھی MANDARA_TEST=1 کے ساتھ چلائیں اور نتائج رپورٹ کریں"
-"Run anything after some idle time, and something else when you're back. Commands run directly, without a shell — write sh -c '…' for pipes." = "کچھ دیر غیر فعال رہنے کے بعد کچھ بھی چلائیں، اور واپس آنے پر کچھ اور۔ کمانڈز شیل کے بغیر براہِ راست چلتی ہیں — پائپس کے لیے sh -c '…' لکھیں۔"
+"Run anything after some idle time, and something else when you're back. Commands run directly, without a shell — write sh -c '…' for pipes." = "کچھ دیر غیر فعال رہنے کے بعد کچھ بھی چلائیں، اور واپس آنے پر کچھ اور۔ کمانڈز شیل کے بغیر براہِ راست چلتی ہیں — پائپس کے لیے sh -c '…'‎ لکھیں۔"
 "Run checks" = "چیکس چلائیں"
 "Run event hooks" = "ایونٹ ہُکس چلائیں"
 "Run git fetch in one repository (by folder name or path) and return its new state" = "کسی ایک ریپوزٹری (فولڈر کے نام یا پاتھ سے) میں git fetch چلائیں اور اس کی نئی حالت واپس دیں"

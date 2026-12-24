@@ -3549,7 +3549,7 @@
 "Run a command when something happens. Event details arrive as environment variables (MANDARA_EVENT, MANDARA_WALLPAPER, MANDARA_BATTERY_PERCENT…), never inside the command line. Before-logout, restart, shutdown and sleep hooks finish before the action." = "نفّذ أمرًا عند حدوث شيء. تصل تفاصيل الحدث كمتغيرات بيئة (MANDARA_EVENT وMANDARA_WALLPAPER وMANDARA_BATTERY_PERCENT…)، وليس داخل سطر الأمر أبدًا. تكتمل خطّافات ما قبل تسجيل الخروج وإعادة التشغيل وإيقاف التشغيل والسكون قبل تنفيذ الإجراء."
 "Run a session-menu action the way the menu would, with its before-hooks (destructive ones need confirm)" = "تنفيذ إجراء من قائمة الجلسة كما تفعل القائمة، مع خطّافاته السابقة (الإجراءات الهدّامة تتطلب confirm)"
 "Run an event's hooks now with MANDARA_TEST=1 and report the results" = "تنفيذ خطّافات حدث الآن مع MANDARA_TEST=1 والإبلاغ بالنتائج"
-"Run anything after some idle time, and something else when you're back. Commands run directly, without a shell — write sh -c '…' for pipes." = "نفّذ أي شيء بعد فترة خمول، وشيئًا آخر عند عودتك. تُنفَّذ الأوامر مباشرةً دون صدفة — اكتب sh -c '…' للأنابيب."
+"Run anything after some idle time, and something else when you're back. Commands run directly, without a shell — write sh -c '…' for pipes." = "نفّذ أي شيء بعد فترة خمول، وشيئًا آخر عند عودتك. تُنفَّذ الأوامر مباشرةً دون صدفة — اكتب sh -c '…'‎ للأنابيب."
 "Run event hooks" = "تنفيذ خطّافات الأحداث"
 "Run with sh -c when the action is Command" = "يُنفَّذ بـ sh -c عندما يكون الإجراء «أمر»"
 "Running apps" = "التطبيقات قيد التشغيل"

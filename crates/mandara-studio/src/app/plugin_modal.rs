@@ -1680,6 +1680,7 @@ impl StudioView {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .line_height(px(PRODUCT_TITLE_LEADING_PX))
                                         .line_clamp(PRODUCT_TITLE_LINES)
+                                        .text_ellipsis()
                                         .child(mandara_ui::bidi::paragraph(m.display_name())),
                                 )
                                 .child(

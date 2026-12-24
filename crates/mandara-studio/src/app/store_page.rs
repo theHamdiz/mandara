@@ -1212,7 +1212,7 @@ impl StudioView {
                                     .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).truncate().child(tr(plugin_modal::category(m)))),
                             ),
                     )
-                    .child(div().h(px(LEADING_17_PX * CARD_PITCH_LINES as f32)).text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).line_clamp(CARD_PITCH_LINES).child(mandara_ui::bidi::paragraph(m.display_description())))
+                    .child(div().h(px(LEADING_17_PX * CARD_PITCH_LINES as f32)).text_size(px(TEXT_12_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).line_clamp(CARD_PITCH_LINES).text_ellipsis().child(mandara_ui::bidi::paragraph(m.display_description())))
                     .child(div().flex_1())
                     .child(
                         div()
@@ -1402,7 +1402,7 @@ impl StudioView {
                     .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::MEDIUM).text_color(p.on_surface_variant.hsla()).child(tr(plugin_modal::category(&m)))),
             )
             .child(div().font_family(mandara_ui::fonts::fonts(cx).display.clone()).text_size(px(HERO_TITLE_PX)).font_weight(FontWeight::SEMIBOLD).line_height(px(HERO_TITLE_PX * HERO_TITLE_LEADING)).child(m.display_name()))
-            .child(div().text_size(px(TEXT_14_PX)).line_height(px(LEADING_21_PX)).text_color(p.on_surface.with_alpha(ALPHA_86).hsla()).line_clamp(HERO_PITCH_LINES).child(mandara_ui::bidi::paragraph(m.display_description())))
+            .child(div().text_size(px(TEXT_14_PX)).line_height(px(LEADING_21_PX)).text_color(p.on_surface.with_alpha(ALPHA_86).hsla()).line_clamp(HERO_PITCH_LINES).text_ellipsis().child(mandara_ui::bidi::paragraph(m.display_description())))
             .child(div().pt(px(SPACE_6_PX)).row().items_center().gap(px(SPACE_10_PX)).child(get).child(details));
         // Page dots and arrows under the text.
         let dots = (0..count).map(|i| {
@@ -1778,7 +1778,6 @@ impl StudioView {
             .p(px(SPACE_16_PX))
             .row()
             .flex_col()
-            .justify_between()
             .gap(px(SPACE_12_PX))
             .when(!enabled, |el| el.opacity(ALPHA_78))
             .child(
@@ -1795,7 +1794,7 @@ impl StudioView {
                             .flex_col()
                             .gap(px(SPACE_3_PX))
                             .child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).truncate().child(m.display_name()))
-                            .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_16_PX)).text_color(if flag.is_some() { p.urgent_coral.hsla() } else { p.on_surface_variant.hsla() }).line_clamp(CARD_PITCH_LINES).child(mandara_ui::bidi::paragraph(flag.as_ref().map_or_else(|| m.display_description(), |f| f.short_warning())))),
+                            .child(div().text_size(px(TEXT_12_PX)).line_height(px(LEADING_16_PX)).text_color(if flag.is_some() { p.urgent_coral.hsla() } else { p.on_surface_variant.hsla() }).line_clamp(CARD_PITCH_LINES).text_ellipsis().child(mandara_ui::bidi::paragraph(flag.as_ref().map_or_else(|| m.display_description(), |f| f.short_warning())))),
                     )
                     .child(if let Some(locked) = locked {
                         // Core plugins and ones this system can't run have
@@ -1822,7 +1821,8 @@ impl StudioView {
                     .when(!m.version.is_empty(), |el| el.child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).font_features(mandara_ui::fonts::tabular_nums()).child(format!("v{}", m.version))))
             )
             .child(
-                div().w_full().row().flex_wrap().justify_end().items_center().gap(px(SPACE_8_PX))
+                // At the bottom, however tall the card beside it is.
+                div().w_full().mt_auto().row().flex_wrap().justify_end().items_center().gap(px(SPACE_8_PX))
                     .children(update)
                     .when(has_settings, |el| {
                         el.child(

@@ -2063,7 +2063,7 @@ fn slider(id: &str, what: &str, value: f32, (min, max): (f32, f32), step: f32, u
     // The readout follows the fill while the slider is held.
     let snap = move |f: f32| ((min + (max - min) * f) / step).round() * step;
     let text = {
-        let unit = unit.to_string();
+        let unit = super::unit_text(unit);
         move |v: f32| {
             if step >= 1.0 { format!("{v:.0}{unit}") } else if step >= 0.05 { format!("{v:.2}{unit}") } else { format!("{v:.3}{unit}")
             }

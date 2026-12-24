@@ -25,8 +25,12 @@ About → What's new shows it too.
 - **A plugin sheet's close button no longer covers what you scroll.** Once
   you scroll, a slim strip at the top holds the plugin's name and the
   button. Every sheet also opens at its top, wherever the last one was.
-- **°C and °F read right in Arabic, Persian and Urdu.** The degree sign no
-  longer jumps to the other end of “°C، km/h” in the units choice.
+- **Units and commands read right in Arabic, Persian and Urdu.** The degree
+  sign no longer jumps to the other end of “°C، km/h”, `sh -c '…'` keeps its
+  order, and sliders in Studio say minutes, seconds, hours and days in every
+  language instead of “min”.
+- **Long plugin descriptions end with “…”.** Cards in Studio → Plugins cut
+  them in the middle of a letter.
 - **Filter chips stay on the right in Arabic.** When a search left fewer
   chips than fit the row, they could sit at the left until something else
   moved. They go to their place right away.

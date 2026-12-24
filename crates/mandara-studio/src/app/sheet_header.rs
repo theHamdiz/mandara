@@ -74,6 +74,7 @@ impl Strip {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.on_surface.hsla())
                         .line_clamp(1)
+                        .text_ellipsis()
                         .opacity(self.name)
                         .child(mandara_ui::bidi::paragraph(name)),
                 )

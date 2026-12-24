@@ -285,17 +285,18 @@ fn catalogs_parse_and_keep_placeholders() {
     }
 }
 
-/// A degree sign has no direction: between a right-to-left word and "C" it
-/// goes with the word, to the far side of what follows. A left-to-right
-/// mark keeps it on its letter.
+/// Signs have no direction: between a right-to-left word and "C" a degree
+/// sign goes with the word, to the far side of what follows, and so do the
+/// quotes that end a command. A left-to-right mark keeps them in place.
 #[test]
-fn degrees_stay_with_their_unit_in_right_to_left_languages() {
+fn degrees_and_commands_stay_whole_in_right_to_left_languages() {
     let stray = |text: &str| text.match_indices('°').any(|(i, _)| text[i..].chars().nth(1).is_some_and(|c| c.is_ascii_alphabetic()) && !text[..i].ends_with('\u{200E}'));
     assert!(stray("(°C)") && !stray("(\u{200E}°C)") && !stray("90°"));
     for lang in Lang::ALL.into_iter().filter(|l| l.is_rtl()) {
         let catalog = source_catalog(lang);
         for text in catalog.keys().filter_map(|key| catalog.get(key)) {
             assert!(!stray(text), "{}: {text}", lang.code());
+            assert!(!text.replace("'…'\u{200E}", "").contains("'…'"), "{}: {text}", lang.code());
         }
     }
 }

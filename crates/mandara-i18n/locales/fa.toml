@@ -4393,7 +4393,7 @@
 "Run a session-menu action the way the menu would, with its before-hooks (destructive ones need confirm)" = "اجرای یک کنش منوی نشست همان‌طور که منو اجرا می‌کند، همراه با قلاب‌های پیشینش (کنش‌های مخرب به confirm نیاز دارند)"
 "Run again" = "اجرای دوباره"
 "Run an event's hooks now with MANDARA_TEST=1 and report the results" = "اجرای هم‌اکنون قلاب‌های یک رویداد با MANDARA_TEST=1 و گزارش نتایج"
-"Run anything after some idle time, and something else when you're back. Commands run directly, without a shell — write sh -c '…' for pipes." = "پس از مدتی بیکاری هر چیزی را اجرا کنید، و هنگام بازگشتتان چیز دیگری را. فرمان‌ها مستقیماً و بدون پوستهٔ خط فرمان اجرا می‌شوند — برای pipe‌ها بنویسید sh -c '…'."
+"Run anything after some idle time, and something else when you're back. Commands run directly, without a shell — write sh -c '…' for pipes." = "پس از مدتی بیکاری هر چیزی را اجرا کنید، و هنگام بازگشتتان چیز دیگری را. فرمان‌ها مستقیماً و بدون پوستهٔ خط فرمان اجرا می‌شوند — برای pipe‌ها بنویسید sh -c '…'‎."
 "Run checks" = "اجرای بررسی‌ها"
 "Run event hooks" = "اجرای قلاب‌های رویداد"
 "Run git fetch in one repository (by folder name or path) and return its new state" = "اجرای git fetch در یک مخزن (با نام پوشه یا مسیر) و برگرداندن وضعیت جدید آن"
