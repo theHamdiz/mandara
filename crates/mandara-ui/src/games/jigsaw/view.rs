@@ -800,11 +800,11 @@ impl Render for JigsawView {
         let cell = if m.game.is_some() { need as f32 / scale } else { f32::MAX };
         let body = match &m.game {
             None if !m.loaded() => look.message(t("Preparing…")),
-            None => div().relative().flex_1().child(look.cover(self.over(m, look, cx))).into_any_element(),
+            None => div().relative().flex_1().child(look.cover(self.over(m, look, cx), &self.frame.focus)).into_any_element(),
             // A card has little room: the choices take the tools' too.
             Some(g) if !self.frame.is_panel() && (self.choosing.is_some() || m.error.is_some() || m.missing) => {
                 let h = layout.stage_h() + look.s(GAP + TOOLS_H);
-                let over = div().relative().flex_none().w(px(layout.inner)).h(px(h)).child(look.cover(self.over(m, look, cx)));
+                let over = div().relative().flex_none().w(px(layout.inner)).h(px(h)).child(look.cover(self.over(m, look, cx), &self.frame.focus));
                 div().flex().flex_col().gap(look.px(GAP)).child(self.header(m, g, look, cx)).child(over).into_any_element()
             }
             Some(g) => div().flex().flex_col().gap(look.px(GAP)).child(self.header(m, g, look, cx)).child(self.table(m, g, layout, look, cx)).child(self.tools(m, g, look, cx)).into_any_element(),
@@ -848,7 +848,7 @@ impl JigsawView {
         let p = look.p;
         // Nothing shows through the card over the table.
         let covered = self.covered(m);
-        let over = covered.then(|| look.cover(self.over(m, look, cx)));
+        let over = covered.then(|| look.cover(self.over(m, look, cx), &self.frame.focus));
         let plate = |top: f32, h: f32| div().absolute().left_0().top(px(top)).w(px(layout.inner)).h(px(h)).rounded(look.px(BOARD_RADIUS)).bg(p.surface_container_high.hsla());
         let tray_top = layout.table_h + GAP * layout.u;
         let view = cx.entity();

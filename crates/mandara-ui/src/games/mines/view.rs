@@ -542,7 +542,7 @@ impl MinesView {
                 let word = div().px(look.px(PAD)).py(look.px(tokens::SM)).rounded_full().bg(p.surface_container.hsla()).child(look.line(t("Preparing…")));
                 el.child(div().absolute().inset_0().flex().items_center().justify_center().child(word))
             })
-            .children(over.map(|over| look.cover(over)))
+            .children(over.map(|over| look.cover(over, &self.frame.focus)))
             .into_any_element()
     }
 

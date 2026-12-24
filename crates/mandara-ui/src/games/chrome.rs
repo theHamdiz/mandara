@@ -194,13 +194,16 @@ impl Look<'_> {
 
     /// A card with `content` over the board. It is opaque, so a view leaves
     /// out the board it covers; what a small one has no room for scrolls.
-    pub fn cover(&self, content: Div) -> Stateful<Div> {
+    pub fn cover(&self, content: Div, focus: &FocusHandle) -> Stateful<Div> {
+        let focus = focus.clone();
         div()
             .id("game-cover")
             .absolute()
             .inset_0()
-            // Clicks here don't reach the board.
+            // Clicks here don't reach the board, nor the card that takes the
+            // keyboard on one.
             .block_mouse_except_scroll()
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| focus.focus(window, cx))
             .overflow_y_scroll()
             .rounded(self.px(BOARD_RADIUS))
             .bg(self.p.surface_container.hsla())
