@@ -23,6 +23,9 @@ About → What's new shows it too.
 
 - **Arabic punctuation.** An ellipsis, a quotation mark or the colon before
   a number now stays at the end of its Arabic word.
+- **Arabic words keep their space.** Words like «في» no longer run into the
+  word before them, and vowel marks sit on their letters. Hindi and Bengali
+  signs are placed properly too.
 - **Short Arabic lines stay whole.** A centred line that fits no longer
   breaks its last word onto a second row.
 

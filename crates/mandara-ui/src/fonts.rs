@@ -481,6 +481,21 @@ mod tests {
         assert!(advance >= SAMPLE_PX * MIN_ARABIC_SPACE_EM, "word space only {advance}px at {SAMPLE_PX}px");
     }
 
+    #[test]
+    fn a_kerned_letter_keeps_clear_of_the_word_before_it() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        // Cairo tucks ف under ي: a shorter advance and an offset that moves
+        // the letter with it. Without the offset ف ran into the space.
+        let text = "منها في";
+        let glyphs = positions(&system, text);
+        let glyph = |index: usize| *glyphs.iter().find(|g| g.0 == index).expect("glyph");
+        let (_, space, ..) = glyph(text.find(' ').expect("space"));
+        let (_, feh, font, id) = glyph(text.find('ف').expect("feh"));
+        let units = system.font_metrics(font).units_per_em as f32;
+        let advance = system.advance(font, gpui::GlyphId(id)).expect("advance").width * SAMPLE_PX / units;
+        assert!(feh + advance <= space + 0.5, "ف ends at {} past the space at {space}", feh + advance);
+    }
+
     /// Lays out `text` in Inter at `weight` under `lang`'s chain; returns
     /// each run's face (family, drawn weight) and whether a glyph is missing.
     fn script_runs(system: &CosmicTextSystem, text: &str, weight: FontWeight) -> Vec<(String, u16, bool)> {

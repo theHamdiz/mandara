@@ -130,6 +130,11 @@ Arabic. Which face that is depends on the machine.
   differs from the line's an empty range, so the "5" of Arabic "5 د" (and the
   digits of every "{n} min" chip) vanished. With no width the word-wrapping path
   never wraps, so the output is still a single line.
+* Glyphs are drawn at the font's own offsets (`x_offset`, `y_offset`, as
+  cosmic-text's `LayoutGlyph::physical` does). GPUI dropped them, so marks sat
+  at the pen instead of on their letters (Arabic vowel signs, Devanagari and
+  Bengali signs) and a kerned right-to-left letter ran into the space before
+  its word: Cairo shortens ف before ي by 0.2 em and moves it by as much.
 * Word spaces drawn by a fallback-chain face are at least
   `FALLBACK_MIN_WORD_SPACE_EM` (0.34 em) wide; glyphs visually after a
   widened space shift by the difference. Cairo's 0.22 em space and its kerning

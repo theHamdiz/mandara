@@ -798,7 +798,8 @@ mod tests {
         let text = "الأفضل: 0:06، 21 حركة";
         let mut measure = |r: Range<usize>| if r.is_empty() { 0.0 } else { text[r].chars().count() as f32 + 0.5 };
         let whole = measure(0..text.len());
-        assert_eq!(break_rows(text, Some(whole), &mut measure), [0..text.len()]);
+        let rows = break_rows(text, Some(whole), &mut measure);
+        assert_eq!((rows.len(), &rows[0]), (1, &(0..text.len())));
         assert_eq!(break_rows(text, Some(whole - 1.0), &mut measure).len(), 2, "a narrower row still wraps");
     }
 
