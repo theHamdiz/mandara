@@ -32,7 +32,7 @@ pub const CAPABILITIES: [&str; 12] = [
 
 /// Shown while Jay keeps its workspaces and windows from Mandara.
 pub const NO_ACCESS: &str = mandara_i18n::tk(
-    "Jay doesn't let Mandara see workspaces, windows, the clipboard, the lock screen or displays yet. Run `mandara setup --compositor jay` for the lines to add.",
+    "Jay doesn't let Mandara see workspaces, windows, the clipboard, the lock screen or displays yet. Run “mandara setup --compositor jay” for the lines to add.",
 );
 
 /// What a Jay config lets Mandara use.
@@ -64,6 +64,48 @@ pub fn start_entry(mandara: &str) -> String {
         "{{ type = \"exec\", exec = {} }}",
         crate::compositor::toml_str(mandara)
     )
+}
+
+/// The top-level line that hides Jay's own bar, shown unless told otherwise.
+pub const HIDE_BAR: &str = "show-bar = false";
+const START_LIST: &str = "on-graphics-initialized";
+
+/// Whether Jay shows its own bar next to Mandara's.
+pub fn shows_bar(text: &str) -> bool {
+    toml::from_str::<toml::Table>(text)
+        .is_ok_and(|config| config.get("show-bar").and_then(Value::as_bool) != Some(false))
+}
+
+/// The whole `on-graphics-initialized` setting with Mandara in it, for a
+/// config that has none, or one action there and no list. `None`: there is a
+/// list, and [`start_entry`] is all it needs.
+pub fn start_list(text: &str, mandara: &str) -> Option<String> {
+    let config = toml_edit::Document::parse(text).ok()?;
+    let entry = start_entry(mandara);
+    match config.get(START_LIST).and_then(toml_edit::Item::as_value) {
+        Some(value) if value.is_array() => None,
+        Some(value) => Some(format!("{START_LIST} = [ {}, {entry} ]", value.to_string().trim())),
+        None => Some(format!("{START_LIST} = [ {entry} ]")),
+    }
+}
+
+/// Programs Jay starts that do what Mandara does: Jay's default config
+/// starts a notification daemon and a tray of its own.
+pub fn started_twice(text: &str) -> Vec<String> {
+    let Ok(config) = toml::from_str::<toml::Table>(text) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for exec in [START_LIST, "on-startup"].iter().filter_map(|hook| config.get(*hook)).flat_map(execs) {
+        let Some(program) = program(exec) else { continue };
+        let name = program.rsplit('/').next().unwrap_or(program);
+        let known = name == "wl-tray-bridge"
+            || crate::conflicts::KNOWN.iter().any(|(known, role)| *known == name && role.is_conflict());
+        if known && !found.iter().any(|seen| seen == name) {
+            found.push(name.to_string());
+        }
+    }
+    found
 }
 
 /// Whether one of Jay's start-up actions runs Mandara.
@@ -142,17 +184,20 @@ fn execs(action: &Value) -> Box<dyn Iterator<Item = &Value> + '_> {
 /// Whether an `exec` (a program, an argument list, or a table with `prog`
 /// or `shell`) runs Mandara.
 fn names_mandara(exec: &Value) -> bool {
+    program(exec).is_some_and(is_mandara)
+        || exec.get("shell").and_then(Value::as_str).is_some_and(|line| line.split_whitespace().any(is_mandara))
+}
+
+/// The program an `exec` value runs; of a shell line, its first word.
+fn program(exec: &Value) -> Option<&str> {
     match exec {
-        Value::String(name) => is_mandara(name),
-        Value::Array(words) => words.first().and_then(Value::as_str).is_some_and(is_mandara),
-        Value::Table(exec) => {
-            exec.get("prog").and_then(Value::as_str).is_some_and(is_mandara)
-                || exec
-                    .get("shell")
-                    .and_then(Value::as_str)
-                    .is_some_and(|line| line.split_whitespace().any(is_mandara))
-        }
-        _ => false,
+        Value::String(name) => Some(name),
+        Value::Array(words) => words.first()?.as_str(),
+        Value::Table(exec) => exec
+            .get("prog")
+            .and_then(Value::as_str)
+            .or_else(|| exec.get("shell")?.as_str()?.split_whitespace().next()),
+        _ => None,
     }
 }
 
@@ -250,6 +295,30 @@ mod tests {
             "not toml [",
         ] {
             assert!(!starts_mandara(text), "{text}");
+        }
+    }
+
+    /// A newcomer's config, as `jay config init` writes it.
+    #[test]
+    fn what_jay_shows_and_starts_next_to_mandara_is_found() {
+        let stock = "on-graphics-initialized = [\n    { type = \"exec\", exec = \"mako\" },\n    { type = \"exec\", exec = \"wl-tray-bridge\" },\n]\n";
+        assert!(shows_bar(stock));
+        assert_eq!(started_twice(stock), ["mako", "wl-tray-bridge"]);
+        assert_eq!(start_list(stock, "mandara"), None, "it has a list");
+        let done = format!("{HIDE_BAR}\non-graphics-initialized = [{}]\n", start_entry("mandara"));
+        assert!(!shows_bar(&done));
+        assert!(started_twice(&done).is_empty());
+        let other = "on-startup = { type = \"exec\", exec = { shell = \"/usr/bin/dunst -v\" } }\n";
+        assert_eq!(started_twice(other), ["dunst"]);
+    }
+
+    #[test]
+    fn a_config_without_a_start_list_gets_the_whole_setting() {
+        for text in ["", "on-graphics-initialized = \"quit\"\n", "on-graphics-initialized = { type = \"exec\", exec = \"foot\" }\n"] {
+            let list = start_list(text, "/usr/bin/mandara").unwrap();
+            assert!(starts_mandara(&list), "{list}");
+            let actions = toml::from_str::<toml::Table>(&list).unwrap()["on-graphics-initialized"].as_array().unwrap().len();
+            assert_eq!(actions, if text.is_empty() { 1 } else { 2 }, "what was there stays: {list}");
         }
     }
 }

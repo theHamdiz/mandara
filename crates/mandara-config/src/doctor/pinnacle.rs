@@ -71,7 +71,7 @@ fn startup_problem(text: &str, root: &Path) -> Option<Diagnostic> {
             }
             Diagnostic::new(
                 Severity::Error,
-                mandara_i18n::t("`run` must list your config program and its arguments, like [\"cargo\", \"run\"]."),
+                mandara_i18n::t("“run” must list your config program and its arguments, like [\"cargo\", \"run\"]."),
             )
             .at(root, line_of(run.span().map_or(0, |span| span.start)), None)
             .kind(DiagKind::InvalidValue)

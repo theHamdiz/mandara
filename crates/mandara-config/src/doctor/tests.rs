@@ -1267,3 +1267,44 @@ fn no_fix_touches_a_compositor_that_keeps_its_own_settings() {
         }
     }
 }
+
+fn shell(script: &str) -> CheckEnv {
+    CheckEnv { argv: Some(["sh", "-c", script].map(OsString::from).to_vec()), version: Some("1.0".into()), timeout: std::time::Duration::from_secs(3), ..CheckEnv::default() }
+}
+
+/// A program the checker left behind keeps its output open: the check still
+/// ends with the checker, with everything it printed.
+#[test]
+fn a_check_ends_with_the_checker_not_with_what_it_left_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("config");
+    let pid = dir.path().join("pid");
+    std::fs::write(&root, "blur=1\n").unwrap();
+    let start = std::time::Instant::now();
+    let script = format!("sleep 30 & echo $! > {}; echo first; head -c 200000 /dev/zero | tr '\\0' x; echo; echo last; exit 1", pid.display());
+    let report = check_with(Target::Mango, &root, &shell(&script));
+    assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+    assert_eq!(report.status, CheckerStatus::Ran);
+    assert!(report.raw.starts_with("first"), "{}", &report.raw[..20.min(report.raw.len())]);
+    let left = std::fs::read_to_string(&pid).unwrap();
+    let gone = || !std::fs::read_to_string(format!("/proc/{}/stat", left.trim())).is_ok_and(|stat| !stat.contains(") Z "));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !gone() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(gone(), "what the checker started ends with it");
+}
+
+#[test]
+fn a_checker_that_never_ends_is_stopped_with_everything_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("config");
+    let pid = dir.path().join("pid");
+    std::fs::write(&root, "blur=1\n").unwrap();
+    let env = CheckEnv { timeout: std::time::Duration::from_millis(300), ..shell(&format!("sleep 30 & echo $! > {}; wait", pid.display())) };
+    let report = check_with(Target::Mango, &root, &env);
+    assert_eq!(report.status, CheckerStatus::TimedOut);
+    let left = std::fs::read_to_string(&pid).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!std::fs::read_to_string(format!("/proc/{}/stat", left.trim())).is_ok_and(|stat| !stat.contains(") Z ")), "still running");
+}

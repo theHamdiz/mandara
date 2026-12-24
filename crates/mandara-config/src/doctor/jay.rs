@@ -46,6 +46,15 @@ const MAX_SIBLINGS: usize = 64;
 const MAX_LOG_BYTES: u64 = 256 * 1024;
 /// The log line that proves the copy was loaded, not Jay's own defaults.
 const LOADED: &str = "jay::config::handler] Quitting";
+/// The one after Jay turned the whole file down, and before it goes on with
+/// its own defaults (which don't quit).
+const FELL_BACK: &str = "Using default config instead";
+/// What comes before the reason, after the file's name.
+const REJECTED: &str = "Error while parsing ";
+
+/// Some editors put this in front of a file. Jay takes it for a part of the
+/// first word and drops that setting.
+const BYTE_ORDER_MARK: char = '\u{feff}';
 
 impl CompositorCheck for Jay {
     fn target(&self) -> Target {
@@ -70,11 +79,10 @@ impl CompositorCheck for Jay {
         Some(stage(root))
     }
     fn collect(&self, stage: &Stage, out: Output) -> Output {
-        Output {
-            stdout: String::new(),
-            stderr: log(&stage.dir.path().join("data/jay/logs/jay")),
-            success: out.success,
-        }
+        Output { stdout: String::new(), stderr: stage_log(stage), success: out.success }
+    }
+    fn given_up(&self, stage: &Stage) -> bool {
+        stage_log(stage).contains(FELL_BACK)
     }
     fn clean_raw(&self, text: &str) -> String {
         entries(text).filter(|entry| entry.concerns_config()).map(|entry| entry.text).collect::<Vec<_>>().join("\n")
@@ -83,14 +91,24 @@ impl CompositorCheck for Jay {
         !out.stderr.contains(LOADED)
     }
     fn parse(&self, out: &Output, ctx: &ParseContext) -> Vec<Diagnostic> {
-        if self.rejected(out) {
+        // What follows that line is about Jay's own defaults.
+        let (log, fell_back) = match out.stderr.find(FELL_BACK) {
+            Some(at) => (&out.stderr[..at], true),
+            None => (out.stderr.as_str(), false),
+        };
+        if self.rejected(out) && !fell_back {
             return Vec::new();
         }
-        let mut found: Vec<Diagnostic> = entries(&out.stderr)
-            .filter(Entry::concerns_config)
+        let mut found: Vec<Diagnostic> = entries(log)
+            .filter(|entry| entry.concerns_config() && !entry.message.is_empty())
             .filter_map(|entry| diagnostic(&entry, &ctx.root))
             .collect();
         let text = super::read_small(&ctx.root).unwrap_or_default();
+        if text.starts_with(BYTE_ORDER_MARK) {
+            found.insert(0, finding(Severity::Warning, mandara_i18n::t(
+                "The file begins with an invisible byte-order mark, so Jay misreads its first line. Save the file as UTF-8 without a byte-order mark.",
+            )).at(&ctx.root, 1, Some(1)));
+        }
         found.extend(access_note(&crate::jay::access(&text)));
         found.push(note(mandara_i18n::t(NOTE)));
         found
@@ -132,8 +150,12 @@ fn stage(root: &Path) -> Result<Stage, Vec<Diagnostic>> {
             "Jay runs your compiled config.so instead of config.toml, and Mandara doesn't run it to check it.",
         ))]);
     }
-    let text = super::read_small(root).unwrap_or_default();
-    let quiet = quiet(&text, root)?;
+    // A file that can't be read is not an empty one.
+    let text = match std::fs::read_to_string(root) {
+        Ok(text) => text,
+        Err(err) => return Err(vec![finding(Severity::Error, format!("{}: {err}", root.display()))]),
+    };
+    let quiet = quiet(text.strip_prefix(BYTE_ORDER_MARK).unwrap_or(&text), root)?;
     let program = crate::apps::find_program("jay").ok_or_else(Vec::new)?;
     prepare(folder, &quiet, program)
         .map_err(|err| vec![finding(Severity::Error, err.to_string())])
@@ -225,6 +247,10 @@ fn place(text: &str, at: usize) -> (usize, usize) {
     (line, column)
 }
 
+fn stage_log(stage: &Stage) -> String {
+    log(&stage.dir.path().join("data/jay/logs/jay"))
+}
+
 fn log(folder: &Path) -> String {
     let mut text = String::new();
     if let Ok(mut files) = std::fs::read_dir(folder)
@@ -284,8 +310,11 @@ fn diagnostic(entry: &Entry, root: &Path) -> Option<Diagnostic> {
     if entry.message == "Config defines no shortcuts" {
         return None;
     }
-    let severity = if entry.level == "ERROR" { Severity::Error } else { Severity::Warning };
     let first = entry.message.lines().next().unwrap_or_default();
+    // Named after the private copy: `Error while parsing …/config.toml: …`.
+    let whole = first.strip_prefix(REJECTED).and_then(|rest| rest.split_once("/config.toml: "));
+    let severity = if entry.level == "ERROR" || whole.is_some() { Severity::Error } else { Severity::Warning };
+    let first = whole.map_or(first, |(_, reason)| reason);
     let Some((message, at)) = first.rsplit_once(": At line ") else {
         return Some(finding(severity, first));
     };
@@ -297,6 +326,8 @@ fn diagnostic(entry: &Entry, root: &Path) -> Option<Diagnostic> {
         .at(root, line.saturating_sub(QUIT.matches('\n').count()).max(1), column);
     if let Some(key) = message.strip_prefix("Ignoring unknown key ") {
         found = found.kind(DiagKind::UnknownOption).key(key);
+    } else if whole.is_some() {
+        found = found.kind(DiagKind::SyntaxError);
     } else {
         found = found.kind(DiagKind::InvalidValue);
     }
@@ -375,6 +406,38 @@ mod tests {
         assert!(Jay.parse(&output(&log), &ctx).is_empty());
     }
 
+    /// Jay turned the whole file down: its reason is the finding, and what it
+    /// then says about its own defaults isn't.
+    #[test]
+    fn a_config_jay_turns_down_is_an_error_at_its_line() {
+        let (_dir, ctx) = context("a = 1\na = 2\n");
+        let log = "[2026-12-24T10:10:56.799Z WARN  jay_toml_config] Error while parsing /tmp/x/config/config.toml: Duplicate key: At line 3, column 1:\n a = 2\n[2026-12-24T10:10:56.800Z WARN  jay_toml_config] Using default config instead\n[2026-12-24T10:10:56.801Z WARN  jay_toml_config] Something about the defaults\n";
+        let found = Jay.parse(&output(log), &ctx);
+        assert_eq!(found[0].message, "Duplicate key");
+        assert_eq!((found[0].severity, found[0].line, found[0].kind), (Severity::Error, Some(2), DiagKind::SyntaxError));
+        assert!(found[1..].iter().all(|d| d.severity == Severity::Info), "{found:#?}");
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_named_and_kept_out_of_the_copy() {
+        let marked = "\u{feff}show-bar = false\non-startup = 'quit'\n";
+        let (_dir, ctx) = context(marked);
+        let found = Jay.parse(&output("[2026-12-24T10:10:56.799Z INFO  jay::config::handler] Quitting\n"), &ctx);
+        assert_eq!((found[0].severity, found[0].line), (Severity::Warning, Some(1)));
+        let copy = quiet(marked.strip_prefix(BYTE_ORDER_MARK).unwrap(), &ctx.root).unwrap();
+        assert!(copy.starts_with(&format!("{QUIT}show-bar = false\n")) && !copy.contains(BYTE_ORDER_MARK));
+        assert!(!copy[QUIT.len()..].contains("on-startup"));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_an_empty_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.toml");
+        std::fs::write(&root, b"a = '\xff'\n").unwrap();
+        let Err(found) = stage(&root) else { panic!("not staged") };
+        assert_eq!((found.len(), found[0].severity), (1, Severity::Error));
+    }
+
     #[test]
     fn the_missing_grant_is_a_note_not_a_problem() {
         let log = "[2026-12-24T10:10:56.799Z INFO  jay::config::handler] Quitting\n";
@@ -426,7 +489,8 @@ mod tests {
         let root = dir.path().join("config.toml");
         let marker = dir.path().join("ran");
         let good = format!(
-            "on-graphics-initialized = [\n    {},\n    {{ type = \"exec\", exec = [\"touch\", \"{}\"] }},\n]\n\n[shortcuts]\nalt-q = \"quit\"\n\n{}",
+            "{}\non-graphics-initialized = [\n    {},\n    {{ type = \"exec\", exec = [\"touch\", \"{}\"] }},\n]\n\n[shortcuts]\nalt-q = \"quit\"\n\n{}",
+            crate::jay::HIDE_BAR,
             crate::jay::start_entry("/usr/bin/mandara"),
             marker.display(),
             crate::jay::client_rule()
@@ -441,5 +505,27 @@ mod tests {
         assert_eq!(report.problems(), 1, "{report:#?}");
         assert_eq!(report.diagnostics[0].text.as_deref(), Some("border-color = \"nope\""));
         assert!(!marker.exists(), "nothing of the person's was started");
+    }
+
+    /// A file Jay turns down whole ends the check at once, with its reason.
+    #[test]
+    #[ignore = "requires Jay"]
+    fn the_real_jay_says_at_once_why_it_turns_a_config_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.toml");
+        for (text, line) in [
+            ("show-bar = false\nshortcuts = 3\n", 2),
+            ("show-bar = false\nshow-bar = true\n", 2),
+            ("show-bar = false\n\n[shortcuts\nalt-q = \"quit\"\n", 3),
+        ] {
+            std::fs::write(&root, text).unwrap();
+            let started = std::time::Instant::now();
+            let report = super::super::check_with(Target::Jay, &root, &Default::default());
+            eprintln!("{text:?}: {:?} {report:#?}", started.elapsed());
+            assert!(started.elapsed() < std::time::Duration::from_secs(5), "it ran into the timeout");
+            assert_eq!(report.status, super::super::CheckerStatus::Ran);
+            assert_eq!(report.problems(), 1);
+            assert_eq!((report.diagnostics[0].severity, report.diagnostics[0].line), (Severity::Error, Some(line)));
+        }
     }
 }
