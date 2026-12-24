@@ -425,7 +425,11 @@ mod tests {
     #[test]
     fn measures_disk_usage_without_following_symlinks() {
         let t = scratch("du");
-        std::fs::write(t.join("a"), vec![0u8; 100_000]).unwrap();
+        // Btrfs reports blocks only once they are written, and stores zeros
+        // and repeats compressed.
+        let noise: Vec<u8> = std::iter::successors(Some(1u64), |n| Some(n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1))).map(|n| (n >> 56) as u8).take(100_000).collect();
+        std::fs::write(t.join("a"), noise).unwrap();
+        std::fs::File::open(t.join("a")).unwrap().sync_all().unwrap();
         let before = disk_usage(&t);
         std::os::unix::fs::symlink("/usr", t.join("link")).unwrap();
         assert!(disk_usage(&t) < before + BLOCK_BYTES * 8, "symlink target not counted");
