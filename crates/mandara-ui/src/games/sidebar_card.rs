@@ -6,9 +6,10 @@ use mandara_config::ShellConfig;
 use mandara_config::desktop_cards::GameStyle;
 use mandara_core::ToGpui as _;
 use mandara_i18n::t;
+use mandara_theme::catalog::ensure_contrast;
 use mandara_theme::{Color, MandaraPalette};
 
-use super::chrome::{Look, is_press};
+use super::chrome::{Look, READABLE, is_press};
 use super::sudoku::view::Surface;
 use crate::bidi::Bidi as _;
 use crate::icons::icon;
@@ -86,7 +87,8 @@ pub fn foot(id: &'static str, cell: f32, look: Look) -> Div {
             .child(icon(glyph, FOOT_ICON_PX, color))
             .child(div().min_w(px(0.0)).truncate().child(label))
     };
-    let (color, tint) = if small(cell) { (look.accent, Some(look.accent.with_alpha(FOOT_TINT_ALPHA))) } else { (p.on_surface_variant, None) };
+    let quiet = look.quiet_on(p.surface_container);
+    let (color, tint) = if small(cell) { (ensure_contrast(look.accent, p.surface_container.mix(look.accent, FOOT_TINT_ALPHA), READABLE), Some(look.accent.with_alpha(FOOT_TINT_ALPHA))) } else { (quiet, None) };
     div()
         .h(px(FOOT_H))
         .flex_none()
@@ -100,8 +102,8 @@ pub fn foot(id: &'static str, cell: f32, look: Look) -> Div {
                 cx.stop_propagation();
             }
         })
-        .child(button("game-enlarge", "maximize", t("Enlarge"), color, tint).on_click(move |_, _, cx| crate::state::shell(cx).update(cx, |s, cx| s.set_panel(Some(id.into()), cx))))
-        .child(button("game-settings", "sliders", t("Settings"), p.on_surface_variant, None).on_click(move |_, _, cx| crate::state::open_studio_at(Some(format!("plugins/{id}/settings")), cx)))
+        .child(button("game-enlarge", "expand", t("Enlarge"), color, tint).on_click(move |_, _, cx| crate::state::shell(cx).update(cx, |s, cx| s.set_panel(Some(id.into()), cx))))
+        .child(button("game-settings", "sliders", t("Settings"), quiet, None).on_click(move |_, _, cx| crate::state::open_studio_at(Some(format!("plugins/{id}/settings")), cx)))
 }
 
 #[cfg(test)]

@@ -84,6 +84,8 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "arrow" => r#"<path d="M5 19L19 5M10 5h9v9"/>"#.into(),
         "undo" => r#"<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>"#.into(),
         "pointer" => r#"<path d="M5 3.5l13 7.2-5.8 1.6-2.5 5.6z"/>"#.into(),
+        // Two arrows away from each other: a larger view of the same thing.
+        "expand" => r#"<path d="M14 5h5v5"/><path d="M19 5l-6 6"/><path d="M10 19H5v-5"/><path d="M5 19l6-6"/>"#.into(),
         "maximize" => r#"<rect x="5" y="5" width="14" height="14" rx="3"/>"#.into(),
         // A master–stack tiling layout (Studio → Compositor).
         "tiles" => r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M11 4.5v15M11 12h9.5"/>"#.into(),
@@ -263,7 +265,7 @@ pub const ICON_NAMES: &[&str] = &[
     "calendar", "grid", "search", "bell", "coffee", "window", "sidebar", "headphones", "check", "chevron-right", "chevron-left",
     "chevron-down", "chevron-up", "refresh", "translate", "camera", "clipboard", "crop", "monitor", "trash", "timer", "pin", "pin-off", "close", "plus", "note", "quote",
     "list-check", "circle", "skip", "cloud", "cloud-sun", "cloud-moon", "rain", "snow", "fog", "bolt", "droplet", "wind",
-    "sunset", "thermometer", "image", "minus", "maximize", "arrow", "undo", "pointer", "keyboard", "text-scan", "crosshair", "sliders", "equalizer", "globe",
+    "sunset", "thermometer", "image", "minus", "maximize", "expand", "arrow", "undo", "pointer", "keyboard", "text-scan", "crosshair", "sliders", "equalizer", "globe",
     "eject", "usb", "box", "package", "gauge", "leaf", "download", "server", "terminal", "battery", "plug", "external", "github", "discord", "rss", "folder",
     "stop", "heart", "alert", "zap",
     "eyedropper", "waves", "arrow-down", "arrow-up", "shield", "copy", "clock", "flame",

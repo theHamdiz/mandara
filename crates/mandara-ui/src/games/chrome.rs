@@ -8,10 +8,11 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled, Subscription, Task, Window, canvas, div, point, prelude::FluentBuilder as _, px, size,
+    Styled, Subscription, Task, Window, canvas, div, point, prelude::FluentBuilder as _, px, relative, size,
 };
 use mandara_config::desktop_cards as dc;
 use mandara_core::ToGpui;
+use mandara_theme::catalog::ensure_contrast;
 use mandara_theme::{Color, MandaraPalette};
 
 use super::attention::{self, Opening, Played};
@@ -20,7 +21,7 @@ use super::{Game, SIDEBAR_WIDTH_PX, measure_width, sidebar_card};
 use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
-use crate::kit::tokens;
+use crate::kit::{text, tokens};
 
 /// Reference sizes (logical px at scale 1).
 pub const PAD: f32 = tokens::LG;
@@ -29,13 +30,16 @@ pub const HEADER_H: f32 = 48.0;
 pub const BOARD_RADIUS: f32 = 16.0;
 pub const TOOLS_H: f32 = 44.0;
 const TOOL_ICON: f32 = 17.0;
-const TOOL_LABEL: f32 = 10.5;
+const TOOL_LABEL: f32 = text::CAPTION;
 const TOOL_RADIUS: f32 = 10.0;
 const BOX_RADIUS: f32 = 10.0;
 const BOX_PAD_X: f32 = 10.0;
 const BOX_LABEL: f32 = 9.5;
+/// Words never get smaller than this, however narrow the card.
+const MIN_TEXT_PX: f32 = 10.0;
 const BOX_VALUE: f32 = 16.0;
-const TITLE: f32 = 22.0;
+const TITLE: f32 = 18.0;
+const DETAIL: f32 = 12.0;
 const BUTTON: f32 = 34.0;
 const OVERLAY_TITLE: f32 = 20.0;
 /// A quiet button stands this far off the plates it lies on.
@@ -43,9 +47,14 @@ const CHIP_LIFT: f32 = 0.10;
 pub const TEXT: f32 = 12.5;
 const CHIP_H: f32 = 32.0;
 const CHIP_PAD_X: f32 = 14.0;
+const TITLE_LINE: f32 = 1.3;
 const LEAD_LINE_PX: f32 = 1.5;
 const HOVER_OPACITY: f32 = 0.86;
-const OFF_OPACITY: f32 = 0.4;
+/// Switched off: quieter than the rest, and still plain to see on light
+/// surfaces.
+pub const OFF_OPACITY: f32 = 0.55;
+/// What small words need to stand out from what they lie on.
+pub const READABLE: f32 = 4.5;
 const TOOL_ON_ALPHA: f32 = 0.2;
 /// The play clock is redrawn as its seconds change.
 const TICK: Duration = Duration::from_secs(1);
@@ -71,9 +80,26 @@ impl Look<'_> {
         self.accent.best_on(self.p.on_primary, self.p.on_surface)
     }
 
-    /// The game's name or size at the head of the card.
-    pub fn title(&self, text: impl Into<SharedString>) -> Div {
-        div().flex_1().min_w(px(0.0)).truncate().text_start().text_size(self.px(TITLE)).font_weight(FontWeight::BOLD).text_color(self.accent.hsla()).font_features(tabular_nums()).child(words(text))
+    /// The size of small words, `v` at the reference width.
+    pub fn small(&self, v: f32) -> Pixels {
+        px((v * self.u).max(MIN_TEXT_PX))
+    }
+
+    /// The colour of small words that lie on `plate`.
+    pub fn quiet_on(&self, plate: Color) -> Color {
+        ensure_contrast(self.p.on_surface_variant, plate, READABLE)
+    }
+
+    /// The head of the card: the game's name, and its level or size under it.
+    pub fn title(&self, name: impl Into<SharedString>, detail: impl IntoElement) -> Div {
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .text_start()
+            .child(div().truncate().text_size(self.px(TITLE)).line_height(relative(TITLE_LINE)).font_weight(FontWeight::BOLD).text_color(self.accent.hsla()).child(words(name)))
+            .child(div().truncate().text_size(self.small(DETAIL)).text_color(self.quiet_on(self.p.surface_container).hsla()).font_features(tabular_nums()).child(detail))
     }
 
     /// A small labelled number.
@@ -88,7 +114,7 @@ impl Look<'_> {
             .flex_col()
             .items_center()
             .justify_center()
-            .child(div().text_size(self.px(BOX_LABEL)).text_color(self.p.on_surface_variant.hsla()).child(label.into()))
+            .child(div().text_size(self.small(BOX_LABEL)).text_color(self.quiet_on(self.p.surface_container_high).hsla()).child(label.into()))
             .child(div().text_size(self.px(BOX_VALUE)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(if lit { self.accent.hsla() } else { self.p.on_surface.hsla() }).child(value.into()))
     }
 
@@ -117,13 +143,16 @@ impl Look<'_> {
         div().h(self.px(TOOLS_H)).flex_none().row().gap(self.px(tokens::XS))
     }
 
+    /// A tool's share of its row: equal parts where there is room, by the
+    /// length of the names on a small card, so that none is cut short.
+    pub fn share(&self, tool: Stateful<Div>) -> Stateful<Div> {
+        if self.u < 1.0 { tool.flex_auto().min_w(px(0.0)) } else { tool.flex_1().min_w(px(0.0)) }
+    }
+
     /// An icon with its name under it; `on`: a mode that is switched on.
     pub fn tool(&self, id: impl Into<ElementId>, glyph: &'static str, label: impl Into<SharedString>, enabled: bool, on: bool) -> Stateful<Div> {
         let hover = self.p.on_surface.with_alpha(crate::kit::alpha::HOVER);
-        div()
-            .id(id)
-            .flex_1()
-            .min_w(px(0.0))
+        self.share(div().id(id))
             .h_full()
             .rounded(self.px(TOOL_RADIUS))
             .flex()
@@ -134,7 +163,7 @@ impl Look<'_> {
             .when(enabled, |el| el.cursor_pointer().hover(move |st| st.bg(hover.hsla())))
             .when(!enabled, |el| el.opacity(OFF_OPACITY))
             .child(icon(glyph, self.s(TOOL_ICON), if on { self.accent } else { self.p.on_surface_variant }))
-            .child(div().max_w_full().truncate().text_size(self.px(TOOL_LABEL)).text_color(self.p.on_surface_variant.hsla()).child(label.into()))
+            .child(div().max_w_full().truncate().text_size(self.small(TOOL_LABEL)).text_color(self.quiet_on(self.p.surface_container).hsla()).child(label.into()))
     }
 
     /// A round-ended button; `main`: the one the eye should land on.
@@ -148,7 +177,7 @@ impl Look<'_> {
             .flex()
             .items_center()
             .cursor_pointer()
-            .text_size(self.px(TEXT))
+            .text_size(self.small(TEXT))
             .font_features(tabular_nums())
             .bg(if main { self.accent.hsla() } else { self.p.surface_container_high.mix(self.p.on_surface, CHIP_LIFT).hsla() })
             .text_color(if main { self.on_accent().hsla() } else { self.p.on_surface.hsla() })
@@ -170,12 +199,12 @@ impl Look<'_> {
 
     /// A quiet text button (closing a chooser).
     pub fn quiet(&self, id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-        div().id(id).text_size(self.px(TEXT)).text_color(self.p.on_surface_variant.hsla()).cursor_pointer().hover(|st| st.opacity(HOVER_OPACITY)).child(words(text))
+        div().id(id).text_size(self.small(TEXT)).text_color(self.p.on_surface_variant.hsla()).cursor_pointer().hover(|st| st.opacity(HOVER_OPACITY)).child(words(text))
     }
 
     /// A line of secondary text.
     pub fn line(&self, text: impl Into<String>) -> Div {
-        div().text_size(self.px(TEXT)).text_center().text_color(self.p.on_surface_variant.hsla()).font_features(tabular_nums()).child(crate::bidi::paragraph(text.into()))
+        div().text_size(self.small(TEXT)).text_center().text_color(self.p.on_surface_variant.hsla()).font_features(tabular_nums()).child(crate::bidi::paragraph(text.into()))
     }
 
     /// What a [`Self::cover`] says under `title`: a message or the choices

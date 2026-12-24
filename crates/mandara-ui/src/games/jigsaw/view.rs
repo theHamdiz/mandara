@@ -816,27 +816,18 @@ impl Render for JigsawView {
 impl JigsawView {
     fn header(&self, m: &Jigsaw, g: &Game, look: Look, cx: &Context<Self>) -> AnyElement {
         let placed = crate::bidi::ltr_isolate(&format!("{} / {}", g.placed(), g.len()));
-        let title = |other| look.title(if g.won() { t("Solved!") } else { other });
+        let name = if g.won() { t("Solved!") } else { t("Picture puzzle") };
+        // Under the name, what leads to whose photo it is.
+        let photo = div().row().items_center().gap(look.px(tokens::XS)).child(crate::icons::icon("info", look.s(ABOUT_ICON), look.quiet_on(look.p.surface_container))).child(t("Photo"));
         look.header()
             .map(|el| match m.credit {
-                None => el.child(title(t("Picture puzzle"))),
-                // The name leads to whose photo it is.
+                None => el.child(look.title(name, match m.copy { Some(_) if m.wallpaper => t("My wallpaper"), Some(_) => t("Your picture"), None => t("Built-in picture") })),
                 Some(_) => el.child(
-                    div()
-                        .id(("jigsaw", ID_ABOUT))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .row()
-                        .items_center()
-                        .gap(look.px(tokens::XS))
-                        .cursor_pointer()
-                        .child(crate::icons::icon("info", look.s(ABOUT_ICON), look.p.on_surface_variant))
-                        .child(title(t("Photo")))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let next = (this.aside != Some(Aside::About)).then_some(Aside::About);
-                            this.choosing = None;
-                            this.set_aside(next, cx);
-                        })),
+                    look.title(name, photo).id(("jigsaw", ID_ABOUT)).cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                        let next = (this.aside != Some(Aside::About)).then_some(Aside::About);
+                        this.choosing = None;
+                        this.set_aside(next, cx);
+                    })),
                 ),
             })
             .child(look.value(t("Pieces"), placed, false))

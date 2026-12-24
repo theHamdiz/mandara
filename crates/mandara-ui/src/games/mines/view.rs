@@ -401,12 +401,12 @@ impl Render for MinesView {
 impl MinesView {
     fn header(&self, m: &Mines, g: &Game, look: Look) -> AnyElement {
         let title = match g.state {
-            State::Won => t("Cleared!").into(),
-            State::Lost(_) => t("A mine went off").into(),
-            _ => level_name(g.level),
+            State::Won => t("Cleared!"),
+            State::Lost(_) => t("A mine went off"),
+            _ => t("Minesweeper"),
         };
         look.header()
-            .child(look.title(title))
+            .child(look.title(title, level_name(g.level)))
             .child(look.value(t("Mines"), crate::bidi::ltr_isolate(&g.left().to_string()), false))
             .when(m.settings.timer, |el| el.child(look.value(t("Time"), format_ms(m.clock.elapsed_ms(Instant::now())), g.state == State::Won && m.new_best)))
             .into_any_element()

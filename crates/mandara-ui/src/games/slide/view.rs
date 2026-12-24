@@ -278,7 +278,7 @@ fn size_label(side: u8) -> SharedString {
 impl SlideView {
     fn header(&self, m: &Slide, g: &Game, look: Look, cx: &Context<Self>) -> AnyElement {
         look.header()
-            .child(look.title(if g.won { t("Solved!").into() } else { size_label(g.side) }))
+            .child(look.title(if g.won { t("Solved!") } else { t("Number slide") }, size_label(g.side)))
             .child(look.value(t("Moves"), g.moves.to_string(), false))
             .when(m.settings.timer, |el| el.child(look.value(t("Time"), format_ms(m.clock.elapsed_ms(Instant::now())), g.won && m.new_best)))
             .when(m.settings.undo, |el| {

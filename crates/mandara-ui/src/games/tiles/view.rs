@@ -350,6 +350,7 @@ impl Render for TilesView {
 impl TilesView {
     fn header(&self, m: &Tiles, g: &Game, accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
+        let look = Look { p, accent, u };
         let score_box = |label: SharedString, v: u64, lit: bool| {
             div()
                 .h_full()
@@ -360,7 +361,7 @@ impl TilesView {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .child(div().text_size(px(s(BOX_LABEL))).text_color(p.on_surface_variant.hsla()).child(label))
+                .child(div().text_size(look.small(BOX_LABEL)).text_color(look.quiet_on(p.surface_container_high).hsla()).child(label))
                 .child(div().text_size(px(s(BOX_VALUE))).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(if lit { accent.hsla() } else { p.on_surface.hsla() }).child(SharedString::from(v.to_string())))
         };
         let button = |id: usize, glyph: &'static str, enabled: bool| {
@@ -374,7 +375,7 @@ impl TilesView {
                 .cursor_pointer()
                 .bg(p.surface_container_high.hsla())
                 .hover(|st| st.opacity(HOVER_OPACITY))
-                .when(!enabled, |el| el.opacity(HOVER_OPACITY / 2.0))
+                .when(!enabled, |el| el.opacity(super::super::chrome::OFF_OPACITY))
                 .child(icon(glyph, s(BUTTON) * crate::kit::metrics::ICON_BUTTON_GLYPH, p.on_surface_variant))
         };
         let can_undo = m.settings.undo && g.undo.is_some();
@@ -510,6 +511,7 @@ impl TilesView {
 
     fn overlay(&self, title: SharedString, line: String, buttons: [(usize, SharedString, bool); 2], accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
+        let look = Look { p, accent, u };
         let chips = buttons.into_iter().filter(|(id, _, _)| *id != usize::MAX).map(|(id, text, main)| {
             div()
                 .id(("tiles-choice", id))
@@ -519,7 +521,7 @@ impl TilesView {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(s(OVERLAY_TEXT)))
+                .text_size(look.small(OVERLAY_TEXT))
                 .bg(if main { accent.hsla() } else { p.surface_container_high.hsla() })
                 .text_color(if main { accent.best_on(p.on_primary, p.on_surface).hsla() } else { p.on_surface.hsla() })
                 .hover(|st| st.opacity(HOVER_OPACITY))
@@ -546,7 +548,7 @@ impl TilesView {
             .justify_center()
             .gap(px(s(GAP)))
             .child(div().text_size(px(s(OVERLAY_TITLE))).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(title))
-            .child(div().text_size(px(s(OVERLAY_TEXT))).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(line))
+            .child(div().text_size(look.small(OVERLAY_TEXT)).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(line))
             .child(div().row().gap(px(s(TILE_GAP))).children(chips))
             .into_any_element()
     }

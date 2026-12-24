@@ -57,6 +57,8 @@ const HEAD_TEXT: f32 = 13.0;
 const HEAD_ICON: f32 = 15.0;
 const PAD_DIGIT: f32 = 19.0;
 const PAD_COUNT: f32 = 9.5;
+/// The digit and its count share a low key.
+const PAD_LINE: f32 = 1.15;
 const OVERLAY_TITLE: f32 = 22.0;
 const OVERLAY_TEXT: f32 = 12.5;
 const CHIP_H: f32 = 30.0;
@@ -364,6 +366,7 @@ impl Render for SudokuView {
         if celebrating.is_some() {
             window.request_animation_frame();
         }
+        let scale = window.scale_factor();
         let cx = &*cx;
         let model = self.model.read(cx);
         let accent = model.settings.accent.color(&palette);
@@ -371,7 +374,7 @@ impl Render for SudokuView {
         let content: AnyElement = match (&model.game, model.generating) {
             (_, Some(d)) => centered(tf("Dealing a {level} puzzle…", &[("level", &difficulty_name(d))]), s(OVERLAY_TEXT), &palette),
             (None, None) => centered(t("Loading…").to_string(), s(OVERLAY_TEXT), &palette),
-            (Some(g), None) => self.game_body(model, g, accent, &palette, u, celebrating, cx),
+            (Some(g), None) => self.game_body(model, g, accent, &palette, (u, scale), celebrating, cx),
         };
         let look = Look { p: &palette, accent, u };
         let plate = sidebar_card::plate(&self.surface, style, &palette, u);
@@ -403,13 +406,24 @@ fn centered(text: String, size: f32, p: &MandaraPalette) -> AnyElement {
 }
 
 impl SudokuView {
-    fn game_body(&self, model: &Sudoku, g: &Game, accent: Color, p: &MandaraPalette, u: f32, celebrating: Option<Duration>, cx: &Context<Self>) -> AnyElement {
+    fn game_body(&self, model: &Sudoku, g: &Game, accent: Color, p: &MandaraPalette, (u, scale): (f32, f32), celebrating: Option<Duration>, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
         let now = Instant::now();
         let set = model.settings;
-        // Header: level, mistakes, clock, new game.
-        let mut head = div().h(px(s(HEADER_H))).row().items_center().gap(px(s(GAP))).text_size(px(s(HEAD_TEXT)));
-        head = head.child(div().flex_1().font_weight(FontWeight::SEMIBOLD).child(difficulty_name(g.difficulty)));
+        let look = Look { p, accent, u };
+        // Header: the game and its level, mistakes, clock, new game.
+        let mut head = div().h(px(s(HEADER_H))).row().items_center().gap(px(s(GAP))).text_size(look.small(HEAD_TEXT));
+        // The level is what a narrow card has no room for.
+        head = head.child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .row()
+                .items_center()
+                .gap(px(s(NEW_PAD_X)))
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child(t("Sudoku")))
+                .child(div().min_w(px(0.0)).truncate().text_color(look.quiet_on(p.surface_container).hsla()).child(difficulty_name(g.difficulty))),
+        );
         if set.mistakes {
             head = head.child(
                 div()
@@ -472,7 +486,7 @@ impl SudokuView {
             .flex_col()
             .gap(px(s(GAP)))
             .child(head)
-            .child(div().flex().justify_center().child(board))
+            .child(div().h(px(board_h)).flex().items_center().justify_center().child(board))
             .child(self.pad(g, accent, p, u, cx))
             .child(self.tools(model, g, accent, p, u, cx))
             .into_any_element()
@@ -562,6 +576,7 @@ impl SudokuView {
 
     fn pad(&self, g: &Game, accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
+        let look = Look { p, accent, u };
         let notes_mode = self.model.read(cx).notes_mode;
         div()
             .h(px(s(PAD_ROW_H)))
@@ -583,8 +598,8 @@ impl SudokuView {
                     .cursor_pointer()
                     .hover(|st| st.opacity(HOVER_OPACITY))
                     .when(done, |el| el.opacity(MUTED_ALPHA))
-                    .child(div().text_size(px(s(PAD_DIGIT))).font_weight(FontWeight::MEDIUM).text_color(accent.hsla()).font_features(tabular_nums()).child(SharedString::from(DIGITS[usize::from(d) - 1])))
-                    .child(div().text_size(px(s(PAD_COUNT))).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(SharedString::from(left.to_string())))
+                    .child(div().line_height(gpui::relative(PAD_LINE)).text_size(px(s(PAD_DIGIT))).font_weight(FontWeight::MEDIUM).text_color(accent.hsla()).font_features(tabular_nums()).child(SharedString::from(DIGITS[usize::from(d) - 1])))
+                    .child(div().line_height(gpui::relative(PAD_LINE)).text_size(look.small(PAD_COUNT)).text_color(look.quiet_on(p.surface_container_high).hsla()).font_features(tabular_nums()).child(SharedString::from(left.to_string())))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.focus.focus(window, cx);
                         this.model.update(cx, |m, cx| m.digit(d, false, cx));
@@ -611,15 +626,14 @@ impl SudokuView {
             hint,
         ];
         let notes_on = model.notes_mode;
+        let look = Look { p, accent, u };
         div()
             .h(px(s(TOOLS_H)))
             .row()
             .gap(px(s(PAD_GAP)))
             .children(tools.into_iter().flatten().map(|(id, glyph, label, enabled, act)| {
                 let on = id == TOOL_NOTES && notes_on;
-                div()
-                    .id(("sudoku-tool", id))
-                    .flex_1()
+                look.share(div().id(("sudoku-tool", id)))
                     .h_full()
                     .rounded(px(s(BUTTON_RADIUS)))
                     .when(on, |el| el.bg(accent.with_alpha(NOTES_ON_ALPHA).hsla()))
@@ -629,9 +643,9 @@ impl SudokuView {
                     .justify_center()
                     .cursor_pointer()
                     .hover(|st| st.bg(p.on_surface.with_alpha(crate::kit::alpha::HOVER).hsla()))
-                    .when(!enabled, |el| el.opacity(MUTED_ALPHA))
+                    .when(!enabled, |el| el.opacity(super::super::chrome::OFF_OPACITY))
                     .child(icon(glyph, s(TOOL_ICON), if on { accent } else { p.on_surface_variant }))
-                    .child(div().text_size(px(s(TOOL_LABEL))).text_color(p.on_surface_variant.hsla()).child(label))
+                    .child(div().max_w_full().truncate().text_size(look.small(TOOL_LABEL)).text_color(look.quiet_on(p.surface_container).hsla()).child(label))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.focus.focus(window, cx);
                         this.model.update(cx, act);
@@ -643,6 +657,7 @@ impl SudokuView {
     /// A card over the board: the solved message, or the new-game levels.
     fn chooser(&self, title: String, lines: [String; 2], accent: Color, p: &MandaraPalette, u: f32, cancel: bool, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
+        let look = Look { p, accent, u };
         let current = self.model.read(cx).settings.difficulty;
         let chips = div().row().flex_wrap().justify_center().gap(px(s(CHIP_GAP))).children(Difficulty::ALL.into_iter().map(|d| {
             let main = d == current;
@@ -654,7 +669,7 @@ impl SudokuView {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(s(OVERLAY_TEXT)))
+                .text_size(look.small(OVERLAY_TEXT))
                 .bg(if main { accent.hsla() } else { p.surface_container_high.hsla() })
                 .text_color(if main { accent.best_on(p.on_primary, p.on_surface).hsla() } else { p.on_surface.hsla() })
                 .hover(|st| st.opacity(HOVER_OPACITY))
@@ -677,13 +692,13 @@ impl SudokuView {
             .gap(px(s(GAP)))
             .p(px(s(PAD)))
             .child(div().text_size(px(s(OVERLAY_TITLE))).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(title))
-            .children(lines.into_iter().filter(|l| !l.is_empty()).map(|l| div().text_size(px(s(OVERLAY_TEXT))).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(l)))
+            .children(lines.into_iter().filter(|l| !l.is_empty()).map(|l| div().text_size(look.small(OVERLAY_TEXT)).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(l)))
             .child(chips)
             .when(cancel, |el| {
                 el.child(
                     div()
                         .id("sudoku-cancel")
-                        .text_size(px(s(OVERLAY_TEXT)))
+                        .text_size(look.small(OVERLAY_TEXT))
                         .text_color(p.on_surface_variant.hsla())
                         .cursor_pointer()
                         .child(t("Keep playing"))
