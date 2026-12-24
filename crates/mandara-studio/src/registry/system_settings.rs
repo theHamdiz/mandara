@@ -57,7 +57,7 @@ pub const HYPRLAND_UMBRIEL_ONLY: &str = tk("Hyprland and Umbriel only");
 const MANGO_NIRI_ONLY: &str = tk("MangoWM and Niri only");
 
 /// Why Mandara can't turn displays off on Jay.
-pub const JAY_SCREEN_OFF: &str = tk("Jay turns displays off itself: set `idle` in ~/.config/jay/config.toml");
+pub const JAY_SCREEN_OFF: &str = tk("Jay turns displays off itself: set “idle” in ~/.config/jay/config.toml");
 
 /// Group names (also used by the bespoke pages to pick rows).
 pub const KEYBOARD: &str = tk("Keyboard");
@@ -89,8 +89,7 @@ pub const AQUEOUS_MANAGED: &str = mandara_config::compositor::AQUEOUS_SETTINGS;
 /// Why a setting does nothing under a compositor that keeps its settings
 /// itself ([`mandara_config::compositor::Target::self_configured`]): KWin's
 /// compositor and locker belong to Plasma (Mandara still writes KWin's
-/// startup entry); every compositor setting of Aqueous, labwc and COSMIC
-/// stays in their own settings.
+/// startup entry); every compositor setting of the others stays with them.
 pub fn native_locked(
     path: &str,
     running: Option<mandara_config::compositor::Target>,
@@ -119,6 +118,8 @@ pub fn native_locked(
         // Jay has neither a request nor a protocol that switches a display off
         // (its own `idle` setting does).
         Target::Jay if path == "/idle/locked_screen_off_s" => Some(JAY_SCREEN_OFF),
+        Target::Jay if path == "/compositor/autostart" => Some(JAY_AUTOSTART),
+        Target::Pinnacle if path == "/compositor/autostart" => Some(PINNACLE_AUTOSTART),
         target @ (Target::Labwc | Target::Cosmic | Target::Drift | Target::Jay | Target::Pinnacle) => {
             (path.starts_with("/compositor/") || path == "/integrations/compositor_borders")
                 .then(|| target.settings_elsewhere())
@@ -128,9 +129,15 @@ pub fn native_locked(
     }
 }
 
+/// Where Mandara's own start-up entry goes on the compositors that take it
+/// from the person: setup prints it.
+pub const JAY_AUTOSTART: &str = tk("Run “mandara setup --compositor jay” for the lines that start Mandara with Jay");
+pub const PINNACLE_AUTOSTART: &str = tk("Run “mandara setup --compositor pinnacle” for the line that starts Mandara with Pinnacle");
 /// Jay reloads only by its own shortcut or its `auto-reload` option.
+pub const JAY_RELOAD: &str = tk("Jay can't be asked to reload. Use its own reload shortcut.");
+
 pub fn reload_locked(running: Option<mandara_config::compositor::Target>) -> Option<&'static str> {
-    (running == Some(mandara_config::compositor::Target::Jay)).then_some(tk("Not supported by this compositor"))
+    (running == Some(mandara_config::compositor::Target::Jay)).then_some(JAY_RELOAD)
 }
 
 /// Why a cursor option does nothing under the running compositor
@@ -742,11 +749,16 @@ mod tests {
             for path in [
                 "/compositor/look/rounding",
                 "/compositor/input/keyboard/repeat_rate",
-                "/compositor/autostart",
                 "/integrations/compositor_borders",
             ] {
                 assert_eq!(native_locked(path, Some(target)), Some(note), "{path}");
             }
+            let start = match target {
+                Target::Jay => JAY_AUTOSTART,
+                Target::Pinnacle => PINNACLE_AUTOSTART,
+                _ => note,
+            };
+            assert_eq!(native_locked("/compositor/autostart", Some(target)), Some(start), "{target:?}");
             for path in [
                 "/general/lock_screen",
                 "/idle/lock_grace_s",

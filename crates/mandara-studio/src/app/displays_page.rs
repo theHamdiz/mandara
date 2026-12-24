@@ -280,7 +280,7 @@ fn mode_label(c: &OutputConfig) -> String {
     if let (Some(w), Some(h)) = (c.width, c.height) {
         parts.push(format!("{w}×{h}"));
     }
-    if let Some(r) = c.refresh_mhz {
+    if let Some(r) = c.refresh_mhz.filter(|r| *r > 0) {
         parts.push(rate_label(r));
     }
     if let Some(s) = c.scale {
@@ -752,12 +752,17 @@ impl StudioView {
         display: &SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // How arranging works, only where there is something to arrange.
+        let help = match &st(cx).heads {
+            Some(Ok(heads)) if !heads.is_empty() => t(
+                "Edges snap together. Changes apply only when you press Apply, and come back on their own unless you keep them.",
+            ),
+            _ => "",
+        };
         let head = || {
             section_head(
                 t("Arrangement"),
-                t(
-                    "Edges snap together. Changes apply only when you press Apply, and come back on their own unless you keep them.",
-                ),
+                help,
                 vec![],
                 display.clone(),
                 p,
@@ -1367,6 +1372,7 @@ impl StudioView {
             );
         }
         let mut rates = chips();
+        let mut any_rate = false;
         if let (Some(w), Some(hgt)) = (c.width, c.height) {
             let offered = h.refresh_rates(w as i32, hgt as i32);
             // The offered rate closest to the chosen one is the active chip.
@@ -1376,6 +1382,7 @@ impl StudioView {
                     .copied()
                     .min_by_key(|r| (*r as i64 - cur as i64).abs())
             });
+            any_rate = !offered.is_empty();
             for (n, r) in offered.into_iter().take(MAX_RATES).enumerate() {
                 let active = closest == Some(r);
                 rates = rates.child(
@@ -1494,7 +1501,7 @@ impl StudioView {
             .child(row(tk("Power"), power.into_any_element()))
             .when(c.enabled, |el| {
                 el.child(row(tk("Resolution"), res.into_any_element()))
-                    .child(row(tk("Refresh rate"), rates.into_any_element()))
+                    .when(any_rate, |el| el.child(row(tk("Refresh rate"), rates.into_any_element())))
                     .child(row(tk("Scale"), scale_row.into_any_element()))
                     .child(row(tk("Rotation"), rot.into_any_element()))
                     .when_some(vrr, |el, v| {

@@ -37,7 +37,7 @@ use mandara_ui::powerctl::session_menu::{entry_icon, entry_label, kind_label};
 use mandara_ui::state::update_config;
 use serde_json::Value;
 
-use super::StudioView;
+use super::{StudioView, choice};
 use super::compositor_page::{badge, button, card, chip, group_title};
 use crate::registry::{self, Section};
 use crate::tokens::*;
@@ -746,39 +746,35 @@ impl StudioView {
         p: &MandaraPalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // What the chips get inside their card, beside the other card or alone.
+        let two = self.page.column_w >= 2.0 * TIMEOUT_CARD_MIN_W_PX + SPACE_14_PX;
+        let card_w = if two { (self.page.column_w - SPACE_14_PX) / 2.0 } else { self.page.column_w };
+        let padding = mandara_ui::style::studio_card_metrics().map_or(SPACE_18_PX, |(_, padding)| padding);
+        let room = choice::Room::under(card_w - 2.0 * padding);
         let side = |battery: bool, t_: IdleTimeouts, cx: &mut Context<Self>| {
             let row = |stage: &'static str,
                        label: &'static str,
                        current: u32,
                        set: fn(&mut IdleTimeouts, u32),
                        cx: &mut Context<Self>| {
-                let mut chips = div().row().flex_wrap().gap(px(SPACE_4_PX));
                 let mut choices = TIMEOUT_CHOICES_S.to_vec();
                 if !choices.contains(&current) {
                     choices.push(current);
                     choices.sort_unstable();
                 }
-                for secs in choices {
+                let items = choices.into_iter().map(|secs| {
                     let id = SharedString::from(format!(
                         "idle-{}-{stage}-{secs}",
                         if battery { "bat" } else { "ac" }
                     ));
-                    chips =
-                        chips.child(chip(id, duration_label(secs), secs == current, p).on_click(
-                            cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                update_config(cx, move |c| {
-                                    set(
-                                        if battery {
-                                            &mut c.idle.battery
-                                        } else {
-                                            &mut c.idle.ac
-                                        },
-                                        secs,
-                                    )
-                                });
-                            }),
-                        ));
-                }
+                    choice::ChoiceItem::new(id, duration_label(secs), secs == current, cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        update_config(cx, move |c| {
+                            set(if battery { &mut c.idle.battery } else { &mut c.idle.ac }, secs)
+                        });
+                    }))
+                });
+                // One line, or even rows when they don't fit.
+                let chips = choice::segmented(room, &choice::GREETER_CHOICE, items.collect(), p);
                 div()
                     .row()
                     .flex_col()
@@ -789,7 +785,7 @@ impl StudioView {
                             .font_weight(FontWeight::MEDIUM)
                             .child(mandara_ui::bidi::paragraph(tr(label))),
                     )
-                    .child(chips)
+                    .child(div().row().child(chips))
             };
             let lock = row("lock", tk("Lock after"), t_.lock_s, |t, v| t.lock_s = v, cx);
             let screens = match registry::screen_off_locked() {

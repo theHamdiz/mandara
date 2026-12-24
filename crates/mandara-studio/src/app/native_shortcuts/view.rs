@@ -45,6 +45,16 @@ impl StudioView {
         if self.native_shortcuts.list_focus.is_none() {
             self.native_shortcuts.list_focus = Some(cx.focus_handle().tab_index(0).tab_stop(true));
         }
+        // Shortcuts that aren't in a file: nothing to search or read again.
+        if let Some(data) = &self.native_shortcuts.data
+            && data.session.target == Target::Pinnacle
+        {
+            return div()
+                .text_color(p.on_surface_variant.hsla())
+                .line_height(px(LEADING_19_PX))
+                .child(mandara_ui::bidi::paragraph(empty_note(Target::Pinnacle)))
+                .into_any_element();
+        }
         let details = self.native_details(p, cx);
         let layout = workspace_layout(self.page.column_w, self.native_shortcuts.draft.is_some());
         let split = layout == WorkspaceLayout::Split;
@@ -217,9 +227,10 @@ impl StudioView {
                                             .w_full()
                                             .h(px(ROW_HEIGHT))
                                             .p(px(SPACE_14_PX))
+                                            .relative()
                                             .rounded(px(RADIUS_10_PX))
-                                            .border_b_1()
-                                            .border_color(p.outline.with_alpha(ALPHA_20).hsla())
+                                            .border_1()
+                                            .border_color(gpui::transparent_black())
                                             .row()
                                             .items_center()
                                             .gap(px(SPACE_16_PX))
@@ -234,7 +245,20 @@ impl StudioView {
                                                 style.bg(p.surface_container_high.hsla())
                                             })
                                             .when(selected && at == cursor, |el| {
-                                                el.border_1().border_color(p.primary.hsla())
+                                                el.border_color(p.primary.hsla())
+                                            })
+                                            // A straight line between rows, clear of
+                                            // their round corners.
+                                            .when(at + 1 < count, |el| {
+                                                el.child(
+                                                    div()
+                                                        .absolute()
+                                                        .bottom_0()
+                                                        .left(px(SPACE_14_PX))
+                                                        .right(px(SPACE_14_PX))
+                                                        .h(px(BORDER_1_PX))
+                                                        .bg(super::super::grouped::hairline(p)),
+                                                )
                                             })
                                             .child(
                                                 div()

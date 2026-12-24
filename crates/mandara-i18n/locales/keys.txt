@@ -3976,13 +3976,16 @@ Jannah
 Jannah quote
 Jannah verse
 Japanese proverb
-Jay doesn't let Mandara see workspaces, windows, the clipboard, the lock screen or displays yet. Run `mandara setup --compositor jay` for the lines to add.
+Jay also starts these programs, and Mandara already does their work. Remove their entries from ~/.config/jay/config.toml:
+Jay can't be asked to reload. Use its own reload shortcut.
+Jay doesn't let Mandara see workspaces, windows, the clipboard, the lock screen or displays yet. Run “mandara setup --compositor jay” for the lines to add.
 Jay keeps its settings in ~/.config/jay/config.toml. Mandara follows its workspaces and windows over Wayland protocols, and writes nothing there. Run “mandara setup --compositor jay” for the lines that start Mandara and let it see them.
 Jay lets programs see workspaces, windows, the clipboard, the lock screen and displays only by a rule. Add this one for Mandara at the end of the file:
 Jay runs your compiled config.so instead of config.toml, and Mandara doesn't run it to check it.
 Jay settings stay in ~/.config/jay/config.toml
 Jay settings stay in ~/.config/jay/config.toml. Mandara checks a private copy in a hidden Jay, without the programs it starts, and writes nothing there.
-Jay turns displays off itself: set `idle` in ~/.config/jay/config.toml
+Jay shows a bar of its own. To see only Mandara's, set this near the top of ~/.config/jay/config.toml, before the first [section]:
+Jay turns displays off itself: set “idle” in ~/.config/jay/config.toml
 Jay's rule for Mandara leaves out: {capabilities}
 Jazz
 Job {id} has no file left to move to the Trash
@@ -4604,7 +4607,7 @@ Mandara asks for Wi-Fi, VPN and mobile passwords NetworkManager needs (restart t
 Mandara asks for your administrator password, backs up greetd's PAM file and changes only its own marked lines.
 Mandara asks for your keyring password when an app needs a saved secret (gnome-keyring / Secret Service). Skipped while another prompter, such as GNOME Shell, is running
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
-Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as `mandara msg launcher toggle`.
+Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as “mandara msg launcher toggle”.
 Mandara can't ask Jay to reload its settings. Edit this binding in ~/.config/jay/config.toml.
 Mandara can't play {name}: {reason}
 Mandara can't read {settings} ({error}). Everything else in the file reads, and these stay in it as written.
@@ -4618,6 +4621,7 @@ Mandara can't update this distribution itself yet; use its own package manager
 Mandara command, e.g. launcher toggle
 Mandara couldn't be rolled back ({error}); its previous version is still at {path}, so run the rollback again
 Mandara couldn't write where this app goes.
+Mandara doesn't change these shortcuts. Edit them in {file}.
 Mandara equalizer
 Mandara fonts
 Mandara handles idle
@@ -7033,6 +7037,8 @@ Run updates
 Run with sh -c when the action is Command
 Run {command}
 Run {program}
+Run “mandara setup --compositor jay” for the lines that start Mandara with Jay
+Run “mandara setup --compositor pinnacle” for the line that starts Mandara with Pinnacle
 Running
 Running apps
 Running apps count only windows on the dock's own display
@@ -8530,6 +8536,7 @@ The equalizer stopped; starting it again
 The feed address
 The feed belongs to another address
 The feed server returned no content
+The file begins with an invisible byte-order mark, so Jay misreads its first line. Save the file as UTF-8 without a byte-order mark.
 The file chooser failed: {error}
 The file is larger than this location allows.
 The files were restored, but the compositor could not reload them: {error}
@@ -9123,6 +9130,7 @@ To start Mandara with Aqueous, add {command} to Aqueous's own startup settings.
 To start Mandara with COSMIC, add {command} in COSMIC Settings → Applications → Startup applications.
 To start Mandara with DriftWM, add {command} to autostart in ~/.config/driftwm/config.toml.
 To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.config/jay/config.toml:
+To start Mandara with Jay, set this near the top of ~/.config/jay/config.toml, before the first [section]:
 To start Mandara with Pinnacle, add the line for your config's language at the end of its setup function, after the tags:
 To start Mandara with labwc, add the line “{command} &” to ~/.config/labwc/autostart.
 To use bitter words, when kind words are at hand, is like picking unripe fruit when the ripe fruit is there.
@@ -10080,7 +10088,7 @@ You copy a new plugin.wasm, plugin.toml or translation into the folder
 You could not step twice into the same river.
 You declare [[settings]] in plugin.toml
 You give but little when you give of your possessions. It is when you give of yourself that you truly give.
-You have no Jay config yet, and a new one replaces all of Jay's defaults. Run `jay config init` first, then this command again.
+You have no Jay config yet, and a new one replaces all of Jay's defaults. Run “jay config init” first, then this command again.
 You have the most stations Mandara keeps; remove one first
 You have {version}
 You made 2048!
@@ -10208,7 +10216,6 @@ Zoom
 [recipe|random|variation|reseed|<style>] [--size ID|WxH] [--format lossless|webp|png|jpeg] [--palette ID|theme|#hex,…] [--seed N] [--light|--dark] [--apply|--no-apply] [--video [--seconds N] [--fps N]] [--detach]
 `all` also forgets pinned and collected entries
 `mandara msg osd show …`
-`run` must list your config program and its arguments, like ["cargo", "run"].
 `{action}` ends the session; repeat as `session do {action} confirm`
 `{command}` failed
 `{command}` hit an internal error (logged); the shell kept running
@@ -11362,6 +11369,7 @@ your default
 “Add a task” row
 “Clear all” asks once more
 “Manage compositor drop-in” is off, so Mandara writes nothing for {compositor}; your own config is in charge.
+“run” must list your config program and its arguments, like ["cargo", "run"].
 “{change}” would use an edge where Stash catches drags. Which one keeps the edge?
 “{code}” isn't a currency code
 “{id}” is a built-in plugin id, and built-ins can't be overridden: rename it

@@ -182,6 +182,7 @@ fn palette_strip(colors: &[Color], h: f32, radius: f32) -> gpui::Div {
 
 /// A section's heading: title, a line of detail and controls at the end.
 pub(super) fn section_head(title: impl Into<SharedString>, detail: impl Into<SharedString>, trailing: Vec<AnyElement>, display: SharedString, p: &MandaraPalette) -> AnyElement {
+    let detail: SharedString = detail.into();
     div()
         .row()
         .flex_wrap()
@@ -197,7 +198,7 @@ pub(super) fn section_head(title: impl Into<SharedString>, detail: impl Into<Sha
                 .cross_start()
                 .gap(px(SPACE_3_PX))
                 .child(div().font_family(display).text_size(px(TEXT_18_PX)).font_weight(FontWeight::MEDIUM).child(title.into()))
-                .child(div().text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(detail))),
+                .when(!detail.is_empty(), |el| el.child(div().text_size(px(TEXT_12_5_PX)).line_height(px(LEADING_17_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(detail)))),
         )
         .children(trailing)
         .into_any_element()

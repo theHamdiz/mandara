@@ -5,7 +5,7 @@ use mandara_config::{
     compositor::{self, Keybind, Target},
     keybinds::{self, Binding},
 };
-use mandara_services::shortcuts::Session;
+use mandara_services::{keybinds::describe, shortcuts::Session};
 
 pub(super) struct Row {
     pub source: usize,
@@ -15,6 +15,16 @@ pub(super) struct Row {
     pub location: SharedString,
     pub clashes: bool,
     search: String,
+}
+
+/// `focus-left; close` in the words the shortcuts sheet uses, each action
+/// it has no words for as written.
+fn in_words(actions: &str) -> String {
+    let each: Vec<String> = actions
+        .split("; ")
+        .map(|action| describe(action).unwrap_or_else(|| action.to_owned()))
+        .collect();
+    each.join("; ")
 }
 
 fn clashes(
@@ -130,6 +140,9 @@ pub(super) fn build(session: &Session, bindings: &[Keybind]) -> Vec<Row> {
                         search.push(' ');
                         search.push_str(&field.value.to_lowercase());
                     }
+                    let action = in_words(&action);
+                    search.push(' ');
+                    search.push_str(&action.to_lowercase());
                     Row {
                         source: source_index,
                         binding,
@@ -171,8 +184,8 @@ mod tests {
             primary_mod_is_alt: false,
         };
         let rows = build(&session, &[]);
-        assert_eq!(rows[0].action.as_ref(), "spawn foot --title=Terminal");
-        assert_eq!(rows[1].action.as_ref(), "spawn helium https://example.org");
+        assert_eq!(rows[0].action.as_ref(), "Run foot --title=Terminal");
+        assert_eq!(rows[1].action.as_ref(), "Run helium https://example.org");
         assert_eq!(filter(&rows, "helium"), [1]);
     }
 
@@ -220,6 +233,25 @@ mod tests {
         assert_eq!(rows.len(), 6);
         assert!(rows[..5].iter().all(|row| row.clashes));
         assert!(!rows[5].clashes);
+    }
+
+    #[test]
+    fn actions_are_shown_in_words_and_found_as_written_too() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("config.toml");
+        std::fs::write(&file, "[shortcuts]\nalt-h = \"focus-left\"\nalt-x = [\"close\", \"pop-mode\"]\n").unwrap();
+        let session = Session {
+            environment: Default::default(),
+            target: Target::Jay,
+            root: file.clone(),
+            scan: keybinds::scan_from(Target::Jay, &file),
+            primary_mod_is_alt: false,
+        };
+        let rows = build(&session, &[]);
+        assert_eq!(rows[0].action.as_ref(), "Focus left");
+        assert_eq!(rows[1].action.as_ref(), "Close window; pop-mode");
+        assert_eq!(filter(&rows, "focus-left"), [0]);
+        assert_eq!(filter(&rows, "close window"), [1]);
     }
 
     #[test]

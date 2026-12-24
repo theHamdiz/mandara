@@ -87,11 +87,16 @@ struct Data {
     session: Session,
     source_label: SharedString,
     rows: Rc<[rows::Row]>,
+    /// The file to change them in, when Mandara can change none of them.
+    elsewhere: Option<SharedString>,
 }
 impl Data {
     fn new(session: Session, rows: Vec<rows::Row>) -> Self {
         let source_label = format!("{} · {}", session.target.name(), session.root.display()).into();
-        Self { session, source_label, rows: rows.into() }
+        let mut bindings = session.scan.sources.iter().flat_map(|source| &source.bindings).peekable();
+        let elsewhere = (bindings.peek().is_some() && bindings.all(|bind| bind.read_only.is_some()))
+            .then(|| mandara_services::app_install::tilde(&session.root).into());
+        Self { session, source_label, rows: rows.into(), elsewhere }
     }
 }
 
@@ -298,7 +303,10 @@ impl StudioView {
         cx.spawn(async move |view, cx| {
             let result = mandara_services::runtime::unblock(move || {
                 let session = shortcuts::load()?;
-                let rows = rows::build(&session, &keys);
+                // Mandara binds nothing where the compositor keeps its own
+                // settings, so no key there is also Mandara's.
+                let mandara: &[_] = if session.target.self_configured() { &[] } else { &keys };
+                let rows = rows::build(&session, mandara);
                 Ok::<_, anyhow::Error>((session, rows))
             })
             .await;

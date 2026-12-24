@@ -136,9 +136,8 @@ fn show_diagnostic(target: Target, diagnostic: &Diagnostic) -> bool {
     !target.self_configured() || diagnostic.severity != Severity::Info
 }
 
-/// A compositor without a checker of its own (KWin, Aqueous, labwc,
-/// COSMIC): the
-/// availability note shown instead of "All good".
+/// A compositor without a checker of its own (KWin, Aqueous, labwc, COSMIC,
+/// DriftWM, Pinnacle): the availability note shown instead of "All good".
 fn availability_note(report: &Report) -> Option<&'static str> {
     if report.status != CheckerStatus::Ran || report.problems() != 0 {
         return None;
@@ -718,7 +717,7 @@ impl StudioView {
                 }),
             );
         }
-        for fix in doctor::fixes_for(report.target, d) {
+        for fix in doctor::fixes_for(target, d) {
             let (glyph, label, filled) = match fix {
                 Fix::Comment => ("note", t("Comment out"), true),
                 Fix::Remove => ("trash", t("Remove line"), false),
