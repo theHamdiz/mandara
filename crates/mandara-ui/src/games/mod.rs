@@ -166,7 +166,8 @@ pub trait Game: Sized + 'static {
 }
 
 impl Game for sudoku::model::Sudoku {
-    fn is_loaded(&self) -> bool { self.loaded }
+    // Without a save the first board takes a moment to work out.
+    fn is_loaded(&self) -> bool { self.loaded && self.game.is_some() }
     // It starts as the model is made.
     fn load(&mut self, _: &mut Context<Self>) {}
     fn slot(models: &mut Models) -> &mut Slot<Self> { &mut models.sudoku }
@@ -369,6 +370,34 @@ pub fn stop_tiles(cx: &mut App) {
 /// Whether a game's model is alive (tests and `diagnostics`).
 pub fn live_models(cx: &App) -> (bool, bool) {
     cx.try_global::<Models>().map_or((false, false), |m| (m.sudoku.model.is_some(), m.tiles.model.is_some()))
+}
+
+/// The shell's state without a window, for tests of what a model does with
+/// it. Nothing of the person running them is read or written.
+#[cfg(test)]
+pub(crate) mod testing {
+    use gpui::{App, AsyncApp};
+
+    /// Runs `steps`, then ends. Observers have run between two updates.
+    pub fn in_shell<F: Future<Output = ()> + 'static>(steps: impl FnOnce(AsyncApp) -> F + 'static) {
+        let done = std::rc::Rc::new(std::cell::Cell::new(false));
+        let ran = done.clone();
+        // No photo leaves for the network from a test.
+        mandara_services::offline::set(true);
+        gpui_platform::application().with_windowing(gpui::WindowingRequest::Headless).run(move |cx: &mut App| {
+            let dir = tempfile::tempdir().unwrap();
+            let store = mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap();
+            crate::state::init_state(store, cx);
+            cx.spawn(async move |cx| {
+                steps(cx.clone()).await;
+                ran.set(true);
+                drop(dir);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        assert!(done.get(), "it ran to its end");
+    }
 }
 
 #[cfg(test)]

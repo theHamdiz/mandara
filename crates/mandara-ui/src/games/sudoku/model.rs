@@ -123,21 +123,7 @@ impl Sudoku {
                 }
             })
             .detach();
-            Self {
-                loaded: false,
-                game: None,
-                stats: [Stats::default(); 4],
-                clock: PlayClock::default(),
-                selected: None,
-                notes_mode: false,
-                generating: None,
-                request: 0,
-                solved_at: None,
-                settings,
-                panel_open: false,
-                desktop_until: None,
-                saver: Saver::default(),
-            }
+            Self::new(settings)
         });
         let weak = entity.downgrade();
         cx.spawn(async move |cx| {
@@ -162,6 +148,24 @@ impl Sudoku {
         })
         .detach();
         entity
+    }
+
+    fn new(settings: Settings) -> Self {
+        Self {
+            loaded: false,
+            game: None,
+            stats: [Stats::default(); 4],
+            clock: PlayClock::default(),
+            selected: None,
+            notes_mode: false,
+            generating: None,
+            request: 0,
+            solved_at: None,
+            settings,
+            panel_open: false,
+            desktop_until: None,
+            saver: Saver::default(),
+        }
     }
 
     fn loaded(&mut self, parsed: Option<(Option<Game>, [Stats; 4])>, cx: &mut Context<Self>) {
@@ -396,4 +400,28 @@ impl Sudoku {
 /// The first cell you can write in (where the selection starts).
 fn first_open(g: &Game) -> Option<u8> {
     (0..CELLS).find(|&i| !g.is_given(i) && g.values[i] == 0).map(|i| i as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::games::Game as _;
+
+    /// The first command ever: it waits for a board, not just for the save
+    /// that isn't there.
+    #[test]
+    fn it_is_ready_once_there_is_a_board() {
+        crate::games::testing::in_shell(async |cx| {
+            let model = cx.update(|cx| {
+                let model = cx.new(|_| Sudoku::new(Settings::of(&mandara_config::ShellConfig::default())));
+                model.update(cx, |m, cx| m.loaded(None, cx));
+                model
+            });
+            model.read_with(&cx, |m, _| assert!(m.loaded && m.game.is_none() && !m.is_loaded()));
+            while model.read_with(&cx, |m, _| m.game.is_none()) {
+                cx.background_executor().timer(std::time::Duration::from_millis(5)).await;
+            }
+            model.read_with(&cx, |m, _| assert!(m.is_loaded()));
+        });
+    }
 }

@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use gpui::{Context, Task};
@@ -22,7 +22,9 @@ const CORRUPT_SUFFIX: &str = "corrupt";
 
 /// `~/.local/state/mandara/games/<name>`.
 pub fn path(name: &str) -> PathBuf {
-    mandara_config::paths::state_dir().join("games").join(name)
+    // A test never touches the games of whoever runs it.
+    let state = if cfg!(test) { std::env::temp_dir().join(format!("mandara-test-{}", std::process::id())) } else { mandara_config::paths::state_dir() };
+    state.join("games").join(name)
 }
 
 /// What reading a save file found.
@@ -33,8 +35,17 @@ pub enum Read {
     Unreadable(String),
 }
 
+/// The newest save of each file that was taken and isn't written yet (a game
+/// or two). A game let go of and opened again at once reads it here: on disk
+/// is the one before, and whoever went by that would delete the picture the
+/// newer one names.
+static ON_THE_WAY: Mutex<Vec<(PathBuf, u64, Arc<[u8]>)>> = Mutex::new(Vec::new());
+
 /// Reads `path` (blocking: call from the pool).
 pub fn read(path: &Path) -> Read {
+    if let Some((.., bytes)) = ON_THE_WAY.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(p, ..)| p == path) {
+        return Read::Bytes(bytes.to_vec());
+    }
     match std::fs::read(path) {
         Ok(bytes) => Read::Bytes(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Read::Missing,
@@ -42,12 +53,21 @@ pub fn read(path: &Path) -> Read {
     }
 }
 
-/// Moves an untrusted file aside, replacing an older one (blocking).
-pub fn quarantine(path: &Path) {
+fn aside(path: &Path) -> PathBuf {
     let mut aside = path.as_os_str().to_owned();
     aside.push(".");
     aside.push(CORRUPT_SUFFIX);
-    if let Err(e) = std::fs::rename(path, &aside) {
+    aside.into()
+}
+
+/// What the file moved aside from `path` holds, if there is one (blocking).
+pub fn set_aside(path: &Path) -> Vec<u8> {
+    std::fs::read(aside(path)).unwrap_or_default()
+}
+
+/// Moves an untrusted file aside, replacing an older one (blocking).
+pub fn quarantine(path: &Path) {
+    if let Err(e) = std::fs::rename(path, aside(path)) {
         tracing::warn!("games: setting {} aside: {e}", path.display());
     }
 }
@@ -150,20 +170,26 @@ pub trait Persist: Sized + 'static {
 struct Snapshot {
     file: PathBuf,
     ticket: u64,
-    bytes: Vec<u8>,
+    bytes: Arc<[u8]>,
     leftovers: Vec<PathBuf>,
 }
 
 impl Snapshot {
     fn take<T: Persist>(this: &mut T) -> Self {
         let leftovers = this.leftovers().map(std::mem::take).unwrap_or_default();
-        Self { file: this.file(), ticket: ticket(), bytes: this.snapshot(), leftovers }
+        let snap = Self { file: this.file(), ticket: ticket(), bytes: this.snapshot().into(), leftovers };
+        let mut coming = ON_THE_WAY.lock().unwrap_or_else(PoisonError::into_inner);
+        coming.retain(|(file, ..)| *file != snap.file);
+        coming.push((snap.file.clone(), snap.ticket, snap.bytes.clone()));
+        snap
     }
 
     /// Writes it (blocking), then deletes what it no longer needs. The
     /// leftovers come back with the error, for the next write.
     fn write(self) -> Result<(), (String, Vec<PathBuf>)> {
-        if let Err(e) = write_in_order(&self.file, self.ticket, &self.bytes) {
+        let result = write_in_order(&self.file, self.ticket, &self.bytes);
+        ON_THE_WAY.lock().unwrap_or_else(PoisonError::into_inner).retain(|(file, ticket, _)| *file != self.file || *ticket > self.ticket);
+        if let Err(e) = result {
             return Err((e, self.leftovers));
         }
         for file in &self.leftovers {
@@ -298,6 +324,31 @@ mod tests {
         flush(&mut model);
         assert_eq!(read(&file), Read::Bytes(b"latest".to_vec()));
         assert!(model.saver.task.is_none() && !model.saver.dirty());
+    }
+
+    /// A game let go of and opened again at once: its last save is still on
+    /// its way.
+    #[test]
+    fn a_save_on_its_way_is_what_a_new_model_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("game.json");
+        write(&file, b"older").unwrap();
+        let mut model = Model { saver: Saver::default(), file: file.clone(), state: b"newer".to_vec(), leftovers: Vec::new() };
+        let first = Snapshot::take(&mut model);
+        assert_eq!(read(&file), Read::Bytes(b"newer".to_vec()));
+        model.state = b"newest".to_vec();
+        let second = Snapshot::take(&mut model);
+        first.write().unwrap();
+        assert_eq!(read(&file), Read::Bytes(b"newest".to_vec()));
+        second.write().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"newest");
+        write(&file, b"put back by hand").unwrap();
+        assert_eq!(read(&file), Read::Bytes(b"put back by hand".to_vec()), "nothing is held once it is written");
+        // Nor what couldn't be written.
+        let blocked = Model { file: file.join("game.json"), ..model };
+        let mut blocked = blocked;
+        assert!(Snapshot::take(&mut blocked).write().is_err());
+        assert!(!matches!(read(&blocked.file), Read::Bytes(_)));
     }
 
     /// The save on disk names a picture: it goes once a save without it is
