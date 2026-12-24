@@ -18,7 +18,7 @@ pub const MIN_WORDS: usize = 40;
 pub const MAX_WORDS: usize = 600;
 /// The version of [`super::chain::split`]: a saved card holds the words as
 /// an earlier rule cut them.
-const WORDS_RULE: u8 = 2;
+const WORDS_RULE: u8 = 3;
 /// The dataset's quotation mark: a quoted saying.
 const QUOTE: char = '"';
 
@@ -112,7 +112,7 @@ mod tests {
         let lib = Library::build(c, raw, None).unwrap();
         assert_eq!(eligible(&lib), vec![3, 9]);
         assert_eq!(pool(&[(c, &lib)]), vec![(c, 3), (c, 9)]);
-        assert_eq!(pool_key(&[Collection::Muslim, Collection::Bukhari], Some("eng")), "bukhari,muslim|eng|2");
-        assert_eq!(pool_key(&[Collection::Bukhari], None), "bukhari|ara|2");
+        assert_eq!(pool_key(&[Collection::Muslim, Collection::Bukhari], Some("eng")), "bukhari,muslim|eng|3");
+        assert_eq!(pool_key(&[Collection::Bukhari], None), "bukhari|ara|3");
     }
 }
