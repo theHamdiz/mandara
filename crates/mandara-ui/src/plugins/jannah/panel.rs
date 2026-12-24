@@ -1048,7 +1048,7 @@ fn item_row(
         // One right-aligned line of Arabic, laid out right to left (the bidi
         // paragraph), ending on a whole word with an ellipsis when there is
         // more: it is a way in, not the text.
-        .child(reading::list_line(&item.arabic, scripture, LIST_ARABIC_PX, reading::SCRIPTURE_TRIM))
+        .child(reading::list_line(item.arabic, scripture, LIST_ARABIC_PX, reading::SCRIPTURE_TRIM))
         .child(
             div()
                 .w_full()
