@@ -28,6 +28,8 @@ About → What's new shows it too.
   signs are placed properly too.
 - **Short Arabic lines stay whole.** A centred line that fits no longer
   breaks its last word onto a second row.
+- **Plugin pages count properly.** A plugin that uses one kind of access now
+  says "1 area".
 
 ## 0.63.0 — 2026-12-24
 
