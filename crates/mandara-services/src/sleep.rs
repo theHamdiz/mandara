@@ -320,6 +320,21 @@ pub fn inhibit_delay_max() -> std::time::Duration {
     std::time::Duration::from_micros(us.unwrap_or(FALLBACK_US))
 }
 
+/// Longest wait for UPower's answer about the lid.
+const LID_ANSWERS_WITHIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether this is a laptop with its lid closed, as far as UPower knows.
+/// Blocks until it answers, for a moment at most.
+pub fn lid_closed() -> bool {
+    let closed = async {
+        let conn = crate::runtime::system().await.ok()?;
+        let root = proxy(&conn, UPOWER, UPOWER_PATH, UPOWER).await.ok()?;
+        let present = root.get_property::<bool>("LidIsPresent").await.ok()?;
+        Some(present && root.get_property::<bool>("LidIsClosed").await.ok()?)
+    };
+    crate::runtime::block_on(crate::runtime::timeout(LID_ANSWERS_WITHIN, closed)).flatten().unwrap_or(false)
+}
+
 /// Calls `on_change(closed)` whenever the laptop lid opens or closes
 /// (UPower `LidIsClosed`). Does nothing on machines without a lid.
 pub fn watch_lid(on_change: impl Fn(bool) + Send + Sync + 'static) {

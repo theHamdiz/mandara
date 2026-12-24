@@ -515,14 +515,40 @@ font resolution, metrics and line layout caches are invalidated as
 good, and so do pooled line wrappers, which remember letter widths that may
 have come from a font that is gone. `gpui_wgpu` patch 25 implements it.
 
-## 18. `justify_start` / `justify_end` follow the row (`styled.rs`)
+## 18. Glyph offsets (`text_system/line_layout.rs`, `text_system/line.rs`)
 
-They set `JustifyContent::Start` / `End`, the container's physical sides, so
-in a `flex_row_reverse` row (every mirrored row of the Arabic interface) "end"
-stayed on the right: a switch that is on kept its knob on the wrong side and
-dialog buttons sat under the start of the text. They now set `FlexStart` /
-`FlexEnd`, what their documentation (Tailwind's `justify-end`) describes. Rows
-and columns that aren't reversed lay out exactly as before.
+`ShapedGlyph::offset` is how far from its place in the line a glyph is drawn
+(a mark on its letter, a kerned pair in right-to-left text). Only painting
+uses it: carets, hit tests, selections, wrapping and forced cell widths go by
+`position`, which stays the pen position. `gpui_wgpu` patch 26 fills it in.
+
+It makes a cached glyph 32 bytes instead of 24, and is worth that. Added to
+`position` instead, it would move carets, selections and row breaks with every
+mark; kept in a side list for the glyphs that have one, each paint of each run
+would look it up to save a few kilobytes. What one window's line cache holds
+at rest (the frame last drawn: allocated glyphs × their size, and in brackets
+the whole cache with its keys and lines), counted on 2026-12-24 in the demo
+sandbox at 2560×1440, scale 1.5, with a 1200×860 Studio window:
+
+| Window | Glyphs | 24 bytes | 32 bytes |
+|---|---|---|---|
+| Bar, English | 49 | 1.1 KiB (6.6) | 1.5 KiB (7.0) |
+| Bar, Arabic | 46 | 1.1 KiB (6.5) | 1.4 KiB (6.9) |
+| Studio → Displays, English | 4,029 | 94 KiB (181) | 126 KiB (212) |
+| Studio → Displays, Arabic | 20,213 | 474 KiB (1,392) | 632 KiB (1,550) |
+
+The glyph counts don't depend on the field, so the 24-byte column is the same
+count at the old size. The Arabic page holds more because its rows are measured
+and drawn in pieces (2,819 lines). Studio's cache goes with its window.
+
+## 19. Reversed rows end where they run to (`styled.rs`)
+
+`justify_start` and `justify_end` set `FlexStart` and `FlexEnd` instead of
+`Start` and `End` (Tailwind's classes mean the former, and `items_start`
+already did). Nothing changes in a plain row or column. In a reversed row,
+which is how Mandara lays out right-to-left languages, taffy keeps `End` at
+the right edge, where the row starts: a switch that is on kept its knob on the
+"off" side in Arabic, and dialog buttons stayed at the reading start.
 
 ## Packaging changes
 

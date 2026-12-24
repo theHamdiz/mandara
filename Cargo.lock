@@ -4548,6 +4548,7 @@ dependencies = [
  "mandara-i18n",
  "mandara-services",
  "mandara-theme",
+ "mandara-version",
  "serde",
  "serde_json",
  "sha2 0.10.9",

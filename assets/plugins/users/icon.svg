@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Users</title>
+  <defs>
+    <linearGradient id="tile" x1="64" y1="40" x2="448" y2="496" gradientUnits="userSpaceOnUse"><stop stop-color="#268878"/><stop offset="1" stop-color="#124D4B"/></linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(98 48) rotate(45) scale(440 354)" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+    <linearGradient id="rim" x1="76" y1="28" x2="446" y2="482" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF" stop-opacity=".72"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".24"/></linearGradient>
+    <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+    <mask id="rear-clearance" maskUnits="userSpaceOnUse" x="72" y="144" width="370" height="272">
+      <rect x="72" y="144" width="370" height="272" fill="#FFFFFF"/>
+      <path d="M214 380c5-58 47-91 102-91s97 33 102 91v16H214z" fill="#000000" stroke="#000000" stroke-width="36" stroke-linejoin="round"/>
+      <circle cx="316" cy="228" r="44" fill="#000000" stroke="#000000" stroke-width="24"/>
+    </mask>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
+  <g clip-path="url(#tile-clip)"><path d="M-28 324C126 476 349 518 544 274v238H-28z" fill="#FFFFFF" opacity=".045"/></g>
+  <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
+  <path d="M92 380c5-58 47-91 102-91s97 33 102 91v16H92z" fill="#FFF2D5" fill-opacity=".1" stroke="#FFF2D5" stroke-width="20" stroke-linejoin="round" mask="url(#rear-clearance)"/>
+  <circle cx="194" cy="228" r="42" fill="#FFF2D5"/>
+  <path d="M214 380c5-58 47-91 102-91s97 33 102 91v16H214z" fill="#FFD58A" stroke="#FFF2D5" stroke-width="22" stroke-linejoin="round"/>
+  <circle cx="316" cy="228" r="44" fill="#FFD58A" stroke="#FFF2D5" stroke-width="10"/>
+</svg>

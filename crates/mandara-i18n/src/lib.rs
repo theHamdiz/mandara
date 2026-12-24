@@ -174,13 +174,6 @@ impl Lang {
         matches!(self, Lang::Ar | Lang::Fa | Lang::Ur)
     }
 
-    /// What goes between the items of a list. The Arabic comma carries a
-    /// right-to-left mark: beside Latin names a bare one ends up on the
-    /// wrong side of the word it follows.
-    pub fn list_separator(self) -> &'static str {
-        if self.is_rtl() { "\u{60C}\u{200F} " } else { ", " }
-    }
-
     /// The POSIX locale used for dates (`ar_EG`, `ja_JP`, …).
     pub fn posix(self) -> &'static str {
         match self {
@@ -387,6 +380,29 @@ pub fn tr(key: &str) -> String {
 /// Translates `key` and fills `{name}` placeholders.
 pub fn tf(key: &'static str, args: &[(&str, &dyn Display)]) -> String {
     fill(t(key), args)
+}
+
+/// What stands between the items of a list in `lang`. The Arabic comma
+/// carries a right-to-left mark: beside Latin names a bare one ends up on
+/// the wrong side of the word it follows.
+const fn list_separator(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Ar | Lang::Fa | Lang::Ur => "\u{60C}\u{200F} ",
+        Lang::Ja | Lang::Zh => "、",
+        _ => ", ",
+    }
+}
+
+/// `items` as one list in the current language: "a, b, c", or "أ، ب، ج".
+pub fn list<T: AsRef<str>>(items: &[T]) -> String {
+    let mut out = String::new();
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push_str(list_separator(language()));
+        }
+        out.push_str(item.as_ref());
+    }
+    out
 }
 
 /// The English key of a string translated into the current language (or

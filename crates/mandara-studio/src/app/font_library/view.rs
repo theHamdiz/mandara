@@ -919,7 +919,7 @@ impl FontLibrary {
             .py(px(SPACE_8_PX))
             .row()
             .items_center()
-            .child(div().flex_1().min_w(px(0.0)).line_clamp(2).text_start().text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().flex_1().min_w(px(0.0)).clamp_text(2).text_start().text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
             .child(icon_button("font-pane-close", "close", t("Close"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_pane(Pane::None, cx))));
         let content = div().id("font-pane").size_full().overflow_y_scroll().track_scroll(&scroll.0).child(div().w_full().pb(px(SPACE_12_PX)).child(body));
         let below = scroll.0.max_offset().y + scroll.0.offset().y;

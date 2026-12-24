@@ -370,9 +370,8 @@ fn item_card(a: &Active, palette: &MandaraPalette) -> AnyElement {
                     div()
                         .text_size(px(text::BODY_S))
                         .text_color(palette.on_surface_variant.hsla())
-                        .when(text_item, |el| el.line_clamp(2))
-                        .when(!text_item, |el| el.truncate().font_features(tabular_nums()))
-                        .child(a.detail.clone()),
+                        .when(text_item, |el| el.clamp_text(2).child(crate::bidi::paragraph(a.detail.clone())))
+                        .when(!text_item, |el| el.truncate().font_features(tabular_nums()).child(a.detail.clone())),
                 ),
         )
         .into_any_element()

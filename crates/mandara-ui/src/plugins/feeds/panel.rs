@@ -343,7 +343,7 @@ fn card(lib: &super::Library, item: Item, index: usize, selected: bool, now: i64
         .when(saved, |el| el.child(icon("bookmark", SAVED_ICON, readable(palette.tertiary, palette))));
     let words = div().flex_1().min_w(px(0.0)).h_full().flex().flex_col().gap(px(LINE_GAP))
         .child(meta)
-        .child(div().text_size(px(TITLE_PX)).font_weight(if read { FontWeight::NORMAL } else { FontWeight::SEMIBOLD }).text_color(fg.hsla()).line_clamp(2).child(crate::bidi::paragraph(entry.title.clone())))
+        .child(div().text_size(px(TITLE_PX)).font_weight(if read { FontWeight::NORMAL } else { FontWeight::SEMIBOLD }).text_color(fg.hsla()).clamp_text(2).child(crate::bidi::paragraph(entry.title.clone())))
         .when(!entry.summary.is_empty(), |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.with_alpha(if read { READ_ALPHA } else { 1.0 }).hsla()).truncate().child(entry.summary.clone())));
     div().h(px(CARD_H)).pb(px(CARD_GAP)).child(
         div().id(("feeds-card", index)).size_full().relative().rounded(px(crate::style::radius(CARD_RADIUS))).bg(fill.hsla()).hover(move |s| if selected { s } else { s.bg(hover.hsla()) }).cursor_pointer().overflow_hidden()

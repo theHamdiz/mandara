@@ -803,7 +803,10 @@ mod tests {
     /// end of what it read; the rest waits for the next.
     #[test]
     fn one_read_of_the_error_output_is_bounded() {
-        let (reader, mut writer) = std::io::pipe().unwrap();
+        // A socket pair instead of a pipe: it always holds what is written
+        // below, while a new pipe holds only 8 KiB once an account's pipes
+        // have reached the kernel's limit, and the writes would wait forever.
+        let (reader, mut writer) = std::os::unix::net::UnixStream::pair().unwrap();
         let mut tail = Tail::from_pipe(File::from(std::os::fd::OwnedFd::from(reader))).unwrap();
         // 40 KiB, each 1 KiB block holding its own number.
         let blocks = 40;

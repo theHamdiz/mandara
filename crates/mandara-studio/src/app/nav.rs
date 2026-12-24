@@ -737,7 +737,7 @@ impl StudioView {
             }
             None => div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Start it with `mandara`; its CPU and memory appear here live."))).into_any_element(),
         };
-        let foot = format!("{compositor} · {}", tf("{on} of {total} plugins on", &[("on", &on), ("total", &total)]));
+        let foot = format!("{} · {}", mandara_ui::bidi::ltr_isolate(&compositor), tf("{on} of {total} plugins on", &[("on", &on), ("total", &total)]));
         widget(p).child(head).child(body).child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(foot))).into_any_element()
     }
 
@@ -1227,5 +1227,26 @@ mod tests {
         let helper = &app[app.find("pub(crate) fn set_section").unwrap()..];
         let body = &helper[..helper.find("\n    }\n").unwrap()];
         assert!(body.contains("self.leave_plugin_page();") && body.contains(&format!("self{needle}section;")));
+    }
+
+    /// A text cut to its lines says so with "…": every clamp in Studio goes
+    /// through `Bidi::clamp_text`, which adds it.
+    #[test]
+    fn text_cut_to_its_lines_always_ends_with_an_ellipsis() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    let plain = text.lines().enumerate().filter(|(_, line)| line.contains(concat!(".line_", "clamp(")));
+                    found.extend(plain.map(|(n, _)| format!("{}:{}", path.file_name().unwrap().to_string_lossy(), n + 1)));
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+        assert!(found.is_empty(), "clamped without an ellipsis: {found:?}");
     }
 }

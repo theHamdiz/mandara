@@ -65,7 +65,7 @@ pub fn value_label(spec: &ParamSpec, value: f32) -> String {
     match spec.unit {
         "" => number,
         "%" | "°" => format!("{number}{}", spec.unit),
-        unit => format!("{number} {unit}"),
+        unit => format!("{number} {}", mandara_i18n::tr(unit)),
     }
 }
 

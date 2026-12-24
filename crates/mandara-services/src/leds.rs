@@ -2,21 +2,18 @@
 //! keyboard backlight level (`/sys/class/leds/*::kbd_backlight`).
 //!
 //! LED attributes don't notify, so the (tiny) sysfs files are sampled a
-//! few times a second through descriptors opened once — and only while
-//! `enabled` is set; otherwise the task idles.
+//! few times a second through descriptors opened once, and only while
+//! someone holds the receiver: dropping it ends the thread and closes the
+//! files.
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 const LEDS_ROOT: &str = "/sys/class/leds";
-/// Sampling period while enabled.
+/// Sampling period.
 const SAMPLE: Duration = Duration::from_millis(200);
-/// Re-check of the enable flag while idle.
-const IDLE_CHECK: Duration = Duration::from_secs(1);
 /// Re-scan for keyboards plugged in later.
 const RESCAN: Duration = Duration::from_secs(10);
 const UPDATE_QUEUE: usize = 4;
@@ -118,9 +115,9 @@ pub fn diff(a: &LedState, b: &LedState) -> Vec<LedChange> {
     out
 }
 
-/// Reports indicator changes while `enabled`. `None` without any keyboard
-/// LED at all.
-pub fn watch(enabled: Arc<AtomicBool>) -> Option<async_channel::Receiver<LedChange>> {
+/// Reports indicator changes from now on, until the receiver is dropped.
+/// `None` without any keyboard LED at all.
+pub fn watch() -> Option<async_channel::Receiver<LedChange>> {
     if Files::open().is_empty() {
         return None;
     }
@@ -134,12 +131,6 @@ pub fn watch(enabled: Arc<AtomicBool>) -> Option<async_channel::Receiver<LedChan
         loop {
             if tx.is_closed() {
                 return;
-            }
-            if !enabled.load(Ordering::Relaxed) {
-                std::thread::sleep(IDLE_CHECK);
-                // Don't report what changed while off.
-                last = files.sample();
-                continue;
             }
             std::thread::sleep(SAMPLE);
             if scanned.elapsed() >= RESCAN {

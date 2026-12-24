@@ -1032,6 +1032,21 @@ mod tests {
         assert!(granted.is_some_and(|e| e != mandara_services::plugin_net::PUBLIC_IMAGE_FAILED));
     }
 
+    /// With the On-screen displays plugin off, a plugin's pill isn't an
+    /// error: it is told that nothing showed, and carries on.
+    #[test]
+    fn a_pill_while_on_screen_displays_are_off_is_quietly_not_shown() {
+        crate::test_app::run(&[|cx| {
+            let mut registry = mandara_plugins::PluginRegistry::default();
+            crate::osd::register(&mut registry);
+            cx.set_global(registry);
+            crate::test_app::switch(crate::osd::ID, false, cx);
+            let payload = json!({ "title": "Backup", "level": 40 }).as_object().cloned().unwrap();
+            let request = Request { id: 1, capability: Capability::Osd, operation: "show".into(), payload };
+            assert_eq!(run("someone", &request, cx), Some(Ok(json!({ "shown": false }))));
+        }]);
+    }
+
     #[test]
     fn pages_are_bounded() {
         let map = |v: Value| v.as_object().cloned().unwrap();
