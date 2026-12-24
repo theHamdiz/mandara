@@ -5,7 +5,8 @@
 //! itself at about the size a puzzle keeps. The rest of the handful is used
 //! up before Commons is asked again, and a server that asks for quiet gets
 //! it. Nothing is sent but the categories of the subject and the name every
-//! Wikimedia client has to give.
+//! Wikimedia client has to give: titles come in every language there is, so
+//! the question doesn't tell which one the shell speaks.
 //!
 //! A reply is a stranger's text: only secure addresses on Wikimedia's own
 //! hosts are followed (redirects included), sizes are capped, markup becomes
@@ -16,7 +17,7 @@ use std::io::Read as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use mandara_i18n::tk;
+use mandara_i18n::{Lang, tk};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -307,24 +308,48 @@ struct Info {
 
 #[derive(Default, Deserialize)]
 struct Meta {
+    /// Its title, or its file's name if nobody gave it one.
     #[serde(rename = "ObjectName")]
     name: Option<Value>,
+    #[serde(rename = "ImageDescription")]
+    description: Option<Value>,
     #[serde(rename = "Artist")]
     artist: Option<Value>,
     #[serde(rename = "LicenseShortName")]
     licence: Option<Value>,
 }
 
-/// Commons gives text mostly, and a number now and then.
+/// Commons gives text mostly, a number now and then, and what was written
+/// in several languages as an object: `{"en": …, "fr": …, "_type": "lang"}`.
 #[derive(Deserialize)]
 struct Value {
     value: serde_json::Value,
 }
 
+impl Value {
+    /// What it says in `lang`, if it says which languages it is in: the
+    /// language itself first, then a kind of it (`pt-br`).
+    fn in_language(&self, lang: Lang) -> Option<&str> {
+        let texts = self.value.as_object()?;
+        let kind = |key: &str| key.strip_prefix(lang.code()).is_some_and(|rest| rest.starts_with('-'));
+        texts.get(lang.code()).or_else(|| texts.iter().find(|(key, _)| kind(key)).map(|(_, text)| text))?.as_str()
+    }
+
+    /// What it says without naming a language.
+    fn plain(&self) -> &str {
+        self.value.as_str().unwrap_or_default()
+    }
+
+    /// One line of it, in whichever language is there.
+    fn line(&self, max: usize) -> String {
+        let any = || self.value.as_object()?.iter().find(|(key, _)| *key != "_type")?.1.as_str();
+        line(self.in_language(Lang::En).or_else(any).unwrap_or(self.plain()), max)
+    }
+}
+
 /// A stranger's markup as one line of plain text, without control
 /// characters or marks that change the direction of what follows.
-fn line(value: Option<&Value>, max: usize) -> String {
-    let Some(html) = value.and_then(|v| v.value.as_str()) else { return String::new() };
+fn line(html: &str, max: usize) -> String {
     let mut end = html.len().min(MAX_MARKUP);
     while !html.is_char_boundary(end) {
         end -= 1;
@@ -350,8 +375,66 @@ fn is_unknown(author: &str) -> bool {
     a.is_empty() || a.starts_with("unknown") || a.starts_with("anonymous") || a == "n/a"
 }
 
+/// A stranger's markup as a title: short enough to be one, and without the
+/// full stop of a single sentence.
+fn short(html: &str) -> Option<String> {
+    // Longer markup is cut, and what is left of it may look short.
+    let text = (html.len() <= MAX_MARKUP).then(|| line(html, 2 * MAX_TITLE)).filter(|t| !t.is_empty() && t.chars().count() <= MAX_TITLE)?;
+    let one = |stop: char| text.strip_suffix(stop).filter(|t| !t.contains(stop));
+    Some(one('.').or_else(|| one('。')).map_or_else(|| text.clone(), |t| t.trim_end().to_owned()))
+}
+
+/// A file's name without its namespace and its extension.
+fn stem(file: &str) -> &str {
+    let file = file.strip_prefix("File:").unwrap_or(file);
+    file.rsplit_once('.').map_or(file, |(name, _)| name)
+}
+
+/// A file's name as a title: no extension, spaces between its words, and
+/// not the number it has in its series. A number that may be part of the
+/// name stays where `numbered` things are shown: "NGC 4414", "Boeing 747".
+fn file_title(file: &str, numbered: bool) -> String {
+    /// Letters a name must keep to be one: "DSC 0123" is better whole.
+    const LETTERS: usize = 4;
+    /// Digits only a camera or a catalogue counts with.
+    const COUNTER: usize = 5;
+    let name = stem(file);
+    // With spaces in it, its hyphens are its own: "Pont Saint-Bénézet".
+    let spaced = name.contains(' ');
+    let words = |s: &str| s.split(|c: char| c.is_whitespace() || c == '_' || c == '-' && !spaced).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ");
+    let mut title = name.trim();
+    loop {
+        let bracket = title.strip_suffix(')');
+        let inner = bracket.unwrap_or(title);
+        let rest = inner.trim_end_matches(|c: char| c.is_ascii_digit());
+        let digits = &inner[rest.len()..];
+        let before = if bracket.is_some() { rest.strip_suffix('(') } else { Some(rest) };
+        let Some(before) = before.filter(|_| !digits.is_empty()) else { break };
+        // A digit that ends a word belongs to it ("CO2").
+        let apart = bracket.is_some() || before.ends_with([' ', '-', '_']);
+        let counter = bracket.is_some() || digits.starts_with('0') || digits.len() >= COUNTER || !before.ends_with(' ');
+        if !apart || numbered && !counter {
+            break;
+        }
+        title = before.trim_end_matches([' ', '-', '_', ',']);
+    }
+    let kept = if title.chars().filter(|c| c.is_alphabetic()).count() < LETTERS { name } else { title };
+    line(&words(kept), MAX_TITLE)
+}
+
+/// What to call a photo: its title or a short description in `lang`, else
+/// in English, else a title in whatever language, else its file's name.
+fn title(of: Subject, file: &str, meta: &Meta, lang: Lang) -> String {
+    let told = |lang| [&meta.name, &meta.description].into_iter().flatten().find_map(|v| short(v.in_language(lang)?));
+    let own = || {
+        let bare = |name: &str| name.replace('_', " ");
+        meta.name.as_ref().and_then(|v| short(v.plain())).filter(|t| bare(stem(t)) != bare(stem(file)) && bare(t) != bare(stem(file)))
+    };
+    told(lang).or_else(|| told(Lang::En)).or_else(own).unwrap_or_else(|| file_title(file, matches!(of, Subject::Space | Subject::Vehicles)))
+}
+
 impl Candidate {
-    fn of(of: Subject, p: Page) -> Option<Self> {
+    fn of(of: Subject, p: Page, lang: Lang) -> Option<Self> {
         let info = p.imageinfo.into_iter().next()?;
         let (long, short) = (info.width.max(info.height), info.width.min(info.height));
         if !matches!(info.mime.as_str(), "image/jpeg" | "image/png") || short < MIN_SIDE || long as f32 > short as f32 * MAX_RATIO {
@@ -361,25 +444,20 @@ impl Candidate {
         // It carries a note of where it was found.
         image.set_query(None);
         image.set_fragment(None);
-        let author = line(info.extmetadata.artist.as_ref(), MAX_AUTHOR);
-        let licence = line(info.extmetadata.licence.as_ref(), MAX_LICENCE);
+        let author = info.extmetadata.artist.as_ref().map(|v| v.line(MAX_AUTHOR)).unwrap_or_default();
+        let licence = info.extmetadata.licence.as_ref().map(|v| v.line(MAX_LICENCE)).unwrap_or_default();
         if is_unknown(&author) || !is_free(&licence) {
             return None;
         }
-        let mut title = line(info.extmetadata.name.as_ref(), MAX_TITLE);
-        if title.is_empty() {
-            let file = p.title.strip_prefix("File:").unwrap_or(&p.title);
-            let file = file.rsplit_once('.').map_or(file, |(name, _)| name);
-            title = line(Some(&Value { value: file.into() }), MAX_TITLE);
-        }
+        let title = title(of, &p.title, &info.extmetadata, lang);
         Some(Self { of, image, title, author, licence, page: page(&info.descriptionurl)? })
     }
 }
 
-/// The usable photos of a reply.
-fn candidates(of: Subject, body: &[u8]) -> Result<Vec<Candidate>, Failure> {
+/// The usable photos of a reply, their titles in `lang` where they can be.
+fn candidates(of: Subject, body: &[u8], lang: Lang) -> Result<Vec<Candidate>, Failure> {
     let answer: Answer = serde_json::from_slice(body).map_err(|e| Failure::Unusable(e.to_string()))?;
-    Ok(answer.query.map(|q| q.pages).unwrap_or_default().into_iter().take(HANDFUL).filter_map(|p| Candidate::of(of, p)).collect())
+    Ok(answer.query.map(|q| q.pages).unwrap_or_default().into_iter().take(HANDFUL).filter_map(|p| Candidate::of(of, p, lang)).collect())
 }
 
 /// The question for a handful of random photos of `subject` that fit in
@@ -404,7 +482,8 @@ fn question(subject: Subject, px: u32, seed: u64) -> Url {
         ("iiprop", "url|size|mime|extmetadata"),
         ("iiurlwidth", px.as_str()),
         ("iiurlheight", px.as_str()),
-        ("iiextmetadatafilter", "LicenseShortName|Artist|ObjectName"),
+        ("iiextmetadatamultilang", "1"),
+        ("iiextmetadatafilter", "LicenseShortName|Artist|ObjectName|ImageDescription"),
     ]);
     u
 }
@@ -459,7 +538,7 @@ impl<T: Transport> Commons<T> {
         let of = subject.picked(seed);
         if !self.left.iter().any(|c| c.of == of) {
             let reply = self.get(question(of, px, seed), MAX_REPLY_BYTES, is_api, now, cancel)?;
-            self.left.extend(candidates(of, &reply)?);
+            self.left.extend(candidates(of, &reply, mandara_i18n::language())?);
         }
         let at = self.left.iter().position(|c| c.of == of).ok_or_else(|| Failure::Unusable("none with a free licence and an author".into()))?;
         let c = self.left.remove(at);
