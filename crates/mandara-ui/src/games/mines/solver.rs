@@ -212,6 +212,11 @@ const BUDGET: Duration = Duration::from_millis(2500);
 /// is set: nobody waits for the field any more.
 pub fn lay(game: &mut Game, first: usize, seed: u64, stop: &AtomicBool) {
     let until = Instant::now() + BUDGET;
+    lay_until(game, first, seed, || stop.load(Ordering::Relaxed) || Instant::now() >= until);
+}
+
+/// [`lay`], trying until `over` says so.
+fn lay_until(game: &mut Game, first: usize, seed: u64, mut over: impl FnMut() -> bool) {
     let mut rng = Rng::new(seed);
     let mut plain = game.clone();
     plain.lay(first, seed);
@@ -221,7 +226,7 @@ pub fn lay(game: &mut Game, first: usize, seed: u64, stop: &AtomicBool) {
         mines.clear();
         mines.extend((0..game.len()).filter(|c| game.mine(*c)).map(|c| c as u16));
         for _ in 0..REPAIRS {
-            if stop.load(Ordering::Relaxed) || Instant::now() >= until {
+            if over() {
                 break 'deals;
             }
             let mut p = Player::new(game);
@@ -283,19 +288,30 @@ mod tests {
         }
     }
 
+    /// [`lay`] with `tries` fields to try, however slow the machine is.
+    fn lay_in(tries: usize, game: &mut Game, first: usize, seed: u64) {
+        let mut left = tries;
+        lay_until(game, first, seed, || {
+            let over = left == 0;
+            left = left.saturating_sub(1);
+            over
+        });
+    }
+
     #[test]
     fn classic_fields_come_out_guess_free_and_keep_the_first_click_open() {
+        const TRIES: usize = 1_000;
         for level in [Level::Beginner, Level::Intermediate, Level::Expert] {
             let shape = level.shape().unwrap();
             for seed in 0..12u64 {
                 let first = (seed as usize * 53) % shape.cells();
                 let mut g = Game::new(level, shape);
-                lay(&mut g, first, seed, &AtomicBool::new(false));
+                lay_in(TRIES, &mut g, first, seed);
                 assert!(g.no_guess, "{level:?} {seed}");
                 assert!(solves(&g, first) && g.near(first) == 0 && !g.mine(first));
                 assert!(g.valid());
                 let mut again = Game::new(level, shape);
-                lay(&mut again, first, seed, &AtomicBool::new(false));
+                lay_in(TRIES, &mut again, first, seed);
                 assert_eq!(g, again, "a seed deals one field");
             }
         }
@@ -304,7 +320,7 @@ mod tests {
     #[test]
     fn a_crowded_field_is_dealt_as_it_is_and_says_so() {
         let mut g = Game::new(Level::Custom, Shape::custom(30, 24, 700));
-        lay(&mut g, 0, 1, &AtomicBool::new(false));
+        lay_in(20, &mut g, 0, 1);
         assert!(!g.no_guess && g.valid() && g.state == State::Playing);
     }
 
