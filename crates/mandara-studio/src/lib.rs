@@ -384,6 +384,10 @@ fn open_window(cx: &mut App) -> Option<WindowHandle<StudioView>> {
     match cx.open_window(options, |window, cx| cx.new(|cx| {
         cx.observe_window_visibility(window, |view: &mut StudioView, _, window, cx| {
             view.market_visibility(window.is_visible());
+            if !window.is_visible() {
+                // Nothing draws a hidden window, so no page can do it.
+                view.hide_font_library(cx);
+            }
             cx.notify();
         }).detach();
         cx.observe_window_bounds(window, move |view: &mut StudioView, window, cx| {

@@ -830,11 +830,17 @@ impl FontLibrary {
                 installs::dismiss(cx);
                 this.status.update(cx, |_, cx| cx.notify());
             }));
-            rows.push(status_row(note.text.clone(), None, (!note.ok).then_some(p.warning_amber), vec![close.into_any_element()], p));
+            let row = status_row(note.text.clone(), None, None, vec![close.into_any_element()], p);
+            rows.push(if note.ok {
+                row
+            } else {
+                // Amber text is too faint on light surfaces.
+                let alert = div().flex_none().pad_start(px(GROUP_ROW_PAD_X_PX)).child(icon("alert", ICON_16_PX, p.warning_amber));
+                div().w_full().row().items_center().child(alert).child(div().flex_1().min_w(px(0.0)).child(row)).into_any_element()
+            });
         }
         let summary = installs::summary(cx);
         if summary.failed > 0 {
-
             let retry = pill("fonts-retry", Some("refresh"), t("Retry"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 installs::retry(&this.env, None, cx);
                 this.selection_changed(cx);
@@ -910,10 +916,11 @@ impl FontLibrary {
             .w_full()
             .pad_start(px(GROUP_ROW_PAD_X_PX))
             .pad_end(px(SPACE_8_PX))
-            .h(px(DIM_52_PX))
+            .min_h(px(DIM_52_PX))
+            .py(px(SPACE_8_PX))
             .row()
             .items_center()
-            .child(div().flex_1().min_w(px(0.0)).truncate().text_start().text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().flex_1().min_w(px(0.0)).line_clamp(2).text_start().text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
             .child(icon_button("font-pane-close", "close", t("Close"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_pane(Pane::None, cx))));
         let content = div().id("font-pane").size_full().overflow_y_scroll().track_scroll(&scroll.0).child(div().w_full().pb(px(SPACE_12_PX)).child(body));
         let below = scroll.0.max_offset().y + scroll.0.offset().y;
@@ -1074,7 +1081,12 @@ impl FontLibrary {
                 let address = address.clone();
                 move |this, _: &ClickEvent, _, cx| this.remove_source(&address, cx)
             }));
-            rows.push(entry(title.into(), format!("{}\n{state}\n{address}", t("Not checked by Mandara")), Some(remove.into_any_element())));
+            let mut about = format!("{}\n{state}", t("Not checked by Mandara"));
+            if title != address {
+                about.push('\n');
+                about.push_str(&address);
+            }
+            rows.push(entry(title.into(), about, Some(remove.into_any_element())));
         }
         let field = self
             .address

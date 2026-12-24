@@ -12,7 +12,7 @@ use mandara_services::font_library::store::{FROM_FILES, Installed, InstalledFile
 use mandara_services::font_library::view::Filter;
 use mandara_services::font_library::{Env, FamilyRef, Key, Sort, State, Work};
 
-use super::{Asked, Confirm, FontLibrary, Kept, Preview, Removal, installs, read, same_receipts, stop};
+use super::{Asked, Confirm, FontLibrary, Kept, Preview, Removal, Row, installs, read, same_receipts, stop};
 
 fn receipt(source: &str, family: &str) -> Installed {
     let file = InstalledFile { name: format!("{family}-Regular.ttf"), size: 7, sha256: "0".repeat(64), license: false };
@@ -153,6 +153,22 @@ impl FontLibrary {
         assert!(self.previews.is_some());
         Arc::downgrade(&picture)
     }
+}
+
+/// Lists that are read again find the pictures already drawn.
+#[test]
+fn reading_the_lists_again_keeps_the_pictures() {
+    in_app(async |dir, cx| {
+        let library = loaded(one_family(dir.path(), "127.0.0.1:9", 4), &cx).await;
+        let picture = cx.update(|cx| library.update(cx, |library, cx| library.show_first(cx)));
+        cx.update(|cx| library.update(cx, FontLibrary::reload));
+        let weak = library.downgrade();
+        until(&cx, "the lists to be read again", move |cx| weak.upgrade().is_some_and(|l| !l.read(cx).loading)).await;
+        library.read_with(&cx, |library, _| {
+            assert!(picture.upgrade().is_some());
+            assert!(matches!(library.row(library.shown[0]), Some(Row { preview: Preview::Ready(..), .. })));
+        });
+    });
 }
 
 /// A server that hands out one file a piece at a time.

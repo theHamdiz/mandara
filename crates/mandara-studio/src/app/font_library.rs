@@ -445,9 +445,10 @@ impl FontLibrary {
         self.pending = None;
         self.loading = false;
         self.unlisted = false;
-        // References and pictures belong to the lists they were made from.
+        // References belong to the lists they were made from.
         self.previews = None;
-        self.release_rows(None, cx);
+        let before = std::mem::take(&mut self.rows);
+        self.visible = 0..0;
         self.sources = loaded.library.catalogs().iter().map(Catalog::meta).collect();
         self.scripts = loaded.library.scripts().into_iter().filter(|(_, name, _)| view::known_script(name)).map(|(code, name, _)| (code, name.into())).collect();
         self.library = Arc::new(loaded.library);
@@ -465,6 +466,7 @@ impl FontLibrary {
                 self.selected.set(family, true);
             }
         }
+        self.keep_pictures(before, cx);
         self.count_selected();
         self.confirm = Confirm::default();
         self.detail = None;
@@ -493,8 +495,9 @@ impl FontLibrary {
     fn set_online(&mut self, on: bool, cx: &mut Context<Self>) {
         update_config(cx, move |c| c.font_library.online = on);
         self.error = None;
-        // Rows drawn without a preview may have one now, and the reverse.
-        self.release_rows(None, cx);
+        // Rows drawn without a preview may have one now.
+        let before = std::mem::take(&mut self.rows);
+        self.keep_pictures(before, cx);
         if on && self.state == State::Missing {
             self.fetch(false, cx);
         } else if !on {
@@ -847,6 +850,20 @@ impl FontLibrary {
             row.release(window.as_deref_mut(), cx);
         }
         self.visible = 0..0;
+    }
+
+    /// Only the rows of `before` with a picture stay, so reading the lists
+    /// again leaves nothing on screen empty.
+    fn keep_pictures(&mut self, before: Vec<Row>, cx: &mut App) {
+        for mut old in before {
+            let new = if matches!(old.preview, Preview::Ready(..)) { self.find(&old.key).and_then(|family| self.make_row(family, cx)) } else { None };
+            if let Some(mut row) = new {
+                std::mem::swap(&mut row.preview, &mut old.preview);
+                self.rows.push(row);
+            } else {
+                old.release(None, cx);
+            }
+        }
     }
 
     /// Makes sure the rows for the families in `range` exist; the ones not

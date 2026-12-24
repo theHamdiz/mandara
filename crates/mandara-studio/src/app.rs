@@ -2893,7 +2893,7 @@ impl Render for StudioView {
             self.app_templates = Default::default();
             self.studio_looks.release();
             self.native_shortcuts.release();
-            self.fonts.hide_library(cx);
+            self.hide_font_library(cx);
             keybind_conflicts::release(cx);
             self.updates.changelog = None;
             self.lock_designs = None;

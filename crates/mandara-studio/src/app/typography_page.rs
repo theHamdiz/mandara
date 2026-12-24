@@ -77,7 +77,7 @@ pub(super) struct Tabs {
 impl Tabs {
     /// Lets go of the library (its lists, rows and pictures), keeping what
     /// was typed and picked. Installs go on.
-    pub(super) fn hide_library(&mut self, cx: &gpui::App) {
+    fn hide_library(&mut self, cx: &gpui::App) {
         if let Some(library) = self.library.take() {
             self.kept = library.read(cx).kept();
         }
@@ -285,6 +285,10 @@ impl StudioView {
     pub(super) fn release_typography(&mut self, cx: &mut Context<Self>) {
         self.fonts = Tabs::default();
         font_library::stop(cx);
+    }
+
+    pub(crate) fn hide_font_library(&mut self, cx: &gpui::App) {
+        self.fonts.hide_library(cx);
     }
 
     /// Whether the library fills the window (its list scrolls, not the page).
