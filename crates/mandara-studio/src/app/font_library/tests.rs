@@ -190,6 +190,28 @@ fn reading_the_lists_again_keeps_the_pictures() {
     });
 }
 
+/// Rows keep their words, so another language has to write them anew.
+#[test]
+fn rows_follow_the_language_and_keep_their_pictures() {
+    in_app(async |dir, cx| {
+        let library = loaded(one_family(dir.path(), "127.0.0.1:9", 4), &cx).await;
+        cx.update(|cx| {
+            library.update(cx, |library, cx| {
+                let picture = library.show_first(cx);
+                let first = library.shown[0];
+                let row = library.rows.iter_mut().find(|row| row.family == first).unwrap();
+                let about = std::mem::replace(&mut row.about, "النمط: 1".into());
+                library.speak(library.lang, cx);
+                assert_ne!(library.row(first).unwrap().about, about, "the same language changes nothing");
+                library.lang = mandara_i18n::Lang::Ar;
+                library.speak(mandara_i18n::language(), cx);
+                assert_eq!(library.row(first).unwrap().about, about);
+                assert!(picture.upgrade().is_some());
+            });
+        });
+    });
+}
+
 /// A server that answers everything with `body`, a piece at a time.
 fn slow_server(body: Vec<u8>) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

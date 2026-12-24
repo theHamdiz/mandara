@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Context, Entity, FocusHandle, RenderImage, ScrollStrategy, SharedString, Task, UniformListScrollHandle, WeakEntity, Window};
-use mandara_i18n::t;
+use mandara_i18n::{Lang, t};
 use mandara_services::font_library::catalog::{Builder, Catalog, Detail, Entry, FontFile, SourceMeta};
 use mandara_services::font_library::preview::{Drawn, Look, Origin, Previews, Want};
 use mandara_services::font_library::{Category, Env, Event, FamilyRef, FamilySet, Filter, Installed, Key, Library, Outcome, Script, Sort, State, Work, source};
@@ -206,6 +206,8 @@ pub(super) struct FontLibrary {
     visible: Range<usize>,
     previews: Option<Previews>,
     look: Option<Look>,
+    /// The language the rows are written in.
+    lang: Lang,
     settling: bool,
 
     pane: Pane,
@@ -338,6 +340,7 @@ impl FontLibrary {
             visible: 0..0,
             previews: None,
             look: None,
+            lang: mandara_i18n::language(),
             settling: false,
             detail: None,
             menu: None,
@@ -886,6 +889,15 @@ impl FontLibrary {
         }
     }
 
+    /// Writes the rows in `lang`.
+    fn speak(&mut self, lang: Lang, cx: &mut App) {
+        if std::mem::replace(&mut self.lang, lang) != lang {
+            let before = std::mem::take(&mut self.rows);
+            self.keep_pictures(before, cx);
+            self.visible = 0..0;
+        }
+    }
+
     /// Makes sure the rows for the families in `range` exist; the ones not
     /// drawn for longest go when there are too many.
     fn prepare(&mut self, range: Range<usize>, look: Look, window: &mut Window, cx: &mut Context<Self>) {
@@ -893,6 +905,7 @@ impl FontLibrary {
             self.look = Some(look);
             self.release_rows(Some(window), cx);
         }
+        self.speak(mandara_i18n::language(), cx);
         self.tick = self.tick.wrapping_add(1);
         // The family in the pane keeps its row, listed or not.
         let open = if let Pane::Family(family) = self.pane { Some(family) } else { None };
