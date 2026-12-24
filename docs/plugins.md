@@ -29,7 +29,7 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 </tr>
 </table>
 
-The 102 first-party plugins (54 of them ship switched off, marked *opt-in*):
+The 105 first-party plugins (57 of them ship switched off, marked *opt-in*):
 
 | Plugin | What it does |
 |---|---|
@@ -76,6 +76,9 @@ The 102 first-party plugins (54 of them ship switched off, marked *opt-in*):
 | **Pomodoro** | Focus timer with breaks and session tracking | *(opt-in)*
 | **Sudoku** | The number puzzle at four levels, with notes, highlights, hints, undo and a timer, in the bar and on the desktop *(opt-in)* |
 | **2048** | Slide and merge tiles to 2048 on a 3 × 3 to 6 × 6 board, with smooth tiles, best scores and undo, in the bar and on the desktop *(opt-in)* |
+| **Picture puzzle** | A jigsaw of any picture you choose, your wallpaper or the one that ships with it, in 12 to 300 pieces that snap together, in the bar and on the desktop *(opt-in)* |
+| **Number slide** | Slide numbered tiles into order round one gap, on boards from 3 × 3 to 8 × 8, with a best time and move count for every size, in the bar and on the desktop *(opt-in)* |
+| **Minesweeper** | Clear the field at three levels or a size of your own: the first click always opens an area, and fields that never need a guess are one switch away, in the bar and on the desktop *(opt-in)* |
 | **Date, time & location** | Studio → Date, Time & Location's clock side: the system time zone and network time (with a fix when they disagree with your location), the clock and date formats, and `time`, `time zone`, `time zones`, `time auto`. The clock is essential, so switching it off or removing it changes nothing you see: the formats and time zone keep applying and the clock still redraws when the system time changes. The system clock card is released the moment it goes off, the format rows wait behind the plugin's offer and the time commands are refused; the 24-hour clock, week start, location, weather and calendar events stay on the page, and the bar clock's *Show seconds* (also on the Bar page) and *Date in the bar* stay with the Clock plugin. The format rows waiting are *Leading zero*, the bar and lock screen time and date formats, *Date language*, *Week numbers*, *Weekend*, *Hijri dates* and *Eastern Arabic numerals*. The Clock plugin's settings list the bar clock's and its calendar's among them (all but the lock screen formats) while Date, time & location is on. Switched off or removed, its own settings offer it back instead of an empty list. Its details list its access: the system time zone and network time through systemd-timedated (each change asks for your password) and, while Weather is on, a time zone lookup for your location at open-meteo.com |
 | **Weather** | Animated current conditions, hourly and 5-day forecast |
 | **Typography** | Studio → Typography: interface, display, Arabic and monospace fonts, size and weight, and System font sync. Fonts are essential, so switching it off or removing it changes nothing you see: the shell keeps drawing with the fonts already chosen and the page shows them under the plugin's offer. Automatic font sync pushes nothing more, and a sync already waiting or under way stops before its next group of targets (Fontconfig with browsers and Flatpak apps, then GTK, Qt and KDE): a group it has started finishes, every Flatpak app's drop-in included, and what it already wrote stays; a restore of fonts it set, for sync switched off or a target deselected, runs to its end once it has started and otherwise waits for the next one; `mandara msg fonts sync` still syncs on demand). The settings wait behind the offer, but the page still offers to authorize a Fontconfig folder owned by root, which `fonts sync` sends you there for. If that folder holds a drop-in at Mandara's file name that Mandara didn't write, the page keeps it and asks you to move or rename it instead of offering to authorize |
@@ -146,7 +149,8 @@ widgets themselves are in [Your desktop](desktop.md#desktop-widgets).
 
 **Sidebar cards** come from Quick settings, Weather, Notifications, Media,
 Audio, Resources, To-do, Notes, Pomodoro, Prayer times, Jannah, the Qur'an,
-Hadith, Radio, Feeds, Reddit, Sudoku and 2048 (and any third-party plugin).
+Hadith, Radio, Feeds, Reddit, Sudoku, 2048, Picture puzzle, Number slide and
+Minesweeper (and any third-party plugin).
 Every one of them is in Studio → Bars → Sidebars → **Tabs** → *Add a widget*,
 under *Add to sidebar* on its page in Studio → Plugins, and in
 `mandara msg sidebar tab widget add <tab> <id>`. Placing a card switches its
@@ -173,7 +177,7 @@ the process hunter, the authenticator, soundscapes, the radio, world clock, netw
 speed, the color picker, Pomodoro, notes, to-do, privacy, the app
 installer, the shortcuts cheatsheet, task progress, eye breaks,
 presentation mode, share to phone, Tailscale, the uptime monitor, local
-AI, listening ports, Git repositories, CI status, crash reports, Reddit, Stash, Sudoku, 2048, Jannah, the Qur'an and Hadith.
+AI, listening ports, Git repositories, CI status, crash reports, Reddit, Stash, Sudoku, 2048, Picture puzzle, Number slide, Minesweeper, Jannah, the Qur'an and Hadith.
 Turn any of them on in Studio → Plugins or with
 `mandara msg plugins enable <id>`. **Upgrading from 0.1 changes nothing you
 had:** a config written before these defaults keeps every plugin it had on
@@ -325,11 +329,12 @@ stash keeps live in `~/.cache/mandara/stash/`; the shelves themselves in
 removes what closed shelves kept, oldest first; it never removes items of
 open shelves without asking.
 
-## Games: Sudoku and 2048
+## Games
 
-Two opt-in games (Studio → Plugins, `mandara msg plugins enable sudoku` /
-`2048`, or type *sudoku*, *2048*, *games* or *puzzle* in the launcher and
-pick **Turn on**). Each has a bar item with a drop-down panel (put it
+Five opt-in games: Sudoku, 2048, Picture puzzle, Number slide and
+Minesweeper (Studio → Plugins, `mandara msg plugins enable sudoku` / `2048` /
+`picture-puzzle` / `number-slide` / `minesweeper`, or type a game's name,
+*games* or *puzzle* in the launcher and pick **Turn on**). Each has a bar item with a drop-down panel (put it
 in a bar group from its page in Studio → Plugins), a playable sidebar card
 (Studio → Bars → Sidebars, or `mandara msg sidebar tab widget add Overview
 sudoku`) and a desktop widget (Studio → Desktop → Widgets → Add, or
@@ -358,16 +363,59 @@ sidebar card and the widget, on every display.
   Animations off). Reach 2048 to win, then keep going or start again.
   Settings: board size (3–6, used for the next game), animations, undo,
   the accent colour and the score in the bar.
+- **Picture puzzle** cuts any picture into interlocking pieces: PNG, JPEG,
+  WebP, GIF (its first frame) or BMP. It starts with a picture of its own;
+  **New puzzle** offers the same picture cut anew, *Choose a picture…*, *My
+  wallpaper* and the built-in one, with about 12, 24, 48, 96, 150 or 300
+  pieces, dealt upright or turned. Drag pieces out of the tray; they snap
+  to their neighbours and into place, and joined pieces move together. A
+  single piece can go back into the tray, and the tray scrolls with the
+  wheel, a finger or its arrows. *Edges* keeps only edge pieces in the
+  tray, *Guide* shows the finished picture faintly, and holding *Peek*
+  shows it whole. In a turned puzzle, click a piece or right-click it to
+  turn it. Keys: Tab picks a piece, Enter puts it on the table, arrows move
+  it (Shift: a little), R turns it, Backspace returns it, E, G and P are
+  the three buttons, U or Ctrl+Z takes a move back and N starts a new one.
+  **Mandara keeps a smaller private copy of a picture you choose** in
+  `~/.local/share/mandara/games/`, so the puzzle survives when the file
+  moves or is deleted; the copy goes once another puzzle has taken its
+  place. The pieces share one texture, cut at the size they are drawn, and
+  it is freed when the last view closes. Settings: pieces, turned pieces,
+  the faint picture, animations, undo, timer, the accent colour and the
+  progress in the bar.
+- **Number slide** is the sliding number puzzle. Click a tile in line with
+  the gap to move it and every tile between at once; the arrows, WASD, a
+  drag or a swipe slide one tile. Every board can be solved. U or Ctrl+Z
+  takes back a move. Best times and move counts are kept for each size.
+  Settings: board size (3–8, used for the next game), marking tiles in
+  place, animations, undo, timer, the accent colour and the time in the
+  bar.
+- **Minesweeper** has the classic Beginner (9 × 9, 10 mines), Intermediate
+  (16 × 16, 40) and Expert (30 × 16, 99) fields and a Custom one (up to
+  30 × 24). The first click never hits a mine and always opens an area.
+  Click opens a cell, right click flags it (again: a question mark), and
+  clicking a number with all its flags set opens the cells around it. On a
+  touch screen, press and hold to flag, or switch on *Flag mode*. Arrows
+  move, Enter or Space opens, F flags. *Never needs a guess* looks for
+  fields you can clear by thinking alone, in the background; on very dense
+  fields it may give up and deal an ordinary one (`minesweeper status` tells).
+  *Take back a mine* undoes a fatal click, and that time no longer counts
+  as a record. Settings: level, the custom field, no guessing, question
+  marks, opening around a number, taking back, timer, the accent colour
+  and the time in the bar.
 
-Both keep the game in progress (with Sudoku's notes and undo history),
+All of them keep the game in progress (with Sudoku's notes and undo history),
 your best times, scores and statistics in
 `~/.local/state/mandara/games/`, written a moment after you play, never on
 every move. A file that can't be read is moved aside as `*.corrupt` and
-the game starts fresh. Nothing runs while neither game is on screen; the
+the game starts fresh. Nothing runs while no game is on screen; the
 widgets use the cards' small surfaces and draw only when something
-changes. `mandara msg sudoku status|new|select|digit|note|erase|hint|undo|redo`
-and `mandara msg 2048 status|new|move|undo|continue` play them from a
-script.
+changes. `mandara msg sudoku status|new|select|digit|note|erase|hint|undo|redo`,
+`mandara msg 2048 status|new|move|undo|continue`,
+`mandara msg picture-puzzle status|new|open|wallpaper|built-in|move|turn|tray|undo`,
+`mandara msg number-slide status|new|move|tap|undo` and
+`mandara msg minesweeper status|new|open|flag|chord|undo|flag-mode` play them
+from a script.
 
 ## Jannah, Qur'an, Hadith and Prayer times
 

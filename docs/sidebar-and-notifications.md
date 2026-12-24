@@ -14,7 +14,8 @@
   Audio, Resources, To-do, Notes, Pomodoro, Prayer times, Jannah, the
   Qur'an, Hadith, Radio (now playing, favourite, previous / play / next and
   volume), Feeds (your newest unread articles), Reddit (a community's top
-  posts), and live Sudoku and 2048 boards, plus any third-party plugin's
+  posts), and live boards of the games (Sudoku, 2048, Picture puzzle,
+  Number slide, Minesweeper), plus any third-party plugin's
   card. Pick them under *Add a widget* in Studio → Bars → Sidebars →
   **Tabs**, with *Add to sidebar* on a plugin's page, from an empty tab's
   **Add widgets** button, or with

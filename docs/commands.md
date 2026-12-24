@@ -438,6 +438,9 @@ mandara msg hadith show bukhari 1      # collections, download|remove <collectio
 mandara msg quran copy-image 2:255     # full ayah design; meaning follows Study mode
 mandara msg hadith copy-image bukhari 1 # full hadith design; shown chain/meaning follow settings
 mandara msg jannah copy-image 89:30    # full reminder design with reference
+mandara msg picture-puzzle new 48      # status, new [pieces], open <picture> [pieces], wallpaper [pieces], built-in [pieces], move <piece> <column,row>, turn <piece>, tray <piece>, undo
+mandara msg number-slide new 5         # status, new [size 3-8] [seed], move up|down|left|right, tap <row,column>, undo
+mandara msg minesweeper new expert     # status, new [beginner|intermediate|expert|custom] [seed], open|flag|chord <row,column>, undo, flag-mode
 mandara msg prayer peek 1              # today, next, peek [days], language [code|follow], adhan [stop|play|download|remove]
 ```
 
