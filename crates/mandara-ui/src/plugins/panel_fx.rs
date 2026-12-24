@@ -1349,7 +1349,6 @@ pub fn big_slider<R: crate::slider_model::IntoWrite>(
 /// [`big_slider`] for a volume that can be its own visualizer: `sound` is
 /// what it draws in its track ([`crate::slider_visualizer`]; `None` is the
 /// plain slider).
-#[allow(clippy::too_many_arguments)]
 pub fn volume_slider<R: crate::slider_model::IntoWrite>(
     id: impl Into<gpui::ElementId>,
     value: f32,

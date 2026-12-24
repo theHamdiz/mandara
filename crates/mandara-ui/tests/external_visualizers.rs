@@ -1,9 +1,10 @@
 //! A panel in which a slider is its own visualizer
 //! (`style.slider_visualizer`) never draws one beside it. The drawing
 //! functions take an `External`, which only
-//! `mandara_ui::slider_visualizer::external` gives a panel. This reads the
-//! sources to hold every plugin to that: no other way to a pass, and no
-//! drawing from the sound that doesn't ask for one.
+//! `mandara_ui::slider_visualizer::external` gives a panel that shows
+//! sliders. This reads the sources, Studio's too, to hold everything to
+//! that: no other way to a pass, no drawing that doesn't take one, and the
+//! right sliders named for each panel.
 
 use std::path::{Path, PathBuf};
 
@@ -18,19 +19,25 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every source under `src/`, as `(path from src, code without tests or
-/// comments)`.
+/// Every source of the shell's interface, as `(path from src, code without
+/// tests or comments)`; Studio's paths start with `studio/`.
 fn code() -> Vec<(String, String)> {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut all = code_in(&here.join("src"), "");
+    all.extend(code_in(&here.join("../mandara-studio/src"), "studio/"));
+    all
+}
+
+fn code_in(src: &Path, prefix: &str) -> Vec<(String, String)> {
     let mut files = Vec::new();
-    sources(&src, &mut files);
+    sources(src, &mut files);
     files
         .into_iter()
         .map(|path| {
             let text = std::fs::read_to_string(&path).unwrap();
             let text = text.split("\n#[cfg(test)]\nmod tests").next().unwrap_or_default();
             let code: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with("//")).collect();
-            (path.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/"), code.join("\n"))
+            (format!("{prefix}{}", path.strip_prefix(src).unwrap().to_string_lossy().replace('\\', "/")), code.join("\n"))
         })
         .collect()
 }
@@ -49,30 +56,84 @@ fn parameters<'a>(code: &'a [(String, String)], file: &str, name: &str) -> &'a s
     &text[start..start + end]
 }
 
+/// The files that mention `name` as a whole word, however it is imported or
+/// renamed.
+fn mentions<'a>(code: &'a [(String, String)], name: &str) -> Vec<&'a str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut found: Vec<&str> = code
+        .iter()
+        .filter(|(_, text)| text.match_indices(name).any(|(at, _)| !text[..at].ends_with(word) && !text[at + name.len()..].starts_with(word)))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// What each `external([…])` in `text` names.
+fn named(text: &str) -> Vec<&str> {
+    text.match_indices("external([").map(|(at, call)| text[at + call.len()..].split(']').next().unwrap()).collect()
+}
+
+const RULE: &str = "slider_visualizer.rs";
+const AUDIO: &str = "plugins/audio.rs";
+const MEDIA: &str = "plugins/media.rs";
+const RADIO: &str = "plugins/radio/panel.rs";
+const BAR: &str = "plugins/bar_visualizer.rs";
+const FX: &str = "plugins/panel_fx.rs";
+const VISUALIZER: &str = "plugins/visualizer.rs";
+const WALLPAPER: &str = "wallpaper.rs";
+const STUDIO: &str = "studio/app/audio_page.rs";
+
 #[test]
-fn only_the_shared_rule_lets_a_panel_draw_a_visualizer() {
+fn every_way_to_a_pass_is_named_and_has_one_user() {
     let code = code();
-    assert_eq!(files_with(&code, "External(())"), ["slider_visualizer.rs"], "one place makes the pass");
-    assert_eq!(files_with(&code, "External::PLACED"), ["plugins/bar_visualizer.rs"], "a visualizer you placed yourself, in no panel");
-    // Everything a panel can draw from the sound takes the pass.
-    for (file, name) in [("plugins/panel_fx.rs", "spectrum_bars"), ("plugins/visualizer.rs", "media_visualizer"), ("plugins/media.rs", "level_glyph"), ("plugins/media.rs", "active_audio"), ("plugins/radio/panel.rs", "meter")] {
+    assert_eq!(files_with(&code, "External(())"), [RULE], "one place makes a pass");
+    // The three that no slider can take away, each for one surface.
+    assert_eq!(mentions(&code, "PLACED_IN_BAR"), [BAR, RULE], "the visualizer you placed in the bar, in no panel");
+    assert_eq!(mentions(&code, "WITHOUT_SLIDERS"), [MEDIA, RULE], "sound without a player: no track, so no slider");
+    assert_eq!(mentions(&code, "STUDIO_PREVIEW"), [RULE, STUDIO], "Studio's preview of the visualizer itself");
+    // Whoever holds a pass is known here; a new one needs a look at the
+    // rule. (Other things named External don't come from it.)
+    let holders: Vec<&str> = mentions(&code, "External").into_iter().filter(|f| *f == RULE || mentions(&code, "slider_visualizer").contains(f)).collect();
+    assert_eq!(holders, [AUDIO, BAR, MEDIA, FX, RADIO, VISUALIZER, RULE, STUDIO]);
+}
+
+#[test]
+fn everything_drawn_from_the_sound_takes_a_pass() {
+    let code = code();
+    for (file, name) in [(FX, "spectrum_bars"), (VISUALIZER, "media_visualizer"), (VISUALIZER, "draw"), (MEDIA, "level_glyph"), (MEDIA, "active_audio"), (RADIO, "meter")] {
         assert!(parameters(&code, file, name).contains("External"), "{file}: {name} takes the pass");
+    }
+    // What the two public ones are built from stays private to its file.
+    for name in ["draw_source", "bars", "wave", "ring"] {
+        let (_, text) = code.iter().find(|(path, _)| path == VISUALIZER).unwrap();
+        assert!(text.contains(&format!("\nfn {name}(")), "{VISUALIZER}: {name} is private");
     }
 }
 
-/// A panel or card that listens to the output asks the rule. A new one has
-/// to be added here, which is the moment to give it its `external(…)`.
+/// Each panel names exactly the sliders it shows. A new one has to be added
+/// here, which is the moment to give it its `external([…])`.
 #[test]
-fn every_panel_that_listens_asks_the_rule() {
+fn every_panel_names_the_sliders_it_shows() {
     let code = code();
-    let plugins: Vec<&str> = files_with(&code, "SpectrumTap::bands(").into_iter().filter(|f| f.starts_with("plugins/")).collect();
-    assert_eq!(plugins, ["plugins/audio.rs", "plugins/bar_visualizer.rs", "plugins/media.rs"], "who listens for a visualizer of its own");
-    for panel in ["plugins/audio.rs", "plugins/media.rs", "plugins/radio/panel.rs"] {
-        let (_, text) = code.iter().find(|(path, _)| path == panel).unwrap();
-        assert!(text.contains("external(&[Kind::"), "{panel}: names the sliders it shows");
-    }
+    let mut asks: Vec<(&str, Vec<&str>)> = code.iter().filter(|(path, _)| path != RULE).map(|(path, text)| (path.as_str(), named(text))).filter(|(_, kinds)| !kinds.is_empty()).collect();
+    asks.sort_unstable();
+    assert_eq!(asks, [(AUDIO, vec!["Kind::Volume"]), (MEDIA, vec!["Kind::Progress"; 2]), (RADIO, vec!["Kind::Volume"; 2])]);
+    let listens: Vec<&str> = files_with(&code, "SpectrumTap::bands(").into_iter().filter(|f| *f != RULE).collect();
+    assert_eq!(listens, [AUDIO, BAR, MEDIA, WALLPAPER], "who listens for a visualizer of its own; the wallpaper is no panel");
     // Nothing in a plugin captures around the shared tap.
-    assert!(files_with(&code, "spectrum::subscribe()").iter().all(|f| !f.starts_with("plugins/") || *f == "plugins/panel_fx.rs"));
+    assert!(files_with(&code, "spectrum::subscribe()").iter().all(|f| !f.starts_with("plugins/") || *f == FX));
     // The setting itself is read by the rule alone.
-    assert_eq!(files_with(&code, "style::slider_visualizer()"), ["slider_visualizer.rs"]);
+    assert_eq!(files_with(&code, "style::slider_visualizer()"), [RULE]);
+}
+
+/// Sidebar cards that move share one beat, so the sidebar draws at one
+/// rhythm however many of them there are.
+#[test]
+fn every_sidebar_slider_moves_on_the_shared_beat() {
+    let code = code();
+    let (_, radio) = code.iter().find(|(path, _)| path == RADIO).unwrap();
+    let own = &radio[radio.find("fn own_sound(").unwrap()..];
+    let own = &own[..own.find("\n}\n").unwrap()];
+    assert!(own.contains("redraw_next(") && !own.contains("redraw_in("), "the radio's slider asks for its frames like the others");
 }

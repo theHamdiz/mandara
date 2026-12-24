@@ -35,7 +35,7 @@ use mandara_services::{MediaCommand, MediaState, PlaybackStatus};
 use mandara_theme::{Color, MandaraPalette, MiniPalette, SeedColor};
 use serde_json::json;
 
-use super::domain_view;
+use super::{domain_view, domain_view_observing, on_panel_open};
 use super::render_image::PreparedImage;
 use crate::hub::Domains;
 mod jobs;
@@ -1036,7 +1036,10 @@ fn scrubber(
 ) -> AnyElement {
     let visualizer = marked(Kind::Progress);
     let live = state.is_live();
+    let key = gpui::ElementId::from(id);
     if live && !visualizer {
+        // A drag from before the stream went live has nowhere to land.
+        crate::slider_model::cancel(&key);
         // No progress, no times: a live stream only says it's live.
         return div()
             .w_full()
@@ -1051,8 +1054,8 @@ fn scrubber(
     let now = Instant::now();
     let length = state.length;
     let seekable = state.can_seek && length.is_some();
-    let key = gpui::ElementId::from(id);
-    let held = crate::slider_model::held(&key).filter(|_| seekable);
+    let track = state.track_key();
+    let held = crate::slider_model::held_in(&key, track).filter(|_| seekable);
     let look = crate::slider::Progress {
         value: (!live).then(|| held.unwrap_or_else(|| state.progress(now))),
         known: length.is_some(),
@@ -1062,9 +1065,12 @@ fn scrubber(
         visualizer,
         sound,
         sound_style: None,
+        track,
     };
     let slider = crate::slider::progress(key, look, palette, move |t, _, cx| {
-        if let Some(len) = length {
+        // The player may have moved on since this frame was drawn.
+        let same = snapshot(cx).is_some_and(|now| now.state.track_key() == track);
+        if let Some(len) = length.filter(|_| same) {
             send(cx, MediaCommand::SeekTo(len.mul_f32(t)));
         }
     });
@@ -1463,6 +1469,27 @@ impl TitleGap {
     }
 }
 
+/// How many rows of lyrics the panel shows; `None` with lyrics off.
+fn lyrics_rows(cx: &App) -> Option<u32> {
+    lyrics_enabled(cx).then(|| {
+        let rows = crate::state::config(cx).read(cx).get().plugins.setting(
+            ID,
+            "lyrics_rows",
+            f64::from(lyrics_view::DEFAULT_ROWS),
+        );
+        rows.round().clamp(0.0, f64::from(lyrics_view::MAX_ROWS)) as u32
+    })
+}
+
+/// The height the panel opens at: the one its first frame will set.
+fn opening_height(cx: &App) -> f32 {
+    if snapshot(cx).is_some_and(|s| !s.state.title.is_empty()) {
+        panel_height(PanelState::Track, lyrics_rows(cx), external([Kind::Progress]).is_some())
+    } else {
+        panel_height(PanelState::Empty, None, true)
+    }
+}
+
 fn set_size(cell: &Cell<gpui::Size<gpui::Pixels>>, height: f32) {
     if (f32::from(cell.get().height) - height).abs() > SIZE_EPSILON_PX {
         cell.set(size(px(PANEL_W), px(height)));
@@ -1498,7 +1525,7 @@ fn panel_view(
         let audio_active = crate::wallpaper::audio_playing(cx);
         let Some(snap) = snap else {
             set_size(&size_cell, panel_height(PanelState::Empty, None, true));
-            if let Some(external) = external(&[]).filter(|_| audio_active) {
+            if audio_active {
                 let bands = SpectrumTap::bands(&tap, visible, cx);
                 if visible {
                     redraw_in(
@@ -1514,7 +1541,7 @@ fn panel_view(
                 return active_audio(
                     &p,
                     palette,
-                    &external,
+                    &External::WITHOUT_SLIDERS,
                     bands.as_ref().map_or(&[][..], |b| &b[..]),
                     cx,
                 );
@@ -1531,22 +1558,15 @@ fn panel_view(
         let playing = snap.playing();
         // Synced lyrics (`plugins.settings.media.lyrics`): fetched only
         // while the panel is open.
-        let show_lyrics = lyrics_enabled(cx);
-        let lyrics_rows = show_lyrics.then(|| {
-            let rows = crate::state::config(cx).read(cx).get().plugins.setting(
-                ID,
-                "lyrics_rows",
-                f64::from(lyrics_view::DEFAULT_ROWS),
-            );
-            rows.round().clamp(0.0, f64::from(lyrics_view::MAX_ROWS)) as u32
-        });
+        let lyrics_rows = lyrics_rows(cx);
+        let show_lyrics = lyrics_rows.is_some();
         if let Some(rows) = lyrics_rows {
             lyrics.borrow_mut().set_rows(rows);
             LyricsPane::sync(&lyrics, state, visible, window, cx);
         }
         // The scrubber is this panel's slider: as a visualizer itself, it
         // is the only one.
-        let external = external(&[Kind::Progress]);
+        let external = external([Kind::Progress]);
         let height = panel_height(PanelState::Track, lyrics_rows, external.is_some());
         set_size(&size_cell, height);
         let shape = PanelShape::of(cx);
@@ -1787,10 +1807,12 @@ pub fn register(r: &mut PluginRegistry) {
                 window,
                 cx,
             );
-            let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PLAYING_H))));
-            let panel = domain_view(
+            let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(opening_height(cx)))));
+            let opening = size_cell.clone();
+            let panel = domain_view_observing(
                 Domains::MEDIA.union(Domains::AUDIO),
                 None,
+                move |cx| on_panel_open(ID, cx, move |cx| set_size(&opening, opening_height(cx))),
                 panel_view(panel_cx.clone(), size_cell.clone()),
                 window,
                 cx,

@@ -18,7 +18,9 @@
 //!   server never falls behind and the last position always lands.
 //! - **Or one write per drag** ([`Commit::OnRelease`]): a track position
 //!   only previews while you drag, and the player seeks once, when you let
-//!   go.
+//!   go. A drag that ends any other way (the release was lost, the touch was
+//!   cancelled, the slider left the window, another track plays) seeks
+//!   nowhere.
 //! - **Capture.** Once pressed, the slider follows the pointer anywhere in
 //!   the window (above, below or past its ends) until the button is
 //!   released; a press on the track jumps straight to that value. A finger
@@ -29,12 +31,13 @@
 //!   are logical pixels, the space GPUI reports both bounds and pointer
 //!   events in, so the mapping is the same at any output scale.
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyWindowHandle, App, AppContext as _, DispatchPhase, ElementId, EntityId, HitboxBehavior, InteractiveElement as _, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Styled as _, TouchDragEvent, TouchPhase, Window, canvas};
+use gpui::{AnyWindowHandle, App, AppContext as _, DispatchPhase, ElementId, EntityId, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Styled as _, TouchDragEvent, TouchPhase, Window, canvas};
 
 /// After the release, the slider keeps your value this long after its last
 /// write finished: long enough for the owner to report the final value back
@@ -154,12 +157,18 @@ impl LiveValue {
 
     /// The pointer moved to `value` (anywhere in the window) with the left
     /// button `held`. A move without the button ends a drag whose release
-    /// was lost. Returns a value to write now, if any.
+    /// was lost: where it would have been let go is unknown, so a
+    /// [`Commit::OnRelease`] slider writes nothing. Returns a value to write
+    /// now, if any.
     pub fn pointer_moved(&mut self, value: f32, held: bool, now: Instant) -> Option<f32> {
         if self.phase != Phase::Dragging {
             return None;
         }
         if !held {
+            if self.commit == Commit::OnRelease {
+                self.phase = Phase::Idle;
+                return None;
+            }
             return self.release(now);
         }
         self.offer(value, now)
@@ -365,18 +374,47 @@ struct Slot {
     /// The view that draws the slider (re-rendered as the value changes).
     view: Option<EntityId>,
     window: AnyWindowHandle,
+    /// The [`Rig`] it was pressed on.
+    rig: Option<u64>,
+    /// See [`held_in`].
+    subject: u64,
+}
+
+/// Who presses a slider.
+#[derive(Default)]
+struct Presser {
+    view: Option<EntityId>,
+    rig: Option<u64>,
+    subject: u64,
+}
+
+fn next_id() -> u64 {
+    NEXT_ID.with(|n| n.replace(n.get() + 1))
 }
 
 thread_local! {
     /// Sliders being dragged or settling, by key (the slider's element id).
     static SLOTS: RefCell<HashMap<ElementId, Slot>> = RefCell::new(HashMap::new());
-    /// The id the next slot gets.
-    static NEXT_SLOT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The id the next slot or rig gets.
+    static NEXT_ID: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Your value for the slider `key` while it is held (dragging or settling).
 pub fn held(key: &ElementId) -> Option<f32> {
     SLOTS.with(|s| s.borrow().get(key).and_then(|slot| slot.model.held(Instant::now())))
+}
+
+/// [`held`] for a slider whose values belong to a `subject` (the track a
+/// position is in): a drag or a held value from another one is forgotten.
+pub fn held_in(key: &ElementId, subject: u64) -> Option<f32> {
+    SLOTS.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.get(key)?.subject != subject {
+            s.remove(key);
+            return None;
+        }
+        s.get(key)?.model.held(Instant::now())
+    })
 }
 
 /// The value to draw for the slider `key`: yours while held, else `server`.
@@ -493,7 +531,7 @@ fn slot_dragging(slots: &HashMap<ElementId, Slot>, key: &ElementId) -> bool {
     slots.get(key).is_some_and(|slot| slot.model.dragging())
 }
 
-fn press(key: &ElementId, value: f32, view: Option<EntityId>, (writer, commit): (Writer, Commit), window: &mut Window, cx: &mut App) {
+fn press(key: &ElementId, value: f32, Presser { view, rig, subject }: Presser, (writer, commit): (Writer, Commit), window: &mut Window, cx: &mut App) {
     let now = Instant::now();
     let mut dropped = Vec::new();
     let to_write = SLOTS.with(|s| {
@@ -506,12 +544,12 @@ fn press(key: &ElementId, value: f32, view: Option<EntityId>, (writer, commit): 
             !idle
         });
         let slot = s.entry(key.clone()).or_insert_with(|| {
-            let id = NEXT_SLOT.with(|n| n.replace(n.get() + 1));
-            Slot { model: LiveValue::new(commit), id, writer: writer.clone(), view, window: window.window_handle() }
+            Slot { model: LiveValue::new(commit), id: next_id(), writer: writer.clone(), view, window: window.window_handle(), rig, subject }
         });
         slot.writer = writer;
         slot.view = view.or(slot.view);
         slot.window = window.window_handle();
+        (slot.rig, slot.subject) = (rig, subject);
         slot.model.press(value, now)
     });
     // A dropped slider whose own reconcile timer has not fired yet shows
@@ -538,7 +576,11 @@ fn pointer_moved(key: &ElementId, value: f32, held: bool, writer: Writer, window
         let slot = s.get_mut(key)?;
         slot.writer = writer;
         let to_write = slot.model.pointer_moved(value, held, now);
-        Some((to_write, slot.view, !slot.model.dragging()))
+        let (view, released) = (slot.view, !slot.model.dragging());
+        if released && !slot.model.holding(now) {
+            s.remove(key);
+        }
+        Some((to_write, view, released))
     }) else {
         return;
     };
@@ -575,13 +617,20 @@ pub fn cancel(key: &ElementId) {
     SLOTS.with(|s| s.borrow_mut().remove(key));
 }
 
+/// [`cancel`], and draws the owner's value again.
+fn abandon(key: &ElementId, window: &mut Window, cx: &mut App) {
+    if let Some(slot) = SLOTS.with(|s| s.borrow_mut().remove(key)) {
+        notify(slot.view, window, cx);
+    }
+}
+
 /// A single step to `value` for the value `key` (a scroll notch on a bar
 /// chip): written like a press and release on a slider, so one write is in
 /// flight at a time, the newest step goes out next, and [`shown`] keeps
 /// returning the stepped value until the owner has caught up. Step from
 /// [`target`], not from the owner's value, so quick notches add up.
 pub fn nudge(key: &ElementId, value: f32, writer: Writer, window: &mut Window, cx: &mut App) {
-    press(key, value, None, (writer.clone(), Commit::Live), window, cx);
+    press(key, value, Presser::default(), (writer.clone(), Commit::Live), window, cx);
     release(key, writer, window, cx);
 }
 
@@ -590,19 +639,20 @@ pub fn nudge(key: &ElementId, value: f32, writer: Writer, window: &mut Window, c
 /// pointer anywhere in the window until release, with the drag model above.
 /// `key` must be the element's id; `on_change` writes a value (`0..=1`).
 pub fn bind<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
-    bind_on(el, key, track, Axis::Horizontal { rtl: crate::bidi::rtl() }, Commit::Live, on_change)
+    bind_on(el, key, (track, Axis::Horizontal { rtl: crate::bidi::rtl() }), Commit::Live, 0, on_change)
 }
 
 /// [`bind`] for a track position: it runs left to right in every language,
-/// like the player buttons under it, and writes once, when you let go.
-pub fn bind_seek<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, on_seek: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
-    bind_on(el, key, track, Axis::Horizontal { rtl: false }, Commit::OnRelease, on_seek)
+/// like the player buttons under it, and writes once, when you let go in
+/// the `subject` you pressed it in (see [`held_in`]).
+pub fn bind_seek<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, subject: u64, on_seek: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
+    bind_on(el, key, (track, Axis::Horizontal { rtl: false }), Commit::OnRelease, subject, on_seek)
 }
 
 /// [`bind`] for an upright slider: value 0 at the bottom, 1 at the top
 /// (the same in either reading direction; `track`'s start is the bottom).
 pub fn bind_vertical<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
-    bind_on(el, key, track, Axis::Vertical, Commit::Live, on_change)
+    bind_on(el, key, (track, Axis::Vertical), Commit::Live, 0, on_change)
 }
 
 /// Which way a slider's values run.
@@ -625,70 +675,192 @@ impl Axis {
     }
 }
 
-fn bind_on<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, track: Track, axis: Axis, commit: Commit, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
-    let writer: Writer = Rc::new(move |v, window, cx| on_change(v, window, cx).into_write());
-    let bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>> = Rc::default();
-    let view: Rc<Cell<Option<EntityId>>> = Rc::default();
-    let value_at = move |p: gpui::Point<gpui::Pixels>, b: gpui::Bounds<gpui::Pixels>| {
+/// Where a [`Rig`] is kept, under the slider's own element id.
+const RIG: &str = "slider-rig";
+
+/// What a slider keeps from frame to frame while it is painted, so a redraw
+/// makes none of it anew.
+struct Rig {
+    /// Tells it from any other slider painted under the same key.
+    id: u64,
+    key: ElementId,
+    commit: Commit,
+    /// Calls the newest closure in `on_change`.
+    writer: RefCell<Writer>,
+    /// The [`Newest`] behind `writer`, kept to take the next frame's closure.
+    on_change: RefCell<Rc<dyn Any>>,
+    layout: Cell<Layout>,
+    hitbox: RefCell<Option<Hitbox>>,
+}
+
+/// Where and how a slider was last painted.
+#[derive(Clone, Copy)]
+struct Layout {
+    track: Track,
+    axis: Axis,
+    bounds: gpui::Bounds<gpui::Pixels>,
+    view: EntityId,
+    /// See [`held_in`].
+    subject: u64,
+}
+
+/// A closure replaced in place by the next frame's.
+struct Newest<F>(RefCell<F>);
+
+/// The rig as the window's element state, which lives as long as the slider
+/// is in every frame. One that is gone (its panel closed, its player quit)
+/// can't be let go of any more, so a seek it began is forgotten.
+struct Painted(Rc<Rig>);
+
+impl Drop for Painted {
+    fn drop(&mut self) {
+        if self.0.commit == Commit::OnRelease {
+            // The thread may be ending, and its slots gone already.
+            let _ = SLOTS.try_with(|s| {
+                let mut s = s.borrow_mut();
+                if s.get(&self.0.key).is_some_and(|slot| slot.rig == Some(self.0.id) && slot.model.dragging()) {
+                    s.remove(&self.0.key);
+                }
+            });
+        }
+    }
+}
+
+/// `on_change` where the next frame's can take its place, and the writer
+/// that calls whichever is there.
+fn newest<R: IntoWrite, F: Fn(f32, &mut Window, &mut App) -> R + 'static>(on_change: F) -> (Rc<dyn Any>, Writer) {
+    let kept = Rc::new(Newest(RefCell::new(on_change)));
+    let calls = kept.clone();
+    (kept, Rc::new(move |v, window, cx| (calls.0.borrow())(v, window, cx).into_write()))
+}
+
+impl Rig {
+    /// This frame's rig for the slider being painted: last frame's, with
+    /// this frame's `layout` and `on_change`.
+    fn painted<R: IntoWrite, F: Fn(f32, &mut Window, &mut App) -> R + 'static>(key: ElementId, commit: Commit, layout: Layout, on_change: F, window: &mut Window) -> Rc<Self> {
+        window.with_global_id(RIG.into(), |id, window| {
+            window.with_element_state(id, |last: Option<Painted>, _| {
+                let painted = match last.filter(|p| p.0.key == key && p.0.commit == commit) {
+                    Some(painted) => {
+                        painted.0.layout.set(layout);
+                        painted.0.replace(on_change);
+                        painted
+                    }
+                    None => {
+                        let (on_change, writer) = newest(on_change);
+                        Painted(Rc::new(Rig { id: next_id(), key, commit, writer: RefCell::new(writer), on_change: RefCell::new(on_change), layout: Cell::new(layout), hitbox: RefCell::default() }))
+                    }
+                };
+                (painted.0.clone(), painted)
+            })
+        })
+    }
+
+    fn replace<R: IntoWrite, F: Fn(f32, &mut Window, &mut App) -> R + 'static>(&self, on_change: F) {
+        let kept = self.on_change.borrow().clone();
+        if let Some(mut slot) = kept.downcast_ref::<Newest<F>>().and_then(|kept| kept.0.try_borrow_mut().ok()) {
+            *slot = on_change;
+            return;
+        }
+        // Another closure's type under the same key, or one still running.
+        let (on_change, writer) = newest(on_change);
+        self.on_change.replace(on_change);
+        self.writer.replace(writer);
+    }
+
+    fn writer(&self) -> Writer {
+        self.writer.borrow().clone()
+    }
+
+    fn value_at(&self, p: gpui::Point<gpui::Pixels>) -> f32 {
+        let Layout { track, axis, bounds: b, .. } = self.layout.get();
         axis.value_at(track, (f32::from(p.x), f32::from(p.y)), (f32::from(b.origin.x), f32::from(b.origin.y)), (f32::from(b.size.width), f32::from(b.size.height)))
-    };
-    let (paint_key, paint_writer, paint_bounds, paint_view) = (key.clone(), writer.clone(), bounds.clone(), view.clone());
+    }
+
+    /// Whether the pointer is on the slider where it is visible (not under
+    /// a menu or dialog drawn over it).
+    fn hovered(&self, window: &Window) -> bool {
+        self.hitbox.borrow().as_ref().is_some_and(|h| h.is_hovered(window))
+    }
+
+    /// Whether this slider is being dragged. A seek belongs to the slider
+    /// it was pressed on.
+    fn dragged(&self) -> bool {
+        SLOTS.with(|s| s.borrow().get(&self.key).is_some_and(|slot| slot.model.dragging() && (self.commit == Commit::Live || slot.rig == Some(self.id))))
+    }
+
+    fn press(&self, p: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut App) {
+        let Layout { view, subject, .. } = self.layout.get();
+        press(&self.key, self.value_at(p), Presser { view: Some(view), rig: Some(self.id), subject }, (self.writer(), self.commit), window, cx);
+    }
+
+    /// Follows the pointer from this frame on.
+    fn listen(self: Rc<Self>, window: &mut Window) {
+        // Touch: GPUI offers every new finger as a touch drag before it can
+        // become a tap or a scroll. A finger that lands on the track claims
+        // it, so the slider jumps to it and follows it like a held mouse
+        // button (no tap or scroll follows); fingers elsewhere tap and
+        // scroll as usual.
+        let rig = self.clone();
+        window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            match e.phase {
+                TouchPhase::Started if rig.hovered(window) && !window.default_prevented() => {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    rig.press(e.start_position, window, cx);
+                }
+                TouchPhase::Moved if rig.dragged() => pointer_moved(&rig.key, rig.value_at(e.position), true, rig.writer(), window, cx),
+                TouchPhase::Ended if rig.dragged() => release(&rig.key, rig.writer(), window, cx),
+                // The system took the finger away: nobody let go.
+                TouchPhase::Cancelled if rig.dragged() => match rig.commit {
+                    Commit::Live => release(&rig.key, rig.writer(), window, cx),
+                    Commit::OnRelease => abandon(&rig.key, window, cx),
+                },
+                _ => {}
+            }
+        });
+        let rig = self.clone();
+        window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble && e.button == MouseButton::Left && rig.hovered(window) {
+                rig.press(e.position, window, cx);
+            }
+        });
+        // Window-wide: the drag keeps following the pointer after it leaves
+        // the track.
+        let rig = self.clone();
+        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble && rig.dragged() {
+                pointer_moved(&rig.key, rig.value_at(e.position), e.pressed_button == Some(MouseButton::Left), rig.writer(), window, cx);
+            }
+        });
+        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+            if phase == DispatchPhase::Bubble && e.button == MouseButton::Left && self.dragged() {
+                release(&self.key, self.writer(), window, cx);
+            }
+        });
+    }
+}
+
+fn bind_on<R: IntoWrite>(el: gpui::Stateful<gpui::Div>, key: ElementId, (track, axis): (Track, Axis), commit: Commit, subject: u64, on_change: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> gpui::Stateful<gpui::Div> {
     el.child(
         canvas(
-            move |b, window, _| {
-                paint_bounds.set(b);
-                // Lets a touch claim the slider only where it is visible
-                // (not under a menu or dialog drawn over it).
-                window.insert_hitbox(b, HitboxBehavior::Normal)
+            move |bounds, window, _| {
+                let view = window.current_view();
+                let rig = Rig::painted(key, commit, Layout { track, axis, bounds, view, subject }, on_change, window);
+                let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                rig.hitbox.replace(Some(hitbox));
+                rig
             },
-            move |b, hitbox, window, _| {
-                paint_view.set(Some(window.current_view()));
-                // Touch: GPUI offers every new finger as a touch drag before
-                // it can become a tap or a scroll. A finger that lands on the
-                // track claims it, so the slider jumps to it and follows it
-                // like a held mouse button (no tap or scroll follows); fingers
-                // elsewhere tap and scroll as usual.
-                let (touch_key, touch_writer, touch_view) = (paint_key.clone(), paint_writer.clone(), paint_view.clone());
-                window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Bubble {
-                        return;
-                    }
-                    match e.phase {
-                        TouchPhase::Started if hitbox.is_hovered(window) && !window.default_prevented() => {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            press(&touch_key, value_at(e.start_position, b), touch_view.get(), (touch_writer.clone(), commit), window, cx);
-                        }
-                        TouchPhase::Moved if dragging(&touch_key) => {
-                            pointer_moved(&touch_key, value_at(e.position, b), true, touch_writer.clone(), window, cx);
-                        }
-                        TouchPhase::Ended | TouchPhase::Cancelled if dragging(&touch_key) => release(&touch_key, touch_writer.clone(), window, cx),
-                        _ => {}
-                    }
-                });
-                // Window-wide listeners: the drag keeps following the pointer
-                // after it leaves the track.
-                let (move_key, up_key, up_writer) = (paint_key.clone(), paint_key, paint_writer.clone());
-                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Bubble && dragging(&move_key) {
-                        pointer_moved(&move_key, value_at(e.position, b), e.pressed_button == Some(MouseButton::Left), paint_writer.clone(), window, cx);
-                    }
-                });
-                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Bubble && e.button == MouseButton::Left && dragging(&up_key) {
-                        release(&up_key, up_writer.clone(), window, cx);
-                    }
-                });
-            },
+            |_, rig, window, _| rig.listen(window),
         )
         .absolute()
         .top_0()
         .left_0()
         .size_full(),
     )
-    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-        press(&key, value_at(e.position, bounds.get()), view.get(), (writer.clone(), commit), window, cx);
-    })
 }
 
 #[cfg(test)]
@@ -776,10 +948,11 @@ mod tests {
         assert_eq!(m.shown(0.71, ms(12) + SETTLE), 0.71);
         assert_eq!(m.press(0.7, ms(2000)), None);
         assert_eq!(m.release(ms(2001)), Some(0.7), "the same spot again seeks again");
-        // A release lost outside the window lands where it was last seen.
+        // Where a lost release was meant is unknown: no seek, no preview.
         let mut m = LiveValue::new(Commit::OnRelease);
         m.press(0.5, t0);
-        assert_eq!(m.pointer_moved(0.9, false, ms(5)), Some(0.5));
+        assert_eq!(m.pointer_moved(0.9, false, ms(5)), None);
+        assert_eq!((m.shown(0.1, ms(5)), m.release(ms(6))), (0.1, None));
         assert_eq!(LiveValue::default().commit, Commit::Live, "every other slider writes all along");
     }
 

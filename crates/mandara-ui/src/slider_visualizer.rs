@@ -57,16 +57,25 @@ pub fn marked(kind: Kind) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 pub struct External(());
 
+/// The three no slider can take away (`tests/external_visualizers.rs` holds
+/// each to its one user).
 impl External {
-    /// A visualizer you placed yourself (the bar's), part of no panel.
-    pub(crate) const PLACED: External = External(());
+    /// The visualizer you placed in the bar, part of no panel.
+    pub(crate) const PLACED_IN_BAR: External = External(());
+    /// Sound without a player: there is no track, so no slider that could
+    /// show it.
+    pub(crate) const WITHOUT_SLIDERS: External = External(());
+    /// Studio's preview of the visualizer's own settings.
+    pub const STUDIO_PREVIEW: External = External(());
 }
 
 /// Leave for a panel or card that shows sliders of the kinds `shown` to
 /// draw a visualizer beside them: `None` once any of them is a visualizer
 /// itself, whether or not it is moving. The panel then gives the space back.
-pub fn external(shown: &[Kind]) -> Option<External> {
-    allowed(crate::style::slider_visualizer(), shown)
+/// Naming none doesn't compile.
+pub fn external<const N: usize>(shown: [Kind; N]) -> Option<External> {
+    const { assert!(N > 0, "name the sliders the panel shows") };
+    allowed(crate::style::slider_visualizer(), &shown)
 }
 
 fn allowed(setting: SliderVisualizer, shown: &[Kind]) -> Option<External> {
@@ -132,6 +141,17 @@ impl Place {
             Place::Sidebar => SIDEBAR_FRAME,
         }
     }
+}
+
+/// Asks for a slider's `next` frame ([`Fade::next_frame`]). Moving sidebar
+/// cards keep one beat, so several of them cost the sidebar no more frames
+/// than one.
+pub fn redraw_next(next: Duration, place: Place, window: &mut Window, cx: &mut App) {
+    if keeps_beat(next, place) { redraw_on_beat(window, cx) } else { redraw_in(next, window, cx) }
+}
+
+fn keeps_beat(next: Duration, place: Place) -> bool {
+    place == Place::Sidebar && next == SIDEBAR_FRAME
 }
 
 /// The fade between the plain slider and the visualizer.
@@ -270,9 +290,7 @@ pub fn output_sound(kind: Kind, visible: bool, own: bool, place: Place, window: 
         (fade.step(bands, now), fade.next_frame(bands.is_some(), own && heard, place))
     });
     if let Some(next) = next {
-        // Sidebar cards keep one beat, so several of them moving cost the
-        // sidebar no more frames than one.
-        if place == Place::Sidebar && next == SIDEBAR_FRAME { redraw_on_beat(window, cx) } else { redraw_in(next, window, cx) }
+        redraw_next(next, place, window, cx);
     }
     sound
 }
@@ -286,10 +304,9 @@ const BAR_PITCH_PX: f32 = 10.0;
 const BARS_MIN: usize = 10;
 const BAR_GAP_SHARE: f32 = 0.4;
 const BAR_GAMMA: f32 = 0.85;
-/// Wave: a column's width, the most drawn (as many as the media panel's own
-/// wave), and its curve.
-const COLUMN_PX: f32 = 1.5;
-const COLUMNS_MAX: usize = 190;
+/// Wave: the most columns drawn, and its curve. Each is one device pixel
+/// wide ([`Field::column`]), so the outline has no steps to see.
+const COLUMNS_MAX: usize = 1024;
 const WAVE_GAMMA: f32 = 0.8;
 /// Pieces narrower than this are left out.
 const HAIR_PX: f32 = 0.75;
@@ -319,6 +336,8 @@ pub struct Field {
     pub clear: f32,
     /// The Segmented design's steps (`0`: one track).
     pub steps: usize,
+    /// A wave's column: one device pixel of the window it is drawn in.
+    pub column: f32,
     /// The Wavy design's wave under the pieces: amplitude and phase.
     pub ride: Option<(f32, f32)>,
 }
@@ -358,7 +377,7 @@ impl Field {
         let room = (self.width - self.start).max(0.0);
         let (piece, most) = match style {
             SliderVisualizerStyle::Bars => (BAR_PITCH_PX, BANDS),
-            SliderVisualizerStyle::Wave => (COLUMN_PX, COLUMNS_MAX),
+            SliderVisualizerStyle::Wave => (self.column, COLUMNS_MAX),
         };
         if self.steps == 0 {
             return ((room / piece).round() as usize).clamp(BARS_MIN, most);
@@ -385,7 +404,7 @@ impl Field {
         // plain track's.
         let gap = if bars { room / n as f32 * BAR_GAP_SHARE * p } else { 0.0 };
         let pitch = (room + gap) / n as f32;
-        let least = if bars { HAIR_PX.max((pitch - gap) * SLIVER_SHARE * p) } else { HAIR_PX };
+        let least = if bars { HAIR_PX.max((pitch - gap) * SLIVER_SHARE * p) } else { HAIR_PX.min(self.column / 2.0) };
         let (gamma, last) = (if bars { BAR_GAMMA } else { WAVE_GAMMA }, (BANDS - 1) as f32);
         // The clearing opens with the presence too: the plain track keeps
         // its own.
@@ -483,6 +502,8 @@ mod tests {
         assert_eq!(fade.step(Some([0.5; BANDS]), now).unwrap().presence, 1.0);
         assert_eq!(fade.next_frame(true, true, Place::Panel), Some(PANEL_FRAME));
         assert_eq!(fade.next_frame(true, true, Place::Sidebar), Some(SIDEBAR_FRAME));
+        assert!(keeps_beat(SIDEBAR_FRAME, Place::Sidebar) && !keeps_beat(PANEL_FRAME, Place::Panel));
+        assert!(!keeps_beat(QUIET_POLL, Place::Sidebar), "a silent card only looks now and then");
         // Paused: the last levels fade out within a bounded run of frames.
         let mut frames = 0;
         while let Some(sound) = fade.step(None, now) {

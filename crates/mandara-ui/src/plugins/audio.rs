@@ -510,7 +510,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, apps_ta
         let muted = hub(cx).read(cx).audio.output.muted;
         // The output slider is this panel's: as a visualizer itself, it is
         // the only one, and the spectrum's room is given back.
-        let external = external(&[Kind::Volume]);
+        let external = external([Kind::Volume]);
         // The capture tap lives only while the panel is on screen.
         let bands = SpectrumTap::bands(&tap, external.is_some() && visible && !muted, cx);
         let sound = output_sound(Kind::Volume, visible, true, Place::Panel, window, cx);

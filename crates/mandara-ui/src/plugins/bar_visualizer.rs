@@ -62,7 +62,7 @@ fn view(
     div()
         .w(px(WIDTH))
         .h(px(HEIGHT))
-        .child(spectrum_bars(&External::PLACED, &shown, p.primary, p.tertiary, p, HEIGHT, GAP))
+        .child(spectrum_bars(&External::PLACED_IN_BAR, &shown, p.primary, p.tertiary, p, HEIGHT, GAP))
         .into_any_element()
 }
 

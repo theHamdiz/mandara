@@ -24,7 +24,6 @@ use mandara_i18n::{t, tk, tr};
 use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::components::{ButtonDesign, CardStyle, ChipDesign, InputDesign, ProgressDesign, SurfaceCorners, ToggleDesign};
-use mandara_config::desktop::SliderVisualizer;
 use mandara_ui::slider::{Look, Progress, Size, SliderDesign};
 use mandara_ui::slider_visualizer::Sound;
 use serde_json::Value;
@@ -255,18 +254,12 @@ fn slider_preview(this: &mut StudioView, index: usize, p: &MandaraPalette, cx: &
     .into_any_element()
 }
 
-/// The sliders a choice of `style.slider_visualizer` turns into
-/// visualizers, as `(progress, volume)` (none while it is off).
-fn visualizer_samples(choice: SliderVisualizer) -> (bool, bool) {
-    (choice.progress(), choice.volume())
-}
-
 /// The marked sliders at work, on made-up movement that says so (never the
 /// sound that is playing). They move only while they are on screen in an
 /// active window, and rest plain with reduced motion, as the real ones do.
 fn visualizer_preview(this: &mut StudioView, cfg: &ShellConfig, p: &MandaraPalette, cx: &mut Context<StudioView>) -> Option<AnyElement> {
     static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
-    let (progress, volume) = visualizer_samples(cfg.style.slider_visualizer);
+    let (progress, volume) = (cfg.style.slider_visualizer.progress(), cfg.style.slider_visualizer.volume());
     if !progress && !volume {
         return None;
     }
@@ -288,18 +281,28 @@ fn visualizer_preview(this: &mut StudioView, cfg: &ShellConfig, p: &MandaraPalet
     });
     let progress = progress.then(|| {
         let to = mandara_ui::plugins::panel_fx::partner(p.primary).with_lightness(p.primary.lightness());
-        let look = Progress { value: Some(value), known: true, seekable: true, compact: false, colors: (p.primary, to), visualizer: true, sound, sound_style };
+        let look = Progress { value: Some(value), known: true, seekable: true, compact: false, colors: (p.primary, to), visualizer: true, sound, sound_style, track: 0 };
         mandara_ui::slider::progress("component-visualizer-progress".into(), look, p, move |v, _, cx| moved(v, cx))
     });
     let line = if still { t("Reduced motion is on, so these stay plain sliders") } else { t("Preview with sample movement, not your music") };
-    let slot = |el: AnyElement| div().flex_1().min_w(px(0.0)).child(el);
+    // Each sample says which slider it stands for.
+    let slot = |label: &'static str, el: AnyElement| {
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .row()
+            .items_center()
+            .gap(px(SPACE_10_PX))
+            .child(div().flex_none().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(label))
+            .child(div().flex_1().min_w(px(0.0)).child(el))
+    };
     Some(
         div()
             .rounded(px(RADIUS_14_PX))
             .bg(p.surface_container.hsla())
             .px(px(SPACE_16_PX))
             .py(px(SPACE_12_PX))
-            .row()
+            .flex()
             .flex_col()
             .gap(px(SPACE_10_PX))
             .child(
@@ -309,8 +312,8 @@ fn visualizer_preview(this: &mut StudioView, cfg: &ShellConfig, p: &MandaraPalet
                     .row()
                     .items_center()
                     .gap(px(SPACE_16_PX))
-                    .children(volume.map(|el| slot(el.into_any_element())))
-                    .children(progress.map(|el| slot(el.into_any_element())))
+                    .children(volume.map(|el| slot(t("Volume"), el.into_any_element())))
+                    .children(progress.map(|el| slot(t("Progress"), el.into_any_element())))
                     .child(
                         canvas(
                             |_, _, _| {},
@@ -601,6 +604,7 @@ impl StudioView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mandara_config::desktop::SliderVisualizer;
     use serde::de::DeserializeOwned;
 
     /// The choices of `path` are exactly `all`, in order (previews draw
@@ -689,11 +693,8 @@ mod tests {
         assert_eq!(cfg.style.slider_visualizer, SliderVisualizer::Off);
         for choice in SliderVisualizer::ALL {
             cfg.style.slider_visualizer = choice;
-            let off = choice == SliderVisualizer::Off;
-            assert_eq!(registry::locked(style, &cfg).is_some(), off, "{choice:?}");
+            assert_eq!(registry::locked(style, &cfg).is_some(), choice == SliderVisualizer::Off, "{choice:?}");
             assert!(registry::locked(marks, &cfg).is_none());
-            assert_eq!(visualizer_samples(choice), (choice.progress(), choice.volume()));
-            assert_eq!(visualizer_samples(choice) == (false, false), off);
         }
     }
 

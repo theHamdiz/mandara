@@ -64,9 +64,11 @@ fn scrubber_and_chart_updates_reuse_existing_storage() {
     let mut history = RateHistory::default();
     history.seconds.extend([(1.5, 2.25); 60]);
     history.buckets.extend([(0.125, 0.0625); 60]);
-    // The old cache expression provides a live positive control.
+    // The old per-render bounds cell and cache expressions provide a live
+    // positive control (a whole painted slider: `slider_gestures.rs`).
     let before = allocations(|| {
         for _ in 0..UPDATES {
+            black_box(Rc::new(Cell::new(Bounds::<Pixels>::default())));
             black_box(history.seconds.iter().copied().collect::<Vec<_>>());
         }
     });
@@ -83,8 +85,8 @@ fn scrubber_and_chart_updates_reuse_existing_storage() {
         }
         black_box(seek.release(now));
     });
-    eprintln!("{UPDATES} view/cache updates: old expression {before:?}, reused state {after:?}; seek state={} B", size_of::<LiveValue>());
-    assert_eq!(before.0, UPDATES, "the counter must see the old temporary allocations");
+    eprintln!("{UPDATES} view/cache updates: old expressions {before:?}, reused state {after:?}; seek state={} B", size_of::<LiveValue>());
+    assert_eq!(before.0, UPDATES * 2, "the counter must see both old temporary allocations");
     assert_eq!(after, (0, 0), "warm gesture and history access must not allocate");
 }
 

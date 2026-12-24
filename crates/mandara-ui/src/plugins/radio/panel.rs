@@ -35,7 +35,7 @@ use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::{icon, ring};
 use crate::kit::{card, icon_button, reveal, text, tokens};
-use crate::slider_visualizer::{External, Fade, Kind, Place, Sound, external, marked, output_muted};
+use crate::slider_visualizer::{External, Fade, Kind, Place, Sound, external, marked, output_muted, redraw_next};
 use crate::text_field::TextField;
 
 const PANEL_W: f32 = 420.0;
@@ -112,9 +112,15 @@ const SLEEP_FRAME: Duration = Duration::from_secs(1);
 const SECS_PER_MIN: u64 = 60;
 
 /// The now-playing card's height: the meter's row is given back when the
-/// volume slider is the visualizer (an `error` still needs it).
-fn hero_height(meter: bool, error: bool) -> f32 {
-    if meter || error { HERO_H } else { HERO_H - METER_ROW_H }
+/// volume slider is the visualizer. What the card says never changes it, so
+/// nothing moves under the pointer.
+fn hero_height(meter: bool) -> f32 {
+    if meter { HERO_H } else { HERO_H - METER_ROW_H }
+}
+
+/// The height the panel opens at, and keeps.
+pub(super) fn opening_height() -> f32 {
+    panel_height(hero_height(external([Kind::Volume]).is_some()))
 }
 
 /// Total panel height around a now-playing card `hero_h` tall.
@@ -148,8 +154,8 @@ thread_local! {
     static OWN_SOUND: RefCell<OwnSound> = RefCell::default();
 }
 
-/// What the radio's volume slider in `place` draws, and the redraw it needs
-/// (the meter's rate). It shows the radio's own level, never what other
+/// What the radio's volume slider in `place` draws, and the redraw it needs.
+/// It shows the radio's own level, never what other
 /// apps play. `None` draws the plain slider.
 fn own_sound(shared: &Shared, place: Place, window: &mut Window, cx: &mut App) -> Option<Sound> {
     if !marked(Kind::Volume) || crate::slider_visualizer::at_rest(cx) {
@@ -169,7 +175,8 @@ fn own_sound(shared: &Shared, place: Place, window: &mut Window, cx: &mut App) -
         (sound, fade.next_frame(heard, plays, place))
     });
     if let Some(next) = next {
-        redraw_in(next.max(METER_FRAME), window, cx);
+        // The panel keeps the meter's rate, the card the sidebar's beat.
+        redraw_next(if place == Place::Panel { next.max(METER_FRAME) } else { next }, place, window, cx);
     }
     sound
 }
@@ -202,8 +209,12 @@ pub(crate) struct View {
 
 impl View {
     pub(crate) fn new(p: PanelCx) -> (Self, Rc<Cell<gpui::Size<Pixels>>>) {
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(panel_height(HERO_H)))));
+        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(opening_height()))));
         (Self { p, size_cell: size_cell.clone(), flash: Flash::default(), fields: RefCell::default(), labels: RefCell::default(), opened: Cell::new(None) }, size_cell)
+    }
+
+    pub(super) fn set_height(size_cell: &Cell<gpui::Size<Pixels>>, height: f32) {
+        size_cell.set(size(px(PANEL_W), px(height)));
     }
 
     fn fields(&self, shared: &Shared, cx: &mut App) -> (Entity<TextField>, Entity<TextField>, Entity<TextField>) {
@@ -240,7 +251,7 @@ impl View {
         let buffering = player.buffering();
         // The volume is this panel's slider: as a visualizer itself, it is
         // the only one, and the meter's row is given back.
-        let external = external(&[Kind::Volume]);
+        let external = external([Kind::Volume]);
         let sound = if visible { own_sound(&shared, Place::Panel, window, cx) } else { None };
         if visible {
             if status == Status::Playing && s.meter && external.is_some() && !reduced {
@@ -255,7 +266,7 @@ impl View {
         let radius = PanelShape::of(cx).inner(PAD);
         let p = &self.p;
         let hero = self.hero(&shared, &s, external.as_ref(), status, buffering, reduced, radius, palette);
-        let transport = self.transport(&shared, &s, status, palette);
+        let transport = self.transport(&shared, &s, status, external.is_some(), palette);
         let volume = volume_row(&shared, sound, palette);
         let tab = shared.borrow().tab;
         let tabs = tabs(&shared, tab, palette);
@@ -344,6 +355,12 @@ impl View {
                 .child(div().font_features(tabular_nums()).text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).child(super::super::panel_fx::percent_text(f)))
         });
         let shelf = tune.as_ref().map(|_| chip(category.icon(), tr(category.label()), accent, palette));
+        let error_line = error.filter(|_| !status.active() || attempt > 0).map(|e| {
+            let coral = readable(palette.urgent_coral, palette);
+            div().row().items_center().gap(px(tokens::XS)).child(icon("alert", ERROR_ICON_PX, coral)).child(div().text_size(px(text::CAPTION)).text_color(coral.hsla()).truncate().child(e))
+        });
+        // An error takes the meter's row, or without one the details' line.
+        let (error_line, error_detail) = if external.is_some() { (error_line, None) } else { (None, error_line) };
         let info_col = div()
             .flex_1()
             .min_w(px(0.0))
@@ -353,13 +370,12 @@ impl View {
             .child(div().row().items_center().gap(px(tokens::SM)).child(badge).when_some(buffer, |el, b| el.child(b)))
             .child(div().text_size(px(STATION_TEXT_PX)).font_weight(FontWeight::BOLD).text_color(accent.hsla()).truncate().child(station_name))
             .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).line_clamp(TITLE_LINES).child(crate::bidi::paragraph(now)))
-            .child(div().row().items_center().gap(px(tokens::SM)).when_some(shelf, |el, c| el.child(c)).when_some(details, |el, d| el.child(div().text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).truncate().child(d))));
-        let error_line = error.filter(|_| !status.active() || attempt > 0).map(|e| {
-            let coral = readable(palette.urgent_coral, palette);
-            div().row().items_center().gap(px(tokens::XS)).child(icon("alert", ERROR_ICON_PX, coral)).child(div().text_size(px(text::CAPTION)).text_color(coral.hsla()).truncate().child(e))
-        });
-        let hero_h = hero_height(external.is_some(), error_line.is_some());
-        self.size_cell.set(size(px(PANEL_W), px(panel_height(hero_h))));
+            .child(match error_detail {
+                Some(error) => error,
+                None => div().row().items_center().gap(px(tokens::SM)).when_some(shelf, |el, c| el.child(c)).when_some(details, |el, d| el.child(div().text_size(px(text::CAPTION)).text_color(palette.on_surface_variant.hsla()).truncate().child(d))),
+            });
+        let hero_h = hero_height(external.is_some());
+        Self::set_height(&self.size_cell, panel_height(hero_h));
         let meter = external.filter(|_| s.meter && error_line.is_none()).map(|external| self.meter(external, &player_level(shared), status, reduced, a, b, palette));
         glass_card(palette)
             .h(px(hero_h))
@@ -394,12 +410,14 @@ impl View {
         div().h(px(METER_H_PX)).ltr_row().items_end().justify_between().children(bars).into_any_element()
     }
 
-    fn transport(&self, shared: &Shared, s: &Settings, status: Status, palette: &MandaraPalette) -> AnyElement {
+    fn transport(&self, shared: &Shared, s: &Settings, status: Status, glows: bool, palette: &MandaraPalette) -> AnyElement {
         let accent = readable(palette.primary, palette);
         let active = status.active();
         let fav_id = shared.borrow().player.with(|snap| snap.tune.as_ref().map(|t| t.id.clone()));
         let favourite = fav_id.as_deref().is_some_and(|id| shared.borrow().lib.as_ref().is_some_and(|lib| lib.is_favourite(id)));
-        let level = player_level(shared);
+        // Beside a slider that is the visualizer the glow stays still: the
+        // panel shows the sound once.
+        let level = if glows { player_level(shared) } else { 0.0 };
         let play = div()
             .id("radio-play")
             .size(px(PLAY_PX))
@@ -1132,7 +1150,7 @@ mod tests {
         }
         assert!(status_text(Status::Reconnecting, 3, false).contains('3'));
         assert!(panel_height(HERO_H) > LIST_H + HERO_H);
+        assert_eq!(panel_height(hero_height(true)) - panel_height(hero_height(false)), METER_ROW_H, "only the meter's row is given back");
         assert!(crate::sidebar_tabs::SIDEBAR_WIDGETS.contains(&super::super::ID), "the radio offers a sidebar card");
-
     }
 }

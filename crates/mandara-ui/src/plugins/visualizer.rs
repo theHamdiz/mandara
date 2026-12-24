@@ -369,8 +369,9 @@ pub fn media_visualizer(_: &crate::slider_visualizer::External, bands: &[f32], a
 }
 
 /// Draws already resampled / smoothed `levels` (empty = resting baseline)
-/// in `settings.style`; `art` is the album cover for the ring.
-pub fn draw(settings: &Settings, levels: &[f32], art: Option<PathBuf>, from: Color, to: Color, palette: &MandaraPalette, height: f32) -> AnyElement {
+/// in `settings.style`; `art` is the album cover for the ring. Studio's
+/// preview holds the pass made for it.
+pub fn draw(_: &crate::slider_visualizer::External, settings: &Settings, levels: &[f32], art: Option<PathBuf>, from: Color, to: Color, palette: &MandaraPalette, height: f32) -> AnyElement {
     draw_source(settings, levels, art.map(ImageSource::from), from, to, palette, height)
 }
 

@@ -325,6 +325,8 @@ pub enum PieceKind {
     Fill { t0: f32, t1: f32 },
     /// The Pill design's knob.
     Knob,
+    /// The Continuous design's grip.
+    Grip,
 }
 
 impl Piece {
@@ -472,7 +474,28 @@ pub fn sound_field(width: f32, v: f32, design: SliderDesign, handle: bool, phase
         fill_end,
         clear,
         steps: if design == SliderDesign::Segmented { SEGMENTS } else { 0 },
+        column: 1.0,
         ride,
+    }
+}
+
+/// What marks the value over the sound: the Pill's knob or the Continuous
+/// design's grip. They sit inside the fill's end until the sound has made
+/// room for them, so they are painted after it. (A gapped handle always has
+/// its own room.)
+pub fn sound_marker(width: f32, v: f32, design: SliderDesign, handle: bool, press: f32, presence: f32) -> Option<Piece> {
+    match design {
+        SliderDesign::Pill => {
+            let [_, _, knob] = pill_pieces(width, v, press);
+            Some(knob)
+        }
+        SliderDesign::Continuous if handle => {
+            let d = Size::Large.dims();
+            let (w, h) = (handle_width(&d, press), d.track_h * GRIP_H);
+            let r = w.min(h) / 2.0;
+            Some(Piece { kind: PieceKind::Grip, x: value_x(v, width) - w / 2.0 - GRIP_BACK_PX * (1.0 - presence), y: (d.h - h) / 2.0, w, h, start_r: r, end_r: r })
+        }
+        _ => None,
     }
 }
 
@@ -493,6 +516,7 @@ fn device_px(x: f32, scale: f32) -> f32 {
 /// colours), `rest` past it.
 fn paint_sound(window: &mut Window, field: Field, style: SliderVisualizerStyle, sound: Sound, bounds: Bounds<Pixels>, rtl: bool, fill: (Color, Color), rest: Color) {
     let scale = window.scale_factor();
+    let field = Field { column: 1.0 / scale, ..field };
     for bit in field.pieces(style, sound) {
         let ink = if bit.filled <= 0.0 { rest } else { rest.mix(fill.0.mix(fill.1, bit.at), bit.filled) };
         let left = f32::from(bounds.origin.x) + bit.left(field.width, rtl);
@@ -501,6 +525,9 @@ fn paint_sound(window: &mut Window, field: Field, style: SliderVisualizerStyle, 
             // Columns meet on whole device pixels, without a seam or an
             // overlap; their heights stay unsnapped, so the curve is smooth.
             let (x0, x1) = (device_px(left, scale), device_px(left + bit.w, scale));
+            if x1 <= x0 {
+                continue;
+            }
             window.paint_subpixel_quad(gpui::fill(Bounds::new(point(px(x0), top), gpui::size(px(x1 - x0), h)), ink.hsla()));
         } else {
             window.paint_quad(gpui::fill(Bounds::new(point(px(left), top), gpui::size(px(bit.w), h)), ink.hsla()).corner_radii(px(bit.r)));
@@ -516,6 +543,8 @@ struct Inks {
     rest: Color,
     knob: Color,
     ring: Color,
+    /// The Continuous design's grip.
+    grip: Color,
     angle: f32,
 }
 
@@ -536,6 +565,7 @@ fn paint_piece(window: &mut Window, piece: &Piece, bounds: Bounds<Pixels>, rtl: 
             };
             window.paint_quad(gpui::fill(b, background).corner_radii(corners));
         }
+        PieceKind::Grip => window.paint_quad(gpui::fill(b, inks.grip.hsla()).corner_radii(corners)),
         PieceKind::Knob => {
             let glow = crate::plugins::panel_fx::glow(inks.ring.with_alpha(KNOB_GLOW.0), KNOB_GLOW.1, 0.0, 1.0);
             window.paint_drop_shadows(b, corners, &[glow]);
@@ -598,14 +628,15 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
     // gaps on to the slider's end at value 1.
     let active_end = if gapped { side } else { -d.end_inset * v };
     let active = (!painted).then(|| margin_end(fill(track().inset_start(px(-d.start_inset)).inset_end(gpui::relative(1.0 - v))), active_end));
-    let knob = handle.then(|| {
+    // A grip inside the fill's end, in the fill's own ink; on the value
+    // itself, in the fill's colour, between the sound's bars.
+    let grip = on_fill.with_alpha(GRIP_ALPHA).mix(to, presence);
+    // Over a sound the grip is painted with it ([`sound_marker`]).
+    let knob = (handle && !(sound.is_some() && design == SliderDesign::Continuous)).then(|| {
         let w = handle_width(&d, press);
         if design == SliderDesign::Continuous {
-            // A grip inside the fill's end, in the fill's own ink; on the
-            // value itself, in the fill's colour, between the sound's bars.
             let grip_h = d.track_h * GRIP_H;
-            let ink = on_fill.with_alpha(GRIP_ALPHA).mix(to, presence);
-            margin_start(div().absolute().top(px((d.h - grip_h) / 2.0)).h(px(grip_h)).w(px(w)).inset_start(gpui::relative(v)), -w / 2.0 - GRIP_BACK_PX * (1.0 - presence)).rounded_full().bg(ink.hsla())
+            margin_start(div().absolute().top(px((d.h - grip_h) / 2.0)).h(px(grip_h)).w(px(w)).inset_start(gpui::relative(v)), -w / 2.0 - GRIP_BACK_PX).rounded_full().bg(grip.hsla())
         } else {
             margin_start(div().absolute().top(px((d.h - d.handle_h) / 2.0)).h(px(d.handle_h)).w(px(w)).inset_start(gpui::relative(v)), -w / 2.0).rounded_full().bg(to.hsla())
         }
@@ -623,6 +654,7 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
         // A light bead in both themes (the lighter of the surface and its ink).
         knob: if palette.surface_base.lightness() < palette.on_surface.lightness() { palette.on_surface } else { palette.surface_base },
         ring: if look.muted { palette.on_surface_variant } else { palette.primary },
+        grip,
         angle,
     };
     // The wave: the fill's ink softened toward the fill, opaque (its dots
@@ -638,9 +670,8 @@ pub fn slider<R: IntoWrite>(id: ElementId, value: f32, size: Size, look: Look, p
                     let field = sound_field(width, v, design, handle, phase, presence);
                     paint_piece(window, &sound_cap(&field, presence), bounds, rtl, inks);
                     paint_sound(window, field, style, sound, bounds, rtl, (from, to), rest);
-                    if design == SliderDesign::Pill {
-                        let [_, _, knob] = pill_pieces(width, v, press);
-                        paint_piece(window, &knob, bounds, rtl, inks);
+                    if let Some(marker) = sound_marker(width, v, design, handle, press, presence) {
+                        paint_piece(window, &marker, bounds, rtl, inks);
                     }
                 }
             })
@@ -758,6 +789,9 @@ pub struct Progress {
     pub sound: Option<Sound>,
     /// How to draw it; `None` follows `style.slider_visualizer_style`.
     pub sound_style: Option<SliderVisualizerStyle>,
+    /// Which track of which player this is ([`crate::slider_model::held_in`]):
+    /// a drag or its preview never carries over into another.
+    pub track: u64,
 }
 
 fn sized((compact, full): (f32, f32), small: bool) -> f32 {
@@ -779,7 +813,7 @@ pub const fn progress_h(compact: bool, visualizer: bool) -> f32 {
 /// a known position.
 pub fn progress_field(width: f32, value: Option<f32>, compact: bool, knob: bool, presence: f32) -> Field {
     let (h, track_h) = (progress_h(compact, true), sized(PROGRESS_TRACK_PX, compact));
-    Field { width, start: 0.0, centre: h / 2.0, track_h, heights: (track_h, h), fill_end: value.map_or(width, |v| (v * width).max(track_h)), clear: if knob && value.is_some() { (sized(PROGRESS_KNOB_PX, compact) / 2.0 + SOUND_GRIP_GAP_PX) * presence } else { 0.0 }, steps: 0, ride: None }
+    Field { width, start: 0.0, centre: h / 2.0, track_h, heights: (track_h, h), fill_end: value.map_or(width, |v| (v * width).max(track_h)), clear: if knob && value.is_some() { (sized(PROGRESS_KNOB_PX, compact) / 2.0 + SOUND_GRIP_GAP_PX) * presence } else { 0.0 }, steps: 0, column: 1.0, ride: None }
 }
 
 /// The slider that shows where the playing track is. Drag it and it
@@ -791,6 +825,8 @@ pub fn progress<R: IntoWrite>(id: ElementId, look: Progress, palette: &MandaraPa
     let wash = |amount| crate::plugins::panel_fx::wash(amount, palette);
     let (from, to) = look.colors;
     let track = wash(PROGRESS_WASH);
+    // Another track ends a drag or a preview from the last one.
+    crate::slider_model::held_in(&id, look.track);
     let drawn = match look.sound.filter(|sound| sound.presence > 0.0) {
         Some(sound) => {
             let (style, value, compact, known) = (look.sound_style.unwrap_or_else(crate::style::slider_visualizer_style), look.value, look.compact, look.known);
@@ -827,7 +863,7 @@ pub fn progress<R: IntoWrite>(id: ElementId, look: Progress, palette: &MandaraPa
     });
     let el = div().id(id.clone()).relative().w_full().h(px(h)).child(drawn).children(bead);
     if look.seekable {
-        crate::slider_model::bind_seek(el.cursor_pointer(), id, Track::EDGE_TO_EDGE, on_seek)
+        crate::slider_model::bind_seek(el.cursor_pointer(), id, Track::EDGE_TO_EDGE, look.track, on_seek)
     } else {
         crate::slider_model::cancel(&id);
         el
@@ -893,6 +929,35 @@ mod tests {
         const { assert!(GRIP_H > 0.0 && GRIP_H < 1.0, "shorter than the track") };
     }
 
+    /// While the sound fades in or out it still reaches under the grip and
+    /// the knob, so both are painted after it; a gapped handle always
+    /// stands clear.
+    #[test]
+    fn what_marks_the_value_stays_over_the_sound() {
+        use crate::slider_visualizer::{Bit, Sound};
+        let sound = |presence| Sound { levels: [1.0; mandara_services::spectrum::BANDS], presence };
+        let over = |bit: &Bit, x0: f32, x1: f32| bit.x + 0.01 < x1 && bit.x + bit.w > x0 + 0.01;
+        for design in SliderDesign::ALL {
+            let mut covered = 0;
+            for (width, v) in WIDTHS.into_iter().flat_map(|w| values().map(move |v| (w, v))) {
+                for presence in (1..=20).map(|i| i as f32 / 20.0) {
+                    let field = sound_field(width, v, design, true, 0.0, presence);
+                    let marker = sound_marker(width, v, design, true, 0.0, presence);
+                    let (x0, x1) = match (&marker, design) {
+                        (Some(m), _) => (m.x, m.end()),
+                        (None, SliderDesign::Classic | SliderDesign::Wavy) => (value_x(v, width) - 2.0, value_x(v, width) + 2.0),
+                        (None, SliderDesign::Segmented) => continue,
+                        (None, _) => panic!("{design:?}: nothing marks {v} at {presence}"),
+                    };
+                    let hit = [SliderVisualizerStyle::Bars, SliderVisualizerStyle::Wave].into_iter().any(|style| field.pieces(style, sound(presence)).any(|bit| over(&bit, x0, x1)));
+                    assert!(marker.is_some() || !hit, "{design:?}: the sound covers the handle at {v}, {presence}");
+                    covered += usize::from(hit);
+                }
+            }
+            assert_eq!(covered > 0, matches!(design, SliderDesign::Pill | SliderDesign::Continuous), "{design:?}");
+        }
+    }
+
     #[test]
     fn the_pill_knob_stays_on_the_track_clear_of_the_icon_and_grows_when_pressed() {
         let d = Size::Large.dims();
@@ -939,7 +1004,7 @@ mod tests {
                             assert!(piece.x >= filled - 1e-3, "{width} {v}: fills run in order");
                             filled = piece.end();
                         }
-                        PieceKind::Knob => panic!("no knob on the steps"),
+                        PieceKind::Knob | PieceKind::Grip => panic!("no knob on the steps"),
                     }
                     match steps.last_mut() {
                         Some((start, end)) if (piece.x - *start).abs() < 1e-3 => *end = end.max(piece.end()),
