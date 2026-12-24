@@ -203,6 +203,42 @@
       "palette": "corniche",
       "motif": "shelf",
       "panel": null
+    },
+    "osd": {
+      "glyph": "Cream screen outline with a low rounded display pill, a small gold level dot and a two-thirds gold fill inside a quiet track; Corniche connection-blue tile with the shared light, rim and shoreline. The broad frame and pill remain clear at 32 px.",
+      "palette": "corniche",
+      "motif": "signal",
+      "panel": null
+    },
+    "displays": {
+      "glyph": "Two side-by-side monitors of different sizes with their lower edges aligned; the larger left display has a sand frame and a centered stand, while the smaller cream display sits beside it. Twilight violet tile with the shared light, rim and shoreline. Broad bezels keep the arrangement legible at 32 px.",
+      "palette": "twilight",
+      "motif": "frame",
+      "panel": null
+    },
+    "input-devices": {
+      "glyph": "A compact cream keyboard with broad rows of keys beside a vertical sand mouse with a visible scroll mark; Obsidian charcoal tile with the shared light, rim and shoreline. The upright mouse clearly separates this desk-device glyph from keyboard layout and shortcut diagrams; no letters or digits.",
+      "palette": "obsidian",
+      "motif": "keys",
+      "panel": null
+    },
+    "default-apps": {
+      "glyph": "A two-by-two grid of cream app tiles with one sand tile selected by a dark check mark; Corniche blue tile with the shared light, rim and shoreline. The four rounded cells and check remain distinct at 32 px.",
+      "palette": "corniche",
+      "motif": "tiles",
+      "panel": null
+    },
+    "automations": {
+      "glyph": "A cream trigger node with a gold center follows one straight path and arrow into a rounded action tile holding a gold play triangle; Twilight violet tile with the shared light, rim and shoreline. A single left-to-right route keeps the event and action clear at 32 px.",
+      "palette": "twilight",
+      "motif": "orbits",
+      "panel": null
+    },
+    "users": {
+      "glyph": "Two overlapping head-and-shoulder figures, the rear person in cream and the front person highlighted in warm sand; Obsidian emerald tile with the shared light, rim and shoreline. No devices or connecting lines; the two account silhouettes stay legible at 32 px.",
+      "palette": "obsidian",
+      "motif": "peers",
+      "panel": null
     }
   },
   "corniche": "Use case: stylized-concept. Asset type: reusable art background for Mandara Shell plugin marketplace covers, horizontal 16:9. Create one original premium abstract Mediterranean chromatic-glass artwork: wide ribbons of translucent turquoise sea glass flow in a slow S-curve through deep midnight Mediterranean blue, a sliver of warm limestone gold refracted light near the lower-right edge. Evoke water at Alexandria's Corniche without buildings. Perspective almost flat, sculptural frosted glass, soft specular edges, gentle luminous caustics, exquisitely restrained, broad simple shapes and generous dark negative space on the left half for future typesetting. Most visual movement in the right half and bottom edge. Palette deep navy #103C63, sea-glass #40C8BD, limestone #FFE4AB. No text, no logos, no icons, no UI, no devices, no objects other than abstract flowing glass. Avoid generic neon cyberpunk, tiny details, grain and noise. Output single landscape background.",

@@ -29,7 +29,7 @@ clean. Pass `--check` in CI when a browser is available to catch stale exports.
 
 ## Plugins
 
-The 103 artwork entries below cover 102 of Mandara’s 102 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
+The 108 artwork entries below cover 107 of Mandara’s 108 built-in plugins and the Moon phase example. Taskbar uses the pinned and running applications’ own icons. Each SVG has a 512-unit viewBox; each icon PNG is 256×256. Covers are 1600×900. Screenshot covers retain the supplied panel content and proportions; the other covers are illustrations.
 
 | Preview | Files | Notes |
 | --- | --- | --- |
@@ -135,6 +135,12 @@ The 103 artwork entries below cover 102 of Mandara’s 102 built-in plugins and 
 | <img src="plugins/shortcuts/icon.png" width="40" alt="Keyboard shortcuts icon"> <img src="plugins/shortcuts/cover.png" width="128" alt="Keyboard shortcuts cover"> | **Keyboard shortcuts** · [SVG](plugins/shortcuts/icon.svg) · [256 PNG](plugins/shortcuts/icon.png) · [Cover](plugins/shortcuts/cover.png) | Obsidian · illustration |
 | <img src="plugins/equalizer/icon.png" width="40" alt="Equalizer icon"> <img src="plugins/equalizer/cover.png" width="128" alt="Equalizer cover"> | **Equalizer** · [SVG](plugins/equalizer/icon.svg) · [256 PNG](plugins/equalizer/icon.png) · [Cover](plugins/equalizer/cover.png) | Twilight · sliders and bars · placeholder |
 | <img src="plugins/bar-visualizer/icon.png" width="40" alt="Bar visualizer icon"> <img src="plugins/bar-visualizer/cover.png" width="128" alt="Bar visualizer cover"> | **Bar visualizer** · [SVG](plugins/bar-visualizer/icon.svg) · [256 PNG](plugins/bar-visualizer/icon.png) · [Cover](plugins/bar-visualizer/cover.png) | Corniche · cream spectrum bars on sea glass · illustration |
+| <img src="plugins/osd/icon.png" width="40" alt="On-screen displays icon"> <img src="plugins/osd/cover.png" width="128" alt="On-screen displays cover"> | **On-screen displays** · [SVG](plugins/osd/icon.svg) · [256 PNG](plugins/osd/icon.png) · [Cover](plugins/osd/cover.png) | Corniche · illustration |
+| <img src="plugins/displays/icon.png" width="40" alt="Displays icon"> <img src="plugins/displays/cover.png" width="128" alt="Displays cover"> | **Displays** · [SVG](plugins/displays/icon.svg) · [256 PNG](plugins/displays/icon.png) · [Cover](plugins/displays/cover.png) | Twilight · illustration |
+| <img src="plugins/input-devices/icon.png" width="40" alt="Input devices icon"> <img src="plugins/input-devices/cover.png" width="128" alt="Input devices cover"> | **Input devices** · [SVG](plugins/input-devices/icon.svg) · [256 PNG](plugins/input-devices/icon.png) · [Cover](plugins/input-devices/cover.png) | Obsidian · illustration |
+| <img src="plugins/default-apps/icon.png" width="40" alt="Default apps and startup icon"> <img src="plugins/default-apps/cover.png" width="128" alt="Default apps and startup cover"> | **Default apps & startup** · [SVG](plugins/default-apps/icon.svg) · [256 PNG](plugins/default-apps/icon.png) · [Cover](plugins/default-apps/cover.png) | Corniche · illustration |
+| <img src="plugins/automations/icon.png" width="40" alt="Automations icon"> <img src="plugins/automations/cover.png" width="128" alt="Automations cover"> | **Automations** · [SVG](plugins/automations/icon.svg) · [256 PNG](plugins/automations/icon.png) · [Cover](plugins/automations/cover.png) | Twilight · illustration |
+| <img src="plugins/users/icon.png" width="40" alt="Users icon"> <img src="plugins/users/cover.png" width="128" alt="Users cover"> | **Users** · [SVG](plugins/users/icon.svg) · [256 PNG](plugins/users/icon.png) · [Cover](plugins/users/cover.png) | Obsidian · illustration |
 
 ## Launcher alternatives
 
@@ -230,7 +236,7 @@ The whole pipeline is Rust (`xtask/src/art.rs`): SVGs render with [resvg](https:
 
 `cargo xtask art` turns every built-in plugin's art into the compact set the shell and Studio embed, in [`crates/mandara-ui/assets/plugin-art/<id>/`](../crates/mandara-ui/assets/plugin-art): `icon.webp` (128 px, rendered from the SVG), `icon@2x.webp` (256 px) and `cover.jpg` (960×540, JPEG quality 82; lossless `cover.webp` when the cover has transparency), plus the generated `index.rs` table. The generated files are committed — they are build inputs. Example plugins in `plugins/examples/` ship their own `icon.png` / `cover.png` inside their package instead.
 
-The embedded-art ceiling is **10,150,000 bytes (9.68 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 102 artwork sets use **10,032,322 bytes (9.57 MiB)**, leaving **117,678 bytes (115 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
+The embedded-art ceiling is **10,700,000 bytes (10.20 MiB)**, rounded to 50,000 bytes. Icons are embedded as pixel-exact lossless WebP and covers as 960×540 JPEG. The 107 artwork sets use **10,596,001 bytes (10.11 MiB)**, leaving **103,999 bytes (101 KiB)** of headroom. New artwork must fit this budget or raise it explicitly.
 
 ```sh
 cargo xtask art --compose            # render source icons and compose covers (--only ID)
