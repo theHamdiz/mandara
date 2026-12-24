@@ -105,6 +105,8 @@ pub struct Summary {
     /// Jobs finished since the list was last empty, and all of them.
     pub finished: usize,
     pub jobs: usize,
+    /// Whether what is left only removes fonts.
+    pub removing: bool,
     pub bytes_done: u64,
     pub bytes: u64,
 }
@@ -317,6 +319,7 @@ impl Queue {
             failed: inner.states.values().filter(|s| matches!(s, Status::Failed(..))).count(),
             finished: inner.finished,
             jobs: inner.jobs,
+            removing: inner.waiting.iter().all(|job| job.work == Work::Remove) && inner.running.iter().all(|r| r.removing) && inner.waiting.len() + inner.running.len() > 0,
             bytes_done: inner.bytes_done + inner.running.iter().map(|r| r.done.load(Ordering::Relaxed)).sum::<u64>(),
             bytes: inner.bytes,
         }

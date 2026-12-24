@@ -26,7 +26,10 @@ const SEARCH_LIMIT: usize = 50;
 fn job(cx: &mut App, work: impl FnOnce() -> Result<Value, String> + Send + 'static, after: impl FnOnce(Value, async_channel::Sender<Result<String, String>>, &mut App) + 'static) -> Output {
     let (tx, rx) = async_channel::bounded::<Result<Value, String>>(1);
     let spawned = std::thread::Builder::new().name("mandara-fonts-cmd".into()).spawn(move || {
-        let _ = tx.send_blocking(work());
+        let result = work();
+        // The lists it read are gone again.
+        mandara_services::memory::request_trim();
+        let _ = tx.send_blocking(result);
     });
     if let Err(e) = spawned {
         tracing::warn!("fonts command: {e}");

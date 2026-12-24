@@ -492,7 +492,7 @@ contacts](configuration.md#font-library)). Replies are JSON.
 
 ```bash
 mandara msg fonts sources refresh            # fetch the lists; search needs them once
-mandara msg fonts search naskh --script Arab # --category sans|serif|display|handwriting|monospace, --variable, --sort name|styles|size, --limit 50
+mandara msg fonts search naskh --script Arab # --category sans|serif|headlines|handwriting|monospace, --variable, --sort name|styles|size, --limit 50
 mandara msg fonts install Amiri, Noto Sans   # as many families as you like, separated by commas
 mandara msg fonts install ~/Downloads/fonts.zip
 mandara msg fonts list                       # what Mandara installed: source, license, size

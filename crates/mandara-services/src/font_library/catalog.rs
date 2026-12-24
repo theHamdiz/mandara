@@ -65,12 +65,12 @@ pub enum Category {
 impl Category {
     pub const ALL: [Category; 5] = [Category::Sans, Category::Serif, Category::Display, Category::Handwriting, Category::Monospace];
 
-    /// The word a command takes and prints.
+    /// The word a command takes and prints, the one Studio's filter shows.
     pub const fn slug(self) -> &'static str {
         match self {
             Category::Sans => "sans",
             Category::Serif => "serif",
-            Category::Display => "display",
+            Category::Display => "headlines",
             Category::Handwriting => "handwriting",
             Category::Monospace => "monospace",
         }
