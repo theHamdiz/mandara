@@ -34,6 +34,8 @@ About → What's new shows it too.
 - **An unplugged monitor doesn't come back in a mode you never kept.** Some
   compositors remember what you tested on it. Mandara gives such a monitor
   its old settings when you plug it in again.
+- **The desktop weather widget follows your wind unit.** It shows m/s or
+  knots when you chose them, and rounds as the weather panel does.
 - **A monitor that goes dark for a moment keeps its test.** Some do when
   their mode changes, so the countdown waits two seconds for them.
 - **Applying a profile during a test keeps nothing you didn't confirm.**
