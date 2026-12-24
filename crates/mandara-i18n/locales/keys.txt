@@ -1055,7 +1055,7 @@ Benjamin Franklin
 Beside the ring
 Bessie Head
 Best
-Best {time}
+Best: {time}
 Best: {time}, {count} moves
 Between focus sessions
 Between the others
@@ -6613,7 +6613,7 @@ Reads images from your wallpaper folder
 Reads installed applications
 Reads the focused window's title
 Reads the output level for the spectrum (PipeWire / PulseAudio)
-Reads the picture you choose once and keeps a smaller private copy of it in Mandara's data folder, so the puzzle survives if the file moves; the copy goes when you start another puzzle
+Reads the picture you choose and keeps a smaller private copy of it in Mandara's data folder; the copy is deleted once a puzzle of another picture is saved. Your game and best times are saved too
 Reads your wallpaper and caches its subject mask in Mandara's cache folder
 Ready
 Ready to present

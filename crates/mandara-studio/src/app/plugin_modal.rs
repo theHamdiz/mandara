@@ -460,7 +460,7 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
         &[(
             Access::Files,
             tk(
-                "Reads the picture you choose once and keeps a smaller private copy of it in Mandara's data folder, so the puzzle survives if the file moves; the copy goes when you start another puzzle",
+                "Reads the picture you choose and keeps a smaller private copy of it in Mandara's data folder; the copy is deleted once a puzzle of another picture is saved. Your game and best times are saved too",
             ),
         )],
     ),
