@@ -30,16 +30,16 @@
     <rect x="104" y="316" width="90" height="90" rx="18"/>
   </g>
   <g fill="none" stroke="#30265E" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M133 130l14-11v58m-13 0h37"/>
-    <path d="M232 132c4-11 13-17 26-17 14 0 23 8 23 20 0 8-5 14-14 21l-23 17h43"/>
-    <path d="M337 125c6-8 14-12 23-12 13 0 21 7 21 17 0 10-8 16-19 17 12 1 20 8 20 18 0 12-9 20-24 20-10 0-19-4-25-11"/>
-    <path d="M164 284v-61l-40 45h59"/>
-    <path d="M278 223h-42l-5 26c6-4 13-6 20-6 16 0 27 10 27 25 0 17-12 28-30 28-11 0-21-4-28-12"/>
-    <path d="M375 222c-7-6-14-9-23-9-19 0-31 18-31 43 0 22 10 37 28 37 17 0 27-12 27-26s-10-23-25-23c-11 0-20 5-26 14"/>
-    <path d="M126 329h52l-34 65"/>
+    <g transform="translate(7.052 11.207) scale(.931034)"><path vector-effect="non-scaling-stroke" d="M133 130l14-11v58m-13 0h37"/></g>
+    <g transform="translate(13.483 14.931) scale(.931034)"><path vector-effect="non-scaling-stroke" d="M232 132c4-11 13-17 26-17 14 0 23 8 23 20 0 8-5 14-14 21l-23 17h43"/></g>
+    <g transform="translate(92.875 37.25) scale(.75)"><path vector-effect="non-scaling-stroke" d="M337 125c6-8 14-12 23-12 13 0 21 7 21 17 0 10-8 16-19 17 12 1 20 8 20 18 0 12-9 20-24 20-10 0-19-4-25-11"/></g>
+    <g transform="translate(13.10 30.57) scale(.885246)"><path vector-effect="non-scaling-stroke" d="M164 284v-61l-40 45h59"/></g>
+    <g transform="translate(71.014 63.247) scale(.739726)"><path vector-effect="non-scaling-stroke" d="M278 223h-42l-5 26c6-4 13-6 20-6 16 0 27 10 27 25 0 17-12 28-30 28-11 0-21-4-28-12"/></g>
+    <g transform="translate(125.763 83.663) scale(.675)"><path vector-effect="non-scaling-stroke" d="M375 222c-7-6-14-9-23-9-19 0-31 18-31 43 0 22 10 37 28 37 17 0 27-12 27-26s-10-23-25-23c-11 0-20 5-26 14"/></g>
+    <g transform="translate(22.828 60.285) scale(.830769)"><path vector-effect="non-scaling-stroke" d="M126 329h52l-34 65"/></g>
   </g>
   <rect x="263" y="316" width="90" height="90" rx="18" fill="#FFD58A"/>
   <g fill="none" stroke="#30265E" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M308 358c14 0 22-8 22-18s-8-17-22-17-22 7-22 17 8 18 22 18Zm0 0c15 0 24 8 24 19s-9 19-24 19-24-8-24-19 9-19 24-19Z"/>
+    <g transform="translate(80.164 95.356) scale(.739726)"><path vector-effect="non-scaling-stroke" d="M308 358c14 0 22-8 22-18s-8-17-22-17-22 7-22 17 8 18 22 18Zm0 0c15 0 24 8 24 19s-9 19-24 19-24-8-24-19 9-19 24-19Z"/></g>
   </g>
 </svg>

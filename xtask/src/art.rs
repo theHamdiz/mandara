@@ -1312,8 +1312,39 @@ mod tests {
             node.tag_name().name() == "rect" && node.attribute("width") == Some("90") && node.attribute("height") == Some("90")
         });
         assert_eq!(tiles.count(), 8, "number-slide: expected seven cream tiles and a gold 8");
-        let numerals = doc.descendants().filter(|node| node.tag_name().name() == "path" && node.parent().and_then(|parent| parent.attribute("stroke")) == Some("#30265E"));
-        assert_eq!(numerals.count(), 8, "number-slide: expected path numerals 1 through 8");
+        let numerals = doc.descendants().filter(|node| {
+            node.tag_name().name() == "path" && node.ancestors().any(|parent| parent.attribute("stroke") == Some("#30265E"))
+        });
+        let numerals: Vec<_> = numerals.collect();
+        assert_eq!(numerals.len(), 8, "number-slide: expected path numerals 1 through 8");
+        for numeral in &numerals {
+            assert_eq!(numeral.attribute("vector-effect"), Some("non-scaling-stroke"), "number-slide: numeral stroke must keep its shared width");
+            assert!(numeral.ancestors().any(|parent| parent.attribute("stroke-width") == Some("8")), "number-slide: numeral stroke width");
+            assert!(numeral.ancestors().any(|parent| parent.attribute("transform").is_some()), "number-slide: numeral must be positioned on its tile");
+        }
+        let image = render_svg(source.as_bytes(), 512, 512).unwrap();
+        let tile_origins = [(104, 104), (210, 104), (316, 104), (104, 210), (210, 210), (316, 210), (104, 316), (263, 316)];
+        let mut heights = [0; 8];
+        for (index, (tile_x, tile_y)) in tile_origins.into_iter().enumerate() {
+            let (mut left, mut top, mut right, mut bottom) = (512, 512, 0, 0);
+            for y in tile_y..tile_y + 90 {
+                for x in tile_x..tile_x + 90 {
+                    if image.get_pixel(x, y).0 == [48, 38, 94, 255] {
+                        left = left.min(x);
+                        top = top.min(y);
+                        right = right.max(x);
+                        bottom = bottom.max(y);
+                    }
+                }
+            }
+            assert!(left < 512, "number-slide: numeral {} must render", index + 1);
+            assert!(left >= tile_x + 10 && right <= tile_x + 79, "number-slide: numeral {} needs clear horizontal tile margins", index + 1);
+            assert!(top >= tile_y + 10 && bottom <= tile_y + 79, "number-slide: numeral {} needs clear vertical tile margins", index + 1);
+            assert!((left + right).abs_diff(tile_x * 2 + 89) <= 4, "number-slide: numeral {} must be centered horizontally", index + 1);
+            assert!((top + bottom).abs_diff(tile_y * 2 + 89) <= 4, "number-slide: numeral {} must be centered vertically", index + 1);
+            heights[index] = bottom - top + 1;
+        }
+        assert!(heights.iter().max().unwrap() - heights.iter().min().unwrap() <= 1, "number-slide: numerals must have the same height");
         assert!(!source.contains("M218 337h27") && !source.contains("M225 356h22"), "number-slide: no speed lines between tiles");
     }
 
