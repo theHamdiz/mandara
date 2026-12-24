@@ -288,7 +288,7 @@ to install, with the first one as the recommended default:
 
 ```text
 ==> Installing a compositor
-    No supported compositor is installed (MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle).
+    No supported compositor is installed (KWin (Plasma), MangoWM, Niri, Hyprland, Sway, River Classic, Umbriel, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle).
       1) MangoWM (recommended) · mangowm
       2) Niri · niri
       3) Hyprland · hyprland
@@ -809,7 +809,7 @@ Jay's `config.toml` and in your Pinnacle config program ([Jay](#jay),
 | **labwc** 0.8.3+ | none for shell settings; imported app colours can use `themerc-override` | the line you add to `~/.config/labwc/autostart`: `mandara &` |
 | **COSMIC** | none: COSMIC's settings stay in COSMIC Settings | add `mandara` in COSMIC Settings → Applications → Startup applications |
 | **DriftWM** | none: its settings stay in `~/.config/driftwm/config.toml` | add `mandara` to `autostart` in that file |
-| **Jay** | none: its settings stay in `~/.config/jay/config.toml` | an entry you add there, with a rule that lets Mandara see your workspaces ([see below](#jay)) |
+| **Jay** | none: its settings stay in `~/.config/jay/config.toml`; an opt-in template can set its colours | an entry you add there, with a rule that lets Mandara see your workspaces ([see below](#jay)) |
 | **Pinnacle** | none: its settings are your own program in `~/.config/pinnacle` | one line you add to that program ([see below](#pinnacle)) |
 
 The setup picker offers KWin only when `kwin_wayland` is installed, and
@@ -1096,27 +1096,47 @@ COSMIC has no standalone configuration checker.
 
 [Jay](https://github.com/mahkoh/jay) is recognised by the program that owns
 your display and by `XDG_CURRENT_DESKTOP=jay`. Mandara's driver was tested
-with Jay 1.15. Install Jay from its own packages; its login session appears
-in Mandara Login like any other.
+with Jay 1.15 in test sessions, not yet on real hardware; please
+[report](https://github.com/theHamdiz/mandara/issues) what you see on yours.
+Install Jay from its own packages; its login session appears in Mandara Login
+like any other.
 
 Jay lets an ordinary program draw its own surfaces and nothing more.
 Workspaces, windows, the clipboard, the lock screen, idle, screenshots,
 night light and displays each need a permission from
-`~/.config/jay/config.toml`. Mandara never edits that file and never works
-around it: run
+`~/.config/jay/config.toml`. Setup, Studio's settings and the Config doctor
+never edit that file, and Mandara never works around it: run
 
 ```sh
 mandara setup --compositor jay
 ```
 
-and it prints the lines that are still missing. They are an entry for the
-`on-graphics-initialized` list,
+and it prints the lines that are still missing. The first starts Mandara. It
+is an entry for the `on-graphics-initialized` list,
 
 ```toml
 { type = "exec", exec = "/path/to/mandara" },
 ```
 
-and this rule at the end of the file:
+or, when your config has no such list, the whole list, to put near the top of
+the file, before the first `[section]`:
+
+```toml
+on-graphics-initialized = [ { type = "exec", exec = "/path/to/mandara" } ]
+```
+
+Jay shows a bar of its own, and the config that `jay config init` writes also
+starts `mako` for notifications and `wl-tray-bridge` for Jay's tray. Mandara
+does all three, so you would see two bars, and only one of the two
+notification services could show your notifications. Turn Jay's off: remove the
+`mako` and `wl-tray-bridge` entries from `on-graphics-initialized`, and put
+this near the top too:
+
+```toml
+show-bar = false
+```
+
+The last part is this rule, at the end of the file:
 
 ```toml
 [[clients]]
@@ -1150,12 +1170,20 @@ choosing a number that doesn't exist yet creates it. The rule can't tell
 Mandara which workspace a window is on, so pills don't show app icons and
 Alt+Tab can't group by workspace. Jay offers that only to programs it starts
 with `privileged = true`, which also lets everything started from Mandara
-use every one of Jay's protocols; Mandara uses it when you choose to.
+use every one of Jay's protocols; Mandara uses it when you choose to. Even
+then Jay doesn't tell programs when you have finished dragging a floating
+window, so a dock that hides from windows may go by the window's old place
+until something else changes.
 
 Moving a window to another workspace, switching the keyboard layout, the
 layout pill, the Overview action, turning displays off when idle and
 reloading Jay's config aren't available on Jay. Its own `idle` setting turns
 displays off.
+
+One thing can write to `config.toml`, and only when you turn it on: the Jay
+template in Studio → App themes. It changes nothing but Jay's colour keys,
+checks the result, backs up your file first and puts your own colours back
+when you turn it off. It is off until you choose it.
 
 Jay has no config checker of its own, so the Config doctor starts a private,
 hidden Jay on a copy of your config without the programs it starts, and shows
@@ -1167,8 +1195,10 @@ so instead.
 [Pinnacle](https://github.com/pinnacle-comp/pinnacle) is recognised by the
 program that owns your display, by `PINNACLE_GRPC_SOCKET` and by
 `XDG_CURRENT_DESKTOP=pinnacle`. Mandara's driver was tested with Pinnacle
-0.2.2. Pinnacle is built from source; its login session appears in Mandara
-Login like any other.
+0.2.2 in test sessions with one display, not yet on real hardware; please
+[report](https://github.com/theHamdiz/mandara/issues) what you see on yours.
+Pinnacle is built from source; its login session appears in Mandara Login like
+any other.
 
 Pinnacle's config is a program of your own, so Mandara writes nothing there.
 To start Mandara with Pinnacle, add one line at the end of its setup
@@ -1188,8 +1218,8 @@ Either line starts Mandara once, also when you reload your config.
 `mandara setup --compositor pinnacle` prints both with Mandara's full path.
 
 Mandara follows Pinnacle's outputs, tags and windows over its gRPC socket on
-one background connection. Every output has its own tags, as many as your
-config adds and under the names it gives them:
+one background connection. Tags belong to an output, as many as your config
+adds and under the names it gives them:
 
 - **Left-click** a tag to show only that one, **right-click** to show it
   together with others, or to hide it.
@@ -1198,9 +1228,10 @@ config adds and under the names it gives them:
 - The shortcut sheet lists the shortcuts of the running config, with the
   descriptions you gave them.
 
-The layout pill and the Overview action aren't available: layouts are part of
-your config program, and Pinnacle has no request for them. The Config doctor
-checks that `pinnacle.toml` can be read and which program it starts; it never
+Pinnacle doesn't say when a tag moves to another output, so the bar shows
+that with the next change. The layout pill and the Overview action aren't
+available: layouts are part of your config program, and Pinnacle has no
+request for them. The Config doctor checks that `pinnacle.toml` can be read and which program it starts; it never
 runs that program.
 
 ## Coming from another setup

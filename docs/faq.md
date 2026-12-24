@@ -70,8 +70,9 @@ the line that starts Mandara. KWin uses native Plasma protocols, keeps its
 settings in Plasma System Settings and uses an XDG autostart entry. Aqueous,
 labwc and Jay keep their settings in their own files, COSMIC in COSMIC
 Settings and Pinnacle in your own config program, none of which Mandara
-writes. For the
-other compositors, Mandara adds a single include line to your config and
+writes. The exception is one you turn on yourself: an
+[app theme](app-themes.md) for your compositor (labwc and Jay among them)
+changes only its colours, with a backup and undo. For the other compositors, Mandara adds a single include line to your config and
 writes everything else (its keybinds, window rules, layer rules and border
 colours) to its own files in `~/.config/mandara/generated/`. Each change is
 checked with the compositor's own validator (`mango -p`, `niri validate`,

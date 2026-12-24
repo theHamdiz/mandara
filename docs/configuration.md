@@ -511,8 +511,10 @@ Jay is followed with the same standard Wayland protocols as labwc, once its
 own config lets Mandara use them. Pinnacle is followed over its gRPC socket
 (`$PINNACLE_GRPC_SOCKET`). Jay keeps its settings in
 `~/.config/jay/config.toml` and Pinnacle in your own Rust or Lua program in
-`~/.config/pinnacle`: Mandara writes neither, and Studio locks the
-compositor settings it cannot apply and explains why. See
+`~/.config/pinnacle`: Mandara writes neither, except Jay's colours when you
+turn on the Jay template in [App themes](app-themes.md), with a backup and
+undo. Studio locks the compositor settings it cannot apply and explains why.
+See
 [Jay](install.md#jay) and [Pinnacle](install.md#pinnacle) for setup and what
 the bar can control.
 

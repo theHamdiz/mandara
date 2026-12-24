@@ -10,20 +10,34 @@ About → What's new shows it too.
 
 - **Jay is supported.** Mandara follows Jay's workspaces and windows and
   switches between them. Jay asks you to allow this in its own config:
-  `mandara setup --compositor jay` prints the lines to add, and the Config
-  doctor checks your Jay config in a hidden Jay without starting your
-  programs.
-- **Pinnacle is supported.** Every output shows its own tags under the names
-  your config gives them, however many there are. Show several at once, put a
+  `mandara setup --compositor jay` prints the lines to add, also those that
+  turn off Jay's own bar and notifications, and the Config doctor checks your
+  Jay config in a hidden Jay without starting your programs. Tested with Jay
+  1.15 in test sessions, not yet on real hardware.
+- **Pinnacle is supported.** The bar shows your tags under the names your
+  config gives them, however many there are. Show several at once, put a
   window on more than one, switch the keyboard layout, reload your config,
   and see its shortcuts in the shortcut sheet. `mandara setup --compositor
   pinnacle` prints the line that starts Mandara from a Rust or Lua config.
+  Tested with Pinnacle 0.2.2 in test sessions with one display, not yet on
+  real hardware.
 
 ### Fixed
 
 - On compositors that keep their own settings (KWin, Aqueous, labwc, COSMIC,
   DriftWM, Jay and Pinnacle), Studio's Mandara shortcuts tab no longer claims
   to add them for you. It says where they go instead.
+- On those compositors the shortcuts sheet no longer lists Mandara's default
+  shortcuts, which did nothing there. It shows your own, with the ones that
+  run Mandara under its name.
+- Asking for the open windows or displays from the terminal no longer holds up
+  the shell when the compositor is slow to answer.
+- The Config doctor stops at once when a compositor's checker ends, and ends
+  everything a stuck checker started.
+- The ring around a search box that has the focus goes round the whole box,
+  magnifier included, and the glow of the chosen window in the switcher fades
+  out instead of ending at a hard edge.
+- A long shortcuts sheet fades out at the end instead of cutting its last row.
 - On those compositors you can switch off the notice about config problems.
 - The shortcuts sheet reads right to left in Arabic and the other
   right-to-left languages: columns, rows and titles are mirrored, and
