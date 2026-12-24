@@ -737,20 +737,21 @@ fn limited<R: std::io::BufRead + std::io::Seek>(mut reader: image::ImageReader<R
 /// [`open_turned`] for a JPEG or PNG picture held in memory; any other
 /// format is refused, and so is a side past `max_side`, both before a pixel
 /// is allocated.
-pub(crate) fn decode_turned(bytes: &[u8], max_side: u32) -> Result<(image::DynamicImage, image::metadata::Orientation), String> {
+pub(crate) fn decode_turned(bytes: &[u8], max_side: u32, room: Room) -> Result<(image::DynamicImage, image::metadata::Orientation), String> {
     use image::ImageDecoder as _;
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     if !matches!(reader.format(), Some(image::ImageFormat::Jpeg | image::ImageFormat::Png)) {
         return Err("not a JPEG or PNG picture".into());
     }
+    let png = reader.format() == Some(image::ImageFormat::Png);
     let mut decoder = limited(reader, FIT_MAX_METADATA_BYTES).into_decoder().map_err(|e| e.to_string())?;
     let (w, h) = decoder.dimensions();
     if w.max(h) > max_side {
         return Err(format!("{w} × {h} is more than {max_side} a side"));
     }
-    let needed = decoder.total_bytes();
-    if needed > FIT_MAX_DECODE_BYTES {
-        return Err(format!("the picture needs {needed} bytes, more than {FIT_MAX_DECODE_BYTES}"));
+    let needed = work(decoder.total_bytes(), png) + bytes.len() as u64;
+    if needed > room.all {
+        return Err(format!("the picture needs {needed} bytes, more than {}", room.all));
     }
     let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
     Ok((image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?, orientation))
@@ -772,21 +773,73 @@ fn decode_bounded(path: &Path, pixels: u64, metadata: u64) -> Result<image::Dyna
     image::DynamicImage::from_decoder(decoder).map_err(failed)
 }
 
-/// Decodes a picture someone chose within the same budget, with the way its
-/// camera says it is to be turned (turn it once it is small: turning takes
-/// a second picture). An animated file gives its first picture and a video
-/// its first frame; a pipe or a device, which may never end, is refused.
-pub(crate) fn open_turned(path: &Path) -> Result<(image::DynamicImage, image::metadata::Orientation), String> {
-    use image::ImageDecoder as _;
-    if !std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?.is_file() {
-        return Err(format!("{}: not a regular file", path.display()));
+/// Why a picture someone chose isn't used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Unfit {
+    /// It takes more room than there is for it.
+    TooLarge(String),
+    Unusable(String),
+}
+
+impl std::fmt::Display for Unfit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Self::TooLarge(why) | Self::Unusable(why)) = self;
+        f.write_str(why)
     }
-    if mandara_media::is_video(path) {
-        return Ok((image::DynamicImage::ImageRgba8(mandara_media::first_frame(path)?), image::metadata::Orientation::NoTransforms));
+}
+
+impl From<String> for Unfit {
+    fn from(why: String) -> Self {
+        Self::Unusable(why)
+    }
+}
+
+/// How much memory decoding one picture may take, in bytes.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct Room {
+    /// For a file whose decoder holds all of it (all but PNG).
+    pub file: u64,
+    /// For that and all the decoder works in.
+    pub all: u64,
+}
+
+/// Decodes a picture someone chose within `room`, with the way its camera
+/// says it is to be turned (turn it once it is small: turning takes a
+/// second picture). An animated file gives its first picture; a pipe or a
+/// device, which may never end, is refused. No video.
+pub(crate) fn open_turned(path: &Path, room: Room) -> Result<(image::DynamicImage, image::metadata::Orientation), Unfit> {
+    use image::ImageDecoder as _;
+    let too_large = |why: String| Unfit::TooLarge(format!("{}: {why}", path.display()));
+    let failed = |e: image::ImageError| match e {
+        image::ImageError::Limits(e) => too_large(e.to_string()),
+        e => Unfit::Unusable(format!("{}: {e}", path.display())),
+    };
+    let file = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !file.is_file() {
+        return Err(format!("{}: not a regular file", path.display()).into());
+    }
+    let reader = bounded_reader(path, FIT_MAX_METADATA_BYTES)?;
+    let png = reader.format() == Some(image::ImageFormat::Png);
+    let held = if png { 0 } else { file.len() };
+    // Before the decoder is made: a JPEG's reads the file to its end.
+    if held > room.file {
+        return Err(too_large(format!("a file of {held} bytes")));
+    }
+    let mut decoder = reader.into_decoder().map_err(failed)?;
+    let needed = decoder.total_bytes();
+    if needed > FIT_MAX_DECODE_BYTES || held + work(needed, png) > room.all {
+        return Err(too_large(format!("the picture needs {needed} bytes")));
     }
     // Some decoders can't say (or hold broken EXIF): the picture as it is.
-    let orientation = bounded_reader(path, FIT_MAX_METADATA_BYTES)?.into_decoder().ok().and_then(|mut d| d.orientation().ok()).unwrap_or(image::metadata::Orientation::NoTransforms);
-    Ok((decode_bounded(path, FIT_MAX_DECODE_BYTES, FIT_MAX_METADATA_BYTES)?, orientation))
+    let orientation = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    Ok((image::DynamicImage::from_decoder(decoder).map_err(failed)?, orientation))
+}
+
+/// What decoding `needed` bytes of pixels takes at most. A PNG goes row by
+/// row into them; a JPEG that comes in passes is worked out in two bytes for
+/// each of them first, and the others stay below that.
+fn work(needed: u64, png: bool) -> u64 {
+    if png { needed } else { needed * 3 }
 }
 
 /// Byte budget of the `plugin-images` cache: plugins can draw one picture

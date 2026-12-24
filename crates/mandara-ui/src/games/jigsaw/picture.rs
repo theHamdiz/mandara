@@ -19,6 +19,7 @@ use tiny_skia::{FillRule, Mask, Paint, Pixmap, Stroke, Transform};
 use super::board::grid;
 use super::shape::{Cut, REACH};
 use crate::plugins::render_image::PreparedImage;
+use crate::wallpaper::{Room, Unfit, open_turned};
 
 /// Longest side of the private copy.
 pub const KEEP_PX: u32 = 1600;
@@ -28,6 +29,12 @@ const PAPER: [u8; 3] = [0xF3, 0xF0, 0xEA];
 /// Longest side of a photo from the network: Commons is asked for one
 /// about [`KEEP_PX`] long and answers in steps of its own.
 const PHOTO_MAX_PX: u32 = 4096;
+/// What decoding a picture may take in the shell itself: a PNG of 8 to 10
+/// megapixels, a JPEG of 4. A larger one has a process of its own
+/// ([`super::worker`]).
+pub(super) const IN_SHELL: Room = Room { file: 4 << 20, all: 40 << 20 };
+/// The private copy is no larger than [`KEEP_PX`], however dense.
+const KEPT: Room = Room { file: 16 << 20, all: 40 << 20 };
 /// Smallest picture worth cutting.
 const MIN_PX: u32 = 16;
 /// Device px of a cell: enough to see, and a sheet a texture can hold.
@@ -61,24 +68,28 @@ pub fn kept_path(id: u64) -> PathBuf {
 }
 
 fn folder() -> PathBuf {
-    mandara_config::paths::data_dir().join("games")
+    let data = if cfg!(test) { std::env::temp_dir().join(format!("mandara-test-{}", std::process::id())) } else { mandara_config::paths::data_dir() };
+    data.join("games")
 }
 
 const KEPT_PREFIX: &str = "picture-puzzle-";
 
 /// Removes every copy but `keep`, left behind when the shell ended before
-/// it could (blocking).
-pub fn forget_others(keep: Option<u64>) {
-    forget_in(&folder(), keep.map(kept_path).as_deref());
+/// it could, and those a save set aside names: `aside` is what that one
+/// holds, readable or not (blocking).
+pub fn forget_others(keep: Option<u64>, aside: &[u8]) {
+    forget_in(&folder(), keep, aside);
 }
 
-fn forget_in(folder: &Path, keep: Option<&Path>) {
+fn forget_in(folder: &Path, keep: Option<u64>, aside: &[u8]) {
+    // Numbers in what may be cut off or of another version.
+    let named = |id| aside.split(|b| !b.is_ascii_digit()).any(|n| std::str::from_utf8(n).ok().and_then(|n| n.parse().ok()) == Some(id));
     let Ok(dir) = std::fs::read_dir(folder) else { return };
     for file in dir.flatten() {
-        let path = file.path();
-        let ours = file.file_name().to_str().is_some_and(|n| n.starts_with(KEPT_PREFIX) && n.ends_with(".jpg"));
-        if ours && keep != Some(&path) {
-            let _ = std::fs::remove_file(path);
+        let name = file.file_name();
+        let id = name.to_str().and_then(|n| n.strip_prefix(KEPT_PREFIX)?.strip_suffix(".jpg")).map(|id| u64::from_str_radix(id, 16).ok());
+        if id.is_some_and(|id| id.is_none_or(|id| keep != Some(id) && !named(id))) {
+            let _ = std::fs::remove_file(file.path());
         }
     }
 }
@@ -170,17 +181,39 @@ fn draw_builtin(width: u32) -> Result<RgbImage, String> {
 
 /// Reads a picture, upright and without transparency, at most [`KEEP_PX`]
 /// long (blocking).
-pub fn read(source: &Source) -> Result<RgbImage, String> {
+pub(crate) fn read(source: &Source) -> Result<RgbImage, Unfit> {
     match source {
-        Source::Builtin => draw_builtin(KEEP_PX),
-        Source::File(path) | Source::Wallpaper(path) => settle(crate::wallpaper::open_turned(path)?),
-        Source::Kept(id) => settle(crate::wallpaper::open_turned(&kept_path(*id))?),
+        Source::Builtin => Ok(draw_builtin(KEEP_PX)?),
+        Source::File(path) | Source::Wallpaper(path) => read_file(path),
+        Source::Kept(id) => decode(&kept_path(*id), KEPT),
     }
+}
+
+/// A small picture is decoded here, a large one and a video in a process of
+/// their own.
+fn read_file(path: &Path) -> Result<RgbImage, Unfit> {
+    if !mandara_media::is_video(path) {
+        match decode(path, IN_SHELL) {
+            Err(Unfit::TooLarge(_)) => {}
+            done => return done,
+        }
+    }
+    super::worker::decode(path)
+}
+
+/// Decodes a picture there is `room` for (blocking).
+pub(super) fn decode(path: &Path, room: Room) -> Result<RgbImage, Unfit> {
+    Ok(settle(open_turned(path, room)?)?)
+}
+
+/// A video's first frame (blocking).
+pub(super) fn first_frame(path: &Path) -> Result<RgbImage, Unfit> {
+    Ok(settle((DynamicImage::ImageRgba8(mandara_media::first_frame(path)?), image::metadata::Orientation::NoTransforms))?)
 }
 
 /// [`read`] for a photo that came over the network.
 pub fn read_photo(bytes: &[u8]) -> Result<RgbImage, String> {
-    settle(crate::wallpaper::decode_turned(bytes, PHOTO_MAX_PX)?)
+    settle(crate::wallpaper::decode_turned(bytes, PHOTO_MAX_PX, IN_SHELL)?)
 }
 
 fn settle((picture, orientation): (DynamicImage, image::metadata::Orientation)) -> Result<RgbImage, String> {
@@ -397,10 +430,6 @@ mod tests {
         RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, 90]))
     }
 
-    fn read_file(path: &Path) -> Result<RgbImage, String> {
-        read(&Source::File(path.to_path_buf()))
-    }
-
     #[test]
     fn the_builtin_picture_draws_opaque_and_detailed() {
         let p = read(&Source::Builtin).unwrap();
@@ -423,7 +452,7 @@ mod tests {
         assert_eq!(read_file(&big).unwrap().dimensions(), (1600, 400));
         let tiny = dir.path().join("tiny.png");
         stripes(20, 8).save(&tiny).unwrap();
-        assert!(read_file(&tiny).unwrap_err().contains("too small"));
+        assert!(read_file(&tiny).unwrap_err().to_string().contains("too small"));
         let text = dir.path().join("notes.png");
         std::fs::write(&text, "not a picture").unwrap();
         assert!(read_file(&text).is_err());
@@ -438,7 +467,7 @@ mod tests {
         let path = dir.path().join("claims.png");
         std::fs::write(&path, claiming(11_000, 11_000)).unwrap();
         let e = read_file(&path).unwrap_err();
-        assert!(e.contains("more than") || e.contains("limit"), "{e}");
+        assert!(matches!(e, Unfit::TooLarge(_)), "{e}");
     }
 
     #[test]
@@ -482,9 +511,11 @@ mod tests {
             let e = read_photo(&claiming(w, h)).unwrap_err();
             assert!(e.contains(&format!("{w} × {h}")) && e.contains("4096"), "{e}");
         }
+        // Within the sides, and still more than the shell has room for.
+        assert!(read_photo(&claiming(4096, 4096)).unwrap_err().contains("more than"));
         // This one is let in, and fails for its missing pixels only.
-        let e = read_photo(&claiming(4096, 4096)).unwrap_err();
-        assert!(!e.contains("4096"), "{e}");
+        let e = read_photo(&claiming(4096, 2000)).unwrap_err();
+        assert!(!e.contains("more than"), "{e}");
         let mut jpeg = Vec::new();
         stripes(1920, 1280).write_with_encoder(image::codecs::jpeg::JpegEncoder::new(&mut jpeg)).unwrap();
         assert_eq!(read_photo(&jpeg).unwrap().dimensions(), (1600, 1067));
@@ -517,8 +548,54 @@ mod tests {
         let pipe = dir.path().join("photo.jpg");
         assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
         for path in [pipe.as_path(), dir.path(), Path::new("/dev/zero")] {
-            assert!(read_file(path).unwrap_err().contains("not a regular file"), "{}", path.display());
+            assert!(read_file(path).unwrap_err().to_string().contains("not a regular file"), "{}", path.display());
         }
+    }
+
+    /// Decoding a phone's photo takes more than the whole shell has.
+    #[test]
+    fn a_large_picture_is_not_decoded_in_the_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let refused = |path: &Path, room| matches!(open_turned(path, room), Err(Unfit::TooLarge(_)));
+        save_photo(&stripes(3000, 2000), 6, &path("photo.jpg"));
+        RgbaImage::from_pixel(4000, 3000, image::Rgba([9, 9, 9, 128])).save(path("large.png")).unwrap();
+        for name in ["photo.jpg", "large.png"] {
+            assert!(refused(&path(name), IN_SHELL), "{name}");
+        }
+        // They come all the same, turned and on paper.
+        let p = read_file(&path("photo.jpg")).unwrap();
+        assert_eq!(p.dimensions(), (1067, 1600));
+        assert!(p.get_pixel(500, 1500).0[0] > p.get_pixel(500, 100).0[0] + 100);
+        let p = read_file(&path("large.png")).unwrap();
+        assert_eq!((p.dimensions(), p.get_pixel(3, 3).0), ((1600, 1200), on_paper([9, 9, 9, 128])));
+        // Small ones stay: two and eight megapixels.
+        stripes(1920, 1280).save(path("small.jpg")).unwrap();
+        stripes(4000, 2000).save(path("small.png")).unwrap();
+        for name in ["small.jpg", "small.png"] {
+            assert!(open_turned(&path(name), IN_SHELL).is_ok(), "{name}");
+        }
+    }
+
+    /// A JPEG is read whole, whatever its header says.
+    #[test]
+    fn a_small_picture_in_a_huge_file_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jpg");
+        stripes(64, 32).save(&path).unwrap();
+        std::fs::File::options().write(true).open(&path).unwrap().set_len(65 << 20).unwrap();
+        let e = read_file(&path).unwrap_err();
+        assert!(matches!(e, Unfit::TooLarge(_)), "{e}");
+    }
+
+    #[test]
+    fn a_broken_large_picture_is_broken_and_not_too_large() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        std::fs::write(&path, claiming(6000, 6000)).unwrap();
+        assert!(matches!(read_file(&path), Err(Unfit::Unusable(_))));
+        std::fs::write(&path, claiming(13_000, 600)).unwrap();
+        assert!(matches!(read_file(&path), Err(Unfit::TooLarge(_))));
     }
 
     #[test]
@@ -576,11 +653,29 @@ mod tests {
         for f in [&kept, &old, &other] {
             std::fs::write(f, "x").unwrap();
         }
-        forget_in(dir.path(), Some(&kept));
+        forget_in(dir.path(), Some(10), b"");
         assert!(kept.exists() && !old.exists() && other.exists());
-        forget_in(dir.path(), None);
+        forget_in(dir.path(), None, b"");
         assert!(!kept.exists() && other.exists());
-        forget_in(&file("nowhere"), None);
+        forget_in(&file("nowhere"), None, b"");
+    }
+
+    /// A save of a newer version, or a broken one, can be put back: its
+    /// picture is there still.
+    #[test]
+    fn a_save_set_aside_keeps_its_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |id: u64| dir.path().join(format!("{KEPT_PREFIX}{id:016x}.jpg"));
+        let (aside, now, old) = (u64::MAX - 5, 71, 7);
+        for id in [aside, now, old] {
+            std::fs::write(file(id), "x").unwrap();
+        }
+        // Cut off in the middle, and naming a number `old` is a part of.
+        let bytes = format!(r#"{{"v":2,"game":{{"grid":[4,3],"seed":1717,"copy": {aside},"gho"#);
+        forget_in(dir.path(), Some(now), bytes.as_bytes());
+        assert_eq!([aside, now, old].map(|id| file(id).exists()), [true, true, false]);
+        forget_in(dir.path(), Some(now), b"\xFF\x00");
+        assert!(!file(aside).exists() && file(now).exists(), "the next one set aside takes its place");
     }
 
     #[test]

@@ -8332,6 +8332,7 @@ That local time does not exist today
 That made {compositor} report more problems, so it was undone.
 That name belongs to a built-in preset
 That picture can't be used
+That picture is too large
 That project has no link to open
 That station isn't in your list
 That theme is already in your sounds folder
@@ -8744,6 +8745,7 @@ The project is outside the approved folder.
 The provider returned no language list
 The provider returned no translation
 The public IP endpoint must be an http(s) URL
+The puzzle is still being made
 The puzzle's picture is gone
 The reader
 The reader shows a clean copy of the article, without scripts, frames or trackers
@@ -8951,6 +8953,7 @@ There is already a collection called {name}
 There is no app permission change to undo.
 There is no default keyring; create one in your keyring app
 There is no display named {name}
+There is no puzzle yet. Start one with `picture-puzzle new`.
 There is no rule {n}
 There is no text to send
 There is no text to share

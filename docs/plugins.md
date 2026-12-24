@@ -398,9 +398,12 @@ sidebar card and the widget, on every display.
   online photo,** in
   `~/.local/share/mandara/games/`, so the puzzle survives when the file
   moves or is deleted; the copy goes once another puzzle has taken its
-  place. The pieces share one texture, cut at the size they are drawn, and
-  it is freed when the last view closes. Settings: picture, subject, pieces,
-  turned pieces, the faint picture, animations, undo, timer, the accent colour and the
+  place. A large picture, up to about 50 megapixels, is made smaller by a
+  short-lived process with limits of its own, so the shell never holds it
+  whole; one that takes more than that is refused as too large. The pieces
+  share one texture, cut at the size they are drawn, and it is freed when
+  the last view closes. Settings: picture, subject, pieces, turned pieces,
+  the faint picture, animations, undo, timer, the accent colour and the
   progress in the bar.
 - **Number slide** is the sliding number puzzle. Click a tile in line with
   the gap to move it and every tile between at once; the arrows, WASD, a

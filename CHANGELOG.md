@@ -37,17 +37,19 @@ About → What's new shows it too.
   right side in Arabic, Persian and Urdu, and an Arabic message in an English
   desktop has its title above its text.
 - **Narrow sidebars.** The tabs at the top fit, or fade out cleanly, instead
-  of showing a sliver of the last one, and the notifications keep their
-  heading.
+  of showing a sliver of the last one, a tab that has faded out can't be
+  clicked, and the notifications keep their heading.
 - **Weather and buttons.** A clear sky is called that in every language, instead
   of the word on a button that clears a list, and the button reads right in
   German and Turkish.
 - **Sudoku's lines.** Every line of the board shows at any size, where some
   went missing in a narrow sidebar.
 - **Game commands.** A key bound to a game's command works the first time,
-  while the game is still loading, too.
+  while the game is still loading, too, and its answer in the launcher reads
+  like any other.
 - **2048's size.** A size set while the game was away counts for a board nobody
-  has played on yet.
+  has played on yet, and a size picked in the game stays when another
+  setting changes.
 - **New desktop widgets.** A widget you add takes a free place instead of
   covering the one already in the middle.
 - **Plugin covers.** The name under a plugin's cover no longer runs over its

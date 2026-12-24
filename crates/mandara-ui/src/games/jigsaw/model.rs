@@ -28,6 +28,7 @@ use super::super::save_io::{self, Persist, Saver};
 use super::board::{CELL, COUNTS, DEFAULT_COUNT, Dropped, Game, Place, Stats};
 use super::picture::{self, Sheet, Source, Whole};
 use super::save::{self, Loaded, RECORDS, record};
+use crate::wallpaper::Unfit;
 use mandara_i18n::t;
 
 /// Plugin id (`[plugins.settings.picture-puzzle]`).
@@ -155,7 +156,7 @@ impl Instead {
 #[derive(Debug, PartialEq, Eq)]
 enum Refused {
     /// The picture can't be used.
-    Picture(String),
+    Picture(Unfit),
     /// No photo was to be had, and there is a puzzle to go on with.
     Photo(Instead),
 }
@@ -177,7 +178,7 @@ impl Request {
                     // alone.
                     Source::Kept(id) => (Some(id), None),
                     Source::File(_) | Source::Wallpaper(_) => {
-                        keep(&picture).map_err(Refused::Picture)?;
+                        keep(&picture).map_err(|e| Refused::Picture(e.into()))?;
                         (Some(id), Some(id))
                     }
                 };
@@ -231,7 +232,7 @@ struct Fetch {
 
 impl Fetch {
     fn call_off(self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        commons::call_off(&self.cancel);
         let _ = self.done.try_send(Err(Failure::Cancelled));
     }
 }
@@ -251,11 +252,12 @@ enum First {
 
 /// Reads a save (blocking), and removes the copies it doesn't name: left
 /// behind if the shell ended between a new puzzle and its save. Nothing is
-/// made before the save is read, so no copy here is a new one.
+/// made before the save is read, so no copy here is a new one. A save that
+/// can't be read is set aside with its picture: someone may put it back.
 fn read_save(bytes: &[u8]) -> Option<Loaded> {
-    let loaded = save::parse(bytes);
-    picture::forget_others(loaded.as_ref().and_then(|(saved, ..)| saved.as_ref()).and_then(|s| s.copy));
-    loaded
+    let loaded = save::parse(bytes)?;
+    picture::forget_others(loaded.0.as_ref().and_then(|s| s.copy), &save_io::set_aside(&save_io::path(FILE)));
+    Some(loaded)
 }
 
 /// Where a view that draws pieces sits.
@@ -456,6 +458,14 @@ impl Jigsaw {
                 if !m.needs.is_empty() {
                     let open = Open::now(cx);
                     m.keep_needs(|n| open.shows(n.on), cx);
+                }
+            })
+            .detach();
+            cx.observe_global::<crate::sidebar_tabs::TabShown>(|m, cx| {
+                // The card that is on show says so again as it is drawn.
+                if m.needs.iter().any(|n| n.on == On::Sidebar) {
+                    m.keep_needs(|n| n.on != On::Sidebar, cx);
+                    cx.notify();
                 }
             })
             .detach();
@@ -737,7 +747,10 @@ impl Jigsaw {
             }
             Err(Refused::Picture(e)) => {
                 tracing::warn!("picture puzzle: {e}");
-                self.error = Some(t("That picture can't be used").into());
+                self.error = Some(match e {
+                    Unfit::TooLarge(_) => t("That picture is too large"),
+                    Unfit::Unusable(_) => t("That picture can't be used"),
+                }.into());
                 false
             }
         }
@@ -887,7 +900,7 @@ impl Jigsaw {
             let drawn = mandara_services::runtime::unblock(move || {
                 let picture = match fresh {
                     Some(p) => p,
-                    None => picture::read(&source)?,
+                    None => picture::read(&source).map_err(|e| e.to_string())?,
                 };
                 let picture = picture::crop(picture, grid);
                 match what {
@@ -1232,6 +1245,68 @@ mod tests {
         assert_eq!(saved.unwrap().credit, Some(credit()));
         m.install(Made { instead: Some(Instead::NoPhoto), ..puzzle(1, (6, 4), None) });
         assert_eq!((m.credit.clone(), m.instead, m.subject()), (None, Some(Instead::NoPhoto), Subject::Surprise));
+    }
+
+    /// A game whose save was read: there was none.
+    fn unplayed(cx: &mut App) -> Entity<Jigsaw> {
+        let model = Jigsaw::create(cx);
+        model.update(cx, |m, _| (m.loaded, m.loading) = (true, true));
+        model
+    }
+
+    /// `begin` itself, from every place that calls it.
+    #[test]
+    fn opening_the_panel_asks_for_a_photo_and_nothing_else_does() {
+        super::super::super::testing::in_shell(async |cx| {
+            let model = cx.update(unplayed);
+            let asked = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| (m.begun, m.making()));
+            // Cards in the sidebar and on the desktop come into sight.
+            cx.update(|cx| {
+                crate::state::shell(cx).update(cx, |s, cx| s.set_sidebar(true, cx));
+                model.update(cx, |m, cx| {
+                    m.need(EntityId::from(1), 0, On::Sidebar, cx);
+                    m.need(EntityId::from(2), 0, On::Desktop, cx);
+                });
+            });
+            assert_eq!(asked(&cx), (false, false), "a card");
+            // A panel that floats since login: open, and nobody opened it.
+            cx.update(|cx| model.update(cx, |m, cx| m.panel(true, cx)));
+            assert_eq!(asked(&cx), (false, false), "a floating panel");
+            // Nor does another game's panel.
+            cx.update(|cx| crate::state::shell(cx).update(cx, |s, cx| s.set_panel(Some("sudoku".into()), cx)));
+            cx.update(|cx| model.update(cx, |m, cx| m.panel(true, cx)));
+            assert_eq!(asked(&cx), (false, false), "another panel");
+            cx.update(|cx| crate::state::shell(cx).update(cx, |s, cx| s.set_panel(Some(ID.into()), cx)));
+            assert_eq!(asked(&cx), (true, true), "the game's own");
+        });
+    }
+
+    /// Its card stays when the sidebar shows another tab, and is drawn no
+    /// more: it can't say itself that nobody looks.
+    #[test]
+    fn another_tab_lets_go_of_the_pieces_a_card_shows() {
+        super::super::super::testing::in_shell(async |cx| {
+            let (sidebar, desktop) = (EntityId::from(1), EntityId::from(2));
+            let model = cx.update(|cx| {
+                let model = unplayed(cx);
+                crate::state::shell(cx).update(cx, |s, cx| s.set_sidebar(true, cx));
+                model.update(cx, |m, _| {
+                    m.install(puzzle(0, (4, 3), None));
+                    m.needs = SmallVec::from_iter([Need { view: sidebar, cell: 40, on: On::Sidebar }]);
+                });
+                model
+            });
+            cx.update(|cx| cx.set_global(crate::sidebar_tabs::TabShown));
+            model.read_with(&cx, |m, _| assert!(m.needs.is_empty() && m.release.is_some(), "freed soon, unless a card asks again"));
+            // One that is on show does, before that.
+            cx.update(|cx| model.update(cx, |m, cx| m.need(sidebar, 40, On::Sidebar, cx)));
+            model.update(&mut cx.clone(), |m, _| {
+                assert!(m.release.is_none());
+                m.needs.push(Need { view: desktop, cell: 20, on: On::Desktop });
+            });
+            cx.update(|cx| cx.set_global(crate::sidebar_tabs::TabShown));
+            model.read_with(&cx, |m, _| assert!(m.needs.len() == 1 && m.needs[0].view == desktop && m.release.is_none(), "a widget is no tab's"));
+        });
     }
 
     /// Commons is asked for the first puzzle only once someone opens the

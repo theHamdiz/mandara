@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gpui::{AppContext as _, px, size};
 use mandara_config::desktop_cards as dc;
 use mandara_config::desktop_widgets::Anchor;
-use mandara_i18n::tk;
+use mandara_i18n::{t, tk};
 use mandara_services::commons::Subject;
 use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
@@ -25,6 +25,19 @@ pub use crate::games::jigsaw::model::ID;
 
 const GLYPH: &str = "jigsaw";
 const ACTIONS: [&str; 10] = ["status", "new", "online", "open", "wallpaper", "built-in", "move", "turn", "tray", "undo"];
+
+/// The ones that need a puzzle.
+const ON_THE_TABLE: [&str; 4] = ["move", "turn", "tray", "undo"];
+
+/// Says what is missing for `action` with `pieces` pieces there: a puzzle,
+/// and how to get one.
+fn ready_for(action: &str, pieces: usize, making: bool) -> Result<(), String> {
+    match (pieces == 0 && ON_THE_TABLE.contains(&action), making) {
+        (false, _) => Ok(()),
+        (true, true) => Err(t("The puzzle is still being made").into()),
+        (true, false) => Err(t("There is no puzzle yet. Start one with `picture-puzzle new`.").into()),
+    }
+}
 
 /// `2,3` or `2.5,1`: a place in cells of the picture, column first, `1,1`
 /// the first piece's own.
@@ -74,6 +87,7 @@ pub fn register(r: &mut PluginRegistry) {
                 }
                 let n = m.game.as_ref().map_or(0, games::jigsaw::board::Game::len);
                 let count = |v: Option<&str>| v.map_or(Ok(m.settings.count), |v| v.trim().parse::<u32>().map(count_index).map_err(|_| "a number of pieces (12 to 300)".to_string()));
+                ready_for(action, n, m.making())?;
                 let piece = || value.and_then(|v| v.trim().parse::<usize>().ok()).filter(|p| (1..=n).contains(p)).map(|p| p - 1).ok_or_else(|| format!("a piece from 1 to {n}"));
                 let turned = m.settings.turned;
                 Ok(match action {
@@ -136,6 +150,19 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_a_puzzle_a_move_says_how_to_start_one() {
+        for action in ON_THE_TABLE {
+            assert!(ACTIONS.contains(&action), "{action}");
+            assert!(ready_for(action, 0, false).unwrap_err().contains("picture-puzzle new"), "{action}");
+            assert!(!ready_for(action, 0, true).unwrap_err().contains("picture-puzzle new"), "{action}: one is on its way");
+            assert_eq!(ready_for(action, 12, true), Ok(()));
+        }
+        for action in ACTIONS.into_iter().filter(|a| !ON_THE_TABLE.contains(a)) {
+            assert_eq!(ready_for(action, 0, false), Ok(()), "{action}");
+        }
+    }
 
     #[test]
     fn places_parse_as_column_and_row_of_the_picture() {
