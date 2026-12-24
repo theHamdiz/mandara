@@ -731,13 +731,22 @@ impl JigsawView {
 
     fn table(&self, m: &Jigsaw, g: &Game, layout: Layout, look: Look, cx: &Context<Self>) -> AnyElement {
         let p = look.p;
+        let over = if self.choosing.is_some() || m.missing {
+            Some(self.chooser(m, look, cx))
+        } else if m.making {
+            Some(look.over(t("Preparing…")))
+        } else {
+            None
+        };
+        // Nothing shows through the card over the table.
+        let covered = over.is_some();
         let plate = |top: f32, h: f32| div().absolute().left_0().top(px(top)).w(px(layout.inner)).h(px(h)).rounded(look.px(BOARD_RADIUS)).bg(p.surface_container_high.hsla());
         let tray_top = layout.table_h + GAP * layout.u;
         let view = cx.entity();
         let ring = look.accent;
         let ghost = {
             let view = view.clone();
-            let shows = m.ghost && !g.won() && !self.peek;
+            let shows = m.ghost && !g.won() && !self.peek && !covered;
             // A canvas has no opacity of its own.
             let faint = |pieces: gpui::Canvas<()>| div().absolute().inset_0().opacity(GHOST_ALPHA).child(pieces.size_full());
             shows.then(|| {
@@ -766,7 +775,9 @@ impl JigsawView {
             },
             move |_, stage, window, _| {
                 let bounds = Bounds { origin: stage.frame, size: size(px(stage.cell * f32::from(grid.0)), px(stage.cell * f32::from(grid.1))) };
-                window.paint_quad(gpui::fill(bounds, tint.hsla()));
+                if !covered {
+                    window.paint_quad(gpui::fill(bounds, tint.hsla()));
+                }
             },
         )
         .absolute()
@@ -775,7 +786,7 @@ impl JigsawView {
             |b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal),
             move |_, hitbox, window, cx| {
                 let this = view.read(cx);
-                if let Some(stage) = this.stage.get() {
+                if let Some(stage) = this.stage.get().filter(|_| !covered) {
                     this.paint(stage, ring, window, cx);
                 }
                 let (touch, moved, up) = (view.downgrade(), view.downgrade(), view.downgrade());
@@ -855,30 +866,21 @@ impl JigsawView {
                         })),
                 )
         };
-        let over = if self.choosing.is_some() || m.missing {
-            Some(self.chooser(m, look, cx))
-        } else if m.making {
-            Some(look.over(t("Preparing…")))
-        } else {
-            None
-        };
         div()
             .id("jigsaw-table")
             .relative()
             .flex_none()
             .w(px(layout.inner))
             .h(px(layout.stage_h()))
-            .child(plate(0.0, layout.table_h))
-            .child(plate(tray_top, layout.tray_h))
+            .when(!covered, |el| el.child(plate(0.0, layout.table_h)).child(plate(tray_top, layout.tray_h)))
             .child(frame)
             .children(ghost)
             .child(pieces)
-            .child(page(ID_BACK, "chevron-left", -1.0))
-            .child(page(ID_FORTH, "chevron-right", 1.0))
-            .when(m.sheet.is_none() && !m.missing && !m.making, |el| {
+            .when(!covered, |el| el.child(page(ID_BACK, "chevron-left", -1.0)).child(page(ID_FORTH, "chevron-right", 1.0)))
+            .when(m.sheet.is_none() && !covered, |el| {
                 el.child(div().absolute().left_0().top_0().w_full().h(px(layout.table_h)).flex().items_center().justify_center().child(look.line(t("Preparing…"))))
             })
-            .when(g.won(), |el| el.child(self.finished(m, layout, tray_top, look, cx)))
+            .when(g.won() && !covered, |el| el.child(self.finished(m, layout, tray_top, look, cx)))
             .children(over)
             .on_scroll(cx.listener(|this, e: &ScrollEvent, window, cx| {
                 if let Some(s) = this.stage.get().filter(|s| s.tray.contains(&e.position)) {

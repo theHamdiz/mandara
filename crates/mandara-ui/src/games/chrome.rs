@@ -45,8 +45,6 @@ const CHIP_H: f32 = 32.0;
 const CHIP_PAD_X: f32 = 14.0;
 const HOVER_OPACITY: f32 = 0.86;
 const OFF_OPACITY: f32 = 0.4;
-/// A message over the board lets a little of it through.
-const OVERLAY_ALPHA: f32 = 0.98;
 const TOOL_ON_ALPHA: f32 = 0.2;
 /// The play clock is redrawn as its seconds change.
 const TICK: Duration = Duration::from_secs(1);
@@ -174,6 +172,7 @@ impl Look<'_> {
     }
 
     /// A card covering the board: a message or the choices for a new game.
+    /// It is opaque, so a view leaves out the board it covers.
     pub fn over(&self, title: impl Into<SharedString>) -> Div {
         div()
             .absolute()
@@ -181,7 +180,7 @@ impl Look<'_> {
             // Clicks here don't reach the board.
             .occlude()
             .rounded(self.px(BOARD_RADIUS))
-            .bg(self.p.surface_container.with_alpha(OVERLAY_ALPHA).hsla())
+            .bg(self.p.surface_container.hsla())
             .flex()
             .flex_col()
             .items_center()

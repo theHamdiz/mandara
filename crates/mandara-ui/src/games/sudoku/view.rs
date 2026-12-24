@@ -68,7 +68,6 @@ const PEER_ALPHA: f32 = 0.1;
 const LINE_ALPHA: f32 = 0.1;
 const BOX_LINE_ALPHA: f32 = 0.6;
 const MUTED_ALPHA: f32 = 0.38;
-const OVERLAY_ALPHA: f32 = 0.94;
 const NOTES_ON_ALPHA: f32 = 0.2;
 /// The solved wave: how long it runs, how fast it spreads (cells / s) and
 /// how bright its crest is.
@@ -421,7 +420,6 @@ impl SudokuView {
                 })),
         );
         let board_w = s(board_px(REF_W - 2.0 * PAD));
-        let board = self.board(model, g, accent, p, u, celebrating, cx);
         let overlay = if g.won && celebrating.is_none() {
             let best = model.stats[g.difficulty.index()].best_ms;
             let lines = [
@@ -434,7 +432,9 @@ impl SudokuView {
         } else {
             None
         };
-        let board = div().relative().w(px(board_w)).h(px(board_w)).child(board).when_some(overlay, |el, o| el.child(o));
+        // The card is opaque: the board under it isn't drawn.
+        let board = overlay.unwrap_or_else(|| self.board(model, g, accent, p, u, celebrating, cx));
+        let board = div().relative().w(px(board_w)).h(px(board_w)).child(board);
         div()
             .flex()
             .flex_col()
@@ -637,7 +637,7 @@ impl SudokuView {
             .absolute()
             .inset_0()
             .rounded(px(s(BOARD_RADIUS)))
-            .bg(p.surface_container.with_alpha(OVERLAY_ALPHA).hsla())
+            .bg(p.surface_container.hsla())
             .flex()
             .flex_col()
             .items_center()

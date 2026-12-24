@@ -347,9 +347,9 @@ impl SlideView {
             .relative()
             .size(px(inner))
             .rounded(look.px(BOARD_RADIUS))
-            .bg(look.p.surface_container_high.hsla())
+            // Nothing shows through the card over the board.
+            .when(over.is_none(), |el| el.bg(look.p.surface_container_high.hsla()).children(tiles))
             .cursor_pointer()
-            .children(tiles)
             .child(track_bounds(self.board.clone()))
             .child(
                 canvas(

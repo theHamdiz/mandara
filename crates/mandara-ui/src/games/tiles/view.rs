@@ -48,7 +48,6 @@ const HOVER_OPACITY: f32 = 0.86;
 /// Tile numbers keep at least this contrast (WCAG large text).
 const TEXT_CONTRAST: f32 = 3.0;
 const SLOT_ALPHA: f32 = 0.07;
-const OVERLAY_ALPHA: f32 = 0.9;
 /// Tile text as a share of the tile, by the number of digits.
 const TEXT_FRAC: [f32; 6] = [0.48, 0.48, 0.42, 0.34, 0.27, 0.23];
 /// Tile colour: how far toward the accent the smallest and the 2048 tile go.
@@ -449,10 +448,11 @@ impl TilesView {
             .w(px(inner))
             .h(px(inner))
             .rounded(px(s(BOARD_RADIUS)))
-            .bg(p.surface_container_high.hsla())
-            .children(slots)
-            .children(tiles)
-            .when_some(overlay, |el, o| el.child(o))
+            // The message is opaque: the board under it isn't drawn.
+            .map(|el| match overlay {
+                Some(o) => el.child(o),
+                None => el.bg(p.surface_container_high.hsla()).children(slots).children(tiles),
+            })
             // Mouse drags and finger swipes.
             .child(
                 canvas(
@@ -538,7 +538,7 @@ impl TilesView {
             .absolute()
             .inset_0()
             .rounded(px(s(BOARD_RADIUS)))
-            .bg(p.surface_container.with_alpha(OVERLAY_ALPHA).hsla())
+            .bg(p.surface_container.hsla())
             .flex()
             .flex_col()
             .items_center()

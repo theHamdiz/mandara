@@ -388,7 +388,8 @@ impl MinesView {
         let mut font = gpui::font(crate::fonts::fonts(cx).ui.clone());
         font.weight = FontWeight::BOLD;
         let idle = g.over() || self.choosing;
-        let painting = Painting {
+        // Nothing shows through the card over the field.
+        let painting = (!self.choosing).then(|| Painting {
             layout: self.layout,
             faces,
             hover: self.hover.filter(|_| !idle),
@@ -404,7 +405,7 @@ impl MinesView {
             blast: p.urgent_coral.with_alpha(BLAST_ALPHA).hsla(),
             numbers: number_colors(plate, p).map(|c| c.hsla()),
             font,
-        };
+        });
         let view = cx.entity();
         let over = self.choosing.then(|| {
             let levels = Level::ALL.into_iter().map(|level| look.chip(("mines-level", level as usize), level_name(level), level == g.level).on_click(cx.listener(move |this, _, _, cx| this.start(Some(level), cx))));
@@ -428,7 +429,9 @@ impl MinesView {
                 canvas(
                     |b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal),
                     move |bounds, hitbox, window, cx| {
-                        painting.paint(bounds, window, cx);
+                        if let Some(painting) = &painting {
+                            painting.paint(bounds, window, cx);
+                        }
                         let (moved, held) = (view.downgrade(), view);
                         let over = hitbox.clone();
                         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
@@ -507,7 +510,7 @@ impl MinesView {
             .h(px(h + 2.0 * look.s(FIELD_PAD)))
             .flex()
             .justify_center()
-            .child(div().p(look.px(FIELD_PAD)).rounded(look.px(FIELD_RADIUS)).bg(plate.hsla()).child(field))
+            .child(div().p(look.px(FIELD_PAD)).rounded(look.px(FIELD_RADIUS)).when(!self.choosing, |el| el.bg(plate.hsla())).child(field))
             .children(over)
             .into_any_element()
     }
