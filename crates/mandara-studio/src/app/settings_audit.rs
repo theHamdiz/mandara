@@ -34,6 +34,7 @@ const CONSUMER_CRATES: &[&str] = &[
 const UNEXPOSED_READS: &[(&str, &str, &str)] = &[
     // Retired by `general.units`; still read so old configs keep working.
     ("weather", "fahrenheit", "legacy flag replaced by General → Units"),
+    ("jannah", "morning_reminder", "legacy switch replaced by Reminders; read until that is set"),
     ("local-ai", "url", "legacy Ollama address replaced by Local AI → Server address"),
 ];
 

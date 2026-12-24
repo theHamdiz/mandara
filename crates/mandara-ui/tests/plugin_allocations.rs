@@ -300,7 +300,6 @@ fn warm_progress_views_do_not_reformat_date_keys() {
             black_box((
                 state.done_on(date),
                 state.week(date, 0),
-                state.reminded_on(date),
             ));
         }
     });
@@ -312,6 +311,37 @@ fn warm_progress_views_do_not_reformat_date_keys() {
     eprintln!("{FRAMES} progress frames: date lookups {before:?}, snapshot {after:?}");
     assert!(before.0 >= FRAMES);
     assert_eq!(after, (0, 0));
+}
+
+/// Deciding whether a Jannah reminder is due and when to wake next reads the
+/// day's resolved moments in place, however many there are.
+#[test]
+fn the_reminder_schedule_decides_without_allocating() {
+    use chrono::{FixedOffset, TimeZone};
+    use mandara_services::jannah::reminders::{MAX_COUNT, Plan, Raw, SPREAD, Sent};
+
+    let plan = Plan::resolve(&Raw {
+        mode: Some(SPREAD),
+        morning: false,
+        count: MAX_COUNT,
+        start: "00:00",
+        end: "23:59",
+        times: &[],
+    });
+    let zone = FixedOffset::east_opt(2 * 3600).unwrap();
+    let now = zone.with_ymd_and_hms(2026, 12, 24, 13, 0, 30).unwrap();
+    let sent = Sent {
+        until: Some(now.timestamp() - 60),
+        morning: None,
+    };
+    let checks = allocations(|| {
+        for _ in 0..32 {
+            assert!(black_box(plan.due(&sent, &now)));
+            black_box(plan.next(&sent, &now));
+        }
+    });
+    eprintln!("32 checks of {MAX_COUNT} reminders a day: {checks:?}");
+    assert_eq!(checks, (0, 0));
 }
 
 /// A warm keyboard badge compares borrowed layout/custom text before copying it.

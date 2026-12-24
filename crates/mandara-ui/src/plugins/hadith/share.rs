@@ -31,7 +31,7 @@ pub(super) enum Source {
 struct Entry<'a> {
     reference: &'a str,
     words: &'a str,
-    chain: Option<(&'a str, &'a str)>,
+    chain: Option<&'a str>,
     meaning: Option<&'a str>,
     narrator: Option<&'a str>,
     english: bool,
@@ -246,10 +246,9 @@ fn document(entry: Entry<'_>, design: Design) -> Document {
     head.weight = 700;
     head.tabular = true;
     doc.blocks.push(head);
-    let chain = entry.chain.filter(|_| chain);
-    if let Some((before, _)) = chain.filter(|(before, _)| !before.is_empty()) {
+    if let Some(chain) = entry.chain.filter(|c| chain && !c.is_empty()) {
         doc.blocks.push(block(
-            before.into(),
+            chain.into(),
             Family::Hadith,
             super::reader::SHARE_CHAIN_PX,
             palette.on_surface_variant,
@@ -265,16 +264,6 @@ fn document(entry: Entry<'_>, design: Design) -> Document {
         Some(cosmic_text::Align::Center),
         super::reader::SHARE_GAP,
     ));
-    if let Some((_, after)) = chain.filter(|(_, after)| !after.is_empty()) {
-        doc.blocks.push(block(
-            after.into(),
-            Family::Hadith,
-            super::reader::SHARE_CHAIN_PX,
-            palette.on_surface_variant,
-            Some(cosmic_text::Align::Right),
-            super::reader::SHARE_GAP,
-        ));
-    }
     if show_meaning {
         if let Some(narrator) = entry.narrator {
             doc.blocks.push(block(

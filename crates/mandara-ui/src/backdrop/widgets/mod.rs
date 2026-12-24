@@ -24,6 +24,7 @@ pub mod draw;
 pub mod empty;
 pub mod faces;
 pub mod feeds;
+pub mod flow;
 pub mod frame;
 pub mod fun;
 pub mod gallery;
@@ -796,6 +797,19 @@ struct State {
     inks: Option<Inks>,
     /// Where a click does something, as last painted.
     hits: Option<HitMap>,
+    /// A text longer than the widget, where it was scrolled to.
+    reading: Option<Reading>,
+}
+
+/// A widget whose text scrolls ([`flow`]). Kept only while it does, so a
+/// wheel step shows other rows of the same layout.
+struct Reading {
+    /// [`data_key`]: another text starts at its top.
+    text: u64,
+    /// The `static_key` the layout was made for; `None` once it moved.
+    laid: Option<(u64, Laid)>,
+    /// The first row in sight.
+    first: usize,
 }
 
 /// A painted widget's clickable areas and how it was placed and turned.
@@ -894,6 +908,21 @@ impl OutWidgets {
             .rev()
             .filter(|st| !st.id.is_empty())
             .find_map(|st| st.hits.as_ref()?.hit(p).map(|a| (st.id.clone(), a.clone())))
+    }
+
+    /// A wheel step over `p` (physical px): moves the text of the widget
+    /// there when it scrolls. `true` when it is to be painted again.
+    pub fn scroll(&mut self, p: (f32, f32), down: bool) -> bool {
+        let Some(st) = self.states.iter_mut().rev().find(|st| !st.id.is_empty() && st.hits.as_ref().is_some_and(|h| h.hit(p).is_some())) else { return false };
+        let Some(reading) = st.reading.as_mut() else { return false };
+        let Some(last) = reading.laid.as_ref().and_then(|(_, l)| l.comp.flow.as_ref()).map(flow::Flow::last_step) else { return false };
+        let first = if down { (reading.first + flow::STEP_ROWS).min(last) } else { reading.first.saturating_sub(flow::STEP_ROWS) };
+        let moved = first != reading.first;
+        if moved {
+            reading.first = first;
+            st.static_key = None;
+        }
+        moved
     }
 
     /// Removes every widget plane of output `id` (buffers and surfaces)
@@ -2005,10 +2034,12 @@ pub fn lay_out(
         }
         WidgetKind::Card(_) => return None,
     };
-    let comp = match look {
+    let mut comp = match look {
         Some(l) => layout::with_plate(comp, l, k, align, &mut m),
         None => comp,
     };
+    // A long text starts at its top.
+    comp.show(0);
     let rotation = own_turn + w.place.rotation();
     let flip = (w.place.flip_x, w.place.flip_y);
     let margin = draw::look_margin(look, k);
@@ -2339,12 +2370,22 @@ pub fn step_static(
                 } else {
                     st.static_key = None;
                 }
+                // The kept layout is where the widget was.
+                if let Some(r) = &mut st.reading {
+                    r.laid = None;
+                }
             }
         }
         if st.static_key != Some(skey) {
-            let Some(laid) = lay_out(w, o, scene, shared.sampler.as_ref(), &now, text) else {
+            // A wheel step: the same layout, other rows of its text.
+            let reading = st.reading.take();
+            let text_key = data_key(w, scene);
+            let first = reading.as_ref().filter(|r| r.text == text_key).map_or(0, |r| r.first);
+            let kept = reading.and_then(|r| r.laid).filter(|(key, _)| *key == skey).map(|(_, laid)| laid);
+            let Some(mut laid) = kept.or_else(|| lay_out(w, o, scene, shared.sampler.as_ref(), &now, text)) else {
                 continue;
             };
+            laid.comp.show(first);
             let rect = laid.rect(false, o.scale120, output);
             let live_rect = laid.rect(true, o.scale120, output);
             st.outer = laid.outer;
@@ -2397,6 +2438,9 @@ pub fn step_static(
                 }
             }
             st.envelope = st.envelope.union(&rect).union(&live_rect);
+            if let Some(last) = laid.comp.flow.as_ref().map(flow::Flow::last_step) {
+                st.reading = Some(Reading { text: text_key, laid: Some((skey, laid)), first: first.min(last) });
+            }
         }
         st.behind = behind_subject(w, o, &st.envelope);
         let live = (!st.live_rect.is_empty()).then_some(p_live);

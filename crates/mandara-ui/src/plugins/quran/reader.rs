@@ -250,21 +250,25 @@ impl Reader {
             selected,
             rows: c.ui.borrow().reader.rows.clone(),
         });
+        let cue = list_state.clone();
+        let here = first_ayah(&c.ui.borrow().reader.rows.borrow(), list_state.logical_scroll_top().item_ix);
         let body = list(list_state, {
             let rc = rc.clone();
             // Rows are built at layout, outside the render's language scope.
             let lang = mandara_i18n::language();
             move |ix, window, cx| mandara_i18n::with_language(Some(lang), || row(&rc, ix, window, cx))
         })
-        .w_full()
-        .flex_1();
+        .size_full();
+        // The panel around the text, for the fade over what is out of sight.
+        let ground = crate::shell::frame_color(c.palette);
+        let body = div().relative().w_full().flex_1().min_h(px(0.0)).child(body).child(super::super::reading::list_cue(&cue, ground));
         div()
             .relative()
             .h(px(height))
             .flex()
             .flex_col()
             .gap(px(tokens::SM))
-            .child(top(c, surah, study))
+            .child(top(c, surah, here, study))
             .child(body)
             .when_some(selected, |el, g| el.child(sheet(c, g)))
             .into_any_element()
@@ -323,7 +327,7 @@ fn row(rc: &Rc<RowCx>, ix: usize, window: &mut Window, cx: &mut App) -> AnyEleme
 // ── The head ─────────────────────────────────────────────────────────────
 
 /// Previous / next surah around its name, the mode and play.
-fn top(c: &Ctx, n: u16, study: bool) -> AnyElement {
+fn top(c: &Ctx, n: u16, here: Option<u16>, study: bool) -> AnyElement {
     let palette = c.palette;
     let g = gold(palette);
     let ink = palette.on_surface_variant;
@@ -342,6 +346,12 @@ fn top(c: &Ctx, n: u16, study: bool) -> AnyElement {
         digits(tf("Surah {n} · {count} ayahs", &[("n", &n), ("count", &s.ayahs)]))
     } else {
         digits(tf("{n} · {name} · {count} ayahs", &[("n", &n), ("name", &s.transliteration), ("count", &s.ayahs)]))
+    };
+    // Once past the banner, which ayah is being read (a long one fills the
+    // page, its own number out of sight).
+    let detail = match here.filter(|g| *g > s.first) {
+        Some(g) => c.book.reference(g),
+        None => detail,
     };
     let mode = {
         let seg = |label: &'static str, glyph: &'static str, to: bool| {
@@ -614,7 +624,7 @@ fn end(rc: &RowCx) -> AnyElement {
     let n = rc.ui.borrow().reader.surah;
     let last = n >= mandara_services::quran::text::SURAHS;
     let to = if last { 1 } else { n + 1 };
-    let label = if last { tf("Back to {name}", &[("name", &surah_title(&rc.book, 1))]) } else { tf("Next: {name}", &[("name", &surah_title(&rc.book, to))]) };
+    let label = if last { tf("Back to {name}", &[("name", &surah_title(&rc.book, 1))]) } else { tf("Next surah: {name}", &[("name", &surah_title(&rc.book, to))]) };
     let (shared, ui) = (rc.shared.clone(), rc.ui.clone());
     div()
         .w_full()
@@ -623,6 +633,7 @@ fn end(rc: &RowCx) -> AnyElement {
         .flex_col()
         .items_center()
         .gap(px(tokens::SM))
+        .child(super::super::reading::end_mark(t("End of the surah"), g, palette))
         .when(last, |el| el.child(caption(t("The end of the Qur'an. May Allah accept your reading."), palette)))
         .child(pill_button("quran-next", Some(crate::bidi::dir_icon("chevron-right")), label, g, palette, move |_, cx| {
             if let Some(b) = book(&shared) {

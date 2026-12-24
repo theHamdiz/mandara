@@ -33,6 +33,7 @@ use mandara_theme::MandaraPalette;
 use super::super::extras::{CONTROL_H, Flash, Segment, caption, search_box, segmented, toast};
 use super::super::fn_view;
 use super::super::jannah::gold;
+use super::super::reading;
 use super::super::panel_fx::{HEADER_H, PanelShape, WASH_SOFT, alpha, dot_ring, empty_state, glass_card, header, meter, partner, pill_button, readable, section, wash};
 use super::reader::{self, Mode, Shown};
 use super::{ARABIC_LINE_EM, Settings, Shared, arabic_ui, citation, downloaded, grade_color, grade_label, library, model, on_disk, settings, short_ref, status, title, wants_meaning};
@@ -97,8 +98,6 @@ const ROW_ICON: f32 = 15.0;
 const NAV_BTN: f32 = 28.0;
 /// A collection card's Remove button.
 const TRASH_BTN: f32 = 24.0;
-/// Panel nav: the reader's previous / next row.
-const NAV_ROW_GAP: f32 = 8.0;
 
 // ── State ────────────────────────────────────────────────────────────────
 
@@ -486,7 +485,7 @@ fn home(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
             ui.borrow_mut().peek += by;
             refresh(&shared, cx);
         });
-        col = col.child(super::plugin_lang::peek_bar("hadith-peek", peek, t("Peek at the coming days' hadith").into(), None, tk("Back to today"), gold(c.palette), c.palette, step));
+        col = col.child(super::plugin_lang::peek_bar("hadith-peek", peek, t("Peek at the coming days' hadith").into(), None, tk("Back to today"), (tk("Previous hadith"), tk("Next hadith")), gold(c.palette), c.palette, step));
     }
     if let Some(cont) = continue_card(c) {
         col = col.child(cont);
@@ -749,7 +748,9 @@ fn crumbs(c: &Ctx, steps: Vec<(String, Option<Vec<Page>>)>, trailing: Option<Any
             .text_size(px(if i == last { text::TITLE } else { text::BODY_S }))
             .font_weight(if i == last { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .text_color(if i == last { palette.on_surface.hsla() } else { palette.on_surface_variant.hsla() })
-            .when(i < last, |el| el.flex_none())
+            // A place between the two gives way first: the hadith's own
+            // reference is never cut.
+            .when(i < last.min(1) || (i == last && last > 1), |el| el.flex_none())
             .child(label);
         trail = trail.child(match to {
             Some(stack) => {
@@ -952,7 +953,7 @@ fn hadith_row(
         .flex_col()
         .justify_center()
         .gap(px(LINE_GAP))
-        .child(div().w_full().h(px(LIST_ARABIC_LINE_PX)).overflow_hidden().font_family(font.clone()).text_size(px(LIST_ARABIC_PX)).line_height(px(LIST_ARABIC_LINE_PX)).text_right().child(crate::bidi::paragraph(h.words().to_string())))
+        .child(div().w_full().h(px(LIST_ARABIC_LINE_PX)).overflow_hidden().line_clamp(1).font_family(font.clone()).text_size(px(LIST_ARABIC_PX)).line_height(px(LIST_ARABIC_LINE_PX)).text_right().child(crate::bidi::paragraph(h.words().to_string())))
         .child(
             div()
                 .w_full()
@@ -994,8 +995,8 @@ fn reader_page(c: &Ctx, col: Collection, list: Rc<[u32]>, at: usize, window: &mu
         position,
     );
     let chain_shown = c.ui.borrow().show_chain.unwrap_or(!c.settings.hide_chain);
-    let (before, after) = h.chain();
-    let has_chain = !before.is_empty() || !after.is_empty();
+    let chain = h.chain();
+    let has_chain = !chain.is_empty();
     let toggle: Rc<dyn Fn(&mut App)> = {
         let (ui, shared) = (c.ui.clone(), c.shared.clone());
         Rc::new(move |cx| {
@@ -1013,7 +1014,7 @@ fn reader_page(c: &Ctx, col: Collection, list: Rc<[u32]>, at: usize, window: &mu
         key: &key,
         url: &url,
         words: h.words(),
-        chain: chain_shown.then_some((before, after)),
+        chain: chain_shown.then_some(chain),
         meaning: h.meaning_body(),
         meaning_full: h.meaning.as_deref(),
         narrator: h.narrator.as_deref(),
@@ -1026,33 +1027,25 @@ fn reader_page(c: &Ctx, col: Collection, list: Rc<[u32]>, at: usize, window: &mu
     let page = reader::card(c, &shown, Mode::Reader { chain_shown, toggle, has_chain }, window, cx);
     let nav = (n > 1).then(|| {
         use super::super::jannah::panel::step_within;
-        let g = gold(c.palette);
         // Paging stops at either end of the list: Next never wraps round
         // to the first hadith (the end shows a quiet "n of n" instead).
-        let button = |id: &'static str, glyph: &'static str, label: &'static str, step: isize| -> AnyElement {
-            if step_within(at, step, n).is_none() {
-                return div().into_any_element();
-            }
+        let go = |label: &'static str, step: isize| -> Option<reading::Go> {
+            step_within(at, step, n)?;
             let (ui, shared) = (c.ui.clone(), c.shared.clone());
-            pill_button(id, Some(crate::bidi::dir_icon(glyph)), t(label), g, c.palette, move |_: &mut Window, cx: &mut App| {
-                if let Some(Page::Reader { list, at, .. }) = ui.borrow_mut().stack.last_mut()
-                    && let Some(to) = step_within(*at, step, list.len())
-                {
-                    *at = to;
-                }
-                ui.borrow_mut().slide = Some((Instant::now(), step as f32));
-                refresh(&shared, cx);
-            })
-            .into_any_element()
+            Some((
+                label.into(),
+                Rc::new(move |cx: &mut App| {
+                    if let Some(Page::Reader { list, at, .. }) = ui.borrow_mut().stack.last_mut()
+                        && let Some(to) = step_within(*at, step, list.len())
+                    {
+                        *at = to;
+                    }
+                    ui.borrow_mut().slide = Some((Instant::now(), step as f32));
+                    refresh(&shared, cx);
+                }),
+            ))
         };
-        div()
-            .w_full()
-            .row()
-            .items_center()
-            .justify_between()
-            .gap(px(NAV_ROW_GAP))
-            .child(button("hadith-prev", "chevron-left", tk("Previous"), -1))
-            .child(button("hadith-next", "chevron-right", tk("Next"), 1))
+        reading::nav("hadith-nav", go(t("Previous hadith"), -1), go(t("Next hadith"), 1), None, gold(c.palette), c.palette)
     });
     div().flex().flex_col().gap(px(GAP)).child(head).child(page).when_some(nav, |el, n| el.child(n)).into_any_element()
 }

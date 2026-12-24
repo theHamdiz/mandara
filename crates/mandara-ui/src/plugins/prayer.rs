@@ -892,7 +892,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             });
             // The browsed day's date.
             let away = (offset != 0).then(|| SharedString::from(plugin_lang::date(date, tk("%a %-d %b"))));
-            plugin_lang::peek_bar("prayer-day", offset, t("Browse the coming days' times").into(), away, tk("Back to today"), readable(palette.primary, palette), palette, step)
+            plugin_lang::peek_bar("prayer-day", offset, t("Browse the coming days' times").into(), away, tk("Back to today"), (tk("Previous day"), tk("Next day")), readable(palette.primary, palette), palette, step)
         };
         let adhan_row = adhan::row(palette, cx);
         let height = PANEL_H + if adhan_row.is_some() { ADHAN_ROW_H + GAP } else { 0.0 };

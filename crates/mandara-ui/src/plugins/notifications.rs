@@ -174,7 +174,7 @@ pub fn send(cx: &mut App, command: NotificationCommand) {
 fn shell_action(id: u32, key: &str, cx: &mut App) {
     if key == super::adhan::STOP_ACTION {
         super::adhan::stop(cx);
-    } else {
+    } else if !super::jannah::answer_notification(id, key, cx) {
         crate::companion_restore::install(id, key, cx);
     }
 }
@@ -441,6 +441,10 @@ impl CardStyle {
 /// target, where the user can follow the link.
 fn body_text(n: &Notification, accent: mandara_theme::Color, markup: bool) -> AnyElement {
     if !markup || n.markup.is_empty() {
+        // The shell's own words (a verse, a hadith) end on a whole word.
+        if n.own {
+            return crate::bidi::clamped_paragraph(n.body.clone());
+        }
         return crate::bidi::paragraph(n.body.clone());
     }
     let len = n.body.len();

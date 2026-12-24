@@ -52,6 +52,7 @@ use mandara_services::hadith::search::Query;
 use mandara_services::hadith::state::{Card, State, Today};
 use mandara_services::hadith::store::{self, Loaded, Progress, Status};
 use mandara_services::hadith::{GradeClass, refs};
+use mandara_services::jannah::meanings::shorten;
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::{Value, json};
 
@@ -74,17 +75,17 @@ pub const ID: &str = "hadith";
 const BAR_ICON_PX: f32 = 14.0;
 const BAR_GAP_PX: f32 = 6.0;
 const BAR_LABEL_MAX_PX: f32 = 120.0;
-/// Sidebar card: glyph, Arabic size and clamped lines.
+/// Sidebar card: glyph, Arabic size.
 const SIDEBAR_ICON_PX: f32 = 15.0;
 const SIDEBAR_ARABIC_PX: f32 = 19.0;
-const SIDEBAR_LINES: usize = 3;
 /// Arabic line height (em): room for tashkeel above and below.
 pub(crate) const ARABIC_LINE_EM: f32 = super::jannah::ARABIC_LINE_EM;
 /// The rotation timer lands this far past the boundary.
 const TICK_MARGIN: Duration = Duration::from_millis(250);
 /// Results a `hadith search` returns at most.
 const COMMAND_RESULTS: usize = 50;
-/// Characters of the words a search result carries.
+/// Characters of the words a search result carries (a longer text ends in
+/// an ellipsis; `hadith show` has all of it).
 const RESULT_EXCERPT: usize = 240;
 
 // ── Settings ─────────────────────────────────────────────────────────────
@@ -848,17 +849,17 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         .child(icon("hadith", SIDEBAR_ICON_PX, accent))
         .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Hadith of the day")))
         .when_some(today_card.as_ref(), |el, c| el.child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(accent.hsla()).child(short_ref(c.collection, &c.reference))));
-    // Folded to a few lines; Read more unfolds the card in place, and the
-    // reader (chain, grades) is one link away.
+    // Whole, scrolling in the card when it is long; the reader (chain,
+    // grades) is one link away.
     let body = today_card.map(|c| {
-        use super::reading::{Block, fold, link as reading_link};
-        let arabic = Block::new(div().font_family(f.hadith.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), c.words.clone(), SIDEBAR_LINES);
-        let meaning = c.meaning.clone().filter(|_| wants_meaning(&s)).map(|m| Block::new(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()), m, SIDEBAR_LINES));
+        use super::reading::{compact, link as reading_link};
+        let arabic = (div().font_family(f.hadith.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), c.words.clone());
+        let meaning = c.meaning.clone().filter(|_| wants_meaning(&s)).map(|m| (div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()), m));
         let open = {
             let (shared, key) = (shared.clone(), c.key.clone());
             reading_link("hadith-sidebar-open", t("Open in the reader"), link, move |cx| open_key(&shared, &key, cx))
         };
-        fold("hadith-sidebar-fold", &c.key, std::iter::once(arabic).chain(meaning), tokens::XS, link, Some(open), window, cx)
+        compact("hadith-sidebar-text", &c.key, std::iter::once(arabic).chain(meaning), t("End of the hadith"), accent, palette.surface_container, open, palette, window, cx)
     });
     let hint = (nothing && body.is_none()).then(|| {
         div()
@@ -924,7 +925,6 @@ fn hadith_json(lib: &Library, index: u32) -> Option<Value> {
     let h = lib.get(index)?;
     let c = lib.collection;
     let book = lib.book_of(index)?;
-    let (before, after) = h.chain();
     Some(json!({
         "key": lib.key(index),
         "collection": c.id(),
@@ -937,8 +937,7 @@ fn hadith_json(lib: &Library, index: u32) -> Option<Value> {
         "in_book": h.in_book,
         "arabic": h.arabic,
         "words": h.words(),
-        "chain": before,
-        "after_words": after,
+        "chain": h.chain(),
         "meaning": h.meaning,
         "meaning_language": lib.meaning.as_ref().map(|m| m.lang.clone()),
         "english_fallback": lib.meaning.as_ref().is_some_and(|m| m.fallback),
@@ -1185,8 +1184,8 @@ fn register_commands(r: &mut PluginRegistry) {
                                 "key": lib.key(i),
                                 "citation": citation(c, &h.reference),
                                 "url": lib.url(i),
-                                "words": h.words().chars().take(RESULT_EXCERPT).collect::<String>(),
-                                "meaning": h.meaning_body().map(|m| m.chars().take(RESULT_EXCERPT).collect::<String>()),
+                                "words": shorten(h.words(), RESULT_EXCERPT).0,
+                                "meaning": h.meaning_body().map(|m| shorten(m, RESULT_EXCERPT).0.into_owned()),
                                 "grade": class_json(h.class(c)),
                             }));
                         }

@@ -29,7 +29,8 @@ use super::super::extras::{CONTROL_H, Flash, Segment, caption, search_box, segme
 use super::super::fn_view;
 use super::super::jannah::art as jart;
 use super::super::jannah::panel::{ARCH_ALPHA, ARCH_INNER_SHARE, ARCH_INSET, DAWN_GLOW, DAWN_H, DAWN_TOP_SHARE, DAWN_W, HERO_ANGLE_DEG, HERO_DARK, HERO_LIGHT, HERO_PRIMARY_SHARE, LATTICE_ALPHA, tone};
-use super::super::panel_fx::{HEADER_H, PanelShape, WASH_SOFT, alpha, empty_state, glass_card, glow, header, pill_button, readable, rim, section, wash};
+use super::super::reading;
+use super::super::panel_fx::{HEADER_H, PanelShape, WASH_SOFT, alpha, empty_state, glass_card, glass_card_top, glow, header, pill_button, readable, rim, section, wash};
 use super::reader::Reader;
 use super::{ARABIC_LINE_EM, Book, Data, Open, Shared, arabic_ui, ayah_mark, book, changed, continue_at, copy_text, digits, ensure, gold, model, play, play_from, settings, toggle_bookmark};
 use crate::bidi::Bidi as _;
@@ -77,6 +78,10 @@ const CONTENT_TOP_SHARE: f32 = 0.55;
 const CONTENT_SIDE: f32 = 16.0;
 const CONTENT_BOTTOM: f32 = 18.0;
 const BLOCK_GAP: f32 = 10.0;
+/// The tallest the ayah of the day and a peeked ayah are before they scroll
+/// inside their card.
+const TODAY_TEXT_MAX: f32 = 340.0;
+const NEXT_TEXT_MAX: f32 = 220.0;
 const MEANING_LINE_EM: f32 = 1.5;
 pub(super) const CHIP_H: f32 = 26.0;
 pub(super) const CHIP_PAD_X: f32 = 10.0;
@@ -299,7 +304,7 @@ impl View {
         };
         let fixed = matches!(tab, Tab::Surahs | Tab::Reader | Tab::Search);
         let body: AnyElement = match tab {
-            Tab::Home => home(&c),
+            Tab::Home => home(&c, window, cx),
             Tab::Surahs => self.surahs(&c, cx),
             Tab::Reader => {
                 let mut ui = self.ui.borrow_mut();
@@ -668,13 +673,14 @@ fn download_card(shared: &Shared, palette: &MandaraPalette, radius: f32) -> AnyE
 
 // ── Home ─────────────────────────────────────────────────────────────────
 
-fn home(c: &Ctx) -> AnyElement {
+fn home(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     let day_peek = c.ui.borrow().day_peek;
-    let today = today_card(c).map(|card| {
+    let hero = continue_hero(c, window, cx);
+    let today = today_card(c, window, cx).map(|card| {
         let bar = peek_bar(c, "quran-day-peek", day_peek, t("Peek at the coming days' ayahs"), tk("Back to today"), |u| &mut u.day_peek);
         div().flex().flex_col().gap(px(tokens::SM)).child(card).child(bar)
     });
-    div().flex().flex_col().gap(px(GAP)).child(continue_hero(c)).when_some(today, |el, x| el.child(x)).child(juz_grid(c)).into_any_element()
+    div().flex().flex_col().gap(px(GAP)).child(hero).when_some(today, |el, x| el.child(x)).child(juz_grid(c)).into_any_element()
 }
 
 /// A peek bar over `field` of the panel's state (a look only).
@@ -684,17 +690,36 @@ fn peek_bar(c: &Ctx, id: &'static str, offset: i64, here: &'static str, back: &'
         *field(&mut ui.borrow_mut()) += by;
         refresh(&shared, cx);
     });
-    super::plugin_lang::peek_bar(id, offset, here.into(), None, back, gold(c.palette), c.palette, step)
+    super::plugin_lang::peek_bar(id, offset, here.into(), None, back, (tk("Previous verse"), tk("Next verse")), gold(c.palette), c.palette, step)
 }
 
 /// The ayah `ahead` after your place, shown in the "continue reading" card
 /// while you peek (your place stays where it is).
-fn next_ayah(c: &Ctx, at: u16, ahead: i64) -> Option<AnyElement> {
+fn next_ayah(c: &Ctx, at: u16, ahead: i64, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let palette = c.palette;
     let g = u16::try_from(i64::from(at) + ahead).ok().filter(|g| (1..=AYAHS).contains(g))?;
     let a = c.book.q.ayah_at(g)?;
     let r = c.book.q.at(g)?;
-    let meaning = c.book.meaning_of(g).filter(|_| !arabic_ui()).map(str::to_string);
+    let meaning = c.book.meaning_of(g).filter(|_| !arabic_ui());
+    let reference = c.book.reference(g);
+    let page = reading::page("quran-next-text", &reference, window, cx);
+    let ground = glass_card_top(palette);
+    let words = div()
+        .flex()
+        .flex_col()
+        .gap(px(tokens::XS))
+        .child(
+            div()
+                .w_full()
+                .font_family(c.scripture.clone())
+                .text_size(px(TODAY_ARABIC_PX))
+                .line_height(gpui::relative(ARABIC_LINE_EM))
+                .text_right()
+                .text_color(palette.on_surface.hsla())
+                .child(page.paragraph(&format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
+        )
+        .when_some(meaning, |el, m| el.child(div().text_size(px(text::BODY_S)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface_variant.hsla()).child(page.paragraph(m))))
+        .child(reading::end_mark(t("End of the verse"), gold(palette), palette));
     Some(
         glass_card(palette)
             .rounded(px(c.radius))
@@ -702,24 +727,14 @@ fn next_ayah(c: &Ctx, at: u16, ahead: i64) -> Option<AnyElement> {
             .flex()
             .flex_col()
             .gap(px(tokens::XS))
-            .child(caption(c.book.reference(g), palette).font_features(tabular_nums()))
-            .child(
-                div()
-                    .w_full()
-                    .font_family(c.scripture.clone())
-                    .text_size(px(TODAY_ARABIC_PX))
-                    .line_height(gpui::relative(ARABIC_LINE_EM))
-                    .text_right()
-                    .text_color(palette.on_surface.hsla())
-                    .child(crate::bidi::paragraph(format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
-            )
-            .when_some(meaning, |el, m| el.child(div().text_size(px(text::BODY_S)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(m))))
+            .child(caption(reference, palette).font_features(tabular_nums()))
+            .child(reading::view("quran-next-text", &page, NEXT_TEXT_MAX, (ground, ground), palette, words))
             .into_any_element(),
     )
 }
 
 /// "Continue reading": where you are, the khatm ring and the way back in.
-fn continue_hero(c: &Ctx) -> AnyElement {
+fn continue_hero(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     let palette = c.palette;
     let g = gold(palette);
     let at = continue_at(c.shared);
@@ -808,14 +823,14 @@ fn continue_hero(c: &Ctx) -> AnyElement {
                         .child(ring),
                 )
                 .child(div().pt(px(tokens::XS)).row().items_center().gap(px(tokens::SM)).child(go).child(listen))
-                .when_some((next_peek != 0).then(|| next_ayah(c, at, next_peek)).flatten(), |el, x| el.child(x))
+                .when_some((next_peek != 0).then(|| next_ayah(c, at, next_peek, window, cx)).flatten(), |el, x| el.child(x))
                 .child(peek_bar(c, "quran-next-peek", next_peek, t("Peek at the next ayahs"), tk("Back to your place"), |u| &mut u.next_peek)),
         )
         .into_any_element()
 }
 
 /// The ayah of the day under Jannah's arch.
-fn today_card(c: &Ctx) -> Option<AnyElement> {
+fn today_card(c: &Ctx, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let palette = c.palette;
     let g_ = gold(palette);
     let day_peek = c.ui.borrow().day_peek;
@@ -833,7 +848,7 @@ fn today_card(c: &Ctx) -> Option<AnyElement> {
     let inner_off = (jart::CROWN_FOOT + jart::CROWN_INNER) * scale - 1.3 * scale / 2.0;
     let inner = arch.with_alpha(arch.alpha() * ARCH_INNER_SHARE);
     let inner_w = 1.3 * scale;
-    let meaning = c.book.meaning_of(g).filter(|_| !arabic_ui()).map(str::to_string);
+    let meaning = c.book.meaning_of(g).filter(|_| !arabic_ui());
     let bookmarked = c.shared.borrow().state.is_bookmarked(r);
     let ink = palette.on_surface_variant;
     let (s1, s2, s3, ui1, ui2, ui3) = (c.shared.clone(), c.shared.clone(), c.shared.clone(), c.ui.clone(), c.ui.clone(), c.ui.clone());
@@ -865,16 +880,11 @@ fn today_card(c: &Ctx) -> Option<AnyElement> {
         }))
         .child(copy_image)
         .child(icon_button("quran-today-read", "book", ACTION_BTN, ink, None, move |_, cx| open_reader(&s3, &ui3, g, cx)));
-    let content = div()
-        .relative()
-        .pt(px(ARCH_INSET + crown_h * CONTENT_TOP_SHARE))
-        .px(px(ARCH_INSET + (jart::CROWN_FOOT + jart::CROWN_INNER) * scale + CONTENT_SIDE))
-        .pb(px(ARCH_INSET + CONTENT_BOTTOM))
+    let page = reading::page("quran-today-text", &c.book.reference(g), window, cx);
+    let words = div()
         .flex()
         .flex_col()
-        .items_center()
         .gap(px(BLOCK_GAP))
-        .child(kicker(heading, palette))
         .child(
             div()
                 .w_full()
@@ -883,11 +893,23 @@ fn today_card(c: &Ctx) -> Option<AnyElement> {
                 .line_height(gpui::relative(ARABIC_LINE_EM))
                 .text_center()
                 .text_color(palette.on_surface.hsla())
-                .child(crate::bidi::paragraph(format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
+                .child(page.paragraph(&format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
         )
         .when_some(meaning, |el, m| {
-            el.child(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(crate::bidi::paragraph(m)))
+            el.child(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(page.paragraph(m)))
         })
+        .child(reading::end_mark(t("End of the verse"), g_, palette));
+    // The verse scrolls between its heading and its reference, which stay.
+    let content = div()
+        .relative()
+        .pt(px(ARCH_INSET + crown_h * CONTENT_TOP_SHARE))
+        .px(px(ARCH_INSET + (jart::CROWN_FOOT + jart::CROWN_INNER) * scale + CONTENT_SIDE))
+        .pb(px(ARCH_INSET + CONTENT_BOTTOM))
+        .flex()
+        .flex_col()
+        .gap(px(BLOCK_GAP))
+        .child(kicker(heading, palette).text_center())
+        .child(reading::view("quran-today-text", &page, TODAY_TEXT_MAX, share_ground(palette), palette, words))
         .child(actions);
     Some(
         div()
@@ -1028,13 +1050,14 @@ pub(super) fn ayah_row(
         .flex()
         .flex_col()
         .justify_center()
-        // One right-aligned line of Arabic, laid out right to left, the
-        // rest of it clipped.
+        // One right-aligned line of Arabic, laid out right to left, ending
+        // on a whole word with an ellipsis when there is more.
         .child(
             div()
                 .w_full()
                 .h(px(LIST_ARABIC_LINE_PX))
                 .overflow_hidden()
+                .line_clamp(1)
                 .font_family(scripture.clone())
                 .text_size(px(LIST_ARABIC_PX))
                 .line_height(px(LIST_ARABIC_LINE_PX))

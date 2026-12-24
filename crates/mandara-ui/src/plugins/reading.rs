@@ -1,213 +1,299 @@
-//! Folded reading text: a verse, a hadith or a reminder shown in a few
-//! lines on a small surface, with a clear way to read all of it.
+//! A text shown whole: a hadith, a verse or a reminder from its first word
+//! to its last, in one scrolling view.
 //!
-//! [`fold`] sets each block (the Arabic, its meaning, …) clamped to its own
-//! number of lines, ending after a whole word with an ellipsis, never
-//! inside a word or between a letter and its marks
-//! ([`crate::bidi::reading_paragraph`]). When a block was cut, *Read more*
-//! (a link with a chevron, or the text itself) unfolds them in place: the
-//! card grows smoothly to the full text, and the surface around it
-//! scrolls once it is taller than the room. *Show less* folds it again.
-//! Both work from the keyboard (Tab, then Enter or Space). The words are
-//! never shortened: only how many lines show changes.
+//! [`view`] sets the content in a bounded scroller: short texts take the
+//! room they need, long ones scroll. Nothing is folded, shortened or
+//! continued elsewhere, so what follows on the screen is never mistaken for
+//! the rest of the text:
 //!
-//! The state lives with the surface while it is drawn (GPUI keyed state):
-//! another item folds again, and a surface that stops drawing forgets it.
-//! Nothing animates once the height has arrived.
+//! * a soft fade at an edge says there is more that way, and the kit's
+//!   scroll bar shows while it moves;
+//! * another item starts at its top ([`Page`] follows the item's key);
+//! * the wheel moves the text first; at either end it moves the surface
+//!   around it (a page, the sidebar). The arrow keys, Page Up / Down, Home
+//!   and End move it when it is focused;
+//! * [`end_mark`] closes the text: a rule on either side of what ended.
+//!
+//! What names the text (its reference and collection) and what leads away
+//! from it (previous, next) belong outside the scroller, where they stay in
+//! sight ([`nav`]).
+//!
+//! The state lives with the surface while it is drawn (GPUI keyed state).
+//! The wrapped text is kept there too ([`crate::bidi::Kept`]): scrolling
+//! shapes nothing. Nothing animates and nothing waits on a timer beyond the
+//! scroll bar's own fade.
 
 use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, App, Div, Entity, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px};
+use gpui::{
+    AnyElement, App, Bounds, Div, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    prelude::FluentBuilder as _, px, size,
+};
 use mandara_core::ToGpui as _;
-use mandara_i18n::t;
-use mandara_theme::Color;
+use mandara_theme::{Color, MandaraPalette};
 
-use crate::bidi::{Bidi as _, Clip, reading_paragraph};
+use crate::bidi::{Bidi as _, Kept};
 use crate::icons::icon;
 use crate::kit::{text, tokens};
+use crate::scrollbar::{ScrollbarState, overlay_scrollbar};
 
-/// Blocks one fold holds at most (the Arabic, the chain, the meaning).
-pub(crate) const MAX_BLOCKS: usize = 3;
-/// The unfold's spring (critically damped: the card never grows past its
-/// text or folds below its lines) and the longest it may run.
-const UNFOLD_STIFFNESS: f32 = 260.0;
-const UNFOLD_FOR: Duration = Duration::from_millis(650);
-/// Closer than this, the height has arrived.
-const REST_PX: f32 = 0.5;
+/// Room at either side of the text for the scroll bar's thumb.
+pub(crate) const GUTTER_PX: f32 = 10.0;
+/// How tall the fade at an edge is, at most this share of the view.
+const FADE_PX: f32 = 36.0;
+const FADE_SHARE: f32 = 0.25;
+/// The fade grows with what is hidden behind it, so it never pops in.
+const FADE_FULL_AFTER_PX: f32 = 24.0;
+/// Less than this left to scroll counts as arrived.
+const REST_PX: f32 = 1.0;
+/// Arrow keys move this far; Page Up / Down leave this much in sight.
+const KEY_STEP_PX: f32 = 48.0;
+const PAGE_OVERLAP_PX: f32 = 40.0;
+/// Room a reading page always leaves on the screen around its panel (the
+/// bar and the gaps), so its own controls stay in sight on a short screen.
+const SCREEN_MARGIN_PX: f32 = 96.0;
+/// A text's view is never shorter than this.
+const VIEW_MIN_PX: f32 = 120.0;
+/// The end mark's rules.
+const RULE_ALPHA: f32 = 0.35;
 
-/// One block of text in a fold: its styled container (font, size, line
-/// height, alignment), the words, and how many lines it shows folded.
-pub(crate) struct Block {
-    pub style: Div,
-    pub text: SharedString,
-    pub lines: usize,
-}
-
-impl Block {
-    pub(crate) fn new(style: Div, text: impl Into<SharedString>, lines: usize) -> Self {
-        Self { style, text: text.into(), lines }
-    }
-}
-
-/// A fold's state on one surface.
-#[derive(Default)]
-pub(crate) struct FoldState {
-    /// The item it is folded or unfolded for.
+/// One surface's text: where it is scrolled to and its wrapped paragraphs.
+#[derive(Clone)]
+pub(crate) struct Page {
+    /// The item shown (its key, hashed).
     key: u64,
-    expanded: bool,
-    /// Per block: whether its folded layout left words out.
-    clips: [Clip; MAX_BLOCKS],
-    /// The folded and the full height, as last measured.
-    short_h: Rc<Cell<f32>>,
-    full_h: Rc<Cell<f32>>,
-    /// Since when the height moves, and from which height.
-    anim: Option<(Instant, f32)>,
+    handle: ScrollHandle,
+    /// Where the wheel last left it (0 at the top, negative below).
+    rest: Rc<Cell<f32>>,
+    bar: Rc<ScrollbarState>,
+    kept: Kept,
 }
 
-impl FoldState {
-    /// Another item starts folded.
+impl Page {
+    fn new(key: u64) -> Self {
+        Self { key, handle: ScrollHandle::new(), rest: Rc::default(), bar: ScrollbarState::new(), kept: Kept::default() }
+    }
+
+    /// Another item starts at its top, with nothing kept of the last one.
     fn follow(&mut self, key: u64) {
         if self.key != key {
-            *self = FoldState { key, ..FoldState::default() };
+            *self = Self::new(key);
         }
     }
 
-    /// Unfolds or folds, moving from the height shown now.
-    fn toggle(&mut self, now: Instant) {
-        let from = if self.expanded { self.full_h.get() } else { self.short_h.get() };
-        self.expanded = !self.expanded;
-        self.anim = (from > 0.0).then_some((now, from));
-    }
-
-    /// Whether any of the first `n` blocks was cut while folded.
-    fn cut(&self, n: usize) -> bool {
-        self.clips[..n.min(MAX_BLOCKS)].iter().any(|c| c.clipped() == Some(true))
-    }
-
-    /// The height to clip to now (`None`: no clip, the move is over).
-    fn height(&mut self, now: Instant, reduce: bool) -> Option<f32> {
-        let (at, from) = self.anim?;
-        let to = if self.expanded { self.full_h.get() } else { self.short_h.get() };
-        let h = moving_height(from, to, now.saturating_duration_since(at), reduce);
-        if h.is_none() {
-            self.anim = None;
-        }
-        h
+    /// A paragraph of this text; put it in a styled container (font, size,
+    /// line height, alignment).
+    pub(crate) fn paragraph(&self, words: &str) -> AnyElement {
+        crate::bidi::reading_paragraph(words, &self.kept)
     }
 }
 
-/// The height `elapsed` into a move from `from` to `to` (`to` 0: not yet
-/// measured, so it holds); `None` once it has arrived, ran out of time,
-/// or motion is reduced.
-pub(crate) fn moving_height(from: f32, to: f32, elapsed: Duration, reduce: bool) -> Option<f32> {
-    if reduce || elapsed >= UNFOLD_FOR {
-        return None;
-    }
-    if to <= 0.0 {
-        return Some(from);
-    }
-    let (x, _) = mandara_core::SpringConfig::critical(UNFOLD_STIFFNESS).solve(from - to, 0.0, elapsed.as_secs_f32());
-    (x.abs() > REST_PX).then_some(to + x)
-}
-
-/// The item key's hash (a fold follows one item).
-fn key_of(item: &str) -> u64 {
+/// The page of surface `id` for `item` (any stable key: the reference).
+pub(crate) fn page(id: &'static str, item: &str, window: &mut Window, cx: &mut App) -> Page {
     let mut h = DefaultHasher::new();
     item.hash(&mut h);
-    h.finish()
+    let key = h.finish();
+    let state = window.use_keyed_state((id, 0usize), cx, |_, _| Page::new(key));
+    state.update(cx, |p, _| {
+        p.follow(key);
+        p.clone()
+    })
 }
 
-/// Flips `state` (from a click or a key) and redraws its surface.
-fn flip(state: &Entity<FoldState>, cx: &mut App) {
-    state.update(cx, |s, cx| {
-        s.toggle(Instant::now());
-        cx.notify();
-    });
+/// The tallest a text may be on a page with `chrome` px of its own around
+/// it: `most`, or what this screen leaves.
+pub(crate) fn room(most: f32, chrome: f32, window: &Window) -> f32 {
+    room_in(most, chrome, f32::from(window.viewport_size().height))
 }
 
-/// `blocks` of `item` (any stable key: the reference), folded on surface
-/// `id`, `gap` apart; the *Read more* / *Show less* row in `tint` carries
-/// `trailing` (e.g. a way into the full reader) at its end.
-pub(crate) fn fold(id: &'static str, item: &str, blocks: impl IntoIterator<Item = Block>, gap: f32, tint: Color, trailing: Option<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let state = window.use_keyed_state((id, 0usize), cx, |_, _| FoldState::default());
-    let reduce = mandara_core::spring::motion_profile().reduce;
-    let (expanded, clips, short_h, full_h, height) = state.update(cx, |s, _| {
-        s.follow(key_of(item));
-        let height = s.height(Instant::now(), reduce);
-        (s.expanded, s.clips.clone(), s.short_h.clone(), s.full_h.clone(), height)
-    });
-    if height.is_some() {
-        window.request_animation_frame();
-    }
-    // Unclamped while unfolded and while folding back.
-    let open = expanded || height.is_some();
-    let mut body = div().relative().flex_none().w_full().flex().flex_col().gap(px(gap));
-    let mut n = 0;
-    for (b, clip) in blocks.into_iter().zip(clips.iter()) {
-        body = body.child(b.style.when(!open, |el| el.line_clamp(b.lines)).child(reading_paragraph(b.text, clip)));
-        n += 1;
-    }
-    let cut = state.read(cx).cut(n);
-    let measured = if open { full_h } else { short_h };
-    let body = body.child(
-        canvas(
-            move |bounds, _, _| {
-                measured.set(f32::from(bounds.size.height));
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full(),
-    );
-    let can_open = cut && !expanded;
-    let text_box = div()
+fn room_in(most: f32, chrome: f32, screen: f32) -> f32 {
+    most.min(screen - SCREEN_MARGIN_PX - chrome).max(VIEW_MIN_PX)
+}
+
+/// `content` whole, in a view at most `max_h` tall on surface `id`; the
+/// edges fade into `ground` (its colour at the top and at the bottom of the
+/// view) while there is more that way. The view reaches
+/// [`GUTTER_PX`] past its place on both sides (the scroll bar's room) and
+/// sets the content back in, so it lines up with what is around it.
+pub(crate) fn view(id: &'static str, page: &Page, max_h: f32, ground: (Color, Color), palette: &MandaraPalette, content: Div) -> AnyElement {
+    let (wheel, keys, cue) = (page.handle.clone(), page.handle.clone(), page.handle.clone());
+    let (from, painted) = (page.rest.clone(), page.rest.clone());
+    let scroller = div()
         .id((id, 1usize))
         .w_full()
-        .when_some(height, |el, h| el.h(px(h)).overflow_hidden())
-        .when(can_open, |el| {
-            let st = state.clone();
-            el.cursor_pointer().on_click(move |_, _, cx| {
-                flip(&st, cx);
+        .max_h(px(max_h))
+        .overflow_y_scroll()
+        .track_scroll(&page.handle)
+        .tab_index(0)
+        // GPUI scrolls every scroller under the pointer; the wheel belongs
+        // to the text until it has reached that end. This runs after the
+        // text's own scrolling, so where it was comes from `rest`.
+        .on_scroll(move |ev, window, cx| {
+            let step = f32::from(ev.delta.pixel_delta(window.line_height()).y);
+            let max = f32::from(wheel.max_offset().y);
+            let before = from.replace(f32::from(wheel.offset().y).clamp(-max, 0.0));
+            if moves(before, step, max) {
                 cx.stop_propagation();
-            })
+            }
         })
-        .child(body);
-    let toggle = (cut || expanded).then(|| {
-        let label: SharedString = if expanded { t("Show less").into() } else { t("Read more").into() };
-        let (on_click, on_key) = (state.clone(), state.clone());
-        div()
-            .id((id, 2usize))
-            .tab_index(0)
-            .aria_label(label.clone())
-            .row()
-            .items_center()
-            .gap(px(tokens::XS))
-            .cursor_pointer()
-            .text_size(px(text::LABEL))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(tint.hsla())
-            .child(label)
-            .child(icon(if expanded { "chevron-up" } else { "chevron-down" }, text::LABEL + 1.0, tint))
-            .on_click(move |_, _, cx| {
-                flip(&on_click, cx);
+        .on_key_down(move |ev, window, cx| {
+            if ev.keystroke.modifiers.modified() {
+                return;
+            }
+            let (max, seen) = (f32::from(keys.max_offset().y), f32::from(keys.bounds().size.height));
+            let now = -f32::from(keys.offset().y);
+            if let Some(to) = key_target(&ev.keystroke.key, now, seen, max) {
+                keys.set_offset(point(keys.offset().x, px(-to)));
+                window.refresh();
                 cx.stop_propagation();
-            })
-            .on_key_down(move |event, _, cx| {
-                if matches!(event.keystroke.key.as_str(), "enter" | "space") && !event.keystroke.modifiers.modified() {
-                    flip(&on_key, cx);
-                    cx.stop_propagation();
-                }
-            })
-    });
-    let row = (toggle.is_some() || trailing.is_some()).then(|| {
-        div().w_full().row().items_center().gap(px(tokens::SM)).when_some(toggle, |el, t_| el.child(t_)).child(div().flex_1()).when_some(trailing, |el, t_| el.child(t_))
-    });
-    div().w_full().flex().flex_col().gap(px(tokens::XS)).child(text_box).when_some(row, |el, r| el.child(r)).into_any_element()
+            }
+        })
+        .child(content.w_full().px(px(GUTTER_PX)));
+    let fades = canvas(
+        // After the scroller, so it reads this very frame's position.
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let max = f32::from(cue.max_offset().y);
+            let scrolled = -f32::from(cue.offset().y);
+            painted.set(-scrolled);
+            paint_cues(bounds, (scrolled, max - scrolled), ground, window);
+        },
+    )
+    .absolute()
+    .inset_0();
+    div().relative().flex_none().mx(px(-GUTTER_PX)).child(scroller).child(fades).child(overlay_scrollbar(&page.handle, &page.bar, palette)).into_any_element()
+}
+
+/// The tallest a text is on a small surface (a sidebar card, the step's
+/// evidence) before it scrolls there.
+const COMPACT_MAX_PX: f32 = 220.0;
+
+/// The paragraphs `texts` (each in its styled container) whole on a small
+/// surface: up to [`COMPACT_MAX_PX`] tall, then scrolling in place, closed
+/// by `end`; `trailing` (the way into the reader) stays under it.
+#[expect(clippy::too_many_arguments, reason = "a surface needs its id, its item, its look and its way on; bundling them would only rename the list")]
+pub(crate) fn compact(id: &'static str, item: &str, texts: impl IntoIterator<Item = (Div, String)>, end: &'static str, tint: Color, ground: Color, trailing: AnyElement, palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyElement {
+    let page = page(id, item, window, cx);
+    let content = div().flex().flex_col().gap(px(tokens::XS)).children(texts.into_iter().map(|(style, words)| style.w_full().child(page.paragraph(&words)))).child(end_mark(end, tint, palette));
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(tokens::XS))
+        .child(view(id, &page, COMPACT_MAX_PX, (ground, ground), palette, content))
+        .child(div().w_full().row().justify_end().child(trailing))
+        .into_any_element()
+}
+
+/// Whether a wheel step of `step` px (positive: up) from `offset` (0 at the
+/// top, `-max` at the end) moves the text at all.
+fn moves(offset: f32, step: f32, max: f32) -> bool {
+    if step > 0.0 { offset < -REST_PX } else { step < 0.0 && offset > REST_PX - max }
+}
+
+/// Where `key` scrolls a text `seen` px of which are in sight, from `now`
+/// (0 at the top, `max` at the end); `None` when it is not a scroll key or
+/// there is nowhere to go.
+fn key_target(key: &str, now: f32, seen: f32, max: f32) -> Option<f32> {
+    let screen = (seen - PAGE_OVERLAP_PX).max(KEY_STEP_PX);
+    let to = match key {
+        "down" => now + KEY_STEP_PX,
+        "up" => now - KEY_STEP_PX,
+        "pagedown" | "space" => now + screen,
+        "pageup" => now - screen,
+        "home" => 0.0,
+        "end" => max,
+        _ => return None,
+    };
+    let to = to.clamp(0.0, max.max(0.0));
+    ((to - now).abs() > REST_PX).then_some(to)
+}
+
+/// The same cue over a virtualized list (the Qur'an's reader): its edges
+/// fade into `ground` while there is more that way. Lay it over the list.
+pub(crate) fn list_cue(list: &gpui::ListState, ground: Color) -> impl IntoElement + use<> {
+    let list = list.clone();
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let max = f32::from(list.max_offset_for_scrollbar().y);
+            let scrolled = -f32::from(list.scroll_px_offset_for_scrollbar().y);
+            paint_cues(bounds, (scrolled, max - scrolled), (ground, ground), window);
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// The fades of a view with `hidden` px of text above and below what is in
+/// sight.
+fn paint_cues(bounds: Bounds<Pixels>, hidden: (f32, f32), ground: (Color, Color), window: &mut Window) {
+    let h = FADE_PX.min(f32::from(bounds.size.height) * FADE_SHARE);
+    for (bottom, hidden, ground) in [(false, hidden.0, ground.0), (true, hidden.1, ground.1)] {
+        let strength = cue_strength(hidden);
+        if strength > 0.0 {
+            paint_fade(bounds, h, bottom, ground.with_alpha(ground.alpha() * strength), window);
+        }
+    }
+}
+
+/// How strong the fade over `hidden` px of text is (0: nothing there).
+fn cue_strength(hidden: f32) -> f32 {
+    if hidden <= REST_PX { 0.0 } else { (hidden / FADE_FULL_AFTER_PX).min(1.0) }
+}
+
+/// A fade `h` tall at the top or bottom edge of `bounds`, from nothing to
+/// `ground` at the edge.
+fn paint_fade(bounds: Bounds<Pixels>, h: f32, bottom: bool, ground: Color, window: &mut Window) {
+    let top = if bottom { bounds.bottom() - px(h) } else { bounds.top() };
+    let area = Bounds::new(point(bounds.left(), top), size(bounds.size.width, px(h)));
+    let (from, to) = if bottom { (ground.with_alpha(0.0), ground) } else { (ground, ground.with_alpha(0.0)) };
+    window.paint_quad(fill(area, linear_gradient(180.0, linear_color_stop(from.hsla(), 0.0), linear_color_stop(to.hsla(), 1.0))));
+}
+
+/// Where a text ends: `label` ("End of the hadith") between two rules.
+pub(crate) fn end_mark(label: impl Into<SharedString>, tint: Color, palette: &MandaraPalette) -> AnyElement {
+    let rule = || div().flex_1().h(px(1.0)).bg(tint.with_alpha(RULE_ALPHA).hsla());
+    div()
+        .w_full()
+        .pt(px(tokens::SM))
+        .row()
+        .items_center()
+        .gap(px(tokens::SM + 2.0))
+        .child(rule())
+        .child(div().flex_none().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(label.into()))
+        .child(rule())
+        .into_any_element()
+}
+
+/// One side of [`nav`]: what it goes to ("Next hadith") and how.
+pub(crate) type Go = (SharedString, Rc<dyn Fn(&mut App)>);
+
+/// The way to the neighbours of a text, under it and outside its scroller:
+/// each side names what it opens, `middle` sits between them (`#104 of
+/// 230`). A side with nowhere to go stays empty: paging never wraps.
+pub(crate) fn nav(id: &'static str, prev: Option<Go>, next: Option<Go>, middle: Option<AnyElement>, tint: Color, palette: &MandaraPalette) -> AnyElement {
+    let side = |n: usize, start: bool, go: Option<Go>| {
+        let button = go.map(|(label, go)| {
+            let glyph = crate::bidi::dir_icon(if start { "chevron-left" } else { "chevron-right" });
+            // The arrow stands on the side it points to.
+            let button = super::panel_fx::pill_button((id, n), start.then_some(glyph), label, tint, palette, move |_, cx| go(cx));
+            if start { button } else { button.child(icon(glyph, super::panel_fx::PILL_ICON_PX, tint)) }
+        });
+        div().flex_1().min_w(px(0.0)).row().when(!start, |el| el.justify_end()).when_some(button, |el, b| el.child(b))
+    };
+    div()
+        .w_full()
+        .flex_none()
+        .row()
+        .items_center()
+        .gap(px(tokens::SM))
+        .child(side(0, true, prev))
+        .when_some(middle, |el, m| el.child(div().flex_none().child(m)))
+        .child(side(1, false, next))
+        .into_any_element()
 }
 
 /// A small focusable text link with a reading-direction chevron (e.g.
@@ -247,54 +333,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_fold_follows_its_item_and_toggles() {
-        let mut s = FoldState::default();
-        s.follow(key_of("2:255"));
-        assert!(!s.expanded && !s.cut(2));
-        // Nothing measured yet: it opens without a move.
-        s.toggle(Instant::now());
-        assert!(s.expanded && s.anim.is_none());
-        // Measured: folding back moves from the full height.
-        s.full_h.set(240.0);
-        s.short_h.set(80.0);
-        let t0 = Instant::now();
-        s.toggle(t0);
-        assert!(!s.expanded);
-        assert_eq!(s.anim.map(|(_, from)| from), Some(240.0));
-        let h = s.height(t0 + Duration::from_millis(60), false).unwrap();
-        assert!(h < 240.0 && h > 80.0, "{h}");
-        // It arrives and stops asking for frames.
-        assert_eq!(s.height(t0 + UNFOLD_FOR, false), None);
-        assert!(s.anim.is_none());
-        // Another item starts folded, its cut unknown.
-        s.toggle(t0);
-        s.clips[0].set(Some(true));
-        assert!(s.expanded && s.cut(1));
-        s.follow(key_of("2:256"));
-        assert!(!s.expanded && !s.cut(MAX_BLOCKS) && s.full_h.get() == 0.0);
-        // The same item keeps its state.
-        s.toggle(t0);
-        s.follow(key_of("2:256"));
-        assert!(s.expanded);
+    fn another_text_starts_at_its_top() {
+        let mut p = Page::new(1);
+        p.handle.set_offset(point(px(0.0), px(-240.0)));
+        p.follow(1);
+        assert_eq!(p.handle.offset().y, px(-240.0), "the same text keeps its place");
+        p.follow(2);
+        assert_eq!(p.handle.offset().y, px(0.0));
     }
 
     #[test]
-    fn the_height_moves_without_overshoot_and_respects_reduced_motion() {
-        let mut last = 80.0;
-        for ms in (0..600).step_by(20) {
-            let Some(h) = moving_height(80.0, 300.0, Duration::from_millis(ms), false) else { break };
-            assert!(h >= last - 0.01 && h <= 300.0, "{ms} ms: {h}");
-            last = h;
-        }
-        assert!(last > 250.0);
-        // Folding back never dips below the folded height.
-        for ms in (0..600).step_by(20) {
-            if let Some(h) = moving_height(300.0, 80.0, Duration::from_millis(ms), false) {
-                assert!(h >= 80.0, "{ms} ms: {h}");
-            }
-        }
-        assert_eq!(moving_height(80.0, 300.0, Duration::from_millis(10), true), None);
-        // Not measured yet: hold the starting height.
-        assert_eq!(moving_height(80.0, 0.0, Duration::from_millis(10), false), Some(80.0));
+    fn the_wheel_moves_the_text_until_its_end_then_what_is_around_it() {
+        // At the top of 300 px more: down moves the text, up the page.
+        assert!(moves(0.0, -30.0, 300.0) && !moves(0.0, 30.0, 300.0));
+        assert!(moves(-150.0, -30.0, 300.0) && moves(-150.0, 30.0, 300.0));
+        assert!(!moves(-300.0, -30.0, 300.0) && moves(-300.0, 30.0, 300.0));
+        // A text that fits never holds the wheel; nor does a sideways one.
+        assert!(!moves(0.0, -30.0, 0.0) && !moves(0.0, 30.0, 0.0) && !moves(-150.0, 0.0, 300.0));
+    }
+
+    #[test]
+    fn keys_reach_every_line_and_stop_at_the_ends() {
+        assert_eq!(key_target("down", 0.0, 400.0, 900.0), Some(KEY_STEP_PX));
+        assert_eq!(key_target("pagedown", 0.0, 400.0, 900.0), Some(360.0));
+        assert_eq!(key_target("pagedown", 800.0, 400.0, 900.0), Some(900.0));
+        assert_eq!(key_target("end", 0.0, 400.0, 900.0), Some(900.0));
+        assert_eq!(key_target("home", 500.0, 400.0, 900.0), Some(0.0));
+        assert_eq!(key_target("up", 0.0, 400.0, 900.0), None);
+        assert_eq!(key_target("end", 0.0, 400.0, 0.0), None, "nothing to scroll");
+        assert_eq!(key_target("a", 0.0, 400.0, 900.0), None);
+    }
+
+    #[test]
+    fn the_fade_shows_only_where_words_are_hidden() {
+        assert_eq!(cue_strength(0.0), 0.0);
+        assert_eq!(cue_strength(0.5), 0.0);
+        assert!(cue_strength(12.0) > 0.0 && cue_strength(12.0) < 1.0);
+        assert_eq!(cue_strength(500.0), 1.0);
+    }
+
+    #[test]
+    fn a_short_screen_keeps_the_controls_in_sight() {
+        assert_eq!(room_in(460.0, 300.0, 1440.0), 460.0);
+        assert_eq!(room_in(460.0, 300.0, 768.0), 768.0 - SCREEN_MARGIN_PX - 300.0);
+        assert_eq!(room_in(460.0, 300.0, 200.0), VIEW_MIN_PX);
     }
 }

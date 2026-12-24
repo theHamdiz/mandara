@@ -83,7 +83,6 @@ const PAUSED_SCALE: f32 = 0.45;
 const SIDEBAR_ICON_PX: f32 = 15.0;
 const SIDEBAR_ARABIC_PX: f32 = 19.0;
 const SIDEBAR_NAME_PX: f32 = 20.0;
-const SIDEBAR_LINES: usize = 2;
 const SIDEBAR_RING_PX: f32 = 40.0;
 const SIDEBAR_RING_STROKE: f32 = 3.5;
 /// Arabic line height (em): room for tashkeel above and below.
@@ -803,8 +802,8 @@ pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::QuranInfo> 
     let last = m.state.last.and_then(|g| book.q.at(g)).unwrap_or(Ref::new(1, 1));
     let surah = book.q.surah(last.surah)?;
     let playing = m.playback.current().filter(|_| matches!(m.playback.status, Status::Playing | Status::Loading));
-    // Verbatim: the ayah of the day is picked to fit a card; the painter
-    // folds a long one at a whole word and offers "Read more".
+    // Verbatim: the ayah of the day is picked to fit a card; a
+    // longer one scrolls there.
     let text = book.q.ayah_at(today)?.text.clone();
     Some(crate::backdrop::widgets::QuranInfo {
         arabic: text,
@@ -961,14 +960,14 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
             .on_click(move |_, _, cx| open_at(&shared, last, cx))
     };
     let today = book.today().map(|g| {
-        use super::reading::{Block, fold, link};
+        use super::reading::{compact, link};
         let a = book.q.ayah_at(g).map(|a| a.text.clone()).unwrap_or_default();
         let mark = book.q.at(g).map(|r| ayah_mark(r.ayah)).unwrap_or_default();
         let tint = super::panel_fx::readable(palette.primary, palette);
-        // Folded to a couple of lines with its meaning; Read more unfolds
-        // the card in place, the reader is one link away.
-        let arabic = Block::new(div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), format!("{a}\u{00A0}{mark}"), SIDEBAR_LINES);
-        let meaning = book.meaning_of(g).filter(|_| !arabic_ui()).map(|m| Block::new(div().text_size(px(text::BODY_S)).text_color(muted.hsla()), m.to_string(), SIDEBAR_LINES));
+        // Whole with its meaning, scrolling in the card when it is long; the
+        // reader is one link away.
+        let arabic = (div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), format!("{a}\u{00A0}{mark}"));
+        let meaning = book.meaning_of(g).filter(|_| !arabic_ui()).map(|m| (div().text_size(px(text::BODY_S)).text_color(muted.hsla()), m.to_string()));
         let open = {
             let shared = shared.clone();
             link("quran-sidebar-open", t("Open in the reader"), tint, move |cx| open_at(&shared, g, cx))
@@ -987,7 +986,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
                     .child(div().flex_1().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Ayah of the day")))
                     .child(div().text_size(px(text::LABEL)).text_color(muted.hsla()).font_features(tabular_nums()).child(key.clone())),
             )
-            .child(fold("quran-sidebar-fold", &key, std::iter::once(arabic).chain(meaning), tokens::XS, tint, Some(open), window, cx))
+            .child(compact("quran-sidebar-text", &key, std::iter::once(arabic).chain(meaning), t("End of the verse"), accent, palette.surface_container, open, palette, window, cx))
     });
     card(palette).text_start().flex().flex_col().gap(px(tokens::SM)).child(head(Some(ring))).child(resume).when_some(today, |el, x| el.child(x)).into_any_element()
 }

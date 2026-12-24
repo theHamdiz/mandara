@@ -2,9 +2,10 @@
 //!
 //! * `hadith`: the hadith of the day in the Quote widget's design family
 //!   (Jannah's quote layout): a small caps label with the grade in its
-//!   colour, the guillemet, the words in Amiri right to left (long hadith
-//!   end after a whole word with an ellipsis and "Read more"), the meaning, the
-//!   narrator and the reference as the attribution;
+//!   colour, the guillemet, the words in Amiri right to left, the meaning,
+//!   the narrator and the reference as the attribution. The words and the
+//!   meaning are always whole: a long hadith scrolls in place
+//!   ([`super::flow`]), under its label and over its reference;
 //! * `collection`: a tile with your reading progress through a chosen
 //!   collection (its names, the share read as a bar, where you were).
 //!
@@ -17,7 +18,8 @@ use mandara_i18n::{fill, tk};
 
 use super::HadithInfo;
 use super::actions::Action;
-use super::jannah::{arabic_align, arabic_block, open_action, read_more, text_block, text_block_cut};
+use super::flow;
+use super::jannah::{arabic_align, arabic_block, open_action, text_block, text_room, whole_block};
 use super::layout::{Composition, Hit, InkRole, Mark, MarkKind, Measure, caps, face, style, tracked};
 use super::lingo::Lingo;
 use super::productive::{AUTHOR_TRACKING, QUOTE_AUTHOR, QUOTE_GAP, QUOTE_MARK};
@@ -27,7 +29,7 @@ use super::productive::{AUTHOR_TRACKING, QUOTE_AUTHOR, QUOTE_GAP, QUOTE_MARK};
 const ARABIC_SCALE: f32 = 1.15;
 const MEANING_SCALE: f32 = 0.6;
 const LABEL_SCALE: f32 = 0.42;
-/// Most lines of the meaning.
+/// Lines of the meaning the card has room for before its text scrolls.
 const MEANING_LINES: usize = 5;
 /// The guillemet's size (of the quote mark's) and the Arabic's start
 /// below its top (of its height).
@@ -81,32 +83,39 @@ fn today(w: &HadithWidget, info: &HadithInfo, l: &Lingo, k: f32, align: f32, m: 
     marks.push(Mark::new(MarkKind::Text { text: "«".into(), style: ms, x: (width - gw) * ar_align, y, w: gw, h: gh }, InkRole::Accent));
     y += gh * MARK_DROP;
     let ast = style(FontRole::Hadith, size * ARABIC_SCALE, face::REGULAR);
-    let (mut y, mut cut) = arabic_block(&card.words, &ast, width, ar_align, y, &mut marks, m);
+    let mut rows = Vec::new();
+    let mut bottom = arabic_block(&card.words, &ast, width, ar_align, 0.0, &mut rows, m);
+    let mut meaning_room = 0.0;
     if let Some(meaning) = card.meaning.as_deref().filter(|t| !t.trim().is_empty()) {
-        y += px(QUOTE_GAP);
+        bottom += px(QUOTE_GAP);
         let ms = style(w.look.font, size * MEANING_SCALE, face::REGULAR);
+        meaning_room = px(QUOTE_GAP) + MEANING_LINES as f32 * m.measure(meaning, &ms).1;
         if let Some(n) = &card.narrator {
             let ns = style(w.look.font, size * MEANING_SCALE * 0.8, face::SEMIBOLD);
-            y = text_block(&fill(&l.word(tk("Narrated by {narrator}")), &[("narrator", n)]), &ns, width, align, 1, InkRole::Accent, face::DIM, y, &mut marks, m);
+            let top = bottom;
+            bottom = whole_block(&fill(&l.word(tk("Narrated by {narrator}")), &[("narrator", n)]), &ns, width, align, InkRole::Accent, bottom, &mut rows, m);
+            meaning_room += bottom - top;
         }
-        let meaning_cut;
-        (y, meaning_cut) = text_block_cut(meaning, &ms, width, align, MEANING_LINES, InkRole::Fg, face::DIM, y, &mut marks, m);
-        cut |= meaning_cut;
+        bottom = whole_block(meaning, &ms, width, align, InkRole::Fg, bottom, &mut rows, m);
         if card.english {
             let es = style(w.look.font, size * MEANING_SCALE * 0.75, face::MEDIUM);
-            y = text_block(&l.word(tk("Meaning in English")), &es, width, align, 1, InkRole::Accent, face::DIM, y, &mut marks, m);
+            let top = bottom;
+            bottom = whole_block(&l.word(tk("Meaning in English")), &es, width, align, InkRole::Accent, bottom, &mut rows, m);
+            meaning_room += bottom - top;
         }
     }
+    let room = flow::Room { y, max: text_room(&card.words, &ast, m) + meaning_room, width, rtl: l.rtl, k };
+    let (mut y, long) = flow::place(rows, bottom, &room, &mut marks);
     y += px(QUOTE_GAP);
     let a = format!("— {}", if l.arabic() { card.reference_ar.clone() } else { l.digits(card.reference.clone()) });
     let st = tracked(style(w.look.font, size * QUOTE_AUTHOR, face::SEMIBOLD), AUTHOR_TRACKING);
     let (aw, ah) = m.measure(&a, &st);
     marks.push(Mark::new(MarkKind::Text { text: a, style: st.clone(), x: (width - aw) * align, y, w: aw, h: ah }, InkRole::Accent).dim(face::DIM));
     y += ah;
-    if cut {
-        y = read_more(&st, width, align, y, l, &mut marks, m);
+    if long.is_some() {
+        y = flow::cue(&st, width, align, y, l, &mut marks, m);
     }
-    Some(Composition::with_hits(marks, vec![Hit { rect: (0.0, 0.0, width, y), action: open_action(crate::plugins::hadith::ID, &card.open) }]))
+    Some(Composition::flowing(marks, vec![Hit { rect: (0.0, 0.0, width, y), action: open_action(crate::plugins::hadith::ID, &card.open) }], long))
 }
 
 /// Reading progress through one collection.
@@ -201,15 +210,36 @@ mod tests {
     }
 
     #[test]
-    fn long_hadith_end_gracefully() {
+    fn a_long_hadith_is_whole_and_scrolls_between_its_label_and_reference() {
         let w = HadithWidget::default();
         let short = hadith(&w, &info("كَلِمَاتٌ طَيِّبَةٌ".into()), &lingo(false), 1.0, 0.0, &mut Fixed).unwrap();
-        assert!(!texts(&short).iter().any(|t| t.contains("Read more")));
-        let long = hadith(&w, &info("كَلِمَاتٌ عَرَبِيَّةٌ طَوِيلَةٌ ".repeat(60)), &lingo(false), 1.0, 0.0, &mut Fixed).unwrap();
-        let t = texts(&long);
-        assert!(t.iter().any(|x| x.ends_with('…')) && t.iter().any(|x| x.contains("Read more")));
-        assert!(t.iter().any(|x| x == "— Sahih al-Bukhari 1"));
-        assert!(long.marks.iter().any(|m| m.ink == InkRole::Rgb(0x2f_b5_7e)), "the grade in its colour");
+        assert!(short.flow.is_none(), "a short one is simply shown");
+        let words = "كَلِمَاتٌ عَرَبِيَّةٌ طَوِيلَةٌ ".repeat(60);
+        for rtl in [false, true] {
+            let mut long = hadith(&w, &info(words.clone()), &lingo(rtl), 1.0, 0.0, &mut Fixed).unwrap();
+            let fixed = long.marks.len();
+            let last = long.flow.as_ref().expect("too long for the card").last_step();
+            // Every row in order, the first one of each step and then all
+            // of the last: exactly the hadith's own words.
+            let mut rows: Vec<String> = Vec::new();
+            for first in 0..=last {
+                long.show(first);
+                let shown = texts(&long);
+                assert!(shown.iter().any(|x| x == "— Sahih al-Bukhari 1"), "the reference stays");
+                let shown = &shown[texts_in(&long, fixed)..];
+                rows.extend_from_slice(if first < last { &shown[..1] } else { shown });
+            }
+            let all = rows.join(" ");
+            assert!(all.starts_with(words.trim()), "every word, unaltered");
+            assert!(!all.contains('…'));
+            assert!(all.contains("long enough to wrap onto a second line."));
+            assert!(long.marks.iter().any(|m| m.ink == InkRole::Rgb(0x2f_b5_7e)), "the grade in its colour");
+        }
+    }
+
+    /// How many of `c`'s first `marks` marks are texts.
+    fn texts_in(c: &Composition, marks: usize) -> usize {
+        c.marks[..marks].iter().filter(|m| matches!(m.kind, MarkKind::Text { .. })).count()
     }
 
     #[test]

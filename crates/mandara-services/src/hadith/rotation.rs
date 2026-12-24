@@ -16,6 +16,9 @@ const SEED: u64 = 0x6861_6469_7468_0001;
 /// enough to stand alone, short enough for a card.
 pub const MIN_WORDS: usize = 40;
 pub const MAX_WORDS: usize = 600;
+/// The version of [`super::chain::split`]: a saved card holds the words as
+/// an earlier rule cut them.
+const WORDS_RULE: u8 = 2;
 /// The dataset's quotation mark: a quoted saying.
 const QUOTE: char = '"';
 
@@ -50,11 +53,12 @@ pub fn place(n: usize, slot: i64) -> Option<(usize, usize)> {
 }
 
 /// What a cached "today" was picked from: the collections and the
-/// meaning's language (a change picks again).
+/// meaning's language, and how the words are told from the chain (a change
+/// picks again).
 pub fn pool_key(collections: &[Collection], lang: Option<&str>) -> String {
     let mut ids: Vec<&str> = collections.iter().map(|c| c.id()).collect();
     ids.sort_unstable();
-    format!("{}|{}", ids.join(","), lang.unwrap_or("ara"))
+    format!("{}|{}|{WORDS_RULE}", ids.join(","), lang.unwrap_or("ara"))
 }
 
 #[cfg(test)]
@@ -108,7 +112,7 @@ mod tests {
         let lib = Library::build(c, raw, None).unwrap();
         assert_eq!(eligible(&lib), vec![3, 9]);
         assert_eq!(pool(&[(c, &lib)]), vec![(c, 3), (c, 9)]);
-        assert_eq!(pool_key(&[Collection::Muslim, Collection::Bukhari], Some("eng")), "bukhari,muslim|eng");
-        assert_eq!(pool_key(&[Collection::Bukhari], None), "bukhari|ara");
+        assert_eq!(pool_key(&[Collection::Muslim, Collection::Bukhari], Some("eng")), "bukhari,muslim|eng|2");
+        assert_eq!(pool_key(&[Collection::Bukhari], None), "bukhari|ara|2");
     }
 }

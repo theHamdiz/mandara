@@ -9,8 +9,8 @@
 //!   (books, hadith, references, grades, the meaning);
 //! * [`refs`]: sunnah.com references and links, and reading what people
 //!   type (`bukhari 1`, `muslim 2699a`);
-//! * [`chain`]: where a hadith's chain of narrators ends and its words
-//!   begin; [`grade`]: the graders' words sorted into sahih / hasan /
+//! * [`chain`]: where a hadith's chain of narrators ends and the
+//!   hadith begins; [`grade`]: the graders' words sorted into sahih / hasan /
 //!   da'if;
 //! * [`store`]: download (verified, swapped in atomically), remove, status
 //!   and the loaded libraries; [`search`]: diacritic-insensitive search;

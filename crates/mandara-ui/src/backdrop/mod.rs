@@ -1376,7 +1376,10 @@ fn run(layer: CanvasLayer, rx: mpsc::Receiver<Msg>, waker: Arc<Waker>, events: a
             crate::plugins::diagnostics::record_desktop(now.elapsed());
         }
         r.report_boxes(&events);
-        r.report_presses(&mut host, &events);
+        if r.report_presses(&mut host, &events) {
+            // A widget's text was scrolled: shown at once.
+            r.step(&mut host, Instant::now());
+        }
         r.report_drag(&mut host, &events);
         host.release_idle();
         if let Some(bd) = r.backdrop.as_mut() {
@@ -1427,12 +1430,23 @@ impl Renderer {
 
     /// Right-clicks on the desktop go to the shell; left clicks and scroll
     /// steps on a widget's clickable area run its action (scrolling over a
-    /// level nudges it); other buttons do nothing.
-    fn report_presses(&self, host: &mut Host, events: &async_channel::Sender<Event>) {
+    /// level nudges it, over a long text it moves the text); other buttons
+    /// do nothing. `true` when a text moved and is to be painted.
+    fn report_presses(&mut self, host: &mut Host, events: &async_channel::Sender<Event>) -> bool {
         use mandara_core::shm_canvas::{SCALE_DENOMINATOR, SCROLL_DOWN, SCROLL_UP, SHAKE};
         use widgets::actions::Action;
+        let mut scrolled = false;
         for p in host.take_presses() {
-            let Some(out) = self.outs.iter().find(|o| o.id == p.output && !o.name.is_empty()) else { continue };
+            let Some(at) = self.outs.iter().position(|o| o.id == p.output && !o.name.is_empty()) else { continue };
+            if matches!(p.button, SCROLL_UP | SCROLL_DOWN) {
+                let out = &mut self.outs[at];
+                let k = out.geom.map_or(0.0, |g| g.scale120 as f32 / SCALE_DENOMINATOR as f32);
+                if k > 0.0 && out.widgets.scroll((p.x as f32 * k, p.y as f32 * k), p.button == SCROLL_DOWN) {
+                    scrolled = true;
+                    continue;
+                }
+            }
+            let out = &self.outs[at];
             match p.button {
                 SHAKE => {
                     let _ = events.send_blocking(Event::Shake(out.name.clone(), p.x as f32, p.y as f32));
@@ -1462,6 +1476,7 @@ impl Renderer {
                 _ => {}
             }
         }
+        scrolled
     }
 
     /// Follows the right button held since it opened the desktop menu:

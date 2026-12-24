@@ -60,7 +60,7 @@ pub const SMALL_ICON_PX: f32 = 12.0;
 /// Height of a [`pill_button`].
 pub const PILL_H_PX: f32 = 28.0;
 const PILL_PAD_X_PX: f32 = 11.0;
-const PILL_ICON_PX: f32 = 13.0;
+pub(crate) const PILL_ICON_PX: f32 = 13.0;
 /// Pill label size: half a step above the label size.
 const PILL_TEXT_PX: f32 = text::LABEL + 0.5;
 /// Height of a text link / "show more" pill.

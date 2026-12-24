@@ -431,6 +431,7 @@ mandara msg presentation toggle      # on, off, status
 mandara msg share clipboard          # text <text>, file <path>, screenshot, stop, status
 mandara msg stash new                # a floating shelf; stash (state, edge catchers), new [x y [output]], list, show|hide [id|last|all], close [id|last|all] [--empty], clear [id], restore [id], add [shelf] <path|https://…|text:…>…
 mandara msg jannah today             # the reminder on screen; next (a fresh one), prev (the one before), peek [n], show <ref>, search <query>, paths, step [done|peek [days]], saved, language [code|follow]
+mandara msg jannah reminders           # the day's reminders and the next one due; count <n> [start] [end], add <HH:MM…>, remove <HH:MM…>, morning, off
 mandara msg quran open                 # open the panel without a verse reference
 mandara msg jannah open                # open the panel without a hadith reference
 mandara msg quran read 2:255           # surahs, today, peek [days], search <q>, play <ref|surah>, pause, resume, stop, bookmark add|remove <ref>, download, status, remove, language [code|follow]

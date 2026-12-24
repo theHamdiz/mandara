@@ -141,15 +141,15 @@ pub struct Hadith {
 }
 
 impl Hadith {
-    /// The words without the chain.
+    /// The hadith without the chain, to its very end.
     pub fn words(&self) -> &str {
         &self.arabic[self.words.0 as usize..self.words.1 as usize]
     }
 
-    /// The chain before the words and what follows them (empty when the
-    /// text has no separable chain).
-    pub fn chain(&self) -> (&str, &str) {
-        (self.arabic[..self.words.0 as usize].trim(), self.arabic[self.words.1 as usize..].trim())
+    /// The chain before the words (empty when the text has no separable
+    /// chain).
+    pub fn chain(&self) -> &str {
+        chain::before(&self.arabic, self.words.0 as usize)
     }
 
     /// The meaning without an opening "Narrated X:" (the narrator is shown

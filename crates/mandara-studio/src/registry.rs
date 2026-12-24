@@ -10,6 +10,7 @@ use std::sync::{Arc, OnceLock};
 use mandara_config::ShellConfig;
 use mandara_config::surfaces::ranges;
 use mandara_i18n::{t, tf, tk, tr};
+use mandara_services::jannah::reminders as jannah_reminders;
 use serde_json::Value;
 
 pub mod alert_settings;
@@ -3763,11 +3764,63 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             tk("Jannah"),
-            "/plugins/settings/jannah/morning_reminder",
-            tk("Morning reminder"),
-            tk("One quiet notification each morning with today's reminder"),
-            Toggle,
-            Value::from(false),
+            JANNAH_REMINDERS_PATH,
+            tk("Reminders"),
+            tk(
+                "Quiet notifications with a fresh verse or hadith: one each morning, as many as you like spread evenly through the day, or at the exact times you list. After sleep or a late start at most one is caught up",
+            ),
+            Choice(
+                const {
+                    &[
+                        (jannah_reminders::OFF, tk("Off")),
+                        (jannah_reminders::MORNING, tk("Each morning")),
+                        (jannah_reminders::SPREAD, tk("Spread through the day")),
+                        (jannah_reminders::TIMES, tk("At exact times")),
+                    ]
+                },
+            ),
+            Value::from(jannah_reminders::OFF),
+        ),
+        sd(
+            Plugins,
+            tk("Jannah"),
+            "/plugins/settings/jannah/reminder_count",
+            tk("Reminders a day"),
+            tk("Spread through the day: how many, evenly apart from the first to the last"),
+            Number {
+                min: 1.0,
+                max: jannah_reminders::MAX_COUNT as f64,
+            },
+            Value::from(jannah_reminders::DEFAULT_COUNT),
+        ),
+        sd(
+            Plugins,
+            tk("Jannah"),
+            "/plugins/settings/jannah/reminder_start",
+            tk("First reminder"),
+            tk("Spread through the day: when the first one comes"),
+            Time,
+            Value::from(jannah_reminders::DEFAULT_START),
+        ),
+        sd(
+            Plugins,
+            tk("Jannah"),
+            "/plugins/settings/jannah/reminder_end",
+            tk("Last reminder"),
+            tk("Spread through the day: when the last one comes; earlier than the first means after midnight"),
+            Time,
+            Value::from(jannah_reminders::DEFAULT_END),
+        ),
+        sd(
+            Plugins,
+            tk("Jannah"),
+            "/plugins/settings/jannah/reminder_times",
+            tk("Reminder times"),
+            tk("At exact times: as many as you like, separated by commas, on the 24-hour clock"),
+            List {
+                placeholder: "08:00, 13:30, 21:00",
+            },
+            Value::Array(Vec::new()),
         ),
         sd(
             Plugins,
@@ -4871,12 +4924,25 @@ fn config_path<'a>(root: &Value, path: &'a str) -> std::borrow::Cow<'a, str> {
     std::borrow::Cow::Owned(format!("/bars/{id}/{rest}"))
 }
 
+/// Jannah's reminders, and the older on/off switch that counts until they
+/// are set (the shell reads both the same way).
+const JANNAH_REMINDERS_PATH: &str = "/plugins/settings/jannah/reminders";
+const JANNAH_MORNING_PATH: &str = "/plugins/settings/jannah/morning_reminder";
+
+/// What the setting at `path`, not set itself, is by an older setting it
+/// replaced: shown as it works, and left as written until it is changed.
+fn older_value(root: &Value, path: &str) -> Option<&'static Value> {
+    static MORNING: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| Value::from(jannah_reminders::MORNING));
+    (path == JANNAH_REMINDERS_PATH && root.pointer(JANNAH_MORNING_PATH) == Some(&Value::Bool(true))).then(|| &*MORNING)
+}
+
 /// `setting`'s value in the JSON tree `root`, borrowed: what [`get`]
 /// returns, without cloning it.
 fn resolve<'a>(root: &'a Value, setting: &'a Setting) -> &'a Value {
     let path = config_path(root, setting.path);
     root.pointer(&path)
         .filter(|v| !v.is_null() || setting.default.is_none())
+        .or_else(|| older_value(root, setting.path))
         .or(setting.default.as_deref())
         .unwrap_or(&NULL)
 }
@@ -5309,6 +5375,19 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_older_morning_switch_shows_as_the_morning_reminder() {
+        let reminders = settings().iter().find(|s| s.path == JANNAH_REMINDERS_PATH).unwrap();
+        let mut cfg = ShellConfig::default();
+        assert_eq!(get(&cfg, reminders), "off");
+        cfg.plugins.settings.entry("jannah".into()).or_default().insert("morning_reminder".into(), true.into());
+        assert_eq!(get(&cfg, reminders), "morning");
+        // Choosing anything, Off included, wins over it.
+        for mode in ["off", "spread", "times", "morning"] {
+            assert_eq!(get(&set(&cfg, reminders, Value::from(mode)).unwrap(), reminders), mode);
         }
     }
 

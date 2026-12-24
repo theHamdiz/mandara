@@ -98,10 +98,10 @@ pub fn date(date: NaiveDate, pattern: &'static str) -> String {
 /// One step of the peek bar: -1, +1, or back to today (`-offset`).
 pub type Step = Rc<dyn Fn(i64, &mut App)>;
 
-/// The bar: "Previous" at the reading start, "Next" at the end, and in the
-/// middle `here` (at today) or, while peeking, `away` and the way `back`
+/// The bar: `prev` at the reading start, `next` at the end (catalog keys
+/// naming what they go to: "Previous day"), and in the middle `here` (at today) or, while peeking, `away` and the way `back`
 /// (a catalog key: "Back to today").
-pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<SharedString>, back: &'static str, tint: Color, palette: &MandaraPalette, step: Step) -> AnyElement {
+pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<SharedString>, back: &'static str, (prev, next): (&'static str, &'static str), tint: Color, palette: &MandaraPalette, step: Step) -> AnyElement {
     let ink = palette.on_surface_variant;
     let button = |key: (&'static str, usize), label: &'static str, glyph: &'static str, start: bool, by: i64| {
         let step = step.clone();
@@ -144,9 +144,9 @@ pub fn peek_bar(id: &'static str, offset: i64, here: SharedString, away: Option<
         .row()
         .items_center()
         .gap(px(tokens::XS))
-        .child(button((id, 0), tk("Previous"), "chevron-left", true, -1))
+        .child(button((id, 0), prev, "chevron-left", true, -1))
         .child(middle)
-        .child(button((id, 1), tk("Next"), "chevron-right", false, 1))
+        .child(button((id, 1), next, "chevron-right", false, 1))
         .into_any_element()
 }
 

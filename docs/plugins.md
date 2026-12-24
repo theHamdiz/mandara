@@ -412,16 +412,38 @@ These four opt-in plugins share these things (the last two are for Jannah, the Q
   round in a shuffled order, and a new round never starts with any of the
   previous round's last eight. The Jannah and Hadith readers stop at
   either end of a list instead of wrapping round.
-- **Every word, one click away.** The sidebar cards, the Hadith panel's
-  hadith of the day and Jannah's step evidence fold long text to a few
-  lines, ending after a whole word (never inside one, never between a
-  letter and its vowel marks). *Read more*, or a click on the text,
-  unfolds the card in place, and *Show less* folds it back; both work from
-  the keyboard (Tab, then Enter or Space). *Open in the reader* opens the
-  item itself, with a hadith's chain and grades. On the desktop, a widget
-  that had to shorten its item says *Read more*, and a click opens that
-  item in its plugin's reader (`mandara msg desktop widgets press <widget>
+- **A verse or hadith is always whole.** Wherever you read one, all of it
+  is in one place from its first word to its last: the panel, the reader,
+  the sidebar card, a step's evidence. A long one scrolls right there. Its
+  reference stays in sight while you scroll, a soft fade shows there is
+  more, and *End of the hadith* (or *verse*, or *surah*) closes it. The
+  buttons under it say where they go: *Previous hadith*, *Next hadith*,
+  *Next verse*. The wheel moves the text first; at its end it moves the
+  panel or sidebar around it. Lists show one line of each, ending in an
+  ellipsis, and open the whole of it.
+- **On the desktop too.** A widget shows the whole text when it fits. A
+  longer one scrolls in place under the wheel, with a slim mark for where
+  you are, and a click opens it in its reader (`desktop widgets press <id>
   read:<jannah|quran|hadith>:<ref>` does the same).
+
+**Jannah's reminders.** Studio → Plugins → Jannah → *Reminders* sends a
+quiet notification with a fresh verse or hadith:
+
+- *Each morning*: one, from 7 in the morning until noon.
+- *Spread through the day*: as many as you like, evenly apart from the first
+  time to the last. A last time earlier than the first runs past midnight,
+  and the same time twice means the whole day.
+- *At exact times*: list as many as you like, such as `08:00, 13:30, 21:00`.
+
+Each one follows your sources, your language and Do not disturb. The
+notification shows the first lines, with an ellipsis when there is more, and
+a click on it opens that very verse or hadith in full. After sleep or a late
+start at most one missed reminder is sent, and a restart never repeats one. A
+time the clocks skip in spring comes right after the change, and one that
+happens twice in autumn comes once. From the command line: `jannah reminders`
+lists them with the next one due, `jannah reminders count 5 08:00 22:00`,
+`jannah reminders add 13:30`, `jannah reminders remove 13:30`, `jannah
+reminders morning` and `jannah reminders off`.
 
 **Copy a complete card.** In Qur’an, Hadith and Jannah, the **Image** button
 beside text copy puts the current entry on the clipboard as a PNG, using its

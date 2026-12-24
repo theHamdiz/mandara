@@ -7,9 +7,12 @@
 //! grade badges in their colours (sahih emerald, hasan teal, da'if amber,
 //! the grader named as given), the reference chip and the actions.
 //!
-//! One card serves the Home hero (today's hadith, its meaning clamped,
-//! "Read" opening the reader) and the reader (everything, the chain
-//! toggle, every grade, previous / next sliding in).
+//! One card serves the Home hero (today's hadith, "Read" opening it among
+//! its neighbours) and the reader (the chain toggle, previous / next
+//! sliding in). Both show the hadith whole, from its first word to a mark
+//! at its end, scrolling inside the card ([`super::super::reading`]); the
+//! label and grade above it and the reference and actions below it stay in
+//! sight.
 
 use std::time::Duration;
 
@@ -24,6 +27,7 @@ use super::super::jannah::art::LATTICE_PATH;
 use super::super::jannah::gold;
 use super::super::jannah::panel::{CHIP_FILL, DAWN_GLOW, HERO_ANGLE_DEG, HERO_DARK, HERO_LIGHT, LATTICE_ALPHA, MEANING_LINE_EM, tone};
 use super::super::panel_fx::{alpha, glow, rim};
+use super::super::reading;
 use super::art::{HEADPIECE_PATH, HEADPIECE_VIEW};
 use super::panel::Ctx;
 use super::{ARABIC_LINE_EM, citation, grade_color, grade_label, short_ref};
@@ -49,7 +53,7 @@ const GROUND_EMERALD_SHARE: f32 = 0.45;
 const DAWN_W: f32 = 96.0;
 const DAWN_H: f32 = 16.0;
 const DAWN_TOP: f32 = 22.0;
-/// The chain and what follows the words: size and alpha.
+/// The chain: size and alpha.
 const CHAIN_PX: f32 = 14.5;
 const CHAIN_ALPHA: f32 = 0.62;
 /// A short gold rule between the Arabic and the meaning.
@@ -58,8 +62,12 @@ const RULE_H: f32 = 1.5;
 const RULE_ALPHA: f32 = 0.6;
 /// Meanings longer than this read from the start edge, not centred.
 const CENTRED_MEANING_MAX: usize = 220;
-/// Lines of the meaning on the Home hero.
-const HERO_MEANING_LINES: usize = 5;
+/// The tallest the text may be on Home and in the reader (longer hadith
+/// scroll), and what the reader's page keeps around it: the panel's header
+/// and tabs, the breadcrumb, the card's own rows, previous / next.
+const HERO_TEXT_MAX: f32 = 340.0;
+const READER_TEXT_MAX: f32 = 440.0;
+const READER_CHROME: f32 = 330.0;
 /// Small caps label tracking-free size, and the grade badges.
 const LABEL_PX: f32 = 10.5;
 const BADGE_H: f32 = 22.0;
@@ -84,8 +92,8 @@ pub(super) struct Shown<'a> {
     pub key: &'a str,
     pub url: &'a str,
     pub words: &'a str,
-    /// The chain before the words and what follows them (`None`: folded).
-    pub chain: Option<(&'a str, &'a str)>,
+    /// The chain before the words (`None`: folded).
+    pub chain: Option<&'a str>,
     /// The meaning without "Narrated X:", and verbatim (for copying).
     pub meaning: Option<&'a str>,
     pub meaning_full: Option<&'a str>,
@@ -103,9 +111,9 @@ pub(super) struct Shown<'a> {
 
 /// How the card behaves.
 pub(super) enum Mode {
-    /// The Home hero: the meaning clamped; "Read" opens the reader.
+    /// The Home hero; "Read" opens the reader.
     Hero,
-    /// The reader: everything; the chain toggle.
+    /// The reader: the chain toggle.
     Reader { chain_shown: bool, toggle: std::rc::Rc<dyn Fn(&mut App)>, has_chain: bool },
 }
 
@@ -160,6 +168,10 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
     let inner_w = c.width;
     let hero = matches!(mode, Mode::Hero);
     let (offset, fade) = if hero { (0.0, 1.0) } else { slide(c, window) };
+    // The text's own scroller: another hadith starts at its top.
+    let (view_id, view_max) = if hero { ("hadith-hero-text", HERO_TEXT_MAX) } else { ("hadith-reader-text", READER_TEXT_MAX) };
+    let page = reading::page(view_id, s.key, window, cx);
+    let view_max = reading::room(view_max, READER_CHROME, window);
     let quiet = palette.on_surface_variant.with_alpha(CHAIN_ALPHA);
     let arabic = |t: &str, size: f32, color: Color, centred: bool| {
         div()
@@ -170,7 +182,7 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
             .when(centred, |el| el.text_center())
             .when(!centred, |el| el.text_right())
             .text_color(color.hsla())
-            .child(crate::bidi::paragraph(t.to_string()))
+            .child(page.paragraph(t))
     };
     // Top: the label and the lead grade.
     let top = div()
@@ -186,13 +198,8 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
     let headpiece_w = inner_w * HEADPIECE_SHARE;
     let headpiece = div().w_full().flex().justify_center().child(svg().path(HEADPIECE_PATH).w(px(headpiece_w)).h(px(headpiece_w * HEADPIECE_VIEW.1 / HEADPIECE_VIEW.0)).text_color(g.hsla()));
     let mut body = div().w_full().flex().flex_col().items_center().gap(px(BLOCK_GAP));
-    if let Some((before, _)) = s.chain.filter(|(b, _)| !b.is_empty()) {
-        body = body.child(arabic(before, CHAIN_PX, quiet, false));
-    }
-    body = body.child(arabic(s.words, c.arabic_px, palette.on_surface, true));
-    if let Some((_, after)) = s.chain.filter(|(_, a)| !a.is_empty()) {
-        body = body.child(arabic(after, CHAIN_PX, quiet, false));
-    }
+    // The way to the chain comes first: with the chain away, the hadith
+    // still says where it begins.
     if let Mode::Reader { chain_shown, toggle, has_chain: true } = &mode {
         let toggle = toggle.clone();
         body = body.child(
@@ -210,6 +217,10 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
                 .on_click(move |_, _, cx| toggle(cx)),
         );
     }
+    if let Some(chain) = s.chain.filter(|c| !c.is_empty()) {
+        body = body.child(arabic(chain, CHAIN_PX, quiet, false));
+    }
+    body = body.child(arabic(s.words, c.arabic_px, palette.on_surface, true));
     let meaning = s.meaning.filter(|m| c.show_meaning && !m.trim().is_empty());
     if meaning.is_some() || (c.show_meaning && s.narrator.is_some()) {
         body = body.child(div().w(px(RULE_W)).h(px(RULE_H)).rounded_full().bg(g.with_alpha(RULE_ALPHA).hsla()));
@@ -226,20 +237,14 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
             .text_color(palette.on_surface.hsla())
             .when(centred, |el| el.text_center())
             .when(!centred, |el| el.text_start());
-        // The hero folds a long meaning (Read more unfolds it in place);
-        // the reader shows all of it.
-        body = body.child(if hero {
-            super::super::reading::fold("hadith-hero-meaning", s.key, [super::super::reading::Block::new(para, m.to_string(), HERO_MEANING_LINES)], 0.0, g, None, window, cx)
-        } else {
-            para.child(crate::bidi::paragraph(m.to_string())).into_any_element()
-        });
+        body = body.child(para.child(page.paragraph(m)));
         let credit: Option<String> = if s.english { Some(t("Meaning in English").into()) } else { s.translator.map(|w| format!("— {w}")) };
-        if let Some(credit) = credit.filter(|_| !hero) {
+        if let Some(credit) = credit {
             body = body.child(caption(credit, palette));
         }
     }
-    // Every grader's grade, in the reader.
-    if !hero && s.grades.len() > 1 {
+    // Every grader's grade.
+    if s.grades.len() > 1 {
         body = body.child(
             div()
                 .w_full()
@@ -250,7 +255,7 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
                 .children(s.grades.iter().map(|gr| badge(gr.class, Some(&gr.grade), Some(&gr.grader), palette))),
         );
     }
-    body = body.child(actions(c, s, &mode));
+    body = body.child(reading::end_mark(t("End of the hadith"), g, palette));
     let content = div()
         .relative()
         .left(px(offset))
@@ -262,8 +267,8 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
         .flex_col()
         .gap(px(BLOCK_GAP))
         .child(top)
-        .child(headpiece)
-        .child(body);
+        .child(reading::view(view_id, &page, view_max, (a, b), palette, div().flex().flex_col().gap(px(BLOCK_GAP)).child(headpiece).child(body)))
+        .child(actions(c, s, &mode));
     div()
         .relative()
         .w_full()

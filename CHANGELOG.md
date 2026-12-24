@@ -6,6 +6,36 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **As many Jannah reminders a day as you want.** Studio → Plugins → Jannah →
+  Reminders sends a fresh verse or hadith each morning, spread evenly between
+  two times, or at the exact times you list. `mandara msg jannah reminders`
+  shows when the next one comes and lets you add and remove times. If you had
+  the morning reminder on, it stays as it was.
+
+### Improved
+
+- **You always know which hadith you are reading.** Its reference stays in
+  sight while you scroll, *End of the hadith* closes it, and the buttons say
+  *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same.
+- **A reminder opens what it shows.** Click a Jannah notification to read that
+  very verse or hadith in full.
+
+### Fixed
+
+- **A hadith is never split up.** The Hadith, Qur'an and Jannah panels, their
+  sidebar cards and desktop widgets show the whole text in one place, and a
+  long one scrolls there. Nothing is folded away or continued elsewhere, and
+  each new one starts at its top.
+- **A hadith starts where it starts.** With the chain of narrators hidden, a
+  long narration used to open at its first quoted words and end at its last
+  ones, so the story before and after them was missing. Now only the names of
+  the narrators are set aside, in the Hadith and Jannah plugins alike.
+- **Jannah notifications say when a text goes on.** A long one used to stop
+  after its first sentence as if that were all of it. Now it ends in an
+  ellipsis.
+
 ## 0.63.0 — 2026-12-24
 
 About lists every recent contributor, Update all stays in the shell, video wallpapers follow the GPU, and the bar gains a shortcuts menu, edge menus, per-item capsules, a visualizer and a preset switcher.
