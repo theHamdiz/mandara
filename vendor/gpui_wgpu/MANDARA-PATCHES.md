@@ -119,6 +119,10 @@ Arabic. Which face that is depends on the machine.
   (`absorb_neutral_spans`). cosmic-text resolves the direction of a
   punctuation-only span on its own, which moved the ":" of RTL text to the end
   of the line.
+* An Arabic word is one span (`unify_arabic_words`), in the face among its
+  spans' that covers the most of it. cosmic-text shapes a word once per span
+  and then reverses the whole word for RTL lines, which swaps the parts: with
+  ﷺ in another face, the comma of "ﷺ،" came out before the sign.
 * Lines are laid out with `Wrap::Word` and no width instead of `Wrap::None`.
   cosmic-text 0.19's `Wrap::None` path gives a leading run whose direction
   differs from the line's an empty range, so the "5" of Arabic "5 د" (and the
@@ -554,7 +558,8 @@ Mongolian drew `、`).
 `layout_line` passes on cosmic-text's `x_offset` / `y_offset` (in em, upwards)
 as the new `ShapedGlyph::offset` (see patch 17 of the vendored `gpui`). Upstream
 dropped them, so marks placed by the font's GPOS table were drawn at the pen.
-Test: `vowel_marks_stand_where_the_font_puts_them` in `mandara-ui`.
+Tests: `vowel_marks_stand_where_the_font_puts_them` and
+`a_word_in_two_arabic_faces_reads_in_order` in `mandara-ui`.
 
 ## Tests
 

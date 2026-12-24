@@ -426,6 +426,18 @@ mod tests {
         assert!(digit > letter, "RTL: the number reads first, at the right");
     }
 
+    /// ﷺ is in neither Inter nor Cairo, so another face draws it: a word in
+    /// two faces must still read in order, its comma after the sign.
+    #[test]
+    fn a_word_in_two_arabic_faces_reads_in_order() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        for text in ["قال النبي ﷺ، ثم", "قال النبي ﷺ. ثم", "ﷺ، ثم", "قال (ﷺ) ثم", "قال ﷺ؛ ثم", "(ﷺ)،", "وﷺ"] {
+            let mut glyphs = positions(&system, text);
+            glyphs.sort_by_key(|g| g.0);
+            assert!(glyphs.windows(2).all(|w| w[0].0 == w[1].0 || w[1].1 <= w[0].1), "{text}: a letter stands right of the one before it: {glyphs:?}");
+        }
+    }
+
     /// Vowel marks stand where the font puts them: the fatha of بَّ over its
     /// shadda, and the small meem of تٌۢ beside the tanween, not on it.
     #[test]

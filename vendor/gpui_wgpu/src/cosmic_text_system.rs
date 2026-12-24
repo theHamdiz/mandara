@@ -1714,7 +1714,82 @@ fn compute_run_spans(
         });
     }
     absorb_neutral_spans(text, &mut spans, fallback_chain, covers);
+    unify_arabic_words(text, &mut spans, primary, fallback_chain, covers);
     spans
+}
+
+/// Mandara patch 6: gives every Arabic word one span. cosmic-text shapes a
+/// word once per span and then reverses the whole word for a right-to-left
+/// line, which swaps the parts: with ﷺ in another face than the comma after
+/// it, "ﷺ،" was drawn comma first. The word takes the face of its span that
+/// covers the most of it; cosmic-text finds what that face lacks and keeps
+/// the order.
+fn unify_arabic_words(
+    text: &str,
+    spans: &mut SmallVec<[RunSpan; 4]>,
+    primary: FontId,
+    fallback_chain: &[(FontId, SharedString)],
+    covers: &impl Fn(FontId, char) -> bool,
+) {
+    if spans.len() < 2 {
+        return;
+    }
+    // Latin letters and digits run the other way and are shaped apart.
+    let in_word = |ch: char| !ch.is_whitespace() && !ch.is_ascii_alphanumeric();
+    let mut unified: SmallVec<[RunSpan; 4]> = SmallVec::with_capacity(spans.len());
+    let push = |out: &mut SmallVec<[RunSpan; 4]>, span: RunSpan| {
+        if span.start == span.end {
+            return;
+        }
+        match out.last_mut() {
+            Some(last) if last.slot == span.slot && last.end == span.start => last.end = span.end,
+            _ => out.push(span),
+        }
+    };
+    // The end of what `unified` holds.
+    let mut done = spans[0].start;
+    let run_end = spans[spans.len() - 1].end;
+    for ix in 0..spans.len() {
+        let span = spans[ix];
+        if span.end <= done {
+            continue;
+        }
+        let from = span.start.max(done);
+        let head = text[from..span.end]
+            .char_indices()
+            .rev()
+            .take_while(|(_, ch)| in_word(*ch))
+            .last()
+            .map_or(span.end, |(at, _)| from + at);
+        let tail = text[span.end..run_end]
+            .char_indices()
+            .find(|(_, ch)| !in_word(*ch))
+            .map_or(run_end, |(at, _)| span.end + at);
+        let word = &text[head..tail];
+        if head == span.end || tail == span.end || !word.chars().any(is_arabic_codepoint) {
+            push(&mut unified, RunSpan { start: from, ..span });
+            done = span.end;
+            continue;
+        }
+        let covered = |slot: Option<usize>| {
+            let font_id = slot_font_id(slot, primary, fallback_chain);
+            word.chars().filter(|ch| covers(font_id, *ch)).count()
+        };
+        // The first of equals wins.
+        let mut slot = span.slot;
+        for other in spans[ix + 1..].iter().take_while(|other| other.start < tail) {
+            if covered(other.slot) > covered(slot) {
+                slot = other.slot;
+            }
+        }
+        push(&mut unified, RunSpan { start: from, end: head, ..span });
+        push(
+            &mut unified,
+            RunSpan { start: head, end: tail, slot, font_id: slot_font_id(slot, primary, fallback_chain) },
+        );
+        done = tail;
+    }
+    *spans = unified;
 }
 
 /// Mandara patch 6: moves spans made only of ASCII spaces and punctuation
