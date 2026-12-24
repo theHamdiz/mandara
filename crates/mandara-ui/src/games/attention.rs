@@ -61,7 +61,10 @@ pub trait Played: Persist {
 
 /// Runs or stops the clock; whether it stopped now.
 pub fn sync<T: Played>(this: &mut T) -> bool {
-    let now = Instant::now();
+    sync_at(this, Instant::now())
+}
+
+fn sync_at<T: Played>(this: &mut T, now: Instant) -> bool {
     let under_way = this.under_way() && !crate::lock::is_locked();
     let (attention, clock) = this.watch();
     let was = clock.running();
@@ -127,8 +130,18 @@ fn look_at_panel<T: Played>(m: &mut T, cx: &mut Context<T>) {
 
 /// A key or a click on a card.
 pub fn touched<T: Played>(this: &mut T, cx: &mut Context<T>) {
-    this.watch().0.touched(Instant::now());
-    resync(this, cx);
+    if touched_at(this, Instant::now()) {
+        save_io::changed(this, cx);
+        cx.notify();
+    }
+}
+
+/// [`touched`] at `now`; whether the clock had stopped before it, or does.
+fn touched_at<T: Played>(this: &mut T, now: Instant) -> bool {
+    // Play that ended unnoticed ends when it did.
+    let stopped = sync_at(this, now);
+    this.watch().0.touched(now);
+    sync_at(this, now) || stopped
 }
 
 /// The desktop widget let go of the keyboard.
@@ -142,6 +155,62 @@ pub fn left<T: Played>(this: &mut T, cx: &mut Context<T>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A game under way, with no save behind it.
+    #[derive(Default)]
+    struct Fake {
+        attention: Attention,
+        clock: PlayClock,
+        saver: save_io::Saver,
+    }
+
+    impl Persist for Fake {
+        fn saver(&mut self) -> &mut save_io::Saver {
+            &mut self.saver
+        }
+        fn snapshot(&self) -> Vec<u8> {
+            Vec::new()
+        }
+        fn file(&self) -> std::path::PathBuf {
+            std::path::PathBuf::new()
+        }
+    }
+
+    impl Played for Fake {
+        const ID: &'static str = "fake";
+        fn watch(&mut self) -> (&mut Attention, &mut PlayClock) {
+            (&mut self.attention, &mut self.clock)
+        }
+        fn clock(&self) -> &PlayClock {
+            &self.clock
+        }
+        fn shows_clock(&self) -> bool {
+            false
+        }
+        fn loaded(&self) -> bool {
+            true
+        }
+        fn ensure_loaded(&mut self, _: &mut Context<Self>) {}
+        fn under_way(&self) -> bool {
+            true
+        }
+    }
+
+    /// With the timer hidden nothing draws while nobody plays, so the next
+    /// click may be the first to notice that play had ended.
+    #[test]
+    fn an_hour_away_is_no_playing_time_though_a_click_is_what_ends_it() {
+        let (t, away) = (Instant::now(), Duration::from_secs(3600));
+        let mut g = Fake::default();
+        touched_at(&mut g, t);
+        assert!(g.clock.running());
+        touched_at(&mut g, t + IDLE / 2);
+        touched_at(&mut g, t + away);
+        assert!(g.clock.running(), "playing again");
+        let played = IDLE / 2 + IDLE;
+        assert_eq!(Duration::from_millis(g.clock.elapsed_ms(t + away)), played);
+        assert_eq!(Duration::from_millis(g.clock.elapsed_ms(t + away + IDLE / 3)), played + IDLE / 3);
+    }
 
     /// A panel takes the keyboard each time it opens, though it draws
     /// nothing between closing and opening again.
