@@ -100,7 +100,7 @@ struct Wanted {
     list: Vec<Want>,
     look: Option<Look>,
     /// The one being drawn, and how to abandon it.
-    current: Option<(u64, Arc<AtomicBool>)>,
+    current: Option<(Want, Arc<AtomicBool>)>,
     closed: bool,
 }
 
@@ -128,9 +128,9 @@ impl Drop for Previews {
 
 impl Previews {
     /// Starts the thread, keeping what it fetches below `cache`, the
-    /// library's folder. Pictures arrive on the receiver, with the look
-    /// they were drawn for.
-    pub fn start(net: Net, cache: &Path) -> std::io::Result<(Self, async_channel::Receiver<(u64, Look, Drawn)>)> {
+    /// library's folder. Pictures arrive on the receiver, with what was
+    /// wanted and the look they were drawn for.
+    pub fn start(net: Net, cache: &Path) -> std::io::Result<(Self, async_channel::Receiver<(Want, Look, Drawn)>)> {
         let (tx, rx) = async_channel::unbounded();
         let desk = Arc::new(Desk::default());
         let (thread, cache) = (desk.clone(), cache.join(FOLDER));
@@ -144,8 +144,8 @@ impl Previews {
     /// Replaces the list of families to draw, first one first.
     pub fn want(&self, list: Vec<Want>, look: Look) {
         let mut wanted = self.0.wanted.lock();
-        if let Some((id, stop)) = &wanted.current
-            && (wanted.look != Some(look) || !list.iter().any(|w| w.id == *id))
+        if let Some((current, stop)) = &wanted.current
+            && (wanted.look != Some(look) || !list.contains(current))
         {
             stop.store(true, Ordering::Release);
         }
@@ -156,7 +156,7 @@ impl Previews {
 }
 
 impl Desk {
-    fn work(&self, net: &Net, cache: &Path, out: &async_channel::Sender<(u64, Look, Drawn)>) {
+    fn work(&self, net: &Net, cache: &Path, out: &async_channel::Sender<(Want, Look, Drawn)>) {
         loop {
             let (want, look, stop) = {
                 let mut wanted = self.wanted.lock();
@@ -164,17 +164,17 @@ impl Desk {
                     if wanted.closed {
                         return;
                     }
-                    let current = wanted.current.take().filter(|(_, stop)| !stop.load(Ordering::Acquire)).map(|(id, _)| id);
+                    let current = wanted.current.take().filter(|(_, stop)| !stop.load(Ordering::Acquire)).map(|(want, _)| want);
                     // Drawn while the list was replaced by one that still has it.
                     if let Some(done) = current {
-                        wanted.list.retain(|w| w.id != done);
+                        wanted.list.retain(|w| *w != done);
                     }
                     if !wanted.list.is_empty()
                         && let Some(look) = wanted.look
                     {
                         let want = wanted.list.remove(0);
                         let stop = Arc::new(AtomicBool::new(false));
-                        wanted.current = Some((want.id, stop.clone()));
+                        wanted.current = Some((want.clone(), stop.clone()));
                         break (want, look, stop);
                     }
                     self.changed.wait(&mut wanted);
@@ -185,7 +185,7 @@ impl Desk {
                 Ok(None) => Drawn::Unavailable,
                 Err(why) => Drawn::Failed(why),
             };
-            if !stop.load(Ordering::Acquire) && out.try_send((want.id, look, drawn)).is_err() {
+            if !stop.load(Ordering::Acquire) && out.try_send((want, look, drawn)).is_err() {
                 return;
             }
         }

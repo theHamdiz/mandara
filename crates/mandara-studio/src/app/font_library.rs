@@ -941,9 +941,12 @@ impl FontLibrary {
         .detach();
     }
 
-    fn drawn(&mut self, (id, look, drawn): (u64, Look, Drawn)) {
-        let Some(row) = u32::try_from(id).ok().map(FamilyRef::from_bits).and_then(|family| self.rows.iter_mut().find(|r| r.family == family)) else { return };
-        if self.look != Some(look) || !matches!(row.preview, Preview::Wanted) {
+    fn drawn(&mut self, (want, look, drawn): (Want, Look, Drawn)) {
+        let Some(family) = u32::try_from(want.id).ok().map(FamilyRef::from_bits) else { return };
+        // Drawn just before another script was asked for.
+        let old = self.library.sample(family, self.asked.script) != Some(want.text.as_str());
+        let Some(row) = self.rows.iter_mut().find(|r| r.family == family) else { return };
+        if old || self.look != Some(look) || !matches!(row.preview, Preview::Wanted) {
             return;
         }
         row.preview = match drawn {

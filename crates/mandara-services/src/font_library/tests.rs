@@ -562,11 +562,11 @@ fn want(id: u64, family: &str, text: &str) -> Want {
     Want { id, family: family.into(), text: text.into(), weight: 400, italic: false, origin: Origin::Google }
 }
 
-fn next(rx: &async_channel::Receiver<(u64, Look, Drawn)>) -> (u64, Drawn) {
+fn next(rx: &async_channel::Receiver<(Want, Look, Drawn)>) -> (u64, Drawn) {
     let deadline = std::time::Instant::now() + TIMEOUT;
     loop {
-        if let Ok((id, _, drawn)) = rx.try_recv() {
-            return (id, drawn);
+        if let Ok((want, _, drawn)) = rx.try_recv() {
+            return (want.id, drawn);
         }
         assert!(std::time::Instant::now() < deadline, "no preview came");
         std::thread::sleep(Duration::from_millis(2));
@@ -757,4 +757,21 @@ fn trimming_the_previews_leaves_the_catalogues_alone() {
     assert!(previews.join("notes.txt").exists());
     let left = std::fs::read_dir(&previews).unwrap().count();
     assert!((2..=14).contains(&left), "{left} files left");
+}
+
+#[test]
+fn a_family_wanted_with_other_letters_is_drawn_again() {
+    let server = Server::start();
+    server.slow(true);
+    server.put("/css2?family=One&text=F", "x".repeat(4000));
+    let dir = tempfile::tempdir().unwrap();
+    let (previews, rx) = Previews::start(server.net(), dir.path()).unwrap();
+    previews.want(vec![want(1, "One", "F")], LOOK);
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while server.asked().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    previews.want(vec![want(1, "One", "G")], LOOK);
+    assert_eq!(next(&rx), (1, Drawn::Unavailable));
+    assert_eq!(server.asked(), ["/css2?family=One&text=F", "/css2?family=One&text=G"]);
 }
