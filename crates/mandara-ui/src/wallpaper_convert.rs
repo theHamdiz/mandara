@@ -282,20 +282,18 @@ impl Conversions {
         source: &Path,
         apply: bool,
         current: Option<PathBuf>,
+        request_token: u64,
     ) -> bool {
         let start = match plan {
             Plan::Join => {
-                // Chosen again: it becomes the wallpaper when ready.
-                let token = self
-                    .wanted
-                    .as_ref()
-                    .filter(|(path, _)| apply && path == source)
-                    .map(|(_, token)| *token);
+                // Chosen again: it becomes the wallpaper when ready. The
+                // token is the one this start captured, not a newer request
+                // that has not joined yet.
                 if let Some(job) = self.job.as_mut().filter(|_| apply) {
                     job.apply = true;
                     job.was = current;
-                    if let Some(token) = token {
-                        job.request_token = token;
+                    if request_token != 0 {
+                        job.request_token = request_token;
                     }
                 }
                 false
@@ -427,7 +425,7 @@ fn next_waiting(cx: &mut App) {
     }
     let used = in_use(cx);
     if let Some(path) = cx.global_mut::<Conversions>().waiting.next(&used) {
-        start_soon(path, false, cx);
+        start_soon(path, false, 0, cx);
     }
 }
 
@@ -522,7 +520,7 @@ pub fn request(
                     reply(Ok(json!({ "path": path })), cx);
                 }
                 Verdict::Convert => {
-                    start_soon(path.clone(), true, cx);
+                    start_soon(path.clone(), true, token, cx);
                     reply(Ok(json!({ "path": path, "converting": true })), cx);
                 }
                 Verdict::Refuse(why) => {
@@ -574,7 +572,7 @@ pub fn unshowable(path: PathBuf, error: String, cx: &mut App) {
         let verdict = task.await;
         cx.update(|cx| {
             let reason = match verdict {
-                Verdict::Convert => return start_soon(path, false, cx),
+                Verdict::Convert => return start_soon(path, false, 0, cx),
                 Verdict::Ready => error,
                 Verdict::Refuse(why) => why,
             };
@@ -626,7 +624,7 @@ pub fn ensure_shown(cx: &mut App) {
                 if used.iter().any(|u| u == &path)
                     && !conversion_failed(cx, &path, video.codec, video.decode)
                 {
-                    start_soon(path, false, cx);
+                    start_soon(path, false, 0, cx);
                 }
             }
         });
@@ -847,7 +845,7 @@ fn shown_by(w: &mandara_config::WallpaperConfig, dark: bool, source: &Path) -> b
 /// wallpaper when ready). Your choice replaces any other conversion; the
 /// desktop's own request waits for the running one ([`plan`]).
 /// Probes the target codec off the UI thread, then starts the conversion.
-fn start_soon(source: PathBuf, apply: bool, cx: &mut App) {
+fn start_soon(source: PathBuf, apply: bool, request_token: u64, cx: &mut App) {
     let cfg = crate::state::config(cx).read(cx).get();
     let video = cfg.wallpaper.video.clone();
     let was = cfg.wallpaper.path.clone();
@@ -858,13 +856,8 @@ fn start_soon(source: PathBuf, apply: bool, cx: &mut App) {
         if apply {
             pending.apply = true;
             pending.was = was;
-            let request = state
-                .wanted
-                .as_ref()
-                .filter(|(path, _)| path == &source)
-                .map(|(_, request)| *request);
-            if let (Some(pending), Some(request)) = (state.pending.as_mut(), request) {
-                pending.request_token = request;
+            if request_token != 0 {
+                pending.request_token = request_token;
             }
         }
         return;
@@ -882,12 +875,6 @@ fn start_soon(source: PathBuf, apply: bool, cx: &mut App) {
     }
     state.pending_token = state.pending_token.saturating_add(1);
     let token = state.pending_token;
-    let request_token = state
-        .wanted
-        .as_ref()
-        .filter(|(path, _)| apply && path == &source)
-        .map(|(_, request)| *request)
-        .unwrap_or(0);
     state.pending = Some(Pending {
         source: source.clone(),
         apply,
@@ -946,7 +933,7 @@ fn start(
         .clone();
     if video_now.codec != probed.codec || video_now.decode != probed.decode {
         // The codec was chosen under settings that have since changed.
-        start_soon(source, apply, cx);
+        start_soon(source, apply, request_token, cx);
         return;
     }
     let used = in_use(cx);
@@ -969,7 +956,7 @@ fn start(
         }
     });
     let plan = plan(running, &source, apply, &used);
-    if !state.request(plan, &source, apply, was.clone()) {
+    if !state.request(plan, &source, apply, was.clone(), request_token) {
         return;
     }
     state.generation += 1;
@@ -1307,18 +1294,18 @@ mod tests {
         // You choose `a`: `b`, which a display shows, goes back in line.
         let then = plan(Some((b, true)), a, true, &used);
         assert_eq!(then, Plan::Replace(Some(b.to_path_buf())));
-        assert!(state.request(then, a, true, None));
+        assert!(state.request(then, a, true, None, 0));
         state.job = Some(job(a));
         // You choose `b` again: it starts and leaves the line.
         let then = plan(Some((a, true)), b, true, &used);
-        assert!(state.request(then, b, true, None));
+        assert!(state.request(then, b, true, None, 0));
         assert_eq!(
             state.waiting.next(&used),
             None,
             "b doesn't convert again after"
         );
         // The desktop asking for it while `a` runs still waits in line.
-        assert!(!state.request(Plan::Wait, b, false, None));
+        assert!(!state.request(Plan::Wait, b, false, None, 0));
         assert_eq!(state.waiting.next(&used), Some(b.to_path_buf()));
     }
 
@@ -1417,13 +1404,46 @@ mod tests {
         ));
     }
 
-    /// An older refusal of the same path must not clear a newer request.
+    /// An older probe that joins must keep the token it captured. A newer
+    /// request for the same clip takes the job only when that request joins.
     #[test]
-    fn a_newer_request_for_the_same_clip_keeps_its_token() {
-        let path = PathBuf::from("/w/clip.mp4");
-        let older = (path.clone(), 1);
-        let newer = (path, 2);
-        assert_ne!(older, newer);
+    fn a_joining_probe_keeps_the_token_it_captured() {
+        let clip = Path::new("/w/clip.mp4");
+        let mut state = Conversions {
+            job: Some(Job {
+                source: clip.to_path_buf(),
+                codec: mandara_media::Codec::Av1,
+                apply: true,
+                was: None,
+                generation: 0,
+                cancel: Arc::default(),
+                progress: None,
+                identity: shown_clip(clip),
+                video_codec: mandara_config::desktop::VideoCodec::Auto,
+                decode: mandara_config::desktop::VideoDecode::Auto,
+                request_token: 1,
+            }),
+            wanted: Some((clip.to_path_buf(), 2)),
+            ..Default::default()
+        };
+        assert!(!state.request(Plan::Join, clip, true, None, 1));
+        assert_eq!(
+            state.job.as_ref().map(|job| job.request_token),
+            Some(1),
+            "the older probe must not take the newer request's token"
+        );
+        assert!(!state.request(Plan::Join, clip, true, None, 2));
+        assert_eq!(
+            state.job.as_ref().map(|job| job.request_token),
+            Some(2),
+            "the newer request transfers its own token when it joins"
+        );
+        assert!(!state.request(Plan::Join, clip, false, None, 0));
+        assert_eq!(
+            state.job.as_ref().map(|job| job.request_token),
+            Some(2),
+            "the desktop joining must not clear the owning request"
+        );
     }
 
     /// A failed clip stays suppressed for the same file and settings.
