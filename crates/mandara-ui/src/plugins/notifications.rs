@@ -485,13 +485,19 @@ impl CardStyle {
     }
 }
 
+/// Whether `n`'s body is wrapped by the shell's paragraphs, not GPUI's: its
+/// own words (a verse, a hadith) end on a whole word, and in Arabic the rows
+/// of an English text line up at the right without the space they end with.
+fn own_rows(n: &Notification) -> bool {
+    (n.own && !n.whole) || (crate::bidi::rtl() && !crate::bidi::text_is_rtl(&n.body))
+}
+
 /// The body with its markup spans as GPUI highlights; links are tinted and
 /// underlined. Clicking the body opens the app or its advertised default
 /// target, where the user can follow the link.
 fn body_text(n: &Notification, accent: mandara_theme::Color, markup: bool) -> AnyElement {
     if !markup || n.markup.is_empty() {
-        // The shell's own words (a verse, a hadith) end on a whole word.
-        if n.own && !n.whole {
+        if own_rows(n) {
             return crate::bidi::clamped_paragraph(n.body.clone());
         }
         return crate::bidi::paragraph(n.body.clone());
@@ -1244,6 +1250,20 @@ mod tests {
         assert_eq!(body_line_px("New message"), BODY_LINE_PX);
         assert_eq!(body_line_px("رسالة جديدة"), BODY_LINE_PX);
         assert_eq!(body_line_px("بِسْمِ اللَّهِ"), BODY_MARKED_LINE_PX);
+    }
+
+    #[test]
+    fn english_rows_line_up_in_arabic() {
+        let body = |text: &str| Notification { body: text.into(), ..Default::default() };
+        let theirs = body("The table is booked for tomorrow at two, near the station");
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            assert!(own_rows(&theirs));
+            assert!(!own_rows(&body("12:30")), "numbers keep their order");
+        });
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::En), || {
+            assert!(!own_rows(&theirs));
+            assert!(own_rows(&Notification { own: true, ..theirs.clone() }));
+        });
     }
 
     #[test]
