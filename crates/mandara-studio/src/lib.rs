@@ -371,6 +371,19 @@ pub(crate) fn client_controls(decorations: gpui::Decorations, compositor: Option
     !matches!((decorations, compositor), (gpui::Decorations::Server, Some(mandara_config::compositor::Target::KWin)))
 }
 
+/// Lets go of what only a window that is seen needs.
+pub(crate) fn follow_visibility(window: &mut gpui::Window, cx: &mut gpui::Context<StudioView>) {
+    cx.observe_window_visibility(window, |view: &mut StudioView, _, window, cx| {
+        view.market_visibility(window.is_visible());
+        if !window.is_visible() {
+            // Nothing draws a hidden window, so no page can do it.
+            view.hide_font_library(cx);
+        }
+        cx.notify();
+    })
+    .detach();
+}
+
 fn open_window(cx: &mut App) -> Option<WindowHandle<StudioView>> {
     let saved = cx.try_global::<ui_state::UiState>().and_then(|s| s.window_size);
     let override_size = std::env::var("MANDARA_STUDIO_SIZE").ok().as_deref().and_then(size_override);
@@ -382,14 +395,7 @@ fn open_window(cx: &mut App) -> Option<WindowHandle<StudioView>> {
             bounds.size.height = bounds.size.height.min(available.height.max(px(MIN_H_PX)));
     }
     match cx.open_window(options, |window, cx| cx.new(|cx| {
-        cx.observe_window_visibility(window, |view: &mut StudioView, _, window, cx| {
-            view.market_visibility(window.is_visible());
-            if !window.is_visible() {
-                // Nothing draws a hidden window, so no page can do it.
-                view.hide_font_library(cx);
-            }
-            cx.notify();
-        }).detach();
+        follow_visibility(window, cx);
         cx.observe_window_bounds(window, move |view: &mut StudioView, window, cx| {
             let bounds = window.window_bounds().get_bounds();
             let size = ui_state::valid_size([bounds.size.width.into(), bounds.size.height.into()]);
@@ -425,6 +431,8 @@ pub fn run(section: Option<&str>, state: ui_state::UiState, cx: &mut App) {
     // Links Studio opens (plugin pages, docs) use the browser picked in
     // Applications, like the shell's.
     mandara_ui::plugins::system_admin::init_openers(cx);
+    // The process ends below, not by itself with the window.
+    cx.set_quit_mode(gpui::QuitMode::Explicit);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             // A display test's revert timer lives in this process: closing
@@ -434,7 +442,8 @@ pub fn run(section: Option<&str>, state: ui_state::UiState, cx: &mut App) {
                 && let Err(err) = mandara_services::outputs::revert_now() {
                     tracing::warn!("reverting the display test on close: {err}");
                 }
-            cx.quit();
+            // Fonts being installed get a moment to end.
+            app::close_fonts(|cx| if cx.windows().is_empty() { cx.quit() }, cx);
         }
     })
     .detach();

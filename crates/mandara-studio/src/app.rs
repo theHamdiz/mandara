@@ -120,6 +120,7 @@ mod switcher_page;
 mod theme_galleries;
 mod themes_page;
 mod typography_page;
+pub(crate) use font_library::close as close_fonts;
 pub use typography_page::TypographyTab;
 mod wallgen_logic;
 mod wallgen_page;

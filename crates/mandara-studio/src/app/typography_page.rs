@@ -79,7 +79,7 @@ impl Tabs {
     /// was typed and picked. Installs go on.
     fn hide_library(&mut self, cx: &gpui::App) {
         if let Some(library) = self.library.take() {
-            self.kept = library.read(cx).kept();
+            self.kept = library.read(cx).kept(cx);
         }
     }
 }
@@ -272,10 +272,12 @@ impl StudioView {
     }
 
 
-    /// Another page is shown: nothing of the library stays. Coming to this
-    /// one, fonts installed from the terminal meanwhile become usable.
+    /// Another page is shown: the library goes, and what was typed and
+    /// picked there waits. Coming to this one, fonts installed from the
+    /// terminal meanwhile become usable.
     pub(super) fn leave_fonts(&mut self, next: Section, cx: &mut Context<Self>) {
-        self.fonts = Tabs::default();
+        self.fonts.hide_library(cx);
+        self.fonts.tab = TypographyTab::default();
         if next == Section::Typography {
             mandara_ui::font_library::reload(|c| c.studio_typography(), |_, _| {}, cx);
         }
@@ -661,6 +663,45 @@ mod tests {
             cx.update(|cx| tabs.hide_library(cx));
             assert!(tabs.library.is_none());
             tests::until(&cx, "the library to go", |_| weak.upgrade().is_none() && picture.upgrade().is_none() && tests::preview_threads() == 0).await;
+        });
+    }
+
+    /// Hiding Studio's window is enough: nothing has to draw for the
+    /// library to go, and what was typed waits for its return.
+    #[test]
+    fn a_hidden_window_lets_go_of_the_library() {
+        use font_library::tests;
+        use gpui::AppContext as _;
+        struct Bare;
+        impl gpui::Render for Bare {
+            fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+                gpui::Empty
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = gpui::TestAppContext::single();
+        cx.update(|cx| mandara_ui::init_state(mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap(), cx));
+        let window = cx.add_window(|_, _| Bare);
+        let kept = Kept::typed("https://fonts.example/");
+        let view = window
+            .update(&mut cx, |_, window, cx| {
+                cx.new(|cx| {
+                    crate::follow_visibility(window, cx);
+                    let mut view = StudioView::new(cx);
+                    let env = tests::one_family(dir.path(), "127.0.0.1:9", 4);
+                    view.fonts = Tabs { tab: TypographyTab::Library, library: Some(cx.new(|cx| FontLibrary::new(env, kept.clone(), cx))), kept: Kept::default() };
+                    view
+                })
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let library = view.read_with(&cx, |view, _| view.fonts.library.as_ref().unwrap().downgrade());
+        cx.simulate_window_visibility_change(window.into(), gpui::WindowVisibility::Hidden);
+        cx.run_until_parked();
+        assert!(library.upgrade().is_none());
+        view.read_with(&cx, |view, _| {
+            assert!(view.fonts.library.is_none() && view.fonts.tab == TypographyTab::Library);
+            assert_eq!(view.fonts.kept, kept);
         });
     }
 

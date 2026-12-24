@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ListSizingBehavior, ParentElement, Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Toggled,
+    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ListSizingBehavior, ParentElement, Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Toggled,
     UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
 };
 use mandara_core::ToGpui as _;
@@ -18,7 +18,6 @@ use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::components::surfaces::{CardSurface as _, Fill};
 use mandara_ui::icons::icon;
-use mandara_ui::text_field::TextField;
 use mandara_ui::widgets::system::format_bytes;
 
 use super::super::popover::{self, Anchor, Appear};
@@ -1090,9 +1089,9 @@ impl FontLibrary {
         }
         let field = self
             .address
-            .get_or_insert_with(|| cx.new(|cx| TextField::new(String::new(), "https://…", true, Rc::new(|_, _, _| {}), cx)))
+            .get_or_insert_with(|| Self::address_field(String::new(), cx))
             .clone();
-        let busy = self.fetching.is_some();
+        let busy = self.busy(cx);
         let enter = cx.listener(|_, event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == "enter" {
                 // Once the field has taken the text in.
@@ -1128,7 +1127,7 @@ impl FontLibrary {
     /// old list, or that it is being fetched.
     fn notices(&self, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
         let mut rows = Vec::new();
-        let fetching = self.fetching.is_some();
+        let fetching = self.busy(cx);
         if !self.online(cx) {
             let agree = pill("fonts-agree", None, t("Browse online"), Tone::Primary, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_online(true, cx)));
             rows.push(status_row(t("Browse free fonts from Google Fonts and Noto"), Some(places().into()), None, vec![agree.into_any_element()], p));

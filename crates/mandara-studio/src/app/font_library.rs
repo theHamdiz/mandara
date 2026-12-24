@@ -6,7 +6,7 @@
 //! matching families, a small cache of rows with their preview pictures
 //! and the one preview thread; dropping it lets go of all of them. What
 //! you typed and picked stays with the page as [`Kept`], names only. Only
-//! the installs live on ([`installs`]).
+//! the installs, and a source being added, live on ([`installs`]).
 //!
 //! Three views, so little is drawn again: the page, the list ([`List`])
 //! and the bar under it ([`Status`]). Progress redraws the bar, and the
@@ -49,12 +49,17 @@ const PREVIEW_BATCH: Duration = Duration::from_millis(80);
 
 /// What stays while the library isn't shown (another tab, a hidden
 /// window): the search and the choices, by name.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Kept {
     asked: Asked,
     selected: Vec<Key>,
     open: Option<Key>,
     top: usize,
+    /// Fetching was stopped by hand.
+    stopped: bool,
+    /// The sources were shown, and the address typed there.
+    sources: bool,
+    address: String,
 }
 
 impl Kept {
@@ -288,6 +293,11 @@ impl FontLibrary {
             })
         };
         installs::watch(me.clone(), cx);
+        installs::restore(&env, cx);
+        // One that was added meanwhile isn't waiting to be.
+        let typed = kept.address.clone();
+        let typed = if source::find_added(&env.added, &typed).is_some() { String::new() } else { typed };
+        let address = (!typed.is_empty()).then(|| Self::address_field(typed, cx));
         // The pictures leave every window's atlas with the page.
         cx.on_release(|this, cx| {
             for row in std::mem::take(&mut this.rows) {
@@ -310,9 +320,10 @@ impl FontLibrary {
             loading: false,
             fetching: None,
             error: None,
-            stopped: false,
+            stopped: kept.stopped,
             visit: 0,
             asked: kept.asked.clone(),
+            pane: if kept.sources { Pane::Sources } else { Pane::None },
             pending: Some(kept),
             shown: Vec::new(),
             selected_bytes: 0,
@@ -328,12 +339,11 @@ impl FontLibrary {
             previews: None,
             look: None,
             settling: false,
-            pane: Pane::None,
             detail: None,
             menu: None,
             triggers: Default::default(),
             search,
-            address: None,
+            address,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             cursor: 0,
@@ -343,6 +353,10 @@ impl FontLibrary {
         };
         this.reload(cx);
         this
+    }
+
+    fn address_field(text: String, cx: &mut App) -> Entity<TextField> {
+        cx.new(|cx| TextField::new(text, "https://…", true, Rc::new(|_, _, _| {}), cx))
     }
 
     /// Keeps up with fonts installed or removed outside Studio, until the
@@ -387,27 +401,56 @@ impl FontLibrary {
         cx.spawn(async move |this, cx| {
             let receipts = read.await;
             let _ = this.update(cx, |this, cx| {
-                if this.visit != visit || same_receipts(&this.receipts, &receipts) {
+                if this.visit != visit {
                     return;
                 }
-                mandara_ui::font_library::reload(|c| c.studio_typography(), |_, _| {}, cx);
-                this.reload(cx);
+                // A font replaced or put there by hand changes no receipt.
+                let me = cx.entity().downgrade();
+                mandara_ui::font_library::reload(
+                    |c| c.studio_typography(),
+                    move |changed, cx| {
+                        if changed {
+                            installs::tell_shell(cx);
+                            let _ = me.update(cx, |this, cx| this.draw_installed_again(cx));
+                        }
+                    },
+                    cx,
+                );
+                if !same_receipts(&this.receipts, &receipts) {
+                    this.reload(cx);
+                }
             });
         })
         .detach();
     }
 
+    /// The files of installed families may be other ones: draws them anew.
+    fn draw_installed_again(&mut self, cx: &mut Context<Self>) {
+        let (gone, kept) = std::mem::take(&mut self.rows).into_iter().partition(|row| self.installed.contains(row.family));
+        self.rows = kept;
+        for row in Vec::from_iter::<Vec<Row>>(gone) {
+            row.release(None, cx);
+        }
+        self.visible = 0..0;
+        self.list.update(cx, |_, cx| cx.notify());
+        if matches!(self.pane, Pane::Family(_)) {
+            cx.notify();
+        }
+    }
+
     /// What to come back to.
-    pub(super) fn kept(&self) -> Kept {
-        if let Some(pending) = &self.pending {
-            return pending.waiting(&self.asked);
-        }
-        Kept {
-            asked: self.asked.clone(),
-            selected: self.selected.iter().filter_map(|f| self.key(f)).collect(),
-            open: if let Pane::Family(f) = self.pane { self.key(f) } else { None },
-            top: self.visible.start,
-        }
+    pub(super) fn kept(&self, cx: &App) -> Kept {
+        let kept = match &self.pending {
+            Some(pending) => pending.waiting(&self.asked),
+            None => Kept {
+                asked: self.asked.clone(),
+                selected: self.selected.iter().filter_map(|f| self.key(f)).collect(),
+                open: if let Pane::Family(f) = self.pane { self.key(f) } else { None },
+                top: self.visible.start,
+                ..Kept::default()
+            },
+        };
+        Kept { stopped: self.stopped, sources: self.pane == Pane::Sources, address: self.address.as_ref().map(|field| field.read(cx).value.clone()).unwrap_or_default(), ..kept }
     }
 
     pub(super) fn set_width(&mut self, width: f32) {
@@ -441,7 +484,7 @@ impl FontLibrary {
 
     fn loaded(&mut self, loaded: Loaded, cx: &mut Context<Self>) {
         // As it is now: reading took a while.
-        let kept = self.kept();
+        let kept = self.kept(cx);
         self.pending = None;
         self.loading = false;
         self.unlisted = false;
@@ -498,6 +541,8 @@ impl FontLibrary {
         // Rows drawn without a preview may have one now.
         let before = std::mem::take(&mut self.rows);
         self.keep_pictures(before, cx);
+        // Those on screen are looked at again, however few they are.
+        self.visible = 0..0;
         if on && self.state == State::Missing {
             self.fetch(false, cx);
         } else if !on {
@@ -550,9 +595,14 @@ impl FontLibrary {
     }
 
     fn stop_fetching(&mut self, cx: &mut Context<Self>) {
-        self.fetching = None;
-        self.stopped = true;
+        self.stopped |= self.fetching.take().is_some();
+        installs::stop_adding(cx);
         cx.notify();
+    }
+
+    /// Whether lists are being fetched, an added one included.
+    fn busy(&self, cx: &App) -> bool {
+        self.fetching.is_some() || installs::adding(cx)
     }
 
     fn add_typed_source(&mut self, cx: &mut Context<Self>) {
@@ -563,7 +613,7 @@ impl FontLibrary {
 
     /// Fetches the index at `address` and, when it is one, keeps it.
     fn add_source(&mut self, address: &str, cx: &mut Context<Self>) {
-        if self.fetching.is_some() {
+        if self.busy(cx) {
             return;
         }
         let checked = source::check_address(address).and_then(|address| match () {
@@ -571,45 +621,28 @@ impl FontLibrary {
             () if self.env.added.len() >= source::MAX_ADDED => Err(t("There are too many sources; remove one first").into()),
             () => Ok(address),
         });
-        let address = match checked {
-            Ok(address) => address,
-            Err(e) => {
-                self.error = Some(e.into());
-                cx.notify();
-                return;
-            }
-        };
-        let stop = Arc::new(AtomicBool::new(false));
-        self.fetching = Some(Fetching(stop.clone()));
         self.error = None;
-        let env = self.env.clone();
-        on_thread(
-            cx,
-            move || {
-                let result = env.sources().fetch_added(&env.net, &address, &stop);
-                (address, stop, result)
-            },
-            |this, (address, stop, result), cx| {
-                if stop.load(Ordering::Acquire) {
-                    this.env.sources().forget(&address);
-                    return;
+        match checked {
+            Ok(address) => installs::add_source(self.env.clone(), address, cx),
+            Err(e) => self.error = Some(e.into()),
+        }
+        cx.notify();
+    }
+
+    /// The source being added is in the settings now, or can't be.
+    fn source_added(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        match result {
+            Ok(()) => {
+                if let Some(field) = &self.address {
+                    field.update(cx, |field, cx| {
+                        field.set("");
+                        cx.notify();
+                    });
                 }
-                this.fetching = None;
-                match result {
-                    Ok(_) => {
-                        if let Some(field) = &this.address {
-                            field.update(cx, |field, cx| {
-                                field.set("");
-                                cx.notify();
-                            });
-                        }
-                        this.set_sources(|list| list.push(address), cx);
-                    }
-                    Err(e) => this.error = Some(e.into()),
-                }
-                cx.notify();
-            },
-        );
+                self.follow_sources(cx);
+            }
+            Err(e) => self.error = Some(e.into()),
+        }
         cx.notify();
     }
 
@@ -733,24 +766,11 @@ impl FontLibrary {
 
     /// Asks for font files and archives, and installs what they hold.
     fn pick_files(&mut self, cx: &mut Context<Self>) {
-        on_thread(
-            cx,
-            || {
-                let globs = ["*.ttf", "*.otf", "*.ttc", "*.otc", "*.zip", "*.TTF", "*.OTF", "*.TTC", "*.OTC", "*.ZIP"];
-                mandara_services::file_chooser::open_files(t("Install fonts from files"), t("Fonts and zip archives"), &["font/ttf", "font/otf", "font/collection", "application/zip"], &globs, None)
-            },
-            |this, picked, cx| {
-                match picked {
-                    Ok(files) if files.is_empty() => {}
-                    Ok(files) => {
-                        installs::add(&this.env, [(Key::import(&files), Work::Import(files), 0)], cx);
-                        this.status.update(cx, |_, cx| cx.notify());
-                    }
-                    Err(e) => this.error = Some(e.into()),
-                }
-                cx.notify();
-            },
-        );
+        let choose = || {
+            let globs = ["*.ttf", "*.otf", "*.ttc", "*.otc", "*.zip", "*.TTF", "*.OTF", "*.TTC", "*.OTC", "*.ZIP"];
+            mandara_services::file_chooser::open_files(t("Install fonts from files"), t("Fonts and zip archives"), &["font/ttf", "font/otf", "font/collection", "application/zip"], &globs, None)
+        };
+        installs::pick(self.env.clone(), choose, cx);
     }
 
     /// News from the installs.
@@ -1058,6 +1078,11 @@ impl Row {
 /// Stops the installs (the plugin went off).
 pub(super) fn stop(cx: &mut App) {
     installs::stop(cx);
+}
+
+/// Studio's window is closed: `done` runs once the installs can be left.
+pub(crate) fn close(done: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    installs::close(done, cx);
 }
 
 /// A view's way back to the page it belongs to.

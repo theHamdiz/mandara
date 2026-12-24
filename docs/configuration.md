@@ -1615,6 +1615,10 @@ Fontconfig.
 Files are checked to be real fonts; folders inside an archive are ignored,
 and links and archives that unpack to more than 2 GiB are refused.
 
+**If you close Studio early.** A family being installed is finished first,
+for up to ten seconds. The families still waiting are offered again the next
+time you open the library.
+
 The lists live in `$XDG_CACHE_HOME/mandara/font-library`. They are fetched
 again only when you ask; after a month the library offers to refresh them.
 

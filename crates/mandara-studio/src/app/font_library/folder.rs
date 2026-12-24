@@ -54,7 +54,9 @@ impl Folder {
             let _ = self.watcher.unwatch(&old);
         }
         if let Some(nearest) = nearest {
-            self.watcher.watch(&nearest.0, notify::RecursiveMode::NonRecursive)?;
+            // The families' own folders too: a font can be replaced there.
+            let mode = if nearest.0 == self.root { notify::RecursiveMode::Recursive } else { notify::RecursiveMode::NonRecursive };
+            self.watcher.watch(&nearest.0, mode)?;
             self.watched = Some(nearest);
         }
         Ok(())
@@ -85,10 +87,23 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         folder.follow().unwrap();
         assert_eq!(at(&folder), root);
-        while rx.try_recv().is_ok() {}
+        let quiet = || {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            while rx.try_recv().is_ok() {}
+        };
+        quiet();
         std::fs::create_dir(root.join("Cairo")).unwrap();
         std::fs::create_dir(root.join("Amiri")).unwrap();
         rx.recv_blocking().unwrap();
+        // A font put in place of another, inside a family's folder.
+        quiet();
+        std::fs::write(root.join("Cairo/a.ttf"), b"other").unwrap();
+        rx.recv_blocking().unwrap();
+        quiet();
+        // Reading them is no news.
+        std::fs::read(root.join("Cairo/a.ttf")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(rx.try_recv().is_err());
         std::fs::remove_dir_all(dir.path().join("fonts")).unwrap();
         folder.follow().unwrap();
         assert_eq!(at(&folder), dir.path());
