@@ -348,7 +348,7 @@ fn card(lib: &super::Library, item: Item, index: usize, selected: bool, now: i64
     div().h(px(CARD_H)).pb(px(CARD_GAP)).child(
         div().id(("feeds-card", index)).size_full().relative().rounded(px(crate::style::radius(CARD_RADIUS))).bg(fill.hsla()).hover(move |s| if selected { s } else { s.bg(hover.hsla()) }).cursor_pointer().overflow_hidden()
             .pl(px(CARD_PAD_X)).pr(px(CARD_PAD_X)).py(px(CARD_PAD_Y)).row().items_center().gap(px(tokens::MD))
-            .child(div().absolute().top(px(CARD_PAD_Y)).bottom(px(CARD_PAD_Y)).left(px(0.0)).w(px(CARD_ACCENT_W)).rounded_full().bg(tint.with_alpha(if read { 0.0 } else { 1.0 }).hsla()))
+            .child(div().absolute().top(px(CARD_PAD_Y)).bottom(px(CARD_PAD_Y)).inset_start(px(0.0)).w(px(CARD_ACCENT_W)).rounded_full().bg(tint.with_alpha(if read { 0.0 } else { 1.0 }).hsla()))
             .child(words)
             .children(thumb)
             .on_click(move |_, _, cx| {

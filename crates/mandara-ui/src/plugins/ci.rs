@@ -38,6 +38,7 @@ use serde_json::json;
 use super::extras::caption;
 use super::model_view as fn_view;
 use super::panel_fx::{ANGLE_DOWN_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, glass_card, glow, header, readable, redraw_in};
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{format_duration, icon_button, reveal, text, tokens};
@@ -502,7 +503,7 @@ fn run_element(repo: &str, i: usize, run: &Run, row: &RunRow, palette: &MandaraP
                 .flex_none()
                 .flex()
                 .flex_col()
-                .items_end()
+                .cross_end()
                 .gap(px(LINE_GAP_PX))
                 .font_features(tabular_nums())
                 .child(div().text_size(px(text::BODY_S)).child(duration))

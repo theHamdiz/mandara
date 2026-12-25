@@ -813,7 +813,7 @@ fn notice(glyph: &'static str, title: &str, text: &str, tint: Color, p: &Mandara
         .overflow_hidden()
         .row()
         .gap(px(NOTICE_GAP_PX))
-        .child(div().absolute().top_0().bottom_0().left_0().w(px(NOTICE_BAR_W_PX)).bg(tint.hsla()))
+        .child(div().absolute().top_0().bottom_0().inset_start(px(0.0)).w(px(NOTICE_BAR_W_PX)).bg(tint.hsla()))
         .child(icon(glyph, GLYPH_ROW_PX, tint))
         .child(
             div()
@@ -960,7 +960,7 @@ impl InstallerOverlay {
                     div()
                         .absolute()
                         .bottom(px(-TIGHT_GAP_PX))
-                        .right(px(-TIGHT_GAP_PX))
+                        .inset_end(px(-TIGHT_GAP_PX))
                         .size(px(CHECK_BADGE_PX))
                         .rounded_full()
                         .bg(tint.hsla())
@@ -1186,7 +1186,7 @@ impl InstallerOverlay {
                     .gap(px(ROW_GAP_PX))
                     .child(div().font_weight(FontWeight::MEDIUM).child(title))
                     .children(versions)
-                    .child(div().flex().p(px(SEGMENT_INSET_PX)).gap(px(SEGMENT_INSET_PX)).rounded_full().bg(p.surface_container_high.hsla()).children(segments))
+                    .child(div().row().p(px(SEGMENT_INSET_PX)).gap(px(SEGMENT_INSET_PX)).rounded_full().bg(p.surface_container_high.hsla()).children(segments))
                     .into_any_element(),
             ],
             p,
@@ -1379,7 +1379,7 @@ impl InstallerOverlay {
                     div()
                         .absolute()
                         .bottom(px(-TIGHT_GAP_PX * 2.0))
-                        .right(px(-TIGHT_GAP_PX * 2.0))
+                        .inset_end(px(-TIGHT_GAP_PX * 2.0))
                         .size(px(CHECK_BADGE_PX * check))
                         .rounded_full()
                         .bg(tint.hsla())
@@ -1622,7 +1622,7 @@ pub fn drop_zone(id: impl Into<gpui::ElementId>, child: AnyElement, radius: f32,
                 .h(px(DROP_LABEL_H_PX))
                 .px(px(DROP_LABEL_PAD_PX))
                 .rounded_full()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(CHIP_GAP_PX))
                 .bg(label_bg.hsla())

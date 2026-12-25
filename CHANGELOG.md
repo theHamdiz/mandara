@@ -104,6 +104,15 @@ many more places.
   screenshot toolbar and the session menu's grid now start at the right in
   right-to-left languages, and the left and right arrow keys move the way
   they point. A size such as “68.7 GB” keeps its order there.
+- **The last rows that stayed left to right in Arabic.** The dock's right-click
+  menu, its folder stacks and the clipboard start on the right, with the
+  magnifier, the icons and the arrow keys on the side you read from. So do the
+  desktop calendar's month and next event, the wallpaper picker's controls and
+  marks, the colour picker's loupe, and the buttons of a floating panel.
+- **Notes read the way they are written.** Lists, quotes and tables start on the
+  side their own words start on: an English list keeps its bullets on the left
+  in an Arabic interface, and an Arabic one has them on the right in an English
+  interface.
 - **Arabic counts agree with their number.** The number of apps, drives, files
   and databases now reads “تطبيقان”, “3 تطبيقات” and “31 تطبيقًا”.
 - **One wheel step moves a row of chips once.** It went twice as far as it

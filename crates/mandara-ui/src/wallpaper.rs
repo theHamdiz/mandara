@@ -22,6 +22,7 @@ use mandara_i18n::{t, tf};
 use mandara_services::wallhaven::{self, Wall};
 use mandara_theme::{SchemeVariant, ThemeSource};
 
+use crate::bidi::Bidi as _;
 use crate::dismiss::KeepInside as _;
 use crate::first_frame::{self, FirstFrame};
 use crate::fonts::fonts;
@@ -2394,7 +2395,7 @@ fn video_badge(palette: &mandara_theme::MandaraPalette, label: bool) -> gpui::Di
         .px(px(if label { crate::kit::tokens::SM } else { 0.0 }))
         .rounded_full()
         .bg(frame_color(palette).with_alpha(BADGE_GLASS).hsla())
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .gap(px(crate::kit::tokens::XS))
@@ -2411,13 +2412,12 @@ fn generated_badge(palette: &mandara_theme::MandaraPalette, label: bool) -> gpui
     div()
         .absolute()
         .bottom(px(BADGE_INSET))
-        .left(px(BADGE_INSET))
         .h(px(BADGE_H))
         .min_w(px(BADGE_H))
         .px(px(if label { crate::kit::tokens::SM } else { 0.0 }))
         .rounded_full()
         .bg(frame_color(palette).with_alpha(BADGE_GLASS).hsla())
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .gap(px(crate::kit::tokens::XS))
@@ -3799,8 +3799,8 @@ impl PickerView {
                 .items_center()
                 .gap(px(crate::kit::tokens::XS))
                 .opacity(alpha)
-                .when(is_video, |el| el.child(video_badge(palette, label).relative().top(px(0.0)).left(px(0.0))))
-                .when(is_generated, |el| el.child(generated_badge(palette, label).relative().bottom(px(0.0)).left(px(0.0))))
+                .when(is_video, |el| el.child(video_badge(palette, label).relative().top(px(0.0)).inset_start(px(0.0))))
+                .when(is_generated, |el| el.child(generated_badge(palette, label).relative().bottom(px(0.0)).inset_start(px(0.0))))
                 .when(unreadable, |el| el.child(icon("close", UNREADABLE_GLYPH, palette.on_surface_variant.with_alpha(UNREADABLE_ALPHA))))
                 .into_any_element(),
         )
@@ -4057,14 +4057,14 @@ impl PickerView {
             let preview_radius = crate::style::radius(ARC_PREVIEW_RADIUS);
             let on_preview = move |p: gpui::Point<gpui::Pixels>| rounded_box_holds(preview_box, preview_radius, (f32::from(p.x), f32::from(p.y)));
             let el = el
-                .when(target_path.is_some_and(mandara_media::is_video), |el| el.child(video_badge(f.palette, true).left(px(BADGE_INSET))))
-                .when(target_path.is_some_and(|p| self.generated.contains(p)), |el| el.child(generated_badge(f.palette, true)))
+                .when(target_path.is_some_and(mandara_media::is_video), |el| el.child(video_badge(f.palette, true).inset_start(px(BADGE_INSET))))
+                .when(target_path.is_some_and(|p| self.generated.contains(p)), |el| el.child(generated_badge(f.palette, true).inset_start(px(BADGE_INSET))))
                 .when(is_current, |el| {
                     el.child(
                         div()
                             .absolute()
                             .top(px(CURRENT_INSET))
-                            .right(px(CURRENT_INSET))
+                            .inset_end(px(CURRENT_INSET))
                             .size(px(CURRENT_SIZE))
                             .rounded_full()
                             .bg(f.palette.primary.hsla())
@@ -4396,8 +4396,9 @@ impl Render for PickerView {
                         )
                         .when(unreadable, |el| el.child(div().absolute().inset_0().flex().items_center().justify_center().child(icon("close", UNREADABLE_GLYPH, palette.on_surface_variant.with_alpha(UNREADABLE_ALPHA)))))
                         // Inside the slant: the top edge starts one lean in.
+                        // On the left in every language, like the strip.
                         .when(is_video, |el| el.child(video_badge(&palette, false).left(px(lean + BADGE_INSET))))
-                        .when(is_generated, |el| el.child(generated_badge(&palette, false)))
+                        .when(is_generated, |el| el.child(generated_badge(&palette, false).left(px(BADGE_INSET))))
                         .into_any_element(),
                 );
             }
@@ -4481,14 +4482,14 @@ impl Render for PickerView {
                             )
                         })
                         .when_some(thumb, |el, (t, _)| el.child(img(t).absolute().inset_0().size_full().rounded(px(radius)).object_fit(ObjectFit::Cover)))
-                        .when(is_video, |el| el.child(video_badge(&palette, true).left(px(BADGE_INSET))))
-                        .when(is_generated, |el| el.child(generated_badge(&palette, true)))
+                        .when(is_video, |el| el.child(video_badge(&palette, true).inset_start(px(BADGE_INSET))))
+                        .when(is_generated, |el| el.child(generated_badge(&palette, true).inset_start(px(BADGE_INSET))))
                         .when(is_current, |el| {
                             el.child(
                                 div()
                                     .absolute()
                                     .top(px(10.0))
-                                    .right(px(10.0))
+                                    .inset_end(px(10.0))
                                     .size(px(24.0))
                                     .rounded_full()
                                     .bg(palette.primary.hsla())
@@ -4559,7 +4560,7 @@ impl Render for PickerView {
                 .h(px(30.0))
                 .px(px(if label.is_some() { 12.0 } else { 8.0 }))
                 .rounded_full()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(6.0))
                 .cursor_pointer()
@@ -4575,7 +4576,7 @@ impl Render for PickerView {
         let searching = !self.query.is_empty();
         let controls = div()
             .id("picker-controls")
-            .flex()
+            .row()
             .items_center()
             .gap(px(4.0))
             .h(px(42.0))
@@ -4591,7 +4592,7 @@ impl Render for PickerView {
             .child(
                 div()
                     .px(px(10.0))
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(6.0))
                     .child(icon("search", 13.0, palette.on_surface_variant))

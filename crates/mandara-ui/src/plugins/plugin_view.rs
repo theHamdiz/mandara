@@ -29,6 +29,7 @@ use mandara_core::ToGpui;
 use mandara_plugins::wasm::{Align, EventValue, KeyPress, Kind, Mark, Node, PluginEvent, RenderContext, Shape, Style, Tone, View};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{card, text, tokens};
 use crate::style::ClipRounded as _;
@@ -767,7 +768,7 @@ fn list(view: &Rc<View>, n: &Node, i: u32, depth: u32, p: &MandaraPalette, frame
                     None => div().w_full().h(px(row_h * PLACEHOLDER_FILL)).rounded(px(tokens::SM)).bg(palette.on_surface.with_alpha(PLACEHOLDER_ALPHA).hsla()).into_any_element(),
                 };
                 // A row the plugin marks `grow` fills the list's width.
-                div().id(row).h(px(row_h)).w_full().flex().items_center().child(body).into_any_element()
+                div().id(row).h(px(row_h)).w_full().row().items_center().child(body).into_any_element()
             })
             .collect::<Vec<_>>()
     })

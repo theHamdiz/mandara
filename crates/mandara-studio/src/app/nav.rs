@@ -461,7 +461,7 @@ impl StudioView {
             .when(active, |el| el.bg(p.primary_container.hsla()).text_color(p.primary.lighten(if p.is_dark { NAV_ACTIVE_LIGHTEN_DARK } else { NAV_ACTIVE_LIGHTEN_LIGHT }).hsla()))
             .when(!active, |el| el.hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_6).hsla())))
             .child(icon(page.icon, NAV_ICON_PX, if active { p.primary } else { p.on_surface_variant }))
-            .when(rail, |el| el.child(div().absolute().right(px(SPACE_4_PX)).bottom(px(SPACE_4_PX)).child(icon("plug", ICON_10_PX, p.on_surface_variant))))
+            .when(rail, |el| el.child(div().absolute().inset_end(px(SPACE_4_PX)).bottom(px(SPACE_4_PX)).child(icon("plug", ICON_10_PX, p.on_surface_variant))))
             .when(!rail, |el| {
                 el.child(
                     div()

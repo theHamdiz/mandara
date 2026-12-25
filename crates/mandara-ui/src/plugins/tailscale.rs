@@ -433,7 +433,7 @@ fn peer_row(i: usize, n: &Node, palette: &MandaraPalette, cx: &App) -> AnyElemen
         .child(
             div()
                 .absolute()
-                .right(px(DOT_OFFSET_PX))
+                .inset_end(px(DOT_OFFSET_PX))
                 .bottom(px(DOT_OFFSET_PX))
                 .size(px(DOT_PX))
                 .rounded_full()

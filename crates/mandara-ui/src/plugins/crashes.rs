@@ -34,6 +34,7 @@ use serde_json::json;
 use super::extras::{Flash, toast};
 use super::model_view as fn_view;
 use super::panel_fx::{ANGLE_DOWN_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, pill_button, readable, rim};
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
@@ -509,7 +510,7 @@ fn crash_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &A
         .justify_center()
         .child(glyph)
         .when(new, |el| {
-            el.child(div().absolute().right(px(NEW_DOT_OFFSET_PX)).top(px(NEW_DOT_OFFSET_PX)).size(px(NEW_DOT_PX)).rounded_full().border_2().border_color(ring.hsla()).bg(coral.hsla()))
+            el.child(div().absolute().inset_end(px(NEW_DOT_OFFSET_PX)).top(px(NEW_DOT_OFFSET_PX)).size(px(NEW_DOT_PX)).rounded_full().border_2().border_color(ring.hsla()).bg(coral.hsla()))
         });
     let key = (c.time, c.pid);
     let m2 = m.clone();

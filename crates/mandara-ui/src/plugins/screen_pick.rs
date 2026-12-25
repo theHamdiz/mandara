@@ -19,6 +19,7 @@ use mandara_i18n::t;
 use mandara_services::color_picker as cp;
 use mandara_services::screencopy::Capture;
 
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::kit::text;
 
@@ -311,7 +312,7 @@ impl PickView {
                 div()
                     .h(px(LOUPE_FOOTER_H))
                     .px(px(FOOTER_PAD_X_PX))
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(FOOTER_GAP_PX))
                     .child(div().size(px(SWATCH_PX)).rounded(px(crate::style::radius(SWATCH_RADIUS_PX))).bg(swatch).border_1().border_color(gpui::white().opacity(SWATCH_EDGE_ALPHA)))

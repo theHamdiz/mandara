@@ -13,6 +13,7 @@ use gpui::{App, AppContext as _, Context, FontWeight, Global, IntoElement, Paren
 use mandara_core::{LayerSurfaceSpec, SurfaceRole, ToGpui};
 use mandara_i18n::t;
 
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::text;
@@ -117,7 +118,7 @@ impl Render for DimView {
             .font_family(f.ui.clone())
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(HINT_GAP_PX))
                     .px(px(HINT_PAD_X_PX))

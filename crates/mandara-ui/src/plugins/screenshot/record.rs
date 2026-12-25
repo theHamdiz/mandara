@@ -252,7 +252,7 @@ pub(super) fn recent(p: &PanelCx, index: usize, palette: &MandaraPalette, cx: &m
     }
     let shown: Vec<Recent> = list.into_iter().take(RECENT_SHOWN).collect();
     let height = SECTION_H_PX + tokens::XS + shown.len() as f32 * metrics::ROW_H + tokens::MD;
-    let mut col = div().flex().flex_col().gap(px(tokens::XS)).child(div().h(px(SECTION_H_PX)).flex().items_center().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Recent recordings")));
+    let mut col = div().flex().flex_col().gap(px(tokens::XS)).child(div().h(px(SECTION_H_PX)).row().items_center().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Recent recordings")));
     let mut rows = div().flex().flex_col();
     for (i, r) in shown.into_iter().enumerate() {
         let (open, folder, trash) = (r.path.clone(), r.path.clone(), r.path.clone());
