@@ -12321,3 +12321,5 @@
 "1 khatm completed" = "완독 1회 달성"
 "1 move" = "1수"
 "{n} moves" = "{n}수"
+"A saved game can't be opened" = "저장된 게임을 열 수 없습니다"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara가 {file} 파일을 읽을 수도 옮길 수도 없어 파일을 그대로 두며, 이 게임은 저장되지 않습니다. 파일 권한을 확인한 다음 게임을 다시 여세요."

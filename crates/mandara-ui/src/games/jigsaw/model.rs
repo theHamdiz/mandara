@@ -259,7 +259,10 @@ enum First {
 /// can't be read is set aside with its picture: someone may put it back.
 fn read_save(bytes: &[u8]) -> Option<Loaded> {
     let loaded = save::parse(bytes)?;
-    picture::forget_others(loaded.0.as_ref().and_then(|s| s.copy), &save_io::set_aside(&save_io::path(FILE)));
+    // Nobody knows which one a save set aside names if it can't be read.
+    if let Some(aside) = save_io::set_aside(&save_io::path(FILE)) {
+        picture::forget_others(loaded.0.as_ref().and_then(|s| s.copy), &aside);
+    }
     Some(loaded)
 }
 

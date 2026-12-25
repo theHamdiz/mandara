@@ -12220,3 +12220,5 @@
 "1 khatm completed" = "khatma 1 imekamilika"
 "1 move" = "hatua 1"
 "{n} moves" = "hatua {n}"
+"A saved game can't be opened" = "Mchezo uliohifadhiwa haufunguki"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara haiwezi kusoma wala kuhamisha {file}, kwa hiyo faili inabaki ilivyo na mchezo huu hauhifadhiwi. Angalia ruhusa za faili, kisha fungua mchezo tena."

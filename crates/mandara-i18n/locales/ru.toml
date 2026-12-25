@@ -12592,3 +12592,5 @@
 "{n} moves" = "{n} ходов"
 "one:{n} moves" = "{n} ход"
 "few:{n} moves" = "{n} хода"
+"A saved game can't be opened" = "Не удаётся открыть сохранённую игру"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara не может ни прочитать, ни переместить {file}, поэтому файл остаётся как есть, а эта игра не сохраняется. Проверьте права доступа к файлу и откройте игру снова."

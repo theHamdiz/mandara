@@ -12221,3 +12221,5 @@
 "1 khatm completed" = "1 खत्म पूर्ण"
 "1 move" = "1 चाल"
 "{n} moves" = "{n} चाली"
+"A saved game can't be opened" = "जतन केलेला एक खेळ उघडता येत नाही"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara ला {file} वाचताही येत नाही आणि हलवताही येत नाही, त्यामुळे फाइल आहे तशीच राहते आणि हा खेळ जतन होत नाही. फाइलच्या परवानग्या तपासा, मग खेळ पुन्हा उघडा."

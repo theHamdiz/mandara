@@ -12221,3 +12221,5 @@
 "1 khatm completed" = "1 khatm completato"
 "1 move" = "1 mossa"
 "{n} moves" = "{n} mosse"
+"A saved game can't be opened" = "Impossibile aprire una partita salvata"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara non riesce né a leggere né a spostare {file}, quindi il file resta com'è e questa partita non viene salvata. Controlla i permessi del file, poi riapri il gioco."

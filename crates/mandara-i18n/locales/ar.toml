@@ -12622,3 +12622,5 @@
 "{n} moves" = "{n} حركة"
 "two:{n} moves" = "حركتان"
 "few:{n} moves" = "{n} حركات"
+"A saved game can't be opened" = "تعذّر فتح لعبة محفوظة"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "لا يستطيع ماندارا قراءة {file} ولا نقله، لذلك يبقى الملف كما هو ولا تُحفظ هذه اللعبة. تحقّق من أذونات الملف، ثم افتح اللعبة من جديد."

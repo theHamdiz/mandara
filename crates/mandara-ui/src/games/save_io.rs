@@ -5,14 +5,17 @@
 //! write in flight at a time. Writes to one file happen one after another
 //! in the order their snapshots were taken, so a write still running when
 //! a flush starts can never put an older game back. An unreadable or
-//! corrupted file is moved aside as `<name>.corrupt` and never read again.
+//! corrupted file is moved aside as `<name>.corrupt` and never read as a save
+//! again. One that can't be moved aside either stays as it is: nothing is
+//! written over it, and the person is told once.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use gpui::{Context, Task};
+use gpui::{App, Context, Task};
+use mandara_i18n::{t, tf};
 
 /// Changes are written this long after the last one (a burst of moves is
 /// one write).
@@ -29,7 +32,7 @@ pub fn path(name: &str) -> PathBuf {
 
 /// What reading a save file found.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Read {
+enum Read {
     Missing,
     Bytes(Vec<u8>),
     Unreadable(String),
@@ -41,10 +44,36 @@ pub enum Read {
 /// newer one names.
 static ON_THE_WAY: Mutex<Vec<(PathBuf, u64, Arc<[u8]>)>> = Mutex::new(Vec::new());
 
+/// Saves that could be neither read nor moved aside. They stay as they are
+/// until one can be read again (a file or two).
+static KEPT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Whether `path` is kept as it is.
+fn kept(path: &Path) -> bool {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|p| p == path)
+}
+
+/// Keeps `path` as it is from now on, or no longer; whether that is new.
+fn keep(path: &Path, on: bool) -> bool {
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = kept.iter().position(|p| p == path);
+    match (on, at) {
+        (true, None) => kept.push(path.to_path_buf()),
+        (false, Some(i)) => drop(kept.swap_remove(i)),
+        _ => return false,
+    }
+    true
+}
+
+/// The save of `path` that isn't written yet.
+fn on_the_way(path: &Path) -> Option<Vec<u8>> {
+    ON_THE_WAY.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(p, ..)| p == path).map(|(.., bytes)| bytes.to_vec())
+}
+
 /// Reads `path` (blocking: call from the pool).
-pub fn read(path: &Path) -> Read {
-    if let Some((.., bytes)) = ON_THE_WAY.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(p, ..)| p == path) {
-        return Read::Bytes(bytes.to_vec());
+fn read(path: &Path) -> Read {
+    if let Some(bytes) = on_the_way(path) {
+        return Read::Bytes(bytes);
     }
     match std::fs::read(path) {
         Ok(bytes) => Read::Bytes(bytes),
@@ -60,16 +89,53 @@ fn aside(path: &Path) -> PathBuf {
     aside.into()
 }
 
-/// What the file moved aside from `path` holds, if there is one (blocking).
-pub fn set_aside(path: &Path) -> Vec<u8> {
-    std::fs::read(aside(path)).unwrap_or_default()
+/// What the file moved aside from `path` holds, nothing if there is none
+/// (`None`: it can't be read; blocking).
+pub fn set_aside(path: &Path) -> Option<Vec<u8>> {
+    match read(&aside(path)) {
+        Read::Missing => Some(Vec::new()),
+        Read::Bytes(bytes) => Some(bytes),
+        Read::Unreadable(_) => None,
+    }
 }
 
 /// Moves an untrusted file aside, replacing an older one (blocking).
-pub fn quarantine(path: &Path) {
-    if let Err(e) = std::fs::rename(path, aside(path)) {
-        tracing::warn!("games: setting {} aside: {e}", path.display());
+/// `false`: it is still there.
+fn quarantine(path: &Path) -> bool {
+    match std::fs::rename(path, aside(path)) {
+        Ok(()) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(e) => {
+            tracing::warn!("games: setting {} aside: {e}", path.display());
+            false
+        }
     }
+}
+
+/// What `parse` makes of the save `found` at `path` (blocking), and whether
+/// to tell the person that the file stays as it is. One that is no use is
+/// moved aside, whether it can't be read or isn't a save.
+fn take<P>(path: &Path, found: Read, parse: impl FnOnce(&[u8]) -> Option<P>) -> (Option<P>, bool) {
+    let why = match found {
+        Read::Missing => {
+            keep(path, false);
+            return (None, false);
+        }
+        Read::Bytes(bytes) => match parse(&bytes) {
+            Some(parsed) => {
+                // What is on its way to a file that is kept never gets there.
+                if on_the_way(path).is_none() {
+                    keep(path, false);
+                }
+                return (Some(parsed), false);
+            }
+            None => "it isn't a save Mandara can read".to_string(),
+        },
+        Read::Unreadable(e) => e,
+    };
+    tracing::warn!("games: {}: {why}; starting fresh", path.display());
+    let stays = !quarantine(path);
+    (None, keep(path, stays) && stays)
 }
 
 /// Writes `bytes` to `path` atomically (blocking).
@@ -85,25 +151,31 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 pub fn load<T: 'static, P: Send + 'static>(name: &'static str, parse: fn(&[u8]) -> Option<P>, cx: &mut Context<T>, done: impl FnOnce(&mut T, Option<P>, &mut Context<T>) + 'static) {
     cx.spawn(async move |weak, cx| {
         let file = path(name);
-        let parsed = mandara_services::runtime::unblock(move || match read(&file) {
-            Read::Missing => None,
-            Read::Bytes(bytes) => {
-                let parsed = parse(&bytes);
-                if parsed.is_none() {
-                    tracing::warn!("games: {} isn't a save Mandara can read; starting fresh", file.display());
-                    quarantine(&file);
-                }
-                parsed
-            }
-            Read::Unreadable(e) => {
-                tracing::warn!("games: {}: {e}", file.display());
-                None
-            }
+        let (parsed, stays) = mandara_services::runtime::unblock(move || {
+            let found = read(&file);
+            take(&file, found, parse)
         })
         .await;
+        if stays {
+            cx.update(|cx| tell_kept(&path(name), cx));
+        }
         let _ = weak.update(cx, |t, cx| done(t, parsed, cx));
     })
     .detach();
+}
+
+/// Tells the person that the save at `path` stays as it is.
+fn tell_kept(path: &Path, cx: &mut App) {
+    let file = crate::bidi::ltr_isolate(&path.display().to_string());
+    crate::plugins::notifications::send(
+        cx,
+        mandara_services::NotificationCommand::Post {
+            app: t("Games").into(),
+            icon: "alert".into(),
+            summary: t("A saved game can't be opened").into(),
+            body: tf("Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again.", &[("file", &file)]),
+        },
+    );
 }
 
 /// Cells as text: two hex digits a byte.
@@ -147,6 +219,9 @@ fn write_in_order(path: &Path, ticket: u64, bytes: &[u8]) -> Result<(), String> 
     };
     if written[i].1 >= ticket {
         return Ok(());
+    }
+    if kept(path) {
+        return Err(format!("{} can't be read and stays as it is", path.display()));
     }
     write(path, bytes)?;
     written[i].1 = ticket;
@@ -207,11 +282,14 @@ fn written<T: Persist>(this: &mut T, result: Result<(), (String, Vec<PathBuf>)>)
         this.saver().error = None;
         return;
     };
-    tracing::warn!("games: saving: {e}");
     if let Some(leftovers) = this.leftovers() {
         leftovers.extend(left);
     }
-    this.saver().error = Some(e);
+    // Said once, not at every move.
+    if this.saver().error.as_ref() != Some(&e) {
+        tracing::warn!("games: saving: {e}");
+        this.saver().error = Some(e);
+    }
 }
 
 /// Coalesced saving for one model.
@@ -388,9 +466,39 @@ mod tests {
         assert_eq!(read(&file), Read::Missing);
         write(&file, b"{}").unwrap();
         assert_eq!(read(&file), Read::Bytes(b"{}".to_vec()));
-        quarantine(&file);
+        assert!(quarantine(&file) && quarantine(&file), "gone is out of the way too");
         assert_eq!(read(&file), Read::Missing);
         assert_eq!(std::fs::read(dir.path().join("games").join("sudoku.json.corrupt")).unwrap(), b"{}");
+    }
+
+    /// A save the person can't read just now (its permissions, a disk that
+    /// fails) is as dear to them as one that is damaged.
+    #[test]
+    fn a_save_that_cant_be_read_is_never_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("game.json");
+        let cant = || Read::Unreadable("permission denied".into());
+        let parse = |b: &[u8]| (b == b"mine").then_some(());
+        write(&file, b"mine").unwrap();
+        assert_eq!(take(&file, cant(), parse), (None, false), "it went aside, nothing to tell");
+        write_in_order(&file, ticket(), b"new").unwrap();
+        assert_eq!((std::fs::read(&file).unwrap(), set_aside(&file)), (b"new".to_vec(), Some(b"mine".to_vec())));
+
+        // Something is in the way: it can't go aside either.
+        let file = dir.path().join("other.json");
+        std::fs::create_dir_all(aside(&file).join("folder")).unwrap();
+        write(&file, b"mine").unwrap();
+        assert_eq!(set_aside(&file), None, "whatever is there can't be read");
+        assert_eq!(take(&file, cant(), parse), (None, true));
+        assert_eq!(take(&file, cant(), parse), (None, false), "told once");
+        let mut model = Model { saver: Saver { dirty: true, ..Saver::default() }, file: file.clone(), state: b"new".to_vec(), leftovers: Vec::new() };
+        flush(&mut model);
+        assert!(model.saver.error.is_some());
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+        // It can be read again: the game goes on, and is saved.
+        assert_eq!(take(&file, read(&file), parse), (Some(()), false));
+        flush(&mut model);
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
     }
 
     /// A debounced write that is still running when a flush writes a newer

@@ -12557,3 +12557,5 @@
 "1 khatm completed" = "已完经 1 次"
 "1 move" = "1 步"
 "{n} moves" = "{n} 步"
+"A saved game can't be opened" = "无法打开已保存的游戏"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara 既无法读取也无法移动 {file}，因此该文件保持原样，这局游戏不会保存。请检查文件权限，然后重新打开游戏。"

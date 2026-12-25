@@ -12322,3 +12322,5 @@
 "1 khatm completed" = "1 ختمِ قرآن مکمل"
 "1 move" = "1 چال"
 "{n} moves" = "{n} چالیں"
+"A saved game can't be opened" = "محفوظ کیا ہوا ایک کھیل نہیں کھل رہا"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara نہ {file} کو پڑھ سکتا ہے نہ ہٹا سکتا ہے، اس لیے فائل جوں کی توں رہے گی اور یہ کھیل محفوظ نہیں ہوگا۔ فائل کی اجازتیں دیکھیں، پھر کھیل دوبارہ کھولیں۔"
