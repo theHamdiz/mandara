@@ -49,7 +49,7 @@ mod mango_includes;
 mod mango_read;
 mod read_budget;
 mod scroll_probe;
-pub use scroll_probe::has_blur as scroll_has_blur;
+pub use scroll_probe::{blur_known as scroll_blur_known, has_blur as scroll_has_blur};
 pub(crate) use mango_config::is_toml as mango_toml;
 mod mango_seed;
 pub use mango_seed::seed_user_config as seed_mango_user_config;
@@ -2899,7 +2899,8 @@ pub fn emit_sway(cfg: &ManagedConfig) -> Emitted {
 /// alone.
 fn emit_scroll(cfg: &ManagedConfig) -> Emitted {
     let l = &cfg.config.look;
-    let blur = l.blur.filter(|_| scroll_probe::has_blur());
+    // Known by the time the drop-in is written (`write_dropin` asks first).
+    let blur = l.blur.filter(|_| scroll_probe::blur_known() == Some(true));
     emit_sway_family(Target::Scroll, cfg, &scroll_look(l, blur))
 }
 
@@ -4806,7 +4807,7 @@ fn install_include_text(target: Target, path: &Path) -> Result<Option<String>> {
 }
 
 /// The system-wide config Sway or scroll runs with while a person has none.
-fn system_config(target: Target) -> Option<&'static str> {
+pub fn system_config(target: Target) -> Option<&'static str> {
     match target {
         Target::Sway => Some(SWAY_SYSTEM_CONFIG),
         Target::Scroll => Some(SCROLL_SYSTEM_CONFIG),

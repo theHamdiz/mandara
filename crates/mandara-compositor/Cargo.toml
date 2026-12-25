@@ -1,6 +1,6 @@
 [package]
 name = "mandara-compositor"
-description = "Mandara Shell's native drivers for thirteen Wayland compositors"
+description = "Mandara Shell's native drivers for fifteen Wayland compositors"
 version = "0.58.0"
 edition.workspace = true
 license.workspace = true

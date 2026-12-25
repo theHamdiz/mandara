@@ -35,8 +35,8 @@ use crate::stream::{Pending, take_line};
 
 /// The longest status line read: a window's title is the only long part.
 const MAX_LINE: usize = 64 << 10;
-/// Bytes read at a time (a pipe's whole default capacity).
-const CHUNK: usize = 64 << 10;
+/// Bytes read at a time.
+const CHUNK: usize = 8 << 10;
 /// Programs served at once.
 const MAX_READERS: usize = 16;
 
@@ -64,10 +64,12 @@ pub fn claim_stdin() -> bool {
         if let Err(err) = &listener {
             tracing::warn!("dwl: its status can't be shared at {}: {err:#}", path.display());
         }
-        std::thread::Builder::new().name("dwl-status".into()).spawn(move || {
-            serve(pipe.into(), listener.ok());
-            CLAIMED.store(-1, Ordering::SeqCst);
-            let _ = std::fs::remove_file(path);
+        without_signals(|| {
+            std::thread::Builder::new().name("dwl-status".into()).spawn(move || {
+                serve(pipe.into(), listener.ok());
+                CLAIMED.store(-1, Ordering::SeqCst);
+                let _ = std::fs::remove_file(path);
+            })
         })?;
         CLAIMED.store(fd, Ordering::SeqCst);
         Ok(())
@@ -86,6 +88,21 @@ pub fn restore_stdin() {
     if fd >= 0 {
         // SAFETY: dup2(2) on a descriptor the reader thread keeps open.
         unsafe { libc::dup2(fd, libc::STDIN_FILENO) };
+    }
+}
+
+/// Runs `spawn` with every signal blocked, so the thread it starts leaves
+/// them all to the threads that wait for them (the supervisor's).
+fn without_signals<T>(spawn: impl FnOnce() -> T) -> T {
+    // SAFETY: the sets are filled by the calls that take them, and this
+    // thread's mask is put back as it was.
+    unsafe {
+        let (mut all, mut before) = (std::mem::zeroed::<libc::sigset_t>(), std::mem::zeroed::<libc::sigset_t>());
+        libc::sigfillset(&mut all);
+        libc::pthread_sigmask(libc::SIG_SETMASK, &all, &mut before);
+        let started = spawn();
+        libc::pthread_sigmask(libc::SIG_SETMASK, &before, std::ptr::null_mut());
+        started
     }
 }
 

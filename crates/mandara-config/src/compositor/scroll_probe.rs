@@ -6,13 +6,27 @@
 use std::ffi::OsString;
 use std::sync::OnceLock;
 
+static BLUR: OnceLock<bool> = OnceLock::new();
+
 /// Whether the installed scroll can blur behind windows. Asked once per
 /// process, with the doctor's private runtime dir and time limit; `false`
 /// without scroll. Runs a program the first time: keep it off the UI
 /// thread.
 pub fn has_blur() -> bool {
-    static BLUR: OnceLock<bool> = OnceLock::new();
     *BLUR.get_or_init(|| accepts("default_decoration blur true\n"))
+}
+
+/// [`has_blur`] for the UI thread: `None` until the answer is known, which
+/// the first call asks for in the background.
+pub fn blur_known() -> Option<bool> {
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    if let Some(known) = BLUR.get() {
+        return Some(*known);
+    }
+    ASKED.call_once(|| {
+        let _ = std::thread::Builder::new().name("scroll-probe".into()).spawn(has_blur);
+    });
+    None
 }
 
 /// Whether `scroll --validate` accepts `config`.
