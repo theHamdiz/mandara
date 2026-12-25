@@ -45,7 +45,7 @@ use crate::kit::{reveal, text, tokens};
 pub const ID: &str = "net-speed";
 
 mod chart_samples;
-use chart_samples::{chart_columns, chart_samples};
+use chart_samples::{chart_columns, chart_samples, window_labels};
 
 // ── Layout ───────────────────────────────────────────────────────────────
 
@@ -1048,11 +1048,12 @@ impl View {
                 notify_views(cx);
             })
         };
+        let [seconds, minutes] = window_labels();
         let window_toggle = segmented(
             "ns-window",
             vec![
-                Segment { label: tf("{count} s", &[("count", &60)]).into(), icon: None, active: !long, on_click: set_window(false) },
-                Segment { label: tf("{count} min", &[("count", &10)]).into(), icon: None, active: long, on_click: set_window(true) },
+                Segment { label: seconds, icon: None, active: !long, on_click: set_window(false) },
+                Segment { label: minutes, icon: None, active: long, on_click: set_window(true) },
             ],
             palette,
         );

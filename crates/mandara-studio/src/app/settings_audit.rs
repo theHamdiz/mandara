@@ -170,7 +170,6 @@ fn setting_reads() -> BTreeSet<(String, String)> {
     sources().iter().flat_map(setting_reads_in).collect()
 }
 
-/// Borrowed and lazy reads keep the same coverage as eager reads, excluding test code.
 /// `cross_start` / `cross_end` place a column's children along the reading
 /// direction. On a row they mean top and bottom, which must not swap: a
 /// page's shorter column sank out of sight in Arabic.
@@ -187,6 +186,7 @@ fn rows_never_use_the_column_only_alignment() {
     }
 }
 
+/// Borrowed and lazy reads keep the same coverage as eager reads, excluding test code.
 #[test]
 fn scanner_tracks_each_settings_accessor_without_counting_test_only_keys() {
     let text = r#"

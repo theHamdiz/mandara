@@ -47,6 +47,7 @@ use crate::text_field::TextField;
 pub const ID: &str = "world-clock";
 
 mod planner;
+use planner::PLANNER_HOURS;
 
 // ── Layout ───────────────────────────────────────────────────────────────
 
@@ -130,7 +131,6 @@ const MOON_L: f32 = 0.75;
 /// their offsets / heights / alphas, the selection band inset and alpha,
 /// the centre line, and the knob (side, inset, dot, glow).
 const PLANNER_TRACK_H: f32 = 30.0;
-const PLANNER_HOURS: i64 = 24;
 const MAJOR_TICK_EVERY: i64 = 6;
 const TICK_TOP_PX: (f32, f32) = (9.0, 12.0);
 const TICK_H_PX: (f32, f32) = (12.0, 6.0);
@@ -678,8 +678,7 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
             }
         });
     let label = |s: SharedString| caption(s, palette).font_features(tabular_nums());
-    let half_day = tf("{n} h", &[("n", &(PLANNER_HOURS / 2))]);
-    let end = |sign| crate::bidi::signed(sign, &half_day, crate::bidi::rtl());
+    let [earliest, latest] = planner::end_labels();
     glass_card(palette)
         .rounded(px(radius))
         .h(px(PLANNER_H))
@@ -710,7 +709,7 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
                 ),
         )
         .child(track)
-        .child(div().row().justify_between().child(label(end("−").into())).child(label(t("now").into())).child(label(end("+").into())))
+        .child(div().row().justify_between().child(label(earliest)).child(label(t("now").into())).child(label(latest)))
         .into_any_element()
 }
 
