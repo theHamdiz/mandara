@@ -4,8 +4,10 @@
 //! private copy of the config: headless, with its own homes, no bus, no
 //! programs to find, and `on-startup = "quit"`.
 //!
-//! Nothing of the person's runs. The settings that start programs are left
-//! out of the copy, a file Jay couldn't read at all is reported without
+//! Nothing of the person's runs. The settings that start programs as the
+//! config loads are left out of the copy, every other action in it that
+//! starts one (of a client or window rule, an input device, a shortcut)
+//! loses the program's name, a file Jay couldn't read at all is reported without
 //! starting it (Jay would fall back to its built-in config, which starts
 //! programs), and a compiled `config.so` is never loaded.
 
@@ -14,7 +16,7 @@ use std::io::Read as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use toml_edit::{Document, Item};
+use toml_edit::{Document, Item, TableLike, Value};
 
 use super::{CompositorCheck, DiagKind, Diagnostic, Output, ParseContext, PrivateDir, Severity, Stage};
 use crate::compositor::Target;
@@ -181,8 +183,9 @@ fn prepare(folder: &Path, text: &str, program: PathBuf) -> std::io::Result<Stage
     Ok(stage)
 }
 
-/// `text` with [`QUIT`] in front and [`RUNS_PROGRAMS`] blanked, every other
-/// byte and line where it was.
+/// `text` with [`QUIT`] in front, and [`RUNS_PROGRAMS`] and the names of the
+/// other [`programs`] blanked. Every other byte and line stays where it was,
+/// so Jay still checks the rules those actions belong to.
 fn quiet(text: &str, root: &Path) -> Result<String, Vec<Diagnostic>> {
     let document = Document::parse(text).map_err(|err| {
         let (line, column) = place(text, err.span().map_or(0, |span| span.start));
@@ -193,22 +196,34 @@ fn quiet(text: &str, root: &Path) -> Result<String, Vec<Diagnostic>> {
         ]
     })?;
     let mut bytes = text.as_bytes().to_vec();
+    let mut blank = |range: Range<usize>| {
+        for byte in &mut bytes[range] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    };
+    let mut started = Vec::new();
+    programs(document.as_table(), &mut started);
+    for (value, _) in started {
+        blank(inside(text, value));
+    }
     for name in RUNS_PROGRAMS {
         if let Some((key, item)) = document.get_key_value(name) {
             for span in spans(key.span(), item) {
                 let start = text[..span.start].rfind('\n').map_or(0, |end| end + 1);
-                for byte in &mut bytes[start..span.end] {
-                    if *byte != b'\n' {
-                        *byte = b' ';
-                    }
-                }
+                blank(start..span.end);
             }
         }
     }
     let quiet = String::from_utf8(bytes).ok().filter(|quiet| {
         // Whatever shape a setting was written in, it has to be gone.
-        Document::parse(quiet.as_str())
-            .is_ok_and(|left| RUNS_PROGRAMS.iter().all(|name| left.get(name).is_none()))
+        Document::parse(quiet.as_str()).is_ok_and(|left| {
+            let mut started = Vec::new();
+            programs(left.as_table(), &mut started);
+            RUNS_PROGRAMS.iter().all(|name| left.get(name).is_none())
+                && started.iter().all(|(_, program)| program.trim().is_empty())
+        })
     });
     match quiet {
         Some(quiet) => Ok(format!("{QUIT}{quiet}")),
@@ -216,6 +231,55 @@ fn quiet(text: &str, root: &Path) -> Result<String, Vec<Diagnostic>> {
             "This config starts programs in a way Mandara can't leave out, so it wasn't checked.",
         ))]),
     }
+}
+
+/// The programs that actions anywhere in `table` start, with their quoted
+/// source: `exec` actions, and the status line one can set. An action may be
+/// written inside others, in a list, or under a name in `[actions]`.
+fn programs<'a>(table: &'a dyn TableLike, found: &mut Vec<(Range<usize>, &'a str)>) {
+    let exec = match table.get("type").and_then(Item::as_str) {
+        Some("exec") => table.get("exec"),
+        Some("set-status") => table.get("status").and_then(Item::as_table_like).and_then(|status| status.get("exec")),
+        _ => None,
+    };
+    // A name, a list that starts with it, or a table that says how to run it.
+    let mut program = |value: Option<&'a Value>| {
+        if let Some((value, name)) = value.and_then(|value| Some((value, value.as_str()?))) {
+            // Without a place it can't be blanked, and the copy is refused.
+            found.push((value.span().unwrap_or_default(), name));
+        }
+    };
+    match exec {
+        Some(Item::Value(Value::Array(list))) => program(list.get(0)),
+        Some(exec) => match exec.as_table_like() {
+            Some(exec) => ["prog", "shell"].into_iter().for_each(|key| program(exec.get(key).and_then(Item::as_value))),
+            None => program(exec.as_value()),
+        },
+        None => {}
+    }
+    for (_, item) in table.iter() {
+        match item {
+            Item::Table(table) => programs(table, found),
+            Item::ArrayOfTables(tables) => tables.iter().for_each(|table| programs(table, found)),
+            Item::Value(value) => programs_in(value, found),
+            Item::None => {}
+        }
+    }
+}
+
+fn programs_in<'a>(value: &'a Value, found: &mut Vec<(Range<usize>, &'a str)>) {
+    match value {
+        Value::Array(list) => list.iter().for_each(|value| programs_in(value, found)),
+        Value::InlineTable(table) => programs(table, found),
+        _ => {}
+    }
+}
+
+/// What is between the quotes of a string.
+fn inside(text: &str, value: Range<usize>) -> Range<usize> {
+    let source = &text[value.clone()];
+    let quotes = if source.len() >= 6 && (source.starts_with("\"\"\"") || source.starts_with("'''")) { 3 } else { 1 };
+    if source.len() < quotes * 2 { value.start..value.start } else { value.start + quotes..value.end - quotes }
 }
 
 /// The source of a setting: its header and every entry below it. An entry
@@ -464,6 +528,47 @@ mod tests {
         assert_eq!(loaded["on-startup"].as_str(), Some("quit"));
     }
 
+    /// Actions outside those settings keep their shape, so Jay still checks
+    /// them, but no longer name a program.
+    #[test]
+    fn every_other_action_loses_the_name_of_its_program() {
+        let text = r#"
+[shortcuts]
+alt-q = "quit"
+alt-a = { type = "exec", exec = "gone-a" }
+alt-b = [ "none", { type = "exec", exec = ["gone-b", "stays-b"] } ]
+alt-c = { type = "multi", actions = [ { type = "exec", exec = { prog = 'gone-c', args = ["stays-c"] } } ] }
+alt-d = { type = "set-status", status = { format = "i3bar", exec = "gone-d" } }
+[actions]
+exec = "close"
+mine = { type = "define-action", name = "x", action = { type = "exec", exec = { shell = """
+gone-e
+gone-é""" } } }
+[[clients]]
+match.comm = "stays-f"
+action.type = "exec"
+action.exec.prog = "gone-f"
+[[windows]]
+bogus-key = 1
+[windows.action]
+type = "\u0065xec"
+exec = "gone-g"
+[[inputs]]
+match.name = "lid"
+on-lid-closed = { type = "exec", exec = "gone-h" }
+"#;
+        let quiet = quiet(text, Path::new("/c/config.toml")).unwrap();
+        let body = quiet.strip_prefix(QUIT).unwrap();
+        assert!(!body.contains("gone"), "{body}");
+        assert_eq!(body.len(), text.len());
+        for (new, old) in body.lines().zip(text.lines()) {
+            assert!(new == old || old.contains("gone"), "{old} became {new}");
+        }
+        for stays in ["stays-b", "stays-c", "stays-f", "bogus-key", "exec = \"close\""] {
+            assert!(body.contains(stays), "{stays}: {body}");
+        }
+    }
+
     #[test]
     fn a_file_jay_cannot_read_is_reported_without_starting_it() {
         let found = quiet("a = 1\nb = = 2\n", Path::new("/c/config.toml")).unwrap_err().remove(0);
@@ -528,6 +633,39 @@ mod tests {
         let report = super::super::check_with(Target::Jay, &root, &Default::default());
         assert_eq!(report.problems(), 1, "{report:#?}");
         assert_eq!(report.diagnostics[0].text.as_deref(), Some("border-color = \"nope\""));
+        assert!(!marker.exists(), "nothing of the person's was started");
+    }
+
+    /// Rules, input devices and shortcuts are checked whole, and what they
+    /// would start isn't, by full path or through a shell either.
+    #[test]
+    #[ignore = "requires Jay"]
+    fn the_real_jay_checks_actions_without_running_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config.toml");
+        let marker = dir.path().join("ran");
+        let touch = format!("exec = [\"/usr/bin/touch\", \"{}\"]", marker.display());
+        let shell = format!("exec = {{ shell = \"/usr/bin/touch {}\" }}", marker.display());
+        let good = format!(
+            "[shortcuts]\nalt-q = \"quit\"\nalt-s = {{ type = \"exec\", {shell} }}\n[[clients]]\naction = {{ type = \"exec\", {touch} }}\n[[clients]]\naction = {{ type = \"exec\", {shell} }}\n[[windows]]\naction = {{ type = \"exec\", {touch} }}\n[[inputs]]\nmatch.is-keyboard = true\non-lid-closed = {{ type = \"exec\", {touch} }}\n"
+        );
+        std::fs::write(&root, &good).unwrap();
+        let report = super::super::check_with(Target::Jay, &root, &Default::default());
+        assert_eq!((&report.status, report.problems()), (&super::super::CheckerStatus::Ran, 0), "{report:#?}");
+        // One mistake in each: beside the action, and in the action itself.
+        let broken = good
+            .replace("[[windows]]\n", "[[windows]]\nbogus-window = 1\n")
+            .replace("match.is-keyboard = true\n", "match.is-keyboard = true\nbogus-input = 1\n")
+            .replacen("[[clients]]\n", "[[clients]]\nbogus-client = 1\n", 1)
+            + "[[clients]]\naction = { type = \"exec\", exec = [] }\n";
+        std::fs::write(&root, &broken).unwrap();
+        let report = super::super::check_with(Target::Jay, &root, &Default::default());
+        eprintln!("{report:#?}");
+        let lines: Vec<&str> = report.diagnostics.iter().filter_map(|d| d.text.as_deref()).collect();
+        for mistake in ["bogus-client = 1", "bogus-window = 1", "bogus-input = 1", "action = { type = \"exec\", exec = [] }"] {
+            assert!(lines.contains(&mistake), "{mistake}: {lines:#?}");
+        }
+        assert_eq!(report.problems(), 4, "{report:#?}");
         assert!(!marker.exists(), "nothing of the person's was started");
     }
 
