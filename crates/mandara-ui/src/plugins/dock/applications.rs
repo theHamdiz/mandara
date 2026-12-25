@@ -33,7 +33,7 @@ use gpui::{
 use mandara_config::dock::{AppsOrder, AppsView};
 use mandara_config::workflow::DockPosition;
 use mandara_core::{SpringConfig, ToGpui};
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tf, tn};
 use mandara_theme::{Color, MandaraPalette};
 
 use super::model::{Item, Kind};
@@ -614,7 +614,7 @@ impl Render for AppsGrid {
             .gap(px(GAP))
             .child(folder_tile(HEADER_H * FOLDER_HEADER_FRAC, &palette))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(text::TITLE)).child(t("Applications")))
-            .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(tf("{n} apps", &[("n", &self.order.len())])))
+            .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(tn("1 app", "{n} apps", self.order.len(), &[("n", &self.order.len())])))
             .child(div().flex_1())
             .child(div().w(px(SEARCH_W)).h(px(SEARCH_H)).child(self.search.clone()));
         let count = self.rows.len();
@@ -656,6 +656,7 @@ impl Render for AppsGrid {
             .relative()
             .track_focus(&self.focus)
             .font_family(f.ui.clone())
+            .text_start()
             .text_color(palette.on_surface.hsla())
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(e, cx)))
             .on_drag_move::<ExternalPaths>(cx.listener(|this, e: &DragMoveEvent<ExternalPaths>, _, cx| {

@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 
 use super::panel_fx::ViewSet;
 use super::settings_cache::{ConfigSettings, SettingsCache};
-use super::fn_view;
+use super::{fn_view, fn_view_observing};
 use crate::state::config;
 
 pub(crate) mod art;
@@ -902,7 +902,8 @@ pub fn register(r: &mut PluginRegistry) {
         resume_on_login(cx);
         let bar = fn_view(None, bar::render, window, cx);
         let (view, size_cell) = panel::View::new(panel_cx.clone());
-        let panel = fn_view(None, move |palette, window, cx| view.render(palette, window, cx), window, cx);
+        let opening = size_cell.clone();
+        let panel = fn_view_observing(None, move |cx| super::on_panel_open(ID, cx, move |_| panel::View::set_height(&opening, panel::opening_height())), move |palette, window, cx| view.render(palette, window, cx), window, cx);
         PluginInstance { bar: Some(bar), panel: Some(PanelSpec { view: panel, size: size_cell }), sidebar: Some(sidebar), on_click: None, on_secondary_click: Some(Rc::new(|_, cx| toggle(cx))) }
     });
     // The card reads the player only if something already made it (playing,

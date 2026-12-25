@@ -17,7 +17,7 @@ use mandara_ui::components::surfaces::{CardSurface as _, Fill};
 use mandara_ui::icons::icon;
 
 use super::{
-    ISSUES_URL, LICENSE, PLUGIN_GUIDE_URL, PROJECT_URL, RELEASES_URL, SUPPORT_URL,
+    ISSUES_URL, KOFI_URL, LICENSE, PATREON_URL, PLUGIN_GUIDE_URL, PROJECT_URL, RELEASES_URL,
     StudioView, grid, grouped, open_link,
 };
 use crate::tokens::*;
@@ -293,12 +293,21 @@ impl StudioView {
             false,
             p,
         )
-        .on_click(|_, _, _| open_link(SUPPORT_URL));
+        .on_click(|_, _, _| open_link(KOFI_URL));
+        let patreon = super::compositor_page::button(
+            "about-patreon",
+            "patreon",
+            t("Support me on Patreon"),
+            false,
+            p,
+        )
+        .on_click(|_, _, _| open_link(PATREON_URL));
         let support = grouped::group(
             vec![grouped::row(Some("heart"), t("Enjoying Mandara?"))
                 .caption(t("Mandara is free and always will be. If it makes your desktop a little nicer and you'd like to say thanks, you can chip in toward the AI credits and developer time behind it. Completely optional: using it, sharing it and reporting bugs help just as much."))
                 .wrap()
                 .trailing(coffee)
+                .trailing(patreon)
                 .render(stack || column < TWO_COLUMNS_FROM_PX, mono, p)],
             true,
             p,

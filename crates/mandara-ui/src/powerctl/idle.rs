@@ -223,7 +223,41 @@ fn media_playing(cx: &App) -> bool {
         .is_some_and(|m| m.status == mandara_services::PlaybackStatus::Playing)
 }
 
+/// Tells whoever follows the manager that the screens went off or on,
+/// without touching any.
+#[cfg(test)]
+pub(crate) fn pretend_screens_off(off: bool, cx: &mut App) {
+    let entity = manager(cx).unwrap_or_else(|| {
+        let entity = cx.new(|_| IdleManager::new());
+        cx.set_global(GlobalIdle(entity.clone()));
+        entity
+    });
+    entity.update(cx, |m, cx| {
+        m.screens_off = off;
+        cx.notify();
+    });
+}
+
 impl IdleManager {
+    fn new() -> Self {
+        Self {
+            handle: None,
+            caps: None,
+            error: None,
+            armed: Vec::new(),
+            armed_at: Instant::now(),
+            idle_since: None,
+            idle_announced: false,
+            screens_off: false,
+            locked: false,
+            inhibitors: Inhibitors::default(),
+            keep_awake_until: None,
+            keep_awake_timer: None,
+            failures: 0,
+            retry: None,
+        }
+    }
+
     fn current_inhibitors(cx: &App) -> Inhibitors {
         let cfg = config(cx).read(cx).get();
         Inhibitors {
@@ -611,22 +645,7 @@ fn keep_awake(minutes: Option<u64>, cx: &mut App) -> Result<serde_json::Value, S
 
 /// Starts the idle manager (shell process).
 pub fn init(cx: &mut App) {
-    let entity = cx.new(|_| IdleManager {
-        handle: None,
-        caps: None,
-        error: None,
-        armed: Vec::new(),
-        armed_at: Instant::now(),
-        idle_since: None,
-        idle_announced: false,
-        screens_off: false,
-        locked: false,
-        inhibitors: Inhibitors::default(),
-        keep_awake_until: None,
-        keep_awake_timer: None,
-        failures: 0,
-        retry: None,
-    });
+    let entity = cx.new(|_| IdleManager::new());
     cx.set_global(GlobalIdle(entity.clone()));
     entity.update(cx, |m, cx| m.rearm(true, cx));
 

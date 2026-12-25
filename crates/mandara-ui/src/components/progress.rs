@@ -214,7 +214,7 @@ pub fn bar(value: f32, h: f32, from: Color, to: Color, track: Color, design: Pro
                 let (b, corners) = (piece.bounds(bounds.origin, w, rtl), piece.corners(rtl));
                 let background: gpui::Background = match piece.kind {
                     PieceKind::Rest => track.hsla().into(),
-                    PieceKind::Knob => to.hsla().into(),
+                    PieceKind::Knob | PieceKind::Grip => to.hsla().into(),
                     PieceKind::Fill { t0, t1 } if from != to => oklab_gradient(angle, from.mix(to, t0), from.mix(to, t1)),
                     PieceKind::Fill { .. } => from.hsla().into(),
                 };

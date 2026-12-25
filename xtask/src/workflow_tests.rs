@@ -494,3 +494,9 @@ fn committed_aur_recipes_are_complete() {
     }
     assert_eq!(recipes, 3);
 }
+
+#[test]
+fn commits_on_main_never_cancel_each_others_ci() {
+    let ci: serde_yaml_ng::Value = serde_yaml_ng::from_str(&std::fs::read_to_string(crate::root().join(".github/workflows/ci.yml")).unwrap()).unwrap();
+    assert_eq!(ci["concurrency"]["group"].as_str(), Some("ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}"));
+}

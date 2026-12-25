@@ -648,7 +648,7 @@ impl StudioView {
             )
             .child(
                 // The media panel's width, so the preview is true to size.
-                div().w_full().max_w(px(MEDIA_PANEL_W_PX + MEDIA_PANEL_PAD_PX)).px(px(SPACE_16_PX)).py(px(SPACE_14_PX)).rounded(px(RADIUS_16_PX)).bg(p.surface_dim.hsla()).child(visualizer::draw(&settings, &levels, None, from, to, p, VISUALIZER_H_PX)),
+                div().w_full().max_w(px(MEDIA_PANEL_W_PX + MEDIA_PANEL_PAD_PX)).px(px(SPACE_16_PX)).py(px(SPACE_14_PX)).rounded(px(RADIUS_16_PX)).bg(p.surface_dim.hsla()).child(visualizer::draw(&mandara_ui::slider_visualizer::External::STUDIO_PREVIEW, &settings, &levels, None, from, to, p, VISUALIZER_H_PX)),
             )
             .into_any_element()
     }

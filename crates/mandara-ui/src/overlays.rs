@@ -3923,7 +3923,7 @@ fn format_number(v: f64) -> String {
 
 /// The key that moves the caret the way `key` points: in right-to-left text
 /// the next letter is on the left.
-fn reading_key(key: &str, rtl: bool) -> &str {
+pub(crate) fn reading_key(key: &str, rtl: bool) -> &str {
     match key {
         "left" if rtl => "right",
         "right" if rtl => "left",

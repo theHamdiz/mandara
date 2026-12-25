@@ -138,6 +138,18 @@ pub struct MediaState {
     track_id: Option<String>,
 }
 
+impl MediaState {
+    /// Tells one track of one player from any other. Its length, art and
+    /// position may still arrive or change without making it another track.
+    pub fn track_key(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+        let mut key = DefaultHasher::new();
+        // Some players give every track the same id, so its names count too.
+        (&self.bus_name, &self.track_id, &self.title, &self.artist, &self.album).hash(&mut key);
+        key.finish()
+    }
+}
+
 /// A stopped player with nothing loaded (tests and previews build on it).
 impl Default for MediaState {
     fn default() -> Self {

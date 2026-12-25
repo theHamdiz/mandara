@@ -37,6 +37,7 @@ use mandara_theme::Color;
 use serde_json::json;
 
 use crate::bar::layout::Metrics;
+use crate::bidi::Bidi as _;
 use crate::components::surfaces::{CardSurface as _, Fill, Surface as _};
 use crate::first_frame::{self, FirstFrame, Settle};
 use crate::fonts::{fonts, tabular_nums};
@@ -446,7 +447,7 @@ fn free_area(cfg: &ShellConfig, bar_here: bool, screen: (f32, f32)) -> Rect {
 }
 
 /// The number-key hint `inset` into an entry's top trailing corner (top
-/// left right to left, for the cards that mirror).
+/// left right to left, for the cards and the grid).
 fn badge(i: usize, fg: Color, inset: f32, rtl: bool) -> gpui::Div {
     div()
         .absolute()
@@ -937,7 +938,7 @@ impl Render for SessionView {
                     )
                 })
                 .when(shortcuts && i < 9, |el| {
-                    el.child(badge(i, fg, BADGE_INSET_PX, false))
+                    el.child(badge(i, fg, BADGE_INSET_PX, grid && crate::bidi::rtl()))
                 })
         };
         let buttons: Vec<_> = if cards {
@@ -1027,12 +1028,18 @@ impl Render for SessionView {
                     cx.notify();
                     return;
                 }
-                match key {
+                // The grid mirrors, so its next entry is on the left there.
+                let key = match key {
+                    "h" => "left",
+                    "l" => "right",
+                    key => key,
+                };
+                match crate::overlays::reading_key(key, grid && rtl) {
                     "escape" => this.close(cx),
                     "down" | "j" => this.selected = (this.selected + cols).min(n - 1),
                     "up" | "k" => this.selected = this.selected.saturating_sub(cols),
-                    "right" | "l" | "tab" => this.selected = (this.selected + 1) % n,
-                    "left" | "h" => this.selected = (this.selected + n - 1) % n,
+                    "right" | "tab" => this.selected = (this.selected + 1) % n,
+                    "left" => this.selected = (this.selected + n - 1) % n,
                     "enter" | "space" if !e.is_held => this.activate(this.selected, cx),
                     digit if digit.len() == 1 && !e.is_held => {
                         if let Some(d) = digit
@@ -1285,7 +1292,7 @@ impl Render for SessionView {
                         .child(
                             div()
                                 .w(px(inner_w))
-                                .flex()
+                                .row()
                                 .flex_wrap()
                                 .gap(px(GRID_GAP_PX))
                                 .children(buttons),

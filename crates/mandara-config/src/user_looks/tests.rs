@@ -235,6 +235,21 @@ fn file(extra: &str) -> String {
     format!("format = 1\nid = \"x\"\nname = \"X\"\nparent = \"corniche-dusk\"\n{extra}")
 }
 
+/// An imported Look may unset a whole section, but which sliders are
+/// visualizers in it stays your choice.
+#[test]
+fn a_look_that_unsets_the_style_keeps_your_visualizer_sliders() {
+    use crate::desktop::{SliderVisualizer, SliderVisualizerStyle};
+    let look = parse(&file("unset = [\"style\"]\n")).expect("a section may be unset");
+    let mut mine = ShellConfig::default();
+    mine.style.slider_visualizer = SliderVisualizer::Both;
+    mine.style.slider_visualizer_style = SliderVisualizerStyle::Wave;
+    mine.style.radius_scale = 0.25;
+    look.delta().merge_into(&mut mine);
+    assert_eq!(mine.style.radius_scale, ShellConfig::default().style.radius_scale, "the style was unset");
+    assert_eq!((mine.style.slider_visualizer, mine.style.slider_visualizer_style), (SliderVisualizer::Both, SliderVisualizerStyle::Wave));
+}
+
 #[test]
 fn import_refuses_what_a_look_cannot_hold() {
     assert!(parse(&file("")).is_ok());

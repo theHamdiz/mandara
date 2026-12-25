@@ -1368,7 +1368,10 @@ pub fn restore(
             .any(|zone| zone.get(&c).contains(&item.id))
     });
     bar_items::bring_back(&mut c, &mine, shown_before);
-    // Keeping your component designs is your choice, not the look's.
+    // Which sliders are visualizers, and keeping your component designs,
+    // are your choices, not the look's.
+    c.style.slider_visualizer = cfg.style.slider_visualizer;
+    c.style.slider_visualizer_style = cfg.style.slider_visualizer_style;
     c.looks = LooksState {
         keep_components: cfg.looks.keep_components,
         ..LooksState::default()

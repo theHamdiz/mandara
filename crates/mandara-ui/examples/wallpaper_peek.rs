@@ -34,7 +34,15 @@ fn main() {
         let fonts = FontNames::new("Inter", "Alexandria", "Alexandria", "JetBrains Mono");
         let lines = vec!["07".to_string(), "20".to_string()];
         let ink = mandara_ui::desktop::ink_for(None, mandara_theme::Color::oklch(0.7, 0.12, 200.0));
-        let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg.wallpaper, lines: &lines, date: None, ink, fonts: &fonts, safe: Default::default() };
+        let date = mandara_ui::desktop::DateLine {
+            gregorian: "Tuesday, 27 October".into(),
+            hijri_ar: Default::default(),
+            hijri_arabic: false,
+            rtl: false,
+            hijri_latin: String::new(),
+            weather: Some(("cloud-sun", "23°".into(), "Partly cloudy".into())),
+        };
+        let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg.wallpaper, lines: &lines, date: Some(&date), ink, fonts: &fonts, safe: Default::default() };
         let mut text = mandara_ui::lock::paint::TextPainter::new();
         let geo = DecorGeometry::new(&input, &mut text);
         let mut pm = tiny_skia::Pixmap::new(geo.ring.w, geo.ring.h).expect("ring plane");

@@ -24,6 +24,12 @@ const DISC_SMALL: f32 = 0.065;
 const RING_DOTS: usize = 60;
 const RING_DOT: f32 = 0.009;
 const RING_INSET: f32 = 0.06;
+/// Between the ring and the line under the temperature (of the diameter),
+/// the widest it may be with today's range (of the diameter too), and the
+/// least it shrinks to.
+const RING_GAP: f32 = 0.015;
+const DISC_LINE: f32 = 0.78;
+const DISC_SHRINK: f32 = 0.7;
 const RING_ALPHA: f32 = 0.35;
 const HOUR_W: f32 = 54.0;
 const CURVE_H: f32 = 90.0;
@@ -117,10 +123,22 @@ pub fn disc_layout(w: &WeatherWidget, s: &WeatherStrings, l: &Lingo, units: mand
     });
     let ss = tracked(style(w.look.font, d * DISC_SMALL, face::SEMIBOLD), TRACKING);
     let (sw, sh) = m.measure(&small, &ss);
-    let fits = sw <= d * 0.78;
-    let text = if fits { small } else { caps(&s.condition) };
-    let (sw, _) = if fits { (sw, sh) } else { m.measure(&text, &ss) };
-    marks.push(Mark::new(MarkKind::Text { text, style: ss, x: c.0 - sw / 2.0, y: d * 0.42 + th, w: sw, h: sh }, InkRole::OnPlate).dim(face::DIM));
+    // The ring is narrower down here than across the middle.
+    let y = d * 0.42 + th;
+    let inside = d * (0.5 - RING_INSET - RING_DOT - RING_GAP);
+    let below = (y + sh - c.1).min(inside);
+    let room = 2.0 * (inside * inside - below * below).sqrt();
+    // With today's range where the disc is wide enough for it.
+    let (text, (sw, sh)) = if sw <= d * DISC_LINE {
+        (small, (sw, sh))
+    } else {
+        let text = caps(&s.condition);
+        let size = m.measure(&text, &ss);
+        (text, size)
+    };
+    let k = (room / sw.max(1.0)).clamp(DISC_SHRINK, 1.0);
+    let (ss, sw, sh) = (super::layout::TextStyle { size: ss.size * k, ..ss }, sw * k, sh * k);
+    marks.push(Mark::new(MarkKind::Text { text, style: ss, x: c.0 - sw / 2.0, y, w: sw, h: sh }, InkRole::OnPlate).dim(face::DIM));
     marks
 }
 
@@ -144,8 +162,9 @@ pub fn hourly_layout(w: &WeatherWidget, f: Option<&Forecast>, l: &Lingo, units: 
     let top = icon + text_h + px(GAP);
     let (lo, hi) = hours.iter().fold((f32::MAX, f32::MIN), |(a, b), (_, _, t)| (a.min(*t), b.max(*t)));
     let span = (hi - lo).max(1.0);
-    // A chart: time runs left to right in every language.
-    let pt = |i: usize, t: f32| (cw * (i as f32 + 0.5), top + px(CURVE_H) * (1.0 - (t - lo) / span));
+    // Time runs in reading order, like the forecast's days beside it.
+    let column = |i: usize| if l.rtl { n - 1 - i } else { i };
+    let pt = |i: usize, t: f32| (cw * (column(i) as f32 + 0.5), top + px(CURVE_H) * (1.0 - (t - lo) / span));
     let pts: Vec<(f32, f32)> = hours.iter().enumerate().map(|(i, (_, _, t))| pt(i, *t)).collect();
     // A Catmull-Rom spline through the hours.
     let mut curve = Vec::with_capacity(n * SMOOTH_STEPS);
@@ -183,4 +202,40 @@ pub fn hourly_layout(w: &WeatherWidget, f: Option<&Forecast>, l: &Lingo, units: 
         marks.push(Mark::new(MarkKind::Text { text: label, style: hs.clone(), x: x - lw / 2.0, y: bottom + px(GAP), w: lw, h: lh }, InkRole::Fg).dim(face::DIM));
     }
     marks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::layout::tests::Fixed;
+
+    #[test]
+    fn the_hours_run_in_reading_order() {
+        let mut forecast = super::super::WidgetScene::preview(Vec::new()).forecast.unwrap();
+        forecast.hours = vec![(18, "sun", 23.0), (19, "cloud", 22.0), (20, "moon", 20.0)];
+        let widget = WeatherWidget::default();
+        let icons = |rtl| {
+            let l = Lingo::of(&widget.locale, rtl, None);
+            let marks = hourly_layout(&widget, Some(&forecast), &l, mandara_config::Units::default(), true, 1.0, &mut Fixed);
+            marks.iter().filter_map(|m| if let MarkKind::Icon { name, x, .. } = &m.kind { Some((*name, *x)) } else { None }).collect::<Vec<_>>()
+        };
+        let (ltr, rtl) = (icons(false), icons(true));
+        assert_eq!(ltr.iter().map(|i| i.0).collect::<Vec<_>>(), ["sun", "cloud", "moon"]);
+        assert!(ltr.is_sorted_by(|a, b| a.1 < b.1), "{ltr:?}");
+        assert!(rtl.is_sorted_by(|a, b| a.1 > b.1), "{rtl:?}");
+        assert_eq!((ltr[0].1, ltr[2].1), (rtl[2].1, rtl[0].1), "the same columns");
+    }
+    #[test]
+    fn the_line_on_the_disc_stays_inside_its_ring() {
+        let w = WeatherWidget::default();
+        let l = Lingo::of(&w.locale, false, None);
+        for condition in ["Rain", "Clear sky", "Partly cloudy", "Thunderstorm, hail"] {
+            let s = WeatherStrings { temp: "19°".into(), condition: condition.into(), today: Some((15.0, 20.0)), icon: "sun", ..Default::default() };
+            let marks = disc_layout(&w, &s, &l, mandara_config::Units::default(), 1.0, &mut Fixed);
+            let r = ranges::DISC_DEFAULT_PX / 2.0;
+            let Some(Mark { kind: MarkKind::Text { text, x, y, w, h, .. }, .. }) = marks.last() else { panic!("no line") };
+            let (dx, dy) = ((x - r).abs().max(x + w - r), y + h - r);
+            assert!(dx.hypot(dy) < r * (1.0 - 2.0 * RING_INSET), "{text}: {}", dx.hypot(dy) / r);
+        }
+    }
 }

@@ -20,6 +20,8 @@ use mandara_services::{
 pub struct Hub {
     revisions: domains::Revisions,
     pub media: Option<MediaState>,
+    /// When the playing track began, or went on after a pause.
+    pub media_since: Option<std::time::Instant>,
     pub network: NetworkState,
     pub bluetooth: BluetoothState,
     pub audio: AudioState,
@@ -185,6 +187,12 @@ fn set_media(slot: &mut Option<MediaState>, mut value: Option<MediaState>) -> bo
     set(slot, value)
 }
 
+/// Whether `new` begins to play: another track, or one that was paused.
+fn starts(old: Option<&MediaState>, new: Option<&MediaState>) -> bool {
+    let playing = |m: &MediaState| m.status == mandara_services::PlaybackStatus::Playing;
+    new.is_some_and(|new| playing(new) && old.is_none_or(|old| !playing(old) || old.track_key() != new.track_key()))
+}
+
 /// Replaces `slot` with `value`, reporting whether it differed.
 fn set<T: PartialEq>(slot: &mut T, value: T) -> bool {
     if *slot == value {
@@ -255,7 +263,12 @@ pub fn init_hub(cx: &mut App) -> Entity<Hub> {
     cx.set_global(GlobalHub(hub.clone()));
     crate::outputs::watch_focused_monitor(&hub, cx);
 
-    pump(hub.clone(), media.updates.clone(), Domains::MEDIA, |h, s| set_media(&mut h.media, s), cx);
+    pump(hub.clone(), media.updates.clone(), Domains::MEDIA, |h, s| {
+        if starts(h.media.as_ref(), s.as_ref()) {
+            h.media_since = Some(std::time::Instant::now());
+        }
+        set_media(&mut h.media, s)
+    }, cx);
     pump(hub.clone(), network.updates.clone(), Domains::NETWORK, |h, s| set(&mut h.network, s), cx);
     pump(hub.clone(), bluetooth.updates.clone(), Domains::BLUETOOTH, |h, s| set(&mut h.bluetooth, s), cx);
     pump(hub.clone(), audio.updates.clone(), Domains::AUDIO, |h, s| set(&mut h.audio, s), cx);
@@ -503,6 +516,22 @@ mod tests {
         assert_eq!(state.title, "Track");
         assert_eq!(state.position, std::time::Duration::from_secs(12));
         assert_eq!(state.position_at, next_at);
+    }
+
+    #[test]
+    fn a_track_starts_when_it_plays_anew_and_never_while_it_goes_on() {
+        let with = |of: &MediaState, change: fn(&mut MediaState)| {
+            let mut state = of.clone();
+            change(&mut state);
+            state
+        };
+        let paused = with(&MediaState::default(), |m| (m.status, m.title) = (mandara_services::PlaybackStatus::Paused, "First".into()));
+        let playing = with(&paused, |m| m.status = mandara_services::PlaybackStatus::Playing);
+        let next = with(&playing, |m| m.title = "Second".into());
+        let later = with(&playing, |m| m.position = std::time::Duration::from_secs(40));
+        assert!(starts(None, Some(&playing)) && starts(Some(&paused), Some(&playing)) && starts(Some(&playing), Some(&next)));
+        assert!(!starts(Some(&playing), Some(&later)), "it only went on");
+        assert!(!starts(Some(&playing), Some(&paused)) && !starts(Some(&playing), None) && !starts(None, None));
     }
 
     #[test]

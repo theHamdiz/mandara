@@ -195,6 +195,26 @@ fn restoring_keeps_the_keep_components_choice() {
     );
 }
 
+/// Which sliders are visualizers is yours: picking a look, restoring your
+/// setup and a look of your own all leave it as it is now.
+#[test]
+fn no_look_and_no_restore_changes_which_sliders_are_visualizers() {
+    use crate::desktop::{SliderVisualizer, SliderVisualizerStyle};
+    let of = |c: &ShellConfig| (c.style.slider_visualizer, c.style.slider_visualizer_style);
+    let mine = ShellConfig::default();
+    let before = before_snapshot(&mine, "2026-12-24 12:00").expect("own setup is snapshotted");
+    let mut look = find("night-frame").unwrap().apply(&mine, LookOptions::default());
+    let plain = crate::user_looks::projection(&look);
+    look.style.slider_visualizer = SliderVisualizer::Both;
+    look.style.slider_visualizer_style = SliderVisualizerStyle::Wave;
+    let chosen = of(&look);
+    assert_eq!(of(&restore(&look, &before).unwrap()), chosen, "restored: still the choice made since");
+    for next in &LOOKS {
+        assert_eq!(of(&next.apply(&look, LookOptions::default())), chosen, "{}", next.id);
+    }
+    assert_eq!(crate::user_looks::projection(&look), plain, "changing it doesn't make a look of your own");
+}
+
 /// Picking a look brings its component designs; a design picked
 /// afterwards stays; keeping your own designs leaves them alone; and the
 /// switch survives looks and a save.

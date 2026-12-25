@@ -235,6 +235,8 @@ fn counts_agree_with_their_number() {
     for (lang, one, more) in [(Lang::De, "1 Benachrichtigung", "3 Benachrichtigungen"), (Lang::Fr, "1 notification", "3 notifications"), (Lang::Ja, "1 件の通知", "3 件の通知")] {
         assert_eq!([say(lang, 1), say(lang, 3)], [one, more]);
     }
+    let apps = |n: usize| with_language(Some(Lang::Ar), || tn("1 app", "{n} apps", n, &[("n", &n)]));
+    assert_eq!([1, 2, 3, 31, 100].map(apps), ["تطبيق واحد", "تطبيقان", "\u{200f}3 تطبيقات", "\u{200f}31 تطبيقًا", "\u{200f}100 تطبيق"]);
     // A text without forms of its own keeps the one it has.
     assert_eq!(with_language(Some(Lang::Ar), || tn("1 verse", "{n} verses", 6, &[("n", &6)])), "الآيات: 6");
     assert_eq!(with_language(Some(Lang::Ar), || tn("1 verse", "{n} verses", 2, &[("n", &2)])), "آيتان");
@@ -321,6 +323,16 @@ fn catalogs_parse_and_keep_placeholders() {
             }
             assert_eq!(placeholders(k), placeholders(v), "{}: placeholders differ in {k:?} → {v:?}", lang.code());
         }
+    }
+}
+
+/// The same for a reading put into a sentence: "25°" stays "25°" after a
+/// right-to-left word.
+#[test]
+fn the_days_high_and_low_keep_their_degree_sign_in_right_to_left_languages() {
+    for lang in Lang::ALL.into_iter().filter(|l| l.is_rtl()) {
+        let text = source_catalog(lang).get("H {high}  L {low}").unwrap().to_string();
+        assert!(text.contains("\u{200E}{high}") && text.contains("\u{200E}{low}"), "{}: {text}", lang.code());
     }
 }
 

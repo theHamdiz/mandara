@@ -47,11 +47,15 @@
 1 = first
 1 = top (default: bottom)
 1 app
+1 app crashed
 1 area
 1 ayah
 1 book
+1 database
 1 day
+1 drive · {mounted} mounted
 1 family
+1 favourite
 1 good step this week
 1 hadith
 1 hour
@@ -3918,6 +3922,7 @@ Inspecting
 Inspecting…
 Install
 Install & use
+Install 1 app
 Install KDE Connect on your computer and phone, then pair them here.
 Install a cursor theme from an archive or a folder on this computer, or from a link. Every theme found in it is checked (an index.theme and readable cursor files); nothing in it is run.
 Install a folder…
@@ -4665,6 +4670,7 @@ Looking for lyrics…
 Looking for monitors…
 Looking for repositories…
 Looking for your devices…
+Looking inside 1 file…
 Looking inside {count} files…
 Looking up Mandara {version}…
 Looking…
@@ -6581,6 +6587,7 @@ Preview the lock screen
 Preview the network password dialog with a fake network (nothing connects)
 Preview the pairing dialog with a fake device (nothing is paired)
 Preview unavailable
+Preview with sample movement, not your music
 Preview — any password unlocks · Esc closes
 Previewing {preset}: {feel}
 Previews per row
@@ -6636,6 +6643,7 @@ Progress bars
 Progress design
 Progress in the bar
 Progress reported by an app's notifications, on its icon
+Progress sliders
 Project
 Projects
 Prostration
@@ -6915,6 +6923,7 @@ Reddit's reply was too large
 Redo
 Redraw interval p50
 Reduce motion
+Reduced motion is on, so these stay plain sliders
 References and links follow sunnah.com. Muwatta Malik is numbered as in the dataset and links to its book.
 Refraction
 Refresh
@@ -7640,6 +7649,7 @@ Sent to KeePassXC. It can't confirm the result without its Secret Service integr
 Sentence
 Sentences, 358
 Sentences, 439
+Separate bars, or one smooth wave
 Separate buttons close together; the chosen one fills and rounds fully
 Separate side bars: a glass pill per group, one island, or a slab along the whole edge
 Separate up to 24 entity ids with spaces; empty shows the first available entities
@@ -7688,7 +7698,7 @@ Set up in Studio
 Set up your keyboard layouts, mouse and touchpad
 Set volume to 40
 Set window animations in Plasma's System Settings
-Sets every component below at once; corner size, shadows, panel edges and the slider handle stay yours
+Sets every component below at once; corner size, shadows, panel edges, the slider handle and sliders as visualizers stay yours
 Sets the cursor and its size live in your compositor and in Mandara's compositor drop-in
 Sets the cursor in Mandara's compositor drop-in and live
 Sets the icon theme for Mandara's launcher, dock and tray and for GTK, Qt and KDE apps, one setting at a time, and puts back what was there when you follow your desktop again
@@ -7990,8 +8000,10 @@ Slide the numbered tiles into order, on boards from 3 × 3 to 8 × 8
 Slide the numbers into order right on the desktop: click a tile, or use the arrows
 Slider design
 Slider handle
+Slider visualizer style
 Slider with min and max, otherwise a number field
 Sliders
+Sliders as visualizers
 Slides out from the left edge: its tabs and cards, how it behaves and how it looks.
 Slides out from the right edge: its tabs and cards, how it behaves and how it looks.
 Slides out with tabs and cards
@@ -8316,6 +8328,7 @@ Sunset to sunrise at your location (Date, time & location, else the weather loca
 Super
 Super+Space
 Superscript
+Support me on Patreon
 Support report
 Supported by:
 Supported interface languages
@@ -9108,6 +9121,7 @@ The signed release has no unique checksum for this archive.
 The skwir download has no skwir program, so it wasn't installed
 The skwir download holds an entry Mandara doesn't install ({path}), so it wasn't installed
 The skwir download is larger than Mandara accepts, so it wasn't installed
+The slider itself moves with the music: the track's position, the volume, or both. Panels showing such a slider leave out their own visualizer. Microphone, brightness and app sliders stay plain
 The slideshow playlist is empty
 The slideshow's settings, source size, next change and pause
 The snapshot destination already exists.
@@ -9637,6 +9651,7 @@ Turn on Separators first
 Turn on Shadow first
 Turn on Show names on hover first
 Turn on Side bars first
+Turn on Sliders as visualizers first
 Turn on group or item capsules first
 Turn on names first
 Turn on the depth effect first
@@ -10061,6 +10076,7 @@ Volume down
 Volume in the bar
 Volume keys, the bar's scroll and `audio volume up / down`
 Volume per station
+Volume sliders
 Volume step
 Volume up
 Volume, brightness and the other pop-up indicators
@@ -10546,7 +10562,7 @@ Your own config also sets {outputs}; your line may win over the drop-in
 Your own cursors
 Your own files
 Your own icon sets
-Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges and the slider handle stay yours
+Your own mix of designs. A preset sets every component below at once; corner size, shadows, panel edges, the slider handle and sliders as visualizers stay yours
 Your own plugins while you build them: enabled automatically and reloaded on every change.
 Your package manager couldn't fit this package with what is already installed.
 Your package manager installs and updates skwir, along with Mandara

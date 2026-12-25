@@ -191,6 +191,23 @@ pub fn domain_view_observing(
     build(tick, Updates::Domains(domains), observe, render, cx)
 }
 
+/// Runs `f` each time the panel `id` opens, before its first frame: a panel
+/// whose size follows settings or data sets it here, so it opens at the size
+/// it will have.
+pub fn on_panel_open(id: &'static str, cx: &mut Context<FnView>, f: impl Fn(&App) + 'static) -> Option<Subscription> {
+    let mut open = false;
+    Some(cx.observe(&crate::state::shell(cx), move |_, shell, cx| {
+        if opens(&mut open, shell.read(cx).panel.as_deref() == Some(id)) {
+            f(cx);
+        }
+    }))
+}
+
+/// Whether a panel that was `open` (or not) opens now that it `shows`.
+fn opens(open: &mut bool, shows: bool) -> bool {
+    !std::mem::replace(open, shows) && shows
+}
+
 #[track_caller]
 fn build(
     tick: Option<Duration>, updates: Updates,
@@ -205,4 +222,18 @@ fn build(
         view._subscriptions.extend(observe(cx));
         view
     }).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A panel sets its size once as it opens; what the shell reports while
+    /// it stays open never resizes it.
+    #[test]
+    fn a_panel_opens_once_until_it_closes() {
+        let mut open = false;
+        let seen = [false, true, true, true, false, false, true].map(|shows| opens(&mut open, shows));
+        assert_eq!(seen, [false, true, false, false, false, false, true]);
+    }
 }

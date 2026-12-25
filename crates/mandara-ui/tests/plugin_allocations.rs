@@ -3,10 +3,14 @@
 use std::cell::Cell;
 use std::hint::black_box;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{Bounds, Pixels, point, px, size};
 use mandara_services::net_speed::RateHistory;
-use mandara_ui::{bidi, slider_model};
+use mandara_ui::{
+    bidi,
+    slider_model::{self, Commit, LiveValue, Track},
+};
 
 #[path = "../src/plugins/net_speed/chart_samples.rs"]
 mod chart_samples;
@@ -24,8 +28,6 @@ mod plugin_switches;
 mod progress_order;
 #[path = "../src/plugins/progress/state.rs"]
 mod progress_state;
-#[path = "../src/plugins/media/scrub_state.rs"]
-mod scrub_state;
 #[path = "../src/plugins/settings_cache.rs"]
 mod settings_cache;
 #[path = "../src/plugins/resources/temperature_rows.rs"]
@@ -88,19 +90,17 @@ fn labels_of_a_language_are_built_once() {
     }
 }
 
-/// Warm redraws share gesture geometry and borrow either history window.
+/// A seek's drag and warm chart redraws borrow what they already have.
 #[test]
 fn scrubber_and_chart_updates_reuse_existing_storage() {
     const UPDATES: usize = 32;
-    let scrubber = Rc::new(scrub_state::ScrubState::default());
-    scrubber.bounds.set(Bounds {
-        origin: point(px(10.0), px(0.0)),
-        size: size(px(100.0), px(10.0)),
-    });
+    let now = Instant::now();
+    let mut seek = LiveValue::new(Commit::OnRelease);
     let mut history = RateHistory::default();
     history.seconds.extend([(1.5, 2.25); 60]);
     history.buckets.extend([(0.125, 0.0625); 60]);
-    // The previous render/cache expressions provide a live positive control.
+    // The old per-render bounds cell and cache expressions provide a live
+    // positive control (a whole painted slider: `slider_gestures.rs`).
     let before = allocations(|| {
         for _ in 0..UPDATES {
             black_box(Rc::new(Cell::new(Bounds::<Pixels>::default())));
@@ -108,30 +108,21 @@ fn scrubber_and_chart_updates_reuse_existing_storage() {
         }
     });
     let after = allocations(|| {
+        seek.press(0.0, now);
         for frame in 0..UPDATES {
-            let handler = black_box(scrubber.clone());
-            black_box(handler.fraction(px(35.0)));
+            let at = Track::EDGE_TO_EDGE.value_at(10.0 + frame as f32, 10.0, 100.0, false);
+            assert_eq!(seek.pointer_moved(at, true, now), None);
+            black_box(seek.shown(0.5, now));
             let samples = chart_samples::chart_samples(Some(&history), frame % 2 == 0).unwrap();
             for sample in chart_samples::chart_columns(samples, 60) {
                 black_box(sample);
             }
         }
+        black_box(seek.release(now));
     });
-    eprintln!(
-        "{UPDATES} view/cache updates: old expressions {before:?}, reused state {after:?}; ScrubState={} B, bounds={} B",
-        size_of::<scrub_state::ScrubState>(),
-        size_of::<Bounds<Pixels>>()
-    );
-    assert_eq!(
-        before.0,
-        UPDATES * 2,
-        "the counter must see both old temporary allocations"
-    );
-    assert_eq!(
-        after,
-        (0, 0),
-        "warm gesture and history access must not allocate"
-    );
+    eprintln!("{UPDATES} view/cache updates: old expressions {before:?}, reused state {after:?}; seek state={} B", size_of::<LiveValue>());
+    assert_eq!(before.0, UPDATES * 2, "the counter must see both old temporary allocations");
+    assert_eq!(after, (0, 0), "warm gesture and history access must not allocate");
 }
 
 /// Boundary selection no longer allocates a temporary list each visible tick.

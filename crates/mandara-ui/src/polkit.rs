@@ -39,6 +39,8 @@ use crate::icons::icon;
 
 /// Text caret blink half-period (platform convention).
 const CARET_BLINK: Duration = Duration::from_millis(530);
+/// What PAM asks for a password when the system has no translation of it.
+const PAM_PASSWORD: &str = "Password";
 /// Fake password check of the polkit dialog demo.
 const DEMO_CHECK_DELAY: Duration = Duration::from_millis(500);
 
@@ -625,7 +627,7 @@ impl Render for PolkitDialog {
 
         // Password pill.
         let echo = self.prompt.as_ref().is_some_and(|(_, e)| *e);
-        let placeholder = self.prompt.as_ref().map(|(text, _)| text.trim().trim_end_matches(':').to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| t("Password").into());
+        let placeholder = self.prompt.as_ref().map(|(text, _)| text.trim().trim_end_matches(':').to_string()).filter(|s| !s.is_empty() && s != PAM_PASSWORD).unwrap_or_else(|| t("Password").into());
         let caret_on = (self.blink_from.elapsed().as_millis() / 530).is_multiple_of(2) && !self.busy;
         let content = if self.input.is_empty() {
             div().text_color(p.on_surface_variant.with_alpha(0.7).hsla()).child(placeholder).into_any_element()
@@ -658,7 +660,7 @@ impl Render for PolkitDialog {
                 let caret = || div().w(px(m::CARET_W)).h(px(m::CARET_H)).bg(p.primary.hsla());
                 div()
                     .flex_1()
-                    .flex()
+                    .typed_row(if echo { &self.input } else { "" })
                     .items_center()
                     .min_w_0()
                     .when(caret_on && empty, |d| d.child(caret()))

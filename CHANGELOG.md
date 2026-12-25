@@ -7,11 +7,11 @@ About → What's new shows it too.
 ## Unreleased
 
 Jay and Pinnacle are supported, Studio has a library of free fonts, there are
-three new games, a picture puzzle, a number slide and Minesweeper, panels read
-right to left in Arabic, six more parts of Mandara are plugins, a display change
-you do not confirm undoes itself, clocks, dates and emoji follow your language,
-and every verse and hadith shows whole, with as many Jannah reminders a day as
-you like.
+three new games, a picture puzzle, a number slide and Minesweeper, sliders can
+move with your music, panels read right to left in Arabic, six more parts of
+Mandara are plugins, a display change you do not confirm undoes itself, clocks,
+dates and emoji follow your language, and every verse and hadith shows whole,
+with as many Jannah reminders a day as you like.
 
 ### New
 
@@ -53,6 +53,11 @@ you like.
   `install`, `remove` and `sources` do the same, with JSON replies, and
   `fonts install *.ttf` takes the files in the folder you are in. An open
   library in Studio keeps up with them.
+- **Sliders that move with the music.** Studio → Themes → Components →
+  **Sliders as visualizers** turns the media player's track slider, the
+  volume slider, or both into their own visualizer, as bars or a smooth
+  wave. Panels showing such a slider leave out their separate visualizer and
+  close the gap. Off by default.
 - **Six more parts of Mandara are plugins.** On-screen displays, Displays,
   Input devices, Default apps & startup, Automations (your event hooks) and
   Users can now be switched off or removed in Studio → Plugins, like the
@@ -68,6 +73,11 @@ you like.
 
 ### Improved
 
+- **A new address: mandara.sh.** The website, the guides and the install command
+  now live at [mandara.sh](https://mandara.sh/). Links to the old address still
+  lead there.
+- **Support Mandara on Patreon.** Studio → About, the website, the README and
+  GitHub's Sponsor button link to it beside Ko-fi.
 - **Choose digits and calendar for all desktop clocks at once.** Studio →
   Plugins → Clock has *Digits* and *Calendar* for every desktop clock and
   widget. One that has a choice of its own in Desktop widgets keeps it, and
@@ -98,6 +108,75 @@ you like.
 
 ### Fixed
 
+- **The website's top bar fits every screen.** On tablets and small laptop
+  windows its buttons ran over the name and out of the bar.
+- **The website uses your screen.** The homepage and the guides fill at least
+  80% of the window instead of a narrow column in the middle of a large one.
+- **Arabic menus and panels line up.** The Mandara menu, the media and
+  sound panels and their sidebar cards now follow the reading direction in
+  Arabic and other right-to-left languages. So do the weather panel, card
+  and desktop widgets, whose hours and days start at the right, the
+  sidebar's header and its quick toggles.
+- **The app grid, drives, prompts and screenshot tools follow Arabic too.**
+  The dock's app grid with its *New* badges and menu, the drives panel, the
+  prompts for network, keyring, Bluetooth and administrator passwords, the
+  screenshot toolbar and the session menu's grid now start at the right in
+  right-to-left languages, and the left and right arrow keys move the way
+  they point. A size such as “68.7 GB” keeps its order there.
+- **The last rows that stayed left to right in Arabic.** The dock's right-click
+  menu, its folder stacks and the clipboard start on the right, with the
+  magnifier, the icons and the arrow keys on the side you read from. So do the
+  desktop calendar's month and next event, the wallpaper picker's controls and
+  marks, the colour picker's loupe, and the buttons of a floating panel.
+- **Notes read the way they are written.** Lists, quotes and tables start on the
+  side their own words start on: an English list keeps its bullets on the left
+  in an Arabic interface, and an Arabic one has them on the right in an English
+  interface.
+- **The colour picker's loupe shows its colour again.** The swatch beside the
+  hex code was squeezed to a thin line, and the RGB numbers of lighter colours
+  ran out of the card. The swatch has its full size now, and at the smaller zoom
+  steps the numbers sit under the code.
+- **Arabic counts agree with their number.** The number of apps, drives, files
+  and databases now reads “تطبيقان”, “3 تطبيقات” and “31 تطبيقًا”.
+- **One wheel step moves a row of chips once.** It went twice as far as it
+  should, in the app grid, the clipboard and the Hadith panel. In Arabic it
+  could stop the row from moving at all.
+- **Degree and percent signs stay at their number.** With Arabic digits, or
+  after Arabic, Persian or Urdu words, a desktop widget could show
+  “١٦ °٢٠°”. Every weather style now keeps each sign, and the minus below
+  zero, at its own number, and so do the weather panel and the main menu.
+- **Radio in your language.** The status badge is translated in
+  Arabic, German, Persian, Turkish and Urdu, and the favourites start from
+  the right side in right-to-left languages.
+- **Clearer microphone icon at zero volume.** The icon in a volume slider
+  keeps its contrast when the slider is at the very start.
+- **No stray marks along the media panel's edge.** Faint dashes could show
+  on its right and bottom edges.
+- **A long track title fits the lock screen.** It ends in “…” instead of
+  running off both sides, and in Arabic the weather comes first from the right.
+  The line also keeps its distance from the date above it.
+- **The screen locks whatever is playing.** A track with an absurdly long name
+  (over 100,000 letters) could keep the lock screen from starting.
+- **One Arabic name.** Mandara is «المندرة» in every Arabic text; some spelled
+  it another way.
+- **Weather widgets in Arabic, Persian and Urdu.** Wind reads “كم/س” again, the
+  slash had moved in front of it, and a day's high comes first from the right.
+  The line on the round widget no longer runs into its ring in any language.
+- **The ring leaves the date alone.** The ring around the desktop clock that
+  moves with your music ran straight through the date under it. It now ends at
+  one edge of that line and goes on at the other, however long the line is. A
+  clock with neither a date nor the weather no longer shows an empty pill.
+- **One kind of digits in a date line.** In Arabic, Persian and Urdu a desktop
+  clock could show “25 ديسمبر” beside “١٥ رجب ١٤٤٨”. The Hijri date now has the
+  same digits as the clock and the other date, in every desktop widget and in
+  the Prayer times panel. A Hijri date in Arabic that you turned on in another
+  language stays as it is.
+- **A Hijri calendar counts Hijri days.** A desktop calendar set to the Hijri
+  calendar wrote “Rajab 1448” above the days of December. The month, week and
+  moon calendars now show the days of the Hijri month, today's day turns at
+  sunset, and all follow your Prayer times correction.
+- **Search boxes have room again.** In World clock, Containers, Processes,
+  Services and other panels, the text sat right against the magnifier.
 - **Desktop clocks speak your language.** Unless Mandara is in Arabic, they
   show Western digits, and outside Arabic, Persian and Urdu only the
   Gregorian date. The depth clock and the Montaza Crimson look used to show

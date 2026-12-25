@@ -32,6 +32,14 @@ body,
   background-color: var(--page-background);
 }
 
+/* A guide fills at least 80% of the window. Its text grows a little with it,
+   so the longer lines stay easy to follow. */
+.container-lg.markdown-body {
+  max-width: max(1012px, 84vw);
+  font-size: clamp(16px, .9vw, 20px);
+  line-height: 1.6;
+}
+
 .markdown-body a { color: var(--page-link); }
 .markdown-body img { background-color: transparent; }
 .markdown-body blockquote { color: var(--page-muted); }

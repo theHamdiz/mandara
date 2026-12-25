@@ -30,6 +30,7 @@
   <a href="docs/README.md"><img src="https://img.shields.io/badge/docs-22D3EE?style=for-the-badge&logo=readthedocs&logoColor=0B1026&labelColor=22D3EE" alt="Documentation"/></a>
   <a href="#license"><img src="https://img.shields.io/badge/GPL--3.0-8B5CF6?style=for-the-badge&logo=gnu&logoColor=E9E5FF&labelColor=0B1026" alt="GPL-3.0-or-later"/></a>
   <a href="https://ko-fi.com/thehamdiz"><img src="https://img.shields.io/badge/Ko--fi-support-22D3EE?style=for-the-badge&logo=ko-fi&logoColor=E9E5FF&labelColor=0B1026" alt="Support on Ko-fi"/></a>
+  <a href="https://patreon.com/theHamdiz"><img src="https://img.shields.io/badge/Patreon-support-8B5CF6?style=for-the-badge&logo=patreon&logoColor=E9E5FF&labelColor=0B1026" alt="Support on Patreon"/></a>
   <a href="#donate-crypto"><img src="https://img.shields.io/badge/crypto-donate-F7931A?style=for-the-badge&logo=bitcoin&logoColor=E9E5FF&labelColor=0B1026" alt="Donate crypto"/></a>
 </p>
 
@@ -52,7 +53,7 @@
 
 <p align="center">
   <a href="docs/install.md"><b>Install</b></a> ·
-  <a href="https://thehamdiz.github.io/mandara/">Website</a> ·
+  <a href="https://mandara.sh/">Website</a> ·
   <a href="docs/README.md"><b>Documentation</b></a> ·
   <a href="docs/studio.md">Studio</a> ·
   <a href="docs/plugins.md">Plugins</a> ·
@@ -226,7 +227,7 @@ Al-Dossary, Abdulrashid Sufi and Abdul Basit Abdul Samad.
 One command, from any shell:
 
 ```bash
-sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://thehamdiz.github.io/mandara/install.sh -o "$f" && sh "$f" "$@"' sh
+sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://mandara.sh/install.sh -o "$f" && sh "$f" "$@"' sh
 ```
 
 The download shows size and progress, verifies the signature and checksum, and opens
@@ -297,11 +298,12 @@ Mandara is free, open source and always will be. If it makes your desktop a
 little nicer, you can help cover development time and AI credits:
 
 [![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/thehamdiz)
+[![Join on Patreon](https://img.shields.io/badge/Patreon-Become%20a%20member-FF424D?logo=patreon&logoColor=white)](https://patreon.com/theHamdiz)
 
 ### Donate crypto
 
 Scan a code with your wallet, or press the copy button on an address below.
-On [the website](https://thehamdiz.github.io/mandara/#support) each address
+On [the website](https://mandara.sh/#support) each address
 also opens straight in your wallet app.
 
 <table>

@@ -28,7 +28,7 @@ use gpui::{AnyElement, ClickEvent, Context, FontWeight, Global, InteractiveEleme
 use mandara_config::ShellConfig;
 use mandara_config::apps::{self, APP_CATEGORIES, AppCategory, AutostartEntry, AutostartNew, AutostartOrigin, DesktopEntry};
 use mandara_core::ToGpui;
-use mandara_i18n::{t, tf, tk, tr};
+use mandara_i18n::{t, tf, tk, tn, tr};
 use mandara_services::app_uninstall::{self as un, Choices, InstalledApp, Plan, Source, SystemRunner};
 use mandara_theme::{Color, MandaraPalette};
 use mandara_ui::icons::icon;
@@ -578,7 +578,7 @@ impl StudioView {
                             .text_size(px(TEXT_12_PX))
                             .text_color(p.on_surface_variant.hsla())
                             .font_features(mandara_ui::fonts::tabular_nums())
-                            .child(if total == 1 { t("1 app").to_string() } else { tf("{count} apps", &[("count", &total)]) }),
+                            .child(tn("1 app", "{count} apps", total, &[("count", &total)])),
                     )
                     .child(button("apps-install", "download", t("Install app…"), true, p).on_click(cx.listener(|_, _: &ClickEvent, _, cx| Self::apps_pick_and_install(cx)))),
             )
