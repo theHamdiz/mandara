@@ -251,7 +251,8 @@ fn stat(label: &'static str, value: impl Into<SharedString>, extra: Option<AnyEl
         .into_any_element()
 }
 
-/// Columns for the bucketed history; empty slots stay empty (never fake data).
+/// Columns for the bucketed history, the oldest at the reading start; empty
+/// slots stay empty (never fake data).
 fn history_bars(buckets: &[Option<f32>], height: f32, (from, to): (Color, Color), palette: &MandaraPalette) -> AnyElement {
     let n = buckets.len().max(1);
     let well = palette.on_surface.with_alpha(alpha(WASH_FAINT, palette));
@@ -262,7 +263,7 @@ fn history_bars(buckets: &[Option<f32>], height: f32, (from, to): (Color, Color)
         .p(px(SPARK_PAD_PX))
         .rounded(px(crate::style::radius(SPARK_RADIUS_PX)))
         .bg(well.hsla())
-        .flex()
+        .row()
         .items_end()
         .gap(px(SPARK_GAP_PX))
         .children(buckets.iter().enumerate().map(move |(i, b)| {

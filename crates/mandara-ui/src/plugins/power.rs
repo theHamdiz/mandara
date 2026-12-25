@@ -729,11 +729,18 @@ pub fn charge_gauge(frac: f32, (from, to): (Color, Color), palette: &MandaraPale
         .into_any_element()
 }
 
+/// The left edge of the graph's column `c` (0 the oldest) in a plot `w` wide
+/// at `x0`: columns start at the reading start.
+fn column_x(c: usize, x0: f32, w: f32, rtl: bool) -> f32 {
+    if rtl { (x0 + w).round() - (c + 1) as f32 * GRAPH_COL_PX } else { x0 + c as f32 * GRAPH_COL_PX }
+}
+
 /// The charge history as an area graph: whole-pixel columns whose fill
 /// fades toward the baseline (alpha linear in height, so neighbouring
 /// columns share one gradient), a line of overlapping dots along the top
-/// and a dot at "now". Time runs left to right in every language.
+/// and a dot at "now". Time runs in reading order, like the labels under it.
 fn charge_graph(curve: Vec<Option<f32>>, (from, to): (Color, Color)) -> impl IntoElement {
+    let rtl = crate::bidi::rtl();
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
@@ -751,7 +758,7 @@ fn charge_graph(curve: Vec<Option<f32>>, (from, to): (Color, Color)) -> impl Int
                     continue;
                 };
                 let tint = from.mix(to, x01);
-                let x = x0 + c as f32 * GRAPH_COL_PX;
+                let x = column_x(c, x0, w, rtl);
                 let y = top + (1.0 - v) * plot;
                 let column = Bounds { origin: point(px(x), px(y)), size: size(px(GRAPH_COL_PX), px(y0 + h - y)) };
                 window.paint_quad(fill(column, oklab_gradient(ANGLE_DOWN_DEG, tint.with_alpha(GRAPH_AREA_ALPHA * v), tint.with_alpha(0.0))));
@@ -897,7 +904,7 @@ fn battery_hero(d: &PowerDevice, named: bool, history: Option<&(Instant, Duratio
         let axis = div()
             .mt(px(AXIS_GAP))
             .h(px(AXIS_H))
-            .ltr_row()
+            .row()
             .items_center()
             .justify_between()
             .font_features(tabular_nums())
@@ -1756,6 +1763,15 @@ pub fn register(r: &mut PluginRegistry) {
 mod tests {
     use super::*;
     use mandara_services::power::{Profile, Threshold};
+
+    #[test]
+    fn the_charge_history_starts_at_the_reading_start() {
+        let (cols, w) = (100, 100.0 * GRAPH_COL_PX);
+        assert_eq!((column_x(0, 10.0, w, false), column_x(cols - 1, 10.0, w, false)), (10.0, 10.0 + w - GRAPH_COL_PX));
+        for c in 0..cols {
+            assert_eq!(column_x(c, 10.0, w, true), column_x(cols - 1 - c, 10.0, w, false), "the same columns, the oldest at the right");
+        }
+    }
 
     #[test]
     fn durations_read_naturally() {

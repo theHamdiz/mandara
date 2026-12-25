@@ -368,6 +368,7 @@ fn weekday_short(d: NaiveDate) -> &'static str {
     }
 }
 
+/// A bar per day in reading order: the oldest first, today last.
 fn week_chart(days: &[(NaiveDate, u64)], today: NaiveDate, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     let max = days.iter().map(|(_, s)| *s).max().unwrap_or(0).max(SECS_PER_HOUR);
@@ -388,7 +389,7 @@ fn week_chart(days: &[(NaiveDate, u64)], today: NaiveDate, palette: &MandaraPale
             .child(div().w(px(BAR_W)).h(px(h)).rounded(px(crate::style::radius(BAR_RADIUS))).bg(oklab_gradient(ANGLE_DOWN_DEG, from, to)))
             .child(div().h(px(DAY_LABEL_H)).text_size(px(text::LABEL)).when(is_today, |el| el.font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla())).when(!is_today, |el| el.text_color(palette.on_surface_variant.hsla())).child(mandara_i18n::tr(weekday_short(*d))))
     });
-    div().h(px(CHART_H)).p(px(8.0)).rounded(px(crate::style::radius(14.0))).bg(wash(WASH_FAINT, palette).hsla()).flex().items_end().children(bars).into_any_element()
+    div().h(px(CHART_H)).p(px(8.0)).rounded(px(crate::style::radius(14.0))).bg(wash(WASH_FAINT, palette).hsla()).row().items_end().children(bars).into_any_element()
 }
 
 fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement {

@@ -253,6 +253,10 @@ right in many more places.
   were black on a dark card, and its first entry had no icon.
 - Ages and dates in the panels use one kind of digits and the month names of
   your language, instead of “٤٢ د” beside “0:26” or “23 Dec” in Arabic.
+- Time runs from the right in Arabic, Persian and Urdu wherever its steps have
+  names: the days of Screen time, in its panel and on the desktop, the battery
+  history, and World clock's meeting planner with the day of every city under
+  it.
 - Text lined up at the right or in the middle reaches its edge in every row.
   Rows that went on below stood a few pixels short of it.
 - The dot that marks the running compositor in Studio shows in the light

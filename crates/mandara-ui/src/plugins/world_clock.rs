@@ -451,13 +451,15 @@ fn sky_colors(palette: &MandaraPalette) -> (Color, Color, Color) {
 }
 
 /// The 24 h strip centred on the row's instant: sky colour per half hour
-/// (when the city's coordinates are known) with working hours underlined.
+/// (when the city's coordinates are known) with working hours underlined,
+/// in reading order like the meeting planner above it.
 fn day_strip(row: &Row, palette: &MandaraPalette) -> AnyElement {
     let (day, dusk, night) = sky_colors(palette);
     let neutral = palette.on_surface.with_alpha(super::panel_fx::alpha(STRIP_NEUTRAL_ALPHA, palette));
     let work = readable(palette.primary, palette).with_alpha(STRIP_WORK_ALPHA);
     let (day, dusk) = (day.with_alpha(STRIP_DAY_ALPHA), dusk.with_alpha(STRIP_DUSK_ALPHA));
     let last = row.strip.len().saturating_sub(1);
+    let (left, right) = if crate::bidi::rtl() { (last, 0) } else { (0, last) };
     let segments = row.strip.iter().enumerate().map(move |(i, (sky, working))| {
         let fill = match sky {
             Some(Sky::Day) => day,
@@ -470,13 +472,13 @@ fn day_strip(row: &Row, palette: &MandaraPalette) -> AnyElement {
             .flex()
             .flex_col()
             .gap(px(STRIP_GAP_PX))
-            .child(div().h(px(STRIP_H)).bg(fill.hsla()).when(i == 0, |el| el.rounded_l(px(crate::style::radius(STRIP_RADIUS_PX)))).when(i == last, |el| el.rounded_r(px(crate::style::radius(STRIP_RADIUS_PX)))))
+            .child(div().h(px(STRIP_H)).bg(fill.hsla()).when(i == left, |el| el.rounded_l(px(crate::style::radius(STRIP_RADIUS_PX)))).when(i == right, |el| el.rounded_r(px(crate::style::radius(STRIP_RADIUS_PX)))))
             .child(div().h(px(STRIP_UNDERLINE_PX)).when(*working, |el| el.bg(work.hsla())))
     });
     div()
         .relative()
         .w_full()
-        .flex()
+        .row()
         .children(segments)
         // The shared "this instant" marker.
         .child(
@@ -592,10 +594,10 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
 }
 
 /// The meeting planner: a track with hour ticks and a knob that shifts all
-/// clocks by up to ±12 h in 15-minute steps.
+/// clocks by up to ±12 h in 15-minute steps, earlier at the reading start.
 fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: SharedString, views: &ViewSet, palette: &MandaraPalette, radius: f32) -> AnyElement {
     let accent = readable(palette.primary, palette);
-    let v = fraction_for(shift.get());
+    let v = planner::across(fraction_for(shift.get()));
     let bounds = bounds.clone();
     let pick = {
         let bounds = bounds.clone();
@@ -705,7 +707,7 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
                 ),
         )
         .child(track)
-        .child(div().ltr_row().justify_between().child(label(format!("−{half_day}").into())).child(label(t("now").into())).child(label(format!("+{half_day}").into())))
+        .child(div().row().justify_between().child(label(format!("−{half_day}").into())).child(label(t("now").into())).child(label(format!("+{half_day}").into())))
         .into_any_element()
 }
 
