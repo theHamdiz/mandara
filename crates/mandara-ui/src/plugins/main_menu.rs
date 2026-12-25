@@ -768,7 +768,11 @@ fn media(palette: &MandaraPalette, tc: &TileCx, window: &mut Window, cx: &mut Ap
 /// The temperature and the condition, e.g. `23°C · Clear`.
 pub(crate) fn weather_line(units: mandara_config::Units, celsius: f32, condition: mandara_services::weather::Condition) -> String {
     let text = format!("{} · {}", units.format_temperature(celsius), tr(condition.label()));
-    crate::bidi::keep_signs(&text).into_owned()
+    let kept = match crate::bidi::keep_signs(&text) {
+        std::borrow::Cow::Owned(kept) => Some(kept),
+        std::borrow::Cow::Borrowed(_) => None,
+    };
+    kept.unwrap_or(text)
 }
 
 /// The time, the date and the weather.

@@ -403,6 +403,11 @@ fn apps_content_h(rows: &[(Rc<apps::AppGroup>, f32)], row_h: f32, gap: f32, host
     rows.iter().enumerate().map(|(i, (g, a))| a * (row_h + if i == 0 { 0.0 } else { gap } + if host == Some(g.key.as_str()) { OUT_VIZ_H } else { 0.0 })).sum()
 }
 
+/// The Apps card's whole list, or its empty line.
+fn apps_list_h(rows: &[(Rc<apps::AppGroup>, f32)], host: Option<&str>) -> f32 {
+    if rows.is_empty() { APPS_EMPTY_H } else { apps_content_h(rows, apps::ROW_H, APP_ROW_GAP, host) }
+}
+
 /// The app the spectrum shows under: the one playing what the media
 /// player shows (by name), else the first app playing at all. Effects
 /// processors such as EasyEffects carry everyone's sound, so they never
@@ -471,8 +476,7 @@ fn player_level<'a>(groups: &'a [apps::AppGroup], media: Option<&mandara_service
 /// card and its height.
 fn apps_card(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>, radius: f32, max_list_h: f32, spectrum: Option<(&str, &External, Option<&[f32]>)>, cx: &App) -> (AnyElement, f32) {
     let palette = rc.palette;
-    let host = spectrum.map(|(host, ..)| host);
-    let content_h = if rows.is_empty() { APPS_EMPTY_H } else { apps_content_h(rows, apps::ROW_H, APP_ROW_GAP, host) };
+    let content_h = apps_list_h(rows, spectrum.map(|(host, ..)| host));
     let list_h = content_h.min(max_list_h.max(0.0));
     let list = if rows.is_empty() {
         div().h(px(APPS_EMPTY_H)).row().items_center().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(t("No apps are playing sound")).into_any_element()
@@ -507,23 +511,40 @@ fn fixed_height(all_muted: bool, external: bool) -> f32 {
     (if all_muted { PANEL_H_MUTED } else { PANEL_H }) - if external { 0.0 } else { OUT_VIZ_H }
 }
 
-/// The panel's size, and the [`fixed_height`] in it.
+/// The panel's size, and what [`fixed_height`] stood beside when it was last
+/// drawn.
 struct PanelSize {
     cell: Rc<Cell<gpui::Size<gpui::Pixels>>>,
-    fixed: Cell<f32>,
+    beside: Cell<Beside>,
+}
+
+/// The open device lists and the whole apps list, in pixels, before
+/// [`MAX_PANEL_H`] makes that list scroll.
+#[derive(Copy, Clone)]
+struct Beside {
+    devices: f32,
+    apps: f32,
+}
+
+impl Beside {
+    /// The height of the panel that holds these.
+    fn panel_h(self, fixed: f32) -> f32 {
+        let chrome = fixed + self.devices + GAP + APPS_CARD_CHROME_H;
+        chrome + self.apps.min((MAX_PANEL_H - chrome).max(0.0))
+    }
 }
 
 impl PanelSize {
     /// For a panel that shows no app yet.
     fn new(fixed: f32) -> Self {
-        Self { cell: Rc::new(Cell::new(size(px(PANEL_W), px(fixed + GAP + APPS_CARD_CHROME_H + APPS_EMPTY_H)))), fixed: Cell::new(fixed) }
+        let beside = Beside { devices: 0.0, apps: APPS_EMPTY_H };
+        Self { cell: Rc::new(Cell::new(size(px(PANEL_W), px(beside.panel_h(fixed))))), beside: Cell::new(beside) }
     }
 
     /// The panel opens: what a setting or *Mute all* changed since it was
     /// last drawn is in its height from the first frame.
     fn reopen(&self, fixed: f32) {
-        let by = px(fixed - self.fixed.replace(fixed));
-        self.cell.set(size(px(PANEL_W), self.cell.get().height + by));
+        self.cell.set(size(px(PANEL_W), px(self.beside.get().panel_h(fixed))));
     }
 }
 
@@ -575,7 +596,7 @@ fn panel_view(p: PanelCx, panel_size: Rc<PanelSize>, apps_tap: Rc<RefCell<AppsTa
         let rc = RowCx { tap: &apps_tap, limit: lim, all_muted: all, outputs: &outputs, default_sink, palette, id_prefix: "audio-app", player };
         let band_slice = bands.as_ref().map(|b| &b[..]);
         let (apps, apps_h) = apps_card(&rows, &rc, r, MAX_PANEL_H - base_h - GAP - APPS_CARD_CHROME_H, host.as_deref().zip(external.as_ref()).map(|(host, external)| (host, external, band_slice)), cx);
-        panel_size.fixed.set(fixed);
+        panel_size.beside.set(Beside { devices: picker_h, apps: apps_list_h(&rows, None) });
         panel_size.cell.set(size(px(PANEL_W), px(base_h + GAP + apps_h)));
         let subtitle = if !s.available { t("Audio server unavailable").into() } else { out_name.clone() };
         let chip_tint = if all { readable(palette.urgent_coral, palette) } else { accent };
@@ -932,6 +953,18 @@ mod tests {
         assert_eq!(height(&panel), height(&first), "nothing changed");
         panel.reopen(fixed_height(true, true));
         assert_eq!(height(&panel), PANEL_H_MUTED + empty);
+        // With so many apps that their list scrolls, it takes the room.
+        panel.beside.set(Beside { devices: 0.0, apps: MAX_PANEL_H });
+        for external in [true, false, true] {
+            panel.reopen(fixed_height(false, external));
+            assert_eq!(height(&panel), MAX_PANEL_H, "{external}");
+        }
+        // A list that only just scrolls stops scrolling.
+        panel.beside.set(Beside { devices: 0.0, apps: MAX_PANEL_H - PANEL_H - GAP - APPS_CARD_CHROME_H + 1.0 });
+        panel.reopen(fixed_height(false, true));
+        assert_eq!(height(&panel), MAX_PANEL_H);
+        panel.reopen(fixed_height(false, false));
+        assert_eq!(height(&panel), MAX_PANEL_H + 1.0 - OUT_VIZ_H);
     }
 
     #[test]

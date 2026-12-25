@@ -509,20 +509,29 @@ impl TextPainter {
         let apart = |ch: char| ch.is_whitespace() || ch.is_ascii_alphanumeric() || crate::bidi::is_isolate(ch);
         let mut whole: Vec<ScriptRun> = Vec::with_capacity(runs.len());
         let mut start = 0;
+        // Runs and words are both in order: the ones behind are done with.
+        let mut ahead = runs.as_slice();
         for word in text.split_inclusive(apart) {
             let end = start + word.len();
             let body = word.strip_suffix(apart).unwrap_or(word);
-            let slots = || runs.iter().filter(|(range, _)| range.start < start + body.len() && range.end > start);
+            ahead = &ahead[ahead.iter().take_while(|(range, _)| range.end <= start).count()..];
+            let slots = || ahead.iter().take_while(|(range, _)| range.start < start + body.len());
             let split = slots().nth(1).is_some() && body.chars().any(|ch| crate::bidi::is_rtl_char(ch) && ch.is_alphabetic());
             let one: Option<Option<usize>> = split.then_some(()).and_then(|()| {
                 let mut covered = |slot: Option<usize>| slot.map_or(primary, |i| chain[i]).map_or(0, |id| body.chars().filter(|ch| self.covers(id, *ch)).count());
-                // The first of equals wins.
-                slots().map(|(_, slot)| (*slot, covered(*slot))).reduce(|best, next| if next.1 > best.1 { next } else { best }).map(|(slot, _)| slot)
+                // Each font once; the first of equals wins.
+                let mut counted: smallvec::SmallVec<[(Option<usize>, usize); 4]> = smallvec::SmallVec::new();
+                for (_, slot) in slots() {
+                    if !counted.iter().any(|(seen, _)| seen == slot) {
+                        counted.push((*slot, covered(*slot)));
+                    }
+                }
+                counted.into_iter().reduce(|best, next| if next.1 > best.1 { next } else { best }).map(|(slot, _)| slot)
             });
             // The space or Latin letter after the word keeps its own font.
             let word_end = start + body.len();
             for (from, to, one) in [(start, word_end, one), (word_end, end, None)] {
-                for (range, slot) in runs.iter().filter(|(range, _)| range.start < to && range.end > from) {
+                for (range, slot) in ahead.iter().take_while(|(range, _)| range.start < to).filter(|(range, _)| range.end > from) {
                     let (piece, slot) = (range.start.max(from)..range.end.min(to), one.unwrap_or(*slot));
                     match whole.last_mut() {
                         Some((last, same)) if *same == slot => last.end = piece.end,

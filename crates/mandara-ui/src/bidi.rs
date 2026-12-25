@@ -175,7 +175,8 @@ pub fn keep_signs(text: &str) -> Cow<'_, str> {
     let mut before = None;
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
-        let number = signed_number(rest).filter(|_| !before.is_some_and(char::is_alphanumeric));
+        // Inside a word or a number no other one starts.
+        let number = if before.is_some_and(char::is_alphanumeric) { None } else { signed_number(rest) };
         // What is already kept in one piece stays as it is.
         let isolated = if c == LRI { rest.find(PDI).map(|end| end + PDI.len_utf8()) } else { None };
         let (piece, after) = rest.split_at(number.or(isolated).unwrap_or(c.len_utf8()));
@@ -226,7 +227,7 @@ pub fn typed_mark(text: &str) -> &'static str {
 }
 
 fn only_numbers(text: &str) -> bool {
-    text.contains(|c: char| c.is_ascii_digit()) && !text.contains(|c: char| c.is_alphabetic() || matches!(c, LRM | RLM))
+    text.contains(char::is_numeric) && !text.contains(|c: char| c.is_alphabetic() || matches!(c, LRM | RLM))
 }
 
 /// Opening punctuation (and marks) a path, flag or value can follow within
@@ -618,10 +619,10 @@ mod tests {
 
     #[test]
     fn a_calculation_is_told_from_words() {
-        for sum in ["=12*7.5", "(3+4)/2", "10:30"] {
+        for sum in ["=12*7.5", "(3+4)/2", "10:30", "١٢٣٤", "۱۲۳۴", "١٢+٣"] {
             assert!(only_numbers(sum), "{sum}");
         }
-        for words in ["", "=", "#", "سمة 3", ":heart 2", "/todo 5"] {
+        for words in ["", "=", "#", "سمة 3", "سمة ٣", ":heart 2", "/todo 5"] {
             assert!(!only_numbers(words), "{words}");
         }
     }

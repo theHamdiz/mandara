@@ -871,10 +871,20 @@ pub fn progress<R: IntoWrite>(id: ElementId, look: Progress, palette: &MandaraPa
     let bead = look.value.filter(|_| look.known).map(|v| {
         let ink = if palette.is_dark { Color::oklch(PROGRESS_KNOB_DARK.0, PROGRESS_KNOB_DARK.1, from.hue()) } else { Color::oklch(PROGRESS_KNOB_LIGHT_L, 0.0, 0.0) };
         let glow = crate::plugins::panel_fx::glow;
-        div().absolute().top(px((h - knob) / 2.0)).left(gpui::relative(v)).ml(px(-knob / 2.0)).size(px(knob)).rounded_full().bg(ink.hsla()).shadow(vec![
+        let shadows = [
             glow(to.with_alpha(PROGRESS_GLOW.0), PROGRESS_GLOW.1, 0.0, 0.0),
             glow(Color::oklch(0.0, 0.0, 0.0).with_alpha(PROGRESS_SHADOW.0), PROGRESS_SHADOW.1, 0.0, PROGRESS_SHADOW.2),
-        ])
+        ];
+        canvas(|_, _, _| {}, move |bounds, _, window, _| {
+            let corners = gpui::Corners::all(px(knob / 2.0));
+            window.paint_drop_shadows(bounds, corners, &shadows);
+            window.paint_quad(gpui::fill(bounds, ink.hsla()).corner_radii(corners));
+        })
+        .absolute()
+        .top(px((h - knob) / 2.0))
+        .left(gpui::relative(v))
+        .ml(px(-knob / 2.0))
+        .size(px(knob))
     });
     let el = div().id(id.clone()).relative().w_full().h(px(h)).child(drawn).children(bead);
     if look.seekable {

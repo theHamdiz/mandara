@@ -184,7 +184,13 @@ impl Delta {
             crate::profiles::set_path(&mut t, &target, None);
         }
         match Value::Table(t).try_into::<ShellConfig>() {
-            Ok(next) => *c = next,
+            // Which sliders are visualizers is your choice, also when a Look
+            // unsets all of `style`.
+            Ok(mut next) => {
+                next.style.slider_visualizer = c.style.slider_visualizer;
+                next.style.slider_visualizer_style = c.style.slider_visualizer_style;
+                *c = next;
+            }
             Err(err) => tracing::warn!("looks: your look's settings don't fit this version: {err}"),
         }
     }

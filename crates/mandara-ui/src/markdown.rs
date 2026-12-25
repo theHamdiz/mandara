@@ -607,9 +607,10 @@ fn first_words(b: &Block) -> Option<&str> {
 }
 
 /// Whether `bs` read from right to left: a note's lists, quotes and tables
-/// go with their own words, in every language of the interface.
-fn read_rtl(bs: &[Block]) -> bool {
-    bs.iter().find_map(first_words).map_or_else(crate::bidi::rtl, crate::bidi::text_is_rtl)
+/// go with their own words, in every language of the interface. Without
+/// words they go with what is `around` them.
+fn read_rtl(bs: &[Block], around: bool) -> bool {
+    bs.iter().find_map(first_words).map_or(around, crate::bidi::text_is_rtl)
 }
 
 /// A row that starts on the side its words start on.
@@ -645,26 +646,27 @@ fn inline(inl: &Inline, around: bool, palette: &MandaraPalette, id: ElementId, m
     el.child(crate::bidi::linked_paragraph(id, inl.text.clone(), highlights(inl, palette), families, ranges, open)).into_any_element()
 }
 
-fn blocks(bs: &[Block], palette: &MandaraPalette, rcx: &RenderCx, path: &mut Vec<usize>) -> Vec<AnyElement> {
+fn blocks(bs: &[Block], around: bool, palette: &MandaraPalette, rcx: &RenderCx, path: &mut Vec<usize>) -> Vec<AnyElement> {
     bs.iter()
         .enumerate()
         .map(|(i, b)| {
             path.push(i);
             let id = ElementId::Name(format!("{}-{}", rcx.id, path.iter().map(usize::to_string).collect::<Vec<_>>().join(".")).into());
-            let el = block(b, palette, rcx, path, id);
+            let el = block(b, around, palette, rcx, path, id);
             path.pop();
             el
         })
         .collect()
 }
 
-fn block(b: &Block, palette: &MandaraPalette, rcx: &RenderCx, path: &mut Vec<usize>, id: ElementId) -> AnyElement {
+/// One block; `around` is whether what it stands in reads from right to left.
+fn block(b: &Block, around: bool, palette: &MandaraPalette, rcx: &RenderCx, path: &mut Vec<usize>, id: ElementId) -> AnyElement {
     match b {
         Block::Heading { level, text: t } => {
             let size = H_SIZES.get(usize::from(*level).saturating_sub(1)).copied().unwrap_or(text::BODY);
-            div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).child(inline(t, crate::bidi::rtl(), palette, id, &rcx.mono)).into_any_element()
+            div().text_size(px(size)).font_weight(FontWeight::SEMIBOLD).child(inline(t, around, palette, id, &rcx.mono)).into_any_element()
         }
-        Block::Paragraph(t) => div().line_height(px(LINE_PX)).child(inline(t, crate::bidi::rtl(), palette, id, &rcx.mono)).into_any_element(),
+        Block::Paragraph(t) => div().line_height(px(LINE_PX)).child(inline(t, around, palette, id, &rcx.mono)).into_any_element(),
         // Code reads left to right in every language.
         Block::Code { text: code, .. } => div()
             .id(id)
@@ -679,18 +681,19 @@ fn block(b: &Block, palette: &MandaraPalette, rcx: &RenderCx, path: &mut Vec<usi
             .child(div().flex().flex_col().children(code.lines().map(|l| div().font_family(rcx.mono.clone()).whitespace_nowrap().child(if l.is_empty() { " ".to_string() } else { l.to_string() }))))
             .into_any_element(),
         Block::Quote(inner) => {
-            words_row(read_rtl(inner))
+            let rtl = read_rtl(inner, around);
+            words_row(rtl)
                 .gap(px(QUOTE_PAD_PX))
                 .child(div().w(px(QUOTE_BAR_PX)).flex_none().rounded_full().bg(palette.primary.with_alpha(MUTED_ALPHA).hsla()))
-                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(BLOCK_GAP_PX)).text_color(palette.on_surface_variant.hsla()).children(blocks(inner, palette, rcx, path)))
+                .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(BLOCK_GAP_PX)).text_color(palette.on_surface_variant.hsla()).children(blocks(inner, rtl, palette, rcx, path)))
                 .into_any_element()
         }
         Block::List { start, items } => {
             let nested = path.len() > 1;
-            let list_rtl = read_rtl(std::slice::from_ref(b));
+            let list_rtl = read_rtl(std::slice::from_ref(b), around);
             let rows = items.iter().enumerate().map(|(n, item)| {
                 path.push(n);
-                let rtl = if item.blocks.iter().any(|b| first_words(b).is_some()) { read_rtl(&item.blocks) } else { list_rtl };
+                let rtl = read_rtl(&item.blocks, list_rtl);
                 let marker: AnyElement = match (&item.task, start) {
                     (Some((checked, range)), _) => {
                         let (checked, range) = (*checked, range.clone());
@@ -716,7 +719,7 @@ fn block(b: &Block, palette: &MandaraPalette, rcx: &RenderCx, path: &mut Vec<usi
                     (None, None) => div().w(px(BULLET_W_PX)).flex_none().text_color(palette.primary.hsla()).when(rtl, |el| el.text_right()).child("•").into_any_element(),
                 };
                 let done = matches!(item.task, Some((true, _)));
-                let body = div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(LIST_GAP_PX)).when(done, |el| el.text_color(palette.on_surface_variant.with_alpha(MUTED_ALPHA).hsla())).children(blocks(&item.blocks, palette, rcx, path));
+                let body = div().flex_1().min_w(px(0.0)).flex().flex_col().gap(px(LIST_GAP_PX)).when(done, |el| el.text_color(palette.on_surface_variant.with_alpha(MUTED_ALPHA).hsla())).children(blocks(&item.blocks, rtl, palette, rcx, path));
                 path.pop();
                 words_row(rtl).items_start().gap(px(tokens::SM)).child(marker).child(body)
             });
@@ -725,7 +728,7 @@ fn block(b: &Block, palette: &MandaraPalette, rcx: &RenderCx, path: &mut Vec<usi
         Block::Rule => div().h(px(1.0)).w_full().bg(palette.on_surface.with_alpha(RULE_ALPHA).hsla()).into_any_element(),
         Block::Table { head, rows } => {
             let border = palette.on_surface.with_alpha(TABLE_BORDER_ALPHA).hsla();
-            let rtl = read_rtl(std::slice::from_ref(b));
+            let rtl = read_rtl(std::slice::from_ref(b), around);
             let cell = |inl: &Inline, n: String, bold: bool| {
                 div()
                     .flex_1()
@@ -757,7 +760,7 @@ fn block(b: &Block, palette: &MandaraPalette, rcx: &RenderCx, path: &mut Vec<usi
 /// Draws a parsed note.
 pub fn render(doc: &Doc, palette: &MandaraPalette, rcx: &RenderCx) -> AnyElement {
     let mut path = Vec::new();
-    div().w_full().flex().flex_col().gap(px(BLOCK_GAP_PX)).text_size(px(text::BODY)).children(blocks(&doc.blocks, palette, rcx, &mut path)).into_any_element()
+    div().w_full().flex().flex_col().gap(px(BLOCK_GAP_PX)).text_size(px(text::BODY)).children(blocks(&doc.blocks, crate::bidi::rtl(), palette, rcx, &mut path)).into_any_element()
 }
 
 #[cfg(test)]
@@ -779,7 +782,7 @@ mod tests {
     /// them on the right in any interface. Numbers go with the words.
     #[test]
     fn lists_quotes_and_tables_read_the_way_their_words_do() {
-        let reads = |src: &str| read_rtl(&parse(src).blocks);
+        let reads = |src: &str| read_rtl(&parse(src).blocks, crate::bidi::rtl());
         for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
             mandara_i18n::with_language(Some(lang), || {
                 for latin in ["- one\n- سمك\n", "> quoted\n", "| 1 | b |\n|---|---|\n| سمك | 2 |\n", "1. - nested\n"] {
@@ -789,6 +792,9 @@ mod tests {
                     assert!(reads(arabic), "{arabic}");
                 }
                 assert_eq!(reads("- 20\n"), crate::bidi::rtl(), "without words they go with the interface");
+                for around in [true, false] {
+                    assert_eq!(read_rtl(&parse("20\n").blocks, around), around, "or with the list or quote they are in");
+                }
             });
         }
     }
