@@ -7235,6 +7235,92 @@ value = "hyprctl dispatch 'hl.dsp.focus({ workspace = 2 })'"
         }
     }
 
+    /// A config touching everything Mandara writes for Sway: autostart, look,
+    /// borders, every input group, rules, displays and keybinds.
+    fn sway_full_config() -> CompositorConfig {
+        use crate::input::{AccelProfile, ClickMethod, KeyboardLayout, ScrollMethod};
+        let mut cfg = mango_kitchen_sink();
+        cfg.look = CompositorLook {
+            gaps_inner: Some(4),
+            gaps_outer: Some(16),
+            rounding: Some(9),
+            blur: Some(true),
+            shadows: Some(true),
+            animations: Some(false),
+            active_opacity: Some(0.9),
+            inactive_opacity: Some(0.8),
+            ..Default::default()
+        };
+        cfg.window_rules.push(WindowRule {
+            title: Some("Volume \"x\"".into()),
+            floating: Some(false),
+            global: Some(false),
+            ..Default::default()
+        });
+        cfg.outputs.push(crate::outputs::OutputConfig {
+            name: "HDMI-A-1".into(),
+            enabled: false,
+            ..Default::default()
+        });
+        cfg.keybinds.push(Keybind::new(
+            &["super"],
+            "x",
+            BindAction::Spawn("notify-send a; notify-send 'b, c'".into()),
+        ));
+        cfg.keybinds.push(Keybind::new(
+            &["super"],
+            "z",
+            BindAction::Spawn("notify-send a; notify-send \"b\"".into()),
+        ));
+        let i = &mut cfg.input;
+        i.keyboard.layouts = ["us", "ara"]
+            .map(|layout| KeyboardLayout {
+                layout: layout.into(),
+                variant: String::new(),
+            })
+            .to_vec();
+        i.keyboard.switch_shortcut = Some("grp:win_space_toggle".into());
+        i.keyboard.model = Some("pc105".into());
+        i.keyboard.repeat_rate = Some(40);
+        i.keyboard.repeat_delay = Some(250);
+        i.keyboard.numlock = Some(true);
+        i.mouse.accel_profile = Some(AccelProfile::Flat);
+        i.mouse.speed = Some(-0.5);
+        i.mouse.scroll_method = Some(ScrollMethod::OnButtonDown);
+        i.touchpad.pointer.natural_scroll = Some(true);
+        i.touchpad.tap_to_click = Some(true);
+        i.touchpad.click_method = Some(ClickMethod::Clickfinger);
+        i.touchpad.disable_with_mouse = Some(true);
+        i.cursor.theme = Some("Bibata-Modern-Ice".into());
+        i.cursor.size = Some(32);
+        i.cursor.hide_when_typing = Some(true);
+        i.cursor.hide_after_secs = Some(5);
+        i.focus_follows_mouse = Some(true);
+        cfg
+    }
+
+    /// Sway's drop-in, byte for byte: the emitter is shared with scroll, and
+    /// nothing scroll needs may reach a Sway config. The recorded files are
+    /// what Mandara wrote before the two shared anything.
+    #[test]
+    fn the_sway_drop_in_is_unchanged() {
+        let existing = parse_chords(Target::Sway, SWAY_USER);
+        let existing: Vec<&str> = existing.iter().map(String::as_str).collect();
+        let plain = CompositorConfig::default();
+        let full = sway_full_config();
+        for (name, cfg, recorded) in [
+            ("default", &plain, include_str!("../tests/fixtures/sway/default.conf")),
+            ("full", &full, include_str!("../tests/fixtures/sway/full.conf")),
+        ] {
+            let text = emit(Target::Sway, &managed(cfg, &existing)).text;
+            if let Some(dir) = std::env::var_os("MANDARA_RECORD_SWAY") {
+                std::fs::write(Path::new(&dir).join(format!("{name}.conf")), &text).unwrap();
+                continue;
+            }
+            assert_eq!(text, recorded, "{name}");
+        }
+    }
+
     #[test]
     fn sway_include_lines_and_files() {
         assert_eq!(
