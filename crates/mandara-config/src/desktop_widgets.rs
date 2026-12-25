@@ -1051,6 +1051,10 @@ impl Calendar {
         Calendar::None,
     ];
 
+    fn is_auto(&self) -> bool {
+        *self == Calendar::Auto
+    }
+
     pub fn gregorian(self) -> bool {
         matches!(self, Calendar::Gregorian | Calendar::Both)
     }
@@ -1284,6 +1288,10 @@ impl Look {
 #[serde(default)]
 pub struct TextOptions {
     pub numerals: Numerals,
+    /// Left out while the language decides: an older version, such as a
+    /// login screen not updated yet, knows no `auto` and would drop the
+    /// whole file.
+    #[serde(skip_serializing_if = "Calendar::is_auto")]
     pub calendar: Calendar,
     /// A language code (`en`, `ar`, …) for day and month names and words;
     /// empty = the interface language (or Studio's date language).

@@ -35,8 +35,9 @@
 //!   language by default), calendar and font (the widgets font by
 //!   default). An older list gets explicit values that show exactly what
 //!   it showed ([`crate::desktop_widgets::upgrade`]). Version 2 leaves the
-//!   calendar and digits that only these defaults had set to the language,
-//!   unless that is Arabic ([`crate::widget_text`]).
+//!   calendar and digits that only these defaults had set to the language;
+//!   in Arabic, Persian and Urdu, where these were at home, the ones that
+//!   look the same by themselves ([`crate::widget_text`]).
 //! * **`[wallpaper] depth_mask`** — before 0.5 the subject mask was
 //!   `auto`, `custom` (your masks only) or `off`. The depth effect is now
 //!   the `wallpaper-depth` plugin with two exclusive modes (hand-tuned or
@@ -414,17 +415,18 @@ disabled = ["notes"]
 
     /// Widgets written before their numerals, calendar and font were
     /// options show what they showed: Western digits even in Arabic, the
-    /// Eastern ones where asked for, the depth pill's two calendars. In other
-    /// languages that is left to the language.
+    /// Eastern ones where asked for, the depth pill's two calendars. What
+    /// the language gives by itself is left to it.
     #[test]
     fn old_widget_lists_keep_their_digits_calendars_and_faces() {
         use crate::desktop_widgets::{Calendar, FontRole, Numerals, WIDGETS_VERSION, WidgetKind};
         let old = "[general]\nlocale = \"arabic\"\n[desktop.widgets]\nmigrated = true\n\n[[desktop.widgets.items]]\nid = \"depth-clock\"\nkind = \"clock\"\nface = \"stacked\"\n[desktop.widgets.items.look]\nfont = \"display\"\n\n[[desktop.widgets.items]]\nid = \"clock-1\"\nkind = \"clock\"\nface = \"minimal\"\neastern_numerals = true\n\n[[desktop.widgets.items]]\nid = \"monitor-1\"\nkind = \"monitor\"\n[desktop.widgets.items.look]\nfont = \"mono\"\n";
         let cfg = load(old);
         let w = &cfg.desktop.widgets;
-        assert_eq!(w.version, 1);
+        assert_eq!(w.version, WIDGETS_VERSION);
         let WidgetKind::Clock(depth) = &w.items[0].kind else { panic!() };
-        assert_eq!((depth.locale.numerals, depth.locale.calendar, depth.look.font), (Numerals::Western, Calendar::Both, FontRole::Widgets));
+        assert_eq!((depth.locale.numerals, depth.locale.calendar, depth.look.font), (Numerals::Western, Calendar::Auto, FontRole::Widgets));
+        assert_eq!(depth.calendar(mandara_i18n::Lang::Ar), Calendar::Both);
         let WidgetKind::Clock(c) = &w.items[1].kind else { panic!() };
         assert_eq!((c.locale.numerals, c.locale.calendar), (Numerals::EasternArabic, Calendar::Auto));
         assert_eq!(c.calendar(mandara_i18n::Lang::Ar), Calendar::Gregorian);

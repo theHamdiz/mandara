@@ -4,7 +4,8 @@
 //!
 //! Until [`WIDGETS_VERSION`] 2 the depth faces had both calendars, the
 //! Arabic face Eastern digits and every Hijri date was in Arabic, whatever
-//! the language. [`upgrade`] leaves those to the language, once.
+//! the language. [`upgrade`] leaves those to the language, once; where Hijri
+//! dates are at home ([`hijri_at_home`]) only what looks the same by itself.
 
 use mandara_i18n::Lang;
 
@@ -13,7 +14,7 @@ use crate::desktop_widgets::{
     WIDGETS_VERSION, WidgetKind,
 };
 use crate::schema::ShellConfig;
-use crate::{desktop::DateTimeConfig, desktop_cards};
+use crate::{desktop::DateTimeConfig, desktop_cards, user_looks};
 
 /// Whether readers of `lang` get the Hijri date, in Arabic, beside the
 /// Gregorian one, and Eastern digits on the Arabic face.
@@ -30,18 +31,33 @@ impl TextOptions {
 
     /// With what it leaves open as chosen for all desktop widgets.
     pub fn following(&self, chosen: &DateTimeConfig) -> Self {
-        let mut text = self.clone();
-        if text.numerals == Numerals::Auto {
-            text.numerals = chosen.desktop_numerals;
+        let (numerals, calendar, hijri_in_arabic) = self.with(chosen);
+        Self { numerals, calendar, hijri_in_arabic, language: self.language.clone() }
+    }
+
+    /// [`Self::following`], but for the language.
+    fn with(&self, chosen: &DateTimeConfig) -> (Numerals, Calendar, Option<bool>) {
+        let (mut numerals, mut calendar, mut hijri_in_arabic) = (self.numerals, self.calendar, self.hijri_in_arabic);
+        if numerals == Numerals::Auto {
+            numerals = chosen.desktop_numerals;
             // Western digits are asked for in every date.
-            if text.numerals == Numerals::Western {
-                text.hijri_in_arabic.get_or_insert(false);
+            if numerals == Numerals::Western {
+                hijri_in_arabic.get_or_insert(false);
             }
         }
-        if text.calendar == Calendar::Auto {
-            text.calendar = chosen.desktop_calendar;
+        if calendar == Calendar::Auto {
+            calendar = chosen.desktop_calendar;
         }
-        text
+        (numerals, calendar, hijri_in_arabic)
+    }
+
+    /// Turns the Arabic Hijri date `on` or off in a widget written in
+    /// `lang`. What it would be by itself stays left to the language.
+    pub fn set_hijri_arabic(&mut self, on: bool, lang: Lang, chosen: &DateTimeConfig) {
+        self.hijri_in_arabic = None;
+        if self.with(chosen).2.unwrap_or(hijri_at_home(lang)) != on {
+            self.hijri_in_arabic = Some(on);
+        }
     }
 
     /// Whether a Hijri date is in Arabic in a widget written in `lang`.
@@ -62,18 +78,36 @@ impl Calendar {
     }
 }
 
+/// Whether a widget (a clock with `face`) set to `numerals` writes Eastern
+/// Arabic digits in `lang`.
+fn eastern(numerals: Numerals, face: Option<ClockFace>, lang: Lang) -> bool {
+    match (numerals, face) {
+        (Numerals::Auto, Some(ClockFace::Arabic)) => hijri_at_home(lang),
+        (numerals, _) => numerals.eastern(lang == Lang::Ar),
+    }
+}
+
 impl ClockWidget {
     /// Whether it writes Eastern Arabic digits in `lang`.
     pub fn eastern(&self, lang: Lang) -> bool {
-        match (self.locale.numerals, self.face) {
-            (Numerals::Auto, ClockFace::Arabic) => hijri_at_home(lang),
-            (numerals, _) => numerals.eastern(lang == Lang::Ar),
-        }
+        eastern(self.locale.numerals, Some(self.face), lang)
     }
 
     /// The calendar of its date in `lang`.
     pub fn calendar(&self, lang: Lang) -> Calendar {
-        self.locale.calendar.or_of(lang, self.face.depth_style().is_some() && !self.single_date)
+        self.locale.calendar.or_of(lang, self.has_room_for_both())
+    }
+
+    fn has_room_for_both(&self) -> bool {
+        self.face.depth_style().is_some() && !self.single_date
+    }
+
+    /// [`Self::eastern`], [`Self::calendar`] and
+    /// [`TextOptions::hijri_arabic`] once it follows `chosen`
+    /// ([`TextOptions::following`]).
+    pub fn text_in(&self, lang: Lang, chosen: &DateTimeConfig) -> (bool, Calendar, bool) {
+        let (numerals, calendar, hijri_in_arabic) = self.locale.with(chosen);
+        (eastern(numerals, Some(self.face), lang), calendar.or_of(lang, self.has_room_for_both()), hijri_in_arabic.unwrap_or(hijri_at_home(lang)))
     }
 }
 
@@ -86,9 +120,10 @@ impl DesktopWidget {
         self
     }
 
-    /// Leaves to the language what only the old defaults had set. Text in
-    /// Arabic stays as it is. `of_look`: a built-in Look brought it, whose
-    /// clocks had the Gregorian date alone.
+    /// Leaves to the language what only the old defaults had set. Where
+    /// Hijri dates are at home it goes on looking the same: what would not
+    /// by itself is written out. `of_look`: a built-in Look brought it,
+    /// whose clocks had the Gregorian date alone.
     fn leave_to_language(&mut self, interface: Lang, of_look: bool) {
         if let WidgetKind::Card(card) = &mut self.kind {
             // Saved along with any other option of a plugin's widget.
@@ -104,23 +139,35 @@ impl DesktopWidget {
             _ => None,
         };
         let depth = face.is_some_and(|face| face.depth_style().is_some());
+        // About the Hijri day: another calendar was chosen.
+        let prayer = matches!(self.kind, WidgetKind::Prayer(_));
         let Some(text) = self.kind.locale_mut() else { return };
-        if text.lang(interface) == Lang::Ar {
-            return;
-        }
-        if text.hijri_in_arabic == Some(true) {
+        let lang = text.lang(interface);
+        let stays = hijri_at_home(lang) || hijri_at_home(interface);
+        // Not for a widget in another language on such an interface.
+        let hijri_by_itself = hijri_at_home(lang) || !stays;
+        if text.hijri_in_arabic == Some(true) && hijri_by_itself {
             text.hijri_in_arabic = None;
+        }
+        // The Arabic face had them unless told otherwise.
+        if (text.numerals, face) == (Numerals::Auto, Some(ClockFace::Arabic)) {
+            text.numerals = Numerals::EasternArabic;
         }
         let was = match face {
             Some(ClockFace::Arabic) => Some(Numerals::EasternArabic),
             Some(_) => Some(Numerals::Western),
             None => monitor.then_some(Numerals::Western),
         };
-        if Some(text.numerals) == was {
+        if Some(text.numerals) == was && (!stays || eastern(text.numerals, face, lang) == eastern(Numerals::Auto, face, lang)) {
             text.numerals = Numerals::Auto;
         }
         let single = depth && of_look && text.calendar == Calendar::Gregorian;
-        if single || text.calendar == if depth { Calendar::Both } else { Calendar::Gregorian } {
+        let by_itself = match text.calendar {
+            Calendar::Gregorian => single || !depth && !prayer,
+            Calendar::Both => depth && hijri_by_itself,
+            _ => false,
+        };
+        if by_itself {
             text.calendar = Calendar::Auto;
         }
         if let WidgetKind::Clock(clock) = &mut self.kind {
@@ -130,10 +177,9 @@ impl DesktopWidget {
 }
 
 /// Leaves to the language what only the old defaults had set in `items`,
-/// written for `version`. Returns whether they are for this version now:
-/// with an Arabic interface nothing is touched.
+/// written for `version`. Returns whether they were for an older one.
 pub(crate) fn upgrade_items<'a>(items: impl IntoIterator<Item = &'a mut DesktopWidget>, version: u32, interface: Lang, of_look: impl Fn(&str) -> bool) -> bool {
-    if version >= WIDGETS_VERSION || interface == Lang::Ar {
+    if version >= WIDGETS_VERSION {
         return false;
     }
     for item in items {
@@ -147,12 +193,17 @@ pub(crate) fn upgrade_items<'a>(items: impl IntoIterator<Item = &'a mut DesktopW
 /// whether anything changed.
 pub fn upgrade(cfg: &mut ShellConfig) -> bool {
     let interface = cfg.general.locale.lang();
+    // An active Look nobody had changed still counts as unchanged.
+    let untouched = cfg.desktop.widgets.version < WIDGETS_VERSION && !cfg.looks.active.is_empty() && user_looks::owned_print(cfg) == cfg.looks.print;
     let first = dw::upgrade(&mut cfg.desktop.widgets);
     let looks = &cfg.looks;
     let desktop = &mut cfg.desktop.widgets;
     let left = upgrade_items(&mut desktop.items, desktop.version, interface, |id| looks.widgets.iter().any(|w| w.id == id));
     if left {
         desktop.version = WIDGETS_VERSION;
+    }
+    if untouched {
+        cfg.looks.print = user_looks::owned_print(cfg);
     }
     first | left | cfg.lock.widgets.upgrade(interface)
 }

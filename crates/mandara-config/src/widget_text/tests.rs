@@ -112,6 +112,19 @@ fn a_widget_follows_the_clock_plugin_unless_it_chooses() {
 }
 
 #[test]
+fn a_hijri_date_switched_back_is_left_to_the_language_again() {
+    let western = DateTimeConfig { desktop_numerals: Numerals::Western, ..Default::default() };
+    for (lang, chosen, by_itself) in [(Lang::En, DateTimeConfig::default(), false), (Lang::Ar, DateTimeConfig::default(), true), (Lang::Ar, western, false)] {
+        let mut text = TextOptions::default();
+        text.set_hijri_arabic(!by_itself, lang, &chosen);
+        assert_eq!(text.hijri_in_arabic, Some(!by_itself), "{lang:?}");
+        assert_eq!(text.following(&chosen).hijri_arabic(lang), !by_itself);
+        text.set_hijri_arabic(by_itself, lang, &chosen);
+        assert_eq!(text, TextOptions::default(), "{lang:?}");
+    }
+}
+
+#[test]
 fn an_installation_leaves_the_old_defaults_to_the_language_once() {
     let widgets = || ClockFace::ALL.into_iter().map(clock).chain([WidgetKind::Prayer(PrayerWidget::default()), WidgetKind::Date(Default::default())].map(|kind| DesktopWidget { kind, ..Default::default() }));
     for locale in [Locale::English, Locale::German, Locale::Persian, Locale::Urdu] {
@@ -130,17 +143,99 @@ fn an_installation_leaves_the_old_defaults_to_the_language_once() {
     }
 }
 
+/// What a clock shows in `interface`: Eastern digits, its calendar and
+/// whether a Hijri date is in Arabic.
+fn seen(clock: &ClockWidget, interface: Lang) -> (bool, Calendar, bool) {
+    let lang = clock.locale.lang(interface);
+    (clock.eastern(lang), clock.calendar(lang), clock.locale.hijri_arabic(lang))
+}
+
+const AT_HOME: [Locale; 3] = [Locale::Arabic, Locale::Persian, Locale::Urdu];
+
 #[test]
-fn an_arabic_installation_stays_as_it_is_until_its_language_changes() {
-    let items: Vec<_> = ClockFace::ALL.into_iter().map(|face| as_before(clock(face), false)).collect();
-    let mut cfg = installation(Locale::Arabic, items.clone());
-    cfg.lock.widgets.version = 0;
-    let before = cfg.clone();
-    assert!(!upgrade(&mut cfg));
-    assert_eq!(cfg, before);
-    cfg.general.locale = Locale::English;
-    assert!(upgrade(&mut cfg));
-    assert_eq!(cfg.desktop.widgets.items, ClockFace::ALL.map(clock));
+fn an_upgrade_changes_nothing_on_the_screen_where_hijri_dates_are_at_home() {
+    for locale in AT_HOME {
+        let interface = locale.lang();
+        for face in ClockFace::ALL {
+            for (numerals, calendar, hijri_in_arabic, language) in settings_of_version_1(&["", "ar", "en", "fa"]) {
+                let mut old = clock(face);
+                *old.kind.locale_mut().unwrap() = TextOptions { numerals, calendar, language: language.into(), hijri_in_arabic: Some(hijri_in_arabic) };
+                // The Arabic face had Eastern digits unless Western ones were chosen.
+                let mut before = seen(as_clock(&old), interface);
+                before.0 |= face == ClockFace::Arabic && numerals == Numerals::Auto;
+                for of_look in [false, true] {
+                    let mut widget = old.clone();
+                    widget.leave_to_language(interface, of_look);
+                    assert_eq!(seen(as_clock(&widget), interface), before, "{locale:?} of a look: {of_look} {:?}", as_clock(&old));
+                }
+            }
+        }
+    }
+}
+
+/// Every setting a widget of version 1 could have.
+fn settings_of_version_1<'a>(languages: &'a [&'a str]) -> impl Iterator<Item = (Numerals, Calendar, bool, &'a str)> {
+    let calendars = Calendar::ALL.into_iter().filter(|calendar| *calendar != Calendar::Auto);
+    Numerals::ALL.into_iter().flat_map(move |numerals| calendars.clone().flat_map(move |calendar| [true, false].into_iter().flat_map(move |arabic| languages.iter().map(move |language| (numerals, calendar, arabic, *language)))))
+}
+
+#[test]
+fn an_upgraded_arabic_installation_follows_the_clock_plugin() {
+    for locale in AT_HOME {
+        let interface = locale.lang();
+        let items: Vec<_> = ClockFace::ALL.into_iter().map(|face| as_before(clock(face), false)).collect();
+        let mut cfg = installation(locale, items.clone());
+        cfg.lock.widgets = crate::preauth::Widgets { version: 0, items, ..Default::default() };
+        assert!(upgrade(&mut cfg));
+        assert_eq!((cfg.desktop.widgets.version, cfg.lock.widgets.version), (WIDGETS_VERSION, WIDGETS_VERSION));
+        assert_eq!(cfg.desktop.widgets.items, cfg.lock.widgets.items);
+        let chosen = DateTimeConfig { desktop_numerals: Numerals::Western, desktop_calendar: Calendar::Hijri, ..Default::default() };
+        for widget in &cfg.desktop.widgets.items {
+            let shown = widget.clone().following(&chosen);
+            assert_eq!(as_clock(&shown).calendar(interface), Calendar::Hijri, "{locale:?} {}", widget.id);
+            assert!(!as_clock(&shown).eastern(interface), "{locale:?} {}", widget.id);
+        }
+    }
+}
+
+#[test]
+fn what_is_chosen_after_the_upgrade_survives_another_language() {
+    // The very values an older version wrote by itself.
+    let mine: Vec<_> = ClockFace::ALL.into_iter().map(|face| as_before(clock(face), false)).collect();
+    for (from, to) in [(Locale::Arabic, Locale::English), (Locale::Persian, Locale::German), (Locale::English, Locale::Arabic)] {
+        let mut cfg = installation(from, mine.clone());
+        cfg.lock.widgets = crate::preauth::Widgets { version: 0, items: mine.clone(), ..Default::default() };
+        assert!(upgrade(&mut cfg));
+        cfg.desktop.widgets.items = mine.clone();
+        cfg.lock.widgets.items = mine.clone();
+        // A profile saved now, and one of the person's own Looks.
+        let profile = crate::profiles::Profile { name: "Mine".into(), description: String::new(), scope: Default::default(), saved: String::new(), paths: Vec::new(), config: toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap() };
+        let parent = looks::find("montaza-crimson").unwrap();
+        let file = with_language(Some(from.lang()), || user_looks::UserLook::child(parent, user_looks::delta_over(parent, &cfg), &[], "2026-12-25").to_text().unwrap());
+
+        cfg.general.locale = to;
+        assert!(!upgrade(&mut cfg), "{from:?} {to:?}");
+        assert_eq!((&cfg.desktop.widgets.items, &cfg.lock.widgets.items), (&mine, &mine));
+        let mut profile = profile;
+        crate::profiles::set_path(&mut profile.config, "general.locale", Some(toml::Value::try_from(to).unwrap()));
+        let back = crate::profiles::apply(&installation(to, Vec::new()), &profile).unwrap();
+        assert_eq!((&back.desktop.widgets.items, &back.lock.widgets.items), (&mine, &mine));
+        let look = with_language(Some(to.lang()), || user_looks::parse(&file).unwrap());
+        let texts = |items: &[DesktopWidget]| items.iter().map(|w| text(w).clone()).collect::<Vec<_>>();
+        assert_eq!(texts(&look.widgets.unwrap()), texts(&mine), "{from:?} {to:?}");
+    }
+}
+
+#[test]
+fn a_gregorian_prayer_widget_was_chosen_and_stays() {
+    for locale in [Locale::English, Locale::Arabic, Locale::Urdu] {
+        let mut prayer = PrayerWidget::default();
+        prayer.locale.calendar = Calendar::Gregorian;
+        let prayer = DesktopWidget { kind: WidgetKind::Prayer(prayer), ..Default::default() };
+        let mut cfg = installation(locale, vec![as_before(prayer, false)]);
+        assert!(upgrade(&mut cfg));
+        assert_eq!(*text(&cfg.desktop.widgets.items[0]), TextOptions { calendar: Calendar::Gregorian, ..Default::default() });
+    }
 }
 
 #[test]
@@ -155,9 +250,8 @@ fn what_differs_from_the_old_defaults_was_chosen_and_stays() {
         set(ClockFace::Classic, Numerals::EasternArabic, Calendar::Gregorian, "", None),
         set(ClockFace::Arabic, Numerals::Western, Calendar::None, "", None),
         set(ClockFace::Minimal, Numerals::EasternArabic, Calendar::Both, "", None),
-        // One in Arabic on an English desktop is an Arabic one.
-        set(ClockFace::Arabic, Numerals::EasternArabic, Calendar::Both, "ar", Some(true)),
-        set(ClockFace::Classic, Numerals::Western, Calendar::Both, "ar", Some(true)),
+        // One in Arabic would have other digits by itself.
+        set(ClockFace::Classic, Numerals::Western, Calendar::Gregorian, "ar", None),
     ] {
         let mut cfg = installation(Locale::English, vec![mine.clone()]);
         assert!(upgrade(&mut cfg));
@@ -215,11 +309,13 @@ fn with_look(id: &str, locale: Locale) -> ShellConfig {
 #[test]
 fn an_active_look_is_brought_forward_and_still_counts_as_untouched() {
     for look in LOOKS {
-        let mut cfg = with_look(look.id, Locale::English);
-        assert!(upgrade(&mut cfg));
-        let fresh = look.apply(&installation(Locale::English, Vec::new()), LookOptions::default());
-        assert_eq!(cfg.desktop.widgets.items, fresh.desktop.widgets.items, "{}", look.id);
-        assert!(matches!(user_looks::customized(&cfg, None), user_looks::Customized::No | user_looks::Customized::Restamp(_)), "{}", look.id);
+        for locale in [Locale::English, Locale::Arabic, Locale::Persian] {
+            let mut cfg = with_look(look.id, locale);
+            assert!(upgrade(&mut cfg));
+            let fresh = look.apply(&installation(locale, Vec::new()), LookOptions::default());
+            assert_eq!(cfg.desktop.widgets.items, fresh.desktop.widgets.items, "{}", look.id);
+            assert_eq!(user_looks::customized(&cfg, None), user_looks::Customized::No, "{}", look.id);
+        }
     }
 }
 
@@ -245,7 +341,9 @@ fn saved_looks_and_profiles_dont_bring_the_old_dates_back() {
         })
     };
     assert!(texts(Lang::En).iter().all(|text| *text == TextOptions::default()));
-    assert!(texts(Lang::Ar).iter().any(|text| text.calendar == Calendar::Both), "in Arabic they are what they were");
+    // In Arabic those digits stay Western, as they were.
+    assert!(texts(Lang::Ar).iter().all(|text| text.calendar == Calendar::Auto && text.hijri_in_arabic.is_none()));
+    assert!(texts(Lang::Ar).iter().any(|text| text.numerals == Numerals::Western));
     // What someone chooses and saves today comes back as chosen.
     with_language(Some(Lang::En), || {
         cfg.desktop.widgets.items = vec![as_before(clock(ClockFace::Classic), false)];
@@ -254,4 +352,29 @@ fn saved_looks_and_profiles_dont_bring_the_old_dates_back() {
         let widgets = user_looks::parse(&look.to_text().unwrap()).unwrap().widgets.unwrap();
         assert_eq!(text(&widgets[0]).calendar, Calendar::Both);
     });
+}
+
+/// Config and Look file are brought forward each in the language of that
+/// moment, which another one since must not make a change of the person's.
+#[test]
+fn another_language_after_the_upgrade_makes_no_copy_of_your_look() {
+    let parent = looks::find("montaza-crimson").unwrap();
+    for (from, to) in [(Locale::Arabic, Locale::English), (Locale::English, Locale::Arabic)] {
+        let mut cfg = with_look(parent.id, from);
+        cfg.desktop.widgets.items.push(as_before(clock(ClockFace::Classic), false));
+        let mut look = user_looks::UserLook::child(parent, user_looks::delta_over(parent, &cfg), &[], "2026-12-01");
+        look.format = 1;
+        let file = look.to_text().unwrap();
+        cfg.looks.active = look.id.clone();
+        cfg.looks.print = user_looks::owned_print(&cfg);
+        assert!(upgrade(&mut cfg));
+        cfg.general.locale = to;
+        let active = with_language(Some(to.lang()), || user_looks::parse(&file).unwrap());
+        assert_eq!(user_looks::customized(&cfg, Some(&active)), user_looks::Customized::No, "{from:?} {to:?}");
+        // One that had been changed before is still seen as changed.
+        cfg.desktop.widgets.version = 1;
+        cfg.looks.print = "older".into();
+        upgrade(&mut cfg);
+        assert_eq!(cfg.looks.print, "older");
+    }
 }

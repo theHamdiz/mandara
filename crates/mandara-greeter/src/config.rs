@@ -1561,6 +1561,52 @@ mod tests {
         assert_eq!(cfg.current_look(), Some("meridian"));
     }
 
+    /// It has no word for a calendar left to the language, and one it
+    /// doesn't know costs it the whole file.
+    #[test]
+    fn a_login_screen_from_before_automatic_calendars_reads_the_config() {
+        use mandara_config::desktop_widgets::{Calendar, ClockFace, ClockWidget, DesktopWidget, WidgetKind};
+        #[derive(serde::Deserialize)]
+        struct Older {
+            widgets: OlderWidgets,
+        }
+        #[derive(serde::Deserialize)]
+        struct OlderWidgets {
+            items: Vec<OlderClock>,
+        }
+        #[derive(serde::Deserialize)]
+        struct OlderClock {
+            locale: OlderText,
+        }
+        #[derive(serde::Deserialize)]
+        struct OlderText {
+            #[serde(default)]
+            calendar: OlderCalendar,
+        }
+        #[derive(Debug, Default, PartialEq, serde::Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        enum OlderCalendar {
+            #[default]
+            Gregorian,
+            Hijri,
+            Both,
+            None,
+        }
+        let clock = |calendar| {
+            let mut clock = ClockWidget::with_face(ClockFace::Stacked);
+            clock.locale.calendar = calendar;
+            DesktopWidget { id: format!("{calendar:?}"), kind: WidgetKind::Clock(clock), ..Default::default() }
+        };
+        let mut cfg = GreeterConfig::default();
+        cfg.widgets.items = Calendar::ALL.map(clock).to_vec();
+        cfg.normalize();
+        let text = cfg.to_toml();
+        let read: Older = toml::from_str(&text).unwrap();
+        let calendars: Vec<_> = read.widgets.items.into_iter().map(|clock| clock.locale.calendar).collect();
+        assert_eq!(calendars, [OlderCalendar::Gregorian, OlderCalendar::Gregorian, OlderCalendar::Hijri, OlderCalendar::Both, OlderCalendar::None]);
+        assert_eq!(GreeterConfig::parse(&text).unwrap().widgets, cfg.widgets);
+    }
+
     #[test]
     fn local_media_folders_are_searched_once_when_they_exist() {
         let dir = tempfile::tempdir().unwrap();

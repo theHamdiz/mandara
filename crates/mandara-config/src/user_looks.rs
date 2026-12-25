@@ -63,12 +63,11 @@ use crate::looks::{self, LookDef, LookOptions};
 /// refused). Since format 2 a Look's desktop widgets leave their digits and
 /// calendar to the language; older ones hold what the defaults set then.
 pub const FORMAT: u32 = 2;
-/// The format of a Look that holds no widgets, or widgets saved under an
-/// Arabic interface: another language leaves those to itself.
+/// The format of a Look that holds no widgets, which older versions read.
 const PLAIN_FORMAT: u32 = 1;
 
 fn format_of(widgets: Option<&Vec<DesktopWidget>>) -> u32 {
-    if widgets.is_some() && mandara_i18n::language() != mandara_i18n::Lang::Ar { FORMAT } else { PLAIN_FORMAT }
+    if widgets.is_some() { FORMAT } else { PLAIN_FORMAT }
 }
 
 /// Leaves the digits and dates of an older Look's widgets to the language.

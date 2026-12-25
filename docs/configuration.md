@@ -585,9 +585,12 @@ a list from before version 1 (no numerals, calendar or widgets font yet)
 is upgraded once to show exactly what it showed (Western digits unless
 `eastern_numerals` was set, the depth pill's two calendars, the display
 face through `widgets`). A list from before version 2 leaves what only the
-old defaults had set to the language, unless the interface is Arabic: the
-depth pill's two calendars, the Arabic face's Eastern digits and Hijri
-dates in Arabic. What you had chosen differently stays. Every kind comes
+old defaults had set to the language: the depth pill's two calendars, the
+Arabic face's Eastern digits and Hijri dates in Arabic. With an Arabic,
+Persian or Urdu interface nothing changes on the screen: a value that would
+look different by itself stays written out. What you had chosen differently
+stays. `calendar = "auto"` is left out of a saved widget, which an older
+version can then still read. Every kind comes
 from a first-party plugin
 (`desktop-clocks`, `desktop-monitor`, `desktop-decorations`,
 `desktop-visualizers`, `desktop-now-playing`, `desktop-calendar`,
