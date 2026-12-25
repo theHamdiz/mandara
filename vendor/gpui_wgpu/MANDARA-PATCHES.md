@@ -606,6 +606,22 @@ The offset goes to `ShapedGlyph::offset` (`gpui` patch 18), scaled to the font
 size. `glyphs_are_drawn_where_their_font_puts_them` in `mandara-ui/src/fonts.rs`
 checks the marks.
 
+## 27. Direction controls keep the current font (`cosmic_text_system.rs`)
+
+The invisible characters that only set a direction (U+061C, U+200E, U+200F,
+U+202A to U+202E, U+2066 to U+2069) went to the first font of the chain that
+has them. Inter and Alexandria have none, Noto Sans Arabic has some, so a
+U+200F before a word brought Noto Sans Arabic into it; `unify_arabic_words`
+(patch 6) then found that this font covers the most of the word and gave it
+the whole word. `pick_covering_slot` now leaves such a character in the font
+of the text before it. The shaper draws nothing for it and gives it no width,
+whether the font has it or not. U+200C and U+200D are left alone: they shape
+letters and join emoji.
+
+`direction_controls_never_choose_a_font` checks the spans; `mandara-ui`'s
+`direction_controls_leave_words_in_alexandria` and
+`direction_controls_draw_nothing` lay the texts out in the real fonts.
+
 ## Tests
 
 * New `paths_render_through_bounding_box_textures` (headless renderer): a solid

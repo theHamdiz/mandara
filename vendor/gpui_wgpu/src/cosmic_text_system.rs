@@ -1740,6 +1740,13 @@ fn is_rtl_letter(ch: char) -> bool {
     is_arabic_codepoint(ch) || matches!(ch as u32, 0x0590..=0x05FF | 0xFB1D..=0xFB4F)
 }
 
+/// Mandara patch 27: an invisible character that only sets the direction of
+/// the text around it. The joiners U+200C and U+200D are none: they shape
+/// letters and emoji.
+fn is_direction_control(ch: char) -> bool {
+    matches!(ch, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 /// Mandara patch 6: punctuation outside ASCII with no direction of its own.
 fn is_typographic_mark(ch: char) -> bool {
     matches!(ch, '…' | '–' | '—' | '·' | '•' | '«' | '»' | '‹' | '›' | '“' | '”' | '‘' | '’')
@@ -2083,6 +2090,10 @@ fn pick_covering_slot(
 ) -> Option<usize> {
     if (ch as u32) <= 0x7F {
         return None;
+    }
+    // Mandara patch 27: nothing of it is drawn, so any font will do.
+    if is_direction_control(ch) {
+        return current;
     }
     if prefer_arabic_fallback
         && is_arabic_codepoint(ch)
@@ -3051,6 +3062,38 @@ mod tests {
         assert_eq!(arabic_pieces("أول «Inter»"), [("أول", Some(0)), (" «Inter»", None)]);
         // Nothing Arabic beside it: left alone.
         assert_eq!(arabic_pieces("Size: 5"), [("Size: 5", None)]);
+    }
+
+    // Mandara patch 27: slot 0 has Arabic but no direction controls, slot 1
+    // has both, as Alexandria and Noto Sans Arabic do.
+    #[test]
+    fn direction_controls_never_choose_a_font() {
+        let primary = fid(0);
+        let fb = chain(&[1, 2]);
+        let pieces = |text: &str| -> Vec<(String, Option<usize>)> {
+            let covers = |id: FontId, ch: char| match id.0 {
+                0 => ch.is_ascii(),
+                1 => is_arabic_codepoint(ch) && ch != '\u{061C}' || ch.is_ascii_punctuation(),
+                _ => is_arabic_codepoint(ch) || is_direction_control(ch) || matches!(ch, '\u{200C}' | '\u{200D}'),
+            };
+            compute_run_spans(text, 0, text.len(), primary, &fb, true, &covers)
+                .iter()
+                .map(|span| (text[span.start..span.end].to_string(), span.slot))
+                .collect()
+        };
+        let controls = ['\u{061C}', '\u{200E}', '\u{200F}'].into_iter().chain('\u{202A}'..='\u{202E}').chain('\u{2066}'..='\u{2069}');
+        for control in controls {
+            for word in [format!("{control}خط"), format!("خ{control}ط"), format!("خط{control}")] {
+                assert_eq!(pieces(&word), [(word.clone(), Some(0))], "{word:?}");
+            }
+            let latin = format!("a{control}b");
+            assert_eq!(pieces(&latin), [(latin.clone(), None)], "{latin:?}");
+            assert_eq!(pieces(&control.to_string()), [(control.to_string(), None)]);
+        }
+        assert_eq!(pieces("و\u{200E}--all"), [("و\u{200E}--".into(), Some(0)), ("all".into(), None)]);
+        assert_eq!(pieces("stereo/\u{200E}،"), [("stereo".into(), None), ("/\u{200E}،".into(), Some(0))]);
+        // A joiner shapes the letters beside it, so its font still counts.
+        assert!(!is_direction_control('\u{200C}') && !is_direction_control('\u{200D}'));
     }
 
     // Mandara patch 6.

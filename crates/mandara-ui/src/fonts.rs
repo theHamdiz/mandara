@@ -850,7 +850,94 @@ pub(crate) mod tests {
                         let first = letter.next().expect("letter");
                         let marked = letter.next().is_some_and(|mark| LACKING.contains(&mark));
                         assert!(glyph.id.0 != 0, "{lang:?} {word}: no glyph for {first:?}");
-                        assert!(!is_arabic(first) || face == "Alexandria" || LACKING.contains(&first) || marked, "{lang:?} {word}: {first:?} drawn in {face}");
+                        // The comma of "ﷺ،" is drawn in one piece with the sign.
+                        let beside = !first.is_alphabetic() && word.contains(LACKING);
+                        assert!(!is_arabic(first) || face == "Alexandria" || LACKING.contains(&first) || marked || beside, "{lang:?} {word}: {first:?} drawn in {face}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The characters that only set a direction.
+    fn direction_controls() -> impl Iterator<Item = char> {
+        ['\u{061C}', '\u{200E}', '\u{200F}'].into_iter().chain('\u{202A}'..='\u{202E}').chain('\u{2066}'..='\u{2069}')
+    }
+
+    /// Inter with Alexandria and Noto Sans Arabic behind it, if all three are
+    /// installed: only the last has marks of direction.
+    fn alexandria_before_noto() -> Option<(std::sync::MutexGuard<'static, ()>, CosmicTextSystem)> {
+        let chain_lock = lock_chain();
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        let installed = system.all_font_names();
+        if !["Inter", "Alexandria", "Noto Sans Arabic"].iter().all(|n| installed.iter().any(|f| f == n)) {
+            eprintln!("Inter, Alexandria or Noto Sans Arabic not installed; skipping");
+            return None;
+        }
+        gpui_wgpu::set_default_font_fallbacks(vec!["Alexandria".into(), "Noto Sans Arabic".into()]);
+        Some((chain_lock, system))
+    }
+
+    /// An invisible mark of direction took the Arabic word beside it out of
+    /// Alexandria.
+    #[test]
+    fn direction_controls_leave_words_in_alexandria() {
+        let Some((_chain_lock, system)) = alexandria_before_noto() else { return };
+        let mut texts: Vec<String> = ["و\u{200E}--category", "stereo/\u{200E}، أو", "\u{200F}الأحاديث: 5", "في \u{200E}~/.config/\u{200E}، ثم", "الحرارة \u{2066}-5°\u{2069}، والرطوبة \u{2066}58%\u{2069}", "الحرارة \u{2066}-٥°\u{2069}"].map(String::from).to_vec();
+        for control in direction_controls() {
+            for word in ["الرئيسية", "پنجره‌ها", "ترتیبات", "ٹیکسٹ", "گزینه"] {
+                let middle = word.char_indices().nth(3).expect("letters").0;
+                texts.extend([format!("{control}{word}"), format!("{}{control}{}", &word[..middle], &word[middle..]), format!("{word}{control}"), format!("{control}{word} {word}{control}، ok")]);
+            }
+        }
+        for weight in WEIGHTS {
+            let id = system.font_id(&gpui::Font { weight, ..gpui::font("Inter") }).expect("font");
+            for text in &texts {
+                let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
+                for run in &layout.runs {
+                    let face = system.face_summary(run.font_id).expect("face").0;
+                    for glyph in &run.glyphs {
+                        let c = text[glyph.index..].chars().next().expect("char");
+                        assert!(glyph.id.0 != 0, "{text:?}: no glyph for {c:?}");
+                        assert!(!(c.is_alphabetic() && !c.is_ascii() || c == '،') || face == "Alexandria", "{text:?}: {c:?} drawn in {face}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A mark of direction has no picture and no width in a font that lacks
+    /// it, and the shaper looks for no other font.
+    #[test]
+    fn direction_controls_draw_nothing() {
+        let Some((_chain_lock, system)) = alexandria_before_noto() else { return };
+        for (family, words) in [("Alexandria", ["خطوط", "باب"]), ("Inter", ["fonts", "door"])] {
+            let id = system.font_id(&gpui::font(family)).expect("font");
+            let lay_out = |text: &str| system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
+            for control in direction_controls() {
+                assert!(system.glyph_for_char(id, control).is_none(), "{family} has {control:?}; the test needs a font without it");
+                let [one, two] = words;
+                let mut cases = vec![(control.to_string(), String::new()), (format!("{one}{control}"), one.to_string())];
+                // An override turns the letters after it around, and they
+                // join differently: only what is before it can be compared.
+                if !matches!(control, '\u{202D}' | '\u{202E}') {
+                    cases.extend([
+                        (format!("{control}{one}"), one.to_string()),
+                        (format!("{one}{control} {two}"), format!("{one} {two}")),
+                        (format!("{one} {control}{two}"), format!("{one} {two}")),
+                    ]);
+                }
+                for (text, bare) in cases {
+                    let layout = lay_out(&text);
+                    let wanted = if bare.is_empty() { 0.0 } else { f32::from(lay_out(&bare).width) };
+                    assert!((f32::from(layout.width) - wanted).abs() < 0.01, "{family} {text:?}: {:?} wide, {wanted} without the mark", layout.width);
+                    for run in &layout.runs {
+                        assert_eq!(system.face_summary(run.font_id).expect("face").0, family, "{text:?}: another font was used");
+                        for glyph in run.glyphs.iter().filter(|g| text[g.index..].starts_with(control)) {
+                            let params = gpui::RenderGlyphParams { font_id: run.font_id, glyph_id: glyph.id, font_size: px(SAMPLE_PX), subpixel_variant: Default::default(), scale_factor: 1.0, is_emoji: glyph.is_emoji, subpixel_rendering: false, dilation: 0 };
+                            let drawn = system.glyph_raster_bounds(&params).expect("bounds");
+                            assert!(drawn.size.width.0 == 0 || drawn.size.height.0 == 0, "{family} {text:?}: {control:?} is drawn, {drawn:?}");
+                        }
                     }
                 }
             }
