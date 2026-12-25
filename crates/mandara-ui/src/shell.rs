@@ -1815,7 +1815,12 @@ impl ShellView {
             Some(&self.monitor),
             cfg.theme.mode.is_dark(),
         )?;
-        match crate::wallpaper::frosted(&wall) {
+        let sigma = if cfg.panels.surface_blur == mandara_config::surfaces::SurfaceBlur::Frost {
+            cfg.panels.blur_intensity()
+        } else {
+            9.0
+        };
+        match crate::wallpaper::frosted_with_sigma(&wall, sigma) {
             crate::wallpaper::Frost::Ready(path) => window
                 .use_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(path.into()), cx)?
                 .ok(),
