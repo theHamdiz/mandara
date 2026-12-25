@@ -140,6 +140,8 @@ pub(crate) struct Settings {
     pub arabic_size: ArabicSize,
     pub bar_step: bool,
     pub reminders: Plan,
+    /// A spread asks for more reminders than fit between its two times.
+    pub crowded: bool,
     /// Exact times that can't be read; the others count.
     pub unread_times: Box<[String]>,
     /// The language Jannah speaks: its own, else Mandara's.
@@ -177,6 +179,7 @@ impl ConfigSettings for Settings {
             },
             bar_step: s.setting_str(ID, "bar_label").unwrap_or("glyph") == "step",
             reminders: reminders_plan(s),
+            crowded: crowded(s),
             unread_times: unread_times(s),
             lang: language,
         }
@@ -200,7 +203,22 @@ fn unread_times(plugins: &mandara_config::PluginsConfig) -> Box<[String]> {
     if plugins.setting_str(ID, "reminders") != Some(reminders::TIMES) {
         return Box::default();
     }
+    not_times(plugins)
+}
+
+/// The entries of `reminder_times` that name no time, in use or not.
+fn not_times(plugins: &mandara_config::PluginsConfig) -> Box<[String]> {
     reminders::read_times(&reminder_times(plugins)).1.into_iter().map(str::to_string).collect()
+}
+
+/// Whether the settings spread more reminders than fit between the two times.
+fn crowded(plugins: &mandara_config::PluginsConfig) -> bool {
+    plugins.setting_str(ID, "reminders") == Some(reminders::SPREAD)
+        && reminders::too_many(
+            plugins.setting(ID, "reminder_count", reminders::DEFAULT_COUNT),
+            plugins.setting_str(ID, "reminder_start").unwrap_or(reminders::DEFAULT_START),
+            plugins.setting_str(ID, "reminder_end").unwrap_or(reminders::DEFAULT_END),
+        )
 }
 
 /// The reminders the settings ask for. Until `reminders` is set, the older
@@ -252,10 +270,14 @@ pub(crate) struct Model {
     progress: RefCell<ProgressCache>,
     pub edition: Option<&'static str>,
     pub fetch: Fetch,
+    /// The due reminder has asked for the meanings already.
+    asked_for_reminder: bool,
     /// Every view showing Jannah (bar chips, sidebar cards, panels).
     pub views: ViewSet,
     /// The pending wake-up and when it is due.
     timer: Option<Wake>,
+    /// A due reminder the notification service didn't take.
+    unsent: Option<Unsent>,
     /// The person's reminders as last seen ([`follow_plan`]).
     plan: Option<Plan>,
     /// The search index for `(language, meanings loaded)`.
@@ -284,8 +306,10 @@ impl Model {
             progress: RefCell::default(),
             edition: None,
             fetch: Fetch::Idle,
+            asked_for_reminder: false,
             views: ViewSet::default(),
             timer: None,
+            unsent: None,
             plan: None,
             index: None,
             open_request: None,
@@ -735,10 +759,51 @@ impl PartialEq for WakeKey {
     }
 }
 
+/// How long a reminder the notification service didn't take waits before it
+/// is offered again.
+const OFFER_AGAIN: Duration = Duration::from_secs(60);
+
+/// The due reminder the notification service didn't take: still due, and
+/// offered again with the same item.
+struct Unsent {
+    item: ItemId,
+    at: DateTime<Utc>,
+}
+
+impl Unsent {
+    /// `due`, or the next offer when that comes later (never further off
+    /// than [`OFFER_AGAIN`], whatever the clock did).
+    fn wait(&self, due: DateTime<Utc>, now: DateTime<Utc>) -> DateTime<Utc> {
+        let offer = self.at + OFFER_AGAIN;
+        if due > now || offer > now + OFFER_AGAIN { due } else { due.max(offer) }
+    }
+}
+
+/// Notes how sending `item` went at `now`: one that was `taken` is dealt with
+/// (and is the day's morning reminder when that is what goes out); one that
+/// wasn't is still due.
+fn note_sent<Tz: TimeZone>(m: &mut Model, item: ItemId, taken: bool, plan: &Plan, now: &DateTime<Tz>) {
+    if taken {
+        m.unsent = None;
+        m.state.set_reminded(now.timestamp(), (*plan == Plan::Morning).then(|| now.date_naive()));
+    } else {
+        m.unsent = Some(Unsent { item, at: now.with_timezone(&Utc) });
+    }
+}
+
 /// Whether a due reminder can go out: what was shown lately is known (so it
 /// is a fresh one) and the meanings are not on their way.
 fn can_remind(m: &Model, s: &Settings) -> bool {
     m.memory_loaded && !(wants_meaning(s) && matches!(m.fetch, Fetch::Loading))
+}
+
+/// Lets a due reminder try a failed fetch again, once: the network may be back
+/// since. When that fails too, the reminder goes out without a meaning.
+fn ask_for_reminder(m: &mut Model) {
+    let asked = std::mem::replace(&mut m.asked_for_reminder, true);
+    if !asked && matches!(m.fetch, Fetch::Failed(_)) {
+        m.fetch = Fetch::Idle;
+    }
 }
 
 /// Starts the reminders with the shell, whether or not Jannah is anywhere on
@@ -817,6 +882,7 @@ pub(crate) fn ensure_timer(shared: &Shared, cx: &mut App) {
         return;
     }
     let due = next_wake(&key.settings, &key.sent, key.can_remind, &now);
+    let due = m.unsent.as_ref().map_or(due, |u| u.wait(due, now.with_timezone(&Utc)));
     let wait = (due - now.with_timezone(&Utc)).to_std().unwrap_or(Duration::ZERO) + TICK_MARGIN;
     let weak = Rc::downgrade(shared);
     let task = cx.spawn(async move |cx| {
@@ -863,21 +929,32 @@ fn remind(shared: &Shared, cx: &mut App) {
         return;
     }
     // Read or fetched first; the timer is set again once they are here.
+    ask_for_reminder(&mut shared.borrow_mut());
     ensure_meanings(shared, cx);
     if !can_remind(&shared.borrow(), &s) {
         return;
     }
+    shared.borrow_mut().asked_for_reminder = false;
     // A fresh one, which nothing brings back soon. What someone is reading in
     // the panel or the sidebar stays there.
-    let id = shared.borrow_mut().reminders.notify(&pool(&s, None), &mut recent::os_draw);
-    remember(shared, cx);
+    let pool = pool(&s, None);
+    let kept = shared.borrow().unsent.as_ref().map(|u| u.item).filter(|id| pool.contains(*id));
+    let id = kept.or_else(|| {
+        let fresh = shared.borrow_mut().reminders.notify(&pool, &mut recent::os_draw);
+        remember(shared, cx);
+        fresh
+    });
     let Some(item) = id.and_then(|id| catalog().get(id)) else { return };
     let meaning = meaning_of(&shared.borrow(), item).filter(|_| wants_meaning(&s));
     let words = meaning.map_or_else(|| panel::words(item), |m| m.text);
-    // Written down before it goes out: a restart never repeats it.
-    shared.borrow_mut().state.set_reminded(now.timestamp(), now.date_naive());
-    save(shared, cx);
-    super::notifications::send(cx, reminder(item, &words));
+    let taken = super::notifications::try_send(cx, reminder(item, &words));
+    note_sent(&mut shared.borrow_mut(), item.id, taken, &s.reminders, &now);
+    if taken {
+        // Written down at once: a restart never repeats it.
+        save(shared, cx);
+    } else {
+        tracing::warn!("jannah: the notification service took no reminder; it is offered again");
+    }
 }
 
 /// The notification that shows `words` of `item`; it says when a hadith's
@@ -1439,9 +1516,24 @@ mod tests {
         assert_eq!(changed.rotate, Rotate::Hourly);
     }
 
+    /// Each reminder tries a failed fetch once more, and no more than once.
+    #[test]
+    fn a_reminder_asks_once_for_meanings_that_failed_to_load() {
+        let mut m = Model::new(State::default());
+        m.fetch = Fetch::Failed("no route".into());
+        ask_for_reminder(&mut m);
+        assert!(matches!(m.fetch, Fetch::Idle), "tried again");
+        m.fetch = Fetch::Failed("no route".into());
+        ask_for_reminder(&mut m);
+        assert!(matches!(m.fetch, Fetch::Failed(_)), "goes out without a meaning");
+        // Sent; the next one is due later.
+        m.asked_for_reminder = false;
+        ask_for_reminder(&mut m);
+        assert!(matches!(m.fetch, Fetch::Idle));
+    }
 
     fn s() -> Settings {
-        Settings { rotate: Rotate::Daily, sources: Sources::Both, translation: true, arabic_size: ArabicSize::Medium, bar_step: false, reminders: Plan::Morning, unread_times: Box::default(), lang: Lang::En }
+        Settings { rotate: Rotate::Daily, sources: Sources::Both, translation: true, arabic_size: ArabicSize::Medium, bar_step: false, reminders: Plan::Morning, crowded: false, unread_times: Box::default(), lang: Lang::En }
     }
 
     fn m() -> Model {
@@ -1471,6 +1563,30 @@ mod tests {
         // No reminders: the rotation alone.
         assert_eq!(next_wake(&off, &none, true, &nine), cairo("2026-11-03 00:00"));
         assert_eq!(next_wake(&Settings { rotate: Rotate::Hourly, ..off }, &none, true, &nine), cairo("2026-11-02 10:00"));
+    }
+
+    #[test]
+    fn a_reminder_nobody_took_is_offered_again_until_it_is() {
+        let plan = Plan::resolve(&reminders::Raw { mode: Some("times"), morning: false, count: 1, start: "", end: "", times: &["10:00".to_string()] });
+        let (now, item) = (cairo("2026-11-03 10:00"), catalog().items[3].id);
+        let mut m = Model::new(State { reminded_until: Some(cairo("2026-11-03 09:00").timestamp()), ..State::default() });
+        note_sent(&mut m, item, false, &plan, &now);
+        assert!(plan.due(&m.state.sent(), &now), "not dealt with");
+        // The same one, a minute later, not at once and not over and over.
+        let (kept, utc) = (m.unsent.as_ref().unwrap(), now.with_timezone(&Utc));
+        assert_eq!(kept.item, item);
+        assert_eq!(kept.wait(utc, utc), cairo("2026-11-03 10:01"));
+        assert_eq!(kept.wait(utc + OFFER_AGAIN, utc + OFFER_AGAIN), cairo("2026-11-03 10:01"));
+        // Something else to wake up for, or a clock set back an hour.
+        assert_eq!(kept.wait(utc + Duration::from_secs(9), utc), utc + Duration::from_secs(9));
+        let back = cairo("2026-11-03 09:00").with_timezone(&Utc);
+        assert_eq!(kept.wait(back, back), back);
+        note_sent(&mut m, item, true, &plan, &now);
+        assert!(m.unsent.is_none() && !plan.due(&m.state.sent(), &now));
+        // Today's morning reminder is another one, until it went out itself.
+        assert!(Plan::Morning.due(&m.state.sent(), &now));
+        note_sent(&mut m, item, true, &Plan::Morning, &now);
+        assert!(!Plan::Morning.due(&m.state.sent(), &now));
     }
 
     #[test]
@@ -1584,6 +1700,11 @@ mod tests {
             c
         };
         assert_eq!(&*unread_times(&bad), ["7", "later"]);
+        // Out of use they aren't named, but a change of the times keeps them.
+        let mut unused = bad.clone();
+        unused.settings.get_mut(ID).unwrap().insert("reminders".into(), "off".into());
+        assert!(unread_times(&unused).is_empty());
+        assert_eq!(&*not_times(&unused), ["7", "later"]);
         // All in one text, in any digits.
         assert_eq!(plan("reminders = \"times\"\nreminder_times = \"21:00، ٠٦:٣٠\"").slots(), [390, 1260]);
         assert_eq!(plan("reminders = \"spread\"\nreminder_count = 2").slots(), [480, 1320]);

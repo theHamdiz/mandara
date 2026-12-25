@@ -560,6 +560,16 @@ measure pass. Covered by
 `a_line_wider_than_all_its_rows_does_not_fit_whichever_way_it_runs` and
 `a_text_cut_off_is_laid_out_again_only_for_other_widths`.
 
+## 21. When fonts last changed (`text_system.rs`)
+
+`TextSystem::fonts_generation` is the number the line layout cache already
+clears itself by: fonts added plus the platform's fallback changes. Mandara
+keeps the wrapped rows of a long text between frames and drops them when it
+changes, so a new font for Arabic shows at once. Two atomic loads; nothing else
+is different. Test: `bidi::paragraph::tests::kept_rows_are_reused_only_for_the_very_same_text_and_look`
+in `mandara-ui`, and `text_system::tests::added_fonts_change_the_generation`
+here.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

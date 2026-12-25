@@ -35,8 +35,8 @@ whole, with as many Jannah reminders a day as you like.
   and startup apps exactly as they are.
 - **As many Jannah reminders a day as you want.** Studio → Plugins → Jannah →
   Reminders sends a fresh verse or hadith each morning, spread evenly between
-  two times, or at exact times: add a row for each and set it with the
-  arrows. `mandara msg jannah reminders`
+  two times, or at exact times: add a row for each and set it to the
+  minute with the arrows. `mandara msg jannah reminders`
   shows when the next one comes and lets you add and remove times. If you had
   the morning reminder on, it stays as it was.
 
@@ -48,9 +48,12 @@ whole, with as many Jannah reminders a day as you like.
   so do the digits of Hadith, Qur'an and Jannah.
 - **You always know which hadith you are reading.** Its reference stays in
   sight while you scroll, *End of the hadith* closes it, and the buttons say
-  *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same.
+  *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same, and
+  the Qur'an reader names the very verse at the top of the page.
 - **A reminder opens what it shows.** Click a Jannah notification to read that
   very verse or hadith in full.
+- **Reminders keep their translation.** When a translation could not be loaded,
+  for example right after login, the next Jannah reminder tries again by itself.
 - **You can tell when the narrators are left out.** Cards, desktop widgets,
   reminders, copied text and copied images of a hadith now say when its chain
   of narrators isn't shown, and one click shows it.

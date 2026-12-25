@@ -889,7 +889,7 @@ Articles per feed
 Articles you already have show at once; new ones follow.
 As
 As a solid rock is not shaken by the wind, wise people falter not amidst blame and praise.
-As many as you like, on the 24-hour clock
+As many as you like, to the minute; hold an arrow to go faster
 As tall as its buttons, or as tall as the panel beside it with the buttons spread evenly over it
 Ask a window to close
 Ask for KeePassXC at login
@@ -4977,6 +4977,7 @@ Moon calendar
 Moon phase
 More
 More like this
+More than fit between the first and the last: one comes every minute
 More than one API key matches this server; save the key again
 More than one managed shortcut file is included. Run Config doctor before editing shortcuts.
 More wait their turn; all of them are in the history

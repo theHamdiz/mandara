@@ -1230,7 +1230,8 @@ pub(crate) fn set_client_controls(client: bool) {
 }
 
 /// A line shown in place of `setting`'s help while only part of it applies
-/// under `cfg` (`tk` text): the slider handle while the thick sliders' design
+/// under `cfg` (`tk` text): more reminders than fit between their two times;
+/// the slider handle while the thick sliders' design
 /// draws no handle (it still shapes the thin sliders, so it stays editable).
 pub fn note(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
     match setting.path {
@@ -1244,6 +1245,18 @@ pub fn note(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
             Some(tk(
                 "Raised cards cast no shadow while Shadows is off under Fine-tune",
             ))
+        }
+        "/plugins/settings/jannah/reminder_count"
+            if cfg.plugins.setting_str("jannah", "reminders") == Some(jannah_reminders::SPREAD) =>
+        {
+            let plugins = &cfg.plugins;
+            let text = |key, fallback| plugins.setting_str("jannah", key).unwrap_or(fallback);
+            jannah_reminders::too_many(
+                plugins.setting("jannah", "reminder_count", jannah_reminders::DEFAULT_COUNT),
+                text("reminder_start", jannah_reminders::DEFAULT_START),
+                text("reminder_end", jannah_reminders::DEFAULT_END),
+            )
+            .then_some(jannah_reminders::CROWDED)
         }
         _ => None,
     }
@@ -3858,7 +3871,7 @@ fn build() -> Vec<Setting> {
             tk("Jannah"),
             "/plugins/settings/jannah/reminder_times",
             tk("Reminder times"),
-            tk("As many as you like, on the 24-hour clock"),
+            tk("As many as you like, to the minute; hold an arrow to go faster"),
             Times,
             Value::Array(Vec::new()),
         ),
@@ -5075,6 +5088,13 @@ pub fn set(cfg: &ShellConfig, setting: &Setting, value: Value) -> Result<ShellCo
             &[("value", &text)],
         ));
     }
+    if setting.path == JANNAH_REMINDERS_PATH
+        && let Some(older) = root.pointer_mut(JANNAH_MORNING_PATH)
+    {
+        // The switch this replaced follows the choice, so a version from
+        // before does as chosen.
+        *older = Value::from(value == jannah_reminders::MORNING);
+    }
     let path = config_path(&root, setting.path);
     let mut cursor = &mut root;
     let mut parts = path.trim_start_matches('/').split('/').peekable();
@@ -5472,8 +5492,29 @@ mod tests {
         assert_eq!(get(&cfg, reminders), "morning");
         // Choosing anything, Off included, wins over it.
         for mode in ["off", "spread", "times", "morning"] {
-            assert_eq!(get(&set(&cfg, reminders, Value::from(mode)).unwrap(), reminders), mode);
+            let chosen = set(&cfg, reminders, Value::from(mode)).unwrap();
+            assert_eq!(get(&chosen, reminders), mode);
+            // A version from before `reminders` does as chosen too.
+            assert_eq!(chosen.plugins.setting("jannah", "morning_reminder", false), mode == "morning");
         }
+        // It is never written for whoever doesn't have it.
+        let chosen = set(&ShellConfig::default(), reminders, Value::from("morning")).unwrap();
+        assert!(!chosen.plugins.settings["jannah"].contains_key("morning_reminder"));
+    }
+
+    #[test]
+    fn more_reminders_than_fit_are_said_so() {
+        let count = by_path("/plugins/settings/jannah/reminder_count").unwrap();
+        let mode = by_path("/plugins/settings/jannah/reminders").unwrap();
+        let mut cfg = set(&ShellConfig::default(), mode, Value::from(jannah_reminders::SPREAD)).unwrap();
+        cfg = set(&cfg, count, Value::from(100)).unwrap();
+        assert_eq!(note(count, &cfg), None);
+        cfg = set(&cfg, by_path("/plugins/settings/jannah/reminder_end").unwrap(), Value::from("09:00")).unwrap();
+        assert_eq!(note(count, &cfg), Some(jannah_reminders::CROWDED));
+        // The count isn't in use: nothing to say about it.
+        assert_eq!(note(count, &set(&cfg, mode, Value::from(jannah_reminders::TIMES)).unwrap()), None);
+        cfg = set(&cfg, count, Value::from(61)).unwrap();
+        assert_eq!(note(count, &cfg), None);
     }
 
     #[test]

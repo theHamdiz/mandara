@@ -169,9 +169,14 @@ const BANNER_ICON_PX: f32 = 15.0;
 const BAR_ICON_PX: f32 = 15.0;
 
 pub fn send(cx: &mut App, command: NotificationCommand) {
-    if let Some(s) = hub(cx).read(cx).notification_service.clone() {
-        s.send(command);
-    }
+    let _ = try_send(cx, command);
+}
+
+/// [`send`], and whether the service took it: `false` when it isn't running
+/// or too much is waiting there.
+#[must_use]
+pub fn try_send(cx: &mut App, command: NotificationCommand) -> bool {
+    hub(cx).read(cx).notification_service.as_ref().is_some_and(|s| s.try_send(command).is_ok())
 }
 
 /// Runs an action of the shell's own notifications (posted with
