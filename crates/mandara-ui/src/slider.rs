@@ -512,6 +512,11 @@ fn device_px(x: f32, scale: f32) -> f32 {
     (x * scale + EDGE_BIAS).round() / scale
 }
 
+/// The corners of a wave's column, as a share of its width: a quad's straight
+/// edges are drawn hard, only its corners are blended, so they have to reach
+/// its middle.
+const SOFT_END: f32 = 0.51;
+
 /// Paints `field` from `sound`: `fill` up to its end (its gradient's two
 /// colours), `rest` past it.
 fn paint_sound(window: &mut Window, field: Field, style: SliderVisualizerStyle, sound: Sound, bounds: Bounds<Pixels>, rtl: bool, fill: (Color, Color), rest: Color) {
@@ -523,12 +528,13 @@ fn paint_sound(window: &mut Window, field: Field, style: SliderVisualizerStyle, 
         let (top, h) = (bounds.origin.y + px(bit.y), px(bit.h));
         if style == SliderVisualizerStyle::Wave {
             // Columns meet on whole device pixels, without a seam or an
-            // overlap; their heights stay unsnapped, so the curve is smooth.
+            // overlap; their heights stay unsnapped and their ends are
+            // soft, so the curve is smooth.
             let (x0, x1) = (device_px(left, scale), device_px(left + bit.w, scale));
             if x1 <= x0 {
                 continue;
             }
-            window.paint_subpixel_quad(gpui::fill(Bounds::new(point(px(x0), top), gpui::size(px(x1 - x0), h)), ink.hsla()));
+            window.paint_subpixel_quad(gpui::fill(Bounds::new(point(px(x0), top), gpui::size(px(x1 - x0), h)), ink.hsla()).corner_radii(px((x1 - x0) * SOFT_END)));
         } else {
             window.paint_quad(gpui::fill(Bounds::new(point(px(left), top), gpui::size(px(bit.w), h)), ink.hsla()).corner_radii(px(bit.r)));
         }
