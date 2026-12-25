@@ -44,6 +44,7 @@ use serde_json::json;
 use super::extras::caption;
 use super::panel_fx::{EXPIRY_MARGIN, HEADER_H, PILL_H_PX, chip, dot_ring, duration_short, glass_card, header, partner, pill_button, readable, redraw_in, wash, WASH_IDLE_BAR};
 use super::{fn_view, follow};
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{icon, ring};
 use crate::kit::{format_duration, reveal, text, tokens};
@@ -559,7 +560,7 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
     let hero = glass_card(palette)
         .h(px(HERO_H))
         .p(px(HERO_PAD_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::LG))
         .child(dial)
@@ -576,7 +577,7 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
         );
     let paused = n.paused_until.is_some();
     let actions = div()
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .gap(px(tokens::SM))
@@ -675,7 +676,7 @@ impl Render for BreakOverlay {
             .child(div().text_size(px(text::BODY)).text_color(palette.on_surface_variant.hsla()).text_center().child(hint))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .gap(px(tokens::SM))
                     .child(pill_button("break-overlay-skip", Some("skip"), t("Skip"), palette.on_surface_variant, &palette, |_, cx| {
                         let _ = skip(cx);

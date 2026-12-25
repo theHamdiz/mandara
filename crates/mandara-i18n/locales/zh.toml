@@ -1223,7 +1223,9 @@
 "{n} processes" = "{n} 个进程"
 "{n} unread" = "{n} 条未读"
 "{n}h" = "{n} 小时前"
+"{n} h" = "{n} 小时"
 "{n}m" = "{n} 分钟前"
+"{n} m" = "{n} 分钟"
 "{prayer} in {span}" = "距{prayer}还有 {span}"
 "{seconds}s timer" = "{seconds} 秒定时"
 "{size}/s" = "{size}/s"
@@ -6599,6 +6601,7 @@
 
 # ── # Desktop widgets: GitHub, rates, AI usage, games ──
 "%-d %b" = "%-m月%-d日"
+"%b %-d" = "%-m月%-d日"
 "AI usage" = "AI 用量"
 "Asks github.com for your public contribution calendar every few hours, only while the desktop shows. Nothing is sent but the user name." = "仅在桌面可见时，每隔几小时向 github.com 获取你的公开贡献日历。除用户名外不发送任何内容。"
 "Asks open.er-api.com (ExchangeRate-API) twice a day, only while the desktop shows. A click fetches again." = "仅在桌面可见时每天查询两次 open.er-api.com（ExchangeRate-API）。点击会重新获取。"

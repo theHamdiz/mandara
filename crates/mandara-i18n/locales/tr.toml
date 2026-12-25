@@ -1224,7 +1224,9 @@
 "{n} processes" = "{n} süreç"
 "{n} unread" = "{n} okunmamış"
 "{n}h" = "{n} sa"
+"{n} h" = "{n} sa"
 "{n}m" = "{n} dk"
+"{n} m" = "{n} dk"
 "{prayer} in {span}" = "{prayer}: {span} sonra"
 "{seconds}s timer" = "{seconds} sn zamanlayıcı"
 "{size}/s" = "{size}/sn"
@@ -6604,6 +6606,7 @@
 
 # ── # Desktop widgets: GitHub, rates, AI usage, games ──
 "%-d %b" = "%-d %b"
+"%b %-d" = "%-d %b"
 "AI usage" = "Yapay zekâ kullanımı"
 "Asks github.com for your public contribution calendar every few hours, only while the desktop shows. Nothing is sent but the user name." = "Masaüstü görünürken birkaç saatte bir github.com'dan herkese açık katkı takviminizi ister. Kullanıcı adından başka bir şey gönderilmez."
 "Asks open.er-api.com (ExchangeRate-API) twice a day, only while the desktop shows. A click fetches again." = "Masaüstü görünürken günde iki kez open.er-api.com'a (ExchangeRate-API) sorar. Tıklayınca yeniden alır."

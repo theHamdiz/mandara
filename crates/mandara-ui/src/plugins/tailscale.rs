@@ -305,7 +305,7 @@ fn hero(s: &Status, busy: Option<&Busy>, palette: &MandaraPalette, cx: &App) -> 
     };
     let (button_label, button_icon, go) = if connected { (t("Disconnect"), "power", Busy::Down) } else if s.backend == Backend::NeedsLogin { (t("Log in"), "user", Busy::Up) } else { (t("Connect"), "power", Busy::Up) };
     let button = if busy.is_some() {
-        div().h(px(super::panel_fx::PILL_H_PX)).px(px(EXIT_CHIP_PAD_X_PX)).flex().items_center().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Working…")).into_any_element()
+        div().h(px(super::panel_fx::PILL_H_PX)).px(px(EXIT_CHIP_PAD_X_PX)).row().items_center().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Working…")).into_any_element()
     } else {
         pill_button("ts-toggle", Some(button_icon), button_label, readable(if connected { palette.urgent_coral } else { palette.primary }, palette), palette, move |_, cx| drop(act(go.clone(), cx))).into_any_element()
     };
@@ -413,7 +413,7 @@ fn exit_picker(s: &Status, busy: Option<&Busy>, palette: &MandaraPalette) -> Any
         let active = pending.as_deref().map_or(current.as_deref() == Some(n.id.as_str()), |p| p == target);
         chips.push(exit_chip(i + 1, n.name.clone().into(), n.online, active, target, palette));
     }
-    div().flex().flex_wrap().gap(px(EXIT_GAP_PX)).children(chips).into_any_element()
+    div().row().flex_wrap().gap(px(EXIT_GAP_PX)).children(chips).into_any_element()
 }
 
 fn peer_row(i: usize, n: &Node, palette: &MandaraPalette, cx: &App) -> AnyElement {
@@ -426,7 +426,7 @@ fn peer_row(i: usize, n: &Node, palette: &MandaraPalette, cx: &App) -> AnyElemen
         .flex_none()
         .rounded_full()
         .bg(oklab_gradient(ANGLE_DIAGONAL_DEG, tint.with_alpha(alpha(ROW_FILL, palette)), partner(tint).with_alpha(alpha(ROW_FILL, palette) * PARTNER_FADE)))
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .child(icon(os_glyph(&n.os), ROW_ICON_PX, tint))
@@ -482,7 +482,7 @@ fn peer_row(i: usize, n: &Node, palette: &MandaraPalette, cx: &App) -> AnyElemen
                     .flex_none()
                     .rounded_full()
                     .bg(tint.with_alpha(BADGE_FILL_ALPHA).hsla())
-                    .flex()
+                    .row()
                     .items_center()
                     .text_size(px(BADGE_TEXT_PX))
                     .font_weight(FontWeight::MEDIUM)

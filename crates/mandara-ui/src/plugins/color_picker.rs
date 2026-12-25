@@ -29,6 +29,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, LINK_HOVER_ALPHA, PanelShape, SECTION_H_PX, ViewSet, WASH_TRACK, empty_state, header, pill_button,
     readable, redraw_in, section,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{reveal, text};
@@ -323,7 +324,10 @@ impl Detail {
             lch: format!("L {:.0}% · C {:.3} · H {:.0}°", c.lightness() * PERCENT, c.chroma(), c.hue()).into(),
             when: picked_at
                 .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-                .map(|d| d.with_timezone(&chrono::Local).format("%b %-d · %H:%M").to_string())
+                .map(|d| {
+                    let d = d.with_timezone(&chrono::Local);
+                    format!("{} · {}", crate::widgets::clock::localized(&d, t("%b %-d")), d.format("%H:%M"))
+                })
                 .unwrap_or_default()
                 .into(),
             formats: [("hex", "HEX", f.hex.to_uppercase().into()), ("rgb", "RGB", f.rgb.into()), ("hsl", "HSL", f.hsl.into()), ("oklch", "OKLCH", f.oklch.into())],
@@ -356,7 +360,7 @@ fn hero(rgb: [u8; 3], d: &Detail, display: SharedString, radius: f32) -> AnyElem
                 .text_color(ink.hsla())
                 .child(d.hex.clone()),
         )
-        .child(div().flex().justify_between().text_size(px(text::LABEL)).text_color(ink.with_alpha(HERO_META_ALPHA).hsla()).child(d.lch.clone()).child(d.when.clone()))
+        .child(div().row().justify_between().text_size(px(text::LABEL)).text_color(ink.with_alpha(HERO_META_ALPHA).hsla()).child(d.lch.clone()).child(d.when.clone()))
         .into_any_element()
 }
 
@@ -376,7 +380,7 @@ fn format_rows(d: &Detail, copied: Option<&'static str>, flash: &Flash, mono: Sh
                 .h(px(FORMAT_H))
                 .px(px(FORMAT_PAD_X_PX))
                 .rounded(px(crate::style::radius(FORMAT_RADIUS_PX)))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(FORMAT_GAP_PX))
                 .cursor_pointer()
@@ -393,7 +397,7 @@ fn ramp(d: &Detail, flash: &Flash) -> AnyElement {
     let n = d.tones.len();
     div()
         .h(px(RAMP_H))
-        .flex()
+        .ltr_row()
         .gap(px(RAMP_GAP_PX))
         .children(d.tones.iter().enumerate().map(|(i, (tone, hex))| {
             let c = to_color(*tone);
@@ -433,7 +437,7 @@ fn grade_tint(g: Grade, palette: &MandaraPalette) -> Color {
 fn contrast(rgb: [u8; 3], d: &Detail, palette: &MandaraPalette, radius: f32) -> AnyElement {
     let c = to_color(rgb);
     div()
-        .flex()
+        .row()
         .gap(px(CONTRAST_GAP_PX))
         .children(d.contrast.iter().map(|(label, bg, ratio, grade)| {
             let tint = grade_tint(*grade, palette);
@@ -449,13 +453,13 @@ fn contrast(rgb: [u8; 3], d: &Detail, palette: &MandaraPalette, radius: f32) -> 
                 .flex()
                 .flex_col()
                 .justify_between()
-                .child(div().flex().items_center().justify_between().child(div().text_size(px(CONTRAST_SAMPLE_PX)).font_weight(FontWeight::BOLD).text_color(c.hsla()).child("Aa")).child(
+                .child(div().row().items_center().justify_between().child(div().text_size(px(CONTRAST_SAMPLE_PX)).font_weight(FontWeight::BOLD).text_color(c.hsla()).child("Aa")).child(
                     div()
                         .px(px(GRADE_PAD_X_PX))
                         .h(px(GRADE_H_PX))
                         .rounded_full()
                         .bg(tint.with_alpha(GRADE_FILL_ALPHA).hsla())
-                        .flex()
+                        .row()
                         .items_center()
                         .text_size(px(GRADE_TEXT_PX))
                         .font_weight(FontWeight::BOLD)
@@ -464,7 +468,7 @@ fn contrast(rgb: [u8; 3], d: &Detail, palette: &MandaraPalette, radius: f32) -> 
                 ))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_end()
                         .justify_between()
                         .child(div().font_features(tabular_nums()).text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).text_color(bg_ink.hsla()).child(ratio.clone()))
@@ -477,7 +481,7 @@ fn contrast(rgb: [u8; 3], d: &Detail, palette: &MandaraPalette, radius: f32) -> 
 fn swatches(colors: &[Picked], selected: Option<&str>, palette: &MandaraPalette) -> AnyElement {
     let ring = palette.on_surface;
     div()
-        .flex()
+        .row()
         .flex_wrap()
         .gap(px(SWATCH_GAP))
         .children(colors.iter().enumerate().map(|(i, p)| {

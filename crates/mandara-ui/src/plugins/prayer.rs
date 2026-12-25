@@ -551,7 +551,11 @@ fn build_texts(day: &Day, s: &Settings, key: TextKey) -> Texts {
     Texts {
         subtitle: format!("{} · {}", s.place, method_label(s.method)).into(),
         hijri_ar: (arabic_digits(&y.to_string()).into(), arabic_month, arabic_digits(&d.to_string()).into()),
-        hijri_line: format!("{d} {} · {}", t(latin_month), day.now.format(t("%a %-d %b"))).into(),
+        // The Hijri date stands above it in Arabic already.
+        hijri_line: {
+            let date = plugin_lang::date(day.now.date(), tk("%a %-d %b"));
+            if t(latin_month) == arabic_month { date } else { format!("{d} {} · {date}", t(latin_month)) }.into()
+        },
         at_line: tf("at {time} · after {prayer} {since}", &[("time", &fmt_time(at.time(), s.h24)), ("prayer", &pname(day.prev.0)), ("since", &fmt_time(day.prev.1.time(), s.h24))]).into(),
         times: day.today().times.map(|(_, time)| SharedString::from(fmt_time(time, s.h24))),
         in_span: tf("in {span}", &[("span", &span)]).into(),
@@ -570,7 +574,7 @@ fn header(txt: &Texts, palette: &MandaraPalette, arabic: SharedString) -> impl I
     let (year, month, day) = txt.hijri_ar.clone();
     div()
         .h(px(HEADER_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::MD))
         .child(icon_chip("crescent", accent, HEADER_CHIP_PX))
@@ -587,13 +591,13 @@ fn header(txt: &Texts, palette: &MandaraPalette, arabic: SharedString) -> impl I
             div()
                 .flex()
                 .flex_col()
-                .items_end()
+                .cross_end()
                 .flex_none()
                 .child(
                     // Laid out right-to-left by hand (day · month · year) so
                     // mixed Arabic words and digits never depend on bidi.
                     div()
-                        .flex()
+                        .ltr_row()
                         .items_center()
                         .gap(px(HIJRI_GAP_PX))
                         .font_family(arabic)
@@ -649,7 +653,7 @@ fn hero(day: &Day, txt: &Texts, clock: SharedString, palette: &MandaraPalette, a
                 .left_0()
                 .size_full()
                 .px(px(HERO_PAD_PX))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(HERO_GAP_PX))
                 .child(dot_ring(frac, RING_D_PX, RING_DOTS, RING_DOT_PX, accent, accent2, track, inner))
@@ -738,7 +742,7 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
         let dim = |(past_a, future_a): (f32, f32)| if past { past_a } else { future_a };
         div()
             .h(px(row_h))
-            .flex()
+            .row()
             .items_center()
             .gap(px(ROW_GAP_PX))
             .child(
@@ -762,7 +766,7 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
                     .px(px(ROW_PILL_PAD_PX))
                     .rounded(px(crate::style::radius(ROW_PILL_RADIUS_PX)))
                     .when(is_next, |el| el.bg(accent.with_alpha(pick(ROW_PILL_ALPHA)).hsla()))
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(ROW_INNER_GAP_PX))
                     .child(icon(prayer_icon(p), ROW_ICON_PX, if is_next { accent } else { palette.on_surface_variant.with_alpha(dim(ROW_ICON_ALPHA)) }))
@@ -786,7 +790,7 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
                                 .px(px(BADGE_PAD_PX))
                                 .rounded_full()
                                 .bg(accent.with_alpha(BADGE_ALPHA).hsla())
-                                .flex()
+                                .row()
                                 .items_center()
                                 .text_size(px(BADGE_TEXT_PX))
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -796,7 +800,7 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
                         )
                     })
                     .child(div().flex_1())
-                    .when(show_arabic, |el| {
+                    .when(show_arabic && pname(p) != p.name_ar(), |el| {
                         el.child(
                             div()
                                 .font_family(arabic.clone())
@@ -808,7 +812,7 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
                     .child(
                         div()
                             .w(px(time_w))
-                            .flex()
+                            .row()
                             .justify_end()
                             .font_features(tabular_nums())
                             .text_size(px(text::BODY))
@@ -823,6 +827,8 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
 fn stat(icon_name: &'static str, label: &'static str, value: SharedString, tint: Color, palette: &MandaraPalette, radius: f32) -> impl IntoElement {
     glass_card(palette)
         .flex_1()
+        // Arabic compass points are long words: each tile is as wide as it needs.
+        .when(crate::bidi::rtl(), |el| el.flex_auto())
         .min_w(px(0.0))
         .h(px(STATS_H))
         .rounded(px(radius))
@@ -833,7 +839,7 @@ fn stat(icon_name: &'static str, label: &'static str, value: SharedString, tint:
         .gap(px(STAT_LINE_GAP_PX))
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(STAT_ICON_GAP_PX))
                 .child(icon(icon_name, SMALL_ICON_PX, tint))
@@ -845,7 +851,7 @@ fn stat(icon_name: &'static str, label: &'static str, value: SharedString, tint:
 fn stats(txt: &Texts, palette: &MandaraPalette, r: f32) -> impl IntoElement {
     let [daylight, third, qibla] = txt.stats.clone();
     div()
-        .flex()
+        .row()
         .gap(px(STATS_GAP_PX))
         .child(stat("sun", t("Daylight"), daylight, palette.warning_amber, palette, r))
         .child(stat("moon", t("Last third"), third, readable(palette.tertiary, palette), palette, r))
@@ -930,7 +936,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
             ))
             .child(div().h(px(GAP)))
             .child(reveal(&p, 3, stats(&txt, palette, r)))
-            .when_some(adhan_row, |el, row| el.child(div().h(px(GAP))).child(div().h(px(ADHAN_ROW_H)).flex().items_center().child(row)))
+            .when_some(adhan_row, |el, row| el.child(div().h(px(GAP))).child(div().h(px(ADHAN_ROW_H)).row().items_center().child(row)))
             .into_any_element()
     }
 }
@@ -977,7 +983,7 @@ pub fn register(r: &mut PluginRegistry) {
                     .gap(px(tokens::SM))
                     .child(
                         div()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap(px(tokens::SM))
                             .child(icon("crescent", SIDEBAR_ICON_PX, accent))

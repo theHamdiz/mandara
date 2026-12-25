@@ -28,6 +28,7 @@ use serde_json::json;
 
 use super::fn_view;
 use super::panel_fx::{ANGLE_DOWN_DEG, HEADER_H, empty_state, header, meter, partner, readable, section, wash, WASH_FAINT};
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{reveal, text};
@@ -406,7 +407,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
         let limit = cfg.screen_time.daily_limit_min;
         let hero = div()
             .h(px(HERO_H))
-            .flex()
+            .row()
             .items_center()
             .gap(px(14.0))
             .child(div().font_features(tabular_nums()).text_size(px(text::HEADLINE + 4.0)).font_weight(FontWeight::SEMIBOLD).child(hm(total)))
@@ -423,7 +424,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
         let rows = top.iter().map(|(app, secs)| {
             div()
                 .h(px(APP_ROW_H))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(10.0))
                 .child(super::workspaces::app_icon(app, APP_ICON_PX, palette.on_surface, false, palette))
@@ -434,7 +435,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
-                        .child(div().flex().justify_between().child(div().truncate().text_size(px(text::BODY_S)).child(super::window::app_name(app))).child(div().flex_none().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(hm(*secs))))
+                        .child(div().row().justify_between().child(div().truncate().text_size(px(text::BODY_S)).child(super::window::app_name(app))).child(div().flex_none().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(hm(*secs))))
                         .child(meter(*secs as f32 / max as f32, METER_H, accent.with_alpha(0.9), partner(accent), palette)),
                 )
         });
@@ -467,7 +468,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
             .child(div().h(px(GAP)))
             .child(reveal(&p, 1, body))
             .child(div().h(px(GAP)))
-            .child(div().h(px(FOOTER_H)).flex().items_center().gap(px(6.0)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(icon("shield", 12.0, palette.on_surface_variant)).child(t("Private: recorded only on this computer")))
+            .child(div().h(px(FOOTER_H)).row().items_center().gap(px(6.0)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(icon("shield", 12.0, palette.on_surface_variant)).child(t("Private: recorded only on this computer")))
             .into_any_element()
     }
 }

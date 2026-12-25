@@ -37,6 +37,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, HEADER_H, PanelShape, SECTION_H_PX, ViewSet, WASH_SOFT, chip, empty_state, glass_card, glow, header, partner,
     pill_button, readable, redraw_in, section, wash,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{dot, icon};
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -279,10 +280,11 @@ fn offset_label(seconds: i32) -> String {
         (0, _, _) => t("Same time").to_string(),
         (sign, h, m) => {
             let s = if sign > 0 { "+" } else { "−" };
+            let (hours, minutes) = (|n: u32| tf("{n} h", &[("n", &n)]), |n: u32| tf("{n} m", &[("n", &n)]));
             match (h, m) {
-                (0, m) => format!("{s}{m} m"),
-                (h, 0) => format!("{s}{h} h"),
-                (h, m) => format!("{s}{h} h {m} m"),
+                (0, m) => format!("{s}{}", minutes(m)),
+                (h, 0) => format!("{s}{}", hours(h)),
+                (h, m) => format!("{s}{} {}", hours(h), minutes(m)),
             }
         }
     }
@@ -537,7 +539,7 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
         .justify_between()
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(ROW_INNER_GAP_PX))
                 .child(sky_glyph(row.sky_now, palette))
@@ -549,7 +551,7 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
                         .flex_col()
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap(px(INLINE_GAP_PX))
                                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(row.primary.clone()))
@@ -563,7 +565,7 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
                 .child(
                     div()
                         .flex_none()
-                        .flex()
+                        .ltr_row()
                         .items_end()
                         .gap(px(CLOCK_GAP_PX))
                         .font_family(c.display.clone())
@@ -672,6 +674,7 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
             }
         });
     let label = |s: SharedString| caption(s, palette).font_features(tabular_nums());
+    let half_day = tf("{n} h", &[("n", &(PLANNER_HOURS / 2))]);
     glass_card(palette)
         .rounded(px(radius))
         .h(px(PLANNER_H))
@@ -681,12 +684,12 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
         .gap(px(BLOCK_GAP_PX))
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .justify_between()
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .child(icon("calendar", PLANNER_ICON_PX, accent))
@@ -702,7 +705,7 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
                 ),
         )
         .child(track)
-        .child(div().flex().justify_between().child(label("−12 h".into())).child(label(t("now").into())).child(label("+12 h".into())))
+        .child(div().ltr_row().justify_between().child(label(format!("−{half_day}").into())).child(label(t("now").into())).child(label(format!("+{half_day}").into())))
         .into_any_element()
 }
 
@@ -723,7 +726,7 @@ fn result_row(hit: &Hit, already: bool, field: &Entity<TextField>, views: &ViewS
         .h(px(RESULT_H))
         .px(px(RESULT_PAD_X_PX))
         .rounded(px(crate::style::radius(RESULT_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(RESULT_GAP_PX))
         .when(!already, |el| el.cursor_pointer().hover(|s| s.bg(palette.on_surface.with_alpha(RESULT_HOVER_ALPHA).hsla())))
@@ -733,7 +736,7 @@ fn result_row(hit: &Hit, already: bool, field: &Entity<TextField>, views: &ViewS
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
                 .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).truncate().child(SharedString::from(m.name.clone())))
@@ -917,7 +920,7 @@ impl View {
             .flex()
             .flex_col()
             .gap(px(BLOCK_GAP_PX))
-            .child(div().flex().child(search_box("wc-clear", &self.field, &query, palette, cx)))
+            .child(div().row().child(search_box("wc-clear", &self.field, &query, palette, cx)))
             .when(!query_trimmed.is_empty(), |el| {
                 if hits.is_empty() {
                     el.child(

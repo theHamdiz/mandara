@@ -1224,7 +1224,9 @@
 "{n} processes" = "{n} Prozesse"
 "{n} unread" = "{n} ungelesen"
 "{n}h" = "{n} h"
+"{n} h" = "{n} h"
 "{n}m" = "{n} min"
+"{n} m" = "{n} min"
 "{prayer} in {span}" = "{prayer} in {span}"
 "{seconds}s timer" = "Timer: {seconds} s"
 "{size}/s" = "{size}/s"
@@ -6603,6 +6605,7 @@
 
 # ── # Desktop widgets: GitHub, rates, AI usage, games ──
 "%-d %b" = "%-d. %b"
+"%b %-d" = "%-d. %b"
 "AI usage" = "KI-Nutzung"
 "Asks github.com for your public contribution calendar every few hours, only while the desktop shows. Nothing is sent but the user name." = "Fragt github.com alle paar Stunden nach deinem öffentlichen Beitragskalender, nur solange der Desktop zu sehen ist. Gesendet wird nur der Benutzername."
 "Asks open.er-api.com (ExchangeRate-API) twice a day, only while the desktop shows. A click fetches again." = "Fragt open.er-api.com (ExchangeRate-API) zweimal am Tag, nur solange der Desktop zu sehen ist. Ein Klick lädt neu."

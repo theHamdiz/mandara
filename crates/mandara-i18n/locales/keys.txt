@@ -10,6 +10,7 @@
 %A, %-d %B %Y
 %B %Y
 %a %-d %b
+%b %-d
 %d/%m
 (stored by NetworkManager)
 +{count} more
@@ -11262,6 +11263,7 @@ your default
 {n} found
 {n} from radio-browser.info
 {n} good steps this week
+{n} h
 {n} hadith
 {n} items
 {n} items · right-click copies
@@ -11270,6 +11272,7 @@ your default
 {n} kbit/s
 {n} khatms completed
 {n} lines
+{n} m
 {n} matches
 {n} min
 {n} more in collections that aren't downloaded

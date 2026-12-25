@@ -16,6 +16,7 @@ use mandara_theme::MandaraPalette;
 
 use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_H, SECTION_H_PX, empty_state, glass_card, glow, header, partner, readable, section};
 use super::{fn_view, json};
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
 
@@ -55,7 +56,7 @@ fn app_row(app: &AppUse, glyph: &'static str, palette: &MandaraPalette) -> AnyEl
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
         .child(

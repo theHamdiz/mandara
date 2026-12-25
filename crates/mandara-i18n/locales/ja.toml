@@ -1223,7 +1223,9 @@
 "{n} processes" = "{n} 個のプロセス"
 "{n} unread" = "未読 {n} 件"
 "{n}h" = "{n}時間前"
+"{n} h" = "{n} 時間"
 "{n}m" = "{n}分前"
+"{n} m" = "{n} 分"
 "{prayer} in {span}" = "{prayer}まで {span}"
 "{seconds}s timer" = "{seconds} 秒タイマー"
 "{size}/s" = "{size}/s"
@@ -6605,6 +6607,7 @@
 
 # ── # Desktop widgets: GitHub, rates, AI usage, games ──
 "%-d %b" = "%-m月%-d日"
+"%b %-d" = "%-m月%-d日"
 "AI usage" = "AI の使用量"
 "Asks github.com for your public contribution calendar every few hours, only while the desktop shows. Nothing is sent but the user name." = "デスクトップが見えている間だけ、数時間ごとに github.com から公開のコントリビューションカレンダーを取得します。送るのはユーザー名だけです。"
 "Asks open.er-api.com (ExchangeRate-API) twice a day, only while the desktop shows. A click fetches again." = "デスクトップが見えている間だけ、1 日 2 回 open.er-api.com（ExchangeRate-API）に問い合わせます。クリックで再取得します。"

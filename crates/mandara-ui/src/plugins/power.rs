@@ -851,7 +851,7 @@ fn battery_hero(d: &PowerDevice, named: bool, history: Option<&(Instant, Duratio
     let time = div()
         .mt(px(TIME_GAP))
         .h(px(TIME_H))
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .font_features(tabular_nums())
@@ -1119,7 +1119,7 @@ fn peripheral_row(d: &PowerDevice, low_percent: f64, palette: &MandaraPalette) -
             div()
                 .w(px(PERIPH_VALUE_W_PX))
                 .flex_none()
-                .flex()
+                .row()
                 .justify_end()
                 .font_features(tabular_nums())
                 .text_size(px(text::BODY_S))
@@ -1254,7 +1254,7 @@ fn details(groups: &[DetailGroup], open: bool, m: &Shared, radius: f32, palette:
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().h(px(DETAIL_HEAD_H)).flex().items_center().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(muted.hsla()).truncate().child(g.title.clone()))
+                    .child(div().h(px(DETAIL_HEAD_H)).row().items_center().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(muted.hsla()).truncate().child(g.title.clone()))
                     .children(rows),
             );
             card_h += DETAIL_HEAD_H + DETAIL_ROW_H * g.rows.len() as f32;
@@ -1278,8 +1278,8 @@ fn toast(ok: bool, msg: SharedString, width: f32, palette: &MandaraPalette) -> A
             div()
                 .max_w(px(width - PAD * TOAST_SIDE_PADS))
                 .h(px(TOAST_H))
-                .pl(px(TOAST_PAD_L_PX))
-                .pr(px(TOAST_PAD_R_PX))
+                .pad_start(px(TOAST_PAD_L_PX))
+                .pad_end(px(TOAST_PAD_R_PX))
                 .rounded_full()
                 .bg(palette.surface_container_high.hsla())
                 .shadow(vec![glow(Color::oklch(0.0, 0.0, 0.0).with_alpha(alpha(TOAST_SHADOW, palette)), TOAST_SHADOW_BLUR_PX, 0.0, TOAST_SHADOW_DY_PX)])

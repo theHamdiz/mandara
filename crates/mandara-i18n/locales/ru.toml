@@ -1224,7 +1224,9 @@
 "{n} processes" = "Процессов: {n}"
 "{n} unread" = "Непрочитанных: {n}"
 "{n}h" = "{n} ч"
+"{n} h" = "{n} ч"
 "{n}m" = "{n} мин"
+"{n} m" = "{n} мин"
 "{prayer} in {span}" = "{prayer} через {span}"
 "{seconds}s timer" = "Таймер на {seconds} с"
 "{size}/s" = "{size}/с"
@@ -6614,6 +6616,7 @@
 
 # ── # Desktop widgets: GitHub, rates, AI usage, games ──
 "%-d %b" = "%-d %b"
+"%b %-d" = "%-d %b"
 "AI usage" = "Расход ИИ"
 "Asks github.com for your public contribution calendar every few hours, only while the desktop shows. Nothing is sent but the user name." = "Раз в несколько часов запрашивает у github.com ваш публичный календарь вкладов, только пока виден рабочий стол. Отправляется только имя пользователя."
 "Asks open.er-api.com (ExchangeRate-API) twice a day, only while the desktop shows. A click fetches again." = "Дважды в день запрашивает open.er-api.com (ExchangeRate-API), только пока виден рабочий стол. Клик обновляет."

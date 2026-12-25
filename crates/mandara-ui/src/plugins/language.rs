@@ -14,6 +14,7 @@ use mandara_theme::MandaraPalette;
 use serde_json::json;
 
 use super::domain_view;
+use crate::bidi::Bidi as _;
 use crate::hub::Domains;
 use crate::progress_fill as fill;
 use super::panel_fx::ANGLE_DIAGONAL_DEG;
@@ -122,7 +123,7 @@ fn option(id: impl Into<gpui::ElementId>, lang: Lang, label_native: String, labe
         .h(px(OPTION_H_PX))
         .px(px(OPTION_PAD_X_PX))
         .rounded(px(crate::style::radius(OPTION_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(OPTION_GAP_PX))
         .cursor_pointer()
@@ -208,7 +209,7 @@ pub fn register(r: &mut PluginRegistry) {
                     let hero = div()
                         .rounded(px(crate::style::radius(HERO_RADIUS_PX)))
                         .p(px(HERO_PAD_PX))
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(HERO_GAP_PX))
                         .bg(mandara_core::oklab_gradient(ANGLE_DIAGONAL_DEG, palette.primary.with_alpha(HERO_FILL.0), palette.tertiary.with_alpha(HERO_FILL.1)))
@@ -242,7 +243,7 @@ pub fn register(r: &mut PluginRegistry) {
                                         .child(if locale == Locale::Auto { tf("{language} · follows your desktop", &[("language", &current.native_name())]) } else { format!("{} · {}", current.native_name(), mandara_i18n::tr(current.english_name())) }),
                                 ),
                         )
-                        .when(rtl, |el| el.child(div().px(px(RTL_PILL_PAD_X_PX)).h(px(RTL_PILL_H_PX)).rounded_full().flex().items_center().bg(palette.on_surface.with_alpha(RTL_PILL_ALPHA).hsla()).text_size(px(BADGE_TEXT_PX)).font_weight(FontWeight::BOLD).child(t("RTL"))));
+                        .when(rtl, |el| el.child(div().px(px(RTL_PILL_PAD_X_PX)).h(px(RTL_PILL_H_PX)).rounded_full().row().items_center().bg(palette.on_surface.with_alpha(RTL_PILL_ALPHA).hsla()).text_size(px(BADGE_TEXT_PX)).font_weight(FontWeight::BOLD).child(t("RTL"))));
 
                     // Every language, two columns; System first. Each option
                     // shows its pack's download.
@@ -280,7 +281,7 @@ pub fn register(r: &mut PluginRegistry) {
                             .rounded(px(crate::style::radius(KB_RADIUS_PX)))
                             .px(px(KB_PAD_X_PX))
                             .h(px(KB_H_PX))
-                            .flex()
+                            .row()
                             .items_center()
                             .gap(px(KB_GAP_PX))
                             .bg(palette.on_surface.with_alpha(IDLE_ALPHA).hsla())
@@ -300,7 +301,7 @@ pub fn register(r: &mut PluginRegistry) {
                                     .h(px(KB_BUTTON_H_PX))
                                     .px(px(KB_PAD_X_PX))
                                     .rounded_full()
-                                    .flex()
+                                    .row()
                                     .items_center()
                                     .cursor_pointer()
                                     .bg(palette.surface_container_high.hsla())
@@ -317,7 +318,7 @@ pub fn register(r: &mut PluginRegistry) {
                     });
 
                     let header = div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(tokens::SM))
                         .child(icon("globe", HEADER_ICON_PX, palette.primary))

@@ -202,7 +202,7 @@ pub(super) fn render(state: &State, context: &PanelCx, p: &MandaraPalette, windo
     let mut selectors = div().row().gap(px(tokens::SM));
     for (side, id, label) in choices {
         let model = state.model.clone(); let search = state.search.clone();
-        selectors = selectors.child(pill_button(id, Some("chevron-right"), label, accent, p, move |window, cx| {
+        selectors = selectors.child(pill_button(id, Some(crate::bidi::dir_icon("chevron-right")), label, accent, p, move |window, cx| {
             { let mut model = model.borrow_mut(); model.picker = Some(side); model.query.clear(); }
             search.update(cx, |field, cx| { field.set(""); field.focus(window, cx); cx.notify(); });
             notify(&model, cx);

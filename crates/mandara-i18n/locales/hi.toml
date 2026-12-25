@@ -1223,7 +1223,9 @@
 "{n} processes" = "{n} प्रोसेस"
 "{n} unread" = "{n} अपठित"
 "{n}h" = "{n} घं पहले"
+"{n} h" = "{n} घं"
 "{n}m" = "{n} मि पहले"
+"{n} m" = "{n} मि"
 "{prayer} in {span}" = "{prayer} {span} में"
 "{seconds}s timer" = "{seconds} से. टाइमर"
 "{size}/s" = "{size}/s"
@@ -6605,6 +6607,7 @@
 
 # ── # Desktop widgets: GitHub, rates, AI usage, games ──
 "%-d %b" = "%-d %b"
+"%b %-d" = "%-d %b"
 "AI usage" = "AI उपयोग"
 "Asks github.com for your public contribution calendar every few hours, only while the desktop shows. Nothing is sent but the user name." = "हर कुछ घंटों में github.com से आपका सार्वजनिक योगदान कैलेंडर मांगता है, केवल जब डेस्कटॉप दिखे। उपयोगकर्ता नाम के सिवा कुछ नहीं भेजा जाता।"
 "Asks open.er-api.com (ExchangeRate-API) twice a day, only while the desktop shows. A click fetches again." = "दिन में दो बार open.er-api.com (ExchangeRate-API) से पूछता है, केवल जब डेस्कटॉप दिखे। क्लिक से फिर से लाता है।"

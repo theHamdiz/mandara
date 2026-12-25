@@ -27,6 +27,7 @@ use super::{
     HOLD_H, NOTICE_H, PERCENT_FULL, ROW_INSET_PX, SECS_PER_HOUR, SECTION_GAP, SECTION_H, Shared, WORN_HEALTH, degraded_text, hashed_id,
     hold_row, level_colors, level_fraction, notice, now_unix, profile_accent, profile_icon, profile_label, set_limit, set_profile, state_text, time_line,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::text;
@@ -168,7 +169,7 @@ fn profile_card(name: &str, profiles: &Profiles, switching: Option<&str>, m: &Sh
         .when(!active, |el| el.hover(move |s| s.bg(hover.hsla())))
         .child(
             div()
-                .flex()
+                .row()
                 .items_start()
                 .justify_between()
                 .child(if active {
@@ -225,7 +226,7 @@ fn profile_card(name: &str, profiles: &Profiles, switching: Option<&str>, m: &Sh
 pub(super) fn profiles_block(profiles: &Profiles, switching: Option<&str>, m: &Shared, radius: f32, palette: &MandaraPalette) -> (AnyElement, f32) {
     let mut col = div().flex().flex_col().gap(px(SECTION_GAP)).child(section(t("Power profile"), palette, None));
     let mut h = SECTION_H + SECTION_GAP + PROFILE_H;
-    col = col.child(div().flex().gap(px(PROFILE_GAP)).children(profiles.available.iter().map(|p| profile_card(&p.name, profiles, switching, m, radius, palette))));
+    col = col.child(div().row().gap(px(PROFILE_GAP)).children(profiles.available.iter().map(|p| profile_card(&p.name, profiles, switching, m, radius, palette))));
     if !profiles.degraded.is_empty() {
         col = col.child(notice("thermometer", degraded_text(&profiles.degraded), palette.warning_amber, palette));
         h += SECTION_GAP + NOTICE_H - ROW_INSET_PX;
@@ -307,13 +308,13 @@ fn battery_card(d: &PowerDevice, history: Option<&(Instant, Duration, Vec<Histor
         .children(time_line(d).map(|line| div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(line)))
         .child(
             div()
-                .flex()
+                .row()
                 .gap(px(CHIPS_GAP_PX))
                 .mt(px(CHIPS_TOP_PX))
                 .when_some(rate, |el, r| el.child(chip(if d.state.is_charging() { "plug" } else { "zap" }, r, from, palette)))
                 .when(!d.technology.is_empty(), |el| el.child(chip("battery", d.technology.clone(), palette.on_surface_variant, palette))),
         );
-    let hero = div().h(px(HERO_H)).flex().items_center().gap(px(HERO_GAP_PX)).child(ring).child(headline);
+    let hero = div().h(px(HERO_H)).row().items_center().gap(px(HERO_GAP_PX)).child(ring).child(headline);
 
     // Health, cycles, energy, temperature.
     let health = d.health();
@@ -333,7 +334,7 @@ fn battery_card(d: &PowerDevice, history: Option<&(Instant, Duration, Vec<Histor
         .px(px(STATS_PAD_X_PX))
         .rounded(px(crate::style::concentric(radius, STATS_RADIUS_INSET_PX).max(crate::style::radius(STATS_MIN_RADIUS_PX))))
         .bg(palette.on_surface.with_alpha(alpha(STATS_FILL, palette)).hsla())
-        .flex()
+        .row()
         .items_center()
         .gap(px(STATS_GAP_PX))
         .child(stat(t("Health"), health_value, health_meter, palette))
@@ -363,7 +364,7 @@ fn battery_card(d: &PowerDevice, history: Option<&(Instant, Duration, Vec<Histor
         .child(
             div()
                 .h(px(SECTION_H))
-                .flex()
+                .row()
                 .items_center()
                 .justify_between()
                 .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(t("Charge history")))
@@ -382,7 +383,7 @@ fn battery_card(d: &PowerDevice, history: Option<&(Instant, Duration, Vec<Histor
         let row = div()
             .id(hashed_id("power-limit", &d.path))
             .h(px(LIMIT_H))
-            .flex()
+            .row()
             .items_center()
             .gap(px(STATS_GAP_PX))
             .child(icon("heart", LIMIT_ICON_PX, readable(palette.success_emerald, palette)))
