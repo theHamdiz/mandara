@@ -1,11 +1,9 @@
 //! Test support: fonts made on the spot and a server on this machine that
 //! hands them out. No test here talks to the network.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -122,29 +120,11 @@ struct Served {
     slow: AtomicBool,
 }
 
-thread_local! {
-    /// The offline switch as this test set it, while it has a server.
-    static ONLINE: RefCell<Weak<OnlineFixture>> = const { RefCell::new(Weak::new()) };
-}
-
-/// Keeps offline mode off, and other tests from switching it. The servers of
-/// one test (its thread) share it, so a second one doesn't wait for the
-/// first for good.
-fn online() -> Rc<OnlineFixture> {
-    ONLINE.with_borrow_mut(|held| {
-        held.upgrade().unwrap_or_else(|| {
-            let switch = Rc::new(online_fixture());
-            *held = Rc::downgrade(&switch);
-            switch
-        })
-    })
-}
-
 /// A web server on this machine.
 pub struct Server {
     served: Arc<Served>,
     port: u16,
-    _online: Rc<OnlineFixture>,
+    _online: OnlineFixture,
 }
 
 /// Piece and pause of a slow answer.
@@ -187,7 +167,7 @@ fn answer(stream: TcpStream, served: &Served) -> std::io::Result<()> {
 
 impl Server {
     pub fn start() -> Self {
-        let online = online();
+        let online = online_fixture();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let served = Arc::new(Served::default());

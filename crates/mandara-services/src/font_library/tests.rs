@@ -1004,9 +1004,9 @@ fn fonts_put_into_the_folder_by_hand_are_listed_too() {
 #[test]
 fn a_server_keeps_offline_mode_off_while_it_runs() {
     let (one, two) = (Server::start(), Server::start());
-    assert!(!crate::offline::fixture_free() && !crate::offline::is_offline());
+    assert!(crate::offline::fixtures() >= 2 && !crate::offline::is_offline());
     drop(one);
-    assert!(!crate::offline::fixture_free(), "the second one still runs");
+    assert!(crate::offline::fixtures() >= 1, "the second one still runs");
     two.put("/a", "a");
     assert_eq!(two.net().bytes(&two.url("/a"), None, 9, &RUNNING).unwrap(), b"a");
 }
