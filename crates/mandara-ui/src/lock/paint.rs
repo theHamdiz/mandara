@@ -470,6 +470,17 @@ impl TextPainter {
             }
             start = end;
         }
+        // A space goes with the sign after it, as in "20° / 15°": no line
+        // breaks there, so the two are shaped as one word.
+        for i in 1..whole.len() {
+            let (before, after) = (whole[i - 1].0.clone(), whole[i].0.clone());
+            let kept = text[before.clone()].trim_end_matches(' ').len();
+            if text[after].starts_with(|ch: char| ch.is_ascii_punctuation()) {
+                whole[i - 1].0.end = before.start + kept;
+                whole[i].0.start = before.start + kept;
+            }
+        }
+        whole.retain(|(range, _)| !range.is_empty());
         whole
     }
 
@@ -916,12 +927,22 @@ mod tests {
         }
         let font = Font { family: "Inter", size: 32.0, weight: 500, tabular: true, tracking: 0.08 };
         let mut faults = Vec::new();
-        for text in [
+        let chain = painter.fallbacks.clone();
+        let texts = [
             "23°", "٢٣°", "-5°", "٢٠° ١٦°", "٢٥° / ١٣°", "-٣° / -١٢°", "٢١° · غائم جزئيًا", "21° · غائم جزئيًا", "غائم · 19°/26°", "غائم · ١٩°/٢٦°", "الرطوبة ٥٨%",
-            "الرطوبة 58% · الرياح 14 كم/س", "المحسوسة -5° · الرطوبة 58%", "رطوبت ۵۸٪ · دمای محسوس ۲۴°", "نمی ٦٨% · ١٤ کلومیٹر/گھنٹہ", "قال ﷺ: «أهلًا» (تحية)…", "Mandara/أهلًا", "\u{200F}18° 13°", "\u{200F}١٨° / -٣°", "24° محسوس ہوتا ہے · نمی 58%", "٥٨٫٥%",
-        ] {
-            faults.extend(painter.faults(text, &font));
+            "الرطوبة 58% · الرياح 14 كم/س", "المحسوسة -5° · الرطوبة 58%", "رطوبت ۵۸٪ · دمای محسوس ۲۴°", "نمی ٦٨% · ١٤ کلومیٹر/گھنٹہ", "قال ﷺ: «أهلًا» (تحية)…", "Mandara/أهلًا", "\u{200F}18° 13°", "\u{200F}١٨° / -٣°", "\u{200F}٢٠° / ١٥°", "24° محسوس ہوتا ہے · نمی 58%", "٥٨٫٥%",
+        ];
+        // The other faces have no slash, bracket or quote of their own.
+        for family in std::iter::once(chain[0].as_str()).chain(["Noto Sans Arabic", "Noto Naskh Arabic", "Noto Kufi Arabic"]) {
+            if painter.face(family, 400).is_none() {
+                continue;
+            }
+            painter.fallbacks = vec![family.to_string()];
+            painter.shaped.clear();
+            faults.extend(texts.iter().flat_map(|text| painter.faults(text, &font)).map(|fault| format!("{family}: {fault}")));
         }
+        painter.fallbacks = chain;
+        painter.shaped.clear();
         assert!(faults.is_empty(), "{faults:#?}");
         let (one, _) = painter.measure("٢٣°", &font);
         let (two, _) = painter.measure("٢٣° ٢٣°", &font);
