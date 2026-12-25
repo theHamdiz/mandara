@@ -168,6 +168,12 @@ with as many Jannah reminders a day as you like.
   same digits as the clock and the other date, in every desktop widget and in
   the Prayer times panel. A Hijri date in Arabic that you turned on in another
   language stays as it is.
+- **A Hijri calendar counts Hijri days.** A desktop calendar set to the Hijri
+  calendar wrote “Rajab 1448” above the days of December. The month, week and
+  moon calendars now show the days of the Hijri month, today's day turns at
+  sunset, and all follow your Prayer times correction.
+- **Search boxes have room again.** In World clock, Containers, Processes,
+  Services and other panels, the text sat right against the magnifier.
 - **Desktop clocks speak your language.** Unless Mandara is in Arabic, they
   show Western digits, and outside Arabic, Persian and Urdu only the
   Gregorian date. The depth clock and the Montaza Crimson look used to show

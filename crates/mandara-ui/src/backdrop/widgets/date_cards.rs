@@ -3,8 +3,8 @@
 use chrono::{Datelike as _, NaiveDate};
 use mandara_config::widget_kinds::{DateLayout, DateWidget};
 
-use super::layout::{InkRole, Mark, MarkKind, Measure, face, style};
-use super::lingo::{HijriDate, Lingo};
+use super::layout::{InkRole, Mark, MarkKind, Measure, face, fit, style};
+use super::lingo::{DayCount, HijriDate, Lingo};
 
 /// Reference geometry at 1080 px. All lengths scale with the placement.
 const WIDTH: f32 = 360.0;
@@ -30,32 +30,33 @@ fn label(out: &mut Vec<Mark>, value: String, w: &DateWidget, size: f32, center: 
     th
 }
 
-/// Days are derived from the civil month, including leap years.
-fn month_days(today: NaiveDate) -> impl Iterator<Item = NaiveDate> {
-    (1..=31).filter_map(move |day| today.with_day(day))
+/// The days of the month `count` marks today in, including leap years.
+fn month_days(count: DayCount) -> impl Iterator<Item = NaiveDate> {
+    count.first().iter_days().take_while(move |d| count.this_month(*d))
 }
 
 #[allow(clippy::too_many_arguments)]
 /// Build date-card geometry from the supplied date, calendar and language.
-pub fn layout(w: &DateWidget, today: NaiveDate, l: &Lingo, hijri: Option<HijriDate>, week_start: u32, k: f32, m: &mut dyn Measure) -> Vec<Mark> {
+pub fn layout(w: &DateWidget, today: NaiveDate, count: &DayCount, l: &Lingo, hijri: Option<HijriDate>, week_start: u32, k: f32, m: &mut dyn Measure) -> Vec<Mark> {
     let mut out = Vec::new();
     if w.layout == DateLayout::MoonCalendar {
         let width = CELL * COLUMNS as f32 * k;
-        let head_h = label(&mut out, l.date(&today, "%B %Y"), w, LABEL * k, width / 2.0, 0.0, InkRole::Fg, m);
-        let first = today.with_day(1).unwrap_or(today);
+        let title = fit(&super::datecal::header(l, count.today, hijri), &style(w.look.font, LABEL * k, face::MEDIUM), width, m);
+        let head_h = label(&mut out, title, w, LABEL * k, width / 2.0, 0.0, InkRole::Fg, m);
+        let first = count.first();
         let offset = (first.weekday().num_days_from_monday() + 7 - week_start % 7) % 7;
-        for (i, date) in month_days(today).enumerate() {
+        for (i, date) in month_days(*count).enumerate() {
             let slot = offset as usize + i;
             let col = slot % COLUMNS;
             let x = (if l.rtl { COLUMNS - 1 - col } else { col }) as f32 * CELL * k + CELL * k / 2.0;
             let y = head_h + GAP * k + (slot / COLUMNS) as f32 * (CELL + GAP) * k;
             let center = (x, y + MOON * k);
-            if date == today {
+            if date == count.today {
                 out.push(Mark::new(MarkKind::Disc { c: center, r: (MOON + GAP / 2.0) * k }, InkRole::Accent).dim(MUTED));
             }
             let noon = date.and_hms_opt(12, 0, 0).unwrap().and_utc().timestamp();
             out.extend(super::faces::moon(center, MOON * k, super::sky::moon_phase(noon), InkRole::Fg));
-            label(&mut out, l.digits(date.day().to_string()), w, SMALL * k, x, y + (MOON * 2.0 + GAP / 2.0) * k, if date == today { InkRole::Accent } else { InkRole::Fg }, m);
+            label(&mut out, count.number(l, date), w, SMALL * k, x, y + (MOON * 2.0 + GAP / 2.0) * k, if date == count.today { InkRole::Accent } else { InkRole::Fg }, m);
         }
         return out;
     }
@@ -112,11 +113,12 @@ mod tests {
     #[test]
     fn moon_calendar_has_the_real_number_of_dates() {
         let l = Lingo::of(&Default::default(), false, None);
-        for (year, month, count) in [(2024, 2, 29), (2025, 2, 28), (2026, 4, 30), (2026, 12, 31)] {
+        for (year, month, days) in [(2024, 2, 29), (2025, 2, 28), (2026, 4, 30), (2026, 12, 31)] {
             let today = NaiveDate::from_ymd_opt(year, month, 1).unwrap();
-            assert_eq!(month_days(today).count(), count);
-            let marks = layout(&DateWidget { layout: DateLayout::MoonCalendar, ..Default::default() }, today, &l, None, 0, 1.0, &mut Fixed);
-            assert_eq!(marks.iter().filter(|m| matches!(m.kind, MarkKind::Text { .. })).count(), count + 1);
+            let count = DayCount::of(&l, today, None, 0);
+            assert_eq!(month_days(count).count(), days);
+            let marks = layout(&DateWidget { layout: DateLayout::MoonCalendar, ..Default::default() }, today, &count, &l, None, 0, 1.0, &mut Fixed);
+            assert_eq!(marks.iter().filter(|m| matches!(m.kind, MarkKind::Text { .. })).count(), days + 1);
             assert!(marks.iter().all(|m| { let b = m.bounds(); [b.0, b.1, b.2, b.3].into_iter().all(f32::is_finite) }));
         }
     }
@@ -124,7 +126,8 @@ mod tests {
     #[test]
     fn perpetual_cards_keep_both_digits_of_the_day() {
         let l = Lingo::of(&mandara_config::desktop_widgets::TextOptions { language: "en".into(), ..Default::default() }, false, None);
-        let marks = layout(&DateWidget { layout: DateLayout::Perpetual, ..Default::default() }, NaiveDate::from_ymd_opt(2026, 11, 29).unwrap(), &l, None, 0, 1.0, &mut Fixed);
+        let today = NaiveDate::from_ymd_opt(2026, 11, 29).unwrap();
+        let marks = layout(&DateWidget { layout: DateLayout::Perpetual, ..Default::default() }, today, &DayCount::of(&l, today, None, 0), &l, None, 0, 1.0, &mut Fixed);
         assert!(marks.iter().any(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == "29")));
     }
     #[test]
@@ -136,11 +139,27 @@ mod tests {
             let w = DateWidget { layout: layout_kind, ..Default::default() };
             for calendar in [Calendar::Hijri, Calendar::Both] {
                 let l = Lingo::of(&TextOptions { calendar, language: "en".into(), ..Default::default() }, false, None);
-                let marks = layout(&w, today, &l, Some(hijri), 0, 1.0, &mut Fixed);
+                let marks = layout(&w, today, &DayCount::of(&l, today, Some(hijri), 0), &l, Some(hijri), 0, 1.0, &mut Fixed);
                 let expected = if calendar == Calendar::Hijri { l.hijri_month(hijri.1) } else { l.hijri_full(hijri) };
                 assert!(marks.iter().any(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == &expected)));
             }
         }
     }
 
+    #[test]
+    fn a_hijri_moon_calendar_shows_a_hijri_month() {
+        use mandara_config::desktop_widgets::{Calendar, TextOptions};
+        let l = Lingo::of(&TextOptions { calendar: Calendar::Hijri, language: "en".into(), ..Default::default() }, false, None);
+        // Rajab 1448 has 30 days, Sha'ban 29.
+        for (today, hijri, title, days) in [((2026, 12, 25), (1448, 7, 15), "Rajab 1448", 30), ((2027, 1, 15), (1448, 8, 6), "Sha'ban 1448", 29)] {
+            let today = NaiveDate::from_ymd_opt(today.0, today.1, today.2).unwrap();
+            assert_eq!(super::super::lingo::hijri_of(today), hijri);
+            let marks = layout(&DateWidget { layout: DateLayout::MoonCalendar, ..Default::default() }, today, &DayCount::of(&l, today, Some(hijri), 0), &l, Some(hijri), 0, 1.0, &mut Fixed);
+            let texts: Vec<_> = marks.iter().filter_map(|m| if let MarkKind::Text { text, .. } = &m.kind { Some((text.as_str(), m.ink)) } else { None }).collect();
+            assert_eq!(texts[0].0, title);
+            assert_eq!(texts.len(), days + 1);
+            assert_eq!(texts.last().unwrap().0, days.to_string());
+            assert!(texts.contains(&(hijri.2.to_string().as_str(), InkRole::Accent)));
+        }
+    }
 }

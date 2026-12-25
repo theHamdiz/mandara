@@ -739,6 +739,7 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
     });
     if hijri {
         ws.hijri = Some(desktop::hijri_today(cfg, cx));
+        ws.hijri_offset = desktop::hijri_offset(cfg);
     }
     if ws.items.iter().any(|w| matches!(&w.kind, WidgetKind::WorldClock(c) if c.cities.is_empty())) {
         ws.world_cities = crate::plugins::world_clock::city_entries(cfg);
