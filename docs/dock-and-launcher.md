@@ -171,7 +171,7 @@
   labelled section per workspace, in order, with the one you're on marked
   and each monitor named when there are several. MangoWM and Pinnacle list a window on
   several tags once, under its lowest; windows the compositor can't place
-  (River, DriftWM and labwc don't say, nor does Jay to an ordinary program,
+  (River, DriftWM, labwc and dwl don't say, nor does Jay to an ordinary program,
   nor do special workspaces) gather
   under "Other". Arrow keys and Alt+Tab still move one window at a time
   through the sections.

@@ -11,6 +11,16 @@ About → What's new shows it too.
 - **A wiki.** The guides are now also on
   [GitHub's wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter
   pages, grouped by what you want to do and searchable.
+- **scroll is supported.** You get everything you have on Sway, plus a pill
+  that says whether new windows open side by side or one above another, the
+  overview of all your workspaces, and rounded corners and shadows from Studio.
+  `mandara setup --compositor scroll` adds the one line it needs to your config.
+  Tested with scroll 1.12.22 in test sessions, not yet on real hardware.
+- **dwl is supported**, which makes fifteen compositors. Start it with
+  `dwl -s mandara` and the bar shows your tags, layout and focused window, with
+  as many tags as you use and your own layout symbols. Switching tags and
+  layouts from the bar needs dwl's `ipc` patch, and Mandara says so where it
+  matters. Tested with dwl 0.9 in test sessions, not yet on real hardware.
 
 ## 0.64.0 — 2026-12-25
 
