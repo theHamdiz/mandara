@@ -34,9 +34,11 @@ you like.
   remove them together. They work in Mandara's font lists right away,
   without a restart. Nothing is downloaded until you agree to browse online.
 - **Install your own fonts.** The library also takes `.ttf`, `.otf`, `.ttc`
-  and `.otc` files, and `.zip` archives with them.
+  and `.otc` files, and `.zip` archives with them. A newer file of the same
+  font replaces the one before.
 - **Fonts from the terminal.** `mandara msg fonts search`, `list`,
-  `install`, `remove` and `sources` do the same, with JSON replies. An open
+  `install`, `remove` and `sources` do the same, with JSON replies, and
+  `fonts install *.ttf` takes the files in the folder you are in. An open
   library in Studio keeps up with them.
 - **Six more parts of Mandara are plugins.** On-screen displays, Displays,
   Input devices, Default apps & startup, Automations (your event hooks) and

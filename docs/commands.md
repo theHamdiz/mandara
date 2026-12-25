@@ -499,13 +499,18 @@ contacts](configuration.md#font-library)). Replies are JSON.
 mandara msg fonts sources refresh            # fetch the lists; search needs them once
 mandara msg fonts search naskh --script Arab # --category sans|serif|headlines|handwriting|monospace, --variable, --sort name|styles|size, --limit 50
 mandara msg fonts install Amiri, Noto Sans   # as many families as you like, separated by commas
-mandara msg fonts install ~/Downloads/fonts.zip   # a path is never looked up online; commas in a file name are fine
+mandara msg fonts install ~/Downloads/fonts.zip ./My.ttf   # files, as many as you like (*.ttf too), from the folder you are in; a file is never looked up online
 mandara msg fonts list                       # what Mandara installed: source, license, size
 mandara msg fonts remove Amiri
 mandara msg fonts sources                    # where fonts are listed, and when each list was fetched
 mandara msg fonts sources add https://example.org/index.json   # not checked by Mandara; sources remove <address>
 mandara msg fonts sync                       # push the fonts in use to GTK, Qt and Fontconfig
 ```
+
+A family name stays a family name when a folder of that name is beside you;
+write `./name` for a file without a font's ending. Up to four of these
+commands run at a time, and switching the Typography plugin off stops them:
+fonts that were finished by then stay and work right away.
 
 ## Wallpaper generator
 

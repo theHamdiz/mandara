@@ -8985,6 +8985,7 @@ The server redirected to an address that is not valid
 The server redirected too many times
 The server redirected without saying where
 The server rejected the API key
+The server sends too slowly, so the download was given up
 The server's answer couldn't be read
 The server's response was too large
 The service did not reply
@@ -9175,6 +9176,7 @@ This account has no password.
 This address is a web page without a feed; find its RSS or Atom link
 This address is a web page, not an audio stream
 This address is already a source
+This address is on your own computer or network, where fonts are only fetched from a source you added there
 This address isn't one of your sources
 This app doesn't share a menu with the shell
 This app has no command to run
@@ -9421,6 +9423,8 @@ Tonight's moon and how much of it is lit
 Too large to keep (over {mib} MiB)
 Too many arguments; usage: {usage}
 Too many attempts — try again later
+Too many font commands are running; try again when one is done
+Too many fonts are waiting already; try again when some are done
 Too many live wallpaper requests. Try again.
 Too weak
 Took {time}

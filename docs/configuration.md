@@ -1622,7 +1622,10 @@ files at the addresses it gives. All of them see your internet address.
 Every file is checked against the size and SHA-256 hash in the list before
 it is installed. An index you add is checked the same way, but nobody at
 Mandara has looked at it, and Studio says so. An index may be up to 24 MiB
-unpacked.
+unpacked. No list can lead Mandara to your own computer or local network,
+not through a redirect either; only an index you added at such an address is
+fetched there, with its files, and from that one host. A server that sends
+almost nothing is given up.
 
 **Where they go.** Each family gets a folder in
 `$XDG_DATA_HOME/fonts/mandara/library` (normally
@@ -1636,7 +1639,9 @@ Fontconfig.
 
 **Your own files.** `.ttf`, `.otf`, `.ttc`, `.otc` and `.zip` archives with them.
 Files are checked to be real fonts; folders inside an archive are ignored,
-and links and archives that unpack to more than 2 GiB are refused.
+and links and archives that unpack to more than 2 GiB are refused. A newer
+file of a font you installed before replaces it; other weights and styles
+are added to the family.
 
 **If you close Studio early.** A family being installed is finished first,
 for up to ten seconds. The families still waiting are offered again the next
