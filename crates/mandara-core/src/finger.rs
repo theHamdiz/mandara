@@ -17,6 +17,10 @@ pub struct Swipe {
     pub begins: bool,
 }
 
+/// A finger on a touchscreen: the screen's `wl_touch` and the finger's number
+/// there. Every screen counts from its own zero.
+pub(crate) type Contact = (u32, i32);
+
 /// The finger being followed: the first one down. Others are ignored until
 /// it is lifted.
 #[derive(Debug, Default)]
@@ -28,7 +32,7 @@ pub(crate) struct Finger {
 
 #[derive(Copy, Clone, Debug)]
 struct Down {
-    id: i32,
+    id: Contact,
     output: u32,
     x: f64,
     y: f64,
@@ -36,13 +40,13 @@ struct Down {
 }
 
 impl Finger {
-    pub fn down(&mut self, id: i32, output: u32, x: f64, y: f64) {
+    pub fn down(&mut self, id: Contact, output: u32, x: f64, y: f64) {
         if self.down.is_none() {
             self.down = Some(Down { id, output, x, y, dragging: false });
         }
     }
 
-    pub fn moved(&mut self, id: i32, x: f64, y: f64) {
+    pub fn moved(&mut self, id: Contact, x: f64, y: f64) {
         let Some(d) = self.down.as_mut().filter(|d| d.id == id) else { return };
         if !d.dragging && (x - d.x).hypot(y - d.y) <= TAP_SLOP_PX {
             return;
@@ -54,15 +58,17 @@ impl Finger {
     }
 
     /// The finger was lifted: where it tapped, unless it dragged.
-    pub fn up(&mut self, id: i32) -> Option<(u32, f64, f64)> {
+    pub fn up(&mut self, id: Contact) -> Option<(u32, f64, f64)> {
         let d = self.down.take_if(|d| d.id == id)?;
         (!d.dragging).then_some((d.output, d.x, d.y))
     }
 
-    /// The compositor took the touch over (a gesture of its own): nothing
-    /// was tapped.
-    pub fn cancel(&mut self) {
-        *self = Self::default();
+    /// Touchscreen `device` is gone, or the compositor took its touches over
+    /// (a gesture of its own): its finger never lifts, and tapped nothing.
+    pub fn lost(&mut self, device: u32) {
+        if self.down.is_some_and(|d| d.id.0 == device) {
+            *self = Self::default();
+        }
     }
 
     pub fn take_swipe(&mut self) -> Option<Swipe> {
@@ -78,44 +84,66 @@ impl Finger {
 mod tests {
     use super::*;
 
+    const SCREEN: u32 = 9;
+
     #[test]
     fn a_still_finger_taps_where_it_went_down() {
         let mut f = Finger::default();
-        f.down(1, 7, 100.0, 200.0);
-        f.moved(1, 104.0, 196.0);
+        f.down((SCREEN, 1), 7, 100.0, 200.0);
+        f.moved((SCREEN, 1), 104.0, 196.0);
         assert!(!f.has_swipe());
-        assert_eq!(f.up(1), Some((7, 100.0, 200.0)));
-        assert_eq!(f.up(1), None);
+        assert_eq!(f.up((SCREEN, 1)), Some((7, 100.0, 200.0)));
+        assert_eq!(f.up((SCREEN, 1)), None);
     }
 
     #[test]
     fn a_dragged_finger_moves_and_never_taps() {
         let mut f = Finger::default();
-        f.down(1, 7, 100.0, 200.0);
-        f.moved(1, 101.0, 180.0);
-        f.moved(1, 101.0, 150.0);
+        f.down((SCREEN, 1), 7, 100.0, 200.0);
+        f.moved((SCREEN, 1), 101.0, 180.0);
+        f.moved((SCREEN, 1), 101.0, 150.0);
         // Two moves between two looks: one report, still the first.
         assert_eq!(f.take_swipe(), Some(Swipe { output: 7, x: 100.0, y: 200.0, dy: -50.0, begins: true }));
         assert_eq!(f.take_swipe(), None);
         // Back to where it began is still a drag.
-        f.moved(1, 100.0, 200.0);
+        f.moved((SCREEN, 1), 100.0, 200.0);
         assert_eq!(f.take_swipe().map(|s| (s.dy, s.begins)), Some((0.0, false)));
-        assert_eq!(f.up(1), None);
+        assert_eq!(f.up((SCREEN, 1)), None);
     }
 
     #[test]
     fn only_the_first_finger_counts_and_a_cancelled_one_does_nothing() {
         let mut f = Finger::default();
-        f.down(1, 7, 100.0, 200.0);
-        f.down(2, 7, 10.0, 20.0);
-        f.moved(2, 10.0, 400.0);
+        f.down((SCREEN, 1), 7, 100.0, 200.0);
+        f.down((SCREEN, 2), 7, 10.0, 20.0);
+        f.moved((SCREEN, 2), 10.0, 400.0);
         assert!(!f.has_swipe());
-        assert_eq!(f.up(2), None);
-        f.moved(1, 100.0, 300.0);
-        f.cancel();
+        assert_eq!(f.up((SCREEN, 2)), None);
+        f.moved((SCREEN, 1), 100.0, 300.0);
+        f.lost(SCREEN);
         assert!(!f.has_swipe());
-        assert_eq!(f.up(1), None);
-        f.down(3, 7, 1.0, 2.0);
-        assert_eq!(f.up(3), Some((7, 1.0, 2.0)));
+        assert_eq!(f.up((SCREEN, 1)), None);
+        f.down((SCREEN, 3), 7, 1.0, 2.0);
+        assert_eq!(f.up((SCREEN, 3)), Some((7, 1.0, 2.0)));
+    }
+
+    #[test]
+    fn a_screen_that_goes_away_takes_only_its_own_finger() {
+        const OTHER: u32 = 10;
+        let mut f = Finger::default();
+        f.down((SCREEN, 0), 7, 100.0, 200.0);
+        // The same number on another screen is another finger.
+        f.moved((OTHER, 0), 100.0, 400.0);
+        assert!(!f.has_swipe());
+        assert_eq!(f.up((OTHER, 0)), None);
+        f.lost(OTHER);
+        assert_eq!(f.up((SCREEN, 0)), Some((7, 100.0, 200.0)));
+        // Unplugged with a finger down: the next one is followed.
+        f.down((SCREEN, 0), 7, 100.0, 200.0);
+        f.moved((SCREEN, 0), 100.0, 300.0);
+        f.lost(SCREEN);
+        assert!(!f.has_swipe());
+        f.down((OTHER, 0), 7, 1.0, 2.0);
+        assert_eq!(f.up((OTHER, 0)), Some((7, 1.0, 2.0)));
     }
 }
