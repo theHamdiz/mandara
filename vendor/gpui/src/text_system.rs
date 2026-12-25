@@ -307,6 +307,25 @@ impl TextSystem {
         Ok(())
     }
 
+    /// Mandara patch 17: makes the fonts read from files below `dir` exactly
+    /// `files`: new files are added by path (mapped only once text needs
+    /// them), and what was read from files no longer listed is freed.
+    /// Returns whether anything changed; cached font resolution and line
+    /// layouts are then invalidated as in [`Self::add_fonts`], and glyph
+    /// bounds and the letter widths of kept line wrappers forgotten.
+    pub fn sync_font_files(&self, dir: &std::path::Path, files: &[std::path::PathBuf]) -> Result<bool> {
+        let changed = self.platform_text_system.sync_font_files(dir, files)?;
+        if changed {
+            self.font_ids_by_font.write().clear();
+            self.font_metrics.write().clear();
+            self.raster_bounds.write().clear();
+            self.wrapper_pool.lock().clear();
+            self.missing_glyph_reporter.reset();
+            self.font_generation.fetch_add(1, Ordering::Release);
+        }
+        Ok(changed)
+    }
+
     /// Takes the receiver for missing-glyph reports.
     ///
     /// Only one receiver is available for each text system. Returns `None` when
@@ -842,6 +861,54 @@ impl WindowTextSystem {
         Ok(lines)
     }
 
+    /// Mandara patch: whether `text` takes at most `max_lines` lines once it
+    /// is shaped and wrapped at `wrap_width`. `cut` is what was left of it by
+    /// the widths of its single characters: a text far longer than that isn't
+    /// even shaped. Asks the cached lines, and leaves nothing in the cache of
+    /// wrapped ones, whose keys don't tell a clamped layout from a whole one.
+    pub fn fits_wrapped(
+        &self,
+        text: &str,
+        cut: &str,
+        font_size: Pixels,
+        runs: &[TextRun],
+        wrap_width: Pixels,
+        max_lines: usize,
+    ) -> bool {
+        /// Joined letters take half the width of single ones at the least.
+        const JOINED: usize = 2;
+        if text.trim_end().len() > cut.len() * JOINED {
+            return false;
+        }
+        let mut left = max_lines;
+        let mut start = 0;
+        for line in text.split('\n') {
+            if left == 0 {
+                // Only blank lines may follow the last one shown.
+                return text[start..].trim().is_empty();
+            }
+            let layout = if start == 0 && line.len() == text.len() {
+                self.layout_line(line, font_size, runs, None)
+            } else {
+                let within = runs_within(runs, start..start + line.len());
+                self.layout_line(line, font_size, &within, None)
+            };
+            if layout.width > wrap_width {
+                let rows = 1 + layout
+                    .compute_wrap_boundaries(line, wrap_width, Some(left + 1))
+                    .len();
+                if rows > left {
+                    return false;
+                }
+                left -= rows;
+            } else {
+                left -= 1;
+            }
+            start += line.len() + 1;
+        }
+        true
+    }
+
     pub(crate) fn finish_frame(&self) {
         self.line_layout_cache.finish_frame()
     }
@@ -890,7 +957,8 @@ impl WindowTextSystem {
         }
 
         let layout = self.line_layout_cache.layout_line(
-            &SharedString::new(text),
+            // Mandara patch: copied only when it isn't cached.
+            text,
             font_size,
             &font_runs,
             force_width,
@@ -922,6 +990,21 @@ impl WindowTextSystem {
     pub fn em_layout_width(&self, font_id: FontId, font_size: Pixels) -> Pixels {
         self.layout_width(font_id, font_size, 'm')
     }
+}
+
+/// Mandara patch: the parts of `runs` that style `range`.
+fn runs_within(runs: &[TextRun], range: Range<usize>) -> SmallVec<[TextRun; 1]> {
+    let mut start = 0;
+    let mut within = SmallVec::new();
+    for run in runs {
+        let end = start + run.len;
+        let len = end.min(range.end).saturating_sub(start.max(range.start));
+        if len > 0 {
+            within.push(TextRun { len, ..run.clone() });
+        }
+        start = end;
+    }
+    within
 }
 
 #[derive(Hash, Eq, PartialEq)]

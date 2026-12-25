@@ -435,13 +435,17 @@ mandara msg presentation toggle      # on, off, status
 mandara msg share clipboard          # text <text>, file <path>, screenshot, stop, status
 mandara msg stash new                # a floating shelf; stash (state, edge catchers), new [x y [output]], list, show|hide [id|last|all], close [id|last|all] [--empty], clear [id], restore [id], add [shelf] <path|https://…|text:…>…
 mandara msg jannah today             # the reminder on screen; next (a fresh one), prev (the one before), peek [n], show <ref>, search <query>, paths, step [done|peek [days]], saved, language [code|follow]
+mandara msg jannah reminders           # the day's reminders and the next one due; count <n> [start] [end], add <HH:MM…>, remove <HH:MM…>, morning, off
 mandara msg quran open                 # open the panel without a verse reference
 mandara msg jannah open                # open the panel without a hadith reference
 mandara msg quran read 2:255           # surahs, today, peek [days], search <q>, play <ref|surah>, pause, resume, stop, bookmark add|remove <ref>, download, status, remove, language [code|follow]
-mandara msg hadith show bukhari 1      # collections, download|remove <collection|all>, today, peek [n], search <q> [--collection c] [--grade g], bookmarks, language [code|follow]
+mandara msg hadith show bukhari 1      # or البخاري ١ (and quran read ٢:٢٥٥); collections, download|remove <collection|all>, today, peek [n], search <q> [--collection c] [--grade g], bookmarks, language [code|follow]
 mandara msg quran copy-image 2:255     # full ayah design; meaning follows Study mode
 mandara msg hadith copy-image bukhari 1 # full hadith design; shown chain/meaning follow settings
 mandara msg jannah copy-image 89:30    # full reminder design with reference
+mandara msg picture-puzzle new 48      # status, new [pieces], online [subject] [pieces], open <picture> [pieces], wallpaper [pieces], built-in [pieces], move <piece> <column,row>, turn <piece>, tray <piece>, undo
+mandara msg number-slide new 5         # status, new [size 3-8] [seed], move up|down|left|right, tap <row,column>, undo
+mandara msg minesweeper new expert     # status, new [beginner|intermediate|expert|custom] [seed], open|flag|chord <row,column>, undo, flag-mode
 mandara msg prayer peek 1              # today, next, peek [days], language [code|follow], adhan [stop|play|download|remove]
 ```
 
@@ -487,6 +491,23 @@ mandara msg --json record backends        # installed recorders and what each su
 mandara msg --json record recent          # the last recordings: path, length, size
 mandara msg ocr ~/Pictures/shot.png arabic
 mandara msg color-picker pick        # replies with the picked color; show|select <#hex>, history, clear
+```
+
+## Fonts
+
+The font library of the Typography plugin ([what it
+contacts](configuration.md#font-library)). Replies are JSON.
+
+```bash
+mandara msg fonts sources refresh            # fetch the lists; search needs them once
+mandara msg fonts search naskh --script Arab # --category sans|serif|headlines|handwriting|monospace, --variable, --sort name|styles|size, --limit 50
+mandara msg fonts install Amiri, Noto Sans   # as many families as you like, separated by commas
+mandara msg fonts install ~/Downloads/fonts.zip   # a path is never looked up online; commas in a file name are fine
+mandara msg fonts list                       # what Mandara installed: source, license, size
+mandara msg fonts remove Amiri
+mandara msg fonts sources                    # where fonts are listed, and when each list was fetched
+mandara msg fonts sources add https://example.org/index.json   # not checked by Mandara; sources remove <address>
+mandara msg fonts sync                       # push the fonts in use to GTK, Qt and Fontconfig
 ```
 
 ## Wallpaper generator

@@ -41,6 +41,12 @@ impl Settings {
     }
 }
 
+/// Whether changed settings deal an untouched board anew: only another size
+/// does, and a game in play keeps its size until the next one.
+fn follows(was: &Settings, next: &Settings, g: &Game) -> bool {
+    was.side != next.side && g.moves == 0 && g.side != next.side
+}
+
 pub struct Tiles {
     pub loaded: bool,
     pub game: Option<Game>,
@@ -78,10 +84,8 @@ impl Tiles {
             cx.observe(&crate::state::config(cx), |m: &mut Self, store, cx| {
                 let next = Settings::of(store.read(cx).get());
                 if next != m.settings {
-                    m.settings = next;
-                    // A fresh board follows a new size at once; a game in
-                    // play keeps its size until the next one.
-                    if m.game.as_ref().is_some_and(|g| g.moves == 0 && g.side != next.side) {
+                    let was = std::mem::replace(&mut m.settings, next);
+                    if m.game.as_ref().is_some_and(|g| follows(&was, &next, g)) {
                         m.new_game(None, cx);
                     }
                     cx.notify();
@@ -121,7 +125,9 @@ impl Tiles {
             self.stats = stats;
             self.game = game;
         }
-        if self.game.is_none() {
+        // An untouched board dealt before the size setting changed follows
+        // it, unless its size was picked in the game.
+        if self.game.as_ref().is_none_or(|g| g.moves == 0 && !g.picked && g.side != self.settings.side) {
             self.new_game(None, cx);
         }
         self.epoch += 1;
@@ -135,7 +141,8 @@ impl Tiles {
     /// A new game (`side`: that size, else the setting's).
     pub fn new_game(&mut self, side: Option<u8>, cx: &mut Context<Self>) {
         let side = board::clamp_side(side.unwrap_or(self.settings.side));
-        let game = Game::new(side, super::super::rng::fresh_seed());
+        let mut game = Game::new(side, super::super::rng::fresh_seed());
+        game.picked = side != self.settings.side;
         let s = &mut self.stats[size_index(side)];
         s.played = s.played.saturating_add(1);
         self.game = Some(game);
@@ -210,5 +217,26 @@ impl Tiles {
                 })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_size_picked_in_the_game_outlasts_every_setting_but_the_size() {
+        let was = Settings::of(&mandara_config::ShellConfig::default());
+        let mut board = Game::new(6, 1);
+        board.picked = true;
+        for next in [Settings { animations: !was.animations, ..was }, Settings { undo: !was.undo, ..was }, Settings { accent: Accent::Tertiary, ..was }, Settings { bar_score: !was.bar_score, ..was }] {
+            assert!(!follows(&was, &next, &board), "{next:?}");
+        }
+        let next = Settings { side: 5, ..was };
+        assert!(follows(&was, &next, &board));
+        assert!(!follows(&was, &Settings { side: 6, ..was }, &board), "it has that size");
+        let mut played = board;
+        played.moves = 1;
+        assert!(!follows(&was, &next, &played), "a game in play stays");
     }
 }

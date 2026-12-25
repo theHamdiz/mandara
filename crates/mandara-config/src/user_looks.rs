@@ -31,7 +31,7 @@
 //! position = "bottom"
 //!
 //! [settings.typography]
-//! ui_font = "Cairo"
+//! ui_font = "Rubik"
 //! ```
 //!
 //! `widgets` (an array of desktop widgets) appears only when the desktop's
@@ -364,6 +364,11 @@ pub struct Descriptor {
 impl UserLook {
     pub fn parent(&self) -> Option<&'static LookDef> {
         looks::find(&self.parent)
+    }
+
+    /// Whether this Look has a value of its own for the setting at `path`.
+    pub(crate) fn sets(&self, path: &str) -> bool {
+        crate::profiles::get_path(&self.settings, path).is_some()
     }
 
     pub fn delta(&self) -> Delta {

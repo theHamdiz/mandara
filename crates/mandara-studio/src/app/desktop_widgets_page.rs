@@ -227,7 +227,7 @@ fn widget_label(w: &DesktopWidget, cx: &gpui::App) -> String {
 const ANCHOR_GLYPHS: [&str; 9] = ["↖", "↑", "↗", "←", "•", "→", "↙", "↓", "↘"];
 const TONES: [(Tone, &str); 4] = [(Tone::Auto, tk("Automatic")), (Tone::OnSurface, tk("Text colour")), (Tone::Accent, tk("Accent")), (Tone::Custom, tk("Custom"))];
 const FONTS: [(FontRole, &str); 6] =
-    [(FontRole::Widgets, tk("Automatic")), (FontRole::Display, tk("Display")), (FontRole::Ui, tk("Interface")), (FontRole::Arabic, tk("Arabic")), (FontRole::Mono, tk("Monospace")), (FontRole::Custom, tk("Choose…"))];
+    [(FontRole::Widgets, tk("Automatic")), (FontRole::Display, tk("Headlines")), (FontRole::Ui, tk("Interface")), (FontRole::Arabic, tk("Arabic")), (FontRole::Mono, tk("Monospace")), (FontRole::Custom, tk("Choose…"))];
 const EFFECTS: [(Effect, &str); 3] = [(Effect::None, tk("None")), (Effect::Shadow, tk("Shadow")), (Effect::Glow, tk("Glow"))];
 const ALIGNS: [(Align, &str); 4] = [(Align::Auto, tk("With the anchor")), (Align::Start, tk("Start")), (Align::Center, tk("Centre")), (Align::End, tk("End"))];
 const PLATES: [(Plate, &str); 3] = [(Plate::None, tk("None")), (Plate::Glass, tk("Glass")), (Plate::Solid, tk("Solid"))];
@@ -335,7 +335,7 @@ impl StudioView {
         let hero = page_section(
             section_head(t("Desktop widgets"), t("Clocks, weather, a system monitor, decorations and more on the wallpaper — behind its subject or in front. Each kind comes from a plugin; nothing runs until you add one."), vec![edit_here.into_any_element()], display.clone(), p),
             [card(p)
-                .child(div().row().flex_wrap().cross_start().gap(px(SPACE_18_PX)).child(preview).child(div().flex_1().min_w(px(LIST_MIN_W_PX)).child(list)))
+                .child(div().row().flex_wrap().items_start().gap(px(SPACE_18_PX)).child(preview).child(div().flex_1().min_w(px(LIST_MIN_W_PX)).child(list)))
                 .child(div().row().items_center().gap(px(SPACE_8_PX)).child(mandara_ui::icons::icon("pointer", ICON_12_PX, p.on_surface_variant)).child(div().flex_1().min_w(px(0.0)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Or right-click the desktop and choose Edit desktop")))))
                 .into_any_element()],
         );
@@ -633,7 +633,7 @@ impl StudioView {
                         .px(px(SPACE_4_PX))
                         .overflow_hidden()
                         .row()
-                        .cross_start()
+                        .items_start()
                         .gap(px(SPACE_4_PX))
                         .child(div().flex_1().min_w_0()
                             .text_size(px(TEXT_12_PX)).line_height(px(LEADING_16_PX))
@@ -855,7 +855,7 @@ impl StudioView {
                     b = b.child(card);
                 }
             }
-            vec![div().row().cross_start().gap(px(SPACE_14_PX)).child(a).child(b).into_any_element()]
+            vec![div().row().items_start().gap(px(SPACE_14_PX)).child(a).child(b).into_any_element()]
         } else {
             cards.into_iter().map(|(_, c)| c).collect()
         };
@@ -1542,7 +1542,7 @@ impl StudioView {
                     }
                     WeatherLayout::Sentence => {
                         rows.push(toggle_row(p, t("Place name"), &id, "wplace", ww.location, weather_set(|x, v| x.location = v), cx));
-                        for (i, label) in [tk("Clear"), tk("Partly cloudy"), tk("Cloudy"), tk("Fog"), tk("Drizzle"), tk("Rain"), tk("Snow"), tk("Thunderstorm")].into_iter().enumerate() {
+                        for (i, label) in [tk("Clear sky"), tk("Partly cloudy"), tk("Cloudy"), tk("Fog"), tk("Drizzle"), tk("Rain"), tk("Snow"), tk("Thunderstorm")].into_iter().enumerate() {
                             let current = ww.sentences.get(i).cloned().unwrap_or_default();
                             let field = self.list_field(format!("dw-wsent-{id}-{i}"), &current, tk("Empty: the built-in sentence"), Rc::new(edit_field(&id, move |w, v| {
                                 if let WidgetKind::Weather(x) = &mut w.kind {
@@ -2288,6 +2288,19 @@ mod preview_tests {
 
 #[cfg(test)]
 mod controls_tests {
+    use super::{FONTS, FontRole};
+
+    /// In most languages a display is a screen; the typeface isn't one.
+    #[test]
+    fn the_display_typeface_is_not_called_a_screen() {
+        use mandara_i18n::{Lang, t_in};
+        let (_, name) = FONTS.into_iter().find(|(role, _)| *role == FontRole::Display).unwrap();
+        for lang in [Lang::Ar, Lang::De, Lang::Fr] {
+            assert_ne!(t_in(lang, name), t_in(lang, "Display"));
+            assert_ne!(t_in(lang, name), name);
+        }
+    }
+
     #[test]
     fn the_last_slider_level_is_locked_instead_of_silently_ignoring_its_toggle() {
         assert!(!super::level_locked(&[], "volume"));

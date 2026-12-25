@@ -154,6 +154,11 @@ impl StudioView {
                 .child(footer.flex_shrink_0())
                 .into_any_element();
         }
+        let elsewhere = self.native_shortcuts.data.as_ref().and_then(|data| data.elsewhere.clone());
+        let note: SharedString = match elsewhere {
+            Some(file) => tf("Mandara doesn't change these shortcuts. Edit them in {file}.", &[("file", &file)]).into(),
+            None => t("Select a shortcut to edit its values.").into(),
+        };
         div()
             .flex_1()
             .row()
@@ -166,7 +171,8 @@ impl StudioView {
             .child(
                 div()
                     .whitespace_normal()
-                    .child(t("Select a shortcut to edit its values.")),
+                    .text_center()
+                    .child(mandara_ui::bidi::paragraph(note)),
             )
             .into_any_element()
     }

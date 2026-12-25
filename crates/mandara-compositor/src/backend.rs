@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use anyhow::Result;
 use mandara_config::compositor::{BorderColors, CompositorConfig, Emitted, ManagedConfig, Target, emit, existing_chords, write_generated};
 
-use crate::model::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel, OverviewStep};
+use crate::model::{ClientInfo, CompositorEvent, CompositorKind, LiveBind, MonitorInfo, NavigationModel, OverviewStep};
 
 pub trait CompositorBackend: Send + Sync {
     fn kind(&self) -> CompositorKind;
@@ -49,6 +49,12 @@ pub trait CompositorBackend: Send + Sync {
         self.dispatch_raw("switch_keyboard_layout", &[])
     }
 
+    /// The shortcuts the running compositor holds, where its config can't be
+    /// read as a file. Asks the compositor: call it off the UI thread.
+    fn live_binds(&self) -> Result<Vec<LiveBind>> {
+        Ok(Vec::new())
+    }
+
     /// Whether the compositor captures windows itself
     /// ([`CompositorBackend::capture_window`]): for compositors that report
     /// no window positions to crop by (Niri, for tiled windows). Makes no
@@ -76,6 +82,13 @@ pub trait CompositorBackend: Send + Sync {
     /// for apps started later, so it overrides this with `setcursor`.
     fn apply_cursor(&self, _theme: Option<&str>, _size: Option<u32>) -> Result<()> {
         Ok(())
+    }
+
+    /// What the person still has to allow before this compositor shows
+    /// Mandara its workspaces and windows, translated by the caller. Makes
+    /// no request; `None` while that isn't known.
+    fn missing_access(&self) -> Option<&'static str> {
+        None
     }
 
     /// Config dialect this compositor reads.

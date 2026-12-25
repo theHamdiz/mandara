@@ -39,7 +39,7 @@ fn pending(job: impl std::future::Future<Output = Result<Value, String>> + Send 
 
 /// Redraws every clock as soon as the wall clock is set or its time zone
 /// changes (from Studio, `timedatectl` or an NTP correction), instead of at
-/// its next minute.
+/// its next minute; what waits for a time of day waits for it anew.
 pub fn init(cx: &mut App) {
     let changes = timedate::watch_clock();
     cx.spawn(async move |cx| {
@@ -47,6 +47,7 @@ pub fn init(cx: &mut App) {
             cx.update(|cx| {
                 cx.refresh_windows();
                 crate::backdrop::wake(cx);
+                crate::plugins::jannah::clock_changed(cx);
             });
         }
     })

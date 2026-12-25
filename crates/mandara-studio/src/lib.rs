@@ -100,6 +100,13 @@ fn shortcuts_tab_target(target: &str) -> Option<app::ShortcutsTab> {
     app::ShortcutsTab::parse(tab.split('/').next()?)
 }
 
+/// A Typography tab to show: `typography/<fonts|library>`.
+fn typography_tab_target(target: &str) -> Option<app::TypographyTab> {
+    let (section, tab) = target.split_once('/')?;
+    (resolve_section(section) == Some(registry::Section::Typography)).then_some(())?;
+    app::TypographyTab::parse(tab.split('/').next()?)
+}
+
 /// A desktop widget to select: `desktop/widgets/<id>`, `desktop/<id>` or
 /// the former `desktop-widgets/<id>`, as an empty widget's "Set up in
 /// Studio" button asks.
@@ -236,6 +243,7 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
     let desktop_widget = section.and_then(desktop_widget_target);
     let desktop_tab = section.and_then(desktop_tab_target);
     let shortcuts_tab = section.and_then(shortcuts_tab_target);
+    let typography_tab = section.and_then(typography_tab_target);
     let auth_tab = section.and_then(auth_tab_target);
     // `power/<part>` scrolls the Power & idle page to that part.
     let power_part = section.and_then(|t| t.strip_prefix("power/")).map(str::to_string);
@@ -273,6 +281,7 @@ pub fn open_at(section: Option<&str>, cx: &mut App) {
             view.show_desktop_tab(tab, cx);
         }
         if let Some(tab) = shortcuts_tab { view.show_shortcuts_tab(tab, cx); }
+        if let Some(tab) = typography_tab { view.show_typography_tab(tab, cx); }
         if let Some(part) = bars_part {
             view.show_sidebars_part(part, cx);
         }
@@ -362,6 +371,19 @@ pub(crate) fn client_controls(decorations: gpui::Decorations, compositor: Option
     !matches!((decorations, compositor), (gpui::Decorations::Server, Some(mandara_config::compositor::Target::KWin)))
 }
 
+/// Lets go of what only a window that is seen needs.
+pub(crate) fn follow_visibility(window: &mut gpui::Window, cx: &mut gpui::Context<StudioView>) {
+    cx.observe_window_visibility(window, |view: &mut StudioView, _, window, cx| {
+        view.market_visibility(window.is_visible());
+        if !window.is_visible() {
+            // Nothing draws a hidden window, so no page can do it.
+            view.hide_font_library(cx);
+        }
+        cx.notify();
+    })
+    .detach();
+}
+
 fn open_window(cx: &mut App) -> Option<WindowHandle<StudioView>> {
     let saved = cx.try_global::<ui_state::UiState>().and_then(|s| s.window_size);
     let override_size = std::env::var("MANDARA_STUDIO_SIZE").ok().as_deref().and_then(size_override);
@@ -373,10 +395,7 @@ fn open_window(cx: &mut App) -> Option<WindowHandle<StudioView>> {
             bounds.size.height = bounds.size.height.min(available.height.max(px(MIN_H_PX)));
     }
     match cx.open_window(options, |window, cx| cx.new(|cx| {
-        cx.observe_window_visibility(window, |view: &mut StudioView, _, window, cx| {
-            view.market_visibility(window.is_visible());
-            cx.notify();
-        }).detach();
+        follow_visibility(window, cx);
         cx.observe_window_bounds(window, move |view: &mut StudioView, window, cx| {
             let bounds = window.window_bounds().get_bounds();
             let size = ui_state::valid_size([bounds.size.width.into(), bounds.size.height.into()]);
@@ -399,8 +418,9 @@ fn open_window(cx: &mut App) -> Option<WindowHandle<StudioView>> {
     }
 }
 
-/// Quits once the last window is closed and what `left_to_do` gives then is
-/// done, unless a window is open again by that time.
+/// Quits once the last window is closed, what `left_to_do` gives then is
+/// done and fonts being installed had a moment to end, unless a window is
+/// open again by that time.
 fn quit_when_closed<F: Future<Output = ()> + 'static>(left_to_do: impl Fn() -> Option<F> + 'static, cx: &mut App) {
     // Else GPUI quits with the last window, whatever still runs.
     cx.set_quit_mode(gpui::QuitMode::Explicit);
@@ -408,12 +428,13 @@ fn quit_when_closed<F: Future<Output = ()> + 'static>(left_to_do: impl Fn() -> O
         if !cx.windows().is_empty() {
             return;
         }
-        let Some(work) = left_to_do() else { return cx.quit() };
+        let end = |cx: &mut App| app::close_fonts(|cx| if cx.windows().is_empty() { cx.quit() }, cx);
+        let Some(work) = left_to_do() else { return end(cx) };
         cx.spawn(async move |cx| {
             work.await;
             cx.update(|cx| {
                 if cx.windows().is_empty() {
-                    cx.quit();
+                    end(cx);
                 }
             });
         })
@@ -438,7 +459,7 @@ pub fn run(section: Option<&str>, state: ui_state::UiState, cx: &mut App) {
     // A display test this process runs ends with it: closing Studio
     // mid-countdown must not make an untested mode stick (the monitor
     // might not show it), so it is undone first.
-    quit_when_closed(|| mandara_services::outputs::can_revert().then(mandara_services::outputs::finish), cx);
+    quit_when_closed(|| mandara_services::outputs::unfinished().then(mandara_services::outputs::finish), cx);
     // Customizing an applied Look keeps it as a look of yours.
     app::looks_yours_watch(cx);
     open_at(section, cx);
@@ -503,6 +524,10 @@ mod tests {
         assert_eq!(super::shortcuts_tab_target("shortcuts/shell"), Some(ShortcutsTab::Mandara));
         assert_eq!(super::shortcuts_tab_target("themes/compositor"), None);
         assert_eq!(super::shortcuts_tab_target("shortcuts/unknown"), None);
+        assert_eq!(super::typography_tab_target("typography/library"), Some(crate::app::TypographyTab::Library));
+        assert_eq!(super::typography_tab_target("typography/fonts"), Some(crate::app::TypographyTab::InUse));
+        assert_eq!(super::typography_tab_target("typography"), None);
+        assert_eq!(super::typography_tab_target("themes/library"), None);
     }
 
     #[test]

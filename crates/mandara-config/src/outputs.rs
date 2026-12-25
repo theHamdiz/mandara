@@ -1175,7 +1175,9 @@ pub fn emit_outputs(target: Target, outputs: &[OutputConfig], hyprland_lua: bool
         | Target::Aqueous
         | Target::Labwc
         | Target::Cosmic
-        | Target::Drift => ("#", String::new()),
+        | Target::Drift
+        | Target::Jay
+        | Target::Pinnacle => ("#", String::new()),
     };
     if body.trim().is_empty() {
         return String::new();
@@ -1265,7 +1267,9 @@ pub fn parse_output_rules(target: Target, text: &str) -> Vec<String> {
             | Target::Aqueous
             | Target::Labwc
             | Target::Cosmic
-            | Target::Drift => None,
+            | Target::Drift
+            | Target::Jay
+            | Target::Pinnacle => None,
             // `output NAME …` / `output "NAME" …` (`*` means every output).
             Target::Sway => line
                 .strip_prefix("output")

@@ -67,7 +67,7 @@ pub(super) fn look_card(id: impl Into<gpui::ElementId>, thumb: AnyElement, on: b
         .hover(|s| s.bg(p.surface_container.hsla()))
         .child(thumb)
         .child(div().pt(px(SPACE_8_PX)).row().items_center().gap(px(SPACE_6_PX)).child(div().text_size(px(TEXT_13_PX)).font_weight(gpui::FontWeight::SEMIBOLD).child(name)).when(on, |el| el.child(div().text_size(px(TEXT_11_PX)).text_color(p.primary.hsla()).child(in_use))))
-        .child(div().pt(px(SPACE_3_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(summary))
+        .child(div().pt(px(SPACE_3_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(summary)))
 }
 
 /// The design cards' grid, at most three across (six make 3 × 2), and a

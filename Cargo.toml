@@ -168,12 +168,20 @@ zbus = { version = "5", default-features = false, features = ["async-io"] }
 # Share GPUI's keyring client and async runtime rather than linking another.
 oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13", default-features = false, features = ["async-std", "native_crypto"] }
 async-io = "2"
+async-signal = "0.2"
 pure-onnx-ocr = "0.3.2"
 # The ONNX engine pure-onnx-ocr runs on (same version, nothing new to
 # build): the wallpaper depth model (mandara-services depth_model.rs).
 tract-onnx = "0.23.10"
 ureq = { version = "3.5.1", default-features = false, features = ["rustls"] }
 async-channel = "2.5"
+# Pinnacle's gRPC socket: HTTP/2 frames over tokio (already linked by
+# wasmtime-wasi) and Mandara's own few messages; no generated client.
+h2 = "0.4"
+http = "1.5"
+bytes = "1.12"
+prost = { version = "0.14", default-features = false, features = ["derive"] }
+tokio = { version = "1.54", default-features = false, features = ["rt", "net", "sync", "time", "macros"] }
 futures = "0.3"
 anyhow = "1"
 thiserror = "2"

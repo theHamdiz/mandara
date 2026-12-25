@@ -88,7 +88,7 @@ pub(super) fn render(p: &MandaraPalette, window: &mut Window, cx: &mut App) -> A
         }
     }
     column.when(limited, |el| el.child(div().text_size(px(text::CAPTION)).text_color(p.on_surface_variant.hsla())
-        .child(t("Scores and comment counts need your own Reddit app (Studio → Plugins → Reddit)")))).into_any_element()
+        .child(crate::bidi::paragraph(t("Scores and comment counts need your own Reddit app (Studio → Plugins → Reddit)"))))).into_any_element()
 }
 
 /// The card without a community to follow: a way to pick one, never an

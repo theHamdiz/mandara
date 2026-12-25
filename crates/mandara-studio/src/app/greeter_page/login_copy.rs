@@ -125,8 +125,8 @@ impl GreeterPage {
                         .row()
                         .flex_col()
                         .gap(px(SPACE_3_PX))
-                        .child(div().font_weight(FontWeight::MEDIUM).text_color(p.on_surface.hsla()).child(t("The login screen runs an older copy of Mandara")))
-                        .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("Update it so signing in and out stays smooth. Your password is asked once."))),
+                        .child(div().font_weight(FontWeight::MEDIUM).text_color(p.on_surface.hsla()).child(mandara_ui::bidi::paragraph(t("The login screen runs an older copy of Mandara"))))
+                        .child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Update it so signing in and out stays smooth. Your password is asked once.")))),
                 )
                 .child(button)
                 .into_any_element(),

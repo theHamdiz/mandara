@@ -336,7 +336,7 @@ impl AddCategory {
             "desktop-productivity" => AddCategory::Productivity,
             "desktop-weather" | "desktop-sky" => AddCategory::Weather,
             "desktop-decorations" | "desktop-fun" => AddCategory::Decorations,
-            "sudoku" | "2048" => AddCategory::Games,
+            "sudoku" | "2048" | "picture-puzzle" | "number-slide" | "minesweeper" => AddCategory::Games,
             "jannah" | "hadith" | "quran" | "prayer-times" => AddCategory::Faith,
             _ => AddCategory::More,
         }

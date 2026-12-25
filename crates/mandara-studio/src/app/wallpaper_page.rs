@@ -420,7 +420,7 @@ impl StudioView {
                 .py(px(SPACE_30_PX))
                 .child(icon("image", ICON_26_PX, p.primary))
                 .child(div().font_family(fonts.display.clone()).text_size(px(TEXT_20_PX)).font_weight(FontWeight::MEDIUM).child(t("No wallpaper yet")))
-                .child(div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(t("Pick one from your folder below; it fades in on the desktop.")))
+                .child(div().text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("Pick one from your folder below; it fades in on the desktop."))))
                 .into_any_element();
         };
         self.wp_load_preview(&path, cx);

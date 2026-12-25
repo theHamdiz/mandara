@@ -334,7 +334,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Themes | **looks** — six one-click looks and *Restore my look* (`looks.*`, see [Looks](#looks)); light / dark / automatic and its schedule (`theme.*`), **Match the desktop** (`theme.sync_system`, on by default: the shell's light / dark becomes the desktop's color-scheme preference, the light or dark variant of your GTK 3 theme when installed, and `gtk-application-prefer-dark-theme` where your GTK settings files already set it; a change of that preference made elsewhere switches the shell), **Desktop colors** (`theme.desktop_colors`, on by default, under Templates → Mandara apps: the palette written to `$XDG_RUNTIME_DIR/desktop-colors.toml` for apps that draw their own controls, see [Desktop colors](#desktop-colors-theme-desktop_colors)), palette tuning (`theme.adjustments`), theme crossfade (`theme.transition_ms`), icons (`appearance.*`), corner roundness, shadows, borders, backdrop dim; under **Components**, the **slider design** of the thick volume, brightness and mixer sliders (`style.slider_design` = `classic`, the default: the fill, a small gap, an upright handle, another gap and the rest of the track ending in a stop dot; `continuous`: one track with a short grip inside the fill's end; `pill`: a round knob on the fill's end that stretches into a pill while held; `wavy`: the classic layout with a gentle wave along the fill that flows only while you drag; `segmented`: ten rounded steps that fill in turn; thin sliders always keep the classic look); the other **component designs**, each `classic` by default: `style.button_design` (`classic`, `square`, `expressive`, `cut`, `elevated`, `glass`, `leaf`), `style.toggle_design` (`classic`, `material`, `expressive`, `round`, `slim`, `tile` — *Squared* in Studio), `style.input_design` (`classic`, `filled`, `outlined`, `pill`, `underline`, `inset`), `style.chip_design` (`classic`, `material`, `connected`, `tabs`), `style.progress_design` (`classic`, `material`, `wavy`, `segmented`, `dots`, `rail` — *Thin rail* in Studio; bars, meters and progress rings, always at their classic size), `style.surface_corners` (`rounded`, `asymmetric`, `square`, `squircle`, `cut`; `style.radius_scale` still sets the size; squircle and cut cards clip their contents to the rounded rectangle inside their shape) and `style.card_style` (`tonal`, `raised` — no shadow while `style.shadows` is off —, `outlined`, `inset`); the ten Components **presets** (Classic, Material You, Expressive, Minimal, Brutalist soft, Glass, Hairline, Soft touch, Playful, Blocks) write these and `style.slider_design` together (`looks.keep_components`: picking a look keeps your designs instead of applying the look's); and the **slider handle** (`style.slider_handle` = `line`: the upright handle between a slider's fill and its track, with a small gap on each side and a stop dot at the track's end, or the grip of the continuous design; `none`: the fill's rounded end alone; the pill and segmented designs ignore it); and **sliders as visualizers** (`style.slider_visualizer` = `off`, the default; `progress`: the media player's track slider; `volume`: the output's volume in the sound panel, its sidebar card and the Mandara menu, and the radio's own volume; `both`): the slider's track itself moves with the music, the part up to the value in the fill's colours, and a panel or card showing such a slider draws no other visualizer (microphone, brightness and per-app sliders stay plain); `style.slider_visualizer_style` = `bars` or `wave`. Presets, looks and restoring your setup never change these two (`style.*`); the theme; **other apps** — the app theming switches, all off by default (`integrations.*`, see [App theming](#app-theming-integrations)); **cursor** (the opt-in `cursors` plugin) — theme, size, hide while typing / when idle, Hyprland's software cursor and hide on touch (`compositor.input.cursor.theme`, `.size`, `.hide_when_typing`, `.hide_after_secs`, `.no_hardware_cursors`, `.hide_on_touch`; themes Mandara downloaded are listed in `~/.local/share/mandara/cursor-themes.json`) |
 | Wallpaper | folder, picker style / size / focus / names, fill and colour, transitions, random transition each change (`wallpaper.random_transition`), crossfade (`wallpaper.crossfade_ms`), light / dark and per-display variants, depth effect (`wallpaper.depth_effect`) and how its subject is found: `wallpaper.depth.mode` (`hand-tuned` or `model`), `auto_split`, `split` (0.05–0.95, model mode) (`wallpaper.*`); video wallpapers: pause behind windows / on battery, frame-rate limit, first frame only (`wallpaper.video.*`, see [Video wallpapers](#video-wallpapers)); the slideshow (`wallpaper.slideshow.*`, see [Wallpaper slideshow](#wallpaper-slideshow)) |
 | Desktop | clocks (24 faces, including depth, analog, word, split-flap, glass-tube and binary), system monitor, gauges, meters and thermals, weather, world clock, countdown, progress, to-do, sticky note, focus timer, quote, notebook tabs, calendars, sun / moon / globe, profile, shortcuts, toggles, sliders, palette, desk cat, bubbles, photo frame, sticker, six media layouts, machine card, screen time, prayer times, search, at a glance, GitHub, exchange rates, AI usage, games, decorations, plane visualizer, per-widget plate shape, outline, shadow, header, frame, rotation and mirror, alignment, font, numerals, calendar and language, show / hide them all (`desktop.widgets.*`, see [Desktop widgets](#desktop-widgets)); desktop cards and visualizers (`cards.*`, `visualizers.*`); the right-click menu: ring or list, items and their order, custom programs, size, labels, gesture, glass and animation (`desktop.menu.*`, see [Desktop menu](#desktop-menu)) |
-| Typography | interface / display / Arabic / monospace fonts, text scale, weight (`typography.*`); opt-in **system font sync** (`typography.sync.enabled` plus `fontconfig` / `gtk` / `qt` / `kde` / `browsers`) pushes those families to the desktop and restores Mandara's writes when turned off |
+| Typography | interface / display / Arabic / monospace fonts, text scale, weight (`typography.*`); opt-in **system font sync** (`typography.sync.enabled` plus `fontconfig` / `gtk` / `qt` / `kde` / `browsers`) pushes those families to the desktop and restores Mandara's writes when turned off; the [font library](#font-library) (`font_library.*`) |
 | Motion | stiffness, damping, mass, animation speed, reduce motion (`motion.*`) |
 
 ### Desktop
@@ -413,9 +413,14 @@ fixed:
 | Git repositories (`git-repos`, opt-in) | `roots` (folders to look in, comma-separated), `depth` (1–6) | `~/projects, ~/Projects, ~/code, ~/src, ~/dev, ~/git`, 3 |
 | CI status (`ci`, opt-in) | `repos` (`owner/name`, comma-separated), `use_gh_token` (the `gh` CLI's login for private repos and higher limits; else `GITHUB_TOKEN`), `notify` | empty, on, on |
 | Crash reports (`crashes`, opt-in) | `notify` (a notification for a new crash) | on |
-| Jannah (`jannah`, opt-in) | `rotate` (`daily`, `hourly`: how often the desktop widgets change their reminder; the panel and sidebar pick a fresh one each time they open), `sources` (`both`, `quran`, `hadith`), `show_translation`, `arabic_size` (`small`, `medium`, `large`), `bar_label` (`glyph`, `step`), `morning_reminder`, `language` | daily, both, on, medium, glyph, off, follow |
+| Sudoku (`sudoku`, opt-in) | `difficulty` (`easy`, `medium`, `hard`, `expert`), `highlight_peers`, `highlight_same`, `conflicts`, `mistakes`, `timer`, `hints`, `clear_notes`, `accent` (`primary`, `secondary`, `tertiary`), `bar_time`, `sidebar_style` (the sidebar card: `solid`, `glass`, `minimal`), `sidebar_buttons` (Enlarge and Settings under it) | medium, all on but `bar_time`, primary, solid, on |
+| 2048 (`2048`, opt-in) | `size` (3–6), `animations`, `undo`, `accent`, `bar_score`, `sidebar_style`, `sidebar_buttons` | 4, on, on, primary, off, solid, on |
+| Picture puzzle (`picture-puzzle`, opt-in) | `picture` (`online`: a photo from Wikimedia Commons; `built-in`; `wallpaper`; `own`: one you choose), `subject` (`surprise`, `animals`, `birds`, `flowers`, `food`, `buildings`, `landscapes`, `vehicles`, `space`), `pieces` (`12`, `24`, `48`, `96`, `150`, `300`), `turned` (deal pieces turned), `ghost` (the faint finished picture), `animations`, `undo`, `timer`, `accent`, `bar_progress`, `sidebar_style`, `sidebar_buttons` | online, surprise, 24, off, on, on, on, on, primary, off, solid, on |
+| Number slide (`number-slide`, opt-in) | `size` (3–8), `mark_placed`, `animations`, `undo`, `timer`, `accent`, `bar_time`, `sidebar_style`, `sidebar_buttons` | 4, on, on, on, on, primary, off, solid, on |
+| Minesweeper (`minesweeper`, opt-in) | `level` (`beginner`, `intermediate`, `expert`, `custom`), `width` (6–30), `height` (6–24), `mines` (1 to 711; at most nine fewer than the field has cells), `no_guess`, `questions`, `chords`, `undo`, `timer`, `accent`, `bar_time`, `sidebar_style`, `sidebar_buttons` | beginner, 20 × 14 with 45, off, on, on, on, on, primary, off, solid, on |
+| Jannah (`jannah`, opt-in) | `rotate` (`daily`, `hourly`: how often the desktop widgets change their reminder; the panel and sidebar pick a fresh one each time they open), `sources` (`both`, `quran`, `hadith`), `show_translation`, `arabic_size` (`small`, `medium`, `large`), `bar_label` (`glyph`, `step`), `reminders` (`off`, `morning`: one from 07:00 to noon, `spread`: `reminder_count` a day, 1–1440, evenly from `reminder_start` to `reminder_end`, `times`: at every `HH:MM` in the list `reminder_times`; other digits, `：`, and commas, semicolons or spaces between several in one entry are read too, and one that can't be read is skipped and named in Studio), `language`. The older `morning_reminder = true` still means `morning` while `reminders` is not set | daily, both, on, medium, glyph, off (5 a day, 08:00 to 22:00, no times), follow |
 | Qur'an (`quran`, opt-in) | `reciter` (`ar.yasseraldossari`, `mp3quran.258`, `ar.abdulsamad`, `ar.husary`, …), `translation` (an edition id; empty: the plugin language's default), `arabic_size`, `language` | Yasser Al-Dossary, default, medium, follow |
-| Hadith (`hadith`, opt-in) | `collections` (downloaded ones), `show_translation`, `arabic_size`, `hide_chain` (fold the chain of narrators), `rotate` (`daily`, `hourly`), `daily_collections`, `bar_label` (`glyph`, `reference`), `language` | bukhari, muslim; on; medium; on; daily; bukhari, muslim; glyph; follow |
+| Hadith (`hadith`, opt-in) | `collections` (downloaded ones), `show_translation`, `arabic_size`, `hide_chain` (set the chain of narrators aside in al-Bukhari and Muslim; the hadith itself is always whole and opens with the one who tells it from the Prophet ﷺ), `rotate` (`daily`, `hourly`), `daily_collections`, `bar_label` (`glyph`, `reference`), `language` | bukhari, muslim; on; medium; on; daily; bukhari, muslim; glyph; follow |
 | Prayer times (`prayer-times`, opt-in) | `language`, `adhan` (the call to prayer at each prayer; the recording downloads once when you turn it on) | follow, off |
 
 `language` (Jannah, Qur'an, Hadith, Prayer times) is `follow` (Mandara's
@@ -503,6 +508,19 @@ plus COSMIC's toplevel protocols (COSMIC). labwc keeps its settings in
 Mandara writes no drop-in or include line for either, and Studio locks the
 compositor settings it cannot apply and explains why. See
 [labwc](install.md#labwc) and [COSMIC](install.md#cosmic) for setup and what
+the bar can control.
+
+## Jay and Pinnacle integration
+
+Jay is followed with the same standard Wayland protocols as labwc, once its
+own config lets Mandara use them. Pinnacle is followed over its gRPC socket
+(`$PINNACLE_GRPC_SOCKET`). Jay keeps its settings in
+`~/.config/jay/config.toml` and Pinnacle in your own Rust or Lua program in
+`~/.config/pinnacle`: Mandara writes neither, except Jay's colours when you
+turn on the Jay template in [App themes](app-themes.md), with a backup and
+undo. Studio locks the compositor settings it cannot apply and explains why.
+See
+[Jay](install.md#jay) and [Pinnacle](install.md#pinnacle) for setup and what
 the bar can control.
 
 ## Desktop widgets
@@ -1378,7 +1396,8 @@ looks like the hugging rail.
 `[looks]` remembers which one-click look is applied (`active`: a built-in
 look's id or one of yours, empty = your own setup) and `wallpaper_colors`
 (take the palette from the current wallpaper with the look's scheme
-instead of the look's own seed).
+instead of the look's own seed). `fonts_version` is Mandara's own note of
+which fonts the Looks came with.
 
 **What a Look owns, and what stays yours.** A look
 (`crates/mandara-config/src/looks.rs`) owns exactly what it writes: the
@@ -1480,7 +1499,7 @@ unset = []                 # look-owned settings you unset (dotted paths)
 position = "bottom"
 
 [settings.typography]
-ui_font = "Cairo"
+ui_font = "Rubik"
 
 # [[widgets]] …            # only when the desktop's widgets differ from the parent's
 ```
@@ -1575,6 +1594,52 @@ read. Each distinct grain is one 128 × 128 tile drawn once on a background
 thread and painted pixel for pixel (crisp at fractional scales, and still
 while a surface grows or slides); at most six tiles are kept, the least
 recently used leaving the GPU atlas first.
+
+## Font library
+
+```toml
+[font_library]
+online = false   # true once you agree in Studio → Typography → Font library to browse online
+sources = []     # up to 24 extra font indexes, https:// addresses only
+```
+
+The library belongs to the Typography plugin. Nothing is contacted until you
+turn `online` on, or ask for something that needs it: a button such as
+Install or Add, or `fonts install <family>`, `fonts sources refresh` and
+`fonts sources add`. Mandara's offline mode blocks all of it.
+
+**Where fonts come from.** The lists of Google Fonts and Noto come from the
+public index
+[storytold/craft-font-index](https://github.com/storytold/craft-font-index),
+at one exact revision: from jsDelivr first, then from GitHub. The font files
+come from the same two services, and previews, small pieces of each font,
+from Google Fonts. An index you add is contacted at its own address, and its
+files at the addresses it gives. All of them see your internet address.
+Every file is checked against the size and SHA-256 hash in the list before
+it is installed. An index you add is checked the same way, but nobody at
+Mandara has looked at it, and Studio says so. An index may be up to 24 MiB
+unpacked.
+
+**Where they go.** Each family gets a folder in
+`$XDG_DATA_HOME/fonts/mandara/library` (normally
+`~/.local/share/fonts/mandara/library`), written whole or not at all, with a
+`.mandara-font.json` beside the files naming what was installed, from where
+and under which license. Removing a family deletes only the files listed
+there that are unchanged; anything you edited or added stays. Fonts you put
+into the folder yourself work in Mandara too. Your other fonts are never
+touched. Other apps see the fonts as soon as they next ask
+Fontconfig.
+
+**Your own files.** `.ttf`, `.otf`, `.ttc`, `.otc` and `.zip` archives with them.
+Files are checked to be real fonts; folders inside an archive are ignored,
+and links and archives that unpack to more than 2 GiB are refused.
+
+**If you close Studio early.** A family being installed is finished first,
+for up to ten seconds. The families still waiting are offered again the next
+time you open the library.
+
+The lists live in `$XDG_CACHE_HOME/mandara/font-library`. They are fetched
+again only when you ask; after a month the library offers to refresh them.
 
 ## Launcher placement
 

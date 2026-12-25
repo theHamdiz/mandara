@@ -42,6 +42,7 @@ mod ddc_writes;
 mod designer;
 mod feeds_editor;
 mod fold;
+mod font_library;
 mod font_picker;
 mod greeter_page;
 mod keyrings_card;
@@ -120,7 +121,10 @@ mod swatch_list;
 mod switcher_page;
 mod theme_galleries;
 mod themes_page;
+mod times_list;
 mod typography_page;
+pub(crate) use font_library::close as close_fonts;
+pub use typography_page::TypographyTab;
 mod wallgen_logic;
 mod wallgen_page;
 pub mod wallpaper_page;
@@ -207,6 +211,9 @@ pub struct StudioView {
     /// Responsive breakpoints, recomputed from the window width each frame.
     rail: bool,
     stack_rows: bool,
+    /// Why rows of the page being drawn are locked, when the page itself
+    /// says so once at its top: they don't repeat it.
+    said: Option<&'static str>,
     /// Page geometry for the current window width (grids size from it).
     page: grid::PageMetrics,
     /// Text fields of the slash-command / skill editors, keyed by row+field.
@@ -293,10 +300,14 @@ pub struct StudioView {
     /// Stash's edge catchers: the edge being resolved, and a change waiting
     /// for you to choose which feature keeps an edge.
     stash_edges: stash_edges::EdgesUi,
+    /// A list of times whose rows stay put while one is stepped.
+    times_held: Option<(&'static str, Vec<u16>)>,
     /// Typography → Fontconfig elevation prompt/feedback state.
     font_sync_busy: bool,
     font_sync_message: Option<(bool, String)>,
     fontconfig_diag: Option<typography_page::FontconfigDiagState>,
+    /// Typography's tab, and its font library while that is shown.
+    fonts: typography_page::Tabs,
 }
 
 impl StudioView {
@@ -411,12 +422,14 @@ impl StudioView {
             designer: Default::default(),
             rail: false,
             stack_rows: false,
+            said: None,
             page: grid::PageMetrics::for_width(crate::DEFAULT_W_PX),
             list_fields: HashMap::new(),
             capturing: None,
             shortcuts_tab: Default::default(),
             auth_tab: Default::default(),
             native_shortcuts: Default::default(),
+            fonts: Default::default(),
             focus: cx.focus_handle(),
             maint: Default::default(),
             depth_model: Default::default(),
@@ -455,6 +468,7 @@ impl StudioView {
             studio_looks: Default::default(),
             desktop_tab: Default::default(),
             stash_edges: Default::default(),
+            times_held: None,
             font_sync_busy: false,
             font_sync_message: None,
             fontconfig_diag: None,
@@ -511,6 +525,7 @@ impl StudioView {
             }
             self.studio_looks.release();
             self.native_shortcuts.release();
+            self.leave_fonts(section, cx);
             keybind_conflicts::release(cx);
             self.icon_matches = None;
             self.lock_designs = None;
@@ -792,77 +807,22 @@ impl StudioView {
         let value = registry::get(cfg, setting);
         match setting.control.clone() {
             Control::Time => {
-                let raw = value.as_str().unwrap_or("00:00").to_string();
-                let (h, m) = raw
-                    .split_once(':')
-                    .and_then(|(h, m)| Some((h.parse::<i32>().ok()?, m.parse::<i32>().ok()?)))
-                    .unwrap_or((0, 0));
-                let step = |id: &'static str,
-                            label: &'static str,
-                            dh: i32,
-                            dm: i32,
-                            cx: &mut Context<Self>| {
-                    let setting = setting.clone();
-                    div()
-                        .id(SharedString::from(format!("{id}{}", setting.path)))
-                        .size(px(DIM_26_PX))
-                        .rounded_full()
-                        .row()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_color(p.on_surface_variant.hsla())
-                        .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            let total = ((h * MINUTES_PER_HOUR + m + dh * MINUTES_PER_HOUR + dm)
-                                % MINUTES_PER_DAY
-                                + MINUTES_PER_DAY)
-                                % MINUTES_PER_DAY;
-                            this.apply(
-                                &setting,
-                                Value::from(format!(
-                                    "{:02}:{:02}",
-                                    total / MINUTES_PER_HOUR,
-                                    total % MINUTES_PER_HOUR
-                                )),
-                                cx,
-                            );
-                        }))
-                };
-                let unit = |text: String| {
-                    div()
-                        .min_w(px(DIM_40_PX))
-                        .h(px(DIM_32_PX))
-                        .rounded(px(RADIUS_10_PX))
-                        .bg(p.surface_container_high.hsla())
-                        .row()
-                        .items_center()
-                        .justify_center()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .font_features(mandara_ui::fonts::tabular_nums())
-                        .child(text)
-                };
-                // Clock times read HH:MM left to right in every language.
-                div()
-                    .ltr_row()
-                    .items_center()
-                    .gap(px(SPACE_4_PX))
-                    .child(step("h-", "‹", -1, 0, cx))
-                    .child(unit(format!("{h:02}")))
-                    .child(step("h+", "›", 1, 0, cx))
-                    .child(
-                        div()
-                            .px(px(2.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(":"),
-                    )
-                    .child(step("m-", "‹", 0, -TIME_STEP_MINUTES, cx))
-                    .child(unit(format!("{m:02}")))
-                    .child(step("m+", "›", 0, TIME_STEP_MINUTES, cx))
-                    .into_any_element()
+                let minutes = mandara_services::jannah::reminders::parse_time(value.as_str().unwrap_or_default()).unwrap_or_default();
+                let (view, setting) = (cx.entity().downgrade(), setting.clone());
+                times_list::stepper(
+                    setting.path.into(),
+                    t(setting.label).into(),
+                    minutes,
+                    p,
+                    Rc::new(move |by, cx| {
+                        let next = Value::from(times_list::time_after(minutes, by));
+                        let _ = view.update(cx, |this, cx| this.apply(&setting, next, cx));
+                    }),
+                )
             }
+            Control::Times => self.times_control(setting, room.width, &value, p, cx),
             Control::Toggle if let Some(reason) = registry::locked(setting, cfg) => {
+                let said = self.said == Some(reason);
                 // The saved value, dimmed; one that is on can still be
                 // turned off.
                 let on = value.as_bool().unwrap_or(false);
@@ -873,14 +833,22 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(SPACE_8_PX))
+                    // A long reason wraps instead of pushing the switch
+                    // over the card's edge.
+                    .when(!said, |el| {
+                        el.child(
+                            div()
+                                .max_w(px(LOCKED_NOTE_MAX_W_PX))
+                                .text_size(px(TEXT_12_PX))
+                                .line_height(px(LEADING_17_PX))
+                                .text_end()
+                                .text_color(p.on_surface_variant.hsla())
+                                .child(mandara_ui::bidi::paragraph(tr(reason))),
+                        )
+                    })
                     .child(
                         div()
-                            .text_size(px(TEXT_12_PX))
-                            .text_color(p.on_surface_variant.hsla())
-                            .child(mandara_ui::bidi::paragraph(tr(reason))),
-                    )
-                    .child(
-                        div()
+                            .flex_none()
                             .opacity(LOCKED_OPACITY)
                             .child(mandara_ui::plugins::network::switch(on, p)),
                     );
@@ -965,7 +933,7 @@ impl StudioView {
                             .text_end()
                             .text_size(px(TEXT_12_PX))
                             .text_color(p.on_surface_variant.hsla())
-                            .child(slider_text(v, step, unit)),
+                            .child(mandara_ui::bidi::paragraph(slider_text(v, step, unit))),
                     )
                     .into_any_element()
             }
@@ -1309,6 +1277,7 @@ impl StudioView {
             // design pickers with their previews.
             let stack = self.stack_rows
                 || component_designs::by_path(s.path).is_some()
+                || (locked.is_none() && s.control == Control::Times)
                 || (locked.is_none()
                     && self.choice_labels(s, cfg, cx).is_some_and(|labels| {
                         !choice::fits_line(&labels, beside, &choice::SETTING_CHOICE)
@@ -1321,10 +1290,19 @@ impl StudioView {
             // A control that does nothing in the current setup shows why
             // instead (toggles render their own locked state).
             let control = match locked {
+                // The page gives the reason above its rows.
+                Some(reason) if s.control != Control::Toggle && self.said == Some(reason) => div()
+                    .id(SharedString::from(format!("locked{}", s.path)))
+                    .flex_none()
+                    .aria_label(tr(reason))
+                    .child(icon("lock", ICON_14_PX, p.on_surface_variant))
+                    .into_any_element(),
                 Some(reason) if s.control != Control::Toggle => div()
                     .max_w(px(LOCKED_NOTE_MAX_W_PX))
                     .text_size(px(TEXT_12_PX))
-                    .text_color(p.on_surface_variant.with_alpha(LOCKED_OPACITY).hsla())
+                    .line_height(px(LEADING_17_PX))
+                    .when(!stack, |el| el.text_end())
+                    .text_color(p.on_surface_variant.hsla())
                     .child(mandara_ui::bidi::paragraph(tr(reason)))
                     .into_any_element(),
                 _ => self.control(s, room, cfg, p, cx),
@@ -1354,7 +1332,10 @@ impl StudioView {
                     })
                     .child(
                         div()
-                            .flex_1()
+                            // Above its control the label has the whole row,
+                            // and is as tall as its lines.
+                            .when(stack, |el| el.w_full().flex_none())
+                            .when(!stack, |el| el.flex_1())
                             // A wide control (a long choice list such as a
                             // hot corner's actions) wraps instead of
                             // squeezing its label to one letter per line.
@@ -1486,7 +1467,7 @@ impl StudioView {
         if two {
             div()
                 .row()
-                .cross_start()
+                .items_start()
                 .gap(px(SPACE_12_PX))
                 .child(first)
                 .child(second)
@@ -1559,6 +1540,16 @@ impl StudioView {
         let target: Option<Target> =
             mandara_compositor::detected().map(mandara_compositor::CompositorKind::target);
         let _ = existing_chords;
+        if let Some(target) = target.filter(|t| t.self_configured()) {
+            return div()
+                .text_color(p.on_surface_variant.hsla())
+                .line_height(px(LEADING_19_PX))
+                .child(mandara_ui::bidi::paragraph(tf(
+                    "Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as “mandara msg launcher toggle”.",
+                    &[("target_name", &target.name())],
+                )))
+                .into_any_element();
+        }
         let taken = keybind_conflicts::user_binds(target, &cfg.compositor, cx);
         let binds = &cfg.compositor.keybinds;
         let mut counts: HashMap<String, usize> = HashMap::new();
@@ -2901,6 +2892,7 @@ impl Render for StudioView {
             self.app_templates = Default::default();
             self.studio_looks.release();
             self.native_shortcuts.release();
+            self.hide_font_library(cx);
             keybind_conflicts::release(cx);
             self.updates.changelog = None;
             self.lock_designs = None;
@@ -3139,7 +3131,8 @@ impl Render for StudioView {
         let shortcut_workspace = self.query.is_empty()
             && self.section == Section::Shortcuts
             && self.shortcuts_tab == native_shortcuts::ShortcutsTab::Compositor
-            && native_shortcuts::shortcuts_on(&cfg, cx);
+            && native_shortcuts::shortcuts_on(&cfg, cx)
+            || self.font_library_fills(&cfg, cx);
         let content = div()
             .id("studio-content")
             .flex_1()
@@ -3149,6 +3142,8 @@ impl Render for StudioView {
             .when(shortcut_workspace, |el| el.overflow_hidden())
             .track_scroll(&self.content_scroll)
             .px(px(gutter))
+            // The marks stacked on a large Arabic title reach above its line.
+            .pt(px(SPACE_6_PX))
             .pb(px(SPACE_30_PX))
             .child(
                 div()
@@ -3308,10 +3303,6 @@ const SPARK_OLDEST_ALPHA: f32 = 0.35;
 const CPU_SPARK_FLOOR_PERCENT: f32 = 5.0;
 
 // ── Settings controls ───────────────────────────────────────────────────
-const MINUTES_PER_HOUR: i32 = 60;
-const MINUTES_PER_DAY: i32 = 24 * MINUTES_PER_HOUR;
-/// The time control's minute arrows move by a quarter hour.
-const TIME_STEP_MINUTES: i32 = 15;
 /// Slider steps at least this coarse show two decimals (finer: three).
 const TWO_DECIMAL_STEP: f64 = 0.05;
 

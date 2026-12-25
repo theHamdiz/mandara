@@ -165,11 +165,17 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_breakdown_counts_what_is_open() {
-        let before = open_count();
-        let files: Vec<_> = (0..3).map(|_| std::fs::File::open("/proc/self/stat").unwrap()).collect();
-        assert!(open_count() >= before + 3);
-        let total: usize = breakdown().iter().map(|(_, n)| n).sum();
-        assert!(total >= files.len());
+        // Other tests open and close files of their own meanwhile, so this
+        // counts a file only it has open.
+        let own = tempfile::Builder::new().prefix("mandara-fd-count").tempfile().unwrap();
+        let kind = kind_of(&own.path().canonicalize().unwrap().to_string_lossy());
+        let ours = || breakdown().into_iter().find(|(k, _)| *k == kind).map_or(0, |(_, n)| n);
+        assert_eq!(ours(), 1);
+        let more: Vec<_> = (0..3).map(|_| std::fs::File::open(own.path()).unwrap()).collect();
+        assert_eq!(ours(), 4);
+        assert!(open_count() >= 4);
+        drop(more);
+        assert_eq!(ours(), 1);
     }
 
     #[cfg(target_os = "linux")]

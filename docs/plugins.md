@@ -29,7 +29,7 @@ running can finish; disabling the plugin prevents a follow-up refresh.
 </tr>
 </table>
 
-The 108 first-party plugins (54 of them ship switched off, marked *opt-in*):
+The 111 first-party plugins (57 of them ship switched off, marked *opt-in*):
 
 | Plugin | What it does |
 |---|---|
@@ -76,9 +76,12 @@ The 108 first-party plugins (54 of them ship switched off, marked *opt-in*):
 | **Pomodoro** | Focus timer with breaks and session tracking | *(opt-in)*
 | **Sudoku** | The number puzzle at four levels, with notes, highlights, hints, undo and a timer, in the bar and on the desktop *(opt-in)* |
 | **2048** | Slide and merge tiles to 2048 on a 3 × 3 to 6 × 6 board, with smooth tiles, best scores and undo, in the bar and on the desktop *(opt-in)* |
+| **Picture puzzle** | A jigsaw of an online photo of a subject you like, any picture you choose, your wallpaper or the one that ships with it, in 12 to 300 pieces that snap together, in the bar and on the desktop *(opt-in)* |
+| **Number slide** | Slide numbered tiles into order round one gap, on boards from 3 × 3 to 8 × 8, with a best time and move count for every size, in the bar and on the desktop *(opt-in)* |
+| **Minesweeper** | Clear the field at three levels or a size of your own: the first click always opens an area, and fields that never need a guess are one switch away, in the bar and on the desktop *(opt-in)* |
 | **Date, time & location** | Studio → Date, Time & Location's clock side: the system time zone and network time (with a fix when they disagree with your location), the clock and date formats, and `time`, `time zone`, `time zones`, `time auto`. The clock is essential, so switching it off or removing it changes nothing you see: the formats and time zone keep applying and the clock still redraws when the system time changes. The system clock card is released the moment it goes off, the format rows wait behind the plugin's offer and the time commands are refused; the 24-hour clock, week start, location, weather and calendar events stay on the page, and the bar clock's *Show seconds* (also on the Bar page) and *Date in the bar* stay with the Clock plugin. The format rows waiting are *Leading zero*, the bar and lock screen time and date formats, *Date language*, *Week numbers*, *Weekend*, *Hijri dates* and *Eastern Arabic numerals*. The Clock plugin's settings list the bar clock's and its calendar's among them (all but the lock screen formats) while Date, time & location is on. Switched off or removed, its own settings offer it back instead of an empty list. Its details list its access: the system time zone and network time through systemd-timedated (each change asks for your password) and, while Weather is on, a time zone lookup for your location at open-meteo.com |
 | **Weather** | Animated current conditions, hourly and 5-day forecast |
-| **Typography** | Studio → Typography: interface, display, Arabic and monospace fonts, size and weight, and System font sync. Fonts are essential, so switching it off or removing it changes nothing you see: the shell keeps drawing with the fonts already chosen and the page shows them under the plugin's offer. Automatic font sync pushes nothing more, and a sync already waiting or under way stops before its next group of targets (Fontconfig with browsers and Flatpak apps, then GTK, Qt and KDE): a group it has started finishes, every Flatpak app's drop-in included, and what it already wrote stays; a restore of fonts it set, for sync switched off or a target deselected, runs to its end once it has started and otherwise waits for the next one; `mandara msg fonts sync` still syncs on demand). The settings wait behind the offer, but the page still offers to authorize a Fontconfig folder owned by root, which `fonts sync` sends you there for. If that folder holds a drop-in at Mandara's file name that Mandara didn't write, the page keeps it and asks you to move or rename it instead of offering to authorize |
+| **Typography** | Studio → Typography: interface, display, Arabic and monospace fonts, size and weight, System font sync, and the **font library** (Typography → Font library): it browses Google Fonts, Noto and any index you add, and installs families or your own font files into `~/.local/share/fonts/mandara/library`. Switching the plugin off hides the library and stops its downloads; the fonts you installed stay installed and in use. Fonts are essential, so switching it off or removing it changes nothing you see: the shell keeps drawing with the fonts already chosen and the page shows them under the plugin's offer. Automatic font sync pushes nothing more, and a sync already waiting or under way stops before its next group of targets (Fontconfig with browsers and Flatpak apps, then GTK, Qt and KDE): a group it has started finishes, every Flatpak app's drop-in included, and what it already wrote stays; a restore of fonts it set, for sync switched off or a target deselected, runs to its end once it has started and otherwise waits for the next one; `mandara msg fonts sync` still syncs on demand). The settings wait behind the offer, but the page still offers to authorize a Fontconfig folder owned by root, which `fonts sync` sends you there for. If that folder holds a drop-in at Mandara's file name that Mandara didn't write, the page keeps it and asks you to move or rename it instead of offering to authorize |
 | **Motion** | Studio → Motion: animation presets with a live preview, choreography and per-surface speeds, plus `motion presets` / `motion preset`. Motion is essential, so switching it off or removing it changes nothing you see: every spring and speed already chosen keeps applying. The presets, their preview and the tuning rows wait behind the plugin's offer and the preset commands are refused; Follow system preference, Motion intensity, Reduce motion, the dock's animations and the window animation style and speed always stay reachable |
 | **App templates** | Studio → Templates: Mandara's own app themes (GTK, Qt, terminals, editors…), the template catalog, your own templates and their sources, plus `theme export` and `theme apps …`. Switched off or removed, Mandara writes no more app themes and template setup commands don't run: an update already waiting or under way stops before its next app or template (one already being applied, with its setup command, finishes). The files already written stay, so apps keep their current colours and nothing is restored or deleted. The page offers the plugin and the commands are refused, except `theme apps disable`, which still undoes the template you name (only that one, and writes nothing else, by your latest settings; a template switched back on meanwhile is left applied and reported as not undone). Every applied template that is switched off is also undone when the shell next starts and when setup commands are allowed again, with its undo command when they are |
 | **Wallpaper** | Wallpaper picker and desktop background |
@@ -100,7 +103,7 @@ The 108 first-party plugins (54 of them ship switched off, marked *opt-in*):
 | **Icon themes** | Install, preview and apply icon themes, live, from a curated gallery or your own files *(opt-in)* |
 | **Boot look** | Restyle the boot menu (GRUB, Limine, rEFInd) and the boot splash (Plymouth) with popular themes or your own SVG or picture: a plan first, your approval, backups, the tools' own checkers and one-step restore ([Boot look](boot-look.md)) *(opt-in)* |
 | **Sound themes** | Install, preview and apply desktop sound themes for Mandara's own sounds and your apps *(opt-in)* |
-| **Shortcuts cheatsheet** | Every keyboard shortcut, Mandara's and your compositor's, in one searchable sheet (`mandara msg keybinds toggle`) *(opt-in)* |
+| **Shortcuts cheatsheet** | Every keyboard shortcut, Mandara's and your compositor's, in one searchable sheet (`mandara msg keybinds toggle`). On Aqueous, labwc, COSMIC and DriftWM it lists those that run Mandara; KWin's can't be read, so the sheet points to System Settings *(opt-in)* |
 | **Keyboard shortcuts** | Studio → Keyboard Shortcuts: Mandara's own shortcuts (press the keys to set one; chords your compositor already uses are flagged) and the Compositor tab that edits your compositor's native shortcuts with a backup and undo. Not the cheatsheet above. Shortcuts must keep working, so switching it off or removing it never touches a binding: Mandara's stay in its compositor drop-in and your compositor's stay in its config (River's live mappings stay applied; its `init` is never changed). Only the editing stops: the page offers the plugin and the shortcut scan, conflict lists and any unsaved edit are released at once (the undo of a saved edit is kept). A **Save** or **Undo** in the Compositor tab still waiting to write when it goes off, from Studio or the terminal (even off and straight back on), stops and writes nothing of its own; one already writing is published completely or rolled back and keeps its undo. If a file can't be put back, the transaction record is kept and the next save or undo puts it back first, even one the switch-off stops, and the error (with the backup) still reaches you as a notification. A save that applied but couldn't remove that record reports the error and offers no undo |
 | **On-screen displays** | The brief pill for volume, brightness, the keyboard layout, lock keys and more, plus Studio → On-screen displays and `osd`. Switched off or removed, no pill shows, and the shell stops listening for changes and ends its lock-key watcher. `osd …` still answers (`"shown": false`; `osd kinds` lists every kind as off), so a script, hook or skill with a pill step carries on; external plugins get the same answer. Battery alerts set to show only as a pill arrive as notifications instead. Volume and brightness keys and the `brightness` and `volume` commands work as before |
 | **Displays** | Studio → Displays: arrange your screens, with a keep-or-revert countdown, saved profiles that apply when the same monitors connect, and external monitor brightness, plus `display`. Switched off or removed, nothing moves: your screens keep their arrangement and the compositor drop-in stays as written. The shell stops watching for connected monitors and no profile applies by itself (nor does one while a change is being tested, on or off). A change still being tested counts down, and can be kept or undone in Studio or with `display confirm` and `display revert`; `display list` and `display unpersist` work too. Where each part of the shell shows, the brightness keys, the *External brightness* and *Software dimming* settings (on the page and in search) and the night light stay |
@@ -152,7 +155,8 @@ widgets themselves are in [Your desktop](desktop.md#desktop-widgets).
 
 **Sidebar cards** come from Quick settings, Weather, Notifications, Media,
 Audio, Resources, To-do, Notes, Pomodoro, Prayer times, Jannah, the Qur'an,
-Hadith, Radio, Feeds, Reddit, Sudoku and 2048 (and any third-party plugin).
+Hadith, Radio, Feeds, Reddit, Sudoku, 2048, Picture puzzle, Number slide and
+Minesweeper (and any third-party plugin).
 Every one of them is in Studio → Bars → Sidebars → **Tabs** → *Add a widget*,
 under *Add to sidebar* on its page in Studio → Plugins, and in
 `mandara msg sidebar tab widget add <tab> <id>`. Placing a card switches its
@@ -179,7 +183,7 @@ the process hunter, the authenticator, soundscapes, the radio, world clock, netw
 speed, the color picker, Pomodoro, notes, to-do, privacy, the app
 installer, the shortcuts cheatsheet, task progress, eye breaks,
 presentation mode, share to phone, Tailscale, the uptime monitor, local
-AI, listening ports, Git repositories, CI status, crash reports, Reddit, Stash, Sudoku, 2048, Jannah, the Qur'an and Hadith.
+AI, listening ports, Git repositories, CI status, crash reports, Reddit, Stash, Sudoku, 2048, Picture puzzle, Number slide, Minesweeper, Jannah, the Qur'an and Hadith.
 Turn any of them on in Studio → Plugins or with
 `mandara msg plugins enable <id>`. **Upgrading from 0.1 changes nothing you
 had:** a config written before these defaults keeps every plugin it had on
@@ -331,11 +335,12 @@ stash keeps live in `~/.cache/mandara/stash/`; the shelves themselves in
 removes what closed shelves kept, oldest first; it never removes items of
 open shelves without asking.
 
-## Games: Sudoku and 2048
+## Games
 
-Two opt-in games (Studio → Plugins, `mandara msg plugins enable sudoku` /
-`2048`, or type *sudoku*, *2048*, *games* or *puzzle* in the launcher and
-pick **Turn on**). Each has a bar item with a drop-down panel (put it
+Five opt-in games: Sudoku, 2048, Picture puzzle, Number slide and
+Minesweeper (Studio → Plugins, `mandara msg plugins enable sudoku` / `2048` /
+`picture-puzzle` / `number-slide` / `minesweeper`, or type a game's name,
+*games* or *puzzle* in the launcher and pick **Turn on**). Each has a bar item with a drop-down panel (put it
 in a bar group from its page in Studio → Plugins), a playable sidebar card
 (Studio → Bars → Sidebars, or `mandara msg sidebar tab widget add Overview
 sudoku`) and a desktop widget (Studio → Desktop → Widgets → Add, or
@@ -364,16 +369,90 @@ sidebar card and the widget, on every display.
   Animations off). Reach 2048 to win, then keep going or start again.
   Settings: board size (3–6, used for the next game), animations, undo,
   the accent colour and the score in the bar.
+- **Picture puzzle** cuts any picture into interlocking pieces: PNG, JPEG,
+  WebP, GIF (its first frame) or BMP. It starts with an online photo;
+  **New game** offers the *Same picture* cut anew, *Another photo*, an
+  *Online photo* of a subject you pick, *Choose a picture*, *My wallpaper*
+  and the *Built-in picture*, with about 12, 24, 48, 96, 150 or 300
+  pieces, dealt upright or turned. Drag pieces out of the tray; they snap
+  to their neighbours and into place, and joined pieces move together. A
+  single piece can go back into the tray, and the tray scrolls with the
+  wheel, a finger or its arrows. *Edges* keeps only edge pieces in the
+  tray, *Guide* shows the finished picture faintly, and holding *Peek*
+  shows it whole. In a turned puzzle, click a piece or right-click it to
+  turn it. Keys: Tab picks a piece, Enter puts it on the table, arrows move
+  it (Shift: a little), R turns it, Backspace returns it, E, G and P are
+  the three buttons, I tells whose photo it is, U or Ctrl+Z takes a move back and N starts a new one.
+  Solved, the picture shows whole, its seams a hairline.
+  **Online photos** come from [Wikimedia Commons](https://commons.wikimedia.org):
+  random *featured pictures* of animals, birds, flowers, food, buildings,
+  landscapes, vehicles or outer space, or a surprise. Click ⓘ *Photo* under
+  the game's name, in the panel or on a card, for the photo's title, author and
+  licence, and a button that opens its page. Commons is contacted only when a
+  puzzle you open or start needs a photo: when you open the game's panel
+  before there is any puzzle, pick an online photo, or run a command that asks
+  for one. It never is at login, in the background, for a saved puzzle, or
+  because a card or a floating panel comes into sight; those wait with the
+  choices. It gets only the subject you chose; like any website, Wikimedia
+  also sees your network address, and the name and version of Mandara.
+  Offline, or when no photo can be had, your puzzle stays as it is (the first
+  one shows the built-in picture), and a line says so. *Picture of a new
+  puzzle* (an online photo, the built-in picture, your wallpaper, or one you
+  choose) and *Subject of online photos* in the settings change what comes
+  next; a picture you chose in the game stays until you pick another.
+  **Mandara keeps a smaller private copy of a picture you choose, or of an
+  online photo,** in
+  `~/.local/share/mandara/games/`, so the puzzle survives when the file
+  moves or is deleted; the copy goes once another puzzle has taken its
+  place. A large picture, up to about 50 megapixels, is made smaller by a
+  short-lived process with limits of its own, so the shell never holds it
+  whole; one that takes more than that is refused as too large. The pieces
+  share one texture, cut at the size they are drawn, and it is freed when
+  the last view closes. Settings: picture, subject, pieces, turned pieces,
+  the faint picture, animations, undo, timer, the accent colour and the
+  progress in the bar.
+- **Number slide** is the sliding number puzzle. Click a tile in line with
+  the gap to move it and every tile between at once; the arrows, WASD, a
+  drag or a swipe slide one tile, and Shift with an arrow slides the whole
+  line. Every board can be solved. U or Ctrl+Z takes back a move and N
+  starts a new game. Best times and move counts are kept for each size.
+  Settings: board size (3–8, used for the next game), marking tiles in
+  place, animations, undo, timer, the accent colour and the time in the
+  bar.
+- **Minesweeper** has the classic Beginner (9 × 9, 10 mines), Intermediate
+  (16 × 16, 40) and Expert (30 × 16, 99) fields and a Custom one (up to
+  30 × 24). The first click never hits a mine and always opens an area.
+  Click opens a cell, right click flags it (again: a question mark), and
+  clicking a number with all its flags set (or a middle click on it) opens
+  the cells around it. On a
+  touch screen, press and hold to flag, or switch on *Flag mode*. Arrows
+  move, Enter or Space opens, F flags, M switches *Flag mode*, U takes back
+  a mine and N starts a new game. *Never needs a guess* looks for
+  fields you can clear by thinking alone, in the background; on very dense
+  fields it may give up and deal an ordinary one (`minesweeper status` tells).
+  *Undo after a mine* takes a fatal click back, and that time no longer
+  counts as a record. Settings: level, the custom field, no guessing, question
+  marks, opening around a number, taking back, timer, the accent colour
+  and the time in the bar.
 
-Both keep the game in progress (with Sudoku's notes and undo history),
+In the sidebar every game has a row under its board: **Enlarge** opens the
+large board (it stands out when the cells of a big field get small in a
+narrow sidebar) and **Settings** opens that game's page in Studio. *Style in
+the sidebar* there (`sidebar_style`) draws the card solid, as glass or
+without a card, and *Buttons in the sidebar* (`sidebar_buttons`) hides the row.
+
+All of them keep the game in progress (with Sudoku's notes and undo history),
 your best times, scores and statistics in
 `~/.local/state/mandara/games/`, written a moment after you play, never on
 every move. A file that can't be read is moved aside as `*.corrupt` and
-the game starts fresh. Nothing runs while neither game is on screen; the
+the game starts fresh. Nothing runs while no game is on screen; the
 widgets use the cards' small surfaces and draw only when something
-changes. `mandara msg sudoku status|new|select|digit|note|erase|hint|undo|redo`
-and `mandara msg 2048 status|new|move|undo|continue` play them from a
-script.
+changes. `mandara msg sudoku status|new|select|digit|note|erase|hint|undo|redo`,
+`mandara msg 2048 status|new|move|undo|continue`,
+`mandara msg picture-puzzle status|new|online|open|wallpaper|built-in|move|turn|tray|undo`,
+`mandara msg number-slide status|new|move|tap|undo` and
+`mandara msg minesweeper status|new|open|flag|chord|undo|flag-mode` play them
+from a script or a key; the first one loads the game and then runs.
 
 ## Jannah, Qur'an, Hadith and Prayer times
 
@@ -418,16 +497,55 @@ These four opt-in plugins share these things (the last two are for Jannah, the Q
   round in a shuffled order, and a new round never starts with any of the
   previous round's last eight. The Jannah and Hadith readers stop at
   either end of a list instead of wrapping round.
-- **Every word, one click away.** The sidebar cards, the Hadith panel's
-  hadith of the day and Jannah's step evidence fold long text to a few
-  lines, ending after a whole word (never inside one, never between a
-  letter and its vowel marks). *Read more*, or a click on the text,
-  unfolds the card in place, and *Show less* folds it back; both work from
-  the keyboard (Tab, then Enter or Space). *Open in the reader* opens the
-  item itself, with a hadith's chain and grades. On the desktop, a widget
-  that had to shorten its item says *Read more*, and a click opens that
-  item in its plugin's reader (`mandara msg desktop widgets press <widget>
+- **A verse or hadith is always whole.** Wherever you read one, all of it
+  is in one place from its first word to its last: the panel, the reader,
+  the sidebar card, a step's evidence. A long one scrolls right there. Its
+  reference stays in sight while you scroll, a soft fade shows there is
+  more, and *End of the hadith* (or *verse*, or *surah*) closes it. The
+  buttons under it say where they go: *Previous hadith*, *Next hadith*,
+  *Next verse*. The wheel moves the text first; at its end it moves the
+  panel or sidebar around it. Lists show one line of each, ending in an
+  ellipsis, and open the whole of it.
+- **The narrators, when you want them.** A hadith opens with the one who
+  tells it: "From Abu Hurayra: the Messenger of Allah ﷺ said". Only the chain
+  of narrators before that is set aside, and never a mention of the Prophet ﷺ.
+  Where the chain isn't shown, a quiet line says so (on the cards, the desktop
+  widgets, reminders, copied text and copied images too), and *Show the chain
+  of narrators* or a click opens the full text. If Mandara can't tell who tells
+  it, or several do and only one would show, it shows everything. The same goes
+  for a text where someone later says "I" ("I asked Nafi'") and it may be
+  another narrator than the one shown. Every hadith
+  of al-Bukhari and Muslim went through a check of this; the other collections
+  always show the whole text.
+- **On the desktop too.** A widget shows the whole text when it fits. A
+  longer one scrolls in place under the wheel or your finger, with a slim
+  mark for where you are and its own *End of the hadith*, and a click opens it in its
+  reader (`desktop widgets press <id>
   read:<jannah|quran|hadith>:<ref>` does the same).
+
+**Jannah's reminders.** Studio → Plugins → Jannah → *Reminders* sends a
+quiet notification with a fresh verse or hadith:
+
+- *Each morning*: one, from 7 in the morning until noon.
+- *Spread through the day*: as many as you like, evenly apart from the first
+  time to the last. A last time earlier than the first runs past midnight,
+  and the same time twice means the whole day.
+- *At exact times*: one row for each time, as many as you like. **Add time**
+  adds one, the arrows change it and the cross removes it. With no times
+  listed, Studio says that no reminder comes. In the config file, times may
+  also be written `٠٨:٠٠، ١٣:٣٠` or `08：00、13：30`; one that can't be read is
+  named in Studio and the others still work.
+
+Each one follows your sources, your language and Do not disturb. The
+notification shows the whole text; a very long one ends in an ellipsis with
+the button *Read it all*. A click on it opens that very verse or hadith in
+full. After sleep or a late
+start at most one missed reminder is sent, and a restart never repeats one. A
+time the clocks skip in spring comes right after the change, and one that
+happens twice in autumn comes once. From the command line: `jannah reminders`
+lists them with the next one due, `jannah reminders count 5 08:00 22:00`,
+`jannah reminders add 13:30`, `jannah reminders remove 13:30`, `jannah
+reminders morning` and `jannah reminders off`.
 
 **Copy a complete card.** In Qur’an, Hadith and Jannah, the **Image** button
 beside text copy puts the current entry on the clipboard as a PNG, using its

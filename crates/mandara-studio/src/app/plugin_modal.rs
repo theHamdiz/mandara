@@ -35,7 +35,7 @@ use gpui::{
 };
 use mandara_config::ShellConfig;
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
-use mandara_i18n::{t, tf, tk, tr};
+use mandara_i18n::{t, tf, tk, tn, tr};
 use mandara_plugins::{
     ManifestSetting, PluginManifest, PluginOrigin, PluginRegistry, SettingKind, Zone,
 };
@@ -465,6 +465,37 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
         )],
     ),
     (
+        "picture-puzzle",
+        &[
+            (
+                Access::Network,
+                tk(
+                    "Contacts Wikimedia Commons when a puzzle you open or start needs an online photo, and at no other time. It asks only for the subject you chose; like any website, Wikimedia also sees your network address, and the name and version of Mandara. The photo is kept as a private copy, like a picture of yours",
+                ),
+            ),
+            (
+                Access::Files,
+                tk(
+                    "Reads the picture you choose and keeps a smaller private copy of it in Mandara's data folder; the copy is deleted once a puzzle of another picture is saved. Your game and best times are saved too",
+                ),
+            ),
+        ],
+    ),
+    (
+        "number-slide",
+        &[(
+            Access::Files,
+            tk("Saves your game and best scores in Mandara's state folder"),
+        )],
+    ),
+    (
+        "minesweeper",
+        &[(
+            Access::Files,
+            tk("Saves your game and best scores in Mandara's state folder"),
+        )],
+    ),
+    (
         "network",
         &[(
             Access::DBus,
@@ -563,6 +594,13 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
                 Access::Processes,
                 tk("Model mode only: runs the model once per wallpaper in a low-priority helper"),
             ),
+        ],
+    ),
+    (
+        "typography",
+        &[
+            (Access::Network, tk("Fetches font lists, previews and the fonts you pick from GitHub, jsDelivr, Google Fonts and sources you add")),
+            (Access::Files, tk("Installs fonts to ~/.local/share/fonts/mandara/library")),
         ],
     ),
     (
@@ -849,12 +887,14 @@ fn areas_label(count: usize) -> String {
     }
 }
 
-/// How many settings a plugin has, in words; one has its own string.
+/// How many settings a plugin has, in words.
 fn settings_label(count: usize) -> String {
-    match count {
-        1 => t("1 setting · changes apply live").to_string(),
-        _ => tf("{n} settings · changes apply live", &[("n", &count)]),
-    }
+    tn("1 setting · changes apply live", "{n} settings · changes apply live", count, &[("n", &count)])
+}
+
+/// Its settings lead back to a plugin's page, so the arrow points back.
+fn about_icon() -> &'static str {
+    mandara_ui::bidi::dir_icon("chevron-left")
 }
 
 /// Whether the registry setting at `path` belongs to plugin `id`.
@@ -1775,13 +1815,16 @@ impl StudioView {
                         .gap(px(SPACE_6_PX))
                         .child(icon(glyph, ICON_14_PX, p.primary))
                         .child(
+                            // "Bar and sidebar" takes two lines in many languages.
                             div()
+                                .flex_1()
                                 .min_w(px(0.0))
                                 .text_size(px(TEXT_13_5_PX))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .font_features(mandara_ui::fonts::tabular_nums())
-                                .truncate()
-                                .child(value),
+                                .text_start()
+                                .clamp_text(2)
+                                .child(mandara_ui::bidi::paragraph(value)),
                         ),
                 )
                 .into_any_element()
@@ -2486,7 +2529,7 @@ impl StudioView {
             .child(
                 action(
                     "plugin-modal-about",
-                    mandara_ui::bidi::dir_icon("chevron-right"),
+                    about_icon(),
                     t("About").into(),
                     false,
                     p,
@@ -2836,7 +2879,7 @@ mod tests {
     /// The games say where their saves go.
     #[test]
     fn the_games_declare_their_save_files() {
-        for id in ["sudoku", "2048"] {
+        for id in ["sudoku", "2048", "picture-puzzle", "number-slide", "minesweeper"] {
             let access = BUILTIN_ACCESS
                 .iter()
                 .find(|(entry, _)| *entry == id)
@@ -2869,10 +2912,19 @@ mod tests {
         use mandara_i18n::{Lang, with_language};
         let say = |lang, n| with_language(Some(lang), || areas_label(n));
         assert_eq!([1, 2, 3].map(|n| say(Lang::En, n)), ["1 area", "2 areas", "3 areas"]);
-        assert_eq!([1, 2, 3].map(|n| say(Lang::Ar, n)), ["مجال واحد", "مجالان", "3 مجالات"]);
+        assert_eq!([1, 2, 3].map(|n| say(Lang::Ar, n)), ["مجال واحد", "مجالان", "\u{200f}3 مجالات"]);
         let one = |lang| with_language(Some(lang), || settings_label(1));
         assert!(one(Lang::En).starts_with("1 setting ·"), "{}", one(Lang::En));
         assert!(one(Lang::Ar).starts_with("إعداد واحد ·"), "{}", one(Lang::Ar));
+        let two = with_language(Some(Lang::Ar), || settings_label(2));
+        assert!(two.starts_with("إعدادان ·"), "{two}");
+    }
+
+    #[test]
+    fn the_way_back_to_a_plugin_points_back() {
+        use mandara_i18n::{Lang, with_language};
+        assert_eq!(with_language(Some(Lang::En), about_icon), "chevron-left");
+        assert_eq!(with_language(Some(Lang::Ar), about_icon), "chevron-right");
     }
 
     /// The plugin detail tells you which built-ins go online.

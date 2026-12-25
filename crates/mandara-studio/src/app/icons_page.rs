@@ -442,7 +442,7 @@ impl StudioView {
         };
         let row = match &shown {
             Some(name) => self.icon_row(name, icons::PREVIEW.len(), HERO_ICON_PX, true, p, window, cx).into_any_element(),
-            None => div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("No icon theme is set; apps use their fallback icons.")).into_any_element(),
+            None => div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("No icon theme is set; apps use their fallback icons."))).into_any_element(),
         };
         let status = match (&own, &lists.applied) {
             (Some(_), Some(_)) => t("Mandara's launcher, dock and tray use it, and GTK, Qt and KDE apps follow (apps already open may need a restart)."),

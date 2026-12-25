@@ -1,0 +1,41 @@
+[2026-12-24T10:16:07.813Z INFO  jay::compositor] pid = 1475
+[2026-12-24T10:16:07.813Z INFO  jay::compositor] version = 1.15.1
+[2026-12-24T10:16:07.829Z INFO  jay::sqlite] Sqlite initialized
+[2026-12-24T10:16:07.829Z WARN  jay::udmabuf] Unable to open /dev/udmabuf: Could not open /dev/udmabuf: No such file or directory (os error 2)
+[2026-12-24T10:16:07.829Z WARN  jay::ifs::wl_surface::prime] Disabling client prime copies because udmabuf device is unavailable
+[2026-12-24T10:16:07.829Z INFO  jay::dbus] dbus path = Some("/private/rt/bus")
+[2026-12-24T10:16:07.830Z INFO  jay::acceptor] bound to socket /private/rt/wayland-1
+[2026-12-24T10:16:07.830Z INFO  jay::compositor] Trying to create headless backend
+[2026-12-24T10:16:07.830Z ERROR jay::user_session] Could not start graphical session unit: Could not connect: No such file or directory (os error 2)
+[2026-12-24T10:16:07.830Z WARN  jay::compositor] Could not load config.so: Could not open config.so: No such file or directory (os error 2)
+[2026-12-24T10:16:07.830Z WARN  jay::compositor] Using default config
+[2026-12-24T10:16:07.837Z WARN  jay_toml_config::config::parsers::shortcuts] Could not parse keysym alt-zzz: Unknown keysym zzz: At line 10, column 1:
+   |
+10 | alt-zzz = "quit"
+   | ^^^^^^^
+[2026-12-24T10:16:07.837Z WARN  jay_toml_config::config::parsers::shortcuts] Could not parse action for keysym alt-x: Unknown simple action frobnicate: At line 11, column 9:
+   |
+11 | alt-x = "frobnicate"
+   |         ^^^^^^^^^^^^
+[2026-12-24T10:16:07.837Z WARN  jay_toml_config::config::parsers::shortcuts] Could not parse action for keysym alt-y: Could not parse the exec action: Expected a string, an array, or a table but found an integer: At line 12, column 33:
+   |
+12 | alt-y = { type = "exec", exec = 4 }
+   |                                 ^
+[2026-12-24T10:16:07.837Z WARN  jay_toml_config::config::parsers::theme] Could not parse a color: Color must start with `#`: At line 6, column 16:
+  |
+6 | border-color = "nope"
+  |                ^^^^^^
+[2026-12-24T10:16:07.837Z WARN  jay_toml_config::config::extractor] Ignoring unknown key border-widht: At line 5, column 1:
+  |
+5 | border-widht = 3
+  | ^^^^^^^^^^^^
+[2026-12-24T10:16:07.837Z WARN  jay_toml_config::config::parsers::client_rule] Could not parse the capabilities: Unknown capability `nonsense`: At line 16, column 32:
+   |
+16 | capabilities = ["layer-shell", "nonsense"]
+   |                                ^^^^^^^^^^
+[2026-12-24T10:16:07.837Z WARN  jay_toml_config::config::extractor] Ignoring unknown key bogus-key: At line 2, column 1:
+  |
+2 | bogus-key = 3
+  | ^^^^^^^^^
+[2026-12-24T10:16:07.837Z INFO  jay::config::handler] Quitting
+[2026-12-24T10:16:07.841Z INFO  jay::compositor] Exit

@@ -62,6 +62,13 @@ fn command_output_until(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    {
+        use std::os::unix::process::CommandExt as _;
+        let parent = std::process::id();
+        // SAFETY: only async-signal-safe calls between fork and exec.
+        unsafe { cmd.pre_exec(move || parent_death(parent)) };
+    }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     if let Some(watch) = watch
         && let Ok(mut held) = watch.lock()
@@ -643,6 +650,43 @@ mod tests {
         let err = command_output(&mut cmd, Duration::from_millis(200)).unwrap_err();
         assert!(err.contains("timed out"), "{err}");
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    /// Runs only as the process of its own of the next test.
+    #[test]
+    fn probing_entry() {
+        let Some(note) = std::env::var_os("MANDARA_TEST_PROBING") else { return };
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", r#"echo $$ > "$0"; exec sleep 600"#]).arg(note);
+        let _ = command_output(&mut cmd, Duration::from_secs(600));
+    }
+
+    /// The process that asks ffprobe may be killed at any moment.
+    #[test]
+    fn a_probe_ends_with_the_process_that_asked() {
+        let note = std::env::temp_dir().join(format!("mandara-probing-{}", std::process::id()));
+        let mut asks = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "ffmpeg::tests::probing_entry", "--nocapture"])
+            .env("MANDARA_TEST_PROBING", &note)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let until = |what: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(20);
+            while !what() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            what()
+        };
+        let pid = || std::fs::read_to_string(&note).ok()?.trim().parse::<u32>().ok();
+        let started = until(&|| pid().is_some());
+        let probe = pid();
+        asks.kill().unwrap();
+        asks.wait().unwrap();
+        let _ = std::fs::remove_file(&note);
+        assert!(started);
+        let runs = || std::fs::read_to_string(format!("/proc/{}/stat", probe.unwrap())).is_ok_and(|s| !s.contains(") Z "));
+        assert!(until(&|| !runs()), "it was left behind");
     }
 
     #[test]

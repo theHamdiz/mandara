@@ -10,6 +10,7 @@
 //! Fetching is blocking: call [`fetch`] off the UI thread. Offline mode
 //! blocks it (the caller shows the Arabic with a note).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -243,35 +244,29 @@ pub fn meaning(item: &Item, lang: &str, meanings: Option<&Meanings>) -> Option<M
     Some(Meaning { text: text.to_string(), credit: String::new(), ai })
 }
 
-// ── Excerpts ─────────────────────────────────────────────────────────────
+// ── Where there isn't room for a whole text ──────────────────────────────
 
-/// Opening quotation marks: an excerpt starts with the quoted words.
-const OPENERS: [char; 5] = ['"', '“', '«', '„', '「'];
-/// Sentence ends.
-const ENDS: [char; 6] = ['.', '!', '?', '。', '।', '؟'];
-/// Shortest sentence kept on its own, and the longest excerpt.
-const MIN_SENTENCE: usize = 24;
-const MAX_EXCERPT: usize = 180;
+/// Characters of a text a notification takes whole; a longer one is cut.
+const NOTIFICATION_CHARS: usize = 280;
+/// What a cut never ends on (before its ellipsis).
+const TRAILING: [char; 12] = [',', ';', ':', '،', '؛', '、', '，', '；', '：', '-', '–', '—'];
 
-/// The first sentence of a meaning, starting at the quoted words (a
-/// hadith's "Narrated …:" is skipped), at most [`MAX_EXCERPT`] characters.
-pub fn excerpt(text: &str) -> String {
-    let start = text.find(OPENERS).map(|i| i + text[i..].chars().next().map_or(1, char::len_utf8)).unwrap_or(0);
-    let body = text[start..].trim_start_matches(|c: char| c.is_whitespace() || OPENERS.contains(&c));
-    let mut out = String::new();
-    for (n, c) in body.chars().enumerate() {
-        out.push(c);
-        if ENDS.contains(&c) && n + 1 >= MIN_SENTENCE {
-            break;
-        }
-        if n + 1 >= MAX_EXCERPT {
-            let cut = out.rfind(' ').filter(|i| *i > MIN_SENTENCE).unwrap_or(out.len());
-            out.truncate(cut);
-            out.push('…');
-            break;
-        }
-    }
-    out.trim().trim_end_matches(['"', '”', '»', ',', ';', ':']).trim().to_string()
+/// `text` for a notification ([`shorten`]).
+pub fn in_notification(text: &str) -> (Cow<'_, str>, bool) {
+    shorten(text, NOTIFICATION_CHARS)
+}
+
+/// `text` whole when it has at most `max` characters, otherwise its
+/// beginning up to a whole word, with an ellipsis. The words themselves are
+/// never touched. `true` with it when it was cut.
+pub fn shorten(text: &str, max: usize) -> (Cow<'_, str>, bool) {
+    let text = text.trim();
+    let Some((end, _)) = text.char_indices().nth(max) else { return (Cow::Borrowed(text), false) };
+    let head = &text[..end];
+    // The word the limit falls in goes (scripts without spaces end anywhere).
+    let cut = if text[end..].starts_with(char::is_whitespace) { end } else { head.rfind(char::is_whitespace).unwrap_or(end) };
+    let head = head[..cut].trim_end_matches(|c: char| c.is_whitespace() || TRAILING.contains(&c));
+    (Cow::Owned(format!("{head}…")), true)
 }
 
 #[cfg(test)]
@@ -334,13 +329,30 @@ mod tests {
     }
 
     #[test]
-    fn excerpts_start_at_the_words() {
-        let t = "Narrated `Abdullah:The Prophet (ﷺ) said, \"Truthfulness leads to righteousness, and righteousness leads to Paradise. And a man keeps on telling the truth";
-        assert_eq!(excerpt(t), "Truthfulness leads to righteousness, and righteousness leads to Paradise.");
-        assert_eq!(excerpt("Rapporté par X : « La véracité mène à la piété. Et »"), "La véracité mène à la piété.");
-        let long = "word ".repeat(80);
-        let e = excerpt(&long);
-        assert!(e.ends_with('…') && e.chars().count() <= MAX_EXCERPT + 1);
-        assert_eq!(excerpt("And give good tidings to those who believe."), "And give good tidings to those who believe.");
+    fn a_notification_never_hides_that_a_text_goes_on() {
+        let mut cut_some = false;
+        let cat = catalog();
+        for item in cat.verse_ids().chain(cat.hadith_ids()).filter_map(|id| cat.get(id)) {
+            let mut texts = vec![item.arabic.to_string()];
+            texts.extend(item.hadith().and_then(|h| hadith_meaning(h, "en")).map(|(t, _)| t.to_string()));
+            for text in texts {
+                let (shown, cut) = in_notification(&text);
+                let text = text.trim();
+                cut_some |= cut;
+                if !cut {
+                    assert_eq!(shown, text, "a short text goes whole");
+                    continue;
+                }
+                let head = shown.strip_suffix('…').expect("a cut text says so");
+                let rest = text.strip_prefix(head).expect("the words are the text's own");
+                assert!(rest.starts_with(|c: char| c.is_whitespace() || TRAILING.contains(&c)), "{}: ends inside a word: {head}", item.key);
+                assert!(shown.chars().count() <= NOTIFICATION_CHARS + 1);
+            }
+        }
+        assert!(cut_some, "the collection has long texts");
+        // No spaces to end at.
+        let long = "字".repeat(NOTIFICATION_CHARS * 2);
+        let (shown, cut) = in_notification(&long);
+        assert!(cut && shown.ends_with('…'));
     }
 }

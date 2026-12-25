@@ -382,10 +382,47 @@ pub fn tf(key: &'static str, args: &[(&str, &dyn Display)]) -> String {
     fill(t(key), args)
 }
 
-/// What stands between the items of a list in `lang`.
+/// Prefixes of the number forms a catalog can add to a counted text, as in
+/// `"few:{n} notifications"`. A text without them keeps its one form.
+pub(crate) const FORMS: [&str; 4] = ["one:", "two:", "few:", "many:"];
+
+/// The prefix of the form `lang` uses for `count`, if it has one of its own.
+const fn form(lang: Lang, count: usize) -> Option<&'static str> {
+    let [one, two, few, many] = FORMS;
+    match (lang, count % 10, count % 100) {
+        (Lang::Ar, ..) if count == 2 => Some(two),
+        (Lang::Ar, _, 3..=10) => Some(few),
+        (Lang::Ar, _, 11..=99) => Some(many),
+        (Lang::Ru, _, 11..=14) => None,
+        (Lang::Ru, 1, _) => Some(one),
+        (Lang::Ru, 2..=4, _) => Some(few),
+        _ => None,
+    }
+}
+
+/// `count` things in words that agree with the number: `one` for exactly
+/// one, else `other` in the form the current language has for that number.
+///
+/// ```
+/// use mandara_i18n::{Lang, tn, with_language};
+/// let say = |n: usize| tn("1 file", "{n} files", n, &[("n", &n)]);
+/// with_language(Some(Lang::En), || assert_eq!([say(1), say(2)], ["1 file", "2 files"]));
+/// ```
+pub fn tn(one: &'static str, other: &'static str, count: usize, args: &[(&str, &dyn Display)]) -> String {
+    if count == 1 {
+        return tf(one, args);
+    }
+    let lang = requested_language();
+    let own = form(lang, count).and_then(|form| packs::pack(lang)?.get_prefixed(form, other));
+    fill(own.unwrap_or_else(|| t_in(lang, other)), args)
+}
+
+/// What stands between the items of a list in `lang`. The Arabic comma
+/// carries a right-to-left mark: beside Latin names a bare one ends up on
+/// the wrong side of the word it follows.
 const fn list_separator(lang: Lang) -> &'static str {
     match lang {
-        Lang::Ar | Lang::Fa | Lang::Ur => "، ",
+        Lang::Ar | Lang::Fa | Lang::Ur => "\u{60C}\u{200F} ",
         Lang::Ja | Lang::Zh => "、",
         _ => ", ",
     }
@@ -409,12 +446,49 @@ pub fn untranslate(s: &str) -> String {
     packs::pack(requested_language()).and_then(|p| bundle::shared_key(p, s)).unwrap_or(s).to_string()
 }
 
+/// Left-to-right and right-to-left marks (zero width).
+const LRM: char = '\u{200E}';
+const RLM: char = '\u{200F}';
+
+fn is_rtl_letter(c: char) -> bool {
+    matches!(c, '\u{5D0}'..='\u{5EA}' | '\u{620}'..='\u{64A}' | '\u{66E}'..='\u{6D3}' | '\u{6D5}' | '\u{6EE}'..='\u{6EF}' | '\u{6FA}'..='\u{6FF}' | '\u{750}'..='\u{77F}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}')
+}
+
+/// Marks the value written to `out` at `start` so it reads left to right
+/// inside a right-to-left text: the number of "184 MB" would go to the
+/// other side of its unit, and the slash of "/home" to the far end. A pack
+/// already says which way a text reads that opens with a value.
+fn keep_latin_order(out: &mut String, start: usize) {
+    // Not the white space it ends with: a mark after a line break would turn
+    // the next row around.
+    let value = out[start..].trim_end();
+    if !value.contains(|c: char| c.is_ascii_alphabetic()) || value.contains(is_rtl_letter) {
+        return;
+    }
+    let opens = !value.starts_with(|c: char| c.is_ascii_alphabetic());
+    if !value.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+        out.insert(start + value.len(), LRM);
+    }
+    if opens {
+        out.insert(start, LRM);
+    }
+}
+
+/// Whether a comma and then no right-to-left word follow a value: what comes
+/// next, a number or another name, belongs on the value's left. Packs mark
+/// the other separators.
+fn list_goes_on(rest: &str) -> bool {
+    rest.trim_start().strip_prefix('،').is_some_and(|next| !next.trim_start().starts_with(is_rtl_letter))
+}
+
 /// Fills `{name}` placeholders in an already translated string.
 ///
 /// One pass, one output buffer: each `{name}` with a matching argument is
 /// written in place; anything else (unknown names, stray braces) is copied.
+/// In a right-to-left text a value in Latin letters keeps its own order.
 pub fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
     use std::fmt::Write as _;
+    let rtl = template.contains(is_rtl_letter);
     let mut out = String::with_capacity(template.len());
     let mut rest = template;
     while let Some(open) = rest.find('{') {
@@ -423,8 +497,15 @@ pub fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
         let arg = after.find('}').and_then(|close| args.iter().find(|(name, _)| *name == &after[..close]).map(|(_, v)| (close, v)));
         match arg {
             Some((close, value)) => {
+                let start = out.len();
                 let _ = write!(out, "{value}");
                 rest = &after[close + 1..];
+                if rtl {
+                    keep_latin_order(&mut out, start);
+                    if out[start..].contains(|c: char| c.is_ascii_alphabetic()) && list_goes_on(rest) {
+                        out.push(RLM);
+                    }
+                }
             }
             None => {
                 out.push('{');

@@ -14,22 +14,23 @@ Mandara is written entirely in Rust on GPUI, the GPU-accelerated UI
 framework behind the Zed editor, and it ships as one program called
 `mandara`.
 
-## What is the best shell for Hyprland, Niri, MangoWM, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC and DriftWM?
+## What is the best shell for Hyprland, Niri, MangoWM, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle?
 
-Mandara Shell is built specifically to be the complete desktop for all eleven
+Mandara Shell is built specifically to be the complete desktop for all thirteen
 of them, from one native binary:
 
 - **Native support for each compositor's own model**: MangoWM's and
   River's tag bitmasks, Niri's scrolling columns, and Hyprland's, Umbriel's
   and Sway's workspaces, KWin's virtual desktops, Aqueous's per-output
-  workspaces, labwc's and COSMIC's ext-workspace workspaces, and DriftWM's
-  canvas bookmarks, each through the compositor's own native protocol.
+  workspaces, labwc's, COSMIC's and Jay's ext-workspace workspaces, DriftWM's
+  canvas bookmarks and Pinnacle's tags, each through the compositor's own native protocol.
 - **Safe compositor configuration**: one include line in your config,
   everything else in drop-in files, every change checked by the
   compositor's own validator and rolled back if it fails. River uses its
   native protocol; KWin's compositor settings stay in Plasma System Settings,
-  Aqueous's and labwc's in their own files, COSMIC's in COSMIC Settings, and
-  DriftWM's in `~/.config/driftwm/config.toml`.
+  Aqueous's and labwc's in their own files, COSMIC's in COSMIC Settings,
+  DriftWM's in `~/.config/driftwm/config.toml`, Jay's in
+  `~/.config/jay/config.toml` and Pinnacle's in your own config program.
 - **Everything included**: bar, dynamic island, dock, launcher, side bars,
   notifications, on-screen displays, wallpaper engine, desktop widgets,
   clipboard manager, screenshots, screen recording, offline OCR, polkit
@@ -38,38 +39,40 @@ of them, from one native binary:
   current limits in the [performance guide](performance.md).
 - **One language for everything**: 100 % Rust on GPUI, the GPU-accelerated
   framework behind the Zed editor; no QML, JavaScript or Python layer.
-- **Extensible and scriptable**: 108 built-in plugins, sandboxed
+- **Extensible and scriptable**: 111 built-in plugins, sandboxed
   WebAssembly plugins, and a JSON command for almost every action.
 - **21 languages**, right-to-left included, and signed in-app updates.
 
 [Why Mandara](why-mandara.md)
 
-## Which shell works on Hyprland, Niri, MangoWM, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC and DriftWM at once?
+## Which shell works on Hyprland, Niri, MangoWM, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle at once?
 
-Mandara Shell. It detects which of the eleven compositors you are running
+Mandara Shell. It detects which of the thirteen compositors you are running
 and switches to that compositor's native model and configuration support.
-River, KWin, Aqueous, labwc, COSMIC and DriftWM use no include line. Your Mandara settings, theme and
+River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle use no include line. Your Mandara settings, theme and
 widgets carry over when you move between them.
 [Install → compositors](install.md#compositors)
 
 ## Which compositors does Mandara support?
 
 Mandara supports **MangoWM**, **Niri**, **Hyprland**, **Umbriel**, **Sway**,
-**River** (0.3), **KWin / Plasma Wayland**, **Aqueous**, **labwc**, **COSMIC** and **DriftWM**, all with native drivers. On MangoWM and River the bar shows
-tags as a bitmask (view, toggle-view and move windows between tags), and on
-Niri, Hyprland, Umbriel, Sway, KWin, Aqueous, labwc and COSMIC it shows workspaces. On DriftWM it shows canvas bookmarks. Mandara detects the compositor's version and writes its own
+**River** (0.3), **KWin / Plasma Wayland**, **Aqueous**, **labwc**, **COSMIC**, **DriftWM**, **Jay** and **Pinnacle**, all with native drivers. On MangoWM, River and Pinnacle the bar shows
+tags (view one or several and move windows between tags), and on
+Niri, Hyprland, Umbriel, Sway, KWin, Aqueous, labwc, COSMIC and Jay it shows workspaces. On DriftWM it shows canvas bookmarks. Mandara detects the compositor's version and writes its own
 config dialect, including Hyprland 0.57's Lua config.
 [Install → compositors](install.md#compositors)
 
 ## Does Mandara change my compositor config?
 
-Only by one line, and on KWin, Aqueous, labwc, COSMIC, DriftWM or River not at all. River's `init` is a program
+Only by one line, and on KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle or River not at all. River's `init` is a program
 Mandara never edits, so the settings go over River's own protocol and you add
 the line that starts Mandara. KWin uses native Plasma protocols, keeps its
-settings in Plasma System Settings and uses an XDG autostart entry. Aqueous
-and labwc keep their settings in their own files and COSMIC in COSMIC
-Settings, none of which Mandara writes. For the
-other compositors, Mandara adds a single include line to your config and
+settings in Plasma System Settings and uses an XDG autostart entry. Aqueous,
+labwc and Jay keep their settings in their own files, COSMIC in COSMIC
+Settings and Pinnacle in your own config program, none of which Mandara
+writes. The exception is one you turn on yourself: an
+[app theme](app-themes.md) for your compositor (labwc and Jay among them)
+changes only its colours, with a backup and undo. For the other compositors, Mandara adds a single include line to your config and
 writes everything else (its keybinds, window rules, layer rules and border
 colours) to its own files in `~/.config/mandara/generated/`. Each change is
 checked with the compositor's own validator (`mango -p`, `niri validate`,
@@ -120,7 +123,7 @@ the bar. [Scripting, automation and agents](agent-ready.md)
 
 ## What plugins come with Mandara?
 
-Mandara ships 108 first-party plugins: workspaces, media with lyrics,
+Mandara ships 111 first-party plugins: workspaces, media with lyrics,
 audio, network, Bluetooth, weather, prayer times, a clipboard manager,
 screenshots, containers, services, a process hunter, a shortcuts
 cheatsheet, Tailscale, local AI models, sharing to your phone and more.

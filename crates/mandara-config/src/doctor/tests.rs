@@ -16,6 +16,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::*;
 
@@ -352,7 +353,9 @@ fn root_of(target: Target, case: &str) -> String {
         | Target::Aqueous
         | Target::Labwc
         | Target::Cosmic
-        | Target::Drift => "conf",
+        | Target::Drift
+        | Target::Jay
+        | Target::Pinnacle => "conf",
     };
     format!(
         "{}/{case}.{ext}",
@@ -372,7 +375,9 @@ fn table(target: Target) -> &'static [(&'static str, &'static [Expect])] {
         | Target::Aqueous
         | Target::Labwc
         | Target::Cosmic
-        | Target::Drift => &[],
+        | Target::Drift
+        | Target::Jay
+        | Target::Pinnacle => &[],
     }
 }
 
@@ -437,7 +442,7 @@ fn river_checks_version_and_init() {
     assert!(
         classic
             .iter()
-            .all(|d| d.read_only && fixes_for(d).is_empty()),
+            .all(|d| d.read_only && fixes_for(Target::River, d).is_empty()),
         "init is never edited"
     );
     {
@@ -1156,7 +1161,7 @@ fn mango_drop_in_writes_heal_or_roll_back() {
         (d.kind, d.key.as_deref()),
         (UnsupportedByVersion, Some("shadows_optimizedx"))
     );
-    assert_eq!(fixes_for(&d), vec![fix::Fix::Regenerate]);
+    assert_eq!(fixes_for(Target::Mango, &d), vec![fix::Fix::Regenerate]);
     let outcome = fix::apply_in(
         &report,
         &d.id,
@@ -1226,4 +1231,145 @@ fn problems_taken_back_are_announced_again() {
     assert!(state::take_unannounced_in(&report, &state).is_empty(), "announced once");
     state::unannounce_in(&report, &fresh, &state);
     assert_eq!(state::take_unannounced_in(&report, &state), fresh, "the notice wasn't shown: announced again later");
+}
+
+/// KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle keep their
+/// settings in files Mandara never writes: whatever a checker reports about
+/// them, no fix is offered and none is applied, even when the checker forgot
+/// to mark its finding read-only.
+#[test]
+fn no_fix_touches_a_compositor_that_keeps_its_own_settings() {
+    let targets: Vec<Target> = Target::ALL.into_iter().filter(|target| target.self_configured()).collect();
+    assert_eq!(targets.len(), 7);
+    for target in targets {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config");
+        let bytes = b"\xef\xbb\xbffirst = 1\r\n  second = 2\nlast";
+        std::fs::write(&file, bytes).unwrap();
+        for owner in [Owner::User, Owner::Mandara] {
+            let mut d = Diagnostic::new(Severity::Error, "broken").at(&file, 2, None);
+            d.id = "x1".into();
+            d.text = Some("second = 2".into());
+            d.owner = owner;
+            assert!(!d.read_only);
+            assert!(fixes_for(target, &d).is_empty(), "{target:?}");
+            let mut report = check_with(target, &dir.path().join("none"), &CheckEnv { version: Some("1.0".into()), ..CheckEnv::default() });
+            report.files = vec![file.clone()];
+            report.diagnostics = vec![d];
+            assert_eq!(report.to_json()["diagnostics"][0]["fixes"], serde_json::json!([]), "{target:?}");
+            let store = fix::Store { backups: dir.path().join("backups"), unsupported: dir.path().join("unsupported.json") };
+            for fix in [fix::Fix::Comment, fix::Fix::Remove, fix::Fix::Regenerate] {
+                let regenerate = || -> anyhow::Result<()> { panic!("{target:?}: nothing is generated for it") };
+                let refused = fix::apply_in(&report, "x1", fix, &CheckEnv::default(), &regenerate, &store);
+                assert!(refused.is_err(), "{target:?} {fix:?}");
+                assert_eq!(std::fs::read(&file).unwrap(), bytes, "{target:?} {fix:?}");
+            }
+            assert!(!store.backups.exists() && !store.unsupported.exists(), "{target:?}");
+        }
+    }
+}
+
+fn shell(script: &str) -> CheckEnv {
+    CheckEnv { argv: Some(["sh", "-c", script].map(OsString::from).to_vec()), version: Some("1.0".into()), timeout: std::time::Duration::from_secs(3), ..CheckEnv::default() }
+}
+
+/// A program the checker left behind keeps its output open: the check still
+/// ends with the checker, with everything it printed.
+#[test]
+fn a_check_ends_with_the_checker_not_with_what_it_left_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("config");
+    let pid = dir.path().join("pid");
+    std::fs::write(&root, "blur=1\n").unwrap();
+    let start = std::time::Instant::now();
+    let script = format!("sleep 30 & echo $! > {}; echo first; head -c 200000 /dev/zero | tr '\\0' x; echo; echo last; exit 1", pid.display());
+    let report = check_with(Target::Mango, &root, &shell(&script));
+    assert!(start.elapsed() < std::time::Duration::from_secs(2), "{:?}", start.elapsed());
+    assert_eq!(report.status, CheckerStatus::Ran);
+    assert!(report.raw.starts_with("first"), "{}", &report.raw[..20.min(report.raw.len())]);
+    let left = std::fs::read_to_string(&pid).unwrap();
+    let gone = || !std::fs::read_to_string(format!("/proc/{}/stat", left.trim())).is_ok_and(|stat| !stat.contains(") Z "));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !gone() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(gone(), "what the checker started ends with it");
+}
+
+#[test]
+fn a_checker_that_never_ends_is_stopped_with_everything_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("config");
+    let pid = dir.path().join("pid");
+    std::fs::write(&root, "blur=1\n").unwrap();
+    let env = CheckEnv { timeout: std::time::Duration::from_millis(300), ..shell(&format!("sleep 30 & echo $! > {}; wait", pid.display())) };
+    let report = check_with(Target::Mango, &root, &env);
+    assert_eq!(report.status, CheckerStatus::TimedOut);
+    let left = std::fs::read_to_string(&pid).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!std::fs::read_to_string(format!("/proc/{}/stat", left.trim())).is_ok_and(|stat| !stat.contains(") Z ")), "still running");
+}
+
+#[test]
+fn a_message_that_explains_itself_is_not_repeated() {
+    let own = Diagnostic::new(Severity::Warning, "Could not parse a color");
+    assert_eq!(own_words(&own, Target::Jay), None);
+    assert_eq!(own_words(&own, Target::Niri), Some("Could not parse a color"));
+    let mut unknown = Diagnostic::new(Severity::Warning, "Ignoring unknown key bogus");
+    (unknown.kind, unknown.key) = (DiagKind::UnknownOption, Some("bogus".into()));
+    assert_eq!(own_words(&unknown, Target::Jay), Some("Ignoring unknown key bogus"));
+}
+
+const HOLD: &str = "MANDARA_TEST_CHECK_DIR";
+
+/// Not a test of its own: the Mandara that
+/// `no_checker_outlives_mandara` starts, checks with and ends.
+#[test]
+fn hold_a_check_open() {
+    let Some(dir) = std::env::var_os(HOLD) else { return };
+    let dir = Path::new(&dir);
+    std::fs::write(dir.join("config"), "blur=1\n").unwrap();
+    // The checker, and a helper it starts.
+    let script = format!("sleep 60 & echo $$ $! > {0}/new && mv {0}/new {0}/pids; wait", dir.display());
+    check_with(Target::Mango, &dir.join("config"), &CheckEnv { timeout: Duration::from_secs(60), ..shell(&script) });
+}
+
+#[test]
+fn no_checker_outlives_mandara() {
+    use rustix::process::{Pid, Signal, kill_process};
+    fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
+        let start = Instant::now();
+        while !done() {
+            if start.elapsed() > limit {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        true
+    }
+    let running = |pid: Pid| {
+        std::fs::read_to_string(format!("/proc/{}/stat", pid.as_raw_nonzero())).is_ok_and(|stat| !stat.contains(") Z "))
+    };
+    // Ctrl+C, the end of a session, a closed terminal, and an end without
+    // any warning, as in a crash.
+    for signal in [Signal::INT, Signal::TERM, Signal::HUP, Signal::KILL] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut mandara = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "doctor::tests::hold_a_check_open"])
+            .env(HOLD, dir.path())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pids = dir.path().join("pids");
+        let began = within(Duration::from_secs(10), || pids.exists());
+        kill_process(Pid::from_child(&mandara), signal).unwrap();
+        mandara.wait().unwrap();
+        assert!(began, "the check never began");
+        let pids: Vec<Pid> = std::fs::read_to_string(&pids).unwrap().split_whitespace().map(|pid| Pid::from_raw(pid.parse().unwrap()).unwrap()).collect();
+        let left: Vec<&Pid> = pids.iter().filter(|pid| !within(Duration::from_secs(2), || !running(**pid))).collect();
+        for pid in &left {
+            let _ = kill_process(**pid, Signal::KILL);
+        }
+        assert!(pids.len() == 2 && left.is_empty(), "{signal:?}: {left:?} of the checker and its helper still run");
+    }
 }

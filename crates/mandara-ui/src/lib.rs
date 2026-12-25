@@ -32,6 +32,7 @@ pub mod desktop_plugins;
 pub mod dismiss;
 pub mod first_frame;
 pub mod floating;
+pub mod font_library;
 pub mod fonts;
 pub mod font_sync;
 pub mod games;

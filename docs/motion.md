@@ -159,11 +159,11 @@ config, and only for compositors whose own checker accepted them:
 | Hyprland 0.55+ (Lua config) | `hl.curve` Bézier curves and `hl.animation` for windowsIn/Out/Move, fadeIn/Out and workspaces | `Hyprland --verify-config` (0.57) |
 
 Older Hyprland setups (hyprlang) get none, since no Hyprland that reads that
-format was available to check them; Studio says so. Sway, River and labwc
-have no window animations, COSMIC and Plasma set their own, and Mandara can't
-set them on Umbriel or Aqueous yet: on those the controls stay visible with
-the reason instead. With *Compositor → Effects → Animations* off, nothing is
-written. MangoWM picks the edge a window slides from itself, and Niri has no
+format was available to check them; Studio says so. Sway, River, labwc and
+Pinnacle have no window animations, COSMIC, Plasma, DriftWM and Jay set their
+own, and Mandara can't set them on Umbriel or Aqueous yet: on those the
+controls stay visible with the reason instead. With *Compositor → Effects →
+Animations* off, nothing is written. MangoWM picks the edge a window slides from itself, and Niri has no
 slide or zoom of its own, so it gets each style's timing and springs.
 
 The config is `[compositor.look.windows]` with `style` (`compositor`, `fade`,

@@ -16,10 +16,12 @@
 
 use std::borrow::Cow;
 
-use gpui::{DefiniteLength, Length, Styled};
+use gpui::{DefiniteLength, IntoElement as _, Length, ParentElement as _, Styled, div, px};
+use mandara_core::material::ToGpui as _;
 
+pub(crate) mod breaks;
 mod paragraph;
-pub use paragraph::{Clip, LinkHandler, Paragraph, ParagraphLayout, editable_paragraph, linked_paragraph, linked_paragraph_with_layout, paragraph, reading_paragraph, styled_paragraph};
+pub use paragraph::{Kept, LinkHandler, Paragraph, ParagraphLayout, clamped_paragraph, editable_paragraph, linked_paragraph, linked_paragraph_with_layout, paragraph, reading_paragraph, styled_paragraph};
 
 /// Whether the UI language reads right to left.
 pub fn rtl() -> bool {
@@ -43,22 +45,57 @@ fn mirrored_icon(name: &'static str, rtl: bool) -> &'static str {
     }
 }
 
+/// The chevron of a row that opens: it points in the reading direction, and
+/// down once the row is `expanded`.
+pub fn disclosure(expanded: bool, side: f32, icon_side: f32, color: mandara_theme::Color) -> gpui::AnyElement {
+    let turn = if expanded { std::f32::consts::FRAC_PI_2 } else { 0.0 };
+    let (path, turn) = if rtl() { ("icons/chevron-left.svg", -turn) } else { ("icons/chevron-right.svg", turn) };
+    div()
+        .size(px(side))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(gpui::svg().path(path).size(px(icon_side)).flex_none().text_color(color.hsla()).with_transformation(gpui::Transformation::rotate(gpui::radians(turn))))
+        .into_any_element()
+}
+
 /// Hebrew, Arabic, Syriac, Thaana, NKo, Samaritan, Mandaic and Arabic
 /// Extended blocks, plus the Hebrew/Arabic presentation forms.
 const RTL_RANGES: [std::ops::RangeInclusive<u32>; 3] = [0x0590..=0x08FF, 0xFB1D..=0xFDFF, 0xFE70..=0xFEFF];
 
 /// Whether `text` reads right to left: its first letter is from a
-/// right-to-left script (UAX #9 P2, simplified to letters). Text without
-/// letters (numbers, paths of symbols) follows the UI language.
+/// right-to-left script (UAX #9 P2, simplified to letters), or a direction
+/// mark before it says so, as in translations that open with a Latin name
+/// (see `mandara_i18n::pack`).
+/// A left-to-right mark on a number or a sign ("-1 to 1") only keeps that in
+/// order, so the letters after it decide. Text without letters (numbers,
+/// paths of symbols) follows the UI language.
 pub fn text_is_rtl(text: &str) -> bool {
-    text.chars().find(|c| c.is_alphabetic()).map_or_else(rtl, is_rtl_char)
+    let Some((at, first)) = text.char_indices().find(|(_, c)| is_letter(c) || matches!(*c, LRM | RLM)) else { return rtl() };
+    if first != LRM {
+        return first == RLM || is_rtl_char(first);
+    }
+    let marked = &text[at + LRM.len_utf8()..];
+    let on_a_word = marked.split_whitespace().next().is_some_and(|word| word.contains(|c: char| is_letter(&c)));
+    !on_a_word && marked.chars().find(is_letter).is_some_and(is_rtl_char)
 }
+
+/// Whether `c` says which way its text reads. The signs ﷺ and ﷻ are letters
+/// to Unicode, but stand in texts of any language.
+fn is_letter(c: &char) -> bool {
+    c.is_alphabetic() && !matches!(c, '\u{FDFA}' | '\u{FDFB}')
+}
+
+/// Left-to-right and right-to-left marks (zero width).
+const LRM: char = '\u{200E}';
+const RLM: char = '\u{200F}';
 
 /// Whether a wrapped paragraph of `text` reads right to left. Like
 /// [`text_is_rtl`], except that in a right-to-left UI a sentence that opens
 /// with a Latin name ("MangoWM وNiri وHyprland") still does: only text with
 /// more left-to-right words than right-to-left ones reads the other way.
-fn paragraph_is_rtl(text: &str, ui_rtl: bool) -> bool {
+pub(crate) fn paragraph_is_rtl(text: &str, ui_rtl: bool) -> bool {
     if text_is_rtl(text) {
         return true;
     }
@@ -66,7 +103,7 @@ fn paragraph_is_rtl(text: &str, ui_rtl: bool) -> bool {
         return false;
     }
     let (mut rtl_words, mut ltr_words) = (0, 0);
-    for first in text.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphabetic())) {
+    for first in text.split_whitespace().filter_map(|word| word.chars().find(is_letter)) {
         if is_rtl_char(first) { rtl_words += 1 } else { ltr_words += 1 }
     }
     rtl_words > 0 && rtl_words >= ltr_words
@@ -149,6 +186,58 @@ fn signed_number(text: &str) -> Option<usize> {
     // "°C" and "°F" are one unit.
     let unit = unit.strip_prefix(['C', 'F']).filter(|_| after.starts_with('°')).unwrap_or(unit);
     Some(text.len() - unit.len())
+}
+
+/// `text`, a line of an interface that reads right to left, marked so that
+/// it does too although it opens with a Latin name. A command it opens
+/// with ("/note") stays in one piece. Lines without right-to-left letters
+/// need no mark.
+pub fn rtl_line(text: String) -> String {
+    if !has_rtl(&text) || text_is_rtl(&text) {
+        return text;
+    }
+    match text.split_once(' ') {
+        Some((command, rest)) if command.starts_with('/') && !has_rtl(command) => format!("{RLM}{} {rest}", isolate(command, true)),
+        _ => format!("{RLM}{text}"),
+    }
+}
+
+/// The mark that keeps `text`, typed so far, left to right although it has
+/// no letters that say so: a calculation reads that way in every language.
+pub fn typed_mark(text: &str) -> &'static str {
+    if rtl() && only_numbers(text) { "\u{200E}" } else { "" }
+}
+
+fn only_numbers(text: &str) -> bool {
+    text.contains(|c: char| c.is_ascii_digit()) && !text.contains(|c: char| c.is_alphabetic() || matches!(c, LRM | RLM))
+}
+
+/// Opening punctuation a path or flag can follow within its word.
+const OPENERS: [char; 8] = ['(', '[', '"', '\'', '`', '\u{201c}', '\u{2018}', '«'];
+
+/// Where `text` (a right-to-left sentence) needs a left-to-right mark so a
+/// path or a flag reads as one: before its leading `~/.`, `/`, `./` or `--`,
+/// and after a closing `/`. Those have no direction of their own, so they
+/// would jump to the other side of the Latin word they belong to.
+fn latin_mark_points(text: &str) -> Vec<usize> {
+    let mut points = Vec::new();
+    let mut start = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let body = word.trim_end().trim_start_matches(OPENERS);
+        let at = start + word.trim_end().len() - body.len();
+        start += word.len();
+        let lead = body.find(|c: char| c.is_ascii_alphanumeric()).unwrap_or(0);
+        if lead == 0 || !body[..lead].bytes().all(|b| b"~/.-$".contains(&b)) || !body[lead..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        points.push(at);
+        // The last Latin character and the slash that closes it.
+        let end = body.rfind(|c: char| c.is_ascii_alphanumeric()).map_or(body.len(), |i| i + 1);
+        if body[end..].starts_with('/') {
+            points.push(at + end + 1);
+        }
+    }
+    points
 }
 
 /// Reading-direction aware layout for any GPUI element.
@@ -284,6 +373,37 @@ mod tests {
         assert_eq!(style.text_overflow, Some(gpui::TextOverflow::Truncate("…".into())));
     }
 
+    /// A text cut to its lines says so with "…": every clamp goes through
+    /// [`Bidi::clamp_text`], but for these.
+    #[test]
+    fn text_cut_to_its_lines_always_ends_with_an_ellipsis() {
+        const EXCEPT: [(&str, usize); 5] = [
+            ("bidi.rs", 1),
+            // The hub is made as large as its text, which it lays out itself.
+            ("desktop_menu/ring.rs", 3),
+            // Puts its own "…" where it folds.
+            ("plugins/reading.rs", 1),
+            // Rewritten elsewhere at the moment.
+            ("plugins/notifications.rs", 1),
+            ("plugins/radio/panel.rs", 1),
+        ];
+        fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut Vec<(String, usize)>) {
+            for path in std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()) {
+                if path.is_dir() {
+                    walk(&path, root, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let count = std::fs::read_to_string(&path).unwrap().matches(concat!(".line_", "clamp(")).count();
+                    found.push((path.strip_prefix(root).unwrap().to_string_lossy().into_owned(), count));
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        walk(&root, &root, &mut found);
+        found.retain(|(file, count)| *count > EXCEPT.iter().find(|(except, _)| except == file).map_or(0, |(_, allowed)| *allowed));
+        assert!(found.is_empty(), "clamped without an ellipsis: {found:?}");
+    }
+
     #[test]
     fn icons_and_isolates_follow_the_direction() {
         assert_eq!(mirrored_icon("chevron-right", true), "chevron-left");
@@ -294,8 +414,37 @@ mod tests {
         assert_eq!(isolate("26 px", false), "26 px");
     }
 
+    /// `justify_end` in a reversed row means the reading end: a switch that
+    /// is on and a dialog's buttons sit at the left in Arabic.
+    #[test]
+    fn packing_follows_a_reversed_row() {
+        use gpui::JustifyContent;
+        assert_eq!(gpui::div().justify_end().style().justify_content, Some(JustifyContent::FlexEnd));
+        assert_eq!(gpui::div().justify_start().style().justify_content, Some(JustifyContent::FlexStart));
+    }
+
+    #[test]
+    fn paths_and_flags_in_a_right_to_left_sentence_are_marked() {
+        let marked = |text: &str| {
+            let mut out = text.to_string();
+            for at in latin_mark_points(text).into_iter().rev() {
+                out.insert(at, '|');
+            }
+            out
+        };
+        assert_eq!(marked("في ~/.config/pinnacle. يقرأ"), "في |~/.config/pinnacle. يقرأ");
+        assert_eq!(marked("إلى ~/.config/mandara/، ثم"), "إلى |~/.config/mandara/|، ثم");
+        assert_eq!(marked("شغّل (--dry-run) أو «/etc/pam.d»"), "شغّل (|--dry-run) أو «|/etc/pam.d»");
+        // A slash between words, numbers and Latin names keep their place.
+        for plain in ["تشغيل / إيقاف مؤقت", "فاتح/داكن", "من -5 إلى 5", "ملف config.toml", "24/7", "…", ""] {
+            assert_eq!(marked(plain), plain);
+        }
+    }
+
     #[test]
     fn text_direction_follows_the_first_letter() {
+        assert!(text_is_rtl("\u{200f}MangoWM وNiri"));
+        assert!(!text_is_rtl("MangoWM وNiri"));
         assert!(text_is_rtl("مرحبا world"));
         assert!(!text_is_rtl("~/Downloads/وثائق"));
         // An Arabic sentence that opens with a Latin name.
@@ -308,5 +457,43 @@ mod tests {
             assert!(!paragraph_is_rtl(text, true), "{text}");
         }
         assert!(text_is_rtl("«الاسم» (اختياري)"));
+        assert!(text_is_rtl("\u{200F}Fira Code: وضع عدم الاتصال"));
+        assert!(!text_is_rtl("\u{200E}خط.ttf") && !text_is_rtl("\u{200E}(3+4)/2"));
+        assert!(text_is_rtl("\u{200E}-999 إلى 999"));
+        // A sign such as ﷺ is a letter to Unicode, but no word of the text.
+        for text in ["ﷺ said to them", "Muhammad ﷺ", "Allah ﷻ"] {
+            assert!(!text_is_rtl(text) && !paragraph_is_rtl(text, true), "{text}");
+        }
+        assert!(text_is_rtl("ﷺ قال"));
+        for (lang, right) in [(mandara_i18n::Lang::Ar, true), (mandara_i18n::Lang::En, false)] {
+            mandara_i18n::with_language(Some(lang), || assert_eq!(text_is_rtl("ﷺ"), right, "alone it goes with the interface"));
+        }
+    }
+
+    /// Lines beside an icon on the right start there, whatever they open
+    /// with.
+    #[test]
+    fn a_line_that_opens_with_a_latin_name_still_reads_from_the_right() {
+        for (line, marked) in [
+            ("Mocha بعد حلول الظلام", "\u{200F}Mocha بعد حلول الظلام"),
+            ("/yt — البحث في YouTube", "\u{200F}\u{2066}/yt\u{2069} — البحث في YouTube"),
+            ("السمة: Nord", "السمة: Nord"),
+            ("Browser", "Browser"),
+            ("/ملاحظة note", "/ملاحظة note"),
+        ] {
+            let shown = rtl_line(line.into());
+            assert_eq!(shown, marked);
+            assert!(!has_rtl(line) || text_is_rtl(&shown));
+        }
+    }
+
+    #[test]
+    fn a_calculation_is_told_from_words() {
+        for sum in ["=12*7.5", "(3+4)/2", "10:30"] {
+            assert!(only_numbers(sum), "{sum}");
+        }
+        for words in ["", "=", "#", "سمة 3", ":heart 2", "/todo 5"] {
+            assert!(!only_numbers(words), "{words}");
+        }
     }
 }

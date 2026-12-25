@@ -257,6 +257,15 @@ impl DisplaysStudio {
             Err(error) => self.message = Some((error, true)),
         }
     }
+    /// Someone settled for what is on the screens.
+    fn dismissed(&mut self, result: Result<(), String>) {
+        self.finish_change();
+        self.heads_at = None;
+        match result {
+            Ok(()) => (self.testing, self.message) = (None, None),
+            Err(error) => self.message = Some((error, true)),
+        }
+    }
     /// Someone undid it, or tried to; `was` before that.
     fn reverted(&mut self, result: Result<bool, String>, was: Option<Testing>) {
         self.finish_change();
@@ -280,6 +289,22 @@ impl Global for DisplaysStudio {}
 
 fn st(cx: &mut gpui::App) -> &mut DisplaysStudio {
     cx.default_global::<DisplaysStudio>()
+}
+
+/// Saves the arrangement on the screens with `into`, or says why not.
+fn save_arrangement(cx: &mut gpui::App, into: impl FnOnce(&mut ShellConfig, Vec<OutputConfig>) + 'static) {
+    let now = super::display_control::to_save(cx);
+    cx.spawn(async move |cx| {
+        let now = now.await;
+        cx.update(|cx| {
+            match now {
+                Ok(outputs) => update_config(cx, move |c| into(c, outputs)),
+                Err(error) => st(cx).message = Some((error, true)),
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 // ── Pure geometry (unit-tested) ─────────────────────────────────────────────
@@ -389,7 +414,7 @@ fn mode_label(c: &OutputConfig) -> String {
     if let (Some(w), Some(h)) = (c.width, c.height) {
         parts.push(format!("{w}×{h}"));
     }
-    if let Some(r) = c.refresh_mhz {
+    if let Some(r) = c.refresh_mhz.filter(|r| *r > 0) {
         parts.push(rate_label(r));
     }
     if let Some(s) = c.scale {
@@ -574,6 +599,9 @@ fn running_target() -> Option<Target> {
         d if d.contains("aqueous") => Some(Target::Aqueous),
         d if d.contains("labwc") => Some(Target::Labwc),
         d if d.contains("cosmic") => Some(Target::Cosmic),
+        d if d.contains("driftwm") => Some(Target::Drift),
+        d if d.contains("pinnacle") => Some(Target::Pinnacle),
+        d if d.split(':').any(|name| name == "jay") => Some(Target::Jay),
         d if d.contains("river") => Some(Target::River),
         d if d.contains("kde") || d.contains("plasma") || d.contains("kwin") => Some(Target::KWin),
         _ => None,
@@ -656,6 +684,26 @@ fn test_banner(testing: Testing, p: &MandaraPalette, cx: &mut Context<StudioView
                         let r = task.await;
                         let _ = this.update(cx, |_, cx| {
                             st(cx).reverted(r, was);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                    cx.notify();
+                },
+            )),
+        ))
+        .children((testing == Testing::Failed).then(||
+            button("display-dismiss", "check", t("Dismiss"), false, p).on_click(cx.listener(
+                |_, _: &ClickEvent, _, cx| {
+                    if st(cx).busy {
+                        return;
+                    }
+                    st(cx).begin_change();
+                    let task = super::display_control::dismiss(cx);
+                    cx.spawn(async move |this, cx| {
+                        let result = task.await;
+                        let _ = this.update(cx, |_, cx| {
+                            st(cx).dismissed(result);
                             cx.notify();
                         });
                     })
@@ -948,12 +996,17 @@ impl StudioView {
         display: &SharedString,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // How arranging works, only where there is something to arrange.
+        let help = match &st(cx).heads {
+            Some(Ok(heads)) if !heads.is_empty() => t(
+                "Edges snap together. Changes apply only when you press Apply, and come back on their own unless you keep them.",
+            ),
+            _ => "",
+        };
         let head = || {
             section_head(
                 t("Arrangement"),
-                t(
-                    "Edges snap together. Changes apply only when you press Apply, and come back on their own unless you keep them.",
-                ),
+                help,
                 vec![],
                 display.clone(),
                 p,
@@ -984,6 +1037,19 @@ impl StudioView {
                         .child(heading(
                             t("Display configuration isn't available"),
                             detail,
+                            p,
+                        ))
+                        .into_any_element()],
+                );
+            }
+            // Told apart from displays that are turned off, which are listed.
+            Some(Ok(h)) if h.is_empty() => {
+                return page_section(
+                    head(),
+                    [card(p)
+                        .child(heading(
+                            t("Display configuration isn't available"),
+                            t("The compositor reports no displays to arrange, as when it runs in a window of another desktop."),
                             p,
                         ))
                         .into_any_element()],
@@ -1455,9 +1521,11 @@ impl StudioView {
                     }
                 }),
             );
+        let resolutions = h.resolutions();
+        // A display inside another desktop's window reports no modes.
+        let any_resolution = !resolutions.is_empty();
         let mut res = chips();
-        for (n, (w, hgt)) in h
-            .resolutions()
+        for (n, (w, hgt)) in resolutions
             .into_iter()
             .take(MAX_RESOLUTIONS)
             .enumerate()
@@ -1479,6 +1547,7 @@ impl StudioView {
             );
         }
         let mut rates = chips();
+        let mut any_rate = false;
         if let (Some(w), Some(hgt)) = (c.width, c.height) {
             let offered = h.refresh_rates(w as i32, hgt as i32);
             // The offered rate closest to the chosen one is the active chip.
@@ -1488,6 +1557,7 @@ impl StudioView {
                     .copied()
                     .min_by_key(|r| (*r as i64 - cur as i64).abs())
             });
+            any_rate = !offered.is_empty();
             for (n, r) in offered.into_iter().take(MAX_RATES).enumerate() {
                 let active = closest == Some(r);
                 rates = rates.child(
@@ -1605,8 +1675,8 @@ impl StudioView {
             )
             .child(row(tk("Power"), power.into_any_element()))
             .when(c.enabled, |el| {
-                el.child(row(tk("Resolution"), res.into_any_element()))
-                    .child(row(tk("Refresh rate"), rates.into_any_element()))
+                el.when(any_resolution, |el| el.child(row(tk("Resolution"), res.into_any_element())))
+                    .when(any_rate, |el| el.child(row(tk("Refresh rate"), rates.into_any_element())))
                     .child(row(tk("Scale"), scale_row.into_any_element()))
                     .child(row(tk("Rotation"), rot.into_any_element()))
                     .when_some(vrr, |el, v| {
@@ -1823,7 +1893,6 @@ impl StudioView {
                 .balanced(n)
                 .render(cards)
         };
-        let snapshot: Vec<OutputConfig> = heads.iter().map(outputs::Head::to_config).collect();
         let default_name = heads
             .iter()
             .filter(|h| h.enabled)
@@ -1838,8 +1907,9 @@ impl StudioView {
             .join(" + ");
         let save = button("profile-save", "plus", t("Save as profile"), false, p).on_click(
             move |_, _, cx| {
-                let profile = DisplayProfile::new(default_name.clone(), snapshot.clone());
-                update_config(cx, move |c| {
+                let name = default_name.clone();
+                save_arrangement(cx, |c, outputs| {
+                    let profile = DisplayProfile::new(name, outputs);
                     c.displays.profiles.retain(|p| p.name != profile.name);
                     c.displays.profiles.push(profile);
                 });
@@ -1855,7 +1925,6 @@ impl StudioView {
             .into_iter()
             .filter(|n| heads.iter().any(|h| &h.name == n))
             .collect();
-        let current: Vec<OutputConfig> = heads.iter().map(outputs::Head::to_config).collect();
         // The shell also restores saved arrangements on compositors without a drop-in.
         let keep = if persisted {
             button("display-unpersist", "close", t("Stop saving"), false, p)
@@ -1870,10 +1939,7 @@ impl StudioView {
                 p,
             )
             .on_click(move |_, _, cx| {
-                let list = current.clone();
-                update_config(cx, move |c| {
-                    mandara_config::outputs::remember(&mut c.compositor.outputs, list)
-                });
+                save_arrangement(cx, |c, outputs| mandara_config::outputs::remember(&mut c.compositor.outputs, outputs));
             })
             .into_any_element()
         };
@@ -2534,6 +2600,12 @@ mod persistence_tests {
         assert_eq!((state.testing, state.message.take()), (Some(Testing::Failed), Some(("no".into(), true))));
         state.reverted(Ok(true), Some(Testing::Failed));
         assert_eq!((state.testing, state.message.take()), (None, Some((t("Reverted").into(), false))));
+        // Or what is on the screens will do.
+        state.testing = Some(Testing::Failed);
+        state.dismissed(Err("no".into()));
+        assert_eq!((state.testing, state.message.clone()), (Some(Testing::Failed), Some(("no".into(), true))));
+        state.dismissed(Ok(()));
+        assert_eq!((state.testing, state.message.take()), (None, None));
 
         // Kept a moment too late.
         state.applied(Vec::new(), 1);

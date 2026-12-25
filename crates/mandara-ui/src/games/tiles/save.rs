@@ -30,6 +30,9 @@ pub struct GameFile {
     pub rng: u64,
     pub won: bool,
     pub keep_going: bool,
+    /// Its size was picked in the game, not taken from the settings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub picked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<UndoFile>,
 }
@@ -73,6 +76,7 @@ impl GameFile {
             rng: g.rng.0,
             won: g.won,
             keep_going: g.keep_going,
+            picked: g.picked,
             undo: g.undo.map(|u| UndoFile { cells: cells_hex(&u.cells, n), score: u.score, moves: u.moves, rng: u.rng }),
         }
     }
@@ -89,6 +93,7 @@ impl GameFile {
         g.rng = Rng(self.rng);
         g.won = self.won;
         g.keep_going = self.keep_going;
+        g.picked = self.picked;
         g.undo = match &self.undo {
             Some(u) => Some(Snapshot { cells: parse_cells(&u.cells, n)?, score: u.score, rng: u.rng, moves: u.moves }),
             None => None,

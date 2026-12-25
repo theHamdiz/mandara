@@ -130,6 +130,9 @@ pub fn label(w: &DesktopWidget) -> (&'static str, &'static str) {
             dc::MIRRORED_BARS => (tk("Mirrored bars"), "waves"),
             dc::SUDOKU => (tk("Sudoku"), "sudoku"),
             dc::TILES => ("2048", "game-2048"),
+            dc::PICTURE_PUZZLE => (tk("Picture puzzle"), "jigsaw"),
+            dc::NUMBER_SLIDE => (tk("Number slide"), "number-slide"),
+            dc::MINESWEEPER => (tk("Minesweeper"), "minesweeper"),
             _ => (tk("Plugin widget"), "package"),
         },
     }

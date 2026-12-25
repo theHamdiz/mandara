@@ -979,7 +979,7 @@ fn info(
                         }))
                         .font_weight(FontWeight::SEMIBOLD)
                         .when(!rtl_title, |el| {
-                            el.line_clamp(TITLE_MAX_LINES).text_ellipsis()
+                            el.clamp_text(TITLE_MAX_LINES)
                         }),
                 )
                 .when(!snap.state.artist.is_empty(), |el| {

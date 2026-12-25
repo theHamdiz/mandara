@@ -420,7 +420,7 @@ impl LockScreen {
             parts.push(format!("♪ {m}"));
         }
         if snap.notifications > 0 {
-            parts.push(mandara_i18n::tf("{count} notifications", &[("count", &snap.notifications)]));
+            parts.push(crate::plugins::notifications::count_label(snap.notifications));
         }
         if parts.is_empty() {
             return;

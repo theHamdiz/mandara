@@ -23,7 +23,7 @@ write a third-party plugin, [PLUGINS.md](PLUGINS.md) is all you need.
 ## What Mandara is
 
 Mandara is a Wayland desktop shell for **MangoWM, Niri, Hyprland, Umbriel, Sway,
-River Classic, KWin, Aqueous, labwc, COSMIC and DriftWM**: the
+River Classic, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle**: the
 bar, panels, sidebar, dock, launcher, notifications, on-screen displays,
 wallpaper engine, lock screen, login manager and more, shipped as **one
 native Rust binary** (`mandara`) built on [GPUI](https://github.com/zed-industries/zed),
@@ -40,15 +40,15 @@ Zed's GPU-accelerated UI framework.
   previews live, and Studio's CPU and memory never count against the
   shell's.
 - **Everything is a plugin.** Bar items, panels and sidebar cards are
-  plugins: 108 built-in plugins compiled into the shell, and third-party ones
+  plugins: 111 built-in plugins compiled into the shell, and third-party ones
   written in Rust, compiled to WebAssembly and run sandboxed.
 - **Ready-made desktops.** Studio offers 20 bar presets and 20 Looks, with
   light and dark palettes and live settings across 34 pages.
-- **Every compositor is first-class.** All eleven supported compositors are
-  modelled natively, not squeezed into a lowest common denominator: MangoWM's
-  and River's bitmask tags; Niri's, Hyprland's, Umbriel's, Sway's and Aqueous's
-  workspaces; KWin's virtual desktops; labwc's and COSMIC's workspaces over
-  the standard ext-workspace protocol; and DriftWM's canvas bookmarks.
+- **Every compositor is first-class.** All thirteen supported compositors are
+  modelled natively, not squeezed into a lowest common denominator: MangoWM's,
+  River's and Pinnacle's tags; Niri's, Hyprland's, Umbriel's, Sway's and Aqueous's
+  workspaces; KWin's virtual desktops; labwc's, COSMIC's and Jay's workspaces
+  over the standard ext-workspace protocol; and DriftWM's canvas bookmarks.
 
 ## Repository map
 
@@ -58,7 +58,7 @@ Zed's GPU-accelerated UI framework.
 | `crates/mandara-core` | GPUI layer-shell surface specs, the analytical spring solver, OKLCH tweening, frame-synced input-region masking, the chromatic-glass material, output geometry and the software (`wl_shm`) canvas. |
 | `crates/mandara-config` | The TOML schema and defaults, the reactive `ConfigStore` with its file watcher, XDG paths, and the non-destructive MangoWM / Niri / Hyprland / Umbriel / Sway / River emitters and conflict scanner. |
 | `crates/mandara-theme` | The color engine: `Color` (OKLCH, gamut mapping, WCAG contrast), `MandaraPalette` tokens, HCT wallpaper quantization, the theme catalog (`themes/*.toml`) and app theme templates. |
-| `crates/mandara-compositor` | The `CompositorBackend` trait, the navigation model, and the drivers for all eleven compositors: MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC and DriftWM (`ext_workspace/` serves labwc and COSMIC; DriftWM uses its JSON socket; River's, KWin's (Plasma virtual desktops) and COSMIC's protocols are generated from `protocols/*.xml`). |
+| `crates/mandara-compositor` | The `CompositorBackend` trait, the navigation model, and the drivers for all thirteen compositors: MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay and Pinnacle (`ext_workspace/` serves labwc, COSMIC and Jay; DriftWM uses its JSON socket; Pinnacle its gRPC socket; River's, KWin's (Plasma virtual desktops) and COSMIC's protocols are generated from `protocols/*.xml`). |
 | `crates/mandara-services` | D-Bus and system service actors (MPRIS, notifications, tray, UPower, NetworkManager, polkit, audio, keyrings, …), the marketplace client and the self-updater. |
 | `crates/mandara-plugins` | The plugin runtime: manifests, the registry, `CommandSpec` and the command catalog, plugin lifecycle, the wasmtime host and the WIT contract (`wit/plugin.wit`). |
 | `crates/mandara-ui` | The shell's views: bar, panels, sidebar, launcher, OSDs, lock screen, desktop and backdrop, the UI kit and every first-party plugin (`src/plugins/`). |
@@ -299,7 +299,7 @@ Mandara is design-first: it should never look like an unstyled toolkit.
   speed settings.
 - **Typography.** Tabular numerals (`fonts::tabular_nums`) on clocks,
   percentages and counters so widths never jitter. Latin and Arabic are
-  both first-class (Inter, JetBrains Mono, Alexandria, Cairo).
+  both first-class (Inter, JetBrains Mono, Alexandria).
 - **Right to left.** In Arabic the interface mirrors. Use the `Bidi`
   helpers (`crates/mandara-ui/src/bidi.rs`): `row` for reading order,
   `ltr_row` for things that stay left to right (times, key chords, media

@@ -46,7 +46,7 @@ impl Condition {
     /// The condition's name in the current language.
     pub fn label(self) -> &'static str {
         match self {
-            Condition::Clear => t("Clear"),
+            Condition::Clear => t("Clear sky"),
             Condition::PartlyCloudy => t("Partly cloudy"),
             Condition::Cloudy => t("Cloudy"),
             Condition::Fog => t("Fog"),

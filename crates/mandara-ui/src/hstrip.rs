@@ -50,6 +50,8 @@ pub struct HStrip {
     drag: Rc<Cell<Option<Drag>>>,
     /// Right to left: the scroll range the position was last set for.
     rtl_range: Rc<Cell<f32>>,
+    /// Right to left: how far the strip was scrolled from its right end then.
+    rtl_gone: Rc<Cell<f32>>,
 }
 
 /// The offset (≤ 0) and range to keep for a strip whose scroll range is
@@ -83,6 +85,13 @@ impl HStrip {
         (range - seen).abs() > EDGE_EPSILON_PX
     }
 
+    /// The offset the strip was left at. GPUI clamps it as soon as fewer
+    /// chips are laid out, which would lose the place from the right end.
+    fn left_at(&self, max: f32) -> f32 {
+        let (offset, seen) = (f32::from(self.scroll.offset().x), self.rtl_range.get());
+        if max < seen && offset <= EDGE_EPSILON_PX - max { self.rtl_gone.get() - seen } else { offset }
+    }
+
     /// Moves to `x` (≤ 0), clamped to the content.
     fn set_x(scroll: &ScrollHandle, x: f32) {
         let max = f32::from(scroll.max_offset().x).max(0.0);
@@ -97,8 +106,10 @@ impl HStrip {
             (self.scroll.clone(), self.scroll.clone(), self.scroll.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone());
         let rtl = crate::bidi::rtl();
         let old = self.scroll.offset();
-        let (x, range) = settled(old.x.into(), self.rtl_range.get(), self.scroll.max_offset().x.into(), rtl);
+        let max = f32::from(self.scroll.max_offset().x);
+        let (x, range) = settled(self.left_at(max), self.rtl_range.get(), max, rtl);
         self.rtl_range.set(range);
+        self.rtl_gone.set(range + x);
         if x != f32::from(old.x) {
             self.scroll.set_offset(point(px(x), old.y));
         }
@@ -192,7 +203,7 @@ impl HStrip {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, WindowHandle, WindowOptions, canvas, div, px, size};
+    use gpui::{AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, WindowHandle, WindowOptions, canvas, div, point, px, size};
 
     use super::{HStrip, settled};
     use crate::bidi::Bidi as _;
@@ -204,6 +215,7 @@ mod tests {
     struct Strip {
         strip: HStrip,
         chips: usize,
+        width: f32,
         /// Where the first chip was drawn.
         first: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     }
@@ -216,7 +228,7 @@ mod tests {
                 let mark = canvas(move |bounds, _, _| if i == 0 { first.set(bounds) }, |_, _, _, _| {}).size_full();
                 div().flex_none().w(px(CHIP)).h_full().child(mark)
             });
-            div().w(px(WIDTH)).h(px(CHIP)).child(self.strip.row("chips").w_full().h_full().row().children(chips))
+            div().w(px(self.width)).h(px(CHIP)).child(self.strip.row("chips").w_full().h_full().row().children(chips))
         }
     }
 
@@ -227,7 +239,7 @@ mod tests {
         mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
             crate::test_app::run(&[|cx| {
                 let window: WindowHandle<Strip> = cx
-                    .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: HStrip::new(), chips: 1, first: Default::default() }))
+                    .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: HStrip::new(), chips: 1, width: WIDTH, first: Default::default() }))
                     .expect("a window");
                 // Draws once: whether another frame is asked for, and where
                 // the first chip ends.
@@ -246,9 +258,75 @@ mod tests {
                 assert_eq!(draw(1), (false, WIDTH), "fits from the start");
                 assert!(draw(5).0, "too many now");
                 assert_eq!(draw(5), (false, WIDTH), "one more frame shows the first chip");
+                assert!(draw(4).0, "fewer, still too many");
+                assert_eq!(draw(4), (false, WIDTH), "the first chip stays in sight");
                 assert!(draw(2).0, "filtered: they fit");
                 assert_eq!(draw(2), (false, WIDTH), "at the right edge after one more frame");
                 assert_eq!(draw(1), (false, WIDTH), "still fitting: nothing more to ask");
+                draw(5);
+                assert_eq!(draw(5), (false, WIDTH), "too many again");
+                draw(3);
+                assert_eq!(draw(3), (false, WIDTH), "fewer, still too many: the first chip stays in place");
+            }]);
+        });
+    }
+
+    /// A strip left at `offset` when its range was `seen`.
+    fn left(offset: f32, seen: f32) -> HStrip {
+        let strip = HStrip::new();
+        strip.rtl_range.set(seen);
+        strip.rtl_gone.set(seen + offset);
+        strip.scroll.set_offset(point(px(offset), px(0.0)));
+        strip
+    }
+
+    /// The layout cuts the offset to a smaller range before the strip sees
+    /// it; a scroll sets it too, and may come as the range changes.
+    #[test]
+    fn a_cut_offset_is_told_from_a_scroll() {
+        let now = |offset: f32, seen: f32, x: f32, max: f32| {
+            let strip = left(offset, seen);
+            strip.scroll.set_offset(point(px(x), px(0.0)));
+            strip.left_at(max)
+        };
+        assert_eq!(now(-200.0, 200.0, -40.0, 40.0), -200.0, "cut to the smaller range");
+        assert_eq!(now(-200.0, 200.0, -120.0, 200.0), -120.0, "scrolled");
+        assert_eq!(now(-200.0, 200.0, -199.6, 200.0), -199.6, "scrolled a little");
+        assert_eq!(now(-200.0, 200.0, -30.0, 100.0), -30.0, "scrolled as the range changed");
+        assert_eq!(now(-200.0, 200.0, 0.0, 0.0), -200.0, "everything fits");
+        assert_eq!(now(-150.0, 200.0, -100.0, 100.0), -150.0, "scrolled on, then cut");
+    }
+
+    /// A strip in a window that gets `wide`r after it was laid out: at its
+    /// first chip it stays there, scrolled on it keeps the place.
+    #[test]
+    fn a_right_to_left_strip_keeps_its_place_in_a_wider_window() {
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            crate::test_app::run(&[|cx| {
+                const CHIPS: usize = 8;
+                const WIDER: f32 = 440.0;
+                for scrolled in [0.0, 60.0] {
+                    let window: WindowHandle<Strip> = cx
+                        .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: HStrip::new(), chips: CHIPS, width: WIDTH, first: Default::default() }))
+                        .expect("a window");
+                    let mut draw = |width: f32, by: f32| {
+                        window
+                            .update(cx, |view, _, cx| {
+                                view.width = width;
+                                let x = f32::from(view.strip.scroll.offset().x);
+                                HStrip::set_x(&view.strip.scroll, x + by);
+                                cx.notify();
+                            })
+                            .expect("the window");
+                        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).expect("a frame");
+                        f32::from(window.read(cx).expect("the view").first.get().right())
+                    };
+                    draw(WIDTH, 0.0);
+                    assert_eq!(draw(WIDTH, 0.0), WIDTH);
+                    assert_eq!(draw(WIDTH, scrolled), WIDTH + scrolled);
+                    draw(WIDER, 0.0);
+                    assert_eq!(draw(WIDER, 0.0), WIDER + scrolled, "scrolled by {scrolled}");
+                }
             }]);
         });
     }

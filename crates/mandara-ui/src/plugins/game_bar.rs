@@ -1,0 +1,70 @@
+//! The games' bar items and commands: what they have in common.
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use mandara_i18n::t;
+use mandara_plugins::{Args, CommandSpec, Output};
+use serde_json::Value;
+
+use gpui::{AnyView, App, Entity, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder as _, px};
+
+use super::fn_view_observing;
+use crate::fonts::tabular_nums;
+use crate::games::{self, Game};
+use crate::icons::icon;
+
+const BAR_ICON_PX: f32 = 15.0;
+const BAR_GAP_PX: f32 = 5.0;
+/// The bar shows whole seconds.
+const BAR_TICK: Duration = Duration::from_secs(1);
+
+/// A bar item: the game's glyph and, while `text` has something to say,
+/// that beside it (`true`: it changes every second).
+pub(super) fn item<T: Game>(model: &Entity<T>, glyph: &'static str, text: fn(&T, Instant) -> Option<(String, bool)>, window: &mut Window, cx: &mut App) -> AnyView {
+    let model = model.clone();
+    fn_view_observing(
+        None,
+        move |cx| Some(cx.observe(&model, |_, _, cx| cx.notify())),
+        move |palette, window, cx| {
+            let shown = games::if_live::<T>(cx).and_then(|m| text(m.read(cx), Instant::now()));
+            if shown.as_ref().is_some_and(|(_, ticks)| *ticks) {
+                super::panel_fx::redraw_in(BAR_TICK, window, cx);
+            }
+            div()
+                .flex()
+                .items_center()
+                .gap(px(BAR_GAP_PX))
+                .child(icon(glyph, crate::style::bar_icon(BAR_ICON_PX), palette.on_surface))
+                .when_some(shown, |el, (s, _)| el.child(div().font_features(tabular_nums()).child(s)))
+                .into_any_element()
+        },
+        window,
+        cx,
+    )
+}
+
+/// A game's `mandara msg` command. Its save is read on the first one, which
+/// waits for it: a key bound to a move works the first time. The model is
+/// let go a while after the last.
+pub(super) fn command<T: Game>(path: &'static str, summary: &'static str, run: impl Fn(&Args, &Entity<T>, &mut App) -> Result<Value, String> + 'static) -> CommandSpec {
+    let run = Rc::new(run);
+    CommandSpec::new_output(path, summary, move |args, cx| {
+        let model = games::model::<T>(cx);
+        games::keep_for_command::<T>(cx);
+        if model.read(cx).is_loaded() {
+            return run(args, &model, cx).map(Output::Value);
+        }
+        let (answer, answered) = async_channel::bounded(1);
+        let later = {
+            // Weak: a game let go meanwhile takes its commands with it.
+            let (run, args, model) = (run.clone(), args.clone(), model.downgrade());
+            move |cx: &mut App| {
+                if let Some(model) = model.upgrade() {
+                    let _ = answer.try_send(run(&args, &model, cx).map(|v| v.to_string()));
+                }
+            }
+        };
+        if games::when_loaded(&model, later, cx) { Ok(Output::Pending(answered)) } else { Err(t("Loading…").into()) }
+    })
+}

@@ -84,6 +84,8 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         "arrow" => r#"<path d="M5 19L19 5M10 5h9v9"/>"#.into(),
         "undo" => r#"<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>"#.into(),
         "pointer" => r#"<path d="M5 3.5l13 7.2-5.8 1.6-2.5 5.6z"/>"#.into(),
+        // Two arrows away from each other: a larger view of the same thing.
+        "expand" => r#"<path d="M14 5h5v5"/><path d="M19 5l-6 6"/><path d="M10 19H5v-5"/><path d="M5 19l6-6"/>"#.into(),
         "maximize" => r#"<rect x="5" y="5" width="14" height="14" rx="3"/>"#.into(),
         // A master–stack tiling layout (Studio → Compositor).
         "tiles" => r#"<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M11 4.5v15M11 12h9.5"/>"#.into(),
@@ -173,6 +175,13 @@ fn icon_body(name: &str) -> Option<Cow<'static, str>> {
         // The games: one Sudoku box with a filled cell; four tiles, one merged.
         "sudoku" => r#"<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M9.2 3.5v17M14.8 3.5v17M3.5 9.2h17M3.5 14.8h17"/><rect x="15.6" y="4.4" width="4" height="4" rx="1" fill="black" stroke="none"/>"#.into(),
         "game-2048" => r#"<rect x="3.5" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="2"/><rect x="13" y="13" width="7.5" height="7.5" rx="2" fill="black"/>"#.into(),
+        // More games: an interlocking piece, a tile sliding into the gap, a
+        // flag on a cell; the flag and the mine on the field.
+        "jigsaw" => r#"<path d="M5.5 6.5H10.75C10.75 5.1 9.8 5.1 9.8 4.2C9.8 3.8 10.4 3.5 12 3.5C13.6 3.5 14.2 3.8 14.2 4.2C14.2 5.1 13.25 5.1 13.25 6.5H15.5Q17.5 6.5 17.5 8.5V10.75C18.9 10.75 18.9 9.8 19.8 9.8C20.2 9.8 20.5 10.4 20.5 12C20.5 13.6 20.2 14.2 19.8 14.2C18.9 14.2 18.9 13.25 17.5 13.25V18.5Q17.5 20.5 15.5 20.5H13.25C13.25 19.1 14.2 19.1 14.2 18.2C14.2 17.8 13.6 17.5 12 17.5C10.4 17.5 9.8 17.8 9.8 18.2C9.8 19.1 10.75 19.1 10.75 20.5H5.5Q3.5 20.5 3.5 18.5V13.25C4.9 13.25 4.9 14.2 5.8 14.2C6.2 14.2 6.5 13.6 6.5 12C6.5 10.4 6.2 9.8 5.8 9.8C4.9 9.8 4.9 10.75 3.5 10.75V8.5Q3.5 6.5 5.5 6.5Z"/>"#.into(),
+        "number-slide" => r#"<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><rect x="5.1" y="5.4" width="5.6" height="5.6" rx="1.2" fill="black" stroke="none"/><rect x="13.3" y="5.4" width="5.6" height="5.6" rx="1.2" fill="black" stroke="none"/><rect x="9.2" y="13" width="5.6" height="5.6" rx="1.2" fill="black" stroke="none"/>"#.into(),
+        "minesweeper" => r#"<rect x="3.5" y="3.5" width="17" height="17" rx="3"/><path d="M8.25 6.5v10M7 16.5h2.5"/><path d="M8.25 6.6h.9l6.3 2.6q.7 .3 0 .6l-6.3 2.6h-.9z" fill="black" stroke="none"/>"#.into(),
+        "flag" => r#"<path d="M7 4v16M5 20h4"/><path d="M7 4.5h1.2l9.1 3.7q1 .4 0 .8l-9.1 3.7H7z" fill="black" stroke="none"/>"#.into(),
+        "mine" => r#"<path d="M12 4.3v2M12 17.7v2M4.3 12h2M17.7 12h2M6.5 6.5 8 8M16 16l1.5 1.5M17.5 6.5 16 8M8 16l-1.5 1.5"/><path d="M12 5.8a6.2 6.2 0 1 0 0 12.4a6.2 6.2 0 1 0 0-12.4zM10 9.3a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0z" fill="black" stroke="none" fill-rule="evenodd"/>"#.into(),
         "redo" => r#"<path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>"#.into(),
         "eraser" => r#"<path d="M9 19.5h11"/><path d="M5.2 15.3l9.6-9.6a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L12 18.5H8.4z"/><path d="M9.6 10.9l4.6 4.6"/>"#.into(),
         "lightbulb" => r#"<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2V16h5v-.2c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3z"/>"#.into(),
@@ -256,7 +265,7 @@ pub const ICON_NAMES: &[&str] = &[
     "calendar", "grid", "search", "bell", "coffee", "window", "sidebar", "headphones", "check", "chevron-right", "chevron-left",
     "chevron-down", "chevron-up", "refresh", "translate", "camera", "clipboard", "crop", "monitor", "trash", "timer", "pin", "pin-off", "close", "plus", "note", "quote",
     "list-check", "circle", "skip", "cloud", "cloud-sun", "cloud-moon", "rain", "snow", "fog", "bolt", "droplet", "wind",
-    "sunset", "thermometer", "image", "minus", "maximize", "arrow", "undo", "pointer", "keyboard", "text-scan", "crosshair", "sliders", "equalizer", "globe",
+    "sunset", "thermometer", "image", "minus", "maximize", "expand", "arrow", "undo", "pointer", "keyboard", "text-scan", "crosshair", "sliders", "equalizer", "globe",
     "eject", "usb", "box", "package", "gauge", "leaf", "download", "server", "terminal", "battery", "plug", "external", "github", "discord", "rss", "folder",
     "stop", "heart", "alert", "zap",
     "eyedropper", "waves", "arrow-down", "arrow-up", "shield", "copy", "clock", "flame",
@@ -264,7 +273,7 @@ pub const ICON_NAMES: &[&str] = &[
     "git-branch", "workflow", "bug",
     "arch", "book", "info",
     "hadith", "bookmark", "message", "messages", "radio",
-    "sudoku", "game-2048", "redo", "eraser", "lightbulb",
+    "sudoku", "game-2048", "jigsaw", "number-slide", "minesweeper", "flag", "mine", "redo", "eraser", "lightbulb",
     "clock-digital", "vinyl", "hourglass",
     "stash", "list", "layers",
 ];

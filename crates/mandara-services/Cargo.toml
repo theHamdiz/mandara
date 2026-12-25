@@ -28,6 +28,7 @@ mandara-i18n.workspace = true
 zbus.workspace = true
 oo7.workspace = true
 async-io.workspace = true
+async-signal.workspace = true
 # One shared executor for every service actor (see runtime.rs).
 async-executor = "1.14.1"
 async-lock = "3.5"
@@ -62,6 +63,9 @@ sha-crypt.workspace = true
 ab_glyph = "0.2"
 # 0.23: the fontdb cosmic-text 0.19 (GPUI's text stack) uses.
 fontdb = "0.23"
+# Font library previews (font_library/preview.rs): the shaper and rasteriser
+# GPUI already links, used on a worker with a font database of its own.
+cosmic-text = "0.19.0"
 # The screen recorder's AV1 + WebM sink, shared with the wallpaper generator.
 mandara-av1.workspace = true
 # The wallpaper generator's recipes and protocol; the engine is the

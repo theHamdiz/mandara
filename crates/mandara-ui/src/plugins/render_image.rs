@@ -6,13 +6,13 @@ use gpui::RenderImage;
 
 /// A render-image handle allocated before a decode's temporary buffers,
 /// so the retained allocation doesn't land above them on the heap.
-pub(super) struct PreparedImage {
+pub(crate) struct PreparedImage {
     image: Arc<RenderImage>,
 }
 
 impl PreparedImage {
     /// Allocates the empty handle; call it on the worker before decoding.
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             image: Arc::new(RenderImage::new(
                 smallvec::SmallVec::<[image::Frame; 1]>::new(),
@@ -21,7 +21,7 @@ impl PreparedImage {
     }
 
     /// The handle stays private until its owned pixel buffer is ready.
-    pub(super) fn finish(mut self, mut rgba: image::RgbaImage) -> Arc<RenderImage> {
+    pub(crate) fn finish(mut self, mut rgba: image::RgbaImage) -> Arc<RenderImage> {
         for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }

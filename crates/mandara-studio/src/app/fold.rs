@@ -102,7 +102,7 @@ impl StudioView {
                     .flex_col()
                     .gap(px(SPACE_3_PX))
                     .child(div().text_size(px(TEXT_14_PX)).font_weight(FontWeight::SEMIBOLD).text_color(p.on_surface.hsla()).child(mandara_ui::bidi::paragraph(head.title)))
-                    .when(!open && !head.preview.is_empty(), |el| el.child(div().truncate().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(head.preview))),
+                    .when(!open && !head.preview.is_empty(), |el| el.child(div().truncate().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(head.preview)))),
             )
             .children(head.trailing)
             .children(head.badge.map(|b| {

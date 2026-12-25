@@ -335,7 +335,7 @@ impl StudioView {
                     .row()
                     .flex_col()
                     .child(div().row().items_center().gap(px(SPACE_8_PX)).pb(px(SPACE_4_PX)).child(icon("monitor", ICON_14_PX, p.primary)).child(div().font_weight(FontWeight::SEMIBOLD).child(t("GPU"))))
-                    .when(gpu_parts.is_empty(), |el| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(t("This driver doesn't report per-process GPU memory."))))
+                    .when(gpu_parts.is_empty(), |el| el.child(div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("This driver doesn't report per-process GPU memory.")))))
                     .children(gpu_parts.iter().map(|(k, v)| row(tf("{region} memory", &[("region", &k.to_uppercase())]), mib(*v))))
                     .when_some(gpu_busy, |el, b| el.child(row(t("GPU busy").into(), format!("{b:.1}%"))));
                 let cache_block = div()

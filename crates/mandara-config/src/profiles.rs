@@ -297,6 +297,7 @@ pub fn apply(cfg: &ShellConfig, profile: &Profile) -> Result<ShellConfig> {
             .context("the profile doesn't fit this version's config")?
     };
     next.migrate_legacy();
+    crate::upgrade::upgrade_look_font(&mut next, crate::user_looks::find);
     keep_plugin_authority(&mut next, cfg);
     Ok(next)
 }
@@ -679,6 +680,7 @@ const VERSIONED: &[(&str, &str)] = &[
     ("desktop.widgets", "version"),
     ("dock", "pins_version"),
     ("motion", "presets_version"),
+    ("looks", "fonts_version"),
 ];
 
 /// Writes grain in full so a later import can tell this export from an older

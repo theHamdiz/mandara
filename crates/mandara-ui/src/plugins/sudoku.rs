@@ -11,7 +11,7 @@ use gpui::{AppContext as _, IntoElement, ParentElement, Styled, div, prelude::Fl
 use mandara_config::desktop_cards as dc;
 use mandara_config::desktop_widgets::Anchor;
 use mandara_i18n::tk;
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
 use super::fn_view_observing;
 use crate::fonts::tabular_nums;
@@ -94,15 +94,10 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new("sudoku", tk("Play Sudoku: a new game, the board, digits, notes, hints and undo"), |a, cx| {
+        super::game_bar::command::<crate::games::sudoku::model::Sudoku>("sudoku", tk("Play Sudoku: a new game, the board, digits, notes, hints and undo"), |a, model, cx| {
             let action = a.get(0).unwrap_or("status");
             let value = a.get(1);
-            let model = crate::games::sudoku(cx);
-            crate::games::sudoku_command_done(cx);
             let changed = model.update(cx, |m, cx| -> Result<bool, String> {
-                if !m.loaded && action != "status" {
-                    return Err(mandara_i18n::t("Loading…").to_string());
-                }
                 Ok(match action {
                     "status" => false,
                     "new" => {

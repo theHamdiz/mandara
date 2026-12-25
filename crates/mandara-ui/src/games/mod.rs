@@ -1,4 +1,5 @@
-//! The game plugins' shared parts: Sudoku and 2048.
+//! The game plugins' shared parts: Sudoku, 2048, number slide, minesweeper
+//! and the picture puzzle.
 //!
 //! Each game has one model (one game in progress, its history and its
 //! records) shared by every surface that shows it: the bar's drop-down
@@ -13,12 +14,20 @@
 //!
 //! Resources: boards are fixed arrays of `u8` cells with bitmask notes;
 //! nothing runs while no view is visible (the Sudoku clock runs only while
-//! its panel is open or its desktop widget has the keyboard, 2048's tiles
-//! request frames only while they move).
+//! its panel is open or its desktop widget has the keyboard, tiles and
+//! pieces request frames only while they move). The newer games read their
+//! save only once something first shows them.
 
+pub mod attention;
+pub(crate) mod chrome;
 pub mod clock;
+pub mod jigsaw;
+pub mod jobs;
+pub mod mines;
 pub mod rng;
 pub mod save_io;
+pub mod sidebar_card;
+pub mod slide;
 pub mod sudoku;
 pub mod swipe;
 pub mod tiles;
@@ -90,11 +99,24 @@ pub struct Slot<T> {
     users: Users,
     /// Lets a command's model go once nothing used it for [`COMMAND_KEEP`].
     idle: Option<Task<()>>,
+    /// What waits for the save to be read.
+    waiting: Option<Waiting>,
 }
+
+/// Commands that came before the save was read, in order, and what notices
+/// that it was.
+struct Waiting {
+    run: Vec<Box<dyn FnOnce(&mut App)>>,
+    _loaded: Subscription,
+}
+
+/// Commands that wait at most. Reading a save takes milliseconds: more is a
+/// key held down.
+const MAX_WAITING: usize = 32;
 
 impl<T> Default for Slot<T> {
     fn default() -> Self {
-        Self { model: None, users: Users::default(), idle: None }
+        Self { model: None, users: Users::default(), idle: None, waiting: None }
     }
 }
 
@@ -120,23 +142,34 @@ impl Users {
 
 /// The live models (`None` until something shows the game).
 #[derive(Default)]
-struct Models {
+pub struct Models {
     sudoku: Slot<sudoku::model::Sudoku>,
     tiles: Slot<tiles::model::Tiles>,
+    slide: Slot<slide::model::Slide>,
+    mines: Slot<mines::model::Mines>,
+    jigsaw: Slot<jigsaw::model::Jigsaw>,
 }
 
 impl Global for Models {}
 
-/// The two games, for the helpers below.
-trait Game: Sized + 'static {
+/// The games, for the helpers below.
+pub trait Game: Sized + 'static {
     fn slot(models: &mut Models) -> &mut Slot<Self>;
     fn peek(models: &Models) -> &Slot<Self>;
     fn create(cx: &mut App) -> Entity<Self>;
+    /// The save was read.
+    fn is_loaded(&self) -> bool;
+    /// Reads the save, once.
+    fn load(&mut self, cx: &mut Context<Self>);
     /// Saves and stops the clock (the model is about to go).
     fn stop(&mut self, cx: &mut Context<Self>);
 }
 
 impl Game for sudoku::model::Sudoku {
+    // Without a save the first board takes a moment to work out.
+    fn is_loaded(&self) -> bool { self.loaded && self.game.is_some() }
+    // It starts as the model is made.
+    fn load(&mut self, _: &mut Context<Self>) {}
     fn slot(models: &mut Models) -> &mut Slot<Self> { &mut models.sudoku }
     fn peek(models: &Models) -> &Slot<Self> { &models.sudoku }
     fn create(cx: &mut App) -> Entity<Self> { Self::create(cx) }
@@ -144,13 +177,35 @@ impl Game for sudoku::model::Sudoku {
 }
 
 impl Game for tiles::model::Tiles {
+    fn is_loaded(&self) -> bool { self.loaded }
+    // It starts as the model is made.
+    fn load(&mut self, _: &mut Context<Self>) {}
     fn slot(models: &mut Models) -> &mut Slot<Self> { &mut models.tiles }
     fn peek(models: &Models) -> &Slot<Self> { &models.tiles }
     fn create(cx: &mut App) -> Entity<Self> { Self::create(cx) }
     fn stop(&mut self, cx: &mut Context<Self>) { Self::stop(self, cx) }
 }
 
-fn model<T: Game>(cx: &mut App) -> Entity<T> {
+/// One implementation per game: its slot, and the model's own functions.
+macro_rules! game {
+    ($model:ty, $slot:ident) => {
+        impl Game for $model {
+            fn is_loaded(&self) -> bool { self.loaded }
+            fn load(&mut self, cx: &mut Context<Self>) { attention::Played::ensure_loaded(self, cx) }
+            fn slot(models: &mut Models) -> &mut Slot<Self> { &mut models.$slot }
+            fn peek(models: &Models) -> &Slot<Self> { &models.$slot }
+            fn create(cx: &mut App) -> Entity<Self> { Self::create(cx) }
+            fn stop(&mut self, cx: &mut Context<Self>) { Self::stop(self, cx) }
+        }
+    };
+}
+
+game!(slide::model::Slide, slide);
+game!(mines::model::Mines, mines);
+game!(jigsaw::model::Jigsaw, jigsaw);
+
+/// A game's model, created on first use.
+pub fn model<T: Game>(cx: &mut App) -> Entity<T> {
     if let Some(m) = cx.try_global::<Models>().and_then(|m| T::peek(m).model.clone()) {
         return m;
     }
@@ -163,12 +218,13 @@ fn slot_mut<T: Game>(cx: &mut App) -> Option<&mut Slot<T>> {
     cx.has_global::<Models>().then(|| T::slot(cx.global_mut::<Models>()))
 }
 
-fn if_live<T: Game>(cx: &App) -> Option<Entity<T>> {
+/// A game's model if it exists (never creates it).
+pub fn if_live<T: Game>(cx: &App) -> Option<Entity<T>> {
     cx.try_global::<Models>().and_then(|m| T::peek(m).model.clone())
 }
 
 /// A view of the game was made: it holds the model until it is dropped.
-fn join<V: 'static, T: Game>(cx: &mut Context<V>) -> Subscription {
+pub fn join<V: 'static, T: Game>(cx: &mut Context<V>) -> Subscription {
     let slot = T::slot(cx.default_global::<Models>());
     slot.users.join();
     slot.idle = None;
@@ -188,17 +244,56 @@ fn join<V: 'static, T: Game>(cx: &mut Context<V>) -> Subscription {
 
 /// Saves the game and lets its model go (no view shows it, or the plugin
 /// was switched off).
-fn stop<T: Game>(cx: &mut App) {
+pub fn stop<T: Game>(cx: &mut App) {
     let Some(slot) = slot_mut::<T>(cx) else { return };
-    slot.idle = None;
+    (slot.idle, slot.waiting) = (None, None);
     if let Some(m) = slot.model.take() {
         m.update(cx, |m, cx| m.stop(cx));
     }
 }
 
+/// Runs `then` once the save of `model` was read, after what already waits;
+/// `false`: too much does.
+pub fn when_loaded<T: Game>(model: &Entity<T>, then: impl FnOnce(&mut App) + 'static, cx: &mut App) -> bool {
+    model.update(cx, T::load);
+    if let Some(waiting) = &mut T::slot(cx.default_global::<Models>()).waiting {
+        if waiting.run.len() >= MAX_WAITING {
+            return false;
+        }
+        waiting.run.push(Box::new(then));
+        return true;
+    }
+    let loaded = cx.observe(model, |model, cx| {
+        if model.read(cx).is_loaded()
+            && let Some(waiting) = slot_mut::<T>(cx).and_then(|slot| slot.waiting.take())
+        {
+            for run in waiting.run {
+                run(cx);
+            }
+        }
+    });
+    T::slot(cx.default_global::<Models>()).waiting = Some(Waiting { run: vec![Box::new(then)], _loaded: loaded });
+    true
+}
+
+/// Keeps the model though no view shows it, until [`let_go`].
+pub fn hold<T: Game>(cx: &mut App) {
+    let slot = T::slot(cx.default_global::<Models>());
+    slot.users.join();
+    slot.idle = None;
+}
+
+/// What [`hold`] was for is done: with no view of it, the model goes after
+/// [`COMMAND_KEEP`], and what it began has time to finish.
+pub fn let_go<T: Game>(cx: &mut App) {
+    if slot_mut::<T>(cx).is_some_and(|slot| slot.users.leave()) {
+        keep_for_command::<T>(cx);
+    }
+}
+
 /// A command used the model: with no view of it, let it go after
 /// [`COMMAND_KEEP`] without another command.
-fn keep_for_command<T: Game>(cx: &mut App) {
+pub fn keep_for_command<T: Game>(cx: &mut App) {
     if !cx.try_global::<Models>().is_some_and(|m| T::peek(m).users.none() && T::peek(m).model.is_some()) {
         return;
     }
@@ -242,22 +337,22 @@ pub fn join_tiles<V: 'static>(cx: &mut Context<V>) -> Subscription {
     join::<V, tiles::model::Tiles>(cx)
 }
 
-/// `mandara msg sudoku` used the model.
-pub fn sudoku_command_done(cx: &mut App) {
-    keep_for_command::<sudoku::model::Sudoku>(cx);
-}
-
-/// `mandara msg 2048` used the model.
-pub fn tiles_command_done(cx: &mut App) {
-    keep_for_command::<tiles::model::Tiles>(cx);
-}
-
 /// Writes any unsaved game now (the shell is restarting).
 pub fn flush_all(cx: &mut App) {
     if let Some(m) = sudoku_if_live(cx) {
         m.update(cx, |m, _| save_io::flush(m));
     }
     if let Some(m) = tiles_if_live(cx) {
+        m.update(cx, |m, _| save_io::flush(m));
+    }
+    flush::<slide::model::Slide>(cx);
+    flush::<mines::model::Mines>(cx);
+    flush::<jigsaw::model::Jigsaw>(cx);
+}
+
+/// Writes one game's unsaved play now.
+fn flush<T: Game + save_io::Persist>(cx: &mut App) {
+    if let Some(m) = if_live::<T>(cx) {
         m.update(cx, |m, _| save_io::flush(m));
     }
 }
@@ -275,6 +370,34 @@ pub fn stop_tiles(cx: &mut App) {
 /// Whether a game's model is alive (tests and `diagnostics`).
 pub fn live_models(cx: &App) -> (bool, bool) {
     cx.try_global::<Models>().map_or((false, false), |m| (m.sudoku.model.is_some(), m.tiles.model.is_some()))
+}
+
+/// The shell's state without a window, for tests of what a model does with
+/// it. Nothing of the person running them is read or written.
+#[cfg(test)]
+pub(crate) mod testing {
+    use gpui::{App, AsyncApp};
+
+    /// Runs `steps`, then ends. Observers have run between two updates.
+    pub fn in_shell<F: Future<Output = ()> + 'static>(steps: impl FnOnce(AsyncApp) -> F + 'static) {
+        let done = std::rc::Rc::new(std::cell::Cell::new(false));
+        let ran = done.clone();
+        // No photo leaves for the network from a test.
+        mandara_services::offline::set(true);
+        gpui_platform::application().with_windowing(gpui::WindowingRequest::Headless).run(move |cx: &mut App| {
+            let dir = tempfile::tempdir().unwrap();
+            let store = mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap();
+            crate::state::init_state(store, cx);
+            cx.spawn(async move |cx| {
+                steps(cx.clone()).await;
+                ran.set(true);
+                drop(dir);
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        assert!(done.get(), "it ran to its end");
+    }
 }
 
 #[cfg(test)]

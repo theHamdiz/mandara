@@ -169,8 +169,9 @@
   *Group by workspace* (Studio → Window Switcher, or
   `mandara msg switcher open --grouped` from a key of its own) shows one
   labelled section per workspace, in order, with the one you're on marked
-  and each monitor named when there are several. MangoWM lists a window on
+  and each monitor named when there are several. MangoWM and Pinnacle list a window on
   several tags once, under its lowest; windows the compositor can't place
-  (River, DriftWM and labwc don't say, nor do special workspaces) gather
+  (River, DriftWM and labwc don't say, nor does Jay to an ordinary program,
+  nor do special workspaces) gather
   under "Other". Arrow keys and Alt+Tab still move one window at a time
   through the sections.

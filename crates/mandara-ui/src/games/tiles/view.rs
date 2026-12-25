@@ -16,6 +16,9 @@ use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::{t, tf};
 use mandara_theme::{Color, MandaraPalette};
 
+use super::super::attention::{self, Opening};
+use super::super::chrome::Look;
+use super::super::sidebar_card;
 use super::super::swipe::{SWIPE_PX, Swipe};
 use super::board::{Dir, Game, MAX_CELLS, WIN_EXPONENT};
 use super::model::Tiles;
@@ -48,7 +51,6 @@ const HOVER_OPACITY: f32 = 0.86;
 /// Tile numbers keep at least this contrast (WCAG large text).
 const TEXT_CONTRAST: f32 = 3.0;
 const SLOT_ALPHA: f32 = 0.07;
-const OVERLAY_ALPHA: f32 = 0.9;
 /// Tile text as a share of the tile, by the number of digits.
 const TEXT_FRAC: [f32; 6] = [0.48, 0.48, 0.42, 0.34, 0.27, 0.23];
 /// Tile colour: how far toward the accent the smallest and the 2048 tile go.
@@ -109,7 +111,7 @@ pub struct TilesView {
     model: Entity<Tiles>,
     focus: FocusHandle,
     surface: Surface,
-    opened: bool,
+    opened: Opening,
     input: Option<(f32, f32)>,
     drawn: Vec<Drawn>,
     /// The model's epoch and move this view shows.
@@ -129,15 +131,21 @@ impl TilesView {
         subscriptions.push(crate::games::join_tiles(cx));
         subscriptions.push(cx.observe(&model, |_, _, cx| cx.notify()));
         subscriptions.push(cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()));
-        if matches!(surface, Surface::Desktop { .. }) {
+        if matches!(surface, Surface::Panel(_)) {
+            subscriptions.push(cx.observe(&crate::state::shell(cx), |this: &mut Self, _, cx| {
+                this.opened.followed(attention::panel_open(crate::plugins::tiles::ID, cx));
+            }));
+        }
+        if !matches!(surface, Surface::Panel(_)) {
+            // The card's own look (and, on the desktop, its size).
             subscriptions.push(cx.observe(&crate::state::config(cx), |_, _, cx| cx.notify()));
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: false, input: None, drawn: Vec::with_capacity(MAX_CELLS), seen: (u64::MAX, 0), clock: FrameClock::new(), swipe: Swipe::default(), measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, drawn: Vec::with_capacity(MAX_CELLS), seen: (u64::MAX, 0), clock: FrameClock::new(), swipe: Swipe::default(), measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
     fn geometry(&self, cx: &App) -> (f32, GameStyle) {
         if matches!(self.surface, Surface::Sidebar) {
-            return (self.measured.get().max(1.0) / REF_W, GameStyle::Solid);
+            return (self.measured.get().max(1.0) / REF_W, sidebar_card::style(crate::state::config(cx).read(cx).get(), crate::plugins::tiles::ID));
         }
         let Surface::Desktop { widget } = &self.surface else { return (1.0, GameStyle::Solid) };
         let cfg = crate::state::config(cx).read(cx).get();
@@ -294,13 +302,8 @@ impl Render for TilesView {
         let (u, style) = self.geometry(cx);
         let (w, h) = size(u);
         if let Surface::Panel(p) = &self.surface {
-            if p.progress() > 0.0 {
-                if !self.opened {
-                    self.opened = true;
-                    self.focus.focus(window, cx);
-                }
-            } else {
-                self.opened = false;
+            if p.progress() > 0.0 && self.opened.drawn(attention::panel_open(crate::plugins::tiles::ID, cx)) {
+                self.focus.focus(window, cx);
             }
         } else if matches!(self.surface, Surface::Desktop { .. }) {
             crate::cards::now_playing::card_input(&mut self.input, w, h, window);
@@ -325,20 +328,17 @@ impl Render for TilesView {
                 div().flex().flex_col().gap(px(s(GAP))).child(header).child(board).into_any_element()
             }
         };
-        let plate = match (style, &self.surface) {
-            (_, Surface::Panel(_)) => div(),
-            (_, Surface::Sidebar) => div().rounded(px(crate::style::card_radius())).bg(palette.surface_container.hsla()),
-            (GameStyle::Minimal, _) => div(),
-            (GameStyle::Glass, _) => crate::cards::now_playing::glass(&palette, crate::style::card_radius() * u, 1.0),
-            (GameStyle::Solid, _) => div().rounded(px(crate::style::card_radius() * u)).bg(palette.surface_container.hsla()).shadow(crate::plugins::panel_fx::elevation(&palette, 1.0)),
-        };
+        let look = Look { p: &palette, accent, u };
+        let plate = sidebar_card::plate(&self.surface, style, &palette, u);
+        let foot = sidebar_card::has_foot(&self.surface, crate::plugins::tiles::ID, cx).then(|| sidebar_card::foot(crate::plugins::tiles::ID, f32::MAX, look));
+        let h = h + if foot.is_some() { sidebar_card::FOOT_H + s(GAP) } else { 0.0 };
         let root = div()
             .id("tiles")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .font_family(fonts.ui.clone())
             .text_color(palette.on_surface.hsla())
-            .child(plate.w(px(w)).h(px(h)).p(px(s(PAD))).child(body));
+            .child(plate.w(px(w)).h(px(h)).p(px(s(PAD))).flex().flex_col().gap(px(s(GAP))).child(body).children(foot));
         match self.surface {
             Surface::Panel(_) => root.size_full(),
             Surface::Desktop { .. } => root.size_full().p(px(crate::cards::SHADOW_PAD_PX)),
@@ -350,6 +350,7 @@ impl Render for TilesView {
 impl TilesView {
     fn header(&self, m: &Tiles, g: &Game, accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
+        let look = Look { p, accent, u };
         let score_box = |label: SharedString, v: u64, lit: bool| {
             div()
                 .h_full()
@@ -360,7 +361,7 @@ impl TilesView {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .child(div().text_size(px(s(BOX_LABEL))).text_color(p.on_surface_variant.hsla()).child(label))
+                .child(div().text_size(look.small(BOX_LABEL)).text_color(look.quiet_on(p.surface_container_high).hsla()).child(label))
                 .child(div().text_size(px(s(BOX_VALUE))).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(if lit { accent.hsla() } else { p.on_surface.hsla() }).child(SharedString::from(v.to_string())))
         };
         let button = |id: usize, glyph: &'static str, enabled: bool| {
@@ -374,7 +375,7 @@ impl TilesView {
                 .cursor_pointer()
                 .bg(p.surface_container_high.hsla())
                 .hover(|st| st.opacity(HOVER_OPACITY))
-                .when(!enabled, |el| el.opacity(HOVER_OPACITY / 2.0))
+                .when(!enabled, |el| el.opacity(super::super::chrome::OFF_OPACITY))
                 .child(icon(glyph, s(BUTTON) * crate::kit::metrics::ICON_BUTTON_GLYPH, p.on_surface_variant))
         };
         let can_undo = m.settings.undo && g.undo.is_some();
@@ -384,7 +385,7 @@ impl TilesView {
             .items_center()
             .gap(px(s(TILE_GAP)))
             // The game's name is a number: it reads the same in every language.
-            .child(div().flex_1().text_size(px(s(TITLE))).font_weight(FontWeight::BOLD).text_color(accent.hsla()).font_features(tabular_nums()).child("2048"))
+            .child(div().flex_1().text_start().text_size(px(s(TITLE))).font_weight(FontWeight::BOLD).text_color(accent.hsla()).font_features(tabular_nums()).child("2048"))
             .child(score_box(t("Score").into(), g.score, false))
             .child(score_box(t("Best").into(), m.best(), m.new_best))
             .when(m.settings.undo, |el| {
@@ -449,10 +450,11 @@ impl TilesView {
             .w(px(inner))
             .h(px(inner))
             .rounded(px(s(BOARD_RADIUS)))
-            .bg(p.surface_container_high.hsla())
-            .children(slots)
-            .children(tiles)
-            .when_some(overlay, |el, o| el.child(o))
+            // The message is opaque: the board under it isn't drawn.
+            .map(|el| match overlay {
+                Some(o) => el.child(o),
+                None => el.bg(p.surface_container_high.hsla()).children(slots).children(tiles),
+            })
             // Mouse drags and finger swipes.
             .child(
                 canvas(
@@ -509,6 +511,7 @@ impl TilesView {
 
     fn overlay(&self, title: SharedString, line: String, buttons: [(usize, SharedString, bool); 2], accent: Color, p: &MandaraPalette, u: f32, cx: &Context<Self>) -> AnyElement {
         let s = |v: f32| v * u;
+        let look = Look { p, accent, u };
         let chips = buttons.into_iter().filter(|(id, _, _)| *id != usize::MAX).map(|(id, text, main)| {
             div()
                 .id(("tiles-choice", id))
@@ -518,7 +521,7 @@ impl TilesView {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .text_size(px(s(OVERLAY_TEXT)))
+                .text_size(look.small(OVERLAY_TEXT))
                 .bg(if main { accent.hsla() } else { p.surface_container_high.hsla() })
                 .text_color(if main { accent.best_on(p.on_primary, p.on_surface).hsla() } else { p.on_surface.hsla() })
                 .hover(|st| st.opacity(HOVER_OPACITY))
@@ -538,14 +541,14 @@ impl TilesView {
             .absolute()
             .inset_0()
             .rounded(px(s(BOARD_RADIUS)))
-            .bg(p.surface_container.with_alpha(OVERLAY_ALPHA).hsla())
+            .bg(p.surface_container.hsla())
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
             .gap(px(s(GAP)))
             .child(div().text_size(px(s(OVERLAY_TITLE))).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(title))
-            .child(div().text_size(px(s(OVERLAY_TEXT))).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(line))
+            .child(div().text_size(look.small(OVERLAY_TEXT)).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(line))
             .child(div().row().gap(px(s(TILE_GAP))).children(chips))
             .into_any_element()
     }

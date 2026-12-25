@@ -50,6 +50,7 @@ fn another_value(setting: &Setting, current: &Value) -> Option<Value> {
             };
             choice_value(choices.iter().map(|(raw, _)| *raw).find(|raw| *raw != now)?)
         }
+        Control::Times => Value::from(vec!["06:45"]),
         Control::Time => Value::from(if current.as_str() == Some("06:45") { "07:30" } else { "06:45" }),
         Control::Text { .. } | Control::OptionalText { .. } if setting.path.ends_with("color") => Value::from("#123456"),
         Control::Text { .. } | Control::OptionalText { .. } if setting.path.contains("/variants/") => Value::from("~/Pictures/Wallpapers/test.jpg"),

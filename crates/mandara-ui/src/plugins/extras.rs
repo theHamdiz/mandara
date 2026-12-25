@@ -42,8 +42,8 @@ const SEG_TRACK: (f32, f32) = (0.05, 0.045);
 const SEG_ACTIVE: (f32, f32) = (0.18, 0.13);
 
 // Search box.
-const SEARCH_PAD_L_PX: f32 = 12.0;
-const SEARCH_PAD_R_PX: f32 = 2.0;
+const SEARCH_PAD_START_PX: f32 = 12.0;
+const SEARCH_PAD_END_PX: f32 = 2.0;
 const SEARCH_GAP_PX: f32 = 2.0;
 const SEARCH_ICON_PX: f32 = 14.0;
 const SEARCH_CLEAR_PX: f32 = 26.0;
@@ -200,9 +200,9 @@ pub fn search_box(id: &'static str, field: &Entity<TextField>, query: &str, pale
         .flex_1()
         .min_w(px(0.0))
         .h(px(CONTROL_H))
-        .pl(px(SEARCH_PAD_L_PX))
-        .pr(px(SEARCH_PAD_R_PX))
-        .flex()
+        .pad_start(px(SEARCH_PAD_START_PX))
+        .pad_end(px(SEARCH_PAD_END_PX))
+        .row()
         .items_center()
         .gap(px(SEARCH_GAP_PX))
         .child(icon("search", SEARCH_ICON_PX, palette.on_surface_variant))

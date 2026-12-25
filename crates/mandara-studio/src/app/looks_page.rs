@@ -1423,7 +1423,7 @@ impl StudioView {
                 div()
                     .text_size(px(TEXT_11_5_PX))
                     .text_color(p.on_surface_variant.hsla())
-                    .child(t("Cards keep clear of the bar's edge automatically."))
+                    .child(mandara_ui::bidi::paragraph(t("Cards keep clear of the bar's edge automatically.")))
             });
         super::launcher_page::page_section(
             section_head(

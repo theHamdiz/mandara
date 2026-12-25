@@ -131,9 +131,13 @@ pub struct SettingUndo {
 }
 
 /// `[looks]`: which look is applied (empty: your own setup).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LooksState {
+    /// The version of the Looks' fonts this table was written for
+    /// ([`crate::upgrade`]); missing in an older file.
+    #[serde(default)]
+    pub fonts_version: u32,
     /// A built-in look's id, or one of yours ([`crate::user_looks`]).
     pub active: String,
     /// The look's palette came from the wallpaper (not its own seed).
@@ -168,6 +172,24 @@ pub struct LooksState {
     /// customization.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub print: String,
+}
+
+impl Default for LooksState {
+    fn default() -> Self {
+        Self {
+            fonts_version: crate::upgrade::LOOK_FONTS_VERSION,
+            active: String::new(),
+            wallpaper_colors: false,
+            plugins_enabled: Vec::new(),
+            plugins_undisabled: Vec::new(),
+            plugins_disabled: Vec::new(),
+            keep_components: false,
+            widgets: Vec::new(),
+            widgets_tracked: false,
+            settings: Vec::new(),
+            print: String::new(),
+        }
+    }
 }
 
 /// Options picked next to the gallery.
@@ -405,7 +427,7 @@ pub const LOOKS: [LookDef; 20] = [
         seed: (0.58, 0.19, 25.0),
         variant: SchemeVariant::Vibrant,
         bar: plain(BarLayout::ContiguousIsland, BarPosition::Top, false, 1.0),
-        display_font: "Cairo",
+        display_font: "Alexandria",
         radius_scale: 0.85,
         visualizer: LookVisualizer::Framed,
         clock: Some((ClockFace::Arabic, Anchor::Center)),
@@ -520,7 +542,7 @@ pub const LOOKS: [LookDef; 20] = [
         seed: (0.66, 0.11, 175.0),
         bar: LookBar::Style(BarStyle::RamlTram),
         zones: BarStyle::RamlTram.zones(),
-        display_font: "Cairo",
+        display_font: "Alexandria",
         now_playing: Some(Anchor::BottomRight),
         clock: Some((ClockFace::SplitFlap, Anchor::TopRight)),
         components: ComponentPreset::MaterialYou,

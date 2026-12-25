@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <title>Number slide</title>
+  <defs>
+    <linearGradient id="tile" x1="64" y1="40" x2="448" y2="496" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#103C63"/><stop offset="1" stop-color="#286B91"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(98 48) rotate(45) scale(440 354)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity=".22"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="76" y1="28" x2="446" y2="482" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF" stop-opacity=".72"/><stop offset=".5" stop-color="#FFFFFF" stop-opacity=".08"/><stop offset="1" stop-color="#FFFFFF" stop-opacity=".24"/>
+    </linearGradient>
+    <clipPath id="tile-clip"><rect x="16" y="16" width="480" height="480" rx="108"/></clipPath>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#tile)"/>
+  <rect x="16" y="16" width="480" height="480" rx="108" fill="url(#light)"/>
+  <g clip-path="url(#tile-clip)">
+    <path d="M-28 324C126 476 349 518 544 274v238H-28z" fill="#FFFFFF" opacity=".045"/>
+  </g>
+  <rect x="19" y="19" width="474" height="474" rx="105" stroke="url(#rim)" stroke-width="2"/>
+  <rect x="88" y="88" width="336" height="336" rx="42" fill="#0B2A40"/>
+  <rect x="89" y="89" width="334" height="334" rx="41" fill="none" stroke="#40C8BD" stroke-opacity=".2" stroke-width="2"/>
+  <g fill="#FFF2D5">
+    <rect x="104" y="104" width="90" height="90" rx="18"/>
+    <rect x="210" y="104" width="90" height="90" rx="18"/>
+    <rect x="316" y="104" width="90" height="90" rx="18"/>
+    <rect x="104" y="210" width="90" height="90" rx="18"/>
+    <rect x="210" y="210" width="90" height="90" rx="18"/>
+    <rect x="316" y="210" width="90" height="90" rx="18"/>
+    <rect x="104" y="316" width="90" height="90" rx="18"/>
+  </g>
+  <g fill="none" stroke="#30265E" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(7.052 11.207) scale(.931034)"><path vector-effect="non-scaling-stroke" d="M133 130l14-11v58m-13 0h37"/></g>
+    <g transform="translate(13.483 14.931) scale(.931034)"><path vector-effect="non-scaling-stroke" d="M232 132c4-11 13-17 26-17 14 0 23 8 23 20 0 8-5 14-14 21l-23 17h43"/></g>
+    <g transform="translate(92.875 37.25) scale(.75)"><path vector-effect="non-scaling-stroke" d="M337 125c6-8 14-12 23-12 13 0 21 7 21 17 0 10-8 16-19 17 12 1 20 8 20 18 0 12-9 20-24 20-10 0-19-4-25-11"/></g>
+    <g transform="translate(13.10 30.57) scale(.885246)"><path vector-effect="non-scaling-stroke" d="M164 284v-61l-40 45h59"/></g>
+    <g transform="translate(71.014 63.247) scale(.739726)"><path vector-effect="non-scaling-stroke" d="M278 223h-42l-5 26c6-4 13-6 20-6 16 0 27 10 27 25 0 17-12 28-30 28-11 0-21-4-28-12"/></g>
+    <g transform="translate(125.763 83.663) scale(.675)"><path vector-effect="non-scaling-stroke" d="M375 222c-7-6-14-9-23-9-19 0-31 18-31 43 0 22 10 37 28 37 17 0 27-12 27-26s-10-23-25-23c-11 0-20 5-26 14"/></g>
+    <g transform="translate(22.828 60.285) scale(.830769)"><path vector-effect="non-scaling-stroke" d="M126 329h52l-34 65"/></g>
+  </g>
+  <rect x="210" y="316" width="90" height="90" rx="18" fill="#FFD58A"/>
+  <g fill="none" stroke="#30265E" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(27.164 95.356) scale(.739726)"><path vector-effect="non-scaling-stroke" d="M308 358c14 0 22-8 22-18s-8-17-22-17-22 7-22 17 8 18 22 18Zm0 0c15 0 24 8 24 19s-9 19-24 19-24-8-24-19 9-19 24-19Z"/></g>
+  </g>
+</svg>

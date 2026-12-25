@@ -10,6 +10,8 @@ use std::sync::{Arc, OnceLock};
 use mandara_config::ShellConfig;
 use mandara_config::surfaces::ranges;
 use mandara_i18n::{t, tf, tk, tr};
+use mandara_services::jannah::reminders as jannah_reminders;
+use mandara_ui::games::jigsaw::model::NewPicture;
 use serde_json::Value;
 
 pub mod alert_settings;
@@ -414,6 +416,8 @@ pub enum Control {
     Icon,
     /// A daily time `HH:MM`, edited with hour / minute steppers.
     Time,
+    /// A list of daily times `HH:MM`: a stepper for each, add and remove.
+    Times,
     /// A number that may be unset (`null` = "keep my compositor's value").
     OptionalSlider {
         min: f64,
@@ -613,6 +617,42 @@ const SUDOKU_LEVELS: &[(&str, &str)] = &[
     ("medium", tk("Medium")),
     ("hard", tk("Hard")),
     ("expert", tk("Expert")),
+];
+/// How many pieces a picture puzzle is cut into, more or less.
+const PUZZLE_PIECES: &[(&str, &str)] = &[("12", "12"), ("24", "24"), ("48", "48"), ("96", "96"), ("150", "150"), ("300", "300")];
+/// The minesweeper levels.
+const MINES_LEVELS: &[(&str, &str)] = &[
+    ("beginner", tk("Beginner")),
+    ("intermediate", tk("Intermediate")),
+    ("expert", tk("Expert")),
+    ("custom", tk("Custom")),
+];
+/// Where the picture of a new puzzle comes from.
+const PUZZLE_PICTURES: &[(&str, &str)] = &[
+    (NewPicture::Online.id(), tk("Online photo")),
+    (NewPicture::Builtin.id(), tk("Built-in picture")),
+    (NewPicture::Wallpaper.id(), tk("My wallpaper")),
+    (NewPicture::Own.id(), tk("One I choose")),
+];
+/// What online photos show.
+const PUZZLE_SUBJECTS: &[(&str, &str)] = {
+    const ALL: [mandara_services::commons::Subject; 9] = mandara_services::commons::Subject::ALL;
+    const CHOICES: [(&str, &str); ALL.len()] = {
+        let mut all = [("", ""); ALL.len()];
+        let mut i = 0;
+        while i < ALL.len() {
+            all[i] = (ALL[i].id(), ALL[i].name());
+            i += 1;
+        }
+        all
+    };
+    &CHOICES
+};
+/// The looks of a game's sidebar card.
+const GAME_STYLES: &[(&str, &str)] = &[
+    ("solid", tk("Solid")),
+    ("glass", tk("Glass")),
+    ("minimal", tk("Minimal")),
 ];
 /// Which theme colour a game leans on.
 const GAME_ACCENTS: &[(&str, &str)] = &[
@@ -1100,6 +1140,14 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
         return Some(reason);
     }
     match setting.path {
+        "/plugins/settings/jannah/reminder_count" | "/plugins/settings/jannah/reminder_start" | "/plugins/settings/jannah/reminder_end"
+            if cfg.plugins.setting_str("jannah", "reminders") != Some(jannah_reminders::SPREAD) =>
+        {
+            Some(tk("Applies when reminders are spread through the day."))
+        }
+        "/plugins/settings/jannah/reminder_times" if cfg.plugins.setting_str("jannah", "reminders") != Some(jannah_reminders::TIMES) => {
+            Some(tk("Applies when reminders come at exact times."))
+        }
         "/lock/clock_style"
             if setting.control.has_value()
                 && cfg.lock.design != mandara_config::desktop::LockDesign::Mandara =>
@@ -1306,8 +1354,20 @@ pub fn choice_hidden(path: &str, raw: &str) -> bool {
                     | mandara_config::compositor::Target::Labwc
                     | mandara_config::compositor::Target::Cosmic
                     | mandara_config::compositor::Target::Drift
+                    | mandara_config::compositor::Target::Jay
+                    | mandara_config::compositor::Target::Pinnacle
             )
         )
+}
+
+/// Why Mandara can't turn displays off under the running compositor.
+pub fn screen_off_locked() -> Option<&'static str> {
+    system_settings::native_locked("/idle/locked_screen_off_s", running_compositor())
+}
+
+/// Why the running compositor can't be asked to reload its config.
+pub fn reload_locked() -> Option<&'static str> {
+    system_settings::reload_locked(running_compositor())
 }
 
 /// Type in the overview needs a compositor that reports its own overview
@@ -3223,6 +3283,24 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             tk("Sudoku"),
+            "/plugins/settings/sudoku/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Sudoku"),
+            "/plugins/settings/sudoku/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Sudoku"),
             "/plugins/settings/sudoku/bar_time",
             tk("Time in the bar"),
             tk("The bar item shows the clock while you play"),
@@ -3268,9 +3346,333 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             "2048",
+            "/plugins/settings/2048/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            "2048",
+            "/plugins/settings/2048/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            "2048",
             "/plugins/settings/2048/bar_score",
             tk("Score in the bar"),
             tk("The bar item shows your score while you play"),
+            Toggle,
+            Value::from(false),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/pieces",
+            tk("Pieces"),
+            tk("About how many pieces a new puzzle has; an untouched puzzle follows at once"),
+            Choice(PUZZLE_PIECES),
+            Value::from("24"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/picture",
+            tk("Picture of a new puzzle"),
+            tk("A picture you choose in the game stays until you pick another"),
+            Choice(PUZZLE_PICTURES),
+            Value::from("online"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/subject",
+            tk("Subject of online photos"),
+            tk("What the photos from Wikimedia Commons show; used for the next puzzle"),
+            Choice(PUZZLE_SUBJECTS),
+            Value::from("surprise"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/turned",
+            tk("Turned pieces"),
+            tk("New puzzles deal their pieces turned; click a piece, or press R, to turn it"),
+            Toggle,
+            Value::from(false),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/ghost",
+            tk("Show the picture faintly"),
+            tk("New puzzles start with the finished picture as a guide on the board"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/animations",
+            tk("Animations"),
+            tk("A piece glides the last bit into place (it jumps with reduced motion)"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/undo",
+            tk("Undo"),
+            tk("Take back your last move"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/timer",
+            tk("Timer"),
+            tk("Show the time played; it runs only while the game is open or its desktop widget has the keyboard"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/accent",
+            tk("Accent colour"),
+            tk("The theme colour the game uses"),
+            Choice(GAME_ACCENTS),
+            Value::from("primary"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Picture puzzle"),
+            "/plugins/settings/picture-puzzle/bar_progress",
+            tk("Progress in the bar"),
+            tk("The bar item shows how many pieces are in place"),
+            Toggle,
+            Value::from(false),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/size",
+            tk("Board size"),
+            tk("Tiles per side for a new game (a game in play keeps its size)"),
+            slider(3.0, 8.0, 1.0, ""),
+            Value::from(4),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/mark_placed",
+            tk("Mark tiles in place"),
+            tk("Tiles that are where they belong take the accent colour"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/animations",
+            tk("Animations"),
+            tk("Tiles slide (they jump with reduced motion)"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/undo",
+            tk("Undo"),
+            tk("Take back your last move"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/timer",
+            tk("Timer"),
+            tk("Show the time played; it runs only while the game is open or its desktop widget has the keyboard"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/accent",
+            tk("Accent colour"),
+            tk("The theme colour the game uses"),
+            Choice(GAME_ACCENTS),
+            Value::from("primary"),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Number slide"),
+            "/plugins/settings/number-slide/bar_time",
+            tk("Time in the bar"),
+            tk("The bar item shows the clock while you play"),
+            Toggle,
+            Value::from(false),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/level",
+            tk("Level"),
+            tk("What a new game deals; the game's New button can pick another"),
+            Choice(MINES_LEVELS),
+            Value::from("beginner"),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/width",
+            tk("Custom width"),
+            tk("Columns of a custom field"),
+            slider(6.0, 30.0, 1.0, ""),
+            Value::from(20),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/height",
+            tk("Custom height"),
+            tk("Rows of a custom field"),
+            slider(6.0, 24.0, 1.0, ""),
+            Value::from(14),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/mines",
+            tk("Custom mines"),
+            tk("Mines in a custom field; at least a few cells always stay free"),
+            slider(1.0, 711.0, 1.0, ""),
+            Value::from(45),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/no_guess",
+            tk("Never needs a guess"),
+            tk("Look for fields that can be cleared by thinking alone; very dense fields may still need a guess"),
+            Toggle,
+            Value::from(false),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/questions",
+            tk("Question marks"),
+            tk("Marking a flagged cell again puts a question mark on it"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/chords",
+            tk("Open around a number"),
+            tk("Clicking a number with all its flags set opens the cells around it"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/undo",
+            tk("Undo after a mine"),
+            tk("After a mine goes off you may take that click back; the time no longer counts as a record"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/timer",
+            tk("Timer"),
+            tk("Show the time played; it runs only while the game is open or its desktop widget has the keyboard"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/accent",
+            tk("Accent colour"),
+            tk("The theme colour the game uses"),
+            Choice(GAME_ACCENTS),
+            Value::from("primary"),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/sidebar_style",
+            tk("Style in the sidebar"),
+            tk("How the game's card looks in the sidebar"),
+            Choice(GAME_STYLES),
+            Value::from("solid"),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/sidebar_buttons",
+            tk("Buttons in the sidebar"),
+            tk("Enlarge and Settings under the game"),
+            Toggle,
+            Value::from(true),
+        ),
+        sd(
+            Plugins,
+            tk("Minesweeper"),
+            "/plugins/settings/minesweeper/bar_time",
+            tk("Time in the bar"),
+            tk("The bar item shows the clock while you play"),
             Toggle,
             Value::from(false),
         ),
@@ -3786,11 +4188,59 @@ fn build() -> Vec<Setting> {
         sd(
             Plugins,
             tk("Jannah"),
-            "/plugins/settings/jannah/morning_reminder",
-            tk("Morning reminder"),
-            tk("One quiet notification each morning with today's reminder"),
-            Toggle,
-            Value::from(false),
+            JANNAH_REMINDERS_PATH,
+            tk("Reminders"),
+            tk("Quiet notifications with a fresh verse or hadith"),
+            Choice(
+                const {
+                    &[
+                        (jannah_reminders::OFF, tk("Off")),
+                        (jannah_reminders::MORNING, tk("Each morning")),
+                        (jannah_reminders::SPREAD, tk("Spread through the day")),
+                        (jannah_reminders::TIMES, tk("At exact times")),
+                    ]
+                },
+            ),
+            Value::from(jannah_reminders::OFF),
+        ),
+        sd(
+            Plugins,
+            tk("Jannah"),
+            "/plugins/settings/jannah/reminder_count",
+            tk("Reminders a day"),
+            tk("How many, evenly apart from the first to the last"),
+            Number {
+                min: 1.0,
+                max: jannah_reminders::MAX_COUNT as f64,
+            },
+            Value::from(jannah_reminders::DEFAULT_COUNT),
+        ),
+        sd(
+            Plugins,
+            tk("Jannah"),
+            "/plugins/settings/jannah/reminder_start",
+            tk("First reminder"),
+            tk("When the first one comes"),
+            Time,
+            Value::from(jannah_reminders::DEFAULT_START),
+        ),
+        sd(
+            Plugins,
+            tk("Jannah"),
+            "/plugins/settings/jannah/reminder_end",
+            tk("Last reminder"),
+            tk("When the last one comes; earlier than the first means after midnight"),
+            Time,
+            Value::from(jannah_reminders::DEFAULT_END),
+        ),
+        sd(
+            Plugins,
+            tk("Jannah"),
+            "/plugins/settings/jannah/reminder_times",
+            tk("Reminder times"),
+            tk("As many as you like, on the 24-hour clock"),
+            Times,
+            Value::Array(Vec::new()),
         ),
         sd(
             Plugins,
@@ -4894,12 +5344,25 @@ fn config_path<'a>(root: &Value, path: &'a str) -> std::borrow::Cow<'a, str> {
     std::borrow::Cow::Owned(format!("/bars/{id}/{rest}"))
 }
 
+/// Jannah's reminders, and the older on/off switch that counts until they
+/// are set (the shell reads both the same way).
+const JANNAH_REMINDERS_PATH: &str = "/plugins/settings/jannah/reminders";
+const JANNAH_MORNING_PATH: &str = "/plugins/settings/jannah/morning_reminder";
+
+/// What the setting at `path`, not set itself, is by an older setting it
+/// replaced: shown as it works, and left as written until it is changed.
+fn older_value(root: &Value, path: &str) -> Option<&'static Value> {
+    static MORNING: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| Value::from(jannah_reminders::MORNING));
+    (path == JANNAH_REMINDERS_PATH && root.pointer(JANNAH_MORNING_PATH) == Some(&Value::Bool(true))).then(|| &*MORNING)
+}
+
 /// `setting`'s value in the JSON tree `root`, borrowed: what [`get`]
 /// returns, without cloning it.
 fn resolve<'a>(root: &'a Value, setting: &'a Setting) -> &'a Value {
     let path = config_path(root, setting.path);
     root.pointer(&path)
         .filter(|v| !v.is_null() || setting.default.is_none())
+        .or_else(|| older_value(root, setting.path))
         .or(setting.default.as_deref())
         .unwrap_or(&NULL)
 }
@@ -5365,6 +5828,31 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn only_the_rows_of_the_chosen_reminders_can_be_changed() {
+        let row = |key: &str| settings().iter().find(|s| s.path.strip_prefix("/plugins/settings/jannah/reminder") == Some(key)).unwrap();
+        for (mode, open) in [("off", &[][..]), ("morning", &[]), ("spread", &["_count", "_start", "_end"]), ("times", &["_times"])] {
+            let cfg = set(&ShellConfig::default(), row("s"), Value::from(mode)).unwrap();
+            assert!(locked(row("s"), &cfg).is_none());
+            for key in ["_count", "_start", "_end", "_times"] {
+                assert_eq!(locked(row(key), &cfg).is_none(), open.contains(&key), "{mode} {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_older_morning_switch_shows_as_the_morning_reminder() {
+        let reminders = settings().iter().find(|s| s.path == JANNAH_REMINDERS_PATH).unwrap();
+        let mut cfg = ShellConfig::default();
+        assert_eq!(get(&cfg, reminders), "off");
+        cfg.plugins.settings.entry("jannah".into()).or_default().insert("morning_reminder".into(), true.into());
+        assert_eq!(get(&cfg, reminders), "morning");
+        // Choosing anything, Off included, wins over it.
+        for mode in ["off", "spread", "times", "morning"] {
+            assert_eq!(get(&set(&cfg, reminders, Value::from(mode)).unwrap(), reminders), mode);
         }
     }
 

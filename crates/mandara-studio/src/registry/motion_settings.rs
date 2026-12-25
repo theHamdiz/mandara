@@ -86,6 +86,8 @@ pub(super) fn locked(path: &str, cfg: &mandara_config::ShellConfig) -> Option<&'
             "Mandara can't set window animations on this compositor yet",
         )),
         Target::Drift => Some(tk("DriftWM settings stay in ~/.config/driftwm/config.toml")),
+        Target::Jay => Some(mandara_config::compositor::JAY_SETTINGS),
+        Target::Pinnacle => Some(tk("Pinnacle has no window animations")),
     }
 }
 

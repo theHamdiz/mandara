@@ -37,6 +37,7 @@ use mandara_core::{SpringConfig, SpringValue, ToGpui};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, PanelCx, PluginRegistry};
 use mandara_theme::MandaraPalette;
 use serde_json::json;
+use smallvec::SmallVec;
 
 use crate::bidi::Bidi as _;
 use crate::icons::{any_icon, icon};
@@ -50,7 +51,7 @@ use crate::text_field::TextField;
 /// offer only these (a test checks the list against the sources).
 pub const SIDEBAR_WIDGETS: &[&str] = &[
     "quick-settings", "weather", "notifications", "media", "pomodoro", "todo", "notes", "audio", "resources", "prayer-times", "jannah", "hadith", "quran", "radio",
-    "sudoku", "2048", "feeds", "reddit",
+    "sudoku", "2048", "picture-puzzle", "number-slide", "minesweeper", "feeds", "reddit",
 ];
 
 /// Whether the plugin of `manifest` can put a card on a sidebar tab.
@@ -159,6 +160,10 @@ const TAB_SPRING: SpringConfig = SpringConfig::GENTLE;
 // Strip.
 const TAB_PAD_X_PX: f32 = 12.0;
 const TAB_COMPACT_PAD_X_PX: f32 = 9.0;
+/// The least an icon-only tab keeps beside its icon in a narrow strip.
+const TAB_MIN_PAD_X_PX: f32 = 5.0;
+/// The least of its name the active tab keeps there.
+const TAB_MIN_LABEL_PX: f32 = 28.0;
 const TAB_ICON_PX: f32 = 15.0;
 const TAB_GAP_PX: f32 = 2.0;
 const STRIP_PAD_PX: f32 = 3.0;
@@ -241,6 +246,18 @@ fn last_tab(cx: &mut App) -> String {
     cx.global::<LastTab>().0.clone()
 }
 
+/// Set as a sidebar shows another tab. The cards of the tab before stay
+/// (coming back shows them at once) and are never drawn, so they can't tell:
+/// whoever holds something large for a card asks anew who is on show.
+#[derive(Default)]
+pub struct TabShown;
+impl gpui::Global for TabShown {}
+
+fn tab_shown(cx: &mut App) {
+    // After this frame: the sidebar is being drawn.
+    cx.defer(|cx| cx.set_global(TabShown));
+}
+
 /// Whether the sidebar's selected tab is the Notifications tab.
 pub fn notifications_selected(cx: &App) -> bool {
     cx.try_global::<LastTab>().is_some_and(|l| l.0 == NOTIFICATIONS_TAB)
@@ -297,6 +314,8 @@ fn order(cfg: &SidebarConfig, notifications: bool) -> Vec<Sel> {
 /// The sidebar's tab state, owned by each shell view.
 pub struct SidebarTabs {
     sel: Sel,
+    /// The tab drawn last (`None`: its cards may have changed).
+    shown: Option<Sel>,
     /// The card instances (only while the sidebar shows).
     cards: CardPool<AnyView>,
     /// The Notifications tab's view (only while it shows), and whether the
@@ -343,6 +362,7 @@ impl SidebarTabs {
         anim.snap_to(1.0);
         Self {
             sel: Sel::Tab(String::new()),
+            shown: None,
             cards: CardPool::default(),
             notifications: None,
             notifications_tab: false,
@@ -385,6 +405,7 @@ impl SidebarTabs {
         let registry = cx.global::<PluginRegistry>();
         self.cards.set_layout(layout, |id| registry.get(id).map(|f| f.generation));
         self.notifications_tab = notifications_tab;
+        self.shown = None;
         // A plugin reload or a switch makes the tab's view anew.
         self.notifications = None;
         self.base_cx = base_cx.clone();
@@ -497,6 +518,8 @@ impl SidebarTabs {
                 OpenTab::Notifications => Sel::Notifications,
                 OpenTab::Tab(i) => Sel::Tab(cfg.tabs.get(i).map(|t| t.id.clone()).unwrap_or_default()),
             };
+            // Nothing was on show before.
+            self.shown = Some(self.sel.clone());
             self.anim.snap_to(1.0);
             // Opening shows the tab at once (right-to-left: from the end).
             self.reveal = Some((false, 1));
@@ -507,6 +530,10 @@ impl SidebarTabs {
         };
         if !valid {
             self.sel = Sel::Tab(cfg.tabs.first().map(|t| t.id.clone()).unwrap_or_default());
+        }
+        if self.shown.as_ref() != Some(&self.sel) {
+            self.shown = Some(self.sel.clone());
+            tab_shown(cx);
         }
         self.sel.clone()
     }
@@ -645,28 +672,40 @@ impl SidebarTabs {
         let full_w = strip_width(widths, badge_at, active_ix);
         let avail = strip_viewport(row_w, tab_h, sc.add_tab_button);
         let compact = total > 1 && full_w > avail;
+        let (compact_pad, label_max) = if compact { squeeze(widths, badge_at, active_ix, avail) } else { (TAB_COMPACT_PAD_X_PX, None) };
+        // Too many tabs for the strip even so: one cut off by its end fades
+        // away with what is left of it.
+        let too_many = compact && squeezed_width(widths, badge_at, active_ix, compact_pad, label_max) > avail;
+        let shown: SmallVec<[f32; 8]> = self.strip_scroll.as_ref().filter(|_| too_many).map_or_else(SmallVec::new, |h| {
+            let (view, by) = (h.bounds(), h.offset().x);
+            let shown = |i: usize| h.bounds_for_item(i).map_or(1.0, |item| whole_share((f32::from(item.left() + by), f32::from(item.right() + by)), (f32::from(view.left()), f32::from(view.right()))));
+            (0..total).map(shown).collect()
+        });
         let mut items: Vec<AnyElement> = Vec::with_capacity(total);
         let tab_button = |key: Sel, ic: &str, label: String, badge: usize, ix: usize, cx: &mut Context<V>| -> AnyElement {
             let active = *sel == key;
-            let show_label = active || !compact;
+            let show_label = !compact || (active && label_max != Some(0.0));
             let (fg, bg) = if active { (palette.on_primary, Some(palette.primary)) } else { (palette.on_surface_variant, None) };
             let menu_key = key.clone();
+            let share = shown.get(if rtl { total.saturating_sub(1).saturating_sub(ix) } else { ix }).copied().unwrap_or(1.0);
+            let seen = takes_clicks(share);
             div()
                 .id(("sidebar-tab", ix))
                 .h(px(tab_h))
-                .px(px(if show_label { TAB_PAD_X_PX } else { TAB_COMPACT_PAD_X_PX }))
+                .px(px(if show_label { TAB_PAD_X_PX } else { compact_pad }))
+                .opacity(share)
                 .flex_none()
                 .rounded_full()
                 .row()
                 .items_center()
                 .gap(px(tokens::XS + TAB_GAP_PX))
-                .cursor_pointer()
+                .when(seen, |el| el.cursor_pointer())
                 .text_size(px(text::BODY_S))
                 .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .when_some(bg, |el, bg| el.bg(bg.hsla()).text_color(fg.hsla()))
-                .when(!active, |el| el.text_color(fg.hsla()).hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla())))
+                .when(!active, |el| el.text_color(fg.hsla()).when(seen, |el| el.hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla()))))
                 .child(any_icon(ic, TAB_ICON_PX, fg))
-                .when(show_label, |el| el.child(label))
+                .when(show_label, |el| el.child(div().when_some(label_max, |el, w| el.max_w(px(w)).truncate()).child(label)))
                 .when(badge > 0 && !active, |el| {
                     el.child(
                         div()
@@ -687,14 +726,14 @@ impl SidebarTabs {
                 })
                 .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
                     // The press panned the strip: not a tab switch.
-                    if std::mem::take(&mut get(v).panned) {
+                    if std::mem::take(&mut get(v).panned) || !seen {
                         return;
                     }
                     let cfg = config(cx).read(cx).snapshot();
                     get(v).select(key.clone(), &cfg.sidebar, notifications, cx);
                     cx.notify();
                 }))
-                .when_some(match menu_key { Sel::Tab(id) => Some(id), Sel::Notifications => None }, |el, id| {
+                .when_some(match menu_key { Sel::Tab(id) => Some(id), Sel::Notifications => None }.filter(|_| seen), |el, id| {
                     el.on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |v, _: &gpui::MouseDownEvent, _, cx| {
@@ -1083,6 +1122,64 @@ pub(crate) fn strip_width(labels: &[f32], badge_at: Option<usize>, active: Optio
     tabs + TAB_GAP_PX * labels.len().saturating_sub(1) as f32 + LABEL_SLACK_PX
 }
 
+/// How a compact strip `avail` wide holds its tabs whole: what the icon-only
+/// ones keep beside their icon, and how wide the active one's name may be
+/// (`None`: as wide as it is; nothing: its icon alone, no room to read it).
+fn squeeze(labels: &[f32], badge_at: Option<usize>, active: Option<usize>, avail: f32) -> (f32, Option<f32>) {
+    let badge = if badge_at.is_some() && badge_at != active { BADGE_PX + tokens::XS + TAB_GAP_PX } else { 0.0 };
+    // All but the tabs that are icons only.
+    let bare = badge + TAB_GAP_PX * labels.len().saturating_sub(1) as f32 + LABEL_SLACK_PX;
+    let pad = |icons: usize, rest: f32| ((avail - rest) / icons.max(1) as f32 - TAB_ICON_PX) / 2.0;
+    // Whole px: the layout would round a part of one up, on every side of
+    // every tab.
+    let fits = |pad: f32| pad.floor().clamp(TAB_MIN_PAD_X_PX, TAB_COMPACT_PAD_X_PX);
+    let Some(name) = active.map(|i| labels[i]) else {
+        return (fits(pad(labels.len(), bare)), None);
+    };
+    let idle = labels.len() - 1;
+    let lead = bare + TAB_PAD_X_PX * 2.0 + TAB_ICON_PX + tokens::XS + TAB_GAP_PX;
+    let beside = fits(pad(idle, lead + name));
+    let room = avail - lead - idle as f32 * (TAB_ICON_PX + 2.0 * beside);
+    if room >= name {
+        (beside, None)
+    } else if room >= TAB_MIN_LABEL_PX {
+        (beside, Some(room.floor()))
+    } else {
+        (fits(pad(labels.len(), bare)), Some(0.0))
+    }
+}
+
+/// The width of a strip whose tabs are [`squeeze`]d.
+fn squeezed_width(labels: &[f32], badge_at: Option<usize>, active: Option<usize>, pad: f32, label_max: Option<f32>) -> f32 {
+    let icon_only = TAB_ICON_PX + 2.0 * pad;
+    let badge = if badge_at.is_some() && badge_at != active { BADGE_PX + tokens::XS + TAB_GAP_PX } else { 0.0 };
+    let tabs: f32 = (0..labels.len())
+        .map(|i| if active == Some(i) && label_max != Some(0.0) { TAB_PAD_X_PX * 2.0 + TAB_ICON_PX + tokens::XS + TAB_GAP_PX + labels[i].min(label_max.unwrap_or(f32::MAX)) } else { icon_only })
+        .sum();
+    tabs + badge + TAB_GAP_PX * labels.len().saturating_sub(1) as f32
+}
+
+/// How strongly a tab that spans `item` shows in a strip that shows `view`:
+/// whole, or fading out as its end leaves it.
+fn whole_share(item: (f32, f32), view: (f32, f32)) -> f32 {
+    /// Shows less than this of itself: nothing worth seeing.
+    const GONE: f32 = 0.7;
+    let w = item.1 - item.0;
+    if w <= 0.0 || view.1 <= view.0 {
+        return 1.0;
+    }
+    let share = (item.1.min(view.1) - item.0.max(view.0)).max(0.0) / w;
+    ((share - GONE) / (1.0 - GONE)).clamp(0.0, 1.0)
+}
+
+/// Whether a tab that shows this strongly can be clicked: nobody means to
+/// press what they can't see.
+fn takes_clicks(share: f32) -> bool {
+    /// Fainter than this, a tab is as good as gone.
+    const SEEN: f32 = 0.25;
+    share >= SEEN
+}
+
 /// The tabs' viewport inside a strip row `row_w` wide (minus "+" and the
 /// track's padding).
 pub(crate) fn strip_viewport(row_w: f32, tab_h: f32, add_button: bool) -> f32 {
@@ -1444,6 +1541,37 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_strip_holds_its_tabs_whole() {
+        // Three tabs and Notifications in the narrowest sidebar.
+        let labels = [10.0_f32, 11.0, 12.0, 80.0];
+        for avail in 132..=260 {
+            for active in 0..labels.len() {
+                for badge in [None, Some(3)] {
+                    let fit = squeeze(&labels, badge, Some(active), avail as f32);
+                    assert!(squeezed_width(&labels, badge, Some(active), fit.0, fit.1) <= avail as f32, "{active} in {avail}: {fit:?}");
+                    assert!((TAB_MIN_PAD_X_PX..=TAB_COMPACT_PAD_X_PX).contains(&fit.0));
+                    assert_eq!((fit.0.fract(), fit.1.unwrap_or(0.0).fract()), (0.0, 0.0), "rounded up by the layout: {fit:?}");
+                    assert!(fit.1.is_none_or(|w| w == 0.0 || w >= TAB_MIN_LABEL_PX), "a name nobody can read: {fit:?}");
+                }
+            }
+        }
+        // Room for them all: nothing changes.
+        assert_eq!(squeeze(&labels, None, Some(0), 300.0), (TAB_COMPACT_PAD_X_PX, None));
+    }
+
+    #[test]
+    fn a_tab_that_leaves_the_strip_is_no_sliver() {
+        let view = (100.0, 200.0);
+        assert_eq!((whole_share((100.0, 140.0), view), whole_share((160.0, 200.0), view)), (1.0, 1.0));
+        assert_eq!((whole_share((185.0, 225.0), view), whole_share((60.0, 110.0), view)), (0.0, 0.0));
+        let most = whole_share((165.0, 205.0), view);
+        assert!(most > 0.0 && most < 1.0);
+        assert_eq!(whole_share((0.0, 0.0), view), 1.0, "not laid out yet");
+        assert!(!takes_clicks(whole_share((185.0, 225.0), view)) && !takes_clicks(0.05), "nobody sees it");
+        assert!(takes_clicks(most) && takes_clicks(1.0));
+    }
+
+    #[test]
     fn compacting_follows_the_width() {
         let labels = [52.0, 74.0];
         let full = strip_width(&labels, None, Some(0));
@@ -1470,8 +1598,11 @@ mod tests {
         ("plugins/hadith/mod.rs", crate::plugins::hadith::ID),
         ("plugins/jannah/mod.rs", crate::plugins::jannah::ID),
         ("plugins/media.rs", crate::plugins::media::ID),
+        ("plugins/minesweeper.rs", crate::plugins::minesweeper::ID),
         ("plugins/notes.rs", crate::plugins::notes::ID),
         ("plugins/notifications.rs", crate::plugins::notifications::ID),
+        ("plugins/number_slide.rs", crate::plugins::number_slide::ID),
+        ("plugins/picture_puzzle.rs", crate::plugins::picture_puzzle::ID),
         ("plugins/pomodoro.rs", crate::productivity::POMODORO_ID),
         ("plugins/prayer.rs", crate::plugins::prayer::ID),
         ("plugins/quick_settings.rs", crate::plugins::quick_settings::ID),
@@ -1520,7 +1651,16 @@ mod tests {
         r
     }
 
-    const NEW_CARDS: [&str; 5] = [crate::plugins::feeds::ID, crate::plugins::reddit::ID, crate::plugins::radio::ID, crate::plugins::sudoku::ID, crate::plugins::tiles::ID];
+    const NEW_CARDS: [&str; 8] = [
+        crate::plugins::feeds::ID,
+        crate::plugins::reddit::ID,
+        crate::plugins::radio::ID,
+        crate::plugins::sudoku::ID,
+        crate::plugins::tiles::ID,
+        crate::plugins::picture_puzzle::ID,
+        crate::plugins::number_slide::ID,
+        crate::plugins::minesweeper::ID,
+    ];
 
     #[test]
     fn the_picker_lists_every_card_plugin() {
