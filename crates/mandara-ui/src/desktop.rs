@@ -10,7 +10,9 @@
 //! all three layers offscreen with the software renderer's painters
 //! (`mandara msg wallpaper render-preview <png>`).
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use chrono::{Local, NaiveDateTime, TimeDelta, Timelike};
 use gpui::{
@@ -23,6 +25,7 @@ use mandara_config::{ClockStyle, ShellConfig, WallpaperConfig};
 use mandara_core::ToGpui;
 use mandara_services::spectrum::BANDS;
 use mandara_theme::Color;
+use smallvec::SmallVec;
 
 use crate::fonts::{Fonts, tabular_nums};
 use crate::icons::icon;
@@ -272,8 +275,8 @@ pub struct DateLine {
     /// The Gregorian date (empty when the clock's calendar leaves it out).
     pub gregorian: String,
     /// The Hijri `(day, month, year)` (empty when left out): in Arabic
-    /// with Eastern Arabic digits when `hijri_arabic`, else in the clock's
-    /// language and digits.
+    /// when `hijri_arabic`, else in the clock's language; its digits are
+    /// [`Lingo::hijri_digits`].
     pub hijri_ar: (String, String, String),
     pub hijri_arabic: bool,
     /// The clock's language reads from the right: so do the pill's parts.
@@ -284,8 +287,13 @@ pub struct DateLine {
     pub weather: Option<(&'static str, String, String)>,
 }
 
-/// Today's date line. The Islamic day begins at Maghrib (prayer times from
-/// the Prayer plugin's settings, including its Hijri correction).
+impl DateLine {
+    /// Neither a date nor the weather: no line is drawn.
+    pub fn is_empty(&self) -> bool {
+        self.gregorian.is_empty() && self.hijri_ar.1.is_empty() && self.weather.is_none()
+    }
+}
+
 /// Today's Hijri date `(year, month, day)`: the Islamic day begins at
 /// Maghrib (prayer times and the Hijri correction from the Prayer
 /// plugin's settings).
@@ -302,6 +310,8 @@ fn hijri_offset(cfg: &ShellConfig) -> i64 {
     cfg.plugins.setting(crate::plugins::prayer::ID, "hijri_offset", 0)
 }
 
+/// Today's date line. The Islamic day begins at Maghrib (prayer times from
+/// the Prayer plugin's settings, including its Hijri correction).
 pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
     let now = Local::now().naive_local();
     let hijri = hijri_today(cfg, cx);
@@ -379,6 +389,59 @@ pub fn ring_radius(r: f32, bands: &[f32], t: f32, amp: f32) -> f32 {
     let (i, frac) = (f.floor() as usize, f.fract());
     let v = bands[i] * (1.0 - frac) + bands[(i + 1).min(bands.len() - 1)] * frac;
     r + amp * v.clamp(0.0, 1.0).powf(1.3)
+}
+
+/// Points of a full turn of the ring.
+const RING_STEPS: usize = 144;
+/// How far the middle of the ring's line ends from the date pill, logical px.
+pub const RING_CLEAR: f32 = 1.0;
+
+/// The points of the ring between two turns ([`ring_arcs`]), both included.
+/// Those between are the same in every arc, to the last bit.
+pub fn ring_turns((from, to): (f32, f32)) -> impl DoubleEndedIterator<Item = f32> {
+    let steps = RING_STEPS as f32;
+    let between = (from * steps).floor() as i32 + 1..(to * steps).ceil() as i32;
+    std::iter::once(from).chain(between.map(move |i| i.rem_euclid(RING_STEPS as i32) as f32 / steps)).chain(std::iter::once(to))
+}
+
+/// The arcs of the ring that show, as turns clockwise from the top: where
+/// `away`, the distance of the ring at a turn from what covers it (negative
+/// under it), is above 0. Their ends lie between two points of the ring, so
+/// they glide with the music. An arc over the top starts below 0; the whole
+/// ring is `(0, 1)`.
+pub fn ring_arcs(away: impl Fn(f32) -> f32) -> SmallVec<[(f32, f32); 3]> {
+    let mut arcs = SmallVec::<[(f32, f32); 3]>::new();
+    let mut before = away(0.0);
+    let mut start = (before > 0.0).then_some(0.0);
+    for i in 1..=RING_STEPS {
+        let now = away(i as f32 / RING_STEPS as f32);
+        let edge = (i as f32 - now.abs() / (now.abs() + before.abs())) / RING_STEPS as f32;
+        match start {
+            None if now > 0.0 => start = Some(edge),
+            Some(from) if now <= 0.0 => {
+                arcs.push((from, edge));
+                start = None;
+            }
+            _ => {}
+        }
+        before = now;
+    }
+    if let Some(from) = start {
+        match arcs.first_mut() {
+            Some(first) if first.0 == 0.0 => first.0 = from - 1.0,
+            _ => arcs.push((from, 1.0)),
+        }
+    }
+    arcs
+}
+
+/// Distance of a point from the date pill `(left, top, width, height)`,
+/// negative inside it.
+pub fn off_pill((x, y): (f32, f32), (left, top, w, h): (f32, f32, f32, f32)) -> f32 {
+    let r = h / 2.0;
+    let dx = ((x - left - w / 2.0).abs() - (w / 2.0 - r)).max(0.0);
+    let dy = y - top - r;
+    (dx * dx + dy * dy).sqrt() - r
 }
 
 fn pill_dot(ink: &Ink) -> impl IntoElement {
@@ -489,21 +552,29 @@ pub fn element(f: ClockFrame) -> (AnyElement, Option<AnyElement>) {
     };
     let box_w = width * 0.9;
     let accent = ink.accent;
+    let date = date.filter(|d| !d.is_empty());
+    // Where the date pill was laid out: the ring leaves it out.
+    let pill_at = Rc::new(Cell::new(None));
+    let under = pill_at.clone();
     let ring_el = (ring > 0.01).then(|| {
         let bands = bands.map(|b| b.to_vec()).unwrap_or_default();
         canvas(
             |_, _, _| {},
             move |b, _, window, _| {
                 let (ox, oy) = (f32::from(b.origin.x) + cx0, f32::from(b.origin.y) + cy0);
-                let steps = 144;
                 let circle = |r_of: &dyn Fn(f32) -> f32, width: f32| {
-                    let mut pb = gpui::PathBuilder::stroke(px(width));
-                    for i in 0..=steps {
-                        let t = i as f32 / steps as f32;
+                    let at = |t: f32| {
                         let a = t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-                        let r = r_of(t);
-                        let p = point(px(ox + r * a.cos()), px(oy + r * a.sin()));
-                        if i == 0 { pb.move_to(p) } else { pb.line_to(p) }
+                        let r = r_of(t.rem_euclid(1.0));
+                        (ox + r * a.cos(), oy + r * a.sin())
+                    };
+                    let mut pb = gpui::PathBuilder::stroke(px(width));
+                    for arc in ring_arcs(|t| under.get().map_or(1.0, |pill| off_pill(at(t), pill) - RING_CLEAR)) {
+                        for (i, t) in ring_turns(arc).enumerate() {
+                            let (x, y) = at(t);
+                            let p = point(px(x), px(y));
+                            if i == 0 { pb.move_to(p) } else { pb.line_to(p) }
+                        }
                     }
                     pb.build().ok()
                 };
@@ -579,7 +650,16 @@ pub fn element(f: ClockFrame) -> (AnyElement, Option<AnyElement>) {
                     .w(px(box_w))
                     .flex()
                     .justify_center()
-                    .child(date_pill(&d, &ink, &fonts, l.k)),
+                    .child(div().relative().child(date_pill(&d, &ink, &fonts, l.k)).child(
+                        canvas(
+                            move |b, _, _| pill_at.set(Some((f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)))),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )),
             )
             .into_any_element()
     });
@@ -831,6 +911,41 @@ mod tests {
                 < 1e-3,
             "mirrored"
         );
+    }
+
+    #[test]
+    fn the_ring_opens_where_it_is_covered() {
+        assert_eq!(ring_arcs(|_| 1.0).as_slice(), [(0.0, 1.0)]);
+        assert!(ring_arcs(|_| -1.0).is_empty());
+        let points: Vec<f32> = ring_turns((0.0, 1.0)).collect();
+        assert_eq!((points.len(), points[36], points[144]), (145, 0.25, 1.0));
+        // Covered at the bottom: one arc over the top.
+        let arcs = ring_arcs(|t| (t - 0.5).abs() - 0.1);
+        assert_eq!(arcs.len(), 1);
+        assert!((arcs[0].0 + 0.4).abs() < 1e-4 && (arcs[0].1 - 0.4).abs() < 1e-4, "{arcs:?}");
+        // It also shows below a flat line it crosses twice.
+        assert_eq!(ring_arcs(|t| ((t - 0.5).abs() - 0.1).abs() - 0.05).len(), 2);
+    }
+
+    /// The ends move with the music by what the ring moves, never by a step.
+    #[test]
+    fn the_ends_of_the_ring_glide() {
+        let (pill, r) = ((-110.0, 95.0, 220.0, 34.0), 120.0);
+        let ends = |loud: f32| {
+            let arcs = ring_arcs(|t| {
+                let (a, r) = (t * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2, ring_radius(r, &[loud; 4], t, r * 0.09));
+                off_pill((r * a.cos(), r * a.sin()), pill)
+            });
+            assert!(!arcs.is_empty());
+            arcs[0]
+        };
+        let mut before = ends(0.0);
+        for i in 1..=400 {
+            let now = ends(i as f32 / 400.0);
+            let moved = (now.0 - before.0).abs().max((now.1 - before.1).abs()) * std::f32::consts::TAU * r;
+            assert!(moved < 0.5, "{moved} px at {i}");
+            before = now;
+        }
     }
 
     #[test]

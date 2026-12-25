@@ -149,6 +149,10 @@ with as many Jannah reminders a day as you like.
 - **Weather widgets in Arabic, Persian and Urdu.** Wind reads “كم/س” again, the
   slash had moved in front of it, and a day's high comes first from the right.
   The line on the round widget no longer runs into its ring in any language.
+- **The ring leaves the date alone.** The ring around the desktop clock that
+  moves with your music ran straight through the date under it. It now ends at
+  one edge of that line and goes on at the other, however long the line is. A
+  clock with neither a date nor the weather no longer shows an empty pill.
 - **Desktop clocks speak your language.** Unless Mandara is in Arabic, they
   show Western digits, and outside Arabic, Persian and Urdu only the
   Gregorian date. The depth clock and the Montaza Crimson look used to show
