@@ -252,6 +252,8 @@ pub(crate) struct Model {
     progress: RefCell<ProgressCache>,
     pub edition: Option<&'static str>,
     pub fetch: Fetch,
+    /// The due reminder has asked for the meanings already.
+    asked_for_reminder: bool,
     /// Every view showing Jannah (bar chips, sidebar cards, panels).
     pub views: ViewSet,
     /// The pending wake-up and when it is due.
@@ -284,6 +286,7 @@ impl Model {
             progress: RefCell::default(),
             edition: None,
             fetch: Fetch::Idle,
+            asked_for_reminder: false,
             views: ViewSet::default(),
             timer: None,
             plan: None,
@@ -741,6 +744,15 @@ fn can_remind(m: &Model, s: &Settings) -> bool {
     m.memory_loaded && !(wants_meaning(s) && matches!(m.fetch, Fetch::Loading))
 }
 
+/// Lets a due reminder try a failed fetch again, once: the network may be back
+/// since. When that fails too, the reminder goes out without a meaning.
+fn ask_for_reminder(m: &mut Model) {
+    let asked = std::mem::replace(&mut m.asked_for_reminder, true);
+    if !asked && matches!(m.fetch, Fetch::Failed(_)) {
+        m.fetch = Fetch::Idle;
+    }
+}
+
 /// Starts the reminders with the shell, whether or not Jannah is anywhere on
 /// screen, and follows the settings. Studio on its own never sends any.
 pub(crate) fn init(cx: &mut App) {
@@ -863,10 +875,12 @@ fn remind(shared: &Shared, cx: &mut App) {
         return;
     }
     // Read or fetched first; the timer is set again once they are here.
+    ask_for_reminder(&mut shared.borrow_mut());
     ensure_meanings(shared, cx);
     if !can_remind(&shared.borrow(), &s) {
         return;
     }
+    shared.borrow_mut().asked_for_reminder = false;
     // A fresh one, which nothing brings back soon. What someone is reading in
     // the panel or the sidebar stays there.
     let id = shared.borrow_mut().reminders.notify(&pool(&s, None), &mut recent::os_draw);
@@ -1439,6 +1453,21 @@ mod tests {
         assert_eq!(changed.rotate, Rotate::Hourly);
     }
 
+    /// Each reminder tries a failed fetch once more, and no more than once.
+    #[test]
+    fn a_reminder_asks_once_for_meanings_that_failed_to_load() {
+        let mut m = Model::new(State::default());
+        m.fetch = Fetch::Failed("no route".into());
+        ask_for_reminder(&mut m);
+        assert!(matches!(m.fetch, Fetch::Idle), "tried again");
+        m.fetch = Fetch::Failed("no route".into());
+        ask_for_reminder(&mut m);
+        assert!(matches!(m.fetch, Fetch::Failed(_)), "goes out without a meaning");
+        // Sent; the next one is due later.
+        m.asked_for_reminder = false;
+        ask_for_reminder(&mut m);
+        assert!(matches!(m.fetch, Fetch::Idle));
+    }
 
     fn s() -> Settings {
         Settings { rotate: Rotate::Daily, sources: Sources::Both, translation: true, arabic_size: ArabicSize::Medium, bar_step: false, reminders: Plan::Morning, unread_times: Box::default(), lang: Lang::En }

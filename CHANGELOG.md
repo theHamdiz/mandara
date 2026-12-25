@@ -35,6 +35,8 @@ and hadith shows whole, with as many Jannah reminders a day as you like.
   *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same.
 - **A reminder opens what it shows.** Click a Jannah notification to read that
   very verse or hadith in full.
+- **Reminders keep their translation.** When a translation could not be loaded,
+  for example right after login, the next Jannah reminder tries again by itself.
 - **You can tell when the narrators are left out.** Cards, desktop widgets,
   reminders, copied text and copied images of a hadith now say when its chain
   of narrators isn't shown, and one click shows it.
