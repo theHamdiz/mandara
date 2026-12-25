@@ -28,7 +28,7 @@ use super::{FontLibrary, Menu, OpenMenu, Page, Pane, Part, Preview, Removal, ins
 use crate::tokens::*;
 
 /// A row of the list, and the letters and height of its picture.
-const ROW_H_PX: f32 = DIM_76_PX;
+pub(super) const ROW_H_PX: f32 = DIM_76_PX;
 pub(super) const PREVIEW_H_PX: f32 = DIM_34_PX;
 const PREVIEW_PX: f32 = 23.0;
 const PREVIEW_MAX_W_PX: f32 = DIM_420_PX;
@@ -50,7 +50,7 @@ const MENU_W_PX: f32 = DIM_240_PX;
 const MENU_ITEM_H_PX: f32 = DIM_32_PX;
 const MENU_MAX_H_PX: f32 = DIM_320_PX;
 /// Height of the toolbar's controls, the search field's.
-const CONTROL_PX: f32 = DIM_32_PX;
+pub(super) const CONTROL_PX: f32 = DIM_32_PX;
 const CHECK_PX: f32 = DIM_18_PX;
 const PROGRESS_H_PX: f32 = SPACE_4_PX;
 const DAY: u64 = Duration::from_secs(24 * 60 * 60).as_secs();

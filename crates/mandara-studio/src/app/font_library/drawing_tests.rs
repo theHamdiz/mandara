@@ -11,7 +11,9 @@ use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement as _, Re
 use mandara_services::font_library::catalog::{Axis, Builder, Category, Detail, Entry, FontFile, SourceMeta};
 use mandara_services::font_library::{Env, Event, Installed, Outcome, Work};
 
+use super::view::{CONTROL_PX, ROW_H_PX};
 use super::{FontLibrary, Kept, installs, tests};
+use crate::tokens::SPACE_16_PX;
 
 thread_local! {
     static DRAWN: RefCell<BTreeMap<&'static str, usize>> = const { RefCell::new(BTreeMap::new()) };
@@ -205,6 +207,32 @@ fn progress_draws_the_bar_and_the_row_concerned() {
             assert!(requests < most, "{requests}");
         });
     }
+}
+
+/// The end of a row being installed lies over the list, where its row is
+/// after scrolling too, and its button stops that font and opens nothing.
+#[test]
+fn the_button_of_a_row_being_installed_moves_with_it() {
+    let host = tests::slow_server(vec![0; 18 << 20]);
+    in_window(&host, WIDE, |library, cx| {
+        library.update(cx, |l, cx| l.start(&[l.shown[1], l.shown[2]], &Work::Install, cx));
+        wait(cx, "both downloads", |cx| cx.update(|_, cx| installs::summary(cx).running == 2));
+        cx.simulate_event(ScrollEvent { position: point(px(200.0), px(400.0)), delta: ScrollDelta::Pixels(point(px(0.0), px(-100.0))), ..Default::default() });
+        cx.run_until_parked();
+        let (list, top) = library.read_with(cx, |l, _| {
+            let handle = l.scroll.0.borrow().base_handle.clone();
+            (handle.bounds(), handle.offset().y)
+        });
+        assert_eq!(top, px(-100.0));
+        let middle = list.origin.y + top + px(ROW_H_PX * 2.5);
+        cx.simulate_click(point(list.right() - px(SPACE_16_PX + CONTROL_PX / 2.0), middle), Default::default());
+        wait(cx, "one to stop", |cx| cx.update(|_, cx| installs::summary(cx).running == 1));
+        library.update(cx, |l, cx| {
+            let state = |at: usize| installs::state(&l.key(l.shown[at]).unwrap(), cx);
+            assert!(state(1).is_some() && state(2).is_none());
+            assert!(l.pane == super::Pane::None);
+        });
+    });
 }
 
 /// A part kept as it was drawn still changes when it should, at the height
