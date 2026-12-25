@@ -174,11 +174,14 @@ pub fn keep_signs(text: &str) -> Cow<'_, str> {
     let mut out = String::with_capacity(text.len() + 2 * (LRI.len_utf8() + PDI.len_utf8()));
     let mut before = None;
     let mut rest = text;
+    // Whether an isolate can still end: looked for no further once none does.
+    let mut closes = true;
     while let Some(c) = rest.chars().next() {
         // Inside a word or a number no other one starts.
         let number = if before.is_some_and(char::is_alphanumeric) { None } else { number_run(rest) };
         // What is already kept in one piece stays as it is.
-        let isolated = if c == LRI { rest.find(PDI).map(|end| end + PDI.len_utf8()) } else { None };
+        let isolated = if c == LRI && closes { rest.find(PDI).map(|end| end + PDI.len_utf8()) } else { None };
+        closes &= c != LRI || isolated.is_some();
         let (piece, after) = rest.split_at(number.map(|(len, _)| len).or(isolated).unwrap_or(c.len_utf8()));
         if number.is_some_and(|(_, signed)| signed) {
             out.push(LRI);
@@ -628,7 +631,7 @@ mod tests {
     fn long_runs_of_digits_and_separators_are_looked_at_once() {
         const N: usize = 40_000;
         let started = std::time::Instant::now();
-        for title in ["٫".repeat(N) + " %", "٫".repeat(N) + "%", "1٫".repeat(N) + " %", "-1٫".repeat(N) + " %"] {
+        for title in ["٫".repeat(N) + " %", "٫".repeat(N) + "%", "1٫".repeat(N) + " %", "-1٫".repeat(N) + " %", "\u{2066}".repeat(N) + "م %"] {
             assert!(keep_signs(&title) == title, "{}", &title[..8]);
         }
         let number = "1٫".repeat(N) + "%";

@@ -146,6 +146,8 @@ with as many Jannah reminders a day as you like.
 - **A long track title fits the lock screen.** It ends in “…” instead of
   running off both sides, and in Arabic the weather comes first from the right.
   The line also keeps its distance from the date above it.
+- **The screen locks whatever is playing.** A track with an absurdly long name
+  (over 100,000 letters) could keep the lock screen from starting.
 - **Weather widgets in Arabic, Persian and Urdu.** Wind reads “كم/س” again, the
   slash had moved in front of it, and a day's high comes first from the right.
   The line on the round widget no longer runs into its ring in any language.
