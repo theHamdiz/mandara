@@ -76,6 +76,9 @@ and hadith shows whole, with as many Jannah reminders a day as you like.
 - **No more bright dots in Arabic words.** On the lock screen and in desktop
   widgets, faded Arabic text had a brighter dot wherever two letters join. A
   word is one even stroke now. Emoji in a gradient text keep their colours.
+- **Large Hadith, Qur'an and Jannah widgets stay on the screen.** With a big
+  text or scale, the heading and the reference could end up outside it. The
+  widget now shows as many rows as there is room for, and you scroll the rest.
 - **A hadith starts where it starts.** With the chain of narrators hidden, a
   long narration used to open at its first quoted words and end at its last
   ones, so the story before and after them was missing. Now only the names of

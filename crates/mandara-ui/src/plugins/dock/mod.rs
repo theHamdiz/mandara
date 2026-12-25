@@ -2376,7 +2376,7 @@ fn reconcile(cx: &mut App) {
     }
     let d = cfg.dock_sanitized();
     let thickness = surface_thickness(&d);
-    let exclusive = (d.reserve_space && d.auto_hide == DockAutoHide::Never).then(|| d.band().round() as i32);
+    let exclusive = d.reserved().map(|zone| zone as i32);
     let all: Vec<_> = outputs(cx).into_iter().filter(|o| o.has_size()).collect();
     let names: Vec<String> = all.iter().map(|o| o.name.clone()).collect();
     let mut docks = std::mem::take(&mut cx.default_global::<Docks>().0);

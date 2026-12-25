@@ -440,9 +440,11 @@ These four opt-in plugins share these things (the last two are for Jannah, the Q
   always show the whole text.
 - **On the desktop too.** A widget shows the whole text when it fits. A
   longer one scrolls in place under the wheel or your finger, with a slim
-  mark for where you are and its own *End of the hadith*, and a click opens it in its
-  reader (`desktop widgets press <id>
-  read:<jannah|quran|hadith>:<ref>` does the same).
+  mark for where you are and its own *End of the hadith*, and a click opens it
+  in its reader (`desktop widgets press <id> read:<jannah|quran|hadith>:<ref>`
+  does the same). However large you set the text or the widget, it stays on the
+  screen, clear of the bar and the dock: fewer rows show at once, two at the least, and past that the whole
+  widget gets smaller.
 
 **Jannah's reminders.** Studio → Plugins → Jannah → *Reminders* sends a
 quiet notification with a fresh verse or hadith:

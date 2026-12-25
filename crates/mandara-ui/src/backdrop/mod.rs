@@ -696,6 +696,20 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
 /// The widgets part of the scene. Visibility and playback are looked up
 /// only while a widget needs them. Also used by the GPUI wallpaper path
 /// when the software canvas is off ([`crate::wallpaper`]).
+/// What the dock keeps free on each of `outputs` it shows on, logical px.
+fn dock_insets(cfg: &mandara_config::ShellConfig, outputs: &[String]) -> Vec<(String, Insets)> {
+    use mandara_config::dock::DockPosition;
+    let dock = cfg.dock_sanitized();
+    let Some(zone) = dock.reserved() else { return Vec::new() };
+    let mut insets = Insets::default();
+    match dock.position {
+        DockPosition::Bottom => insets.bottom = zone,
+        DockPosition::Left => insets.left = zone,
+        DockPosition::Right => insets.right = zone,
+    }
+    outputs.iter().enumerate().filter(|(i, name)| cfg.dock_on_output(name, *i)).map(|(_, name)| (name.clone(), insets)).collect()
+}
+
 pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String], cx: &mut App) -> widgets::WidgetScene {
     use mandara_config::desktop_widgets::WidgetKind;
     // A widget whose plugin is switched off isn't drawn.
@@ -704,6 +718,11 @@ pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String]
         return widgets::WidgetScene::default();
     }
     let mut ws = widgets::WidgetScene { items, units: cfg.units(), wind_unit: cfg.weather.wind_unit, h24: cfg.general.clock_24h, rtl: cfg.general.locale.is_rtl(), week_start: crate::plugins::clock::week_start_days(cx), ..widgets::WidgetScene::default() };
+    if ws.items.iter().any(widgets::fits_display) && crate::desktop_plugins::enabled(crate::plugins::dock::ID, cfg, cx) {
+        // In the order the dock itself counts them.
+        let measured: Option<Vec<String>> = cx.try_global::<crate::overlays::Outputs>().map(|all| all.0.iter().filter(|o| o.has_size()).map(|o| o.name.clone()).collect());
+        ws.docks = dock_insets(cfg, measured.as_deref().unwrap_or(outputs));
+    }
     let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
     ws.on_surface = palette.on_surface;
     ws.surface = palette.surface_container;
@@ -3456,4 +3475,18 @@ mod tests {
     /// Widget plane indices for the stacking test.
     const PLANE_A: usize = widgets::PLANE_BASE;
     const PLANE_B: usize = widgets::PLANE_BASE + 1;
+
+    #[test]
+    fn the_dock_keeps_its_edge_on_the_displays_it_shows_on() {
+        let outputs = ["DP-1".to_string(), "HDMI-A-1".to_string()];
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.dock.reserve_space = true;
+        cfg.dock.auto_hide = mandara_config::dock::DockAutoHide::Never;
+        cfg.dock.position = mandara_config::dock::DockPosition::Left;
+        cfg.dock.displays = mandara_config::workflow::DockDisplays::Primary;
+        let zone = cfg.dock_sanitized().band().round();
+        assert_eq!(dock_insets(&cfg, &outputs), [("DP-1".to_string(), Insets { left: zone, ..Default::default() })]);
+        cfg.dock.reserve_space = false;
+        assert!(dock_insets(&cfg, &outputs).is_empty(), "windows go under it, and so may widgets");
+    }
 }
