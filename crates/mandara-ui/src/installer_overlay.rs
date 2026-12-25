@@ -37,7 +37,7 @@ use gpui::{
     Render, SharedString, StatefulInteractiveElement, Styled, StyledImage as _, Task, Window, WindowHandle, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use mandara_core::{FrameClock, InputMaskRegistry, LayerSurfaceSpec, SpringConfig, SpringValue, SurfaceRole, ToGpui, glass_rim, oklab_gradient};
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tf, tn};
 use mandara_services::app_install::flatpak::Permissions;
 use mandara_services::app_install::{Family, OnDuplicate, Phase, Plan, human_bytes, tilde};
 use mandara_theme::{Color, MandaraPalette};
@@ -1273,8 +1273,8 @@ impl InstallerOverlay {
         let batch_jobs: Vec<&Job> = jobs.iter().filter(|j| j.batch == batch).collect();
         let ready = batch_jobs.iter().filter(|j| j.phase == Phase::Confirm && j.plan.as_ref().is_some_and(|p| p.can_install())).count();
         let inspecting = batch_jobs.iter().filter(|j| j.phase == Phase::Inspect).count();
-        let title = tf("Install {count} apps", &[("count", &batch_jobs.len())]);
-        let subtitle = if inspecting > 0 { tf("Looking inside {count} files…", &[("count", &inspecting)]) } else { tf("{count} ready to install", &[("count", &ready)]) };
+        let title = tn("Install 1 app", "Install {count} apps", batch_jobs.len(), &[("count", &batch_jobs.len())]);
+        let subtitle = if inspecting > 0 { tn("Looking inside 1 file…", "Looking inside {count} files…", inspecting, &[("count", &inspecting)]) } else { tf("{count} ready to install", &[("count", &ready)]) };
         let mut list: Vec<AnyElement> = Vec::new();
         for (n, j) in batch_jobs.iter().enumerate() {
             let id = j.id;

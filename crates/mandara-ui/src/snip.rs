@@ -35,6 +35,7 @@ use mandara_services::screenshot::{Annotation, AnnotationKind, annotate, arrow_b
 use mandara_i18n::{t, tf};
 
 use self::flow::Input;
+use crate::bidi::Bidi as _;
 use crate::dismiss::KeepInside as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
@@ -998,7 +999,7 @@ impl Render for SnipView {
                 .h(z(bar::BUTTON))
                 .px(z(bar::ACTION_PAD))
                 .rounded(corner(bar::BUTTON_RADIUS))
-                .flex()
+                .row()
                 .items_center()
                 .gap(z(bar::ACTION_GAP))
                 .font_weight(FontWeight::MEDIUM)
@@ -1056,7 +1057,7 @@ impl Render for SnipView {
                     }))
             }).collect::<Vec<_>>();
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(z(bar::TOOLS_GAP))
                 .child(div().w(px(1.0)).h(z(bar::SEPARATOR_H)).mx(z(bar::SEPARATOR_MX)).bg(palette.outline.with_alpha(0.4).hsla()))
@@ -1064,7 +1065,7 @@ impl Render for SnipView {
                 .child(tool_btn("tool-arrow", "arrow", Tool::Draw(AnnotationKind::Arrow), cx))
                 .child(tool_btn("tool-rect", "maximize", Tool::Draw(AnnotationKind::Rect), cx))
                 .child(tool_btn("tool-ellipse", "circle", Tool::Draw(AnnotationKind::Ellipse), cx))
-                .child(div().flex().items_center().gap(z(bar::GROUP_GAP)).px(z(bar::INK_PAD)).children(inks))
+                .child(div().row().items_center().gap(z(bar::GROUP_GAP)).px(z(bar::INK_PAD)).children(inks))
                 .child(
                     div()
                         .id("tool-undo")
@@ -1093,7 +1094,7 @@ impl Render for SnipView {
             .children(annotate_tools)
             .when(!self.record, |el| {
                 el.child(div().w(px(1.0)).h(z(bar::SEPARATOR_H)).mx(z(bar::SEPARATOR_MX)).bg(palette.outline.with_alpha(0.4).hsla()))
-                    .child(div().flex().items_center().gap(z(bar::GROUP_GAP)).child(action_btn("snip-copy", "clipboard", Action::Copy, true, cx)).child(action_btn("snip-save", "disk", Action::Save, false, cx)).child(action_btn("snip-text", "text-scan", Action::Text, false, cx)))
+                    .child(div().row().items_center().gap(z(bar::GROUP_GAP)).child(action_btn("snip-copy", "clipboard", Action::Copy, true, cx)).child(action_btn("snip-save", "disk", Action::Save, false, cx)).child(action_btn("snip-text", "text-scan", Action::Text, false, cx)))
             })
             .child(div().w(z(bar::TAIL)))
             .when(self.record, |el| el.child(
@@ -1102,7 +1103,7 @@ impl Render for SnipView {
                     .h(z(bar::BUTTON))
                     .px(z(bar::GO_PAD))
                     .rounded(corner(bar::BUTTON_RADIUS))
-                    .flex()
+                    .row()
                     .items_center()
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()

@@ -98,6 +98,17 @@ many more places.
   Arabic and other right-to-left languages. So do the weather panel, card
   and desktop widgets, whose hours and days start at the right, the
   sidebar's header and its quick toggles.
+- **The app grid, drives, prompts and screenshot tools follow Arabic too.**
+  The dock's app grid with its *New* badges and menu, the drives panel, the
+  prompts for network, keyring, Bluetooth and administrator passwords, the
+  screenshot toolbar and the session menu's grid now start at the right in
+  right-to-left languages, and the left and right arrow keys move the way
+  they point. A size such as “68.7 GB” keeps its order there.
+- **Arabic counts agree with their number.** The number of apps, drives, files
+  and databases now reads “تطبيقان”, “3 تطبيقات” and “31 تطبيقًا”.
+- **One wheel step moves a row of chips once.** It went twice as far as it
+  should, in the app grid, the clipboard and the Hadith panel. In Arabic it
+  could stop the row from moving at all.
 - **Degree and percent signs stay at their number.** With Arabic digits, or
   after Arabic, Persian or Urdu words, a desktop widget could show
   “١٦ °٢٠°”. Every weather style now keeps each sign, and the minus below

@@ -33,7 +33,7 @@ use gpui::{
 use mandara_config::dock::{AppsOrder, AppsView};
 use mandara_config::workflow::DockPosition;
 use mandara_core::{SpringConfig, ToGpui};
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tf, tn};
 use mandara_theme::{Color, MandaraPalette};
 
 use super::model::{Item, Kind};
@@ -382,7 +382,7 @@ impl AppsGrid {
         let pos = self.selected.and_then(|s| self.order.iter().position(|&i| i == s));
         let cols = self.rows.first().map(|r| r.apps.len()).unwrap_or(1).max(1) as isize;
         let browse = self.query.is_empty() || pos.is_some();
-        let d: isize = match key {
+        let d: isize = match crate::overlays::reading_key(key, crate::bidi::rtl()) {
             "down" => cols,
             "up" => -cols,
             "right" if browse => 1,
@@ -414,11 +414,11 @@ impl AppsGrid {
             let Some(row) = self.rows.get(r).cloned() else { continue };
             let mut el = div().flex().flex_col().w_full();
             if let Some(c) = row.caption {
-                el = el.child(div().h(px(CAPTION_H)).flex().items_end().pb(px(CHIP_GAP)).px(px(CHIP_GAP)).text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(t(c)));
+                el = el.child(div().h(px(CAPTION_H)).row().items_end().pb(px(CHIP_GAP)).px(px(CHIP_GAP)).text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface_variant.hsla()).child(t(c)));
             } else if self.rows.iter().any(|r| r.caption.is_some()) {
                 el = el.child(div().h(px(CAPTION_H)));
             }
-            let mut line = div().flex().flex_row();
+            let mut line = div().row();
             for &i in &row.apps {
                 let a = &self.apps[i];
                 let icon_id = a.wm_class.clone().unwrap_or_else(|| a.id.clone());
@@ -444,7 +444,7 @@ impl AppsGrid {
                         .w_full()
                         .h(px(LIST_ROW_H))
                         .px(px(GAP))
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(GAP))
                         .child(shaped(LIST_ICON))
@@ -469,7 +469,7 @@ impl AppsGrid {
                         .gap(px(NAME_GAP))
                         .child(app_icon)
                         .child(div().w_full().px(px(CHIP_GAP)).text_center().clamp_text(NAME_LINES).text_size(px(text::BODY_S)).line_height(px(NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(a.name.clone()))
-                        .when_some(badge, |el, b| el.child(div().absolute().top(px(CHIP_GAP)).right(px(CHIP_GAP)).child(b)));
+                        .when_some(badge, |el, b| el.child(div().absolute().top(px(CHIP_GAP)).inset_end(px(CHIP_GAP)).child(b)));
                 }
                 tile = tile.on_click(cx.listener(move |this, _, _, cx| this.launch(i, cx))).on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
@@ -585,7 +585,7 @@ impl Render for AppsGrid {
                 .child(label)
         };
         let strip = self.chips.clone();
-        let mut chips = strip.row("apps-chips").h(px(CHIPS_H)).flex().flex_row().gap(px(CHIP_GAP));
+        let mut chips = strip.row("apps-chips").h(px(CHIPS_H)).gap(px(CHIP_GAP));
         chips = chips.child(chip("apps-chip-all".into(), t("All").into(), self.group.is_none()).on_click(cx.listener(|this, _, _, cx| {
             if this.chips.dragged() {
                 return;
@@ -606,12 +606,12 @@ impl Render for AppsGrid {
 
         let header = div()
             .h(px(HEADER_H))
-            .flex()
+            .row()
             .items_center()
             .gap(px(GAP))
             .child(folder_tile(HEADER_H * FOLDER_HEADER_FRAC, &palette))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(text::TITLE)).child(t("Applications")))
-            .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(tf("{n} apps", &[("n", &self.order.len())])))
+            .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).font_features(crate::fonts::tabular_nums()).child(tn("1 app", "{n} apps", self.order.len(), &[("n", &self.order.len())])))
             .child(div().flex_1())
             .child(div().w(px(SEARCH_W)).h(px(SEARCH_H)).child(self.search.clone()));
         let count = self.rows.len();
@@ -641,7 +641,7 @@ impl Render for AppsGrid {
             .child(header)
             .child(strip.with_chevrons("apps-chips-more", chips, CHIPS_H, &palette))
             .child(grid)
-            .when(empty, |el| el.child(div().absolute().left(px(PAD)).top(px(chrome - PAD)).text_color(palette.on_surface_variant.hsla()).child(tf("No apps match “{query}”", &[("query", &self.query)]))));
+            .when(empty, |el| el.child(div().absolute().inset_start(px(PAD)).top(px(chrome - PAD)).text_color(palette.on_surface_variant.hsla()).child(tf("No apps match “{query}”", &[("query", &self.query)]))));
         let mut shadow = sheet::panel_shadow(&palette, p);
         if self.install_hover {
             shadow.push(glow(accent.with_alpha(DROP_GLOW.0), DROP_GLOW.1, 0.0, 0.0));
@@ -653,6 +653,7 @@ impl Render for AppsGrid {
             .relative()
             .track_focus(&self.focus)
             .font_family(f.ui.clone())
+            .text_start()
             .text_color(palette.on_surface.hsla())
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(e, cx)))
             .on_drag_move::<ExternalPaths>(cx.listener(|this, e: &DragMoveEvent<ExternalPaths>, _, cx| {

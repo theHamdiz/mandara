@@ -24,6 +24,7 @@ use gpui::{
 use mandara_core::ToGpui as _;
 use mandara_theme::MandaraPalette;
 
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 
 /// Movement (logical px) after which a press is a drag, not a click.
@@ -100,7 +101,8 @@ impl HStrip {
     }
 
     /// The scrolling row (`overflow_x_scroll`, tracked), with the wheel and
-    /// drag handling. Add the children and layout styles to it.
+    /// drag handling. It already runs in reading order, which the scroll
+    /// range relies on: add the children and other layout styles to it.
     pub fn row(&self, id: impl Into<ElementId>) -> Stateful<Div> {
         let (wheel, down, moving, drag_down, drag_move, drag_up, drag_out) =
             (self.scroll.clone(), self.scroll.clone(), self.scroll.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone());
@@ -121,7 +123,11 @@ impl HStrip {
                 }
             })
             .id(id)
+            .row()
             .when(range > 0.0, |el| el.justify_end())
+            // GPUI turns a vertical wheel sideways too: with ours below, a
+            // step would count twice, or cancel out right to left.
+            .restrict_scroll_to_axis()
             .overflow_x_scroll()
             .track_scroll(&self.scroll)
             .on_scroll(move |e, window, cx| {
@@ -203,10 +209,11 @@ impl HStrip {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, WindowHandle, WindowOptions, canvas, div, point, px, size};
+    use gpui::{
+        AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, PlatformInput, Render, ScrollDelta, ScrollEvent, Styled as _, Window, WindowHandle, WindowOptions, canvas, div, point, px, size,
+    };
 
     use super::{HStrip, settled};
-    use crate::bidi::Bidi as _;
 
     const WIDTH: f32 = 200.0;
     const CHIP: f32 = 80.0;
@@ -228,7 +235,7 @@ mod tests {
                 let mark = canvas(move |bounds, _, _| if i == 0 { first.set(bounds) }, |_, _, _, _| {}).size_full();
                 div().flex_none().w(px(CHIP)).h_full().child(mark)
             });
-            div().w(px(self.width)).h(px(CHIP)).child(self.strip.row("chips").w_full().h_full().row().children(chips))
+            div().w(px(self.width)).h(px(CHIP)).child(self.strip.row("chips").w_full().h_full().children(chips))
         }
     }
 
@@ -269,6 +276,39 @@ mod tests {
                 assert_eq!(draw(3), (false, WIDTH), "fewer, still too many: the first chip stays in place");
             }]);
         });
+    }
+
+    /// Turning the wheel down goes on towards the last chip, by as much as
+    /// the wheel says: at the left in Arabic, at the right in English.
+    #[test]
+    fn the_wheel_moves_a_strip_once_in_either_direction() {
+        for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
+            mandara_i18n::with_language(Some(lang), || {
+                crate::test_app::run(&[|cx| {
+                    let strip = HStrip::new();
+                    let shown = strip.clone();
+                    let window: WindowHandle<Strip> = cx
+                        .open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: shown, chips: 5, width: WIDTH, first: Default::default() }))
+                        .expect("a window");
+                    let mut wheel = |down: f32| {
+                        cx.update_window(window.into(), |view, window, cx| {
+                            window.resize(size(px(WIDTH), px(CHIP)));
+                            for _ in 0..2 {
+                                cx.notify(view.entity_id());
+                                window.draw(cx).clear(cx);
+                            }
+                            let event = ScrollEvent { position: point(px(WIDTH / 2.0), px(CHIP / 2.0)), delta: ScrollDelta::Pixels(point(px(0.0), px(-down))), ..Default::default() };
+                            window.dispatch_event(PlatformInput::Scroll(event), cx);
+                        })
+                        .expect("the window");
+                        f32::from(strip.scroll.offset().x)
+                    };
+                    let moved = [wheel(CHIP), wheel(5.0 * CHIP), wheel(-CHIP)];
+                    let end = WIDTH - 5.0 * CHIP;
+                    assert_eq!(moved, if crate::bidi::rtl() { [end + CHIP, 0.0, -CHIP] } else { [-CHIP, end, end + CHIP] }, "on by one chip, to the last one, back by one");
+                }]);
+            });
+        }
     }
 
     /// A strip left at `offset` when its range was `seen`.

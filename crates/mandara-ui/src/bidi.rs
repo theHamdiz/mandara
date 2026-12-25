@@ -253,6 +253,13 @@ pub trait Bidi: Styled + Sized {
         self.flex().flex_row()
     }
 
+    /// A flex row for a field's text and the caret after it. It starts where
+    /// the interface does, but a Latin word or a number `typed` there still
+    /// has the caret on its right.
+    fn typed_row(self, typed: &str) -> Self {
+        if rtl() && (!text_is_rtl(typed) || only_numbers(typed)) { self.ltr_row().justify_end() } else { self.row() }
+    }
+
     /// Aligns text to the reading start (left, or right in RTL).
     fn text_start(self) -> Self {
         if rtl() { self.text_right() } else { self.text_left() }
@@ -343,6 +350,28 @@ mod tests {
                 let mut start = gpui::div().row().justify_start();
                 assert_eq!(start.style().justify_content, Some(JustifyContent::FlexStart));
             });
+        }
+    }
+
+    /// Dots, a hint and Arabic text run from the right in Arabic. A Latin
+    /// password or digits stay there too, with the caret on their right.
+    #[test]
+    fn a_typed_line_starts_where_the_interface_does() {
+        use gpui::{FlexDirection, JustifyContent};
+        let row = |lang, typed: &str| {
+            mandara_i18n::with_language(Some(lang), || {
+                let mut line = gpui::div().typed_row(typed);
+                (line.style().flex_direction, line.style().justify_content)
+            })
+        };
+        for typed in ["", "•••", "سلام"] {
+            assert_eq!(row(mandara_i18n::Lang::Ar, typed), (Some(FlexDirection::RowReverse), None), "{typed}");
+        }
+        for typed in ["corniche", "1234", "42nd سلام"] {
+            assert_eq!(row(mandara_i18n::Lang::Ar, typed), (Some(FlexDirection::Row), Some(JustifyContent::FlexEnd)), "{typed}");
+        }
+        for typed in ["", "corniche", "سلام"] {
+            assert_eq!(row(mandara_i18n::Lang::En, typed), (Some(FlexDirection::Row), None), "{typed}");
         }
     }
 

@@ -25,7 +25,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::crashes::{self as svc, Crash, Listing};
 use mandara_theme::{Color, MandaraPalette};
@@ -304,7 +304,7 @@ fn announce(fresh: &[Crash], cx: &mut App) {
         many => {
             let mut names: Vec<&str> = many.iter().map(Crash::name).collect();
             names.dedup();
-            (tf("{count} apps crashed", &[("count", &many.len())]), names.join(", "))
+            (tn("1 app crashed", "{count} apps crashed", many.len(), &[("count", &many.len())]), names.join(", "))
         }
     };
     super::notifications::send(cx, mandara_services::NotificationCommand::Post { app: t("Crash reports").into(), icon: "bug".into(), summary, body });

@@ -22,7 +22,7 @@ use gpui::{
     ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled, StyledImage as _, div, img, prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::tray::{ItemStatus, MenuNode, Pixmap, ToggleKind, TrayCommand, TrayItem, TrayService, TrayState};
 use mandara_theme::{Color, MandaraPalette};
@@ -865,8 +865,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                 let n = state.items.len();
                 let subtitle = match n {
                     0 => t("No apps in the tray").to_string(),
-                    1 => t("1 app").to_string(),
-                    n => tf("{n} apps", &[("n", &n)]),
+                    n => tn("1 app", "{n} apps", n, &[("n", &n)]),
                 };
                 col = col.child(reveal(&p, 0, super::panel_fx::header("grid", accent, t("System tray"), subtitle, palette, None)));
                 if n == 0 {

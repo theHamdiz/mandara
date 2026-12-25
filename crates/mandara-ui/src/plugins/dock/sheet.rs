@@ -21,6 +21,7 @@ use gpui::{AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement
 use mandara_core::{FrameClock, SpringConfig, SpringValue, SurfaceRole, ToGpui};
 use mandara_theme::{Color, MandaraPalette};
 
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::text;
 use crate::plugins::panel_fx::{elevation, readable, rim};
@@ -225,7 +226,9 @@ pub fn menu_height(rows: &[MenuRow]) -> f32 {
 /// on row `i` calls `on(i)`.
 pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f32), palette: &MandaraPalette, fill: Color, on: MenuHandler<V>, cx: &mut Context<V>) -> AnyElement {
     let h = menu_height(&rows);
-    let x = at.0.clamp(MENU_EDGE, (screen.0 - MENU_W - MENU_EDGE).max(MENU_EDGE));
+    // It opens towards the reading end of the pointer.
+    let left = if crate::bidi::rtl() { at.0 - MENU_W } else { at.0 };
+    let x = left.clamp(MENU_EDGE, (screen.0 - MENU_W - MENU_EDGE).max(MENU_EDGE));
     let y = if at.1 + h + MENU_EDGE > screen.1 { (at.1 - h).max(MENU_EDGE) } else { at.1 };
     let accent = readable(palette.primary, palette);
     let mut list = div().flex().flex_col();
@@ -241,7 +244,7 @@ pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f
                 .h(px(MENU_ROW_H))
                 .px(px(MENU_ROW_PAD))
                 .rounded(px(crate::style::radius(MENU_ROW_RADIUS)))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(MENU_GAP))
                 .cursor_pointer()

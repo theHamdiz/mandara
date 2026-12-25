@@ -235,6 +235,8 @@ fn counts_agree_with_their_number() {
     for (lang, one, more) in [(Lang::De, "1 Benachrichtigung", "3 Benachrichtigungen"), (Lang::Fr, "1 notification", "3 notifications"), (Lang::Ja, "1 件の通知", "3 件の通知")] {
         assert_eq!([say(lang, 1), say(lang, 3)], [one, more]);
     }
+    let apps = |n: usize| with_language(Some(Lang::Ar), || tn("1 app", "{n} apps", n, &[("n", &n)]));
+    assert_eq!([1, 2, 3, 31, 100].map(apps), ["تطبيق واحد", "تطبيقان", "\u{200f}3 تطبيقات", "\u{200f}31 تطبيقًا", "\u{200f}100 تطبيق"]);
     // A text without forms of its own keeps the one it has.
     assert_eq!(with_language(Some(Lang::Ar), || tn("1 verse", "{n} verses", 6, &[("n", &6)])), "الآيات: 6");
     assert_eq!(with_language(Some(Lang::Ar), || tn("1 verse", "{n} verses", 2, &[("n", &2)])), "آيتان");
