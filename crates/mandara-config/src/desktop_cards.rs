@@ -427,9 +427,19 @@ pub struct PluginCardOptions {
     pub width: f32,
     pub height: f32,
     pub numerals: crate::desktop_widgets::Numerals,
+    /// Left out while the language decides: an older version knows no
+    /// `auto` here and would drop all of the card's options.
+    #[serde(skip_serializing_if = "crate::desktop_widgets::Calendar::is_auto")]
     pub calendar: crate::desktop_widgets::Calendar,
     /// A language code; empty = the interface language.
     pub language: String,
+}
+
+impl PluginCardOptions {
+    /// Its digits, calendar and language, as other widgets hold them.
+    pub fn text(&self) -> crate::desktop_widgets::TextOptions {
+        crate::desktop_widgets::TextOptions { numerals: self.numerals, calendar: self.calendar, language: self.language.clone(), ..Default::default() }
+    }
 }
 
 impl Default for PluginCardOptions {
@@ -487,6 +497,49 @@ mod tests {
         // Junk options fall back to the defaults.
         c.options.insert("width".into(), toml::Value::String("wide".into()));
         assert_eq!(options::<NowPlayingOptions>(c), NowPlayingOptions::default());
+    }
+
+    #[test]
+    fn an_older_version_reads_the_options_of_a_plugin_card() {
+        #[derive(Debug, Default, PartialEq, Deserialize)]
+        #[serde(default)]
+        struct Older {
+            width: f32,
+            numerals: OlderNumerals,
+            calendar: OlderCalendar,
+        }
+        #[derive(Debug, Default, PartialEq, Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        enum OlderNumerals {
+            #[default]
+            Auto,
+            Western,
+            EasternArabic,
+        }
+        #[derive(Debug, Default, PartialEq, Deserialize)]
+        #[serde(rename_all = "kebab-case")]
+        enum OlderCalendar {
+            #[default]
+            Gregorian,
+            Hijri,
+            Both,
+            None,
+        }
+        use crate::desktop_widgets::{Calendar, Numerals};
+        let mut card = CardWidget::default();
+        let calendars = [OlderCalendar::Gregorian, OlderCalendar::Gregorian, OlderCalendar::Hijri, OlderCalendar::Both, OlderCalendar::None];
+        for (calendar, older) in Calendar::ALL.into_iter().zip(calendars) {
+            // The last choice isn't left behind when the next is Automatic.
+            for calendar in [Calendar::Both, calendar] {
+                set_options(&mut card, &PluginCardOptions { width: 321.0, calendar, ..Default::default() });
+            }
+            assert_eq!(options::<Older>(&card), Older { width: 321.0, numerals: OlderNumerals::Auto, calendar: older });
+            assert_eq!(options::<PluginCardOptions>(&card).calendar, calendar);
+        }
+        for (numerals, older) in Numerals::ALL.into_iter().zip([OlderNumerals::Auto, OlderNumerals::Western, OlderNumerals::EasternArabic]) {
+            set_options(&mut card, &PluginCardOptions { width: 321.0, numerals, ..Default::default() });
+            assert_eq!(options::<Older>(&card), Older { width: 321.0, numerals: older, calendar: OlderCalendar::Gregorian });
+        }
     }
 
     #[test]

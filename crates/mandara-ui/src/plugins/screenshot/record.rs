@@ -105,7 +105,7 @@ fn summary(cx: &App) -> Result<String, String> {
 /// Which display "Record screen" takes.
 fn display_label(cx: &App) -> String {
     let chosen = recorder::settings(cx).monitor;
-    if chosen.trim().is_empty() { t("Focused display").into() } else { chosen }
+    if chosen.trim().is_empty() { t("In focus").into() } else { chosen }
 }
 
 /// The recording section: a title with what records, the action tiles and
@@ -193,8 +193,8 @@ pub(super) fn section(p: &PanelCx, first: usize, palette: &MandaraPalette, cx: &
         };
         row = row
             .child(toggle_tile("rec-screen", "monitor", t("Screen"), Some(display_label(cx)), false, palette, start(Source::Screen(None))))
-            .child(toggle_tile("rec-region", "crop", t("Region"), Some(t("Select an area").into()), false, palette, start(Source::Region)))
-            .child(toggle_tile("rec-window", "window", t("Window"), Some(t("Focused window").into()), false, palette, start(Source::Window)));
+            .child(toggle_tile("rec-region", "crop", t("Region"), Some(t("Select area").into()), false, palette, start(Source::Region)))
+            .child(toggle_tile("rec-window", "window", t("Window"), Some(t("In focus").into()), false, palette, start(Source::Window)));
     }
     blocks.push(reveal(p, first + 1, row));
     height += metrics::TILE_H + gap;

@@ -120,6 +120,14 @@ pub fn has_rtl(text: &str) -> bool {
     text.chars().any(is_rtl_char)
 }
 
+/// A name on up to a few rows under its icon: one with Arabic in it wraps as
+/// a [`paragraph`], any other stays GPUI's own text.
+pub fn name(text: impl Into<gpui::SharedString>) -> gpui::AnyElement {
+    use gpui::IntoElement as _;
+    let text = text.into();
+    if has_rtl(&text) { paragraph(text) } else { text.into_any_element() }
+}
+
 /// Unicode Left-to-Right Isolate and Pop Directional Isolate (UAX #9).
 const LRI: char = '\u{2066}';
 const PDI: char = '\u{2069}';
@@ -127,6 +135,15 @@ const PDI: char = '\u{2069}';
 /// Whether `c` only opens or closes an isolate: it is never drawn.
 pub fn is_isolate(c: char) -> bool {
     matches!(c, LRI | PDI)
+}
+
+/// `value` (a number with a word for its unit) after its `sign`, as in
+/// "−12 س": the sign stays on the left of Western digits, the text still reads
+/// right to left. Eastern Arabic digits keep theirs on the right, as they are
+/// written.
+pub fn signed(sign: &str, value: &str, rtl: bool) -> String {
+    // A translation can open with its own mark, which would part the two.
+    if rtl { format!("{RLM}{LRM}{sign}{}", value.trim_start_matches([RLM, LRM])) } else { format!("{sign}{value}") }
 }
 
 /// `text` (a number with its unit, a path, a command) kept left to right
@@ -212,32 +229,81 @@ fn only_numbers(text: &str) -> bool {
     text.contains(|c: char| c.is_ascii_digit()) && !text.contains(|c: char| c.is_alphabetic() || matches!(c, LRM | RLM))
 }
 
-/// Opening punctuation a path or flag can follow within its word.
-const OPENERS: [char; 8] = ['(', '[', '"', '\'', '`', '\u{201c}', '\u{2018}', '«'];
+/// Opening punctuation (and marks) a path, flag or value can follow within
+/// its word.
+const OPENERS: [char; 10] = [LRM, RLM, '(', '[', '"', '\'', '`', '\u{201c}', '\u{2018}', '«'];
 
-/// Where `text` (a right-to-left sentence) needs a left-to-right mark so a
-/// path or a flag reads as one: before its leading `~/.`, `/`, `./` or `--`,
-/// and after a closing `/`. Those have no direction of their own, so they
-/// would jump to the other side of the Latin word they belong to.
-fn latin_mark_points(text: &str) -> Vec<usize> {
+/// Units that follow their number after a space.
+const UNITS: [&str; 24] = [
+    "B", "kB", "KB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB", "B/s", "kB/s", "KB/s", "MB/s", "GB/s", "kbps", "Mbps", "Gbps", "Hz", "kHz",
+    "MHz", "GHz", "dB", "fps",
+];
+
+/// Whether `word` is a number that turns around in a right-to-left sentence:
+/// one with its sign or its degrees, or one with a Latin unit after it.
+fn turns_around(word: &str, next: Option<&str>) -> bool {
+    let unsigned = word.trim_start_matches(['+', '-', '−']);
+    let digits = unsigned.trim_end_matches('°');
+    if !digits.starts_with(|c: char| c.is_ascii_digit()) || !digits.bytes().all(|b| b.is_ascii_digit() || b".,".contains(&b)) {
+        return false;
+    }
+    digits.len() < word.len() || next.is_some_and(|unit| UNITS.contains(&unit.trim_end_matches(['.', ',', ')', '،'])))
+}
+
+/// Where `text` (a right-to-left sentence) needs which mark.
+///
+/// A left-to-right one keeps a path, a flag or a value with its unit in one
+/// piece: before its leading `~/.`, `/`, `./` or `--`, and after a closing
+/// `/`. Those have no direction of their own, so they would jump to the
+/// other side of the Latin word they belong to.
+///
+/// A right-to-left one goes before the dot between two items after a Latin
+/// one, so "PID 2966 · 23 ديس" keeps its 23 with its month.
+fn mark_points(text: &str) -> Vec<(usize, char)> {
     let mut points = Vec::new();
     let mut start = 0;
+    let mut latin_before = false;
     for word in text.split_inclusive(char::is_whitespace) {
         let body = word.trim_end().trim_start_matches(OPENERS);
         let at = start + word.trim_end().len() - body.len();
         start += word.len();
+        if body == "·" && latin_before {
+            points.push((at, RLM));
+        }
+        latin_before = body.ends_with(|c: char| c.is_ascii_alphanumeric());
+        if turns_around(body, text[start..].split_whitespace().next()) {
+            points.push((at, LRM));
+            continue;
+        }
         let lead = body.find(|c: char| c.is_ascii_alphanumeric()).unwrap_or(0);
         if lead == 0 || !body[..lead].bytes().all(|b| b"~/.-$".contains(&b)) || !body[lead..].starts_with(|c: char| c.is_ascii_alphabetic()) {
             continue;
         }
-        points.push(at);
+        points.push((at, LRM));
         // The last Latin character and the slash that closes it.
         let end = body.rfind(|c: char| c.is_ascii_alphanumeric()).map_or(body.len(), |i| i + 1);
         if body[end..].starts_with('/') {
-            points.push(at + end + 1);
+            points.push((at + end + 1, LRM));
         }
     }
     points
+}
+
+/// The cells of a grid of `cols` equal columns in reading order. A grid fills
+/// each row from the left, so in a right-to-left language every row's cells
+/// are turned around, and the last row starts at the right too: `blank` fills
+/// the cells left over.
+pub fn grid_cells<T>(cells: Vec<T>, cols: usize, blank: impl Fn() -> T) -> Vec<T> {
+    grid_cells_in(cells, cols, blank, rtl())
+}
+
+fn grid_cells_in<T>(mut cells: Vec<T>, cols: usize, blank: impl Fn() -> T, rtl: bool) -> Vec<T> {
+    if !rtl || cols < 2 {
+        return cells;
+    }
+    cells.resize_with(cells.len().next_multiple_of(cols), blank);
+    cells.chunks_mut(cols).for_each(<[T]>::reverse);
+    cells
 }
 
 /// Reading-direction aware layout for any GPUI element.
@@ -395,6 +461,17 @@ mod tests {
         }
     }
 
+    /// Two columns in Arabic: the first cell is at the right, and so is the
+    /// only one of an unfinished last row.
+    #[test]
+    fn a_grid_fills_its_rows_from_the_reading_start() {
+        let cells = |rtl| grid_cells_in(vec!["a", "b", "c"], 2, || "", rtl);
+        assert_eq!(cells(true), ["b", "a", "", "c"]);
+        assert_eq!(cells(false), ["a", "b", "c"]);
+        assert_eq!(grid_cells_in(vec![1, 2], 1, || 0, true), [1, 2], "one column has nothing to turn");
+        assert!(grid_cells_in(Vec::<u8>::new(), 3, || 0, true).is_empty());
+    }
+
     #[test]
     fn clamped_text_ends_with_an_ellipsis() {
         let mut el = gpui::div().clamp_text(2);
@@ -403,18 +480,36 @@ mod tests {
         assert_eq!(style.text_overflow, Some(gpui::TextOverflow::Truncate("…".into())));
     }
 
+    /// "4.36 kB/s" after an Arabic word reads "kB/s 4.36" without a mark.
+    #[test]
+    fn a_value_keeps_its_unit_sign_and_degrees_in_a_sentence() {
+        let marked = |text: &str| {
+            let mut out = text.to_string();
+            for (at, mark) in mark_points(text).into_iter().rev() {
+                out.insert(at, mark);
+            }
+            out
+        };
+        assert_eq!(marked("الذروة 4.36 kB/s"), "الذروة \u{200e}4.36 kB/s");
+        assert_eq!(marked("‏11.4 GB من 32.0 GB."), "‏\u{200e}11.4 GB من \u{200e}32.0 GB.");
+        assert_eq!(marked("الذاكرة 50° · اليوم +2 س"), "الذاكرة \u{200e}50° · اليوم \u{200e}+2 س");
+        assert_eq!(marked("أُجهض · PID 2966 · 23 ديس"), "أُجهض · PID 2966 \u{200f}· 23 ديس");
+        for plain in ["تحديث 3 تطبيقات", "3 GitHub", "الأسبوع 52", "المنفذ 8080"] {
+            assert_eq!(marked(plain), plain);
+        }
+    }
+
     /// A text cut to its lines says so with "…": every clamp goes through
     /// [`Bidi::clamp_text`], but for these.
     #[test]
     fn text_cut_to_its_lines_always_ends_with_an_ellipsis() {
-        const EXCEPT: [(&str, usize); 5] = [
+        const EXCEPT: [(&str, usize); 4] = [
             ("bidi.rs", 1),
             // The hub is made as large as its text, which it lays out itself.
             ("desktop_menu/ring.rs", 3),
             // Puts its own "…" where it folds.
             ("plugins/reading.rs", 1),
             // Rewritten elsewhere at the moment.
-            ("plugins/notifications.rs", 1),
             ("plugins/radio/panel.rs", 1),
         ];
         fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut Vec<(String, usize)>) {
@@ -440,6 +535,8 @@ mod tests {
         assert_eq!(mirrored_icon("chevron-left", true), "chevron-right");
         assert_eq!(mirrored_icon("check", true), "check");
         assert_eq!(mirrored_icon("chevron-right", false), "chevron-right");
+        assert_eq!(signed("−", "\u{200F}12 س", true), "\u{200F}\u{200E}−12 س");
+        assert_eq!(signed("+", "2 h", false), "+2 h");
         assert_eq!(isolate("26 px", true), "\u{2066}26 px\u{2069}");
         assert_eq!(isolate("26 px", false), "26 px");
     }
@@ -457,7 +554,7 @@ mod tests {
     fn paths_and_flags_in_a_right_to_left_sentence_are_marked() {
         let marked = |text: &str| {
             let mut out = text.to_string();
-            for at in latin_mark_points(text).into_iter().rev() {
+            for (at, _) in mark_points(text).into_iter().rev() {
                 out.insert(at, '|');
             }
             out
@@ -465,8 +562,10 @@ mod tests {
         assert_eq!(marked("في ~/.config/pinnacle. يقرأ"), "في |~/.config/pinnacle. يقرأ");
         assert_eq!(marked("إلى ~/.config/mandara/، ثم"), "إلى |~/.config/mandara/|، ثم");
         assert_eq!(marked("شغّل (--dry-run) أو «/etc/pam.d»"), "شغّل (|--dry-run) أو «|/etc/pam.d»");
+        // A sign stays before its number.
+        assert_eq!(marked("من -5 إلى 5"), "من |-5 إلى 5");
         // A slash between words, numbers and Latin names keep their place.
-        for plain in ["تشغيل / إيقاف مؤقت", "فاتح/داكن", "من -5 إلى 5", "ملف config.toml", "24/7", "…", ""] {
+        for plain in ["تشغيل / إيقاف مؤقت", "فاتح/داكن", "ملف config.toml", "24/7", "…", ""] {
             assert_eq!(marked(plain), plain);
         }
     }

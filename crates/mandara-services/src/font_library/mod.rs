@@ -31,7 +31,7 @@ mod tests;
 
 pub use catalog::{Catalog, Category, Detail, Family, Script, SourceMeta};
 pub use left::Left;
-pub use queue::{Env, Event, JobState, Key, Outcome, Queue, Work};
+pub use queue::{Env, Event, Halt, JobState, Key, Outcome, Queue, Work};
 pub use source::{Sources, State};
 pub use store::{Installed, Store};
 pub use view::{FamilyRef, FamilySet, Filter, Library, Sort};

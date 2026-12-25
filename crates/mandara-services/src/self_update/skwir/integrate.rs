@@ -650,8 +650,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let log = tmp.path().join("log");
         let daemon = tmp.path().join("copy/usr/bin/skwird");
-        put(&daemon, &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()));
-        fs::set_permissions(&daemon, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_process::program(&daemon, &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()));
         stop_daemon(&tmp.path().join("copy"));
         assert_eq!(fs::read_to_string(&log).unwrap(), "stop\n");
         stop_daemon(&tmp.path().join("nothing there"));

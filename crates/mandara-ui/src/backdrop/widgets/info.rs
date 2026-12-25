@@ -271,8 +271,9 @@ pub fn screen_time(w: &ScreenTimeWidget, s: Option<&ScreenInfo>, l: &Lingo, k: f
         let most = days.iter().map(|d| d.1).max().unwrap_or(1).max(1) as f32;
         let ds = style(w.look.font, px(SMALL), face::MEDIUM);
         for (i, (name, secs, is_today)) in days.iter().enumerate() {
-            // Days run left to right like any chart.
-            let x = i as f32 * (px(BAR_W) + px(BAR_GAP));
+            // Days run in reading order: the oldest first, today last.
+            let from_start = i as f32 * (px(BAR_W) + px(BAR_GAP));
+            let x = if l.rtl { width - from_start - px(BAR_W) } else { from_start };
             let h = (px(BAR_H) * *secs as f32 / most).max(px(BAR_W) / 2.0);
             marks.push(Mark::new(MarkKind::Rect { x, y, w: px(BAR_W), h: px(BAR_H), radius: px(BAR_W) / 3.0, width: 0.0 }, InkRole::Fg).dim(TRACK_ALPHA));
             marks.push(Mark::new(MarkKind::Rect { x, y: y + px(BAR_H) - h, w: px(BAR_W), h, radius: px(BAR_W) / 3.0, width: 0.0 }, if *is_today { InkRole::Accent } else { InkRole::Fg }).dim(if *is_today { 1.0 } else { face::DIM }));
@@ -472,7 +473,7 @@ mod tests {
         use mandara_config::desktop_widgets::{Calendar, TextOptions};
         let now = Local.with_ymd_and_hms(2026, 11, 1, 13, 0, 0).unwrap();
         let p = PrayerInfo { times: Vec::new(), tomorrow_fajr: NaiveTime::MIN, hijri: Some((1448, 5, 21)), lang: None };
-        let arabic = TextOptions { language: "ar".into(), calendar: Calendar::Hijri, hijri_in_arabic: true, ..Default::default() };
+        let arabic = TextOptions { language: "ar".into(), calendar: Calendar::Hijri, ..Default::default() };
         let text = prayer_date(&p, &now, &Lingo::of(&arabic, true, None));
         assert!(!text.contains("Jumada") && text.contains('٢') && text.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c)), "{text}");
         let none = TextOptions { calendar: Calendar::None, ..Default::default() };
@@ -554,6 +555,20 @@ mod tests {
         let glyph = c.marks.iter().find(|m| matches!(m.kind, MarkKind::Icon { name: "monitor", .. })).expect("a logo glyph");
         let (_, y0, _, y1) = glyph.bounds();
         assert!(((y0 + y1) / 2.0 - c.size.1 / 2.0).abs() < 1.0, "the logo sits in the middle of the card's height");
+    }
+
+    #[test]
+    fn the_days_run_in_reading_order() {
+        let s = ScreenInfo { days: vec![("Mon".into(), 3600, false), ("Tue".into(), 1800, false), ("Wed".into(), 7200, true)], top: Vec::new() };
+        let w = ScreenTimeWidget::default();
+        let days = |rtl| {
+            let c = screen_time(&w, Some(&s), &Lingo::of(&w.locale, rtl, None), 1.0, &mut Fixed);
+            c.marks.iter().filter_map(|m| if let MarkKind::Text { text, x, .. } = &m.kind { s.days.iter().any(|d| d.0 == *text).then_some(*x) } else { None }).collect::<Vec<_>>()
+        };
+        let (ltr, rtl) = (days(false), days(true));
+        assert_eq!((ltr.len(), rtl.len()), (3, 3));
+        assert!(ltr.is_sorted_by(|a, b| a < b), "today is last: {ltr:?}");
+        assert!(rtl.is_sorted_by(|a, b| a > b) && rtl[2] >= 0.0, "the oldest day is at the right: {rtl:?}");
     }
 
     #[test]

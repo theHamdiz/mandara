@@ -244,7 +244,7 @@ pub(super) fn card(c: &Ctx, s: &Shown, mode: Mode, window: &mut Window, cx: &mut
     if s.grades.len() > 1 {
         let row = div()
             .w_full()
-            .flex()
+            .row()
             .flex_wrap()
             .justify_center()
             .gap(px(tokens::XS + 2.0))

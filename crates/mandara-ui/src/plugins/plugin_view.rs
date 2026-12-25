@@ -26,7 +26,7 @@ use gpui::{
     StyledImage as _, prelude::FluentBuilder as _, px, relative, uniform_list,
 };
 use mandara_core::ToGpui;
-use mandara_plugins::wasm::{Align, EventValue, KeyPress, Kind, Mark, Node, PluginEvent, RenderContext, Shape, Style, Tone, View};
+use mandara_plugins::wasm::{Align, EventValue, KeyPress, Kind, Mark, Node, PluginEvent, RenderContext, Shape, Style, SurfaceKind, Tone, View};
 use mandara_theme::{Color, MandaraPalette};
 
 use crate::bidi::Bidi as _;
@@ -252,6 +252,21 @@ fn aligned(el: gpui::Stateful<gpui::Div>, a: Align) -> gpui::Stateful<gpui::Div>
     }
 }
 
+/// [`aligned`] for a column, whose children start where reading does.
+fn aligned_column(el: gpui::Stateful<gpui::Div>, a: Align) -> gpui::Stateful<gpui::Div> {
+    match a {
+        Align::Start => el.cross_start(),
+        Align::End => el.cross_end(),
+        _ => aligned(el, a),
+    }
+}
+
+/// A row of a plugin's view in reading order. On the bar it stays left to
+/// right, like Mandara's own chips.
+fn reading_row<E: Styled>(el: E, surface: SurfaceKind) -> E {
+    if surface == SurfaceKind::Bar { el.ltr_row() } else { el.row() }
+}
+
 fn text_px(n: &Node, default: f32) -> f32 {
     if n.style.size > 0.0 && n.style.size.is_finite() { n.style.size.clamp(MIN_TEXT_PX, MAX_TEXT_PX) } else { default }
 }
@@ -274,15 +289,17 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
     let id = frame.element_id(n, at);
     let mut children = |window: &mut Window, cx: &mut App| -> Vec<AnyElement> { n.children.iter().map(|c| node(view, *c, depth + 1, p, frame, drawn, window, cx)).collect() };
     let el: AnyElement = match n.kind {
-        Kind::Row => aligned(styled(div().id(id).flex().flex_row().items_center().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
-        Kind::Column => aligned(styled(div().id(id).flex().flex_col().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
+        Kind::Row => aligned(styled(reading_row(div().id(id), frame.context.surface).items_center().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
+        Kind::Column => aligned_column(styled(div().id(id).flex().flex_col().gap(px(gap(n, 0.0))), &n.style), n.style.align).children(children(window, cx)).into_any_element(),
         Kind::Card => {
             let body = styled(card(p).id(id).flex().flex_col().gap(px(gap(n, tokens::SM))), &n.style).children(children(window, cx));
             clickable(body, n, p, frame, window, cx)
         }
         Kind::Grid => {
             let cols = n.index.clamp(1, MAX_GRID_COLUMNS) as u16;
-            styled(div().id(id).grid().grid_cols(cols).gap(px(gap(n, tokens::SM))), &n.style).children(children(window, cx)).into_any_element()
+            styled(div().id(id).grid().grid_cols(cols).gap(px(gap(n, tokens::SM))), &n.style)
+                .children(crate::bidi::grid_cells(children(window, cx), usize::from(cols), || div().into_any_element()))
+                .into_any_element()
         }
         Kind::Scroll => {
             let h = if n.style.height > 0.0 { clamp(n.style.height, MAX_DIM_PX) } else { SCROLL_H_PX };
@@ -312,8 +329,8 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
             let icon_only = n.text.is_empty();
             let el = crate::components::buttons::designed(styled(div().id(id.clone()), &n.style).h(px(BUTTON_H_PX)).px(px(BUTTON_PAD_X_PX)), id, BUTTON_H_PX, icon_only, crate::components::buttons::Ink { bg, hover, outline: None }, Some(p), move |el| {
                 el.rounded_full().when_some(bg, |el, bg| el.bg(bg.hsla())).when(active, |el| el.hover(move |s| s.bg(hover.hsla())))
-            })
-                .flex()
+            });
+            let el = reading_row(el, frame.context.surface)
                 .flex_none()
                 .items_center()
                 .justify_center()
@@ -333,7 +350,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
             for (at, row) in rows.into_iter().enumerate() {
                 group = group.child(div().flex().flex_col().px(px(GROUP_ROW_PAD_X_PX)).py(px(GROUP_ROW_PAD_Y_PX)).child(row));
                 if at + 1 < count {
-                    group = group.child(div().h(px(DIVIDER_PX)).ml(px(GROUP_ROW_PAD_X_PX)).bg(hairline.hsla()));
+                    group = group.child(div().pad_start(px(GROUP_ROW_PAD_X_PX)).child(div().h(px(DIVIDER_PX)).bg(hairline.hsla())));
                 }
             }
             group.into_any_element()
@@ -381,8 +398,7 @@ fn node(view: &Rc<View>, i: u32, depth: u32, p: &MandaraPalette, frame: &Frame, 
         }
         Kind::Toggle => {
             let on = n.value >= 0.5;
-            let el = styled(div().id(id), &n.style)
-                .flex()
+            let el = reading_row(styled(div().id(id), &n.style), frame.context.surface)
                 .items_center()
                 .gap(px(tokens::SM))
                 .when(!n.text.is_empty(), |el| el.child(div().flex_1().min_w(px(0.0)).text_size(px(text_px(n, text::BODY))).text_color(p.on_surface.hsla()).child(n.text.clone())))
@@ -486,8 +502,7 @@ fn slider(n: &Node, id: ElementId, track: ElementId, p: &MandaraPalette, frame: 
 fn choice(n: &Node, id: ElementId, p: &MandaraPalette, frame: &Frame, window: &mut Window, cx: &mut App) -> AnyElement {
     let track = styled(div().id(id), &n.style)
         .when(n.style.width <= 0.0, |el| el.w_full())
-        .flex()
-        .flex_row()
+        .row()
         .items_center()
         .h(px(SEGMENT_H_PX))
         .p(px(SEGMENT_INSET_PX))
@@ -799,6 +814,23 @@ fn meter_fills_parent(style_width: f32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A plugin's panel mirrors in Arabic; its bar chip stays left to right
+    /// like every other chip.
+    #[test]
+    fn a_plugins_rows_follow_the_reading_direction() {
+        use gpui::FlexDirection::{Row, RowReverse};
+        for (lang, surface, direction) in [
+            (mandara_i18n::Lang::Ar, SurfaceKind::Panel, RowReverse),
+            (mandara_i18n::Lang::Ar, SurfaceKind::Sidebar, RowReverse),
+            (mandara_i18n::Lang::Ar, SurfaceKind::Bar, Row),
+            (mandara_i18n::Lang::En, SurfaceKind::Panel, Row),
+        ] {
+            mandara_i18n::with_language(Some(lang), || {
+                assert_eq!(reading_row(div(), surface).style().flex_direction, Some(direction), "{lang:?} {surface:?}");
+            });
+        }
+    }
 
     #[test]
     fn a_replaced_picture_is_forgotten_once_nothing_draws_it() {

@@ -481,11 +481,9 @@ mod tests {
 
     #[test]
     fn an_installed_cli_with_a_missing_loader_is_reported_as_broken() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let binary = dir.path().join("tailscale");
-        std::fs::write(&binary, "#!/mandara-missing-interpreter\n").unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_process::program(&binary, "#!/mandara-missing-interpreter\n");
         assert!(crate::recording::backend::executable(&binary));
         let error = run_program(&binary, &["status", "--json"], STATUS_TIMEOUT, false).err().unwrap();
         assert!(matches!(error, Error::Failed(_)));

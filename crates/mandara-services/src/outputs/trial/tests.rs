@@ -43,7 +43,12 @@ struct Desk {
     unanswered: AtomicUsize,
     /// What these come to, some time.
     landing: Mutex<Option<Vec<Head>>>,
-    /// Runs while the screens change.
+    /// Whether the compositor answers nothing.
+    frozen: AtomicBool,
+    /// Those who wait until it does, and those who wait for the end of
+    /// another process' change.
+    waiting: Mutex<Vec<Sender<()>>>,
+    /// Runs while the screens change, or refuse to.
     meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Where the way back is noted.
     folder: tempfile::TempDir,
@@ -63,6 +68,8 @@ impl Default for Desk {
             remembered: Mutex::default(),
             unanswered: AtomicUsize::new(0),
             landing: Mutex::default(),
+            frozen: AtomicBool::new(false),
+            waiting: Mutex::default(),
             meanwhile: Mutex::default(),
             watchers: Mutex::default(),
             now: Mutex::new(Instant::now()),
@@ -76,6 +83,28 @@ impl Default for Desk {
 impl Desk {
     fn undo_file(&self) -> std::path::PathBuf {
         self.folder.path().join("undo.json")
+    }
+
+    /// Something happened that others may wait for.
+    fn wake(&self) {
+        self.waiting.lock().clear();
+    }
+
+    /// Until [`Self::wake`].
+    async fn woken(&self) {
+        let (tx, woken) = async_channel::bounded(1);
+        self.waiting.lock().push(tx);
+        let _: Result<(), _> = woken.recv().await;
+    }
+
+    /// The compositor answers nothing for `true`, and everything again after.
+    fn freeze(&self, frozen: bool) {
+        self.frozen.store(frozen, Ordering::SeqCst);
+        self.wake();
+    }
+
+    fn answers(&self) -> Result<(), String> {
+        if self.frozen.load(Ordering::SeqCst) { Err("no answer".into()) } else { Ok(()) }
     }
 
     fn arranged(&self, heads: Vec<Head>) {
@@ -120,16 +149,22 @@ impl Screens for Arc<Process> {
     type Watch = Sender<()>;
 
     fn heads(&self) -> Result<Vec<Head>, String> {
+        self.answers()?;
         Ok(if take_one(&self.unseen) { Vec::new() } else { self.heads.lock().clone() })
     }
 
     fn apply(&self, configs: &[OutputConfig], first: &mut dyn FnMut(&[Head]) -> Result<(), String>) -> Result<Vec<Head>, Unapplied> {
+        self.answers()?;
         let before = self.heads.lock().clone();
         let planned = plan(&before, configs)?;
         first(&before)?;
         let refused = take_one(&self.refuse);
         self.tries.lock().push((self.now(), !refused));
         if refused {
+            let meanwhile = self.meanwhile.lock().take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile();
+            }
             return Err("not now".to_string().into());
         }
         let mut heads = before.clone();
@@ -175,11 +210,34 @@ impl Screens for Arc<Process> {
     }
 
     fn note(&self, way_back: Option<&WayBack>) -> Result<(), Unnoted> {
-        self.store.lock().as_ref().unwrap().note(way_back)
+        let noted = self.store.lock().as_ref().unwrap().note(way_back);
+        self.wake();
+        noted
     }
 
     fn left_behind(&self) -> Result<Option<WayBack>, Unnoted> {
         self.store.lock().as_ref().unwrap().left_behind()
+    }
+
+    /// As [`Store::wait`], which would keep the one thread here.
+    async fn end_elsewhere(&self) -> Option<Vec<OutputConfig>> {
+        let mut before = Vec::new();
+        while let Ok(file) = std::fs::File::open(self.undo_file()) {
+            if let Ok(noted) = serde_json::from_reader::<_, WayBack>(&file) {
+                before = noted.before;
+            }
+            if file.try_lock_shared().is_ok() {
+                break;
+            }
+            self.woken().await;
+        }
+        Some(before)
+    }
+
+    async fn answer(&self) {
+        while self.answers().is_err() {
+            self.woken().await;
+        }
     }
 
     fn now(&self) -> Instant {
@@ -219,6 +277,12 @@ fn follow<S: Screens>(
     applied: impl FnMut(DisplayProfile, Applied) + Send + 'static,
 ) {
     trials.screens.spawn(trials.follow(heads, stop, matching, applied));
+}
+
+/// Generic for the same reason.
+fn restore<S: Screens>(trials: &'static Trials<S>, saved: Vec<OutputConfig>) {
+    let restored = trials.restore(saved, None, trials.revision());
+    trials.screens.spawn(async move { restored.await.unwrap() });
 }
 
 /// Generic for the same reason. Lets go of `ended` once it is done.
@@ -292,6 +356,7 @@ impl Rig {
         while let Some(task) = self.desk.sleepers.lock().pop() {
             drop(task);
         }
+        self.desk.wake();
     }
 
     /// The shell ends and starts again.
@@ -504,6 +569,75 @@ fn undoing_is_tried_four_times_and_the_way_back_stays_at_hand() {
     assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 1.5), TestState::Reverted));
 }
 
+/// Four attempts take a frozen compositor about half a minute.
+#[test]
+fn a_frozen_compositor_undoes_the_change_when_it_answers_again() {
+    let rig = docked(Vec::new());
+    rig.desk.freeze(true);
+    rig.pass(WAIT * 20);
+    assert_eq!((rig.on(), rig.trials.state(), rig.due()), (is_on("DP-1", 2.0), TestState::Reverting, None), "no timer goes on");
+    assert!(!rig.trials.testing(), "nothing waits for it");
+    rig.desk.freeze(false);
+    rig.quiet();
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 1.5), TestState::Reverted));
+
+    // One more try, and no other.
+    let rig = docked(Vec::new());
+    rig.desk.freeze(true);
+    rig.pass(WAIT * 2);
+    rig.tries(rig.now());
+    rig.refuse(usize::MAX);
+    rig.desk.freeze(false);
+    rig.pass(WAIT * 2);
+    assert_eq!((rig.tries(rig.now()).len(), rig.trials.state(), rig.due()), (1, TestState::Failed, None));
+    rig.refuse(0);
+    assert_eq!(rig.trials.dismiss(), Ok(true));
+    rig.desk.freeze(true);
+    rig.desk.freeze(false);
+    rig.pass(WAIT * 2);
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 2.0), TestState::Idle), "dismissed");
+}
+
+#[test]
+fn a_monitor_that_is_back_during_a_freeze_is_as_it_was_after_it() {
+    let rig = docked(Vec::new());
+    rig.desk.remembers.store(true, Ordering::SeqCst);
+    rig.plug(vec![head("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    rig.desk.freeze(true);
+    rig.plug(vec![head("eDP-1"), head("DP-1")]);
+    rig.pass(WAIT * 2);
+    assert_eq!((rig.on()[1].1, rig.due()), (2.0, None));
+    rig.desk.freeze(false);
+    rig.quiet();
+    assert_eq!(rig.on()[1], ("DP-1".to_string(), 1.5));
+}
+
+#[test]
+fn a_frozen_compositor_undoes_nothing_once_something_new_was_arranged() {
+    let rig: &'static Rig = Box::leak(Box::new(docked(Vec::new())));
+    rig.desk.freeze(true);
+    rig.pass(WAIT * 2);
+    // Faster than the undoing.
+    rig.desk.frozen.store(false, Ordering::SeqCst);
+    assert_eq!(rig.trials.apply_and_snapshot(&[scaled("DP-1", 1.0)]).map(|_| ()), Ok(()));
+    rig.desk.freeze(false);
+    rig.pass(WAIT);
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 1.0), TestState::Idle));
+}
+
+/// Studio ended while the compositor was frozen.
+#[test]
+fn a_shell_that_starts_undoes_what_a_frozen_compositor_kept() {
+    let mut rig = docked(Vec::new());
+    rig.desk.freeze(true);
+    rig.pass(WAIT * 2);
+    rig.ends();
+    rig.desk.freeze(false);
+    rig.restart();
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 1.5), TestState::Reverted));
+}
+
 #[test]
 fn an_arrangement_someone_asks_for_clears_the_way_back_once_it_is_on_the_screens() {
     let rig = docked(Vec::new());
@@ -628,10 +762,24 @@ fn a_change_is_kept_only_once_it_is_on_the_screens() {
     rig.test(&[scaled("DP-1", 2.0)]);
     rig.trials.confirm_and_snapshot().unwrap_err();
     assert_eq!(rig.trials.state(), TestState::Counting);
+    // Another monitor that came doesn't show it either.
+    rig.plug(vec![head("DP-1"), head("eDP-1")]);
+    rig.trials.confirm_and_snapshot().unwrap_err();
+    // The compositor made something of its own of it.
+    *rig.desk.landing.lock() = Some(vec![Head { scale: 1.875, x: 10, ..head("DP-1") }]);
     rig.lands();
     assert!(rig.keep());
     rig.pass(WAIT);
-    assert_eq!(rig.on(), is_on("DP-1", 2.0));
+    assert_eq!(rig.on(), is_on("DP-1", 1.875));
+}
+
+#[test]
+fn what_cannot_be_seen_on_the_screens_does_not_keep_anyone_waiting() {
+    let screen = Head { adaptive_sync: Some(false), ..head("DP-1") };
+    let rig = Rig::new(vec![screen.clone()], Vec::new());
+    rig.desk.unanswered.store(1, Ordering::SeqCst);
+    rig.test(&[OutputConfig { vrr: Some(VrrMode::On), ..screen.to_config() }]);
+    assert!(rig.keep());
 }
 
 #[test]
@@ -804,6 +952,67 @@ fn waiting_for_a_monitor_keeps_no_other_process_from_testing() {
     studio.quiet();
     assert_eq!(rig.on(), [("eDP-1".to_string(), 2.0), ("DP-1".to_string(), 1.5)]);
     assert!(!rig.desk.undo_file().exists());
+}
+
+#[test]
+fn a_monitor_that_is_back_does_not_cost_another_process_its_way_back() {
+    let rig = Rig::new(vec![head("DP-1"), head("DP-2"), head("eDP-1")], Vec::new());
+    rig.test(&[scaled("DP-1", 2.0), scaled("DP-2", 2.0)]);
+    rig.plug(vec![head("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    let mut studio = rig.beside();
+    studio.dies_during(&[scaled("eDP-1", 2.0)]);
+    assert_eq!(rig.on(), is_on("eDP-1", 2.0));
+    rig.plug(vec![Head { scale: 2.0, ..head("eDP-1") }, Head { scale: 2.0, ..head("DP-1") }]);
+    rig.quiet();
+    assert_eq!(rig.on(), [("eDP-1".to_string(), 1.5), ("DP-1".to_string(), 1.5)]);
+}
+
+#[test]
+fn a_monitor_that_is_back_waits_for_the_test_of_another_process() {
+    let rig = docked(Vec::new());
+    rig.desk.remembers.store(true, Ordering::SeqCst);
+    rig.plug(vec![head("eDP-1")]);
+    rig.pass(LINK_DROP_GRACE);
+    let studio = rig.beside();
+    studio.test(&[scaled("eDP-1", 2.0)]);
+    let tried = rig.desk.tries.lock().len();
+    rig.plug(vec![Head { scale: 2.0, ..head("eDP-1") }, head("DP-1")]);
+    rig.pass(WAIT - SECOND);
+    assert_eq!(rig.desk.tries.lock().len(), tried, "nobody touches the screens meanwhile");
+    studio.quiet();
+    assert!(studio.keep());
+    rig.pass(WAIT);
+    assert_eq!(rig.on(), [("eDP-1".to_string(), 2.0), ("DP-1".to_string(), 1.5)]);
+    assert!(rig.due().is_none() && !rig.desk.undo_file().exists());
+}
+
+#[test]
+fn a_refused_test_does_not_hide_that_the_monitor_of_the_first_is_gone() {
+    // It goes before the second test, or while that is being refused.
+    for (before, expected) in [(true, SECOND), (false, LINK_DROP_GRACE)] {
+        let rig: &'static Rig = Box::leak(Box::new(docked(Vec::new())));
+        if before {
+            rig.plug(vec![off("eDP-1")]);
+            rig.pass(LINK_DROP_GRACE - expected);
+        }
+        rig.refuse(1);
+        *rig.desk.meanwhile.lock() = Some(Box::new(move || rig.plug(if before { vec![off("eDP-1"), off("HDMI-1")] } else { vec![off("eDP-1")] })));
+        rig.trials.try_change(&[OutputConfig { enabled: true, ..scaled("eDP-1", 1.0) }], WAIT).unwrap_err();
+        rig.pass(expected - MOMENT);
+        assert_eq!(rig.on(), [], "{before}");
+        rig.pass(MOMENT);
+        assert_eq!(rig.on().len(), 1, "{before}: no screen stays dark");
+    }
+    // Back in time, it stays on trial.
+    let rig: &'static Rig = Box::leak(Box::new(docked(Vec::new())));
+    let here = rig.desk.heads.lock().clone();
+    rig.refuse(1);
+    *rig.desk.meanwhile.lock() = Some(Box::new(|| rig.plug(vec![off("eDP-1")])));
+    rig.trials.try_change(&[scaled("DP-1", 1.0)], WAIT).unwrap_err();
+    rig.plug(here);
+    rig.pass(LINK_DROP_GRACE);
+    assert_eq!((rig.on(), rig.trials.state()), (is_on("DP-1", 2.0), TestState::Counting));
 }
 
 #[test]
@@ -1374,10 +1583,49 @@ fn a_shell_that_restarts_applies_its_saved_arrangement_over_the_test() {
     rig.test(&[scaled("DP-1", 2.0), scaled("eDP-1", 2.0)]);
     rig.ends();
     let shell = rig.beside();
-    shell.trials.restore(&[scaled("eDP-1", 1.25)], None, shell.trials.revision()).unwrap();
+    shell.trials.restore_now(&[scaled("eDP-1", 1.25)], None, shell.trials.revision()).unwrap();
     shell.pass(WAIT);
     assert_eq!(shell.on(), [("DP-1".to_string(), 1.5), ("eDP-1".to_string(), 1.25)]);
     assert!(!shell.trials.can_revert() && !shell.desk.undo_file().exists());
+}
+
+/// A shell starts while Studio tests a change on its own: its saved
+/// arrangement, its profile and its reload stand back.
+#[test]
+fn a_shell_that_starts_during_a_test_waits_for_its_end() {
+    let dp = |scale| vec![scaled("DP-1", scale)];
+    for (kept, ends) in [(false, false), (false, true), (true, false), (true, true)] {
+        for automatic in [false, true] {
+            let mut studio = Rig::new(vec![head("DP-1")], Vec::new());
+            studio.test(&dp(2.0));
+            let shell = Rig::start(&studio.desk, if automatic { vec![profile("Desk", dp(1.25))] } else { Vec::new() }, |_, _| {});
+            shell.trials.resume();
+            if !automatic {
+                restore(shell.trials, dp(1.25));
+            }
+            shell.quiet();
+            shell.trials.reload_preserving(&dp(1.25), false, shell.trials.revision(), || Ok(())).unwrap();
+            assert_eq!((shell.on(), studio.trials.state()), (is_on("DP-1", 2.0), TestState::Counting), "{automatic}");
+            // Another test in its place is no end of it.
+            studio.test(&dp(2.5));
+            shell.quiet();
+            assert_eq!(shell.on(), is_on("DP-1", 2.5));
+            studio.tries(studio.now());
+            if kept {
+                assert!(studio.keep());
+            } else if !ends {
+                studio.pass(WAIT);
+            }
+            if ends {
+                studio.ends();
+            }
+            shell.quiet();
+            let expected = if kept { 2.5 } else { 1.25 };
+            assert_eq!(shell.on(), is_on("DP-1", expected), "kept: {kept}, ended: {ends}, a profile: {automatic}");
+            assert_eq!(shell.profiles().len(), usize::from(automatic && !kept));
+            assert!(shell.due().is_none() && !shell.trials.can_revert() && !shell.desk.undo_file().exists());
+        }
+    }
 }
 
 /// A profile or the saved arrangement may come first, and be refused.
@@ -1387,7 +1635,7 @@ fn a_test_whose_process_died_is_undone_even_when_an_arrangement_in_its_place_is_
     let shell = studio.beside();
     studio.ends();
     shell.refuse(1);
-    assert!(shell.trials.restore(&[scaled("DP-1", 1.25)], None, shell.trials.revision()).is_err());
+    assert!(shell.trials.restore_now(&[scaled("DP-1", 1.25)], None, shell.trials.revision()).is_err());
     shell.quiet();
     assert_eq!((shell.on(), shell.trials.state()), (is_on("DP-1", 1.5), TestState::Reverted));
 }
@@ -1450,7 +1698,7 @@ fn a_run(seed: u64) {
     for _ in 0..60 {
         let names: Vec<String> = rig.desk.heads.lock().iter().map(|h| h.name.clone()).collect();
         let any = |dice: &mut Dice| (!names.is_empty()).then(|| names[dice.roll(names.len())].clone());
-        match dice.roll(16) {
+        match dice.roll(17) {
             0..3 => {
                 let mut heads = rig.desk.heads.lock().clone();
                 let name = pool[dice.roll(pool.len())];
@@ -1526,6 +1774,10 @@ fn a_run(seed: u64) {
                 if take_one(&rig.desk.refuse) {
                     continue;
                 }
+                if rig.trials.state() == TestState::Failed {
+                    // As above.
+                    untested.retain(|scale| !rig.on().iter().any(|(_, on)| on == scale));
+                }
                 untested.push(f64::from(tried));
                 rig.desk.unanswered.store(0, Ordering::SeqCst);
                 rig.dies_during(&[OutputConfig { scale: Some(tried), ..fresh(&name).to_config() }]);
@@ -1534,6 +1786,15 @@ fn a_run(seed: u64) {
             14 => {
                 log.push("slow".into());
                 rig.desk.unanswered.store(1, Ordering::SeqCst);
+            }
+            15 => {
+                let seconds = dice.roll(40) as u32;
+                log.push(format!("frozen for {seconds} s"));
+                rig.desk.freeze(true);
+                rig.pass(SECOND * seconds);
+                rig.refuse(0);
+                rig.desk.freeze(false);
+                rig.quiet();
             }
             _ => {
                 let seconds = dice.roll(20) as u32;

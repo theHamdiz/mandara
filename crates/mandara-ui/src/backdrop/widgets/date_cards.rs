@@ -135,7 +135,7 @@ mod tests {
         for layout_kind in [DateLayout::Ticket, DateLayout::Perpetual] {
             let w = DateWidget { layout: layout_kind, ..Default::default() };
             for calendar in [Calendar::Hijri, Calendar::Both] {
-                let l = Lingo::of(&TextOptions { calendar, language: "en".into(), hijri_in_arabic: false, ..Default::default() }, false, None);
+                let l = Lingo::of(&TextOptions { calendar, language: "en".into(), ..Default::default() }, false, None);
                 let marks = layout(&w, today, &l, Some(hijri), 0, 1.0, &mut Fixed);
                 let expected = if calendar == Calendar::Hijri { l.hijri_month(hijri.1) } else { l.hijri_full(hijri) };
                 assert!(marks.iter().any(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == &expected)));

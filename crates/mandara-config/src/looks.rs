@@ -423,7 +423,7 @@ pub const LOOKS: [LookDef; 20] = [
     LookDef {
         id: "montaza-crimson",
         name: "Montaza Crimson",
-        blurb: "Bold palace red: a framed spectrum box, an Arabic clock and calligraphy.",
+        blurb: "Bold palace red: a framed spectrum box, a large clock and calligraphy.",
         seed: (0.58, 0.19, 25.0),
         variant: SchemeVariant::Vibrant,
         bar: plain(BarLayout::ContiguousIsland, BarPosition::Top, false, 1.0),
@@ -1218,6 +1218,7 @@ impl LookDef {
             }
             let mut clock = ClockWidget {
                 face,
+                single_date: face.depth_style().is_some(),
                 ..ClockWidget::default()
             };
             if self.inked_widgets {

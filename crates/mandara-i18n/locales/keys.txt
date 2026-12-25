@@ -10,6 +10,7 @@
 %A, %-d %B %Y
 %B %Y
 %a %-d %b
+%b %-d
 %d/%m
 (stored by NetworkManager)
 +{count} more
@@ -909,7 +910,7 @@ Articles per feed
 Articles you already have show at once; new ones follow.
 As
 As a solid rock is not shaken by the wind, wise people falter not amidst blame and praise.
-As many as you like, on the 24-hour clock
+As many as you like, to the minute; hold an arrow to go faster
 As tall as its buttons, or as tall as the panel beside it with the buttons spread evenly over it
 Ask a window to close
 Ask for KeePassXC at login
@@ -1153,7 +1154,7 @@ Board size
 Bokeh
 Bold
 Bold ink, paper panels and playful rounded controls.
-Bold palace red: a framed spectrum box, an Arabic clock and calligraphy.
+Bold palace red: a framed spectrum box, a large clock and calligraphy.
 Bold, italic and links in notification text
 Book {book}, hadith {n}
 Book {n}
@@ -1225,7 +1226,6 @@ Browse in the picker
 Browse online
 Browse online, or install fonts from your own files.
 Browse settings
-Browse the coming days' times
 Browse the marketplace
 Browser
 Browser CSS exceeds the nesting limit
@@ -1674,7 +1674,6 @@ Clipboard history (images)
 Clipboard history sorted by kind, with collections
 Clipboard history, newest first, with each entry's kind and collections
 Clipboard in plain searches
-Clipboard only
 Clipboard prefix
 Clock
 Clock color
@@ -2328,6 +2327,7 @@ Diary, 1953
 Different wallpaper on each display
 Digit boxes
 Digital
+Digits
 Digits that clash with their row, column or box turn red
 Diligence is the mother of good fortune.
 Dim
@@ -2579,7 +2579,7 @@ Each surface
 Each walk to the mosque, morning or evening, is a welcome being prepared.
 Ease someone's hardship
 Eastern Arabic (١٢٣)
-Eastern Arabic numerals
+Eastern Arabic numerals in the clock panel
 Easy
 Edge
 Edge catchers
@@ -3104,7 +3104,6 @@ Focused app
 Focused display
 Focused opacity
 Focused tile size
-Focused window
 Focused window opacity
 Focused window title
 Focused workspace dim
@@ -3166,6 +3165,7 @@ Fonts left to do: {count}
 Food
 For Liquid glass
 For developers
+For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it
 For everyone (--system)
 For me (--user)
 For scores, comment counts, reply threads and more requests, connect a free app you create. It stays on this computer and reads public posts only.
@@ -3583,7 +3583,7 @@ Highlighted in each city's local time on the meeting planner
 Hijri
 Hijri date adjustment
 Hijri date in Arabic
-Hijri dates
+Hijri dates in the clock panel
 Hillshade
 Hint
 Hint ({count})
@@ -3874,6 +3874,7 @@ Improved
 In Mandara
 In Mandara: progress in the panel and Mandara's password dialog. In a terminal: the update command opens there
 In a terminal
+In focus
 In front
 In logical pixels; apps and the compositor scale it on HiDPI screens
 In the background
@@ -5094,6 +5095,7 @@ Moon calendar
 Moon phase
 More
 More like this
+More than fit between the first and the last: one comes every minute
 More than one API key matches this server; save the key again
 More than one managed shortcut file is included. Run Config doctor before editing shortcuts.
 More wait their turn; all of them are in the history
@@ -6111,7 +6113,7 @@ Optimism is the faith that leads to achievement; nothing can be done without hop
 Optimized blur
 Option
 Optional
-Optional, e.g. SYS.CLOCK // الساعة
+Optional, e.g. SYS.CLOCK // LOCAL
 Optional. Reddit asks apps to name their developer in requests; Mandara never signs in as you
 Optional. Without it Mandara reads Reddit's public feeds in limited mode (one request a minute, no scores or reply threads). For full mode, create an installed app at reddit.com/prefs/apps and paste the id shown under its name; the panel shows the steps
 Optional: clean up leftovers
@@ -7617,7 +7619,6 @@ Select a region to capture
 Select a screen region with a QR code and add the account it holds
 Select a shortcut to edit its values.
 Select all
-Select an area
 Select area
 Selected
 Selected on open
@@ -8795,6 +8796,7 @@ The cursor disappears on a key press and returns when the pointer moves
 The cursor theme catalog (variants, licence, installed, active) and other installed themes
 The curves where a side bar meets the bar and the screen edge, and where its panels pour out
 The date next to the time
+The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu
 The date under the clock
 The date, the weather and the one thing worth knowing now
 The day
@@ -9083,6 +9085,7 @@ The server redirected to an address that is not valid
 The server redirected too many times
 The server redirected without saying where
 The server rejected the API key
+The server sends too slowly, so the download was given up
 The server's answer couldn't be read
 The server's response was too large
 The service did not reply
@@ -9276,6 +9279,7 @@ This account has no password.
 This address is a web page without a feed; find its RSS or Atom link
 This address is a web page, not an audio stream
 This address is already a source
+This address is on your own computer or network, where fonts are only fetched from a source you added there
 This address isn't one of your sources
 This app doesn't share a menu with the shell
 This app has no command to run
@@ -9525,6 +9529,8 @@ Tonight's moon and how much of it is lit
 Too large to keep (over {mib} MiB)
 Too many arguments; usage: {usage}
 Too many attempts — try again later
+Too many font commands are running; try again when one is done
+Too many fonts are waiting already; try again when some are done
 Too many live wallpaper requests. Try again.
 Too weak
 Took {time}
@@ -11544,6 +11550,7 @@ your default
 {n} found
 {n} from radio-browser.info
 {n} good steps this week
+{n} h
 {n} hadith
 {n} items
 {n} items · right-click copies
@@ -11552,6 +11559,7 @@ your default
 {n} kbit/s
 {n} khatms completed
 {n} lines
+{n} m
 {n} matches
 {n} min
 {n} more in collections that aren't downloaded
@@ -11703,7 +11711,6 @@ your default
 {system} keeps its system image read-only, and the next system update removes packages added to it, so Mandara installs only into your home folder. Not available here: {packages}
 {system} replaces its system files with every update, so the admin helper and Mandara Login are skipped; Studio's administrator actions stay unavailable.
 {taken} taken
-{taken} taken · {skipped} skipped
 {target} has no valid host
 {target} has no valid port
 {target} isn't a valid URL

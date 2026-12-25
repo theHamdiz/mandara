@@ -371,6 +371,36 @@ mod tests {
         });
     }
 
+    /// Turning the wheel down goes on towards the last chip, at the left.
+    #[test]
+    fn the_wheel_moves_a_right_to_left_strip() {
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            crate::test_app::run(&[|cx| {
+                let strip = HStrip::new();
+                let shown = strip.clone();
+                let window: WindowHandle<Strip> =
+                    cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: shown, chips: 5, width: WIDTH, first: Default::default() })).expect("a window");
+                let mut wheel = |down: f32| {
+                    cx.update_window(window.into(), |view, window, cx| {
+                        window.resize(size(px(WIDTH), px(CHIP)));
+                        for _ in 0..2 {
+                            cx.notify(view.entity_id());
+                            window.draw(cx).clear(cx);
+                        }
+                        let event = ScrollEvent { position: point(px(WIDTH / 2.0), px(CHIP / 2.0)), delta: ScrollDelta::Pixels(point(px(0.0), px(-down))), ..Default::default() };
+                        window.dispatch_event(PlatformInput::Scroll(event), cx);
+                    })
+                    .expect("the window");
+                    f32::from(strip.scroll.offset().x)
+                };
+                let end = WIDTH - 5.0 * CHIP;
+                assert_eq!(wheel(CHIP), end + CHIP);
+                assert_eq!(wheel(5.0 * CHIP), 0.0, "the last chip");
+                assert_eq!(wheel(-CHIP), -CHIP, "and back");
+            }]);
+        });
+    }
+
     #[test]
     fn a_right_to_left_strip_starts_at_its_first_chip() {
         // Not laid out yet, or everything fits: nothing to scroll.

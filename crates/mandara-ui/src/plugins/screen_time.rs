@@ -28,6 +28,7 @@ use serde_json::json;
 
 use super::fn_view;
 use super::panel_fx::{ANGLE_DOWN_DEG, HEADER_H, empty_state, header, meter, partner, readable, section, wash, WASH_FAINT};
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{reveal, text};
@@ -367,6 +368,7 @@ fn weekday_short(d: NaiveDate) -> &'static str {
     }
 }
 
+/// A bar per day in reading order: the oldest first, today last.
 fn week_chart(days: &[(NaiveDate, u64)], today: NaiveDate, palette: &MandaraPalette) -> AnyElement {
     let accent = readable(palette.primary, palette);
     let max = days.iter().map(|(_, s)| *s).max().unwrap_or(0).max(SECS_PER_HOUR);
@@ -387,7 +389,7 @@ fn week_chart(days: &[(NaiveDate, u64)], today: NaiveDate, palette: &MandaraPale
             .child(div().w(px(BAR_W)).h(px(h)).rounded(px(crate::style::radius(BAR_RADIUS))).bg(oklab_gradient(ANGLE_DOWN_DEG, from, to)))
             .child(div().h(px(DAY_LABEL_H)).text_size(px(text::LABEL)).when(is_today, |el| el.font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla())).when(!is_today, |el| el.text_color(palette.on_surface_variant.hsla())).child(mandara_i18n::tr(weekday_short(*d))))
     });
-    div().h(px(CHART_H)).p(px(8.0)).rounded(px(crate::style::radius(14.0))).bg(wash(WASH_FAINT, palette).hsla()).flex().items_end().children(bars).into_any_element()
+    div().h(px(CHART_H)).p(px(8.0)).rounded(px(crate::style::radius(14.0))).bg(wash(WASH_FAINT, palette).hsla()).row().items_end().children(bars).into_any_element()
 }
 
 fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::Size<gpui::Pixels>>>) -> impl Fn(&MandaraPalette, &mut Window, &mut App) -> AnyElement {
@@ -406,7 +408,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
         let limit = cfg.screen_time.daily_limit_min;
         let hero = div()
             .h(px(HERO_H))
-            .flex()
+            .row()
             .items_center()
             .gap(px(14.0))
             .child(div().font_features(tabular_nums()).text_size(px(text::HEADLINE + 4.0)).font_weight(FontWeight::SEMIBOLD).child(hm(total)))
@@ -423,7 +425,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
         let rows = top.iter().map(|(app, secs)| {
             div()
                 .h(px(APP_ROW_H))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(10.0))
                 .child(super::workspaces::app_icon(app, APP_ICON_PX, palette.on_surface, false, palette))
@@ -434,7 +436,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
-                        .child(div().flex().justify_between().child(div().truncate().text_size(px(text::BODY_S)).child(super::window::app_name(app))).child(div().flex_none().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(hm(*secs))))
+                        .child(div().row().justify_between().child(div().truncate().text_size(px(text::BODY_S)).child(super::window::app_name(app))).child(div().flex_none().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(hm(*secs))))
                         .child(meter(*secs as f32 / max as f32, METER_H, accent.with_alpha(0.9), partner(accent), palette)),
                 )
         });
@@ -467,7 +469,7 @@ fn panel_view(p: mandara_plugins::PanelCx, size_cell: Rc<std::cell::Cell<gpui::S
             .child(div().h(px(GAP)))
             .child(reveal(&p, 1, body))
             .child(div().h(px(GAP)))
-            .child(div().h(px(FOOTER_H)).flex().items_center().gap(px(6.0)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(icon("shield", 12.0, palette.on_surface_variant)).child(t("Private: recorded only on this computer")))
+            .child(div().h(px(FOOTER_H)).row().items_center().gap(px(6.0)).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(icon("shield", 12.0, palette.on_surface_variant)).child(t("Private: recorded only on this computer")))
             .into_any_element()
     }
 }

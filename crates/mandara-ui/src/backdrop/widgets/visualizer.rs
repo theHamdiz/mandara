@@ -519,6 +519,7 @@ mod tests {
                             flip,
                             outer: (0.0, 0.0, 0.0, 0.0),
                             margin: 4.0,
+                            crowded: false,
                         };
                         let rect = laid.rect(
                             true,

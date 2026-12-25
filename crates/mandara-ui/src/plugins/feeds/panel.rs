@@ -88,7 +88,7 @@ pub(super) fn ago(ts: i64, now: i64) -> String {
         SECS_PER_MIN..SECS_PER_HOUR => tf("{n}m", &[("n", &(secs / SECS_PER_MIN))]),
         SECS_PER_HOUR..SECS_PER_DAY => tf("{n}h", &[("n", &(secs / SECS_PER_HOUR))]),
         _ if secs < RELATIVE_DAYS * SECS_PER_DAY => tf("{n}d", &[("n", &(secs / SECS_PER_DAY))]),
-        _ => chrono::Local.timestamp_opt(ts, 0).single().map(|d| d.format(t("%a %-d %b")).to_string()).unwrap_or_default(),
+        _ => chrono::Local.timestamp_opt(ts, 0).single().map(|d| crate::widgets::clock::short_date(&d)).unwrap_or_default(),
     }
 }
 
@@ -450,7 +450,7 @@ fn reader_pane(url: &str, link: &str, pictures: Pictures, images: &images::Share
         let reading = h.ui.reading.as_ref();
         let doc = reading.and_then(|r| r.article.clone()).flatten();
         let loading = reading.is_some_and(|r| r.article.is_none());
-        let when = match entry.published { Some(at) if now - at < SECS_PER_DAY => ago(at, now), Some(at) => chrono::Local.timestamp_opt(at, 0).single().map(|d| d.format(t("%a %-d %b")).to_string()).unwrap_or_default(), None => ago(entry.seen, now) };
+        let when = match entry.published { Some(at) if now - at < SECS_PER_DAY => ago(at, now), Some(at) => chrono::Local.timestamp_opt(at, 0).single().map(|d| crate::widgets::clock::short_date(&d)).unwrap_or_default(), None => ago(entry.seen, now) };
         reader::body(Body { row, entry, doc: doc.as_deref(), loading, width, pictures, accent: accent_of(row, palette), when }, images, mono, palette, window)
     };
     let scroll = hub.borrow().ui.reader_scroll.clone();

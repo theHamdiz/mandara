@@ -844,6 +844,11 @@ impl DockConfig {
         self.margin + self.icon_size + self.padding * 2.0
     }
 
+    /// The zone kept free of windows for it, logical px, if it keeps one.
+    pub fn reserved(&self) -> Option<f32> {
+        (self.reserve_space && self.auto_hide == DockAutoHide::Never).then(|| self.band().round())
+    }
+
     /// Launch feedback, or [`LaunchFeedback::None`] while `bounce_on_launch`
     /// is off.
     pub fn launch_feedback(&self) -> LaunchFeedback {

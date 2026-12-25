@@ -37,15 +37,26 @@ fn next_delay(delay: u64) -> u64 {
     DELAY_STEPS_S.iter().copied().find(|d| *d > delay).unwrap_or(0)
 }
 
+/// The folder screenshots go to.
+fn output_dir(cx: &App) -> std::path::PathBuf {
+    let setting = mandara_config::workflow::ScreenshotSettings::from_plugins(&config(cx).read(cx).get().plugins).directory;
+    mandara_services::screenshot::output_dir(&setting)
+}
+
 /// The screenshot folder as shown in the panel (`~` for home).
 fn dir_label(cx: &App) -> gpui::SharedString {
-    let setting = mandara_config::workflow::ScreenshotSettings::from_plugins(&config(cx).read(cx).get().plugins).directory;
-    let dir = mandara_services::screenshot::output_dir(&setting);
+    let dir = output_dir(cx);
     let home = dirs::home_dir().unwrap_or_default();
     match dir.strip_prefix(&home) {
         Ok(rest) => format!("~/{}", rest.display()).into(),
         Err(_) => dir.display().to_string().into(),
     }
+}
+
+/// The folder's own name, for the narrow tile (the panel's header has the
+/// whole path).
+fn folder_name(dir: &std::path::Path) -> String {
+    dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 #[derive(Copy, Clone)]
@@ -293,7 +304,7 @@ pub fn register(r: &mut PluginRegistry) {
                     .row()
                     .gap(px(tokens::SM))
                     .child(toggle_tile("shot-copy", "clipboard", mandara_i18n::t("Auto-copy"), Some(if o.copy { mandara_i18n::t("On").into() } else { mandara_i18n::t("Off").into() }), o.copy, palette, move |_, cx| set_option(cx, "copy", toml::Value::Boolean(!o.copy))))
-                    .child(toggle_tile("shot-save", "disk", mandara_i18n::t("Save to disk"), Some(if o.save { dir_label(cx).to_string() } else { mandara_i18n::t("Clipboard only").into() }), o.save, palette, move |_, cx| set_option(cx, "save", toml::Value::Boolean(!o.save))))
+                    .child(toggle_tile("shot-save", "disk", mandara_i18n::t("Save to disk"), Some(if o.save { folder_name(&output_dir(cx)) } else { mandara_i18n::t("Off").into() }), o.save, palette, move |_, cx| set_option(cx, "save", toml::Value::Boolean(!o.save))))
                     .child(toggle_tile(
                         "shot-delay",
                         "timer",
@@ -467,6 +478,12 @@ fn parse_source(source: &str, display: Option<&str>) -> Result<Source, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_save_tile_names_the_folder_itself() {
+        assert_eq!(folder_name(std::path::Path::new("/home/demo/Pictures/Screenshots")), "Screenshots");
+        assert_eq!(folder_name(std::path::Path::new("/")), "/");
+    }
 
     #[test]
     fn record_sources() {

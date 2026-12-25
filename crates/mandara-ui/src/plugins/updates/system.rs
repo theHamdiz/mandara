@@ -495,7 +495,7 @@ fn ago(ts: i64) -> String {
     chrono::Local
         .timestamp_opt(ts, 0)
         .single()
-        .map(|d| d.format("%d %b %Y").to_string())
+        .map(|d| crate::widgets::clock::localized(&d, "%d %b %Y"))
         .unwrap_or_default()
 }
 

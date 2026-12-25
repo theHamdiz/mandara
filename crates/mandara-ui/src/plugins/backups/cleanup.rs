@@ -98,7 +98,8 @@ fn select(model: &Shared, candidate: Candidate, cx: &mut App) {
 fn action(id: impl Into<SharedString>, label: &'static str, glyph: &'static str, p: &MandaraPalette, callback: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let action: super::super::panel_fx::controls::Action = std::rc::Rc::new(callback);
     let click = action.clone();
-    super::super::panel_fx::controls::keyboard(pill_button(id.into(), Some(glyph), label, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action).into_any_element()
+    // In a row of its own, so a column does not stretch it.
+    div().flex_none().row().child(super::super::panel_fx::controls::keyboard(pill_button(id.into(), Some(glyph), label, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action)).into_any_element()
 }
 
 fn remove_output(model: &Shared, preview: Arc<Preview>, cx: &mut App) -> Result<async_channel::Receiver<Result<String, String>>, String> {
@@ -136,7 +137,7 @@ pub(super) fn render(model: &Shared, p: &MandaraPalette, window: &mut Window, cx
     }
     if let Some(candidate) = &cleanup.selected {
         let shared = model.clone();
-        body = body.child(action("cleanup-back", t("All cleanup items"), "chevron-left", p, move |_, cx| {
+        body = body.child(action("cleanup-back", t("All cleanup items"), crate::bidi::dir_icon("chevron-left"), p, move |_, cx| {
             if shared.borrow().active.is_some() { return; }
             shared.borrow_mut().cleanup.clear(); load(&shared, cx); shared.borrow().views.notify(cx);
         }))
@@ -157,8 +158,8 @@ pub(super) fn render(model: &Shared, p: &MandaraPalette, window: &mut Window, cx
             if preview.file_count() > PATHS_PER_PAGE {
                 let previous = model.clone(); let next = model.clone();
                 list = list.child(div().row().gap(px(tokens::SM))
-                    .child(action("cleanup-paths-previous", t("Previous"), "chevron-left", p, move |_, cx| { let mut state = previous.borrow_mut(); state.cleanup.paths_page = state.cleanup.paths_page.saturating_sub(1); state.views.notify(cx); }))
-                    .child(action("cleanup-paths-next", t("Next"), "chevron-right", p, move |_, cx| { next.borrow_mut().cleanup.paths_page = page + 1; next.borrow().views.notify(cx); })));
+                    .child(action("cleanup-paths-previous", t("Previous"), crate::bidi::dir_icon("chevron-left"), p, move |_, cx| { let mut state = previous.borrow_mut(); state.cleanup.paths_page = state.cleanup.paths_page.saturating_sub(1); state.views.notify(cx); }))
+                    .child(action("cleanup-paths-next", t("Next"), crate::bidi::dir_icon("chevron-right"), p, move |_, cx| { next.borrow_mut().cleanup.paths_page = page + 1; next.borrow().views.notify(cx); })));
             }
             body = body.child(list);
             if preview.file_count() > 0 && !busy {
@@ -190,8 +191,8 @@ pub(super) fn render(model: &Shared, p: &MandaraPalette, window: &mut Window, cx
         if rows.len() > ITEMS_PER_PAGE {
             let previous = model.clone(); let next = model.clone();
             list = list.child(div().row().gap(px(tokens::SM))
-                .child(action("cleanup-previous", t("Previous"), "chevron-left", p, move |_, cx| { let mut state = previous.borrow_mut(); state.cleanup.page = state.cleanup.page.saturating_sub(1); state.views.notify(cx); }))
-                .child(action("cleanup-next", t("Next"), "chevron-right", p, move |_, cx| { next.borrow_mut().cleanup.page = page + 1; next.borrow().views.notify(cx); })));
+                .child(action("cleanup-previous", t("Previous"), crate::bidi::dir_icon("chevron-left"), p, move |_, cx| { let mut state = previous.borrow_mut(); state.cleanup.page = state.cleanup.page.saturating_sub(1); state.views.notify(cx); }))
+                .child(action("cleanup-next", t("Next"), crate::bidi::dir_icon("chevron-right"), p, move |_, cx| { next.borrow_mut().cleanup.page = page + 1; next.borrow().views.notify(cx); })));
         }
         body = body.child(list);
     }

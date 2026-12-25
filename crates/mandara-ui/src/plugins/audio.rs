@@ -240,7 +240,7 @@ fn codec_badge(codec: &str, palette: &MandaraPalette) -> AnyElement {
         .px(px(CODEC_BADGE_PAD_X_PX))
         .rounded_full()
         .bg(palette.on_surface_variant.with_alpha(CODEC_BADGE_FILL_ALPHA).hsla())
-        .flex()
+        .row()
         .items_center()
         .text_size(px(CODEC_BADGE_TEXT_PX))
         .font_weight(FontWeight::SEMIBOLD)
@@ -603,7 +603,8 @@ pub fn register(r: &mut PluginRegistry) {
                 let s = &hub(cx).read(cx).audio;
                 div()
                     .id("audio-bar")
-                    .flex()
+                    // The bar's chips read left to right in every language.
+                    .ltr_row()
                     // A side bar: the icon over the value.
                     .when(crate::bar::vertical(cx), |el| el.flex_col().text_size(px(text::LABEL)))
                     .items_center()

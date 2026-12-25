@@ -171,7 +171,7 @@ pub(super) fn build(p: PanelCx, window: &mut Window, cx: &mut App) -> PanelSpec 
     let surah_field = field(tk("Find a surah by name or number…"), cx);
     let search_field = field(tk("Search Arabic or meaning…"), cx);
     let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(CHROME_H + BODY_GUESS))));
-    let ui = Rc::new(RefCell::new(Ui { tab: Tab::Home, reader: Reader::new(&shared), revelation: None, searched: None, search_gen: 0, flash: Flash::default(), share: super::super::design_share::View::new(p.clone()), day_peek: 0, next_peek: 0 }));
+    let ui = Rc::new(RefCell::new(Ui { tab: Tab::Home, reader: Reader::new(), revelation: None, searched: None, search_gen: 0, flash: Flash::default(), share: super::super::design_share::View::new(p.clone()), day_peek: 0, next_peek: 0 }));
     let view = View { p, surah_field, search_field, ui, size: size_cell.clone() };
     PanelSpec { view: fn_view(None, super::plugin_lang::in_language(super::own_lang, move |palette, window, cx| view.render(palette, window, cx)), window, cx), size: size_cell }
 }
@@ -311,7 +311,7 @@ impl View {
                     ui.reader.open(&c.book, g);
                 }
                 drop(ui);
-                Reader::render(&c, LIST_H, window)
+                Reader::render(&c, LIST_H, window, cx)
             }
             Tab::Saved => saved(&c),
             Tab::Search => self.search(&c, cx),

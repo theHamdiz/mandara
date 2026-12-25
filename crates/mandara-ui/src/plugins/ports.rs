@@ -36,6 +36,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, HEADER_H, PILL_H_PX, PanelShape, SMALL_ICON_PX, ViewSet, alpha, empty_state, glass_card, glow, header, partner, readable,
     redraw_in,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -426,7 +427,7 @@ fn badge(label: impl Into<SharedString>, tint: Color, palette: &MandaraPalette) 
         .h(px(BADGE_H_PX))
         .px(px(BADGE_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .bg(tint.with_alpha(alpha(BADGE_FILL, palette)).hsla())
         .text_size(px(BADGE_TEXT_PX))
@@ -505,7 +506,7 @@ fn end_button(key: RowKey, name: SharedString, pid: u32, m: &Shared, palette: &M
             .when(armed, |el| el.bg(coral.hsla()).shadow(vec![glow(coral.with_alpha(glow_alpha), glow_blur, 0.0, glow_dy)]))
             .when(!armed, |el| el.bg(coral.with_alpha(soft_fill).hsla()).hover(move |s| s.bg(coral.with_alpha(hover_fill).hsla())))
     })
-        .flex()
+        .row()
         .items_center()
         .gap(px(ACTIONS_GAP_PX))
         .cursor_pointer()
@@ -548,7 +549,7 @@ fn row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32) -> AnyElemen
     let muted = palette.on_surface_variant;
     let flash = mb.flash.clone();
 
-    let mut actions = div().flex().items_center().gap(px(ACTIONS_GAP_PX)).flex_none();
+    let mut actions = div().row().items_center().gap(px(ACTIONS_GAP_PX)).flex_none();
     if let Some(url) = l.url() {
         let flash = flash.clone();
         let views = mb.views.clone();
@@ -590,7 +591,7 @@ fn row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32) -> AnyElemen
         .flex_none()
         .px(px(ROW_PAD_X_PX))
         .rounded(px(radius))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_INNER_GAP_PX))
         .when(armed, |el| el.bg(warn.hsla()))
@@ -606,7 +607,7 @@ fn row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32) -> AnyElemen
                 .gap(px(LINE_GAP_PX))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
@@ -615,7 +616,7 @@ fn row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32) -> AnyElemen
                 )
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
@@ -643,7 +644,7 @@ fn stat(glyph: &'static str, label: &'static str, value: String, tint: Color, ra
         .justify_between()
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(STAT_LABEL_GAP_PX))
                 .child(icon(glyph, STAT_ICON_PX, tint))
@@ -711,7 +712,7 @@ impl View {
 
         let dash = |n: usize| if sampled { n.to_string() } else { "–".into() };
         let stats = div()
-            .flex()
+            .row()
             .gap(px(STAT_GAP_PX))
             .child(stat("plug", t("TCP"), dash(tcp), readable(palette.primary, palette), card_r, palette))
             .child(stat("waves", t("UDP"), dash(udp), readable(palette.tertiary, palette), card_r, palette))
@@ -734,7 +735,7 @@ impl View {
             }
         };
         let controls = div()
-            .flex()
+            .row()
             .items_center()
             .gap(px(tokens::SM))
             .child(search_box("ports-clear", &self.field, &query, palette, cx))

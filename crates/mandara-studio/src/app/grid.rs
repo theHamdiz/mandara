@@ -469,7 +469,7 @@ pub fn chips(avail: f32, key: &'static str, height: f32, items: Vec<AnyElement>,
         return fit(avail, CHIP_GRID).balanced(n).render(items);
     }
     let strip = strip(key);
-    let row = strip.row(key).row().items_center().gap(px(CHIP_GRID.gap)).h(px(height)).children(items.into_iter().map(|c| div().flex_none().child(c)));
+    let row = strip.row(key).items_center().gap(px(CHIP_GRID.gap)).h(px(height)).children(items.into_iter().map(|c| div().flex_none().child(c)));
     strip.with_chevrons(key, row, height, p)
 }
 

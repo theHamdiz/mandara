@@ -175,9 +175,14 @@ const BANNER_ICON_PX: f32 = 15.0;
 const BAR_ICON_PX: f32 = 15.0;
 
 pub fn send(cx: &mut App, command: NotificationCommand) {
-    if let Some(s) = hub(cx).read(cx).notification_service.clone() {
-        s.send(command);
-    }
+    let _ = try_send(cx, command);
+}
+
+/// [`send`], and whether the service took it: `false` when it isn't running
+/// or too much is waiting there.
+#[must_use]
+pub fn try_send(cx: &mut App, command: NotificationCommand) -> bool {
+    hub(cx).read(cx).notification_service.as_ref().is_some_and(|s| s.try_send(command).is_ok())
 }
 
 /// Runs an action of the shell's own notifications (posted with
@@ -1339,6 +1344,7 @@ mod tests {
     fn numbers_match_the_rest_of_the_shell_in_arabic() {
         mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
             let now = Local::now().timestamp();
+            // A mark in front keeps each number on the right of its words.
             assert_eq!([ago(now - 5 * 60), ago(now - 3 * 3600)], ["\u{200f}5 د", "\u{200f}3 س"]);
             let mut state = NotificationsState { items: vec![Notification::default(); 11], ..Default::default() };
             assert_eq!(subtitle(&state), "\u{200f}11 إشعارًا غير مقروء");

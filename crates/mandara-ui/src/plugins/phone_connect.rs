@@ -163,9 +163,9 @@ fn panel(context: &PanelCx, confirm: &Rc<RefCell<Option<String>>>, p: &MandaraPa
         div().id("phone-devices").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::SM))
             .children(devices.map(|device| device_card(device, actions.busy(), confirm, view, p))).into_any_element()
     };
-    column.child(content).child(pill_button("phone-refresh", Some("refresh"), t("Refresh"), readable(p.primary, p), p, |_, cx| {
+    column.child(content).child(div().row().child(pill_button("phone-refresh", Some("refresh"), t("Refresh"), readable(p.primary, p), p, |_, cx| {
         let cfg = crate::state::config(cx).read(cx).snapshot(); refresh(true, &cfg, cx);
-    }).focusable().tab_index(0)).into_any_element()
+    }).focusable().tab_index(0))).into_any_element()
 }
 
 /// Register lazy phone views and commands without starting the daemon at startup.

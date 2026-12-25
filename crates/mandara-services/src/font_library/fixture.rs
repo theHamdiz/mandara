@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 use sha2::Digest as _;
 
 use super::net::{Hosts, Net};
+use crate::offline::{OnlineFixture, online_fixture};
 
 const UNITS: u16 = 1000;
 
@@ -24,6 +25,19 @@ fn be16(out: &mut Vec<u8>, values: &[i32]) {
 /// A complete TrueType font called `family` whose letters are all the same
 /// box. Covers printable ASCII.
 pub fn font(family: &str, weight: u16, italic: bool) -> Vec<u8> {
+    sfnt(&tables(family, weight, italic))
+}
+
+/// [`font`] in its regular style, as a variable font (by name only: it has
+/// no axes).
+pub fn variable_font(family: &str) -> Vec<u8> {
+    let mut tables = tables(family, 400, false);
+    let at = tables.partition_point(|(tag, _)| *tag < b"fvar");
+    tables.insert(at, (b"fvar", vec![0; 16]));
+    sfnt(&tables)
+}
+
+fn tables(family: &str, weight: u16, italic: bool) -> Vec<(&'static [u8; 4], Vec<u8>)> {
     const FIRST: i32 = 0x20;
     const LAST: i32 = 0x7e;
     let units = i32::from(UNITS);
@@ -71,7 +85,7 @@ pub fn font(family: &str, weight: u16, italic: bool) -> Vec<u8> {
     let mut post = Vec::new();
     be16(&mut post, &[3, 0]);
     post.extend_from_slice(&[0; 28]);
-    sfnt(&[(b"OS/2", os2), (b"cmap", cmap), (b"glyf", glyf), (b"head", head), (b"hhea", hhea), (b"hmtx", hmtx), (b"loca", loca), (b"maxp", maxp), (b"name", name), (b"post", post)])
+    vec![(b"OS/2", os2), (b"cmap", cmap), (b"glyf", glyf), (b"head", head), (b"hhea", hhea), (b"hmtx", hmtx), (b"loca", loca), (b"maxp", maxp), (b"name", name), (b"post", post)]
 }
 
 fn sfnt(tables: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
@@ -99,6 +113,8 @@ pub fn sha256(bytes: &[u8]) -> String {
 #[derive(Default)]
 struct Served {
     files: Mutex<HashMap<String, Arc<Vec<u8>>>>,
+    /// Paths that only point somewhere else.
+    moved: Mutex<HashMap<String, String>>,
     asked: Mutex<Vec<String>>,
     /// Sends bodies a little at a time while set.
     slow: AtomicBool,
@@ -108,6 +124,7 @@ struct Served {
 pub struct Server {
     served: Arc<Served>,
     port: u16,
+    _online: OnlineFixture,
 }
 
 /// Piece and pause of a slow answer.
@@ -128,6 +145,10 @@ fn answer(stream: TcpStream, served: &Served) -> std::io::Result<()> {
         }
         let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
         served.asked.lock().push(path.clone());
+        if let Some(to) = served.moved.lock().get(&path).cloned() {
+            write!(stream, "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n")?;
+            continue;
+        }
         let body = served.files.lock().get(&path).cloned();
         let status = if body.is_some() { "200 OK" } else { "404 Not Found" };
         let body = body.unwrap_or_default();
@@ -146,7 +167,7 @@ fn answer(stream: TcpStream, served: &Served) -> std::io::Result<()> {
 
 impl Server {
     pub fn start() -> Self {
-        crate::offline::set(false);
+        let online = online_fixture();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let served = Arc::new(Served::default());
@@ -159,7 +180,7 @@ impl Server {
                 });
             }
         });
-        Self { served, port }
+        Self { served, port, _online: online }
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -170,6 +191,11 @@ impl Server {
         self.served.files.lock().insert(path.into(), Arc::new(body.into()));
     }
 
+    /// Sends whoever asks for `path` to `to`.
+    pub fn send_on(&self, path: &str, to: impl Into<String>) {
+        self.served.moved.lock().insert(path.into(), to.into());
+    }
+
     pub fn slow(&self, on: bool) {
         self.served.slow.store(on, Ordering::Relaxed);
     }
@@ -177,6 +203,11 @@ impl Server {
     /// Every path asked for so far.
     pub fn asked(&self) -> Vec<String> {
         self.served.asked.lock().clone()
+    }
+
+    /// The same server by its other name.
+    pub fn url_by_name(&self, path: &str) -> String {
+        format!("http://localhost:{}{path}", self.port)
     }
 
     pub fn net(&self) -> Net {

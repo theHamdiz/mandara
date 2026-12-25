@@ -326,7 +326,8 @@ fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
     let soft = crate::soft_brightness::software(cx);
     let ink = if soft { palette.primary } else { palette.on_surface };
     div()
-        .flex()
+        // The bar's chips read left to right in every language.
+        .ltr_row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .child(crate::icons::icon("sun", BAR_ICON_PX, ink))

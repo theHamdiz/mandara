@@ -205,7 +205,7 @@ pub fn screen(days: u32, cx: &App) -> Option<ScreenInfo> {
         .into_iter()
         .map(|(d, secs)| (crate::widgets::clock::localized(&d.and_hms_opt(0, 0, 0).unwrap_or_default().and_local_timezone(Local).earliest().unwrap_or_else(Local::now), "%a"), secs, d == today))
         .collect();
-    let top = store.top(today).into_iter().map(|(app, secs)| (crate::apps::name_for_app_id(&app).unwrap_or(app), secs)).collect();
+    let top = store.top(today).into_iter().map(|(app, secs)| (crate::plugins::window::app_name(&app), secs)).collect();
     Some(ScreenInfo { days, top })
 }
 

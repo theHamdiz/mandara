@@ -814,8 +814,8 @@ impl StudioView {
                     t(setting.label).into(),
                     minutes,
                     p,
-                    Rc::new(move |by, cx| {
-                        let next = Value::from(times_list::time_after(minutes, by));
+                    Rc::new(move |step, cx| {
+                        let next = Value::from(times_list::time_after(minutes, step.by));
                         let _ = view.update(cx, |this, cx| this.apply(&setting, next, cx));
                     }),
                 )

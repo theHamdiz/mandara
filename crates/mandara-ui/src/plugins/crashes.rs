@@ -267,7 +267,7 @@ fn row_labels(c: &Crash) -> Row {
         parts.push(m.into());
     }
     parts.push(tf("PID {pid}", &[("pid", &c.pid)]));
-    parts.push(super::notifications::ago(c.unix()));
+    parts.push(super::clipboard::ago(c.unix()));
     parts.push(core.into());
     Row { name: c.name().to_string().into(), signal: c.signal().into(), detail: parts.join(" · ").into(), exe: c.exe.clone().into() }
 }
@@ -481,7 +481,7 @@ fn actions(c: &Crash, row: &Row, m: &Shared, palette: &MandaraPalette, cx: &App)
         .flex_col()
         .justify_center()
         .gap(px(ACTIONS_GAP_PX))
-        .child(div().flex().items_center().gap(px(ACTIONS_GAP_PX)).child(copy).child(debug))
+        .child(div().row().items_center().gap(px(ACTIONS_GAP_PX)).child(copy).child(debug))
         .child(div().truncate().font_family(fonts(cx).mono).text_size(px(PATH_TEXT_PX)).text_color(muted.with_alpha(MUTED_ALPHA).hsla()).child(row.exe.clone()))
         .into_any_element()
 }
@@ -519,7 +519,7 @@ fn crash_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &A
         .h(px(ROW_H))
         .flex_none()
         .px(px(ROW_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_INNER_GAP_PX))
         .cursor_pointer()
@@ -534,7 +534,7 @@ fn crash_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &A
                 .gap(px(LINE_GAP_PX))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
@@ -545,7 +545,7 @@ fn crash_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &A
                                 .h(px(BADGE_H_PX))
                                 .px(px(BADGE_PAD_X_PX))
                                 .rounded_full()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .bg(tint.with_alpha(alpha(BADGE_FILL, palette)).hsla())
                                 .text_size(px(BADGE_TEXT_PX))
@@ -554,7 +554,7 @@ fn crash_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &A
                                 .child(row.signal.clone()),
                         ),
                 )
-                .child(div().min_w(px(0.0)).truncate().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(muted.hsla()).child(row.detail.clone())),
+                .child(div().min_w(px(0.0)).truncate().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(muted.hsla()).child(crate::bidi::paragraph(row.detail.clone()))),
         )
         .on_click(move |_, _, cx| {
             let views = {
@@ -585,7 +585,7 @@ fn hero(mb: &Model, palette: &MandaraPalette, radius: f32) -> AnyElement {
     }
     let top = counts.into_iter().max_by(|x, y| x.1.cmp(&y.1).then(y.0.cmp(x.0)));
     let most = top.map(|(name, n)| tf("Most often: {app} ×{count}", &[("app", &name), ("count", &n)])).unwrap_or_default();
-    let last = mb.crashes.first().map(|c| tf("Latest: {app}, {when}", &[("app", &c.name()), ("when", &super::notifications::ago(c.unix()))])).unwrap_or_default();
+    let last = mb.crashes.first().map(|c| tf("Latest: {app}, {when}", &[("app", &c.name()), ("when", &super::clipboard::ago(c.unix()))])).unwrap_or_default();
     let unseen = mb.unseen();
     div()
         .h(px(HERO_H))
@@ -593,7 +593,7 @@ fn hero(mb: &Model, palette: &MandaraPalette, radius: f32) -> AnyElement {
         .bg(oklab_gradient(HERO_ANGLE_DEG, bg_a, bg_b))
         .shadow(rim(palette))
         .px(px(HERO_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(HERO_GAP_PX))
         .child(

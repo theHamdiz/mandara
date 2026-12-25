@@ -382,11 +382,13 @@ impl AppsGrid {
         let pos = self.selected.and_then(|s| self.order.iter().position(|&i| i == s));
         let cols = self.rows.first().map(|r| r.apps.len()).unwrap_or(1).max(1) as isize;
         let browse = self.query.is_empty() || pos.is_some();
-        let d: isize = match crate::overlays::reading_key(key, crate::bidi::rtl()) {
+        // The next app is to the left where reading runs that way.
+        let forward = if crate::bidi::rtl() { -1 } else { 1 };
+        let d: isize = match key {
             "down" => cols,
             "up" => -cols,
-            "right" if browse => 1,
-            "left" if browse => -1,
+            "right" if browse => forward,
+            "left" if browse => -forward,
             "enter" => {
                 let i = self.selected.unwrap_or(self.order[0]);
                 return self.launch(i, cx);
@@ -452,6 +454,7 @@ impl AppsGrid {
                             div()
                                 .flex_1()
                                 .min_w(px(0.0))
+                                .text_start()
                                 .flex()
                                 .flex_col()
                                 .child(div().truncate().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).child(a.name.clone()))
@@ -468,7 +471,7 @@ impl AppsGrid {
                         .pb(px(TILE_PAD_BOTTOM))
                         .gap(px(NAME_GAP))
                         .child(app_icon)
-                        .child(div().w_full().px(px(CHIP_GAP)).text_center().clamp_text(NAME_LINES).text_size(px(text::BODY_S)).line_height(px(NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(a.name.clone()))
+                        .child(div().w_full().px(px(CHIP_GAP)).text_center().clamp_text(NAME_LINES).text_size(px(text::BODY_S)).line_height(px(NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(crate::bidi::name(a.name.clone())))
                         .when_some(badge, |el, b| el.child(div().absolute().top(px(CHIP_GAP)).inset_end(px(CHIP_GAP)).child(b)));
                 }
                 tile = tile.on_click(cx.listener(move |this, _, _, cx| this.launch(i, cx))).on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {

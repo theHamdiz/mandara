@@ -645,13 +645,12 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
         Vec::new()
     };
     let fonts = FontNames::from(&crate::fonts::fonts(cx));
-    let ui_rtl = cfg.general.locale.is_rtl();
     let depth = cfg
         .desktop
         .widgets
         .depth_clock()
         .map(|(_, c)| DepthLook {
-            eastern: c.eastern(widgets::lingo::Lingo::of(&c.locale, ui_rtl, None).arabic()),
+            eastern: desktop::depth_lingo(c, &cfg).eastern,
             family: (c.look.font != mandara_config::desktop_widgets::FontRole::Display).then(|| widgets::draw::family(&fonts.for_look(Some(&c.look)), c.look.font).to_string()),
         })
         .unwrap_or_default();
@@ -697,14 +696,33 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
 /// The widgets part of the scene. Visibility and playback are looked up
 /// only while a widget needs them. Also used by the GPUI wallpaper path
 /// when the software canvas is off ([`crate::wallpaper`]).
+/// What the dock keeps free on each of `outputs` it shows on, logical px.
+fn dock_insets(cfg: &mandara_config::ShellConfig, outputs: &[String]) -> Vec<(String, Insets)> {
+    use mandara_config::dock::DockPosition;
+    let dock = cfg.dock_sanitized();
+    let Some(zone) = dock.reserved() else { return Vec::new() };
+    let mut insets = Insets::default();
+    match dock.position {
+        DockPosition::Bottom => insets.bottom = zone,
+        DockPosition::Left => insets.left = zone,
+        DockPosition::Right => insets.right = zone,
+    }
+    outputs.iter().enumerate().filter(|(i, name)| cfg.dock_on_output(name, *i)).map(|(_, name)| (name.clone(), insets)).collect()
+}
+
 pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String], cx: &mut App) -> widgets::WidgetScene {
     use mandara_config::desktop_widgets::WidgetKind;
     // A widget whose plugin is switched off isn't drawn.
-    let items: Vec<_> = cfg.desktop.widgets.painted().filter(|w| crate::desktop_plugins::shows(w, cfg, cx)).cloned().collect();
+    let items: Vec<_> = cfg.desktop.widgets.painted().filter(|w| crate::desktop_plugins::shows(w, cfg, cx)).map(|w| w.clone().following(&cfg.datetime)).collect();
     if items.is_empty() {
         return widgets::WidgetScene::default();
     }
     let mut ws = widgets::WidgetScene { items, units: cfg.units(), wind_unit: cfg.weather.wind_unit, h24: cfg.general.clock_24h, rtl: cfg.general.locale.is_rtl(), week_start: crate::plugins::clock::week_start_days(cx), ..widgets::WidgetScene::default() };
+    if ws.items.iter().any(widgets::fits_display) && crate::desktop_plugins::enabled(crate::plugins::dock::ID, cfg, cx) {
+        // In the order the dock itself counts them.
+        let measured: Option<Vec<String>> = cx.try_global::<crate::overlays::Outputs>().map(|all| all.0.iter().filter(|o| o.has_size()).map(|o| o.name.clone()).collect());
+        ws.docks = dock_insets(cfg, measured.as_deref().unwrap_or(outputs));
+    }
     let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
     ws.on_surface = palette.on_surface;
     ws.surface = palette.surface_container;
@@ -1442,7 +1460,7 @@ impl Renderer {
             && let Some(out) = self.outs.iter_mut().find(|o| o.id == s.output && !o.name.is_empty())
         {
             let k = out.geom.map_or(0.0, |g| g.scale120 as f32 / SCALE_DENOMINATOR as f32);
-            scrolled = k > 0.0 && out.widgets.swipe((s.x as f32 * k, s.y as f32 * k), s.dy as f32 * k, s.begins);
+            scrolled = k > 0.0 && out.widgets.swipe((s.x as f32 * k, s.y as f32 * k), (s.dx as f32 * k, s.dy as f32 * k), s.begins);
         }
         for p in host.take_presses() {
             let Some(at) = self.outs.iter().position(|o| o.id == p.output && !o.name.is_empty()) else { continue };
@@ -2756,8 +2774,7 @@ impl ClockFrame {
         let l = desktop::layout_in(lw, lh, cfg, safe);
         let tone = desktop::region_tone(tone, (l.center.0 / lw, l.center.1 / lh), (l.size * TONE_HALF_W_EM / lw, l.block_h * TONE_HALF_H_BLOCK / lh));
         let ink = desktop::ink_for(Some(tone), scene.primary);
-        let digits = |s: &String| if scene.depth.eastern { crate::widgets::clock::arabic_numerals(s) } else { crate::widgets::clock::western_numerals(s) };
-        let lines: Vec<String> = desktop::clock_lines(&chrono::Local::now().naive_local(), cfg.clock_style, scene.h24).iter().map(digits).collect();
+        let lines = desktop::clock_lines(&chrono::Local::now().naive_local(), cfg.clock_style, scene.h24, scene.depth.eastern);
         let fonts = FontNames { display: scene.depth.family.clone().unwrap_or_else(|| scene.fonts.display.clone()), ..scene.fonts.clone() };
         let input = DecorInput { logical: (lw, lh), scale120: geom.scale120, cfg, lines: &lines, date: scene.date.as_ref(), ink, fonts: &fonts, safe };
         let geo = DecorGeometry::new(&input, text);
@@ -2852,7 +2869,7 @@ fn bake(pm: &mut tiny_skia::PixmapMut<'_>, out: &Out, slot: &Slot, scene: &Scene
     if !plan_pill && let Some((p, r)) = &pill {
         paint::compose(pm, p, *r, 1.0);
     }
-    let behind = if has_widgets { widgets::compose_side(pm, &o, &scene.widgets, cx.wshared, cx.text, &now, true) } else { Rect::default() };
+    let behind = if has_widgets { widgets::compose_side(pm, &o, &scene.widgets, cx.wshared, &out.widgets, cx.text, &now, true) } else { Rect::default() };
     let plan = subject_plan(clock.as_ref().map(|c| &c.geo), cfg, cut, behind, geom);
     let mut drew_cut = false;
     if let Some(c) = cut.filter(|c| c.pixmap.is_some())
@@ -2867,7 +2884,7 @@ fn bake(pm: &mut tiny_skia::PixmapMut<'_>, out: &Out, slot: &Slot, scene: &Scene
         paint::compose(pm, p, *r, 1.0);
     }
     if has_widgets {
-        widgets::compose_side(pm, &o, &scene.widgets, cx.wshared, cx.text, &now, false);
+        widgets::compose_side(pm, &o, &scene.widgets, cx.wshared, &out.widgets, cx.text, &now, false);
     }
     Some(drew_cut)
 }
@@ -3316,6 +3333,83 @@ mod tests {
         (Desk::new(violet, [245, 240, 255], old_mask, 1.0), Desk::new(dune, [30, 20, 15], new_mask, 0.8))
     }
 
+    /// A desktop with these widgets and nothing else.
+    fn widgets_alone(widgets: widgets::WidgetScene) -> Scene {
+        Scene {
+            enabled: true,
+            wallpaper: WallpaperConfig { desktop_clock: false, ..WallpaperConfig::default() },
+            live: HashMap::new(),
+            live_card_input: HashMap::new(),
+            live_play: Vec::new(),
+            dark: true,
+            h24: true,
+            rtl: false,
+            displays: DisplaysConfig::default(),
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: FontNames::default(),
+            date: None,
+            masks: HashMap::new(),
+            mask_generation: 0,
+            ring: Vec::new(),
+            reduce_motion: false,
+            depth_clock_displays: Vec::new(),
+            widgets,
+            safe_bar: Insets::default(),
+            safe_bare: Insets::default(),
+            editing: false,
+            video_play: Vec::new(),
+            depth: DepthLook::default(),
+            intensity: 1.0,
+            overlay: false,
+        }
+    }
+
+    #[test]
+    fn a_transition_keeps_a_scrolled_text_where_it_is() {
+        use widgets::tests::{Recorder, compose_from, long_text, on_text, paint_on};
+        const SIZE: (u32, u32) = (1920, 1080);
+        let (widget, items) = long_text(Default::default());
+        let scene = widgets_alone(items);
+        let mut out = Out::new(&OutputInfo { id: 1, name: "DP-1".into(), identity: String::new(), description: String::new(), logical: Some(SIZE), physical: Some(SIZE), scale120: SCALE_1X, has_canvas: true });
+        out.aliases = vec!["DP-1".into()];
+        let geom = Geom { logical: SIZE, physical: SIZE, scale120: SCALE_1X };
+        out.geom = Some(geom);
+        let (mut host, mut text, shared) = (Recorder::default(), TextPainter::new(), widgets::Shared::default());
+        paint_on(&mut host, &mut out.widgets, &scene.widgets, &mut text, chrono::Local::now());
+        // The desktop it comes from and the one it goes to, a dark and a light
+        // one, whichever way round.
+        let slots = [20, 235].map(|level| Slot {
+            want: Want { path: PathBuf::new(), live: false, fill: WallpaperFill::Cover, fill_color: String::new(), size: SIZE },
+            tone: RgbImage::from_pixel(16, 9, image::Rgb([level; 3])),
+            cut: None,
+            cut_key: None,
+            cut_fade: CutFade::Shown,
+            cut_loading: None,
+            cut_refresh: false,
+        });
+        let mut check = |out: &Out, row: usize| {
+            for slot in &slots {
+                let mut baked = tiny_skia::Pixmap::new(SIZE.0, SIZE.1).unwrap();
+                let mut cx = BakeCx { text: &mut text, viewport: true, wshared: &shared, ring_bands: &[] };
+                assert_eq!(bake(&mut baked.as_mut(), out, slot, &scene, &mut cx), Some(false));
+                let names = ["DP-1"];
+                let o = output_cx(out, &scene, geom, &names, Some(&slot.tone), None);
+                let mut from = |row| {
+                    let mut want = tiny_skia::Pixmap::new(SIZE.0, SIZE.1).unwrap();
+                    compose_from(&mut want, &widget, &o, &scene.widgets, &mut text, row);
+                    want
+                };
+                assert!(baked.data() == from(row).data(), "row {row} is on top");
+                assert!(baked.data() != from(row + 1).data(), "rows differ");
+            }
+        };
+        check(&out, 0);
+        assert!(out.widgets.scroll(on_text(&out.widgets), true));
+        check(&out, widgets::flow::STEP_ROWS);
+        assert!(out.widgets.scroll(on_text(&out.widgets), false));
+        check(&out, 0);
+    }
+
     #[test]
     fn crossfades_blend_the_whole_desktops() {
         let clock = HALO_RECT.union(&DIGITS_RECT);
@@ -3381,4 +3475,18 @@ mod tests {
     /// Widget plane indices for the stacking test.
     const PLANE_A: usize = widgets::PLANE_BASE;
     const PLANE_B: usize = widgets::PLANE_BASE + 1;
+
+    #[test]
+    fn the_dock_keeps_its_edge_on_the_displays_it_shows_on() {
+        let outputs = ["DP-1".to_string(), "HDMI-A-1".to_string()];
+        let mut cfg = mandara_config::ShellConfig::default();
+        cfg.dock.reserve_space = true;
+        cfg.dock.auto_hide = mandara_config::dock::DockAutoHide::Never;
+        cfg.dock.position = mandara_config::dock::DockPosition::Left;
+        cfg.dock.displays = mandara_config::workflow::DockDisplays::Primary;
+        let zone = cfg.dock_sanitized().band().round();
+        assert_eq!(dock_insets(&cfg, &outputs), [("DP-1".to_string(), Insets { left: zone, ..Default::default() })]);
+        cfg.dock.reserve_space = false;
+        assert!(dock_insets(&cfg, &outputs).is_empty(), "windows go under it, and so may widgets");
+    }
 }

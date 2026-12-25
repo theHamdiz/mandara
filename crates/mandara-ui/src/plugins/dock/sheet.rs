@@ -250,7 +250,7 @@ pub fn item_menu<V: 'static>(rows: Vec<MenuRow>, at: (f32, f32), screen: (f32, f
                 .cursor_pointer()
                 .hover(|s| s.bg(palette.on_surface.with_alpha(HOVER_ALPHA).hsla()))
                 .child(icon(r.glyph, MENU_GLYPH, tint))
-                .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).when(r.danger, |el| el.text_color(palette.urgent_coral.hsla())).child(r.label.clone()))
+                .child(div().flex_1().min_w(px(0.0)).text_start().truncate().text_size(px(text::BODY_S)).when(r.danger, |el| el.text_color(palette.urgent_coral.hsla())).child(r.label.clone()))
                 .when_some(r.check, |el, on| el.child(div().size(px(MENU_GLYPH)).when(on, |el| el.child(icon("check", MENU_GLYPH, accent)))))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| on(this, i, window, cx))),

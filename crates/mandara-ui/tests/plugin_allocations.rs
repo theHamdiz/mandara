@@ -7,7 +7,10 @@ use std::time::Instant;
 
 use gpui::{Bounds, Pixels, point, px, size};
 use mandara_services::net_speed::RateHistory;
-use mandara_ui::slider_model::{self, Commit, LiveValue, Track};
+use mandara_ui::{
+    bidi,
+    slider_model::{self, Commit, LiveValue, Track},
+};
 
 #[path = "../src/plugins/net_speed/chart_samples.rs"]
 mod chart_samples;
@@ -40,6 +43,7 @@ use allocations::allocations;
 #[test]
 fn world_clock_planner_reuses_its_track_bounds() {
     const FRAMES: usize = 32;
+    let _language = mandara_i18n::scoped(Some(mandara_i18n::Lang::En));
     let bounds = Rc::new(Cell::new(Bounds::new(point(px(10.0), px(0.0)), size(px(100.0), px(10.0)))));
     let before = allocations(|| {
         for _ in 0..FRAMES { black_box(Rc::new(Cell::new(Bounds::<Pixels>::default()))); }
@@ -48,11 +52,42 @@ fn world_clock_planner_reuses_its_track_bounds() {
         for _ in 0..FRAMES {
             let handler = black_box(bounds.clone());
             assert_eq!(world_clock_planner::fraction(&handler, px(35.0)), 0.25);
+            assert_eq!(world_clock_planner::across(0.25), 0.25);
         }
     });
     assert_eq!(before.0, FRAMES, "the old per-render bounds cell remains an allocating positive control");
     assert_eq!(after, (0, 0));
     eprintln!("{FRAMES} World Clock planner frames: fresh bounds {before:?}, retained bounds {after:?}");
+}
+
+/// Labels that only the language changes are built once for it, also while
+/// the planner is dragged.
+#[test]
+fn labels_of_a_language_are_built_once() {
+    const FRAMES: usize = 32;
+    for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
+        let _language = mandara_i18n::scoped(Some(lang));
+        // The previous render expressions, as a live positive control.
+        let before = allocations(|| {
+            for _ in 0..FRAMES {
+                let half = mandara_i18n::tf("{n} h", &[("n", &12)]);
+                for sign in ["−", "+"] {
+                    black_box(gpui::SharedString::from(bidi::signed(sign, &half, lang.is_rtl())));
+                }
+                black_box(gpui::SharedString::from(mandara_i18n::tf("{count} s", &[("count", &60)])));
+                black_box(gpui::SharedString::from(mandara_i18n::tf("{count} min", &[("count", &10)])));
+            }
+        });
+        black_box((world_clock_planner::end_labels(), chart_samples::window_labels()));
+        let after = allocations(|| {
+            for _ in 0..FRAMES {
+                black_box((world_clock_planner::end_labels(), chart_samples::window_labels()));
+            }
+        });
+        eprintln!("{FRAMES} frames of World clock and Network speed labels in {lang:?}: built each time {before:?}, kept {after:?}");
+        assert!(before.0 >= FRAMES * 5, "the old labels allocated every frame: {before:?}");
+        assert_eq!(after, (0, 0));
+    }
 }
 
 /// A seek's drag and warm chart redraws borrow what they already have.

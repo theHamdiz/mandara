@@ -1,8 +1,36 @@
 //! Charts borrow the sampler's history instead of retaining a second copy.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 
+use gpui::SharedString;
+use mandara_i18n::{Lang, language, tf};
 use mandara_services::net_speed::RateHistory;
+
+/// What the two windows of [`chart_samples`] show.
+const SHORT_WINDOW_SECS: u32 = 60;
+const LONG_WINDOW_MINS: u32 = 10;
+
+type WindowLabels = [SharedString; 2];
+
+thread_local! {
+    static WINDOW_LABELS: RefCell<Option<(Lang, WindowLabels)>> = const { RefCell::new(None) };
+}
+
+/// "60 s" and "10 min" on the window switch, built once a language.
+pub(super) fn window_labels() -> WindowLabels {
+    let lang = language();
+    WINDOW_LABELS.with_borrow_mut(|kept| match kept {
+        Some((of, labels)) if *of == lang => labels.clone(),
+        _ => {
+            let labels = [
+                tf("{count} s", &[("count", &SHORT_WINDOW_SECS)]).into(),
+                tf("{count} min", &[("count", &LONG_WINDOW_MINS)]).into(),
+            ];
+            kept.insert((lang, labels)).1.clone()
+        }
+    })
+}
 
 /// Selects the live window without copying samples, including wrapped deques.
 pub(super) fn chart_samples(
@@ -31,6 +59,15 @@ pub(super) fn chart_columns(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_windows_are_named_in_the_current_language() {
+        let named = |lang| mandara_i18n::with_language(Some(lang), window_labels);
+        assert_eq!(named(Lang::En), ["60 s", "10 min"]);
+        let arabic = named(Lang::Ar);
+        assert!(arabic[0].contains("60") && arabic[1].contains("10") && arabic != named(Lang::En), "{arabic:?}");
+        assert_eq!(named(Lang::En), ["60 s", "10 min"]);
+    }
 
     /// Window changes expose the original samples in chronological order.
     #[test]

@@ -228,6 +228,7 @@ pub fn register(r: &mut PluginRegistry) {
                         &now,
                         cfg.wallpaper.clock_style,
                         cfg.general.clock_24h,
+                        crate::desktop::depth_eastern(&cfg),
                     ),
                     date: cfg
                         .wallpaper
@@ -240,7 +241,7 @@ pub fn register(r: &mut PluginRegistry) {
                         .0
                         .primary,
                     widgets: crate::backdrop::widgets::WidgetScene {
-                        items: cfg.desktop.widgets.painted().cloned().collect(),
+                        items: cfg.desktop.widgets.painted().map(|w| w.clone().following(&cfg.datetime)).collect(),
                         on_surface: mandara_core::theme_entity(cx).read(cx).target().on_surface,
                         weather: crate::hub::hub(cx)
                             .read(cx)

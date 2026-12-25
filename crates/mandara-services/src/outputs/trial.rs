@@ -47,6 +47,11 @@ pub(super) trait Screens: Send + Sync + 'static {
     fn note(&self, way_back: Option<&WayBack>) -> Result<(), Unnoted>;
     /// The way back a process that ended has left. It is this one's now.
     fn left_behind(&self) -> Result<Option<WayBack>, Unnoted>;
+    /// The end of another process' change, by what was there before it
+    /// (nothing if that isn't known). `None`: nobody can tell.
+    fn end_elsewhere(&self) -> impl Future<Output = Option<Vec<OutputConfig>>> + Send;
+    /// The next answer of a compositor that gave none.
+    fn answer(&self) -> impl Future<Output = ()> + Send;
 
     fn now(&self) -> Instant {
         Instant::now()
@@ -92,6 +97,7 @@ impl From<Unapplied> for String {
 /// runs once it was kept, undone, replaced or given up.
 const REVERT_RETRY_SECONDS: u64 = 1;
 /// Four attempts cover short compositor reloads without leaving an idle job.
+/// A compositor that answers nothing gets one more once it does.
 const MAX_REVERT_ATTEMPTS: usize = 4;
 fn revert_retry_delay(attempts: usize) -> Option<Duration> {
     (attempts < MAX_REVERT_ATTEMPTS).then(|| Duration::from_secs(REVERT_RETRY_SECONDS << attempts.saturating_sub(1)))
@@ -139,8 +145,8 @@ struct Trial {
     monitors: Vec<String>,
     /// Those it shows something on: without one of them it can't be judged.
     needs: BTreeSet<Link>,
-    /// What was asked for, if nobody said that it is on the screens.
-    in_doubt: Option<Vec<OutputConfig>>,
+    /// How the screens were before it, if nobody said that it is on them.
+    in_doubt: Option<Vec<Head>>,
     /// Dropping it wakes the countdown.
     wake: Sender<()>,
 }
@@ -238,6 +244,8 @@ pub(super) enum Automatic {
     /// Someone's own change is on trial or on its way: look again when
     /// that ended.
     Yielded,
+    /// Another process is at a change of its own.
+    Elsewhere,
     /// Its owner stopped.
     Stopped,
 }
@@ -263,6 +271,8 @@ enum Next {
     Retry(Duration),
     /// Undo the change as soon as a monitor is connected again.
     AwaitMonitor,
+    /// Undo it once the compositor answers again.
+    AwaitAnswer,
 }
 
 enum Event {
@@ -482,6 +492,31 @@ impl<S: Screens> Trials<S> {
         false
     }
 
+    /// Waits while another process is at a change of its own. Whether the
+    /// screens are as they were before that, or it left undoing it to this
+    /// one. A change that was kept is what someone chose.
+    async fn undone_elsewhere(&'static self) -> bool {
+        let mut before = Vec::new();
+        loop {
+            match self.screens.end_elsewhere().await {
+                Some(known) if !known.is_empty() => before = known,
+                Some(_) => {}
+                None => return false,
+            }
+            let was = before.clone();
+            let look = move || {
+                let _operation = self.operation.lock();
+                if self.take_over() {
+                    return None;
+                }
+                Some(self.can_revert() || !was.is_empty() && self.screens.heads().is_ok_and(|heads| shows(&heads, &was)))
+            };
+            if let Some(undone) = self.screens.unblock(look).await {
+                return undone;
+            }
+        }
+    }
+
     /// Adds `absent` to those that went away.
     fn remember(&self, absent: impl IntoIterator<Item = Absent>) {
         let same = |a: &OutputConfig, b: &OutputConfig| (&a.name, &a.make, &a.model, &a.serial) == (&b.name, &b.make, &b.model, &b.serial);
@@ -695,16 +730,36 @@ impl<S: Screens> Trials<S> {
         if self.testing() || self.revision() != expected || self.ended() != since {
             return Ok(Automatic::Yielded);
         }
+        if self.take_over() {
+            return Ok(Automatic::Elsewhere);
+        }
         let revision = self.asked();
         let heads = self.arrange_and_snapshot(&self.in_its_place(configs)?)?;
         self.settled(&heads);
         Ok(Automatic::Applied(Applied { revision, heads }))
     }
 
-    pub fn restore(&'static self, saved: &[OutputConfig], profiles: Option<&mandara_config::outputs::DisplaysConfig>, expected: Revision) -> Result<(), String> {
+    /// Restores `saved`, or the profile for these monitors, unless someone
+    /// began a change since `expected`. One that another process is testing
+    /// is waited for.
+    pub async fn restore(&'static self, saved: Vec<OutputConfig>, profiles: Option<mandara_config::outputs::DisplaysConfig>, expected: Revision) -> Result<(), String> {
+        let wanted = Arc::new((saved, profiles));
+        loop {
+            let wanted = wanted.clone();
+            if self.screens.unblock(move || self.restore_now(&wanted.0, wanted.1.as_ref(), expected)).await? || !self.undone_elsewhere().await {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Whether it could: not while another process tests a change.
+    fn restore_now(&'static self, saved: &[OutputConfig], profiles: Option<&mandara_config::outputs::DisplaysConfig>, expected: Revision) -> Result<bool, String> {
         let _operation = self.operation.lock();
         if self.revision() != expected || self.testing() {
-            return Ok(());
+            return Ok(true);
+        }
+        if self.take_over() {
+            return Ok(false);
         }
         let heads = self.screens.heads()?;
         let profile = profiles.and_then(|profiles| profiles.matching_profile(&identities(&heads)));
@@ -713,13 +768,13 @@ impl<S: Screens> Trials<S> {
             self.screens.arrange(&self.in_its_place(saved)?)?;
             self.settled(&heads);
         }
-        Ok(())
+        Ok(true)
     }
 
     pub fn reload_preserving<T>(&'static self, saved: &[OutputConfig], preserve_current: bool, expected: Revision, reload: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         let _operation = self.operation.lock();
         let live = self.screens.heads().ok();
-        let preserved = live.as_ref().filter(|_| preserve_current || self.revision() != expected || self.testing()).map(|heads| heads.iter().map(Head::to_config).collect::<Vec<_>>());
+        let preserved = live.as_ref().filter(|_| preserve_current || self.revision() != expected || self.testing() || self.take_over()).map(|heads| heads.iter().map(Head::to_config).collect::<Vec<_>>());
         let result = reload()?;
         match preserved {
             // The same arrangement as before: whatever is still to undo is.
@@ -796,11 +851,12 @@ impl<S: Screens> Trials<S> {
             }
         };
         let deadline = self.screens.now() + wait;
+        let (slot, heads) = earlier;
         if let Slot::Trial(trial) = &mut *self.slot.lock() {
             trial.deadline = deadline;
-            trial.in_doubt = in_doubt.then(|| configs.to_vec());
+            // What nobody can see on the screens isn't waited for.
+            trial.in_doubt = (in_doubt && !shows(&heads, configs)).then(|| heads.clone());
         }
-        let (slot, heads) = earlier;
         self.sort_away(slot.before().filter(|_| slot.failed()).unwrap_or_default(), &heads);
         self.note();
         self.screens.spawn(self.countdown(generation, deadline, cancelled));
@@ -835,8 +891,10 @@ impl<S: Screens> Trials<S> {
             Slot::Trial(trial) => (trial.monitors.clone(), trial.in_doubt.clone()),
             _ => return Ok(None),
         };
-        // It is still on its way: nobody has seen it yet.
-        if in_doubt.is_some_and(|asked| !shows(&heads, &asked)) {
+        // It is still on its way: nobody has seen it yet. A compositor may
+        // adjust what it was asked for, so any change will do.
+        let unchanged = |before: Vec<Head>| heads.iter().all(|now| before.iter().find(|head| head.name == now.name).is_none_or(|head| head == now));
+        if in_doubt.is_some_and(unchanged) {
             return Err(mandara_i18n::t("Display controls are busy; try again in a moment").into());
         }
         // All of it stays, also on a monitor that went meanwhile.
@@ -896,17 +954,16 @@ impl<S: Screens> Trials<S> {
     }
 
     /// The last resort once restoring kept failing: leaves the screens as
-    /// they are, but never all of them off.
-    fn leave_a_display_on(&self) {
-        let lit = self.screens.heads().and_then(|heads| {
-            if heads.is_empty() || heads.iter().any(|h| h.enabled) {
-                return Ok(());
-            }
-            Ok(self.screens.arrange(&with_a_display_on(&heads, &[], || self.screens.lid_closed())).map(|_| ())?)
-        });
-        if let Err(error) = lit {
+    /// they are, but never all of them off. Whether the compositor answers.
+    fn leave_a_display_on(&self) -> bool {
+        let Ok(heads) = self.screens.heads() else { return false };
+        if !heads.is_empty()
+            && !heads.iter().any(|h| h.enabled)
+            && let Err(Unapplied { error, .. }) = self.screens.arrange(&with_a_display_on(&heads, &[], || self.screens.lid_closed()))
+        {
             tracing::warn!("displays: turning a display on failed: {error}");
         }
+        true
     }
 
     /// The trial is over for everyone who waits for it, though its way back
@@ -944,16 +1001,19 @@ impl<S: Screens> Trials<S> {
             return Next::Retry(delay);
         }
         tracing::warn!("displays: undoing the tested change failed: {error}");
-        self.leave_a_display_on();
-        self.owe(false);
-        Next::Done
+        // One that is frozen gets one more try when it answers. This process
+        // may be gone by then: the next goes on undoing it.
+        let frozen = !self.leave_a_display_on() && attempts == MAX_REVERT_ATTEMPTS;
+        self.owe(frozen);
+        if frozen { Next::AwaitAnswer } else { Next::Done }
     }
 
     /// Whether the trial `generation` can't finish with `connected`: a
     /// monitor it shows something on is gone. With none connected there is
-    /// nothing to restore it on yet.
+    /// nothing to restore it on yet. While another test is being applied it
+    /// may miss one: that test may still be refused.
     fn misses(&self, generation: u64, connected: &BTreeSet<Link>) -> bool {
-        !connected.is_empty() && matches!(&*self.slot.lock(), Slot::Trial(t) if t.generation == generation && !t.needs.is_subset(connected))
+        !connected.is_empty() && matches!(&*self.slot.lock(), Slot::Trial(t) if t.generation != generation || !t.needs.is_subset(connected))
     }
 
     /// The monitors from now on, starting with those connected now.
@@ -1005,7 +1065,10 @@ impl<S: Screens> Trials<S> {
                 Event::Due if wake == due => false,
                 Event::Due => {
                     grace = None;
-                    let gone = move || self.screens.heads().map_or(true, |heads| self.misses(generation, &links(&heads)));
+                    let gone = move || {
+                        let _operation = self.operation.lock();
+                        self.screens.heads().map_or(true, |heads| self.misses(generation, &links(&heads)))
+                    };
                     if !self.screens.unblock(gone).await {
                         continue;
                     }
@@ -1024,6 +1087,10 @@ impl<S: Screens> Trials<S> {
                     watch = self.monitors();
                     due = watch.is_none().then(|| self.screens.now());
                     attempts = 0;
+                }
+                Next::AwaitAnswer => {
+                    self.screens.answer().await;
+                    due = Some(self.screens.now());
                 }
             }
         }
@@ -1057,17 +1124,34 @@ impl<S: Screens> Trials<S> {
             }
             attempts += 1;
             due = match self.screens.unblock(|| self.restore_those_back()).await {
-                Ok(()) => None,
+                Ok(true) => None,
+                // That is no failed attempt, and ends by itself.
+                Ok(false) => {
+                    attempts = 0;
+                    self.screens.end_elsewhere().await.map(|_| self.screens.now())
+                }
                 Err(error) => {
                     tracing::debug!("displays: restoring a monitor that is back: {error}");
-                    revert_retry_delay(attempts).map(|delay| self.screens.now() + delay)
+                    // As for a change on trial: one more try after a freeze.
+                    if attempts == MAX_REVERT_ATTEMPTS && self.screens.unblock(|| self.screens.heads().is_err()).await {
+                        self.screens.answer().await;
+                        Some(self.screens.now())
+                    } else {
+                        revert_retry_delay(attempts).map(|delay| self.screens.now() + delay)
+                    }
                 }
             };
         }
     }
 
-    fn restore_those_back(&'static self) -> Result<(), String> {
+    /// Whether it could: not while another process tests a change.
+    fn restore_those_back(&'static self) -> Result<bool, String> {
         let _operation = self.operation.lock();
+        // Another process may have ended meanwhile, and left its way back
+        // where this one notes its own.
+        if self.take_over() {
+            return Ok(false);
+        }
         let heads = self.screens.heads()?;
         let back = self.those_back(&heads);
         if !back.is_empty() {
@@ -1075,7 +1159,7 @@ impl<S: Screens> Trials<S> {
             self.sort_away(&[], &heads);
             self.note();
         }
-        Ok(())
+        Ok(true)
     }
 
     async fn next_event(&self, cancelled: &Receiver<()>, monitors: Option<&Receiver<BTreeSet<Link>>>, wake: Option<Instant>) -> Event {
@@ -1155,6 +1239,12 @@ impl<S: Screens> Trials<S> {
                 match self.screens.queue(move || self.apply_if_active(&outputs, (expected, since), &stopped)).await {
                     Ok(Automatic::Applied(now)) if !stop.load(Ordering::Acquire) && self.revision() == now.revision => applied(profile, now),
                     Ok(Automatic::Yielded) => held = Some(Held { heads: looked, since }),
+                    Ok(Automatic::Elsewhere) => {
+                        if self.undone_elsewhere().await {
+                            held = Some(Held { heads: looked, since });
+                            self.over(None);
+                        }
+                    }
                     Ok(Automatic::Applied(_) | Automatic::Stopped) => {}
                     Err(error) => tracing::warn!("applying automatic display profile: {error}"),
                 }

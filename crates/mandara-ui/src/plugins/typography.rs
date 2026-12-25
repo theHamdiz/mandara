@@ -22,7 +22,7 @@ use mandara_config::PluginsConfig;
 use mandara_i18n::tk;
 use mandara_plugins::{PluginInstance, PluginManifest, PluginRegistry};
 
-mod commands;
+pub mod commands;
 
 pub const ID: &str = "typography";
 

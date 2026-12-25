@@ -52,6 +52,7 @@ use crate::kit::{icon_button, reveal, text, tokens};
 use crate::state::shell;
 use crate::text_field::TextField;
 
+pub use self::rows::ago;
 pub use self::rows::{kind_icon as clip_kind_icon, kind_label as clip_kind_label};
 
 pub const ID: &str = "clipboard";

@@ -148,6 +148,9 @@ pub struct WidgetScene {
     pub world_cities: Vec<String>,
     /// The week's first day, days after Monday.
     pub week_start: u32,
+    /// What the dock keeps free, by output, logical px; filled only while a
+    /// widget is made to fit its display ([`fits_display`]).
+    pub docks: Vec<(String, Insets)>,
     /// What the newer widgets show, filled only while one needs it.
     pub data: WidgetData,
 }
@@ -513,7 +516,7 @@ impl Forecast {
             feels_like: w.feels_like,
             humidity: w.humidity,
             wind: w.wind,
-            condition: mandara_i18n::untranslate(w.condition.label()),
+            condition: w.condition.key().into(),
             place: place.into(),
             days: w
                 .days
@@ -564,6 +567,7 @@ impl Default for WidgetScene {
             forecast: None,
             world_cities: Vec::new(),
             week_start: 0,
+            docks: Vec::new(),
             data: WidgetData::default(),
         }
     }
@@ -772,6 +776,19 @@ pub(crate) fn data_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
     }
 }
 
+/// The words a long text ([`flow`]) of `w` consists of, hashed: the same
+/// ones keep their place while something beside them changes (a recitation,
+/// how far you are, a step that is done, a meaning that arrives).
+fn text_key(w: &DesktopWidget, scene: &WidgetScene) -> u64 {
+    let language = mandara_i18n::language();
+    match &w.kind {
+        WidgetKind::Jannah(_) => key((scene.data.jannah.as_ref().map(|j| (&j.arabic, j.lang)), language)),
+        WidgetKind::Hadith(_) => key((scene.data.hadith.as_ref().map(|h| (h.today.as_ref().map(|c| &c.words), h.lang)), language)),
+        WidgetKind::Quran(_) => key((scene.data.quran.as_ref().map(|q| (&q.arabic, q.lang)), language)),
+        _ => data_key(w, scene),
+    }
+}
+
 /// A clock face that shows seconds (its live plane redraws each second).
 pub(crate) fn ticks_seconds(c: &ClockWidget) -> bool {
     c.seconds && matches!(c.face, ClockFace::Superscript | ClockFace::Analog)
@@ -798,6 +815,8 @@ struct State {
     /// The box [`mandara_config::desktop_widgets::Placement::origin_in`]
     /// placed (physical `x, y, w, h`): edit mode moves it.
     outer: (f32, f32, f32, f32),
+    /// [`Laid::crowded`], as last painted.
+    crowded: bool,
     vis: Option<(visualizer::Geometry, visualizer::Painter, f32)>,
     frame_at: Option<Instant>,
     inks: Option<Inks>,
@@ -812,7 +831,7 @@ impl State {
     /// the text and the row there now. `true` when it moved.
     fn move_text(&mut self, to: impl FnOnce(&flow::Flow, usize) -> usize) -> bool {
         let Some(reading) = self.reading.as_mut() else { return false };
-        let Some(flow) = reading.laid.as_ref().and_then(|(_, l)| l.comp.flow.as_ref()) else { return false };
+        let Some(flow) = reading.laid.1.comp.flow.as_ref() else { return false };
         let first = to(flow, reading.first);
         let moved = first != reading.first;
         if moved {
@@ -826,10 +845,10 @@ impl State {
 /// A widget whose text scrolls ([`flow`]). Kept only while it does, so a
 /// wheel step shows other rows of the same layout.
 struct Reading {
-    /// [`data_key`]: another text starts at its top.
+    /// [`text_key`]: another text starts at its top.
     text: u64,
-    /// The `static_key` the layout was made for; `None` once it moved.
-    laid: Option<(u64, Laid)>,
+    /// The layout, and the `static_key` it was made for.
+    laid: (u64, Laid),
     /// The first row in sight.
     first: usize,
 }
@@ -855,6 +874,13 @@ impl HitMap {
         })
     }
 
+    /// A movement of `by` over the output as the widget sees it, undone its
+    /// turn and its mirroring ([`Laid::hit`]).
+    fn along(&self, by: (f32, f32)) -> (f32, f32) {
+        let (x, y) = mandara_core::shape::rotate(by, (0.0, 0.0), -self.rotation);
+        (if self.flip.0 { -x } else { x }, if self.flip.1 { -y } else { y })
+    }
+
     fn hit(&self, p: (f32, f32)) -> Option<&actions::Action> {
         let laid = Laid {
             comp: Composition {
@@ -868,6 +894,7 @@ impl HitMap {
             flip: self.flip,
             outer: (0.0, 0.0, 0.0, 0.0),
             margin: 0.0,
+            crowded: false,
         };
         let found = laid.hit(p)?.clone();
         self.hits.iter().map(|h| &h.action).find(|a| **a == found)
@@ -885,6 +912,13 @@ pub struct OutWidgets {
 impl OutWidgets {
     pub fn clear(&mut self) {
         self.states = Vec::new();
+    }
+
+    /// The first row in sight of `w`'s long text here (its top for a text that
+    /// wasn't scrolled, or another one).
+    fn first_row(&self, w: &DesktopWidget, scene: &WidgetScene) -> usize {
+        let reading = self.states.iter().find(|st| st.id == w.id).and_then(|st| st.reading.as_ref());
+        reading.filter(|r| r.text == text_key(w, scene)).map_or(0, |r| r.first)
     }
 
     /// The current painted bounds, without building an edit-mode inventory.
@@ -947,15 +981,17 @@ impl OutWidgets {
         })
     }
 
-    /// A finger that went down on `p` is now `dy` further down (physical
-    /// px; `begins`: the first report of its drag). The text of the widget
-    /// there follows it. `true` when it is to be painted again.
-    pub fn swipe(&mut self, p: (f32, f32), dy: f32, begins: bool) -> bool {
+    /// A finger that went down on `p` is now `by` further right and down
+    /// (physical px; `begins`: the first report of its drag). The text of the
+    /// widget there follows it. `true` when it is to be painted again.
+    pub fn swipe(&mut self, p: (f32, f32), by: (f32, f32), begins: bool) -> bool {
         if begins {
             self.grab = self.under(p).and_then(|st| Some((st.id.clone(), st.reading.as_ref()?.first)));
         }
         let Some((id, from)) = self.grab.as_ref() else { return false };
         let Some(st) = self.states.iter_mut().find(|st| st.id == *id) else { return false };
+        // A widget that is turned or mirrored has its own down.
+        let (_, dy) = st.hits.as_ref().map_or(by, |h| h.along(by));
         st.move_text(|flow, _| flow.dragged(*from, dy))
     }
 
@@ -1034,6 +1070,22 @@ pub struct OutputCx<'a> {
 impl OutputCx<'_> {
     fn output_rect(&self) -> Rect {
         Rect::new(0, 0, self.physical.0, self.physical.1)
+    }
+
+    /// What a widget keeps clear of. The dock counts for one that is too
+    /// large (`crowded`): others stay where they were put, also beside it.
+    fn keep_clear(&self, scene: &WidgetScene, crowded: bool) -> Insets {
+        let dock = scene.docks.iter().find(|(name, _)| crowded && self.names.contains(&name.as_str()));
+        let Some((_, dock)) = dock else { return self.safe };
+        let dock = dock.scaled(self.scale120 as f32 / mandara_core::shm_canvas::SCALE_DENOMINATOR as f32);
+        let safe = self.safe;
+        Insets { top: safe.top + dock.top, right: safe.right + dock.right, bottom: safe.bottom + dock.bottom, left: safe.left + dock.left }
+    }
+
+    /// What is left of it clear of `insets`; whole px.
+    fn room(&self, insets: Insets) -> (f32, f32) {
+        let (w, h) = (self.physical.0 as f32, self.physical.1 as f32);
+        ((w - insets.left - insets.right).floor(), (h - insets.top - insets.bottom).floor())
     }
 
     /// Physical px per reference px at `scale`.
@@ -1116,11 +1168,7 @@ pub fn clock_strings(
     ui_rtl: bool,
     week_start: u32,
 ) -> ClockStrings {
-    let probe = Lingo::of(&c.locale, ui_rtl, None);
-    let l = Lingo {
-        eastern: c.eastern(probe.arabic()),
-        ..probe
-    };
+    let l = Lingo::of_clock(c, ui_rtl);
     let (h, m, s) = (now.hour(), now.minute(), now.second());
     let h12 = match h % HALF_DAY {
         0 => HALF_DAY,
@@ -1147,7 +1195,7 @@ pub fn clock_strings(
     let date = now.date_naive();
     let secs = now.num_seconds_from_midnight() as f32;
     // The Hijri calendar alone names its own day and month.
-    let hijri_only = c.locale.calendar == mandara_config::desktop_widgets::Calendar::Hijri;
+    let hijri_only = l.calendar == mandara_config::desktop_widgets::Calendar::Hijri;
     let (day, month) = match hijri.filter(|_| hijri_only) {
         Some(hd) => (l.hijri_digits(hd.2), l.hijri_month(hd.1)),
         None => (l.digits(date.day().to_string()), l.date(&date, "%B")),
@@ -1162,7 +1210,7 @@ pub fn clock_strings(
         weekday_short: l.date(&date, "%a"),
         day,
         month,
-        numeric_date: match hijri.filter(|_| c.locale.calendar.hijri()) {
+        numeric_date: match hijri.filter(|_| l.calendar.hijri()) {
             Some((_, hm, hd)) if hijri_only => {
                 let s = format!("{hd:02}/{hm:02}");
                 if l.hijri_in_arabic {
@@ -1556,6 +1604,14 @@ pub struct Laid {
     pub outer: (f32, f32, f32, f32),
     /// Margin the look's effect and shadow need, physical px.
     pub margin: f32,
+    /// It was too large for its display and made to fit ([`flow::Fit`]).
+    pub crowded: bool,
+}
+
+/// Whether `w` is made to fit its display ([`flow::Fit`]): what stands above
+/// and below its scrolling text must stay in sight.
+pub(super) fn fits_display(w: &DesktopWidget) -> bool {
+    matches!(w.kind, WidgetKind::Jannah(_) | WidgetKind::Hadith(_) | WidgetKind::Quran(_))
 }
 
 /// Lays out content and its shared frame at `now`.
@@ -1567,7 +1623,38 @@ pub fn lay_out(
     now: &DateTime<Local>,
     text: &mut TextPainter,
 ) -> Option<Laid> {
-    let k = o.k(w.place.scale());
+    let mut fit = flow::Fit::WHOLE;
+    // Wrapping a long text is the slow part: only the first try does it.
+    let mut sizes = fits_display(w).then(draw::Sizes::new);
+    let mut laid = lay_out_fit(w, o, scene, sampler, now, fit, text, sizes.as_mut())?;
+    if fits_display(w) {
+        for _ in 1..flow::FIT_TRIES {
+            let (_, _, width, height) = laid.outer;
+            let next = |crowded: bool| fit.next(laid.comp.size.1, laid.comp.flow.is_some(), laid.rotation, (width, height), o.room(o.keep_clear(scene, crowded)));
+            if next(laid.crowded).is_none() {
+                break;
+            }
+            let Some(smaller) = next(true) else { break };
+            fit = smaller;
+            laid = lay_out_fit(w, o, scene, sampler, now, fit, text, sizes.as_mut())?;
+        }
+    }
+    Some(laid)
+}
+
+/// [`lay_out`] as `fit` asks.
+#[expect(clippy::too_many_arguments, reason = "lay_out's arguments, and what one try hands to the next")]
+fn lay_out_fit(
+    w: &DesktopWidget,
+    o: &OutputCx<'_>,
+    scene: &WidgetScene,
+    sampler: Option<&sysmon::Sampler>,
+    now: &DateTime<Local>,
+    fit: flow::Fit,
+    text: &mut TextPainter,
+    known: Option<&mut draw::Sizes>,
+) -> Option<Laid> {
+    let k = o.k(w.place.scale()) * fit.scale;
     let look = w.kind.look();
     let fonts = o.fonts.for_look(look);
     // A faith plugin's widget speaks the plugin's own language unless it has one.
@@ -1590,6 +1677,7 @@ pub fn lay_out(
     let mut m = Measurer {
         text,
         fonts: &fonts,
+        known,
     };
     let (comp, own_turn) = match &w.kind {
         WidgetKind::Clock(c) => {
@@ -1941,6 +2029,7 @@ pub fn lay_out(
                 &Lingo::of_plugin(&jw.locale, scene.rtl, plugin),
                 k,
                 align,
+                fit.less,
                 &mut m,
             ),
             0.0,
@@ -1952,6 +2041,7 @@ pub fn lay_out(
                 &Lingo::of_plugin(&hw.locale, scene.rtl, plugin),
                 k,
                 align,
+                fit.less,
                 &mut m,
             )?,
             0.0,
@@ -1963,6 +2053,7 @@ pub fn lay_out(
                 &Lingo::of_plugin(&qw.locale, scene.rtl, plugin),
                 k,
                 align,
+                fit.less,
                 &mut m,
             ),
             0.0,
@@ -2083,9 +2174,10 @@ pub fn lay_out(
     } else {
         boxed
     };
+    let crowded = fit != flow::Fit::WHOLE;
     let (x, y) = w
         .place
-        .origin_in((o.physical.0 as f32, o.physical.1 as f32), outer, o.safe);
+        .origin_in((o.physical.0 as f32, o.physical.1 as f32), outer, o.keep_clear(scene, crowded));
     // The composition's origin inside the (possibly rotated) outer box.
     let origin = (
         x + (outer.0 - comp.size.0) / 2.0,
@@ -2099,6 +2191,7 @@ pub fn lay_out(
         flip,
         outer: (x, y, outer.0, outer.1),
         margin,
+        crowded,
     })
 }
 
@@ -2376,7 +2469,7 @@ pub fn step_static(
                     None
                 },
             ),
-            (cache_key::debug(&(scene.units, scene.wind_unit)), scene.week_start),
+            (cache_key::debug(&(scene.units, scene.wind_unit)), scene.week_start, fits_display(w).then(|| [false, true].map(|crowded| o.room(o.keep_clear(scene, crowded)))).map(|rooms| rooms.map(|(w, h)| (w as i32, h as i32)))),
             data_key(w, scene),
         ));
         if st.static_key == Some(skey) {
@@ -2384,7 +2477,7 @@ pub fn step_static(
             let size = (st.outer.2, st.outer.3);
             let at = w
                 .place
-                .origin_in((o.physical.0 as f32, o.physical.1 as f32), size, o.safe);
+                .origin_in((o.physical.0 as f32, o.physical.1 as f32), size, o.keep_clear(scene, st.crowded));
             let delta = (at.0 - st.painted_at.0, at.1 - st.painted_at.1);
             if delta.0.abs() > MOVE_EPSILON_PX || delta.1.abs() > MOVE_EPSILON_PX {
                 let (r0, l0) = st.painted_rects;
@@ -2404,18 +2497,21 @@ pub fn step_static(
                 } else {
                     st.static_key = None;
                 }
-                // The kept layout is where the widget was.
-                if let Some(r) = &mut st.reading {
-                    r.laid = None;
-                }
             }
         }
         if st.static_key != Some(skey) {
             // A wheel step: the same layout, other rows of its text.
             let reading = st.reading.take();
-            let text_key = data_key(w, scene);
-            let first = reading.as_ref().filter(|r| r.text == text_key).map_or(0, |r| r.first);
-            let kept = reading.and_then(|r| r.laid).filter(|(key, _)| *key == skey).map(|(_, laid)| laid);
+            let words = text_key(w, scene);
+            let first = reading.as_ref().filter(|r| r.text == words).map_or(0, |r| r.first);
+            // Where the widget is now, too: it may have moved since, also
+            // while its planes were busy.
+            let here = |laid: &Laid| {
+                let (x, y, w_, h) = laid.outer;
+                let at = w.place.origin_in((o.physical.0 as f32, o.physical.1 as f32), (w_, h), o.keep_clear(scene, laid.crowded));
+                (at.0 - x).abs() <= MOVE_EPSILON_PX && (at.1 - y).abs() <= MOVE_EPSILON_PX
+            };
+            let kept = reading.map(|r| r.laid).filter(|(key, laid)| *key == skey && here(laid)).map(|(_, laid)| laid);
             let Some(mut laid) = kept.or_else(|| lay_out(w, o, scene, shared.sampler.as_ref(), &now, text)) else {
                 continue;
             };
@@ -2423,6 +2519,7 @@ pub fn step_static(
             let rect = laid.rect(false, o.scale120, output);
             let live_rect = laid.rect(true, o.scale120, output);
             st.outer = laid.outer;
+            st.crowded = laid.crowded;
             st.hits = HitMap::of(&laid);
             st.painted_at = (laid.outer.0, laid.outer.1);
             st.painted_rects = (rect, live_rect);
@@ -2473,7 +2570,7 @@ pub fn step_static(
             }
             st.envelope = st.envelope.union(&rect).union(&live_rect);
             if let Some(last) = laid.comp.flow.as_ref().map(flow::Flow::last_step) {
-                st.reading = Some(Reading { text: text_key, laid: Some((skey, laid)), first: first.min(last) });
+                st.reading = Some(Reading { text: words, laid: (skey, laid), first: first.min(last) });
             }
         }
         st.behind = behind_subject(w, o, &st.envelope);
@@ -2956,13 +3053,15 @@ fn paint_preview(
 /// Paints every widget shown on `o` on one side of the depth subject
 /// (`behind` it or in front), as the live canvas stacks them, over
 /// `canvas`; returns the area the ones behind reach (the subject covers
-/// it). A wallpaper crossfade bakes the incoming desktop with this.
+/// it). A wallpaper transition bakes both desktops with this; `shown` is what
+/// the output shows now: a text scrolled there stays where it is.
 #[allow(clippy::too_many_arguments)]
 pub fn compose_side(
     canvas: &mut tiny_skia::PixmapMut<'_>,
     o: &OutputCx<'_>,
     scene: &WidgetScene,
     shared: &Shared,
+    shown: &OutWidgets,
     text: &mut TextPainter,
     now: &DateTime<Local>,
     behind: bool,
@@ -2985,17 +3084,12 @@ pub fn compose_side(
         if behind_subject(w, o, &area) != behind {
             continue;
         }
+        let Some(mut laid) = lay_out(w, o, scene, shared.sampler.as_ref(), now, text) else {
+            continue;
+        };
+        laid.comp.show(shown.first_row(w, scene));
         // A silent visualizer paints no frame on the live canvas either.
-        compose(
-            canvas,
-            w,
-            o,
-            scene,
-            shared.sampler.as_ref(),
-            text,
-            now,
-            bands.as_deref().unwrap_or_default(),
-        );
+        compose_laid(canvas, w, o, scene, &laid, text, bands.as_deref().unwrap_or_default());
         if behind {
             reach = reach.union(&area);
         }
@@ -3269,7 +3363,7 @@ pub fn thumbnail(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use mandara_config::desktop_widgets::{MonitorWidget, Placement, PlaneVisualizer};
 
@@ -3279,6 +3373,42 @@ mod tests {
             visible: vec!["DP-1".into()],
             music: true,
             ..Default::default()
+        }
+    }
+
+    /// What a clock says while nobody chose its digits or dates, with every
+    /// face and in every built-in Look.
+    #[test]
+    fn clocks_speak_the_interface_language_until_told_otherwise() {
+        use chrono::TimeZone as _;
+        use mandara_i18n::Lang;
+        let looks = mandara_config::looks::LOOKS.iter().flat_map(|look| look.widgets()).filter_map(|w| match w.kind {
+            WidgetKind::Clock(clock) => Some(clock),
+            _ => None,
+        });
+        let clocks: Vec<_> = ClockFace::ALL.into_iter().map(ClockWidget::with_face).chain(looks).collect();
+        let now = Local.with_ymd_and_hms(2026, 12, 24, 21, 45, 30).unwrap();
+        let said = |clock: &ClockWidget, lang| {
+            let _language = mandara_i18n::scoped(Some(lang));
+            let s = clock_strings(&now, clock, true, None, Some((1448, 7, 15)), lang.is_rtl(), 0);
+            (s.time.clone(), s.day_month.clone(), format!("{s:?}"))
+        };
+        let arabic = |s: &str| s.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c));
+        for clock in &clocks {
+            for lang in Lang::ALL {
+                let (time, date, all) = said(clock, lang);
+                let own_face = clock.face == ClockFace::Arabic && lang.is_rtl();
+                assert_eq!(time, if lang == Lang::Ar || own_face { "٢١:٤٥" } else { "21:45" }, "{lang:?} {}", clock.face.id());
+                let both = clock.face.depth_style().is_some() && !clock.single_date && lang.is_rtl();
+                assert_eq!(date.contains("رجب"), both, "{lang:?} {}: {date}", clock.face.id());
+                assert!(lang.is_rtl() || !arabic(&all), "{lang:?} {}: {all}", clock.face.id());
+            }
+            // Asked for, the Hijri date is in the clock's language.
+            let mut hijri = clock.clone();
+            hijri.locale.calendar = mandara_config::desktop_widgets::Calendar::Hijri;
+            assert_eq!(said(&hijri, Lang::En).1, "15 Rajab");
+            hijri.locale.hijri_in_arabic = Some(true);
+            assert_eq!(said(&hijri, Lang::En).1, "١٥ رجب");
         }
     }
 
@@ -3880,7 +4010,7 @@ mod tests {
     /// A compositor stand-in: which planes exist, which are mapped, the
     /// bytes their buffers hold and the rect each was last painted at.
     #[derive(Default)]
-    struct Recorder {
+    pub(in crate::backdrop) struct Recorder {
         exists: std::collections::BTreeSet<usize>,
         bytes: std::collections::BTreeMap<usize, u64>,
         rects: std::collections::BTreeMap<usize, Rect>,
@@ -3889,6 +4019,8 @@ mod tests {
         /// Paints and plane moves so far.
         paints: usize,
         moves: usize,
+        /// Every buffer is still with the compositor.
+        busy: bool,
     }
 
     impl Planes for Recorder {
@@ -3905,6 +4037,9 @@ mod tests {
             let Place::Rect(r) = place else {
                 panic!("widgets paint plain rects")
             };
+            if self.busy {
+                return Ok(false);
+            }
             let mut pm = Pixmap::new(r.w.max(1), r.h.max(1)).expect("plane pixmap");
             paint(&mut pm.as_mut());
             self.exists.insert(index);
@@ -4221,6 +4356,251 @@ mod tests {
         .unwrap();
         assert!(widgets.states[0].vis.is_some());
         assert!(host.paints > painted);
+    }
+
+    /// The first row in sight of the one widget's long text, and where its
+    /// box was laid out.
+    fn first_row(ws: &OutWidgets) -> (usize, (f32, f32)) {
+        let st = &ws.states[0];
+        let r = st.reading.as_ref().expect("a text longer than its widget");
+        (r.first, (r.laid.1.outer.0, r.laid.1.outer.1))
+    }
+
+    /// The longest bundled text in a Jannah widget, and what paints it.
+    pub(in crate::backdrop) fn long_text(place: Placement) -> (DesktopWidget, WidgetScene) {
+        let item = mandara_services::jannah::catalog::catalog().items.iter().max_by_key(|i| i.len).unwrap();
+        let widget = DesktopWidget { id: "jannah-1".into(), kind: WidgetKind::Jannah(Default::default()), place, ..Default::default() };
+        let mut s = scene(vec![widget.clone()]);
+        s.data.jannah = Some(JannahInfo { arabic: item.arabic.to_string(), open: item.key.to_string(), ..Default::default() });
+        (widget, s)
+    }
+
+    /// A bundled text too long for a card in every one that shows such.
+    fn long_cards() -> (Vec<WidgetKind>, WidgetScene) {
+        use mandara_config::desktop_widgets::{JannahLayout, QuranLayout};
+        let catalog = mandara_services::jannah::catalog::catalog();
+        let item = catalog.items.iter().filter(|i| i.arabic.len() > 1500).min_by_key(|i| i.arabic.len()).unwrap();
+        let (reference, reference_ar) = ("Sahih Muslim 2859a".to_string(), "صحيح مسلم ٢٨٥٩أ".to_string());
+        let mut s = scene(Vec::new());
+        s.data.jannah = Some(JannahInfo { arabic: item.arabic.to_string(), chain_aside: true, reference: reference.clone(), reference_ar: reference_ar.clone(), ..Default::default() });
+        s.data.quran = Some(QuranInfo { arabic: item.arabic.to_string(), reference: reference.clone(), reference_ar: reference_ar.clone(), ..Default::default() });
+        s.data.hadith = Some(HadithInfo { today: Some(HadithCard { words: item.arabic.to_string(), chain_aside: true, reference, reference_ar, ..Default::default() }), ..Default::default() });
+        let mut kinds = vec![WidgetKind::Hadith(Default::default())];
+        kinds.extend([JannahLayout::Verse, JannahLayout::Quote].map(|layout| WidgetKind::Jannah(mandara_config::desktop_widgets::JannahWidget { layout, ..Default::default() })));
+        kinds.extend([QuranLayout::Ayah, QuranLayout::Quote].map(|layout| WidgetKind::Quran(mandara_config::desktop_widgets::QuranWidget { layout, ..Default::default() })));
+        (kinds, s)
+    }
+
+    fn set_text_size(kind: &mut WidgetKind, size: f32) {
+        match kind {
+            WidgetKind::Hadith(w) => w.text_size = size,
+            WidgetKind::Jannah(w) => w.text_size = size,
+            WidgetKind::Quran(w) => w.text_size = size,
+            _ => unreachable!(),
+        }
+    }
+
+    /// A plain display `physical` px large at `scale`, under a bar.
+    fn display<'a>(physical: (u32, u32), scale: f32, names: &'a [&'a str], fonts: &'a FontNames) -> OutputCx<'a> {
+        OutputCx {
+            id: 0,
+            names,
+            logical: (physical.0 as f32 / scale, physical.1 as f32 / scale),
+            physical,
+            scale120: (scale * mandara_core::shm_canvas::SCALE_DENOMINATOR as f32) as u32,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts,
+            depth: false,
+            subject: None,
+            safe: Insets { top: 48.0, right: 8.0, bottom: 8.0, left: 8.0 }.scaled(scale),
+        }
+    }
+
+    #[test]
+    fn a_card_never_outgrows_its_display() {
+        let (kinds, s) = long_cards();
+        let (names, fonts, mut text, now) = (["DP-1"], FontNames::default(), TextPainter::new(), Local::now());
+        let landscape = ((1920, 1080), 1.0);
+        for ((physical, dpi), size, scale, rotation) in [
+            (landscape, 60.0, 1.8, 0.0),
+            (landscape, 60.0, 1.0, 0.0),
+            (landscape, 64.0, 4.0, 0.0),
+            (landscape, 60.0, 1.8, 90.0),
+            (landscape, 60.0, 1.8, -8.0),
+            (((2560, 1440), 1.5), 60.0, 1.8, 0.0),
+            (((1080, 1920), 1.0), 60.0, 1.8, 0.0),
+        ] {
+            let o = display(physical, dpi, &names, &fonts);
+            for kind in &kinds {
+                let mut kind = kind.clone();
+                set_text_size(&mut kind, size);
+                let w = DesktopWidget { kind, place: Placement { scale, rotation, ..Default::default() }, ..Default::default() };
+                let case = format!("{physical:?} {size} × {scale} turned {rotation}: {:?}", w.kind);
+                let mut laid = lay_out(&w, &o, &s, None, &now, &mut text).unwrap();
+                let (x, y, width, height) = laid.outer;
+                assert!(x >= o.safe.left - 0.5 && y >= o.safe.top - 0.5, "{case}: {:?}", laid.outer);
+                assert!(x + width <= physical.0 as f32 - o.safe.right + 0.5 && y + height <= physical.1 as f32 - o.safe.bottom + 0.5, "{case}: {:?}", laid.outer);
+                // From the first row to the last: the reference stays, two
+                // rows at least are in sight and all of it is in the card.
+                let last = laid.comp.flow.as_ref().expect("a long text scrolls").last_step();
+                for first in [0, last / 2, last] {
+                    laid.comp.show(first);
+                    let texts: Vec<&str> = laid.comp.marks.iter().filter_map(|m| if let layout::MarkKind::Text { text, .. } = &m.kind { Some(text.as_str()) } else { None }).collect();
+                    assert!(texts.iter().any(|t| t.to_lowercase().contains("2859a")), "{case}: the reference");
+                    let words = texts.iter().filter(|t| t.chars().filter(|c| ('\u{621}'..='\u{64a}').contains(c)).count() > 1).count();
+                    assert!(words >= 2 || first == last, "{case}: {texts:?}");
+                    for m in &laid.comp.marks {
+                        let b = m.bounds();
+                        assert!(b.1 >= -0.5 && b.3 <= laid.comp.size.1 + 0.5, "{case}: {m:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A dock covers a card's last lines: one that is too large is made to
+    /// fit beside it. One that has room stays where it was put.
+    #[test]
+    fn a_card_made_to_fit_keeps_clear_of_the_dock() {
+        const DOCK: f32 = 80.0;
+        let (kinds, mut s) = long_cards();
+        let (names, fonts, mut text, now) = (["DP-1"], FontNames::default(), TextPainter::new(), Local::now());
+        for (physical, dpi) in [((1920, 1080), 1.0), ((2560, 1440), 1.5)] {
+            let o = display(physical, dpi, &names, &fonts);
+            for kind in &kinds {
+                let mut w = DesktopWidget { kind: kind.clone(), place: Placement { anchor: mandara_config::desktop_widgets::Anchor::Bottom, ..Default::default() }, ..Default::default() };
+                s.docks = Vec::new();
+                let before = lay_out(&w, &o, &s, None, &now, &mut text).unwrap();
+                s.docks = vec![("HDMI-A-1".into(), Insets { bottom: 300.0, ..Default::default() }), ("DP-1".into(), Insets { bottom: DOCK, ..Default::default() })];
+                let beside = lay_out(&w, &o, &s, None, &now, &mut text).unwrap();
+                assert!(before.outer == beside.outer && before.comp == beside.comp, "{kind:?}");
+                set_text_size(&mut w.kind, 60.0);
+                w.place.scale = 1.8;
+                let (_, y, _, height) = lay_out(&w, &o, &s, None, &now, &mut text).unwrap().outer;
+                assert!(y >= o.safe.top - 0.5 && y + height <= physical.1 as f32 - o.safe.bottom - DOCK * dpi + 0.5, "{kind:?}: {y} {height}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_makes_room_for_a_bar_that_appears() {
+        let (kinds, mut s) = long_cards();
+        s.items = vec![DesktopWidget { id: "w".into(), kind: kinds[0].clone(), place: Placement { scale: 2.0, ..Default::default() }, ..Default::default() }];
+        let (names, fonts, mut text, now) = (["DP-1"], FontNames::default(), TextPainter::new(), Local::now());
+        let (mut host, mut ws) = (Recorder::default(), OutWidgets::default());
+        let mut o = display((1920, 1080), 1.0, &names, &fonts);
+        for top in [8.0, 120.0] {
+            o.safe.top = top;
+            step_static(&mut host, &mut ws, &o, &s, &Shared::default(), &mut text, now, 0).unwrap();
+            let (_, y, _, h) = ws.states[0].outer;
+            assert!(y >= top - 0.5 && y + h <= 1080.0 - o.safe.bottom + 0.5, "{y} {h} under {top}");
+        }
+    }
+
+    /// The widgets people have look as they did.
+    #[test]
+    fn a_card_that_fits_its_display_is_left_alone() {
+        let (kinds, s) = long_cards();
+        let (names, fonts, mut text, now) = (["DP-1"], FontNames::default(), TextPainter::new(), Local::now());
+        for (physical, dpi) in [((1920, 1080), 1.0), ((3840, 2160), 1.5)] {
+            let o = display(physical, dpi, &names, &fonts);
+            for kind in &kinds {
+                let w = DesktopWidget { kind: kind.clone(), ..Default::default() };
+                let laid = lay_out(&w, &o, &s, None, &now, &mut text).unwrap();
+                let plain = lay_out_fit(&w, &o, &s, None, &now, flow::Fit::WHOLE, &mut text, None).unwrap();
+                assert!(laid.comp == plain.comp && laid.outer == plain.outer && laid.k == plain.k, "{kind:?}");
+            }
+        }
+    }
+
+    /// What `step_static` paints of `s` on a plain 1920 × 1080 output.
+    pub(in crate::backdrop) fn paint_on(host: &mut Recorder, ws: &mut OutWidgets, s: &WidgetScene, text: &mut TextPainter, now: DateTime<Local>) {
+        let fonts = FontNames::default();
+        let names = ["DP-1"];
+        let o = OutputCx {
+            id: 1,
+            names: &names,
+            logical: (1920.0, 1080.0),
+            physical: (1920, 1080),
+            scale120: mandara_core::shm_canvas::SCALE_DENOMINATOR,
+            tone: None,
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: &fonts,
+            depth: false,
+            subject: None,
+            safe: Insets::default(),
+        };
+        step_static(host, ws, &o, s, &Shared::default(), text, now, 0).expect("step");
+    }
+
+    /// A point of the widget's text (physical px).
+    pub(in crate::backdrop) fn on_text(ws: &OutWidgets) -> (f32, f32) {
+        let (x, y, w, h) = ws.states[0].outer;
+        (x + w / 2.0, y + h / 2.0)
+    }
+
+    /// `w` over `canvas`, its long text from row `first` on.
+    pub(in crate::backdrop) fn compose_from(canvas: &mut Pixmap, w: &DesktopWidget, o: &OutputCx<'_>, s: &WidgetScene, text: &mut TextPainter, first: usize) {
+        let mut laid = lay_out(w, o, s, None, &Local::now(), text).expect("laid out");
+        laid.comp.show(first);
+        compose_laid(&mut canvas.as_mut(), w, o, s, &laid, text, &[]);
+    }
+
+    #[test]
+    fn a_long_text_keeps_its_place_while_what_is_beside_it_changes() {
+        let (_, mut s) = long_text(Placement::default());
+        let (mut host, mut ws, mut text, now) = (Recorder::default(), OutWidgets::default(), TextPainter::new(), Local::now());
+        paint_on(&mut host, &mut ws, &s, &mut text, now);
+        assert!(ws.scroll(on_text(&ws), true));
+        paint_on(&mut host, &mut ws, &s, &mut text, now);
+        assert_eq!(first_row(&ws).0, flow::STEP_ROWS);
+        // The day's step is done: the same words, painted again.
+        let before = host.paints;
+        let j = s.data.jannah.as_mut().unwrap();
+        (j.step_done, j.week[0]) = (true, true);
+        paint_on(&mut host, &mut ws, &s, &mut text, now);
+        assert!(host.paints > before);
+        assert_eq!(first_row(&ws).0, flow::STEP_ROWS);
+        // Another text starts at its top.
+        let words = &s.data.jannah.as_ref().unwrap().arabic;
+        let other = mandara_services::jannah::catalog::catalog().items.iter().filter(|i| i.arabic != words.as_str()).max_by_key(|i| i.len).unwrap();
+        s.data.jannah.as_mut().unwrap().arabic = other.arabic.to_string();
+        paint_on(&mut host, &mut ws, &s, &mut text, now);
+        assert_eq!(first_row(&ws).0, 0);
+    }
+
+    #[test]
+    fn a_long_text_moved_while_its_planes_were_busy_is_painted_where_it_is() {
+        let (mut widget, mut s) = long_text(Placement::default());
+        let (mut host, mut ws, mut text, now) = (Recorder::default(), OutWidgets::default(), TextPainter::new(), Local::now());
+        paint_on(&mut host, &mut ws, &s, &mut text, now);
+        let from = first_row(&ws).1;
+        // A wheel step nothing could be painted for yet, then a move.
+        assert!(ws.scroll(on_text(&ws), true));
+        host.busy = true;
+        paint_on(&mut host, &mut ws, &s, &mut text, now);
+        widget.place.x += 0.1;
+        s.items = vec![widget];
+        host.busy = false;
+        paint_on(&mut host, &mut ws, &s, &mut text, now);
+        let (row, at) = first_row(&ws);
+        assert_eq!((row, (at.0 - from.0).round(), at.1), (flow::STEP_ROWS, 192.0, from.1));
+    }
+
+    #[test]
+    fn a_finger_moves_the_text_of_a_turned_or_mirrored_widget_its_own_way() {
+        use mandara_config::desktop_widgets::Anchor;
+        // The same drag, up as the reader of each widget sees it.
+        for (rotation, flip_y, by) in [(0.0, false, (0.0, -90.0)), (0.0, true, (0.0, 90.0)), (180.0, false, (0.0, 90.0)), (90.0, false, (90.0, 0.0)), (-90.0, false, (-90.0, 0.0))] {
+            let (_, s) = long_text(Placement { anchor: Anchor::Center, rotation, flip_y, ..Default::default() });
+            let (mut host, mut ws, mut text, now) = (Recorder::default(), OutWidgets::default(), TextPainter::new(), Local::now());
+            paint_on(&mut host, &mut ws, &s, &mut text, now);
+            assert!(ws.swipe(on_text(&ws), by, true), "{rotation}° {flip_y}");
+            assert!(first_row(&ws).0 > 0, "{rotation}° {flip_y}");
+            assert!(ws.swipe(on_text(&ws), (0.0, 0.0), false), "back where it began");
+            assert_eq!(first_row(&ws).0, 0, "{rotation}° {flip_y}");
+        }
     }
 
     /// Studio → Desktop → Widgets items must paint without a wallpaper tone

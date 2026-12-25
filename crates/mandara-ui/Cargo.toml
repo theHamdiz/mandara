@@ -57,6 +57,8 @@ sha2.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
+# An app without a display.
+gpui = { workspace = true, features = ["test-support"] }
 # tests/video_wallpaper.rs encodes its AV1 clip in pure Rust.
 rav1e.workspace = true
 usvg = { version = "0.46", default-features = false }

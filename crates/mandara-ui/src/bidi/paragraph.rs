@@ -32,9 +32,8 @@ use gpui::{
 use smallvec::SmallVec;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-/// Right-to-left / left-to-right marks (zero width, strong direction).
-const RLM: char = '\u{200F}';
-const LRM: char = '\u{200E}';
+use super::{LRM, RLM};
+
 /// The space that keeps the words beside it on one row.
 const NBSP: char = '\u{00A0}';
 /// Appended to a clamped paragraph's last row.
@@ -122,26 +121,26 @@ fn command_len(text: &str, quoted: bool) -> usize {
     len
 }
 
-/// `text` with a left-to-right mark at each path and flag in it (see
-/// [`super::latin_mark_points`]), and `highlights` moved along.
+/// `text` with the marks its paths, flags, values and items need (see
+/// [`super::mark_points`]), and `highlights` moved along.
 fn mark_latin(text: SharedString, mut highlights: Vec<(Range<usize>, HighlightStyle)>) -> (SharedString, Vec<(Range<usize>, HighlightStyle)>) {
     if !super::paragraph_is_rtl(&text, super::rtl()) {
         return (text, highlights);
     }
-    let points = super::latin_mark_points(&text);
+    let points = super::mark_points(&text);
     if points.is_empty() {
         return (text, highlights);
     }
     let mut marked = String::with_capacity(text.len() + points.len() * LRM.len_utf8());
     let mut from = 0;
-    for &at in &points {
+    for &(at, mark) in &points {
         marked.push_str(&text[from..at]);
-        marked.push(LRM);
+        marked.push(mark);
         from = at;
     }
     marked.push_str(&text[from..]);
     for (range, _) in &mut highlights {
-        let moved = |at: usize| at + points.partition_point(|&p| p <= at) * LRM.len_utf8();
+        let moved = |at: usize| at + points.partition_point(|&(p, _)| p <= at) * LRM.len_utf8();
         *range = moved(range.start)..moved(range.end);
     }
     (marked.into(), highlights)
@@ -151,7 +150,8 @@ fn mark_latin(text: SharedString, mut highlights: Vec<(Range<usize>, HighlightSt
 /// shaped once and then only scrolled: a verse or a hadith of thousands of
 /// words costs no wrapping or shaping while the wheel moves it. Rows are
 /// reused only for exactly the same words, font, size, colour, line height,
-/// alignment and width; anything else wraps anew. Bounded
+/// alignment, width and fonts (the fallback for Arabic can be changed);
+/// anything else wraps anew. Bounded
 /// ([`KEPT_LAYOUTS`], the least recently used goes first) and dropped with
 /// the surface that owns it.
 #[derive(Clone, Default)]
@@ -171,6 +171,7 @@ impl Kept {
     /// matches.
     fn rows(&self, inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, align: TextAlign, window: &mut Window) -> Rc<Rows> {
         let mut kept = self.0.borrow_mut();
+        forget_other_fonts(&mut kept, window.text_system().fonts_generation());
         let at = kept.iter().position(|r| r.wrapped_for(inputs, width, line_height, align));
         let rows = match at {
             Some(i) => kept.remove(i),
@@ -180,6 +181,11 @@ impl Kept {
         kept.insert(0, rows.clone());
         rows
     }
+}
+
+/// Drops the rows shaped before the fonts or their fallbacks last changed.
+fn forget_other_fonts(kept: &mut Vec<Rc<Rows>>, now: usize) {
+    kept.retain(|rows| rows.fonts == now);
 }
 
 /// A reading paragraph: [`paragraph`]'s own layout whatever the direction
@@ -228,6 +234,12 @@ impl ParagraphLayout {
         let bounds = self.bounds.get()?;
         let rows = self.rows.borrow();
         rows.as_ref().map(|rows| rows.caret_index_at(bounds, pos))
+    }
+
+    /// Where the first row begins that is still in sight, by half at least,
+    /// with the topmost `hidden` of the paragraph scrolled away.
+    pub fn first_in_sight(&self, hidden: Pixels) -> Option<usize> {
+        self.rows.borrow().as_ref()?.first_in_sight(hidden)
     }
 
     /// Rectangles covering the byte range `range`, one per row it touches.
@@ -366,6 +378,9 @@ struct Inputs {
     wrap: bool,
     max_lines: Option<usize>,
     ellipsize: bool,
+    /// Left-to-right text on one line ([`Latin`]): shaped once as a whole,
+    /// its rows cut where its words stand in it.
+    whole: bool,
 }
 
 /// The paragraph wrapped at one width.
@@ -381,6 +396,8 @@ struct Rows {
     line_height: Pixels,
     align: TextAlign,
     size: Size<Pixels>,
+    /// [`gpui::TextSystem::fonts_generation`] when they were shaped.
+    fonts: usize,
 }
 
 impl IntoElement for Paragraph {
@@ -417,6 +434,7 @@ impl Element for Paragraph {
             wrap: style.white_space == WhiteSpace::Normal,
             max_lines: style.line_clamp,
             ellipsize: style.line_clamp.is_some() || style.text_overflow.is_some(),
+            whole: self.full_width && !self.text.contains('\n'),
         });
         let align = paragraph_align(style.text_align, super::rtl(), rtl, self.own_side);
         let state = self.layout.clone();
@@ -428,10 +446,14 @@ impl Element for Paragraph {
                 AvailableSpace::MinContent if !full_width => Some(Pixels::ZERO),
                 AvailableSpace::MinContent | AvailableSpace::MaxContent => None,
             });
-            let rows = wrapped(kept.as_ref(), &inputs, width, line_height, align, window);
-            let size = rows.size;
-            state.replace(Some(rows));
-            size
+            // One frame asks more than once; the last answer often still holds.
+            let held = state.borrow().as_ref().filter(|rows| rows.hold_at(&inputs, width, line_height, align)).map(|rows| rows.size);
+            held.unwrap_or_else(|| {
+                let rows = wrapped(kept.as_ref(), &inputs, width, line_height, align, window);
+                let size = rows.size;
+                state.replace(Some(rows));
+                size
+            })
         });
         (id, ())
     }
@@ -515,6 +537,24 @@ impl Rows {
         // Text that doesn't wrap still ends at the width it is given, which
         // its rows don't record.
         inputs.wrap && self.wrap_width == width && self.line_height == line_height && self.align == align && (Rc::ptr_eq(&self.inputs, inputs) || self.inputs == *inputs)
+    }
+
+    /// Whether these rows of whole text ([`Inputs::whole`]) were laid out
+    /// without a width and fit `width` as they are.
+    fn unwrapped_within(&self, width: Pixels) -> bool {
+        self.inputs.whole && self.wrap_width.is_none() && self.size.width <= width
+    }
+
+    /// Whether these rows, laid out for the very same `inputs`, are what
+    /// `width` would give.
+    fn hold_at(&self, inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, align: TextAlign) -> bool {
+        Rc::ptr_eq(&self.inputs, inputs) && (self.wrapped_for(inputs, width, line_height, align) || (self.line_height == line_height && self.align == align && width.is_some_and(|w| self.unwrapped_within(w))))
+    }
+
+    /// See [`ParagraphLayout::first_in_sight`].
+    fn first_in_sight(&self, hidden: Pixels) -> Option<usize> {
+        let row = (hidden / self.line_height + 0.5).max(0.0) as usize;
+        self.starts.get(row.min(self.starts.len().checked_sub(1)?)).map(|s| s.0)
     }
 
     /// The row's left edge in window space (alignment applied).
@@ -736,13 +776,19 @@ fn slice_runs(runs: &[TextRun], range: Range<usize>) -> SmallVec<[TextRun; 4]> {
 fn layout_rows(inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, align: TextAlign, ts: &gpui::WindowTextSystem) -> Rows {
     let text = inputs.text.as_ref();
     let font_size = inputs.font_size;
+    let wrap_width = if inputs.wrap { width } else { None };
+    let stops = (inputs.whole && wrap_width.is_some()).then(|| Stops::new(&ts.layout_line(text, font_size, &inputs.runs, None)));
     let mut measure = |r: Range<usize>| -> f32 {
         if r.is_empty() {
             return 0.0;
         }
+        // Inside a word, letters move closer to their neighbours: a piece of
+        // one is as wide as it is on its own.
+        if let Some(stops) = stops.as_ref().filter(|_| beside_space(text, r.start) && beside_space(text, r.end)) {
+            return stops.x(r.end) - stops.x(r.start);
+        }
         f32::from(ts.layout_line(&text[r.clone()], font_size, &slice_runs(&inputs.runs, r), None).width)
     };
-    let wrap_width = if inputs.wrap { width } else { None };
     let mut ranges = break_rows_past(text, wrap_width.map(f32::from), inputs.max_lines.filter(|&m| m > 0), &mut measure);
     let mut clipped_last = false;
     if let Some(max) = inputs.max_lines.filter(|&m| m > 0)
@@ -773,7 +819,32 @@ fn layout_rows(inputs: &Rc<Inputs>, width: Option<Pixels>, line_height: Pixels, 
         lines.push(line);
     }
     let size = Size { width: widest.ceil(), height: line_height * lines.len().max(1) as f32 };
-    Rows { inputs: inputs.clone(), wrap_width, lines, starts, ends, line_height, align, size }
+    Rows { inputs: inputs.clone(), wrap_width, lines, starts, ends, line_height, align, size, fonts: ts.fonts_generation() }
+}
+
+/// Whether byte `at` of `text` is one of its ends or has a space beside it.
+fn beside_space(text: &str, at: usize) -> bool {
+    text[..at].chars().next_back().is_none_or(char::is_whitespace) || text[at..].chars().next().is_none_or(char::is_whitespace)
+}
+
+/// Where the characters of a left-to-right line stand in it.
+struct Stops {
+    /// Byte index and left edge of each glyph, in reading order.
+    glyphs: Vec<(usize, f32)>,
+    width: f32,
+}
+
+impl Stops {
+    fn new(line: &gpui::LineLayout) -> Self {
+        let mut glyphs = Vec::with_capacity(line.runs.iter().map(|r| r.glyphs.len()).sum());
+        glyphs.extend(line.runs.iter().flat_map(|r| &r.glyphs).map(|g| (g.index, f32::from(g.position.x))));
+        Self { glyphs, width: f32::from(line.width) }
+    }
+
+    /// The left edge of the character at byte `index`, or the line's end.
+    fn x(&self, index: usize) -> f32 {
+        self.glyphs.get(self.glyphs.partition_point(|g| g.0 < index)).map_or(self.width, |g| g.1)
+    }
 }
 
 /// Width of `s` styled like the text at byte `at`.
@@ -836,6 +907,9 @@ fn fit_prefix(text: &str, range: Range<usize>, room: f32, measure: &mut impl FnM
 fn shape_row(ts: &gpui::WindowTextSystem, inputs: &Inputs, body: Range<usize>, suffix: &str) -> ShapedLine {
     let row = &inputs.text[body.clone()];
     let mark = row_mark(row, inputs.rtl);
+    if mark.is_none() && suffix.is_empty() && body == (0..inputs.text.len()) && !row.is_empty() {
+        return ts.shape_line(inputs.text.clone(), inputs.font_size, &inputs.runs, None);
+    }
     let mut runs = slice_runs(&inputs.runs, body.clone());
     let mut s = String::with_capacity(row.len() + suffix.len() + RLM.len_utf8());
     if let Some(m) = mark {
@@ -1153,14 +1227,38 @@ mod tests {
 
     fn inputs(text: &str, size: f32) -> Rc<Inputs> {
         let style = TextStyle::default();
-        Rc::new(Inputs { runs: vec![style.to_run(text.len())], text: SharedString::from(text.to_string()), font_size: px(size), rtl: super::super::text_is_rtl(text), wrap: true, max_lines: None, ellipsize: false })
+        Rc::new(Inputs { runs: vec![style.to_run(text.len())], text: SharedString::from(text.to_string()), font_size: px(size), rtl: super::super::text_is_rtl(text), wrap: true, max_lines: None, ellipsize: false, whole: false })
+    }
+
+    /// Cut from one shaped line, the rows are those of words measured one by
+    /// one, at every width.
+    #[test]
+    fn a_text_shaped_whole_breaks_where_its_words_do() {
+        let Some((_fonts, system, _)) = crate::fonts::tests::system_with_chain() else { return };
+        let ts = gpui::WindowTextSystem::new(std::sync::Arc::new(gpui::TextSystem::new(std::sync::Arc::new(system))));
+        let ranges = |rows: &Rows| rows.starts.iter().map(|s| s.0).zip(rows.ends.iter().copied()).collect::<Vec<_>>();
+        for text in ["Backups run every night at two and keep the last seven copies.", "Up to date", "To AWAY: 1,204 files (~/.config/mandara) — a-very-long-word-that-is-split"] {
+            let words = inputs(text, 13.0);
+            let whole = Rc::new(Inputs { runs: words.runs.clone(), text: words.text.clone(), font_size: words.font_size, whole: true, ..*words });
+            let natural = layout_rows(&whole, None, px(18.0), TextAlign::Right, &ts);
+            assert_eq!((natural.lines.len(), natural.unwrapped_within(natural.size.width)), (1, true));
+            for width in (30..500).step_by(7).map(|w| px(w as f32)) {
+                let rows = layout_rows(&whole, Some(width), px(18.0), TextAlign::Right, &ts);
+                let old = layout_rows(&words, Some(width), px(18.0), TextAlign::Right, &ts);
+                assert_eq!(ranges(&rows), ranges(&old), "{text} in {width:?}");
+                assert_eq!(rows.size, old.size, "{text} in {width:?}");
+                if natural.unwrapped_within(width) {
+                    assert_eq!(ranges(&rows), ranges(&natural), "{text} in {width:?}");
+                }
+            }
+        }
     }
 
     #[test]
     fn kept_rows_are_reused_only_for_the_very_same_text_and_look() {
         let (width, line) = (Some(px(300.0)), px(24.0));
         let one = inputs("one two", 14.0);
-        let rows = Rows { inputs: one.clone(), wrap_width: width, lines: Vec::new(), starts: Vec::new(), ends: Vec::new(), line_height: line, align: TextAlign::Left, size: Size::default() };
+        let rows = Rows { inputs: one.clone(), wrap_width: width, lines: Vec::new(), starts: Vec::new(), ends: Vec::new(), line_height: line, align: TextAlign::Left, size: Size::default(), fonts: 4 };
         assert!(rows.wrapped_for(&one, width, line, TextAlign::Left));
         assert!(rows.wrapped_for(&inputs("one two", 14.0), width, line, TextAlign::Left), "a new render of the same words");
         assert!(!rows.wrapped_for(&inputs("one three", 14.0), width, line, TextAlign::Left), "other words");
@@ -1176,6 +1274,19 @@ mod tests {
         let kept = Kept(Rc::new(RefCell::new(vec![Rc::new(Rows { inputs: one.clone(), ..rows })])));
         assert!(std::ptr::eq(kept.text(&long).as_ref().as_ptr(), one.text.as_ref().as_ptr()));
         assert_eq!(kept.text("one three").as_ref(), "one three");
+        // Another font for Arabic: the same words are shaped again.
+        forget_other_fonts(&mut kept.0.borrow_mut(), 4);
+        assert_eq!(kept.0.borrow().len(), 1);
+        forget_other_fonts(&mut kept.0.borrow_mut(), 5);
+        assert!(kept.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_first_row_in_sight_is_the_one_shown_by_half() {
+        let rows = Rows { inputs: inputs("one two three", 14.0), wrap_width: None, lines: Vec::new(), starts: vec![(0, 0), (4, 0), (8, 0)], ends: vec![3, 7, 13], line_height: px(20.0), align: TextAlign::Left, size: Size::default(), fonts: 0 };
+        let at = |hidden: f32| rows.first_in_sight(px(hidden));
+        assert_eq!([at(0.0), at(9.0), at(11.0), at(29.0), at(31.0), at(500.0)], [Some(0), Some(0), Some(4), Some(4), Some(8), Some(8)]);
+        assert_eq!(Rows { starts: Vec::new(), ..rows }.first_in_sight(px(0.0)), None);
     }
 
     #[test]

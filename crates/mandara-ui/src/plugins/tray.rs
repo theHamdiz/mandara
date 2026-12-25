@@ -30,6 +30,7 @@ use serde_json::json;
 
 use super::panel_fx::{ANGLE_DIAGONAL_DEG, HEADER_CHIP_PX, HEADER_H, PanelShape, SMALL_ICON_PX, empty_state, glass_card, partner, pill_button, readable};
 use super::{FnView, json};
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
 use crate::state::{config, shell};
@@ -655,7 +656,7 @@ fn menu_row(node: &MenuNode, lead_slot: bool, monochrome: bool, palette: &Mandar
         .flex_none()
         .px(px(ROW_PAD_X_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
         .when(enabled, |el| el.cursor_pointer().hover(move |s| s.bg(hover.hsla())))
@@ -663,7 +664,7 @@ fn menu_row(node: &MenuNode, lead_slot: bool, monochrome: bool, palette: &Mandar
         .when(lead_slot, |el| el.child(div().size(px(LEAD_PX)).flex_none().flex().items_center().justify_center().when_some(lead, |el, l| el.child(l))))
         .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY)).child(node.label.clone()))
         .when(!node.shortcut.is_empty(), |el| el.child(div().flex_none().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(node.shortcut.clone())))
-        .when(submenu, |el| el.child(icon("chevron-right", CHEVRON_PX, palette.on_surface_variant)))
+        .when(submenu, |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), CHEVRON_PX, palette.on_surface_variant)))
         .when(enabled, |el| {
             el.on_click(move |_, _, cx| {
                 if submenu {
@@ -686,7 +687,7 @@ fn separator(palette: &MandaraPalette) -> AnyElement {
         .h(px(SEP_H))
         .flex_none()
         .px(px(ROW_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .child(div().h(px(1.0)).w_full().bg(palette.on_surface.with_alpha(super::panel_fx::alpha(SEP_ALPHA, palette)).hsla()))
         .into_any_element()
@@ -695,18 +696,21 @@ fn separator(palette: &MandaraPalette) -> AnyElement {
 fn back_row(label: String, palette: &MandaraPalette) -> AnyElement {
     let hover = palette.on_surface.with_alpha(SOFT_HOVER_ALPHA);
     let accent = readable(palette.primary, palette);
+    // Back is where reading starts: the arrow turns to the left, in Arabic
+    // it stays to the right.
+    let back_turn = if crate::bidi::rtl() { 0.0 } else { std::f32::consts::PI };
     div()
         .id("tray-back")
         .h(px(ROW_H))
         .flex_none()
         .px(px(BACK_PAD_X_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(BACK_PAD_X_PX))
         .cursor_pointer()
         .hover(move |s| s.bg(hover.hsla()))
-        .child(gpui::svg().path("icons/chevron-right.svg").size(px(CHEVRON_PX)).flex_none().text_color(accent.hsla()).with_transformation(gpui::Transformation::rotate(gpui::radians(std::f32::consts::PI))))
+        .child(gpui::svg().path("icons/chevron-right.svg").size(px(CHEVRON_PX)).flex_none().text_color(accent.hsla()).with_transformation(gpui::Transformation::rotate(gpui::radians(back_turn))))
         .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).truncate().child(label))
         .on_click(|_, _, cx| {
             model(cx).update(cx, |m, cx| {
@@ -768,7 +772,7 @@ fn item_header(item: &TrayItem, monochrome: bool, palette: &MandaraPalette) -> A
     let can_activate = !item.item_is_menu;
     div()
         .h(px(HEADER_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::MD))
         .child(chip)
@@ -804,7 +808,7 @@ fn overview_row(i: usize, item: &TrayItem, monochrome: bool, palette: &MandaraPa
         .flex_none()
         .px(px(ROW_PAD_X_PX))
         .rounded(px(crate::style::radius(OVERVIEW_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(OVERVIEW_GAP_PX))
         .cursor_pointer()
@@ -829,7 +833,7 @@ fn overview_row(i: usize, item: &TrayItem, monochrome: bool, palette: &MandaraPa
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).truncate().child(item.display_name()))
                 .child(div().text_size(px(text::LABEL)).text_color(if item.status == ItemStatus::NeedsAttention { palette.urgent_coral.hsla() } else { palette.on_surface_variant.hsla() }).truncate().child(detail)),
         )
-        .when(item.menu.is_some(), |el| el.child(icon("chevron-right", CHEVRON_PX, palette.on_surface_variant)))
+        .when(item.menu.is_some(), |el| el.child(icon(crate::bidi::dir_icon("chevron-right"), CHEVRON_PX, palette.on_surface_variant)))
         .on_click(move |_, _, cx| {
             let item = model(cx).read(cx).state.items.iter().find(|i| i.key == key).cloned();
             if let Some(item) = item {
@@ -924,7 +928,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                         list = list.child(back_row(parent, palette)).child(separator(palette));
                     }
                     if rows.is_empty() {
-                        list = list.child(div().h(px(ROW_H)).px(px(ROW_PAD_X_PX)).flex().items_center().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(t("Empty")));
+                        list = list.child(div().h(px(ROW_H)).px(px(ROW_PAD_X_PX)).row().items_center().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(t("Empty")));
                     } else {
                         list = list.children(rows);
                     }

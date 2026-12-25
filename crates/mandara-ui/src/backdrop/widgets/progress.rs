@@ -87,9 +87,7 @@ pub fn left_text(secs: i64, l: &Lingo) -> String {
 
 /// `62 %` in the widget's digits.
 pub fn percent(f: f32, l: &Lingo) -> String {
-    let n = (f * PERCENT_SCALE).floor() as i64;
-    let sign = if l.eastern { "٪" } else { "%" };
-    l.digits(format!("{n}{sign}"))
+    l.percent((f * PERCENT_SCALE).floor() as u32)
 }
 
 /// The progress widget at `now`.

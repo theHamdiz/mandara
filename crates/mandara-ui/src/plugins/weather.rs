@@ -868,8 +868,7 @@ fn daily(days: &[Day], labels: &[DayLabels], palette: &MandaraPalette) -> impl I
     let cool = Color::hex(RANGE_COOL).mix(palette.primary, RANGE_COOL_TINT);
     let warm = Color::hex(RANGE_WARM).mix(palette.primary, RANGE_WARM_TINT);
     let track = palette.on_surface.with_alpha(RANGE_TRACK_ALPHA);
-    // The scale runs from the coldest to the warmest in reading order.
-    let cool_to_warm = if crate::bidi::rtl() { ANGLE_RIGHT_DEG + HALF_TURN_DEG } else { ANGLE_RIGHT_DEG };
+    let warming = if crate::bidi::rtl() { ANGLE_RIGHT_DEG + HALF_TURN_DEG } else { ANGLE_RIGHT_DEG };
     div().flex().flex_col().gap(px(DAY_ROW_GAP_PX)).children(days.iter().zip(labels).enumerate().map(move |(i, (d, l))| {
         let (a, b) = ((d.min - lo) / span, (d.max - lo) / span);
         div()
@@ -889,7 +888,7 @@ fn daily(days: &[Day], labels: &[DayLabels], palette: &MandaraPalette) -> impl I
                         .w(px((RANGE_TRACK_W_PX * (b - a)).max(RANGE_MIN_FILL_PX)))
                         .h_full()
                         .rounded_full()
-                        .bg(linear_gradient(cool_to_warm, linear_color_stop(cool.mix(warm, a).hsla(), 0.0), linear_color_stop(cool.mix(warm, b).hsla(), 1.0))),
+                        .bg(linear_gradient(warming, linear_color_stop(cool.mix(warm, a).hsla(), 0.0), linear_color_stop(cool.mix(warm, b).hsla(), 1.0))),
                 ),
             )
             .child(div().w(px(DAY_TEMP_W_PX)).font_weight(FontWeight::MEDIUM).font_features(tabular_nums()).child(l.max.clone()))
@@ -927,13 +926,14 @@ pub fn register(r: &mut PluginRegistry) {
                 move |palette, _, cx| {
                     let cx: &App = cx;
                     let Some(w) = hub(cx).read(cx).weather.weather.as_ref() else {
-                        return div().flex().items_center().child(icon("cloud", crate::style::bar_icon(CHIP_ICON_PX), palette.on_surface_variant)).into_any_element();
+                        return div().ltr_row().items_center().child(icon("cloud", crate::style::bar_icon(CHIP_ICON_PX), palette.on_surface_variant)).into_any_element();
                     };
                     let cfg = config(cx).read(cx).snapshot();
                     let mut cache = bar_cache.borrow_mut();
                     let l = labels(&mut cache, w, &cfg);
                     div()
-                        .flex()
+                        // The bar's chips read left to right in every language.
+                        .ltr_row()
                         .items_center()
                         .gap(px(CHIP_GAP_PX))
                         .child(icon(condition_icon(w.condition, w.is_day), crate::style::bar_icon(CHIP_ICON_PX), icon_color(w.condition, w.is_day, palette)))
@@ -1052,6 +1052,23 @@ pub fn register(r: &mut PluginRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Arabic read these cards from the wrong side: the hours ran left to
+    /// right, Bluetooth came before Wi-Fi, and a volume stood before its
+    /// device. A plain `flex()` is a column
+    /// here; rows go through [`Bidi::row`].
+    #[test]
+    fn the_cards_rows_follow_the_reading_direction() {
+        for (file, source) in [
+            ("weather.rs", include_str!("weather.rs")),
+            ("quick_settings.rs", include_str!("quick_settings.rs")),
+            ("audio.rs", include_str!("audio.rs")),
+        ] {
+            let code: String = source.split("mod tests").next().unwrap_or_default().split_whitespace().collect();
+            let plain = code.match_indices(".flex()").filter(|(at, found)| !code[at + found.len()..].starts_with(".flex_col()")).count();
+            assert_eq!(plain, 0, "{file} has a row that Arabic can't turn");
+        }
+    }
 
     /// The config's weather checks (`ShellConfig::shows_weather`, which a
     /// plugin's settings write is held to) name this plugin.

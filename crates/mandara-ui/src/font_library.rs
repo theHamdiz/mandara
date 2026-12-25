@@ -6,10 +6,10 @@
 
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gpui::{App, TextSystem};
+use gpui::{App, Global, TextSystem};
 use mandara_config::{ShellConfig, TypographyConfig};
 use mandara_i18n::tk;
 use mandara_services::font_library::Store;
@@ -55,44 +55,84 @@ fn sync(text: &TextSystem, store: &Store, files: &[PathBuf], since: Option<Syste
     sync(store.root(), files) || replaced || moved
 }
 
+/// Runs blocking `work` on a thread of its own, which is gone again after
+/// it, and answers with its result: the shared threads of the app are for
+/// short work only. No answer comes when the thread can't be started.
+pub fn on_thread<T: Send + 'static>(name: &str, work: impl FnOnce() -> T + Send + 'static) -> async_channel::Receiver<T> {
+    let (tx, rx) = async_channel::bounded(1);
+    if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(move || {
+        let _ = tx.try_send(work());
+    }) {
+        tracing::warn!("{name}: {e}");
+    }
+    rx
+}
+
+type Look = Arc<dyn Fn() -> bool + Send + Sync>;
+type Done = Box<dyn FnOnce(bool, &mut App)>;
+
+/// Those who want the folder looked at. One look is under way at a time,
+/// and one more serves everyone who asked since it began.
+#[derive(Default)]
+struct Looks {
+    looking: bool,
+    asked: Vec<Done>,
+}
+
+impl Global for Looks {}
+
 /// Makes the fonts this process can draw with match the library's folder.
-/// The files are read on a background thread; only when something changed
+/// The files are read on a thread of their own; only when something changed
 /// are the fonts resolved again and the windows drawn anew. `done` runs
 /// either way, with whether something changed.
 pub fn reload(settings: Settings, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut App) {
     let text = cx.text_system().clone();
-    let work = cx.background_executor().spawn(async move {
+    let look = move || {
         let store = Store::default();
-        in_turn(
-            || {
-                let since = READ.lock().unwrap_or_else(PoisonError::into_inner).replace(SystemTime::now());
-                (store.font_files(), since)
-            },
-            |(files, since)| sync(&text, &store, &files, since),
-        )
-    });
-    cx.spawn(async move |cx| {
-        let changed = work.await;
-        cx.update(|cx| {
-            if changed {
-                let config = crate::state::config(cx).read(cx).snapshot();
-                let settings = settings(&config);
-                cx.set_global(Fonts::resolve(settings, cx));
-                crate::fonts::sync_fallbacks(&settings.arabic_font, cx);
-                cx.refresh_windows();
-            }
-            done(changed, cx);
-        });
-    })
-    .detach();
+        let since = READ.lock().unwrap_or_else(PoisonError::into_inner).replace(SystemTime::now());
+        sync(&text, &store, &store.font_files(), since)
+    };
+    let changed = move |cx: &mut App| {
+        let config = crate::state::config(cx).read(cx).snapshot();
+        let settings = settings(&config);
+        cx.set_global(Fonts::resolve(settings, cx));
+        crate::fonts::sync_fallbacks(&settings.arabic_font, cx);
+        cx.refresh_windows();
+    };
+    in_turn(Arc::new(look), changed, Box::new(done), cx);
 }
 
-/// Looks at the folder and uses what was found as one step, so of two calls
-/// at the same time the one that looked last also has the last word.
-fn in_turn<T, R>(look: impl FnOnce() -> T, use_it: impl FnOnce(T) -> R) -> R {
-    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    use_it(look())
+/// Has `look` run once more after now, then `changed` if it says so, then
+/// `done`.
+fn in_turn(look: Look, changed: impl Fn(&mut App) + 'static, done: Done, cx: &mut App) {
+    let looks = cx.default_global::<Looks>();
+    looks.asked.push(done);
+    if std::mem::replace(&mut looks.looking, true) {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        loop {
+            let asked = cx.update(|cx| {
+                let looks = cx.default_global::<Looks>();
+                looks.looking = !looks.asked.is_empty();
+                std::mem::take(&mut looks.asked)
+            });
+            if asked.is_empty() {
+                return;
+            }
+            let look = look.clone();
+            let news = on_thread("mandara-fonts-sync", move || look()).recv().await.unwrap_or(false);
+            cx.update(|cx| {
+                if news {
+                    changed(cx);
+                }
+                for done in asked {
+                    done(news, cx);
+                }
+            });
+        }
+    })
+    .detach();
 }
 
 /// The settings that name a family, with what each is for.
@@ -120,27 +160,58 @@ pub fn uses(config: &ShellConfig, names: &[String]) -> Vec<&'static str> {
 mod tests {
     use super::*;
 
+    /// However many ask while the folder is looked at, one more look serves
+    /// them all, and it begins after they asked.
     #[test]
-    fn the_newest_look_at_the_folder_wins() {
-        use std::sync::mpsc::channel;
-        use std::time::Duration;
-        let used = std::sync::Mutex::new(Vec::new());
-        let (looking, looks) = channel();
-        std::thread::scope(|threads| {
-            threads.spawn(|| {
-                in_turn(
-                    || {
-                        looking.send(()).unwrap();
-                        std::thread::sleep(Duration::from_millis(100));
-                        "before"
-                    },
-                    |found| used.lock().unwrap().push(found),
-                );
-            });
-            looks.recv().unwrap();
-            in_turn(|| "after", |found| used.lock().unwrap().push(found));
+    fn looks_at_the_folder_are_shared_and_never_too_old() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cx = gpui::TestAppContext::single();
+        cx.executor().allow_parking();
+        let folder = Arc::new(AtomicUsize::new(0));
+        let (looks, (begun, begins)) = (Arc::new(AtomicUsize::new(0)), std::sync::mpsc::channel());
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let (seen, wait) = (Arc::new(Mutex::new(Vec::new())), Mutex::new(wait));
+        let look: Look = Arc::new({
+            let (folder, looks, seen) = (folder.clone(), looks.clone(), seen.clone());
+            move || {
+                looks.fetch_add(1, Ordering::SeqCst);
+                seen.lock().unwrap().push(folder.load(Ordering::SeqCst));
+                begun.send(()).unwrap();
+                wait.lock().unwrap().recv().unwrap();
+                true
+            }
         });
-        assert_eq!(*used.lock().unwrap(), ["before", "after"]);
+        let (answered, changes) = (Rc::new(RefCell::new(Vec::new())), Rc::new(RefCell::new(0)));
+        let ask = |who: usize| {
+            let (answered, changes, looks) = (answered.clone(), changes.clone(), looks.clone());
+            let done = Box::new(move |_, _: &mut App| answered.borrow_mut().push((who, looks.load(Ordering::SeqCst))));
+            cx.update(|cx| in_turn(look.clone(), move |_| *changes.borrow_mut() += 1, done, cx));
+        };
+        let until = |count: usize| {
+            let start = std::time::Instant::now();
+            while answered.borrow().len() < count {
+                assert!(start.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(1));
+                cx.run_until_parked();
+            }
+        };
+        ask(0);
+        cx.run_until_parked();
+        begins.recv().unwrap();
+        folder.store(7, Ordering::SeqCst);
+        for who in 1..50 {
+            ask(who);
+        }
+        go.send(()).unwrap();
+        until(1);
+        go.send(()).unwrap();
+        until(50);
+        assert_eq!(*seen.lock().unwrap(), [0, 7]);
+        assert_eq!(answered.borrow()[0], (0, 1));
+        assert!(answered.borrow()[1..].iter().all(|(_, looks)| *looks == 2));
+        assert_eq!(*changes.borrow(), 2);
     }
 
     /// Another font put in place of one, under the same name, is used at

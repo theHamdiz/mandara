@@ -335,8 +335,10 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let p = probe(&tcp_target("127.0.0.1", port), TIMEOUT);
         assert!(p.up, "{p:?}");
+        // Nothing answers at the next address, and while the listener holds
+        // the port, no other test can be given it on every address.
+        let p = probe(&tcp_target("127.0.0.2", port), TIMEOUT);
+        assert!(!p.up, "{p:?}");
         drop(listener);
-        let p = probe(&tcp_target("127.0.0.1", port), TIMEOUT);
-        assert!(!p.up);
     }
 }

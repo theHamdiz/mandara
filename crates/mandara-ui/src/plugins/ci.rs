@@ -261,7 +261,7 @@ fn run_row(r: &Run) -> RunRow {
         title: r.title.clone().into(),
         meta: meta.into(),
         status: status_label(r).into(),
-        when: super::notifications::ago(r.created_at).into(),
+        when: super::clipboard::ago(r.created_at).into(),
         duration: format_duration(r.duration(0).max(0) as u64).into(),
     }
 }
@@ -429,7 +429,7 @@ fn status_pill(label: SharedString, p: Phase, palette: &MandaraPalette) -> AnyEl
         .h(px(PILL_H_PX))
         .px(px(PILL_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(PILL_GAP_PX))
         .bg(tint.with_alpha(alpha(PILL_FILL, palette)).hsla())
@@ -460,7 +460,7 @@ fn run_element(repo: &str, i: usize, run: &Run, row: &RunRow, palette: &MandaraP
         .flex_none()
         .px(px(RUN_PAD_X_PX))
         .rounded(px(crate::style::radius(RUN_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(RUN_INNER_GAP_PX))
         .cursor_pointer()
@@ -486,7 +486,7 @@ fn run_element(repo: &str, i: usize, run: &Run, row: &RunRow, palette: &MandaraP
                 .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(row.title.clone()))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(PILL_GAP_PX))
                         .min_w(px(0.0))
@@ -525,7 +525,7 @@ fn note(glyph: &'static str, msg: String, tint: Color, palette: &MandaraPalette)
     div()
         .h(px(NOTE_H))
         .px(px(RUN_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(PILL_GAP_PX))
         .text_size(px(text::LABEL))
@@ -544,11 +544,21 @@ fn card(repo: &str, mb: &Model, palette: &MandaraPalette, radius: f32, now: i64)
     let head = div()
         .h(px(CARD_HEAD_H))
         .px(px(RUN_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(CARD_HEAD_GAP_PX))
-        .child(div().flex_none().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(format!("{owner}/")))
-        .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(name.to_string()))
+        // "owner/name" is one Latin name: it stays left to right.
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .ltr_row()
+                .items_center()
+                .when(crate::bidi::rtl(), |el| el.justify_end())
+                .gap(px(CARD_HEAD_GAP_PX))
+                .child(div().flex_none().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(format!("{owner}/")))
+                .child(div().min_w(px(0.0)).when(!crate::bidi::rtl(), |el| el.flex_1()).truncate().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(name.to_string())),
+        )
         .when_some(latest, |el, (run, row)| el.child(status_pill(row.status.clone(), run.phase, palette)));
     let mut body = div().flex().flex_col().gap(px(RUN_GAP));
     let warn = readable(palette.warning_amber, palette);

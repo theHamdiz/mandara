@@ -71,7 +71,7 @@ fn tile_element(m: &mut Model, post: &Post, settings: &Settings, revealed: bool,
             .child(icon(match post.kind { Kind::Video => "play", Kind::Link => "external", Kind::Text => "note", Kind::Image | Kind::Gallery => "image" }, TILE_KIND_ICON_PX, p.on_surface_variant))
             .into_any_element(),
     };
-    let mut marks = div().absolute().top(px(tokens::SM)).left(px(tokens::SM)).row().gap(px(tokens::XS));
+    let mut marks = div().absolute().top(px(tokens::SM)).inset_start(px(tokens::SM)).row().gap(px(tokens::XS));
     if post.nsfw { marks = marks.child(badge(None, t("NSFW"), p.urgent_coral, p)); }
     if post.spoiler { marks = marks.child(badge(None, t("Spoiler"), p.warning_amber, p)); }
     if post.kind == Kind::Gallery { marks = marks.child(badge(Some("image"), post.media.len().to_string(), p.secondary, p)); }

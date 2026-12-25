@@ -26,6 +26,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, Cached, PanelShape, SECTION_H_PX, WASH_TRACK, alpha, big_slider, glass_card, glow, header, partner, percent_text,
     readable, redraw_in, section,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::{icon, ring};
 use crate::kit::{reveal, slider, text};
@@ -289,7 +290,7 @@ fn presets(current: Option<&'static str>, palette: &MandaraPalette) -> AnyElemen
     let accent = readable(palette.primary, palette);
     let hover = palette.on_surface.with_alpha(WASH_TRACK.0);
     div()
-        .flex()
+        .row()
         .gap(px(PRESET_GAP_PX))
         .children(PRESETS.iter().enumerate().map(|(i, p)| {
             let active = current == Some(p.key);
@@ -345,7 +346,7 @@ fn layer_card(index: usize, layer: Layer, level: f32, palette: &MandaraPalette, 
         .when(on, |el| el.bg(palette.surface_container.mix(tint, alpha(LAYER_ON_MIX, palette)).hsla()))
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(LAYER_HEAD_GAP_PX))
                 .child(
@@ -375,9 +376,23 @@ fn layer_card(index: usize, layer: Layer, level: f32, palette: &MandaraPalette, 
         .into_any_element()
 }
 
+/// "15 m", "30 m"… segment labels, built once a language ("Off" is
+/// translated live).
+#[derive(Default)]
+struct SleepLabels(Option<(Lang, [SharedString; SLEEP_CHOICES.len()])>);
+
+impl SleepLabels {
+    fn get(&mut self) -> &[SharedString] {
+        let lang = mandara_i18n::language();
+        if self.0.as_ref().is_none_or(|l| l.0 != lang) {
+            self.0 = Some((lang, SLEEP_CHOICES.map(|m| tf("{n} m", &[("n", &m)]).into())));
+        }
+        self.0.as_ref().map_or(&[], |l| &l.1)
+    }
+}
+
 thread_local! {
-    /// "15 m", "30 m"… segment labels (built once; "Off" is translated live).
-    static SLEEP_LABELS: Vec<SharedString> = SLEEP_CHOICES.iter().map(|m| SharedString::from(format!("{m} m"))).collect();
+    static SLEEP_LABELS: std::cell::RefCell<SleepLabels> = std::cell::RefCell::default();
 }
 
 /// The same remaining second must still translate after a language change.
@@ -395,7 +410,7 @@ fn timer(flash: &Flash, countdown: &mut Cached<(Lang, u64)>, palette: &MandaraPa
         .map(|(i, &mins)| {
             let flash = flash.clone();
             Segment {
-                label: if mins == 0 { t("Off").into() } else { SLEEP_LABELS.with(|l| l[i].clone()) },
+                label: if mins == 0 { t("Off").into() } else { SLEEP_LABELS.with_borrow_mut(|l| l.get()[i].clone()) },
                 icon: None,
                 active: if mins == 0 { remaining.is_none() } else { selected == Some(mins) },
                 on_click: Rc::new(move |window, _| {
@@ -423,7 +438,7 @@ fn timer(flash: &Flash, countdown: &mut Cached<(Lang, u64)>, palette: &MandaraPa
             let stops = stops_in(countdown, left.as_secs());
             div()
                 .h(px(TIMER_INFO_H))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(TIMER_GAP_PX))
                 .child(ring(left.as_secs_f32() / total.as_secs_f32().max(1.0), TIMER_RING_PX, TIMER_RING_STROKE_PX, accent, palette.on_surface.with_alpha(TIMER_TRACK_ALPHA)))
@@ -431,7 +446,7 @@ fn timer(flash: &Flash, countdown: &mut Cached<(Lang, u64)>, palette: &MandaraPa
                 .child(caption(tf("fades out over the last {n} s", &[("n", &ss::SLEEP_FADE.as_secs())]), palette))
                 .into_any_element()
         }
-        None => div().h(px(TIMER_INFO_H)).flex().items_center().child(caption(t("Plays until you pause it"), palette)).into_any_element(),
+        None => div().h(px(TIMER_INFO_H)).row().items_center().child(caption(t("Plays until you pause it"), palette)).into_any_element(),
     };
     div().flex().flex_col().gap(px(SECTION_GAP)).child(segmented("ss-sleep", segments, palette)).child(info).into_any_element()
 }
@@ -519,7 +534,7 @@ impl View {
             window.refresh();
         });
         let rows = Layer::ALL.chunks(2).enumerate().map(|(row, pair)| {
-            div().flex().gap(px(LAYER_GAP)).children(pair.iter().enumerate().map(|(col, l)| layer_card(row * 2 + col, *l, params.level_of(*l), palette, radius)))
+            div().row().gap(px(LAYER_GAP)).children(pair.iter().enumerate().map(|(col, l)| layer_card(row * 2 + col, *l, params.level_of(*l), palette, radius)))
         });
         let layers = div().flex().flex_col().gap(px(LAYER_GAP)).children(rows);
         let p = &self.p;
@@ -544,7 +559,7 @@ impl View {
             ))
             .when_some(error, |el, e| {
                 let coral = readable(palette.urgent_coral, palette);
-                el.child(div().h(px(GAP))).child(div().h(px(TIMER_INFO_H)).flex().items_center().gap(px(ERROR_GAP_PX)).child(icon("alert", ERROR_ICON_PX, coral)).child(div().text_size(px(text::BODY_S)).text_color(coral.hsla()).truncate().child(e)))
+                el.child(div().h(px(GAP))).child(div().h(px(TIMER_INFO_H)).row().items_center().gap(px(ERROR_GAP_PX)).child(icon("alert", ERROR_ICON_PX, coral)).child(div().text_size(px(text::BODY_S)).text_color(coral.hsla()).truncate().child(e)))
             })
             .child(div().h(px(GAP)))
             .child(reveal(p, 5, div().h(px(FOOTER_H)).flex().justify_center().child(caption(t("Synthesized live — no audio files · listed as Mandara Soundscapes"), palette).truncate())))

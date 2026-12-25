@@ -88,7 +88,7 @@ pub const PUBLIC_IMAGE_FAILED: &str = "the picture couldn't be loaded";
 const LOCAL_SUFFIXES: &[&str] = &["localhost", "local", "internal", "lan", "home", "arpa", "localdomain", "intranet", "corp", "private", "test", "invalid", "example"];
 
 /// Whether `host` is a dotted DNS name a public website could have.
-fn public_name(host: &str) -> bool {
+pub(crate) fn public_name(host: &str) -> bool {
     let labels: Vec<&str> = host.split('.').collect();
     host.len() <= 253
         && host.parse::<IpAddr>().is_err()

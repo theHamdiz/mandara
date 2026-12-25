@@ -104,6 +104,10 @@ pub struct DateTimeConfig {
     pub leading_zero_12h: bool,
     /// ISO week numbers in front of every calendar row.
     pub week_numbers: bool,
+    /// The digits of every desktop widget that chooses none itself.
+    pub desktop_numerals: crate::desktop_widgets::Numerals,
+    /// The calendar of every desktop widget that chooses none itself.
+    pub desktop_calendar: crate::desktop_widgets::Calendar,
     /// Hijri (Islamic) day numbers under each calendar day, the Hijri month
     /// in the calendar's title and today's Hijri date in the clock panel.
     pub hijri_dates: bool,
@@ -126,6 +130,8 @@ impl Default for DateTimeConfig {
             lock_date_format: String::new(),
             leading_zero_12h: false,
             week_numbers: false,
+            desktop_numerals: Default::default(),
+            desktop_calendar: Default::default(),
             hijri_dates: false,
             eastern_numerals: false,
             weekend: Weekend::Auto,

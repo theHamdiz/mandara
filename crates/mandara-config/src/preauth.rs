@@ -22,12 +22,21 @@ impl PublicWeather {
 
 /// Empty on existing and new installations. Adding a widget is an explicit
 /// choice; no desktop content or location is copied automatically.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Widgets {
+    /// As [`crate::desktop_widgets::DesktopWidgetsConfig::version`].
+    #[serde(default)]
+    pub version: u32,
     pub items: Vec<DesktopWidget>,
     pub weather: Option<PublicWeather>,
     pub units: crate::Units,
+}
+
+impl Default for Widgets {
+    fn default() -> Self {
+        Self { version: crate::desktop_widgets::WIDGETS_VERSION, items: Vec::new(), weather: None, units: Default::default() }
+    }
 }
 
 /// Only kinds that render without personal files, accounts or actions.
@@ -61,6 +70,16 @@ pub fn copy(widget: &DesktopWidget) -> Option<DesktopWidget> {
 }
 
 impl Widgets {
+    /// Leaves to the language what only older defaults had set
+    /// ([`crate::widget_text`]). Returns whether anything changed.
+    pub fn upgrade(&mut self, interface: mandara_i18n::Lang) -> bool {
+        let upgraded = crate::widget_text::upgrade_items(&mut self.items, self.version, interface, |_| false);
+        if upgraded {
+            self.version = crate::desktop_widgets::WIDGETS_VERSION;
+        }
+        upgraded
+    }
+
     /// Apply public-copy rules to saved entries and bound the collection size.
     pub fn normalize(&mut self) {
         self.items = self.items.iter().filter_map(copy).take(MAX_WIDGETS).collect();
@@ -98,7 +117,7 @@ mod tests {
         widgets.normalize();
         assert!(widgets.weather.is_none());
         let old: Widgets = toml::from_str("").unwrap();
-        assert_eq!(old, Widgets::default());
+        assert_eq!(old, Widgets { version: 0, ..Widgets::default() });
     }
 
     #[test]

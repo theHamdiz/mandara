@@ -7,10 +7,11 @@ About → What's new shows it too.
 ## Unreleased
 
 Jay and Pinnacle are supported, Studio has a library of free fonts, there are
-three new games, a picture puzzle, a number slide and Minesweeper, six more
-parts of Mandara are plugins, sliders can move with your music, Jannah reminds
-you as often as you like and shows every text whole, and Arabic reads right in
-many more places.
+three new games, a picture puzzle, a number slide and Minesweeper, sliders can
+move with your music, panels read right to left in Arabic, six more parts of
+Mandara are plugins, a display change you do not confirm undoes itself, clocks,
+dates and emoji follow your language, and every verse and hadith shows whole,
+with as many Jannah reminders a day as you like.
 
 ### New
 
@@ -46,9 +47,11 @@ many more places.
   remove them together. They work in Mandara's font lists right away,
   without a restart. Nothing is downloaded until you agree to browse online.
 - **Install your own fonts.** The library also takes `.ttf`, `.otf`, `.ttc`
-  and `.otc` files, and `.zip` archives with them.
+  and `.otc` files, and `.zip` archives with them. A newer file of the same
+  font replaces the one before.
 - **Fonts from the terminal.** `mandara msg fonts search`, `list`,
-  `install`, `remove` and `sources` do the same, with JSON replies. An open
+  `install`, `remove` and `sources` do the same, with JSON replies, and
+  `fonts install *.ttf` takes the files in the folder you are in. An open
   library in Studio keeps up with them.
 - **Sliders that move with the music.** Studio → Themes → Components →
   **Sliders as visualizers** turns the media player's track slider, the
@@ -63,18 +66,25 @@ many more places.
   and startup apps exactly as they are.
 - **As many Jannah reminders a day as you want.** Studio → Plugins → Jannah →
   Reminders sends a fresh verse or hadith each morning, spread evenly between
-  two times, or at exact times: add a row for each and set it with the
-  arrows. `mandara msg jannah reminders`
+  two times, or at exact times: add a row for each and set it to the
+  minute with the arrows. `mandara msg jannah reminders`
   shows when the next one comes and lets you add and remove times. If you had
   the morning reminder on, it stays as it was.
 
 ### Improved
 
+- **Choose digits and calendar for all desktop clocks at once.** Studio →
+  Plugins → Clock has *Digits* and *Calendar* for every desktop clock and
+  widget. One that has a choice of its own in Desktop widgets keeps it, and
+  so do the digits of Hadith, Qur'an and Jannah.
 - **You always know which hadith you are reading.** Its reference stays in
   sight while you scroll, *End of the hadith* closes it, and the buttons say
-  *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same.
+  *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same, and
+  the Qur'an reader names the very verse at the top of the page.
 - **A reminder opens what it shows.** Click a Jannah notification to read that
   very verse or hadith in full.
+- **Reminders keep their translation.** When a translation could not be loaded,
+  for example right after login, the next Jannah reminder tries again by itself.
 - **You can tell when the narrators are left out.** Cards, desktop widgets,
   reminders, copied text and copied images of a hadith now say when its chain
   of narrators isn't shown, and one click shows it.
@@ -139,10 +149,35 @@ many more places.
 - **Weather widgets in Arabic, Persian and Urdu.** Wind reads “كم/س” again, the
   slash had moved in front of it, and a day's high comes first from the right.
   The line on the round widget no longer runs into its ring in any language.
+- **Desktop clocks speak your language.** Unless Mandara is in Arabic, they
+  show Western digits, and outside Arabic, Persian and Urdu only the
+  Gregorian date. The depth clock and the Montaza Crimson look used to show
+  Eastern Arabic digits or the Hijri date to everyone. Your desktop changes
+  once; digits and dates you had chosen yourself stay. A Hijri date you turn
+  on is written in your language, such as “15 Rajab 1448”.
+- **Desktop widgets read from the right in Arabic, Persian and Urdu.** The
+  date under the clock now starts at the right, with the weather at the
+  left. The boxes clock's AM and PM, the record player and the focus timer's
+  dots follow too, and day numbers no longer fall apart next to Arabic
+  letters.
+- **The Clock plugin's settings list each row once.** The 24-hour clock,
+  seconds and the first day of the week used to appear twice.
+- **The emoji picker shows Arabic words only in Arabic.** In other languages
+  you see the English keywords. Typing an Arabic word still finds its emoji.
+- **Prayer times and world clocks keep Arabic names to Arabic, Persian and
+  Urdu.** The prayer panel writes its dates and the prayers' names in your
+  language. In those three it names each prayer once in Arabic and no longer
+  cuts the Qibla direction.
 - **A hadith is never split up.** The Hadith, Qur'an and Jannah panels, their
   sidebar cards and desktop widgets show the whole text in one place, and a
   long one scrolls there. Nothing is folded away or continued elsewhere, and
   each new one starts at its top.
+- **No more bright dots in Arabic words.** On the lock screen and in desktop
+  widgets, faded Arabic text had a brighter dot wherever two letters join. A
+  word is one even stroke now. Emoji in a gradient text keep their colours.
+- **Large Hadith, Qur'an and Jannah widgets stay on the screen.** With a big
+  text or scale, the heading and the reference could end up outside it. The
+  widget now shows as many rows as there is room for, and you scroll the rest.
 - **A hadith starts where it starts.** With the chain of narrators hidden, a
   long narration used to open at its first quoted words and end at its last
   ones, so the story before and after them was missing. Now only the names of
@@ -168,6 +203,8 @@ many more places.
   icons and links in the sidebar cards are on the correct side, and one card no
   longer mixes ١٢٣ with 123. Lists of surahs, books and hadith start at the
   right edge.
+- **The reading progress widgets are tidy.** The surah's name no longer runs
+  into the line below it, and Arabic shows ٪ beside its own digits.
 - **Every mark of a verse has its room.** Pause signs no longer run into the
   line above, vowel marks aren't cut off in lists, and a line never starts with
   a pause sign, a full stop, a closing quotation mark or the dash that closes a
@@ -203,9 +240,11 @@ many more places.
   it couldn't be restored. Closing Studio or restarting Mandara during the
   countdown undoes the change too, and `mandara msg display revert` still
   works afterwards. That now also holds when Studio or Mandara ends while the
-  screens are still changing, when your compositor takes long to answer, and
-  when you quit Mandara. If the old arrangement couldn't be restored and you
-  like what you see, choose Dismiss (or `mandara msg display dismiss`).
+  screens are still changing, when your compositor freezes for a while, and
+  when you quit Mandara. If Mandara starts while Studio tests a change, your
+  saved arrangement and profiles wait until the test is over. If the old
+  arrangement couldn't be restored and you like what you see, choose Dismiss
+  (or `mandara msg display dismiss`).
 - **What you only test is never saved.** *Keep after restart*, *Save as
   profile* and their commands ask you to keep or revert the change first.
 - **An unplugged monitor doesn't come back in a mode you never kept.** Some
@@ -289,15 +328,19 @@ many more places.
   the first chip and scroll on to the last one; before, a button covered the
   first and the last ones were out of reach. Making the window wider keeps
   the first chip in place.
+- **Long Arabic names read whole under their icons.** In the launcher's grid,
+  the dock's app grid and its folder stacks, a name on two lines lost its
+  first letter and stood beside its icon.
+- **A clear sky is no longer an “erase” button.** In Arabic, Persian, Urdu
+  and most other languages the weather used the word for clearing a list; it
+  now has its own, “Clear sky” in English.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.
 - **Narrow sidebars.** The tabs at the top fit, or fade out cleanly, instead
   of showing a sliver of the last one, a tab that has faded out can't be
   clicked, and the notifications keep their heading.
-- **Weather and buttons.** A clear sky is called that in every language, instead
-  of the word on a button that clears a list, and the button reads right in
-  German and Turkish.
+- **“Clear” is a button again in German and Turkish.** It named the weather.
 - **Sudoku's lines.** Every line of the board shows at any size, where some
   went missing in a narrow sidebar.
 - **Game commands.** A key bound to a game's command works the first time,
@@ -379,14 +422,47 @@ many more places.
   compositor reports none to arrange, as in a nested session, and leaves out
   the resolution of a display that has no choice of it.
 - The bar's processor and memory figures no longer touch their rings at 100%.
+- Studio's home page shows the theme, its mode and your compositor in the right
+  order in Arabic, Persian and Urdu.
 - In Studio, the reason a setting is locked wraps beside its switch instead
   of pushing the switch over the edge of the card.
-- The Processes, Services, Containers and Updates panels run from right to left
-  in Arabic, Persian and Urdu, down to every row, button and arrow. Versions
-  and logs still read left to right. The captions of their tiles are no
-  longer cut at the bottom.
+- The panels run from right to left in Arabic, Persian and Urdu, down to every
+  row, button and arrow: Quick settings, Weather, Sound, Processes, Services,
+  Containers, Crash reports, Ports, Updates, Clipboard, Network, Bluetooth,
+  Power, Resources, Prayer times, World clock and some twenty more, the views
+  of plugins you install, and the dock's menus, app grid and app picker. The
+  language list starts at the right too. Versions, codes, logs, graphs and
+  player buttons still read left to right. The captions of their tiles are no
+  longer cut at the bottom, and the longest ones got shorter words in Arabic.
 - In Arabic, Persian and Urdu, a number after “·” or “—” no longer moves over
-  to the English name before it, as in “Podman 6.2.1 · 0 running”.
+  to the English name before it, as in “Podman 6.2.1 · 0 running”. Values
+  keep their unit behind them, as in “4.5 kB/s” and “2.4 GHz”.
+- The bar's shortcuts menu shows its words in your theme's text colour. They
+  were black on a dark card, and its first entry had no icon.
+- Ages and dates in the panels, Feeds too, use one kind of digits and the day
+  and month names of your language, instead of “٤٢ د” beside “0:26” or “23 Dec” in Arabic.
+- Time runs from the right in Arabic, Persian and Urdu wherever its steps have
+  names: the hours of the weather forecast, the days of Screen time, in its panel
+  and on the desktop, the battery history, and World clock's meeting planner with
+  the day of every city under it.
+- “+2” and “−6” keep their sign on the left in Arabic, Persian and Urdu, as in
+  World clock's time differences and “+3 more”. It stood behind the number.
+- The Screen time desktop widget names apps like its panel does: *GIMP*, not
+  *org.gimp.GIMP*.
+- Tailscale shows this device's address on a line of its own. It ran under the
+  *Disconnect* button.
+- A long folder or disk name no longer pushes a disk's usage and percentage
+  out of the System panel and its sidebar card: the name ends in “…” and the
+  figures stay whole. A long Tailscale exit node name stays inside its panel.
+- The buttons in Backups and App permissions, and *Refresh* in Home Assistant
+  and Phone Connect, are as wide as their words, instead of as wide as the
+  panel.
+- Captions in Eye breaks, Privacy, Prayer times and Screenshot fit their
+  place, instead of ending in “…”.
+- A dock icon's label steps aside while its stack or menu is open, so the first
+  file of a stack is no longer covered.
+- The color picker's details change with the language at once, and the mark on
+  its black contrast card is readable in the light theme too.
 - Text lined up at the right or in the middle reaches its edge in every row.
   Rows that went on below stood a few pixels short of it.
 - The dot that marks the running compositor in Studio shows in the light

@@ -257,8 +257,8 @@ pub fn toast(ok: bool, msg: impl Into<SharedString>, pad: f32, palette: &Mandara
             div()
                 .max_w_full()
                 .h(px(TOAST_H))
-                .pl(px(TOAST_PAD_L_PX))
-                .pr(px(TOAST_PAD_R_PX))
+                .pad_start(px(TOAST_PAD_L_PX))
+                .pad_end(px(TOAST_PAD_R_PX))
                 .rounded_full()
                 .bg(palette.surface_container_high.hsla())
                 .shadow(vec![glow(
@@ -267,7 +267,7 @@ pub fn toast(ok: bool, msg: impl Into<SharedString>, pad: f32, palette: &Mandara
                     0.0,
                     TOAST_SHADOW_DY_PX,
                 )])
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(TOAST_GAP_PX))
                 .child(
@@ -319,7 +319,7 @@ pub fn monogram(initials: &str, tint: Color, side: f32) -> AnyElement {
 
 /// A tiny caption under a value (`10.5 px`, muted).
 pub fn caption(s: impl Into<gpui::SharedString>, palette: &MandaraPalette) -> gpui::Div {
-    div().text_size(px(CAPTION_PX)).text_color(palette.on_surface_variant.with_alpha(CAPTION_ALPHA).hsla()).child(s.into())
+    div().text_size(px(CAPTION_PX)).text_color(palette.on_surface_variant.with_alpha(CAPTION_ALPHA).hsla()).child(crate::bidi::paragraph(s))
 }
 
 /// Linear step of a value toward a target at `rate` per second — a cheap

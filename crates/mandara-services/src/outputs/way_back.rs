@@ -150,6 +150,30 @@ impl Store {
         Ok(way_back)
     }
 
+    /// Waits until no other process is at a change of its own, and returns
+    /// what was there before the last one (nothing if that was missed).
+    /// `None` when that can't be waited for. Blocks for as long as it takes:
+    /// the end of that process lets go of its lock too.
+    pub fn wait(&self) -> Option<Vec<OutputConfig>> {
+        let mut before = Vec::new();
+        loop {
+            let file = match File::open(&self.path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == ErrorKind::NotFound => return Some(before),
+                Err(_) => return None,
+            };
+            if let Some(noted) = self.read(&file).filter(|noted| !noted.before.is_empty()) {
+                before = noted.before;
+            }
+            file.lock_shared().ok()?;
+            let same = same_file(&file, &self.path);
+            file.unlock().ok()?;
+            if same {
+                return Some(before);
+            }
+        }
+    }
+
     /// What is in `file`, if it is for this session.
     fn read(&self, mut file: &File) -> Option<WayBack> {
         let mut text = String::new();
@@ -186,8 +210,7 @@ impl Store {
                 Err(TryLockError::Error(error)) => return Err(error.into()),
             }
             // Someone may have thrown this very file away meanwhile.
-            let inode = |of: std::io::Result<std::fs::Metadata>| of.map(|of| of.ino()).ok();
-            if inode(file.metadata()) == inode(std::fs::metadata(&self.path)) {
+            if same_file(&file, &self.path) {
                 return Ok(Some(file));
             }
         }
@@ -209,6 +232,12 @@ impl Drop for Store {
             let _ = file.unlock();
         }
     }
+}
+
+/// Whether `file` is the one at `path`.
+fn same_file(file: &File, path: &Path) -> bool {
+    let inode = |of: std::io::Result<std::fs::Metadata>| of.map(|of| of.ino()).ok();
+    inode(file.metadata()) == inode(std::fs::metadata(path))
 }
 
 /// `file`, still locked, if `way_back` has a change to undo. Else its lock is
@@ -259,6 +288,31 @@ mod tests {
         let _child = studio.held.lock().as_ref().unwrap().try_clone().unwrap();
         drop(studio);
         assert_eq!(Store::new(path, None).left_behind().unwrap(), Some(way_back(false)));
+    }
+
+    /// Notes made meanwhile are no end of it.
+    #[test]
+    fn the_end_of_a_change_elsewhere_is_waited_for_without_looking_again_and_again() {
+        for left in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("undo.json");
+            let (studio, shell) = (Store::new(path.clone(), None), Store::new(path.clone(), None));
+            assert_eq!(shell.wait(), Some(Vec::new()), "nobody is at one");
+            studio.note(Some(&way_back(false))).unwrap();
+            let (tx, done) = std::sync::mpsc::channel();
+            let waiting = std::thread::spawn(move || tx.send(shell.wait()));
+            let still = || done.recv_timeout(std::time::Duration::from_millis(50)).is_err();
+            assert!(still());
+            studio.note(Some(&way_back(true))).unwrap();
+            assert!(still(), "it goes on");
+            if !left {
+                studio.note(None).unwrap();
+            }
+            drop(studio);
+            assert_eq!(done.recv().unwrap(), Some(way_back(false).before));
+            waiting.join().unwrap().unwrap();
+            assert_eq!(path.exists(), left, "and what is left isn't touched");
+        }
     }
 
     #[test]

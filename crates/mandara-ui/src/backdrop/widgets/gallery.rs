@@ -180,7 +180,7 @@ mod tests {
             Mark::new(MarkKind::Rect { x: 0.0, y: 0.0, w, h, radius: 0.0, width: 0.0 }, InkRole::Fg)
         };
         let comp = Composition::of(vec![rect(1000.0, 500.0).dim(0.0), rect(50.0, 30.0)]);
-        let laid = super::super::Laid { comp, origin: (0.0, 0.0), k: 1.0, rotation: 0.0, flip: (false, false), outer: (0.0, 0.0, 1000.0, 500.0), margin: 0.0 };
+        let laid = super::super::Laid { comp, origin: (0.0, 0.0), k: 1.0, rotation: 0.0, flip: (false, false), outer: (0.0, 0.0, 1000.0, 500.0), margin: 0.0, crowded: false };
         let visible = visible_layout(laid);
         assert_eq!(visible.comp.size, (50.0, 30.0));
         assert_eq!((visible.outer.2, visible.outer.3), (50.0, 30.0));

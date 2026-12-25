@@ -19,6 +19,8 @@ use std::time::{Duration, SystemTime};
 use mandara_i18n::{t, tf};
 use serde::{Deserialize, Serialize};
 
+use super::verify;
+
 /// The receipt in a family's folder; the leading dot keeps fontconfig away.
 const RECEIPT: &str = ".mandara-font.json";
 const STAGING: &str = ".staging";
@@ -40,6 +42,10 @@ const MAX_EXTENSION: usize = 12;
 const FINGERPRINT_BYTES: usize = 4;
 /// Folders inside folders looked into for fonts.
 const MAX_DEPTH: usize = 8;
+/// Space left free on the disk besides what is installed.
+const SPARE_SPACE: u64 = 64 << 20;
+/// The name a downloaded licence gets, whatever its source calls it.
+pub const LICENSE: &str = "LICENSE.txt";
 /// The source of fonts installed from the person's own files.
 pub const FROM_FILES: &str = "file";
 
@@ -95,6 +101,8 @@ impl Installed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Store {
     root: PathBuf,
+    /// Bytes always left free on the disk.
+    pub(super) spare: u64,
 }
 
 impl Default for Store {
@@ -236,7 +244,7 @@ pub struct Removed {
 
 impl Store {
     pub fn at(root: PathBuf) -> Self {
-        Self { root }
+        Self { root, spare: SPARE_SPACE }
     }
 
     pub fn root(&self) -> &Path {
@@ -248,6 +256,14 @@ impl Store {
         let file = File::options().create(true).truncate(false).write(true).open(self.root.join(LOCK)).map_err(|e| self.failed(&e))?;
         file.lock().map_err(|e| self.failed(&e))?;
         Ok(file)
+    }
+
+    /// Whether `bytes` more fit on the disk; asked before they are written.
+    pub fn room_for(&self, bytes: u64) -> Result<(), String> {
+        match rustix::fs::statvfs(&self.root) {
+            Ok(disk) if disk.f_bavail.saturating_mul(disk.f_frsize) < bytes.saturating_add(self.spare) => Err(t("There isn't enough free space for this font").into()),
+            _ => Ok(()),
+        }
     }
 
     fn failed(&self, e: &std::io::Error) -> String {
@@ -266,7 +282,7 @@ impl Store {
             return None;
         }
         let mut text = Vec::new();
-        File::open(dir.join(RECEIPT)).ok()?.take(MAX_RECEIPT).read_to_end(&mut text).ok()?;
+        open_file(&dir.join(RECEIPT)).ok()?.take(MAX_RECEIPT).read_to_end(&mut text).ok()?;
         let mut receipt: Installed = serde_json::from_slice(&text).ok()?;
         receipt.files.retain(|f| plain(&f.name) && f.name != RECEIPT);
         receipt.folder = folder.into();
@@ -317,8 +333,15 @@ impl Store {
 
     /// Moves a finished family into the font folder, in place of an earlier
     /// copy from the same source. With `merge`, files of the earlier copy
-    /// that the new one doesn't have stay part of it.
-    pub fn commit(&self, mut staged: Staged, merge: bool) -> Result<Installed, String> {
+    /// stay part of it, except those the new one has a face in place of.
+    pub fn commit(&self, staged: Staged, merge: bool) -> Result<Installed, String> {
+        self.commit_synced(staged, merge, &sync)
+    }
+
+    /// [`Store::commit`], with `sync` to see a file or folder safely on the
+    /// disk. The new copy is, before the earlier one goes: whenever the
+    /// power fails, one of them is whole.
+    pub(super) fn commit_synced(&self, mut staged: Staged, merge: bool, sync: &dyn Fn(&Path) -> std::io::Result<()>) -> Result<Installed, String> {
         use std::os::unix::fs::PermissionsExt as _;
         if staged.receipt.fonts().next().is_none() {
             return Err(t("This file isn't a font, or it is damaged").into());
@@ -326,13 +349,20 @@ impl Store {
         let _lock = self.lock()?;
         let (family, source) = (staged.receipt.family.clone(), staged.receipt.source.clone());
         let before = self.copies(&source, &family);
+        let mut faces = Vec::new();
+        if merge && !before.is_empty() {
+            for file in staged.receipt.fonts() {
+                faces.extend(verify::faces(&staged.part(&file.name))?);
+            }
+        }
+        let replaced = |file: &Path| verify::faces(file).is_ok_and(|old| old.iter().all(|old| faces.iter().any(|new| new.replaces(old))));
         for before in before.iter().filter(|_| merge) {
             for file in &before.files {
                 if staged.receipt.files.iter().any(|f| f.sha256 == file.sha256) {
                     continue;
                 }
                 let from = self.root.join(&before.folder).join(&file.name);
-                if !intact(&from, file) {
+                if !intact(&from, file) || !file.license && replaced(&from) {
                     continue;
                 }
                 let (to, name) = staged.slot(&file.name);
@@ -346,7 +376,7 @@ impl Store {
         staged.receipt.installed_at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let text = serde_json::to_vec_pretty(&staged.receipt).map_err(|e| e.to_string())?;
         let receipt = staged.dir.path().join(RECEIPT);
-        std::fs::write(&receipt, text).and_then(|()| File::open(&receipt)?.sync_all()).map_err(|e| self.failed(&e))?;
+        std::fs::write(&receipt, text).and_then(|()| sync(&receipt)).map_err(|e| self.failed(&e))?;
         // Temporary folders are private; fonts are for every program.
         std::fs::set_permissions(staged.dir.path(), std::fs::Permissions::from_mode(0o755)).map_err(|e| self.failed(&e))?;
         // A name says which files are in it, and a copy still there keeps
@@ -355,12 +385,16 @@ impl Store {
         let free = |name: &str| std::fs::symlink_metadata(self.root.join(name)).is_err();
         let folder = unused(&name_for(&staged.receipt), free);
         for file in &staged.receipt.files {
-            std::fs::rename(staged.part(&file.name), staged.dir.path().join(&file.name)).map_err(|e| self.failed(&e))?;
+            let placed = staged.dir.path().join(&file.name);
+            std::fs::rename(staged.part(&file.name), &placed).and_then(|()| sync(&placed)).map_err(|e| self.failed(&e))?;
         }
+        sync(staged.dir.path()).map_err(|e| self.failed(&e))?;
         std::fs::rename(staged.dir.path(), self.root.join(&folder)).map_err(|e| self.failed(&e))?;
-        let _ = File::open(&self.root).and_then(|d| d.sync_all());
+        let safe = sync(&self.root).map_err(|e| self.failed(&e));
         for before in &before {
-            if let Err(e) = self.delete(before) {
+            // Both stay when the new one may not be on the disk yet; the
+            // next change takes every earlier copy away.
+            if let Err(e) = safe.clone().and_then(|()| self.delete(before)) {
                 tracing::warn!("the earlier copy of {family}: {e}");
             }
         }
@@ -440,6 +474,23 @@ impl Store {
             // fontconfig also looks for itself when a program starts.
             Err(e) => tracing::info!("fc-cache didn't run: {e}"),
         }
+    }
+}
+
+/// Opens the plain file at `path`. Anything else is refused at once: a
+/// named pipe would keep whoever opens it waiting for a writer.
+pub(super) fn open_file(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let file = File::options().read(true).custom_flags((rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOCTTY).bits().cast_signed()).open(path)?;
+    if file.metadata()?.is_file() { Ok(file) } else { Err(std::io::Error::other(t("It isn't a file"))) }
+}
+
+/// Waits until the file or folder at `path` is on the disk. A file system
+/// that can't be asked about a folder has nothing to wait for.
+fn sync(path: &Path) -> std::io::Result<()> {
+    match File::open(path)?.sync_all() {
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported) => Ok(()),
+        done => done,
     }
 }
 

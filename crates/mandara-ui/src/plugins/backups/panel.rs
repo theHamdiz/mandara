@@ -24,7 +24,8 @@ const PROGRESS_H: f32 = 5.0;
 fn button(id: impl Into<SharedString>, glyph: &'static str, label: impl Into<SharedString>, p: &MandaraPalette, action: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let action: super::super::panel_fx::controls::Action = std::rc::Rc::new(action);
     let click = action.clone();
-    super::super::panel_fx::controls::keyboard(pill_button(id.into(), Some(glyph), label, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action).into_any_element()
+    // In a row of its own, so a column does not stretch it.
+    div().flex_none().row().child(super::super::panel_fx::controls::keyboard(pill_button(id.into(), Some(glyph), label, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action)).into_any_element()
 }
 
 fn snapshot(row: &super::timeline::Row, busy: bool, model: &Shared, p: &MandaraPalette) -> AnyElement {
@@ -175,8 +176,8 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
         if rows.len() > super::timeline::ROWS_PER_PAGE {
             let previous = model.clone(); let next = model.clone();
             let mut pages = div().row().gap(px(tokens::SM));
-            if page > 0 { pages = pages.child(button("backup-previous", "chevron-left", t("Previous"), p, move |_, cx| { previous.borrow_mut().history_page = page - 1; previous.borrow().views.notify(cx); })); }
-            if (page + 1) * super::timeline::ROWS_PER_PAGE < rows.len() { pages = pages.child(button("backup-next", "chevron-right", t("Next"), p, move |_, cx| { next.borrow_mut().history_page = page + 1; next.borrow().views.notify(cx); })); }
+            if page > 0 { pages = pages.child(button("backup-previous", crate::bidi::dir_icon("chevron-left"), t("Previous"), p, move |_, cx| { previous.borrow_mut().history_page = page - 1; previous.borrow().views.notify(cx); })); }
+            if (page + 1) * super::timeline::ROWS_PER_PAGE < rows.len() { pages = pages.child(button("backup-next", crate::bidi::dir_icon("chevron-right"), t("Next"), p, move |_, cx| { next.borrow_mut().history_page = page + 1; next.borrow().views.notify(cx); })); }
             list = list.child(pages);
         }
     }

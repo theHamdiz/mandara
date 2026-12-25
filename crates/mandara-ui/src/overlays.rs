@@ -3937,7 +3937,7 @@ fn result_line(text: String) -> gpui::AnyElement {
     if crate::bidi::rtl() {
         crate::bidi::paragraph(crate::bidi::rtl_line(text))
     } else {
-        text.into_any_element()
+        crate::bidi::name(text)
     }
 }
 

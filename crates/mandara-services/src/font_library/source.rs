@@ -10,7 +10,8 @@
 //! `notofonts` on GitHub, at a fixed commit, and checked before use.
 //!
 //! An added address is anyone's: it is read over HTTPS, held to the same
-//! shape and marked as not curated.
+//! shape, marked as not curated, and can't point at this computer or its
+//! network unless it is there itself ([`Net::for_source`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -279,7 +280,7 @@ impl Sources<'_> {
     /// Fetches an added address. Returns its name and how many families it
     /// lists.
     pub fn fetch_added(&self, net: &Net, address: &str, stop: &AtomicBool) -> Result<(String, usize), String> {
-        let work = self.work()?;
+        let (net, work) = (net.for_source(address), self.work()?);
         net.file(address, &work.path().join(INDEX), MAX_DOWNLOAD, stop, &mut |_| {})?;
         let mut parsed = Self::read(work.path(), Rules { repo: index::any_repo })?;
         let m = &parsed.meta;
