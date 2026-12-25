@@ -83,6 +83,12 @@ impl Lingo {
         if self.eastern { arabic_numerals(&s) } else { s }
     }
 
+    /// `n` percent. Beside Arabic digits the sign is the Arabic one, to
+    /// their left: a number alone has no letter to say so, the mark does.
+    pub fn percent(&self, n: u32) -> String {
+        if self.eastern { self.digits(format!("{n}٪\u{200F}")) } else { format!("{n}%") }
+    }
+
     /// `key` (an English catalog key) in the widget's language.
     pub fn word(&self, key: &str) -> String {
         match self.lang {

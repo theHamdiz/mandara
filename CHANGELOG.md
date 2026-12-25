@@ -94,6 +94,8 @@ and hadith shows whole, with as many Jannah reminders a day as you like.
   icons and links in the sidebar cards are on the correct side, and one card no
   longer mixes ١٢٣ with 123. Lists of surahs, books and hadith start at the
   right edge.
+- **The reading progress widgets are tidy.** The surah's name no longer runs
+  into the line below it, and Arabic shows ٪ beside its own digits.
 - **Every mark of a verse has its room.** Pause signs no longer run into the
   line above, vowel marks aren't cut off in lists, and a line never starts with
   a pause sign, a full stop, a closing quotation mark or the dash that closes a
