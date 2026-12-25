@@ -201,14 +201,13 @@ mod tests {
     /// [`Bidi::clamp_text`], but for these.
     #[test]
     fn text_cut_to_its_lines_always_ends_with_an_ellipsis() {
-        const EXCEPT: [(&str, usize); 5] = [
+        const EXCEPT: [(&str, usize); 4] = [
             ("bidi.rs", 1),
             // The hub is made as large as its text, which it lays out itself.
             ("desktop_menu/ring.rs", 3),
             // Puts its own "…" where it folds.
             ("plugins/reading.rs", 1),
             // Rewritten elsewhere at the moment.
-            ("plugins/notifications.rs", 1),
             ("plugins/radio/panel.rs", 1),
         ];
         fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut Vec<(String, usize)>) {
