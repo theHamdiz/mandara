@@ -690,7 +690,7 @@ jobs:
           **Install** with one command:
 
           ```sh
-          sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://thehamdiz.github.io/mandara/install.sh -o "$f" && sh "$f" "$@"' sh
+          sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://mandara.sh/install.sh -o "$f" && sh "$f" "$@"' sh
           ```
 
           Or download the tarball for your CPU, `tar xf` it and run `./mandara-*/bin/mandara install`.

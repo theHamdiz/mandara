@@ -73,6 +73,9 @@ with as many Jannah reminders a day as you like.
 
 ### Improved
 
+- **A new address: mandara.sh.** The website, the guides and the install command
+  now live at [mandara.sh](https://mandara.sh/). Links to the old address still
+  lead there.
 - **Support Mandara on Patreon.** Studio → About, the website, the README and
   GitHub's Sponsor button link to it beside Ko-fi.
 - **Choose digits and calendar for all desktop clocks at once.** Studio →
