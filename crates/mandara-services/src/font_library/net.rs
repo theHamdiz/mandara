@@ -258,11 +258,12 @@ impl Net {
 
     /// The answer, or the server's error code.
     fn ask(&self, url: &str, accept: Option<&str>) -> Result<Result<ureq::http::Response<ureq::Body>, u16>, String> {
-        crate::offline::check()?;
         let unreachable = |e: &dyn std::fmt::Display| tf("Could not reach the server: {error}", &[("error", e)]);
         let mut url = url::Url::parse(url).map_err(|e| unreachable(&e))?;
         let mut hops = 0;
         loop {
+            // Offline mode may go on while a server answers.
+            crate::offline::check()?;
             let uri: ureq::http::Uri = url.as_str().parse().map_err(|e| unreachable(&e))?;
             // Through a proxy only the name is known here.
             if !self.home.as_ref().is_some_and(|home| home.holds(&uri)) && local_name(host_of(&uri)) {
@@ -475,6 +476,23 @@ mod tests {
         assert_eq!(net.bytes(&url("fonts.example.com"), None, 9, &AtomicBool::new(false)).unwrap(), b"a");
         assert!(net.bytes(&url("other.example.com"), None, 9, &AtomicBool::new(false)).unwrap_err().contains("your own computer or network"));
         assert_eq!(server.asked(), ["/a.ttf"]);
+    }
+
+    /// Offline mode switched on while a server answers with a redirect: where
+    /// it leads is never asked.
+    #[test]
+    fn offline_mode_stops_before_the_next_server() {
+        let switch = crate::offline::switching();
+        let server = Server::start_with(&switch);
+        server.put("/b.ttf", "b");
+        server.send_on("/a.ttf", server.url("/b.ttf"));
+        let ask = || server.net().bytes(&server.url("/a.ttf"), None, 9, &AtomicBool::new(false));
+        assert_eq!(ask().unwrap(), b"b");
+        server.then_offline();
+        assert_eq!(ask().unwrap_err(), crate::offline::blocked());
+        assert_eq!(server.asked(), ["/a.ttf", "/b.ttf", "/a.ttf"]);
+        assert_eq!(ask().unwrap_err(), crate::offline::blocked());
+        assert_eq!(server.asked().len(), 3, "nor is the first one again");
     }
 
     /// Where Mandara's own hosts send on to is checked like everything else.

@@ -771,7 +771,7 @@ fn body(p: &Productivity, ui: &Ui, f: &Fields, palette: &MandaraPalette, limit: 
         );
     }
     let strip = ui.borrow().chips.clone();
-    blocks.push(strip.with_chevrons(ids.chips, strip.row(ids.chips).row().items_center().gap(px(CHIP_GAP_PX)).children(chips), CHIP_H_PX + CHIP_STRIP_PAD_PX, palette));
+    blocks.push(strip.with_chevrons(ids.chips, strip.row(ids.chips).items_center().gap(px(CHIP_GAP_PX)).children(chips), CHIP_H_PX + CHIP_STRIP_PAD_PX, palette));
     if state.naming.is_some() {
         blocks.push(div().child(f.name.clone()).into_any_element());
     }

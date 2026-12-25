@@ -1435,7 +1435,8 @@ fn chip(m: &Shared, palette: &MandaraPalette, window: &Window, cx: &App) -> AnyE
     let failed = if alert_enabled(cx) { m.borrow().failed_total() } else { 0 };
     let coral = palette.urgent_coral;
     div()
-        .row()
+        // The bar's chips read left to right in every language.
+        .ltr_row()
         .items_center()
         .gap(px(CHIP_GAP_PX))
         .child(icon("server", crate::style::bar_icon(CHIP_ICON_PX), if failed > 0 { readable(coral, palette) } else { palette.on_surface }))

@@ -1021,7 +1021,7 @@ impl StudioView {
             nav.into_any_element()
         } else {
             let strip = grid::strip("store-tabs");
-            let row = strip.row("store-tabs").row().items_center().h(px(track_h)).child(nav);
+            let row = strip.row("store-tabs").items_center().h(px(track_h)).child(nav);
             strip.with_chevrons("store-tabs", row, track_h, p)
         };
         // The search: an inset field with a clear button and, while it
@@ -1112,7 +1112,7 @@ impl StudioView {
                 .into_any_element()
         });
         let strip = grid::strip("store-chips");
-        let row = strip.row("store-chips").row().items_center().gap(px(SPACE_8_PX)).h(px(CHIP_H_PX)).children(row.map(|c| div().flex_none().child(c)));
+        let row = strip.row("store-chips").items_center().gap(px(SPACE_8_PX)).h(px(CHIP_H_PX)).children(row.map(|c| div().flex_none().child(c)));
         strip.with_chevrons("store-chips", row, CHIP_H_PX, p)
     }
 

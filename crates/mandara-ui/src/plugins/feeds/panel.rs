@@ -125,7 +125,8 @@ pub(super) fn bar(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -
     let glyph = icon("rss", crate::style::bar_icon(BAR_ICON_PX), if unread > 0 { readable(palette.primary, palette) } else { palette.on_surface });
     let accent = readable(palette.primary, palette);
     match style {
-        BarStyle::Count => div().row().items_center().gap(px(BAR_GAP)).child(glyph)
+        // The bar's chips read left to right in every language.
+        BarStyle::Count => div().ltr_row().items_center().gap(px(BAR_GAP)).child(glyph)
             .when(unread > 0, |el| el.child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(crate::fonts::tabular_nums()).child(count_text(unread))))
             .into_any_element(),
         BarStyle::Icon => div().relative().child(glyph)
@@ -133,7 +134,7 @@ pub(super) fn bar(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -
             .into_any_element(),
         // A superscript pill that overlaps the icon's corner inside the
         // item's own box (the bar clips anything above it).
-        BarStyle::Badge => div().row().items_start().child(glyph)
+        BarStyle::Badge => div().ltr_row().items_start().child(glyph)
             .when(unread > 0, |el| el.child(
                 div().ml(px(BADGE_OVERLAP)).h(px(BADGE_H)).min_w(px(BADGE_H)).px(px(BADGE_PAD_X)).rounded_full()
                     .bg(accent.hsla()).text_color(palette.on_primary.hsla()).text_size(px(BADGE_TEXT)).font_weight(FontWeight::BOLD).font_features(crate::fonts::tabular_nums())
@@ -348,7 +349,7 @@ fn card(lib: &super::Library, item: Item, index: usize, selected: bool, now: i64
     div().h(px(CARD_H)).pb(px(CARD_GAP)).child(
         div().id(("feeds-card", index)).size_full().relative().rounded(px(crate::style::radius(CARD_RADIUS))).bg(fill.hsla()).hover(move |s| if selected { s } else { s.bg(hover.hsla()) }).cursor_pointer().overflow_hidden()
             .pl(px(CARD_PAD_X)).pr(px(CARD_PAD_X)).py(px(CARD_PAD_Y)).row().items_center().gap(px(tokens::MD))
-            .child(div().absolute().top(px(CARD_PAD_Y)).bottom(px(CARD_PAD_Y)).left(px(0.0)).w(px(CARD_ACCENT_W)).rounded_full().bg(tint.with_alpha(if read { 0.0 } else { 1.0 }).hsla()))
+            .child(div().absolute().top(px(CARD_PAD_Y)).bottom(px(CARD_PAD_Y)).inset_start(px(0.0)).w(px(CARD_ACCENT_W)).rounded_full().bg(tint.with_alpha(if read { 0.0 } else { 1.0 }).hsla()))
             .child(words)
             .children(thumb)
             .on_click(move |_, _, cx| {

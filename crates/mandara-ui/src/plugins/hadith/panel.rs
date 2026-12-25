@@ -1122,7 +1122,7 @@ fn filter_chips(c: &Ctx, have: &[Collection]) -> AnyElement {
             Rc::new(move |u: &mut Ui| u.filter_grade = if u.filter_grade == Some(class) { None } else { Some(class) }),
         ));
     }
-    strip.with_chevrons("hadith-chips", strip.row("hadith-chips").row().items_center().gap(px(CHIP_GAP)).children(chips), CHIPS_H, palette)
+    strip.with_chevrons("hadith-chips", strip.row("hadith-chips").items_center().gap(px(CHIP_GAP)).children(chips), CHIPS_H, palette)
 }
 
 // ── Bookmarks ────────────────────────────────────────────────────────────

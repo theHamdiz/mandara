@@ -1097,7 +1097,7 @@ impl StudioView {
             .flex_wrap()
             .items_center()
             .gap(px(SPACE_6_PX))
-            .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::MEDIUM).text_color(p.on_surface_variant.hsla()).mr(px(SPACE_4_PX)).child(t("Menu resolution")))
+            .child(div().text_size(px(TEXT_12_PX)).font_weight(FontWeight::MEDIUM).text_color(p.on_surface_variant.hsla()).pad_end(px(SPACE_4_PX)).child(t("Menu resolution")))
             .children(MENU_SIZES.iter().enumerate().map(|(i, (w, h))| {
                 chip(SharedString::from(format!("boot-size-{i}")), format!("{w} × {h}"), i == picked, p).tab_index(0).font_features(mandara_ui::fonts::tabular_nums()).on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     st(cx).menu_size = i;
