@@ -509,7 +509,7 @@ impl Forecast {
             feels_like: w.feels_like,
             humidity: w.humidity,
             wind: w.wind,
-            condition: mandara_i18n::untranslate(w.condition.label()),
+            condition: w.condition.key().into(),
             place: place.into(),
             days: w
                 .days

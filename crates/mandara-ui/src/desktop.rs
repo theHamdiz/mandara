@@ -318,7 +318,7 @@ pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
             (
                 crate::plugins::weather::condition_icon(w.condition, w.is_day),
                 l.digits(cfg.units().format_degrees(w.temp)),
-                l.word(&mandara_i18n::untranslate(w.condition.label())),
+                l.word(w.condition.key()),
             )
         });
     let calendar = l.calendar;

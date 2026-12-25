@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tf, tk};
 use serde::{Deserialize, Serialize};
 
 use crate::actor::{Envelope, ServiceHandle, reply};
@@ -45,15 +45,20 @@ impl Condition {
 
     /// The condition's name in the current language.
     pub fn label(self) -> &'static str {
+        t(self.key())
+    }
+
+    /// Its name in English, to translate into a language of a widget's own.
+    pub fn key(self) -> &'static str {
         match self {
-            Condition::Clear => t("Clear sky"),
-            Condition::PartlyCloudy => t("Partly cloudy"),
-            Condition::Cloudy => t("Cloudy"),
-            Condition::Fog => t("Fog"),
-            Condition::Drizzle => t("Drizzle"),
-            Condition::Rain => t("Rain"),
-            Condition::Snow => t("Snow"),
-            Condition::Thunder => t("Thunderstorm"),
+            Condition::Clear => tk("Clear sky"),
+            Condition::PartlyCloudy => tk("Partly cloudy"),
+            Condition::Cloudy => tk("Cloudy"),
+            Condition::Fog => tk("Fog"),
+            Condition::Drizzle => tk("Drizzle"),
+            Condition::Rain => tk("Rain"),
+            Condition::Snow => tk("Snow"),
+            Condition::Thunder => tk("Thunderstorm"),
         }
     }
 }
@@ -336,6 +341,17 @@ pub fn spawn_weather_service(initial: WeatherQuery) -> WeatherService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Turkish says "Açık" for a clear sky, for Light and for On.
+    #[test]
+    fn the_condition_keeps_its_own_word_in_every_language() {
+        use mandara_i18n::{Lang, tr_in, with_language};
+        with_language(Some(Lang::Tr), || {
+            assert_eq!(tr_in(Lang::En, Condition::Clear.key()), "Clear sky");
+            assert_eq!(tr_in(Lang::De, Condition::Clear.key()), "Klar");
+            assert_eq!(tr_in(Lang::Tr, Condition::Clear.key()), Condition::Clear.label());
+        });
+    }
 
     #[test]
     fn a_clear_sky_is_not_the_name_of_a_button() {
