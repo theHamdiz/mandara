@@ -24,6 +24,7 @@ use gpui::{
 use mandara_core::ToGpui as _;
 use mandara_theme::MandaraPalette;
 
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 
 /// Movement (logical px) after which a press is a drag, not a click.
@@ -91,7 +92,8 @@ impl HStrip {
     }
 
     /// The scrolling row (`overflow_x_scroll`, tracked), with the wheel and
-    /// drag handling. Add the children and layout styles to it.
+    /// drag handling. It already runs in reading order, which the scroll
+    /// range relies on: add the children and other layout styles to it.
     pub fn row(&self, id: impl Into<ElementId>) -> Stateful<Div> {
         let (wheel, down, moving, drag_down, drag_move, drag_up, drag_out) =
             (self.scroll.clone(), self.scroll.clone(), self.scroll.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone(), self.drag.clone());
@@ -110,6 +112,7 @@ impl HStrip {
                 }
             })
             .id(id)
+            .row()
             .when(range > 0.0, |el| el.justify_end())
             .overflow_x_scroll()
             .track_scroll(&self.scroll)
@@ -195,7 +198,6 @@ mod tests {
     use gpui::{AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, WindowHandle, WindowOptions, canvas, div, px, size};
 
     use super::{HStrip, settled};
-    use crate::bidi::Bidi as _;
 
     const WIDTH: f32 = 200.0;
     const CHIP: f32 = 80.0;
@@ -216,7 +218,7 @@ mod tests {
                 let mark = canvas(move |bounds, _, _| if i == 0 { first.set(bounds) }, |_, _, _, _| {}).size_full();
                 div().flex_none().w(px(CHIP)).h_full().child(mark)
             });
-            div().w(px(WIDTH)).h(px(CHIP)).child(self.strip.row("chips").w_full().h_full().row().children(chips))
+            div().w(px(WIDTH)).h(px(CHIP)).child(self.strip.row("chips").w_full().h_full().children(chips))
         }
     }
 
