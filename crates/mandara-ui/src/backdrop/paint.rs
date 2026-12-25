@@ -874,18 +874,18 @@ mod tests {
             });
             (parts.collect::<Vec<_>>().join(" "), gaps, geo.pill_box)
         };
-        let (english, gaps, pill_box) = on_screen(false, false);
-        assert_eq!(english, "date · day month year · sun 23° Clear");
+        assert_eq!(on_screen(false, false).0, "date · day month year · sun 23° Clear");
         // An Arabic Hijri date on an English clock still reads from the right.
         assert_eq!(on_screen(true, false).0, "date · year month day · sun 23° Clear");
         // Arabic, and Persian or Urdu with their own month names: the date
         // is at the right, the weather at the left.
         for hijri_arabic in [true, false] {
+            let (_, gaps, pill_box) = on_screen(hijri_arabic, false);
             let (parts, mut mirrored, mirrored_box) = on_screen(hijri_arabic, true);
             assert_eq!(parts, "Clear 23° sun · year month day · date");
             mirrored.reverse();
             assert_eq!(mirrored, gaps, "the spacing goes with the parts");
-            assert!((mirrored_box.2 - pill_box.2).abs() < 1.0 || hijri_arabic, "the same width");
+            assert!((mirrored_box.2 - pill_box.2).abs() < 1.0, "the same width: {mirrored_box:?} {pill_box:?}");
         }
     }
 

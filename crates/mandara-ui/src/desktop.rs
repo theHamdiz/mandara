@@ -158,13 +158,38 @@ pub fn clock_lines(now: &NaiveDateTime, style: ClockStyle, h24: bool, eastern: b
 
 /// The depth clock's language, digits and calendar.
 pub(crate) fn depth_lingo(clock: &mandara_config::desktop_widgets::ClockWidget, cfg: &ShellConfig) -> Lingo {
-    let clock = mandara_config::desktop_widgets::ClockWidget { locale: clock.locale.following(&cfg.datetime), ..clock.clone() };
-    Lingo::of_clock(&clock, cfg.general.locale.is_rtl())
+    Lingo::of_clock_following(clock, &cfg.datetime, cfg.general.locale.is_rtl())
+}
+
+/// What the depth clock's digits and date come from besides the time: a
+/// date line is good for as long as this is the same.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct DepthText {
+    clock: Option<Lingo>,
+    interface: mandara_i18n::Lang,
+    /// Day and month names may have a language of their own.
+    names: chrono::Locale,
+    hijri_offset: i64,
+}
+
+impl DepthText {
+    pub(crate) fn of(cfg: &ShellConfig) -> Self {
+        Self {
+            clock: cfg.desktop.widgets.depth_clock().map(|(_, clock)| depth_lingo(clock, cfg)),
+            interface: mandara_i18n::language(),
+            names: crate::widgets::clock::locale(),
+            hijri_offset: hijri_offset(cfg),
+        }
+    }
+
+    pub(crate) fn eastern(&self) -> bool {
+        self.clock.is_some_and(|clock| clock.eastern)
+    }
 }
 
 /// Whether the depth clock writes Eastern Arabic digits.
 pub fn depth_eastern(cfg: &ShellConfig) -> bool {
-    cfg.desktop.widgets.depth_clock().is_some_and(|(_, clock)| depth_lingo(clock, cfg).eastern)
+    DepthText::of(cfg).eastern()
 }
 
 // ── Ink ──────────────────────────────────────────────────────────────────
@@ -256,12 +281,14 @@ pub struct DateLine {
 pub fn hijri_today(cfg: &ShellConfig, cx: &App) -> (i64, usize, i64) {
     let now = Local::now().naive_local();
     let maghrib = crate::plugins::prayer::today(cx).get(mandara_services::prayer::Prayer::Maghrib);
-    let offset: i64 = cfg
-        .plugins
-        .setting(crate::plugins::prayer::ID, "hijri_offset", 0_i64);
     crate::plugins::prayer::hijri(
-        now.date() + TimeDelta::days(offset + (now.time() >= maghrib) as i64),
+        now.date() + TimeDelta::days(hijri_offset(cfg) + (now.time() >= maghrib) as i64),
     )
+}
+
+/// The days the Hijri date was set apart from the computed one.
+fn hijri_offset(cfg: &ShellConfig) -> i64 {
+    cfg.plugins.setting(crate::plugins::prayer::ID, "hijri_offset", 0)
 }
 
 pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
@@ -624,6 +651,53 @@ mod tests {
             clock_lines(&midnight, ClockStyle::Classic, false, false),
             ["12:30"]
         );
+    }
+
+    #[test]
+    fn a_date_line_is_made_anew_for_other_digits_dates_and_languages() {
+        use mandara_config::desktop_widgets::{Calendar, ClockFace, ClockWidget, DesktopWidget, Numerals, WidgetKind};
+        use mandara_i18n::{Lang, with_language};
+        let mut cfg = ShellConfig::default();
+        cfg.desktop.widgets.items = vec![DesktopWidget { kind: WidgetKind::Clock(ClockWidget::with_face(ClockFace::Stacked)), ..Default::default() }];
+        let before = with_language(Some(Lang::En), || DepthText::of(&cfg));
+        let own = |cfg: &mut ShellConfig, set: fn(&mut mandara_config::desktop_widgets::TextOptions)| set(cfg.desktop.widgets.items[0].kind.locale_mut().unwrap());
+        let changes: [&dyn Fn(&mut ShellConfig); 7] = [
+            &|cfg| cfg.datetime.desktop_numerals = Numerals::EasternArabic,
+            &|cfg| cfg.datetime.desktop_calendar = Calendar::Hijri,
+            &|cfg| own(cfg, |text| text.numerals = Numerals::EasternArabic),
+            &|cfg| own(cfg, |text| text.calendar = Calendar::Both),
+            &|cfg| own(cfg, |text| text.hijri_in_arabic = Some(true)),
+            &|cfg| own(cfg, |text| text.language = "de".into()),
+            &|cfg| drop(cfg.plugins.settings.entry(crate::plugins::prayer::ID.into()).or_default().insert("hijri_offset".into(), 1.into())),
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let mut cfg = cfg.clone();
+            change(&mut cfg);
+            assert_ne!(with_language(Some(Lang::En), || DepthText::of(&cfg)), before, "{i}");
+        }
+        assert_ne!(with_language(Some(Lang::De), || DepthText::of(&cfg)), before);
+        cfg.general.clock_24h ^= true;
+        assert_eq!(with_language(Some(Lang::En), || DepthText::of(&cfg)), before, "what the date isn't made of");
+    }
+
+    #[test]
+    fn a_depth_clock_reads_the_same_with_and_without_a_copy_of_its_text() {
+        use mandara_config::desktop_widgets::{Calendar, ClockFace, ClockWidget, Numerals, TextOptions};
+        use mandara_i18n::{Lang, with_language};
+        let mut cfg = ShellConfig::default();
+        for (interface, language, face) in [(Lang::En, "", ClockFace::Arabic), (Lang::Ar, "", ClockFace::Stacked), (Lang::Fa, "en", ClockFace::Classic), (Lang::En, "ur", ClockFace::Arabic)] {
+            for numerals in Numerals::ALL {
+                for calendar in Calendar::ALL {
+                    (cfg.datetime.desktop_numerals, cfg.datetime.desktop_calendar) = (numerals, calendar);
+                    let mut clock = ClockWidget::with_face(face);
+                    clock.locale = TextOptions { language: language.into(), ..Default::default() };
+                    let copied = ClockWidget { locale: clock.locale.following(&cfg.datetime), ..clock.clone() };
+                    with_language(Some(interface), || {
+                        assert_eq!(depth_lingo(&clock, &cfg), Lingo::of_clock(&copied, cfg.general.locale.is_rtl()), "{interface:?} {language} {numerals:?} {calendar:?}");
+                    });
+                }
+            }
+        }
     }
 
     #[test]

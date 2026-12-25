@@ -9,6 +9,7 @@
 //! ([`mandara_config::widget_text`]).
 
 use chrono::NaiveDate;
+use mandara_config::desktop::DateTimeConfig;
 use mandara_config::desktop_widgets::{Calendar, ClockWidget, TextOptions};
 use mandara_i18n::Lang;
 
@@ -19,7 +20,7 @@ use crate::widgets::clock::{arabic_numerals, localized};
 pub type HijriDate = (i64, usize, i64);
 
 /// A widget's resolved language settings.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Lingo {
     /// `None`: the interface language (and the date language override).
     pub lang: Option<Lang>,
@@ -51,6 +52,15 @@ impl Lingo {
     pub fn of_clock(clock: &ClockWidget, ui_rtl: bool) -> Self {
         let written = clock.locale.lang(mandara_i18n::language());
         Self { calendar: clock.calendar(written), ..Self::of(&clock.locale, ui_rtl, Some(clock.eastern(written))) }
+    }
+
+    /// [`Lingo::of_clock`] once the clock follows `chosen`, for every frame:
+    /// it copies no text.
+    pub fn of_clock_following(clock: &ClockWidget, chosen: &DateTimeConfig, ui_rtl: bool) -> Self {
+        let code = clock.locale.language.trim();
+        let lang = Lang::from_code(code).filter(|_| !code.is_empty());
+        let (eastern, calendar, hijri_in_arabic) = clock.text_in(lang.unwrap_or_else(mandara_i18n::language), chosen);
+        Self { lang, rtl: lang.map_or(ui_rtl, Lang::is_rtl), eastern, calendar, hijri_in_arabic }
     }
 
     /// [`Lingo::of`] for a plugin's widget: the widget's own language, else
