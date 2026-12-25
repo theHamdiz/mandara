@@ -205,8 +205,8 @@ impl Lang {
 
     /// Parses `ar`, `ar_EG.UTF-8`, `zh-CN`, … Unknown languages → `None`.
     pub fn from_code(code: &str) -> Option<Lang> {
-        let primary = code.trim().split(['_', '-', '.', '@']).next()?.to_ascii_lowercase();
-        Lang::ALL.into_iter().find(|l| l.code() == primary)
+        let primary = code.trim().split(['_', '-', '.', '@']).next()?;
+        Lang::ALL.into_iter().find(|l| l.code().eq_ignore_ascii_case(primary))
     }
 
     /// The desktop's language (`LC_ALL`, `LC_MESSAGES`, `LANG`), English

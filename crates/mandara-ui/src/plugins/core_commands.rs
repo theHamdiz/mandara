@@ -2051,7 +2051,10 @@ pub fn register(r: &mut PluginRegistry) {
     r.command(
         core,
         CommandSpec::new("quit", mandara_i18n::tk("Quit Mandara Shell"), |_, cx| {
-            mandara_core::shell_lifetime::ShellLifetime::quit(cx);
+            // A display change nobody kept is undone first. A restart
+            // leaves that to the shell that starts next.
+            use mandara_services::outputs;
+            mandara_core::shell_lifetime::ShellLifetime::quit_after(outputs::unfinished().then(outputs::finish), cx);
             Ok(json!("bye"))
         }),
     );

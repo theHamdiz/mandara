@@ -168,6 +168,7 @@ zbus = { version = "5", default-features = false, features = ["async-io"] }
 # Share GPUI's keyring client and async runtime rather than linking another.
 oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13", default-features = false, features = ["async-std", "native_crypto"] }
 async-io = "2"
+async-signal = "0.2"
 pure-onnx-ocr = "0.3.2"
 # The ONNX engine pure-onnx-ocr runs on (same version, nothing new to
 # build): the wallpaper depth model (mandara-services depth_model.rs).

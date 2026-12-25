@@ -161,7 +161,7 @@ fn blurb(look: &LookDef) -> String {
             tk("Monochrome ink: a hairline bar dense with stats, a greeting and a calendar.")
         }
         "montaza-crimson" => {
-            tk("Bold palace red: a framed spectrum box, an Arabic clock and calligraphy.")
+            tk("Bold palace red: a framed spectrum box, a large clock and calligraphy.")
         }
         "qaitbay-forest" => {
             tk("Deep green: a giant stacked clock behind the subject and a dock media chip.")
@@ -563,7 +563,7 @@ fn thumbnail(look: &LookDef, lp: &MandaraPalette, cfg: &ShellConfig) -> AnyEleme
     if let Some((face, anchor)) = look.clock {
         let text: SharedString = match face {
             ClockFace::Stacked => "12\n45".into(),
-            ClockFace::Arabic => "١٢:٤٥".into(),
+            ClockFace::Arabic if mandara_i18n::language().is_rtl() => "١٢:٤٥".into(),
             ClockFace::Greeting => "Hello".into(),
             _ => "12:45".into(),
         };

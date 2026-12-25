@@ -108,8 +108,9 @@ is on, one timer sleeps until the next change.
   when it must. They pause and drop the decoder behind windows, while
   locked, with the screens off and on battery; the picker marks them with
   a badge, and Match colors themes the desktop from a frame of the clip.
-- **Depth desktop clock**: a big Alexandria / Cairo clock, a Gregorian +
-  Hijri date pill and a ring that moves with your music, drawn *behind* the
+- **Depth desktop clock**: a big Alexandria / Cairo clock, a date pill (with
+  the Hijri date in Arabic, Persian and Urdu, or when you choose it) and a
+  ring that moves with your music, drawn *behind* the
   wallpaper's subject. Mandara finds the subject itself, either with its
   hand-tuned finder (no download, skipped when unsure) or with a small depth
   model downloaded on demand and run once per wallpaper at idle priority,

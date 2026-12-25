@@ -136,11 +136,12 @@ fn progress(w: &HadithWidget, info: &HadithInfo, l: &Lingo, k: f32, m: &mut dyn 
     let Some(p) = p else { return Composition::with_hits(marks, Vec::new()) };
     y = text_block(&p.arabic, &style(FontRole::Hadith, px(TILE_ARABIC), face::REGULAR), width, if l.rtl { 1.0 } else { 0.0 }, 1, InkRole::Accent, 1.0, y, &mut marks, m);
     if !l.arabic() {
+        y += px(TILE_GAP) / 2.0;
         y = text_block(&l.word(&p.title), &style(w.look.font, px(TILE_TITLE), face::SEMIBOLD), width, align, 2, InkRole::Fg, 1.0, y, &mut marks, m);
     }
     y += px(TILE_GAP);
     let frac = if p.total > 0 { (p.read as f32 / p.total as f32).clamp(0.0, 1.0) } else { 0.0 };
-    let pct = l.digits(format!("{}%", (frac * PERCENT).round() as u32));
+    let pct = l.percent((frac * PERCENT).round() as u32);
     y = text_block(&pct, &style(w.look.font, px(TILE_PERCENT), face::SEMIBOLD), width, align, 1, InkRole::Fg, 1.0, y, &mut marks, m);
     y += px(TILE_GAP) / 2.0;
     // The bar: a track and the share read, from the reading start.
@@ -281,6 +282,8 @@ mod tests {
         let w = HadithWidget { layout: HadithLayout::Collection, collection: HadithCollection::Muslim, ..Default::default() };
         let c = progress(&w, &info(String::new()), &lingo(false), 1.0, &mut Fixed);
         assert!(texts(&c).iter().any(|t| t == "5%"));
+        let eastern = progress(&w, &info(String::new()), &Lingo { eastern: true, ..lingo(true) }, 1.0, &mut Fixed);
+        assert!(texts(&eastern).iter().any(|t| t == "٥٪\u{200F}"));
         assert!(c.marks.iter().any(|m| matches!(m.kind, MarkKind::Rect { w, .. } if w > 0.0 && w < TILE_W) && m.ink == InkRole::Accent));
     }
 }

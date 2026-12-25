@@ -645,13 +645,12 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
         Vec::new()
     };
     let fonts = FontNames::from(&crate::fonts::fonts(cx));
-    let ui_rtl = cfg.general.locale.is_rtl();
     let depth = cfg
         .desktop
         .widgets
         .depth_clock()
         .map(|(_, c)| DepthLook {
-            eastern: c.eastern(widgets::lingo::Lingo::of(&c.locale, ui_rtl, None).arabic()),
+            eastern: desktop::depth_lingo(c, &cfg).eastern,
             family: (c.look.font != mandara_config::desktop_widgets::FontRole::Display).then(|| widgets::draw::family(&fonts.for_look(Some(&c.look)), c.look.font).to_string()),
         })
         .unwrap_or_default();
@@ -700,11 +699,11 @@ fn build_scene(outputs: &[String], cx: &mut App) -> Scene {
 pub(crate) fn widget_scene(cfg: &mandara_config::ShellConfig, outputs: &[String], cx: &mut App) -> widgets::WidgetScene {
     use mandara_config::desktop_widgets::WidgetKind;
     // A widget whose plugin is switched off isn't drawn.
-    let items: Vec<_> = cfg.desktop.widgets.painted().filter(|w| crate::desktop_plugins::shows(w, cfg, cx)).cloned().collect();
+    let items: Vec<_> = cfg.desktop.widgets.painted().filter(|w| crate::desktop_plugins::shows(w, cfg, cx)).map(|w| w.clone().following(&cfg.datetime)).collect();
     if items.is_empty() {
         return widgets::WidgetScene::default();
     }
-    let mut ws = widgets::WidgetScene { items, units: cfg.units(), h24: cfg.general.clock_24h, rtl: cfg.general.locale.is_rtl(), week_start: crate::plugins::clock::week_start_days(cx), ..widgets::WidgetScene::default() };
+    let mut ws = widgets::WidgetScene { items, units: cfg.units(), wind_unit: cfg.weather.wind_unit, h24: cfg.general.clock_24h, rtl: cfg.general.locale.is_rtl(), week_start: crate::plugins::clock::week_start_days(cx), ..widgets::WidgetScene::default() };
     let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
     ws.on_surface = palette.on_surface;
     ws.surface = palette.surface_container;
@@ -2756,8 +2755,7 @@ impl ClockFrame {
         let l = desktop::layout_in(lw, lh, cfg, safe);
         let tone = desktop::region_tone(tone, (l.center.0 / lw, l.center.1 / lh), (l.size * TONE_HALF_W_EM / lw, l.block_h * TONE_HALF_H_BLOCK / lh));
         let ink = desktop::ink_for(Some(tone), scene.primary);
-        let digits = |s: &String| if scene.depth.eastern { crate::widgets::clock::arabic_numerals(s) } else { crate::widgets::clock::western_numerals(s) };
-        let lines: Vec<String> = desktop::clock_lines(&chrono::Local::now().naive_local(), cfg.clock_style, scene.h24).iter().map(digits).collect();
+        let lines = desktop::clock_lines(&chrono::Local::now().naive_local(), cfg.clock_style, scene.h24, scene.depth.eastern);
         let fonts = FontNames { display: scene.depth.family.clone().unwrap_or_else(|| scene.fonts.display.clone()), ..scene.fonts.clone() };
         let input = DecorInput { logical: (lw, lh), scale120: geom.scale120, cfg, lines: &lines, date: scene.date.as_ref(), ink, fonts: &fonts, safe };
         let geo = DecorGeometry::new(&input, text);

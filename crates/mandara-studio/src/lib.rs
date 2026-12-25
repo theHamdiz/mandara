@@ -438,7 +438,7 @@ pub fn run(section: Option<&str>, state: ui_state::UiState, cx: &mut App) {
     // A display test this process runs ends with it: closing Studio
     // mid-countdown must not make an untested mode stick (the monitor
     // might not show it), so it is undone first.
-    quit_when_closed(|| mandara_services::outputs::can_revert().then(mandara_services::outputs::finish), cx);
+    quit_when_closed(|| mandara_services::outputs::unfinished().then(mandara_services::outputs::finish), cx);
     // Customizing an applied Look keeps it as a look of yours.
     app::looks_yours_watch(cx);
     open_at(section, cx);

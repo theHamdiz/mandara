@@ -98,6 +98,11 @@ pub(super) fn slideshow_locked(path: &str, cfg: &mandara_config::ShellConfig) ->
 const VIDEO_PAUSE: &[(&str, &str)] = &[("covered", tk("When windows cover it")), ("fullscreen", tk("Fullscreen only")), ("never", tk("Never"))];
 const LOCATION_MODE: &[(&str, &str)] = &[("manual", tk("Manual")), ("geoclue", tk("Location service (GeoClue)")), ("ip", tk("IP address lookup"))];
 const WIND: &[(&str, &str)] = &[("auto", tk("Follow units")), ("meters-per-second", tk("m/s")), ("knots", tk("Knots"))];
+/// The digits and dates of the clocks on the desktop, next to the clock
+/// panel's own.
+const DESKTOP_CLOCKS: &str = tk("Desktop clocks");
+const DESKTOP_NUMERALS: &[(&str, &str)] = &[("auto", tk("From the language")), ("western", tk("Western (123)")), ("eastern-arabic", tk("Eastern Arabic (١٢٣)"))];
+const DESKTOP_CALENDAR: &[(&str, &str)] = &[("auto", tk("From the language")), ("gregorian", tk("Gregorian")), ("hijri", tk("Hijri")), ("both", tk("Both"))];
 const LOCK_CLOCK: &[(&str, &str)] = &[("classic", tk("Classic")), ("stacked", tk("Stacked")), ("compact", tk("Compact"))];
 const LOCK_CLOCK_COLOR: &[(&str, &str)] = &[("surface", tk("Theme text")), ("accent", tk("Accent")), ("gradient", tk("Accent gradient")), ("dim", tk("Muted"))];
 const LOCK_BG: &[(&str, &str)] = &[("wallpaper", tk("Wallpaper")), ("image", tk("Image")), ("color", tk("Solid color"))];
@@ -242,8 +247,10 @@ pub(super) fn entries() -> Vec<Setting> {
         s(DateTime, tk("Calendar"), "/general/week_start", tk("Week starts on"), tk("First day in calendars"), Choice(super::WEEK)),
         s(DateTime, tk("Calendar"), "/datetime/week_numbers", tk("Week numbers"), tk("ISO week numbers beside each calendar row"), Toggle),
         s(DateTime, tk("Calendar"), "/datetime/weekend", tk("Weekend"), tk("Days the calendar sets apart; automatic picks Friday and Saturday for a Saturday-first week or an Arabic interface"), Choice(WEEKEND)),
-        s(DateTime, tk("Calendar"), "/datetime/hijri_dates", tk("Hijri dates"), tk("Islamic day numbers under each day and the Hijri month in the clock panel's calendar (Prayer times' adjustment applies)"), Toggle),
-        s(DateTime, tk("Calendar"), "/datetime/eastern_numerals", tk("Eastern Arabic numerals"), tk("٠١٢٣ instead of 0123 in the clock panel and its calendar"), Toggle),
+        s(DateTime, tk("Calendar"), "/datetime/hijri_dates", tk("Hijri dates in the clock panel"), tk("Islamic day numbers under each day and the Hijri month in the clock panel's calendar (Prayer times' adjustment applies)"), Toggle),
+        s(DateTime, tk("Calendar"), "/datetime/eastern_numerals", tk("Eastern Arabic numerals in the clock panel"), tk("٠١٢٣ instead of 0123 in the clock panel and its calendar"), Toggle),
+        s(DateTime, DESKTOP_CLOCKS, "/datetime/desktop_numerals", tk("Digits"), tk("For every desktop clock and widget; one that chooses its own in Desktop widgets keeps it"), Choice(DESKTOP_NUMERALS)),
+        s(DateTime, DESKTOP_CLOCKS, "/datetime/desktop_calendar", tk("Calendar"), tk("The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu"), Choice(DESKTOP_CALENDAR)),
         s(DateTime, tk("Calendar"), "/calendar/enabled", tk("Show events"), tk("Events from your calendars in the clock panel. Add one with mandara msg calendar add <url or .ics> [name]"), Toggle),
         s(DateTime, tk("Calendar"), "/calendar/agenda_days", tk("Agenda length"), tk("Upcoming days listed under the month"), slider(1.0, 31.0, 1.0, " d")),
         s(DateTime, tk("Calendar"), "/calendar/hide_past", tk("Hide finished events"), tk("Today's events disappear once they end"), Toggle),

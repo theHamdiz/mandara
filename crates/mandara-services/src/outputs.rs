@@ -24,11 +24,13 @@ const MANAGER_VERSION: u32 = 4;
 const ADAPTIVE_SYNC_SINCE: u32 = 4;
 /// Two refresh rates closer than this are the same mode, millihertz.
 const REFRESH_TOLERANCE_MHZ: i64 = 500;
+mod farewell;
 mod io;
 pub mod jobs;
 mod trial;
 mod way_back;
 pub use trial::TestState;
+use trial::Unapplied;
 
 /// One display mode.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -523,8 +525,8 @@ impl trial::Screens for SessionScreens {
         heads()
     }
 
-    fn apply(&self, configs: &[OutputConfig]) -> Result<Vec<Head>, String> {
-        apply(configs)
+    fn apply(&self, configs: &[OutputConfig], first: &mut dyn FnMut(&[Head]) -> Result<(), String>) -> Result<Vec<Head>, Unapplied> {
+        apply(configs, first)
     }
 
     fn watch(&self, on_change: Box<dyn FnMut(Vec<Head>) + Send>) -> Result<Watch, String> {
@@ -535,11 +537,14 @@ impl trial::Screens for SessionScreens {
         crate::sleep::lid_closed()
     }
 
-    fn note(&self, way_back: Option<&way_back::WayBack>) {
-        self.store.note(way_back);
+    fn note(&self, way_back: Option<&way_back::WayBack>) -> Result<(), way_back::Unnoted> {
+        if way_back.is_some() {
+            farewell::undo_when_told_to_end();
+        }
+        self.store.note(way_back)
     }
 
-    fn left_behind(&self) -> Option<way_back::WayBack> {
+    fn left_behind(&self) -> Result<Option<way_back::WayBack>, way_back::Unnoted> {
         self.store.left_behind()
     }
 }
@@ -597,11 +602,13 @@ fn accepted_snapshot<T>(
     }
 }
 
-/// Applies `configs` on top of the current state. Returns the state before.
-fn apply(configs: &[OutputConfig]) -> Result<Vec<Head>, String> {
+/// Applies `configs` on top of the current state. Returns the state before,
+/// which `first` hears of before anything is sent.
+fn apply(configs: &[OutputConfig], first: &mut dyn FnMut(&[Head]) -> Result<(), String>) -> Result<Vec<Head>, Unapplied> {
     let mut s = connect()?;
     let before = s.state.snapshot();
     let planned = plan(&before, configs)?;
+    first(&before)?;
     let qh = s.queue.handle();
     let serial = s.state.serial.unwrap_or_default();
     let config = s.manager.create_configuration(serial, &qh, ());
@@ -636,20 +643,17 @@ fn apply(configs: &[OutputConfig]) -> Result<Vec<Head>, String> {
     config.apply();
     let deadline = std::time::Instant::now() + io::QUERY_TIMEOUT;
     while s.state.verdict.is_none() {
-        io::dispatch(&mut s.queue, &mut s.state, Some(deadline), None)?;
+        // No answer isn't a no: it may be on its way still.
+        io::dispatch(&mut s.queue, &mut s.state, Some(deadline), None).map_err(|error| Unapplied { error, in_doubt: true })?;
     }
     config.destroy();
     s.manager.stop();
     let _ = s.queue.flush();
     match s.state.verdict {
         Some(Verdict::Succeeded) => Ok(before),
-        Some(Verdict::Failed) => {
-            Err(mandara_i18n::t("The compositor rejected this display configuration").into())
-        }
-        Some(Verdict::Cancelled) => {
-            Err(mandara_i18n::t("The displays changed meanwhile; try again").into())
-        }
-        None => Err(mandara_i18n::t("The compositor did not answer").into()),
+        Some(Verdict::Failed) => Err(mandara_i18n::t("The compositor rejected this display configuration").to_string().into()),
+        Some(Verdict::Cancelled) => Err(mandara_i18n::t("The displays changed meanwhile; try again").to_string().into()),
+        None => Err(Unapplied { error: mandara_i18n::t("The compositor did not answer").into(), in_doubt: true }),
     }
 }
 
@@ -756,6 +760,29 @@ pub fn can_revert() -> bool {
     TRIALS.can_revert()
 }
 
+/// Forgets an arrangement that couldn't be restored: what is on the screens
+/// now stays. Whether there was one.
+pub fn dismiss() -> Result<bool, String> {
+    TRIALS.dismiss()
+}
+
+/// [`heads`] to save, which are refused while a change is being tested:
+/// nobody chose that yet.
+pub fn heads_to_save() -> Result<Vec<Head>, String> {
+    TRIALS.heads_to_save()
+}
+
+/// What is said to someone who wants to save the arrangement during a test.
+pub fn still_testing() -> String {
+    trial::still_testing()
+}
+
+/// Whether [`finish`] has something to do: a change is on trial or being
+/// undone, or one may be on its way to the screens.
+pub fn unfinished() -> bool {
+    matches!(TRIALS.state(), TestState::Counting | TestState::Reverting) || jobs::pending()
+}
+
 /// The shell starts: undoes a change whose countdown ended with the process
 /// that ran it, such as the shell before a restart.
 pub fn resume() {
@@ -763,10 +790,11 @@ pub fn resume() {
 }
 
 /// This process is about to end: undoes a change being tested right away,
-/// and waits until that is done, or given up. The way back is then left to
-/// the shell ([`revert_now`]).
-pub async fn finish() {
-    TRIALS.finish().await;
+/// also one on its way to the screens, and waits until that is done or
+/// given up, a few seconds at most. The way back is then left to the next
+/// one.
+pub fn finish() -> futures::future::BoxFuture<'static, ()> {
+    TRIALS.finish()
 }
 
 /// Seconds left before a pending test reverts.

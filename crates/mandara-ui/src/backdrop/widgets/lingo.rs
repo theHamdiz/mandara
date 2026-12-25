@@ -4,11 +4,13 @@
 //!
 //! A widget with no language of its own follows the interface (and
 //! Studio's date language); one with a language writes its names and words
-//! in it and reads in its direction. Digits follow the language unless
-//! the widget chooses them.
+//! in it and reads in its direction. Digits and calendar follow Clock →
+//! Desktop clocks, then the language, unless the widget chooses them
+//! ([`mandara_config::widget_text`]).
 
 use chrono::NaiveDate;
-use mandara_config::desktop_widgets::{Calendar, TextOptions};
+use mandara_config::desktop::DateTimeConfig;
+use mandara_config::desktop_widgets::{Calendar, ClockWidget, TextOptions};
 use mandara_i18n::Lang;
 
 use crate::widgets::clock::{arabic_numerals, localized};
@@ -18,13 +20,14 @@ use crate::widgets::clock::{arabic_numerals, localized};
 pub type HijriDate = (i64, usize, i64);
 
 /// A widget's resolved language settings.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Lingo {
     /// `None`: the interface language (and the date language override).
     pub lang: Option<Lang>,
     pub rtl: bool,
     /// Eastern Arabic digits.
     pub eastern: bool,
+    /// Never [`Calendar::Auto`].
     pub calendar: Calendar,
     pub hijri_in_arabic: bool,
 }
@@ -35,8 +38,29 @@ impl Lingo {
     pub fn of(opts: &TextOptions, ui_rtl: bool, eastern: Option<bool>) -> Self {
         let lang = Lang::from_code(opts.language.trim()).filter(|_| !opts.language.trim().is_empty());
         let rtl = lang.map_or(ui_rtl, Lang::is_rtl);
-        let arabic = lang.map_or(mandara_i18n::language() == Lang::Ar, |l| l == Lang::Ar);
-        Self { lang, rtl, eastern: eastern.unwrap_or_else(|| opts.numerals.eastern(arabic)), calendar: opts.calendar, hijri_in_arabic: opts.hijri_in_arabic }
+        let written = lang.unwrap_or_else(mandara_i18n::language);
+        Self {
+            lang,
+            rtl,
+            eastern: eastern.unwrap_or_else(|| opts.numerals.eastern(written == Lang::Ar)),
+            calendar: opts.calendar.or_of(written, false),
+            hijri_in_arabic: opts.hijri_arabic(written),
+        }
+    }
+
+    /// [`Lingo::of`] for a clock, whose face has a say in both.
+    pub fn of_clock(clock: &ClockWidget, ui_rtl: bool) -> Self {
+        let written = clock.locale.lang(mandara_i18n::language());
+        Self { calendar: clock.calendar(written), ..Self::of(&clock.locale, ui_rtl, Some(clock.eastern(written))) }
+    }
+
+    /// [`Lingo::of_clock`] once the clock follows `chosen`, for every frame:
+    /// it copies no text.
+    pub fn of_clock_following(clock: &ClockWidget, chosen: &DateTimeConfig, ui_rtl: bool) -> Self {
+        let code = clock.locale.language.trim();
+        let lang = Lang::from_code(code).filter(|_| !code.is_empty());
+        let (eastern, calendar, hijri_in_arabic) = clock.text_in(lang.unwrap_or_else(mandara_i18n::language), chosen);
+        Self { lang, rtl: lang.map_or(ui_rtl, Lang::is_rtl), eastern, calendar, hijri_in_arabic }
     }
 
     /// [`Lingo::of`] for a plugin's widget: the widget's own language, else
@@ -57,6 +81,12 @@ impl Lingo {
     pub fn digits(&self, s: impl Into<String>) -> String {
         let s = s.into();
         if self.eastern { arabic_numerals(&s) } else { s }
+    }
+
+    /// `n` percent. Beside Arabic digits the sign is the Arabic one, to
+    /// their left: a number alone has no letter to say so, the mark does.
+    pub fn percent(&self, n: u32) -> String {
+        if self.eastern { self.digits(format!("{n}٪\u{200F}")) } else { format!("{n}%") }
     }
 
     /// `key` (an English catalog key) in the widget's language.
@@ -146,13 +176,14 @@ mod tests {
     fn calendars_pick_the_dates() {
         let d = NaiveDate::from_ymd_opt(2026, 11, 1).expect("date");
         let h = hijri_of(d);
-        let en = |c| Lingo { hijri_in_arabic: false, ..Lingo::of(&opts(Numerals::Western, c, "en"), false, None) };
+        let en = |c| Lingo::of(&opts(Numerals::Western, c, "en"), false, None);
         assert_eq!(dated(&en(Calendar::Gregorian), &d, "%-d %B", Some(h), " · "), "1 November");
         assert!(dated(&en(Calendar::Hijri), &d, "%-d %B", Some(h), " · ").contains(&h.2.to_string()));
         assert_eq!(dated(&en(Calendar::Both), &d, "%-d %B", Some(h), " · ").matches(" · ").count(), 1);
         assert!(dated(&en(Calendar::None), &d, "%-d %B", Some(h), " · ").is_empty());
+        assert_eq!(en(Calendar::Hijri).hijri_full((1448, 7, 15)), "15 Rajab 1448");
         // The Hijri date in Arabic keeps its own digits and names.
-        let ar = Lingo::of(&opts(Numerals::Western, Calendar::Hijri, "en"), false, None);
+        let ar = Lingo::of(&TextOptions { hijri_in_arabic: Some(true), ..opts(Numerals::Western, Calendar::Hijri, "en") }, false, None);
         assert!(ar.hijri_day_month(h).chars().any(|c| ('\u{0660}'..='\u{0669}').contains(&c)));
     }
 }

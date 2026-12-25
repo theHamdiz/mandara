@@ -125,6 +125,10 @@ const STAT_PAD_PX: f32 = 11.0;
 const STAT_LINE_GAP_PX: f32 = 2.0;
 const STAT_ICON_GAP_PX: f32 = 5.0;
 const STATS_GAP_PX: f32 = tokens::SM;
+/// Longer values than these letters in the three cards together (Persian
+/// spells hours and minutes out) get smaller letters and less padding.
+const STATS_ROOMY_CHARS: usize = 32;
+const STAT_PAD_TIGHT_PX: f32 = 7.0;
 /// Bar chip / sidebar glyph sizes and the chip's gap.
 const BAR_ICON_PX: f32 = 14.0;
 const BAR_GAP_PX: f32 = 6.0;
@@ -406,6 +410,12 @@ fn pname(p: Prayer) -> &'static str {
     t(p.name())
 }
 
+/// The prayer's Arabic name beside its own in `lang`: for who reads the
+/// script, where the two differ.
+fn other_name_ar(p: Prayer, lang: Lang) -> Option<&'static str> {
+    Some(p.name_ar()).filter(|name| lang.is_rtl() && *name != pname(p))
+}
+
 fn fmt_clock(d: TimeDelta) -> String {
     let s = d.num_seconds().max(0);
     format!("{}:{:02}:{:02}", s / SECS_PER_HOUR, (s / SECS_PER_MIN) % MINUTES_PER_HOUR, s % SECS_PER_MIN)
@@ -506,8 +516,10 @@ struct TextKey {
 struct Texts {
     key: TextKey,
     subtitle: SharedString,
-    hijri_ar: (SharedString, &'static str, SharedString),
-    hijri_line: SharedString,
+    /// The Hijri date's parts from left to right: in Arabic for who reads
+    /// its script, else in the panel's language.
+    hijri: [SharedString; 3],
+    gregorian: SharedString,
     at_line: SharedString,
     times: [SharedString; TIMELINE_ROWS],
     in_span: SharedString,
@@ -550,12 +562,12 @@ fn build_texts(day: &Day, s: &Settings, key: TextKey) -> Texts {
     let q = qibla(s.loc);
     Texts {
         subtitle: format!("{} · {}", s.place, method_label(s.method)).into(),
-        hijri_ar: (arabic_digits(&y.to_string()).into(), arabic_month, arabic_digits(&d.to_string()).into()),
-        // The Hijri date stands above it in Arabic already.
-        hijri_line: {
-            let date = plugin_lang::date(day.now.date(), tk("%a %-d %b"));
-            if t(latin_month) == arabic_month { date } else { format!("{d} {} · {date}", t(latin_month)) }.into()
+        hijri: if key.lang.is_rtl() {
+            [arabic_digits(&y.to_string()).into(), arabic_month.into(), arabic_digits(&d.to_string()).into()]
+        } else {
+            [d.to_string().into(), t(latin_month).into(), y.to_string().into()]
         },
+        gregorian: plugin_lang::date(day.now.date(), tk("%a %-d %b")).into(),
         at_line: tf("at {time} · after {prayer} {since}", &[("time", &fmt_time(at.time(), s.h24)), ("prayer", &pname(day.prev.0)), ("since", &fmt_time(day.prev.1.time(), s.h24))]).into(),
         times: day.today().times.map(|(_, time)| SharedString::from(fmt_time(time, s.h24))),
         in_span: tf("in {span}", &[("span", &span)]).into(),
@@ -571,7 +583,6 @@ fn build_texts(day: &Day, s: &Settings, key: TextKey) -> Texts {
 
 fn header(txt: &Texts, palette: &MandaraPalette, arabic: SharedString) -> impl IntoElement {
     let accent = readable(palette.primary, palette);
-    let (year, month, day) = txt.hijri_ar.clone();
     div()
         .h(px(HEADER_H))
         .row()
@@ -600,13 +611,11 @@ fn header(txt: &Texts, palette: &MandaraPalette, arabic: SharedString) -> impl I
                         .ltr_row()
                         .items_center()
                         .gap(px(HIJRI_GAP_PX))
-                        .font_family(arabic)
+                        .when(txt.key.lang.is_rtl(), |el| el.font_family(arabic))
                         .text_size(px(HIJRI_AR_PX))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(accent.hsla())
-                        .child(year)
-                        .child(month)
-                        .child(day),
+                        .children(txt.hijri.clone()),
                 )
                 .child(
                     div()
@@ -614,7 +623,7 @@ fn header(txt: &Texts, palette: &MandaraPalette, arabic: SharedString) -> impl I
                         .font_features(tabular_nums())
                         .text_color(palette.on_surface_variant.hsla())
                         .whitespace_nowrap()
-                        .child(txt.hijri_line.clone()),
+                        .child(txt.gregorian.clone()),
                 ),
         )
 }
@@ -636,8 +645,15 @@ fn hero(day: &Day, txt: &Texts, clock: SharedString, palette: &MandaraPalette, a
         .flex()
         .flex_col()
         .items_center()
-        .child(div().font_family(arabic).text_size(px(HERO_NAME_AR_PX)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface.hsla()).child(next.name_ar()))
-        .child(div().text_size(px(text::LABEL)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(percent_text(frac)))
+        .map(|el| {
+            let percent = div().font_features(tabular_nums()).child(percent_text(frac));
+            let big = |el: gpui::Div| el.text_size(px(HERO_NAME_AR_PX)).font_weight(FontWeight::SEMIBOLD).text_color(palette.on_surface.hsla());
+            if other_name_ar(next, txt.key.lang).is_some() {
+                el.child(big(div()).font_family(arabic).child(next.name_ar())).child(percent.text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()))
+            } else {
+                el.child(big(percent))
+            }
+        })
         .into_any_element();
     div()
         .relative()
@@ -688,7 +704,7 @@ fn rail_half(fill: f32, visible: bool, on: Color, off: Color) -> impl IntoElemen
     })
 }
 
-fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: bool, h24: bool, palette: &MandaraPalette, arabic: SharedString, row_h: f32, show_arabic: bool) -> impl IntoElement {
+fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: bool, h24: bool, palette: &MandaraPalette, arabic: SharedString, row_h: f32) -> impl IntoElement {
     let pick = |(dark, light): (f32, f32)| super::panel_fx::alpha((dark, light), palette);
     let accent = readable(palette.primary, palette);
     let accent2 = readable(partner(palette.primary), palette);
@@ -800,13 +816,13 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
                         )
                     })
                     .child(div().flex_1())
-                    .when(show_arabic && pname(p) != p.name_ar(), |el| {
+                    .when_some(other_name_ar(p, mandara_i18n::language()), |el, name| {
                         el.child(
                             div()
                                 .font_family(arabic.clone())
                                 .text_size(px(ROW_AR_PX))
                                 .text_color(if is_next { accent.hsla() } else { palette.on_surface_variant.with_alpha(dim(ROW_AR_ALPHA)).hsla() })
-                                .child(p.name_ar()),
+                                .child(name),
                         )
                     })
                     .child(
@@ -824,15 +840,13 @@ fn timeline(day: &Day, times_txt: &[SharedString], in_span: SharedString, live: 
     }))
 }
 
-fn stat(icon_name: &'static str, label: &'static str, value: SharedString, tint: Color, palette: &MandaraPalette, radius: f32) -> impl IntoElement {
+fn stat(icon_name: &'static str, label: &'static str, value: SharedString, tint: Color, palette: &MandaraPalette, radius: f32, tight: bool) -> impl IntoElement {
+    // As wide as the others unless its text needs more room.
     glass_card(palette)
         .flex_1()
-        // Arabic compass points are long words: each tile is as wide as it needs.
-        .when(crate::bidi::rtl(), |el| el.flex_auto())
-        .min_w(px(0.0))
         .h(px(STATS_H))
         .rounded(px(radius))
-        .px(px(STAT_PAD_PX))
+        .px(px(if tight { STAT_PAD_TIGHT_PX } else { STAT_PAD_PX }))
         .flex()
         .flex_col()
         .justify_center()
@@ -845,17 +859,18 @@ fn stat(icon_name: &'static str, label: &'static str, value: SharedString, tint:
                 .child(icon(icon_name, SMALL_ICON_PX, tint))
                 .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(label)),
         )
-        .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).truncate().child(value))
+        .child(div().text_size(px(if tight { text::BODY_S } else { text::BODY })).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).whitespace_nowrap().child(value))
 }
 
 fn stats(txt: &Texts, palette: &MandaraPalette, r: f32) -> impl IntoElement {
+    let tight = txt.stats.iter().map(|value| value.chars().count()).sum::<usize>() > STATS_ROOMY_CHARS;
     let [daylight, third, qibla] = txt.stats.clone();
     div()
         .row()
         .gap(px(STATS_GAP_PX))
-        .child(stat("sun", t("Daylight"), daylight, palette.warning_amber, palette, r))
-        .child(stat("moon", t("Last third"), third, readable(palette.tertiary, palette), palette, r))
-        .child(stat("arrow", t("Qibla"), qibla, readable(palette.primary, palette), palette, r))
+        .child(stat("sun", t("Daylight"), daylight, palette.warning_amber, palette, r, tight))
+        .child(stat("moon", t("Last third"), third, readable(palette.tertiary, palette), palette, r, tight))
+        .child(stat("arrow", t("Qibla"), qibla, readable(palette.primary, palette), palette, r, tight))
 }
 
 /// A browsed day: its schedule and its formatted times (kept while the
@@ -930,8 +945,8 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
                 &p,
                 2,
                 match &shown {
-                    Some((other, times)) => timeline(other, times, SharedString::default(), false, s.h24, palette, f.arabic.clone(), ROW_H, true),
-                    None => timeline(&day, &txt.times, txt.in_span.clone(), true, s.h24, palette, f.arabic.clone(), ROW_H, true),
+                    Some((other, times)) => timeline(other, times, SharedString::default(), false, s.h24, palette, f.arabic.clone(), ROW_H),
+                    None => timeline(&day, &txt.times, txt.in_span.clone(), true, s.h24, palette, f.arabic.clone(), ROW_H),
                 },
             ))
             .child(div().h(px(GAP)))
@@ -990,7 +1005,7 @@ pub fn register(r: &mut PluginRegistry) {
                             .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Prayer times")))
                             .child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(accent.hsla()).child(txt.sidebar.clone())),
                     )
-                    .child(timeline(&day, &txt.times, txt.in_span.clone(), true, s.h24, palette, fonts(cx).arabic, SIDEBAR_ROW_H, true))
+                    .child(timeline(&day, &txt.times, txt.in_span.clone(), true, s.h24, palette, fonts(cx).arabic, SIDEBAR_ROW_H))
                     .into_any_element()
             }),
             window,
@@ -1062,6 +1077,27 @@ mod tests {
 
     fn s() -> Settings {
         Settings { loc: Location::EL_MANDARA, method: Method::Egyptian, school: AsrSchool::Shafii, place: SharedString::default(), hijri_offset: 0, h24: true, utc_offset: ALEXANDRIA_UTC_OFFSET }
+    }
+
+    /// The Hijri date and the prayers' names are Arabic for those who read
+    /// the script.
+    #[test]
+    fn the_panel_writes_the_hijri_date_in_its_language() {
+        let s = s();
+        let now = NaiveDate::from_ymd_opt(2026, 12, 24).unwrap().and_hms_opt(12, 0, 0).unwrap();
+        let day = Day::at(now, &s);
+        for lang in Lang::ALL {
+            let _language = mandara_i18n::scoped(Some(lang));
+            let key = TextKey { minute: now, next: day.next, prev: day.prev, h24: true, hijri: (1448, 7, 15), place: SharedString::default(), method: s.method, loc: s.loc, lang };
+            let texts = build_texts(&day, &s, key);
+            let arabic = [&texts.hijri[0], &texts.hijri[1], &texts.hijri[2], &texts.gregorian].iter().any(|t| t.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c)));
+            assert_eq!(arabic, lang.is_rtl(), "{lang:?}");
+            assert_eq!(texts.gregorian.contains("Dec") && texts.gregorian.contains("Thu"), lang == Lang::En, "{lang:?}: {}", texts.gregorian);
+            assert_eq!(other_name_ar(Prayer::Fajr, lang).is_some(), matches!(lang, Lang::Fa | Lang::Ur), "{lang:?}");
+        }
+        let _language = mandara_i18n::scoped(Some(Lang::En));
+        let key = TextKey { minute: now, next: day.next, prev: day.prev, h24: true, hijri: (1448, 7, 15), place: SharedString::default(), method: s.method, loc: s.loc, lang: Lang::En };
+        assert_eq!(build_texts(&day, &s, key).hijri.map(|part| part.to_string()), ["15", "Rajab", "1448"]);
     }
 
     #[test]

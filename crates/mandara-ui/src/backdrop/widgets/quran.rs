@@ -25,7 +25,7 @@ use super::{JannahInfo, QuranInfo};
 
 /// Progress widget: ring radius and stroke, the track's alpha, the gap to
 /// the text, sizes of the share, its label, the kicker, the surah name,
-/// the lines; the leading of the Arabic name.
+/// the lines; the leading of the Arabic name and the room for its marks.
 const RING_R: f32 = 62.0;
 const RING_W: f32 = 7.0;
 const TRACK_ALPHA: f32 = 0.2;
@@ -37,6 +37,7 @@ const NAME_PX: f32 = 34.0;
 const LINE_PX: f32 = 15.0;
 const LINE_GAP: f32 = 6.0;
 const NAME_LEADING: f32 = 1.25;
+const NAME_GAP: f32 = 16.0;
 /// Tracking of the small caps labels.
 const LABEL_TRACKING: f32 = 0.14;
 /// The text column's width.
@@ -100,6 +101,7 @@ fn progress(w: &QuranWidget, info: &QuranInfo, l: &Lingo, k: f32, m: &mut dyn Me
     put(caps(&kicker), ks, InkRole::Accent, 1.0, (text_w, align, 1.0), &mut y, &mut col, m);
     y += px(LINE_GAP);
     put(info.surah_ar.clone(), style(FontRole::Scripture, px(NAME_PX), face::REGULAR), InkRole::Accent, 1.0, (text_w, align, NAME_LEADING), &mut y, &mut col, m);
+    y += px(NAME_GAP);
     if !l.arabic() {
         put(info.surah.clone(), style(w.look.font, px(LINE_PX + 2.0), face::SEMIBOLD), InkRole::Fg, 1.0, (text_w, align, 1.0), &mut y, &mut col, m);
         y += px(LINE_GAP) / 2.0;
@@ -124,7 +126,7 @@ fn progress(w: &QuranWidget, info: &QuranInfo, l: &Lingo, k: f32, m: &mut dyn Me
         let sweep = TAU * share * if l.rtl { -1.0 } else { 1.0 };
         marks.push(Mark::new(MarkKind::Arc { c, r, width: rw, start: -FRAC_PI_2, sweep }, InkRole::Accent));
     }
-    let pct = l.digits(format!("{}%", (share * 100.0).floor() as u32));
+    let pct = l.percent((share * 100.0).floor() as u32);
     let ps = style(w.look.font, px(SHARE_PX), face::SEMIBOLD);
     let (pw, ph) = m.measure(&pct, &ps);
     let ls = style(w.look.font, px(SHARE_LABEL_PX), face::MEDIUM);
@@ -176,6 +178,25 @@ mod tests {
                 assert!(c.hits.iter().all(|h| matches!(&h.action, Action::QuranContinue) || h.action == Action::Read(crate::plugins::quran::ID.into(), "2:255".into())), "{layout:?}");
             }
         }
+    }
+
+    /// The vowel marks under a surah's name reach past its line.
+    #[test]
+    fn the_surahs_name_keeps_clear_of_the_line_below() {
+        for (k, rtl) in [(1.0, false), (1.0, true), (2.0, false)] {
+            let c = progress(&QuranWidget::default(), &info(), &lingo(rtl), k, &mut Fixed);
+            let boxes: Vec<(FontRole, f32, f32)> = c.marks.iter().filter_map(|m| if let MarkKind::Text { style, y, h, .. } = &m.kind { Some((style.role, *y, *h)) } else { None }).collect();
+            let name = boxes.iter().position(|b| b.0 == FontRole::Scripture).unwrap();
+            let (_, y, h) = boxes[name];
+            assert!(boxes[name + 1].1 >= y + h + NAME_GAP * k, "{k} {rtl}: {boxes:?}");
+        }
+    }
+
+    #[test]
+    fn the_share_has_an_arabic_percent_sign_beside_arabic_digits() {
+        let eastern = Lingo { eastern: true, ..lingo(true) };
+        let c = progress(&QuranWidget::default(), &info(), &eastern, 1.0, &mut Fixed);
+        assert!(c.marks.iter().any(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == "٤٢٪\u{200F}")));
     }
 
     #[test]

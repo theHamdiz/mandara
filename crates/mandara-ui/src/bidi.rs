@@ -344,6 +344,36 @@ mod tests {
         }
     }
 
+    /// A text cut to its lines says so with "…": every clamp goes through
+    /// [`Bidi::clamp_text`], but for these.
+    #[test]
+    fn text_cut_to_its_lines_always_ends_with_an_ellipsis() {
+        const EXCEPT: [(&str, usize); 4] = [
+            ("bidi.rs", 1),
+            // The hub is made as large as its text, which it lays out itself.
+            ("desktop_menu/ring.rs", 3),
+            // Puts its own "…" where it folds.
+            ("plugins/reading.rs", 1),
+            // Rewritten elsewhere at the moment.
+            ("plugins/radio/panel.rs", 1),
+        ];
+        fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut Vec<(String, usize)>) {
+            for path in std::fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().path()) {
+                if path.is_dir() {
+                    walk(&path, root, found);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let count = std::fs::read_to_string(&path).unwrap().matches(concat!(".line_", "clamp(")).count();
+                    found.push((path.strip_prefix(root).unwrap().to_string_lossy().into_owned(), count));
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        walk(&root, &root, &mut found);
+        found.retain(|(file, count)| *count > EXCEPT.iter().find(|(except, _)| except == file).map_or(0, |(_, allowed)| *allowed));
+        assert!(found.is_empty(), "clamped without an ellipsis: {found:?}");
+    }
+
     #[test]
     fn icons_and_isolates_follow_the_direction() {
         assert_eq!(mirrored_icon("chevron-right", true), "chevron-left");

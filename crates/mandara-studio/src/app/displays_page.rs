@@ -257,6 +257,15 @@ impl DisplaysStudio {
             Err(error) => self.message = Some((error, true)),
         }
     }
+    /// Someone settled for what is on the screens.
+    fn dismissed(&mut self, result: Result<(), String>) {
+        self.finish_change();
+        self.heads_at = None;
+        match result {
+            Ok(()) => (self.testing, self.message) = (None, None),
+            Err(error) => self.message = Some((error, true)),
+        }
+    }
     /// Someone undid it, or tried to; `was` before that.
     fn reverted(&mut self, result: Result<bool, String>, was: Option<Testing>) {
         self.finish_change();
@@ -280,6 +289,22 @@ impl Global for DisplaysStudio {}
 
 fn st(cx: &mut gpui::App) -> &mut DisplaysStudio {
     cx.default_global::<DisplaysStudio>()
+}
+
+/// Saves the arrangement on the screens with `into`, or says why not.
+fn save_arrangement(cx: &mut gpui::App, into: impl FnOnce(&mut ShellConfig, Vec<OutputConfig>) + 'static) {
+    let now = super::display_control::to_save(cx);
+    cx.spawn(async move |cx| {
+        let now = now.await;
+        cx.update(|cx| {
+            match now {
+                Ok(outputs) => update_config(cx, move |c| into(c, outputs)),
+                Err(error) => st(cx).message = Some((error, true)),
+            }
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 // ── Pure geometry (unit-tested) ─────────────────────────────────────────────
@@ -659,6 +684,26 @@ fn test_banner(testing: Testing, p: &MandaraPalette, cx: &mut Context<StudioView
                         let r = task.await;
                         let _ = this.update(cx, |_, cx| {
                             st(cx).reverted(r, was);
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                    cx.notify();
+                },
+            )),
+        ))
+        .children((testing == Testing::Failed).then(||
+            button("display-dismiss", "check", t("Dismiss"), false, p).on_click(cx.listener(
+                |_, _: &ClickEvent, _, cx| {
+                    if st(cx).busy {
+                        return;
+                    }
+                    st(cx).begin_change();
+                    let task = super::display_control::dismiss(cx);
+                    cx.spawn(async move |this, cx| {
+                        let result = task.await;
+                        let _ = this.update(cx, |_, cx| {
+                            st(cx).dismissed(result);
                             cx.notify();
                         });
                     })
@@ -1848,7 +1893,6 @@ impl StudioView {
                 .balanced(n)
                 .render(cards)
         };
-        let snapshot: Vec<OutputConfig> = heads.iter().map(outputs::Head::to_config).collect();
         let default_name = heads
             .iter()
             .filter(|h| h.enabled)
@@ -1863,8 +1907,9 @@ impl StudioView {
             .join(" + ");
         let save = button("profile-save", "plus", t("Save as profile"), false, p).on_click(
             move |_, _, cx| {
-                let profile = DisplayProfile::new(default_name.clone(), snapshot.clone());
-                update_config(cx, move |c| {
+                let name = default_name.clone();
+                save_arrangement(cx, |c, outputs| {
+                    let profile = DisplayProfile::new(name, outputs);
                     c.displays.profiles.retain(|p| p.name != profile.name);
                     c.displays.profiles.push(profile);
                 });
@@ -1880,7 +1925,6 @@ impl StudioView {
             .into_iter()
             .filter(|n| heads.iter().any(|h| &h.name == n))
             .collect();
-        let current: Vec<OutputConfig> = heads.iter().map(outputs::Head::to_config).collect();
         // The shell also restores saved arrangements on compositors without a drop-in.
         let keep = if persisted {
             button("display-unpersist", "close", t("Stop saving"), false, p)
@@ -1895,10 +1939,7 @@ impl StudioView {
                 p,
             )
             .on_click(move |_, _, cx| {
-                let list = current.clone();
-                update_config(cx, move |c| {
-                    mandara_config::outputs::remember(&mut c.compositor.outputs, list)
-                });
+                save_arrangement(cx, |c, outputs| mandara_config::outputs::remember(&mut c.compositor.outputs, outputs));
             })
             .into_any_element()
         };
@@ -2559,6 +2600,12 @@ mod persistence_tests {
         assert_eq!((state.testing, state.message.take()), (Some(Testing::Failed), Some(("no".into(), true))));
         state.reverted(Ok(true), Some(Testing::Failed));
         assert_eq!((state.testing, state.message.take()), (None, Some((t("Reverted").into(), false))));
+        // Or what is on the screens will do.
+        state.testing = Some(Testing::Failed);
+        state.dismissed(Err("no".into()));
+        assert_eq!((state.testing, state.message.clone()), (Some(Testing::Failed), Some(("no".into(), true))));
+        state.dismissed(Ok(()));
+        assert_eq!((state.testing, state.message.take()), (None, None));
 
         // Kept a moment too late.
         state.applied(Vec::new(), 1);

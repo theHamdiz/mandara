@@ -76,16 +76,18 @@ fn transport(x: f32, y: f32, k: f32, playing: bool, marks: &mut Vec<Mark>, hits:
 }
 
 /// Title and artist lines from `(x, y)`, `w` wide; returns the height.
-fn titles(m: &MediaInfo, w: &MediaWidget, x: f32, y: f32, width: f32, k: f32, marks: &mut Vec<Mark>, meas: &mut dyn Measure) -> f32 {
+/// They start at the right in a right-to-left language (`ui_rtl`), and for
+/// a name written in one.
+fn titles(m: &MediaInfo, w: &MediaWidget, ui_rtl: bool, x: f32, y: f32, width: f32, k: f32, marks: &mut Vec<Mark>, meas: &mut dyn Measure) -> f32 {
     let ts = style(w.look.font, TITLE * k, face::SEMIBOLD);
     let as_ = style(w.look.font, ARTIST * k, face::MEDIUM);
     let title = fit(&m.title, &ts, width, meas);
     let artist = fit(&m.artist, &as_, width, meas);
-    let rtl = reads_rtl(&m.title).unwrap_or(false);
+    let rtl = ui_rtl || reads_rtl(&m.title).unwrap_or(false);
     let (tw, th) = meas.measure(&title, &ts);
     let (aw, ah) = meas.measure(&artist, &as_);
     marks.push(Mark::new(MarkKind::Text { text: title, style: ts, x: if rtl { x + width - tw } else { x }, y, w: tw, h: th }, InkRole::Fg));
-    marks.push(Mark::new(MarkKind::Text { text: artist, style: as_, x: if reads_rtl(&m.artist).unwrap_or(rtl) { x + width - aw } else { x }, y: y + th, w: aw, h: ah }, InkRole::Fg).dim(face::DIM));
+    marks.push(Mark::new(MarkKind::Text { text: artist, style: as_, x: if ui_rtl || reads_rtl(&m.artist).unwrap_or(rtl) { x + width - aw } else { x }, y: y + th, w: aw, h: ah }, InkRole::Fg).dim(face::DIM));
     th + ah
 }
 
@@ -119,9 +121,11 @@ pub fn media(w: &MediaWidget, m: Option<&MediaInfo>, now: &DateTime<Local>, l: &
     let s = within(w.size, ranges::MEDIA_SIZE_PX, ranges::MEDIA_SIZE_DEFAULT_PX) * k;
     let mut marks = Vec::new();
     let mut hits = Vec::new();
+    // Where the record or the cover starts: it leads the row it is in.
+    let lead = if l.rtl && w.layout == MediaLayout::Vinyl { (TEXT_W + GAP) * k } else { 0.0 };
     match w.layout {
         MediaLayout::Vinyl => {
-            let c = (s / 2.0, s / 2.0);
+            let c = (lead + s / 2.0, s / 2.0);
             let rgb = {
                 let [r, g, b, _] = mandara_theme::Color::oklch(VINYL.0, VINYL.1, VINYL.2).to_rgba8();
                 (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
@@ -141,11 +145,12 @@ pub fn media(w: &MediaWidget, m: Option<&MediaInfo>, now: &DateTime<Local>, l: &
                 marks.push(if w.spin && m.playing { mk.live() } else { mk });
             }
             marks.push(Mark::new(MarkKind::Disc { c, r: s * SPINDLE }, InkRole::Rgb(rgb)).live());
-            let tx = s + GAP * k;
-            let h = titles(m, w, tx, s * 0.2, TEXT_W * k, k, &mut marks, meas);
+            let tx = if l.rtl { 0.0 } else { s + GAP * k };
+            let h = titles(m, w, l.rtl, tx, s * 0.2, TEXT_W * k, k, &mut marks, meas);
             progress(m, now, tx, s * 0.2 + h + GAP * k / 2.0, TEXT_W * k, k, InkRole::Accent, &mut marks);
             if w.controls {
-                transport(tx, s * 0.2 + h + GAP * k, k, m.playing, &mut marks, &mut hits, InkRole::Accent, InkRole::OnAccent, InkRole::Fg);
+                let buttons = (3.0 * BUTTON + 2.0 * BUTTON_GAP) * k;
+                transport(if l.rtl { TEXT_W * k - buttons } else { tx }, s * 0.2 + h + GAP * k, k, m.playing, &mut marks, &mut hits, InkRole::Accent, InkRole::OnAccent, InkRole::Fg);
             }
         }
         MediaLayout::Device => {
@@ -184,7 +189,7 @@ pub fn media(w: &MediaWidget, m: Option<&MediaInfo>, now: &DateTime<Local>, l: &
             let pick = shapes[(super::key(&m.title) % shapes.len() as u64) as usize];
             let shape = shape_of(pick, &w.look, k);
             cover(m.art.as_ref(), 0.0, 0.0, s, shape, 0.0, &mut marks);
-            let h = titles(m, w, 0.0, s + GAP * k, s, k, &mut marks, meas);
+            let h = titles(m, w, l.rtl, 0.0, s + GAP * k, s, k, &mut marks, meas);
             progress(m, now, 0.0, s + GAP * k * 1.5 + h, s, k, InkRole::Accent, &mut marks);
             if w.controls {
                 let b = BUTTON * k;
@@ -216,12 +221,12 @@ pub fn media(w: &MediaWidget, m: Option<&MediaInfo>, now: &DateTime<Local>, l: &
             } else {
                 cover(None, 0.0, 0.0, s, Shape::Circle, 0.0, &mut marks);
             }
-            let h = titles(m, w, 0.0, s + GAP * k, s.max(TEXT_W * k), k, &mut marks, meas);
+            let h = titles(m, w, l.rtl, 0.0, s + GAP * k, s.max(TEXT_W * k), k, &mut marks, meas);
             progress(m, now, 0.0, s + GAP * k * 1.5 + h, s, k, InkRole::Accent, &mut marks);
         }
         MediaLayout::Lyrics => lyrics(w, m, now, l, k, &mut marks, meas),
     }
-    hits.push(Hit { rect: (0.0, 0.0, s, s), action: Action::Panel(crate::plugins::media::ID.into()) });
+    hits.push(Hit { rect: (lead, 0.0, s, s), action: Action::Panel(crate::plugins::media::ID.into()) });
     // Buttons win over the cover's panel click.
     hits.rotate_right(1);
     Composition::with_hits(marks, hits)
@@ -282,7 +287,7 @@ fn lyrics(w: &MediaWidget, m: &MediaInfo, now: &DateTime<Local>, l: &Lingo, k: f
     if m.lyrics.is_empty() {
         let text = l.word(if m.lyrics_loading { tk("Looking for lyrics…") } else { tk("No lyrics for this song") });
         let (tw, th) = meas.measure(&text, &st);
-        marks.push(Mark::new(MarkKind::Text { text, style: st, x: 0.0, y: (line_h * rows as f32 - th) / 2.0, w: tw, h: th }, InkRole::Fg).dim(face::DIM).live());
+        marks.push(Mark::new(MarkKind::Text { text, style: st, x: if l.rtl { width - tw } else { 0.0 }, y: (line_h * rows as f32 - th) / 2.0, w: tw, h: th }, InkRole::Fg).dim(face::DIM).live());
         return;
     }
     let pos = position_ms(m, now);
@@ -321,6 +326,30 @@ mod tests {
         }
         let c = media(&MediaWidget { layout: MediaLayout::Lyrics, ..Default::default() }, Some(&m), &now, &l, 1.0, &mut Fixed);
         assert!(c.marks.iter().any(|mk| mk.ink == InkRole::Accent && matches!(&mk.kind, MarkKind::Text { text, .. } if text == "two")));
+    }
+
+    /// In a right-to-left language the record leads from the right with its
+    /// text at the left of it; the buttons stay as on a device.
+    #[test]
+    fn the_record_and_its_text_read_in_the_direction_of_the_language() {
+        let now = Local.with_ymd_and_hms(2026, 3, 1, 14, 0, 0).unwrap();
+        let m = MediaInfo { title: "Corniche".into(), artist: "Demo".into(), playing: false, position_ms: 10_000, at_ms: 0, rate: 1.0, length_ms: 60_000, live: false, art: None, lyrics: Vec::new(), lyrics_loading: false };
+        let view = |rtl: bool, layout: MediaLayout| media(&MediaWidget { layout, controls: true, ..Default::default() }, Some(&m), &now, &Lingo::of(&Default::default(), rtl, None), 1.0, &mut Fixed);
+        let title = |c: &Composition| c.marks.iter().find_map(|mk| matches!(&mk.kind, MarkKind::Text { text, .. } if text == "Corniche").then(|| mk.bounds())).unwrap();
+        let hit = |c: &Composition, verb: &str| c.hits.iter().find(|h| matches!(&h.action, Action::Media(v) if v == verb)).unwrap().rect;
+        let panel = |c: &Composition| c.hits.iter().find(|h| matches!(h.action, Action::Panel(_))).unwrap().rect;
+        let (en, ar) = (view(false, MediaLayout::Vinyl), view(true, MediaLayout::Vinyl));
+        assert_eq!(en.size, ar.size);
+        assert!(panel(&en).0 + panel(&en).2 < title(&en).0, "record, then text");
+        assert!(title(&ar).2 < panel(&ar).0, "text at the left of the record");
+        assert!((panel(&ar).0 - title(&ar).2 - (title(&en).0 - panel(&en).0 - panel(&en).2)).abs() < 0.5, "as close to it");
+        let (previous, next) = (hit(&ar, "previous"), hit(&ar, "next"));
+        assert!(previous.0 < next.0 && next.0 + next.2 < panel(&ar).0);
+        // Under a cover the text starts at the right edge.
+        let shaped = view(true, MediaLayout::Shaped);
+        assert!((title(&shaped).2 - (panel(&shaped).0 + panel(&shaped).2)).abs() < 0.5);
+        let empty = view(true, MediaLayout::Lyrics);
+        assert!(empty.marks.iter().any(|mk| matches!(mk.kind, MarkKind::Text { .. }) && (mk.bounds().2 - empty.size.0).abs() < 0.5));
     }
 
     /// A live stream shows "Live" on the device and no progress line; a

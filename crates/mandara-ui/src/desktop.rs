@@ -26,6 +26,7 @@ use mandara_theme::Color;
 
 use crate::fonts::{Fonts, tabular_nums};
 use crate::icons::icon;
+use crate::backdrop::widgets::lingo::Lingo;
 use crate::widgets::clock::arabic_numerals;
 
 // ── Layout ───────────────────────────────────────────────────────────────
@@ -134,7 +135,7 @@ pub fn digit_box(l: &ClockLayout, style: ClockStyle) -> (f32, f32, f32, f32) {
 }
 
 /// The clock's lines for `now`.
-pub fn clock_lines(now: &NaiveDateTime, style: ClockStyle, h24: bool) -> Vec<String> {
+pub fn clock_lines(now: &NaiveDateTime, style: ClockStyle, h24: bool, eastern: bool) -> Vec<String> {
     let hour = if h24 {
         format!("{:02}", now.hour())
     } else {
@@ -148,11 +149,47 @@ pub fn clock_lines(now: &NaiveDateTime, style: ClockStyle, h24: bool) -> Vec<Str
         }
     };
     let minute = format!("{:02}", now.minute());
-    match style {
+    let lines = match style {
         ClockStyle::Stacked => vec![hour, minute],
-        ClockStyle::Classic => vec![format!("{hour}:{minute}")],
-        ClockStyle::Arabic => vec![arabic_numerals(&format!("{hour}:{minute}"))],
+        ClockStyle::Classic | ClockStyle::Arabic => vec![format!("{hour}:{minute}")],
+    };
+    if eastern { lines.iter().map(|line| arabic_numerals(line)).collect() } else { lines }
+}
+
+/// The depth clock's language, digits and calendar.
+pub(crate) fn depth_lingo(clock: &mandara_config::desktop_widgets::ClockWidget, cfg: &ShellConfig) -> Lingo {
+    Lingo::of_clock_following(clock, &cfg.datetime, cfg.general.locale.is_rtl())
+}
+
+/// What the depth clock's digits and date come from besides the time: a
+/// date line is good for as long as this is the same.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct DepthText {
+    clock: Option<Lingo>,
+    interface: mandara_i18n::Lang,
+    /// Day and month names may have a language of their own.
+    names: chrono::Locale,
+    hijri_offset: i64,
+}
+
+impl DepthText {
+    pub(crate) fn of(cfg: &ShellConfig) -> Self {
+        Self {
+            clock: cfg.desktop.widgets.depth_clock().map(|(_, clock)| depth_lingo(clock, cfg)),
+            interface: mandara_i18n::language(),
+            names: crate::widgets::clock::locale(),
+            hijri_offset: hijri_offset(cfg),
+        }
     }
+
+    pub(crate) fn eastern(&self) -> bool {
+        self.clock.is_some_and(|clock| clock.eastern)
+    }
+}
+
+/// Whether the depth clock writes Eastern Arabic digits.
+pub fn depth_eastern(cfg: &ShellConfig) -> bool {
+    DepthText::of(cfg).eastern()
 }
 
 // ── Ink ──────────────────────────────────────────────────────────────────
@@ -239,6 +276,8 @@ pub struct DateLine {
     /// language and digits.
     pub hijri_ar: (String, String, String),
     pub hijri_arabic: bool,
+    /// The clock's language reads from the right: so do the pill's parts.
+    pub rtl: bool,
     /// e.g. `5 Jumada al-Ula 1448` (for the preview renderer).
     pub hijri_latin: String,
     /// `(icon, temperature, condition)`.
@@ -253,12 +292,14 @@ pub struct DateLine {
 pub fn hijri_today(cfg: &ShellConfig, cx: &App) -> (i64, usize, i64) {
     let now = Local::now().naive_local();
     let maghrib = crate::plugins::prayer::today(cx).get(mandara_services::prayer::Prayer::Maghrib);
-    let offset: i64 = cfg
-        .plugins
-        .setting(crate::plugins::prayer::ID, "hijri_offset", 0_i64);
     crate::plugins::prayer::hijri(
-        now.date() + TimeDelta::days(offset + (now.time() >= maghrib) as i64),
+        now.date() + TimeDelta::days(hijri_offset(cfg) + (now.time() >= maghrib) as i64),
     )
+}
+
+/// The days the Hijri date was set apart from the computed one.
+fn hijri_offset(cfg: &ShellConfig) -> i64 {
+    cfg.plugins.setting(crate::plugins::prayer::ID, "hijri_offset", 0)
 }
 
 pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
@@ -280,15 +321,7 @@ pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
                 ),
             )
         });
-    let probe = crate::backdrop::widgets::lingo::Lingo::of(
-        &clock.locale,
-        cfg.general.locale.is_rtl(),
-        None,
-    );
-    let l = crate::backdrop::widgets::lingo::Lingo {
-        eastern: clock.eastern(probe.arabic()),
-        ..probe
-    };
+    let l = depth_lingo(&clock, cfg);
     let weather = show_weather
         .then(|| crate::hub::hub(cx).read(cx).weather.weather.clone())
         .flatten()
@@ -296,10 +329,10 @@ pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
             (
                 crate::plugins::weather::condition_icon(w.condition, w.is_day),
                 l.digits(cfg.units().format_degrees(w.temp)),
-                l.word(&mandara_i18n::untranslate(w.condition.label())),
+                l.word(w.condition.key()),
             )
         });
-    let calendar = clock.locale.calendar;
+    let calendar = l.calendar;
     DateLine {
         gregorian: if calendar.gregorian() {
             l.date(&now.date(), mandara_i18n::tk("%A, %-d %B"))
@@ -312,6 +345,7 @@ pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
             Default::default()
         },
         hijri_arabic: l.hijri_in_arabic || l.arabic(),
+        rtl: l.rtl,
         hijri_latin: format!("{d} {} {y}", mandara_i18n::tr(latin)),
         weather,
     }
@@ -368,6 +402,7 @@ fn date_pill(d: &DateLine, ink: &Ink, fonts: &Fonts, k: f32) -> AnyElement {
         .border_1()
         .border_color(ink.fg.with_alpha(0.14).hsla())
         .flex()
+        .when(d.rtl, |el| el.flex_row_reverse())
         .items_center()
         .gap(px(10.0 * k))
         .text_size(px(14.0 * k))
@@ -380,10 +415,10 @@ fn date_pill(d: &DateLine, ink: &Ink, fonts: &Fonts, k: f32) -> AnyElement {
         .when(!d.gregorian.is_empty() && !d.hijri_ar.1.is_empty(), |el| {
             el.child(pill_dot(ink))
         })
-        // Arabic right-to-left by hand (day · month · year): no bidi surprises.
+        // Arabic among left-to-right parts reads from the right by hand.
         .when(!d.hijri_ar.1.is_empty(), |el| {
             let (day, month, year) = d.hijri_ar.clone();
-            let parts = if d.hijri_arabic {
+            let parts = if d.hijri_arabic && !d.rtl {
                 [year, month, day]
             } else {
                 [day, month, year]
@@ -391,6 +426,7 @@ fn date_pill(d: &DateLine, ink: &Ink, fonts: &Fonts, k: f32) -> AnyElement {
             el.child(
                 div()
                     .flex()
+                    .when(d.rtl, |el| el.flex_row_reverse())
                     .items_center()
                     .gap(px(5.0 * k))
                     .when(d.hijri_arabic, |el| el.font_family(fonts.arabic.clone()))
@@ -402,6 +438,7 @@ fn date_pill(d: &DateLine, ink: &Ink, fonts: &Fonts, k: f32) -> AnyElement {
             el.child(pill_dot(ink)).child(
                 div()
                     .flex()
+                    .when(d.rtl, |el| el.flex_row_reverse())
                     .items_center()
                     .gap(px(6.0 * k))
                     .child(icon(icon_name, 15.0 * k, ink.fg))
@@ -616,14 +653,62 @@ mod tests {
             .unwrap()
             .and_hms_opt(21, 5, 0)
             .unwrap();
-        assert_eq!(clock_lines(&t, ClockStyle::Stacked, true), ["21", "05"]);
-        assert_eq!(clock_lines(&t, ClockStyle::Classic, false), ["9:05"]);
-        assert_eq!(clock_lines(&t, ClockStyle::Arabic, true), ["٢١:٠٥"]);
+        assert_eq!(clock_lines(&t, ClockStyle::Stacked, true, false), ["21", "05"]);
+        assert_eq!(clock_lines(&t, ClockStyle::Classic, false, false), ["9:05"]);
+        assert_eq!(clock_lines(&t, ClockStyle::Arabic, true, true), ["٢١:٠٥"]);
+        assert_eq!(clock_lines(&t, ClockStyle::Arabic, true, false), ["21:05"]);
         let midnight = t.date().and_hms_opt(0, 30, 0).unwrap();
         assert_eq!(
-            clock_lines(&midnight, ClockStyle::Classic, false),
+            clock_lines(&midnight, ClockStyle::Classic, false, false),
             ["12:30"]
         );
+    }
+
+    #[test]
+    fn a_date_line_is_made_anew_for_other_digits_dates_and_languages() {
+        use mandara_config::desktop_widgets::{Calendar, ClockFace, ClockWidget, DesktopWidget, Numerals, WidgetKind};
+        use mandara_i18n::{Lang, with_language};
+        let mut cfg = ShellConfig::default();
+        cfg.desktop.widgets.items = vec![DesktopWidget { kind: WidgetKind::Clock(ClockWidget::with_face(ClockFace::Stacked)), ..Default::default() }];
+        let before = with_language(Some(Lang::En), || DepthText::of(&cfg));
+        let own = |cfg: &mut ShellConfig, set: fn(&mut mandara_config::desktop_widgets::TextOptions)| set(cfg.desktop.widgets.items[0].kind.locale_mut().unwrap());
+        let changes: [&dyn Fn(&mut ShellConfig); 7] = [
+            &|cfg| cfg.datetime.desktop_numerals = Numerals::EasternArabic,
+            &|cfg| cfg.datetime.desktop_calendar = Calendar::Hijri,
+            &|cfg| own(cfg, |text| text.numerals = Numerals::EasternArabic),
+            &|cfg| own(cfg, |text| text.calendar = Calendar::Both),
+            &|cfg| own(cfg, |text| text.hijri_in_arabic = Some(true)),
+            &|cfg| own(cfg, |text| text.language = "de".into()),
+            &|cfg| drop(cfg.plugins.settings.entry(crate::plugins::prayer::ID.into()).or_default().insert("hijri_offset".into(), 1.into())),
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let mut cfg = cfg.clone();
+            change(&mut cfg);
+            assert_ne!(with_language(Some(Lang::En), || DepthText::of(&cfg)), before, "{i}");
+        }
+        assert_ne!(with_language(Some(Lang::De), || DepthText::of(&cfg)), before);
+        cfg.general.clock_24h ^= true;
+        assert_eq!(with_language(Some(Lang::En), || DepthText::of(&cfg)), before, "what the date isn't made of");
+    }
+
+    #[test]
+    fn a_depth_clock_reads_the_same_with_and_without_a_copy_of_its_text() {
+        use mandara_config::desktop_widgets::{Calendar, ClockFace, ClockWidget, Numerals, TextOptions};
+        use mandara_i18n::{Lang, with_language};
+        let mut cfg = ShellConfig::default();
+        for (interface, language, face) in [(Lang::En, "", ClockFace::Arabic), (Lang::Ar, "", ClockFace::Stacked), (Lang::Fa, "en", ClockFace::Classic), (Lang::En, "ur", ClockFace::Arabic)] {
+            for numerals in Numerals::ALL {
+                for calendar in Calendar::ALL {
+                    (cfg.datetime.desktop_numerals, cfg.datetime.desktop_calendar) = (numerals, calendar);
+                    let mut clock = ClockWidget::with_face(face);
+                    clock.locale = TextOptions { language: language.into(), ..Default::default() };
+                    let copied = ClockWidget { locale: clock.locale.following(&cfg.datetime), ..clock.clone() };
+                    with_language(Some(interface), || {
+                        assert_eq!(depth_lingo(&clock, &cfg), Lingo::of_clock(&copied, cfg.general.locale.is_rtl()), "{interface:?} {language} {numerals:?} {calendar:?}");
+                    });
+                }
+            }
+        }
     }
 
     #[test]

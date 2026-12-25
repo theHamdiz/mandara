@@ -93,8 +93,8 @@ pub fn date(date: NaiveDate, pattern: &'static str) -> String {
     date.format_localized(t(pattern), chrono::Locale::try_from(lang.posix()).unwrap_or(chrono::Locale::en_US)).to_string()
 }
 
-/// Numbers as the interface writes them: Eastern Arabic digits in Arabic,
-/// so one card never mixes two kinds.
+/// Numbers for the Hadith, Quran and Jannah plugins: Eastern Arabic digits
+/// in Arabic, like the texts beside them. The rest of the shell writes 0 to 9.
 pub(crate) fn digits(s: impl Into<String>) -> String {
     let s = s.into();
     if mandara_i18n::language() == Lang::Ar { arabic_numbers(&s) } else { s }

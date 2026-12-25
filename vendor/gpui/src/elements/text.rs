@@ -691,11 +691,15 @@ impl TextLayout {
                 // 4. the cached layout was not truncated (a truncated layout answers an
                 //    unconstrained probe with the truncated size, which poisons intrinsic
                 //    sizing with whatever width some earlier measure pass happened to use)
+                // Mandara patch: or both widths are the ones it was laid out for,
+                // which repeats the same layout, truncated or not.
                 if let Some(text_layout) = element_state.0.borrow().as_ref()
                     && let Some(size) = text_layout.size
-                    && (wrap_width.is_none() || wrap_width == text_layout.wrap_width)
-                    && truncate_width.is_none()
-                    && text_layout.truncate_width.is_none()
+                    && ((wrap_width.is_none() || wrap_width == text_layout.wrap_width)
+                        && truncate_width.is_none()
+                        && text_layout.truncate_width.is_none()
+                        || (wrap_width, truncate_width)
+                            == (text_layout.wrap_width, text_layout.truncate_width))
                 {
                     return size;
                 }
@@ -705,14 +709,26 @@ impl TextLayout {
                     if let Some(max_lines) = text_style.line_clamp
                         && let Some(wrap_width) = wrap_width
                     {
-                        line_wrapper.truncate_wrapped_line(
+                        // Mandara patch: as below, the summed advances of single
+                        // characters say too much for text whose letters join
+                        // (Hindi, Bengali) or are kerned; what fits stays whole.
+                        let cut = line_wrapper.truncate_wrapped_line(
                             text.clone(),
                             wrap_width,
                             max_lines,
                             &truncation_affix,
                             &runs,
                             truncate_from,
-                        )
+                        );
+                        if cut.0 != text
+                            && window.text_system().fits_wrapped(
+                                &text, font_size, &runs, wrap_width, max_lines,
+                            )
+                        {
+                            (text.clone(), Cow::Borrowed(&*runs))
+                        } else {
+                            cut
+                        }
                     } else if let Some(unclipped) = window
                         .text_system()
                         .shape_text(text.clone(), font_size, &runs, None, None)
@@ -1345,5 +1361,199 @@ mod tests {
             make_text_unstable_id(false).id,
             make_text_unstable_id(true).id
         );
+    }
+
+    /// Mandara patch: letters take half their width once they stand together,
+    /// as joined ones may, and an emoji family (seven characters) is one glyph.
+    #[derive(Default)]
+    struct Joining {
+        shaped: std::sync::atomic::AtomicUsize,
+        /// The last character is at the left.
+        rtl: bool,
+    }
+
+    impl crate::PlatformTextSystem for Joining {
+        fn add_fonts(&self, _: Vec<Cow<'static, [u8]>>) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn all_font_names(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn font_id(&self, font: &crate::Font) -> anyhow::Result<crate::FontId> {
+            crate::NoopTextSystem.font_id(font)
+        }
+        fn font_metrics(&self, id: crate::FontId) -> crate::FontMetrics {
+            crate::NoopTextSystem.font_metrics(id)
+        }
+        fn typographic_bounds(
+            &self,
+            id: crate::FontId,
+            glyph: crate::GlyphId,
+        ) -> anyhow::Result<Bounds<f32>> {
+            crate::NoopTextSystem.typographic_bounds(id, glyph)
+        }
+        fn advance(
+            &self,
+            id: crate::FontId,
+            glyph: crate::GlyphId,
+        ) -> anyhow::Result<Size<f32>> {
+            crate::NoopTextSystem.advance(id, glyph)
+        }
+        fn glyph_for_char(&self, id: crate::FontId, ch: char) -> Option<crate::GlyphId> {
+            crate::NoopTextSystem.glyph_for_char(id, ch)
+        }
+        fn glyph_raster_bounds(
+            &self,
+            params: &crate::RenderGlyphParams,
+        ) -> anyhow::Result<Bounds<crate::DevicePixels>> {
+            crate::NoopTextSystem.glyph_raster_bounds(params)
+        }
+        fn rasterize_glyph(
+            &self,
+            params: &crate::RenderGlyphParams,
+            bounds: Bounds<crate::DevicePixels>,
+        ) -> anyhow::Result<(Size<crate::DevicePixels>, Vec<u8>)> {
+            crate::NoopTextSystem.rasterize_glyph(params, bounds)
+        }
+        fn layout_line(
+            &self,
+            text: &str,
+            font_size: Pixels,
+            runs: &[crate::FontRun],
+        ) -> crate::LineLayout {
+            let mut layout = crate::NoopTextSystem.layout_line(text, font_size, runs);
+            if text.chars().count() > 1 {
+                self.shaped
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let joined = if text.contains('\u{200d}') { 7. } else { 2. };
+                layout.width = layout.width / joined;
+                for glyph in layout.runs.iter_mut().flat_map(|run| &mut run.glyphs) {
+                    glyph.position.x = glyph.position.x / joined;
+                    if self.rtl {
+                        glyph.position.x = layout.width - glyph.position.x;
+                    }
+                }
+            }
+            layout
+        }
+        fn recommended_rendering_mode(
+            &self,
+            id: crate::FontId,
+            size: Pixels,
+        ) -> crate::TextRenderingMode {
+            crate::NoopTextSystem.recommended_rendering_mode(id, size)
+        }
+    }
+
+    /// Mandara patch.
+    #[test]
+    fn a_clamped_text_that_fits_once_shaped_is_shown_whole() {
+        use crate::{
+            AvailableSpace, ParentElement as _, Styled as _, StyledText, div, point, px, size,
+        };
+        // Ten joined letters of 9.6 px to a row of 48 px.
+        const ROW: f32 = 48.;
+        let shown = |text: &'static str| {
+            let dispatcher = crate::TestDispatcher::new(0);
+            let system = std::sync::Arc::new(Joining::default());
+            let mut cx =
+                crate::TestAppContext::build_with_text_system(dispatcher, None, system.clone());
+            let cx = cx.add_empty_window();
+            let styled = StyledText::new(text);
+            let layout = styled.layout().clone();
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(
+                    AvailableSpace::Definite(px(ROW)),
+                    AvailableSpace::MinContent,
+                ),
+                |_, _| div().w(px(ROW)).line_clamp(2).text_ellipsis().child(styled),
+            );
+            let rows = layout
+                .line_layouts()
+                .iter()
+                .map(|line| line.wrap_boundaries.len() + 1)
+                .sum::<usize>();
+            (layout.text(), rows)
+        };
+        for whole in ["one two", "seventeen letters", "one\ntwo", "ten here x\n\n"] {
+            assert_eq!(shown(whole).0.trim_end(), whole.trim_end());
+        }
+        // Many bytes to a letter are no reason to cut it.
+        for whole in ["Features\nحروف عربية", "👨‍👩‍👧‍👦👨‍👩‍👧‍👦👨‍👩‍👧‍👦"] {
+            assert_eq!(shown(whole).0, whole);
+        }
+        for cut in ["seventeen letters and then many more", "one\ntwo\nthree"] {
+            let (text, rows) = shown(cut);
+            assert!(text.ends_with('…') && rows <= 2, "{text}: {rows}");
+        }
+    }
+
+    /// Mandara patch: taffy asks for the size of a text several times while it
+    /// lays out one frame.
+    #[test]
+    fn a_text_cut_off_is_laid_out_again_only_for_other_widths() {
+        use crate::{
+            AvailableSpace, IntoElement as _, Styled as _, StyledText, div, point, px, size,
+        };
+        const ROW: f32 = 48.;
+        let system = std::sync::Arc::new(Joining::default());
+        let mut cx =
+            crate::TestAppContext::build_with_text_system(crate::TestDispatcher::new(0), None, system.clone());
+        let cx = cx.add_empty_window();
+        let shaped = || system.shaped.load(std::sync::atomic::Ordering::Relaxed);
+        let styled = StyledText::new("seventeen letters and a few more");
+        let layout = styled.layout().clone();
+        // Another height each time, or nobody would ask the text again.
+        let row = |width, height| size(AvailableSpace::Definite(px(width)), AvailableSpace::Definite(px(height)));
+        let mut style = div().line_clamp(2).text_ellipsis();
+        cx.draw(point(px(0.), px(0.)), row(ROW, 100.), |window, cx| {
+            window.with_text_style(
+                Some(style.text_style().clone()),
+                |window| {
+                    let mut text = styled.into_any_element();
+                    let first = text.layout_as_root(row(ROW, 100.), window, cx);
+                    let (lines, after) = (layout.text(), shaped());
+                    // Nothing is taken from the caches of lines, which a new
+                    // frame may have emptied.
+                    window.text_system().finish_frame();
+                    window.text_system().finish_frame();
+                    assert_eq!(text.layout_as_root(row(ROW, 200.), window, cx), first);
+                    assert_eq!((layout.text(), shaped()), (lines.clone(), after));
+                    text.layout_as_root(row(ROW * 1.5, 100.), window, cx);
+                    assert!(layout.text().len() > lines.len() && shaped() > after);
+                },
+            );
+            div()
+        });
+    }
+
+    /// Mandara patch.
+    #[test]
+    fn a_line_wider_than_all_its_rows_does_not_fit_whichever_way_it_runs() {
+        let system = std::sync::Arc::new(Joining {
+            rtl: true,
+            ..Default::default()
+        });
+        let text_system = std::sync::Arc::new(crate::TextSystem::new(system));
+        let window = crate::WindowTextSystem::new(text_system);
+        let fits = |text: &str| {
+            window.fits_wrapped(text, crate::px(16.), &[], crate::px(48.), 2)
+        };
+        assert!(fits("حروف عربية"));
+        assert!(!fits("حروف عربية كثيرة جدا"));
+        // Narrower than two rows, but its words take three.
+        assert!(!fits("كتابات مكتبات مدرسة"));
+    }
+
+    /// Mandara patch.
+    #[test]
+    fn a_text_far_too_long_is_not_shaped_as_a_whole() {
+        let system = std::sync::Arc::new(Joining::default());
+        let text_system = std::sync::Arc::new(crate::TextSystem::new(system.clone()));
+        let window = crate::WindowTextSystem::new(text_system);
+        let long = "word ".repeat(200);
+        assert!(!window.fits_wrapped(&long, crate::px(16.), &[], crate::px(48.), 2));
+        assert_eq!(system.shaped.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 }

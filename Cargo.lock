@@ -4553,6 +4553,7 @@ dependencies = [
  "async-executor",
  "async-io",
  "async-lock",
+ "async-signal",
  "backhand",
  "base64 0.23.1",
  "bipatch",

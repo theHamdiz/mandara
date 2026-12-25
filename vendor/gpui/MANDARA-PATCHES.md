@@ -540,6 +540,26 @@ which is how Mandara lays out right-to-left languages, taffy keeps `End` at
 the right edge, where the row starts: a switch that is on kept its knob on the
 "off" side in Arabic, and dialog buttons stayed at the reading start.
 
+## 20. Clamped text that fits (`elements/text.rs`, `text_system.rs`, `text_system/line_layout.rs`)
+
+Text with `line_clamp` and `text_ellipsis` decided what to cut from the summed
+advances of single characters. Letters that join (Hindi, Bengali) or are
+kerned take less room once shaped, so text that fits its lines got a `…` and
+lost its last words. Now, when that would cut something,
+`WindowTextSystem::fits_wrapped` asks the shaped, cached lines whether all of
+it fits; a text far too long for the room, by a generous count of characters
+to an em, isn't shaped at all, and a line wider than all its rows together
+doesn't fit whichever way it runs. Wrapping counts on glyphs that follow each
+other from the left, so a line with right-to-left text that needs more than one
+row is never said to fit: the summed advances decide, as upstream. `layout_line` copies a text only when it
+isn't cached. A layout measured again with the very widths it was laid out for is
+reused, truncated or not: upstream shaped every truncated text again on each
+measure pass. Covered by
+`a_clamped_text_that_fits_once_shaped_is_shown_whole`,
+`a_text_far_too_long_is_not_shaped_as_a_whole`,
+`a_line_wider_than_all_its_rows_does_not_fit_whichever_way_it_runs` and
+`a_text_cut_off_is_laid_out_again_only_for_other_widths`.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with
