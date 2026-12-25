@@ -30,6 +30,11 @@ About → What's new shows it too.
   seconds and the first day of the week used to appear twice.
 - **The emoji picker shows Arabic words only in Arabic.** In other languages
   you see the English keywords. Typing an Arabic word still finds its emoji.
+- **Prayer times and world clocks keep Arabic names to Arabic, Persian and
+  Urdu.** The prayer panel writes its dates and the prayers' names in your
+  language. In those three it now reads from the right, names each prayer
+  once in Arabic and no longer cuts the Qibla direction. Feeds name days and
+  months in your language too.
 - **Unplugging a monitor while you test a display change never leaves you
   without a screen.** The countdown ends at once and the profile for the
   displays you still have applies. Without a profile, Mandara turns on a
