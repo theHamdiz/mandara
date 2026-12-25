@@ -1,12 +1,14 @@
 //! Typography: a first-party plugin, on by default. It owns Studio →
-//! Typography (the four families, size and weight) and System font sync's
-//! automatic pushes of Mandara's families to GTK, Qt and fontconfig. The
-//! `fonts sync` command stays core: it syncs (or restores) on demand
+//! Typography (the four families, size and weight), its font library with
+//! the `fonts` commands ([`commands`]), and System font sync's automatic
+//! pushes of Mandara's families to GTK, Qt and fontconfig. The `fonts sync`
+//! command stays core: it syncs (or restores) on demand
 //! whether the plugin is on or off.
 //!
 //! Fonts are essential, so switching the plugin off never changes how
 //! anything looks: the shell keeps drawing with the families, size and
-//! weight already chosen, and Studio still shows them. What stops is the
+//! weight already chosen, installed fonts stay installed, and Studio still
+//! shows them. What stops is the
 //! extra work: System font sync pushes nothing more by itself, and an
 //! automatic sync already queued or running stops before its next target
 //! group (what it already wrote stays, so other apps don't change either;
@@ -20,10 +22,13 @@ use mandara_config::PluginsConfig;
 use mandara_i18n::tk;
 use mandara_plugins::{PluginInstance, PluginManifest, PluginRegistry};
 
+mod commands;
+
 pub const ID: &str = "typography";
 
 pub fn register(r: &mut PluginRegistry) {
-    r.register(PluginManifest::builtin(ID, tk("Typography"), tk("Font families, size and weight, and syncing them to your apps"), None), |_, _, _| PluginInstance::empty());
+    r.register(PluginManifest::builtin(ID, tk("Typography"), tk("Font families, size and weight, a font library, and syncing fonts to your apps"), None), |_, _, _| PluginInstance::empty());
+    commands::register(r);
 }
 
 /// Whether the plugin is on in `plugins`, readable where the registry
@@ -54,11 +59,15 @@ mod tests {
     }
 
     #[test]
-    fn it_is_registered_on_by_default_and_owns_no_command() {
+    fn it_is_registered_on_by_default_and_owns_the_library_commands() {
         let mut r = PluginRegistry::default();
         super::super::register_builtin(&mut r);
         assert!(r.is_enabled(ID, &PluginsConfig::default()));
-        assert!(r.commands.all().iter().all(|c| c.owner != ID));
+        let mut own: Vec<&str> = r.commands.all().iter().filter(|c| c.owner == ID).map(|c| c.path).collect();
+        own.sort_unstable();
+        assert_eq!(own, ["fonts install", "fonts list", "fonts reload", "fonts remove", "fonts search", "fonts sources", "fonts sources add", "fonts sources refresh", "fonts sources remove"]);
+        // Syncing works with the plugin off, too.
+        assert!(r.commands.all().iter().any(|c| c.path == "fonts sync" && c.owner != ID));
     }
 
     #[test]

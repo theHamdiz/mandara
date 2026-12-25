@@ -439,7 +439,7 @@ mod tests {
         use mandara_i18n::{Lang, with_language};
         let say = |lang, counts: [u32; 5]| with_language(Some(lang), || counts.map(moves));
         assert_eq!(say(Lang::En, [0, 1, 2, 11, 21]), ["0 moves", "1 move", "2 moves", "11 moves", "21 moves"]);
-        assert_eq!(say(Lang::Ar, [0, 1, 2, 7, 11]), ["0 حركة", "حركة واحدة", "حركتان", "7 حركات", "11 حركة"]);
+        assert_eq!(say(Lang::Ar, [0, 1, 2, 7, 11]), ["\u{200f}0 حركة", "حركة واحدة", "حركتان", "\u{200f}7 حركات", "\u{200f}11 حركة"]);
         assert_eq!(say(Lang::Ru, [1, 3, 5, 12, 21]), ["1 ход", "3 хода", "5 ходов", "12 ходов", "21 ход"]);
     }
 

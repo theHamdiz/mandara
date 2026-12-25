@@ -91,6 +91,9 @@ body:
         - Aqueous
         - labwc
         - COSMIC
+        - DriftWM
+        - Jay
+        - Pinnacle
         - Other / unsure
     validations:
       required: true

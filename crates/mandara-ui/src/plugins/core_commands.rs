@@ -102,6 +102,30 @@ fn set_pointer(
 }
 
 /// The bar's panel, its pin and the floating panels (`panel …` replies).
+/// Whether `id`'s panel can open now; if not, why, and what to run instead.
+fn has_panel(id: &str, cx: &gpui::App) -> Result<(), String> {
+    if id == crate::plugins::main_menu::ID || crate::floating::is_floating(id, cx) {
+        return Ok(());
+    }
+    let cfg = config(cx).read(cx).snapshot();
+    panel_in(cx.global::<PluginRegistry>(), &cfg.plugins, id)
+}
+
+fn panel_in(registry: &PluginRegistry, plugins: &mandara_config::PluginsConfig, id: &str) -> Result<(), String> {
+    use mandara_i18n::tf;
+    if registry.get(id).is_none() {
+        return Err(tf("No Mandara plugin `{id}`; see `mandara msg plugins list`", &[("id", &id)]));
+    }
+    if !registry.is_enabled(id, plugins) {
+        return Err(tf("{plugin} is switched off (Studio → Plugins)", &[("plugin", &id)]));
+    }
+    let command = crate::overlays::plugin_line(id);
+    if !command.starts_with("panel ") {
+        return Err(tf("{plugin} has no panel. Run “mandara msg {command}” instead.", &[("plugin", &id), ("command", &command)]));
+    }
+    Ok(())
+}
+
 fn panel_state(cx: &gpui::App) -> serde_json::Value {
     let s = shell(cx).read(cx);
     json!({ "panel": s.panel, "pinned": s.panel_pinned, "floating": crate::floating::live_ids(cx) })
@@ -345,8 +369,17 @@ pub fn register(r: &mut PluginRegistry) {
                         }
                     }),
                     ("close", None) => shell.update(cx, |s, cx| s.set_panel(None, cx)),
-                    ("open", Some(id)) => shell.update(cx, |s, cx| s.set_panel(Some(id), cx)),
-                    ("toggle", Some(id)) => shell.update(cx, |s, cx| s.toggle_panel(&id, cx)),
+                    ("open", Some(id)) => {
+                        has_panel(&id, cx)?;
+                        shell.update(cx, |s, cx| s.set_panel(Some(id), cx));
+                    }
+                    ("toggle", Some(id)) => {
+                        // An open one can always be closed.
+                        if shell.read(cx).panel.as_deref() != Some(id.as_str()) {
+                            has_panel(&id, cx)?;
+                        }
+                        shell.update(cx, |s, cx| s.toggle_panel(&id, cx));
+                    }
                     _ => return Err("usage: panel <open|toggle> <plugin-id> | panel close [plugin-id]".into()),
                 }
                 Ok(panel_state(cx))
@@ -385,6 +418,7 @@ pub fn register(r: &mut PluginRegistry) {
                 if crate::floating::is_floating(&id, cx) {
                     crate::floating::dock(&id, true, cx)?;
                 } else {
+                    has_panel(&id, cx)?;
                     shell(cx).update(cx, |s, cx| s.pin_panel(&id, cx));
                 }
                 Ok(panel_state(cx))
@@ -2017,7 +2051,10 @@ pub fn register(r: &mut PluginRegistry) {
     r.command(
         core,
         CommandSpec::new("quit", mandara_i18n::tk("Quit Mandara Shell"), |_, cx| {
-            mandara_core::shell_lifetime::ShellLifetime::quit(cx);
+            // A display change nobody kept is undone first. A restart
+            // leaves that to the shell that starts next.
+            use mandara_services::outputs;
+            mandara_core::shell_lifetime::ShellLifetime::quit_after(outputs::unfinished().then(outputs::finish), cx);
             Ok(json!("bye"))
         }),
     );
@@ -2136,6 +2173,25 @@ const BAR_STYLE_CHOICES: &[&str] = &[
     "montaza-pier",
     "none",
 ];
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+
+    /// Opening a panel that doesn't exist used to answer that it was open.
+    #[test]
+    fn only_a_plugin_with_a_panel_opens_one() {
+        let mut registry = PluginRegistry::default();
+        crate::plugins::register_builtin(&mut registry);
+        let mut plugins = mandara_config::PluginsConfig::default();
+        assert_eq!(panel_in(&registry, &plugins, "media"), Ok(()));
+        let err = panel_in(&registry, &plugins, "quick-settings").unwrap_err();
+        assert!(err.contains("mandara msg sidebar open"), "{err}");
+        assert!(panel_in(&registry, &plugins, "nope").unwrap_err().contains("nope"));
+        plugins.disabled.push("media".into());
+        assert!(panel_in(&registry, &plugins, "media").unwrap_err().contains("switched off"));
+    }
+}
 
 #[cfg(test)]
 mod bar_style_choice_tests {

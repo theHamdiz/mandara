@@ -54,7 +54,7 @@ fn pick(installed: &[String], wanted: &str, fallbacks: &[&str]) -> SharedString 
     std::iter::once(wanted)
         .chain(fallbacks.iter().copied())
         .find(|name| installed.iter().any(|f| f.eq_ignore_ascii_case(name)))
-        .or_else(|| installed.first().map(String::as_str))
+        .or_else(|| installed.iter().map(String::as_str).find(|name| !never_picked(name)))
         .unwrap_or(wanted)
         .to_string()
         .into()
@@ -62,7 +62,7 @@ fn pick(installed: &[String], wanted: &str, fallbacks: &[&str]) -> SharedString 
 
 /// Resolve a display face for a preview without changing global font fallbacks.
 pub fn display_family(installed: &[String], wanted: &str) -> SharedString {
-    pick(installed, wanted, &["Alexandria", "Inter Display", "Inter", "Cairo", "Noto Sans", "DejaVu Sans"])
+    pick(installed, wanted, &["Alexandria", "Inter Display", "Inter", "Noto Sans", "DejaVu Sans"])
 }
 
 /// Arabic-capable families, best first, after the configured Arabic font.
@@ -71,7 +71,6 @@ pub fn display_family(installed: &[String], wanted: &str) -> SharedString {
 /// weight instead of escaping to an unrelated face (e.g. a decorative Kufi
 /// that happens to ship a SemiBold).
 pub const ARABIC_FALLBACKS: &[&str] = &[
-    "Cairo",
     "Alexandria",
     "Noto Sans Arabic",
     "Noto Sans Arabic UI",
@@ -79,15 +78,42 @@ pub const ARABIC_FALLBACKS: &[&str] = &[
     "Noto Kufi Arabic",
 ];
 
+/// Other Arabic families a system may have, best first: one of them stands
+/// in where none of [`ARABIC_FALLBACKS`] is installed.
+const OTHER_ARABIC: &[&str] = &[
+    "IBM Plex Sans Arabic",
+    "Vazirmatn",
+    "Readex Pro",
+    "Tajawal",
+    "Almarai",
+    "DejaVu Sans",
+    "Amiri",
+];
+
+/// Whether only you may choose the font `name`, never Mandara.
+fn never_picked(name: &str) -> bool {
+    gpui_wgpu::NEVER_FALLBACK.iter().any(|never| never.eq_ignore_ascii_case(name))
+}
+
+/// The Arabic face: `wanted` when installed, else the first Arabic font the
+/// system has.
+fn arabic_family(installed: &[String], wanted: &str) -> SharedString {
+    pick(installed, wanted, &[ARABIC_FALLBACKS, OTHER_ARABIC].concat())
+}
+
 /// The fallback chain for glyphs a primary font lacks: the configured Arabic
-/// font, then [`ARABIC_FALLBACKS`], keeping installed families only.
+/// font, then [`ARABIC_FALLBACKS`], keeping installed families only. When
+/// that leaves none, the first installed one of [`OTHER_ARABIC`].
 pub fn fallback_chain(arabic: &str, installed: &[String]) -> Vec<String> {
+    let find = |name: &str| installed.iter().find(|f| f.eq_ignore_ascii_case(name));
     let mut chain: Vec<String> = Vec::new();
-    for name in std::iter::once(arabic).chain(ARABIC_FALLBACKS.iter().copied()) {
-        let Some(family) = installed.iter().find(|f| f.eq_ignore_ascii_case(name)) else { continue };
+    for family in std::iter::once(arabic).chain(ARABIC_FALLBACKS.iter().copied()).filter_map(find) {
         if !chain.contains(family) {
             chain.push(family.clone());
         }
+    }
+    if chain.is_empty() {
+        chain.extend(OTHER_ARABIC.iter().copied().find_map(find).cloned());
     }
     chain
 }
@@ -117,7 +143,7 @@ pub fn script_families(lang: mandara_i18n::Lang) -> &'static [&'static str] {
 /// consulted by coverage, so the Arabic faces never draw Hangul and the CJK
 /// faces never draw Arabic.
 ///
-/// Persian and Urdu read in the Arabic font: Cairo, Alexandria and the Noto
+/// Persian and Urdu read in the Arabic font: Alexandria and the Noto
 /// Arabic faces cover their letters (پ چ ژ گ ک ی, ٹ ڈ ڑ ں ے ھ ۃ) and the
 /// Extended Arabic-Indic digits. Noto Nastaliq Urdu can't join the chain:
 /// the text system loads only faces with a Latin `m` (it measures with it),
@@ -225,7 +251,7 @@ impl Fonts {
         let ui = pick(&installed, &cfg.ui_font, &UI_FALLBACKS);
         let surface = |family: &str| if family.trim().is_empty() { ui.clone() } else { pick(&installed, family.trim(), &UI_FALLBACKS) };
         let display = display_family(&installed, &cfg.display_font);
-        let arabic = pick(&installed, &cfg.arabic_font, &["Alexandria", "Cairo", "Noto Sans Arabic", "Noto Naskh Arabic"]);
+        let arabic = arabic_family(&installed, &cfg.arabic_font);
         Self {
             bar: surface(&cfg.bar_font),
             panels: surface(&cfg.panels_font),
@@ -262,9 +288,9 @@ pub(crate) mod tests {
 
     #[test]
     fn unavailable_preview_fonts_resolve_to_an_installed_face_without_global_changes() {
-        let installed = vec!["Inter".into(), "Cairo".into()];
+        let installed = vec!["Cairo".into(), "Inter".into()];
         assert_eq!(display_family(&installed, "Bangers").as_ref(), "Inter");
-        assert_eq!(display_family(&installed, "Cairo").as_ref(), "Cairo");
+        assert_eq!(display_family(&installed, "Cairo").as_ref(), "Cairo", "a font you picked");
         assert_eq!(display_family(&["Liberation Sans".into()], "Missing").as_ref(), "Liberation Sans");
     }
 
@@ -293,7 +319,7 @@ pub(crate) mod tests {
         let lock = lock_chain();
         let system = CosmicTextSystem::new("IBM Plex Sans");
         let installed = system.all_font_names();
-        let chain = fallback_chain("Cairo", &installed);
+        let chain = fallback_chain("Alexandria", &installed);
         if chain.is_empty() {
             eprintln!("no Arabic-capable family installed; skipping");
             return None;
@@ -387,10 +413,10 @@ pub(crate) mod tests {
     #[test]
     fn variable_faces_draw_at_the_requested_weight() {
         let Some((_chain_lock, system, _)) = system_with_chain() else { return };
-        let Some(variable) = ["Alexandria", "Cairo"].into_iter().find(|f| system.all_font_names().iter().any(|n| n == f))
-        else {
+        let variable = "Alexandria";
+        if !system.all_font_names().iter().any(|n| n == variable) {
             return;
-        };
+        }
         for weight in WEIGHTS {
             for (face, drawn, _) in arabic_faces(&system, variable, weight) {
                 // Static families snap to their nearest weight; variable ones are exact.
@@ -416,6 +442,42 @@ pub(crate) mod tests {
         let first = x_of(0);
         let last = x_of(text.char_indices().last().expect("char").0);
         assert!(last < colon && colon < first, "colon at {colon} outside {last}..{first}");
+    }
+
+    /// Quotes, dots and the ellipsis are drawn in the Arabic run, so they are
+    /// mirrored and ordered with it, not left to right on their own.
+    #[test]
+    fn marks_beyond_ascii_join_the_arabic_run() {
+        let Some((_chain_lock, system, chain)) = system_with_chain() else { return };
+        let text = "خيار «سكون» · النوم…";
+        let glyphs = positions(&system, text);
+        let at = |c: char| {
+            let index = text.find(c).expect("mark");
+            glyphs.iter().find(|g| g.0 == index).copied().expect("glyph")
+        };
+        for (mark, mirrored) in [('«', '»'), ('»', '«')] {
+            let (_, _, font, glyph) = at(mark);
+            assert_eq!(system.face_summary(font).expect("face").0, chain[0]);
+            assert_eq!(system.glyph_for_char(font, mirrored).map(|g| g.0), Some(glyph), "{mark} points outward");
+        }
+        let (word, last) = (at('س').1, at('م').1);
+        assert!(at('»').1 < word && word < at('«').1, "the quotes sit around the word");
+        assert!(at('…').1 < last, "the ellipsis ends the line, at the left");
+    }
+
+    /// A mark touching an Arabic word stays at that word's end even when a
+    /// number or a Latin word shares the rest of its run.
+    #[test]
+    fn marks_touching_an_arabic_word_stay_beside_it() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let at = |text: &str, c: char| {
+            let index = text.find(c).expect("mark");
+            positions(&system, text).iter().find(|g| g.0 == index).expect("glyph").1
+        };
+        let text = "عدد الاختصارات: 81 · المندرة";
+        assert!(at(text, '8') < at(text, ':') && at(text, ':') < at(text, 'ت'), "the colon ends the word");
+        let text = "عدد Jay (المركب) 3";
+        assert!(at(text, 'م') < at(text, '(') && at(text, ')') < at(text, 'ب'), "the brackets hold the word");
     }
 
     /// Fonts say how far from its place in the line a glyph is drawn: a mark
@@ -462,6 +524,86 @@ pub(crate) mod tests {
         }
     }
 
+    /// Lays out `text` in Inter with `family` for the letters, right to
+    /// left: the characters in the order they are read, and for each its
+    /// glyph and the font that drew it.
+    fn read_from_the_right(system: &CosmicTextSystem, text: &str) -> Vec<(char, u32, gpui::FontId)> {
+        let mut glyphs = positions(system, text);
+        glyphs.sort_by(|a, b| b.1.total_cmp(&a.1));
+        glyphs.dedup_by_key(|g| g.0);
+        glyphs.iter().map(|&(index, _, font, glyph)| (text[index..].chars().next().expect("a character"), glyph, font)).collect()
+    }
+
+    /// Brackets, quotes and guillemets hold the word they are typed around
+    /// whichever font draws them. Alexandria has them all. Noto Sans Arabic
+    /// has no brackets, so another font draws those: they were put on each
+    /// other's side, `)تابع(`.
+    #[test]
+    fn brackets_and_quotes_hold_their_word_in_every_font() {
+        let _chain_lock = lock_chain();
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        let installed = system.all_font_names();
+        // (family, whether it has brackets); Cairo is in none of the chains.
+        for (family, has_brackets) in [("Alexandria", true), ("Noto Sans Arabic", false)] {
+            if !installed.iter().any(|f| f == family) || !installed.iter().any(|f| f == "Inter") {
+                eprintln!("{family} or Inter not installed; skipping");
+                continue;
+            }
+            gpui_wgpu::set_default_font_fallbacks(vec![family.to_string()]);
+            // Arabic, Persian and Urdu.
+            for word in ["تابع", "پنجره‌ها", "ترتیبات"] {
+                for (open, close, mirrored) in
+                    [('(', ')', true), ('[', ']', true), ('{', '}', true), ('«', '»', true), ('‹', '›', true), ('“', '”', false), ('‘', '’', false)]
+                {
+                    for text in [format!("{open}{word}{close}"), format!("{word} {open}{word}{close}، {word}…"), format!("{word} {open}{word} {word}{close}: 5")] {
+                        let read = read_from_the_right(&system, &text);
+                        let place = |c: char| read.iter().position(|g| g.0 == c).unwrap_or_else(|| panic!("{family}: {c} is missing in {text}"));
+                        let (from, to) = (place(open), place(close));
+                        let held: String = read[from + 1..to].iter().map(|g| g.0).collect();
+                        let wanted: String = text[text.find(open).expect("open") + open.len_utf8()..text.rfind(close).expect("close")].chars().filter(|c| held.contains(*c)).collect();
+                        assert_eq!(held, wanted, "{family}: {text}");
+                        assert!(held.chars().count() >= word.chars().filter(|c| c.is_alphabetic()).count() - 1, "{family}: {text} holds {held}");
+                        for (at, other) in [(from, close), (to, open)] {
+                            let (mark, glyph, font) = read[at];
+                            let shape = if mirrored { other } else { mark };
+                            assert_eq!(system.glyph_for_char(font, shape).map(|g| g.0), Some(glyph), "{family}: {mark} faces the wrong way in {text}");
+                        }
+                        let drawn_by = system.face_summary(read[from].2).expect("face").0;
+                        assert_eq!(drawn_by == family, has_brackets || open == '«', "{family}: {open} drawn by {drawn_by}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A word with a bold part, such as a search match or a name between
+    /// brackets, is shaped in pieces. They still read from the right.
+    #[test]
+    fn a_word_that_is_partly_bold_reads_in_order() {
+        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let regular = system.font_id(&gpui::font("Inter")).expect("font");
+        let bold = system.font_id(&gpui::Font { weight: FontWeight::BOLD, ..gpui::font("Inter") }).expect("font");
+        // Right-to-left lines, then a word in a left-to-right one.
+        for (text, part) in [("شغّل (تابع)، ثم", "تابع"), ("«پنجره‌ها»", "پنجره‌ها"), ("ترتیبات", "تیب"), ("Open «تابع» now", "تابع")] {
+            let from = text.find(part).expect("part");
+            let runs = [(from, regular), (part.len(), bold), (text.len() - from - part.len(), regular)];
+            let runs: Vec<FontRun> = runs.into_iter().filter(|r| r.0 > 0).map(|(len, font_id)| FontRun { len, font_id }).collect();
+            let layout = system.layout_line(text, px(SAMPLE_PX), &runs);
+            let mut glyphs: Vec<(usize, f32)> = layout.runs.iter().flat_map(|r| &r.glyphs).map(|g| (g.index, f32::from(g.position.x))).collect();
+            assert!(glyphs.iter().all(|g| (-0.01..f32::from(layout.width)).contains(&g.1)), "{text}: {glyphs:?}");
+            glyphs.retain(|g| text[g.0..].chars().next().is_some_and(|c| !c.is_ascii_alphabetic() && c != ' '));
+            glyphs.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let mut order: Vec<usize> = glyphs.iter().map(|g| g.0).collect();
+            if !text.starts_with('O') {
+                assert!(order.is_sorted(), "{text}: read from the right as {order:?}");
+                continue;
+            }
+            // The quotes belong to the English sentence and stand left to right.
+            order.retain(|&at| text[at..].starts_with(|c: char| c.is_alphabetic()));
+            assert!(order.is_sorted(), "{text}: read from the right as {order:?}");
+        }
+    }
+
     /// Punctuation that touches an Arabic word stays on its own side of it
     /// when a number or a Latin word is next.
     #[test]
@@ -491,7 +633,7 @@ pub(crate) mod tests {
         assert!(digit > letter, "RTL: the number reads first, at the right");
     }
 
-    /// ﷺ is in neither Inter nor Cairo, so another face draws it: a word in
+    /// ﷺ is in neither Inter nor Alexandria, so another face draws it: a word in
     /// two faces must still read in order, its comma after the sign.
     #[test]
     fn a_word_in_two_arabic_faces_reads_in_order() {
@@ -571,7 +713,7 @@ pub(crate) mod tests {
     #[test]
     fn arabic_word_spaces_stay_open() {
         let Some((_chain_lock, system, _)) = system_with_chain() else { return };
-        // «البحث في الإعدادات»: Cairo's 0.22 em space made the first two words touch.
+        // «البحث في الإعدادات»: a font's narrow space made the first two words touch.
         let text = "البحث في الإعدادات";
         let glyphs = positions(&system, text);
         let x_of = |index: usize| glyphs.iter().find(|g| g.0 == index).map(|g| g.1).expect("glyph");
@@ -602,22 +744,22 @@ pub(crate) mod tests {
     #[test]
     fn the_chain_follows_the_interface_language() {
         use mandara_i18n::Lang;
-        let installed: Vec<String> = ["Inter", "Cairo", "Noto Sans Arabic", "Noto Nastaliq Urdu", "Noto Sans CJK KR", "Noto Sans CJK JP", "Noto Sans Bengali", "Noto Sans Devanagari", "Noto Sans Telugu"].map(String::from).to_vec();
+        let installed: Vec<String> = ["Inter", "Alexandria", "Noto Sans Arabic", "Noto Nastaliq Urdu", "Noto Sans CJK KR", "Noto Sans CJK JP", "Noto Sans Bengali", "Noto Sans Devanagari", "Noto Sans Telugu"].map(String::from).to_vec();
         // Persian and Urdu read in the Arabic font, like Arabic.
-        assert_eq!(language_chain(Lang::Ur, "Cairo", &installed), ["Cairo", "Noto Sans Arabic"]);
-        assert_eq!(language_chain(Lang::Fa, "Cairo", &installed), language_chain(Lang::Ar, "Cairo", &installed));
-        assert_eq!(language_chain(Lang::Fa, "Cairo", &installed), fallback_chain("Cairo", &installed));
+        assert_eq!(language_chain(Lang::Ur, "Alexandria", &installed), ["Alexandria", "Noto Sans Arabic"]);
+        assert_eq!(language_chain(Lang::Fa, "Alexandria", &installed), language_chain(Lang::Ar, "Alexandria", &installed));
+        assert_eq!(language_chain(Lang::Fa, "Alexandria", &installed), fallback_chain("Alexandria", &installed));
         // Korean and Bengali add their script after the Arabic chain.
-        assert_eq!(language_chain(Lang::Ko, "Cairo", &installed), ["Cairo", "Noto Sans Arabic", "Noto Sans CJK KR"]);
-        assert_eq!(language_chain(Lang::Ja, "Cairo", &installed).last().map(String::as_str), Some("Noto Sans CJK JP"));
-        assert_eq!(language_chain(Lang::Bn, "Cairo", &installed).last().map(String::as_str), Some("Noto Sans Bengali"));
+        assert_eq!(language_chain(Lang::Ko, "Alexandria", &installed), ["Alexandria", "Noto Sans Arabic", "Noto Sans CJK KR"]);
+        assert_eq!(language_chain(Lang::Ja, "Alexandria", &installed).last().map(String::as_str), Some("Noto Sans CJK JP"));
+        assert_eq!(language_chain(Lang::Bn, "Alexandria", &installed).last().map(String::as_str), Some("Noto Sans Bengali"));
         // Marathi shares Hindi's Devanagari faces. Telugu has its own.
-        assert_eq!(language_chain(Lang::Mr, "Cairo", &installed).last().map(String::as_str), Some("Noto Sans Devanagari"));
-        assert_eq!(language_chain(Lang::Hi, "Cairo", &installed).last().map(String::as_str), Some("Noto Sans Devanagari"));
-        assert_eq!(language_chain(Lang::Te, "Cairo", &installed).last().map(String::as_str), Some("Noto Sans Telugu"));
+        assert_eq!(language_chain(Lang::Mr, "Alexandria", &installed).last().map(String::as_str), Some("Noto Sans Devanagari"));
+        assert_eq!(language_chain(Lang::Hi, "Alexandria", &installed).last().map(String::as_str), Some("Noto Sans Devanagari"));
+        assert_eq!(language_chain(Lang::Te, "Alexandria", &installed).last().map(String::as_str), Some("Noto Sans Telugu"));
         // Nothing installed for a script: the Arabic chain alone.
-        let bare: Vec<String> = ["Inter", "Cairo"].map(String::from).to_vec();
-        assert_eq!(language_chain(Lang::Ko, "Cairo", &bare), ["Cairo"]);
+        let bare: Vec<String> = ["Inter", "Alexandria"].map(String::from).to_vec();
+        assert_eq!(language_chain(Lang::Ko, "Alexandria", &bare), ["Alexandria"]);
     }
 
     /// Persian and Urdu letters beyond Arabic's (and Persian digits), Hangul
@@ -636,7 +778,7 @@ pub(crate) mod tests {
             (Lang::Bn, "সেটিংস খুলুন"),
         ];
         for (lang, text) in cases {
-            let chain = language_chain(lang, "Cairo", &installed);
+            let chain = language_chain(lang, "Alexandria", &installed);
             let Some(script_face) = (match lang {
                 Lang::Fa | Lang::Ur => chain.first().cloned(),
                 _ => script_families(lang).iter().find_map(|n| chain.iter().find(|c| c.eq_ignore_ascii_case(n)).cloned()),
@@ -657,12 +799,157 @@ pub(crate) mod tests {
         }
     }
 
+    /// Even the text engine's own last resort leaves Cairo out; asked for by
+    /// name it is drawn.
+    #[test]
+    fn cairo_is_drawn_only_where_it_was_picked() {
+        let _chain_lock = lock_chain();
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        if !system.all_font_names().iter().any(|f| f == "Cairo") {
+            eprintln!("Cairo not installed; skipping");
+            return;
+        }
+        gpui_wgpu::set_default_font_fallbacks(Vec::new());
+        for weight in WEIGHTS {
+            let picked = arabic_faces(&system, "Cairo", weight);
+            assert!(picked.iter().all(|(face, _, _)| face == "Cairo"), "{weight:?}: {picked:?}");
+            let left_to_itself = arabic_faces(&system, "Inter", weight);
+            assert!(left_to_itself.iter().all(|(face, _, _)| face != "Cairo"), "{weight:?}: {left_to_itself:?}");
+        }
+    }
+
+    /// Every Arabic, Persian and Urdu text Mandara has is drawn in
+    /// Alexandria; what it lacks takes the system's font for that letter
+    /// alone.
+    #[test]
+    fn whole_words_stay_in_alexandria() {
+        use mandara_i18n::Lang;
+        /// The blessing's one-letter ligature, and a mark on a name.
+        const LACKING: [char; 2] = ['\u{FDFA}', '\u{0611}'];
+        let _chain_lock = lock_chain();
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        let installed = system.all_font_names();
+        if !installed.iter().any(|f| f == "Alexandria") {
+            eprintln!("Alexandria not installed; skipping");
+            return;
+        }
+        let is_arabic = |c: char| matches!(c, '\u{0600}'..='\u{06FF}' | '\u{FB50}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFC}');
+        for lang in [Lang::Ar, Lang::Fa, Lang::Ur] {
+            gpui_wgpu::set_default_font_fallbacks(language_chain(lang, "Alexandria", &installed));
+            let id = system.font_id(&gpui::font("Inter")).expect("font");
+            let mut words: Vec<&str> = mandara_i18n::packs::pack(lang).expect("pack").iter().flat_map(|(_, text)| text.split_whitespace()).filter(|w| w.contains(is_arabic)).collect();
+            words.sort_unstable();
+            words.dedup();
+            assert!(words.len() > 1000, "{lang:?}: {} words", words.len());
+            for word in words {
+                let layout = system.layout_line(word, px(SAMPLE_PX), &[FontRun { len: word.len(), font_id: id }]);
+                for run in &layout.runs {
+                    let (face, _, _) = system.face_summary(run.font_id).expect("face");
+                    for glyph in &run.glyphs {
+                        let mut letter = word[glyph.index..].chars();
+                        let first = letter.next().expect("letter");
+                        let marked = letter.next().is_some_and(|mark| LACKING.contains(&mark));
+                        assert!(glyph.id.0 != 0, "{lang:?} {word}: no glyph for {first:?}");
+                        // The comma of "ﷺ،" is drawn in one piece with the sign.
+                        let beside = !first.is_alphabetic() && word.contains(LACKING);
+                        assert!(!is_arabic(first) || face == "Alexandria" || LACKING.contains(&first) || marked || beside, "{lang:?} {word}: {first:?} drawn in {face}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The characters that only set a direction.
+    fn direction_controls() -> impl Iterator<Item = char> {
+        ['\u{061C}', '\u{200E}', '\u{200F}'].into_iter().chain('\u{202A}'..='\u{202E}').chain('\u{2066}'..='\u{2069}')
+    }
+
+    /// Inter with Alexandria and Noto Sans Arabic behind it, if all three are
+    /// installed: only the last has marks of direction.
+    fn alexandria_before_noto() -> Option<(std::sync::MutexGuard<'static, ()>, CosmicTextSystem)> {
+        let chain_lock = lock_chain();
+        let system = CosmicTextSystem::new("IBM Plex Sans");
+        let installed = system.all_font_names();
+        if !["Inter", "Alexandria", "Noto Sans Arabic"].iter().all(|n| installed.iter().any(|f| f == n)) {
+            eprintln!("Inter, Alexandria or Noto Sans Arabic not installed; skipping");
+            return None;
+        }
+        gpui_wgpu::set_default_font_fallbacks(vec!["Alexandria".into(), "Noto Sans Arabic".into()]);
+        Some((chain_lock, system))
+    }
+
+    /// An invisible mark of direction took the Arabic word beside it out of
+    /// Alexandria.
+    #[test]
+    fn direction_controls_leave_words_in_alexandria() {
+        let Some((_chain_lock, system)) = alexandria_before_noto() else { return };
+        let mut texts: Vec<String> = ["و\u{200E}--category", "stereo/\u{200E}، أو", "\u{200F}الأحاديث: 5", "في \u{200E}~/.config/\u{200E}، ثم", "الحرارة \u{2066}-5°\u{2069}، والرطوبة \u{2066}58%\u{2069}", "الحرارة \u{2066}-٥°\u{2069}"].map(String::from).to_vec();
+        for control in direction_controls() {
+            for word in ["الرئيسية", "پنجره‌ها", "ترتیبات", "ٹیکسٹ", "گزینه"] {
+                let middle = word.char_indices().nth(3).expect("letters").0;
+                texts.extend([format!("{control}{word}"), format!("{}{control}{}", &word[..middle], &word[middle..]), format!("{word}{control}"), format!("{control}{word} {word}{control}، ok")]);
+            }
+        }
+        for weight in WEIGHTS {
+            let id = system.font_id(&gpui::Font { weight, ..gpui::font("Inter") }).expect("font");
+            for text in &texts {
+                let layout = system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
+                for run in &layout.runs {
+                    let face = system.face_summary(run.font_id).expect("face").0;
+                    for glyph in &run.glyphs {
+                        let c = text[glyph.index..].chars().next().expect("char");
+                        assert!(glyph.id.0 != 0, "{text:?}: no glyph for {c:?}");
+                        assert!(!(c.is_alphabetic() && !c.is_ascii() || c == '،') || face == "Alexandria", "{text:?}: {c:?} drawn in {face}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A mark of direction has no picture and no width in a font that lacks
+    /// it, and the shaper looks for no other font.
+    #[test]
+    fn direction_controls_draw_nothing() {
+        let Some((_chain_lock, system)) = alexandria_before_noto() else { return };
+        for (family, words) in [("Alexandria", ["خطوط", "باب"]), ("Inter", ["fonts", "door"])] {
+            let id = system.font_id(&gpui::font(family)).expect("font");
+            let lay_out = |text: &str| system.layout_line(text, px(SAMPLE_PX), &[FontRun { len: text.len(), font_id: id }]);
+            for control in direction_controls() {
+                assert!(system.glyph_for_char(id, control).is_none(), "{family} has {control:?}; the test needs a font without it");
+                let [one, two] = words;
+                let mut cases = vec![(control.to_string(), String::new()), (format!("{one}{control}"), one.to_string())];
+                // An override turns the letters after it around, and they
+                // join differently: only what is before it can be compared.
+                if !matches!(control, '\u{202D}' | '\u{202E}') {
+                    cases.extend([
+                        (format!("{control}{one}"), one.to_string()),
+                        (format!("{one}{control} {two}"), format!("{one} {two}")),
+                        (format!("{one} {control}{two}"), format!("{one} {two}")),
+                    ]);
+                }
+                for (text, bare) in cases {
+                    let layout = lay_out(&text);
+                    let wanted = if bare.is_empty() { 0.0 } else { f32::from(lay_out(&bare).width) };
+                    assert!((f32::from(layout.width) - wanted).abs() < 0.01, "{family} {text:?}: {:?} wide, {wanted} without the mark", layout.width);
+                    for run in &layout.runs {
+                        assert_eq!(system.face_summary(run.font_id).expect("face").0, family, "{text:?}: another font was used");
+                        for glyph in run.glyphs.iter().filter(|g| text[g.index..].starts_with(control)) {
+                            let params = gpui::RenderGlyphParams { font_id: run.font_id, glyph_id: glyph.id, font_size: px(SAMPLE_PX), subpixel_variant: Default::default(), scale_factor: 1.0, is_emoji: glyph.is_emoji, subpixel_rendering: false, dilation: 0 };
+                            let drawn = system.glyph_raster_bounds(&params).expect("bounds");
+                            assert!(drawn.size.width.0 == 0 || drawn.size.height.0 == 0, "{family} {text:?}: {control:?} is drawn, {drawn:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn css_weight_matching() {
-        let cairo_static = [200, 300, 400, 600, 700, 900];
-        assert_eq!(gpui_wgpu::css_nearest_weight(500, &cairo_static), Some(400));
-        assert_eq!(gpui_wgpu::css_nearest_weight(600, &cairo_static), Some(600));
-        assert_eq!(gpui_wgpu::css_nearest_weight(800, &cairo_static), Some(900));
+        let static_weights = [200, 300, 400, 600, 700, 900];
+        assert_eq!(gpui_wgpu::css_nearest_weight(500, &static_weights), Some(400));
+        assert_eq!(gpui_wgpu::css_nearest_weight(600, &static_weights), Some(600));
+        assert_eq!(gpui_wgpu::css_nearest_weight(800, &static_weights), Some(900));
         assert_eq!(gpui_wgpu::css_nearest_weight(450, &[400, 500, 700]), Some(500));
         assert_eq!(gpui_wgpu::css_nearest_weight(100, &[400, 700]), Some(400));
         assert_eq!(gpui_wgpu::css_nearest_weight(600, &[400]), Some(400));
@@ -672,8 +959,26 @@ pub(crate) mod tests {
     #[test]
     fn chain_puts_the_configured_font_first_and_skips_missing() {
         let installed: Vec<String> = ["Inter", "Noto Sans Arabic", "Cairo", "Alexandria"].map(String::from).to_vec();
-        assert_eq!(fallback_chain("alexandria", &installed), ["Alexandria", "Cairo", "Noto Sans Arabic"]);
-        assert_eq!(fallback_chain("Missing", &installed), ["Cairo", "Alexandria", "Noto Sans Arabic"]);
+        assert_eq!(fallback_chain("alexandria", &installed), ["Alexandria", "Noto Sans Arabic"]);
+        assert_eq!(fallback_chain("Missing", &installed), ["Alexandria", "Noto Sans Arabic"]);
+        assert_eq!(fallback_chain("Cairo", &installed), ["Cairo", "Alexandria", "Noto Sans Arabic"], "a font you picked");
+    }
+
+    /// Without Alexandria the system's own Arabic font is used, and Cairo
+    /// is never taken unless you picked it.
+    #[test]
+    fn without_alexandria_the_system_font_is_used_but_never_cairo() {
+        let names = |names: &[&str]| names.iter().map(|n| (*n).to_string()).collect::<Vec<String>>();
+        let arabic = |installed: &[&str]| arabic_family(&names(installed), "Alexandria").to_string();
+        assert_eq!(arabic(&["Cairo", "Inter", "Noto Naskh Arabic", "Noto Sans Arabic"]), "Noto Sans Arabic");
+        assert_eq!(arabic(&["Cairo", "Inter", "Vazirmatn"]), "Vazirmatn");
+        assert_eq!(fallback_chain("Alexandria", &names(&["Cairo", "DejaVu Sans", "Vazirmatn"])), ["Vazirmatn"]);
+        assert_eq!(fallback_chain("Alexandria", &names(&["Cairo", "Inter"])), [""; 0]);
+        assert_eq!(arabic(&["Cairo", "Liberation Sans"]), "Liberation Sans", "not the first name in the list");
+        assert_eq!(display_family(&names(&["Cairo", "Liberation Sans"]), "Alexandria").as_ref(), "Liberation Sans");
+        for lang in mandara_i18n::Lang::ALL {
+            assert!(!language_chain(lang, "Alexandria", &names(&["Alexandria", "Cairo", "Noto Sans Arabic"])).contains(&"Cairo".to_string()), "{lang:?}");
+        }
     }
 
     #[test]

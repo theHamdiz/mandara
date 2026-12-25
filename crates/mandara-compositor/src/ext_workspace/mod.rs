@@ -1,11 +1,13 @@
-//! labwc and COSMIC: the standard `ext-workspace-v1` Wayland protocol.
+//! labwc, COSMIC and Jay: the standard `ext-workspace-v1` Wayland protocol.
 //!
-//! Neither compositor has an IPC socket. Both publish their workspaces
+//! None of them has an IPC socket. They publish their workspaces
 //! with `ext_workspace_manager_v1` (labwc since 0.8.3: one group on every
 //! output; cosmic-comp: a group per output, or one for all when workspaces
-//! span displays), so one driver serves both:
+//! span displays; Jay: a group per output, to programs its config allows),
+//! so one driver serves all three:
 //!
-//! * one owned thread (`labwc-workspaces` / `cosmic-workspaces`) holds one
+//! * one owned thread (`labwc-workspaces`, `cosmic-workspaces`,
+//!   `jay-workspaces`) holds one
 //!   Wayland connection and the [`state::State`] of every group, workspace,
 //!   output and window, installed atomically on the manager's `done`; a
 //!   copy is published to queries after each completed batch, and only
@@ -18,13 +20,18 @@
 //!   (title, app id, state, outputs; it doesn't say which workspace a
 //!   window is on), and on COSMIC from `ext_foreign_toplevel_list_v1` with
 //!   COSMIC's toplevel info (state, outputs, workspaces) and manager (moving
-//!   a window to a workspace).
+//!   a window to a workspace). Jay offers the first, and its own window
+//!   tree ([`jay`]) to a program it was told to trust fully.
+//! * Jay's workspaces exist only while they are shown or in use, and are
+//!   known by name: `3` is number 3 wherever it stands, and going to a
+//!   number that isn't there creates it.
 //!
-//! Both keep their settings in their own files and apps (labwc's rc.xml,
-//! COSMIC Settings): Mandara writes no drop-in for either
+//! All keep their settings in their own files and apps (labwc's rc.xml,
+//! COSMIC Settings, Jay's config.toml): Mandara writes no drop-in for any
 //! ([`mandara_config::compositor::Target::self_configured`]).
 
 pub mod cosmic;
+pub mod jay;
 pub mod session;
 pub mod state;
 
@@ -38,12 +45,15 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use crate::backend::CompositorBackend;
 use crate::model::{ClientInfo, CompositorEvent, CompositorKind, MonitorInfo, NavigationModel};
 pub use session::{Options, Session};
-use state::{Diff, State};
+use state::{Diff, Request, State};
 
 /// Clicks queued for the thread before new ones are refused as busy.
 const COMMAND_QUEUE: usize = 32;
 /// The longest pause between reconnection attempts.
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
+
+/// Shown while Jay keeps its workspaces or windows from Mandara.
+const JAY_ACCESS: &str = mandara_config::jay::NO_ACCESS;
 
 /// What the bar asks for, resolved on the thread.
 #[derive(Debug, PartialEq)]
@@ -64,6 +74,9 @@ struct Live {
     ready: bool,
     /// Windows can be moved between workspaces (COSMIC's manager).
     can_move: bool,
+    /// The compositor shows this program its workspaces and windows.
+    has_workspaces: bool,
+    has_windows: bool,
     /// Connection attempts that failed, so a first query stops waiting.
     failures: u32,
 }
@@ -97,14 +110,14 @@ pub struct ExtWorkspaceDriver {
 }
 
 impl ExtWorkspaceDriver {
-    /// A driver for labwc or COSMIC. Construction runs on the UI thread and
+    /// A driver for labwc, COSMIC or Jay. Construction runs on the UI thread and
     /// never connects: the thread starts on first use.
     pub fn from_env(kind: CompositorKind) -> Option<Self> {
         Self::for_display(kind, std::env::var_os("WAYLAND_DISPLAY").as_deref())
     }
 
     fn for_display(kind: CompositorKind, display: Option<&std::ffi::OsStr>) -> Option<Self> {
-        if !matches!(kind, CompositorKind::Labwc | CompositorKind::Cosmic) {
+        if !matches!(kind, CompositorKind::Labwc | CompositorKind::Cosmic | CompositorKind::Jay) {
             return None;
         }
         display.filter(|d| !d.is_empty())?;
@@ -113,7 +126,11 @@ impl ExtWorkspaceDriver {
     }
 
     fn thread_name(&self) -> &'static str {
-        if self.kind == CompositorKind::Cosmic { "cosmic-workspaces" } else { "labwc-workspaces" }
+        match self.kind {
+            CompositorKind::Cosmic => "cosmic-workspaces",
+            CompositorKind::Jay => "jay-workspaces",
+            _ => "labwc-workspaces",
+        }
     }
 
     /// Queues `job`, starting the thread when it isn't running. `true`
@@ -135,7 +152,8 @@ impl ExtWorkspaceDriver {
         let (jobs, rx) = std::sync::mpsc::sync_channel(COMMAND_QUEUE);
         let (wake_rx, wake) = std::io::pipe().context("ext-workspace: wake pipe")?;
         let shared = self.shared.clone();
-        std::thread::Builder::new().name(self.thread_name().into()).spawn(move || run(&shared, &rx, &wake_rx)).context("ext-workspace: starting its thread")?;
+        let options = Options { workspaces: true, jay: self.kind == CompositorKind::Jay };
+        std::thread::Builder::new().name(self.thread_name().into()).spawn(move || run(&shared, options, &rx, &wake_rx)).context("ext-workspace: starting its thread")?;
         jobs.try_send(job).map_err(|_| anyhow!("ext-workspace: the thread stopped"))?;
         *control = Some(Control { jobs, wake });
         Ok(started)
@@ -160,10 +178,10 @@ impl ExtWorkspaceDriver {
 
 /// The thread: one connection at a time, reconnecting with bounded backoff
 /// until the driver is dropped (its wake pipe closes).
-fn run(shared: &Shared, jobs: &Receiver<Job>, wake: &std::io::PipeReader) {
+fn run(shared: &Shared, options: Options, jobs: &Receiver<Job>, wake: &std::io::PipeReader) {
     let mut delay = crate::RECONNECT_DELAY;
     loop {
-        match serve(shared, jobs, wake, &mut delay) {
+        match serve(shared, options, jobs, wake, &mut delay) {
             Ok(()) => return,
             Err(err) => tracing::debug!("ext-workspace: {err:#}"),
         }
@@ -211,8 +229,8 @@ fn pause(wake: &std::io::PipeReader, delay: Duration) -> bool {
 }
 
 /// One connection, until it breaks (`Err`) or the driver is gone (`Ok`).
-fn serve(shared: &Shared, jobs: &Receiver<Job>, wake: &std::io::PipeReader, delay: &mut Duration) -> Result<()> {
-    let mut session = Session::open(Options { workspaces: true })?;
+fn serve(shared: &Shared, options: Options, jobs: &Receiver<Job>, wake: &std::io::PipeReader, delay: &mut Duration) -> Result<()> {
+    let mut session = Session::open(options)?;
     if !session.has_workspaces() {
         tracing::warn!("ext-workspace: the compositor offers no ext_workspace_manager_v1; the bar shows no workspaces");
     }
@@ -220,10 +238,15 @@ fn serve(shared: &Shared, jobs: &Receiver<Job>, wake: &std::io::PipeReader, dela
     let mut diff = Diff::default();
     let mut out = Vec::new();
     let mut publish = true;
+    // A workspace asked for before it existed, to show once announced.
+    let mut wanted = None;
     loop {
         while let Ok(job) = jobs.try_recv() {
             let result = match job {
-                Job::Activate { monitor, number } => session.state().plan_activate(&monitor, number).and_then(|r| session.execute(&r)),
+                Job::Activate { monitor, number } => session.state().plan_activate(&monitor, number).and_then(|r| {
+                    wanted = matches!(r[0], Request::Create { .. }).then_some((monitor, number));
+                    session.execute(&r)
+                }),
                 Job::Move { client, number } => session.state().plan_move(client, number).and_then(|r| session.execute(&[r])),
                 Job::Resend => {
                     diff = Diff::default();
@@ -237,10 +260,17 @@ fn serve(shared: &Shared, jobs: &Receiver<Job>, wake: &std::io::PipeReader, dela
         }
         if session.take_published() || publish {
             publish = false;
+            if let Some((monitor, number)) = wanted.take_if(|(_, number)| session.state().numbered(*number).is_some())
+                && let Err(err) = session.state().plan_activate(&monitor, number).and_then(|r| session.execute(&r))
+            {
+                tracing::warn!("ext-workspace: {err:#}");
+            }
             {
                 let mut live = shared.live();
                 live.state.clone_from(session.state());
                 live.can_move = session.can_move_windows();
+                live.has_workspaces = session.has_workspaces();
+                live.has_windows = session.has_windows();
                 live.ready = true;
             }
             shared.changed.notify_all();
@@ -277,6 +307,11 @@ impl CompositorBackend for ExtWorkspaceDriver {
         rx
     }
 
+    fn missing_access(&self) -> Option<&'static str> {
+        let live = self.shared.live();
+        (self.kind == CompositorKind::Jay && live.ready && !(live.has_workspaces && live.has_windows)).then_some(JAY_ACCESS)
+    }
+
     fn get_navigation_state(&self) -> Result<Vec<(String, NavigationModel)>> {
         self.query(State::navigation)
     }
@@ -303,7 +338,7 @@ impl CompositorBackend for ExtWorkspaceDriver {
     }
 
     fn move_client_to(&self, client_id: Option<u64>, id: u32) -> Result<()> {
-        // labwc's window protocols can't move a window to a workspace;
+        // labwc's and Jay's window protocols can't move a window to a workspace;
         // COSMIC's manager can (version 4).
         let live = self.shared.live();
         if live.ready && !live.can_move {
@@ -326,7 +361,11 @@ impl CompositorBackend for ExtWorkspaceDriver {
     }
 
     fn reload_config(&self) -> Result<()> {
-        // Mandara writes nothing either compositor reads.
+        // Nothing can ask Jay to reload its config.
+        if self.kind == CompositorKind::Jay {
+            bail!("{}", mandara_i18n::t("Not supported by this compositor"));
+        }
+        // Mandara writes nothing labwc or COSMIC reads.
         Ok(())
     }
 

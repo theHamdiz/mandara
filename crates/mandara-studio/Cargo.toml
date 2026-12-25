@@ -45,6 +45,8 @@ zeroize = "1"
 regex-syntax = { version = "0.8", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+# Windows whose visibility a test decides.
+gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 kdl.workspace = true
 # A real app without a display.

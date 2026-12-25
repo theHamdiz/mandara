@@ -196,6 +196,7 @@ pub fn parse_all_tags(json: &str, keymode: &str) -> Result<Vec<(String, Navigati
                 .tags
                 .into_iter()
                 .map(|t| TagStatus {
+                    name: String::new(),
                     id: t.index,
                     active: t.is_active,
                     occupied: t.client_count > 0,

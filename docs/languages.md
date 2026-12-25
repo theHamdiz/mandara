@@ -63,10 +63,11 @@ descriptions), each line ordered on its own. In Arabic the brand reads
 
 ## Fonts
 
-Arabic, Persian and Urdu text renders in your Arabic font (Cairo by
-default, then Alexandria or Noto Sans Arabic) at every weight, including the
-variable `wght` axis of Alexandria and Inter. These fonts cover the Persian
-and Urdu letters (پ چ ژ گ ک ی, ٹ ڈ ڑ ں ے ھ ۃ) and Persian digits.
+Arabic, Persian and Urdu text renders in your Arabic font (Alexandria by
+default; without it your system's, Noto Sans Arabic first) at every weight,
+including the variable `wght` axis of Alexandria and Inter. Alexandria covers
+the Persian and Urdu letters (پ چ ژ گ ک ی, ہ ٹ ڈ ڑ ں ے ھ ۃ) and both sets of
+Arabic digits; a sign it lacks, such as ﷺ, comes from the system's font.
 
 Korean, Chinese, Japanese, Hindi, Marathi, Bengali and Telugu use your
 system's fonts: Noto Sans CJK (KR, SC or JP, matching the language), Noto

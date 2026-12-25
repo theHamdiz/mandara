@@ -473,7 +473,7 @@ fn welcome(palette: &MandaraPalette) -> AnyElement {
     div().size_full().flex().flex_col().items_center().justify_center().gap(px(tokens::MD))
         .child(empty_state("rss", t("No feeds yet"), t("Follow sites you like: add their addresses or pick from tested starter feeds in Studio."), LIST_GUESS_H * EMPTY_SHARE, palette))
         .child(pill_button("feeds-add", Some("plus"), t("Add feeds"), readable(palette.primary, palette), palette, |_, cx| crate::state::open_studio_at(Some("plugins/feeds/settings".into()), cx)).focusable().tab_index(0))
-        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("Or type a site's address in the launcher and choose Subscribe in Feeds.")))
+        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("Or type a site's address in the launcher and choose Subscribe in Feeds."))))
         .into_any_element()
 }
 

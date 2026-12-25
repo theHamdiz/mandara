@@ -42,6 +42,7 @@ mod ddc_writes;
 mod designer;
 mod feeds_editor;
 mod fold;
+mod font_library;
 mod font_picker;
 mod greeter_page;
 mod keyrings_card;
@@ -122,6 +123,8 @@ mod theme_galleries;
 mod themes_page;
 mod times_list;
 mod typography_page;
+pub(crate) use font_library::close as close_fonts;
+pub use typography_page::TypographyTab;
 mod wallgen_logic;
 mod wallgen_page;
 pub mod wallpaper_page;
@@ -208,6 +211,9 @@ pub struct StudioView {
     /// Responsive breakpoints, recomputed from the window width each frame.
     rail: bool,
     stack_rows: bool,
+    /// Why rows of the page being drawn are locked, when the page itself
+    /// says so once at its top: they don't repeat it.
+    said: Option<&'static str>,
     /// Page geometry for the current window width (grids size from it).
     page: grid::PageMetrics,
     /// Text fields of the slash-command / skill editors, keyed by row+field.
@@ -300,6 +306,8 @@ pub struct StudioView {
     font_sync_busy: bool,
     font_sync_message: Option<(bool, String)>,
     fontconfig_diag: Option<typography_page::FontconfigDiagState>,
+    /// Typography's tab, and its font library while that is shown.
+    fonts: typography_page::Tabs,
 }
 
 impl StudioView {
@@ -414,12 +422,14 @@ impl StudioView {
             designer: Default::default(),
             rail: false,
             stack_rows: false,
+            said: None,
             page: grid::PageMetrics::for_width(crate::DEFAULT_W_PX),
             list_fields: HashMap::new(),
             capturing: None,
             shortcuts_tab: Default::default(),
             auth_tab: Default::default(),
             native_shortcuts: Default::default(),
+            fonts: Default::default(),
             focus: cx.focus_handle(),
             maint: Default::default(),
             depth_model: Default::default(),
@@ -515,6 +525,7 @@ impl StudioView {
             }
             self.studio_looks.release();
             self.native_shortcuts.release();
+            self.leave_fonts(section, cx);
             keybind_conflicts::release(cx);
             self.icon_matches = None;
             self.lock_designs = None;
@@ -811,6 +822,7 @@ impl StudioView {
             }
             Control::Times => self.times_control(setting, room.width, &value, p, cx),
             Control::Toggle if let Some(reason) = registry::locked(setting, cfg) => {
+                let said = self.said == Some(reason);
                 // The saved value, dimmed; one that is on can still be
                 // turned off.
                 let on = value.as_bool().unwrap_or(false);
@@ -821,14 +833,22 @@ impl StudioView {
                     .row()
                     .items_center()
                     .gap(px(SPACE_8_PX))
+                    // A long reason wraps instead of pushing the switch
+                    // over the card's edge.
+                    .when(!said, |el| {
+                        el.child(
+                            div()
+                                .max_w(px(LOCKED_NOTE_MAX_W_PX))
+                                .text_size(px(TEXT_12_PX))
+                                .line_height(px(LEADING_17_PX))
+                                .text_end()
+                                .text_color(p.on_surface_variant.hsla())
+                                .child(mandara_ui::bidi::paragraph(tr(reason))),
+                        )
+                    })
                     .child(
                         div()
-                            .text_size(px(TEXT_12_PX))
-                            .text_color(p.on_surface_variant.hsla())
-                            .child(mandara_ui::bidi::paragraph(tr(reason))),
-                    )
-                    .child(
-                        div()
+                            .flex_none()
                             .opacity(LOCKED_OPACITY)
                             .child(mandara_ui::plugins::network::switch(on, p)),
                     );
@@ -913,7 +933,7 @@ impl StudioView {
                             .text_end()
                             .text_size(px(TEXT_12_PX))
                             .text_color(p.on_surface_variant.hsla())
-                            .child(slider_text(v, step, unit)),
+                            .child(mandara_ui::bidi::paragraph(slider_text(v, step, unit))),
                     )
                     .into_any_element()
             }
@@ -1270,10 +1290,19 @@ impl StudioView {
             // A control that does nothing in the current setup shows why
             // instead (toggles render their own locked state).
             let control = match locked {
+                // The page gives the reason above its rows.
+                Some(reason) if s.control != Control::Toggle && self.said == Some(reason) => div()
+                    .id(SharedString::from(format!("locked{}", s.path)))
+                    .flex_none()
+                    .aria_label(tr(reason))
+                    .child(icon("lock", ICON_14_PX, p.on_surface_variant))
+                    .into_any_element(),
                 Some(reason) if s.control != Control::Toggle => div()
                     .max_w(px(LOCKED_NOTE_MAX_W_PX))
                     .text_size(px(TEXT_12_PX))
-                    .text_color(p.on_surface_variant.with_alpha(LOCKED_OPACITY).hsla())
+                    .line_height(px(LEADING_17_PX))
+                    .when(!stack, |el| el.text_end())
+                    .text_color(p.on_surface_variant.hsla())
                     .child(mandara_ui::bidi::paragraph(tr(reason)))
                     .into_any_element(),
                 _ => self.control(s, room, cfg, p, cx),
@@ -1438,7 +1467,7 @@ impl StudioView {
         if two {
             div()
                 .row()
-                .cross_start()
+                .items_start()
                 .gap(px(SPACE_12_PX))
                 .child(first)
                 .child(second)
@@ -1511,6 +1540,16 @@ impl StudioView {
         let target: Option<Target> =
             mandara_compositor::detected().map(mandara_compositor::CompositorKind::target);
         let _ = existing_chords;
+        if let Some(target) = target.filter(|t| t.self_configured()) {
+            return div()
+                .text_color(p.on_surface_variant.hsla())
+                .line_height(px(LEADING_19_PX))
+                .child(mandara_ui::bidi::paragraph(tf(
+                    "Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as “mandara msg launcher toggle”.",
+                    &[("target_name", &target.name())],
+                )))
+                .into_any_element();
+        }
         let taken = keybind_conflicts::user_binds(target, &cfg.compositor, cx);
         let binds = &cfg.compositor.keybinds;
         let mut counts: HashMap<String, usize> = HashMap::new();
@@ -2853,6 +2892,7 @@ impl Render for StudioView {
             self.app_templates = Default::default();
             self.studio_looks.release();
             self.native_shortcuts.release();
+            self.hide_font_library(cx);
             keybind_conflicts::release(cx);
             self.updates.changelog = None;
             self.lock_designs = None;
@@ -3091,7 +3131,8 @@ impl Render for StudioView {
         let shortcut_workspace = self.query.is_empty()
             && self.section == Section::Shortcuts
             && self.shortcuts_tab == native_shortcuts::ShortcutsTab::Compositor
-            && native_shortcuts::shortcuts_on(&cfg, cx);
+            && native_shortcuts::shortcuts_on(&cfg, cx)
+            || self.font_library_fills(&cfg, cx);
         let content = div()
             .id("studio-content")
             .flex_1()
@@ -3101,6 +3142,8 @@ impl Render for StudioView {
             .when(shortcut_workspace, |el| el.overflow_hidden())
             .track_scroll(&self.content_scroll)
             .px(px(gutter))
+            // The marks stacked on a large Arabic title reach above its line.
+            .pt(px(SPACE_6_PX))
             .pb(px(SPACE_30_PX))
             .child(
                 div()

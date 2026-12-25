@@ -5,8 +5,9 @@
 //!   drop-in and whether the user's config includes it (read off the UI
 //!   thread), with Sync, Add include line and Reload. Below it, which
 //!   compositor the page edits: the six Mandara writes a drop-in for
-//!   (MangoWM, Niri, Hyprland, Umbriel, Sway, River) and the five that keep
-//!   their own settings (KWin, Aqueous, labwc, COSMIC, DriftWM), which get
+//!   (MangoWM, Niri, Hyprland, Umbriel, Sway, River) and the seven that keep
+//!   their own settings (KWin, Aqueous, labwc, COSMIC, DriftWM, Jay,
+//!   Pinnacle), which get
 //!   a note on where those live instead of settings that would do nothing.
 //! * **Config doctor**: the compositor's own verdict on its config.
 //! * **Window rules**: one-click common rules and a visual builder over
@@ -1056,6 +1057,7 @@ impl StudioView {
         let actions = div()
             .row()
             .flex_wrap()
+            .items_center()
             .gap(px(SPACE_8_PX))
             // River's init is a script Mandara never edits: the status line
             // gives the line to add by hand.
@@ -1084,7 +1086,12 @@ impl StudioView {
                         ))),
                 )
             })
-            .when(live_tab, |el| {
+            .when_some(registry::reload_locked().filter(|_| live_tab), |el, reason| {
+                el.child(button("comp-reload", "refresh", t("Reload compositor"), false, p).opacity(ALPHA_50).cursor_default()).child(
+                    div().text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t(reason))),
+                )
+            })
+            .when(live_tab && registry::reload_locked().is_none(), |el| {
                 el.child(
                     button("comp-reload", "refresh", t("Reload compositor"), false, p)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.comp_action(&["compositor", "reload"], |_| t("Asked the compositor to reload its config.").to_string(), cx))),
@@ -1111,21 +1118,41 @@ impl StudioView {
     /// then those that keep their own settings. The running one is marked.
     fn comp_targets(&mut self, live: Option<Target>, tab: Target, p: &MandaraPalette, cx: &mut Context<Self>) -> Div {
         let line = |label: &'static str, targets: Vec<Target>, cx: &mut Context<Self>| {
-            div()
+            // Chips that don't fit wrap under the first chip, not under the label.
+            let chips = div()
                 .row()
+                .flex_1()
+                .min_w_0()
                 .flex_wrap()
-                .items_center()
                 .gap(px(SPACE_6_PX))
-                .child(div().min_w(px(DIM_150_PX)).text_size(px(TEXT_12_PX)).text_color(p.on_surface_variant.hsla()).child(tr(label)))
                 .children(targets.into_iter().map(|target| {
+                    // On the chosen chip's accent the dot takes the label's colour.
+                    let dot = if target == tab && mandara_ui::style::chip_design() == mandara_ui::components::ChipDesign::Classic { p.on_primary } else { p.success_emerald };
                     chip(SharedString::from(format!("comp-tab-{}", target.id())), target_name(target), target == tab, p)
-                        .when(live == Some(target), |el| el.child(div().size(px(SPACE_6_PX)).rounded_full().bg(p.success_emerald.hsla())))
+                        .when(live == Some(target), |el| el.child(div().size(px(SPACE_6_PX)).rounded_full().bg(dot.hsla())))
                         .when(live == Some(target), |el| el.tooltip(tip(t("Running"), p)))
                         .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                             Self::comp_state(cx).tab = Some(target);
                             cx.notify();
                         }))
-                }))
+                }));
+            div()
+                .row()
+                .items_start()
+                .gap(px(SPACE_6_PX))
+                .child(
+                    div()
+                        .row()
+                        .flex_none()
+                        .items_center()
+                        .w(px(DIM_150_PX))
+                        .min_h(px(DIM_30_PX))
+                        .text_size(px(TEXT_12_PX))
+                        .line_height(px(LEADING_17_PX))
+                        .text_color(p.on_surface_variant.hsla())
+                        .child(mandara_ui::bidi::paragraph(tr(label))),
+                )
+                .child(chips)
         };
         let (written, own): (Vec<Target>, Vec<Target>) = Target::ALL.into_iter().partition(|t| !t.self_configured());
         let first = line(tk("Mandara writes for"), written, cx);
@@ -2515,7 +2542,9 @@ fn elsewhere_note(tab: Target) -> String {
         Target::KWin => t("Manage KWin in Plasma System Settings. Its window shortcuts are also editable in Keyboard shortcuts → Compositor.").into(),
         Target::Aqueous => t("Aqueous reloads its settings from ~/.config/aqueous. Mandara follows its workspaces, windows and outputs over its socket. Edit native bindings in Keyboard shortcuts → Compositor, with backups and Undo.").into(),
         Target::Labwc => t("labwc keeps its settings in ~/.config/labwc. Mandara follows its workspaces, windows and outputs over Wayland protocols. Edit native bindings in Keyboard shortcuts → Compositor. To start Mandara with labwc, add “mandara &” to ~/.config/labwc/autostart.").into(),
-        Target::Drift => t("DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket, and writes nothing there.").into(),
+        Target::Drift => t("DriftWM keeps its settings in ~/.config/driftwm/config.toml. Mandara follows its bookmarks, windows and outputs over its socket. It changes nothing there but DriftWM's colours, and only after you turn on DriftWM in App themes.").into(),
+        Target::Jay => t("Jay keeps its settings in ~/.config/jay/config.toml. Mandara follows its workspaces and windows over Wayland protocols. It changes nothing there but Jay's colours, and only after you turn on Jay in App themes. Run “mandara setup --compositor jay” for the lines that start Mandara and let it see them.").into(),
+        Target::Pinnacle => t("Pinnacle's settings are your own Rust or Lua program in ~/.config/pinnacle. Mandara shows and switches its tags over its socket, lists its shortcuts, and writes nothing there. Run “mandara setup --compositor pinnacle” for the line that starts Mandara.").into(),
         Target::Cosmic => t("Manage the desktop in COSMIC Settings, or edit its native bindings in Keyboard shortcuts → Compositor. Default bindings become personal overrides; packaged defaults stay intact. To start Mandara with COSMIC, add it in COSMIC Settings → Applications → Startup applications.").into(),
         _ => tab.settings_elsewhere().map(|note| tr(note).to_string()).unwrap_or_default(),
     }

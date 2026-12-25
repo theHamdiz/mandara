@@ -122,8 +122,8 @@ impl TextField {
     }
 
     /// The field sits inside a search box ([`crate::plugins::extras::search_box`]):
-    /// in the non-classic input designs the box draws the field's shape and
-    /// the field itself draws only its text.
+    /// the box draws the field's shape and its focus edge, and the field
+    /// itself draws only its text.
     pub fn embedded(mut self) -> Self {
         self.embedded = true;
         self
@@ -823,9 +823,10 @@ fn idle_hint(placeholder: &str, value: &str, focused: bool) -> Option<gpui::Shar
 }
 
 /// Whether what the field shows hugs the right edge: Arabic does, Latin
-/// (paths, commands) keeps to the left.
+/// (paths, commands) keeps to the left. A hint goes where its paragraph
+/// starts.
 fn hugs_right(hint: Option<&str>, value: &str) -> bool {
-    crate::bidi::text_is_rtl(hint.unwrap_or(value))
+    hint.map_or_else(|| crate::bidi::text_is_rtl(value), |hint| crate::bidi::paragraph_is_rtl(hint, crate::bidi::rtl()))
 }
 
 impl Render for TextField {
@@ -897,7 +898,7 @@ impl Render for TextField {
         // the other designs draw theirs, or none inside a search box.
         let design = self.design.unwrap_or_else(crate::style::input_design);
         let classic = design == crate::components::InputDesign::Classic;
-        let bare = self.bare || (!classic && self.embedded);
+        let bare = self.bare || self.embedded;
         // The outlined design's hint floats into its edge once the field is
         // focused or holds text (single-line fields with a hint).
         let label = (design == crate::components::InputDesign::Outlined
@@ -992,6 +993,7 @@ mod tests {
         mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
             assert!(right("Search settings", "", false), "translated");
             assert!(right("ابحث في الملاحظات", "", false), "a plugin's own, translated already");
+            assert!(right("Niri وUmbriel", "", false), "a sentence that opens with a Latin name");
             assert!(!right("~/Videos", "", false), "a path");
             assert!(!right("Search settings", "~/Videos", false) && right("~/Videos", "مرحبا", true), "the text itself");
             assert_eq!(idle_hint("Search settings", "", true), None, "being typed into");

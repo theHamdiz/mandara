@@ -4,8 +4,10 @@
 //! Umbriel (per-output workspaces, JSON-lines socket), Sway (per-output
 //! workspaces, i3 IPC), River (bitmask tags, its own Wayland protocols),
 //! KWin (Plasma window and virtual-desktop Wayland protocols), Aqueous
-//! (per-output workspaces, acknowledged JSON state batches), and labwc and
-//! COSMIC (the standard ext-workspace Wayland protocol).
+//! (per-output workspaces, acknowledged JSON state batches), labwc,
+//! COSMIC and Jay (the standard ext-workspace Wayland protocol, with Jay's
+//! own window tree where it allows it), DriftWM (canvas bookmarks, JSON
+//! socket) and Pinnacle (per-output tags, gRPC socket).
 
 pub mod aqueous;
 pub mod backend;
@@ -17,6 +19,7 @@ pub mod mango;
 pub mod model;
 pub mod native_config;
 pub mod niri;
+pub mod pinnacle;
 pub mod river;
 mod roundtrip;
 mod stream;
@@ -34,6 +37,7 @@ pub use kwin::KWinDriver;
 pub use mango::{MangoDriver, WorkspaceOverviewMode};
 pub use model::*;
 pub use niri::NiriDriver;
+pub use pinnacle::PinnacleDriver;
 pub use river::RiverDriver;
 pub use sway::SwayDriver;
 pub use umbriel::UmbrielDriver;
@@ -63,8 +67,11 @@ pub use umbriel::UmbrielDriver;
 /// COSMIC session is labwc; inside a Niri session, Niri's inherited socket
 /// names the outer display). COSMIC exports nothing of its own: its session
 /// sets `XDG_CURRENT_DESKTOP=COSMIC`, which counts once no compositor's own
-/// variable matched.
-///
+/// variable matched. Jay does the same with `XDG_CURRENT_DESKTOP=jay`.
+/// Pinnacle exports `PINNACLE_GRPC_SOCKET` to everything it starts, and
+/// `XDG_CURRENT_DESKTOP=pinnacle` when it runs a whole session: with both it
+/// wins like Aqueous does, and the socket alone is checked after the other
+/// compositors' own variables, so one nested inside Pinnacle is still found.
 ///
 /// A compositor nested inside another inherits the outer one's variables,
 /// and some (Sway, Niri outside a full session) don't rename the desktop,
@@ -168,6 +175,8 @@ fn kind_of_process(name: &str) -> Option<CompositorKind> {
         "labwc" => Some(CompositorKind::Labwc),
         "cosmic-comp" => Some(CompositorKind::Cosmic),
         "driftwm" => Some(CompositorKind::DriftWM),
+        "jay" => Some(CompositorKind::Jay),
+        "pinnacle" => Some(CompositorKind::Pinnacle),
         _ => None,
     }
 }
@@ -212,6 +221,8 @@ pub fn detect_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<C
         Some(CompositorKind::Sway)
     } else if desktop("aqueous") && set("AQUEOUS_SOCKET") && !niri_here {
         Some(CompositorKind::Aqueous)
+    } else if desktop("pinnacle") && set("PINNACLE_GRPC_SOCKET") && !niri_here {
+        Some(CompositorKind::Pinnacle)
     } else if set("MANGO_INSTANCE_SIGNATURE") || desktop("mango") {
         Some(CompositorKind::MangoWM)
     } else if set("LABWC_PID") && niri_outer {
@@ -228,6 +239,10 @@ pub fn detect_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<C
         Some(CompositorKind::Labwc)
     } else if set("AQUEOUS_SOCKET") {
         Some(CompositorKind::Aqueous)
+    } else if set("PINNACLE_GRPC_SOCKET") {
+        Some(CompositorKind::Pinnacle)
+    } else if desktop("jay") {
+        Some(CompositorKind::Jay)
     } else if desktop("KDE") || desktop("plasma") {
         Some(CompositorKind::KWin)
     } else if desktop("COSMIC") {
@@ -301,7 +316,10 @@ pub fn connect() -> Option<Arc<dyn CompositorBackend>> {
         CompositorKind::DriftWM => {
             DriftDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
         }
-        kind @ (CompositorKind::Labwc | CompositorKind::Cosmic) => {
+        CompositorKind::Pinnacle => {
+            PinnacleDriver::from_env().map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
+        }
+        kind @ (CompositorKind::Labwc | CompositorKind::Cosmic | CompositorKind::Jay) => {
             ExtWorkspaceDriver::from_env(kind).map(|d| Arc::new(d) as Arc<dyn CompositorBackend>)
         }
     }
@@ -641,5 +659,50 @@ mod tests {
             detect_with(&[("XDG_CURRENT_DESKTOP", "KDE")]),
             Some(CompositorKind::KWin)
         );
+    }
+
+    #[test]
+    fn jay_and_pinnacle_are_found_nested_and_beside_stale_variables() {
+        let jay = ("XDG_CURRENT_DESKTOP", "jay");
+        assert_eq!(detect_with(&[jay]), Some(CompositorKind::Jay));
+        let socket = ("PINNACLE_GRPC_SOCKET", "/run/user/1000/pinnacle-grpc-77.sock");
+        let desktop = ("XDG_CURRENT_DESKTOP", "pinnacle");
+        assert_eq!(detect_with(&[socket]), Some(CompositorKind::Pinnacle));
+        assert_eq!(detect_with(&[socket, desktop]), Some(CompositorKind::Pinnacle));
+        // A name without its socket isn't a running Pinnacle.
+        assert_eq!(detect_with(&[desktop]), None);
+        assert_eq!(detect_with(&[desktop, ("PINNACLE_GRPC_SOCKET", "")]), None);
+        // Compositors nested in either inherit its marks and add their own.
+        for (own, kind) in [
+            (("NIRI_SOCKET", "/n"), CompositorKind::Niri),
+            (("SWAYSOCK", "/s"), CompositorKind::Sway),
+            (("HYPRLAND_INSTANCE_SIGNATURE", "abc"), CompositorKind::Hyprland),
+            (("LABWC_PID", "42"), CompositorKind::Labwc),
+        ] {
+            assert_eq!(detect_with(&[jay, own]), Some(kind));
+            assert_eq!(detect_with(&[socket, own]), Some(kind));
+        }
+        let inner_niri = [
+            socket,
+            desktop,
+            ("NIRI_SOCKET", "/run/user/1000/niri.wayland-2.7.sock"),
+            ("WAYLAND_DISPLAY", "wayland-2"),
+        ];
+        assert_eq!(detect_with(&inner_niri), Some(CompositorKind::Niri));
+        // A Pinnacle session beside a variable left by an earlier login.
+        assert_eq!(detect_with(&[socket, desktop, ("SWAYSOCK", "/old")]), Some(CompositorKind::Pinnacle));
+        // Pinnacle in a window on Plasma keeps the outer desktop's name.
+        assert_eq!(detect_with(&[socket, ("XDG_CURRENT_DESKTOP", "KDE")]), Some(CompositorKind::Pinnacle));
+        // The process serving the display settles every other mixture.
+        let mixed = |name: &str| match name {
+            "SWAYSOCK" => Some(std::ffi::OsString::from("/s")),
+            "PINNACLE_GRPC_SOCKET" => Some("/p".into()),
+            "XDG_CURRENT_DESKTOP" => Some("jay".into()),
+            _ => None,
+        };
+        assert_eq!(detect_with_owner(mixed, || kind_of_process("jay")), Some(CompositorKind::Jay));
+        assert_eq!(detect_with_owner(mixed, || kind_of_process("pinnacle")), Some(CompositorKind::Pinnacle));
+        assert_eq!(detect_with_owner(mixed, || kind_of_process("sway")), Some(CompositorKind::Sway));
+        assert_eq!(kind_of_process("jayde"), None);
     }
 }

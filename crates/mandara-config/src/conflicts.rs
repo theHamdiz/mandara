@@ -234,7 +234,13 @@ fn programs_in(command: &str) -> Vec<String> {
 fn autostart_command(target: Target, line: &str) -> Option<String> {
     let t = line.trim();
     match target {
-        Target::KWin | Target::Aqueous | Target::Labwc | Target::Cosmic | Target::Drift => None,
+        Target::KWin
+        | Target::Aqueous
+        | Target::Labwc
+        | Target::Cosmic
+        | Target::Drift
+        | Target::Jay
+        | Target::Pinnacle => None,
         // MangoWM's keyword is `exec_once`; `exec-once` is kept for older configs.
         Target::Mango => ["exec_once=", "exec-once=", "exec="]
             .iter()
@@ -878,6 +884,10 @@ pub fn scan(target: Target, cfg: &CompositorConfig) -> Vec<Conflict> {
 }
 
 pub fn scan_files(target: Target, cfg: &CompositorConfig, files: &[PathBuf]) -> Vec<Conflict> {
+    // Mandara binds nothing there, so nothing of the person's can clash.
+    if target.self_configured() {
+        return Vec::new();
+    }
     let sway = if target == Target::Sway {
         sway_user_binds(files)
     } else {
@@ -1346,7 +1356,9 @@ pub fn validate_file(target: Target, config: &Path) -> Validation {
         | Target::Aqueous
         | Target::Labwc
         | Target::Cosmic
-        | Target::Drift => return Validation::Unchecked,
+        | Target::Drift
+        | Target::Jay
+        | Target::Pinnacle => return Validation::Unchecked,
     };
     // Every checker through the doctor's runner: its own private runtime dir,
     // no display, a time limit. A checker that can't be started or doesn't

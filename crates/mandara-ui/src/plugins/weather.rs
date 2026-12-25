@@ -25,9 +25,10 @@ use gpui::{
     AnyElement, App, Bounds, ContentMask, EntityId, FontWeight, Global, IntoElement, ParentElement, PathBuilder, Pixels, SharedString, Styled, Window,
     canvas, div, fill, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, size,
 };
+use mandara_config::desktop::WindUnit;
 use mandara_config::{ShellConfig, Units};
 use mandara_core::ToGpui;
-use mandara_i18n::Lang;
+use mandara_i18n::{Lang, tk};
 use mandara_plugins::{CommandSpec, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::weather::{Day, Hour, Weather};
 use mandara_services::{Condition, WeatherCommand, WeatherQuery, WeatherState};
@@ -644,17 +645,22 @@ fn deg(units: Units, celsius: f32) -> SharedString {
     units.format_degrees(celsius).into()
 }
 
-/// A km/h wind speed in the user's units.
-fn wind(units: Units, kmh: f32, unit: mandara_config::desktop::WindUnit) -> String {
-    use mandara_config::desktop::WindUnit;
-    let (v, _) = unit.convert(kmh).unwrap_or_else(|| units.speed(kmh));
-    let v = format!("{v:.0}");
-    match (unit, units) {
-        (WindUnit::MetersPerSecond, _) => mandara_i18n::tf("{speed} m/s", &[("speed", &v)]),
-        (WindUnit::Knots, _) => mandara_i18n::tf("{speed} kn", &[("speed", &v)]),
-        (WindUnit::Auto, Units::Metric) => mandara_i18n::tf("{speed} km/h", &[("speed", &v)]),
-        (WindUnit::Auto, Units::Imperial) => mandara_i18n::tf("{speed} mph", &[("speed", &v)]),
-    }
+/// A km/h wind speed in the user's units: how it is written, and the number
+/// in it, rounded as temperatures are.
+pub(crate) fn wind_parts(units: Units, kmh: f32, unit: WindUnit) -> (&'static str, String) {
+    let (speed, _) = unit.convert(kmh).unwrap_or_else(|| units.speed(kmh));
+    let written = match (unit, units) {
+        (WindUnit::MetersPerSecond, _) => tk("{speed} m/s"),
+        (WindUnit::Knots, _) => tk("{speed} kn"),
+        (WindUnit::Auto, Units::Metric) => tk("{speed} km/h"),
+        (WindUnit::Auto, Units::Imperial) => tk("{speed} mph"),
+    };
+    (written, (speed.round() as i32).to_string())
+}
+
+fn wind(units: Units, kmh: f32, unit: WindUnit) -> String {
+    let (written, speed) = wind_parts(units, kmh, unit);
+    mandara_i18n::tf(written, &[("speed", &speed)])
 }
 
 fn weekday(date: &str, index: usize) -> String {
@@ -1132,10 +1138,9 @@ mod tests {
 
     #[test]
     fn wind_speeds_speak_the_interface_language() {
-        use mandara_config::desktop::WindUnit;
         let wind = |lang, unit| mandara_i18n::with_language(Some(lang), || wind(Units::Metric, 36.0, unit));
         let (en, ar) = (mandara_i18n::Lang::En, mandara_i18n::Lang::Ar);
         assert_eq!([wind(en, WindUnit::MetersPerSecond), wind(en, WindUnit::Knots)], ["10 m/s", "19 kn"]);
-        assert_eq!([wind(ar, WindUnit::MetersPerSecond), wind(ar, WindUnit::Knots)], ["10 م/ث", "19 عقدة"]);
+        assert_eq!([wind(ar, WindUnit::MetersPerSecond), wind(ar, WindUnit::Knots)], ["\u{200f}10 م/ث", "\u{200f}19 عقدة"]);
     }
 }

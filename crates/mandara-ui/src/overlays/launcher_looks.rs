@@ -568,13 +568,15 @@ impl LauncherView {
                             div()
                                 .w_full()
                                 .px(px(CHIP_GAP))
+                                // Arabic letters reach below the tight
+                                // last line, where the clamp cuts them.
+                                .pb(px(TILE_PAD_BOTTOM))
                                 .text_center()
-                                .line_clamp(NAME_LINES)
-                                .text_ellipsis()
+                                .clamp_text(NAME_LINES)
                                 .text_size(px(text::BODY_S))
                                 .line_height(px(NAME_LINE_H))
                                 .when(selected, |el| el.text_color(accent.hsla()))
-                                .child(title_of(&item)),
+                                .child(super::result_line(title_of(&item))),
                         )
                         .on_hover(hover)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(i, super::Press::Plain, cx))),
@@ -886,7 +888,7 @@ impl LauncherView {
                 if e.click_count >= 2 {
                     this.select_all = !this.query.is_empty();
                 } else {
-                    this.caret_at(e.position.x, window, cx);
+                    this.caret_at(e.position, window, cx);
                 }
                 cx.notify();
             }));

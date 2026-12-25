@@ -190,7 +190,7 @@ impl StudioView {
         }
         if let Some((error, note)) = &self.feeds.note { subs = subs.child(form::note(note, *error, p)); }
         if list.is_empty() {
-            subs = subs.child(div().py(px(SPACE_10_PX)).text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(t("No feeds yet. Add one above or pick from the starter feeds below.")));
+            subs = subs.child(div().py(px(SPACE_10_PX)).text_size(px(TEXT_12_5_PX)).text_color(p.on_surface_variant.hsla()).child(mandara_ui::bidi::paragraph(t("No feeds yet. Add one above or pick from the starter feeds below."))));
         }
         let last = list.len().saturating_sub(1);
         for (index, sub) in list.iter().enumerate() {

@@ -42,7 +42,7 @@ use mandara_services::app_install::flatpak::Permissions;
 use mandara_services::app_install::{Family, OnDuplicate, Phase, Plan, human_bytes, tilde};
 use mandara_theme::{Color, MandaraPalette};
 
-use crate::bidi::Bidi as _;
+use crate::bidi::{Bidi as _, ltr_isolate};
 use crate::icons::icon;
 use crate::plugins::app_installer::{self as installer, Cleanup, InstallOrigin, Job, Sheet, was_dry_run};
 
@@ -301,7 +301,7 @@ pub fn explain_failure(error: &str, family: Option<Family>, place: Option<&Path>
     if says(&["no space left", "os error 28", "disk quota", "os error 122", "quota exceeded"]) {
         let fix = if place.is_some() { Fix::OpenFolder } else { Fix::None };
         return match place {
-            Some(dir) => (tf("Not enough space in {dir}.", &[("dir", &tilde(dir))]), fix),
+            Some(dir) => (tf("Not enough space in {dir}.", &[("dir", &ltr_isolate(&tilde(dir)))]), fix),
             None => (t("There isn't enough free space on this disk.").to_string(), fix),
         };
     }
@@ -614,6 +614,7 @@ impl Render for InstallerOverlay {
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| this.on_key(e, cx)))
             .font_family(f.ui.clone())
             .text_color(p.on_surface.hsla())
+            .text_start()
             .flex()
             .flex_col()
             .items_center()
@@ -655,7 +656,7 @@ fn chip(text: impl Into<SharedString>, tint: Color) -> gpui::Div {
         .text_color(tint.hsla())
         .text_size(px(SMALL_PX))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(text.into())
+        .child(crate::bidi::paragraph(text.into()))
 }
 
 /// A small hover tooltip (the format chip's explanation).
@@ -987,7 +988,7 @@ impl InstallerOverlay {
         }
         let size = match (family, i.unpacked) {
             (Family::AppImage, _) | (_, None) => human_bytes(i.size),
-            (_, Some(u)) => tf("{download} file · {installed} installed", &[("download", &human_bytes(i.size)), ("installed", &human_bytes(u))]),
+            (_, Some(u)) => tf("{download} file · {installed} installed", &[("download", &ltr_isolate(&human_bytes(i.size))), ("installed", &ltr_isolate(&human_bytes(u)))]),
         };
         let format_tint = if plan.needs_password { p.warning_amber } else { p.primary };
         let chips = div()
@@ -1045,7 +1046,7 @@ impl InstallerOverlay {
             let mut info: Vec<AnyElement> = Vec::new();
             let user_flatpak = family == Family::Flatpak && plan.rootless;
             let (glyph, place) = match (&plan.target, family) {
-                (Some(target), _) => ("folder", tf("Installs to {dir}", &[("dir", &tilde(target))])),
+                (Some(target), _) => ("folder", tf("Installs to {dir}", &[("dir", &ltr_isolate(&tilde(target)))])),
                 (None, Family::Flatpak) if user_flatpak => ("user", t("Installs with Flatpak, for you only").to_string()),
                 (None, Family::Flatpak) => ("user", t("Installs with Flatpak, for everyone").to_string()),
                 (None, _) => ("package", tf("Installs system-wide with {manager}", &[("manager", &plan.manager.map(|m| m.label()).unwrap_or_default())])),

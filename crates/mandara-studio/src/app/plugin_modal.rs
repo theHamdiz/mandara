@@ -597,6 +597,13 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
         ],
     ),
     (
+        "typography",
+        &[
+            (Access::Network, tk("Fetches font lists, previews and the fonts you pick from GitHub, jsDelivr, Google Fonts and sources you add")),
+            (Access::Files, tk("Installs fonts to ~/.local/share/fonts/mandara/library")),
+        ],
+    ),
+    (
         "wallhaven",
         &[
             (
@@ -2902,7 +2909,7 @@ mod tests {
         use mandara_i18n::{Lang, with_language};
         let say = |lang, n| with_language(Some(lang), || areas_label(n));
         assert_eq!([1, 2, 3].map(|n| say(Lang::En, n)), ["1 area", "2 areas", "3 areas"]);
-        assert_eq!([1, 2, 3].map(|n| say(Lang::Ar, n)), ["مجال واحد", "مجالان", "3 مجالات"]);
+        assert_eq!([1, 2, 3].map(|n| say(Lang::Ar, n)), ["مجال واحد", "مجالان", "\u{200f}3 مجالات"]);
         let one = |lang| with_language(Some(lang), || settings_label(1));
         assert!(one(Lang::En).starts_with("1 setting ·"), "{}", one(Lang::En));
         assert!(one(Lang::Ar).starts_with("إعداد واحد ·"), "{}", one(Lang::Ar));

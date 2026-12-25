@@ -171,6 +171,22 @@ fn setting_reads() -> BTreeSet<(String, String)> {
 }
 
 /// Borrowed and lazy reads keep the same coverage as eager reads, excluding test code.
+/// `cross_start` / `cross_end` place a column's children along the reading
+/// direction. On a row they mean top and bottom, which must not swap: a
+/// page's shorter column sank out of sight in Arabic.
+#[test]
+fn rows_never_use_the_column_only_alignment() {
+    for source in sources() {
+        let code: String = source.text.split_whitespace().collect();
+        for (at, _) in code.match_indices(".cross_start()").chain(code.match_indices(".cross_end()")) {
+            let element = &code[code[..at].rfind("div()").unwrap_or(0)..at];
+            let after = &code[at..];
+            let column = element.contains(".flex_col()") || after.split(".child").next().is_some_and(|chain| chain.contains(".flex_col()"));
+            assert!(column || !element.contains(".row()"), "{}: {element}", source.path.display());
+        }
+    }
+}
+
 #[test]
 fn scanner_tracks_each_settings_accessor_without_counting_test_only_keys() {
     let text = r#"

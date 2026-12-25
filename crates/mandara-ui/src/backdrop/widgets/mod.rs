@@ -128,6 +128,8 @@ pub struct WidgetScene {
     /// Any desktop sound stream (MPRIS, Steam game, browser) is active.
     pub audio: bool,
     pub units: Units,
+    /// The unit wind speeds are in, whatever the others are.
+    pub wind_unit: mandara_config::desktop::WindUnit,
     pub h24: bool,
     pub rtl: bool,
     /// The widget being dragged in edit mode: its planes move with the
@@ -553,6 +555,7 @@ impl Default for WidgetScene {
             music: false,
             audio: false,
             units: Units::default(),
+            wind_unit: Default::default(),
             h24: true,
             rtl: false,
             moving: None,
@@ -2373,7 +2376,7 @@ pub fn step_static(
                     None
                 },
             ),
-            (cache_key::debug(&scene.units), scene.week_start),
+            (cache_key::debug(&(scene.units, scene.wind_unit)), scene.week_start),
             data_key(w, scene),
         ));
         if st.static_key == Some(skey) {

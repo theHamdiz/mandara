@@ -918,7 +918,7 @@ fn unlock_card(sheet: &UnlockSheet, field: &Entity<PassField>, m: &Shared, palet
                         .flex()
                         .flex_col()
                         .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(tf("Unlock {name}", &[("name", &sheet.name)])))
-                        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(t("This volume is encrypted. Enter its passphrase to open it."))),
+                        .child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(t("This volume is encrypted. Enter its passphrase to open it.")))),
                 ),
         )
         .child(field.clone())

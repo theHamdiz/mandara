@@ -133,7 +133,8 @@ impl FontSelect {
             )
         });
         search.update(cx, |f, cx| f.focus(window, cx));
-        self.names.get_or_insert_with(|| installed(cx));
+        // Read at each opening: fonts come and go while Studio runs.
+        self.names = Some(installed(cx));
         self.search = Some(search);
         self.cursor = (usize::MAX, String::new());
         self.appear.open();
@@ -271,6 +272,7 @@ impl Render for FontSelect {
         if appear.is_none() {
             // Closed (and done animating): let the field go.
             self.search = None;
+            self.names = None;
         }
         let open = self.appear.is_open();
         let empty = self.value.trim().is_empty();

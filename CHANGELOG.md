@@ -6,6 +6,11 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Jay and Pinnacle are supported, Studio has a library of free fonts, there are
+three new games, a picture puzzle, a number slide and Minesweeper, six more
+parts of Mandara are plugins, Jannah reminds you as often as you like and shows
+every text whole, and Arabic reads right in many more places.
+
 ### New
 
 - **Picture puzzle.** A new game turns any picture into a jigsaw: a photo of
@@ -20,6 +25,30 @@ About → What's new shows it too.
 - **Minesweeper.** Beginner, Intermediate, Expert or a field of your own.
   The first click always opens an area, and you can ask for fields that
   never need a guess. Turn it on in Studio → Plugins → Games.
+- **Jay is supported.** Mandara follows Jay's workspaces and windows and
+  switches between them. Jay asks you to allow this in its own config: `mandara
+  setup --compositor jay` prints the lines to add, in the way your config is
+  already written, also those that turn off Jay's own bar and notifications,
+  and the Config doctor checks your Jay config in a hidden Jay without starting
+  your programs. Tested with Jay 1.15 in test sessions, not yet on real
+  hardware.
+- **Pinnacle is supported.** The bar shows your tags under the names your
+  config gives them, however many there are. Show several at once, put a
+  window on more than one, switch the keyboard layout, reload your config,
+  and see its shortcuts in the shortcut sheet. `mandara setup --compositor
+  pinnacle` prints the line that starts Mandara from a Rust or Lua config.
+  Every display keeps its own tags. Tested with Pinnacle 0.2.2 in test
+  sessions, two displays only simulated, not yet on real hardware.
+- **A font library in Studio.** Typography → Font library lists the free Google
+  Fonts and Noto families, each drawn in its own face. Search, filter by
+  kind or script (Arabic included), pick as many as you like and install or
+  remove them together. They work in Mandara's font lists right away,
+  without a restart. Nothing is downloaded until you agree to browse online.
+- **Install your own fonts.** The library also takes `.ttf`, `.otf`, `.ttc`
+  and `.otc` files, and `.zip` archives with them.
+- **Fonts from the terminal.** `mandara msg fonts search`, `list`,
+  `install`, `remove` and `sources` do the same, with JSON replies. An open
+  library in Studio keeps up with them.
 - **Six more parts of Mandara are plugins.** On-screen displays, Displays,
   Input devices, Default apps & startup, Automations (your event hooks) and
   Users can now be switched off or removed in Studio → Plugins, like the
@@ -121,7 +150,17 @@ About → What's new shows it too.
   “Reverting…” until the old arrangement is really back, and offers Revert if
   it couldn't be restored. Closing Studio or restarting Mandara during the
   countdown undoes the change too, and `mandara msg display revert` still
-  works afterwards.
+  works afterwards. That now also holds when Studio or Mandara ends while the
+  screens are still changing, when your compositor takes long to answer, and
+  when you quit Mandara. If the old arrangement couldn't be restored and you
+  like what you see, choose Dismiss (or `mandara msg display dismiss`).
+- **What you only test is never saved.** *Keep after restart*, *Save as
+  profile* and their commands ask you to keep or revert the change first.
+- **An unplugged monitor doesn't come back in a mode you never kept.** Some
+  compositors remember what you tested on it. Mandara gives such a monitor
+  its old settings when you plug it in again.
+- **The desktop weather widget follows your wind unit.** It shows m/s or
+  knots when you chose them, and rounds as the weather panel does.
 - **A monitor that goes dark for a moment keeps its test.** Some do when
   their mode changes, so the countdown waits two seconds for them.
 - **Applying a profile during a test keeps nothing you didn't confirm.**
@@ -137,10 +176,22 @@ About → What's new shows it too.
   desktop widget.
 - **Paths and options stay whole in Arabic, Persian and Urdu.** Texts with
   `~/.local/share/icons`, `--force` or `.zip` no longer move the first signs
-  to the other end.
+  to the other end, and a file path or a size filled into a text, such as
+  “184 MB”, keeps its order too.
+- **A shortened Arabic text keeps its lowest dots.** The dots under a final
+  “ي” were cut off in titles and in a text's last line, such as in
+  notifications, and it read as “ى”. The marks on top of Studio's large
+  page titles are whole as well.
+- **Long Arabic texts no longer break inside a word.** The descriptions of
+  plugins and of the lock and login screen designs ran out of their cards,
+  and other long notes did the same in narrow windows.
+- **Commands stay in one piece.** A command inside a sentence, such as
+  `mandara setup --compositor jay`, is no longer split over two rows when it
+  fits on one.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
-  cut them in the middle of a letter.
+  cut them in the middle of a letter. Texts that fit, above all in Hindi
+  and Bengali, no longer lose their last words to it.
 - **Filter chips stay on the right in Arabic.** When a search left fewer
   chips than fit the row, they could sit at the left until something else
   moved. They go to their place right away.
@@ -157,8 +208,11 @@ About → What's new shows it too.
   names wrap instead of losing their end.
 - **One notification is one.** The list, the lock screen and the desktop said
   “1 notifications”, and so did single verses, hadith, books, surahs and
-  search results. Arabic and Russian use the right form for each number of
-  notifications, such as “إشعاران” and “11 إشعارًا”.
+  search results, shortcuts, open windows, config problems and lines of a log.
+  Arabic and Russian use the right form for each number of them, such as
+  “إشعاران” and “11 إشعارًا”.
+- **A repeated notification shows how often it came.** Its “×3” was black on
+  dark pop-ups.
 - **The last notification fits in its panel.** With several cards, or one that
   shows a progress bar, the panel ended before the last card did.
 - **“About” in a plugin's settings points back**, to the page it returns to.
@@ -168,6 +222,9 @@ About → What's new shows it too.
   letters, words such as “في” keep the space before them, and quotes,
   brackets, dashes and ellipses stay on their own side of the word, also next
   to a number or ﷺ.
+- **Brackets and quotes hold their Arabic word.** They no longer swap sides
+  when the word between them is bold, or when your Arabic font has none of its
+  own.
 - **Arabic settings read from the right throughout.** Hints inside text
   fields, and sentences that open with a program’s name, start at the right
   edge. A switch that is on has its knob at the left, and dialog buttons sit
@@ -179,8 +236,6 @@ About → What's new shows it too.
   the first chip and scroll on to the last one; before, a button covered the
   first and the last ones were out of reach. Making the window wider keeps
   the first chip in place.
-- **Plugin cards read in Arabic.** A long description no longer breaks inside
-  its first word or runs out of the card.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.
@@ -207,6 +262,80 @@ About → What's new shows it too.
   longer sets a best time.
 - **Sidebar tabs in Studio.** A tab's name field no longer covers its icon
   in Arabic, or the number of widgets beside it.
+- **The launcher reads from the right in Arabic, Persian and Urdu.** Icons,
+  names and badges are mirrored in every look, the search starts at the
+  right, and the arrow keys move the way things look. Its built-in commands
+  and routines are translated too. The card that installs an app keeps
+  names, sizes and folders in order as well, and names in the launcher's
+  grid no longer lose the lowest part of their letters.
+- **Arabic is set in Alexandria alone.** Mandara no longer uses or downloads
+  Cairo. The Montaza Crimson and Raml Line looks switch to Alexandria, and
+  Cairo stays wherever you picked it yourself.
+- **Short Arabic lines stay on one row.** On scaled displays, a line that fits
+  no longer drops its last word to a second one.
+- The shortcuts sheet keeps a short group's heading together with its
+  shortcuts, and names the Super, Ctrl, Alt and Shift keys when one of them is
+  a shortcut by itself.
+- On compositors that keep their own settings (KWin, Aqueous, labwc, COSMIC,
+  DriftWM, Jay and Pinnacle), Studio's Mandara shortcuts tab no longer claims
+  to add them for you. It says where they go instead.
+- On those compositors the shortcuts sheet no longer lists Mandara's default
+  shortcuts, which did nothing there. On Jay and Pinnacle it shows all of your
+  own, and on Aqueous, labwc, COSMIC and DriftWM those that run Mandara. KWin
+  keeps its shortcuts to itself, so the sheet says where to find them.
+- A shortcut that turns the screens on no longer reads “Turn the screens off”,
+  tabbed and stacked layouts are told apart, and a shell command that a
+  shortcut runs is always shown as you wrote it. This is for every
+  compositor, in the sheet and in Studio.
+- `mandara msg panel open` no longer says a panel is open for a plugin that
+  has none, such as quick settings. It names the command to run instead.
+- Asking for the open windows or displays from the terminal no longer holds up
+  the shell when the compositor is slow to answer.
+- On DriftWM, Studio and the Config doctor say that Mandara can change the
+  compositor's colours, and only after you turn on DriftWM in App themes. They
+  used to say it never writes there.
+- The Config doctor no longer says the same thing twice about a problem.
+- On Jay, the Config doctor in Studio says when Jay keeps Mandara from seeing
+  workspaces and windows, and how to allow it, also beside other problems.
+- The Config doctor puts the names of settings in your language's own
+  quotation marks.
+- The Config doctor stops at once when a compositor's checker ends, and ends
+  everything a stuck checker started. However Mandara itself ends, with
+  Ctrl+C or in a crash, no checker keeps running.
+- The ring around a search box that has the focus goes round the whole box,
+  magnifier included, and the glow of the chosen window in the switcher fades
+  out instead of ending at a hard edge.
+- A long shortcuts sheet fades out at the end instead of cutting its last row.
+- On those compositors you can switch off the notice about config problems.
+- The shortcuts sheet reads right to left in Arabic and the other
+  right-to-left languages: columns, rows and titles are mirrored, and
+  brackets and slashes sit where they belong. So do the search boxes in
+  Mandara's panels.
+- The shortcuts sheet lists numbered shortcuts by number, so workspace 2
+  comes before workspace 10, and has room for the whole name.
+- On wide Studio pages in right-to-left languages, the second column of cards
+  starts at the top beside the first instead of far below it.
+- The window switcher reads right to left in Arabic and the other
+  right-to-left languages.
+- Studio → Keyboard Shortcuts no longer offers an empty editor when the
+  compositor's config lists no shortcuts.
+- Studio and the shortcuts sheet write COSMIC and labwc as those projects do.
+- Studio → Displays no longer says that every display is off when the
+  compositor reports none to arrange, as in a nested session, and leaves out
+  the resolution of a display that has no choice of it.
+- The bar's processor and memory figures no longer touch their rings at 100%.
+- In Studio, the reason a setting is locked wraps beside its switch instead
+  of pushing the switch over the edge of the card.
+- The Processes, Services, Containers and Updates panels run from right to left
+  in Arabic, Persian and Urdu, down to every row, button and arrow. Versions
+  and logs still read left to right. The captions of their tiles are no
+  longer cut at the bottom.
+- In Arabic, Persian and Urdu, a number after “·” or “—” no longer moves over
+  to the English name before it, as in “Podman 6.2.1 · 0 running”.
+- Text lined up at the right or in the middle reaches its edge in every row.
+  Rows that went on below stood a few pixels short of it.
+- The dot that marks the running compositor in Studio shows in the light
+  theme too.
 
 ### Under the hood
 

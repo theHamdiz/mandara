@@ -505,6 +505,16 @@ reached with Tab into view.
 
 Mandara Studio uses it to scroll its settings page after Tab.
 
+## 17. Font files that come and go (`platform.rs`, `text_system.rs`)
+
+`TextSystem::sync_font_files(dir, files)` makes the fonts read from files
+below `dir` exactly `files`, through a `PlatformTextSystem` method of the same
+name (by default nothing happens and it says so). When something changed, the
+font resolution, metrics and line layout caches are invalidated as
+`add_fonts` does. Glyph bounds go too, or a removed font's would stay for
+good, and so do pooled line wrappers, which remember letter widths that may
+have come from a font that is gone. `gpui_wgpu` patch 25 implements it.
+
 ## 18. Glyph offsets (`text_system/line_layout.rs`, `text_system/line.rs`)
 
 `ShapedGlyph::offset` is how far from its place in the line a glyph is drawn
@@ -539,6 +549,31 @@ already did). Nothing changes in a plain row or column. In a reversed row,
 which is how Mandara lays out right-to-left languages, taffy keeps `End` at
 the right edge, where the row starts: a switch that is on kept its knob on the
 "off" side in Arabic, and dialog buttons stayed at the reading start.
+
+## 20. Clamped text that fits (`elements/text.rs`, `text_system.rs`, `text_system/line_layout.rs`)
+
+Text with `line_clamp` and `text_ellipsis` decided what to cut from the summed
+advances of single characters. Letters that join (Hindi, Bengali) or are
+kerned take less room once shaped, so text that fits its lines got a `…` and
+lost its last words. Now, when that would cut something,
+`WindowTextSystem::fits_wrapped` asks the shaped, cached lines whether all of
+it fits; a text more than twice as long as what was left of it isn't shaped at
+all. `layout_line` copies a text only when it isn't cached. A layout measured
+again with the very widths it was laid out for is reused, truncated or not:
+upstream shaped every truncated text again on each measure pass. Covered by
+`a_clamped_text_that_fits_once_shaped_is_shown_whole`,
+`a_text_far_too_long_is_not_shaped_as_a_whole` and
+`a_text_cut_off_is_laid_out_again_only_for_other_widths`.
+
+## 21. Shortened text keeps its lowest dots (`style.rs`, `elements/div.rs`)
+
+`truncate` and `line_clamp` hide what overflows, so an element's mask cut
+letters at the top and bottom of its line box. Latin letters fit in it; in
+Alexandria the dots of a final yeh stand 0.53 em under the baseline, and "ي"
+read as "ى" in every shortened title and in the last row of every clamped
+text. `Style::content_mask` lets such text (with `text_overflow` or
+`line_clamp`) reach 0.35 em further up and down. Sideways nothing changes,
+and an element with a border or round corners keeps its shape.
 
 ## Packaging changes
 

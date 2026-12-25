@@ -208,7 +208,7 @@ fn scoped_languages_nest_and_end() {
 
 #[test]
 fn lists_use_the_comma_of_their_language() {
-    for (lang, wanted) in [(Lang::En, "a, b, c"), (Lang::De, "a, b, c"), (Lang::Ar, "a، b، c"), (Lang::Ur, "a، b، c"), (Lang::Ja, "a、b、c")] {
+    for (lang, wanted) in [(Lang::En, "a, b, c"), (Lang::De, "a, b, c"), (Lang::Ar, "a\u{60C}\u{200F} b\u{60C}\u{200F} c"), (Lang::Ur, "a\u{60C}\u{200F} b\u{60C}\u{200F} c"), (Lang::Ja, "a、b、c")] {
         with_language(Some(lang), || {
             assert_eq!(list(&["a", "b", "c"]), wanted);
             assert_eq!(list(&["a"]), "a");
@@ -218,14 +218,15 @@ fn lists_use_the_comma_of_their_language() {
 }
 
 /// Arabic has a singular, a dual, and one form for 3 to 10 and another for
-/// 11 to 99; Russian goes by the last digits, except for 11 to 14.
+/// 11 to 99; Russian goes by the last digits, except for 11 to 14. An Arabic
+/// text that opens with the number starts with a right-to-left mark.
 #[test]
 fn counts_agree_with_their_number() {
     let say = |lang, n: usize| with_language(Some(lang), || tn("1 notification", "{n} notifications", n, &[("n", &n)]));
     assert_eq!([1, 2, 21].map(|n| say(Lang::En, n)), ["1 notification", "2 notifications", "21 notifications"]);
     assert_eq!(
         [1, 2, 3, 10, 11, 99, 100, 102, 103, 111].map(|n| say(Lang::Ar, n)),
-        ["إشعار واحد", "إشعاران", "3 إشعارات", "10 إشعارات", "11 إشعارًا", "99 إشعارًا", "100 إشعار", "102 إشعار", "103 إشعارات", "111 إشعارًا"]
+        ["إشعار واحد", "إشعاران", "\u{200f}3 إشعارات", "\u{200f}10 إشعارات", "\u{200f}11 إشعارًا", "\u{200f}99 إشعارًا", "\u{200f}100 إشعار", "\u{200f}102 إشعار", "\u{200f}103 إشعارات", "\u{200f}111 إشعارًا"]
     );
     assert_eq!(
         [1, 2, 5, 11, 12, 21, 22, 25, 111, 121].map(|n| say(Lang::Ru, n)),
@@ -311,9 +312,11 @@ fn catalogs_parse_and_keep_placeholders() {
         let c = source_catalog(lang);
         for k in c.keys() {
             let v = c.get(k).unwrap();
-            // A dual says the number in the word itself.
+            // A dual says the number in the word itself, and only that.
             if let Some(counted) = k.strip_prefix("two:") {
-                assert!(c.get(counted).is_some() && !v.contains('{'), "{}: {k:?} → {v:?}", lang.code());
+                let (all, said) = (placeholders(counted), placeholders(v));
+                assert!(c.get(counted).is_some() && said.len() + 1 == all.len() && said.iter().all(|p| all.contains(p)), "{}: {k:?} → {v:?}", lang.code());
+                assert!(!said.iter().any(|p| matches!(p.as_str(), "n" | "count")), "{}: {k:?} → {v:?}", lang.code());
                 continue;
             }
             assert_eq!(placeholders(k), placeholders(v), "{}: placeholders differ in {k:?} → {v:?}", lang.code());
@@ -350,6 +353,29 @@ fn degrees_and_commands_stay_whole_in_right_to_left_languages() {
             assert!(!text.replace("'…'\u{200E}", "").contains("'…'"), "{}: {text}", lang.code());
         }
     }
+}
+
+/// "184 MB" read "MB 184" and "/home/you" lost its first slash to the other
+/// end; a name at the start turned the whole sentence around.
+#[test]
+fn filled_in_values_keep_their_order_in_right_to_left_texts() {
+    let size = |text: &str, v: &str| fill(text, &[("v", &v)]);
+    assert_eq!(size("الحجم {v}", "184 MB"), "الحجم \u{200E}184 MB");
+    assert_eq!(size("في {v}، ثم", "/home/you/plugins/"), "في \u{200E}/home/you/plugins/\u{200E}، ثم");
+    assert_eq!(size("\u{200F}{v} لا يتضمن", "~/.config/x.conf"), "\u{200F}\u{200E}~/.config/x.conf لا يتضمن");
+    assert_eq!(size("تعذّرت القراءة ({v}). تابع", "bad \"x\"\n"), "تعذّرت القراءة (bad \"x\"\u{200E}\n). تابع");
+    // A list goes on to the left: the number after a Latin name would stay
+    // in the name's own row and change places with it.
+    let card = |text: &str| fill(text, &[("author", &"tekwiz99"), ("n", &0)]);
+    assert_eq!(card("بواسطة {author}، {n}"), "بواسطة tekwiz99\u{200F}، 0");
+    assert_eq!(card("{n}، {author}، خط"), "0، tekwiz99، خط");
+    // Numbers, Arabic values and names inside a sentence need no mark.
+    assert_eq!(size("العائلات: {v}", "2070"), "العائلات: 2070");
+    assert_eq!(size("غير موجود: {v}", "خط"), "غير موجود: خط");
+    assert_eq!(size("الخط {v} مثبّت", "Inter"), "الخط Inter مثبّت");
+    // Left-to-right texts stay exactly as they are.
+    assert_eq!(size("Size {v}", "184 MB"), "Size 184 MB");
+    assert_eq!(size("{v} · {v}", "/home"), "/home · /home");
 }
 
 /// Whether a path, a file ending or an option follows a right-to-left word
@@ -404,6 +430,29 @@ fn every_key_is_translated() {
     assert!(report.is_empty(), "untranslated strings:\n{}", report.join("\n"));
 }
 
+/// The Config doctor names an option of a person's config between the
+/// quotation marks of their language, never between backticks.
+#[test]
+fn the_config_doctor_quotes_names_as_each_language_does() {
+    let keys: Vec<String> = source_keys().into_iter().filter(|key| key.contains("{compositor}") && (key.contains("{key}") || key.contains("quote or"))).collect();
+    assert_eq!(keys.len(), 6, "{keys:?}");
+    for lang in Lang::ALL {
+        let quoted = |name: &str| match lang {
+            Lang::Ar | Lang::Fa | Lang::Ru => format!("«{name}»"),
+            Lang::Fr => format!("« {name} »"),
+            Lang::De => format!("„{name}“"),
+            Lang::Ja => format!("「{name}」"),
+            _ => format!("“{name}”"),
+        };
+        let catalog = (lang != Lang::En).then(|| source_catalog(lang));
+        for key in &keys {
+            let text = catalog.as_ref().map_or(key.as_str(), |catalog| catalog.get(key).unwrap_or_default());
+            let name = if key.contains("{key}") { "{key}" } else { "=" };
+            assert!(!text.contains('`') && text.contains(&quoted(name)), "{}: {text}", lang.code());
+        }
+    }
+}
+
 #[test]
 fn fill_replaces_known_placeholders_in_one_pass() {
     use super::fill;
@@ -422,7 +471,7 @@ fn every_catalog_compiles_into_a_pack_that_answers_like_it() {
         let p = pack::Pack::parse(&bytes, "9.9.9", lang).unwrap();
         assert_eq!(p.len(), c.len(), "{}", lang.code());
         for (k, v) in c.iter() {
-            assert_eq!(p.get(k), Some(v), "{}: {k:?}", lang.code());
+            assert_eq!(p.get(k), Some(pack::directed(lang, v).as_ref()), "{}: {k:?}", lang.code());
         }
     }
 }
