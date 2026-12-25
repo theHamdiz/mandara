@@ -200,7 +200,7 @@ pub fn reminder_times(plugins: &mandara_config::PluginsConfig) -> Vec<String> {
 /// The entries of `reminder_times` that name no time, when exact times are
 /// asked for.
 fn unread_times(plugins: &mandara_config::PluginsConfig) -> Box<[String]> {
-    if plugins.setting_str(ID, "reminders") != Some(reminders::TIMES) {
+    if reminders::mode(plugins.setting_str(ID, "reminders")) != Some(reminders::TIMES) {
         return Box::default();
     }
     not_times(plugins)
@@ -213,12 +213,12 @@ fn not_times(plugins: &mandara_config::PluginsConfig) -> Box<[String]> {
 
 /// Whether the settings spread more reminders than fit between the two times.
 fn crowded(plugins: &mandara_config::PluginsConfig) -> bool {
-    plugins.setting_str(ID, "reminders") == Some(reminders::SPREAD)
-        && reminders::too_many(
-            plugins.setting(ID, "reminder_count", reminders::DEFAULT_COUNT),
-            plugins.setting_str(ID, "reminder_start").unwrap_or(reminders::DEFAULT_START),
-            plugins.setting_str(ID, "reminder_end").unwrap_or(reminders::DEFAULT_END),
-        )
+    reminders::crowded(
+        plugins.setting_str(ID, "reminders"),
+        plugins.setting(ID, "reminder_count", reminders::DEFAULT_COUNT),
+        plugins.setting_str(ID, "reminder_start").unwrap_or(reminders::DEFAULT_START),
+        plugins.setting_str(ID, "reminder_end").unwrap_or(reminders::DEFAULT_END),
+    )
 }
 
 /// The reminders the settings ask for. Until `reminders` is set, the older
@@ -270,8 +270,11 @@ pub(crate) struct Model {
     progress: RefCell<ProgressCache>,
     pub edition: Option<&'static str>,
     pub fetch: Fetch,
-    /// The due reminder has asked for the meanings already.
-    asked_for_reminder: bool,
+    /// When the last fetch of the meanings failed.
+    failed_at: Option<DateTime<Utc>>,
+    /// The reminder (its time) that last looked for the meanings
+    /// ([`ask_for_reminder`]).
+    asked_for: Option<DateTime<Utc>>,
     /// Every view showing Jannah (bar chips, sidebar cards, panels).
     pub views: ViewSet,
     /// The pending wake-up and when it is due.
@@ -306,7 +309,8 @@ impl Model {
             progress: RefCell::default(),
             edition: None,
             fetch: Fetch::Idle,
-            asked_for_reminder: false,
+            failed_at: None,
+            asked_for: None,
             views: ViewSet::default(),
             timer: None,
             unsent: None,
@@ -640,6 +644,7 @@ pub(crate) fn ensure_meanings(shared: &Shared, cx: &mut App) {
                     Err(None) => Fetch::Offline,
                     Err(Some(why)) => {
                         tracing::warn!("jannah: meanings {id}: {why}");
+                        m.failed_at = Some(Utc::now());
                         Fetch::Failed(why)
                     }
                 };
@@ -797,11 +802,15 @@ fn can_remind(m: &Model, s: &Settings) -> bool {
     m.memory_loaded && !(wants_meaning(s) && matches!(m.fetch, Fetch::Loading))
 }
 
-/// Lets a due reminder try a failed fetch again, once: the network may be back
-/// since. When that fails too, the reminder goes out without a meaning.
-fn ask_for_reminder(m: &mut Model) {
-    let asked = std::mem::replace(&mut m.asked_for_reminder, true);
-    if !asked && matches!(m.fetch, Fetch::Failed(_)) {
+/// Lets the reminder due since `slot` try a failed fetch again, once, however
+/// often it is offered: the network may be back since. When that fails too, the
+/// reminder goes out without a meaning.
+fn ask_for_reminder(m: &mut Model, slot: DateTime<Utc>) {
+    let earlier = m.asked_for.replace(slot);
+    // The try of the reminder before it can end when this one is due already:
+    // that is news enough, or reminders a minute apart would wait for ever.
+    let just_tried = earlier.is_some() && m.failed_at.is_some_and(|at| at >= slot);
+    if earlier != Some(slot) && !just_tried && matches!(m.fetch, Fetch::Failed(_)) {
         m.fetch = Fetch::Idle;
     }
 }
@@ -925,16 +934,13 @@ fn remind(shared: &Shared, cx: &mut App) {
     let s = settings(cx);
     let _lang = mandara_i18n::scoped(Some(s.lang));
     let now = Local::now();
-    if !s.reminders.due(&shared.borrow().state.sent(), &now) {
-        return;
-    }
+    let Some(slot) = s.reminders.due_since(&shared.borrow().state.sent(), &now) else { return };
     // Read or fetched first; the timer is set again once they are here.
-    ask_for_reminder(&mut shared.borrow_mut());
+    ask_for_reminder(&mut shared.borrow_mut(), slot);
     ensure_meanings(shared, cx);
     if !can_remind(&shared.borrow(), &s) {
         return;
     }
-    shared.borrow_mut().asked_for_reminder = false;
     // A fresh one, which nothing brings back soon. What someone is reading in
     // the panel or the sidebar stays there.
     let pool = pool(&s, None);
@@ -1516,20 +1522,67 @@ mod tests {
         assert_eq!(changed.rotate, Rotate::Hourly);
     }
 
-    /// Each reminder tries a failed fetch once more, and no more than once.
+    /// Each reminder tries a failed fetch once more, and no more than once,
+    /// however often the notification service refuses it.
     #[test]
     fn a_reminder_asks_once_for_meanings_that_failed_to_load() {
-        let mut m = Model::new(State::default());
+        let plan = Plan::resolve(&reminders::Raw { mode: Some("times"), morning: false, count: 1, start: "", end: "", times: &["10:00".to_string(), "11:00".to_string()] });
+        let item = catalog().items[3].id;
+        let mut m = Model::new(State { reminded_until: Some(cairo("2026-11-03 09:00").timestamp()), ..State::default() });
+        // One offer at `at`, as `remind` makes it, on a network that is down:
+        // how many requests it made.
+        let offer = |m: &mut Model, at: &str, taken: bool| {
+            let now = cairo(at);
+            let slot = plan.due_since(&m.state.sent(), &now).expect("due");
+            ask_for_reminder(m, slot);
+            let asked = matches!(m.fetch, Fetch::Idle);
+            if asked {
+                (m.fetch, m.failed_at) = (Fetch::Failed("no route".into()), Some(now.with_timezone(&Utc)));
+                // Back once the fetch has failed.
+                ask_for_reminder(m, slot);
+                assert!(matches!(m.fetch, Fetch::Failed(_)), "goes out without a meaning");
+            }
+            note_sent(m, item, taken, &plan, &now);
+            asked
+        };
+        // Something else looked for them before, right after the login.
+        (m.fetch, m.failed_at) = (Fetch::Failed("no route".into()), Some(cairo("2026-11-03 10:01").with_timezone(&Utc)));
+        assert!(offer(&mut m, "2026-11-03 10:02", false), "tried again");
+        assert!(!offer(&mut m, "2026-11-03 10:03", false), "refused, offered again: the same reminder");
+        assert!(!offer(&mut m, "2026-11-03 10:04", false));
+        // It is never taken; the next one takes its place, then goes out.
+        assert!(offer(&mut m, "2026-11-03 11:00", false), "another reminder");
+        assert!(!offer(&mut m, "2026-11-03 11:01", true));
+        assert!(offer(&mut m, "2026-11-04 10:00", true));
+    }
+
+    /// A fetch may take as long as a minute, and reminders may be a minute apart.
+    #[test]
+    fn a_try_that_ends_when_the_next_reminder_is_due_is_enough_for_it() {
+        let at = |text: &str| cairo(text).with_timezone(&Utc);
+        let mut m = m();
         m.fetch = Fetch::Failed("no route".into());
-        ask_for_reminder(&mut m);
-        assert!(matches!(m.fetch, Fetch::Idle), "tried again");
-        m.fetch = Fetch::Failed("no route".into());
-        ask_for_reminder(&mut m);
-        assert!(matches!(m.fetch, Fetch::Failed(_)), "goes out without a meaning");
-        // Sent; the next one is due later.
-        m.asked_for_reminder = false;
-        ask_for_reminder(&mut m);
+        ask_for_reminder(&mut m, at("2026-11-03 10:00"));
         assert!(matches!(m.fetch, Fetch::Idle));
+        (m.fetch, m.failed_at) = (Fetch::Failed("no route".into()), Some(at("2026-11-03 10:01")));
+        ask_for_reminder(&mut m, at("2026-11-03 10:01"));
+        assert!(matches!(m.fetch, Fetch::Failed(_)), "goes out");
+        ask_for_reminder(&mut m, at("2026-11-03 10:02"));
+        assert!(matches!(m.fetch, Fetch::Idle));
+    }
+
+    #[test]
+    fn a_mode_written_by_hand_counts_everywhere() {
+        let read = |toml: &str| {
+            let mut c = mandara_config::PluginsConfig::default();
+            c.settings.insert(ID.into(), toml::from_str(toml).unwrap());
+            c
+        };
+        let spread = read("reminders = \" Spread \"\nreminder_count = 100\nreminder_start = \"08:00\"\nreminder_end = \"08:10\"");
+        assert!(matches!(reminders_plan(&spread), Plan::Spread { .. }) && crowded(&spread));
+        let times = read("reminders = \"TIMES\"\nreminder_times = [\"08:00\", \"later\"]");
+        assert!(matches!(reminders_plan(&times), Plan::Times { .. }) && !crowded(&times));
+        assert_eq!(&*unread_times(&times), ["later"]);
     }
 
     fn s() -> Settings {

@@ -181,9 +181,22 @@ fn window(start: &str, end: &str) -> (u16, u16) {
 /// What Studio and the command line say then ([`too_many`]), a catalog text.
 pub const CROWDED: &str = mandara_i18n::tk("More than fit between the first and the last: one comes every minute");
 
+/// The `reminders` setting `text` as one of the modes above: a config edited
+/// by hand may have spaces or capitals. What isn't one is off; `None`: not set.
+pub fn mode(text: Option<&str>) -> Option<&'static str> {
+    let text = text?.trim();
+    Some([MORNING, SPREAD, TIMES].into_iter().find(|m| text.eq_ignore_ascii_case(m)).unwrap_or(OFF))
+}
+
+/// Whether the `reminders` setting `text` spreads more reminders than fit
+/// between their two times ([`CROWDED`]).
+pub fn crowded(text: Option<&str>, count: i64, start: &str, end: &str) -> bool {
+    mode(text) == Some(SPREAD) && too_many(count, start, end)
+}
+
 /// Whether `count` reminders are more than there are minutes from `start` to
 /// `end`: then one comes every minute, and the rest have no place.
-pub fn too_many(count: i64, start: &str, end: &str) -> bool {
+fn too_many(count: i64, start: &str, end: &str) -> bool {
     let (start, end) = window(start, end);
     let length = (i64::from(end) - i64::from(start)).rem_euclid(MAX_COUNT);
     count > if length == 0 { MAX_COUNT } else { length + 1 }
@@ -219,7 +232,7 @@ fn moment<Tz: TimeZone>(tz: &Tz, day: NaiveDate, minute: u16) -> Option<DateTime
 
 impl Plan {
     pub fn resolve(raw: &Raw) -> Self {
-        match raw.mode.map(|m| m.trim().to_ascii_lowercase()).as_deref() {
+        match mode(raw.mode) {
             None if raw.morning => Plan::Morning,
             Some(MORNING) => Plan::Morning,
             Some(SPREAD) => {
@@ -324,16 +337,21 @@ impl Plan {
         Some(bytes.fold(BASIS, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(PRIME)))
     }
 
-    /// Whether a reminder is to be sent now: the latest one that is due and
-    /// not dealt with yet. However many were missed, it is one.
+    /// Whether a reminder is to be sent now ([`Plan::due_since`]).
     pub fn due<Tz: TimeZone>(&self, sent: &Sent, now: &DateTime<Tz>) -> bool {
-        match self {
+        self.due_since(sent, now).is_some()
+    }
+
+    /// The time of the reminder that is to be sent now: the latest one that
+    /// is due and not dealt with yet. However many were missed, it is one.
+    pub fn due_since<Tz: TimeZone>(&self, sent: &Sent, now: &DateTime<Tz>) -> Option<DateTime<Utc>> {
+        let slot = self.latest(now)?;
+        let wanted = match self {
             Plan::Off => false,
             Plan::Morning => (MORNING_HOUR..NOON).contains(&now.hour()) && sent.morning != Some(now.date_naive()),
-            _ => self.latest(now).is_some_and(|slot| {
-                Self::dealt_with(sent, now.with_timezone(&Utc)).is_some_and(|until| slot > until) && self.still_wanted(slot, now)
-            }),
-        }
+            _ => Self::dealt_with(sent, now.with_timezone(&Utc)).is_some_and(|until| slot > until) && self.still_wanted(slot, now),
+        };
+        wanted.then_some(slot)
     }
 
     /// When the next reminder after `now` goes out (one due right now is
