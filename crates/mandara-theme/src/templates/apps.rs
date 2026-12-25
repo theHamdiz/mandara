@@ -67,7 +67,11 @@ pub fn foot(p: &MandaraPalette) -> String {
     let bare = |c: Color| c.to_hex_rgb_bare();
     let a = ansi(p);
     let mut s = header(p, "#");
-    s.push_str("[colors]\n");
+    s.push_str(if p.is_dark {
+        "[colors-dark]\n"
+    } else {
+        "[colors-light]\n"
+    });
     s.push_str(&format!("foreground={}\nbackground={}\n", bare(p.on_surface), bare(p.surface_base)));
     s.push_str(&format!("selection-foreground={}\nselection-background={}\n", bare(p.on_surface), bare(selection(p))));
     s.push_str(&format!("urls={}\n", bare(p.tertiary)));
@@ -77,7 +81,7 @@ pub fn foot(p: &MandaraPalette) -> String {
     for (i, c) in a.iter().skip(8).enumerate() {
         s.push_str(&format!("bright{i}={}\n", bare(*c)));
     }
-    s.push_str(&format!("[cursor]\ncolor={} {}\n", bare(p.on_primary), bare(p.primary)));
+    s.push_str(&format!("cursor={} {}\n", bare(p.on_primary), bare(p.primary)));
     s
 }
 
