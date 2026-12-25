@@ -615,7 +615,7 @@ fn installed_row(
         div()
             .h(px(PILL_H_PX))
             .px(px(BUSY_PAD_X_PX))
-            .flex()
+            .row()
             .items_center()
             .gap(px(tokens::XS))
             .text_size(px(text::LABEL))
@@ -910,7 +910,7 @@ impl View {
         let subtitle = subtitle.unwrap_or_else(|| t("Ollama").into());
         let back = pill_button(
             "ai-chat-tab",
-            Some("chevron-left"),
+            Some(crate::bidi::dir_icon("chevron-left")),
             t("Chat"),
             accent,
             palette,

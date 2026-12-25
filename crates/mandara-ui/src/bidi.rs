@@ -203,6 +203,23 @@ fn mark_points(text: &str) -> Vec<(usize, char)> {
     points
 }
 
+/// The cells of a grid of `cols` equal columns in reading order. A grid fills
+/// each row from the left, so in a right-to-left language every row's cells
+/// are turned around, and the last row starts at the right too: `blank` fills
+/// the cells left over.
+pub fn grid_cells<T>(cells: Vec<T>, cols: usize, blank: impl Fn() -> T) -> Vec<T> {
+    grid_cells_in(cells, cols, blank, rtl())
+}
+
+fn grid_cells_in<T>(mut cells: Vec<T>, cols: usize, blank: impl Fn() -> T, rtl: bool) -> Vec<T> {
+    if !rtl || cols < 2 {
+        return cells;
+    }
+    cells.resize_with(cells.len().next_multiple_of(cols), blank);
+    cells.chunks_mut(cols).for_each(<[T]>::reverse);
+    cells
+}
+
 /// Reading-direction aware layout for any GPUI element.
 pub trait Bidi: Styled + Sized {
     /// A flex row in reading order (reversed in right-to-left languages).
@@ -287,6 +304,17 @@ mod tests {
                 assert_eq!(start.style().justify_content, Some(JustifyContent::FlexStart));
             });
         }
+    }
+
+    /// Two columns in Arabic: the first cell is at the right, and so is the
+    /// only one of an unfinished last row.
+    #[test]
+    fn a_grid_fills_its_rows_from_the_reading_start() {
+        let cells = |rtl| grid_cells_in(vec!["a", "b", "c"], 2, || "", rtl);
+        assert_eq!(cells(true), ["b", "a", "", "c"]);
+        assert_eq!(cells(false), ["a", "b", "c"]);
+        assert_eq!(grid_cells_in(vec![1, 2], 1, || 0, true), [1, 2], "one column has nothing to turn");
+        assert!(grid_cells_in(Vec::<u8>::new(), 3, || 0, true).is_empty());
     }
 
     #[test]

@@ -267,7 +267,7 @@ pub fn toast(ok: bool, msg: impl Into<SharedString>, pad: f32, palette: &Mandara
                     0.0,
                     TOAST_SHADOW_DY_PX,
                 )])
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(TOAST_GAP_PX))
                 .child(

@@ -258,8 +258,7 @@ pub fn register(r: &mut PluginRegistry) {
                         .detach();
                     }
                     let status_of = |lang: Lang| status.get(&lang).cloned().unwrap_or((fill::IDLE, None));
-                    let mut grid = div().grid().grid_cols(GRID_COLS).gap(px(tokens::SM));
-                    grid = grid.child(option(
+                    let mut options = vec![option(
                         "lang-opt-auto",
                         system,
                         t("System").into(),
@@ -269,11 +268,12 @@ pub fn register(r: &mut PluginRegistry) {
                         palette,
                         arabic.clone(),
                         if locale == Locale::Auto { status_of(system) } else { (fill::IDLE, None) },
-                    ));
+                    )];
                     for (i, lang) in Lang::ALL.into_iter().enumerate() {
                         let l = Locale::from_lang(lang);
-                        grid = grid.child(option(("lang-opt", i), lang, lang.native_name().into(), mandara_i18n::tr(lang.english_name()), locale == l, l, palette, arabic.clone(), status_of(lang)));
+                        options.push(option(("lang-opt", i), lang, lang.native_name().into(), mandara_i18n::tr(lang.english_name()), locale == l, l, palette, arabic.clone(), status_of(lang)));
                     }
+                    let grid = div().grid().grid_cols(GRID_COLS).gap(px(tokens::SM)).children(crate::bidi::grid_cells(options, usize::from(GRID_COLS), || div().into_any_element()));
 
                     // Keyboard layout (when the compositor reports it).
                     let keyboard = (!layout.is_empty()).then(|| {

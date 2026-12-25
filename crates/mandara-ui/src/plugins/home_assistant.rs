@@ -165,7 +165,7 @@ fn panel(context: &PanelCx, p: &MandaraPalette, window: &mut Window, cx: &mut Ap
             let tone = if entity.state == "on" { accent } else { p.on_surface_variant };
             let mut card = glass_card(p).min_w(px(TILE_MIN_W)).flex_1().p(px(tokens::MD)).row().flex_col().gap(px(tokens::SM))
                 .child(div().row().items_center().gap(px(tokens::SM)).child(div().flex_none().child(icon(glyph, ENTITY_ICON_PX, tone)))
-                    .child(div().flex_1().min_w_0().text_right().truncate().text_size(px(text::BODY)).font_features(crate::fonts::tabular_nums()).child(state)))
+                    .child(div().flex_1().min_w_0().text_end().truncate().text_size(px(text::BODY)).font_features(crate::fonts::tabular_nums()).child(state)))
                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::MEDIUM).clamp_text(2).child(crate::bidi::paragraph(entity.name.clone())));
             if let Some(action) = entity.action() {
                 let settings = settings.clone();

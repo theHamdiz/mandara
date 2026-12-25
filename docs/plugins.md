@@ -735,7 +735,9 @@ changes; nothing runs at idle and nothing polls. Measurements are in
   Mandara draws it with the current theme in every palette, light or dark,
   right to left in Arabic, with rich controls: text fields, switches,
   sliders, segmented controls, grouped sections, grids, virtual lists,
-  images and charts.
+  images and charts. Rows and grids turn around by themselves in
+  right-to-left languages, so list their children in reading order; on the
+  bar a row stays left to right.
 - **Deeply integrated, on your terms.** Plugins can add tabs to
   Studio's Themes, Bars, Desktop and Wallpaper pages, and up to two whole
   pages of their own (listed under Extend in Studio's sidebar while the

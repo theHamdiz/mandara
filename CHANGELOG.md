@@ -240,12 +240,13 @@ right in many more places.
 - In Studio, the reason a setting is locked wraps beside its switch instead
   of pushing the switch over the edge of the card.
 - The panels run from right to left in Arabic, Persian and Urdu, down to every
-  row, button and arrow: Processes, Services, Containers, Updates, Clipboard,
-  Network, Bluetooth, Power, Resources, Prayer times, World clock and some
-  twenty more, and the dock's menus, app grid and app picker. Versions, codes,
-  logs, graphs and player buttons still read left to right. The captions of
-  their tiles are no longer cut at the bottom, and the longest ones got
-  shorter words in Arabic.
+  row, button and arrow: Processes, Services, Containers, Crash reports, Ports,
+  Updates, Clipboard, Network, Bluetooth, Power, Resources, Prayer times, World
+  clock and some twenty more, the views of plugins you install, and the dock's
+  menus, app grid and app picker. The language list starts at the right too.
+  Versions, codes, logs, graphs and player buttons still read left to right.
+  The captions of their tiles are no longer cut at the bottom, and the longest
+  ones got shorter words in Arabic.
 - In Arabic, Persian and Urdu, a number after “·” or “—” no longer moves over
   to the English name before it, as in “Podman 6.2.1 · 0 running”. Values
   keep their unit behind them, as in “4.5 kB/s” and “2.4 GHz”.

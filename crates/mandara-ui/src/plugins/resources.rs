@@ -1502,7 +1502,7 @@ fn open_hunter_link(palette: &MandaraPalette) -> AnyElement {
     link("resources-open-processes", palette)
         .gap(px(LINK_GAP_PX))
         .child(t("All processes"))
-        .child(icon("chevron-right", SMALL_ICON_PX, fg))
+        .child(icon(crate::bidi::dir_icon("chevron-right"), SMALL_ICON_PX, fg))
         .on_click(|_, _, cx| open_process_hunter(cx))
         .into_any_element()
 }

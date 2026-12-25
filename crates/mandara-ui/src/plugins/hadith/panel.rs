@@ -1088,7 +1088,7 @@ fn filter_chips(c: &Ctx, have: &[Collection]) -> AnyElement {
             .flex_none()
             .rounded_full()
             .cursor_pointer()
-            .flex()
+            .row()
             .items_center()
             .gap(px(tokens::XS + 1.0))
             .text_size(px(text::LABEL))
