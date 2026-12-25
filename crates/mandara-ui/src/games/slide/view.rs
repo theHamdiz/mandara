@@ -5,15 +5,16 @@
 //! one is moving. Click a tile in the gap's row or column to slide it and
 //! everything between; drag or swipe a tile toward the gap; arrows or WASD
 //! slide the tile beside the gap, with Shift the whole line. U or Ctrl+Z
-//! takes a move back, N starts a new game.
+//! takes a move back, N starts a new game: a digit picks its size, as do the
+//! arrows and Enter.
 
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Bounds, Context, DispatchPhase, Entity, FontWeight, HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, Context, DispatchPhase, Entity, FontWeight, HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    Pixels, Point, Render, SharedString, Styled, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use mandara_core::{FrameClock, SpringConfig, SpringValue, ToGpui};
 use mandara_i18n::{t, tf, tn};
@@ -21,6 +22,7 @@ use mandara_theme::{Color, MandaraPalette};
 
 use super::super::chrome::{BOARD_RADIUS, Frame, GAP, GameView, HEADER_H, Look, PAD, no_bounds, track_bounds};
 use super::super::clock::format_ms;
+use super::super::picker::{Choices, Choosing, Picker};
 use super::super::swipe::{SWIPE_PX, Swipe};
 use super::super::tiles::board::Dir;
 use super::super::tiles::view::tile_text;
@@ -104,11 +106,52 @@ pub struct SlideView {
     pressed: Option<usize>,
     board: Rc<Cell<Bounds<Pixels>>>,
     choosing: bool,
+    picker: Picker<Choice>,
+    /// The epoch the press belongs to.
+    dealt: u64,
+}
+
+/// What a card over the board offers.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// Another game like the solved one.
+    Again,
+    Size(u8),
+    Keep,
+}
+
+impl Choosing for SlideView {
+    type Choice = Choice;
+
+    fn picker(&self) -> &Picker<Choice> {
+        &self.picker
+    }
+
+    fn choices(&self, cx: &App) -> Option<Choices<Choice>> {
+        let g = self.frame.model.read(cx).game.as_ref().filter(|g| self.covered(g))?;
+        let sizes = (MIN_SIDE..=MAX_SIDE).map(Choice::Size);
+        Some(if g.won {
+            Choices { all: [Choice::Again].into_iter().chain(sizes).collect(), main: Some(Choice::Again) }
+        } else {
+            Choices { all: sizes.chain([Choice::Keep]).collect(), main: Some(Choice::Size(g.side)) }
+        })
+    }
+
+    fn take(&mut self, choice: Choice, _: &mut Window, cx: &mut Context<Self>) {
+        match choice {
+            Choice::Again => {
+                self.choose(false, cx);
+                self.frame.model.update(cx, Slide::next);
+            }
+            Choice::Size(side) => self.start(Some(side), cx),
+            Choice::Keep => self.choose(false, cx),
+        }
+    }
 }
 
 impl SlideView {
     pub fn new(model: Entity<Slide>, surface: Surface, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self { frame: Frame::new(model, surface, window, cx), drawn: Vec::new(), seen: None, clock: FrameClock::new(), swipe: Swipe::default(), pressed: None, board: no_bounds(), choosing: false }
+        Self { frame: Frame::new(model, surface, window, cx), drawn: Vec::new(), seen: None, clock: FrameClock::new(), swipe: Swipe::default(), pressed: None, board: no_bounds(), choosing: false, picker: Picker::default(), dealt: 0 }
     }
 
     /// Sends the drawn tiles where the board has them; whether any is still
@@ -159,19 +202,32 @@ impl SlideView {
     /// Opens the choices for a new game, or puts them away.
     fn choose(&mut self, choosing: bool, cx: &mut Context<Self>) {
         self.choosing = choosing;
+        self.picker.reset();
         // What the pointer had begun on the board is over.
         self.pressed = None;
         self.swipe.release();
         cx.notify();
     }
 
+    /// Lets go of a press on another board than the one there is: a command
+    /// may have dealt a new one since.
+    fn catch_up(&mut self, cx: &App) {
+        let epoch = self.frame.model.read(cx).epoch;
+        if std::mem::replace(&mut self.dealt, epoch) != epoch {
+            self.pressed = None;
+            self.swipe.release();
+        }
+    }
+
     fn press(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.catch_up(cx);
         let side = self.frame.model.read(cx).game.as_ref().map(|g| g.side);
         self.pressed = side.and_then(|s| self.cell_at(at, s));
         self.swipe.press(f32::from(at.x), f32::from(at.y));
     }
 
     fn dragged(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.catch_up(cx);
         let Some(dir) = self.swipe.moved(f32::from(at.x), f32::from(at.y), SWIPE_PX) else { return };
         let pressed = self.pressed.take();
         self.frame.model.update(cx, |m, cx| {
@@ -185,6 +241,7 @@ impl SlideView {
 
     /// A press that didn't become a drag slides its tile.
     fn lifted(&mut self, cx: &mut Context<Self>) {
+        self.catch_up(cx);
         self.swipe.release();
         if let Some(cell) = self.pressed.take() {
             self.frame.model.update(cx, |m, cx| m.tap(cell, cx));
@@ -255,10 +312,14 @@ impl GameView for SlideView {
 
     fn closed(&mut self) {
         (self.choosing, self.pressed) = (false, None);
+        self.picker.reset();
         self.swipe.release();
     }
 
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.choice_key(e, window, cx) {
+            return;
+        }
         let k = &e.keystroke;
         let won = self.frame.model.read(cx).game.as_ref().is_some_and(|g| g.won);
         match key_action(&k.key, k.modifiers.control || k.modifiers.platform, k.modifiers.shift, self.choosing || won) {
@@ -268,7 +329,10 @@ impl GameView for SlideView {
             Some(Key::Undo) if !self.choosing => {
                 self.frame.model.update(cx, |m, cx| m.undo(cx));
             }
-            Some(Key::New) => self.choose(!self.choosing, cx),
+            Some(Key::New) => {
+                self.choose(!self.choosing, cx);
+                self.ring_at_start(cx);
+            }
             Some(Key::Size(side)) => self.start(Some(side), cx),
             Some(Key::Escape) if self.choosing => self.choose(false, cx),
             Some(Key::Escape) if self.frame.release(window, cx) => {}
@@ -286,6 +350,8 @@ impl Render for SlideView {
         if !self.frame.begin(card, window, cx) {
             return div().into_any_element();
         }
+        self.catch_up(cx);
+        self.forget_choice(cx);
         let palette = mandara_core::frame_palette(window, cx);
         let model = self.frame.model.clone();
         let m = model.read(cx);
@@ -371,7 +437,7 @@ impl SlideView {
                     .child(look.line(t("Board size")))
                     .child(self.sizes(g.side, look, cx))
                     .children(records(m).map(|r| look.line(r)))
-                    .child(look.quiet(("slide", ID_CANCEL), t("Keep playing")).on_click(cx.listener(|this, _, _, cx| this.choose(false, cx)))),
+                    .child(self.offer_words(look.quiet(("slide", ID_CANCEL), t("Keep playing")), Choice::Keep, look, cx)),
             )
         } else {
             None
@@ -426,7 +492,7 @@ impl SlideView {
                 .inset_0(),
             )
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, _, cx| this.press(e.position, cx)))
-            .children(over.map(|over| look.cover(over, &self.frame.focus)))
+            .children(over.map(|over| look.cover(over, &self.frame.focus, &self.picker)))
             .into_any_element()
     }
 
@@ -434,16 +500,13 @@ impl SlideView {
         let time = format_ms(m.clock.elapsed_ms(Instant::now()));
         look.over(tf("Solved in {time}", &[("time", &time)]))
             .children(records(m).map(|r| look.line(r)))
-            .child(look.chip(("slide", ID_AGAIN), t("New game"), true).on_click(cx.listener(|this, _, _, cx| {
-                this.choose(false, cx);
-                this.frame.model.update(cx, Slide::next);
-            })))
+            .child(self.offer(look.chip(("slide", ID_AGAIN), t("New game"), true), Choice::Again, look, cx))
             .child(self.sizes(0, look, cx))
     }
 
     /// The board sizes; `current` stands out.
     fn sizes(&self, current: u8, look: Look, cx: &Context<Self>) -> gpui::Div {
-        look.chips((MIN_SIDE..=MAX_SIDE).map(|side| look.chip(("slide-size", usize::from(side)), size_label(side), side == current).on_click(cx.listener(move |this, _, _, cx| this.start(Some(side), cx)))))
+        look.chips((MIN_SIDE..=MAX_SIDE).map(|side| self.offer(look.chip(("slide-size", usize::from(side)), size_label(side), side == current), Choice::Size(side), look, cx)))
     }
 }
 
@@ -534,6 +597,73 @@ mod tests {
             assert_eq!(cells(&model, &cx), moved);
             card.click_all_over(0.0..80.0, |v, _| v.choosing = false);
             assert_eq!(cells(&model, &cx), dealt);
+        });
+    }
+
+    #[test]
+    fn a_size_is_picked_with_the_keyboard() {
+        in_shell(async |cx| {
+            let (model, mut card) = shown(&cx, true);
+            let side = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().unwrap().side);
+            let at = |card: &mut Shown<SlideView>| card.view(|v, _| (v.choosing, v.picker.at()));
+            let dealt = cells(&model, &cx);
+            card.key("n");
+            assert_eq!(at(&mut card), (true, Some(Choice::Size(4))));
+            card.key("d");
+            card.key("escape");
+            assert_eq!((cells(&model, &cx), at(&mut card)), (dealt, (false, None)));
+            card.key("n");
+            card.key("down");
+            card.key("enter");
+            assert_eq!((side(&cx), at(&mut card)), (5, (false, None)));
+            // Solved: Enter plays on, an arrow goes on to the sizes.
+            let solve = || {
+                model.update(&mut cx.clone(), |m, cx| {
+                    m.game.as_mut().unwrap().won = true;
+                    cx.notify();
+                });
+            };
+            let won = || model.read_with(&cx, |m, _| m.game.as_ref().unwrap().won);
+            solve();
+            card.key("enter");
+            assert!(!won() && side(&cx) == 5);
+            solve();
+            card.key("tab");
+            assert_eq!(at(&mut card).1, Some(Choice::Size(MIN_SIDE)));
+            card.key("space");
+            assert!(!won() && side(&cx) == MIN_SIDE);
+            // One that a command dealt takes the card with it, and its ring.
+            solve();
+            card.key("tab");
+            model.update(&mut cx.clone(), |m, cx| m.new_game(Some(4), None, cx));
+            card.key("shift");
+            assert_eq!(at(&mut card).1, None);
+        });
+    }
+
+    /// A command deals a new board while the button is down.
+    #[test]
+    fn a_press_ends_with_its_board() {
+        in_shell(async |cx| {
+            let (model, mut card) = shown(&cx, true);
+            let at = beside_the_gap(&model, &mut card, &cx);
+            for drag in [false, true] {
+                card.press(at);
+                let dealt = model.update(&mut cx.clone(), |m, cx| {
+                    m.new_game(Some(4), Some(1), cx);
+                    m.game.as_ref().unwrap().cells[..16].to_vec()
+                });
+                // Either may come before the next frame.
+                if drag {
+                    for by in [point(px(60.0), px(0.0)), point(px(-60.0), px(0.0)), point(px(0.0), px(60.0)), point(px(0.0), px(-60.0))] {
+                        card.view(|v, cx| v.dragged(at + by, cx));
+                    }
+                } else {
+                    card.view(|v, cx| v.lifted(cx));
+                }
+                assert_eq!(cells(&model, &cx), dealt, "dragged: {drag}");
+                card.lift(at);
+            }
         });
     }
 

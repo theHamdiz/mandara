@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::super::save_io::{hex, unhex};
+use super::super::save_io::{self, hex, unhex};
 use super::board::{Game, MAX_CELLS, SIZES, Stats, clamp_side};
 
 pub const VERSION: u32 = 1;
@@ -53,7 +53,10 @@ impl GameFile {
             return None;
         }
         cells[..bytes.len()].copy_from_slice(&bytes);
-        let game = Game { side: self.side, cells, moves: self.moves, won: self.won, counted: self.counted, picked: self.picked, undo: unhex(&self.undo)? };
+        let mut game = Game { side: self.side, cells, moves: self.moves, won: self.won, counted: self.counted, picked: self.picked, undo: unhex(&self.undo)? };
+        if !game.can_go_back() {
+            game.undo.clear();
+        }
         game.valid().then_some((game, self.elapsed_ms))
     }
 }
@@ -64,8 +67,8 @@ pub fn to_bytes(game: Option<&Game>, elapsed_ms: u64, stats: &[Stats; SIZES]) ->
 }
 
 pub fn parse(bytes: &[u8]) -> Option<Loaded> {
-    let f: File = serde_json::from_slice(bytes).ok()?;
-    (f.v == VERSION).then(|| (f.game.as_ref().and_then(GameFile::game), f.stats))
+    let (game, stats, _) = save_io::parts::<GameFile, _, SIZES>(bytes, VERSION)?;
+    Some((game.as_ref().and_then(GameFile::game), stats))
 }
 
 #[cfg(test)]
@@ -98,12 +101,33 @@ mod tests {
             |f| f.cells = "00".repeat(9),
             // Solved but for two swapped tiles: out of reach.
             |f| f.cells = "020103040506070800".into(),
-            |f| f.undo = "ff".into(),
+            |f| f.won = true,
         ];
         for tamper in tampers {
             let mut bad = good.clone();
             tamper(bad.game.as_mut().unwrap());
             assert_eq!(parse(&serde_json::to_vec(&bad).unwrap()), Some((None, stats)), "{bad:?}");
+        }
+        let good = serde_json::to_string(&good).unwrap();
+        for (key, wrong) in [(r#""side":3"#, r#""side":256"#), (r#""moves":0"#, r#""moves":-1"#), (r#""cells":"#, r#""tiles":"#)] {
+            assert!(good.contains(key), "{good}");
+            assert_eq!(parse(good.replacen(key, wrong, 1).as_bytes()), Some((None, stats)), "{wrong}");
+        }
+    }
+
+    /// Taking such a move back would say that it did and move nothing. The
+    /// board is as good as ever.
+    #[test]
+    fn steps_back_the_gap_cannot_take_are_forgotten() {
+        // One move: 8 went from the last cell but one into the gap's corner.
+        let file = |moves: u32, undo: &str| GameFile { side: 3, cells: "010203040506070008".into(), moves, elapsed_ms: 0, won: false, counted: true, picked: false, undo: undo.into() };
+        for (moves, undo, steps) in [(1, "08", 1), (2, "0608", 2), (1, "00", 0), (1, "07", 0), (1, "ff", 0), (2, "0008", 0), (0, "08", 0)] {
+            let (mut game, _) = file(moves, undo).game().expect("the board is fine");
+            assert_eq!(game.undo.len(), steps, "{undo}");
+            for _ in 0..steps {
+                let gap = game.gap();
+                assert!(game.take_back() && game.gap() != gap);
+            }
         }
     }
 }

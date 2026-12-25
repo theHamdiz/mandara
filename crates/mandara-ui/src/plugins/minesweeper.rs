@@ -13,6 +13,7 @@ use mandara_config::desktop_widgets::Anchor;
 use mandara_i18n::tk;
 use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
+use super::game_bar::{one_of, seed};
 use super::number_slide::parse_cell;
 use crate::games::mines::board::{Level, State};
 use crate::games::mines::model::{Mines, live_size};
@@ -67,9 +68,8 @@ pub fn register(r: &mut PluginRegistry) {
                 let cell = || parse_cell(value.unwrap_or_default(), shape.h.into(), shape.w.into());
                 Ok(match action {
                     "new" => {
-                        let level = value.map(|v| Level::parse(v).ok_or_else(|| format!("unknown level {v:?} (beginner, intermediate, expert, custom)"))).transpose()?;
-                        let seed = a.get(2).map(|s| s.parse::<u64>().map_err(|e| format!("seed: {e}"))).transpose()?;
-                        m.new_game(level, seed, cx);
+                        let level = value.map(|v| Level::parse(v).ok_or_else(|| one_of("value", &Level::ALL.map(Level::key)))).transpose()?;
+                        m.new_game(level, seed(a)?, cx);
                         true
                     }
                     "open" => m.open(cell()?, cx),
@@ -80,7 +80,7 @@ pub fn register(r: &mut PluginRegistry) {
                         m.toggle_flag_mode(cx);
                         true
                     }
-                    other => return Err(format!("unknown action {other:?}")),
+                    _ => return Err(one_of("action", &ACTIONS)),
                 })
             })?;
             let mut status = model.read(cx).status();

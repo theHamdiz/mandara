@@ -14,6 +14,7 @@ use mandara_i18n::{t, tk};
 use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
 use super::fn_view_observing;
+use super::game_bar::{between, one_of, seed};
 use crate::fonts::tabular_nums;
 use crate::games::clock::format_ms;
 use crate::games::sudoku::grid::Difficulty;
@@ -38,7 +39,7 @@ fn parse_cell(s: &str) -> Option<usize> {
 }
 
 fn digit(s: Option<&str>) -> Result<u8, String> {
-    s.and_then(|v| v.trim().parse::<u8>().ok()).filter(|d| (1..=9).contains(d)).ok_or_else(|| "a digit 1–9".to_string())
+    s.and_then(|v| v.trim().parse::<u8>().ok()).filter(|d| (1..=9).contains(d)).ok_or_else(|| between("value", 1, 9))
 }
 
 pub fn register(r: &mut PluginRegistry) {
@@ -106,15 +107,14 @@ pub fn register(r: &mut PluginRegistry) {
                     "status" => false,
                     "new" => {
                         let d = match value {
-                            Some(v) => Difficulty::parse(v).ok_or_else(|| format!("unknown level {v:?} (easy, medium, hard, expert)"))?,
+                            Some(v) => Difficulty::parse(v).ok_or_else(|| one_of("value", &Difficulty::ALL.map(Difficulty::id)))?,
                             None => m.settings.difficulty,
                         };
-                        let seed = a.get(2).map(|s| s.parse::<u64>().map_err(|e| format!("seed: {e}"))).transpose()?;
-                        m.new_game(d, seed, cx);
+                        m.new_game(d, seed(a)?, cx);
                         true
                     }
                     "select" => {
-                        let cell = value.and_then(parse_cell).ok_or_else(|| "select <row>,<column> (1–9) or a cell 0–80".to_string())?;
+                        let cell = value.and_then(parse_cell).ok_or_else(|| between("value", "1,1", "9,9"))?;
                         m.select(cell, cx);
                         true
                     }
@@ -128,7 +128,7 @@ pub fn register(r: &mut PluginRegistry) {
                         m.toggle_notes_mode(cx);
                         true
                     }
-                    other => return Err(format!("unknown action {other:?}")),
+                    _ => return Err(one_of("action", &ACTIONS)),
                 })
             })?;
             let mut status = model.read(cx).status();

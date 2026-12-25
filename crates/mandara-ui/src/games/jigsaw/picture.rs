@@ -10,8 +10,8 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::RenderImage;
 use image::{DynamicImage, GenericImageView as _, RgbImage, RgbaImage};
@@ -82,14 +82,20 @@ pub fn forget_others(keep: Option<u64>, aside: &[u8]) {
     forget_in(&folder(), keep, aside);
 }
 
+/// The copies made since the shell started. What an earlier run left behind
+/// is none of these: a load that was overtaken by a newer game, whose save it
+/// can't know, leaves them alone. (Eight bytes a puzzle.)
+static MADE: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
 fn forget_in(folder: &Path, keep: Option<u64>, aside: &[u8]) {
+    let made = |id: u64| MADE.lock().unwrap_or_else(PoisonError::into_inner).contains(&id);
     // Numbers in what may be cut off or of another version.
     let named = |id| aside.split(|b| !b.is_ascii_digit()).any(|n| std::str::from_utf8(n).ok().and_then(|n| n.parse().ok()) == Some(id));
     let Ok(dir) = std::fs::read_dir(folder) else { return };
     for file in dir.flatten() {
         let name = file.file_name();
         let id = name.to_str().and_then(|n| n.strip_prefix(KEPT_PREFIX)?.strip_suffix(".jpg")).map(|id| u64::from_str_radix(id, 16).ok());
-        if id.is_some_and(|id| id.is_none_or(|id| keep != Some(id) && !named(id))) {
+        if id.is_some_and(|id| id.is_none_or(|id| keep != Some(id) && !named(id) && !made(id))) {
             let _ = std::fs::remove_file(file.path());
         }
     }
@@ -251,7 +257,13 @@ pub fn crop(picture: RgbImage, (cols, rows): (u8, u8)) -> RgbImage {
 }
 
 /// Writes the private copy (blocking).
-pub fn keep(picture: &RgbImage, path: &Path) -> Result<(), String> {
+pub fn keep(picture: &RgbImage, id: u64) -> Result<(), String> {
+    // Before there is a file to find.
+    MADE.lock().unwrap_or_else(PoisonError::into_inner).push(id);
+    write_copy(picture, &kept_path(id))
+}
+
+fn write_copy(picture: &RgbImage, path: &Path) -> Result<(), String> {
     let mut bytes = Vec::new();
     picture.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, KEEP_QUALITY)).map_err(|e| e.to_string())?;
     super::super::save_io::write(path, &bytes)
@@ -668,7 +680,7 @@ mod tests {
         stripes(1000, 610).save(&original).unwrap();
         let p = read_file(&original, &NOT).unwrap();
         let copy = dir.path().join("copy.jpg");
-        keep(&p, &copy).unwrap();
+        write_copy(&p, &copy).unwrap();
         std::fs::remove_file(&original).unwrap();
         let again = read_file(&copy, &NOT).unwrap();
         assert_eq!(again.dimensions(), (1000, 610));
@@ -692,6 +704,19 @@ mod tests {
         forget_in(dir.path(), None, b"");
         assert!(!kept.exists() && other.exists());
         forget_in(&file("nowhere"), None, b"");
+    }
+
+    /// The game was let go of while its save was still being read, and the
+    /// next one has made a puzzle since: that load knows nothing of it.
+    #[test]
+    fn a_load_that_was_overtaken_leaves_a_new_copy_alone() {
+        let (new, old) = (0xC0_9100, 0xC0_9101);
+        keep(&RgbImage::new(4, 4), new).unwrap();
+        std::fs::write(kept_path(old), "x").unwrap();
+        // Only what is named here is this test's to look at.
+        forget_in(&folder(), None, b"");
+        assert!(kept_path(new).exists() && !kept_path(old).exists());
+        std::fs::remove_file(kept_path(new)).unwrap();
     }
 
     /// A save of a newer version, or a broken one, can be put back: its

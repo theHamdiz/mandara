@@ -16,6 +16,7 @@ use mandara_theme::catalog::ensure_contrast;
 use mandara_theme::{Color, MandaraPalette};
 
 use super::attention::{self, Opening, Played};
+use super::picker::Picker;
 use super::sudoku::view::{GameStyle, Surface};
 use super::{Game, SIDEBAR_WIDTH_PX, measure_width, sidebar_card};
 use crate::bidi::Bidi as _;
@@ -234,11 +235,12 @@ impl Look<'_> {
     }
 
     /// A card with `content` over the board. It is opaque, so a view leaves
-    /// out the board it covers; what a small one has no room for scrolls.
-    pub fn cover(&self, content: Div, focus: &FocusHandle) -> Stateful<Div> {
+    /// out the board it covers; what a small one has no room for scrolls,
+    /// also to the choice the keyboard is at.
+    pub fn cover<C: Copy + PartialEq>(&self, content: Div, focus: &FocusHandle, picker: &Picker<C>) -> Stateful<Div> {
         let focus = focus.clone();
-        div()
-            .id("game-cover")
+        picker
+            .scrolls(div().id("game-cover"))
             .absolute()
             .inset_0()
             // Clicks here don't reach the board, nor the card that takes the

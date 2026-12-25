@@ -13,6 +13,7 @@ use mandara_i18n::tk;
 use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
 use super::fn_view_observing;
+use super::game_bar::{between, one_of};
 use crate::fonts::tabular_nums;
 use crate::games::sudoku::view::Surface;
 use crate::games::tiles::board::{Dir, MAX_SIDE, MIN_SIDE};
@@ -81,17 +82,17 @@ pub fn register(r: &mut PluginRegistry) {
                 Ok(match action {
                     "status" => false,
                     "new" => {
-                        let side = value.map(|v| v.trim().parse::<u8>().ok().filter(|s| (MIN_SIDE..=MAX_SIDE).contains(s)).ok_or_else(|| format!("a size {MIN_SIDE}–{MAX_SIDE}"))).transpose()?;
+                        let side = value.map(|v| v.trim().parse::<u8>().ok().filter(|s| (MIN_SIDE..=MAX_SIDE).contains(s)).ok_or_else(|| between("value", MIN_SIDE, MAX_SIDE))).transpose()?;
                         m.new_game(side, cx);
                         true
                     }
                     "move" => {
-                        let dir = value.and_then(Dir::parse).ok_or_else(|| "move up|down|left|right".to_string())?;
+                        let dir = value.and_then(Dir::parse).ok_or_else(|| one_of("value", &Dir::WORDS))?;
                         m.slide(dir, cx)
                     }
                     "undo" => m.undo(cx),
                     "continue" => m.keep_going(cx),
-                    other => return Err(format!("unknown action {other:?}")),
+                    _ => return Err(one_of("action", &ACTIONS)),
                 })
             })?;
             let mut status = model.read(cx).status();

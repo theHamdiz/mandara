@@ -251,7 +251,20 @@ impl Game {
             }
             seen |= 1 << c;
         }
-        self.cells[n..].iter().all(|c| *c == 0) && solvable(&self.cells[..n], self.side) && self.won == (self.cells == solved(self.side)) && self.undo.len() <= MAX_UNDO && self.undo.iter().all(|c| usize::from(*c) < n)
+        self.cells[n..].iter().all(|c| *c == 0) && solvable(&self.cells[..n], self.side) && self.won == (self.cells == solved(self.side))
+    }
+
+    /// Whether every step back is one the gap can take, from where it is now
+    /// (a save file is checked).
+    pub fn can_go_back(&self) -> bool {
+        let n = usize::from(self.side);
+        let mut gap = self.gap();
+        self.undo.len() <= MAX_UNDO
+            && self.undo.len() as u64 <= self.moves.into()
+            && self.undo.iter().rev().all(|to| {
+                let from = std::mem::replace(&mut gap, usize::from(*to));
+                gap < self.len() && gap != from && (gap / n == from / n || gap % n == from % n)
+            })
     }
 }
 

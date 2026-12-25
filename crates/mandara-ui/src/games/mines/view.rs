@@ -9,7 +9,8 @@
 //! Left click opens (on a number with its flags: the rest around it), right
 //! click flags, a middle click opens around a number; a finger taps to open
 //! and holds to flag. Arrows move a cursor, Enter or Space open, F flags, M
-//! switches flag mode, U takes a losing click back, N starts a new game.
+//! switches flag mode, U takes a losing click back, N starts a new game: the
+//! arrows and Enter pick its level.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -26,6 +27,7 @@ use mandara_theme::{Color, MandaraPalette};
 
 use super::super::chrome::{Frame, GAP, GameView, HEADER_H, Look, PAD, TOOLS_H, is_press, no_bounds, track_bounds};
 use super::super::clock::format_ms;
+use super::super::picker::{Choices, Choosing, Picker};
 use super::board::{Face, Game, Level, MAX_CELLS, State};
 use super::model::Mines;
 use crate::bidi::Bidi as _;
@@ -156,6 +158,36 @@ pub struct MinesView {
     /// The keyboard's cell, once an arrow key asked for it.
     cursor: Option<usize>,
     choosing: bool,
+    picker: Picker<Choice>,
+    /// The game the cells above belong to.
+    dealt: u64,
+}
+
+/// What the card for a new game offers.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Level(Level),
+    Keep,
+}
+
+impl Choosing for MinesView {
+    type Choice = Choice;
+
+    fn picker(&self) -> &Picker<Choice> {
+        &self.picker
+    }
+
+    fn choices(&self, cx: &App) -> Option<Choices<Choice>> {
+        let g = self.frame.model.read(cx).game.as_ref().filter(|_| self.choosing)?;
+        Some(Choices { all: Level::ALL.into_iter().map(Choice::Level).chain([Choice::Keep]).collect(), main: Some(Choice::Level(g.level)) })
+    }
+
+    fn take(&mut self, choice: Choice, _: &mut Window, cx: &mut Context<Self>) {
+        match choice {
+            Choice::Level(level) => self.start(|m, cx| m.new_game(Some(level), None, cx), cx),
+            Choice::Keep => self.choose(false, cx),
+        }
+    }
 }
 
 impl MinesView {
@@ -170,7 +202,7 @@ impl MinesView {
             })
             .detach();
         }
-        Self { frame: Frame::new(model, surface, window, cx), panel, field: no_bounds(), layout: Layout::panel((9, 9)), hover: None, pressed: None, cursor: None, choosing: false }
+        Self { frame: Frame::new(model, surface, window, cx), panel, field: no_bounds(), layout: Layout::panel((9, 9)), hover: None, pressed: None, cursor: None, choosing: false, picker: Picker::default(), dealt: 0 }
     }
 
     /// The game's cell under a window position.
@@ -178,6 +210,15 @@ impl MinesView {
         let b = self.field.get();
         let part = |v: Pixels, n: usize| ((f32::from(v) / self.layout.cell) as usize).min(n - 1);
         b.contains(&at).then(|| self.layout.cell_at(part(at.x - b.origin.x, self.layout.cols), part(at.y - b.origin.y, self.layout.rows)))
+    }
+
+    /// Lets go of the cells of another field than the one there is: a
+    /// command may have dealt a new one since.
+    fn catch_up(&mut self, cx: &App) {
+        let dealt = self.frame.model.read(cx).dealt();
+        if std::mem::replace(&mut self.dealt, dealt) != dealt {
+            (self.hover, self.pressed, self.cursor) = (None, None, None);
+        }
     }
 
     fn act(&mut self, act: impl FnOnce(&mut Mines, &mut Context<Mines>) -> bool, cx: &mut Context<Self>) {
@@ -188,6 +229,7 @@ impl MinesView {
     fn choose(&mut self, choosing: bool, cx: &mut Context<Self>) {
         // What the pointer had begun on the field is over.
         (self.choosing, self.pressed) = (choosing, None);
+        self.picker.reset();
         cx.notify();
     }
 
@@ -252,13 +294,21 @@ impl GameView for MinesView {
 
     fn closed(&mut self) {
         self.choosing = false;
+        self.picker.reset();
         (self.cursor, self.hover, self.pressed) = (None, None, None);
     }
 
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.catch_up(cx);
+        if self.choice_key(e, window, cx) {
+            return;
+        }
         let k = &e.keystroke;
         match key_action(&k.key, k.modifiers.control || k.modifiers.platform) {
-            Some(Key::New) => self.choose(!self.choosing, cx),
+            Some(Key::New) => {
+                self.choose(!self.choosing, cx);
+                self.ring_at_start(cx);
+            }
             Some(Key::Escape) if self.choosing => self.choose(false, cx),
             Some(Key::Escape) if self.frame.release(window, cx) => {}
             Some(Key::Escape) | None => return,
@@ -388,6 +438,8 @@ impl Render for MinesView {
         if !self.frame.begin(card, window, cx) {
             return div().into_any_element();
         }
+        self.catch_up(cx);
+        self.forget_choice(cx);
         let palette = mandara_core::frame_palette(window, cx);
         let model = self.frame.model.clone();
         let m = model.read(cx);
@@ -445,12 +497,12 @@ impl MinesView {
         });
         let view = cx.entity();
         let over = self.choosing.then(|| {
-            let levels = Level::ALL.into_iter().map(|level| look.chip(("mines-level", level as usize), level_name(level), level == g.level).on_click(cx.listener(move |this, _, _, cx| this.start(|m, cx| m.new_game(Some(level), None, cx), cx))));
+            let levels = Level::ALL.into_iter().map(|level| self.offer(look.chip(("mines-level", level as usize), level_name(level), level == g.level), Choice::Level(level), look, cx));
             let best = m.records().filter(|r| r.best_ms > 0).map(|r| tf("Best: {time}", &[("time", &format_ms(r.best_ms))]));
             look.over(t("New game"))
                 .child(look.chips(levels))
                 .children(best.map(|b| look.line(b)))
-                .child(look.quiet(("mines", ID_CANCEL), t("Keep playing")).on_click(cx.listener(|this, _, _, cx| this.choose(false, cx))))
+                .child(self.offer_words(look.quiet(("mines", ID_CANCEL), t("Keep playing")), Choice::Keep, look, cx))
         });
         let field = div()
             .id("mines-field")
@@ -471,6 +523,7 @@ impl MinesView {
                         window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
                             if phase == DispatchPhase::Bubble {
                                 let _ = moved.update(cx, |this, cx| {
+                                    this.catch_up(cx);
                                     let hover = over.is_hovered(window).then(|| this.cell_at(e.position)).flatten();
                                     if this.hover != hover {
                                         this.hover = hover;
@@ -503,6 +556,7 @@ impl MinesView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                    this.catch_up(cx);
                     this.pressed = this.cell_at(e.position);
                     this.cursor = None;
                     cx.notify();
@@ -511,6 +565,7 @@ impl MinesView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, _, cx| {
+                    this.catch_up(cx);
                     if let Some(c) = this.pressed.take().filter(|c| this.cell_at(e.position) == Some(*c)) {
                         this.act(|m, cx| m.click(c, cx), cx);
                     }
@@ -550,7 +605,7 @@ impl MinesView {
                 let word = div().px(look.px(PAD)).py(look.px(tokens::SM)).rounded_full().bg(p.surface_container.hsla()).child(look.line(t("Preparing…")));
                 el.child(div().absolute().inset_0().flex().items_center().justify_center().child(word))
             })
-            .children(over.map(|over| look.cover(over, &self.frame.focus)))
+            .children(over.map(|over| look.cover(over, &self.frame.focus, &self.picker)))
             .into_any_element()
     }
 
@@ -620,6 +675,83 @@ mod tests {
                 assert_eq!(switched > 0, !choosing);
             }
             assert!(switched > 0);
+        });
+    }
+
+    /// A beginner's field that was read.
+    fn dealt(cx: &gpui::AsyncApp) -> (Entity<Mines>, Shown<MinesView>) {
+        let model = cx.update(Mines::create);
+        let card = Shown::new(cx, |window, cx| MinesView::new(model.clone(), Surface::Sidebar, None, window, cx));
+        model.update(&mut cx.clone(), |m, cx| {
+            m.loaded = true;
+            m.settings.no_guess = false;
+            m.new_game(Some(Level::Beginner), Some(1), cx);
+        });
+        (model, card)
+    }
+
+    #[test]
+    fn a_level_is_picked_with_the_keyboard() {
+        in_shell(async |cx| {
+            let (model, mut card) = dealt(&cx);
+            let level = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().unwrap().level);
+            let at = |card: &mut Shown<MinesView>| card.view(|v, _| (v.choosing, v.picker.at()));
+            card.key("n");
+            assert_eq!(at(&mut card), (true, Some(Choice::Level(Level::Beginner))), "the ring is there at once");
+            card.key("right");
+            card.key("enter");
+            assert_eq!((level(&cx), at(&mut card)), (Level::Intermediate, (false, None)));
+            // Right to left, the next one is to the left.
+            card.key("n");
+            mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || card.key("left"));
+            card.key("space");
+            assert_eq!(level(&cx), Level::Expert);
+            for close in ["n", "escape", "left"] {
+                card.key("n");
+                card.key("up");
+                assert_eq!(at(&mut card), (true, Some(Choice::Level(Level::Intermediate))));
+                if close == "left" {
+                    card.key(close);
+                    card.key(close);
+                    assert_eq!(at(&mut card), (true, Some(Choice::Keep)));
+                    card.key("enter");
+                } else {
+                    card.key(close);
+                }
+                assert_eq!((level(&cx), at(&mut card)), (Level::Expert, (false, None)), "{close}");
+            }
+            assert!(card.view(|v, _| v.cursor.is_none()), "nothing reached the field");
+        });
+    }
+
+    /// A command deals a new field while the button is down.
+    #[test]
+    fn what_began_on_another_field_ends_with_it() {
+        in_shell(async |cx| {
+            let (model, mut card) = dealt(&cx);
+            let deal = || {
+                model.update(&mut cx.clone(), |m, cx| m.new_game(Some(Level::Beginner), Some(2), cx));
+            };
+            let state = || model.read_with(&cx, |m, _| m.game.as_ref().unwrap().state);
+            card.key("shift");
+            let at = card.view(|v, _| v.field.get().center());
+            card.press(at);
+            assert!(card.view(|v, _| v.pressed.is_some()));
+            deal();
+            // The lift may come before the next frame.
+            card.view(|v, cx| {
+                v.catch_up(cx);
+                assert!(v.pressed.is_none());
+            });
+            card.lift(at);
+            assert_eq!(state(), State::Fresh);
+            card.key("right");
+            assert!(card.view(|v, _| v.cursor.is_some()));
+            deal();
+            card.key("enter");
+            assert_eq!(state(), State::Fresh, "the cursor was on the field before");
+            card.click(at);
+            assert_ne!(state(), State::Fresh);
         });
     }
 
