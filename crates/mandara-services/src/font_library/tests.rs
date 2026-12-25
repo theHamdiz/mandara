@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::catalog::{Builder, Catalog, Category, Detail, Entry, FontFile, SourceMeta};
-use super::fixture::{Server, font, sha256, variable_font};
+use super::fixture::{Server, font, oblique_font, sha256, variable_font};
 use super::import::import;
 use super::index::{self, Rules, any_repo};
 use super::net::{Expect, Pace, address};
@@ -199,7 +199,7 @@ fn only_real_fonts_pass_the_check() {
     let path = dir.path().join("a.ttf");
     let good = font("Test Face", 700, true);
     std::fs::write(&path, &good).unwrap();
-    assert_eq!(verify::faces(&path).unwrap(), [verify::Face { family: "Test Face".into(), weight: 700, width: 5, italic: true, variable: false }]);
+    assert_eq!(verify::faces(&path).unwrap(), [verify::Face { family: "Test Face".into(), weight: 700, width: 5, style: fontdb::Style::Italic, variable: false }]);
     for bad in [&b""[..], b"hello", b"<!DOCTYPE html><html></html>", &good[..good.len() / 2], &good[..40], b"ttcf\x00\x01\x00\x00\xff\xff\xff\xff"] {
         std::fs::write(&path, bad).unwrap();
         assert!(verify::faces(&path).is_err());
@@ -1157,6 +1157,69 @@ fn a_source_cannot_send_mandara_to_the_local_network() {
     let out = run(env, vec![(Key { source: super::source::added_id(&address), family: "Extra".into() }, Work::Install, 0)]);
     assert!(matches!(&out[0].1, Outcome::Failed(why) if why.contains("your own computer or network")), "{out:?}");
     assert!(!server.asked().iter().any(|path| path.starts_with("/files/")));
+}
+
+/// An added source's families come over the connections the first ones
+/// opened.
+#[test]
+fn an_added_source_keeps_its_connections() {
+    const FAMILIES: usize = 24;
+    let s = setup(&["Alpha"]);
+    let families: Vec<String> = (0..FAMILIES).map(|i| format!("Extra {i}")).collect();
+    let listed: Vec<String> = families
+        .iter()
+        .map(|family| {
+            let (bytes, file) = (font(family, 400, false), format!("{}.ttf", family.replace(' ', "")));
+            s.server.put(&format!("/files/{file}"), bytes.clone());
+            family_json(family, &file, &bytes)
+        })
+        .collect();
+    s.server.put("/index.json", index_json(&listed.join(",")).replace("https://evil.example/{path}", &s.server.url("/files/{path}")));
+    let address = s.server.url("/index.json");
+    let env = Env { added: vec![address.clone()], ..s.env.clone() };
+    env.sources().fetch_added(&env.net, &address, &RUNNING).unwrap();
+    let before = s.server.connections();
+    let source = super::source::added_id(&address);
+    let out = run(env, families.into_iter().map(|family| (Key { source: source.clone(), family }, Work::Install, 0)).collect());
+    assert!(out.len() == FAMILIES && out.iter().all(|(_, o)| matches!(o, Outcome::Installed(_))), "{out:?}");
+    // One for each family at work at the same time.
+    let opened = s.server.connections() - before;
+    assert!(opened <= super::queue::CONCURRENT, "{opened} connections for {FAMILIES} families");
+}
+
+/// Installed fonts give way to the same style only.
+#[test]
+fn an_oblique_font_does_not_replace_an_italic_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let face = |bytes: Vec<u8>| {
+        let path = dir.path().join("f.ttf");
+        std::fs::write(&path, bytes).unwrap();
+        verify::faces(&path).unwrap().remove(0)
+    };
+    let styles = [font("Mine", 400, false), font("Mine", 400, true), oblique_font("Mine", 400)].map(face);
+    assert_eq!(styles.each_ref().map(|f| f.style), [fontdb::Style::Normal, fontdb::Style::Italic, fontdb::Style::Oblique]);
+    for (i, new) in styles.iter().enumerate() {
+        for (j, old) in styles.iter().enumerate() {
+            assert_eq!(new.replaces(old), i == j, "{new:?} for {old:?}");
+        }
+    }
+}
+
+/// A fetch stopped in its last step leaves the list there was.
+#[test]
+fn a_stopped_fetch_puts_nothing_in_place() {
+    let s = setup(&["Alpha"]);
+    let bytes = font("Extra", 400, false);
+    let index = |name: &str| index_json(&family_json(name, "x/Extra.ttf", &bytes)).into_bytes();
+    let address = s.server.url("/index.json");
+    let env = Env { added: vec![address.clone()], ..s.env.clone() };
+    s.server.put("/index.json", index("Extra"));
+    env.sources().fetch_added(&env.net, &address, &RUNNING).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let parsed = index::read(&index("Other")[..], Rules { repo: any_repo }, Builder::default()).unwrap();
+    let file = env.sources().added_file(&address);
+    assert_eq!(Sources::store(work.path(), &file, parsed, &AtomicBool::new(true)).unwrap_err(), crate::models::STOPPED);
+    assert!(env.sources().open().find("Extra").is_some());
 }
 
 #[test]

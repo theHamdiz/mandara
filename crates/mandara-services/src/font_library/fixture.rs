@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -26,6 +26,15 @@ fn be16(out: &mut Vec<u8>, values: &[i32]) {
 /// box. Covers printable ASCII.
 pub fn font(family: &str, weight: u16, italic: bool) -> Vec<u8> {
     sfnt(&tables(family, weight, italic))
+}
+
+/// [`font`] with slanted upright letters.
+pub fn oblique_font(family: &str, weight: u16) -> Vec<u8> {
+    let mut tables = tables(family, weight, false);
+    let (_, os2) = tables.iter_mut().find(|(tag, _)| *tag == b"OS/2").unwrap();
+    // `fsSelection`: only its bit for that.
+    os2[62..64].copy_from_slice(&0x200u16.to_be_bytes());
+    sfnt(&tables)
 }
 
 /// [`font`] in its regular style, as a variable font (by name only: it has
@@ -118,6 +127,7 @@ struct Served {
     asked: Mutex<Vec<String>>,
     /// Sends bodies a little at a time while set.
     slow: AtomicBool,
+    connections: AtomicUsize,
 }
 
 /// A web server on this machine.
@@ -175,6 +185,7 @@ impl Server {
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let served = shared.clone();
+                served.connections.fetch_add(1, Ordering::Relaxed);
                 std::thread::spawn(move || {
                     let _ = answer(stream, &served);
                 });
@@ -203,6 +214,11 @@ impl Server {
     /// Every path asked for so far.
     pub fn asked(&self) -> Vec<String> {
         self.served.asked.lock().clone()
+    }
+
+    /// How often anyone connected so far.
+    pub fn connections(&self) -> usize {
+        self.served.connections.load(Ordering::Relaxed)
     }
 
     /// The same server by its other name.

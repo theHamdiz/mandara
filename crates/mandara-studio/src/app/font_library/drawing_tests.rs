@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, ScrollDelta, ScrollEvent, Styled as _, TestAppContext, VisualTestContext, Window, div, point, px, size};
 use mandara_services::font_library::catalog::{Axis, Builder, Category, Detail, Entry, FontFile, SourceMeta};
-use mandara_services::font_library::{Env, Event, Installed, Outcome, Work};
+use mandara_services::font_library::{Env, Event, Installed, Left, Outcome, Work};
 
 use super::view::{CONTROL_PX, ROW_H_PX};
 use super::{FontLibrary, Kept, installs, tests};
@@ -162,6 +162,24 @@ fn fail(at: usize, count: usize, library: &Entity<FontLibrary>, cx: &mut VisualT
         l.start(&some, &Work::Install, cx);
     });
     wait(cx, "the failures", |cx| cx.update(|_, cx| installs::summary(cx).failed == count));
+}
+
+/// Studio opened again before it ended: fonts that go on are shown at work,
+/// in the list and beside it.
+#[test]
+fn fonts_that_go_on_are_at_work_on_the_page() {
+    let host = tests::slow_server(vec![0; 1 << 16]);
+    in_window(&host, WIDE, |library, cx| {
+        open(2, library, cx);
+        let (env, family, job) = library.read_with(cx, |l, _| {
+            let family = l.shown[2];
+            (l.env.clone(), family, Left { key: l.key(family).unwrap(), work: Work::Install, bytes: 1 << 16 })
+        });
+        cx.update(|_, cx| installs::go_on(&env, vec![job], cx));
+        library.read_with(cx, |l, _| assert!(l.busy.contains(family)));
+        wait(cx, "the download", |cx| cx.update(|_, cx| installs::summary(cx).bytes_done > 0));
+        library.read_with(cx, |l, _| assert!(l.busy.contains(family)));
+    });
 }
 
 /// The list moves alone: the toolbar, the pane, the count and the bar are

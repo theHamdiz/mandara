@@ -34,7 +34,8 @@ pub struct Face {
     pub weight: u16,
     /// 1 (ultra-condensed) to 9 (ultra-expanded).
     pub width: u16,
-    pub italic: bool,
+    /// Upright, italic or oblique: programs tell all three apart.
+    pub style: fontdb::Style,
     /// One of many: the file holds a range of weights, widths or slants.
     pub variable: bool,
 }
@@ -44,7 +45,7 @@ impl Face {
     /// with both installed chance decides which one is drawn. A variable
     /// font's one weight doesn't stand in for the whole range.
     pub fn replaces(&self, old: &Self) -> bool {
-        (&self.family, self.weight, self.width, self.italic) == (&old.family, old.weight, old.width, old.italic) && (self.variable || !old.variable)
+        (&self.family, self.weight, self.width, self.style) == (&old.family, old.weight, old.width, old.style) && (self.variable || !old.variable)
     }
 }
 
@@ -112,7 +113,7 @@ pub fn faces(path: &Path) -> Result<Vec<Face>, String> {
         db.load_font_file(path).ok()?;
         let face = |f: &fontdb::FaceInfo| {
             let variable = variable.get(f.index as usize).copied().unwrap_or_default();
-            Some(Face { family: f.families.first()?.0.trim().to_owned(), weight: f.weight.0, width: f.stretch.to_number(), italic: f.style != fontdb::Style::Normal, variable })
+            Some(Face { family: f.families.first()?.0.trim().to_owned(), weight: f.weight.0, width: f.stretch.to_number(), style: f.style, variable })
         };
         Some(db.faces().filter_map(face).collect::<Vec<_>>())
     })
