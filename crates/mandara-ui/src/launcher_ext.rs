@@ -220,14 +220,17 @@ fn sentence_case(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
+/// Emoji rows. An Arabic word finds emoji in every language, but only an
+/// Arabic interface shows it.
 pub fn emoji_hits(query: &str, limit: usize) -> Vec<Hit> {
+    let arabic = mandara_i18n::language() == mandara_i18n::Lang::Ar;
     search_emoji(query, limit)
         .into_iter()
         .map(|e| Hit {
             provider: "emoji",
             key: e.glyph.to_string(),
             label: sentence_case(e.name),
-            detail: if e.arabic.is_empty() { e.keywords.to_string() } else { e.arabic.to_string() },
+            detail: if arabic && !e.arabic.is_empty() { e.arabic } else { e.keywords }.to_string(),
             lead: Lead::Glyph(e.glyph.to_string()),
             badge: tk("Emoji"),
             keywords: String::new(),
@@ -1204,6 +1207,21 @@ mod tests {
         assert!(search_emoji("zzqqx", 5).is_empty());
         let hits = emoji_hits("thumbs up", 3);
         assert_eq!(hits[0].action, HitAction::Copy("👍".into()));
+    }
+
+    /// Whichever language it was found in, a row shows Arabic in Arabic only.
+    #[test]
+    fn emoji_rows_show_arabic_only_in_arabic() {
+        use mandara_i18n::Lang;
+        for lang in Lang::ALL {
+            let _language = mandara_i18n::scoped(Some(lang));
+            for query in ["cat", "قطة", ""] {
+                let hits = emoji_hits(query, usize::MAX);
+                assert!(!hits.is_empty(), "{lang:?} {query}");
+                let arabic = hits.iter().filter(|h| [&h.label, &h.detail].iter().any(|s| s.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c)))).count();
+                assert_eq!(arabic > 0, lang == Lang::Ar, "{lang:?} {query}: {arabic} rows");
+            }
+        }
     }
 
     #[test]

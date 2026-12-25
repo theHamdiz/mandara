@@ -187,13 +187,20 @@ fn is_rtl_letter(c: char) -> bool {
 /// a leading mark says which way the sentence reads. So does one after a
 /// separator that a name or a number follows: in "{engine} · {count} قيد
 /// التشغيل" the number would otherwise join the engine's name. The second
-/// mark there keeps a part such as "24 Dec 2026" in one piece.
+/// mark there keeps a part such as "24 Dec 2026" in one piece, and one before
+/// a leading sign keeps it on the left of its number ("+{n} أيام").
 pub(crate) fn directed(lang: Lang, value: &str) -> Cow<'_, str> {
     let opens_latin = || value.chars().find(|c| c.is_alphabetic() || *c == RLM).is_some_and(|c| c != RLM && !is_rtl_letter(c));
     if !lang.is_rtl() || !value.chars().any(|c| c.is_alphabetic() && is_rtl_letter(c)) {
         return Cow::Borrowed(value);
     }
-    let mut out = if opens_latin() { Cow::Owned(format!("{RLM}{value}")) } else { Cow::Borrowed(value) };
+    let mut out = if value.starts_with(['+', '-', '−']) {
+        Cow::Owned(format!("{RLM}{LRM}{value}"))
+    } else if opens_latin() {
+        Cow::Owned(format!("{RLM}{value}"))
+    } else {
+        Cow::Borrowed(value)
+    };
     for separator in [" · ", " — "] {
         if out.split(separator).skip(1).any(joins_what_precedes) {
             out = Cow::Owned(out.split(separator).enumerate().map(|(i, part)| match i {
@@ -539,6 +546,8 @@ mod tests {
             ("{engine} · {n} قيد التشغيل", "\u{200f}{engine} · \u{200f}\u{200e}{n} قيد التشغيل"),
             ("{n} اختصار · المندرة و{name}", "\u{200f}{n} اختصار · المندرة و{name}"),
             ("{a} · {b}", "{a} · {b}"),
+            ("+{n} أيام", "\u{200f}\u{200e}+{n} أيام"),
+            ("−5 د", "\u{200f}\u{200e}−5 د"),
         ] {
             assert_eq!(directed(Lang::Ar, value), stored);
             assert_eq!(directed(Lang::Fr, value), value);

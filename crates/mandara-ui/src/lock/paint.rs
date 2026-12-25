@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+mod line;
 pub mod paragraph;
 
 use cosmic_text::{Attrs, Buffer, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, SwashCache, Weight};
@@ -261,6 +262,7 @@ pub struct TextPainter {
     /// the font database is scanned once per pair (the family is kept to
     /// tell a hash collision from a hit).
     family_weights: HashMap<u64, (Box<str>, u16)>,
+    line: line::LinePainter,
 }
 
 /// The `wght` variation axis.
@@ -285,14 +287,15 @@ impl TextPainter {
         let lang = mandara_i18n::language();
         let arabic = mandara_config::TypographyConfig::default().arabic_font;
         let fallbacks = crate::fonts::language_chain(lang, &arabic, &installed);
-        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, arabic_key: Some((lang, arabic)), family_weights: HashMap::new() }
+        Self { fonts, glyphs: SwashCache::new(), shaped: HashMap::new(), fallbacks, arabic_key: Some((lang, arabic)), family_weights: HashMap::new(), line: line::LinePainter::default() }
     }
 
-    /// Frees the cached glyph bitmaps (the shaped text stays). For painters
+    /// Frees the cached glyph bitmaps and the line buffer (the shaped text stays). For painters
     /// whose text changes rarely, like the desktop clock: its bitmaps are
     /// copied into a plane once a minute and the cache only grew.
     pub fn release_glyphs(&mut self) {
         self.glyphs = SwashCache::new();
+        self.line = line::LinePainter::default();
     }
 
     /// Puts `arabic` (the configured Arabic family) first in the Arabic part
@@ -496,14 +499,17 @@ impl TextPainter {
             .weight(Weight(primary_weight))
             .font_features(features)
             .letter_spacing(font.tracking);
+        let joined = joins(text);
         let spans = runs.into_iter().map(|(range, slot)| {
             let span = match slot {
                 Some(i) => attrs.clone().family(Family::Name(&self.fallbacks[i])).weight(Weight(weights[i])),
                 None => attrs.clone(),
             };
             // Joined scripts are never letter-spaced: spacing pulls their
-            // connected letters apart.
-            let span = if joins(&text[range.clone()]) { span.letter_spacing(0.0) } else { span };
+            // connected letters apart. Nor are the numbers between them,
+            // which would read as two ("2 5 ديسمبر").
+            let part = &text[range.clone()];
+            let span = if joins(part) || joined && !part.contains(char::is_alphabetic) { span.letter_spacing(0.0) } else { span };
             (&text[range], span)
         });
         buffer.set_rich_text(spans, &attrs, Shaping::Advanced, alignment);
@@ -529,19 +535,27 @@ impl TextPainter {
         if opacity <= 0.003 || text.is_empty() {
             return;
         }
-        let [r, g, b, a] = color.to_rgba8();
-        let base = cosmic_text::Color::rgba(r, g, b, a);
-        let (ox, oy) = (x.round() as i32, y.round() as i32);
-        let (pw, ph) = (pm.width() as i32, pm.height() as i32);
+        let [r, g, b, _] = color.to_rgba8();
+        self.draw_in(pm, text, font, (x.round() as i32, y.round() as i32), opacity, |_| [r, g, b, u8::MAX]);
+    }
+
+    /// Draws `text` with its top-left at `at` in `ink` by canvas column.
+    fn draw_in(&mut self, pm: &mut PixmapMut<'_>, text: &str, font: &Font<'_>, at: (i32, i32), opacity: f32, ink: impl Fn(i32) -> [u8; 4]) {
         let key = self.shape(text, font);
         // Split borrows: the buffer lives in `shaped`; the font system and
         // glyph cache are separate fields.
-        let Self { fonts, glyphs, shaped, .. } = self;
-        let Some(Shaped { buffer, .. }) = shaped.get_mut(&key) else { return };
-        let data = pm.data_mut();
-        buffer.draw(fonts, glyphs, base, |gx, gy, w, h, c| {
-            composite_glyph(data, (pw, ph), (ox + gx, oy + gy, w, h), c, opacity);
-        });
+        let Self { fonts, glyphs, shaped, line, .. } = self;
+        let Some(Shaped { buffer, .. }) = shaped.get(&key) else { return };
+        let mut canvas = line::Canvas::of(pm);
+        for run in buffer.layout_runs() {
+            let placed = run.glyphs.iter().map(|glyph| {
+                let mut glyph = glyph.physical((0.0, run.line_y), 1.0);
+                glyph.x += at.0;
+                glyph.y += at.1;
+                glyph
+            });
+            line.draw(&mut canvas, (&mut *fonts, &mut *glyphs), placed, opacity, &ink);
+        }
     }
 
     /// Draws `text` horizontally centered on `cx`; returns its size.
@@ -561,18 +575,11 @@ impl TextPainter {
         }
         const LUT_LEN: usize = 64;
         let lut: [[u8; 4]; LUT_LEN] = std::array::from_fn(|i| from.mix(to, i as f32 / (LUT_LEN - 1) as f32).to_rgba8());
-        let base = cosmic_text::Color::rgba(255, 255, 255, 255);
-        let (ox, oy) = (x.round() as i32, y.round() as i32);
-        let (pw, ph) = (pm.width() as i32, pm.height() as i32);
+        let left = x.round() as i32;
         let span = text_w.max(1.0);
-        let key = self.shape(text, font);
-        let Self { fonts, glyphs, shaped, .. } = self;
-        let Some(Shaped { buffer, .. }) = shaped.get_mut(&key) else {
-            return (text_w, text_h);
-        };
-        let data = pm.data_mut();
-        buffer.draw(fonts, glyphs, base, |gx, gy, w, h, c| {
-            composite_glyph_gradient(data, (pw, ph), (ox + gx, oy + gy, w, h), ox, span, &lut, c.a(), opacity);
+        self.draw_in(pm, text, font, (left, y.round() as i32), opacity, |x| {
+            let t = ((x - left) as f32 / span).clamp(0.0, 1.0);
+            lut[(t * (LUT_LEN - 1) as f32).round() as usize]
         });
         (text_w, text_h)
     }
@@ -584,71 +591,6 @@ impl TextPainter {
         let (w, h) = self.measure(text, font);
         self.draw_gradient(pm, text, font, cx - w / 2.0, y, from, to, opacity);
         (w, h)
-    }
-}
-
-/// Composites a glyph bitmap using per-column OKLCH gradient stops.
-#[inline]
-#[expect(clippy::too_many_arguments, reason = "raster scanline coordinates, LUT and coverage")]
-fn composite_glyph_gradient(data: &mut [u8], (pw, ph): (i32, i32), (x, y, w, h): (i32, i32, u32, u32), origin_x: i32, span: f32, lut: &[[u8; 4]], coverage_a: u8, opacity: f32) {
-    let base_alpha = coverage_a as f32 / 255.0 * opacity;
-    if base_alpha <= 0.0 || lut.is_empty() {
-        return;
-    }
-    let last = (lut.len() - 1) as f32;
-    for xx in 0..w as i32 {
-        let px = x + xx;
-        if px < 0 || px >= pw {
-            continue;
-        }
-        let t = ((px - origin_x) as f32 / span).clamp(0.0, 1.0);
-        let rgba = lut[(t * last).round() as usize];
-        let alpha = base_alpha * (rgba[3] as f32 / 255.0);
-        let (sr, sg, sb) = (rgba[0] as f32 * alpha, rgba[1] as f32 * alpha, rgba[2] as f32 * alpha);
-        let inv = 1.0 - alpha;
-        for yy in 0..h as i32 {
-            let py = y + yy;
-            if py < 0 || py >= ph {
-                continue;
-            }
-            let i = ((py * pw + px) * 4) as usize;
-            let d = &mut data[i..i + 4];
-            d[0] = (sr + d[0] as f32 * inv).min(255.0) as u8;
-            d[1] = (sg + d[1] as f32 * inv).min(255.0) as u8;
-            d[2] = (sb + d[2] as f32 * inv).min(255.0) as u8;
-            d[3] = (alpha * 255.0 + d[3] as f32 * inv).round().min(255.0) as u8;
-        }
-    }
-}
-
-/// Composites cosmic-text coverage into the shared premultiplied canvas.
-#[inline]
-fn composite_glyph(data: &mut [u8], (pw, ph): (i32, i32), (x, y, w, h): (i32, i32, u32, u32), c: cosmic_text::Color, opacity: f32) {
-    let alpha = c.a() as f32 / 255.0 * opacity;
-    if alpha <= 0.0 {
-        return;
-    }
-    let (sr, sg, sb) = (c.r() as f32 * alpha, c.g() as f32 * alpha, c.b() as f32 * alpha);
-    let inv = 1.0 - alpha;
-    for yy in 0..h as i32 {
-        let py = y + yy;
-        if py < 0 || py >= ph {
-            continue;
-        }
-        for xx in 0..w as i32 {
-            let px = x + xx;
-            if px < 0 || px >= pw {
-                continue;
-            }
-            let i = ((py * pw + px) * 4) as usize;
-            let d = &mut data[i..i + 4];
-            d[0] = (sr + d[0] as f32 * inv).min(255.0) as u8;
-            d[1] = (sg + d[1] as f32 * inv).min(255.0) as u8;
-            d[2] = (sb + d[2] as f32 * inv).min(255.0) as u8;
-            // Rounded: truncating left text drawn at a partial opacity
-            // over an opaque backdrop one step short of opaque.
-            d[3] = (alpha * 255.0 + d[3] as f32 * inv).round().min(255.0) as u8;
-        }
     }
 }
 
@@ -818,6 +760,18 @@ mod tests {
         let colon = x_of(text.find(':').expect("colon"));
         let (first, last) = (x_of(0), x_of(text.char_indices().last().expect("char").0));
         assert!(last < colon && colon < first, "colon at {colon} outside {last}..{first}");
+    }
+
+    #[test]
+    fn a_number_among_joined_letters_is_not_spaced_apart() {
+        let mut painter = TextPainter::new();
+        if painter.fallbacks.is_empty() {
+            return;
+        }
+        let mut width = |text: &str, tracking| painter.measure(text, &Font { family: "Inter", size: 16.0, weight: 600, tabular: true, tracking }).0;
+        assert_eq!(width("25 ديسمبر", 0.2), width("25 ديسمبر", 0.0));
+        assert!(width("25 December", 0.2) > width("25 December", 0.0));
+        assert!(width("GNU ديسمبر", 0.2) > width("GNU ديسمبر", 0.0));
     }
 
     #[test]

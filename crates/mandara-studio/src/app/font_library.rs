@@ -8,9 +8,14 @@
 //! you typed and picked stays with the page as [`Kept`], names only. Only
 //! the installs, and a source being added, live on ([`installs`]).
 //!
-//! Three views, so little is drawn again: the page, the list ([`List`])
-//! and the bar under it ([`Status`]). Progress redraws the bar, and the
-//! list only when a row on screen changed. Nothing draws by itself.
+//! Each part is a view of its own, kept as it was drawn until
+//! [`FontLibrary::changed`] names it: the toolbar, what is said above the
+//! list, the count, the list ([`List`]), the pane and the bar under them
+//! ([`Piece`]). The page itself is drawn with any of them, so it only puts
+//! them in place. Scrolling draws the list. Progress draws the bar, the
+//! pane when it is about its family, and the ends of the rows being
+//! installed, which lie over the list ([`Steps`]) and move with it.
+//! Nothing draws by itself.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -26,6 +31,7 @@ use mandara_services::font_library::preview::{Drawn, Look, Origin, Previews, Wan
 use mandara_services::font_library::{Category, Env, Event, FamilyRef, FamilySet, Filter, Installed, Key, Library, Outcome, Script, Sort, State, Work, source};
 use mandara_ui::state::{config, update_config};
 use mandara_ui::text_field::TextField;
+use smallvec::SmallVec;
 
 use super::popover::{Appear, TriggerBounds};
 
@@ -34,7 +40,7 @@ mod installs;
 mod view;
 
 use folder::Folder;
-use view::{List, Status};
+use view::{BarTexts, Facts, List, Piece, Steps};
 
 /// Rows kept with their pictures: a few screens' worth.
 const MAX_ROWS: usize = 48;
@@ -88,6 +94,56 @@ enum Pane {
     None,
     Family(FamilyRef),
     Sources,
+}
+
+/// The parts of the page drawn apart from each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    Toolbar,
+    Notices,
+    Count,
+    List,
+    Pane,
+    Bar,
+}
+
+impl Part {
+    const ALL: [Part; 6] = [Part::Toolbar, Part::Notices, Part::Count, Part::List, Part::Pane, Part::Bar];
+}
+
+/// The views of the page.
+struct Views {
+    toolbar: Entity<Piece>,
+    notices: Entity<Piece>,
+    count: Entity<Piece>,
+    pane: Entity<Piece>,
+    bar: Entity<Piece>,
+    list: Entity<List>,
+    steps: Entity<Steps>,
+}
+
+impl Views {
+    fn new(page: &Page, cx: &mut App) -> Self {
+        let mut piece = |draw| cx.new(|cx| Piece::new(page.clone(), draw, cx));
+        Self {
+            toolbar: piece(FontLibrary::toolbar),
+            notices: piece(FontLibrary::notices),
+            count: piece(FontLibrary::count_line),
+            pane: piece(FontLibrary::pane),
+            bar: piece(FontLibrary::bar),
+            list: cx.new(|cx| List::new(page.clone(), cx)),
+            steps: cx.new(|_| Steps::new(page.clone())),
+        }
+    }
+}
+
+/// What the picked families come to, those being installed or removed aside.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Picked {
+    installed: usize,
+    new: usize,
+    /// To download for the new ones.
+    bytes: u64,
 }
 
 /// What a second click removes.
@@ -174,6 +230,8 @@ pub(super) struct FontLibrary {
     state: State,
     receipts: Vec<Installed>,
     installed: FamilySet,
+    /// Waiting to be installed or removed, or in the middle of it.
+    busy: FamilySet,
     scripts: Rc<[(Script, SharedString)]>,
     loading: bool,
     fetching: Option<Fetching>,
@@ -188,7 +246,7 @@ pub(super) struct FontLibrary {
     asked: Asked,
     shown: Vec<FamilyRef>,
     selected: FamilySet,
-    selected_bytes: u64,
+    picked: Picked,
     confirm: Confirm,
     /// Forgets the first click.
     _unconfirm: Task<()>,
@@ -208,21 +266,31 @@ pub(super) struct FontLibrary {
     look: Option<Look>,
     /// The language the rows are written in.
     lang: Lang,
-    settling: bool,
+    /// Asks for previews once the list rests.
+    _settle: Task<()>,
+    /// The rows drawn last that are being installed: [`Steps`] draws their
+    /// ends.
+    stepping: SmallVec<[(usize, FamilyRef); mandara_services::font_library::queue::CONCURRENT]>,
 
     pane: Pane,
     detail: Option<(FamilyRef, Arc<Detail>)>,
+    /// The words of the pane, and of the bar, as they were last written.
+    facts: Option<Facts>,
+    bar_texts: Option<BarTexts>,
+    /// Whether browsing online was on when the page was last drawn anew.
+    was_online: bool,
     menu: Option<OpenMenu>,
     triggers: [TriggerBounds; Menu::ALL.len()],
     search: Entity<TextField>,
     address: Option<Entity<TextField>>,
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
+    /// Has the keys while the pane is in the list's place.
+    pane_focus: FocusHandle,
     cursor: usize,
     /// The width the page gives it.
     width: f32,
-    list: Entity<List>,
-    status: Entity<Status>,
+    views: Views,
 }
 
 /// Whether both name the same installs, in any order.
@@ -268,14 +336,9 @@ fn read(env: &Env) -> Loaded {
 /// Runs blocking `work` on a thread of its own (the network may take
 /// minutes) and hands its result to `done`.
 fn on_thread<T: Send + 'static>(cx: &mut Context<FontLibrary>, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(&mut FontLibrary, T, &mut Context<FontLibrary>) + 'static) {
-    let (tx, rx) = async_channel::bounded(1);
-    if let Err(e) = std::thread::Builder::new().name("mandara-font-lists".into()).spawn(move || {
-        let _ = tx.try_send(work());
-    }) {
-        tracing::warn!("font library thread: {e}");
-    }
+    let result = mandara_ui::font_library::on_thread("mandara-font-lists", work);
     cx.spawn(async move |this, cx| {
-        if let Ok(result) = rx.recv().await {
+        if let Ok(result) = result.recv().await {
             let _ = this.update(cx, |this, cx| done(this, result, cx));
         }
     })
@@ -308,6 +371,8 @@ impl FontLibrary {
             cx.defer(|_| mandara_services::memory::request_trim());
         })
         .detach();
+        // Sources, going online and the fonts in use may change elsewhere.
+        cx.observe(&config(cx), |this, _, cx| this.follow_settings(cx)).detach();
         let library = Library::new(Vec::new());
         let folder = Self::follow_folder(env.store.root().to_path_buf(), cx);
         let mut this = Self {
@@ -317,6 +382,7 @@ impl FontLibrary {
             receipts: Vec::new(),
             installed: FamilySet::for_library(&library),
             selected: FamilySet::for_library(&library),
+            busy: FamilySet::for_library(&library),
             library: Arc::new(library),
             scripts: Rc::new([]),
             loading: false,
@@ -328,7 +394,7 @@ impl FontLibrary {
             pane: if kept.sources { Pane::Sources } else { Pane::None },
             pending: Some(kept),
             shown: Vec::new(),
-            selected_bytes: 0,
+            picked: Picked::default(),
             confirm: Confirm::default(),
             _unconfirm: Task::ready(()),
             anchor: 0,
@@ -341,21 +407,47 @@ impl FontLibrary {
             previews: None,
             look: None,
             lang: mandara_i18n::language(),
-            settling: false,
+            _settle: Task::ready(()),
+            stepping: SmallVec::new(),
             detail: None,
+            facts: None,
+            bar_texts: None,
+            was_online: config(cx).read(cx).get().font_library.online,
             menu: None,
             triggers: Default::default(),
             search,
             address,
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
+            pane_focus: cx.focus_handle(),
             cursor: 0,
             width: 0.0,
-            list: cx.new(|cx| List::new(me.clone(), cx)),
-            status: cx.new(|cx| Status::new(me, cx)),
+            views: Views::new(&me, cx),
         };
         this.reload(cx);
         this
+    }
+
+    /// Has `parts` drawn again, at the height they then need.
+    fn changed(&mut self, parts: &[Part], cx: &mut Context<Self>) {
+        for part in parts {
+            let piece = match part {
+                Part::Toolbar => &self.views.toolbar,
+                Part::Notices => &self.views.notices,
+                Part::Count => &self.views.count,
+                Part::Pane => &self.views.pane,
+                Part::Bar => {
+                    self.bar_texts = None;
+                    &self.views.bar
+                }
+                Part::List => {
+                    self.views.list.update(cx, |_, cx| cx.notify());
+                    continue;
+                }
+            };
+            piece.update(cx, Piece::changed);
+        }
+        cx.notify();
     }
 
     fn address_field(text: String, cx: &mut App) -> Entity<TextField> {
@@ -365,23 +457,25 @@ impl FontLibrary {
     /// Keeps up with fonts installed or removed outside Studio, until the
     /// page goes.
     fn follow_folder(root: std::path::PathBuf, cx: &mut Context<Self>) -> Task<()> {
-        let start = cx.background_executor().spawn(async move { Folder::watch(root) });
+        let start = mandara_ui::font_library::on_thread("mandara-font-lists", move || Folder::watch(root));
         cx.spawn(async move |this, cx| {
-            let (mut folder, changes) = match start.await {
-                Ok(started) => started,
-                Err(e) => return tracing::warn!("font library: watching the fonts folder: {e}"),
+            let (mut folder, changes) = match start.recv().await {
+                Ok(Ok(started)) => started,
+                Err(_) => return,
+                Ok(Err(e)) => return tracing::warn!("font library: watching the fonts folder: {e}"),
             };
             while changes.recv().await.is_ok() {
                 cx.background_executor().timer(FOLDER_SETTLE).await;
                 let _ = changes.try_recv();
+                let followed = mandara_ui::font_library::on_thread("mandara-font-lists", move || {
+                    let moved = folder.follow();
+                    (folder, moved)
+                });
                 let moved;
-                (folder, moved) = cx
-                    .background_executor()
-                    .spawn(async move {
-                        let moved = folder.follow();
-                        (folder, moved)
-                    })
-                    .await;
+                (folder, moved) = match followed.recv().await {
+                    Ok(followed) => followed,
+                    Err(_) => return,
+                };
                 if let Err(e) = moved {
                     tracing::warn!("font library: watching the fonts folder: {e}");
                 }
@@ -400,31 +494,26 @@ impl FontLibrary {
             return;
         }
         let (visit, store) = (self.visit, self.env.store.clone());
-        let read = cx.background_executor().spawn(async move { store.installed() });
-        cx.spawn(async move |this, cx| {
-            let receipts = read.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.visit != visit {
-                    return;
-                }
-                // A font replaced or put there by hand changes no receipt.
-                let me = cx.entity().downgrade();
-                mandara_ui::font_library::reload(
-                    |c| c.studio_typography(),
-                    move |changed, cx| {
-                        if changed {
-                            installs::tell_shell(cx);
-                            let _ = me.update(cx, |this, cx| this.draw_installed_again(cx));
-                        }
-                    },
-                    cx,
-                );
-                if !same_receipts(&this.receipts, &receipts) {
-                    this.reload(cx);
-                }
-            });
-        })
-        .detach();
+        on_thread(cx, move || store.installed(), move |this, receipts, cx| {
+            if this.visit != visit {
+                return;
+            }
+            // A font replaced or put there by hand changes no receipt.
+            let me = cx.entity().downgrade();
+            mandara_ui::font_library::reload(
+                |c| c.studio_typography(),
+                move |changed, cx| {
+                    if changed {
+                        installs::tell_shell(cx);
+                        let _ = me.update(cx, |this, cx| this.draw_installed_again(cx));
+                    }
+                },
+                cx,
+            );
+            if !same_receipts(&this.receipts, &receipts) {
+                this.reload(cx);
+            }
+        });
     }
 
     /// The files of installed families may be other ones: draws them anew.
@@ -435,10 +524,7 @@ impl FontLibrary {
             row.release(None, cx);
         }
         self.visible = 0..0;
-        self.list.update(cx, |_, cx| cx.notify());
-        if matches!(self.pane, Pane::Family(_)) {
-            cx.notify();
-        }
+        self.changed(&[Part::List, Part::Pane], cx);
     }
 
     /// What to come back to.
@@ -456,8 +542,14 @@ impl FontLibrary {
         Kept { stopped: self.stopped, sources: self.pane == Pane::Sources, address: self.address.as_ref().map(|field| field.read(cx).value.clone()).unwrap_or_default(), ..kept }
     }
 
-    pub(super) fn set_width(&mut self, width: f32) {
-        self.width = width;
+    pub(super) fn set_width(&mut self, width: f32, cx: &mut App) {
+        if std::mem::replace(&mut self.width, width) != width {
+            // The page is being drawn: these are too, once their old height
+            // is forgotten.
+            for piece in [&self.views.toolbar, &self.views.notices, &self.views.bar] {
+                piece.update(cx, |piece, _| piece.forget_height());
+            }
+        }
     }
 
     fn key(&self, family: FamilyRef) -> Option<Key> {
@@ -473,16 +565,11 @@ impl FontLibrary {
         self.visit += 1;
         self.loading = true;
         let (visit, env) = (self.visit, self.env.clone());
-        let read = cx.background_executor().spawn(async move { read(&env) });
-        cx.spawn(async move |this, cx| {
-            let loaded = read.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.visit == visit {
-                    this.loaded(loaded, cx);
-                }
-            });
-        })
-        .detach();
+        on_thread(cx, move || read(&env), move |this, loaded, cx| {
+            if this.visit == visit {
+                this.loaded(loaded, cx);
+            }
+        });
     }
 
     fn loaded(&mut self, loaded: Loaded, cx: &mut Context<Self>) {
@@ -513,13 +600,17 @@ impl FontLibrary {
             }
         }
         self.keep_pictures(before, cx);
+        self.follow_jobs(cx);
         self.count_selected();
         self.confirm = Confirm::default();
-        self.detail = None;
+        let detail = self.detail.take().map(|(_, detail)| detail);
+        self.facts = None;
         if self.pane != Pane::Sources {
             self.pane = Pane::None;
             if let Some(family) = kept.open.and_then(|key| self.find(&key)) {
-                self.open(family, cx);
+                // What was read of it stays until it is read again, so the
+                // pane keeps its place.
+                self.show_family(family, detail, cx);
             }
         }
         self.relist(cx);
@@ -530,7 +621,17 @@ impl FontLibrary {
         if self.unseen {
             self.look_at_folder(cx);
         }
-        cx.notify();
+        self.changed(&Part::ALL, cx);
+    }
+
+    /// Notes which families are being worked on.
+    fn follow_jobs(&mut self, cx: &App) {
+        self.busy = FamilySet::for_library(&self.library);
+        for key in installs::unfinished(cx) {
+            if let Some(family) = self.find(&key) {
+                self.busy.set(family, true);
+            }
+        }
     }
 
     fn online(&self, cx: &App) -> bool {
@@ -540,6 +641,12 @@ impl FontLibrary {
     /// The person agreed to go online (or took it back).
     fn set_online(&mut self, on: bool, cx: &mut Context<Self>) {
         update_config(cx, move |c| c.font_library.online = on);
+        self.follow_online(cx);
+    }
+
+    fn follow_online(&mut self, cx: &mut Context<Self>) {
+        let on = self.online(cx);
+        self.was_online = on;
         self.error = None;
         // Rows drawn without a preview may have one now.
         let before = std::mem::take(&mut self.rows);
@@ -552,8 +659,7 @@ impl FontLibrary {
             self.fetching = None;
             self.previews = None;
         }
-        self.list.update(cx, |_, cx| cx.notify());
-        cx.notify();
+        self.changed(&Part::ALL, cx);
     }
 
     /// Fetches the lists: the one Mandara ships with, or the `newest`.
@@ -591,16 +697,16 @@ impl FontLibrary {
                     this.error = problem.map(Into::into);
                 }
                 this.reload(cx);
-                cx.notify();
+                this.changed(&[Part::Notices, Part::Pane], cx);
             },
         );
-        cx.notify();
+        self.changed(&[Part::Notices, Part::Pane], cx);
     }
 
     fn stop_fetching(&mut self, cx: &mut Context<Self>) {
         self.stopped |= self.fetching.take().is_some();
         installs::stop_adding(cx);
-        cx.notify();
+        self.changed(&[Part::Notices, Part::Pane], cx);
     }
 
     /// Whether lists are being fetched, an added one included.
@@ -629,7 +735,7 @@ impl FontLibrary {
             Ok(address) => installs::add_source(self.env.clone(), address, cx),
             Err(e) => self.error = Some(e.into()),
         }
-        cx.notify();
+        self.changed(&[Part::Notices, Part::Pane], cx);
     }
 
     /// The source being added is in the settings now, or can't be.
@@ -642,33 +748,34 @@ impl FontLibrary {
                         cx.notify();
                     });
                 }
-                self.follow_sources(cx);
+                self.follow_settings(cx);
             }
             Err(e) => self.error = Some(e.into()),
         }
-        cx.notify();
+        self.changed(&[Part::Notices, Part::Pane], cx);
     }
 
     fn remove_source(&mut self, address: &str, cx: &mut Context<Self>) {
-        self.env.sources().forget(address);
-        self.set_sources(|list| list.retain(|a| a != address), cx);
-    }
-
-    fn set_sources(&mut self, change: impl FnOnce(&mut Vec<String>), cx: &mut Context<Self>) {
-        change(&mut self.env.added);
+        self.env.added.retain(|a| a != address);
         let added = self.env.added.clone();
         update_config(cx, move |c| c.font_library.sources = added);
+        installs::forget_source(self.env.clone(), address.to_owned());
         self.reload(cx);
-        cx.notify();
+        self.changed(&[Part::Pane], cx);
     }
 
-    /// Follows sources added or removed elsewhere (the terminal).
-    fn follow_sources(&mut self, cx: &mut Context<Self>) {
+    /// Follows sources added or removed elsewhere (the terminal), going
+    /// online there, and which fonts are in use.
+    fn follow_settings(&mut self, cx: &mut Context<Self>) {
         let added = &config(cx).read(cx).get().font_library.sources;
         if *added != self.env.added {
             self.env.added = added.clone();
             self.reload(cx);
         }
+        if self.online(cx) != self.was_online {
+            self.follow_online(cx);
+        }
+        self.changed(&[Part::Pane], cx);
     }
 
     // ---- the list -----------------------------------------------------
@@ -681,7 +788,7 @@ impl FontLibrary {
             self.cursor = 0;
             self.anchor = 0;
             self.scroll.scroll_to_item(0, ScrollStrategy::Top);
-            cx.notify();
+            self.changed(&[Part::Toolbar], cx);
         }
     }
 
@@ -693,7 +800,7 @@ impl FontLibrary {
         self.cursor = self.cursor.min(self.shown.len().saturating_sub(1));
         // The rows at these places are other ones now.
         self.visible = 0..0;
-        self.list.update(cx, |_, cx| cx.notify());
+        self.changed(&[Part::Count, Part::List], cx);
     }
 
     fn select(&mut self, at: usize, through: bool, cx: &mut Context<Self>) {
@@ -726,14 +833,30 @@ impl FontLibrary {
     fn selection_changed(&mut self, cx: &mut Context<Self>) {
         self.count_selected();
         // The button names another number of fonts now.
-        self.confirm = Confirm::default();
-        self.list.update(cx, |_, cx| cx.notify());
-        self.status.update(cx, |_, cx| cx.notify());
-        cx.notify();
+        let asked = std::mem::take(&mut self.confirm).0;
+        self.changed(&[Part::List, Part::Bar], cx);
+        if matches!(asked, Some(Removal::Family(_))) {
+            self.changed(&[Part::Pane], cx);
+        }
     }
 
     fn count_selected(&mut self) {
-        self.selected_bytes = self.selected.iter().filter(|f| !self.installed.contains(*f)).filter_map(|f| self.library.family(f)).map(|f| u64::from(f.size)).sum();
+        self.picked = Picked::default();
+        for family in self.selected.iter().filter(|family| !self.busy.contains(*family)) {
+            if self.installed.contains(family) {
+                self.picked.installed += 1;
+            } else if let Some(f) = self.library.family(family) {
+                self.picked.new += 1;
+                self.picked.bytes += u64::from(f.size);
+            }
+        }
+    }
+
+    /// Jobs were added, tried again or taken off.
+    fn jobs_changed(&mut self, cx: &mut Context<Self>) {
+        self.follow_jobs(cx);
+        self.selection_changed(cx);
+        self.changed(&[Part::Pane], cx);
     }
 
     /// Installs or removes `families` (those it applies to).
@@ -746,7 +869,7 @@ impl FontLibrary {
             .collect();
         installs::add(&self.env, jobs, cx);
         self.selected.clear();
-        self.selection_changed(cx);
+        self.jobs_changed(cx);
     }
 
     /// Whether to remove `what` now. The first click only asks, for a while.
@@ -757,13 +880,11 @@ impl FontLibrary {
                 cx.background_executor().timer(CONFIRM_FOR).await;
                 let _ = this.update(cx, |this, cx| {
                     this.confirm = Confirm::default();
-                    this.status.update(cx, |_, cx| cx.notify());
-                    cx.notify();
+                    this.changed(&[Part::Pane, Part::Bar], cx);
                 });
             });
         }
-        self.status.update(cx, |_, cx| cx.notify());
-        cx.notify();
+        self.changed(&[Part::Pane, Part::Bar], cx);
         sure
     }
 
@@ -778,43 +899,24 @@ impl FontLibrary {
 
     /// News from the installs.
     fn on_install(&mut self, event: &Event, cx: &mut Context<Self>) {
-        let on_screen = |this: &Self, key: &Key| {
-            let family = this.find(key);
-            this.pane == family.map_or(Pane::None, Pane::Family) && family.is_some() || this.visible.clone().any(|i| this.shown.get(i).copied() == family)
-        };
-        let redraw = match event {
-            Event::Progress => installs::running(cx).iter().any(|(key, _)| on_screen(self, key)),
-            Event::Started(key) => on_screen(self, key),
-            Event::Cancelled => true,
+        let family = match event {
+            Event::Progress => {
+                // Nothing but numbers: the parts keep their places and words.
+                self.views.bar.update(cx, |_, cx| cx.notify());
+                if matches!(self.pane, Pane::Family(family) if self.busy.contains(family)) {
+                    self.views.pane.update(cx, |_, cx| cx.notify());
+                }
+                return;
+            }
+            Event::Started(key) => self.find(key),
+            Event::Cancelled => {
+                self.follow_jobs(cx);
+                None
+            }
             Event::Finished(key, outcome) => {
                 let family = self.find(key);
-                let mut changed = false;
-                match (&**outcome, family) {
-                    (Outcome::Installed(receipt), Some(family)) => {
-                        self.receipts.retain(|r| r.source != receipt.source || r.family != receipt.family);
-                        self.receipts.push(receipt.clone());
-                        self.installed.set(family, true);
-                        changed = true;
-                        // Its own file can draw it now.
-                        if self.try_preview_again(family, true) {
-                            self.settle(cx);
-                        }
-                    }
-                    (Outcome::Removed(_), Some(family)) => {
-                        self.receipts.retain(|r| r.source != key.source || r.family != key.family);
-                        self.installed.set(family, false);
-                        changed = true;
-                        // A family only the folder knew goes from the list.
-                        self.unlisted |= self.sources.get(family.catalog()).is_some_and(|s| s.fetched_at == 0);
-                    }
-                    (Outcome::Installed(_) | Outcome::Removed(_) | Outcome::Imported(_), _) => self.unlisted = true,
-                    _ => {}
-                }
-                let listed = self.asked.installed && changed;
-                if listed {
-                    self.relist(cx);
-                }
-                family.is_some() && (listed || on_screen(self, key))
+                self.finished(family, key, outcome, cx);
+                family
             }
             Event::Idle { .. } => {
                 if self.unlisted {
@@ -822,48 +924,96 @@ impl FontLibrary {
                 } else if std::mem::take(&mut self.unseen) {
                     self.look_at_folder(cx);
                 }
-                true
+                None
             }
         };
-        self.status.update(cx, |_, cx| cx.notify());
-        if redraw {
-            self.list.update(cx, |_, cx| cx.notify());
-            if matches!(self.pane, Pane::Family(_)) {
-                cx.notify();
-            }
+        self.count_selected();
+        self.changed(&[Part::Bar], cx);
+        let everything = matches!(event, Event::Cancelled | Event::Idle { .. });
+        if everything || family.is_some() && self.visible.clone().any(|i| self.shown.get(i).copied() == family) {
+            self.changed(&[Part::List], cx);
+        }
+        if everything || family.is_some_and(|family| self.pane == Pane::Family(family)) {
+            self.changed(&[Part::Pane], cx);
         }
     }
 
-    /// Shows a family's details; they are read from disk now.
+    /// The job for `key` ended.
+    fn finished(&mut self, family: Option<FamilyRef>, key: &Key, outcome: &Outcome, cx: &mut Context<Self>) {
+        if let Some(family) = family {
+            self.busy.set(family, false);
+        }
+        match (outcome, family) {
+            (Outcome::Installed(receipt), Some(family)) => {
+                self.receipts.retain(|r| r.source != receipt.source || r.family != receipt.family);
+                self.receipts.push(receipt.clone());
+                self.installed.set(family, true);
+                // Its own file can draw it now.
+                if self.try_preview_again(family, true) {
+                    self.settle(cx);
+                }
+            }
+            (Outcome::Removed(_), Some(family)) => {
+                self.receipts.retain(|r| r.source != key.source || r.family != key.family);
+                self.installed.set(family, false);
+                // A family only the folder knew goes from the list.
+                self.unlisted |= self.sources.get(family.catalog()).is_some_and(|s| s.fetched_at == 0);
+            }
+            (Outcome::Installed(_) | Outcome::Removed(_) | Outcome::Imported(_), _) => {
+                self.unlisted = true;
+                return;
+            }
+            _ => return,
+        }
+        if self.asked.installed {
+            self.relist(cx);
+        }
+    }
+
+    /// Opens a family's details, from the top when it is another one.
     fn open(&mut self, family: FamilyRef, cx: &mut Context<Self>) {
+        if self.pane != Pane::Family(family) {
+            view::pane_scroll().0.set_offset(gpui::Point::default());
+        }
+        let detail = self.detail.take().filter(|(of, _)| *of == family).map(|(_, detail)| detail);
+        self.show_family(family, detail, cx);
+    }
+
+    /// Shows a family's details: the ones known, until they are read from
+    /// disk now.
+    fn show_family(&mut self, family: FamilyRef, known: Option<Arc<Detail>>, cx: &mut Context<Self>) {
         self.pane = Pane::Family(family);
-        self.detail = None;
+        self.detail = known.map(|detail| (family, detail));
+        self.facts = None;
         self.settle(cx);
         let (library, visit) = (self.library.clone(), self.visit);
-        let read = cx.background_executor().spawn(async move { library.detail(family) });
-        cx.spawn(async move |this, cx| {
-            let detail = read.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.visit != visit || this.pane != Pane::Family(family) {
-                    return;
+        on_thread(cx, move || library.detail(family), move |this, detail, cx| {
+            if this.visit != visit || this.pane != Pane::Family(family) {
+                return;
+            }
+            match detail {
+                Ok(detail) => {
+                    this.detail = Some((family, Arc::new(detail)));
+                    this.facts = None;
                 }
-                match detail {
-                    Ok(detail) => this.detail = Some((family, Arc::new(detail))),
-                    Err(e) => this.error = Some(e.to_string().into()),
+                Err(e) => {
+                    this.error = Some(e.to_string().into());
+                    this.changed(&[Part::Notices], cx);
                 }
-                cx.notify();
-            });
-        })
-        .detach();
-        self.list.update(cx, |_, cx| cx.notify());
-        cx.notify();
+            }
+            this.changed(&[Part::Pane], cx);
+        });
+        self.changed(&[Part::Toolbar, Part::List, Part::Pane], cx);
     }
 
     fn show_pane(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        if self.pane != pane {
+            view::pane_scroll().0.set_offset(gpui::Point::default());
+        }
         self.pane = pane;
         self.detail = None;
-        self.list.update(cx, |_, cx| cx.notify());
-        cx.notify();
+        self.facts = None;
+        self.changed(&[Part::Toolbar, Part::List, Part::Pane], cx);
     }
 
     // ---- rows and their pictures --------------------------------------
@@ -909,7 +1059,7 @@ impl FontLibrary {
         self.tick = self.tick.wrapping_add(1);
         // The family in the pane keeps its row, listed or not.
         let open = if let Pane::Family(family) = self.pane { Some(family) } else { None };
-        for family in range.clone().filter_map(|at| self.shown.get(at).copied()).chain(open).collect::<smallvec::SmallVec<[_; MAX_ROWS]>>() {
+        for family in range.clone().filter_map(|at| self.shown.get(at).copied()).chain(open).collect::<SmallVec<[_; MAX_ROWS]>>() {
             if let Some(row) = self.rows.iter_mut().find(|r| r.family == family) {
                 row.used = self.tick;
                 continue;
@@ -984,19 +1134,13 @@ impl FontLibrary {
         (self.online(cx) && source::has_previews(&self.sources.get(family.catalog())?.id)).then_some(Origin::Google)
     }
 
-    /// Asks for the previews on screen once the list rests.
+    /// Asks for the previews on screen once the list rests; called again
+    /// before that, the wait begins anew.
     fn settle(&mut self, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.settling, true) {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
+        self._settle = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(PREVIEW_SETTLE).await;
-            let _ = this.update(cx, |this, cx| {
-                this.settling = false;
-                this.ask_previews(cx);
-            });
-        })
-        .detach();
+            let _ = this.update(cx, Self::ask_previews);
+        });
     }
 
     fn ask_previews(&mut self, cx: &mut Context<Self>) {
@@ -1039,14 +1183,14 @@ impl FontLibrary {
                     if this.visit != visit {
                         return false;
                     }
+                    let open = |this: &Self, id: u64| matches!(this.pane, Pane::Family(family) if u64::from(family.bits()) == id);
+                    let mut in_pane = open(this, first.0.id);
                     this.drawn(first);
                     while let Ok(next) = pictures.try_recv() {
+                        in_pane |= open(this, next.0.id);
                         this.drawn(next);
                     }
-                    this.list.update(cx, |_, cx| cx.notify());
-                    if matches!(this.pane, Pane::Family(_)) {
-                        cx.notify();
-                    }
+                    this.changed(if in_pane { &[Part::List, Part::Pane] } else { &[Part::List] }, cx);
                     true
                 });
                 if !alive.unwrap_or(false) {
@@ -1103,3 +1247,5 @@ type Page = WeakEntity<FontLibrary>;
 
 #[cfg(test)]
 pub(super) mod tests;
+#[cfg(test)]
+mod drawing_tests;

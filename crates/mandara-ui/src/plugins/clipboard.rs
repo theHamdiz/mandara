@@ -36,6 +36,7 @@ use gpui::{
 use mandara_config::workflow::ClipboardConfig;
 use mandara_core::ToGpui;
 use mandara_i18n::{t, tf, tk, tr};
+use crate::bidi::Bidi as _;
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::clipboard::{ClipCollection, ClipContent, ClipEntry, ClipboardCommand, Kind};
 use mandara_theme::MandaraPalette;
@@ -51,6 +52,7 @@ use crate::kit::{icon_button, reveal, text, tokens};
 use crate::state::shell;
 use crate::text_field::TextField;
 
+pub use self::rows::ago;
 pub use self::rows::{kind_icon as clip_kind_icon, kind_label as clip_kind_label};
 
 pub const ID: &str = "clipboard";
@@ -831,7 +833,7 @@ fn pager(ui: &Shared, pages: &[Range<usize>], page: usize, n: usize, palette: &M
     };
     let range = pages.get(page).cloned().unwrap_or(0..0);
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(PAGER_GAP_PX))
         .font_features(crate::fonts::tabular_nums())
@@ -845,7 +847,6 @@ fn pager(ui: &Shared, pages: &[Range<usize>], page: usize, n: usize, palette: &M
 
 /// A section label with dynamic text (kinds, collection names).
 fn section_label(label: SharedString, palette: &MandaraPalette, trailing: Option<AnyElement>) -> AnyElement {
-    use crate::bidi::Bidi as _;
     div()
         .row()
         .items_center()
@@ -864,7 +865,7 @@ fn chip(id: impl Into<gpui::ElementId>, marker: AnyElement, label: SharedString,
         .px(px(CHIP_PAD_X_PX))
         .flex_none()
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(CHIP_INNER_GAP_PX))
         .cursor_pointer()
@@ -975,7 +976,7 @@ fn chips_strip(ui: &Shared, name_field: &Entity<TextField>, entries: &[ClipEntry
         }
         u.chips.clone()
     };
-    let row = strip.row("clip-chips").flex().items_center().gap(px(CHIP_GAP_PX)).children(chips);
+    let row = strip.row("clip-chips").items_center().gap(px(CHIP_GAP_PX)).children(chips);
     strip.with_chevrons("clip-chips-more", row, CHIPS_H, palette)
 }
 
@@ -983,11 +984,11 @@ fn chips_strip(ui: &Shared, name_field: &Entity<TextField>, entries: &[ClipEntry
 fn field_row(lead_icon: &'static str, field: &Entity<TextField>, trailing: Vec<AnyElement>, palette: &MandaraPalette) -> AnyElement {
     div()
         .h(px(FIELD_H))
-        .pl(px(FIELD_PAD_L_PX))
-        .pr(px(FIELD_PAD_R_PX))
+        .pad_start(px(FIELD_PAD_L_PX))
+        .pad_end(px(FIELD_PAD_R_PX))
         .rounded(px(crate::style::radius(FIELD_RADIUS_PX)))
         .bg(palette.surface_container_high.hsla())
-        .flex()
+        .row()
         .items_center()
         .gap(px(FIELD_GAP_PX))
         .child(icon(lead_icon, FIELD_ICON_PX, palette.on_surface_variant))
@@ -1349,7 +1350,7 @@ impl View {
         let (ui_r, field) = (self.ui.clone(), self.name.clone());
         let ui_d = self.ui.clone();
         div()
-            .flex()
+            .row()
             .items_center()
             .gap(px(PAGER_GAP_PX))
             .child(icon_button("clip-col-rename", "pencil", SECTION_BUTTON_PX, palette.on_surface_variant, None, move |window, cx| {
@@ -1361,7 +1362,7 @@ impl View {
                     .h(px(SECTION_BUTTON_PX))
                     .px(px(PAGER_PAD_X_PX))
                     .rounded_full()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(PAGER_GAP_PX))
                     .cursor_pointer()

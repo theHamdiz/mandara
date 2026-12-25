@@ -539,6 +539,8 @@ impl Stage {
         let dir = self.dir.path();
         vec![
             ("PATH", dir.join("bin")),
+            // Never there: an action may name `$SHELL`, and none is started.
+            ("SHELL", dir.join("bin/sh")),
             ("HOME", dir.to_path_buf()),
             ("XDG_CONFIG_HOME", dir.join("config-home")),
             ("XDG_DATA_HOME", dir.join("data")),

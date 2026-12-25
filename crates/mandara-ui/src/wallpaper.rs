@@ -1738,8 +1738,9 @@ pub struct WallpaperView {
     tap: std::rc::Rc<std::cell::RefCell<crate::plugins::panel_fx::SpectrumTap>>,
     ring: f32,
     ring_at: Instant,
-    /// Date pill text, rebuilt once a minute.
-    date: Option<(i64, crate::desktop::DateLine)>,
+    /// Date pill text, rebuilt once a minute or when its language, digits or
+    /// calendar change.
+    date: Option<((i64, crate::desktop::DepthText), crate::desktop::DateLine)>,
     /// Wallpaper-plane widgets when this GPUI layer is the desktop (the
     /// software canvas is off). Cards stay on their own surfaces.
     painted: painted::Host,
@@ -1976,14 +1977,15 @@ impl WallpaperView {
         let wc = &cfg.wallpaper;
         let l = desktop::layout(w, h, wc);
         let now = chrono::Local::now();
-        let lines = desktop::clock_lines(&now.naive_local(), wc.clock_style, cfg.general.clock_24h);
+        let text = desktop::DepthText::of(cfg);
+        let lines = desktop::clock_lines(&now.naive_local(), wc.clock_style, cfg.general.clock_24h, text.eastern());
         let tone = self.tone.as_ref().map(|t| desktop::region_tone(t, (l.center.0 / w, l.center.1 / h), (l.size * 1.3 / w, l.block_h * 0.6 / h)));
         let palette = mandara_core::frame_palette(window, cx);
         let ink = desktop::ink_for(tone, palette.primary);
-        let minute = crate::widgets::clock::local_stamp(&now, false);
+        let key = (crate::widgets::clock::local_stamp(&now, false), text);
         let date = if wc.show_date {
-            if self.date.as_ref().is_none_or(|(m, _)| *m != minute) {
-                self.date = Some((minute, desktop::date_line(cfg, wc.show_weather, cx)));
+            if self.date.as_ref().is_none_or(|(k, _)| *k != key) {
+                self.date = Some((key, desktop::date_line(cfg, wc.show_weather, cx)));
             }
             self.date.as_ref().map(|(_, d)| d.clone())
         } else {

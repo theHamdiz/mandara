@@ -37,7 +37,8 @@ use serde_json::json;
 
 use super::domain_view;
 use crate::hub::Domains;
-use super::panel_fx::{ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, CARD_RADIUS_PX, SMALL_ICON_PX};
+use super::panel_fx::{ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, ANGLE_RIGHT_DEG, CARD_RADIUS_PX, HALF_TURN_DEG, SMALL_ICON_PX};
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::hub::hub;
 use crate::icons::icon;
@@ -535,6 +536,11 @@ fn anchored_cloud(window: &mut Window, anchor: (f32, f32), (phase, dx, dy, side)
     cloud(window, anchor.0 + dx * s + bob(phase), anchor.1 + dy * s, side * s, color);
 }
 
+/// Where across the card the sun or moon sits: opposite the text.
+fn body_x_frac(rtl: bool) -> f32 {
+    if rtl { 1.0 - BODY_X_FRAC } else { BODY_X_FRAC }
+}
+
 /// The animated sky for a condition, filling its parent.
 fn scene(condition: Condition, day: bool, palette: &MandaraPalette, animate: bool, art_scale: f32) -> impl IntoElement {
     let (top, bottom) = sky(condition, day, palette);
@@ -555,8 +561,8 @@ fn scene(condition: Condition, day: bool, palette: &MandaraPalette, animate: boo
                 let drifting = |window: &mut Window, (phase, speed, y, side): (f32, f32, f32, f32), color: Color| {
                     cloud(window, drift(phase, speed), oy + h * y, side * s, color);
                 };
-                // Celestial body sits upper-right, clear of the temperature text.
-                let anchor = (ox + w * BODY_X_FRAC, oy + h * BODY_Y_FRAC);
+                // Celestial body sits at the upper reading end, clear of the temperature text.
+                let anchor = (ox + w * body_x_frac(crate::bidi::rtl()), oy + h * BODY_Y_FRAC);
                 match condition {
                     Condition::Clear => {
                         if day {
@@ -777,7 +783,7 @@ fn hero(id: &'static str, w: &Weather, l: &Labels, palette: &MandaraPalette, hei
         .child(
             div()
                 .absolute()
-                .left(px(HERO_INSET_X_PX))
+                .inset_start(px(HERO_INSET_X_PX))
                 .top(px(HERO_INSET_Y_PX))
                 .bottom(px(HERO_INSET_Y_PX))
                 .flex()
@@ -808,7 +814,7 @@ fn hero(id: &'static str, w: &Weather, l: &Labels, palette: &MandaraPalette, hei
             div()
                 .absolute()
                 .top(px(HERO_INSET_Y_PX))
-                .right(px(HERO_INSET_Y_PX))
+                .inset_end(px(HERO_INSET_Y_PX))
                 .child(icon_button(id, "sliders", SETTINGS_BUTTON_PX, Color::from_rgba8(255, 255, 255, 255), Some(Color::from_rgba8(0, 0, 0, 255).with_alpha(SETTINGS_BUTTON_BG)), |_, cx| open_weather_settings(cx))),
         )
         .into_any_element()
@@ -827,7 +833,7 @@ fn stat(icon_name: &'static str, label: &'static str, value: SharedString, palet
         .gap(px(STAT_LINE_GAP_PX))
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(STAT_ICON_GAP_PX))
                 .child(icon(icon_name, SMALL_ICON_PX, palette.on_surface_variant))
@@ -838,7 +844,7 @@ fn stat(icon_name: &'static str, label: &'static str, value: SharedString, palet
 
 fn stats(w: &Weather, l: &Labels, palette: &MandaraPalette) -> impl IntoElement {
     div()
-        .flex()
+        .row()
         .gap(px(STATS_GAP_PX))
         .child(stat("thermometer", mandara_i18n::t("Feels"), l.feels.clone(), palette))
         .child(stat("droplet", mandara_i18n::t("Humidity"), l.humidity.clone(), palette))
@@ -849,7 +855,7 @@ fn stats(w: &Weather, l: &Labels, palette: &MandaraPalette) -> impl IntoElement 
 fn hourly(hours: &[Hour], labels: &[HourLabels], count: usize, palette: &MandaraPalette) -> impl IntoElement {
     // Reserve the precipitation line only when some hour needs it.
     let wet = labels.iter().take(count).any(|l| l.precip.is_some());
-    div().flex().justify_between().children(hours.iter().zip(labels).take(count).map(move |(h, l)| {
+    div().row().justify_between().children(hours.iter().zip(labels).take(count).map(move |(h, l)| {
         div()
             .flex()
             .flex_col()
@@ -872,26 +878,27 @@ fn daily(days: &[Day], labels: &[DayLabels], palette: &MandaraPalette) -> impl I
     let cool = Color::hex(RANGE_COOL).mix(palette.primary, RANGE_COOL_TINT);
     let warm = Color::hex(RANGE_WARM).mix(palette.primary, RANGE_WARM_TINT);
     let track = palette.on_surface.with_alpha(RANGE_TRACK_ALPHA);
+    let warming = if crate::bidi::rtl() { ANGLE_RIGHT_DEG + HALF_TURN_DEG } else { ANGLE_RIGHT_DEG };
     div().flex().flex_col().gap(px(DAY_ROW_GAP_PX)).children(days.iter().zip(labels).enumerate().map(move |(i, (d, l))| {
         let (a, b) = ((d.min - lo) / span, (d.max - lo) / span);
         div()
             .h(px(DAY_H_PX))
-            .flex()
+            .row()
             .items_center()
             .gap(px(DAY_COL_GAP_PX))
             .child(div().w(px(DAY_NAME_W_PX)).font_weight(if i == 0 { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(l.weekday.clone()))
             .child(icon(condition_icon(d.condition, true), DAY_ICON_PX, icon_color(d.condition, true, palette)))
             .child(div().w(px(DAY_PRECIP_W_PX)).text_size(px(DAY_PRECIP_TEXT_PX)).text_color(palette.primary.hsla()).children(l.precip.clone()))
-            .child(div().w(px(DAY_TEMP_W_PX)).text_right().text_color(palette.on_surface_variant.hsla()).font_features(tabular_nums()).child(l.min.clone()))
+            .child(div().w(px(DAY_TEMP_W_PX)).text_end().text_color(palette.on_surface_variant.hsla()).font_features(tabular_nums()).child(l.min.clone()))
             .child(
                 div().relative().w(px(RANGE_TRACK_W_PX)).h(px(RANGE_TRACK_H_PX)).rounded_full().bg(track.hsla()).child(
                     div()
                         .absolute()
-                        .left(px(RANGE_TRACK_W_PX * a))
+                        .inset_start(px(RANGE_TRACK_W_PX * a))
                         .w(px((RANGE_TRACK_W_PX * (b - a)).max(RANGE_MIN_FILL_PX)))
                         .h_full()
                         .rounded_full()
-                        .bg(linear_gradient(ANGLE_RIGHT_DEG, linear_color_stop(cool.mix(warm, a).hsla(), 0.0), linear_color_stop(cool.mix(warm, b).hsla(), 1.0))),
+                        .bg(linear_gradient(warming, linear_color_stop(cool.mix(warm, a).hsla(), 0.0), linear_color_stop(cool.mix(warm, b).hsla(), 1.0))),
                 ),
             )
             .child(div().w(px(DAY_TEMP_W_PX)).font_weight(FontWeight::MEDIUM).font_features(tabular_nums()).child(l.max.clone()))
@@ -929,13 +936,13 @@ pub fn register(r: &mut PluginRegistry) {
                 move |palette, _, cx| {
                     let cx: &App = cx;
                     let Some(w) = hub(cx).read(cx).weather.weather.as_ref() else {
-                        return div().flex().items_center().child(icon("cloud", crate::style::bar_icon(CHIP_ICON_PX), palette.on_surface_variant)).into_any_element();
+                        return div().row().items_center().child(icon("cloud", crate::style::bar_icon(CHIP_ICON_PX), palette.on_surface_variant)).into_any_element();
                     };
                     let cfg = config(cx).read(cx).snapshot();
                     let mut cache = bar_cache.borrow_mut();
                     let l = labels(&mut cache, w, &cfg);
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(CHIP_GAP_PX))
                         .child(icon(condition_icon(w.condition, w.is_day), crate::style::bar_icon(CHIP_ICON_PX), icon_color(w.condition, w.is_day, palette)))
@@ -1057,6 +1064,30 @@ mod tests {
 
     /// The config's weather checks (`ShellConfig::shows_weather`, which a
     /// plugin's settings write is held to) name this plugin.
+    /// In Arabic the text is at the right, so the sun is at the left.
+    #[test]
+    fn the_sun_never_sits_behind_the_text() {
+        assert!(body_x_frac(false) > 0.5);
+        assert!((body_x_frac(false) + body_x_frac(true) - 1.0).abs() < f32::EPSILON);
+    }
+
+    /// Arabic read these cards from the wrong side: the hours ran left to
+    /// right, Bluetooth came before Wi-Fi, and a volume stood before its
+    /// device. A plain `flex()` is a column
+    /// here; rows go through [`Bidi::row`].
+    #[test]
+    fn the_cards_rows_follow_the_reading_direction() {
+        for (file, source) in [
+            ("weather.rs", include_str!("weather.rs")),
+            ("quick_settings.rs", include_str!("quick_settings.rs")),
+            ("audio.rs", include_str!("audio.rs")),
+        ] {
+            let code: String = source.split("mod tests").next().unwrap_or_default().split_whitespace().collect();
+            let plain = code.match_indices(".flex()").filter(|(at, found)| !code[at + found.len()..].starts_with(".flex_col()")).count();
+            assert_eq!(plain, 0, "{file} has a row that Arabic can't turn");
+        }
+    }
+
     #[test]
     fn the_configs_weather_plugin_is_this_one() {
         assert_eq!(ID, mandara_config::WEATHER_PLUGIN);

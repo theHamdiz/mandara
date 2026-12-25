@@ -43,7 +43,9 @@ ones you switched off; a plugin in neither follows its default. Exports
 older exports are upgraded the same way. An import (and applying a profile)
 never changes `[plugins]` `grants`, `enabled`, `disabled`, `switch_offs`,
 `removed` or `removed_places`: those stay as they are on this machine, and
-permissions are given in Studio → Plugins. `switch_offs` marks each
+permissions are given in Studio → Plugins. Nor does it change
+`[font_library]`: whether fonts may be fetched from the internet, and from
+which added sources, is only yours to say. `switch_offs` marks each
 plugin's latest switch-off or removal with its time (Mandara keeps it, so
 Studio notices a switch-off it never saw, such as `plugins disable` and
 `enable` from the terminal in quick succession, even while it switches the
@@ -356,7 +358,7 @@ Grouped by Studio page. Keys are config paths (`table.key`).
 | Audio & media | volume step, over-amplification, devices, routes (`audio.*`), players (`media.*`), sounds (`sounds.*`); visualizer and lyrics (Media plugin). Sound and sidebar device pickers share the labels and hidden-device choices configured here: click the current output or microphone name to choose a device |
 | Network & Bluetooth | `network.*` (`network.secret_agent`, on by default: Mandara asks for the Wi-Fi, 802.1X, VPN and mobile passwords NetworkManager needs; restart the shell to apply), `bluetooth.*` |
 | Power & idle | idle stages per power source, lock grace, battery alert levels (`power.low_percent`, `power.critical_percent`, `power.peripheral_low_percent` — also the coral mark of the battery OSD and the Bluetooth device rings), power profiles, session menu (its entries, the edge dock, grid or cards style — `session_menu.style` = `dock`, `grid` or `cards`, the cards lined up by `session_menu.cards_layout` = `row`, the default, or `column`, both centred and wrapping when they don't fit —, and where the dock opens: `session_menu.position` = `side`, the default, opposite the sidebar; `left`; `right`; `top`; `bottom`. At the bar, the menu joins an edge-frame bar or opens as a card beside a floating bar; away from the bar, it opens from the screen edge. Around the Notch bar, the background dim follows its rounded ends and shoulders, keeping the bar bright without leaving bright wallpaper at the screen corners. A bottom dock keeps it in a card above the dock), hooks (`idle.*`, `power.*`, `session_menu.*`, `hooks.*`) |
-| Date, time & location | formats, the clock panel's calendar (week numbers, `weekend` days, `hijri_dates`, `eastern_numerals`), calendars (refresh, reminders, agenda days), location, weather refresh (`datetime.*`, `calendar.*`, `location.*`, `weather.*`) |
+| Date, time & location | formats, the clock panel's calendar (week numbers, `weekend` days, `hijri_dates`, `eastern_numerals`), the digits and calendar of the desktop clocks and widgets (`desktop_numerals`, `desktop_calendar`), calendars (refresh, reminders, agenda days), location, weather refresh (`datetime.*`, `calendar.*`, `location.*`, `weather.*`) |
 | Applications | default and preferred apps, autostart (`apps.*`); `apps.skwir` (on by default; shown in About → Updates) installs and updates skwir, Mandara's Files app, on a home-folder install ([details](install.md#files-app-skwir)) |
 | Compositor | the generated drop-in (`compositor.manage`), window look, effects, rules, tags and layouts (`compositor.*`), border colours (`integrations.compositor_borders`); on MangoWM, which overview the shell opens (`compositor.mango_overview.style` = `classic`, the default packed-card overview, or a MangoWM 0.19+ workspace overview: `workspace-all`, `workspace-occupied`, `workspace-scroll-all`, `workspace-scroll-occupied`) and optional overview visuals, written only when set: the classic overview's `gap_inner` and `gap_outer` (MangoWM's `overview_gap_inner` / `overview_gap_outer`, also used by its hot area and overcircle) and the workspace overview's `gap`, `scroll_direction`, `focused_dim_opacity` and `unfocused_dim_opacity`; the Config doctor's start-up notification about new problems in your compositor config (`compositor.doctor_notify`, on by default) |
 
@@ -418,7 +420,7 @@ fixed:
 | Picture puzzle (`picture-puzzle`, opt-in) | `picture` (`online`: a photo from Wikimedia Commons; `built-in`; `wallpaper`; `own`: one you choose), `subject` (`surprise`, `animals`, `birds`, `flowers`, `food`, `buildings`, `landscapes`, `vehicles`, `space`), `pieces` (`12`, `24`, `48`, `96`, `150`, `300`), `turned` (deal pieces turned), `ghost` (the faint finished picture), `animations`, `undo`, `timer`, `accent`, `bar_progress`, `sidebar_style`, `sidebar_buttons` | online, surprise, 24, off, on, on, on, on, primary, off, solid, on |
 | Number slide (`number-slide`, opt-in) | `size` (3–8), `mark_placed`, `animations`, `undo`, `timer`, `accent`, `bar_time`, `sidebar_style`, `sidebar_buttons` | 4, on, on, on, on, primary, off, solid, on |
 | Minesweeper (`minesweeper`, opt-in) | `level` (`beginner`, `intermediate`, `expert`, `custom`), `width` (6–30), `height` (6–24), `mines` (1 to 711; at most nine fewer than the field has cells), `no_guess`, `questions`, `chords`, `undo`, `timer`, `accent`, `bar_time`, `sidebar_style`, `sidebar_buttons` | beginner, 20 × 14 with 45, off, on, on, on, on, primary, off, solid, on |
-| Jannah (`jannah`, opt-in) | `rotate` (`daily`, `hourly`: how often the desktop widgets change their reminder; the panel and sidebar pick a fresh one each time they open), `sources` (`both`, `quran`, `hadith`), `show_translation`, `arabic_size` (`small`, `medium`, `large`), `bar_label` (`glyph`, `step`), `reminders` (`off`, `morning`: one from 07:00 to noon, `spread`: `reminder_count` a day, 1–1440, evenly from `reminder_start` to `reminder_end`, `times`: at every `HH:MM` in the list `reminder_times`; other digits, `：`, and commas, semicolons or spaces between several in one entry are read too, and one that can't be read is skipped and named in Studio), `language`. The older `morning_reminder = true` still means `morning` while `reminders` is not set | daily, both, on, medium, glyph, off (5 a day, 08:00 to 22:00, no times), follow |
+| Jannah (`jannah`, opt-in) | `rotate` (`daily`, `hourly`: how often the desktop widgets change their reminder; the panel and sidebar pick a fresh one each time they open), `sources` (`both`, `quran`, `hadith`), `show_translation`, `arabic_size` (`small`, `medium`, `large`), `bar_label` (`glyph`, `step`), `reminders` (`off`, `morning`: one from 07:00 to noon, `spread`: `reminder_count` a day, 1–1440, evenly from `reminder_start` to `reminder_end`, but never more than one a minute, `times`: at every `HH:MM` in the list `reminder_times`; other digits, `：`, and commas, semicolons or spaces between several in one entry are read too, and one that can't be read is skipped and named in Studio), `language`. The older `morning_reminder = true` still means `morning` while `reminders` is not set; where it is still written, it follows what you choose in Studio or by command, so an older version keeps to it | daily, both, on, medium, glyph, off (5 a day, 08:00 to 22:00, no times), follow |
 | Qur'an (`quran`, opt-in) | `reciter` (`ar.yasseraldossari`, `mp3quran.258`, `ar.abdulsamad`, `ar.husary`, …), `translation` (an edition id; empty: the plugin language's default), `arabic_size`, `language` | Yasser Al-Dossary, default, medium, follow |
 | Hadith (`hadith`, opt-in) | `collections` (downloaded ones), `show_translation`, `arabic_size`, `hide_chain` (set the chain of narrators aside in al-Bukhari and Muslim; the hadith itself is always whole and opens with the one who tells it from the Prophet ﷺ), `rotate` (`daily`, `hourly`), `daily_collections`, `bar_label` (`glyph`, `reference`), `language` | bukhari, muslim; on; medium; on; daily; bukhari, muslim; glyph; follow |
 | Prayer times (`prayer-times`, opt-in) | `language`, `adhan` (the call to prayer at each prayer; the recording downloads once when you turn it on) | follow, off |
@@ -586,10 +588,10 @@ text remains public on the login or lock screen. See the
 | `look.shadow` | `none`, `soft` or `hard` (a solid offset copy, the sticker look); `shadow_x`, `shadow_y` (−40 … 40), `shadow_blur` (0 … 60), `shadow_opacity` (0 … 1), `shadow_tone` / `shadow_color` |
 | `look.header`, `header_size`, `header_rule` | a title line over the widget, its size and a rule under it |
 | `look.chrome` | `none`, `window` (a classic title bar with the header in it), `tape` (washi tape across the top, `tape_angle` 0 … 60) or `polaroid` (a white border with a deeper bottom); `chrome_tone` / `chrome_color` |
-| `locale.numerals` | `auto` (Eastern Arabic in Arabic, else Western), `western`, `eastern-arabic` |
-| `locale.calendar` | `gregorian`, `hijri`, `both` or `none` (clocks and the countdown; the Hijri day begins at Maghrib and follows Prayer times' correction) |
+| `locale.numerals` | `auto` (as `datetime.desktop_numerals`, and with that on `auto` too Eastern Arabic in Arabic, else Western; the Hadith, Quran and Jannah widgets always go by the language here), `western`, `eastern-arabic` |
+| `locale.calendar` | `auto` (as `datetime.desktop_calendar`, and with that on `auto` too the Gregorian date, which the depth faces pair with the Hijri one in Arabic, Persian and Urdu; the prayer widget keeps its Hijri date), `gregorian`, `hijri`, `both` or `none` (clocks and the countdown; the Hijri day begins at Maghrib and follows Prayer times' correction) |
 | `locale.language` | a language code for names and words (`ar`, `de`, …; empty = the interface's); it also sets the reading direction |
-| `locale.hijri_in_arabic` | write the Hijri date in Arabic with its own digits (default `true`) |
+| `locale.hijri_in_arabic` | write the Hijri date in Arabic with its own digits (left out: only in Arabic, Persian and Urdu) |
 
 On split-flap, Nixie and binary clocks, **No date** removes the whole date
 caption. The word clock shows only time, so Studio locks its calendar control
@@ -602,7 +604,14 @@ control because they have no separate bars.
 a list from before version 1 (no numerals, calendar or widgets font yet)
 is upgraded once to show exactly what it showed (Western digits unless
 `eastern_numerals` was set, the depth pill's two calendars, the display
-face through `widgets`). Every kind comes from a first-party plugin
+face through `widgets`). A list from before version 2 leaves what only the
+old defaults had set to the language: the depth pill's two calendars, the
+Arabic face's Eastern digits and Hijri dates in Arabic. With an Arabic,
+Persian or Urdu interface nothing changes on the screen: a value that would
+look different by itself stays written out. What you had chosen differently
+stays. `calendar = "auto"` is left out of a saved widget, which an older
+version can then still read. Every kind comes
+from a first-party plugin
 (`desktop-clocks`, `desktop-monitor`, `desktop-decorations`,
 `desktop-visualizers`, `desktop-now-playing`, `desktop-calendar`,
 `desktop-weather`, `desktop-world-clock`, `desktop-countdown`,
@@ -1445,7 +1454,7 @@ vertical positions that were never recorded.
 |---|---|---|
 | `corniche-dusk` | rose glass pills, headline clock, system monitor, now-playing card | Classic |
 | `pharos-ink` | monochrome hairline bar with mini stats, greeting clock, calendar card | Minimal |
-| `montaza-crimson` | red island bar, framed spectrum box, Arabic clock, vertical calligraphy | Expressive |
+| `montaza-crimson` | red island bar, framed spectrum box, large clock, vertical calligraphy | Expressive |
 | `qaitbay-forest` | green edge frame, giant stacked clock behind the subject, dock now-playing chip | Material You |
 | `anfushi-wave` | ocean micro pill, full-width glowing wave, katakana accent | Expressive |
 | `night-frame` | violet side bar with screen frame, greeting, calendar card, mirrored bars | Brutalist soft |
@@ -1618,7 +1627,10 @@ files at the addresses it gives. All of them see your internet address.
 Every file is checked against the size and SHA-256 hash in the list before
 it is installed. An index you add is checked the same way, but nobody at
 Mandara has looked at it, and Studio says so. An index may be up to 24 MiB
-unpacked.
+unpacked. No list can lead Mandara to your own computer or local network,
+not through a redirect either; only an index you added at such an address is
+fetched there, with its files, and from that one host. A server that sends
+almost nothing is given up.
 
 **Where they go.** Each family gets a folder in
 `$XDG_DATA_HOME/fonts/mandara/library` (normally
@@ -1632,7 +1644,9 @@ Fontconfig.
 
 **Your own files.** `.ttf`, `.otf`, `.ttc`, `.otc` and `.zip` archives with them.
 Files are checked to be real fonts; folders inside an archive are ignored,
-and links and archives that unpack to more than 2 GiB are refused.
+and links and archives that unpack to more than 2 GiB are refused. A newer
+file of a font you installed before replaces it; other weights and styles
+are added to the family.
 
 **If you close Studio early.** A family being installed is finished first,
 for up to ten seconds. The families still waiting are offered again the next

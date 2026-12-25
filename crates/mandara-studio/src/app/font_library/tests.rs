@@ -118,6 +118,12 @@ pub(in crate::app) async fn until(cx: &AsyncApp, what: &str, mut ready: impl FnM
     }
 }
 
+/// Held by tests that draw previews: [`preview_threads`] counts all of them.
+pub(in crate::app) fn previews_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The preview threads of this process.
 #[cfg(target_os = "linux")]
 pub(in crate::app) fn preview_threads() -> usize {
@@ -213,7 +219,7 @@ fn rows_follow_the_language_and_keep_their_pictures() {
 }
 
 /// A server that answers everything with `body`, a piece at a time.
-fn slow_server(body: Vec<u8>) -> String {
+pub(super) fn slow_server(body: Vec<u8>) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let host = listener.local_addr().unwrap().to_string();
     let body = Arc::new(body);
@@ -400,7 +406,7 @@ fn a_closed_studio_ends_its_fonts_and_notes_the_rest() {
                 library.start(&all, &Work::Install, cx);
             });
         });
-        until(&cx, "a download", |cx| !installs::running(cx).is_empty()).await;
+        until(&cx, "a download", |cx| installs::summary(cx).running > 0).await;
         leave(library, &cx).await;
         let closed = Rc::new(Cell::new(false));
         cx.update(|cx| {
@@ -433,8 +439,9 @@ fn a_closed_studio_ends_its_fonts_and_notes_the_rest() {
         cx.update(|cx| {
             mandara_services::font_library::left::save(&more.left, std::slice::from_ref(&six));
             installs::go_on(&more, vec![six.clone()], cx);
-            assert!(!more.left.exists() && installs::state(&six.key, cx).is_some());
+            assert!(installs::state(&six.key, cx).is_some());
         });
+        until(&cx, "the note to go", |_| !more.left.exists()).await;
         until(&cx, "the last one to fail", |cx| installs::summary(cx).failed == 1).await;
         cx.update(installs::dismiss);
         // With nothing to end, it closes at once.
@@ -449,49 +456,69 @@ fn a_closed_studio_ends_its_fonts_and_notes_the_rest() {
     });
 }
 
-/// A download draws the bar a few times a second and the list only for a
-/// row on screen, whatever arrives.
+/// The queue tells of bytes a few times a second, however fast they come.
 #[test]
-fn a_download_redraws_the_bar_and_only_rows_on_screen() {
+fn a_download_tells_the_page_a_few_times_a_second() {
     in_app(async |dir, cx| {
-        for on_screen in [false, true] {
-            let library = loaded(one_family(dir.path(), &slow_server(vec![0; PIECES * PIECE]), PIECES * PIECE), &cx).await;
-            let drawn = Rc::new(Cell::new([0_usize; 3]));
-            let started = Instant::now();
-            let watching = cx.update(|cx| {
-                library.update(cx, |library, cx| {
-                    if on_screen {
-                        let _ = library.show_first(cx);
-                    }
-                    let family = library.shown[0];
-                    library.start(&[family], &Work::Install, cx);
-                });
-                let (list, bar) = library.read_with(cx, |l, _| (l.list.clone(), l.status.clone()));
-                let count = |at: usize| {
-                    let drawn = drawn.clone();
-                    move || {
-                        let mut now = drawn.get();
-                        now[at] += 1;
-                        drawn.set(now);
-                    }
-                };
-                let (list_drawn, bar_drawn, page_drawn) = (count(0), count(1), count(2));
-                [cx.observe(&list, move |_, _| list_drawn()), cx.observe(&bar, move |_, _| bar_drawn()), cx.observe(&library, move |_, _| page_drawn())]
-            });
-            // It fails its check at the end, which counts as done here.
-            until(&cx, "the download", |cx| installs::summary(cx).failed == 1).await;
-            let [list, bar, page] = drawn.get();
-            let ticks = (started.elapsed().as_millis() / PROGRESS_EVERY.as_millis()) as usize;
-            // Asked for once at the start; started, finished and idle after it.
-            assert!((3..=ticks + 4).contains(&bar), "the bar was drawn {bar} times in {ticks} ticks");
-            assert!(page <= 2, "the page was drawn {page} times");
-            if on_screen {
-                assert!((3..=ticks + 4).contains(&list), "the list was drawn {list} times in {ticks} ticks");
-            } else {
-                assert!(list <= 2, "the list was drawn {list} times for a row out of sight");
-            }
-            drop(watching);
-            cx.update(stop);
+        let library = loaded(one_family(dir.path(), &slow_server(vec![0; PIECES * PIECE]), PIECES * PIECE), &cx).await;
+        let told = Rc::new(Cell::new(0));
+        let started = Instant::now();
+        let watching = cx.update(|cx| {
+            library.update(cx, |library, cx| library.start(&[library.shown[0]], &Work::Install, cx));
+            let told = told.clone();
+            cx.observe(&library.read(cx).views.bar.clone(), move |_, _| told.set(told.get() + 1))
+        });
+        // It fails its check at the end, which counts as done here.
+        until(&cx, "the download", |cx| installs::summary(cx).failed == 1).await;
+        let ticks = (started.elapsed().as_millis() / PROGRESS_EVERY.as_millis()) as usize;
+        // Twice at the start; started, finished and idle after it.
+        assert!((3..=ticks + 5).contains(&told.get()), "the bar was drawn {} times in {ticks} ticks", told.get());
+        drop(watching);
+        cx.update(stop);
+    });
+}
+
+/// What was left is noted off the window's thread, the newest last.
+#[test]
+fn the_newest_note_of_what_was_left_stays() {
+    in_app(async |dir, cx| {
+        let file = dir.path().join("left.json");
+        let left = |n: usize| Left { key: Key { source: "s".into(), family: format!("F{n}") }, work: Work::Install, bytes: 0 };
+        let notes: Vec<_> = cx.update(|cx| (0..40).map(|n| installs::note_left(file.clone(), vec![left(n)], cx)).collect());
+        for note in notes {
+            note.recv().await.unwrap();
         }
+        let env = Env { left: file.clone(), ..one_family(dir.path(), "127.0.0.1:9", 4) };
+        assert_eq!(mandara_services::font_library::left::load(&file, &env.store), [left(39)]);
+        cx.update(|cx| installs::note_left(file.clone(), Vec::new(), cx)).recv().await.unwrap();
+        assert!(!file.exists());
+    });
+}
+
+/// The plugin goes off just as a font is done: the running shell still
+/// takes it into use.
+#[test]
+fn a_font_done_just_before_the_end_reaches_the_shell() {
+    in_app(async |dir, cx| {
+        let env = one_family(dir.path(), "127.0.0.1:9", 4);
+        let file = dir.path().join("Mine.ttf");
+        std::fs::write(&file, FONT).unwrap();
+        let (told, asked) = async_channel::unbounded();
+        cx.update(|cx| {
+            cx.set_global(crate::perf::ShellIpc(Arc::new(move |words| {
+                let _ = told.try_send(words);
+                Ok(())
+            })));
+            installs::add(&env, [(Key::import(std::slice::from_ref(&file)), Work::Import(vec![file]), 0)], cx);
+            // The window's thread sees none of it before it is off.
+            let start = Instant::now();
+            while env.store.installed().is_empty() {
+                assert!(start.elapsed() < PATIENCE);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            stop(cx);
+        });
+        until(&cx, "the shell to be told", |_| !asked.is_empty()).await;
+        assert_eq!(asked.try_recv().unwrap(), ["fonts", "reload"]);
     });
 }

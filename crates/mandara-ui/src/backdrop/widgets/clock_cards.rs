@@ -42,8 +42,7 @@ fn digits(s: &ClockStrings) -> [u32; 4] {
 
 /// Lay out clock marks from the resolved time strings without starting a timer.
 pub fn clock(c: &ClockWidget, s: &ClockStrings, k: f32, m: &mut dyn Measure) -> Vec<Mark> {
-    let probe = Lingo::of(&c.locale, s.rtl, None);
-    let l = Lingo { eastern: c.eastern(probe.arabic()), ..probe };
+    let l = Lingo::of_clock(c, s.rtl);
     let mut marks = Vec::new();
     if c.face == ClockFace::Word {
         let font = style(c.look.font, WORD_SIZE * k, face::SEMIBOLD);

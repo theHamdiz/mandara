@@ -1909,23 +1909,42 @@ fn unify_arabic_words(
             .char_indices()
             .find(|(_, ch)| !in_word(*ch))
             .map_or(run_end, |(at, _)| span.end + at);
-        let word = &text[head..tail];
-        if head == span.end || tail == span.end || !word.chars().any(is_arabic_codepoint) {
+        if head == span.end || tail == span.end {
             push(&mut unified, RunSpan { start: from, ..span });
             done = span.end;
             continue;
         }
-        let covered = |slot: Option<usize>| {
-            let font_id = slot_font_id(slot, primary, fallback_chain);
-            word.chars().filter(|ch| covers(font_id, *ch)).count()
-        };
-        // The first of equals wins.
-        let mut slot = span.slot;
-        for other in spans[ix + 1..].iter().take_while(|other| other.start < tail) {
-            if covered(other.slot) > covered(slot) {
-                slot = other.slot;
+        // The word is looked through once, whatever number of spans it has.
+        let word = &text[head..tail];
+        let parts = || spans[ix..].iter().take_while(|part| part.start < tail);
+        if !word.chars().any(is_arabic_codepoint) {
+            for part in parts() {
+                push(
+                    &mut unified,
+                    RunSpan { start: part.start.max(from), end: part.end.min(tail), ..*part },
+                );
+            }
+            done = tail;
+            continue;
+        }
+        // Each face in it, and how much of it that face covers.
+        let mut faces: SmallVec<[(Option<usize>, FontId, usize); 4]> = SmallVec::new();
+        for part in parts() {
+            if faces.iter().all(|(slot, ..)| *slot != part.slot) {
+                faces.push((part.slot, slot_font_id(part.slot, primary, fallback_chain), 0));
             }
         }
+        for ch in word.chars() {
+            for (_, font_id, covered) in &mut faces {
+                *covered += usize::from(covers(*font_id, ch));
+            }
+        }
+        // The first of equals wins.
+        let slot = faces
+            .iter()
+            .rev()
+            .max_by_key(|(.., covered)| *covered)
+            .map_or(span.slot, |(slot, ..)| *slot);
         push(&mut unified, RunSpan { start: from, end: head, ..span });
         push(
             &mut unified,
@@ -2398,6 +2417,17 @@ mod tests {
         };
         assert_ne!(before, fresh, "the letters are as wide with the font as without");
         assert_eq!(breaks(&system), fresh);
+        // One in use while they change, as the files are synced on another
+        // thread than text is drawn on, isn't kept for the next line.
+        let handle = {
+            let mut wrapper = system.line_wrapper(gpui::font("IBM Plex Sans"), gpui::px(16.));
+            let text = "कखगघ ".repeat(12);
+            let _ = wrapper.wrap_line(&[gpui::LineFragment::text(&text)], gpui::px(150.), Default::default()).count();
+            wrapper
+        };
+        assert!(system.sync_font_files(&dir, &[])?);
+        drop(handle);
+        assert_eq!(breaks(&system), before);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }
@@ -3142,6 +3172,42 @@ mod tests {
         // A mark that belongs to the number or the Latin word stays with it.
         assert_eq!(parts("قطعة (15)"), [("قطعة", true), (" (15)", false)]);
         assert_eq!(parts("Best: صورة"), [("Best: ", false), ("صورة", true)]);
+    }
+
+    // Mandara patch 6.
+    #[test]
+    fn a_word_of_many_spans_is_looked_through_once() {
+        let primary = fid(0);
+        let fb = chain(&[1, 2]);
+        let asked = std::cell::Cell::new(0usize);
+        // The spans of a word whose letters take turns between two faces,
+        // both of which have every other letter; the second face has one more.
+        let unify = |text: &str| {
+            let mut spans: SmallVec<[RunSpan; 4]> = SmallVec::new();
+            for (ix, (at, ch)) in text.char_indices().enumerate() {
+                let slot = Some(ix % 2);
+                spans.push(span(at, at + ch.len_utf8(), slot, slot_font_id(slot, primary, &fb)));
+            }
+            asked.set(0);
+            unify_arabic_words(text, &mut spans, primary, &fb, &|id, ch| {
+                asked.set(asked.get() + 1);
+                if id == fid(1) { ch == 'ب' } else { ch == 'م' }
+            });
+            (spans, asked.get())
+        };
+        for pairs in [2, 8, 64] {
+            let text = "بم".repeat(pairs) + "مم";
+            let (spans, asked) = unify(&text);
+            assert_eq!(spans.as_slice(), &[span(0, text.len(), Some(1), fid(2))]);
+            assert_eq!(asked, 2 * text.chars().count(), "once for each letter and face");
+        }
+        // Equals: the first face keeps the word.
+        let text = "بم".repeat(4);
+        assert_eq!(unify(&text).0.as_slice(), &[span(0, text.len(), Some(0), fid(1))]);
+        // A word without Arabic keeps its spans, and nothing is asked.
+        let (spans, asked) = unify("字文字文 字");
+        assert_eq!((spans.len(), asked), (6, 0));
+        assert!(spans.iter().zip(&spans[1..]).all(|(a, b)| a.end == b.start));
     }
 
     #[test]

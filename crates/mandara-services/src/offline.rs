@@ -66,24 +66,49 @@ pub fn check() -> Result<(), String> {
 
 // Loopback fixtures must neither read the owner's config nor race the offline
 // switch test. This gate and state override do not exist in a shipped build.
+// Any number of fixtures run together: they all want the switch off. The
+// switch test waits until none is left and holds new ones up meanwhile.
 #[cfg(test)]
-static TEST_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static TEST_GATE: Mutex<Fixtures> = Mutex::new(Fixtures { running: 0, previous: FOLLOW_FILE });
+#[cfg(test)]
+static LAST_FIXTURE_GONE: parking_lot::Condvar = parking_lot::Condvar::new();
 
 #[cfg(test)]
-pub(crate) struct OnlineFixture {
-    _guard: std::sync::MutexGuard<'static, ()>,
+struct Fixtures {
+    running: usize,
+    /// The state the first one found.
     previous: u8,
 }
 
 #[cfg(test)]
+pub(crate) struct OnlineFixture(());
+
+#[cfg(test)]
 pub(crate) fn online_fixture() -> OnlineFixture {
-    let guard = TEST_GATE.lock().unwrap_or_else(|error| error.into_inner());
-    OnlineFixture { _guard: guard, previous: STATE.swap(ONLINE, Ordering::Relaxed) }
+    let mut gate = TEST_GATE.lock();
+    if gate.running == 0 {
+        gate.previous = STATE.swap(ONLINE, Ordering::Relaxed);
+    }
+    gate.running += 1;
+    OnlineFixture(())
+}
+
+/// How many fixtures keep the switch off.
+#[cfg(test)]
+pub(crate) fn fixtures() -> usize {
+    TEST_GATE.lock().running
 }
 
 #[cfg(test)]
 impl Drop for OnlineFixture {
-    fn drop(&mut self) { STATE.store(self.previous, Ordering::Relaxed); }
+    fn drop(&mut self) {
+        let mut gate = TEST_GATE.lock();
+        gate.running -= 1;
+        if gate.running == 0 {
+            STATE.store(gate.previous, Ordering::Relaxed);
+            LAST_FIXTURE_GONE.notify_all();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -92,7 +117,8 @@ mod tests {
 
     #[test]
     fn switch_blocks_requests() {
-        let _gate = TEST_GATE.lock().unwrap_or_else(|error| error.into_inner());
+        let mut gate = TEST_GATE.lock();
+        LAST_FIXTURE_GONE.wait_while(&mut gate, |gate| gate.running > 0);
         set(true);
         assert!(is_offline());
         assert!(check().is_err());
@@ -102,5 +128,19 @@ mod tests {
         assert_eq!(crate::marketplace::search("mandara").map(|_| ()).unwrap_err(), blocked());
         set(false);
         assert!(check().is_ok());
+    }
+
+    /// A test with a server of its own must not wait for the slow ones of
+    /// other tests.
+    #[test]
+    fn fixtures_do_not_wait_for_each_other() {
+        let _one = online_fixture();
+        let (done, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            drop(online_fixture());
+            let _ = done.send(());
+        });
+        assert!(waited.recv_timeout(std::time::Duration::from_secs(20)).is_ok(), "waited for the other one");
+        assert!(!is_offline());
     }
 }

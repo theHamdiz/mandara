@@ -37,6 +37,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, ANGLE_RIGHT_DEG, HEADER_H, PanelShape, SECTION_H_PX, ViewSet, WASH_SOFT, chip, empty_state, glass_card, glow, header, partner,
     pill_button, readable, redraw_in, section, wash,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{dot, icon};
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -46,6 +47,7 @@ use crate::text_field::TextField;
 pub const ID: &str = "world-clock";
 
 mod planner;
+use planner::PLANNER_HOURS;
 
 // ── Layout ───────────────────────────────────────────────────────────────
 
@@ -129,7 +131,6 @@ const MOON_L: f32 = 0.75;
 /// their offsets / heights / alphas, the selection band inset and alpha,
 /// the centre line, and the knob (side, inset, dot, glow).
 const PLANNER_TRACK_H: f32 = 30.0;
-const PLANNER_HOURS: i64 = 24;
 const MAJOR_TICK_EVERY: i64 = 6;
 const TICK_TOP_PX: (f32, f32) = (9.0, 12.0);
 const TICK_H_PX: (f32, f32) = (12.0, 6.0);
@@ -279,11 +280,13 @@ fn offset_label(seconds: i32) -> String {
         (0, _, _) => t("Same time").to_string(),
         (sign, h, m) => {
             let s = if sign > 0 { "+" } else { "−" };
-            match (h, m) {
-                (0, m) => format!("{s}{m} m"),
-                (h, 0) => format!("{s}{h} h"),
-                (h, m) => format!("{s}{h} h {m} m"),
-            }
+            let (hours, minutes) = (|n: u32| tf("{n} h", &[("n", &n)]), |n: u32| tf("{n} m", &[("n", &n)]));
+            let length = match (h, m) {
+                (0, m) => minutes(m),
+                (h, 0) => hours(h),
+                (h, m) => format!("{} {}", hours(h), minutes(m)),
+            };
+            crate::bidi::signed(s, &length, crate::bidi::rtl())
         }
     }
 }
@@ -410,7 +413,8 @@ fn build_row<Tz: chrono::TimeZone>(place: &Place, at: DateTime<Tz>, h24: bool, w
     }
     let (primary, secondary) = match (arabic_ui, place.arabic) {
         (true, Some(ar)) => (SharedString::from(ar), Some(SharedString::from(place.name.clone()))),
-        (false, Some(ar)) => (SharedString::from(place.name.clone()), Some(SharedString::from(ar))),
+        // Arabic text only where its script is read.
+        (false, Some(ar)) if mandara_i18n::language().is_rtl() => (SharedString::from(place.name.clone()), Some(SharedString::from(ar))),
         _ => (SharedString::from(place.name.clone()), None),
     };
     let start = at - chrono::Duration::minutes(MINUTES_PER_SEGMENT * STRIP_SEGMENTS as i64 / 2);
@@ -449,13 +453,15 @@ fn sky_colors(palette: &MandaraPalette) -> (Color, Color, Color) {
 }
 
 /// The 24 h strip centred on the row's instant: sky colour per half hour
-/// (when the city's coordinates are known) with working hours underlined.
+/// (when the city's coordinates are known) with working hours underlined,
+/// in reading order like the meeting planner above it.
 fn day_strip(row: &Row, palette: &MandaraPalette) -> AnyElement {
     let (day, dusk, night) = sky_colors(palette);
     let neutral = palette.on_surface.with_alpha(super::panel_fx::alpha(STRIP_NEUTRAL_ALPHA, palette));
     let work = readable(palette.primary, palette).with_alpha(STRIP_WORK_ALPHA);
     let (day, dusk) = (day.with_alpha(STRIP_DAY_ALPHA), dusk.with_alpha(STRIP_DUSK_ALPHA));
     let last = row.strip.len().saturating_sub(1);
+    let (left, right) = if crate::bidi::rtl() { (last, 0) } else { (0, last) };
     let segments = row.strip.iter().enumerate().map(move |(i, (sky, working))| {
         let fill = match sky {
             Some(Sky::Day) => day,
@@ -468,13 +474,13 @@ fn day_strip(row: &Row, palette: &MandaraPalette) -> AnyElement {
             .flex()
             .flex_col()
             .gap(px(STRIP_GAP_PX))
-            .child(div().h(px(STRIP_H)).bg(fill.hsla()).when(i == 0, |el| el.rounded_l(px(crate::style::radius(STRIP_RADIUS_PX)))).when(i == last, |el| el.rounded_r(px(crate::style::radius(STRIP_RADIUS_PX)))))
+            .child(div().h(px(STRIP_H)).bg(fill.hsla()).when(i == left, |el| el.rounded_l(px(crate::style::radius(STRIP_RADIUS_PX)))).when(i == right, |el| el.rounded_r(px(crate::style::radius(STRIP_RADIUS_PX)))))
             .child(div().h(px(STRIP_UNDERLINE_PX)).when(*working, |el| el.bg(work.hsla())))
     });
     div()
         .relative()
         .w_full()
-        .flex()
+        .row()
         .children(segments)
         // The shared "this instant" marker.
         .child(
@@ -537,7 +543,7 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
         .justify_between()
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(ROW_INNER_GAP_PX))
                 .child(sky_glyph(row.sky_now, palette))
@@ -549,7 +555,7 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
                         .flex_col()
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap(px(INLINE_GAP_PX))
                                 .child(div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().child(row.primary.clone()))
@@ -563,7 +569,7 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
                 .child(
                     div()
                         .flex_none()
-                        .flex()
+                        .ltr_row()
                         .items_end()
                         .gap(px(CLOCK_GAP_PX))
                         .font_family(c.display.clone())
@@ -590,10 +596,10 @@ fn city_row(row: &Row, c: &Ctx<'_>) -> AnyElement {
 }
 
 /// The meeting planner: a track with hour ticks and a knob that shifts all
-/// clocks by up to ±12 h in 15-minute steps.
+/// clocks by up to ±12 h in 15-minute steps, earlier at the reading start.
 fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: SharedString, views: &ViewSet, palette: &MandaraPalette, radius: f32) -> AnyElement {
     let accent = readable(palette.primary, palette);
-    let v = fraction_for(shift.get());
+    let v = planner::across(fraction_for(shift.get()));
     let bounds = bounds.clone();
     let pick = {
         let bounds = bounds.clone();
@@ -672,6 +678,7 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
             }
         });
     let label = |s: SharedString| caption(s, palette).font_features(tabular_nums());
+    let [earliest, latest] = planner::end_labels();
     glass_card(palette)
         .rounded(px(radius))
         .h(px(PLANNER_H))
@@ -681,12 +688,12 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
         .gap(px(BLOCK_GAP_PX))
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .justify_between()
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .child(icon("calendar", PLANNER_ICON_PX, accent))
@@ -702,7 +709,7 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
                 ),
         )
         .child(track)
-        .child(div().flex().justify_between().child(label("−12 h".into())).child(label(t("now").into())).child(label("+12 h".into())))
+        .child(div().row().justify_between().child(label(earliest)).child(label(t("now").into())).child(label(latest)))
         .into_any_element()
 }
 
@@ -723,7 +730,7 @@ fn result_row(hit: &Hit, already: bool, field: &Entity<TextField>, views: &ViewS
         .h(px(RESULT_H))
         .px(px(RESULT_PAD_X_PX))
         .rounded(px(crate::style::radius(RESULT_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(RESULT_GAP_PX))
         .when(!already, |el| el.cursor_pointer().hover(|s| s.bg(palette.on_surface.with_alpha(RESULT_HOVER_ALPHA).hsla())))
@@ -733,11 +740,11 @@ fn result_row(hit: &Hit, already: bool, field: &Entity<TextField>, views: &ViewS
             div()
                 .flex_1()
                 .min_w(px(0.0))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
                 .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).truncate().child(SharedString::from(m.name.clone())))
-                .when_some(m.arabic, |el, ar| el.child(div().font_family(arabic_font.clone()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(ar)))
+                .when_some(m.arabic.filter(|_| mandara_i18n::language().is_rtl()), |el, ar| el.child(div().font_family(arabic_font.clone()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(ar)))
                 .child(caption(m.zone.clone(), palette).truncate()),
         )
         .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(hit.time.clone()))
@@ -917,7 +924,7 @@ impl View {
             .flex()
             .flex_col()
             .gap(px(BLOCK_GAP_PX))
-            .child(div().flex().child(search_box("wc-clear", &self.field, &query, palette, cx)))
+            .child(div().row().child(search_box("wc-clear", &self.field, &query, palette, cx)))
             .when(!query_trimmed.is_empty(), |el| {
                 if hits.is_empty() {
                     el.child(
@@ -1261,6 +1268,8 @@ mod tests {
         assert_eq!(utc_label(3 * 3600), "UTC+3");
         assert_eq!(utc_label(5 * 3600 + 45 * 60), "UTC+5:45");
         assert_eq!(utc_label(0), "UTC");
+        let _arabic = mandara_i18n::scoped(Some(mandara_i18n::Lang::Ar));
+        assert!(offset_label(-3600).starts_with("\u{200F}\u{200E}−1 "), "the sign stays on the left of its number");
     }
 
     #[test]
@@ -1296,9 +1305,12 @@ mod tests {
     #[test]
     fn rows_cover_the_day_strip() {
         let place = wc::resolve("Cairo").expect("Cairo resolves");
-        let row = build_row(&place, Local::now(), true, (9, 17), false);
-        assert_eq!(row.strip.len(), STRIP_SEGMENTS);
-        assert!(row.secondary.as_ref().is_some_and(|(_, arabic)| *arabic));
+        let row = |lang| mandara_i18n::with_language(Some(lang), || build_row(&place, Local::now(), true, (9, 17), lang == Lang::Ar));
+        assert_eq!(row(Lang::En).strip.len(), STRIP_SEGMENTS);
+        for lang in Lang::ALL {
+            let arabic = [row(lang).primary, row(lang).secondary.map(|(name, _)| name).unwrap_or_default()].concat().chars().any(|c| ARABIC_BLOCK.contains(&c));
+            assert_eq!(arabic, lang.is_rtl(), "{lang:?}");
+        }
     }
 
     #[test]

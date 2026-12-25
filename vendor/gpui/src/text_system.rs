@@ -301,10 +301,20 @@ impl TextSystem {
     /// Layouts already in progress may complete against the previous font set.
     pub fn add_fonts(&self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         self.platform_text_system.add_fonts(fonts)?;
+        self.fonts_changed();
+        Ok(())
+    }
+
+    /// Mandara patch 17: forgets how fonts were resolved and drops the kept
+    /// line wrappers, once the platform has the new fonts. The generation
+    /// changes under the pool's lock, so the pool only ever holds wrappers
+    /// of the current one: see [`Self::line_wrapper`] and the handle's drop.
+    fn fonts_changed(&self) {
         self.font_ids_by_font.write().clear();
         self.missing_glyph_reporter.reset();
+        let mut wrapper_pool = self.wrapper_pool.lock();
+        wrapper_pool.clear();
         self.font_generation.fetch_add(1, Ordering::Release);
-        Ok(())
     }
 
     /// Mandara patch 17: makes the fonts read from files below `dir` exactly
@@ -316,14 +326,22 @@ impl TextSystem {
     pub fn sync_font_files(&self, dir: &std::path::Path, files: &[std::path::PathBuf]) -> Result<bool> {
         let changed = self.platform_text_system.sync_font_files(dir, files)?;
         if changed {
-            self.font_ids_by_font.write().clear();
+            // Both are filled under the lock their value is worked out
+            // under, so none from before the change can follow this.
             self.font_metrics.write().clear();
             self.raster_bounds.write().clear();
-            self.wrapper_pool.lock().clear();
-            self.missing_glyph_reporter.reset();
-            self.font_generation.fetch_add(1, Ordering::Release);
+            self.fonts_changed();
         }
         Ok(changed)
+    }
+
+    /// A number that changes whenever fonts are added or the platform's
+    /// fallbacks change, for whoever keeps shaped lines longer than a frame.
+    // Mandara patch 24: see `MANDARA-PATCHES.md`.
+    pub fn fonts_generation(&self) -> usize {
+        self.font_generation
+            .load(Ordering::Acquire)
+            .wrapping_add(self.platform_text_system.font_fallbacks_generation())
     }
 
     /// Takes the receiver for missing-glyph reports.
@@ -545,6 +563,7 @@ impl TextSystem {
         LineWrapperHandle {
             wrapper: Some(wrapper),
             text_system: self.clone(),
+            font_generation: self.font_generation.load(Ordering::Acquire),
         }
     }
 
@@ -862,23 +881,33 @@ impl WindowTextSystem {
     }
 
     /// Mandara patch: whether `text` takes at most `max_lines` lines once it
-    /// is shaped and wrapped at `wrap_width`. `cut` is what was left of it by
-    /// the widths of its single characters: a text far longer than that isn't
-    /// even shaped. Asks the cached lines, and leaves nothing in the cache of
-    /// wrapped ones, whose keys don't tell a clamped layout from a whole one.
+    /// is shaped and wrapped at `wrap_width`. One far longer than there is
+    /// room for isn't even shaped. Asks the cached lines, and leaves nothing
+    /// in the cache of wrapped ones, whose keys don't tell a clamped layout
+    /// from a whole one.
     pub fn fits_wrapped(
         &self,
         text: &str,
-        cut: &str,
         font_size: Pixels,
         runs: &[TextRun],
         wrap_width: Pixels,
         max_lines: usize,
     ) -> bool {
-        /// Joined letters take half the width of single ones at the least.
-        const JOINED: usize = 2;
-        if text.trim_end().len() > cut.len() * JOINED {
-            return false;
+        // The least a character takes, in ems: half of what it does in
+        // plain text or less, with marks and joined letters allowed for,
+        // and for an emoji its share of a whole family in one glyph.
+        let mut room = wrap_width / font_size * max_lines as f32;
+        for c in text.trim_end().chars() {
+            room -= match u32::from(c) {
+                0..0x80 => 1. / 4.,
+                0x200B..=0x200F | 0xFE00..=0xFE0F => 0.,
+                0x2E80..0xFB00 => 1. / 2.,
+                0x1F000.. => 1. / 12.,
+                _ => 1. / 6.,
+            };
+            if room < 0. {
+                return false;
+            }
         }
         let mut left = max_lines;
         let mut start = 0;
@@ -893,7 +922,16 @@ impl WindowTextSystem {
                 let within = runs_within(runs, start..start + line.len());
                 self.layout_line(line, font_size, &within, None)
             };
+            if layout.width > wrap_width * left as f32 {
+                return false;
+            }
             if layout.width > wrap_width {
+                // The wrapping below counts on glyphs that follow each other
+                // from the left; right-to-left ones don't.
+                let glyphs = layout.runs.iter().flat_map(|run| &run.glyphs);
+                if !glyphs.map(|glyph| glyph.position.x).is_sorted() {
+                    return false;
+                }
                 let rows = 1 + layout
                     .compute_wrap_boundaries(line, wrap_width, Some(left + 1))
                     .len();
@@ -1017,19 +1055,28 @@ struct FontIdWithSize {
 pub struct LineWrapperHandle {
     wrapper: Option<LineWrapper>,
     text_system: Arc<TextSystem>,
+    /// Mandara patch 17: the fonts there were when the wrapper was handed out.
+    font_generation: usize,
 }
 
 impl Drop for LineWrapperHandle {
     fn drop(&mut self) {
         let mut state = self.text_system.wrapper_pool.lock();
-        let wrapper = self.wrapper.take().unwrap();
-        state
-            .get_mut(&FontIdWithSize {
-                font_id: wrapper.font_id,
-                font_size: wrapper.font_size,
-            })
-            .unwrap()
-            .push(wrapper);
+        // Mandara patch 17: the fonts may have changed on another thread
+        // meanwhile. The letter widths this one remembers are then of fonts
+        // that may be gone, and its place in the pool is.
+        if self.font_generation != self.text_system.font_generation.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(wrapper) = self.wrapper.take() {
+            state
+                .entry(FontIdWithSize {
+                    font_id: wrapper.font_id,
+                    font_size: wrapper.font_size,
+                })
+                .or_default()
+                .push(wrapper);
+        }
     }
 }
 
@@ -1454,5 +1501,14 @@ mod missing_glyph_tests {
 
     fn missing_glyph(grapheme: &'static str) -> MissingGlyph {
         MissingGlyph::new(grapheme.into(), FallbackFontClass::Proportional)
+    }
+
+    #[test]
+    fn added_fonts_change_the_generation() {
+        let text_system = TextSystem::new(Arc::new(crate::NoopTextSystem::new()));
+        let before = text_system.fonts_generation();
+        assert_eq!(text_system.fonts_generation(), before);
+        text_system.add_fonts(Vec::new()).unwrap();
+        assert_ne!(text_system.fonts_generation(), before);
     }
 }

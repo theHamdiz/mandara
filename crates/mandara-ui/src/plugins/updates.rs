@@ -602,7 +602,7 @@ fn checked_label(ts: i64) -> String {
             let date = chrono::Local
                 .timestamp_opt(ts, 0)
                 .single()
-                .map(|d| d.format("%d %b").to_string())
+                .map(|d| crate::widgets::clock::localized(&d, "%d %b"))
                 .unwrap_or_default();
             tf("Checked {date}", &[("date", &date)])
         }
@@ -1256,7 +1256,7 @@ fn news_card(m: &Shared, i: usize, radius: f32, palette: &MandaraPalette) -> Any
                 chrono::Local
                     .timestamp_opt(ts, 0)
                     .single()
-                    .map(|d| d.format("%d %b %Y").to_string())
+                    .map(|d| crate::widgets::clock::localized(&d, "%d %b %Y"))
                     .unwrap_or_default()
             });
             (

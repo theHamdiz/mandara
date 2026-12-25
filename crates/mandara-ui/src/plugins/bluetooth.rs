@@ -151,7 +151,7 @@ fn connected_card(i: usize, d: &BluetoothDevice, (critical, warn): (u8, u8), pal
         .rounded(px(radius))
         .h(px(CARD_H))
         .px(px(CARD_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(CARD_GAP_X_PX))
         .child(
@@ -186,7 +186,7 @@ fn connected_card(i: usize, d: &BluetoothDevice, (critical, warn): (u8, u8), pal
             };
             el.child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(BATTERY_GAP_PX))
                     .child(ring(level, BATTERY_RING_PX, BATTERY_RING_STROKE_PX, readable(color, palette), palette.on_surface.with_alpha(BATTERY_TRACK_ALPHA)))
@@ -206,7 +206,7 @@ fn device_row(key: &'static str, i: usize, d: &BluetoothDevice, palette: &Mandar
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
         .rounded(px(crate::style::radius(ROW_RADIUS_PX)))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_GAP_PX))
         .cursor_pointer()
@@ -254,7 +254,7 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>) -> impl
         let nearby: Vec<&BluetoothDevice> = s.devices.iter().filter(|d| !d.connected && !d.paired).take(MAX_LIST.saturating_sub(paired.len()).max(MIN_NEARBY)).collect();
 
         let controls = div()
-            .flex()
+            .row()
             .items_center()
             .gap(px(CONTROLS_GAP_PX))
             .when(s.powered, |el| {

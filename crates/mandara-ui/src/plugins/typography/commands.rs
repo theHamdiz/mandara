@@ -4,54 +4,91 @@
 //! Each command opens what it needs on a worker thread and lets go of it
 //! when it answers. Searching reads only what was fetched before; fetching
 //! happens for `install` and `sources refresh`, which are asked for by name.
+//! At most [`AT_ONCE`] run at a time, and switching the plugin off stops
+//! them.
 
-use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gpui::{App, AsyncApp};
 use mandara_config::ShellConfig;
 use mandara_i18n::{t, tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PluginRegistry};
 use mandara_services::font_library::source::{added_id, check_address, find_added, MAX_ADDED};
-use mandara_services::font_library::{queue, view, Category, Env, Filter, Installed, Key, Library, Outcome, Script, Sort, State, Work};
+use mandara_services::font_library::{queue, view, Category, Env, Filter, Halt, Installed, Key, Library, Outcome, Script, Sort, State, Work};
 use serde_json::{Value, json};
+
+use mandara_config::paths::expand_tilde;
 
 use crate::state::{config, update_config};
 
 /// Families `fonts search` prints unless told otherwise.
 const SEARCH_LIMIT: usize = 50;
 
-/// Runs `work` on a thread of its own and answers with its result;
-/// `after` runs in the shell first, on success.
-fn job(cx: &mut App, work: impl FnOnce() -> Result<Value, String> + Send + 'static, after: impl FnOnce(Value, async_channel::Sender<Result<String, String>>, &mut App) + 'static) -> Output {
-    let (tx, rx) = async_channel::bounded::<Result<Value, String>>(1);
-    let spawned = std::thread::Builder::new().name("mandara-fonts-cmd".into()).spawn(move || {
-        let result = work();
+/// Commands at work at the same time: each has a thread, and most read the
+/// lists.
+const AT_ONCE: usize = 4;
+static AT_WORK: AtomicUsize = AtomicUsize::new(0);
+
+/// A command's place among the ones at work.
+struct Place;
+
+impl Place {
+    fn take() -> Option<Self> {
+        AT_WORK.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < AT_ONCE).then_some(n + 1)).ok().map(|_| Self)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        AT_WORK.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+type Reply = async_channel::Sender<Result<String, String>>;
+type Answer = Result<Value, String>;
+
+/// Runs `work` on a thread of its own; `after` answers with its result, in
+/// the shell. When the plugin goes off meanwhile, `work` is told to stop.
+fn job(cx: &mut App, work: impl FnOnce(&Halt) -> Answer + Send + 'static, after: impl FnOnce(Answer, Reply, &mut App) + 'static) -> Result<Output, String> {
+    let place = Place::take().ok_or_else(|| t("Too many font commands are running; try again when one is done"))?;
+    let halt = Arc::new(Halt::default());
+    let watching = {
+        let (halt, offs) = (halt.clone(), config(cx).read(cx).get().plugins.switch_offs(super::ID));
+        cx.observe(&config(cx), move |config, cx| {
+            let plugins = &config.read(cx).get().plugins;
+            // Off and on again counts too.
+            if plugins.switch_offs(super::ID) != offs || !super::on_in(plugins, cx) {
+                halt.stop();
+            }
+        })
+    };
+    let result = crate::font_library::on_thread("mandara-fonts-cmd", move || {
+        let _place = place;
+        let result = work(&halt);
         // The lists it read are gone again.
         mandara_services::memory::request_trim();
-        let _ = tx.send_blocking(result);
+        result
     });
-    if let Err(e) = spawned {
-        tracing::warn!("fonts command: {e}");
-    }
     let (reply, out) = async_channel::bounded(1);
-    cx.spawn(async move |cx: &mut AsyncApp| match rx.recv().await.unwrap_or_else(|_| Err(t("The service did not reply").into())) {
-        Ok(value) => cx.update(|cx| after(value, reply, cx)),
-        Err(e) => {
-            let _ = reply.try_send(Err(e));
-        }
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let result = result.recv().await.unwrap_or_else(|_| Err(t("The service did not reply").into()));
+        drop(watching);
+        cx.update(|cx| after(result, reply, cx));
     })
     .detach();
-    Output::Pending(out)
+    Ok(Output::Pending(out))
 }
 
-fn answer(value: Value, reply: async_channel::Sender<Result<String, String>>, _: &mut App) {
-    let _ = reply.try_send(Ok(serde_json::to_string_pretty(&value).unwrap_or_default()));
+fn answer(result: Answer, reply: Reply, _: &mut App) {
+    let _ = reply.try_send(result.map(|value| serde_json::to_string_pretty(&value).unwrap_or_default()));
 }
 
-/// Answers once the shell draws with the fonts as they are now.
-fn answer_reloaded(value: Value, reply: async_channel::Sender<Result<String, String>>, cx: &mut App) {
-    crate::font_library::reload(|c| &c.typography, move |_, cx| answer(value, reply, cx), cx);
+/// Answers once the shell draws with the fonts as they are now: what was
+/// done before an error or a stop counts too.
+fn answer_reloaded(result: Answer, reply: Reply, cx: &mut App) {
+    crate::font_library::reload(|c| &c.typography, move |_, cx| answer(result, reply, cx), cx);
 }
 
 fn env(cx: &App) -> Env {
@@ -112,7 +149,7 @@ fn script_code(script: Script) -> Script {
     code
 }
 
-fn search(env: &Env, asked: &Search) -> Result<Value, String> {
+fn search(env: &Env, asked: &Search) -> Answer {
     let library = env.sources().open();
     if library.is_empty() {
         return Err(t("The font list hasn't been fetched yet: run `mandara msg fonts sources refresh`").into());
@@ -152,30 +189,80 @@ fn family_list(text: &str) -> Vec<&str> {
     text.split(',').map(str::trim).filter(|n| !n.is_empty()).collect()
 }
 
-/// The files `text` names, when it begins with a path. File names have
-/// commas too (`Inter[opsz,wght].ttf`): only one before another path
-/// parts two.
-fn as_files(text: &str) -> Option<Vec<PathBuf>> {
-    const PATH: [char; 2] = ['/', '~'];
-    let text = text.trim();
-    if !text.starts_with(PATH) {
-        return None;
+/// What `fonts install` was asked for: families, and the files that `text`
+/// names by a path. File names have commas too (`Inter[opsz,wght].ttf`): a
+/// path goes on until it names a font, an archive or something that is
+/// there, or another path begins.
+fn wanted(text: &str) -> (Vec<&str>, Vec<PathBuf>) {
+    let (mut families, mut files) = (Vec::new(), Vec::new());
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let commas = || rest.match_indices(',').map(|(at, _)| at).chain([rest.len()]);
+        let end = if is_path(rest) {
+            let there = |at: &usize| expand_tilde(rest[..*at].trim()).exists();
+            let ends = |at: &usize| is_font_file(rest[..*at].trim()) || at == &rest.len() || is_path(rest[at + 1..].trim_start());
+            let end = commas().rfind(there).or_else(|| commas().find(ends)).unwrap_or(rest.len());
+            files.push(expand_tilde(rest[..end].trim()));
+            end
+        } else {
+            let end = commas().next().unwrap_or(rest.len());
+            families.extend(Some(rest[..end].trim()).filter(|name| !name.is_empty()));
+            end
+        };
+        rest = rest.get(end + 1..).unwrap_or_default().trim_start();
     }
-    let whole = mandara_config::paths::expand_tilde(text);
-    if whole.exists() {
-        return Some(vec![whole]);
+    (families, files)
+}
+
+fn is_path(text: &str) -> bool {
+    text.starts_with(['/', '~'])
+}
+
+/// Whether `name` ends like a font or an archive of fonts.
+fn is_font_file(name: &str) -> bool {
+    Path::new(name).extension().is_some_and(|end| ["ttf", "otf", "ttc", "otc", "zip"].iter().any(|known| end.eq_ignore_ascii_case(known)))
+}
+
+/// The words after `mandara msg fonts install`, with the files among them
+/// named in full: the shell has a folder of its own. A word is a file when
+/// it is one, ends like one or begins with `./`; a folder isn't, as it may
+/// have a family's name.
+pub fn install_words(words: &[String]) -> Vec<String> {
+    let is_file = |word: &str| is_path(word) || word.starts_with("./") || word.starts_with("../") || is_font_file(word) || Path::new(word).is_file();
+    let mut text = String::new();
+    let add_file = |text: &mut String, word: &str| {
+        let whole = if is_path(word) { word.into() } else { std::path::absolute(word).map_or_else(|_| word.to_owned(), |path| path.to_string_lossy().into_owned()) };
+        if !text.is_empty() && !text.ends_with(',') {
+            text.push(',');
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(&whole);
+        text.push(',');
+    };
+    for word in words {
+        let bare = word.trim().trim_end_matches(',');
+        let parts: Vec<&str> = bare.split(',').map(str::trim).collect();
+        if Path::new(word).is_file() {
+            add_file(&mut text, word);
+        } else if parts.len() > 1 && parts.iter().all(|part| is_file(part)) {
+            parts.iter().for_each(|part| add_file(&mut text, part));
+        } else if is_file(bare) {
+            add_file(&mut text, bare);
+        } else {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(word);
+        }
     }
-    let (mut files, mut from) = (Vec::new(), 0);
-    let ends = text.match_indices(',').map(|(at, _)| at).filter(|at| text[at + 1..].trim_start().starts_with(PATH)).chain([text.len()]);
-    for end in ends {
-        files.push(mandara_config::paths::expand_tilde(text[from..end].trim().trim_end_matches(',')));
-        from = end + 1;
-    }
-    Some(files)
+    let text = text.trim_end_matches(',');
+    if text.is_empty() { Vec::new() } else { vec![text.to_owned()] }
 }
 
 /// How a batch of jobs went, as the answer. An error when none went well.
-fn outcome(results: Vec<(std::sync::Arc<Key>, Outcome)>, cfg: &ShellConfig) -> Result<Value, String> {
+fn outcome(results: Vec<(Arc<Key>, Outcome)>, cfg: &ShellConfig) -> Answer {
     let (mut installed, mut removed, mut failed) = (Vec::new(), Vec::new(), Vec::new());
     for (key, outcome) in results {
         match outcome {
@@ -199,31 +286,33 @@ fn outcome(results: Vec<(std::sync::Arc<Key>, Outcome)>, cfg: &ShellConfig) -> R
 }
 
 /// The library, fetched first when it never was.
-fn library(env: &Env) -> Result<Library, String> {
+fn library(env: &Env, halt: &Halt) -> Result<Library, String> {
     let library = env.sources().open();
     if env.sources().state(&library) != State::Missing {
         return Ok(library);
     }
-    env.sources().fetch_default(&env.net, false, &AtomicBool::new(false))?;
+    env.sources().fetch_default(&env.net, false, halt.flag())?;
     Ok(env.sources().open())
 }
 
-fn install(env: &Env, text: &str, cfg: &ShellConfig) -> Result<Value, String> {
-    if let Some(files) = as_files(text) {
-        return outcome(queue::run(env.clone(), vec![(Key::import(&files), Work::Import(files), 0)]), cfg);
-    }
-    let library = library(env)?;
+fn install(env: &Env, text: &str, cfg: &ShellConfig, halt: &Halt) -> Answer {
+    let (families, files) = wanted(text);
     let mut jobs = Vec::new();
-    for name in family_list(text) {
-        let id = library.find(name).ok_or_else(|| tf("{font} isn't in the font library", &[("font", &name)]))?;
-        let (Some(family), Some(catalog)) = (library.family(id), library.catalogs().get(id.catalog())) else { continue };
-        jobs.push((Key { source: catalog.meta().id, family: family.name.into() }, Work::Install, u64::from(family.size)));
+    if !families.is_empty() {
+        let library = library(env, halt)?;
+        for name in families {
+            let id = library.find(name).ok_or_else(|| tf("{font} isn't in the font library", &[("font", &name)]))?;
+            let (Some(family), Some(catalog)) = (library.family(id), library.catalogs().get(id.catalog())) else { continue };
+            jobs.push((Key { source: catalog.meta().id, family: family.name.into() }, Work::Install, u64::from(family.size)));
+        }
     }
-    drop(library);
-    outcome(queue::run(env.clone(), jobs), cfg)
+    if !files.is_empty() {
+        jobs.push((Key::import(&files), Work::Import(files), 0));
+    }
+    outcome(queue::run(env.clone(), jobs, halt), cfg)
 }
 
-fn remove(env: &Env, text: &str, cfg: &ShellConfig) -> Result<Value, String> {
+fn remove(env: &Env, text: &str, cfg: &ShellConfig, halt: &Halt) -> Answer {
     let installed = env.store.installed();
     let mut jobs = Vec::new();
     for name in family_list(text) {
@@ -233,7 +322,7 @@ fn remove(env: &Env, text: &str, cfg: &ShellConfig) -> Result<Value, String> {
             return Err(tf("{font} isn't installed by Mandara", &[("font", &name)]));
         }
     }
-    outcome(queue::run(env.clone(), jobs), cfg)
+    outcome(queue::run(env.clone(), jobs, halt), cfg)
 }
 
 fn sources(env: &Env) -> Value {
@@ -247,10 +336,10 @@ fn sources(env: &Env) -> Value {
     json!({ "sources": list, "added": env.added })
 }
 
-fn refresh(env: &Env) -> Result<Value, String> {
-    let stop = AtomicBool::new(false);
-    env.sources().fetch_default(&env.net, true, &stop)?;
-    let failed: Vec<Value> = env.added.iter().filter_map(|a| env.sources().fetch_added(&env.net, a, &stop).err().map(|e| json!({ "address": a, "error": e }))).collect();
+fn refresh(env: &Env, halt: &Halt) -> Answer {
+    let stop = halt.flag();
+    env.sources().fetch_default(&env.net, true, stop)?;
+    let failed: Vec<Value> = env.added.iter().filter_map(|a| env.sources().fetch_added(&env.net, a, stop).err().map(|e| json!({ "address": a, "error": e }))).collect();
     let mut out = sources(env);
     out["failed"] = failed.into();
     Ok(out)
@@ -262,7 +351,7 @@ pub(super) fn register(r: &mut PluginRegistry) {
         id,
         CommandSpec::new_output("fonts search", tk("Search the font library's list (fetched before with `fonts sources refresh`); --script Arab, --category serif, --variable, --sort name|styles|size, --limit 50"), |a, cx| {
             let (env, asked) = (env(cx), parse_search(&a.rest(0))?);
-            Ok(job(cx, move || search(&env, &asked), answer))
+            job(cx, move |_| search(&env, &asked), answer)
         })
         .arg(ArgSpec::optional("words", ArgKind::String, tk("words in the family's or designer's name, and options")))
         .example("fonts search naskh --script Arab"),
@@ -271,23 +360,24 @@ pub(super) fn register(r: &mut PluginRegistry) {
         id,
         CommandSpec::new_output("fonts list", tk("The fonts Mandara installed, with their source, license and size"), |_, cx| {
             let env = env(cx);
-            Ok(job(cx, move || Ok(json!({ "folder": env.store.root(), "fonts": env.store.installed().iter().map(describe).collect::<Vec<_>>() })), answer))
+            job(cx, move |_| Ok(json!({ "folder": env.store.root(), "fonts": env.store.installed().iter().map(describe).collect::<Vec<_>>() })), answer)
         }),
     );
     r.command(
         id,
         CommandSpec::new_output("fonts install", tk("Install font families from the library, or fonts and zip archives from your own files, for you only; every download is checked"), |a, cx| {
             let (env, text, cfg) = (env(cx), a.rest(0), config(cx).read(cx).snapshot());
-            Ok(job(cx, move || install(&env, &text, &cfg), answer_reloaded))
+            job(cx, move |halt| install(&env, &text, &cfg, halt), answer_reloaded)
         })
         .arg(ArgSpec::required("fonts", ArgKind::String, tk("family names or file paths, separated by commas")))
-        .example("fonts install Amiri, Rubik"),
+        .example("fonts install Amiri, Rubik")
+        .example("fonts install ~/Downloads/fonts.zip"),
     );
     r.command(
         id,
         CommandSpec::new_output("fonts remove", tk("Remove font families Mandara installed; files you changed or added stay"), |a, cx| {
             let (env, text, cfg) = (env(cx), a.rest(0), config(cx).read(cx).snapshot());
-            Ok(job(cx, move || remove(&env, &text, &cfg), answer_reloaded))
+            job(cx, move |halt| remove(&env, &text, &cfg, halt), answer_reloaded)
         })
         .arg(ArgSpec::required("fonts", ArgKind::String, tk("family names, separated by commas")))
         .example("fonts remove Amiri"),
@@ -296,14 +386,14 @@ pub(super) fn register(r: &mut PluginRegistry) {
         id,
         CommandSpec::new_output("fonts sources", tk("Where the font library's fonts are listed, and when each list was fetched"), |_, cx| {
             let env = env(cx);
-            Ok(job(cx, move || Ok(sources(&env)), answer))
+            job(cx, move |_| Ok(sources(&env)), answer)
         }),
     );
     r.command(
         id,
         CommandSpec::new_output("fonts sources refresh", tk("Fetch the newest font lists"), |_, cx| {
             let env = env(cx);
-            Ok(job(cx, move || refresh(&env), answer))
+            job(cx, move |halt| refresh(&env, halt), answer)
         }),
     );
     r.command(
@@ -319,18 +409,20 @@ pub(super) fn register(r: &mut PluginRegistry) {
             }
             env.added.push(address.clone());
             let kept = address.clone();
-            Ok(job(
+            job(
                 cx,
-                move || env.sources().fetch_added(&env.net, &address, &AtomicBool::new(false)).map(|(name, families)| json!({ "id": added_id(&address), "name": name, "families": families, "curated": false })),
-                move |value, reply, cx| {
-                    update_config(cx, move |c| {
-                        if !c.font_library.sources.contains(&kept) {
-                            c.font_library.sources.push(kept);
-                        }
-                    });
-                    answer(value, reply, cx);
+                move |halt| env.sources().fetch_added(&env.net, &address, halt.flag()).map(|(name, families)| json!({ "id": added_id(&address), "name": name, "families": families, "curated": false })),
+                move |added, reply, cx| {
+                    if added.is_ok() {
+                        update_config(cx, move |c| {
+                            if !c.font_library.sources.contains(&kept) {
+                                c.font_library.sources.push(kept);
+                            }
+                        });
+                    }
+                    answer(added, reply, cx);
                 },
-            ))
+            )
         })
         .arg(ArgSpec::required("address", ArgKind::String, tk("https address of the index")))
         .example("fonts sources add https://example.org/fonts/index.json"),
@@ -342,14 +434,14 @@ pub(super) fn register(r: &mut PluginRegistry) {
             let address = find_added(&env.added, a.str(0)?).ok_or_else(|| t("This address isn't one of your sources").to_string())?.clone();
             let gone = address.clone();
             update_config(cx, move |c| c.font_library.sources.retain(|s| *s != gone));
-            Ok(job(
+            job(
                 cx,
-                move || {
+                move |_| {
                     env.sources().forget(&address);
                     Ok(json!({ "removed": address }))
                 },
                 answer,
-            ))
+            )
         })
         .arg(ArgSpec::required("address", ArgKind::String, tk("https address of the index"))),
     );
@@ -357,9 +449,11 @@ pub(super) fn register(r: &mut PluginRegistry) {
         id,
         CommandSpec::new_output("fonts reload", tk("Use the library's fonts as they are on disk now (Studio does this after installing or removing one)"), |_, cx| {
             let (reply, out) = async_channel::bounded(1);
-            crate::font_library::reload(|c| &c.typography, move |changed, cx| answer(json!({ "changed": changed }), reply, cx), cx);
+            crate::font_library::reload(|c| &c.typography, move |changed, cx| answer(Ok(json!({ "changed": changed })), reply, cx), cx);
             Ok(Output::Pending(out))
-        }),
+        })
+        // Fonts installed just before the plugin went off are still used.
+        .works_when_off(),
     );
 }
 
@@ -380,33 +474,111 @@ mod tests {
 
     #[test]
     fn families_and_files_are_told_apart() {
+        let names = |families: &[&'static str], files: &[&str]| (families.to_vec(), files.iter().map(|f| expand_tilde(f)).collect::<Vec<_>>());
         assert_eq!(family_list(" Noto Sans , Amiri,,"), ["Noto Sans", "Amiri"]);
-        assert_eq!(as_files("/a/b c.ttf, /d.zip").unwrap(), [PathBuf::from("/a/b c.ttf"), "/d.zip".into()]);
-        assert!(as_files("Amiri").is_none() && as_files("").is_none());
-        assert_eq!(as_files("/a/Inter[opsz,wght].ttf,~/b.zip ,/c, d.otf").unwrap(), [PathBuf::from("/a/Inter[opsz,wght].ttf"), mandara_config::paths::expand_tilde("~/b.zip"), "/c, d.otf".into()]);
+        assert_eq!(wanted(" Noto Sans , Amiri,,"), names(&["Noto Sans", "Amiri"], &[]));
+        assert_eq!(wanted("/a/b c.ttf, /d.zip"), names(&[], &["/a/b c.ttf", "/d.zip"]));
+        assert_eq!(wanted("/a/Inter[opsz,wght].ttf,~/b.zip ,/c, d.otf"), names(&[], &["/a/Inter[opsz,wght].ttf", "~/b.zip", "/c, d.otf"]));
+        assert_eq!(wanted("Amiri, /a/b.ttf, Noto Sans"), names(&["Amiri", "Noto Sans"], &["/a/b.ttf"]));
         // One file that is there, whatever its name.
         let dir = tempfile::tempdir().unwrap();
         let odd = dir.path().join("a, ");
         std::fs::create_dir_all(&odd).unwrap();
         let odd = odd.join("b.ttf");
         std::fs::write(&odd, "font").unwrap();
-        assert_eq!(as_files(odd.to_str().unwrap()).unwrap(), [odd]);
+        assert_eq!(wanted(odd.to_str().unwrap()), (Vec::new(), vec![odd.clone()]));
+    }
+
+    /// Names a file beside you as the shell finds it, and leaves families
+    /// alone.
+    #[test]
+    fn files_beside_you_are_named_in_full() {
+        let words = |words: &[&str]| install_words(&words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>()).join(" ");
+        let here = |name: &str| std::path::absolute(name).unwrap().to_string_lossy().into_owned();
+        // Whether they are there or not.
+        assert_eq!(words(&["fonts.zip"]), here("fonts.zip"));
+        assert_eq!(words(&["./My.ttf"]), here("My.ttf"));
+        assert_eq!(words(&["../My Fonts/A.OTF", "/b/c.ttf", "~/d.ttc"]), format!("{}, /b/c.ttf, ~/d.ttc", here("../My Fonts/A.OTF")));
+        assert_eq!(words(&["A.ttf,", "B.ttf"]), format!("{}, {}", here("A.ttf"), here("B.ttf")));
+        assert_eq!(words(&["A.ttf, B.ttf"]), format!("{}, {}", here("A.ttf"), here("B.ttf")));
+        assert_eq!(words(&["Inter[opsz,wght].ttf"]), here("Inter[opsz,wght].ttf"));
+        // This crate's folder has a file and a folder of these names.
+        assert_eq!(words(&["Cargo.toml"]), here("Cargo.toml"));
+        assert_eq!(words(&["src"]), "src");
+        assert_eq!(words(&["Noto", "Sans,", "Amiri"]), "Noto Sans, Amiri");
+        assert_eq!(words(&["Noto", "Sans", "./A.ttf", "Amiri"]), format!("Noto Sans, {}, Amiri", here("A.ttf")));
+        assert_eq!(words(&[]), "");
+        // The shell reads them as they were meant.
+        let (families, files) = (["Noto Sans", "Amiri"], [here("Inter[opsz,wght].ttf").into(), PathBuf::from(here("A.ttf"))]);
+        let text = words(&["Noto Sans,", "Inter[opsz,wght].ttf", "A.ttf", "Amiri"]);
+        assert_eq!(wanted(&text), (families.to_vec(), files.to_vec()));
     }
 
     /// A path never asks the network, not even when it is wrong.
     #[test]
     fn a_path_never_fetches_the_lists() {
         let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("Inter[opsz,wght].ttf");
         let env = Env { store: mandara_services::font_library::Store::at(dir.path().join("fonts")), catalogs: dir.path().join("lists"), ..Env::current(Vec::new()) };
-        let error = install(&env, missing.to_str().unwrap(), &ShellConfig::default()).unwrap_err();
-        assert!(error.starts_with("Inter[opsz,wght].ttf: "), "{error}");
+        for missing in ["Inter[opsz,wght].ttf", "fonts.zip"] {
+            let missing = dir.path().join(missing);
+            let error = install(&env, missing.to_str().unwrap(), &ShellConfig::default(), &Halt::default()).unwrap_err();
+            assert!(error.starts_with(missing.file_name().unwrap().to_str().unwrap()), "{error}");
+        }
         assert!(!env.catalogs.exists());
+    }
+
+    /// A few at a time, and none goes on once the plugin is off.
+    #[test]
+    fn commands_are_few_and_stop_with_the_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cx = gpui::TestAppContext::single();
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::init_state(mandara_config::ConfigStore::open(dir.path().join("config.toml")).unwrap(), cx);
+        });
+        let begin = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                let wait = |halt: &Halt| {
+                    let started = std::time::Instant::now();
+                    while !halt.stopped() {
+                        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    Err("stopped".into())
+                };
+                job(cx, wait, answer)
+            })
+        };
+        let running: Vec<_> = (0..AT_ONCE).map(|_| begin(&mut cx).ok().unwrap()).collect();
+        assert!(begin(&mut cx).is_err_and(|e| e.contains("Too many")));
+        // Something else in the settings changes nothing.
+        cx.update(|cx| update_config(cx, |c| c.general.clock_24h = !c.general.clock_24h));
+        cx.run_until_parked();
+        assert!(begin(&mut cx).is_err());
+        cx.update(|cx| update_config(cx, |c| mandara_plugins::lifecycle::set_enabled(c, super::super::ID, "Typography", false, None).unwrap()));
+        let started = std::time::Instant::now();
+        for command in running {
+            let Output::Pending(reply) = command else { panic!("an answer at once") };
+            loop {
+                cx.run_until_parked();
+                match reply.try_recv() {
+                    Ok(answer) => break assert_eq!(answer.unwrap_err(), "stopped"),
+                    Err(_) => assert!(started.elapsed() < std::time::Duration::from_secs(20)),
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        assert_eq!(AT_WORK.load(Ordering::Acquire), 0);
+        // Studio tells the shell of fonts finished just before.
+        let mut registry = PluginRegistry::default();
+        crate::plugins::register_builtin(&mut registry);
+        let when_off: Vec<&str> = registry.commands.all().iter().filter(|c| c.owner == super::super::ID && c.works_when_off).map(|c| c.path).collect();
+        assert_eq!(when_off, ["fonts reload"]);
     }
 
     #[test]
     fn a_batch_answers_with_what_worked_and_what_did_not() {
-        let key = |f: &str| std::sync::Arc::new(Key { source: "s".into(), family: f.into() });
+        let key = |f: &str| Arc::new(Key { source: "s".into(), family: f.into() });
         let mut cfg = ShellConfig::default();
         cfg.typography.ui_font = "Cairo".into();
         let removed = mandara_services::font_library::store::Removed { names: vec!["Cairo".into()], kept: Vec::new() };

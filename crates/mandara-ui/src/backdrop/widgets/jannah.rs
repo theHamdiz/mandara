@@ -92,11 +92,12 @@ const TICK: [(f32, f32); 3] = [(-0.45, 0.02), (-0.1, 0.38), (0.5, -0.36)];
 /// Caption under an AI rendering, relative to the meaning's size.
 const AI_CAPTION: f32 = 0.78;
 
-/// Lays out the Jannah widget `w`.
-pub fn jannah(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, align: f32, m: &mut dyn Measure) -> Composition {
+/// Lays out the Jannah widget `w`, `less` px of its text left out of sight
+/// ([`flow::Room`]).
+pub fn jannah(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, align: f32, less: f32, m: &mut dyn Measure) -> Composition {
     match w.layout {
-        JannahLayout::Verse => verse(w, info, l, k, m),
-        JannahLayout::Quote => quote(w, info, l, k, align, m),
+        JannahLayout::Verse => verse(w, info, l, k, less, m),
+        JannahLayout::Quote => quote(w, info, l, k, align, less, m),
         JannahLayout::Step => step(w, info, l, k, m),
     }
 }
@@ -204,7 +205,7 @@ fn meaning(info: &JannahInfo, w: &JannahWidget, size: f32, width: f32, align: f3
 }
 
 /// Today's item in the Quote widget's design.
-fn quote(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, align: f32, m: &mut dyn Measure) -> Composition {
+fn quote(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, align: f32, less: f32, m: &mut dyn Measure) -> Composition {
     let px = |v: f32| v * k;
     let width = px(within(w.width, ranges::WIDTH_PX, ranges::QUOTE_WIDTH_DEFAULT_PX));
     let size = px(within(w.text_size, ranges::TEXT_PX, ranges::QUOTE_TEXT_DEFAULT_PX));
@@ -232,7 +233,7 @@ fn quote(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, align: f32, m: 
     }
     let end = l.word(if info.ayah_mark.is_some() { tk("End of the verse") } else { tk("End of the hadith") });
     let st = tracked(style(w.look.font, size * QUOTE_AUTHOR, face::SEMIBOLD), AUTHOR_TRACKING);
-    let (mut y, long) = flow::place(rows, bottom, &flow::Room { y, max, width, rtl: l.rtl, k }, |y| flow::end_row(&end, &st, width, align, y, m), &mut marks);
+    let (mut y, long) = flow::place(rows, bottom, &flow::Room { y, max, less, width, rtl: l.rtl, k }, |y| flow::end_row(&end, &st, width, align, y, m), &mut marks);
     y += px(QUOTE_GAP);
     y = whole_block(&format!("— {}", reference(info, l)), &st, width, align, InkRole::Accent, y, &mut marks, m);
     if info.chain_aside {
@@ -245,7 +246,7 @@ fn quote(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, align: f32, m: 
 }
 
 /// The calligraphic card under a pointed arch.
-fn verse(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, m: &mut dyn Measure) -> Composition {
+fn verse(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, less: f32, m: &mut dyn Measure) -> Composition {
     use crate::plugins::jannah::art;
     let px = |v: f32| v * k;
     let width = px(within(w.width, ranges::WIDTH_PX, ranges::QUOTE_WIDTH_DEFAULT_PX));
@@ -269,7 +270,7 @@ fn verse(w: &JannahWidget, info: &JannahInfo, l: &Lingo, k: f32, m: &mut dyn Mea
     }
     let end = l.word(if info.ayah_mark.is_some() { tk("End of the verse") } else { tk("End of the hadith") });
     let rs = tracked(style(w.look.font, size * QUOTE_AUTHOR, face::SEMIBOLD), LABEL_TRACKING);
-    let (mut y, mut long) = flow::place(rows, bottom, &flow::Room { y: 0.0, max, width: inner_w, rtl: l.rtl, k }, |y| flow::end_row(&end, &rs, inner_w, 0.5, y, m), &mut content);
+    let (mut y, mut long) = flow::place(rows, bottom, &flow::Room { y: 0.0, max, less, width: inner_w, rtl: l.rtl, k }, |y| flow::end_row(&end, &rs, inner_w, 0.5, y, m), &mut content);
     y += px(BLOCK_GAP);
     if info.meaning.is_none() {
         if long.is_none() {
@@ -424,7 +425,7 @@ mod tests {
         for layout in [JannahLayout::Verse, JannahLayout::Quote] {
             for aside in [true, false] {
                 let w = JannahWidget { layout, ..Default::default() };
-                let c = jannah(&w, &JannahInfo { chain_aside: aside, ayah_mark: None, ..info() }, &lingo(false), 1.0, 0.0, &mut Fixed);
+                let c = jannah(&w, &JannahInfo { chain_aside: aside, ayah_mark: None, ..info() }, &lingo(false), 1.0, 0.0, 0.0, &mut Fixed);
                 let said: String = c.marks.iter().filter_map(|m| if let MarkKind::Text { text, .. } = &m.kind { Some(format!("{text} ")) } else { None }).collect();
                 assert_eq!(said.contains(crate::plugins::reading::CHAIN_NOTE), aside, "{layout:?}");
             }
@@ -435,7 +436,7 @@ mod tests {
     fn every_layout_lays_out_in_both_directions() {
         for layout in [JannahLayout::Verse, JannahLayout::Quote, JannahLayout::Step] {
             for rtl in [false, true] {
-                let c = jannah(&JannahWidget { layout, ..Default::default() }, &info(), &lingo(rtl), 1.0, 0.0, &mut Fixed);
+                let c = jannah(&JannahWidget { layout, ..Default::default() }, &info(), &lingo(rtl), 1.0, 0.0, 0.0, &mut Fixed);
                 assert!(c.size.0 > 100.0 && c.size.1 > 100.0, "{layout:?} {:?}", c.size);
                 assert!(!c.hits.is_empty());
             }
@@ -461,7 +462,7 @@ mod tests {
     #[test]
     fn the_arabic_is_scripture_right_to_left_with_room_for_marks() {
         let w = JannahWidget { layout: JannahLayout::Quote, ..Default::default() };
-        let mut c = quote(&w, &info(), &lingo(false), 1.0, 0.0, &mut Fixed);
+        let mut c = quote(&w, &info(), &lingo(false), 1.0, 0.0, 0.0, &mut Fixed);
         c.show(0);
         let arabic: Vec<(f32, f32, f32, f32)> = c
             .marks
@@ -482,7 +483,7 @@ mod tests {
         assert!(c.marks.iter().any(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == "— Al-Baqara 2:25")));
         // Arabic interface: the Arabic reference.
         let ar = Lingo { lang: Some(mandara_i18n::Lang::Ar), ..lingo(true) };
-        let c = quote(&w, &info(), &ar, 1.0, 1.0, &mut Fixed);
+        let c = quote(&w, &info(), &ar, 1.0, 1.0, 0.0, &mut Fixed);
         assert!(c.marks.iter().any(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == "— البقرة ٢:٢٥")));
     }
 
@@ -490,7 +491,7 @@ mod tests {
     fn a_long_text_scrolls_inside_a_card_no_taller_than_before() {
         for layout in [JannahLayout::Verse, JannahLayout::Quote] {
             let w = JannahWidget { layout, ..Default::default() };
-            let of = |words: usize| jannah(&w, &JannahInfo { arabic: "كَلِمَاتٌ عَرَبِيَّةٌ طَوِيلَةٌ ".repeat(words), ..info() }, &lingo(false), 1.0, 0.0, &mut Fixed);
+            let of = |words: usize| jannah(&w, &JannahInfo { arabic: "كَلِمَاتٌ عَرَبِيَّةٌ طَوِيلَةٌ ".repeat(words), ..info() }, &lingo(false), 1.0, 0.0, 0.0, &mut Fixed);
             assert!(of(2).flow.is_none());
             let (long, longer) = (of(60), of(400));
             assert_eq!(long.size, longer.size, "{layout:?}: the card stops growing");
@@ -568,7 +569,7 @@ mod tests {
         for layout in [JannahLayout::Verse, JannahLayout::Quote] {
             let w = JannahWidget { layout, ..Default::default() };
             let shown = |info: &JannahInfo, first| {
-                let mut c = jannah(&w, info, &lingo(false), 1.0, 0.0, &mut Fixed);
+                let mut c = jannah(&w, info, &lingo(false), 1.0, 0.0, 0.0, &mut Fixed);
                 c.show(first);
                 letters(&c.marks)
             };

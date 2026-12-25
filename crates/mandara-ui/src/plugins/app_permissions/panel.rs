@@ -45,7 +45,8 @@ fn label(capability: &Capability) -> (&'static str, &'static str, &'static str) 
 fn button(id: &'static str, glyph: &'static str, label: &'static str, p: &MandaraPalette, action: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let action: super::super::panel_fx::controls::Action = std::rc::Rc::new(action);
     let click = action.clone();
-    super::super::panel_fx::controls::keyboard(pill_button(id, Some(glyph), label, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action).into_any_element()
+    // In a row of its own, so a column does not stretch it.
+    div().flex_none().row().child(super::super::panel_fx::controls::keyboard(pill_button(id, Some(glyph), label, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action)).into_any_element()
 }
 
 fn grant(row: &Capability, busy: bool, model: &Shared, p: &MandaraPalette) -> AnyElement {
@@ -131,7 +132,7 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
     let mut list = div().id("permissions-content").flex_1().min_h_0().overflow_y_scroll().row().flex_col().gap(px(tokens::SM));
     if let Some(selected) = &state.selected {
         let shared = model.clone();
-        list = list.child(button("permissions-back", "chevron-left", t("All apps"), p, move |_, cx| {
+        list = list.child(button("permissions-back", crate::bidi::dir_icon("chevron-left"), t("All apps"), p, move |_, cx| {
             let mut state = shared.borrow_mut();
             if state.active.is_some() { return; }
             state.read_cancel.store(true, Ordering::Release);
@@ -173,15 +174,15 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
                 .child(super::super::extras::monogram(&row.initials, accent, MONOGRAM_PX))
                 .child(div().flex_1().min_w_0().row().flex_col().gap(px(tokens::XS)).child(row.name.clone())
                     .child(div().text_size(px(text::LABEL)).text_color(p.on_surface_variant.hsla()).truncate().child(row.subtitle.clone())))
-                .child(icon("chevron-right", GLYPH_PX, p.on_surface_variant)), p,
+                .child(icon(crate::bidi::dir_icon("chevron-right"), GLYPH_PX, p.on_surface_variant)), p,
                 std::rc::Rc::new(move |_, cx| select(&shared, app.clone(), cx)))
         }));
         if count == 0 && !entries.is_empty() { list = list.child(t("No matching apps")); }
         if count > APPS_PER_PAGE {
             let previous = model.clone(); let next = model.clone();
             let mut pages = div().row().items_center().gap(px(tokens::SM));
-            if page > 0 { pages = pages.child(button("permissions-previous", "chevron-left", t("Previous"), p, move |_, cx| { previous.borrow_mut().page = page - 1; previous.borrow().views.notify(cx); })); }
-            if (page + 1) * APPS_PER_PAGE < count { pages = pages.child(button("permissions-next", "chevron-right", t("Next"), p, move |_, cx| { next.borrow_mut().page = page + 1; next.borrow().views.notify(cx); })); }
+            if page > 0 { pages = pages.child(button("permissions-previous", crate::bidi::dir_icon("chevron-left"), t("Previous"), p, move |_, cx| { previous.borrow_mut().page = page - 1; previous.borrow().views.notify(cx); })); }
+            if (page + 1) * APPS_PER_PAGE < count { pages = pages.child(button("permissions-next", crate::bidi::dir_icon("chevron-right"), t("Next"), p, move |_, cx| { next.borrow_mut().page = page + 1; next.borrow().views.notify(cx); })); }
             list = list.child(pages);
         }
     }

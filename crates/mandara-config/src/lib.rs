@@ -61,6 +61,7 @@ pub mod wallgen;
 pub mod widget_kinds;
 pub mod widget_settings;
 pub mod widget_style;
+pub mod widget_text;
 pub mod window_motion;
 pub mod workflow;
 

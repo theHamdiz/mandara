@@ -117,6 +117,7 @@ and tick off tasks where they sit.
    with Btrfs snapshots, [app permissions](docs/app-permissions.md) and signed
    updates.
 3. **See every change.** Mandara Studio's 34 pages preview settings live.
+   Its font library installs free fonts, each shown in its own face.
    Save bar arrangements as profiles and pick from eleven
    [motion presets](docs/motion.md).
 4. **Colours that belong together.** Hand-tuned themes or a palette from your

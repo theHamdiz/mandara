@@ -440,7 +440,7 @@ fn close(ui: &Ui, cx: &mut App) {
 }
 
 fn ago(ts: i64) -> String {
-    super::notifications::ago(ts)
+    super::clipboard::ago(ts)
 }
 
 /// What's dragged when a note moves onto a topic chip.

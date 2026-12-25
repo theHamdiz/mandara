@@ -392,6 +392,45 @@ fn clicks_become_the_requests_for_that_outputs_tag() {
 }
 
 #[test]
+fn only_attempts_without_a_state_wait_longer_each_time() {
+    let mut delay = FIRST_DELAY;
+    let mut after = |published| {
+        let pause;
+        (pause, delay) = pauses(delay, published);
+        pause
+    };
+    assert_eq!([after(false), after(false), after(false)], [FIRST_DELAY, FIRST_DELAY * 2, FIRST_DELAY * 4]);
+    for _ in 0..20 {
+        assert!(after(false) <= MAX_RECONNECT_DELAY);
+    }
+    assert_eq!(after(false), MAX_RECONNECT_DELAY);
+    assert_eq!([after(true), after(true), after(true)], [FIRST_DELAY; 3]);
+    assert_eq!([after(false), after(false)], [FIRST_DELAY * 2, FIRST_DELAY * 4]);
+}
+
+/// Reloading the config over and over, as while writing it, never makes the
+/// bar wait longer than the first time.
+#[test]
+fn quick_config_reloads_are_each_followed_at_once() {
+    const RELOADS: u32 = 6;
+    let fake = Fake::start(fixture());
+    let driver = PinnacleDriver::new(fake.socket());
+    assert!(driver.get_navigation_state().is_ok());
+    let started = std::time::Instant::now();
+    for _ in 0..RELOADS {
+        assert!(until(|| fake.shared.streams.load(Ordering::SeqCst) == 13));
+        let failures = driver.shared.live().failures;
+        fake.shared.signals.send(("TagRemoved", b"end".to_vec())).unwrap();
+        assert!(until(|| {
+            let live = driver.shared.live();
+            live.failures > failures && live.ready
+        }));
+    }
+    // Doubling pauses would add up to 63 times the first one.
+    assert!(started.elapsed() < FIRST_DELAY * RELOADS * 4, "{:?}", started.elapsed());
+}
+
+#[test]
 fn a_config_reload_and_a_restart_are_followed_and_dropping_ends_everything() {
     let mut fake = Fake::start(fixture());
     let driver = PinnacleDriver::new(fake.socket());

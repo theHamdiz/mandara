@@ -271,7 +271,6 @@ impl StudioView {
         cx.notify();
     }
 
-
     /// Another page is shown: the library goes, and what was typed and
     /// picked there waits. Coming to this one, fonts installed from the
     /// terminal meanwhile become usable.
@@ -314,7 +313,7 @@ impl StudioView {
                 cx.new(|cx| FontLibrary::new(env, kept, cx))
             })
             .clone();
-        library.update(cx, |library, _| library.set_width(width));
+        library.update(cx, |library, cx| library.set_width(width, cx));
         div().w_full().flex_1().min_h(px(0.0)).row().flex_col().gap(px(SPACE_18_PX)).child(tabs).child(div().w_full().flex_1().min_h(px(0.0)).child(library)).into_any_element()
     }
 
@@ -654,6 +653,7 @@ mod tests {
     #[test]
     fn hiding_the_library_releases_all_of_it() {
         use font_library::tests;
+        let _turn = tests::previews_turn();
         tests::in_app(async |dir, cx| {
             let library = tests::loaded(tests::one_family(dir.path(), "127.0.0.1:9", 4), &cx).await;
             let weak = library.downgrade();
