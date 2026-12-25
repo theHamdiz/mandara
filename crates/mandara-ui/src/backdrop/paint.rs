@@ -485,10 +485,10 @@ impl DecorGeometry {
             }
             if !d.hijri_ar.1.is_empty() {
                 dot(&mut pill_items);
-                // Arabic right to left by hand (day · month · year read
-                // from the right); another language reads day month year.
+                // Day, month, year in reading order. Arabic among a
+                // left-to-right pill's parts still reads from the right.
                 let (day, month, year) = &d.hijri_ar;
-                let parts = if d.hijri_arabic { [year, month, day] } else { [day, month, year] };
+                let parts = if d.hijri_arabic && !d.rtl { [year, month, day] } else { [day, month, year] };
                 for (i, part) in parts.into_iter().enumerate() {
                     if i > 0 {
                         pill_items.push(PillItem::Gap(px(PILL_HIJRI_GAP * k)));
@@ -503,6 +503,10 @@ impl DecorGeometry {
                 pill_items.push(txt(temp, false, 1.0, &mut measure));
                 pill_items.push(PillItem::Gap(px(PILL_WEATHER_GAP * k)));
                 pill_items.push(txt(label, false, PILL_LABEL_OPACITY, &mut measure));
+            }
+            // Drawn from the left, so the first part ends up at the right.
+            if d.rtl {
+                pill_items.reverse();
             }
             let inner: f32 = pill_items
                 .iter()
@@ -825,7 +829,7 @@ mod tests {
     fn decor_planes_are_snapped_and_inside_the_output() {
         let cfg = WallpaperConfig::default();
         let fonts = FontNames::new("Inter", "Inter", "Cairo", "JetBrains Mono");
-        let date = DateLine { gregorian: "Tuesday, 27 October".into(), hijri_ar: ("٥".into(), "جمادى الأولى".into(), "١٤٤٨".into()), hijri_arabic: true, hijri_latin: String::new(), weather: Some(("sun", "23°".into(), "Clear".into())) };
+        let date = DateLine { gregorian: "Tuesday, 27 October".into(), hijri_ar: ("٥".into(), "جمادى الأولى".into(), "١٤٤٨".into()), hijri_arabic: true, rtl: true, hijri_latin: String::new(), weather: Some(("sun", "23°".into(), "Clear".into())) };
         let lines = vec!["21".to_string(), "05".to_string()];
         let ink = desktop::ink_for(None, Color::oklch(0.6, 0.1, 200.0));
         let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg, lines: &lines, date: Some(&date), ink, fonts: &fonts, safe: Default::default() };
@@ -848,6 +852,41 @@ mod tests {
         let mut pill = Pixmap::new(p.w, p.h).unwrap();
         paint_pill(&mut pill.as_mut(), &mut text, &geo, &input);
         assert!(pill.data().as_chunks::<4>().0.iter().any(|p| p[3] > 0));
+    }
+
+    #[test]
+    fn the_date_pill_reads_in_the_direction_of_its_language() {
+        let cfg = WallpaperConfig::default();
+        let fonts = FontNames::new("Inter", "Inter", "Alexandria", "JetBrains Mono");
+        let ink = desktop::ink_for(None, Color::oklch(0.6, 0.1, 200.0));
+        let mut text = TextPainter::new();
+        // The pill's parts as they stand on the screen, from left to right.
+        let mut on_screen = |hijri_arabic: bool, rtl: bool| {
+            let date = DateLine { gregorian: "date".into(), hijri_ar: ("day".into(), "month".into(), "year".into()), hijri_arabic, rtl, hijri_latin: String::new(), weather: Some(("sun", "23°".into(), "Clear".into())) };
+            let input = DecorInput { logical: (2560.0, 1440.0), scale120: 180, cfg: &cfg, lines: &[], date: Some(&date), ink, fonts: &fonts, safe: Default::default() };
+            let geo = DecorGeometry::new(&input, &mut text);
+            let gaps: Vec<f32> = geo.pill_items.iter().filter_map(|i| if let PillItem::Gap(g) = i { Some(*g) } else { None }).collect();
+            let parts = geo.pill_items.iter().filter_map(|i| match i {
+                PillItem::Text { text, .. } => Some(text.as_str()),
+                PillItem::Dot => Some("·"),
+                PillItem::Icon(name) => Some(name),
+                PillItem::Gap(_) => None,
+            });
+            (parts.collect::<Vec<_>>().join(" "), gaps, geo.pill_box)
+        };
+        assert_eq!(on_screen(false, false).0, "date · day month year · sun 23° Clear");
+        // An Arabic Hijri date on an English clock still reads from the right.
+        assert_eq!(on_screen(true, false).0, "date · year month day · sun 23° Clear");
+        // Arabic, and Persian or Urdu with their own month names: the date
+        // is at the right, the weather at the left.
+        for hijri_arabic in [true, false] {
+            let (_, gaps, pill_box) = on_screen(hijri_arabic, false);
+            let (parts, mut mirrored, mirrored_box) = on_screen(hijri_arabic, true);
+            assert_eq!(parts, "Clear 23° sun · year month day · date");
+            mirrored.reverse();
+            assert_eq!(mirrored, gaps, "the spacing goes with the parts");
+            assert!((mirrored_box.2 - pill_box.2).abs() < 1.0, "the same width: {mirrored_box:?} {pill_box:?}");
+        }
     }
 
     #[test]

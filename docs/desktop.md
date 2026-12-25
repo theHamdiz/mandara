@@ -320,12 +320,15 @@ existing widgets. Eligible kinds can also be added to
   one), and any widget can take another role or its own family from the
   searchable font list.
 - **Numbers, dates and language:** every widget that writes numbers or
-  dates has its own numerals (from the language, Western `123` or Eastern
-  Arabic `١٢٣`), calendar (Gregorian, Hijri, both or none; the Hijri day
-  begins at sunset and follows the Prayer times correction), the Hijri
+  dates has its own numerals (automatic, Western `123` or Eastern Arabic
+  `١٢٣`), calendar (automatic, Gregorian, Hijri, both or none; the Hijri
+  day begins at sunset and follows the Prayer times correction), the Hijri
   date in Arabic or in the widget's language, and a language for day and
-  month names (it also sets the reading direction). Widgets made before
-  these options keep what they showed.
+  month names (it also sets the reading direction). Automatic follows
+  *Digits* and *Calendar* under Studio → Plugins → Clock, and those follow
+  the language: Western digits and the Gregorian date, except that Arabic
+  has Eastern digits and the depth clock adds the Hijri date in Arabic,
+  Persian and Urdu.
 - **Widgets are plugins:** each kind comes from a first-party plugin in
   Studio → Plugins → Desktop widgets (*Desktop clocks*, *System monitor*,
   *Desktop decorations*, *Desktop visualizers*, *Now playing card*,

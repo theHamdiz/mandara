@@ -565,14 +565,23 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
+        CommandSpec::new_output("display dismiss", tk("Leave the displays as they are and forget a change that couldn't be undone"), |_, _| {
+            Ok(pending(|| Ok(json!({ "dismissed": outputs::dismiss()? }))))
+        })
+        .works_when_off(),
+    );
+    r.command(
+        ID,
         CommandSpec::new_output("display persist", tk("Write the current display arrangement to the compositor drop-in so it survives restarts"), |_, cx| {
             let (tx,rx) = async_channel::bounded(1);
             cx.spawn(async move |cx| {
                 let result = async {
-                    let heads = outputs::jobs::run(outputs::heads).await?;
+                    let heads = outputs::jobs::run(outputs::heads_to_save).await?;
                     if let Some(saved) = cx.update(|cx| persist(&heads, cx)) {
                         saved.recv().await.map_err(|error| error.to_string())??;
                     }
+                    // What is saved is what someone wants from now on.
+                    outputs::jobs::run(outputs::dismiss).await?;
                     Ok(json!({ "persisted": heads.iter().map(|head| &head.name).collect::<Vec<_>>() }).to_string())
                 }.await;
                 let _ = tx.send(result).await;
@@ -609,7 +618,7 @@ pub fn register(r: &mut PluginRegistry) {
             let name = name.trim().to_string();
             let (tx,rx) = async_channel::bounded(1);
             cx.spawn(async move |cx| {
-                let result = outputs::jobs::run(outputs::heads).await.map(|heads| {
+                let result = outputs::jobs::run(outputs::heads_to_save).await.map(|heads| {
                     cx.update(|cx| save_profile(&name, &heads, cx));
                     json!({ "saved": name, "monitors": outputs::identities(&heads) }).to_string()
                 });
@@ -804,7 +813,7 @@ mod tests {
             list
         };
         assert!(r.commands.all().iter().filter(|c| c.path.starts_with("display ")).all(|c| c.owner == ID));
-        assert_eq!(paths(true), ["display confirm", "display list", "display revert", "display unpersist"]);
+        assert_eq!(paths(true), ["display confirm", "display dismiss", "display list", "display revert", "display unpersist"]);
         assert_eq!(
             paths(false),
             ["display brightness", "display brightness status", "display persist", "display profile apply", "display profile delete", "display profile list", "display profile save", "display set", "display test"]

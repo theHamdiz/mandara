@@ -25,6 +25,17 @@ impl ShellLifetime {
         }
         cx.quit();
     }
+
+    /// [`Self::quit`] once what is `left_to_do` is done, which the shell
+    /// lives on for.
+    pub fn quit_after(left_to_do: Option<impl Future<Output = ()> + 'static>, cx: &mut gpui::App) {
+        let Some(work) = left_to_do else { return Self::quit(cx) };
+        cx.spawn(async move |cx| {
+            work.await;
+            cx.update(Self::quit);
+        })
+        .detach();
+    }
 }
 
 #[cfg(test)]
@@ -42,6 +53,32 @@ mod tests {
                 cx.spawn(async |cx| cx.update(|cx| cx.quit())).detach();
             });
         assert!(lifetime.finished().is_err());
+    }
+
+    #[test]
+    fn a_quit_waits_for_what_is_left_to_do() {
+        const TAKES: std::time::Duration = std::time::Duration::from_millis(50);
+        for busy in [true, false] {
+            let lifetime = ShellLifetime::default();
+            let (running, done) = (lifetime.clone(), Rc::new(Cell::new(false)));
+            let seen = done.clone();
+            gpui_platform::application()
+                .with_windowing(gpui::WindowingRequest::Headless)
+                .run(move |cx| {
+                    cx.set_global(running);
+                    cx.spawn(async move |cx| {
+                        let timer = cx.background_executor().clone();
+                        let work = busy.then_some(async move {
+                            timer.timer(TAKES).await;
+                            done.set(true);
+                        });
+                        cx.update(|cx| ShellLifetime::quit_after(work, cx));
+                    })
+                    .detach();
+                });
+            assert!(lifetime.finished().is_ok());
+            assert_eq!(seen.get(), busy);
+        }
     }
 
     #[test]

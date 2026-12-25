@@ -6,6 +6,10 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Six more parts of Mandara are plugins, a display change you do not confirm
+undoes itself, clocks, dates and emoji follow your language, and every verse
+and hadith shows whole, with as many Jannah reminders a day as you like.
+
 ### New
 
 - **Six more parts of Mandara are plugins.** On-screen displays, Displays,
@@ -23,6 +27,9 @@ About → What's new shows it too.
 
 ### Improved
 
+- **Choose digits and calendar for all desktop clocks at once.** Studio →
+  Plugins → Clock has *Digits* and *Calendar* for every desktop clock and
+  widget. One that has a choice of its own in Desktop widgets keeps it.
 - **You always know which hadith you are reading.** Its reference stays in
   sight while you scroll, *End of the hadith* closes it, and the buttons say
   *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same.
@@ -39,6 +46,26 @@ About → What's new shows it too.
 
 ### Fixed
 
+- **Desktop clocks speak your language.** Unless Mandara is in Arabic, they
+  show Western digits, and outside Arabic, Persian and Urdu only the
+  Gregorian date. The depth clock and the Montaza Crimson look used to show
+  Eastern Arabic digits or the Hijri date to everyone. Your desktop changes
+  once; digits and dates you had chosen yourself stay. A Hijri date you turn
+  on is written in your language, such as “15 Rajab 1448”.
+- **Desktop widgets read from the right in Arabic, Persian and Urdu.** The
+  date under the clock now starts at the right, with the weather at the
+  left. The boxes clock's AM and PM, the record player and the focus timer's
+  dots follow too, and day numbers no longer fall apart next to Arabic
+  letters.
+- **The Clock plugin's settings list each row once.** The 24-hour clock,
+  seconds and the first day of the week used to appear twice.
+- **The emoji picker shows Arabic words only in Arabic.** In other languages
+  you see the English keywords. Typing an Arabic word still finds its emoji.
+- **Prayer times and world clocks keep Arabic names to Arabic, Persian and
+  Urdu.** The prayer panel writes its dates and the prayers' names in your
+  language. In those three it now reads from the right, names each prayer
+  once in Arabic and no longer cuts the Qibla direction. Feeds name days and
+  months in your language too.
 - **A hadith is never split up.** The Hadith, Qur'an and Jannah panels, their
   sidebar cards and desktop widgets show the whole text in one place, and a
   long one scrolls there. Nothing is folded away or continued elsewhere, and
@@ -101,7 +128,17 @@ About → What's new shows it too.
   “Reverting…” until the old arrangement is really back, and offers Revert if
   it couldn't be restored. Closing Studio or restarting Mandara during the
   countdown undoes the change too, and `mandara msg display revert` still
-  works afterwards.
+  works afterwards. That now also holds when Studio or Mandara ends while the
+  screens are still changing, when your compositor takes long to answer, and
+  when you quit Mandara. If the old arrangement couldn't be restored and you
+  like what you see, choose Dismiss (or `mandara msg display dismiss`).
+- **What you only test is never saved.** *Keep after restart*, *Save as
+  profile* and their commands ask you to keep or revert the change first.
+- **An unplugged monitor doesn't come back in a mode you never kept.** Some
+  compositors remember what you tested on it. Mandara gives such a monitor
+  its old settings when you plug it in again.
+- **The desktop weather widget follows your wind unit.** It shows m/s or
+  knots when you chose them, and rounds as the weather panel does.
 - **A monitor that goes dark for a moment keeps its test.** Some do when
   their mode changes, so the countdown waits two seconds for them.
 - **Applying a profile during a test keeps nothing you didn't confirm.**
@@ -120,7 +157,8 @@ About → What's new shows it too.
   to the other end.
 - **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
   sets and wallpapers, and in the shell's panels, such as feeds and updates,
-  cut them in the middle of a letter.
+  cut them in the middle of a letter. Texts that fit, above all in Hindi
+  and Bengali, no longer lose their last words to it.
 - **Filter chips stay on the right in Arabic.** When a search left fewer
   chips than fit the row, they could sit at the left until something else
   moved. They go to their place right away.
@@ -160,6 +198,12 @@ About → What's new shows it too.
   first and the last ones were out of reach.
 - **Plugin cards read in Arabic.** A long description no longer breaks inside
   its first word or runs out of the card.
+- **Long Arabic names read whole under their icons.** In the launcher's grid,
+  the dock's app grid and its folder stacks, a name on two lines lost its
+  first letter and stood beside its icon.
+- **A clear sky is no longer an “erase” button.** In Arabic, Persian, Urdu
+  and most other languages the weather used the word for clearing a list; it
+  now has its own, “Clear sky” in English.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.

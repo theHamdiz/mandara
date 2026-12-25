@@ -18,6 +18,18 @@ pub(crate) fn isolated(name: &str) {
         .unwrap_or_else(|error| panic!("isolated service test {name}: {error:#}"));
 }
 
+/// Writes a program at `path` for a test to run. A child writes it: were
+/// this process to hold it open for writing, a program another test starts
+/// at that moment would hold a copy, and the kernel would refuse to run it
+/// ("Text file busy").
+pub(crate) fn program(path: &std::path::Path, text: &str) {
+    use std::io::Write as _;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut writer = std::process::Command::new("sh").args(["-c", r#"cat > "$0" && chmod 755 "$0""#]).arg(path).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    writer.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    assert!(writer.wait().unwrap().success());
+}
+
 /// Child programs for process-level tests, without a shell or any other
 /// interpreter: a link to this test binary named `<PREFIX><mode>` runs
 /// `mode` instead of the tests. The choice is made before `main` (libtest

@@ -942,6 +942,10 @@ pub fn in_section(section: Section) -> impl Iterator<Item = &'static Setting> {
 /// clock's own settings always offer turning the date off, #260).
 const BAR_SHOW_DATE: &str = "/datetime/bar_show_date";
 
+/// The digits and calendar of the desktop clocks and widgets, which work
+/// without Date, time & location.
+const DESKTOP_CLOCKS: [&str; 2] = ["/datetime/desktop_numerals", "/datetime/desktop_calendar"];
+
 /// Motion's accessibility switches: they never wait behind the plugin.
 pub const MOTION_ACCESSIBILITY: [&str; 3] = ["/motion/follow_system", "/motion/intensity", "/motion/reduce_motion"];
 
@@ -977,7 +981,7 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
     } else if path.starts_with("/integrations/") {
         // The app themes (Compositor borders matched above).
         Some(mandara_ui::plugins::app_templates::ID)
-    } else if path.starts_with("/datetime/") && path != BAR_SHOW_DATE {
+    } else if path.starts_with("/datetime/") && path != BAR_SHOW_DATE && !DESKTOP_CLOCKS.contains(&path) {
         // The clock's formats (the 24-hour clock and week start stay with
         // General, the bar clock's seconds and date with the bar clock;
         // location, weather and calendar events with theirs).
@@ -5171,11 +5175,11 @@ mod tests {
             assert_eq!(super::required_plugin(path), Some(ID), "{path}");
         }
         // Every other date and calendar format waits for the plugin.
-        for s in super::settings().iter().filter(|s| s.path.starts_with("/datetime/") && s.path != super::BAR_SHOW_DATE) {
+        for s in super::settings().iter().filter(|s| s.path.starts_with("/datetime/") && s.path != super::BAR_SHOW_DATE && !super::DESKTOP_CLOCKS.contains(&s.path)) {
             assert_eq!(super::required_plugin(s.path), Some(ID), "{}", s.path);
         }
         // The bar clock's seconds and date belong to the bar clock.
-        for path in ["/bar/show_seconds", super::BAR_SHOW_DATE, "/general/clock_24h", "/general/week_start", "/location/name", "/weather/enabled", "/calendar/enabled"] {
+        for path in super::DESKTOP_CLOCKS.into_iter().chain(["/bar/show_seconds", super::BAR_SHOW_DATE, "/general/clock_24h", "/general/week_start", "/location/name", "/weather/enabled", "/calendar/enabled"]) {
             assert_eq!(super::required_plugin(path), None, "{path}");
         }
     }

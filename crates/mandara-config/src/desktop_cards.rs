@@ -420,6 +420,13 @@ pub struct PluginCardOptions {
     pub language: String,
 }
 
+impl PluginCardOptions {
+    /// Its digits, calendar and language, as other widgets hold them.
+    pub fn text(&self) -> crate::desktop_widgets::TextOptions {
+        crate::desktop_widgets::TextOptions { numerals: self.numerals, calendar: self.calendar, language: self.language.clone(), ..Default::default() }
+    }
+}
+
 impl Default for PluginCardOptions {
     fn default() -> Self {
         Self { width: defaults::PLUGIN_CARD_WIDTH_PX, height: defaults::PLUGIN_CARD_HEIGHT_PX, numerals: Default::default(), calendar: Default::default(), language: String::new() }
