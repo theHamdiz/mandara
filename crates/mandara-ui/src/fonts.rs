@@ -733,7 +733,7 @@ pub(crate) mod tests {
     /// write, in every right-to-left language and both kinds of digits.
     #[test]
     fn weather_signs_stay_at_their_numbers() {
-        let Some((_chain_lock, system, _)) = system_with_chain() else { return };
+        let Some((_chain_lock, system, _)) = system_with_faces(&["Inter"]) else { return };
         let mut faults = Vec::new();
         for lang in mandara_i18n::Lang::ALL.into_iter().filter(|l| l.is_rtl()) {
             mandara_i18n::with_language(Some(lang), || {

@@ -12,8 +12,8 @@ use gpui::{App, AppContext as _};
 use crate::hub::{GlobalHub, Hub};
 
 /// Runs `steps` in order, each in its own update, so what one changed has
-/// reached its observers before the next starts. A failed step ends the app
-/// and fails the test.
+/// reached its observers, and the tasks it woke, before the next starts. A
+/// failed step ends the app and fails the test.
 pub(crate) fn run(steps: &'static [fn(&mut App)]) {
     let dir = tempfile::tempdir().expect("a temporary folder");
     let store = mandara_config::ConfigStore::open(dir.path().join("config.toml")).expect("a config");
@@ -29,6 +29,7 @@ pub(crate) fn run(steps: &'static [fn(&mut App)]) {
                     *failed.borrow_mut() = Some(panic);
                     break;
                 }
+                cx.background_executor().spawn(async {}).await;
             }
             cx.update(|cx| cx.quit());
         })

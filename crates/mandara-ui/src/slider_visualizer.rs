@@ -584,7 +584,7 @@ mod tests {
     /// its view, once, whichever of the lock and the screens ends it.
     #[test]
     fn the_end_of_the_rest_wakes_the_view() {
-        use crate::powerctl::idle;
+        use crate::{lock, powerctl::idle};
         crate::test_app::run(&[
             |cx| {
                 idle::pretend_screens_off(true, cx);
@@ -610,7 +610,14 @@ mod tests {
                 assert_eq!(WOKEN.get(), 1, "awake: nothing more");
                 draw(cx);
                 assert!(LISTENER.with(|l| l.borrow().resting.is_empty()));
+                lock::testing::pretend(true);
+                draw(cx);
             },
+            |_| {
+                assert_eq!(WOKEN.get(), 0, "nothing while it is locked");
+                lock::testing::pretend(false);
+            },
+            |_| assert_eq!(WOKEN.get(), 1, "unlocked"),
         ]);
     }
 
