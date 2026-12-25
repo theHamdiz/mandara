@@ -5,16 +5,17 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use gpui::{App, Context, Global, SharedString, WeakEntity};
 use mandara_i18n::{t, tf, tk, tn, tr};
 use mandara_services::font_library::queue::Summary;
+use mandara_services::font_library::queue::FULL;
 use mandara_services::font_library::{Env, Event, JobState, Key, Left, Outcome, Queue, Work, left};
 use mandara_ui::state::{config, update_config};
 
-use super::{Fetching, FontLibrary};
+use super::{Fetching, FontLibrary, Part};
 
 /// Notes kept while nobody has read them.
 const MAX_NOTES: usize = 4;
@@ -28,6 +29,8 @@ const FINISH_LOOK: Duration = Duration::from_millis(50);
 /// Something to say about a finished job.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Note {
+    /// Tells it apart from the others.
+    pub id: u64,
     pub ok: bool,
     pub text: SharedString,
 }
@@ -40,6 +43,8 @@ pub(super) struct Installs {
     /// The page to keep up to date, while it is shown.
     page: Option<WeakEntity<FontLibrary>>,
     notes: Vec<Note>,
+    /// Counts notes.
+    said: u64,
     /// Counts how often everything was stopped: answers from before a stop
     /// are dropped.
     stops: u64,
@@ -49,6 +54,7 @@ pub(super) struct Installs {
     restored: bool,
     /// The file that notes what was left, while it may exist.
     left: Option<PathBuf>,
+    noting: Arc<Noting>,
     /// What is still to be done once Studio's window is closed.
     closing: Option<Vec<Left>>,
     /// The shell is being told of new fonts, and again after that.
@@ -63,13 +69,22 @@ pub(super) fn watch(page: WeakEntity<FontLibrary>, cx: &mut App) {
     cx.default_global::<Installs>().page = Some(page);
 }
 
-/// Queues `jobs`, starting the queue when there is none.
+/// Leaves the page out of what happens, for a test that tells it itself.
+#[cfg(test)]
+pub(super) fn forget_page(cx: &mut App) {
+    cx.default_global::<Installs>().page = None;
+}
+
+/// Queues `jobs`, starting the queue when there is none. Whoever calls it
+/// has the bar shown again.
 pub(super) fn add(env: &Env, jobs: impl IntoIterator<Item = (Key, Work, u64)>, cx: &mut App) {
     cx.default_global::<Installs>().notes.clear();
     open(env, cx);
     if let Some(queue) = &cx.global::<Installs>().queue {
         queue.set_sources(env.added.clone());
-        queue.add(jobs);
+        if queue.add(jobs) > 0 {
+            keep_note(false, t(FULL), cx);
+        }
     }
 }
 
@@ -95,14 +110,9 @@ fn open(env: &Env, cx: &mut App) {
 /// waits for it.
 fn on_thread<T: Send + 'static>(cx: &mut App, work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(T, &mut App) + 'static) {
     let stops = cx.default_global::<Installs>().stops;
-    let (tx, rx) = async_channel::bounded(1);
-    if let Err(e) = std::thread::Builder::new().name("mandara-font-work".into()).spawn(move || {
-        let _ = tx.try_send(work());
-    }) {
-        tracing::warn!("font library thread: {e}");
-    }
+    let result = mandara_ui::font_library::on_thread("mandara-font-work", work);
     cx.spawn(async move |cx| {
-        if let Ok(result) = rx.recv().await {
+        if let Ok(result) = result.recv().await {
             cx.update(|cx| {
                 if cx.default_global::<Installs>().stops == stops {
                     done(result, cx);
@@ -113,19 +123,50 @@ fn on_thread<T: Send + 'static>(cx: &mut App, work: impl FnOnce() -> T + Send + 
     .detach();
 }
 
+/// Keeps the notes of what was left in their order: the number of the
+/// newest one, and whose turn it is to write.
+#[derive(Default)]
+struct Noting {
+    newest: AtomicU64,
+    turn: std::sync::Mutex<()>,
+}
+
+/// Notes `left` in `file`, off the window's thread; of several at the same
+/// time the newest stays. The answer comes once it is written.
+pub(super) fn note_left(file: PathBuf, left: Vec<Left>, cx: &mut App) -> async_channel::Receiver<()> {
+    let noting = cx.default_global::<Installs>().noting.clone();
+    let this = noting.newest.fetch_add(1, Ordering::AcqRel) + 1;
+    mandara_ui::font_library::on_thread("mandara-font-work", move || {
+        let _turn = noting.turn.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if noting.newest.load(Ordering::Acquire) == this {
+            left::save(&file, &left);
+        }
+    })
+}
+
 /// Tells the page, when there is one, and answers whether there was.
 fn on_page(cx: &mut App, tell: impl FnOnce(&mut FontLibrary, &mut Context<FontLibrary>)) -> bool {
     let page = cx.default_global::<Installs>().page.clone();
     page.and_then(|page| page.upgrade()).map(|page| page.update(cx, tell)).is_some()
 }
 
-fn say(ok: bool, text: impl Into<SharedString>, cx: &mut App) {
-    let notes = &mut cx.default_global::<Installs>().notes;
-    if notes.len() == MAX_NOTES {
-        notes.remove(0);
+pub(super) fn say(ok: bool, text: impl Into<SharedString>, cx: &mut App) {
+    keep_note(ok, text, cx);
+    show(cx);
+}
+
+fn keep_note(ok: bool, text: impl Into<SharedString>, cx: &mut App) {
+    let state = cx.default_global::<Installs>();
+    if state.notes.len() == MAX_NOTES {
+        state.notes.remove(0);
     }
-    notes.push(Note { ok, text: text.into() });
-    on_page(cx, |page, cx| page.status.update(cx, |_, cx| cx.notify()));
+    state.said += 1;
+    state.notes.push(Note { id: state.said, ok, text: text.into() });
+}
+
+/// Has the bar shown again, when the page is there.
+fn show(cx: &mut App) {
+    on_page(cx, |page, cx| page.changed(&[Part::Bar], cx));
 }
 
 /// `env` with the sources as they are now.
@@ -140,7 +181,7 @@ pub(super) fn pick(env: Env, choose: impl FnOnce() -> Result<Vec<PathBuf>, Strin
         Ok(files) if files.is_empty() => {}
         Ok(files) => {
             add(&current(env, cx), [(Key::import(&files), Work::Import(files), 0)], cx);
-            on_page(cx, |page, cx| page.status.update(cx, |_, cx| cx.notify()));
+            show(cx);
         }
         Err(e) => say(false, e, cx),
     });
@@ -155,12 +196,17 @@ pub(super) fn add_source(env: Env, address: String, cx: &mut App) {
     cx.default_global::<Installs>().adding = Some(Fetching(stop.clone()));
     let work = {
         let (env, address, stop) = (env.clone(), address.clone(), stop.clone());
-        move || env.sources().fetch_added(&env.net, &address, &stop)
+        move || {
+            let added = env.sources().fetch_added(&env.net, &address, &stop);
+            if stop.load(Ordering::Acquire) {
+                env.sources().forget(&address);
+            }
+            added
+        }
     };
     on_thread(cx, work, move |result, cx| {
         if stop.load(Ordering::Acquire) {
-            env.sources().forget(&address);
-            return;
+            return forget_source(env, address);
         }
         cx.default_global::<Installs>().adding = None;
         let result = result.map(|(name, _)| {
@@ -185,6 +231,11 @@ pub(super) fn add_source(env: Env, address: String, cx: &mut App) {
     });
 }
 
+/// Deletes what was fetched from the source at `address`.
+pub(super) fn forget_source(env: Env, address: String) {
+    mandara_ui::font_library::on_thread("mandara-font-work", move || env.sources().forget(&address));
+}
+
 /// Whether a source is being added.
 pub(super) fn adding(cx: &App) -> bool {
     cx.try_global::<Installs>().is_some_and(|i| i.adding.is_some())
@@ -207,7 +258,8 @@ pub(super) fn restore(env: &Env, cx: &mut App) {
     let env = env.clone();
     on_thread(cx, work, move |left, cx| {
         if left.is_empty() {
-            return left::save(&env.left, &[]);
+            note_left(env.left, left, cx);
+            return;
         }
         cx.default_global::<Installs>().left = Some(env.left.clone());
         open(&env, cx);
@@ -215,17 +267,17 @@ pub(super) fn restore(env: &Env, cx: &mut App) {
             // Translated where it is shown: the language can change meanwhile.
             queue.add_failed(left, tk("Studio was closed before this was done"));
         }
-        on_page(cx, |page, cx| page.status.update(cx, |_, cx| cx.notify()));
+        show(cx);
     });
 }
 
 /// Studio was opened again before it ended: the jobs in `left` go on.
 pub(super) fn go_on(env: &Env, left: Vec<Left>, cx: &mut App) {
-    left::save(&env.left, &[]);
+    note_left(env.left.clone(), Vec::new(), cx);
     let taken_off: Vec<_> = left.into_iter().filter(|job| state(&job.key, cx).is_none()).map(|job| (job.key, job.work, job.bytes)).collect();
     if !taken_off.is_empty() {
         add(&current(env.clone(), cx), taken_off, cx);
-        on_page(cx, |page, cx| page.status.update(cx, |_, cx| cx.notify()));
+        show(cx);
     }
 }
 
@@ -248,10 +300,10 @@ pub(super) fn close(done: impl FnOnce(&mut App) + 'static, cx: &mut App) {
     }
     let batch = state.queue.as_ref().filter(|_| active).map(|queue| (queue.env().clone(), queue.finish()));
     if let Some((env, left)) = &batch {
-        left::save(&env.left, left);
+        note_left(env.left.clone(), left.clone(), cx);
     }
     let (env, left) = batch.map_or((None, Vec::new()), |(env, left)| (Some(env), left));
-    state.closing = Some(left);
+    cx.global_mut::<Installs>().closing = Some(left);
     cx.spawn(async move |cx| {
         let busy = |cx: &mut App| cx.windows().is_empty() && (summary(cx).active() || cx.global::<Installs>().telling);
         for (stop, within) in [(false, FINISH_WITHIN), (true, STOP_WITHIN)] {
@@ -263,16 +315,19 @@ pub(super) fn close(done: impl FnOnce(&mut App) + 'static, cx: &mut App) {
                 cx.background_executor().timer(FINISH_LOOK).await;
             }
         }
-        let count = cx.update(|cx| {
+        let (count, noted) = cx.update(|cx| {
             let left = cx.global_mut::<Installs>().closing.take().unwrap_or_default();
-            let Some(env) = env else { return 0 };
+            let Some(env) = env else { return (0, None) };
             if !cx.windows().is_empty() {
                 go_on(&env, left, cx);
-                return 0;
+                return (0, None);
             }
-            left::save(&env.left, &left);
-            left.len()
+            (left.len(), Some(note_left(env.left, left, cx)))
         });
+        if let Some(noted) = noted {
+            // Studio ends after this.
+            let _ = noted.recv().await;
+        }
         let shell = cx.update(|cx| cx.try_global::<crate::perf::ShellIpc>().map(|shell| shell.0.clone()));
         if let (1.., Some(shell)) = (count, shell) {
             let (tx, rx) = async_channel::bounded(1);
@@ -308,8 +363,9 @@ pub(super) fn failed(cx: &App) -> Vec<(Arc<Key>, Arc<str>)> {
     queue(cx).map(Queue::failed).unwrap_or_default()
 }
 
-pub(super) fn running(cx: &App) -> Vec<(Arc<Key>, JobState)> {
-    queue(cx).map(Queue::running).unwrap_or_default()
+/// The families waiting or worked on.
+pub(super) fn unfinished(cx: &App) -> Vec<Arc<Key>> {
+    queue(cx).map(Queue::unfinished).unwrap_or_default()
 }
 
 pub(super) fn notes(cx: &App) -> &[Note] {
@@ -333,14 +389,17 @@ pub(super) fn retry(env: &Env, key: Option<&Key>, cx: &App) {
     }
 }
 
-/// Forgets the failures and the notes.
+/// Forgets the failures.
 pub(super) fn dismiss(cx: &mut App) {
-    let state = cx.default_global::<Installs>();
-    state.notes.clear();
-    if let Some(queue) = &state.queue {
+    if let Some(queue) = queue(cx) {
         queue.dismiss(None);
     }
     rest(cx);
+}
+
+/// Takes one note away.
+pub(super) fn dismiss_note(id: u64, cx: &mut App) {
+    cx.default_global::<Installs>().notes.retain(|note| note.id != id);
 }
 
 /// The plugin went off: everything stops, installed fonts stay.
@@ -354,7 +413,7 @@ pub(super) fn stop(cx: &mut App) {
         state.page = None;
         state.stops += 1;
         if let Some(file) = state.left.take() {
-            left::save(&file, &[]);
+            note_left(file, Vec::new(), cx);
         }
     }
 }
@@ -366,7 +425,7 @@ fn rest(cx: &mut App) {
         let state = cx.default_global::<Installs>();
         state.queue = None;
         if let Some(file) = state.left.take() {
-            left::save(&file, &[]);
+            note_left(file, Vec::new(), cx);
         }
     }
 }
@@ -380,13 +439,7 @@ pub(super) fn tell_shell(cx: &mut App) {
         state.tell_again = true;
         return;
     }
-    let (tx, rx) = async_channel::bounded(1);
-    let started = std::thread::Builder::new().name("mandara-fonts-tell".into()).spawn(move || {
-        let _ = tx.try_send(shell(vec!["fonts".into(), "reload".into()]));
-    });
-    if let Err(e) = started {
-        tracing::warn!("telling the shell of new fonts: {e}");
-    }
+    let rx = mandara_ui::font_library::on_thread("mandara-fonts-tell", move || shell(vec!["fonts".into(), "reload".into()]));
     cx.spawn(async move |cx| {
         if let Ok(Err(e)) = rx.recv().await {
             tracing::warn!("`fonts reload` failed: {e}");
@@ -412,7 +465,7 @@ fn on_event(serial: u64, event: Event, cx: &mut App) {
         {
             left.retain(|job| job.key != **key);
         }
-        if let Some(Note { ok, text }) = note(outcome, cx) {
+        if let Some((ok, text)) = note(outcome, cx) {
             say(ok, text, cx);
         }
     }
@@ -430,17 +483,17 @@ fn on_event(serial: u64, event: Event, cx: &mut App) {
 }
 
 /// What is worth saying about `outcome`, beyond the row's own state.
-fn note(outcome: &Outcome, cx: &App) -> Option<Note> {
+fn note(outcome: &Outcome, cx: &App) -> Option<(bool, String)> {
     match outcome {
         Outcome::Removed(removed) => {
             let config = mandara_ui::state::config(cx).read(cx);
             let uses: Vec<String> = mandara_ui::font_library::uses(config.get(), &removed.names).into_iter().map(tr).collect();
             let name = removed.names.first().map(String::as_str).unwrap_or_default();
             if !uses.is_empty() {
-                return Some(Note { ok: true, text: tf("{font} was in use ({places}). Mandara draws with another font there until you pick one.", &[("font", &name), ("places", &uses.join(" · "))]).into() });
+                return Some((true, tf("{font} was in use ({places}). Mandara draws with another font there until you pick one.", &[("font", &name), ("places", &uses.join(" · "))])));
             }
             let kept = removed.kept.first()?;
-            Some(Note { ok: true, text: tf("Kept {file}: it isn't the file Mandara installed.", &[("file", &kept.display())]).into() })
+            Some((true, tf("Kept {file}: it isn't the file Mandara installed.", &[("file", &kept.display())])))
         }
         Outcome::Imported(report) => {
             let count = report.installed.len();
@@ -452,7 +505,7 @@ fn note(outcome: &Outcome, cx: &App) -> Option<Note> {
                     text.push_str(&format!(" (+{more})"));
                 }
             }
-            Some(Note { ok: report.skipped.is_empty(), text: text.into() })
+            Some((report.skipped.is_empty(), text))
         }
         Outcome::Installed(_) | Outcome::Failed(_) | Outcome::Cancelled => None,
     }

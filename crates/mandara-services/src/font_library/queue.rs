@@ -352,6 +352,11 @@ impl Queue {
         })
     }
 
+    /// The families waiting or worked on.
+    pub fn unfinished(&self) -> Vec<Arc<Key>> {
+        self.0.inner.lock().states.iter().filter(|(_, status)| !matches!(status, Status::Failed(..))).map(|(key, _)| key.clone()).collect()
+    }
+
     /// The running jobs and their progress.
     pub fn running(&self) -> Vec<(Arc<Key>, JobState)> {
         self.0.inner.lock().running.iter().map(|r| (r.key.clone(), r.state())).collect()

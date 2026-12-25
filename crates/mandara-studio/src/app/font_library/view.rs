@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ListSizingBehavior, ParentElement, Render, Role, ScrollStrategy, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Toggled,
-    UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, uniform_list,
+    AnyElement, App, ClickEvent, ContentMask, Context, Entity, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ListSizingBehavior, ParentElement, Pixels, Render, Role, ScrollHandle, ScrollStrategy, SharedString, StatefulInteractiveElement,
+    StyleRefinement, Styled, Toggled, UniformListScrollHandle, Window, canvas, div, point, prelude::FluentBuilder as _, px, size, uniform_list,
 };
 use mandara_core::ToGpui as _;
-use mandara_i18n::{t, tf, tk, tn, tr};
+use mandara_i18n::{Lang, t, tf, tk, tn, tr};
 use mandara_services::font_library::catalog::{FontFile, SourceMeta};
 use mandara_services::font_library::preview::Look;
 use mandara_services::font_library::{Category, Env, FamilyRef, JobState, Key, Sort, State, Work, source, store};
@@ -18,12 +18,13 @@ use mandara_theme::MandaraPalette;
 use mandara_ui::bidi::Bidi as _;
 use mandara_ui::components::surfaces::{CardSurface as _, Fill};
 use mandara_ui::icons::icon;
+use mandara_ui::scrollbar::ScrollbarState;
 use mandara_ui::widgets::system::format_bytes;
 
 use super::super::popover::{self, Anchor, Appear};
 use super::super::store_page::{ButtonSize, Tone, pill};
 use super::super::{compositor_page, contributors, grouped, keyboard};
-use super::{FontLibrary, Menu, OpenMenu, Page, Pane, Preview, Removal, installs};
+use super::{FontLibrary, Menu, OpenMenu, Page, Pane, Part, Preview, Removal, installs};
 use crate::tokens::*;
 
 /// A row of the list, and the letters and height of its picture.
@@ -208,6 +209,74 @@ fn updated(meta: &SourceMeta) -> String {
     }
 }
 
+/// Draws one part of the page.
+type Draw = fn(&mut FontLibrary, &MandaraPalette, &mut Context<FontLibrary>) -> AnyElement;
+
+/// A part of the page as a view of its own: what it drew is used again
+/// until the page says it changed. A kept view can't be asked how high it
+/// is, so it remembers what it needed the last time.
+pub(super) struct Piece {
+    page: Page,
+    draw: Draw,
+    /// In the language it was measured in; `None` before it is measured.
+    height: Option<(Pixels, Lang)>,
+}
+
+impl Piece {
+    pub(super) fn new(page: Page, draw: Draw, cx: &mut Context<Self>) -> Self {
+        cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
+        Self { page, draw, height: None }
+    }
+
+    /// Has it drawn again, however high it is then.
+    pub(super) fn changed(&mut self, cx: &mut Context<Self>) {
+        self.height = None;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(super) fn height(&self) -> Option<Pixels> {
+        self.height.map(|(height, _)| height)
+    }
+
+    pub(super) fn forget_height(&mut self) {
+        self.height = None;
+    }
+
+    fn measured(&mut self, height: Pixels, cx: &mut Context<Self>) {
+        let before = self.height.replace((height, mandara_i18n::language()));
+        // It was given the height of before (the fonts changed, say): the
+        // next frame has it right.
+        if before.is_some_and(|(before, _)| before != height) {
+            let page = self.page.clone();
+            cx.defer(move |cx| {
+                let _ = page.update(cx, |_, cx| cx.notify());
+            });
+        }
+    }
+}
+
+impl Render for Piece {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = mandara_core::frame_palette(window, cx);
+        let drawn = self.page.upgrade().map(|page| page.update(cx, |page, cx| (self.draw)(page, &p, cx)));
+        let me = cx.entity().downgrade();
+        div().size_full().children(drawn).on_children_prepainted(move |bounds, _, cx| {
+            if let Some(bounds) = bounds.first() {
+                let _ = me.update(cx, |this, cx| this.measured(bounds.size.height, cx));
+            }
+        })
+    }
+}
+
+/// `piece` as wide as the page and as high as it needs to be.
+fn across(piece: &Entity<Piece>, cx: &App) -> AnyElement {
+    match piece.read(cx).height {
+        Some((height, lang)) if lang == mandara_i18n::language() => piece.clone().cached(StyleRefinement::default().w_full().flex_none().h(height)).into_any_element(),
+        _ => div().w_full().flex_none().child(piece.clone()).into_any_element(),
+    }
+}
+
 /// The list. A view of its own, so typing, the bar or the pane don't draw
 /// it again.
 pub(super) struct List(Page);
@@ -221,6 +290,8 @@ impl List {
 
 impl Render for List {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        super::drawing_tests::drew("list");
         let p = Rc::new(mandara_core::frame_palette(window, cx));
         let Some(page) = self.0.upgrade() else { return div().into_any_element() };
         let (count, scroll, focus) = {
@@ -260,22 +331,115 @@ impl Render for List {
     }
 }
 
-/// The bar under the list: what is picked, what is going on, what failed.
-pub(super) struct Status(Page);
+/// How far the fonts of the rows being installed are, over the ends of
+/// those rows, which the list leaves free: progress then draws them alone.
+/// Drawn with every frame of the page, after the list, so it moves with it.
+pub(super) struct Steps(Page);
 
-impl Status {
-    pub(super) fn new(page: Page, cx: &mut Context<Self>) -> Self {
-        cx.observe(&mandara_core::theme_entity(cx), |_, _, cx| cx.notify()).detach();
+impl Steps {
+    pub(super) fn new(page: Page) -> Self {
         Self(page)
     }
 }
 
-impl Render for Status {
+impl Render for Steps {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = mandara_core::frame_palette(window, cx);
-        let rows = self.0.upgrade().map(|page| page.update(cx, |page, cx| page.status_rows(&p, cx))).unwrap_or_default();
-        if rows.is_empty() { div().into_any_element() } else { grouped::group(rows, false, &p).flex_none().into_any_element() }
+        let page = self.0.clone();
+        canvas(
+            move |_, window, cx| {
+                // The list was placed just before: these are its rows now.
+                let Ok((mut ends, list, top)) = page.update(cx, |page, cx| {
+                    let handle = page.scroll.0.borrow().base_handle.clone();
+                    let ends: smallvec::SmallVec<[_; 4]> = page.stepping.iter().filter_map(|(at, family)| Some((*at, page.step(*at, *family, &p, cx)?))).collect();
+                    (ends, handle.bounds(), handle.offset().y)
+                }) else {
+                    return Default::default();
+                };
+                let mask = ContentMask::rect(list);
+                window.with_content_mask(Some(mask), |window| {
+                    for (at, end) in &mut ends {
+                        let row = point(list.origin.x, list.origin.y + top + px(ROW_H_PX) * *at as f32);
+                        end.prepaint_as_root(row, size(list.size.width, px(ROW_H_PX)).into(), window, cx);
+                    }
+                });
+                (ends, Some(mask))
+            },
+            |_, (mut ends, mask): (smallvec::SmallVec<[(usize, AnyElement); 4]>, _), window, cx| {
+                window.with_content_mask(mask, |window| {
+                    for (_, end) in &mut ends {
+                        end.paint(window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
     }
+}
+
+/// The words of the bar that stay while bytes arrive.
+pub(super) struct BarTexts {
+    lang: Lang,
+    /// How many failed, and the first ones by name.
+    failed: Option<[SharedString; 2]>,
+    picked: Option<PickedTexts>,
+}
+
+struct PickedTexts {
+    count: SharedString,
+    size: Option<SharedString>,
+    install: Option<SharedString>,
+    remove: Option<SharedString>,
+}
+
+/// The words of the pane about one family.
+pub(super) struct Facts {
+    family: FamilyRef,
+    lang: Lang,
+    title: SharedString,
+    /// Once its details are read.
+    about: Vec<Fact>,
+}
+
+/// One fact: its name, and its lines.
+struct Fact {
+    name: &'static str,
+    lines: Vec<FactLine>,
+}
+
+struct FactLine {
+    text: SharedString,
+    /// Latin that wraps (a copyright line, many designers) starts each line
+    /// on its own side, in an Arabic page too.
+    latin: bool,
+}
+
+impl Fact {
+    fn new(name: &'static str, value: impl AsRef<str>) -> Self {
+        let line = |line: &str| FactLine { text: line.to_owned().into(), latin: !mandara_ui::bidi::has_rtl(line) && line.chars().nth(FACT_LINE_CHARS).is_some() };
+        Self { name, lines: value.as_ref().lines().map(line).collect() }
+    }
+
+    fn draw(&self, p: &MandaraPalette) -> AnyElement {
+        let line = |line: &FactLine| div().w_full().text_size(px(TEXT_13_PX)).line_height(px(LEADING_19_PX)).when(line.latin, |el| el.text_left()).child(mandara_ui::bidi::paragraph(line.text.clone()));
+        div()
+            .w_full()
+            .px(px(GROUP_ROW_PAD_X_PX))
+            .py(px(SPACE_10_PX))
+            .row()
+            .flex_col()
+            .cross_start()
+            .gap(px(SPACE_3_PX))
+            .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(self.name))
+            .children(self.lines.iter().map(line))
+            .into_any_element()
+    }
+}
+
+/// Where the pane is scrolled to.
+pub(super) fn pane_scroll() -> (ScrollHandle, Rc<ScrollbarState>) {
+    mandara_ui::scrollbar::keyed("font-pane")
 }
 
 /// One line of the bar.
@@ -361,26 +525,13 @@ fn size_text(bytes: u64) -> String {
     mandara_ui::bidi::ltr_isolate(&format_bytes(bytes))
 }
 
-/// One fact of the details pane.
-fn fact(name: &'static str, value: impl Into<SharedString>, p: &MandaraPalette) -> AnyElement {
-    let value: SharedString = value.into();
-    let paragraph = |line: &str| {
-        // Latin that wraps (a copyright line, many designers) starts each
-        // line on its own side, in an Arabic page too.
-        let latin = !mandara_ui::bidi::has_rtl(line) && line.chars().nth(FACT_LINE_CHARS).is_some();
-        div().w_full().text_size(px(TEXT_13_PX)).line_height(px(LEADING_19_PX)).when(latin, |el| el.text_left()).child(mandara_ui::bidi::paragraph(line.to_owned()))
-    };
-    div()
-        .w_full()
-        .px(px(GROUP_ROW_PAD_X_PX))
-        .py(px(SPACE_10_PX))
-        .row()
-        .flex_col()
-        .cross_start()
-        .gap(px(SPACE_3_PX))
-        .child(div().text_size(px(TEXT_11_5_PX)).text_color(p.on_surface_variant.hsla()).child(name))
-        .children(value.lines().map(paragraph))
-        .into_any_element()
+/// What the end of a row says.
+fn state_words(text: SharedString, color: gpui::Hsla) -> gpui::Div {
+    div().flex_none().text_size(px(TEXT_12_PX)).font_features(mandara_ui::fonts::tabular_nums()).text_color(color).child(text)
+}
+
+fn row_end() -> gpui::Div {
+    div().flex_none().row().items_center().gap(px(SPACE_4_PX))
 }
 
 impl FontLibrary {
@@ -390,7 +541,9 @@ impl FontLibrary {
 
     // ---- toolbar ------------------------------------------------------
 
-    fn toolbar(&self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn toolbar(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        super::drawing_tests::drew("toolbar");
         let asked = &self.asked;
         let script = asked.script.and_then(|code| self.scripts.iter().find(|(c, _)| *c == code)).map_or_else(|| t("All scripts").into(), |(_, name)| tr(name).into());
         let toggle = |id: &'static str, label: &'static str, on: bool| tool(id, on, p).child(label).aria_toggled(if on { Toggled::True } else { Toggled::False }).aria_label(label);
@@ -489,7 +642,7 @@ impl FontLibrary {
         let scroll = UniformListScrollHandle::new();
         scroll.scroll_to_item(cursor, ScrollStrategy::Center);
         self.menu = Some(OpenMenu { menu, appear, cursor, scroll, focus });
-        cx.notify();
+        self.changed(&[Part::Toolbar], cx);
     }
 
     fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -499,7 +652,7 @@ impl FontLibrary {
                 self.focus.focus(window, cx);
             }
         }
-        cx.notify();
+        self.changed(&[Part::Toolbar], cx);
     }
 
     fn choose(&mut self, menu: Menu, at: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -661,7 +814,7 @@ impl FontLibrary {
         };
         self.cursor = next.min(last);
         self.scroll.scroll_to_item(self.cursor, ScrollStrategy::Nearest);
-        self.list.update(cx, |_, cx| cx.notify());
+        self.changed(&[Part::List], cx);
         cx.stop_propagation();
     }
 
@@ -674,10 +827,15 @@ impl FontLibrary {
         let look = Look { size: PREVIEW_PX * scale, height: (PREVIEW_H_PX * scale).round() as u32, max_width: (PREVIEW_MAX_W_PX * scale).round() as u32, ink };
         self.prepare(range.clone(), look, window, cx);
         let focused = self.focus.is_focused(window);
+        self.stepping.clear();
         range.filter_map(|at| self.draw_row(at, *self.shown.get(at)?, focused, p, cx)).collect()
     }
 
-    fn draw_row(&self, at: usize, family: FamilyRef, focused: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn draw_row(&mut self, at: usize, family: FamilyRef, focused: bool, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let state = installs::state(&self.row(family)?.key, cx);
+        if matches!(state, Some(JobState::Running { .. })) {
+            self.stepping.push((at, family));
+        }
         let row = self.row(family)?;
         let picked = self.selected.contains(family);
         let open = self.pane == Pane::Family(family);
@@ -756,7 +914,7 @@ impl FontLibrary {
                 }))
                 .child(check)
                 .child(words)
-                .child(self.row_state(at, family, p, cx))
+                .child(self.row_state(at, family, state, p, cx))
                 .into_any_element(),
         )
     }
@@ -773,21 +931,19 @@ impl FontLibrary {
     }
 
     /// What the end of a row says or offers.
-    fn row_state(&self, at: usize, family: FamilyRef, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let Some(row) = self.row(family) else { return div().into_any_element() };
-        let words = |text: SharedString, color: mandara_theme::Color| div().flex_none().text_size(px(TEXT_12_PX)).font_features(mandara_ui::fonts::tabular_nums()).text_color(color.hsla()).child(text);
-        let end = div().flex_none().row().items_center().gap(px(SPACE_4_PX));
-        match installs::state(&row.key, cx) {
+    fn row_state(&self, at: usize, family: FamilyRef, state: Option<JobState>, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        let words = |text: SharedString, color: mandara_theme::Color| state_words(text, color.hsla());
+        let end = row_end();
+        match state {
+            // Room for what [`Steps`] draws here, at its widest.
+            Some(JobState::Running { total, removing, .. }) => end.child(state_words(installs::progress(&JobState::Running { done: total, total, removing }), gpui::transparent_black())).child(div().flex_none().size(px(CONTROL_PX))),
             Some(JobState::Failed(why)) => end
                 .child(words(t("Failed").into(), p.urgent_coral))
                 .child(icon_button(("font-retry", at), "refresh", format!("{} · {}", tr(&why), t("Retry")), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
                     this.act(family, |env, key, cx| installs::retry(env, Some(key), cx), cx);
                 }))),
-            Some(state) => end.child(words(installs::progress(&state), p.on_surface_variant)).child(icon_button(("font-cancel", at), "close", t("Cancel"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                this.act(family, |_, key, cx| installs::cancel(Some(key), cx), cx);
-            }))),
+            Some(state) => self.cancellable(at, family, &state, p, cx),
             None if self.installed.contains(family) => end.gap(px(SPACE_6_PX)).child(icon("check", ICON_13_PX, p.success_emerald)).child(words(t("Installed").into(), p.on_surface_variant)),
             None => end.child(icon_button(("font-install", at), "download", t("Install"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
@@ -797,17 +953,34 @@ impl FontLibrary {
         .into_any_element()
     }
 
+    /// How far a job is, and the button to stop it.
+    fn cancellable(&self, at: usize, family: FamilyRef, state: &JobState, p: &MandaraPalette, cx: &mut Context<Self>) -> gpui::Div {
+        row_end().child(state_words(installs::progress(state), p.on_surface_variant.hsla())).child(icon_button(("font-cancel", at), "close", t("Cancel"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.act(family, |_, key, cx| installs::cancel(Some(key), cx), cx);
+        })))
+    }
+
+    /// The end of a row being installed, as wide as the row.
+    fn step(&self, at: usize, family: FamilyRef, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+        #[cfg(test)]
+        super::drawing_tests::drew("step");
+        // Done, or not: the list is told in a moment.
+        let state = installs::state(&self.row(family)?.key, cx).filter(|state| matches!(state, JobState::Running { .. }))?;
+        Some(div().size_full().row().items_center().justify_end().pad_end(px(SPACE_16_PX)).child(self.cancellable(at, family, &state, p, cx)).into_any_element())
+    }
+
     fn act(&mut self, family: FamilyRef, act: impl FnOnce(&Env, &Key, &App), cx: &mut Context<Self>) {
         if let Some(key) = self.key(family) {
             act(&self.env, &key, cx);
         }
-        self.list.update(cx, |_, cx| cx.notify());
-        self.status.update(cx, |_, cx| cx.notify());
-        cx.notify();
+        self.follow_jobs(cx);
+        self.count_selected();
+        self.changed(&[Part::List, Part::Pane, Part::Bar], cx);
     }
 
     /// Like [`Self::start`], leaving what is picked alone.
-    fn start_one(&mut self, family: FamilyRef, work: &Work, cx: &mut Context<Self>) {
+    pub(super) fn start_one(&mut self, family: FamilyRef, work: &Work, cx: &mut Context<Self>) {
         let picked = self.selected.clone();
         self.start(&[family], work, cx);
         self.selected = picked;
@@ -821,12 +994,20 @@ impl FontLibrary {
 
     // ---- the bar ------------------------------------------------------
 
-    fn status_rows(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// The bar: what is picked, what is going on, what failed.
+    pub(super) fn bar(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        super::drawing_tests::drew("bar");
+        let lang = mandara_i18n::language();
+        if self.bar_texts.as_ref().is_none_or(|texts| texts.lang != lang) {
+            self.bar_texts = Some(self.write_bar(lang, cx));
+        }
         let mut rows = Vec::new();
         for note in installs::notes(cx) {
-            let close = icon_button(("font-note", rows.len()), "close", t("Dismiss"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                installs::dismiss(cx);
-                this.status.update(cx, |_, cx| cx.notify());
+            let id = note.id;
+            let close = icon_button(("font-note", id), "close", t("Dismiss"), false, p).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                installs::dismiss_note(id, cx);
+                this.changed(&[Part::Bar], cx);
             }));
             let row = status_row(note.text.clone(), None, None, vec![close.into_any_element()], p);
             rows.push(if note.ok {
@@ -838,16 +1019,17 @@ impl FontLibrary {
             });
         }
         let summary = installs::summary(cx);
-        if summary.failed > 0 {
+        let texts = self.bar_texts.as_ref();
+        if let Some([failed, names]) = texts.and_then(|texts| texts.failed.clone()) {
             let retry = pill("fonts-retry", Some("refresh"), t("Retry"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 installs::retry(&this.env, None, cx);
-                this.selection_changed(cx);
+                this.jobs_changed(cx);
             }));
             let dismiss = pill("fonts-dismiss", None, t("Dismiss"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 installs::dismiss(cx);
-                this.selection_changed(cx);
+                this.jobs_changed(cx);
             }));
-            rows.push(status_row(tf("Failed: {count}", &[("count", &summary.failed)]), Some(failures(&installs::failed(cx)).into()), Some(p.urgent_coral), vec![retry.into_any_element(), dismiss.into_any_element()], p));
+            rows.push(status_row(failed, Some(names), Some(p.urgent_coral), vec![retry.into_any_element(), dismiss.into_any_element()], p));
         }
         if summary.active() {
             let done = if summary.bytes > 0 { summary.bytes_done as f32 / summary.bytes as f32 } else { summary.finished as f32 / summary.jobs.max(1) as f32 };
@@ -861,7 +1043,7 @@ impl FontLibrary {
             let size = (summary.bytes > 0).then(|| tf("{done} of {total}", &[("done", &size_text(summary.bytes_done.min(summary.bytes))), ("total", &size_text(summary.bytes))]).into());
             let cancel = pill("fonts-cancel", None, t("Cancel all"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 installs::cancel(None, cx);
-                this.selection_changed(cx);
+                this.jobs_changed(cx);
             }));
             let track = div()
                 .w_full()
@@ -870,21 +1052,19 @@ impl FontLibrary {
                 .child(div().w_full().h(px(PROGRESS_H_PX)).rounded_full().bg(p.on_surface.with_alpha(ALPHA_10).hsla()).row().child(div().h_full().rounded_full().bg(p.primary.hsla()).w(gpui::relative(done.clamp(0.0, 1.0)))));
             rows.push(div().row().flex_col().child(status_row(text, size, None, vec![cancel.into_any_element()], p)).child(track).into_any_element());
         }
-        if !self.selected.is_empty() {
-            let installed = self.selected.iter().filter(|f| self.installed.contains(*f)).count();
-            let new = self.selected.len() - installed;
+        if let Some(picked) = texts.and_then(|texts| texts.picked.as_ref()) {
             let mut actions = Vec::new();
-            if new > 0 {
+            if let Some(label) = &picked.install {
                 actions.push(
-                    pill("fonts-install", Some("download"), tf("Install {count}", &[("count", &new)]), Tone::Primary, ButtonSize::Small, p)
+                    pill("fonts-install", Some("download"), label.clone(), Tone::Primary, ButtonSize::Small, p)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start_picked(&Work::Install, cx)))
                         .into_any_element(),
                 );
             }
-            if installed > 0 {
+            if let Some(label) = &picked.remove {
                 let sure = self.confirm.0 == Some(Removal::Picked);
                 actions.push(
-                    remove_button("fonts-remove", tf("Remove {count}", &[("count", &installed)]).into(), sure, ButtonSize::Small, p)
+                    remove_button("fonts-remove", label.clone(), sure, ButtonSize::Small, p)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             if this.confirmed(Removal::Picked, cx) {
                                 this.start_picked(&Work::Remove, cx);
@@ -894,21 +1074,37 @@ impl FontLibrary {
                 );
             }
             actions.push(pill("fonts-clear", None, t("Clear"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.select_shown(false, cx))).into_any_element());
-            let size = (new > 0).then(|| tf("{size} to download", &[("size", &size_text(self.selected_bytes))]).into());
-            rows.push(status_row(tf("{count} selected", &[("count", &self.selected.len())]), size, None, actions, p));
+            rows.push(status_row(picked.count.clone(), picked.size.clone(), None, actions, p));
         }
-        rows
+        if rows.is_empty() { div().into_any_element() } else { grouped::group(rows, false, p).flex_none().into_any_element() }
+    }
+
+    fn write_bar(&self, lang: Lang, cx: &App) -> BarTexts {
+        let failed = installs::failed(cx);
+        let failed = (!failed.is_empty()).then(|| [tf("Failed: {count}", &[("count", &failed.len())]).into(), failures(&failed).into()]);
+        let picked = (!self.selected.is_empty()).then(|| {
+            let super::Picked { installed, new, bytes } = self.picked;
+            PickedTexts {
+                count: tf("{count} selected", &[("count", &self.selected.len())]).into(),
+                size: (new > 0).then(|| tf("{size} to download", &[("size", &size_text(bytes))]).into()),
+                install: (new > 0).then(|| tf("Install {count}", &[("count", &new)]).into()),
+                remove: (installed > 0).then(|| tf("Remove {count}", &[("count", &installed)]).into()),
+            }
+        });
+        BarTexts { lang, failed, picked }
     }
 
     // ---- the pane -----------------------------------------------------
 
-    fn pane(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn pane(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        super::drawing_tests::drew("pane");
         let (title, body): (SharedString, AnyElement) = match self.pane {
-            Pane::None => return None,
-            Pane::Family(family) => (self.library.family(family)?.name.to_owned().into(), self.family_pane(family, p, cx)),
+            Pane::None => return div().into_any_element(),
+            Pane::Family(family) => self.family_pane(family, p, cx),
             Pane::Sources => (t("Sources").into(), self.sources_pane(p, cx)),
         };
-        let scroll = mandara_ui::scrollbar::keyed("font-pane");
+        let scroll = pane_scroll();
         let head = div()
             .flex_none()
             .w_full()
@@ -921,33 +1117,43 @@ impl FontLibrary {
             .child(div().flex_1().min_w(px(0.0)).clamp_text(2).text_start().text_size(px(TEXT_15_PX)).font_weight(FontWeight::SEMIBOLD).child(title))
             .child(icon_button("font-pane-close", "close", t("Close"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.show_pane(Pane::None, cx))));
         let content = div().id("font-pane").size_full().overflow_y_scroll().track_scroll(&scroll.0).child(div().w_full().pb(px(SPACE_12_PX)).child(body));
-        let below = scroll.0.max_offset().y + scroll.0.offset().y;
-        let ground = p.surface_container;
-        let fade = (below > px(BORDER_1_PX)).then(|| {
-            let stops = [ground.with_alpha(0.0), ground].map(|c| c.hsla());
-            div()
-                .absolute()
-                .bottom_0()
-                .left(px(BORDER_1_PX))
-                .right(px(BORDER_1_PX))
-                .h(px(PANE_FADE_PX))
-                .rounded_b(px(grouped::radius()))
-                .bg(gpui::linear_gradient(FADE_DOWN_DEG, gpui::linear_color_stop(stops[0], 0.0), gpui::linear_color_stop(stops[1], 1.0)))
-        });
-        Some(
-            div()
-                .min_h(px(0.0))
-                .h_full()
-                .when(self.split(), |el| el.flex_none().w(px(PANE_W_PX)))
-                .when(!self.split(), |el| el.flex_1())
-                .clipped_card_surface(grouped::radius(), Fill(p.surface_container, None), Vec::new(), p)
-                .row()
-                .flex_col()
-                .child(head)
-                .child(div().h(px(BORDER_1_PX)).w_full().flex_none().bg(grouped::hairline(p)))
-                .child(div().relative().flex_1().min_h(px(0.0)).child(mandara_ui::scrollbar::with_scrollbar(content, &scroll.0, &scroll.1, p).size_full()).children(fade))
-                .into_any_element(),
-        )
+        let stops = [p.surface_container.with_alpha(0.0), p.surface_container].map(|c| c.hsla());
+        let fade = {
+            let handle = scroll.0.clone();
+            // How far it goes on is known once the content is placed.
+            canvas(
+                move |_, _, _| handle.max_offset().y + handle.offset().y > px(BORDER_1_PX),
+                move |bounds, more, window, _| {
+                    if more {
+                        let corner = px(grouped::radius());
+                        let fade = gpui::linear_gradient(FADE_DOWN_DEG, gpui::linear_color_stop(stops[0], 0.0), gpui::linear_color_stop(stops[1], 1.0));
+                        window.paint_quad(gpui::fill(bounds, fade).corner_radii(gpui::Corners { bottom_left: corner, bottom_right: corner, ..Default::default() }));
+                    }
+                },
+            )
+            .absolute()
+            .bottom_0()
+            .left(px(BORDER_1_PX))
+            .right(px(BORDER_1_PX))
+            .h(px(PANE_FADE_PX))
+        };
+        div()
+            .size_full()
+            .min_h(px(0.0))
+            .clipped_card_surface(grouped::radius(), Fill(p.surface_container, None), Vec::new(), p)
+            .track_focus(&self.pane_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.show_pane(Pane::None, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .row()
+            .flex_col()
+            .child(head)
+            .child(div().h(px(BORDER_1_PX)).w_full().flex_none().bg(grouped::hairline(p)))
+            .child(div().relative().flex_1().min_h(px(0.0)).child(mandara_ui::scrollbar::with_scrollbar(content, &scroll.0, &scroll.1, p).size_full()).child(fade))
+            .into_any_element()
     }
 
     fn lines(rows: Vec<AnyElement>, p: &MandaraPalette) -> gpui::Div {
@@ -959,8 +1165,11 @@ impl FontLibrary {
         body
     }
 
-    fn family_pane(&self, family: FamilyRef, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
-        let Some(meta) = self.sources.get(family.catalog()) else { return div().into_any_element() };
+    fn family_pane(&mut self, family: FamilyRef, p: &MandaraPalette, cx: &mut Context<Self>) -> (SharedString, AnyElement) {
+        let lang = mandara_i18n::language();
+        if self.facts.as_ref().is_none_or(|facts| (facts.family, facts.lang) != (family, lang)) {
+            self.facts = Some(self.write_facts(family, lang));
+        }
         let state = self.key(family).and_then(|key| installs::state(&key, cx));
         let button = |id: &'static str, glyph, label: SharedString, tone| pill(id, Some(glyph), label, tone, ButtonSize::Large, p).w_full().font_features(mandara_ui::fonts::tabular_nums());
         let action = match &state {
@@ -981,17 +1190,37 @@ impl FontLibrary {
         };
         let mut rows = vec![div().w_full().p(px(GROUP_ROW_PAD_X_PX)).row().flex_col().gap(px(SPACE_14_PX)).child(self.picture(family, p)).child(action).into_any_element()];
         if let Some(JobState::Failed(why)) = &state {
-            rows.push(fact(t("Failed"), tr(why), p));
+            rows.push(Fact::new(t("Failed"), tr(why)).draw(p));
         }
         if let Some(receipt) = self.receipt(family) {
             let used: Vec<String> = mandara_ui::font_library::uses(mandara_ui::state::config(cx).read(cx).get(), &receipt.names).into_iter().map(tr).collect();
             if !used.is_empty() {
-                rows.push(fact(t("In use"), used.join(SEPARATOR), p));
+                rows.push(Fact::new(t("In use"), used.join(SEPARATOR)).draw(p));
             }
         }
-        let Some((_, detail)) = self.detail.as_ref().filter(|(of, _)| *of == family) else { return Self::lines(rows, p).into_any_element() };
+        let title = self.facts.as_ref().map(|facts| {
+            rows.extend(facts.about.iter().map(|fact| fact.draw(p)));
+            facts.title.clone()
+        });
+        if let Some((_, detail)) = self.detail.as_ref().filter(|(of, detail)| *of == family && detail.homepage.starts_with("https://")) {
+            let detail = detail.clone();
+            let open = pill("font-homepage", Some("external"), t("Website"), Tone::Glass, ButtonSize::Small, p).on_click(move |_, _, _| contributors::open_url(detail.homepage.clone()));
+            rows.push(div().w_full().p(px(GROUP_ROW_PAD_X_PX)).row().child(open).into_any_element());
+        }
+        (title.unwrap_or_default(), Self::lines(rows, p).into_any_element())
+    }
+
+    /// What is known of `family`, in words. Its details are read once and
+    /// shown for as long as the pane is open, so these are written once too.
+    fn write_facts(&self, family: FamilyRef, lang: Lang) -> Facts {
+        #[cfg(test)]
+        super::drawing_tests::drew("facts written");
+        let title = self.library.family(family).map(|f| f.name.to_owned().into()).unwrap_or_default();
+        let mut about = Vec::new();
+        let known = self.detail.as_ref().filter(|(of, _)| *of == family).zip(self.sources.get(family.catalog()));
+        let Some(((_, detail), meta)) = known else { return Facts { family, lang, title, about } };
         if !detail.designer.is_empty() {
-            rows.push(fact(t("Designer"), detail.designer.clone(), p));
+            about.push(Fact::new(t("Designer"), &detail.designer));
         }
         let license = match (detail.license.as_str(), detail.copyright.as_str()) {
             ("", "") => t("The source names none").to_string(),
@@ -999,22 +1228,22 @@ impl FontLibrary {
             ("", copyright) => copyright.into(),
             (license, copyright) => format!("{license}\n{copyright}"),
         };
-        rows.push(fact(t("License"), license, p));
+        about.push(Fact::new(t("License"), license));
         // An installed file's own style isn't on its receipt.
         if meta.fetched_at > 0 {
-            rows.push(fact(t("Styles"), styles(&detail.files), p));
+            about.push(Fact::new(t("Styles"), styles(&detail.files)));
             let axes = axes(&detail.files);
             if !axes.is_empty() {
-                rows.push(fact(t("Variable axes"), axes, p));
+                about.push(Fact::new(t("Variable axes"), axes));
             }
         }
         if let (Some(catalog), Some(f)) = (self.library.catalogs().get(family.catalog()), self.library.family(family)) {
             let scripts: Vec<String> = f.scripts.iter().filter_map(|i| catalog.script(i)).filter(|(_, name, _)| known_script(name)).map(|(_, name, _)| tr(name)).collect();
             if !scripts.is_empty() {
-                rows.push(fact(t("Scripts"), scripts.join(SEPARATOR), p));
+                about.push(Fact::new(t("Scripts"), scripts.join(SEPARATOR)));
             }
         }
-        rows.push(fact(t("Size"), size_text(detail.size()), p));
+        about.push(Fact::new(t("Size"), size_text(detail.size())));
         let mut from = meta.name.clone();
         if from.is_empty() {
             from.clone_from(&meta.id);
@@ -1025,17 +1254,12 @@ impl FontLibrary {
             from.push_str(" · ");
             from.push_str(t("Not checked by Mandara"));
         }
-        rows.push(fact(t("Source"), from, p));
+        about.push(Fact::new(t("Source"), from));
         let rev = detail.rev.as_deref().unwrap_or(&meta.rev);
         if !rev.is_empty() {
-            rows.push(fact(t("Version"), rev.chars().take(REVISION_DIGITS).collect::<String>(), p));
+            about.push(Fact::new(t("Version"), rev.chars().take(REVISION_DIGITS).collect::<String>()));
         }
-        if detail.homepage.starts_with("https://") {
-            let url = detail.homepage.clone();
-            let open = pill("font-homepage", Some("external"), t("Website"), Tone::Glass, ButtonSize::Small, p).on_click(move |_, _, _| contributors::open_url(url.clone()));
-            rows.push(div().w_full().p(px(GROUP_ROW_PAD_X_PX)).row().child(open).into_any_element());
-        }
-        Self::lines(rows, p).into_any_element()
+        Facts { family, lang, title, about }
     }
 
     fn sources_pane(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
@@ -1124,7 +1348,9 @@ impl FontLibrary {
 
     /// What is said above the list: the offer to go online, an error, an
     /// old list, or that it is being fetched.
-    fn notices(&self, p: &MandaraPalette, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn notices(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        super::drawing_tests::drew("notices");
         let mut rows = Vec::new();
         let fetching = self.busy(cx);
         if !self.online(cx) {
@@ -1135,7 +1361,7 @@ impl FontLibrary {
             let retry = pill("fonts-again", Some("refresh"), t("Retry"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fetch(false, cx)));
             let close = icon_button("fonts-error-close", "close", t("Dismiss"), false, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.error = None;
-                cx.notify();
+                this.changed(&[Part::Notices], cx);
             }));
             let mut actions = Vec::new();
             if self.state == State::Missing && !fetching && self.online(cx) {
@@ -1155,15 +1381,20 @@ impl FontLibrary {
             let refresh = pill("fonts-stale", Some("refresh"), t("Refresh"), Tone::Glass, ButtonSize::Small, p).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.fetch(true, cx)));
             rows.push(status_row(t("The font list is more than a month old"), None, None, vec![refresh.into_any_element()], p));
         }
-        (!rows.is_empty()).then(|| grouped::group(rows, false, p).flex_none().into_any_element())
+        grouped::group(rows, false, p).flex_none().into_any_element()
     }
 
-    fn count_line(&self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+    /// Whether [`Self::notices`] has anything to say.
+    fn has_notices(&self, cx: &App) -> bool {
+        !self.online(cx) || self.error.is_some() || self.stopped && self.state == State::Missing || self.busy(cx) || self.state == State::Stale
+    }
+
+    pub(super) fn count_line(&mut self, p: &MandaraPalette, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(test)]
+        super::drawing_tests::drew("count");
         let all = tool("fonts-all", false, p).child(t("Select all")).aria_label(t("Select all")).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.select_shown(true, cx)));
         div()
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(CONTROL_PX))
+            .size_full()
             .row()
             .items_center()
             .justify_between()
@@ -1184,39 +1415,60 @@ fn places() -> &'static str {
     t("The lists and the font files come from GitHub and jsDelivr, previews from Google Fonts. These services see your internet address. Nothing is contacted until you turn this on, or press a button that needs it, such as Install or Add. A source you add is contacted at its own address.")
 }
 
+impl FontLibrary {
+    /// The list, or why there is nothing in it.
+    fn list_area(&self, p: &MandaraPalette, cx: &mut Context<Self>) -> gpui::Div {
+        let area = div().relative().flex_1().min_w(px(0.0)).h_full();
+        if !self.shown.is_empty() {
+            let steps = (!self.stepping.is_empty() || installs::summary(cx).running > 0).then(|| self.views.steps.clone());
+            return area.child(self.views.list.clone().cached(StyleRefinement::default().size_full())).children(steps);
+        }
+        let (title, caption) = if self.loading || self.fetching.is_some() {
+            (t("Loading…"), "")
+        } else if self.library.is_empty() {
+            (t("No fonts here yet"), t("Browse online, or install fonts from your own files."))
+        } else {
+            (t("No fonts match"), t("Try another word, or fewer filters."))
+        };
+        // In the list's place, it has its keys.
+        let keys = cx.listener(|page, event: &KeyDownEvent, window, cx| page.list_key(event, page.focus.is_focused(window), cx));
+        area.child(div().w_full().track_focus(&self.focus).on_key_down(keys).child(grouped::group(vec![grouped::empty(title, caption, p)], false, p)))
+    }
+
+    /// The keys stay with the page: where the list makes room for the pane
+    /// they go to the pane, and back to the list when that is closed.
+    fn follow_focus(&self, listed: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (from, to) = match self.pane {
+            Pane::None => (&self.pane_focus, &self.focus),
+            _ if !listed => (&self.focus, &self.pane_focus),
+            _ => return,
+        };
+        if from.contains_focused(window, cx) {
+            to.focus(window, cx);
+        }
+    }
+}
+
 impl Render for FontLibrary {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        super::drawing_tests::drew("page");
         let p = mandara_core::frame_palette(window, cx);
-        self.follow_sources(cx);
-        let pane = self.pane(&p, cx);
+        let open = self.pane != Pane::None;
+        let listed = !open || self.split();
+        self.follow_focus(listed, window, cx);
         let menu = self.menu_layer(&p, window, cx);
-        let list = (pane.is_none() || self.split()).then(|| {
-            let empty = self.shown.is_empty().then(|| {
-                let (title, caption) = if self.loading || self.fetching.is_some() {
-                    (t("Loading…"), "")
-                } else if self.library.is_empty() {
-                    (t("No fonts here yet"), t("Browse online, or install fonts from your own files."))
-                } else {
-                    (t("No fonts match"), t("Try another word, or fewer filters."))
-                };
-                grouped::group(vec![grouped::empty(title, caption, &p)], false, &p)
-            });
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .h_full()
-                .row()
-                .flex_col()
-                .child(match empty {
-                    Some(empty) => empty.into_any_element(),
-                    None => self.list.clone().cached(StyleRefinement::default().w_full().flex_1().min_h(px(0.0))).into_any_element(),
-                })
+        let pane = open.then(|| {
+            let place = StyleRefinement::default().min_h(px(0.0)).h_full();
+            self.views.pane.clone().cached(if self.split() { place.flex_none().w(px(PANE_W_PX)) } else { place.flex_1() })
         });
         // As wide as the list, whose card the pane lines up with.
-        let counted = (list.is_some() && !self.library.is_empty()).then(|| {
-            let beside = pane.is_some().then(|| div().flex_none().w(px(PANE_W_PX)));
-            div().w_full().flex_none().row().gap(px(SPACE_16_PX)).child(self.count_line(&p, cx)).children(beside)
+        let counted = (listed && !self.library.is_empty()).then(|| {
+            let beside = open.then(|| div().flex_none().w(px(PANE_W_PX)));
+            let count = self.views.count.clone().cached(StyleRefinement::default().flex_1().min_w(px(0.0)).h(px(CONTROL_PX)));
+            div().w_full().flex_none().row().gap(px(SPACE_16_PX)).child(count).children(beside)
         });
+        let list = listed.then(|| self.list_area(&p, cx));
         let body = div().w_full().flex_1().min_h(px(0.0)).row().flex_col().gap(px(SPACE_8_PX)).children(counted).child(div().w_full().flex_1().min_h(px(0.0)).row().gap(px(SPACE_16_PX)).children(list).children(pane));
         div()
             .size_full()
@@ -1224,10 +1476,10 @@ impl Render for FontLibrary {
             .row()
             .flex_col()
             .gap(px(SPACE_12_PX))
-            .child(self.toolbar(&p, cx))
-            .children(self.notices(&p, cx))
+            .child(across(&self.views.toolbar, cx))
+            .children(self.has_notices(cx).then(|| across(&self.views.notices, cx)))
             .child(body)
-            .child(self.status.clone())
+            .child(across(&self.views.bar, cx))
             .children(menu)
     }
 }
