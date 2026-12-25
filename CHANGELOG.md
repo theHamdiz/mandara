@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+The guides are now a searchable wiki too.
+
 ### New
 
 - **A wiki.** The guides are now also on
