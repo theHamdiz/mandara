@@ -2,16 +2,66 @@
 //! compositors it supports. Those numbers drift whenever a plugin lands on
 //! one branch and the docs on another, so they are checked here against the
 //! sources of truth: the plugin artwork catalog plus built-ins that use app
-//! icons, and the thirteen compositor drivers.
+//! icons, and the compositors the config crate knows (one driver each).
 //!
-//! The website (`index.html`) has its own check in `pages_tests`.
+//! `pages_tests` checks the website's lists as well.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-/// MangoWM, Niri, Hyprland, Umbriel, Sway, River Classic, KWin, Aqueous, labwc,
-/// COSMIC, DriftWM, Jay and Pinnacle.
-const COMPOSITORS: usize = 13;
+/// Every compositor by the name the public pages use, in their order.
+const COMPOSITOR_NAMES: &[&str] = &[
+    "MangoWM",
+    "Niri",
+    "Hyprland",
+    "Umbriel",
+    "Sway",
+    "River Classic",
+    "KWin",
+    "Aqueous",
+    "labwc",
+    "COSMIC",
+    "DriftWM",
+    "Jay",
+    "Pinnacle",
+    "scroll",
+    "dwl",
+];
+const COMPOSITORS: usize = COMPOSITOR_NAMES.len();
+
+/// Files that state the number of compositors, each at least once: a
+/// rewording that hides the number from the scanner fails too.
+const COMPOSITOR_COUNT_PAGES: &[&str] = &[
+    "README.md",
+    "AGENTS.md",
+    "docs/README.md",
+    "index.html",
+    "flake.nix",
+    "nix/package.nix",
+    "packaging/arch/PKGBUILD.in",
+    "packaging/aur/mandara-shell/PKGBUILD",
+    "packaging/aur/mandara-shell/.SRCINFO",
+    "packaging/aur/mandara-shell-bin/PKGBUILD",
+    "packaging/aur/mandara-shell-bin/.SRCINFO",
+    "packaging/aur/mandara-shell-git/PKGBUILD",
+    "packaging/aur/mandara-shell-git/.SRCINFO",
+    "crates/mandara-app/Cargo.toml",
+    "crates/mandara-compositor/Cargo.toml",
+    "assets/artwork/banner.html",
+];
+
+/// Files that list the compositors by name.
+const COMPOSITOR_LIST_PAGES: &[&str] = &[
+    "README.md",
+    "AGENTS.md",
+    "llms.txt",
+    "CITATION.cff",
+    "index.html",
+    "docs/install.md",
+    ".github/ISSUE_TEMPLATE/bug_report.yml",
+    ".github/ISSUE_TEMPLATE/compositor.yml",
+    ".github/ISSUE_TEMPLATE/performance.yml",
+];
 
 /// Taskbar draws the pinned and running applications' icons. It has no
 /// standalone artwork entry in the embedded plugin-art catalog.
@@ -44,6 +94,10 @@ const NUMBER_WORDS: &[(&str, usize)] = &[
     ("eleven", 11),
     ("twelve", 12),
     ("thirteen", 13),
+    ("fourteen", 14),
+    ("fifteen", 15),
+    ("sixteen", 16),
+    ("seventeen", 17),
     ("eighteen", 18),
     ("nineteen", 19),
     ("twenty", 20),
@@ -64,6 +118,9 @@ fn public_pages() -> Vec<PathBuf> {
         "CITATION.cff",
     ]
     .iter()
+    .chain(COMPOSITOR_COUNT_PAGES)
+    .collect::<BTreeSet<_>>()
+    .into_iter()
     .map(|p| root.join(p))
     .filter(|p| p.is_file())
     .collect();
@@ -72,8 +129,9 @@ fn public_pages() -> Vec<PathBuf> {
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "md"))
         .collect();
-    docs.sort();
     pages.extend(docs);
+    pages.sort();
+    pages.dedup();
     pages
 }
 
@@ -176,7 +234,16 @@ fn counts_before(text: &str, noun: &str, between: &[&str]) -> Vec<usize> {
 
 /// Every compositor count `text` states.
 fn compositor_counts(text: &str) -> Vec<usize> {
-    counts_before(text, " compositors", &[" supported"])
+    let mut found = counts_before(text, " compositors", &[" supported", " wayland", " native"]);
+    found.extend(counts_before(text, " native drivers", &[]));
+    // The website puts the number in an element of its own.
+    for (before, after) in [("class=\"fact-figure\">", "</span> <span class=\"fact-label\">compositors"), ("class=\"d-heavy\">", "</span> <em>compositors.")] {
+        found.extend(text.match_indices(after).filter_map(|(at, _)| {
+            let number = text[..at].rsplit_once(before)?.1.to_lowercase();
+            number.parse().ok().or_else(|| NUMBER_WORDS.iter().find(|(word, _)| *word == number).map(|(_, n)| *n))
+        }));
+    }
+    found
 }
 
 /// Every interface-language count `text` states.
@@ -208,6 +275,11 @@ fn the_scanners_read_every_way_a_count_is_written() {
             "Seven compositors, all seven compositors, 6 supported compositors, many compositors"
         ),
         vec![7, 7, 6]
+    );
+    assert_eq!(compositor_counts("for fifteen Wayland compositors, Fifteen native drivers"), vec![15, 15]);
+    assert_eq!(
+        compositor_counts("<span class=\"fact-figure\">15</span> <span class=\"fact-label\">compositors, each</span> <span class=\"d-heavy\">Fifteen</span> <em>compositors.</em>"),
+        vec![15, 15]
     );
     assert_eq!(
         language_counts(
@@ -270,6 +342,25 @@ fn public_pages_state_the_real_plugin_and_compositor_counts() {
         plugin_mentions >= 5 && compositor_mentions >= 2 && language_mentions >= 3,
         "the scanners found too little ({plugin_mentions} plugin, {compositor_mentions} compositor and {language_mentions} language counts): did the wording change?"
     );
+}
+
+/// Every place that states or lists the compositors knows all of them.
+#[test]
+fn every_page_counts_and_names_all_compositors() {
+    // The config crate's targets are what the drivers are chosen by.
+    let source = std::fs::read_to_string(crate::root().join("crates/mandara-config/src/compositor.rs")).unwrap();
+    let targets = source.split_once("pub const ALL: [Target; ").and_then(|(_, rest)| number_at(rest)).expect("Target::ALL states how many there are");
+    assert_eq!(targets, COMPOSITORS, "a compositor was added or removed: update COMPOSITOR_NAMES and the public pages");
+    let read = |page: &str| std::fs::read_to_string(crate::root().join(page)).unwrap_or_else(|e| panic!("{page}: {e}"));
+    for page in COMPOSITOR_COUNT_PAGES {
+        assert!(compositor_counts(&read(page)).contains(&COMPOSITORS), "{page} doesn't say Mandara supports {COMPOSITORS} compositors");
+    }
+    for page in COMPOSITOR_LIST_PAGES {
+        let text = read(page);
+        let words: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let missing: Vec<_> = COMPOSITOR_NAMES.iter().filter(|name| !words.contains(**name)).collect();
+        assert!(missing.is_empty(), "{page} doesn't mention {missing:?}");
+    }
 }
 
 /// The plugin guide's table lists every built-in plugin once, and the

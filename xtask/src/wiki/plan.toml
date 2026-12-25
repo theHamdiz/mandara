@@ -254,8 +254,8 @@ parts = [{ file = "docs/configuration.md", sections = ["Extend — plugin settin
 
 [[groups.pages]]
 title = "Compositor Settings"
-about = "KWin, Aqueous, labwc, COSMIC, Jay and Pinnacle"
-parts = [{ file = "docs/configuration.md", sections = ["KWin integration", "Aqueous integration", "labwc and COSMIC integration", "Jay and Pinnacle integration"] }]
+about = "KWin, Aqueous, labwc, COSMIC, Jay, Pinnacle, scroll and dwl"
+parts = [{ file = "docs/configuration.md", sections = ["KWin integration", "Aqueous integration", "labwc and COSMIC integration", "Jay and Pinnacle integration", "scroll and dwl integration"] }]
 
 [[groups]]
 title = "Commands and automation"

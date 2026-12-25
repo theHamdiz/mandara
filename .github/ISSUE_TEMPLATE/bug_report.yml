@@ -94,6 +94,8 @@ body:
         - DriftWM
         - Jay
         - Pinnacle
+        - scroll
+        - dwl
         - Other / unsure
     validations:
       required: true
