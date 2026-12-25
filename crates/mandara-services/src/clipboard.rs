@@ -58,6 +58,11 @@ const READ_TIMEOUT: Duration = Duration::from_secs(3);
 const READ_CHUNK: usize = 64 * 1024;
 /// Time for the launcher / panel to release keyboard focus before Ctrl+V.
 const PASTE_DELAY: Duration = Duration::from_millis(180);
+/// Grace period before re-offering the last copy after a `Cleared` event.
+/// Apps such as Firefox/GTK destroy their previous Wayland selection source
+/// right before publishing the next one, emitting a transient `Cleared` that
+/// must not race against and overwrite the new copy.
+const KEEP_AFTER_CLEAR_DELAY: Duration = Duration::from_millis(150);
 /// States buffered for the UI, commands from the UI / CLI, and selections
 /// queued by the watcher.
 const UPDATE_QUEUE: usize = 8;
@@ -178,13 +183,81 @@ impl ClipboardPolicy {
     }
 }
 
-/// Policy plus the focused app and active spilled-blob pins, shared with the
-/// selection watcher thread so background sweeps never remove live captures.
+/// Policy plus the focused app, selection generation and active spilled-blob
+/// pins, shared with the selection watcher thread.
 #[derive(Default)]
 struct Shared {
     policy: ClipboardPolicy,
     focused_app: String,
     pending_blobs: Vec<PathBuf>,
+    /// Incremented by the watcher on every `Changed` or `Cleared` event so a
+    /// delayed `keep_from_closed_apps` restore can bail out if a newer
+    /// selection already arrived before `restore` runs.
+    selection_gen: u64,
+}
+
+fn current_selection_gen(shared: &Arc<Mutex<Shared>>) -> u64 {
+    shared.lock().map(|s| s.selection_gen).unwrap_or(0)
+}
+
+/// Tracks whether the current selection was recorded in history and debounces
+/// `keep_from_closed_apps` restores across transient `Cleared` → `Changed`
+/// transitions.
+#[derive(Default)]
+struct KeepAfterClear {
+    active_entry_id: Option<u64>,
+    pending: Option<(u64, u64)>,
+}
+
+impl KeepAfterClear {
+    fn on_claimed(&mut self) {
+        self.active_entry_id = None;
+        self.pending = None;
+    }
+
+    fn on_entry(&mut self, id: u64) {
+        self.active_entry_id = Some(id);
+        self.pending = None;
+    }
+
+    fn on_cleared(&mut self, generation: u64, policy: &ClipboardPolicy, top_id: Option<u64>) -> bool {
+        if !policy.keep_from_closed_apps {
+            self.pending = None;
+            return false;
+        }
+        if let Some(id) = self.active_entry_id
+            && Some(id) == top_id
+        {
+            self.pending = Some((generation, id));
+            true
+        } else {
+            self.pending = None;
+            false
+        }
+    }
+
+    fn on_entries_mutated(&mut self, entries: &[ClipEntry]) {
+        if let Some(id) = self.active_entry_id
+            && !entries.iter().any(|e| e.id == id)
+        {
+            self.active_entry_id = None;
+            self.pending = None;
+        }
+    }
+
+    fn on_policy_changed(&mut self, policy: &ClipboardPolicy) {
+        if !policy.keep_from_closed_apps {
+            self.pending = None;
+        }
+    }
+
+    fn take_ready(&mut self, policy: &ClipboardPolicy, live_gen: u64, entries: &[ClipEntry]) -> Option<(u64, ClipEntry)> {
+        let (generation, id) = self.pending.take()?;
+        if !policy.keep_from_closed_apps || live_gen != generation {
+            return None;
+        }
+        entries.iter().find(|e| e.id == id).cloned().map(|entry| (generation, entry))
+    }
 }
 
 /// Guards spilled blob paths while the watcher thread writes them and until
@@ -1271,7 +1344,7 @@ fn prepare_startup_store(dir: &Path, persist: bool, clear_on_start: bool, policy
     (entries, collections)
 }
 
-async fn stop_watcher_and_persist(stop_watch: Option<watch::Stop>, events: &async_channel::Receiver<watch::Event>, entries: &Arc<Vec<ClipEntry>>, shared: &Arc<Mutex<Shared>>, persist: bool, dirty: bool) {
+async fn stop_watcher_and_persist(stop_watch: Option<watch::Stop>, events: &async_channel::Receiver<watch::Event>, entries: &Arc<Vec<ClipEntry>>, shared: &Arc<Mutex<Shared>>, dir: &Path, persist: bool, dirty: bool) {
     if let Some(stop) = stop_watch {
         events.close();
         crate::runtime::unblock(move || stop.finish_blocking()).await;
@@ -1280,12 +1353,13 @@ async fn stop_watcher_and_persist(stop_watch: Option<watch::Stop>, events: &asyn
         s.pending_blobs.clear();
     }
     if dirty {
-        let _ = persist_history(entries, shared, persist).await;
+        let _ = persist_history_in(dir, entries, shared, persist).await;
     }
     if !persist {
+        let dir = dir.to_path_buf();
         crate::runtime::unblock(move || {
-            if forget_disk() {
-                sweep_store(&store_dir(), &[]);
+            if forget_disk_in(&dir) {
+                sweep_store(&dir, &[]);
             }
         })
         .await;
@@ -1295,19 +1369,42 @@ async fn stop_watcher_and_persist(stop_watch: Option<watch::Stop>, events: &asyn
 /// Starts the clipboard history under `config` (later changes arrive as
 /// [`ClipboardCommand::Configure`]).
 pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardService {
+    let (events_tx, events) = async_channel::bounded::<watch::Event>(EVENT_QUEUE);
+    let start_policy = ClipboardPolicy::from(config);
+    let shared = Arc::new(Mutex::new(Shared { policy: start_policy.clone(), focused_app: String::new(), pending_blobs: Vec::new(), selection_gen: 0 }));
+    spawn_clipboard_actor(
+        start_policy,
+        config.clear_on_start,
+        store_dir(),
+        shared,
+        events,
+        Some(events_tx),
+        KEEP_AFTER_CLEAR_DELAY,
+        Arc::new(|entry, paste| restore(&entry, paste)),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_clipboard_actor(
+    start_policy: ClipboardPolicy,
+    clear_on_start: bool,
+    dir: PathBuf,
+    shared: Arc<Mutex<Shared>>,
+    mut events: async_channel::Receiver<watch::Event>,
+    watch_tx: Option<async_channel::Sender<watch::Event>>,
+    keep_delay: Duration,
+    restore_fn: Arc<dyn Fn(ClipEntry, bool) -> Result<String, String> + Send + Sync>,
+) -> ClipboardService {
     let (tx, updates) = async_channel::bounded(UPDATE_QUEUE);
     let (commands, rx) = async_channel::bounded::<Envelope<ClipboardCommand>>(COMMAND_QUEUE);
-    let (events_tx, mut events) = async_channel::bounded::<watch::Event>(EVENT_QUEUE);
-    let start_policy = ClipboardPolicy::from(config);
-    let clear_on_start = config.clear_on_start;
-    let shared = Arc::new(Mutex::new(Shared { policy: start_policy.clone(), focused_app: String::new(), pending_blobs: Vec::new() }));
     crate::runtime::spawn("clipboard", async move {
         use futures::FutureExt as _;
         let mut policy = start_policy;
         let mut available = false;
         let (entries, mut collections) = {
             let policy_for_load = policy.clone();
-            crate::runtime::unblock(move || prepare_startup_store(&store_dir(), policy_for_load.persist, clear_on_start, &policy_for_load)).await
+            let dir_for_load = dir.clone();
+            crate::runtime::unblock(move || prepare_startup_store(&dir_for_load, policy_for_load.persist, clear_on_start, &policy_for_load)).await
         };
         let mut entries = Arc::new(entries);
         if tx.send(ClipboardState { available, entries: entries.clone(), collections: collections.clone() }).await.is_err() || rx.is_closed() {
@@ -1315,24 +1412,34 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
         }
         // Start watching only after the startup load & orphan sweep finish so
         // freshly captured spilled files cannot be swept before intake.
-        let mut stop_watch = Some(watch::start(events_tx, shared.clone()));
+        let mut stop_watch = watch_tx.map(|events_tx| watch::start(events_tx, shared.clone()));
         // Keeps a never-firing replacement channel open once the watcher ends.
         let mut _parked: Option<async_channel::Sender<watch::Event>> = None;
         let mut prune = std::pin::pin!(crate::runtime::sleep(PRUNE_EVERY).fuse());
         // History is written once a burst of changes settles, not per change.
         let mut dirty = false;
         let mut save_timer = std::pin::pin!(crate::runtime::sleep(SAVE_IDLE).fuse());
+        let mut keep = KeepAfterClear::default();
+        let mut keep_timer = std::pin::pin!(crate::runtime::sleep(SAVE_IDLE).fuse());
         loop {
             let mut changed = false;
             futures::select! {
                 cmd = rx.recv().fuse() => {
                     let Ok(Envelope { command, reply: r }) = cmd else {
-                        stop_watcher_and_persist(stop_watch.take(), &events, &entries, &shared, policy.persist, dirty).await;
+                        stop_watcher_and_persist(stop_watch.take(), &events, &entries, &shared, &dir, policy.persist, dirty).await;
                         return;
                     };
                     let result = match command {
                         ClipboardCommand::Restore { id, paste } => match entries.iter().find(|e| e.id == id).cloned() {
-                            Some(entry) => crate::runtime::unblock(move || restore(&entry, paste)).await,
+                            Some(entry) => {
+                                let restore_fn = restore_fn.clone();
+                                let res = crate::runtime::unblock(move || restore_fn(entry, paste)).await;
+                                if res.is_ok() {
+                                    keep.on_claimed();
+                                    keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
+                                }
+                                res
+                            }
                             None => Err(tf("No clipboard entry {id}", &[("id", &id)])),
                         },
                         ClipboardCommand::Delete(id) => {
@@ -1341,11 +1448,23 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                                 Arc::make_mut(&mut entries).retain(|e| e.id != id);
                             }
                             changed = before != entries.len();
-                            if changed { Ok("deleted".into()) } else { Err(tf("No clipboard entry {id}", &[("id", &id)])) }
+                            if changed {
+                                keep.on_entries_mutated(&entries);
+                                if keep.pending.is_none() {
+                                    keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
+                                }
+                                Ok("deleted".into())
+                            } else {
+                                Err(tf("No clipboard entry {id}", &[("id", &id)]))
+                            }
                         }
                         ClipboardCommand::Clear { pinned } => {
                             if entries.iter().any(|e| !e.kept() || pinned) {
                                 Arc::make_mut(&mut entries).retain(|e| e.kept() && !pinned);
+                            }
+                            keep.on_entries_mutated(&entries);
+                            if keep.pending.is_none() {
+                                keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
                             }
                             changed = true;
                             Ok("cleared".into())
@@ -1354,8 +1473,13 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                             match edit_collections(&command, &mut collections, Arc::<Vec<ClipEntry>>::make_mut(&mut entries).as_mut_slice()) {
                                 Ok(reply) => {
                                     enforce_limits(Arc::make_mut(&mut entries), &policy);
+                                    keep.on_entries_mutated(&entries);
+                                    if keep.pending.is_none() {
+                                        keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
+                                    }
                                     let snapshot = collections.clone();
-                                    crate::runtime::unblock(move || save_collections(&store_dir(), &snapshot)).await;
+                                    let dir_for_cols = dir.clone();
+                                    crate::runtime::unblock(move || save_collections(&dir_for_cols, &snapshot)).await;
                                     changed = true;
                                     Ok(reply)
                                 }
@@ -1366,6 +1490,10 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                             Some(index) => {
                                 Arc::make_mut(&mut entries)[index].pinned = pinned;
                                 enforce_limits(Arc::make_mut(&mut entries), &policy);
+                                keep.on_entries_mutated(&entries);
+                                if keep.pending.is_none() {
+                                    keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
+                                }
                                 changed = true;
                                 Ok(if pinned { "pinned".into() } else { "unpinned".into() })
                             }
@@ -1380,10 +1508,15 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                             }
                             policy = next;
                             if changed { enforce_limits(Arc::make_mut(&mut entries), &policy); }
+                            keep.on_policy_changed(&policy);
+                            keep.on_entries_mutated(&entries);
+                            if keep.pending.is_none() {
+                                keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
+                            }
                             // Turning persistence off deletes the saved history now,
                             // not after the save debounce settles.
                             if opted_out {
-                                let _ = persist_history(&entries, &shared, false).await;
+                                let _ = persist_history_in(&dir, &entries, &shared, false).await;
                             }
                             Ok("configured".into())
                         }
@@ -1397,12 +1530,19 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                     reply(&r, result);
                 }
                 ev = events.recv().fuse() => match ev {
+                    Ok(watch::Event::Claimed) => {
+                        keep.on_claimed();
+                        keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
+                    }
                     Ok(watch::Event::Entry(entry)) => {
+                        let entry_id = entry.id;
                         let blob_path = match &entry.content {
                             ClipContent::Image { path, .. } | ClipContent::TextFile { path, .. } => Some(path.clone()),
                             _ => None,
                         };
                         push(Arc::make_mut(&mut entries), entry, &policy);
+                        keep.on_entry(entry_id);
+                        keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
                         if let Some(path) = blob_path
                             && let Ok(mut s) = shared.lock()
                             && let Some(pos) = s.pending_blobs.iter().position(|p| *p == path)
@@ -1414,14 +1554,20 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                     Ok(watch::Event::Ready(ok)) => {
                         changed = available != ok;
                         available = ok;
+                        if !ok {
+                            keep.on_claimed();
+                            keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
+                        }
                     }
-                    Ok(watch::Event::Cleared) => {
-                        // The app owning the selection quit: offer its last
-                        // copy ourselves so it can still be pasted.
-                        if policy.keep_from_closed_apps && let Some(last) = entries.first().cloned()
-                            && let Err(err) = crate::runtime::unblock(move || restore(&last, false)).await {
-                                tracing::debug!("clipboard: keeping the last copy failed: {err}");
-                            }
+                    Ok(watch::Event::Cleared(generation)) => {
+                        // Wait briefly before re-offering the last copy: live apps
+                        // (e.g. Firefox/GTK) drop their old source right before
+                        // publishing the next one, emitting a transient `Cleared`.
+                        if keep.on_cleared(generation, &policy, entries.first().map(|e| e.id)) {
+                            keep_timer.set(crate::runtime::sleep(keep_delay).fuse());
+                        } else {
+                            keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
+                        }
                     }
                     // The watcher ended: keep serving commands (a closed
                     // channel would resolve immediately, so park a fresh one).
@@ -1431,9 +1577,27 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                         events = never;
                     }
                 },
+                _ = keep_timer.as_mut() => {
+                    keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
+                    let live_gen = current_selection_gen(&shared);
+                    if let Some((generation, last)) = keep.take_ready(&policy, live_gen, &entries) {
+                        let shared_for_restore = shared.clone();
+                        let restore_fn = restore_fn.clone();
+                        if let Err(err) = crate::runtime::unblock(move || {
+                            if current_selection_gen(&shared_for_restore) != generation {
+                                return Ok(String::new());
+                            }
+                            restore_fn(last, false)
+                        })
+                        .await
+                        {
+                            tracing::debug!("clipboard: keeping the last copy failed: {err}");
+                        }
+                    }
+                }
                 _ = save_timer.as_mut() => {
                     save_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
-                    if std::mem::take(&mut dirty) && !persist_history(&entries, &shared, policy.persist).await {
+                    if std::mem::take(&mut dirty) && !persist_history_in(&dir, &entries, &shared, policy.persist).await {
                         dirty = true;
                         save_timer.set(crate::runtime::sleep(SAVE_DEBOUNCE).fuse());
                     }
@@ -1441,13 +1605,19 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
                 _ = prune.as_mut() => {
                     prune.set(crate::runtime::sleep(PRUNE_EVERY).fuse());
                     changed = prune_shared(&mut entries, &policy, chrono::Local::now().timestamp());
+                    if changed {
+                        keep.on_entries_mutated(&entries);
+                        if keep.pending.is_none() {
+                            keep_timer.set(crate::runtime::sleep(SAVE_IDLE).fuse());
+                        }
+                    }
                 }
             }
             if changed {
                 dirty = true;
                 save_timer.set(crate::runtime::sleep(SAVE_DEBOUNCE).fuse());
                 if tx.send(ClipboardState { available, entries: entries.clone(), collections: collections.clone() }).await.is_err() {
-                    stop_watcher_and_persist(stop_watch.take(), &events, &entries, &shared, policy.persist, true).await;
+                    stop_watcher_and_persist(stop_watch.take(), &events, &entries, &shared, &dir, policy.persist, true).await;
                     return;
                 }
             }
@@ -1459,14 +1629,15 @@ pub fn spawn_clipboard_service_with(config: &ClipboardConfig) -> ClipboardServic
 /// Writes the history (or forgets it) and drops image and text files no entry
 /// refers to any more. Returns `false` if saving or removing the history file failed.
 #[must_use]
-async fn persist_history(entries: &Arc<Vec<ClipEntry>>, shared: &Arc<Mutex<Shared>>, persist: bool) -> bool {
+async fn persist_history_in(dir: &Path, entries: &Arc<Vec<ClipEntry>>, shared: &Arc<Mutex<Shared>>, persist: bool) -> bool {
     let snapshot = entries.clone();
     let shared = shared.clone();
+    let dir = dir.to_path_buf();
     crate::runtime::unblock(move || {
-        let ok = if persist { save(&store_dir(), &snapshot) } else { forget_disk() };
+        let ok = if persist { save(&dir, &snapshot) } else { forget_disk_in(&dir) };
         if ok {
             let guard = shared.lock().unwrap_or_else(|e| e.into_inner());
-            sweep_store_with_pending(&store_dir(), &snapshot, &guard.pending_blobs);
+            sweep_store_with_pending(&dir, &snapshot, &guard.pending_blobs);
         }
         ok
     })
@@ -1474,11 +1645,6 @@ async fn persist_history(entries: &Arc<Vec<ClipEntry>>, shared: &Arc<Mutex<Share
 }
 
 /// Deletes the saved history file (history kept in memory only).
-#[must_use]
-fn forget_disk() -> bool {
-    forget_disk_in(&store_dir())
-}
-
 #[must_use]
 fn forget_disk_in(dir: &Path) -> bool {
     match std::fs::remove_file(dir.join(HISTORY_FILE)) {
@@ -2007,6 +2173,178 @@ mod tests {
         };
         assert!(e3.matches_in_memory("ος", &[]));
         assert!(e3.matches("ος", &[]));
+    }
+
+    #[test]
+    fn keep_after_clear_skips_transient_clears_and_unrecorded_selections() {
+        let mut policy = ClipboardPolicy { keep_from_closed_apps: true, ..ClipboardPolicy::default() };
+        let a = text("first copy");
+        let entries = vec![a.clone()];
+        let mut keep = KeepAfterClear::default();
+
+        // 1) Initial `Cleared` before any recorded copy does not restore stale persisted history.
+        assert!(!keep.on_cleared(1, &policy, Some(a.id)));
+        assert!(keep.take_ready(&policy, 1, &entries).is_none());
+
+        // 2) Recorded copy followed by `Cleared` → immediate `Claimed` (Firefox/GTK copy pattern)
+        //    cancels the pending restore so the new selection is never overwritten.
+        keep.on_claimed();
+        keep.on_entry(a.id);
+        assert!(keep.on_cleared(2, &policy, Some(a.id)));
+        keep.on_claimed();
+        assert!(keep.take_ready(&policy, 2, &entries).is_none());
+
+        // 3) Even before `Claimed` reaches the actor, a bumped `selection_gen` aborts the restore.
+        keep.on_entry(a.id);
+        assert!(keep.on_cleared(3, &policy, Some(a.id)));
+        assert!(keep.take_ready(&policy, 4, &entries).is_none());
+
+        // 4) Unrecorded selection (e.g. password manager secret or excluded app): `Claimed` without
+        //    `Entry`, followed by `Cleared`, must not resurrect the older entry `a`.
+        keep.on_claimed();
+        assert!(!keep.on_cleared(5, &policy, Some(a.id)));
+        assert!(keep.take_ready(&policy, 5, &entries).is_none());
+
+        // 5) Genuine app exit after a recorded copy: `selection_gen` stays stable across the grace
+        //    window and `take_ready` yields the entry to re-offer.
+        keep.on_claimed();
+        keep.on_entry(a.id);
+        assert!(keep.on_cleared(6, &policy, Some(a.id)));
+        let (generation, restored) = keep.take_ready(&policy, 6, &entries).expect("should restore after grace period");
+        assert_eq!(generation, 6);
+        assert_eq!(restored.id, a.id);
+
+        // 6) Deleting the active entry or disabling `keep_from_closed_apps` cancels any pending restore.
+        assert!(keep.on_cleared(7, &policy, Some(a.id)));
+        keep.on_entries_mutated(&[]);
+        assert!(keep.take_ready(&policy, 7, &entries).is_none());
+
+        keep.on_entry(a.id);
+        assert!(keep.on_cleared(8, &policy, Some(a.id)));
+        policy.keep_from_closed_apps = false;
+        keep.on_policy_changed(&policy);
+        assert!(keep.take_ready(&policy, 8, &entries).is_none());
+    }
+
+    #[test]
+    fn actor_debounces_keep_from_closed_apps_across_transient_clears() {
+        let dir = tempfile::tempdir().unwrap();
+        let policy = ClipboardPolicy { keep_from_closed_apps: true, persist: false, ..ClipboardPolicy::default() };
+        let shared = Arc::new(Mutex::new(Shared { policy: policy.clone(), ..Shared::default() }));
+        let (events_tx, events_rx) = async_channel::bounded::<watch::Event>(EVENT_QUEUE);
+        let restored: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
+        let restored_cb = restored.clone();
+        let keep_delay = Duration::from_millis(40);
+
+        let handle = spawn_clipboard_actor(
+            policy,
+            false,
+            dir.path().to_path_buf(),
+            shared.clone(),
+            events_rx,
+            None,
+            keep_delay,
+            Arc::new(move |entry, _paste| {
+                restored_cb.lock().unwrap().push(entry.id);
+                Ok("copied".into())
+            }),
+        );
+
+        let bump_gen = || {
+            let mut s = shared.lock().unwrap();
+            s.selection_gen = s.selection_gen.wrapping_add(1);
+            s.selection_gen
+        };
+
+        let a = text("first live copy");
+        let b = text("second live copy");
+        let c = text("deleted before grace ends");
+
+        crate::runtime::block_on(async {
+            // Drain initial snapshot so the actor loop is running.
+            let _ = handle.updates.recv().await.unwrap();
+
+            // 1) Transient `Cleared` → `Claimed` + `Entry(b)` (Firefox/GTK copy pattern):
+            //    must cancel `keep_timer` and never re-offer `a`.
+            bump_gen();
+            events_tx.send(watch::Event::Claimed).await.unwrap();
+            events_tx.send(watch::Event::Entry(a.clone())).await.unwrap();
+            let _ = handle.updates.recv().await.unwrap();
+
+            let clear_gen = bump_gen();
+            events_tx.send(watch::Event::Cleared(clear_gen)).await.unwrap();
+            crate::runtime::sleep(Duration::from_millis(5)).await;
+            bump_gen();
+            events_tx.send(watch::Event::Claimed).await.unwrap();
+            events_tx.send(watch::Event::Entry(b.clone())).await.unwrap();
+            let _ = handle.updates.recv().await.unwrap();
+            crate::runtime::sleep(keep_delay * 3).await;
+            assert!(restored.lock().unwrap().is_empty(), "transient clear before live copy must not trigger restore");
+
+            // 2) Genuine app exit after `b`: no new `Claimed` arrives within `keep_delay`,
+            //    so `keep_timer` fires and re-offers `b`.
+            let exit_gen = bump_gen();
+            events_tx.send(watch::Event::Cleared(exit_gen)).await.unwrap();
+            crate::runtime::sleep(keep_delay * 3).await;
+            assert_eq!(*restored.lock().unwrap(), vec![b.id], "real app exit must restore the active entry after grace period");
+
+            // 3) `selection_gen` bumped by watcher before `Event::Claimed` reaches the actor:
+            //    `keep_timer` must bail out instead of racing the in-flight read.
+            bump_gen();
+            events_tx.send(watch::Event::Claimed).await.unwrap();
+            events_tx.send(watch::Event::Entry(a.clone())).await.unwrap();
+            let _ = handle.updates.recv().await.unwrap();
+            let raced_gen = bump_gen();
+            events_tx.send(watch::Event::Cleared(raced_gen)).await.unwrap();
+            crate::runtime::sleep(Duration::from_millis(5)).await;
+            let _ = bump_gen();
+            crate::runtime::sleep(keep_delay * 3).await;
+            assert_eq!(restored.lock().unwrap().len(), 1, "bumped selection_gen must abort pending restore");
+
+            // 4) Unrecorded selection (e.g. password manager secret): `Claimed` without `Entry`
+            //    followed by `Cleared` must not resurrect an older entry.
+            bump_gen();
+            events_tx.send(watch::Event::Claimed).await.unwrap();
+            let secret_clear = bump_gen();
+            events_tx.send(watch::Event::Cleared(secret_clear)).await.unwrap();
+            crate::runtime::sleep(keep_delay * 3).await;
+            assert_eq!(restored.lock().unwrap().len(), 1, "unrecorded secret selection must not resurrect older entry");
+
+            // 5) `Event::Ready(false)` cancels a pending restore.
+            bump_gen();
+            events_tx.send(watch::Event::Claimed).await.unwrap();
+            events_tx.send(watch::Event::Entry(c.clone())).await.unwrap();
+            let _ = handle.updates.recv().await.unwrap();
+            let ready_clear = bump_gen();
+            events_tx.send(watch::Event::Cleared(ready_clear)).await.unwrap();
+            events_tx.send(watch::Event::Ready(false)).await.unwrap();
+            crate::runtime::sleep(keep_delay * 3).await;
+            assert_eq!(restored.lock().unwrap().len(), 1, "watcher disconnect must cancel pending restore");
+
+            // 6) Deleting the active entry cancels a pending restore.
+            bump_gen();
+            events_tx.send(watch::Event::Claimed).await.unwrap();
+            events_tx.send(watch::Event::Entry(c.clone())).await.unwrap();
+            let _ = handle.updates.recv().await.unwrap();
+            let del_clear = bump_gen();
+            events_tx.send(watch::Event::Cleared(del_clear)).await.unwrap();
+            let _ = handle.request(ClipboardCommand::Delete(c.id)).recv().await.unwrap();
+            let _ = handle.updates.recv().await.unwrap();
+            crate::runtime::sleep(keep_delay * 3).await;
+            assert_eq!(restored.lock().unwrap().len(), 1, "deleting the active entry must cancel pending restore");
+
+            // 7) Explicit user `ClipboardCommand::Restore` cancels a pending restore so the
+            //    old cleared entry cannot overwrite the entry the user just picked.
+            bump_gen();
+            events_tx.send(watch::Event::Claimed).await.unwrap();
+            events_tx.send(watch::Event::Entry(a.clone())).await.unwrap();
+            let _ = handle.updates.recv().await.unwrap();
+            let restore_clear = bump_gen();
+            events_tx.send(watch::Event::Cleared(restore_clear)).await.unwrap();
+            let _ = handle.request(ClipboardCommand::Restore { id: b.id, paste: false }).recv().await.unwrap();
+            crate::runtime::sleep(keep_delay * 3).await;
+            assert_eq!(*restored.lock().unwrap(), vec![b.id, b.id], "manual restore must cancel pending keep_timer for the previous entry");
+        });
     }
 
     #[test]

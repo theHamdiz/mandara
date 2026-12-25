@@ -5,8 +5,12 @@ use wl_clipboard_rs::watch::{CancelHandle, ClipboardEvent, ClipboardType, Watche
 
 pub(super) enum Event {
     Ready(bool),
+    /// A client took ownership of the selection (emitted before reading the
+    /// offer, even if it turns out to be excluded, secret, or oversized).
+    Claimed,
     Entry(ClipEntry),
-    Cleared,
+    /// The selection became empty at the recorded `Shared::selection_gen`.
+    Cleared(u64),
 }
 
 /// Delays between watcher restarts (growing), and how long a run counts as stable.
@@ -108,7 +112,16 @@ fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, contro
         match event {
             ClipboardEvent::Changed { mime_types, mut offer, .. } => {
                 let types: Vec<&str> = mime_types.iter().map(String::as_str).collect();
-                let (policy, app) = shared.lock().map(|s| (s.policy.clone(), s.focused_app.clone())).unwrap_or_default();
+                let (policy, app) = shared
+                    .lock()
+                    .map(|mut s| {
+                        s.selection_gen = s.selection_gen.wrapping_add(1);
+                        (s.policy.clone(), s.focused_app.clone())
+                    })
+                    .unwrap_or_default();
+                if events.send_blocking(Event::Claimed).is_err() {
+                    break;
+                }
                 let mut pin = BlobPin::new(shared.clone());
                 if let Some(entry) = capture_with_pin(&store_dir(), &types, &policy, &app, Some(&mut pin), |mime| {
                     let limit = read_limit_for_mime(mime, &policy);
@@ -123,7 +136,18 @@ fn run(events: &async_channel::Sender<Event>, shared: Arc<Mutex<Shared>>, contro
                     }
                 }
             }
-            ClipboardEvent::Cleared { .. } => if events.send_blocking(Event::Cleared).is_err() { break; },
+            ClipboardEvent::Cleared { .. } => {
+                let generation = shared
+                    .lock()
+                    .map(|mut s| {
+                        s.selection_gen = s.selection_gen.wrapping_add(1);
+                        s.selection_gen
+                    })
+                    .unwrap_or(0);
+                if events.send_blocking(Event::Cleared(generation)).is_err() {
+                    break;
+                }
+            }
         }
     }
     Ok(())

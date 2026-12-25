@@ -6,6 +6,13 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Copying twice in a row with *Keep copies from closed apps* on no longer drops
+the new copy.
+
+### Fixed
+
+- **Copying twice in a row with *Keep copies from closed apps* on no longer drops the new copy.** Apps such as Firefox and Zen clear their old Wayland selection right before setting the next one; Mandara now waits briefly before re-offering the previous entry, and skips restoring after excluded or secret copies.
+
 ## 0.64.0 — 2026-12-25
 
 Jay and Pinnacle are supported, Studio has a library of free fonts, there are
