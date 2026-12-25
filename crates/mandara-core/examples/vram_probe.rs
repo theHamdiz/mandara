@@ -28,7 +28,7 @@ use gpui::{
     App, AppContext as _, Context, IntoElement, ParentElement as _, PathBuilder, Render, Styled as _, Window, canvas, div,
     point, px, size,
 };
-use mandara_core::{LayerSurfaceSpec, SurfaceRole};
+use mandara_core::{LayerSurfaceSpec, SurfaceRole, drm_usage};
 
 /// Settle time after opening a surface before sampling, so the first frame
 /// (and its lazily created textures) exists.
@@ -102,22 +102,16 @@ fn ring(side: f32, grow: f32) -> impl IntoElement {
     .size_full()
 }
 
-/// Sum of one fdinfo memory field over this process's DRM fds, in KiB.
-fn fdinfo_kib(field: &str) -> u64 {
+/// Sum of what `read` finds in the fdinfo of this process's DRM clients, in KiB.
+fn fdinfo_kib(read: impl Fn(&str) -> Option<u64>) -> u64 {
     let mut total = 0;
     let mut seen = std::collections::HashSet::new();
     for entry in std::fs::read_dir("/proc/self/fdinfo").into_iter().flatten().flatten() {
         let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
-        let client = text.lines().find_map(|l| l.strip_prefix("drm-client-id:")).map(|s| s.trim().to_string());
-        let Some(client) = client else { continue };
-        if !seen.insert(client) {
-            continue;
+        let Some(client) = drm_usage::field(&text, "drm-client-id") else { continue };
+        if seen.insert(client.to_string()) {
+            total += read(&text).unwrap_or(0);
         }
-        total += text
-            .lines()
-            .filter_map(|l| l.strip_prefix(field))
-            .filter_map(|v| v.split_whitespace().next()?.parse::<u64>().ok())
-            .sum::<u64>();
     }
     total
 }
@@ -125,9 +119,10 @@ fn fdinfo_kib(field: &str) -> u64 {
 /// `(vram, shared)` in KiB. Shared is the `gtt` region (amdgpu) or, when the
 /// driver doesn't report one, the `system` region (i915 and friends).
 fn mem_kib() -> (u64, u64) {
-    let gtt = fdinfo_kib("drm-memory-gtt:");
-    let system = if gtt == 0 { fdinfo_kib("drm-memory-system:") } else { 0 };
-    (fdinfo_kib("drm-memory-vram:"), gtt + system)
+    let region = |key: &'static str| fdinfo_kib(move |text| drm_usage::kib(drm_usage::field(text, key)?));
+    let gtt = region("drm-memory-gtt");
+    let system = if gtt == 0 { region("drm-memory-system") } else { 0 };
+    (fdinfo_kib(drm_usage::vram_kib), gtt + system)
 }
 
 fn mib(kib: u64) -> u64 {

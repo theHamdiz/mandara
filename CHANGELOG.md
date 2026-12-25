@@ -500,6 +500,11 @@ with as many Jannah reminders a day as you like.
   Rows that went on below stood a few pixels short of it.
 - The dot that marks the running compositor in Studio shows in the light
   theme too.
+- **Studio shows the video memory Mandara really uses.** On AMD graphics whose
+  memory other programs keep full, such as local AI models, the figure in Studio
+  and in `mandara msg diagnostics memory` climbed for hours, up to 933 MiB when
+  235 were in use. The driver counts some memory again each time it moves; that
+  part is left out now.
 
 ### Under the hood
 

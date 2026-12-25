@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext as _, AsyncApp, Entity, Global};
+#[cfg(any(test, not(target_os = "freebsd")))]
+use mandara_core::drm_usage;
 
 /// How many samples the sparklines keep (one per second).
 pub const HISTORY: usize = 60;
@@ -18,8 +20,7 @@ const PID_REFRESH_SAMPLES: u32 = 10;
 const PERCENT: f32 = 100.0;
 /// KiB per MiB.
 const KIB_PER_MIB: f32 = 1024.0;
-#[cfg(any(test, not(target_os = "freebsd")))]
-const KIB_PER_GIB: u64 = 1024 * 1024;
+#[cfg(target_os = "freebsd")]
 const BYTES_PER_KIB: u64 = 1024;
 /// Shortest interval CPU usage is computed over (guards a zero divisor).
 const MIN_SAMPLE_SECS: f32 = 1e-3;
@@ -322,29 +323,10 @@ fn read_vram_kib(pid: u32) -> Option<u64> {
 }
 
 #[cfg(any(test, not(target_os = "freebsd")))]
-/// Keys drivers use for device-local memory in fdinfo (amdgpu, then the
-/// generic DRM region name used by i915 / xe and others).
-const VRAM_KEYS: &[&str] = &["drm-memory-vram", "drm-total-local0"];
-
-#[cfg(any(test, not(target_os = "freebsd")))]
 /// `(client id, KiB)` from one fdinfo file, if it is a DRM client that
 /// reports device memory.
 fn parse_fdinfo(text: &str) -> Option<(String, u64)> {
-    let field = |key: &str| {
-        text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(':').map(str::trim))
-    };
-    let client = field("drm-client-id")?.to_string();
-    let value = VRAM_KEYS.iter().find_map(|k| field(k))?;
-    let mut parts = value.split_whitespace();
-    let n: u64 = parts.next()?.parse().ok()?;
-    let kib = match parts.next() {
-        Some("MiB") => n * KIB_PER_MIB as u64,
-        Some("GiB") => n * KIB_PER_GIB,
-        Some("KiB") => n,
-        // Bare numbers are bytes.
-        _ => n / BYTES_PER_KIB,
-    };
-    Some((client, kib))
+    Some((drm_usage::field(text, "drm-client-id")?.to_string(), drm_usage::vram_kib(text)?))
 }
 
 #[cfg(any(test, not(target_os = "freebsd")))]
@@ -618,6 +600,8 @@ mod tests {
         assert_eq!(parse_fdinfo(amd), Some(("6661".into(), 187036)));
         assert_eq!(parse_fdinfo("drm-client-id:\t7\ndrm-total-local0:\t12 MiB\n"), Some(("7".into(), 12 * 1024)));
         assert_eq!(parse_fdinfo("drm-client-id:\t8\ndrm-total-local0:\t2048\n"), Some(("8".into(), 2)));
+        // More than there is.
+        assert_eq!(parse_fdinfo("drm-client-id:\t45\ndrm-total-vram:\t240276 KiB\ndrm-purgeable-vram:\t714 MiB\ndrm-memory-vram:\t955608 KiB\n"), Some(("45".into(), 240276)));
         // Not a DRM file, or a driver without device memory.
         assert_eq!(parse_fdinfo("pos:\t0\nflags:\t02\n"), None);
         assert_eq!(parse_fdinfo("drm-client-id:\t9\ndrm-memory-gtt:\t4104 KiB\n"), None);
