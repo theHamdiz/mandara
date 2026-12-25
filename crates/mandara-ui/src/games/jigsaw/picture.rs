@@ -219,12 +219,14 @@ pub fn read_photo(bytes: &[u8]) -> Result<RgbImage, String> {
 
 fn settle((picture, orientation): (DynamicImage, image::metadata::Orientation)) -> Result<RgbImage, String> {
     let (w, h) = (picture.width(), picture.height());
-    if w.min(h) < MIN_PX {
+    let k = (KEEP_PX as f32 / w.max(h) as f32).min(1.0);
+    let side = |v: u32| (v as f32 * k).round() as u32;
+    let to = (side(w), side(h));
+    // A long strip has the pixels only until it is shrunk.
+    if to.0.min(to.1) < MIN_PX {
         return Err(format!("{w} × {h} is too small for a puzzle"));
     }
-    let k = (KEEP_PX as f32 / w.max(h) as f32).min(1.0);
-    let side = |v: u32| ((v as f32 * k).round() as u32).max(1);
-    let small = shrink(&picture, (side(w), side(h)));
+    let small = shrink(&picture, to);
     // The full-size pixels go before anything else is made.
     drop(picture);
     let mut small = DynamicImage::ImageRgb8(small);
@@ -456,6 +458,11 @@ mod tests {
         let tiny = dir.path().join("tiny.png");
         stripes(20, 8).save(&tiny).unwrap();
         assert!(read_file(&tiny, &NOT).unwrap_err().to_string().contains("too small"));
+        let strip = dir.path().join("strip.png");
+        stripes(10_000, 16).save(&strip).unwrap();
+        assert!(read_file(&strip, &NOT).unwrap_err().to_string().contains("too small"), "it would be 1600 × 3");
+        stripes(10_000, 100).save(&strip).unwrap();
+        assert_eq!(read_file(&strip, &NOT).unwrap().dimensions(), (1600, 16));
         let text = dir.path().join("notes.png");
         std::fs::write(&text, "not a picture").unwrap();
         assert!(read_file(&text, &NOT).is_err());

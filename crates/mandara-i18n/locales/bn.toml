@@ -12338,3 +12338,5 @@
 "1 khatm completed" = "1টি খতম সম্পন্ন"
 "1 move" = "1 চাল"
 "{n} moves" = "{n} চাল"
+"A saved game can't be opened" = "সংরক্ষিত একটি খেলা খোলা যাচ্ছে না"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara {file} পড়তেও পারছে না, সরাতেও পারছে না, তাই ফাইলটি যেমন আছে তেমনই থাকছে এবং এই খেলাটি সংরক্ষণ করা হচ্ছে না। ফাইলটির অনুমতি দেখুন, তারপর খেলাটি আবার খুলুন।"

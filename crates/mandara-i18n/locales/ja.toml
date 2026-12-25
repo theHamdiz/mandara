@@ -12578,3 +12578,5 @@
 "1 khatm completed" = "ハトム 1 回達成"
 "1 move" = "1 手"
 "{n} moves" = "{n} 手"
+"A saved game can't be opened" = "保存したゲームを開けません"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "{file} を読み取ることも移動することもできないため、ファイルはそのまま残し、このゲームは保存しません。ファイルの権限を確認してから、ゲームを開き直してください。"

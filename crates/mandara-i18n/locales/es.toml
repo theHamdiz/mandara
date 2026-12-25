@@ -12571,3 +12571,5 @@
 "1 khatm completed" = "1 jatma completada"
 "1 move" = "1 movimiento"
 "{n} moves" = "{n} movimientos"
+"A saved game can't be opened" = "No se puede abrir una partida guardada"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara no puede leer {file} ni moverlo, así que el archivo se queda como está y esta partida no se guarda. Revisa los permisos del archivo y vuelve a abrir el juego."

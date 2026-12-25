@@ -379,10 +379,6 @@ impl<T: Played + Game> Frame<T> {
         if clock.running() && self.model.read(cx).shows_clock() {
             let into = Duration::from_millis(clock.elapsed_ms(now) % TICK.as_millis() as u64);
             crate::plugins::panel_fx::redraw_in(TICK - into, window, cx);
-            if !self.is_panel() {
-                // A card left alone stops its clock.
-                self.model.update(cx, |m, cx| attention::resync(m, cx));
-            }
         }
         true
     }

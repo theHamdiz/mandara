@@ -322,6 +322,7 @@ A rounded surface around its children
 A rounded track with the fill over it
 A rounded-rectangle track and knob, crisp square check boxes
 A row of dots that light up one after another
+A saved game can't be opened
 A saved profile
 A saying that changes every day, or your own
 A second, stronger warning
@@ -4788,6 +4789,7 @@ Mandara asks for Wi-Fi, VPN and mobile passwords NetworkManager needs (restart t
 Mandara asks for your administrator password, backs up greetd's PAM file and changes only its own marked lines.
 Mandara asks for your keyring password when an app needs a saved secret (gnome-keyring / Secret Service). Skipped while another prompter, such as GNOME Shell, is running
 Mandara asks for your password when an app needs administrator rights (polkit). Skipped if another agent is already running
+Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again.
 Mandara can't add shortcuts on {target_name}. Add them in its own settings, and let them run a Mandara command such as “mandara msg launcher toggle”.
 Mandara can't ask Jay to reload its settings. Edit this binding in ~/.config/jay/config.toml.
 Mandara can't play {name}: {reason}

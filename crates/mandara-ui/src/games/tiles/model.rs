@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use gpui::{App, AppContext as _, Context, Entity};
 
 use super::super::Accent;
-use super::super::save_io::{self, Persist, Read, Saver};
+use super::super::save_io::{self, Persist, Saver};
 use super::board::{self, DEFAULT_SIDE, Dir, Game, Stats, Step, size_index};
 use super::save::File;
 
@@ -80,7 +80,7 @@ impl Persist for Tiles {
 impl Tiles {
     pub fn create(cx: &mut App) -> Entity<Self> {
         let settings = Settings::of(crate::state::config(cx).read(cx).get());
-        let entity = cx.new(|cx| {
+        cx.new(|cx| {
             cx.observe(&crate::state::config(cx), |m: &mut Self, store, cx| {
                 let next = Settings::of(store.read(cx).get());
                 if next != m.settings {
@@ -92,31 +92,9 @@ impl Tiles {
                 }
             })
             .detach();
+            save_io::load(FILE, File::parse, cx, Self::loaded);
             Self { loaded: false, game: None, stats: [Stats::default(); 4], last: None, epoch: 0, seq: 0, new_best: false, settings, saver: Saver::default() }
-        });
-        let weak = entity.downgrade();
-        cx.spawn(async move |cx| {
-            let file = save_io::path(FILE);
-            let parsed = mandara_services::runtime::unblock(move || match save_io::read(&file) {
-                Read::Missing => None,
-                Read::Bytes(bytes) => {
-                    let parsed = File::parse(&bytes);
-                    if parsed.is_none() {
-                        tracing::warn!("2048: {} isn't a save Mandara can read; starting fresh", file.display());
-                        save_io::quarantine(&file);
-                    }
-                    parsed
-                }
-                Read::Unreadable(e) => {
-                    tracing::warn!("2048: {}: {e}", file.display());
-                    None
-                }
-            })
-            .await;
-            let _ = weak.update(cx, |m, cx| m.loaded(parsed, cx));
         })
-        .detach();
-        entity
     }
 
     fn loaded(&mut self, parsed: Option<(Option<Game>, [Stats; 4])>, cx: &mut Context<Self>) {

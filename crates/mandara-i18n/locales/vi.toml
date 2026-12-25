@@ -12235,3 +12235,5 @@
 "1 khatm completed" = "đã hoàn tất 1 khatm"
 "1 move" = "1 nước"
 "{n} moves" = "{n} nước"
+"A saved game can't be opened" = "Không mở được một ván chơi đã lưu"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara không đọc được cũng không di chuyển được {file}, nên tệp được giữ nguyên và ván này không được lưu. Hãy kiểm tra quyền của tệp rồi mở lại trò chơi."

@@ -9,8 +9,9 @@ use std::time::Instant;
 use gpui::{App, AppContext as _, Context, Entity};
 
 use super::super::Accent;
+use super::super::attention::{self, Attention, Played};
 use super::super::clock::PlayClock;
-use super::super::save_io::{self, Persist, Read, Saver};
+use super::super::save_io::{self, Persist, Saver};
 use super::grid::{self, CELLS, Difficulty};
 use super::play::{Game, Stats};
 use super::save::File;
@@ -18,9 +19,6 @@ use super::save::File;
 /// Plugin id (`[plugins.settings.sudoku]`).
 pub const ID: &str = "sudoku";
 const FILE: &str = "sudoku.json";
-/// Without a key or click on the desktop widget for this long, its clock
-/// stops (you looked away, or a window covers it).
-pub const DESKTOP_IDLE: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// `[plugins.settings.sudoku]`, resolved.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -79,10 +77,7 @@ pub struct Sudoku {
     /// When the current game was solved (the celebration's start).
     pub solved_at: Option<Instant>,
     pub settings: Settings,
-    panel_open: bool,
-    /// The desktop widget counts as played until then (each input there
-    /// extends it; it ends when the widget lets go of the keyboard).
-    desktop_until: Option<Instant>,
+    attention: Attention,
     saver: Saver,
 }
 
@@ -100,12 +95,40 @@ impl Persist for Sudoku {
     }
 }
 
+impl Played for Sudoku {
+    const ID: &'static str = ID;
+
+    fn watch(&mut self) -> (&mut Attention, &mut PlayClock) {
+        (&mut self.attention, &mut self.clock)
+    }
+
+    fn clock(&self) -> &PlayClock {
+        &self.clock
+    }
+
+    fn shows_clock(&self) -> bool {
+        self.settings.timer
+    }
+
+    fn loaded(&self) -> bool {
+        self.loaded
+    }
+
+    // It starts as the model is made.
+    fn ensure_loaded(&mut self, _: &mut Context<Self>) {}
+
+    /// Time counts from the first look at a puzzle until it is solved.
+    fn under_way(&self) -> bool {
+        self.game.as_ref().is_some_and(|g| !g.won) && self.generating.is_none()
+    }
+}
+
 impl Sudoku {
     /// The model, loading its file on the blocking pool; config changes
     /// re-resolve the settings and the shell's panel state drives the clock.
     pub fn create(cx: &mut App) -> Entity<Self> {
         let settings = Settings::of(crate::state::config(cx).read(cx).get());
-        let entity = cx.new(|cx| {
+        cx.new(|cx| {
             cx.observe(&crate::state::config(cx), |m: &mut Self, store, cx| {
                 let next = Settings::of(store.read(cx).get());
                 if next != m.settings {
@@ -114,40 +137,10 @@ impl Sudoku {
                 }
             })
             .detach();
-            cx.observe(&crate::state::shell(cx), |m: &mut Self, _, cx| {
-                let open = crate::state::shell(cx).read(cx).panel.as_deref() == Some(ID) || crate::floating::live_ids(cx).iter().any(|p| p == ID);
-                if open != m.panel_open {
-                    m.panel_open = open;
-                    m.resync(cx);
-                    cx.notify();
-                }
-            })
-            .detach();
+            attention::follow_panel(cx);
+            save_io::load(FILE, File::parse, cx, Self::on_loaded);
             Self::new(settings)
-        });
-        let weak = entity.downgrade();
-        cx.spawn(async move |cx| {
-            let file = save_io::path(FILE);
-            let parsed = mandara_services::runtime::unblock(move || match save_io::read(&file) {
-                Read::Missing => None,
-                Read::Bytes(bytes) => {
-                    let parsed = File::parse(&bytes);
-                    if parsed.is_none() {
-                        tracing::warn!("sudoku: {} isn't a save Mandara can read; starting fresh", file.display());
-                        save_io::quarantine(&file);
-                    }
-                    parsed
-                }
-                Read::Unreadable(e) => {
-                    tracing::warn!("sudoku: {}: {e}", file.display());
-                    None
-                }
-            })
-            .await;
-            let _ = weak.update(cx, |m, cx| m.loaded(parsed, cx));
         })
-        .detach();
-        entity
     }
 
     fn new(settings: Settings) -> Self {
@@ -162,13 +155,12 @@ impl Sudoku {
             request: 0,
             solved_at: None,
             settings,
-            panel_open: false,
-            desktop_until: None,
+            attention: Attention::default(),
             saver: Saver::default(),
         }
     }
 
-    fn loaded(&mut self, parsed: Option<(Option<Game>, [Stats; 4])>, cx: &mut Context<Self>) {
+    fn on_loaded(&mut self, parsed: Option<(Option<Game>, [Stats; 4])>, cx: &mut Context<Self>) {
         self.loaded = true;
         if let Some((game, stats)) = parsed {
             self.stats = stats;
@@ -182,15 +174,13 @@ impl Sudoku {
         if self.game.is_none() {
             self.new_game(self.settings.difficulty, None, cx);
         }
-        self.sync_clock();
+        attention::sync(self, cx);
         cx.notify();
     }
 
     /// Saves and stops the clock (the plugin was switched off).
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        self.panel_open = false;
-        self.desktop_until = None;
-        self.sync_clock();
+        attention::stop(self, cx);
         save_io::flush_in_background(self, cx);
     }
 
@@ -199,7 +189,7 @@ impl Sudoku {
         self.request += 1;
         let request = self.request;
         self.generating = Some(difficulty);
-        self.sync_clock();
+        attention::sync(self, cx);
         cx.notify();
         let seed = seed.unwrap_or_else(super::super::rng::fresh_seed);
         cx.spawn(async move |this, cx| {
@@ -217,70 +207,12 @@ impl Sudoku {
                 m.clock = PlayClock::default();
                 let s = &mut m.stats[difficulty.index()];
                 s.played = s.played.saturating_add(1);
-                m.sync_clock();
+                attention::sync(m, cx);
                 save_io::changed(m, cx);
                 cx.notify();
             });
         })
         .detach();
-    }
-
-    /// The clock runs while a panel shows the game or its desktop widget is
-    /// being played, and the game is unsolved.
-    fn sync_clock(&mut self) -> bool {
-        let was = self.clock.running();
-        let now = Instant::now();
-        let playing = self.game.as_ref().is_some_and(|g| !g.won) && self.generating.is_none() && !crate::lock::is_locked();
-        let desktop = self.desktop_until.filter(|t| *t > now);
-        if self.desktop_until.is_some() && desktop.is_none() && !self.panel_open {
-            // Stopped playing on the desktop: the clock stops when that happened.
-            let until = self.desktop_until.take().unwrap_or(now);
-            if self.clock.running() {
-                self.clock.pause(until.min(now));
-            }
-        }
-        self.desktop_until = desktop;
-        self.clock.set(playing && (self.panel_open || desktop.is_some()), now);
-        was && !self.clock.running()
-    }
-
-    /// Follows the clock and saves the time played when it stops (closing
-    /// the panel, leaving the desktop widget), so a restart keeps it.
-    fn resync(&mut self, cx: &mut Context<Self>) {
-        if self.sync_clock() {
-            save_io::changed(self, cx);
-        }
-    }
-
-    /// Something was played on the desktop widget.
-    pub fn desktop_input(&mut self, cx: &mut Context<Self>) {
-        self.desktop_until = Some(Instant::now() + DESKTOP_IDLE);
-        self.resync(cx);
-        cx.notify();
-    }
-
-    /// The desktop widget let go of the keyboard (or play there went idle).
-    pub fn desktop_left(&mut self, cx: &mut Context<Self>) {
-        if self.desktop_until.take().is_some() {
-            self.resync(cx);
-            cx.notify();
-        }
-    }
-
-    /// Re-checks the desktop's idle deadline (the view's clock tick).
-    pub fn desktop_tick(&mut self, cx: &mut Context<Self>) {
-        if self.desktop_until.is_some_and(|t| t <= Instant::now()) {
-            self.resync(cx);
-            cx.notify();
-        }
-    }
-
-    pub fn set_panel_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        if self.panel_open != open {
-            self.panel_open = open;
-            self.resync(cx);
-            cx.notify();
-        }
     }
 
     pub fn select(&mut self, cell: usize, cx: &mut Context<Self>) {
@@ -311,7 +243,7 @@ impl Sudoku {
         } else {
             let e = game.enter(cell, d, self.settings.clear_notes);
             if e.won {
-                self.solved();
+                self.solved(cx);
             }
             e.changed
         };
@@ -334,7 +266,7 @@ impl Sudoku {
         let Some((cell, e)) = game.hint(prefer, clear) else { return false };
         self.selected = Some(cell as u8);
         if e.won {
-            self.solved();
+            self.solved(cx);
         }
         self.after(true, cx)
     }
@@ -349,7 +281,7 @@ impl Sudoku {
         let Some(cell) = self.game.as_mut().and_then(Game::redo) else { return false };
         self.selected = Some(cell as u8);
         if self.game.as_ref().is_some_and(|g| g.won) && self.solved_at.is_none() {
-            self.solved();
+            self.solved(cx);
         }
         self.after(true, cx)
     }
@@ -362,7 +294,7 @@ impl Sudoku {
         changed
     }
 
-    fn solved(&mut self) {
+    fn solved(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         self.clock.pause(now);
         self.solved_at = Some(now);
@@ -370,7 +302,7 @@ impl Sudoku {
             let ms = self.clock.elapsed_ms(now);
             self.stats[g.difficulty.index()].record_win(ms, g.mistakes == 0 && g.hints == 0);
         }
-        self.sync_clock();
+        attention::sync(self, cx);
     }
 
     /// A summary for `mandara msg sudoku status`.
@@ -414,7 +346,7 @@ mod tests {
         crate::games::testing::in_shell(async |cx| {
             let model = cx.update(|cx| {
                 let model = cx.new(|_| Sudoku::new(Settings::of(&mandara_config::ShellConfig::default())));
-                model.update(cx, |m, cx| m.loaded(None, cx));
+                model.update(cx, |m, cx| m.on_loaded(None, cx));
                 model
             });
             model.read_with(&cx, |m, _| assert!(m.loaded && m.game.is_none() && !m.is_loaded()));

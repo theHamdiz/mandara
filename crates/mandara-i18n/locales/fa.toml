@@ -12337,3 +12337,5 @@
 "1 khatm completed" = "یک ختم کامل‌شده"
 "1 move" = "1 حرکت"
 "{n} moves" = "{n} حرکت"
+"A saved game can't be opened" = "یک بازی ذخیره‌شده باز نمی‌شود"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara نه می‌تواند {file} را بخواند و نه جابه‌جا کند، پس پرونده همان‌طور که هست می‌ماند و این بازی ذخیره نمی‌شود. مجوزهای پرونده را بررسی کنید، سپس بازی را دوباره باز کنید."

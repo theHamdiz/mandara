@@ -12577,3 +12577,5 @@
 "1 khatm completed" = "1 khatm achevé"
 "1 move" = "1 coup"
 "{n} moves" = "{n} coups"
+"A saved game can't be opened" = "Impossible d'ouvrir une partie enregistrée"
+"Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again." = "Mandara ne peut ni lire ni déplacer {file} : le fichier reste donc tel quel et cette partie n'est pas enregistrée. Vérifiez les droits du fichier, puis rouvrez le jeu."
