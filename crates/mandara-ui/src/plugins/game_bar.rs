@@ -46,7 +46,9 @@ pub(super) fn item<T: Game>(model: &Entity<T>, glyph: &'static str, text: fn(&T,
 
 /// A game's `mandara msg` command. Its save is read on the first one, which
 /// waits for it: a key bound to a move works the first time. The model is
-/// let go a while after the last.
+/// let go a while after the last. One nobody waits for any more by then (the
+/// caller was told that it took too long) doesn't run: asked again, it would
+/// run twice.
 pub(super) fn command<T: Game>(path: &'static str, summary: &'static str, run: impl Fn(&Args, &Entity<T>, &mut App) -> Result<Value, String> + 'static) -> CommandSpec {
     let run = Rc::new(run);
     CommandSpec::new_output(path, summary, move |args, cx| {
@@ -60,11 +62,38 @@ pub(super) fn command<T: Game>(path: &'static str, summary: &'static str, run: i
             // Weak: a game let go meanwhile takes its commands with it.
             let (run, args, model) = (run.clone(), args.clone(), model.downgrade());
             move |cx: &mut App| {
-                if let Some(model) = model.upgrade() {
+                if let Some(model) = model.upgrade().filter(|_| !answer.is_closed()) {
                     let _ = answer.try_send(run(&args, &model, cx).map(|v| v.to_string()));
                 }
             }
         };
         if games::when_loaded(&model, later, cx) { Ok(Output::Pending(answered)) } else { Err(t("Loading…").into()) }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::games::slide::model::Slide;
+
+    /// The caller was told that it took too long, and may have asked again.
+    #[test]
+    fn a_command_nobody_waits_for_any_more_does_not_run() {
+        crate::games::testing::in_shell(async |cx| {
+            let ran = Rc::new(std::cell::RefCell::new(Vec::new()));
+            let spec = {
+                let ran = ran.clone();
+                command::<Slide>("slide", "", move |args, _, _| {
+                    ran.borrow_mut().push(args.0.join(" "));
+                    Ok(Value::Null)
+                })
+            };
+            let ask = |word: &str| cx.update(|cx| (spec.handler)(&Args(vec![word.into()]), cx)).ok();
+            let (given_up, waits) = (ask("given up"), ask("waits"));
+            assert!(ran.borrow().is_empty(), "the save is still read");
+            drop(given_up);
+            assert!(waits.unwrap().resolve().await.is_ok());
+            assert_eq!(*ran.borrow(), ["waits"]);
+        });
+    }
 }

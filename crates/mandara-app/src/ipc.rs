@@ -305,6 +305,20 @@ pub fn skip_when_abandoned(args: &[String], reply: &async_channel::Sender<WireRe
     reply.is_closed() && matches!((args.first().map(String::as_str), args.get(1).map(String::as_str)), (Some("plugins"), Some("settings")))
 }
 
+/// Answers a request once its command has finished. It lets go of the
+/// command as soon as nobody waits any more, so that one still queued for
+/// something can tell ([`async_channel::Sender::is_closed`]) and not run late.
+pub async fn answer(output: Result<mandara_plugins::Output, String>, reply: async_channel::Sender<WireResponse>) {
+    use futures::future::{Either, select};
+    let finished = std::pin::pin!(async { output?.resolve().await });
+    let response = match select(finished, std::pin::pin!(reply.closed())).await {
+        Either::Left((Ok(value), _)) => WireResponse::ok(value),
+        Either::Left((Err(err), _)) => WireResponse::err(err),
+        Either::Right(_) => return,
+    };
+    let _ = reply.send(response).await;
+}
+
 /// Waits for the shell's answer, at most `timeout`.
 fn wait_reply(rx: &async_channel::Receiver<WireResponse>, timeout: Duration) -> WireResponse {
     use futures::future::{Either, select};
@@ -363,6 +377,26 @@ pub fn send(path: &Path, args: &[String]) -> Result<WireResponse> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// What a command waits for hears that nobody wants its answer.
+    #[test]
+    fn a_pending_command_is_let_go_of_once_its_caller_has_left() {
+        use mandara_plugins::Output;
+        let (reply, waiting) = async_channel::bounded(1);
+        let (service, output) = async_channel::bounded(1);
+        let answers = std::thread::spawn(move || futures::executor::block_on(answer(Ok(Output::Pending(output)), reply)));
+        assert_eq!(wait_reply(&waiting, Duration::from_millis(20)).error.as_deref(), Some(NO_ANSWER_IN_TIME));
+        assert!(!service.is_closed(), "until then it is waited for");
+        drop(waiting);
+        answers.join().unwrap();
+        assert!(service.is_closed());
+
+        let (reply, waiting) = async_channel::bounded(1);
+        let (service, output) = async_channel::bounded(1);
+        service.try_send(Ok("7 moves".into())).unwrap();
+        futures::executor::block_on(answer(Ok(Output::Pending(output)), reply));
+        assert_eq!(waiting.try_recv().unwrap().data, Some(json!("7 moves")));
+    }
 
     #[test]
     fn explicit_model_work_can_outlive_the_interactive_reply_budget() {
