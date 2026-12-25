@@ -165,6 +165,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn the_breakdown_counts_what_is_open() {
+        crate::test_process::isolated("fd_limit::tests::breakdown_fixture");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run by the test above in a process of its own: other tests open and close files"]
+    fn breakdown_fixture() {
         let before = open_count();
         let files: Vec<_> = (0..3).map(|_| std::fs::File::open("/proc/self/stat").unwrap()).collect();
         assert!(open_count() >= before + 3);
