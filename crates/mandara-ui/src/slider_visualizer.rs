@@ -25,7 +25,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, EntityId, Subscription, Window};
+use gpui::{App, Context, EntityId, Global, Subscription, Task, Window};
 pub use mandara_config::desktop::{SliderVisualizer, SliderVisualizerStyle};
 use mandara_services::spectrum::BANDS;
 use smallvec::SmallVec;
@@ -257,6 +257,8 @@ struct Listener {
     fades: SmallVec<[(EntityId, Fade); VIEWS]>,
     /// When sound was last heard.
     heard: Option<Instant>,
+    /// Views drawn plain while the session was held ([`rests`]).
+    resting: SmallVec<[EntityId; VIEWS]>,
 }
 
 impl Listener {
@@ -278,9 +280,50 @@ thread_local! {
 }
 
 /// No slider moves now: the session is locked, its screens are off, or
-/// motion is reduced.
-pub fn at_rest(cx: &App) -> bool {
-    crate::backdrop::session_held(cx) || mandara_core::spring::motion_profile().reduce
+/// motion is reduced. The view that draws asks for no frame then, so the
+/// end of a lock or of dark screens wakes it: a live stream brings nothing
+/// else that would.
+pub fn rests(window: &Window, cx: &mut App) -> bool {
+    if !crate::backdrop::session_held(cx) {
+        return mandara_core::spring::motion_profile().reduce;
+    }
+    let view = window.current_view();
+    LISTENER.with(|l| {
+        let resting = &mut l.borrow_mut().resting;
+        if !resting.contains(&view) {
+            resting.push(view);
+        }
+    });
+    if !cx.has_global::<RestWatch>() {
+        let idle = crate::powerctl::idle::manager(cx).map(|idle| cx.observe(&idle, |_, cx| wake(cx)));
+        let locks = crate::lock::subscribe();
+        let locks = cx.spawn(async move |cx| {
+            while locks.recv().await.is_ok() {
+                cx.update(wake);
+            }
+        });
+        cx.set_global(RestWatch { _idle: idle, _locks: locks });
+    }
+    true
+}
+
+/// Follows the lock and the screens from the first slider that rested, so
+/// the shell waits for nothing before one is a visualizer.
+struct RestWatch {
+    _idle: Option<Subscription>,
+    _locks: Task<()>,
+}
+
+impl Global for RestWatch {}
+
+/// Redraws the views that rested, once nothing holds the session any more.
+fn wake(cx: &mut App) {
+    if crate::backdrop::session_held(cx) {
+        return;
+    }
+    for view in LISTENER.with(|l| std::mem::take(&mut l.borrow_mut().resting)) {
+        cx.notify(view);
+    }
 }
 
 /// The output is muted, on its own or with *Mute all*.
@@ -318,7 +361,7 @@ pub fn output_sound(kind: Kind, visible: bool, own: bool, place: Place, window: 
     }
     let tap = LISTENER.with(|l| l.borrow().tap.clone());
     // Nobody watches, or nothing may move: plain at once, no fade.
-    if at_rest(cx) {
+    if rests(window, cx) {
         SpectrumTap::bands(&tap, false, cx);
         LISTENER.with(|l| l.borrow_mut().fades.clear());
         return None;
@@ -501,6 +544,7 @@ impl Field {
 mod tests {
     use super::*;
     use crate::slider::{SliderDesign, progress_field, sound_cap, sound_field};
+    use gpui::AppContext as _;
 
     const EPS: f32 = 1e-3;
     const WIDTHS: [f32; 4] = [120.0, 260.0, 352.0, 640.0];
@@ -508,6 +552,66 @@ mod tests {
 
     fn loud() -> Sound {
         Sound { levels: [1.0; BANDS], presence: 1.0 }
+    }
+
+    struct Resting;
+
+    impl gpui::Render for Resting {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+            rests(window, cx);
+            gpui::div()
+        }
+    }
+
+    thread_local! {
+        /// The resting view's window, and how often the view was woken.
+        static CARD: RefCell<Option<gpui::AnyWindowHandle>> = const { RefCell::new(None) };
+        static WOKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn draw(cx: &mut App) {
+        let window = CARD.with(|c| c.borrow().expect("a window"));
+        window
+            .update(cx, |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            })
+            .expect("a frame");
+        WOKEN.set(0);
+    }
+
+    /// A slider that rested asks for no frame, so the end of the rest wakes
+    /// its view, once, whichever of the lock and the screens ends it.
+    #[test]
+    fn the_end_of_the_rest_wakes_the_view() {
+        use crate::powerctl::idle;
+        crate::test_app::run(&[
+            |cx| {
+                idle::pretend_screens_off(true, cx);
+                let view = cx.new(|_| Resting);
+                cx.observe(&view, |_, _| WOKEN.set(WOKEN.get() + 1)).detach();
+                let window = cx.open_window(Default::default(), move |_, _| view).expect("a window");
+                CARD.set(Some(window.into()));
+                draw(cx);
+            },
+            |cx| {
+                assert_eq!(WOKEN.get(), 0, "nothing while it rests");
+                idle::pretend_screens_off(true, cx);
+            },
+            |cx| {
+                assert_eq!(WOKEN.get(), 0, "still dark");
+                idle::pretend_screens_off(false, cx);
+            },
+            |cx| {
+                assert_eq!(WOKEN.get(), 1, "the screens are on");
+                idle::pretend_screens_off(false, cx);
+            },
+            |cx| {
+                assert_eq!(WOKEN.get(), 1, "awake: nothing more");
+                draw(cx);
+                assert!(LISTENER.with(|l| l.borrow().resting.is_empty()));
+            },
+        ]);
     }
 
     /// Off changes nothing; a marked kind takes the visualizer away from

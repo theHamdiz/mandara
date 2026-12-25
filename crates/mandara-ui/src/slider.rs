@@ -800,6 +800,16 @@ pub struct Progress {
     pub track: u64,
 }
 
+impl Progress {
+    /// This look with your value while you hold the slider `id`: every
+    /// owner's preview follows the pointer, whatever value it passes in.
+    /// Another track, or one that can't seek, has nothing of yours to show.
+    pub fn held(self, id: &ElementId) -> Self {
+        let held = crate::slider_model::held_in(id, self.track).filter(|_| self.seekable);
+        Self { value: held.or(self.value), ..self }
+    }
+}
+
 fn sized((compact, full): (f32, f32), small: bool) -> f32 {
     if small { compact } else { full }
 }
@@ -827,12 +837,11 @@ pub fn progress_field(width: f32, value: Option<f32>, compact: bool, knob: bool,
 /// when you let go. A track that can't seek is only drawn. It runs left to
 /// right in every language, like the player buttons under it.
 pub fn progress<R: IntoWrite>(id: ElementId, look: Progress, palette: &MandaraPalette, on_seek: impl Fn(f32, &mut Window, &mut App) -> R + 'static) -> Stateful<Div> {
+    let look = look.held(&id);
     let (h, track_h, knob) = (progress_h(look.compact, look.visualizer), sized(PROGRESS_TRACK_PX, look.compact), sized(PROGRESS_KNOB_PX, look.compact));
     let wash = |amount| crate::plugins::panel_fx::wash(amount, palette);
     let (from, to) = look.colors;
     let track = wash(PROGRESS_WASH);
-    // Another track ends a drag or a preview from the last one.
-    crate::slider_model::held_in(&id, look.track);
     let drawn = match look.sound.filter(|sound| sound.presence > 0.0) {
         Some(sound) => {
             let (style, value, compact, known) = (look.sound_style.unwrap_or_else(crate::style::slider_visualizer_style), look.value, look.compact, look.known);

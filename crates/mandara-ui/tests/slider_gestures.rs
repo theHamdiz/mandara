@@ -41,8 +41,11 @@ struct Fixture {
     /// How often it was built.
     renders: usize,
     shows: Shows,
-    /// The playing track.
+    /// The playing track, and whether its player can seek.
     track: u64,
+    seekable: bool,
+    /// The position the track's slider draws.
+    drawn: Option<f32>,
     palette: Rc<MandaraPalette>,
     written: Rc<RefCell<Vec<(u64, f32)>>>,
     old: Rc<OldScrub>,
@@ -131,7 +134,8 @@ impl Render for Fixture {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let (track, written) = (self.track, self.written.clone());
-        let look = Progress { value: Some(0.1), known: true, seekable: true, compact: false, colors: (Color::hex("#2f86d6"), Color::hex("#8fcaf0")), visualizer: false, sound: None, sound_style: None, track };
+        let look = Progress { seekable: self.seekable, value: Some(0.1), known: true, compact: false, colors: (Color::hex("#2f86d6"), Color::hex("#8fcaf0")), visualizer: false, sound: None, sound_style: None, track };
+        self.drawn = look.held(&SEEK.into()).value;
         let shown = match self.shows {
             Shows::Nothing => None,
             Shows::Seek => Some(progress(SEEK.into(), look, &self.palette, move |v, _, _| written.borrow_mut().push((track, v))).into_any_element()),
@@ -154,7 +158,7 @@ struct Desk {
 impl Desk {
     fn new(cx: &mut App) -> Self {
         let written = Rc::<RefCell<Vec<(u64, f32)>>>::default();
-        let view = cx.new(|_| Fixture { renders: 0, shows: Shows::Nothing, track: 1, palette: Rc::new(mandara_theme::engine::default_palette(true)), written: written.clone(), old: Rc::default() });
+        let view = cx.new(|_| Fixture { renders: 0, shows: Shows::Nothing, track: 1, seekable: true, drawn: None, palette: Rc::new(mandara_theme::engine::default_palette(true)), written: written.clone(), old: Rc::default() });
         let root = view.clone();
         let window = cx.open_window(WindowOptions::default(), move |_, _| root).unwrap().into();
         Self { window, view, written }
@@ -248,6 +252,16 @@ fn seek_rules(desk: &Desk, cx: &mut App, r: &mut Report) {
     desk.press(50.0, cx);
     desk.drag(100.0, true, cx);
     r.check("dragging previews", held() == Some(0.5) && desk.written.borrow().is_empty(), (held(), desk.written.borrow().clone()));
+    let drawn = desk.view.read(cx).drawn;
+    r.check("the slider follows the pointer, not its owner's value", drawn == Some(0.5), drawn);
+    desk.view.update(cx, |v, _| v.seekable = false);
+    desk.draw(cx);
+    let drawn = desk.view.read(cx).drawn;
+    r.check("a track that can't seek shows its own position", drawn == Some(0.1), drawn);
+    desk.view.update(cx, |v, _| v.seekable = true);
+    desk.draw(cx);
+    desk.press(50.0, cx);
+    desk.drag(100.0, true, cx);
     desk.release(150.0, cx);
     let seeks = desk.take();
     r.check("a release seeks once", seeks == [(1, 0.5)], seeks);

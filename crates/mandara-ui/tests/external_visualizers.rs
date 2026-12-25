@@ -118,7 +118,7 @@ fn every_panel_names_the_sliders_it_shows() {
     let code = code();
     let mut asks: Vec<(&str, Vec<&str>)> = code.iter().filter(|(path, _)| path != RULE).map(|(path, text)| (path.as_str(), named(text))).filter(|(_, kinds)| !kinds.is_empty()).collect();
     asks.sort_unstable();
-    assert_eq!(asks, [(AUDIO, vec!["Kind::Volume"]), (MEDIA, vec!["Kind::Progress"; 2]), (RADIO, vec!["Kind::Volume"; 2])]);
+    assert_eq!(asks, [(AUDIO, vec!["Kind::Volume"; 2]), (MEDIA, vec!["Kind::Progress"; 2]), (RADIO, vec!["Kind::Volume"; 2])]);
     let listens: Vec<&str> = files_with(&code, "SpectrumTap::bands(").into_iter().filter(|f| *f != RULE).collect();
     assert_eq!(listens, [AUDIO, BAR, MEDIA, WALLPAPER], "who listens for a visualizer of its own; the wallpaper is no panel");
     // Nothing in a plugin captures around the shared tap.

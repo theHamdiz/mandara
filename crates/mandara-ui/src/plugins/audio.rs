@@ -30,7 +30,7 @@ use apps::{AppsTap, Presence, RowCx};
 
 use super::panel_fx::{HEADER_H, PanelShape, SpectrumTap, TINT_FILL, alpha, big_slider, glass_card, header, icon_chip, partner, pill_button, readable, redraw_in, spectrum_bars, volume_slider};
 use crate::hub::Domains;
-use super::{domain_view, domain_view_observing, json};
+use super::{domain_view, domain_view_observing, json, on_panel_open};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::hub::hub;
@@ -501,7 +501,37 @@ fn apps_card(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>, radius: f32, ma
     (card, APPS_CARD_CHROME_H + list_h)
 }
 
-fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, apps_tap: Rc<RefCell<AppsTap>>, picker: Rc<RefCell<device_picker::State>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
+/// What the panel holds besides the open device lists and its apps. The
+/// spectrum's room counts wherever it is drawn: under the output or its app.
+fn fixed_height(all_muted: bool, external: bool) -> f32 {
+    (if all_muted { PANEL_H_MUTED } else { PANEL_H }) - if external { 0.0 } else { OUT_VIZ_H }
+}
+
+/// The panel's size, and the [`fixed_height`] in it.
+struct PanelSize {
+    cell: Rc<Cell<gpui::Size<gpui::Pixels>>>,
+    fixed: Cell<f32>,
+}
+
+impl PanelSize {
+    /// For a panel that shows no app yet.
+    fn new(fixed: f32) -> Self {
+        Self { cell: Rc::new(Cell::new(size(px(PANEL_W), px(fixed + GAP + APPS_CARD_CHROME_H + APPS_EMPTY_H)))), fixed: Cell::new(fixed) }
+    }
+
+    /// The panel opens: what a setting or *Mute all* changed since it was
+    /// last drawn is in its height from the first frame.
+    fn reopen(&self, fixed: f32) {
+        let by = px(fixed - self.fixed.replace(fixed));
+        self.cell.set(size(px(PANEL_W), self.cell.get().height + by));
+    }
+}
+
+fn opening_fixed(cx: &App) -> f32 {
+    fixed_height(crate::hub::try_hub(cx).is_some_and(|hub| hub.read(cx).audio.all_muted), external([Kind::Volume]).is_some())
+}
+
+fn panel_view(p: PanelCx, panel_size: Rc<PanelSize>, apps_tap: Rc<RefCell<AppsTap>>, picker: Rc<RefCell<device_picker::State>>) -> impl Fn(&MandaraPalette, &mut gpui::Window, &mut App) -> AnyElement {
     let tap = Rc::new(RefCell::new(SpectrumTap::default()));
     let presence = RefCell::new(Presence::default());
     move |palette, window, cx| {
@@ -538,13 +568,15 @@ fn panel_view(p: PanelCx, size_cell: Rc<Cell<gpui::Size<gpui::Pixels>>>, apps_ta
         let host = external.as_ref().and_then(|_| spectrum_host(&snapshot.groups, player.as_deref())).map(|g| g.key.clone());
         let s = &hub.read(cx).audio;
         let all = s.all_muted;
-        let base_h = if all { PANEL_H_MUTED } else { PANEL_H } - if host.is_some() || external.is_none() { OUT_VIZ_H } else { 0.0 } + picker_h;
+        let fixed = fixed_height(all, external.is_some());
+        let base_h = fixed - if host.is_some() { OUT_VIZ_H } else { 0.0 } + picker_h;
         let default_sink = snapshot.outputs.iter().find(|d| d.is_default).map(|d| d.index);
         let player = player_level(&snapshot.groups, hub.read(cx).media.as_ref());
         let rc = RowCx { tap: &apps_tap, limit: lim, all_muted: all, outputs: &outputs, default_sink, palette, id_prefix: "audio-app", player };
         let band_slice = bands.as_ref().map(|b| &b[..]);
         let (apps, apps_h) = apps_card(&rows, &rc, r, MAX_PANEL_H - base_h - GAP - APPS_CARD_CHROME_H, host.as_deref().zip(external.as_ref()).map(|(host, external)| (host, external, band_slice)), cx);
-        size_cell.set(size(px(PANEL_W), px(base_h + GAP + apps_h)));
+        panel_size.fixed.set(fixed);
+        panel_size.cell.set(size(px(PANEL_W), px(base_h + GAP + apps_h)));
         let subtitle = if !s.available { t("Audio server unavailable").into() } else { out_name.clone() };
         let chip_tint = if all { readable(palette.urgent_coral, palette) } else { accent };
         let trailing = s.available.then(|| mute_all_button(all, palette));
@@ -631,17 +663,20 @@ pub fn register(r: &mut PluginRegistry) {
             window,
             cx,
         );
-        let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(PANEL_H + GAP + APPS_CARD_CHROME_H + APPS_EMPTY_H))));
+        let panel_size = Rc::new(PanelSize::new(opening_fixed(cx)));
+        let (size_cell, opening) = (panel_size.cell.clone(), panel_size.clone());
         let apps_tap = AppsTap::shared();
         let picker = Rc::new(RefCell::new(device_picker::State::default()));
         let close_picker = picker.clone();
         let panel = domain_view_observing(Domains::AUDIO.union(Domains::MEDIA), None, move |cx| {
-            Some(cx.observe(&crate::state::shell(cx), move |_, shell, cx| {
+            let closes = cx.observe(&crate::state::shell(cx), move |_, shell, cx| {
                 if shell.read(cx).panel.as_deref() != Some(ID) && !crate::floating::is_floating(ID, cx) {
                     close_picker.borrow_mut().close();
                 }
-            }))
-        }, panel_view(panel_cx.clone(), size_cell.clone(), apps_tap.clone(), picker), window, cx);
+            });
+            let opens = on_panel_open(ID, cx, move |cx| opening.reopen(opening_fixed(cx)))?;
+            Some(gpui::Subscription::join(closes, opens))
+        }, panel_view(panel_cx.clone(), panel_size, apps_tap.clone(), picker), window, cx);
         let side_presence = RefCell::new(Presence::default());
         let side_picker = Rc::new(RefCell::new(device_picker::State::default()));
         let close_side_picker = side_picker.clone();
@@ -878,6 +913,25 @@ mod tests {
         assert_eq!(player_level(&groups, None), None);
         let effects = player("Easy Effects", PlaybackStatus::Playing, Some(1.0));
         assert_eq!(player_level(&groups, Some(&effects)), None, "never an effects processor's row");
+    }
+
+    /// The panel opens at the height its first frame has, also the first
+    /// time and after the setting or *Mute all* changed while it was closed.
+    #[test]
+    fn the_panel_opens_without_the_room_it_gives_back() {
+        let empty = GAP + APPS_CARD_CHROME_H + APPS_EMPTY_H;
+        let height = |s: &PanelSize| f32::from(s.cell.get().height);
+        let first = PanelSize::new(fixed_height(false, false));
+        assert_eq!(height(&first), PANEL_H - OUT_VIZ_H + empty);
+        // Built before the setting was changed.
+        let panel = PanelSize::new(fixed_height(false, true));
+        assert_eq!(height(&panel), PANEL_H + empty);
+        panel.reopen(fixed_height(false, false));
+        assert_eq!(height(&panel), height(&first));
+        panel.reopen(fixed_height(false, false));
+        assert_eq!(height(&panel), height(&first), "nothing changed");
+        panel.reopen(fixed_height(true, true));
+        assert_eq!(height(&panel), PANEL_H_MUTED + empty);
     }
 
     #[test]

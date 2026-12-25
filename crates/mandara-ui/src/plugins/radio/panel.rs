@@ -158,7 +158,7 @@ thread_local! {
 /// It shows the radio's own level, never what other
 /// apps play. `None` draws the plain slider.
 fn own_sound(shared: &Shared, place: Place, window: &mut Window, cx: &mut App) -> Option<Sound> {
-    if !marked(Kind::Volume) || crate::slider_visualizer::at_rest(cx) {
+    if !marked(Kind::Volume) || crate::slider_visualizer::rests(window, cx) {
         return None;
     }
     let (plays, level) = {
@@ -169,7 +169,7 @@ fn own_sound(shared: &Shared, place: Place, window: &mut Window, cx: &mut App) -
     let now = Instant::now();
     let (sound, next) = OWN_SOUND.with(|own| {
         let mut own = own.borrow_mut();
-        let t = now.saturating_duration_since(*own.since.get_or_insert(now)).as_secs_f32();
+        let t = now.saturating_duration_since(*own.since.get_or_insert(now)).as_secs_f64();
         let fade = &mut own.fades[usize::from(place == Place::Card)];
         let sound = fade.step(heard.then(|| meter_levels(level, t)), now);
         (sound, fade.next_frame(heard, plays, place))
@@ -186,13 +186,15 @@ fn meter_share(level: f32) -> f32 {
     (level * METER_GAIN).sqrt().clamp(0.0, 1.0)
 }
 
-/// Bar `k`'s share of the level at `t` seconds.
-fn meter_sway(k: f32, t: f32) -> f32 {
-    let wave = 0.5 + 0.5 * (t * (METER_RATE + k * METER_RATE_STEP) + k * METER_PHASE_STEP).sin();
+/// Bar `k`'s share of the level at `t` seconds. A card can play for days,
+/// so the turn is taken in `f64`: in `f32` it would jump by then.
+fn meter_sway(k: f32, t: f64) -> f32 {
+    let turn = t * f64::from(METER_RATE + k * METER_RATE_STEP) + f64::from(k * METER_PHASE_STEP);
+    let wave = 0.5 + 0.5 * turn.sin() as f32;
     METER_SWAY.0 + METER_SWAY.1 * wave
 }
 
-fn meter_levels(level: f32, t: f32) -> [f32; BANDS] {
+fn meter_levels(level: f32, t: f64) -> [f32; BANDS] {
     let share = meter_share(level);
     std::array::from_fn(|i| share * meter_sway(i as f32, t))
 }
@@ -393,7 +395,7 @@ impl View {
 
     fn meter(&self, _: &External, level: &f32, status: Status, reduced: bool, a: Color, b: Color, palette: &MandaraPalette) -> AnyElement {
         let playing = status == Status::Playing;
-        let t = self.opened.get().map_or(0.0, |o| o.elapsed().as_secs_f32());
+        let t = self.opened.get().map_or(0.0, |o| o.elapsed().as_secs_f64());
         let lvl = meter_share(*level);
         let bars = (0..METER_BARS).map(move |i| {
             let k = i as f32;
@@ -1142,6 +1144,24 @@ pub(super) fn sidebar(palette: &MandaraPalette, window: &mut Window, cx: &mut Ap
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// From one frame to the next no bar moves further than its sway can,
+    /// also when the radio has played for a month.
+    #[test]
+    fn the_meter_sways_as_smoothly_after_weeks() {
+        let frame = 1.0 / 60.0;
+        for days in [0.0, 1.0, 3.0, 30.0] {
+            for k in 0..BANDS {
+                let k = k as f32;
+                let most = METER_SWAY.1 * 0.5 * (METER_RATE + k * METER_RATE_STEP) * frame as f32 + 1e-4;
+                for i in 0..120 {
+                    let t = days * 86_400.0 + f64::from(i) * frame;
+                    let moved = (meter_sway(k, t + frame) - meter_sway(k, t)).abs();
+                    assert!(moved <= most, "bar {k} after {days} days: {moved} > {most}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn status_words_cover_every_state() {
