@@ -114,6 +114,8 @@ impl HStrip {
             .id(id)
             .row()
             .when(range > 0.0, |el| el.justify_end())
+            // GPUI turns a vertical wheel sideways too, the left-to-right way.
+            .when(rtl, |el| el.restrict_scroll_to_axis())
             .overflow_x_scroll()
             .track_scroll(&self.scroll)
             .on_scroll(move |e, window, cx| {
@@ -195,7 +197,9 @@ impl HStrip {
 
 #[cfg(test)]
 mod tests {
-    use gpui::{AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, Window, WindowHandle, WindowOptions, canvas, div, px, size};
+    use gpui::{
+        AppContext as _, Bounds, Context, IntoElement, ParentElement as _, Pixels, PlatformInput, Render, ScrollDelta, ScrollEvent, Styled as _, Window, WindowHandle, WindowOptions, canvas, div, point, px, size,
+    };
 
     use super::{HStrip, settled};
 
@@ -251,6 +255,36 @@ mod tests {
                 assert!(draw(2).0, "filtered: they fit");
                 assert_eq!(draw(2), (false, WIDTH), "at the right edge after one more frame");
                 assert_eq!(draw(1), (false, WIDTH), "still fitting: nothing more to ask");
+            }]);
+        });
+    }
+
+    /// Turning the wheel down goes on towards the last chip, at the left.
+    #[test]
+    fn the_wheel_moves_a_right_to_left_strip() {
+        mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
+            crate::test_app::run(&[|cx| {
+                let strip = HStrip::new();
+                let shown = strip.clone();
+                let window: WindowHandle<Strip> =
+                    cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| Strip { strip: shown, chips: 5, first: Default::default() })).expect("a window");
+                let mut wheel = |down: f32| {
+                    cx.update_window(window.into(), |view, window, cx| {
+                        window.resize(size(px(WIDTH), px(CHIP)));
+                        for _ in 0..2 {
+                            cx.notify(view.entity_id());
+                            window.draw(cx).clear(cx);
+                        }
+                        let event = ScrollEvent { position: point(px(WIDTH / 2.0), px(CHIP / 2.0)), delta: ScrollDelta::Pixels(point(px(0.0), px(-down))), ..Default::default() };
+                        window.dispatch_event(PlatformInput::Scroll(event), cx);
+                    })
+                    .expect("the window");
+                    f32::from(strip.scroll.offset().x)
+                };
+                let end = WIDTH - 5.0 * CHIP;
+                assert_eq!(wheel(CHIP), end + CHIP);
+                assert_eq!(wheel(5.0 * CHIP), 0.0, "the last chip");
+                assert_eq!(wheel(-CHIP), -CHIP, "and back");
             }]);
         });
     }
