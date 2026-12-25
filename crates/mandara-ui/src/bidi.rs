@@ -79,6 +79,8 @@ fn is_letter(c: &char) -> bool {
 
 /// Unicode Right-to-Left Mark (zero width, strong direction).
 const RLM: char = '\u{200F}';
+/// Unicode Left-to-Right Mark.
+const LRM: char = '\u{200E}';
 
 /// Whether a wrapped paragraph of `text` reads right to left. Like
 /// [`text_is_rtl`], except that in a right-to-left UI a sentence that opens
@@ -109,6 +111,14 @@ pub fn has_rtl(text: &str) -> bool {
     text.chars().any(is_rtl_char)
 }
 
+/// A name on up to a few rows under its icon: one with Arabic in it wraps as
+/// a [`paragraph`], any other stays GPUI's own text.
+pub fn name(text: impl Into<gpui::SharedString>) -> gpui::AnyElement {
+    use gpui::IntoElement as _;
+    let text = text.into();
+    if has_rtl(&text) { paragraph(text) } else { text.into_any_element() }
+}
+
 /// Unicode Left-to-Right Isolate and Pop Directional Isolate (UAX #9).
 const LRI: char = '\u{2066}';
 const PDI: char = '\u{2069}';
@@ -124,29 +134,61 @@ fn isolate(text: &str, rtl: bool) -> String {
     if rtl { format!("{LRI}{text}{PDI}") } else { text.to_string() }
 }
 
-/// Opening punctuation a path or flag can follow within its word.
-const OPENERS: [char; 8] = ['(', '[', '"', '\'', '`', '\u{201c}', '\u{2018}', '«'];
+/// Opening punctuation (and marks) a path, flag or value can follow within
+/// its word.
+const OPENERS: [char; 10] = [LRM, RLM, '(', '[', '"', '\'', '`', '\u{201c}', '\u{2018}', '«'];
 
-/// Where `text` (a right-to-left sentence) needs a left-to-right mark so a
-/// path or a flag reads as one: before its leading `~/.`, `/`, `./` or `--`,
-/// and after a closing `/`. Those have no direction of their own, so they
-/// would jump to the other side of the Latin word they belong to.
-fn latin_mark_points(text: &str) -> Vec<usize> {
+/// Units that follow their number after a space.
+const UNITS: [&str; 24] = [
+    "B", "kB", "KB", "MB", "GB", "TB", "KiB", "MiB", "GiB", "TiB", "B/s", "kB/s", "KB/s", "MB/s", "GB/s", "kbps", "Mbps", "Gbps", "Hz", "kHz",
+    "MHz", "GHz", "dB", "fps",
+];
+
+/// Whether `word` is a number that turns around in a right-to-left sentence:
+/// one with its sign or its degrees, or one with a Latin unit after it.
+fn turns_around(word: &str, next: Option<&str>) -> bool {
+    let unsigned = word.trim_start_matches(['+', '-', '−']);
+    let digits = unsigned.trim_end_matches('°');
+    if !digits.starts_with(|c: char| c.is_ascii_digit()) || !digits.bytes().all(|b| b.is_ascii_digit() || b".,".contains(&b)) {
+        return false;
+    }
+    digits.len() < word.len() || next.is_some_and(|unit| UNITS.contains(&unit.trim_end_matches(['.', ',', ')', '،'])))
+}
+
+/// Where `text` (a right-to-left sentence) needs which mark.
+///
+/// A left-to-right one keeps a path, a flag or a value with its unit in one
+/// piece: before its leading `~/.`, `/`, `./` or `--`, and after a closing
+/// `/`. Those have no direction of their own, so they would jump to the
+/// other side of the Latin word they belong to.
+///
+/// A right-to-left one goes before the dot between two items after a Latin
+/// one, so "PID 2966 · 23 ديس" keeps its 23 with its month.
+fn mark_points(text: &str) -> Vec<(usize, char)> {
     let mut points = Vec::new();
     let mut start = 0;
+    let mut latin_before = false;
     for word in text.split_inclusive(char::is_whitespace) {
         let body = word.trim_end().trim_start_matches(OPENERS);
         let at = start + word.trim_end().len() - body.len();
         start += word.len();
+        if body == "·" && latin_before {
+            points.push((at, RLM));
+        }
+        latin_before = body.ends_with(|c: char| c.is_ascii_alphanumeric());
+        if turns_around(body, text[start..].split_whitespace().next()) {
+            points.push((at, LRM));
+            continue;
+        }
         let lead = body.find(|c: char| c.is_ascii_alphanumeric()).unwrap_or(0);
         if lead == 0 || !body[..lead].bytes().all(|b| b"~/.-$".contains(&b)) || !body[lead..].starts_with(|c: char| c.is_ascii_alphabetic()) {
             continue;
         }
-        points.push(at);
+        points.push((at, LRM));
         // The last Latin character and the slash that closes it.
         let end = body.rfind(|c: char| c.is_ascii_alphanumeric()).map_or(body.len(), |i| i + 1);
         if body[end..].starts_with('/') {
-            points.push(at + end + 1);
+            points.push((at + end + 1, LRM));
         }
     }
     points
@@ -246,6 +288,25 @@ mod tests {
         assert_eq!(style.text_overflow, Some(gpui::TextOverflow::Truncate("…".into())));
     }
 
+    /// "4.36 kB/s" after an Arabic word reads "kB/s 4.36" without a mark.
+    #[test]
+    fn a_value_keeps_its_unit_sign_and_degrees_in_a_sentence() {
+        let marked = |text: &str| {
+            let mut out = text.to_string();
+            for (at, mark) in mark_points(text).into_iter().rev() {
+                out.insert(at, mark);
+            }
+            out
+        };
+        assert_eq!(marked("الذروة 4.36 kB/s"), "الذروة \u{200e}4.36 kB/s");
+        assert_eq!(marked("‏11.4 GB من 32.0 GB."), "‏\u{200e}11.4 GB من \u{200e}32.0 GB.");
+        assert_eq!(marked("الذاكرة 50° · اليوم +2 س"), "الذاكرة \u{200e}50° · اليوم \u{200e}+2 س");
+        assert_eq!(marked("أُجهض · PID 2966 · 23 ديس"), "أُجهض · PID 2966 \u{200f}· 23 ديس");
+        for plain in ["تحديث 3 تطبيقات", "3 GitHub", "الأسبوع 52", "المنفذ 8080"] {
+            assert_eq!(marked(plain), plain);
+        }
+    }
+
     #[test]
     fn icons_and_isolates_follow_the_direction() {
         assert_eq!(mirrored_icon("chevron-right", true), "chevron-left");
@@ -269,7 +330,7 @@ mod tests {
     fn paths_and_flags_in_a_right_to_left_sentence_are_marked() {
         let marked = |text: &str| {
             let mut out = text.to_string();
-            for at in latin_mark_points(text).into_iter().rev() {
+            for (at, _) in mark_points(text).into_iter().rev() {
                 out.insert(at, '|');
             }
             out
@@ -277,8 +338,10 @@ mod tests {
         assert_eq!(marked("في ~/.config/pinnacle. يقرأ"), "في |~/.config/pinnacle. يقرأ");
         assert_eq!(marked("إلى ~/.config/mandara/، ثم"), "إلى |~/.config/mandara/|، ثم");
         assert_eq!(marked("شغّل (--dry-run) أو «/etc/pam.d»"), "شغّل (|--dry-run) أو «|/etc/pam.d»");
+        // A sign stays before its number.
+        assert_eq!(marked("من -5 إلى 5"), "من |-5 إلى 5");
         // A slash between words, numbers and Latin names keep their place.
-        for plain in ["تشغيل / إيقاف مؤقت", "فاتح/داكن", "من -5 إلى 5", "ملف config.toml", "24/7", "…", ""] {
+        for plain in ["تشغيل / إيقاف مؤقت", "فاتح/داكن", "ملف config.toml", "24/7", "…", ""] {
             assert_eq!(marked(plain), plain);
         }
     }
