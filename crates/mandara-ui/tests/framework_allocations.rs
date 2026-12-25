@@ -166,3 +166,21 @@ fn unchanged_widget_traversal_allocates_only_its_returned_layer_order() {
     assert!(current.0 <= CONSTRUCTIONS,"only the returned layer list may allocate: {current:?}");
     eprintln!("widget traversal over {CONSTRUCTIONS} cache hits: former temporary lists={former_traversal:?}, complete current pass={current:?}");
 }
+
+/// The lock screen draws its lines each frame.
+#[test]
+fn a_line_of_text_drawn_again_allocates_nothing() {
+    use mandara_theme::Color;
+    use mandara_ui::lock::paint::{Font, TextPainter};
+    let mut text = TextPainter::new();
+    let mut canvas = tiny_skia::Pixmap::new(600, 90).unwrap();
+    let font = Font { family: "Alexandria", size: 34.0, weight: 400, tabular: true, tracking: 0.0 };
+    let (from, to) = (Color::hex("#ff4444"), Color::hex("#4488ff"));
+    let mut frame = |text: &mut TextPainter| for line in ["نهاية الحديث", "20:45:18"] {
+        text.draw(&mut canvas.as_mut(), line, &font, 10.0, 10.0, from, 0.5);
+        text.draw_centered_gradient(&mut canvas.as_mut(), line, &font, 300.0, 10.0, from, to, 0.5);
+    };
+    let first = allocations(|| frame(&mut text));
+    assert!(first.0 > 0, "shaping and the glyphs allocate once");
+    assert_eq!(allocations(|| frame(&mut text)), (0, 0));
+}

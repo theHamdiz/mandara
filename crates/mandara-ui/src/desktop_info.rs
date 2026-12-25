@@ -254,7 +254,7 @@ pub fn glance(cfg: &mandara_config::ShellConfig, prayer_on: bool, cx: &App) -> G
         }
         let unread = hub.notifications.unread();
         if unread > 0 {
-            return GlanceInfo { icon: "bell", text: tf("{count} unread notifications", &[("count", &unread)]).to_string(), action: Some(Action::Panel(crate::plugins::notifications::ID.into())) };
+            return GlanceInfo { icon: "bell", text: crate::plugins::notifications::unread_label(unread), action: Some(Action::Panel(crate::plugins::notifications::ID.into())) };
         }
         if let Some(m) = hub.media.as_ref().filter(|m| m.status == mandara_services::PlaybackStatus::Playing && !m.title.is_empty()) {
             let text = if m.artist.is_empty() { m.title.clone() } else { format!("{} · {}", m.title, m.artist) };

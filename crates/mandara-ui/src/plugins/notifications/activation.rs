@@ -114,6 +114,8 @@ fn show(notification: &Source, destination: Destination<'_>, cx: &mut App) {
 pub(super) fn open(notification: Source, cx: &mut App) {
     if notification.default_action {
         close_center(cx);
+        // The shell answers its own notifications itself.
+        super::shell_action(notification.id, "default", cx);
         super::send(cx, NotificationCommand::Invoke { id: notification.id, action: "default".into() });
     }
     let windows = crate::windows::windows(cx);

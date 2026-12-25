@@ -83,11 +83,11 @@ const PAUSED_SCALE: f32 = 0.45;
 const SIDEBAR_ICON_PX: f32 = 15.0;
 const SIDEBAR_ARABIC_PX: f32 = 19.0;
 const SIDEBAR_NAME_PX: f32 = 20.0;
-const SIDEBAR_LINES: usize = 2;
 const SIDEBAR_RING_PX: f32 = 40.0;
 const SIDEBAR_RING_STROKE: f32 = 3.5;
-/// Arabic line height (em): room for tashkeel above and below.
-pub(crate) const ARABIC_LINE_EM: f32 = super::jannah::ARABIC_LINE_EM;
+/// Arabic line height (em): room for the pause signs above and the deep
+/// tails below, the same for every verse.
+pub(crate) const ARABIC_LINE_EM: f32 = super::jannah::VERSE_LINE_EM;
 /// Reading positions are written at most this often.
 const SAVE_DELAY: Duration = Duration::from_millis(1500);
 /// Results a search returns at most.
@@ -173,11 +173,7 @@ pub(crate) fn arabic_ui() -> bool {
     mandara_i18n::language() == Lang::Ar
 }
 
-/// Numbers as the interface writes them (Eastern Arabic digits in Arabic).
-pub(crate) fn digits(s: impl Into<String>) -> String {
-    let s = s.into();
-    if arabic_ui() { arabic_digits(&s) } else { s }
-}
+pub(crate) use super::plugin_lang::digits;
 
 /// The meaning edition the settings and language ask for.
 pub(crate) fn wanted_edition(cx: &App) -> Option<String> {
@@ -241,11 +237,21 @@ impl Book {
         daily::pick(&self.daily, Local::now().date_naive() + chrono::Duration::days(days))
     }
 
+    /// Where ayah `g` is, beside its surah's name in calligraphy: the
+    /// reference, or in Arabic (where that would say the name twice) the
+    /// ayah's place in the surah.
+    pub fn place(&self, g: u16) -> String {
+        match self.q.at(g).and_then(|r| Some((r, self.q.surah(r.surah)?))) {
+            Some((r, s)) if arabic_ui() => digits(tf("Ayah {ayah} of {ayahs} · Juz {juz}", &[("ayah", &r.ayah), ("ayahs", &s.ayahs), ("juz", &self.q.ayah(r).map_or(1, |a| a.juz))])),
+            _ => self.reference(g),
+        }
+    }
+
     /// `Al-Baqara 2:255`, or `البقرة ٢:٢٥٥` in Arabic.
     pub fn reference(&self, g: u16) -> String {
         let Some(r) = self.q.at(g) else { return String::new() };
         let Some(s) = self.q.surah(r.surah) else { return r.to_string() };
-        if arabic_ui() { format!("{} {}", s.short_name(), arabic_digits(&r.to_string())) } else { format!("{} {r}", s.transliteration) }
+        if arabic_ui() { format!("{} {}", s.plain_name(), arabic_digits(&r.to_string())) } else { format!("{} {r}", s.transliteration) }
     }
 }
 
@@ -803,8 +809,8 @@ pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::QuranInfo> 
     let last = m.state.last.and_then(|g| book.q.at(g)).unwrap_or(Ref::new(1, 1));
     let surah = book.q.surah(last.surah)?;
     let playing = m.playback.current().filter(|_| matches!(m.playback.status, Status::Playing | Status::Loading));
-    // Verbatim: the ayah of the day is picked to fit a card; the painter
-    // folds a long one at a whole word and offers "Read more".
+    // Verbatim: the ayah of the day is picked to fit a card; a
+    // longer one scrolls there.
     let text = book.q.ayah_at(today)?.text.clone();
     Some(crate::backdrop::widgets::QuranInfo {
         arabic: text,
@@ -816,7 +822,7 @@ pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::QuranInfo> 
         },
         reference_ar: {
             let s = book.q.surah(r.surah)?;
-            format!("{} {}", s.short_name(), arabic_digits(&r.to_string()))
+            format!("{} {}", s.plain_name(), arabic_digits(&r.to_string()))
         },
         open: r.to_string(),
         progress: m.state.progress(),
@@ -873,7 +879,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
     });
     let label = book(&shared).and_then(|b| b.q.at(g)).map(|r| digits(r.to_string())).unwrap_or_default();
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .font_features(tabular_nums())
@@ -893,7 +899,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
     let muted = palette.on_surface_variant;
     let head = |trailing: Option<AnyElement>| {
         div()
-            .flex()
+            .row()
             .items_center()
             .gap(px(tokens::SM))
             .child(icon("book", SIDEBAR_ICON_PX, accent))
@@ -952,23 +958,23 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
             .child(div().text_size(px(text::LABEL)).text_color(muted.hsla()).child(t("Continue reading")))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_baseline()
                     .gap(px(tokens::SM))
                     .child(div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_NAME_PX)).text_color(accent.hsla()).child(surah.map(|s| s.short_name().to_string()).unwrap_or_default()))
-                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).child(book.reference(last))),
+                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).child(book.place(last))),
             )
             .on_click(move |_, _, cx| open_at(&shared, last, cx))
     };
     let today = book.today().map(|g| {
-        use super::reading::{Block, fold, link};
+        use super::reading::{compact, link};
         let a = book.q.ayah_at(g).map(|a| a.text.clone()).unwrap_or_default();
         let mark = book.q.at(g).map(|r| ayah_mark(r.ayah)).unwrap_or_default();
         let tint = super::panel_fx::readable(palette.primary, palette);
-        // Folded to a couple of lines with its meaning; Read more unfolds
-        // the card in place, the reader is one link away.
-        let arabic = Block::new(div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), format!("{a}\u{00A0}{mark}"), SIDEBAR_LINES);
-        let meaning = book.meaning_of(g).filter(|_| !arabic_ui()).map(|m| Block::new(div().text_size(px(text::BODY_S)).text_color(muted.hsla()), m.to_string(), SIDEBAR_LINES));
+        // Whole with its meaning, scrolling in the card when it is long; the
+        // reader is one link away.
+        let arabic = (div().font_family(f.scripture.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), format!("{a}\u{00A0}{mark}"));
+        let meaning = book.meaning_of(g).filter(|_| !arabic_ui()).map(|m| (div().text_size(px(text::BODY_S)).text_color(muted.hsla()), m.to_string()));
         let open = {
             let shared = shared.clone();
             link("quran-sidebar-open", t("Open in the reader"), tint, move |cx| open_at(&shared, g, cx))
@@ -987,7 +993,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
                     .child(div().flex_1().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).text_color(accent.hsla()).child(t("Ayah of the day")))
                     .child(div().text_size(px(text::LABEL)).text_color(muted.hsla()).font_features(tabular_nums()).child(key.clone())),
             )
-            .child(fold("quran-sidebar-fold", &key, std::iter::once(arabic).chain(meaning), tokens::XS, tint, Some(open), window, cx))
+            .child(compact("quran-sidebar-text", &key, std::iter::once(arabic).chain(meaning), t("End of the verse"), accent, palette.surface_container, false, open, palette, window, cx))
     });
     card(palette).text_start().flex().flex_col().gap(px(tokens::SM)).child(head(Some(ring))).child(resume).when_some(today, |el, x| el.child(x)).into_any_element()
 }
@@ -1343,7 +1349,7 @@ pub fn register(r: &mut PluginRegistry) {
 /// A surah's name for a heading: Arabic in Arabic, else the
 /// transliteration.
 pub(crate) fn surah_title(book: &Book, n: u16) -> SharedString {
-    book.q.surah(n).map(|s| if arabic_ui() { s.short_name().to_string() } else { s.transliteration.clone() }).unwrap_or_default().into()
+    book.q.surah(n).map(|s| if arabic_ui() { s.plain_name() } else { s.transliteration.clone() }).unwrap_or_default().into()
 }
 
 #[cfg(test)]

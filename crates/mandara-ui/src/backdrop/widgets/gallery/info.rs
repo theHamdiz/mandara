@@ -10,7 +10,7 @@
 use chrono::{Duration, Local, NaiveTime};
 use mandara_config::desktop_widgets::{DesktopWidget, WidgetKind};
 use mandara_config::widget_kinds::{count, ranges};
-use mandara_i18n::{t, tf};
+use mandara_i18n::t;
 use mandara_services::desktop_feeds::{ContributionDay, DayTokens, Rates};
 use mandara_services::prayer::Prayer;
 use mandara_theme::MandaraPalette;
@@ -38,7 +38,7 @@ const SECS_PER_MINUTE: u64 = 60;
 const PRAYER_TIMES: [(u32, u32); 6] = [(4, 52), (6, 18), (11, 47), (14, 53), (17, 16), (18, 36)];
 const TOMORROW_FAJR: (u32, u32) = (4, 53);
 /// The glance's example: a few unread notifications.
-const UNREAD: u32 = 3;
+const UNREAD: usize = 3;
 /// The user name a sample GitHub widget is given (never fetched).
 const GITHUB_USER: &str = "octocat";
 /// Weeks of contribution days, and the levels' spread.
@@ -102,7 +102,7 @@ pub fn populate(scene: &mut WidgetScene, widget: &DesktopWidget, palette: Option
         WidgetKind::Fetch(_) => d.fetch = Some(fetch()),
         WidgetKind::ScreenTime(s) => d.screen = Some(screen(count(s.days, ranges::SCREEN_DAYS) as usize)),
         WidgetKind::Prayer(_) => d.prayer = Some(prayer()),
-        WidgetKind::Glance(_) => d.glance = Some(GlanceInfo { icon: "bell", text: tf("{count} unread notifications", &[("count", &UNREAD)]).to_string(), action: None }),
+        WidgetKind::Glance(_) => d.glance = Some(GlanceInfo { icon: "bell", text: crate::plugins::notifications::unread_label(UNREAD), action: None }),
         WidgetKind::Github(g) if feeds::github_off(g).is_none() => {
             d.github.insert(widget.id.clone(), ready(contributions()));
         }

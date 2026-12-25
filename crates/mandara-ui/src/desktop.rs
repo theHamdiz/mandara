@@ -241,18 +241,29 @@ pub fn ink_for(tone: Option<Color>, primary: Color) -> Ink {
         Ink {
             fg: Color::oklch(0.97, tint, hue).with_alpha(0.95),
             halo: Color::oklch(0.12, tint, hue).with_alpha(0.16),
-            accent: primary.with_lightness(primary.lightness().clamp(0.78, 0.88)),
+            accent: tinted_ink(primary, light),
             light,
         }
     } else {
         Ink {
             fg: Color::oklch(0.2, tint.max(0.015), hue).with_alpha(0.92),
             halo: Color::oklch(0.98, tint, hue).with_alpha(0.22),
-            accent: primary.with_lightness(primary.lightness().clamp(0.38, 0.5)),
+            accent: tinted_ink(primary, light),
             light,
         }
     }
 }
+
+/// `color` as coloured ink: light over a dark backdrop (`light`), dark over
+/// a light one.
+pub fn tinted_ink(color: Color, light: bool) -> Color {
+    let (from, to) = if light { LIGHT_INK_L } else { DARK_INK_L };
+    color.with_lightness(color.lightness().clamp(from, to))
+}
+
+/// Lightness of coloured ink over dark and over light backdrops.
+const LIGHT_INK_L: (f32, f32) = (0.78, 0.88);
+const DARK_INK_L: (f32, f32) = (0.38, 0.5);
 
 // ── Date & weather ───────────────────────────────────────────────────────
 

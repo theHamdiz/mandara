@@ -120,6 +120,7 @@ mod swatch_list;
 mod switcher_page;
 mod theme_galleries;
 mod themes_page;
+mod times_list;
 mod typography_page;
 mod wallgen_logic;
 mod wallgen_page;
@@ -293,6 +294,8 @@ pub struct StudioView {
     /// Stash's edge catchers: the edge being resolved, and a change waiting
     /// for you to choose which feature keeps an edge.
     stash_edges: stash_edges::EdgesUi,
+    /// A list of times whose rows stay put while one is stepped.
+    times_held: Option<(&'static str, Vec<u16>)>,
     /// Typography → Fontconfig elevation prompt/feedback state.
     font_sync_busy: bool,
     font_sync_message: Option<(bool, String)>,
@@ -455,6 +458,7 @@ impl StudioView {
             studio_looks: Default::default(),
             desktop_tab: Default::default(),
             stash_edges: Default::default(),
+            times_held: None,
             font_sync_busy: false,
             font_sync_message: None,
             fontconfig_diag: None,
@@ -792,76 +796,20 @@ impl StudioView {
         let value = registry::get(cfg, setting);
         match setting.control.clone() {
             Control::Time => {
-                let raw = value.as_str().unwrap_or("00:00").to_string();
-                let (h, m) = raw
-                    .split_once(':')
-                    .and_then(|(h, m)| Some((h.parse::<i32>().ok()?, m.parse::<i32>().ok()?)))
-                    .unwrap_or((0, 0));
-                let step = |id: &'static str,
-                            label: &'static str,
-                            dh: i32,
-                            dm: i32,
-                            cx: &mut Context<Self>| {
-                    let setting = setting.clone();
-                    div()
-                        .id(SharedString::from(format!("{id}{}", setting.path)))
-                        .size(px(DIM_26_PX))
-                        .rounded_full()
-                        .row()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_color(p.on_surface_variant.hsla())
-                        .hover(|s| s.bg(p.on_surface.with_alpha(ALPHA_8).hsla()))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            let total = ((h * MINUTES_PER_HOUR + m + dh * MINUTES_PER_HOUR + dm)
-                                % MINUTES_PER_DAY
-                                + MINUTES_PER_DAY)
-                                % MINUTES_PER_DAY;
-                            this.apply(
-                                &setting,
-                                Value::from(format!(
-                                    "{:02}:{:02}",
-                                    total / MINUTES_PER_HOUR,
-                                    total % MINUTES_PER_HOUR
-                                )),
-                                cx,
-                            );
-                        }))
-                };
-                let unit = |text: String| {
-                    div()
-                        .min_w(px(DIM_40_PX))
-                        .h(px(DIM_32_PX))
-                        .rounded(px(RADIUS_10_PX))
-                        .bg(p.surface_container_high.hsla())
-                        .row()
-                        .items_center()
-                        .justify_center()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .font_features(mandara_ui::fonts::tabular_nums())
-                        .child(text)
-                };
-                // Clock times read HH:MM left to right in every language.
-                div()
-                    .ltr_row()
-                    .items_center()
-                    .gap(px(SPACE_4_PX))
-                    .child(step("h-", "‹", -1, 0, cx))
-                    .child(unit(format!("{h:02}")))
-                    .child(step("h+", "›", 1, 0, cx))
-                    .child(
-                        div()
-                            .px(px(2.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(":"),
-                    )
-                    .child(step("m-", "‹", 0, -TIME_STEP_MINUTES, cx))
-                    .child(unit(format!("{m:02}")))
-                    .child(step("m+", "›", 0, TIME_STEP_MINUTES, cx))
-                    .into_any_element()
+                let minutes = mandara_services::jannah::reminders::parse_time(value.as_str().unwrap_or_default()).unwrap_or_default();
+                let (view, setting) = (cx.entity().downgrade(), setting.clone());
+                times_list::stepper(
+                    setting.path.into(),
+                    t(setting.label).into(),
+                    minutes,
+                    p,
+                    Rc::new(move |step, cx| {
+                        let next = Value::from(times_list::time_after(minutes, step.by));
+                        let _ = view.update(cx, |this, cx| this.apply(&setting, next, cx));
+                    }),
+                )
             }
+            Control::Times => self.times_control(setting, room.width, &value, p, cx),
             Control::Toggle if let Some(reason) = registry::locked(setting, cfg) => {
                 // The saved value, dimmed; one that is on can still be
                 // turned off.
@@ -1309,6 +1257,7 @@ impl StudioView {
             // design pickers with their previews.
             let stack = self.stack_rows
                 || component_designs::by_path(s.path).is_some()
+                || (locked.is_none() && s.control == Control::Times)
                 || (locked.is_none()
                     && self.choice_labels(s, cfg, cx).is_some_and(|labels| {
                         !choice::fits_line(&labels, beside, &choice::SETTING_CHOICE)
@@ -1354,7 +1303,10 @@ impl StudioView {
                     })
                     .child(
                         div()
-                            .flex_1()
+                            // Above its control the label has the whole row,
+                            // and is as tall as its lines.
+                            .when(stack, |el| el.w_full().flex_none())
+                            .when(!stack, |el| el.flex_1())
                             // A wide control (a long choice list such as a
                             // hot corner's actions) wraps instead of
                             // squeezing its label to one letter per line.
@@ -3308,10 +3260,6 @@ const SPARK_OLDEST_ALPHA: f32 = 0.35;
 const CPU_SPARK_FLOOR_PERCENT: f32 = 5.0;
 
 // ── Settings controls ───────────────────────────────────────────────────
-const MINUTES_PER_HOUR: i32 = 60;
-const MINUTES_PER_DAY: i32 = 24 * MINUTES_PER_HOUR;
-/// The time control's minute arrows move by a quarter hour.
-const TIME_STEP_MINUTES: i32 = 15;
 /// Slider steps at least this coarse show two decimals (finer: three).
 const TWO_DECIMAL_STEP: f64 = 0.05;
 

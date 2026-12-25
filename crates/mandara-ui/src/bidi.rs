@@ -16,8 +16,9 @@
 
 use gpui::{DefiniteLength, Length, Styled};
 
+pub(crate) mod breaks;
 mod paragraph;
-pub use paragraph::{Clip, LinkHandler, Paragraph, ParagraphLayout, editable_paragraph, linked_paragraph, linked_paragraph_with_layout, paragraph, reading_paragraph, styled_paragraph};
+pub use paragraph::{Kept, LinkHandler, Paragraph, ParagraphLayout, clamped_paragraph, editable_paragraph, linked_paragraph, linked_paragraph_with_layout, paragraph, reading_paragraph, styled_paragraph};
 
 /// Whether the UI language reads right to left.
 pub fn rtl() -> bool {
@@ -49,7 +50,13 @@ const RTL_RANGES: [std::ops::RangeInclusive<u32>; 3] = [0x0590..=0x08FF, 0xFB1D.
 /// right-to-left script (UAX #9 P2, simplified to letters). Text without
 /// letters (numbers, paths of symbols) follows the UI language.
 pub fn text_is_rtl(text: &str) -> bool {
-    text.chars().find(|c| c.is_alphabetic()).map_or_else(rtl, is_rtl_char)
+    text.chars().find(is_letter).map_or_else(rtl, is_rtl_char)
+}
+
+/// Whether `c` says which way its text reads. The signs ﷺ and ﷻ are letters
+/// to Unicode, but stand in texts of any language.
+fn is_letter(c: &char) -> bool {
+    c.is_alphabetic() && !matches!(c, '\u{FDFA}' | '\u{FDFB}')
 }
 
 /// Whether a wrapped paragraph of `text` reads right to left. Like
@@ -64,7 +71,7 @@ fn paragraph_is_rtl(text: &str, ui_rtl: bool) -> bool {
         return false;
     }
     let (mut rtl_words, mut ltr_words) = (0, 0);
-    for first in text.split_whitespace().filter_map(|word| word.chars().find(|c| c.is_alphabetic())) {
+    for first in text.split_whitespace().filter_map(|word| word.chars().find(is_letter)) {
         if is_rtl_char(first) { rtl_words += 1 } else { ltr_words += 1 }
     }
     rtl_words > 0 && rtl_words >= ltr_words
@@ -194,14 +201,13 @@ mod tests {
     /// [`Bidi::clamp_text`], but for these.
     #[test]
     fn text_cut_to_its_lines_always_ends_with_an_ellipsis() {
-        const EXCEPT: [(&str, usize); 5] = [
+        const EXCEPT: [(&str, usize); 4] = [
             ("bidi.rs", 1),
             // The hub is made as large as its text, which it lays out itself.
             ("desktop_menu/ring.rs", 3),
             // Puts its own "…" where it folds.
             ("plugins/reading.rs", 1),
             // Rewritten elsewhere at the moment.
-            ("plugins/notifications.rs", 1),
             ("plugins/radio/panel.rs", 1),
         ];
         fn walk(dir: &std::path::Path, root: &std::path::Path, found: &mut Vec<(String, usize)>) {
@@ -245,5 +251,13 @@ mod tests {
             assert!(!paragraph_is_rtl(text, true), "{text}");
         }
         assert!(text_is_rtl("«الاسم» (اختياري)"));
+        // A sign such as ﷺ is a letter to Unicode, but no word of the text.
+        for text in ["ﷺ said to them", "Muhammad ﷺ", "Allah ﷻ"] {
+            assert!(!text_is_rtl(text) && !paragraph_is_rtl(text, true), "{text}");
+        }
+        assert!(text_is_rtl("ﷺ قال"));
+        for (lang, right) in [(mandara_i18n::Lang::Ar, true), (mandara_i18n::Lang::En, false)] {
+            mandara_i18n::with_language(Some(lang), || assert_eq!(text_is_rtl("ﷺ"), right, "alone it goes with the interface"));
+        }
     }
 }

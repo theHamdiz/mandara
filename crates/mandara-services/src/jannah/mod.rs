@@ -13,6 +13,7 @@ pub mod data;
 pub mod meanings;
 pub mod paths;
 pub mod recent;
+pub mod reminders;
 pub mod rotation;
 pub mod search;
 pub mod state;

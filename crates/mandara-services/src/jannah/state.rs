@@ -1,7 +1,6 @@
 //! What Jannah remembers between sessions, in
 //! `~/.local/state/mandara/jannah.json`: saved reminders (newest first),
-//! the days a step was done and the last day the morning reminder went
-//! out. Small and written whole (atomically) off the UI thread. (What was
+//! the days a step was done and which notifications already went out. Small and written whole (atomically) off the UI thread. (What was
 //! shown lately lives in its own small file: [`super::recent`].)
 
 use std::collections::BTreeSet;
@@ -9,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Datelike as _, Duration, NaiveDate};
 use serde::{Deserialize, Serialize};
+
+use super::reminders::Sent;
 
 /// Done days older than this are forgotten (only this week is shown).
 const KEEP_DONE_DAYS: i64 = 400;
@@ -35,6 +36,16 @@ pub struct State {
     pub done: BTreeSet<String>,
     /// The last day the morning reminder was sent.
     pub reminded: Option<String>,
+    /// Every reminder up to this moment (Unix seconds) is dealt with
+    /// ([`super::reminders`]).
+    pub reminded_until: Option<i64>,
+    /// Such a moment that is still to come ([`Sent::settled`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reminded_ahead: Option<i64>,
+    /// The reminders these moments belong to
+    /// ([`super::reminders::Plan::mark`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reminded_plan: Option<u64>,
 }
 
 /// `~/.local/state/mandara/jannah.json`.
@@ -115,13 +126,27 @@ impl State {
         })
     }
 
-    /// Whether the morning reminder already went out on `day`.
-    pub fn reminded_on(&self, day: NaiveDate) -> bool {
-        self.reminded.as_deref() == Some(day_key(day).as_str())
+    /// What [`super::reminders`] needs to know about the past.
+    pub fn sent(&self) -> Sent {
+        Sent { until: self.reminded_until, ahead: self.reminded_ahead, morning: self.reminded.as_deref().and_then(|d| NaiveDate::parse_from_str(d, DATE_FORMAT).ok()) }
     }
 
-    pub fn set_reminded(&mut self, day: NaiveDate) {
-        self.reminded = Some(day_key(day));
+    /// Puts right what a wrong clock left behind ([`Sent::settled`]); `true`
+    /// when that changed anything.
+    pub fn settle(&mut self, now: i64) -> bool {
+        let sent = self.sent().settled(now);
+        let changed = (sent.until, sent.ahead) != (self.reminded_until, self.reminded_ahead);
+        (self.reminded_until, self.reminded_ahead) = (sent.until, sent.ahead);
+        changed
+    }
+
+    /// A reminder went out at `now`; `morning` is the day there when it was
+    /// the morning one, which the others leave alone.
+    pub fn set_reminded(&mut self, now: i64, morning: Option<NaiveDate>) {
+        if let Some(day) = morning {
+            self.reminded = Some(day_key(day));
+        }
+        self.reminded_until = Some(now);
     }
 }
 
@@ -165,6 +190,18 @@ mod tests {
     }
 
     #[test]
+    fn only_the_morning_reminder_counts_as_one() {
+        let mut s = State::default();
+        // Spread or at exact times: the morning one is still to come.
+        s.set_reminded(70, None);
+        assert_eq!(s.sent(), Sent { until: Some(70), ahead: None, morning: None });
+        s.set_reminded(80, Some(day(3)));
+        // Another kind later that day doesn't bring it a second time.
+        s.set_reminded(90, None);
+        assert_eq!(s.sent(), Sent { until: Some(90), ahead: None, morning: Some(day(3)) });
+    }
+
+    #[test]
     fn the_file_round_trips() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("jannah.json");
@@ -172,16 +209,16 @@ mod tests {
         let mut s = State::default();
         s.save_item("muslim-2699", 7);
         s.mark_done(day(3));
-        s.set_reminded(day(3));
+        s.set_reminded(77, Some(day(3)));
         s.save(&path).unwrap();
         let back = State::load(&path);
         assert_eq!(back, s);
-        assert!(back.reminded_on(day(3)) && !back.reminded_on(day(4)));
+        assert_eq!(back.sent(), Sent { until: Some(77), ahead: None, morning: Some(day(3)) });
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(State::load(&path), State::default());
         // Unknown and missing fields are fine (`shift` is from before
         // reminders were picked at random).
         std::fs::write(&path, r#"{"shift": 2, "future": true, "reminded": "2026-11-03"}"#).unwrap();
-        assert!(State::load(&path).reminded_on(day(3)));
+        assert_eq!(State::load(&path).sent(), Sent { until: None, ahead: None, morning: Some(day(3)) });
     }
 }

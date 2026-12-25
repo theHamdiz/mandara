@@ -202,7 +202,7 @@ impl LockLook {
             parts.push(format!("♪ {m}"));
         }
         if self.snapshot.notifications > 0 {
-            parts.push(mandara_i18n::tf("{count} notifications", &[("count", &self.snapshot.notifications)]));
+            parts.push(crate::plugins::notifications::count_label(self.snapshot.notifications));
         }
         (!parts.is_empty()).then(|| parts.join("   ·   "))
     }

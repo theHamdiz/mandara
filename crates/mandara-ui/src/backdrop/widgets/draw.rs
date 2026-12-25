@@ -69,6 +69,9 @@ pub struct Inks {
     pub drop: Color,
     /// The theme's text colour (on shapes filled like the plate).
     pub on_plate: Color,
+    /// Whether ink over the backdrop is light; `None` when every role is one
+    /// colour ([`Inks::flat`]).
+    pub light: Option<bool>,
 }
 
 impl Inks {
@@ -86,14 +89,20 @@ impl Inks {
             InkRole::Pastel(turn) => {
                 Color::oklch(PASTEL_L, PASTEL_C, self.accent.hue() + f32::from(turn))
             }
-            InkRole::Rgb(v) => Color::from_rgba8((v >> 16) as u8, (v >> 8) as u8, v as u8, u8::MAX),
+            InkRole::Rgb(v) => rgb(v),
+            InkRole::Tinted(v) => self.light.map_or(self.accent, |light| crate::desktop::tinted_ink(rgb(v), light)),
         }
     }
 
     /// Every role in one colour (the flat shadow / glow passes).
     fn flat(color: Color, accent: Color) -> Self {
-        Inks { fg: color, accent, on_accent: color, shadow: color, plate: color, outline: color, chrome: color, drop: color, on_plate: color }
+        Inks { fg: color, accent, on_accent: color, shadow: color, plate: color, outline: color, chrome: color, drop: color, on_plate: color, light: None }
     }
+}
+
+/// `0xRRGGBB`.
+fn rgb(v: u32) -> Color {
+    Color::from_rgba8((v >> 16) as u8, (v >> 8) as u8, v as u8, u8::MAX)
 }
 
 /// Print paper (a polaroid's border).
@@ -139,7 +148,7 @@ pub fn inks(look: &Look, auto: &Ink, on_surface: Color, surface: Color) -> Inks 
     // dark of the shadow effect.
     let drop_auto = if look.shadow == ShadowKind::Hard { fg } else { Color::oklch(0.08, 0.0, 0.0) };
     let drop = pick(look.shadow_tone, &look.shadow_color, drop_auto);
-    Inks { fg, accent: acc, on_accent, shadow, plate: surface, outline, chrome, drop, on_plate: on_surface }
+    Inks { fg, accent: acc, on_accent, shadow, plate: surface, outline, chrome, drop, on_plate: on_surface, light: Some(auto.light) }
 }
 
 /// The font family of a role (`fonts.custom` holds the widget's own).
@@ -164,12 +173,25 @@ pub fn family<'a>(fonts: &WidgetFonts<'a>, role: FontRole) -> &'a str {
 pub struct Measurer<'a, 'fonts> {
     pub text: &'a mut TextPainter,
     pub fonts: &'a WidgetFonts<'fonts>,
+    /// What was measured before, for a widget laid out more than once.
+    pub known: Option<&'a mut Sizes>,
+}
+
+/// Sizes by a hash of the text and its style.
+pub type Sizes = std::collections::HashMap<u64, (f32, f32)>;
+
+fn size_key(text: &str, s: &TextStyle) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (text, s.role, s.size.to_bits(), s.weight, s.tracking.to_bits()).hash(&mut hasher);
+    hasher.finish()
 }
 
 impl Measure for Measurer<'_, '_> {
     fn measure(&mut self, text: &str, s: &TextStyle) -> (f32, f32) {
         let font = Font { family: family(self.fonts, s.role), size: s.size, weight: s.weight, tabular: true, tracking: s.tracking };
-        self.text.measure(text, &font)
+        let Some(known) = &mut self.known else { return self.text.measure(text, &font) };
+        *known.entry(size_key(text, s)).or_insert_with(|| self.text.measure(text, &font))
     }
 }
 
@@ -334,8 +356,7 @@ fn draw(pm: &mut PixmapMut<'_>, text: &mut TextPainter, m: &Mark, (dx, dy): (f32
             let font = Font { family: family(fonts, style.role), size: style.size, weight: style.weight, tabular: true, tracking: style.tracking };
             let Some(mut line) = Pixmap::new(h.ceil().max(1.0) as u32, w.ceil().max(1.0) as u32) else { return;
             };
-            // Opaque first, faded as a whole: joined glyphs overlap, and
-            // fading each would brighten the joins.
+            // Opaque first, faded as a whole.
             text.draw(&mut line.as_mut(), s, &font, 0.0, 0.0, color, 1.0);
             let degrees = if *clockwise { QUARTER_TURN_DEG } else { -QUARTER_TURN_DEG };
             draw_rotated(pm, &line, degrees, (x + dx + w / 2.0, y + dy + h / 2.0), alpha);
@@ -560,6 +581,34 @@ mod tests {
             let resolved = fonts.for_look(Some(&look));
             for role in [FontRole::Mono,FontRole::Widgets,FontRole::Ui,FontRole::Display,FontRole::Custom] { assert_eq!(family(&resolved,role),expected); }
         }
+    }
+
+    #[test]
+    fn a_grade_reads_over_any_backdrop_in_every_theme() {
+        use mandara_services::hadith::GradeClass;
+        /// WCAG AA for text.
+        const AA: f32 = 4.5;
+        let ink = |palette: &mandara_theme::MandaraPalette, class, backdrop: Color| {
+            let auto = crate::desktop::ink_for(Some(backdrop), palette.primary);
+            inks(&Look::default(), &auto, palette.on_surface, palette.surface_base).of(InkRole::Tinted(crate::plugins::hadith::grade_rgb(class, palette)))
+        };
+        for theme in mandara_theme::catalog::builtin() {
+            for dark in [true, false] {
+                let palette = theme.palette(dark);
+                for class in [GradeClass::Sahih, GradeClass::Hasan, GradeClass::Daif, GradeClass::Other] {
+                    // The grey desktop of the report, black, white and paper.
+                    for backdrop in [Color::oklch(0.32, 0.0, 0.0), Color::oklch(0.0, 0.0, 0.0), Color::oklch(1.0, 0.0, 0.0), paper()] {
+                        let ratio = ink(&palette, class, backdrop).contrast_ratio(backdrop);
+                        assert!(ratio >= AA, "{} {dark} {class:?}: {ratio}", theme.id);
+                    }
+                }
+            }
+        }
+        // Still told apart, and the shadow under them has no colour.
+        let palette = mandara_theme::engine::default_palette(false);
+        let night = Color::oklch(0.32, 0.0, 0.0);
+        assert_ne!(ink(&palette, GradeClass::Sahih, night), ink(&palette, GradeClass::Daif, night));
+        assert_eq!(Inks::flat(night, night).of(InkRole::Tinted(0x2f_b5_7e)), night);
     }
 
     #[test]

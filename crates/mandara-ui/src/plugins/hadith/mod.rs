@@ -52,6 +52,7 @@ use mandara_services::hadith::search::Query;
 use mandara_services::hadith::state::{Card, State, Today};
 use mandara_services::hadith::store::{self, Loaded, Progress, Status};
 use mandara_services::hadith::{GradeClass, refs};
+use mandara_services::jannah::meanings::shorten;
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::{Value, json};
 
@@ -74,17 +75,17 @@ pub const ID: &str = "hadith";
 const BAR_ICON_PX: f32 = 14.0;
 const BAR_GAP_PX: f32 = 6.0;
 const BAR_LABEL_MAX_PX: f32 = 120.0;
-/// Sidebar card: glyph, Arabic size and clamped lines.
+/// Sidebar card: glyph, Arabic size.
 const SIDEBAR_ICON_PX: f32 = 15.0;
 const SIDEBAR_ARABIC_PX: f32 = 19.0;
-const SIDEBAR_LINES: usize = 3;
 /// Arabic line height (em): room for tashkeel above and below.
 pub(crate) const ARABIC_LINE_EM: f32 = super::jannah::ARABIC_LINE_EM;
 /// The rotation timer lands this far past the boundary.
 const TICK_MARGIN: Duration = Duration::from_millis(250);
 /// Results a `hadith search` returns at most.
 const COMMAND_RESULTS: usize = 50;
-/// Characters of the words a search result carries.
+/// Characters of the words a search result carries (a longer text ends in
+/// an ellipsis; `hadith show` has all of it).
 const RESULT_EXCERPT: usize = 240;
 
 // ── Settings ─────────────────────────────────────────────────────────────
@@ -172,9 +173,17 @@ pub(crate) fn title(c: Collection) -> String {
 }
 
 /// How a hadith is cited in the interface language: `Sahih al-Bukhari
-/// 774b`, `صحيح البخاري ٧٧٤b`.
+/// 774b`, `صحيح البخاري ٧٧٤ب`.
 pub(crate) fn citation(c: Collection, reference: &str) -> String {
-    if arabic_ui() { format!("{} {}", info(c).arabic, super::panel_fx::arabic_digits(reference)) } else { refs::citation(t(info(c).title), reference) }
+    if arabic_ui() { refs::arabic_citation(info(c).arabic, reference) } else { refs::citation(t(info(c).title), reference) }
+}
+
+/// A book's name in the interface language. The dataset names books in
+/// English only: Arabic has its own names for Bukhari's and Muslim's, and
+/// the book's number for the others.
+pub(crate) fn book_title(c: Collection, number: u32, name: &str) -> String {
+    let own = if arabic_ui() { mandara_services::hadith::books::arabic_name(c, number) } else { Some(name).filter(|n| !n.is_empty()) };
+    own.map_or_else(|| super::plugin_lang::digits(tf("Book {n}", &[("n", &number)])), str::to_string)
 }
 
 /// The short reference on chips: `Bukhari 774b`.
@@ -191,6 +200,12 @@ fn grade_tone(class: GradeClass, palette: &MandaraPalette) -> Color {
         GradeClass::Daif => palette.warning_amber,
         GradeClass::Other => palette.on_surface_variant,
     }
+}
+
+/// [`grade_tone`] as `0xRRGGBB`, for the desktop widgets.
+pub(crate) fn grade_rgb(class: GradeClass, palette: &MandaraPalette) -> u32 {
+    let [r, g, b, _] = grade_tone(class, palette).to_rgba8();
+    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
 }
 
 /// A grade family's colour, readable on the panel's surface.
@@ -241,6 +256,8 @@ pub(crate) struct Model {
     auto_for: Option<Vec<Collection>>,
     /// A hadith a command asked the panel to open.
     pub open_request: Option<(Collection, String)>,
+    /// It opens with its chain of narrators shown.
+    pub open_chain: bool,
     /// A look at another slot's hadith: `(slot, pool)` and its card
     /// (`None` while it is picked). Never saved, never marked read.
     peeked: Option<((i64, String), Option<Card>)>,
@@ -275,6 +292,7 @@ pub(crate) fn model(cx: &mut App) -> Shared {
         today_tried: None,
         auto_for: None,
         open_request: None,
+        open_chain: false,
         peeked: None,
     }));
     cx.set_global(GlobalHadith(shared.clone()));
@@ -734,10 +752,21 @@ pub(crate) fn open_panel(cx: &mut App) {
 /// Opens the panel's reader on `key` (`bukhari:1`).
 pub(crate) fn open_key(shared: &Shared, key: &str, cx: &mut App) {
     if let Some((c, r)) = refs::parse(key) {
-        shared.borrow_mut().open_request = Some((c, r));
+        {
+            let mut m = shared.borrow_mut();
+            m.open_request = Some((c, r));
+            m.open_chain = false;
+        }
         open_panel(cx);
         notify(shared, cx);
     }
+}
+
+/// [`open_key`] with the chain of narrators shown, whatever the settings
+/// say.
+pub(crate) fn open_with_chain(shared: &Shared, key: &str, cx: &mut App) {
+    open_key(shared, key, cx);
+    shared.borrow_mut().open_chain = true;
 }
 
 /// Opens the reader on the hadith `key` names (`bukhari:1`), e.g. from a
@@ -752,13 +781,14 @@ pub fn open_reference(key: &str, cx: &mut App) -> Result<(), String> {
 }
 
 /// The text to paste: the words and the citation, with the meaning when
-/// asked.
-pub(crate) fn copy_text(c: Collection, reference: &str, url: &str, words: &str, meaning: Option<&str>) -> String {
+/// asked. `aside`: narrators come before the words, so the copy says that
+/// they are left out and links to the whole text.
+pub(crate) fn copy_text(c: Collection, reference: &str, url: &str, words: &str, aside: bool, meaning: Option<&str>) -> String {
     let cite = citation(c, reference);
-    match meaning.filter(|m| !m.trim().is_empty()) {
-        Some(m) => format!("{words}\n\n{}\n\n— {cite} · {url}", m.trim()),
-        None => format!("{words}\n\n— {cite}"),
-    }
+    let meaning = meaning.map(str::trim).filter(|m| !m.is_empty());
+    let link = if aside || meaning.is_some() { format!(" · {url}") } else { String::new() };
+    let parts = [Some(words), meaning, aside.then(|| t(super::reading::CHAIN_NOTE))];
+    format!("{}\n\n— {cite}{link}", parts.into_iter().flatten().collect::<Vec<_>>().join("\n\n"))
 }
 
 // ── Desktop widgets ──────────────────────────────────────────────────────
@@ -773,19 +803,16 @@ pub fn widget_info(cx: &mut App) -> Option<crate::backdrop::widgets::HadithInfo>
     let card = today(&shared, cx);
     let s = settings(cx);
     let palette = mandara_core::theme_entity(cx).read(cx).target().clone();
-    let rgb = |class: GradeClass| {
-        let [r, g, b, _] = grade_tone(class, &palette).to_rgba8();
-        (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
-    };
     let m = shared.borrow();
     let today = card.map(|c| HadithCard {
         words: c.words.clone(),
+        chain_aside: c.chain_aside(),
         meaning: c.meaning.clone().filter(|_| wants_meaning(&s)),
         english: c.english,
         narrator: c.narrator.clone().filter(|_| wants_meaning(&s)),
         reference: refs::citation(t(info(c.collection).title), &c.reference),
-        reference_ar: format!("{} {}", info(c.collection).arabic, super::panel_fx::arabic_digits(&c.reference)),
-        grade: c.grade.as_ref().map(|g| (g.class, g.grade.clone(), rgb(g.class))),
+        reference_ar: refs::arabic_citation(info(c.collection).arabic, &c.reference),
+        grade: c.grade.as_ref().map(|g| (g.class, g.grade.clone(), grade_rgb(g.class, &palette))),
         open: c.key.clone(),
     });
     let progress = Collection::ALL
@@ -817,7 +844,7 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
     let ink = if busy { gold(palette) } else { palette.on_surface_variant };
     let label = card.filter(|_| s.bar_reference).map(|c| short_ref(c.collection, &c.reference));
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .font_features(tabular_nums())
@@ -842,23 +869,23 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         (m.state.last.clone(), m.statuses_lang.is_some() && on_disk(&m).is_empty())
     };
     let head = div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::SM))
         .child(icon("hadith", SIDEBAR_ICON_PX, accent))
         .child(div().flex_1().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(palette.on_surface_variant.hsla()).child(t("Hadith of the day")))
         .when_some(today_card.as_ref(), |el, c| el.child(div().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(accent.hsla()).child(short_ref(c.collection, &c.reference))));
-    // Folded to a few lines; Read more unfolds the card in place, and the
-    // reader (chain, grades) is one link away.
+    // Whole, scrolling in the card when it is long; the reader (chain,
+    // grades) is one link away.
     let body = today_card.map(|c| {
-        use super::reading::{Block, fold, link as reading_link};
-        let arabic = Block::new(div().font_family(f.hadith.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), c.words.clone(), SIDEBAR_LINES);
-        let meaning = c.meaning.clone().filter(|_| wants_meaning(&s)).map(|m| Block::new(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()), m, SIDEBAR_LINES));
+        use super::reading::{compact, link as reading_link};
+        let arabic = (div().font_family(f.hadith.clone()).text_size(px(SIDEBAR_ARABIC_PX)).line_height(gpui::relative(ARABIC_LINE_EM)).text_right(), c.words.clone());
+        let meaning = c.meaning.clone().filter(|_| wants_meaning(&s)).map(|m| (div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()), m));
         let open = {
             let (shared, key) = (shared.clone(), c.key.clone());
             reading_link("hadith-sidebar-open", t("Open in the reader"), link, move |cx| open_key(&shared, &key, cx))
         };
-        fold("hadith-sidebar-fold", &c.key, std::iter::once(arabic).chain(meaning), tokens::XS, link, Some(open), window, cx)
+        compact("hadith-sidebar-text", &c.key, std::iter::once(arabic).chain(meaning), t("End of the hadith"), accent, palette.surface_container, c.chain_aside(), open, palette, window, cx)
     });
     let hint = (nothing && body.is_none()).then(|| {
         div()
@@ -873,7 +900,7 @@ fn sidebar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> 
         let key = refs::key(c, &r);
         div()
             .id("hadith-sidebar-continue")
-            .flex()
+            .row()
             .items_center()
             .gap(px(tokens::SM))
             .pt(px(tokens::XS))
@@ -924,7 +951,6 @@ fn hadith_json(lib: &Library, index: u32) -> Option<Value> {
     let h = lib.get(index)?;
     let c = lib.collection;
     let book = lib.book_of(index)?;
-    let (before, after) = h.chain();
     Some(json!({
         "key": lib.key(index),
         "collection": c.id(),
@@ -937,8 +963,8 @@ fn hadith_json(lib: &Library, index: u32) -> Option<Value> {
         "in_book": h.in_book,
         "arabic": h.arabic,
         "words": h.words(),
-        "chain": before,
-        "after_words": after,
+        "chain": h.chain(),
+        "after_words": h.after_words(),
         "meaning": h.meaning,
         "meaning_language": lib.meaning.as_ref().map(|m| m.lang.clone()),
         "english_fallback": lib.meaning.as_ref().is_some_and(|m| m.fallback),
@@ -1185,8 +1211,8 @@ fn register_commands(r: &mut PluginRegistry) {
                                 "key": lib.key(i),
                                 "citation": citation(c, &h.reference),
                                 "url": lib.url(i),
-                                "words": h.words().chars().take(RESULT_EXCERPT).collect::<String>(),
-                                "meaning": h.meaning_body().map(|m| m.chars().take(RESULT_EXCERPT).collect::<String>()),
+                                "words": shorten(h.words(), RESULT_EXCERPT).0,
+                                "meaning": h.meaning_body().map(|m| shorten(m, RESULT_EXCERPT).0.into_owned()),
                                 "grade": class_json(h.class(c)),
                             }));
                         }
@@ -1331,10 +1357,25 @@ mod tests {
 
     #[test]
     fn copies_carry_the_citation() {
-        let plain = copy_text(Collection::Bukhari, "1", "https://sunnah.com/bukhari:1", "كَلاَمٌ", None);
+        let plain = copy_text(Collection::Bukhari, "1", "https://sunnah.com/bukhari:1", "كَلاَمٌ", false, None);
         assert!(plain.starts_with("كَلاَمٌ") && plain.contains("— ") && !plain.contains("sunnah.com"));
-        let full = copy_text(Collection::Bukhari, "1", "https://sunnah.com/bukhari:1", "كَلاَمٌ", Some(" words "));
+        let full = copy_text(Collection::Bukhari, "1", "https://sunnah.com/bukhari:1", "كَلاَمٌ", false, Some(" words "));
         assert!(full.contains("\n\nwords\n\n") && full.ends_with("https://sunnah.com/bukhari:1"));
+    }
+
+    /// Text that leaves the shell without its narrators says so, and where
+    /// the whole of it is, in every language.
+    #[test]
+    fn copies_say_when_the_narrators_are_left_out() {
+        for lang in Lang::ALL {
+            let _lang = mandara_i18n::scoped(Some(lang));
+            let note = t(super::super::reading::CHAIN_NOTE);
+            for meaning in [None, Some("words")] {
+                let copy = |aside| copy_text(Collection::Bukhari, "1", "https://sunnah.com/bukhari:1", "كَلاَمٌ", aside, meaning);
+                assert!(copy(true).contains(&format!("\n\n{note}\n\n— ")) && copy(true).ends_with(" · https://sunnah.com/bukhari:1"), "{lang:?}: {}", copy(true));
+                assert!(!copy(false).contains(note), "{lang:?}");
+            }
+        }
     }
 
     #[test]

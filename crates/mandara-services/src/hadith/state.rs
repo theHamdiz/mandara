@@ -70,6 +70,11 @@ pub struct Card {
 }
 
 impl Card {
+    /// Whether the words begin after a chain of narrators.
+    pub fn chain_aside(&self) -> bool {
+        self.arabic.find(&self.words).is_some_and(|at| at > 0 && !super::chain::before(&self.arabic, at).is_empty())
+    }
+
     /// The card of hadith `index` of `lib`.
     pub fn of(lib: &super::data::Library, index: u32) -> Option<Self> {
         let h = lib.get(index)?;

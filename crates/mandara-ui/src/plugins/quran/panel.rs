@@ -16,7 +16,7 @@ use gpui::{
     canvas, div, prelude::FluentBuilder as _, px, size, svg, uniform_list,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{t, tf, tk};
+use mandara_i18n::{t, tf, tk, tn};
 use mandara_plugins::{PanelCx, PanelSpec};
 use mandara_services::quran::player::Status;
 use mandara_services::quran::search::{self, Hits};
@@ -29,7 +29,8 @@ use super::super::extras::{CONTROL_H, Flash, Segment, caption, search_box, segme
 use super::super::fn_view;
 use super::super::jannah::art as jart;
 use super::super::jannah::panel::{ARCH_ALPHA, ARCH_INNER_SHARE, ARCH_INSET, DAWN_GLOW, DAWN_H, DAWN_TOP_SHARE, DAWN_W, HERO_ANGLE_DEG, HERO_DARK, HERO_LIGHT, HERO_PRIMARY_SHARE, LATTICE_ALPHA, tone};
-use super::super::panel_fx::{HEADER_H, PanelShape, WASH_SOFT, alpha, empty_state, glass_card, glow, header, pill_button, readable, rim, section, wash};
+use super::super::reading;
+use super::super::panel_fx::{HEADER_H, PanelShape, WASH_SOFT, alpha, empty_state, glass_card, glass_card_top, glow, header, pill_button, readable, rim, section, wash};
 use super::reader::Reader;
 use super::{ARABIC_LINE_EM, Book, Data, Open, Shared, arabic_ui, ayah_mark, book, changed, continue_at, copy_text, digits, ensure, gold, model, play, play_from, settings, toggle_bookmark};
 use crate::bidi::Bidi as _;
@@ -77,6 +78,10 @@ const CONTENT_TOP_SHARE: f32 = 0.55;
 const CONTENT_SIDE: f32 = 16.0;
 const CONTENT_BOTTOM: f32 = 18.0;
 const BLOCK_GAP: f32 = 10.0;
+/// The tallest the ayah of the day and a peeked ayah are before they scroll
+/// inside their card.
+const TODAY_TEXT_MAX: f32 = 340.0;
+const NEXT_TEXT_MAX: f32 = 220.0;
 const MEANING_LINE_EM: f32 = 1.5;
 pub(super) const CHIP_H: f32 = 26.0;
 pub(super) const CHIP_PAD_X: f32 = 10.0;
@@ -102,8 +107,6 @@ const MEDALLION_PX: f32 = 38.0;
 const MEDALLION_ALPHA: f32 = 0.75;
 const SURAH_ARABIC_PX: f32 = 21.0;
 const LIST_ARABIC_PX: f32 = 17.0;
-/// One list line of Arabic: tall enough for its marks above and below.
-const LIST_ARABIC_LINE_PX: f32 = LIST_ARABIC_PX * 1.75;
 const CHIPS_H: f32 = 28.0;
 const FILTER_CHIP_PAD: f32 = 12.0;
 const CHIP_GAP: f32 = 6.0;
@@ -168,7 +171,7 @@ pub(super) fn build(p: PanelCx, window: &mut Window, cx: &mut App) -> PanelSpec 
     let surah_field = field(tk("Find a surah by name or number…"), cx);
     let search_field = field(tk("Search Arabic or meaning…"), cx);
     let size_cell = Rc::new(Cell::new(size(px(PANEL_W), px(CHROME_H + BODY_GUESS))));
-    let ui = Rc::new(RefCell::new(Ui { tab: Tab::Home, reader: Reader::new(&shared), revelation: None, searched: None, search_gen: 0, flash: Flash::default(), share: super::super::design_share::View::new(p.clone()), day_peek: 0, next_peek: 0 }));
+    let ui = Rc::new(RefCell::new(Ui { tab: Tab::Home, reader: Reader::new(), revelation: None, searched: None, search_gen: 0, flash: Flash::default(), share: super::super::design_share::View::new(p.clone()), day_peek: 0, next_peek: 0 }));
     let view = View { p, surah_field, search_field, ui, size: size_cell.clone() };
     PanelSpec { view: fn_view(None, super::plugin_lang::in_language(super::own_lang, move |palette, window, cx| view.render(palette, window, cx)), window, cx), size: size_cell }
 }
@@ -293,13 +296,13 @@ impl View {
             };
             segmented(
                 "quran-tabs",
-                vec![seg(tk("Home"), "home", Tab::Home), seg(tk("Surahs"), "list-check", Tab::Surahs), seg(tk("Read"), "book", Tab::Reader), seg(tk("Saved"), "pin", Tab::Saved), seg(tk("Search"), "search", Tab::Search)],
+                vec![seg(tk("Home"), "home", Tab::Home), seg(tk("Surahs"), "list-check", Tab::Surahs), seg(tk("Read"), "book", Tab::Reader), seg(tk("Favorites"), "pin", Tab::Saved), seg(tk("Search"), "search", Tab::Search)],
                 palette,
             )
         };
         let fixed = matches!(tab, Tab::Surahs | Tab::Reader | Tab::Search);
         let body: AnyElement = match tab {
-            Tab::Home => home(&c),
+            Tab::Home => home(&c, window, cx),
             Tab::Surahs => self.surahs(&c, cx),
             Tab::Reader => {
                 let mut ui = self.ui.borrow_mut();
@@ -308,7 +311,7 @@ impl View {
                     ui.reader.open(&c.book, g);
                 }
                 drop(ui);
-                Reader::render(&c, LIST_H, window)
+                Reader::render(&c, LIST_H, window, cx)
             }
             Tab::Saved => saved(&c),
             Tab::Search => self.search(&c, cx),
@@ -384,7 +387,7 @@ impl View {
             .child(chip("quran-rev-makki", tk("Makki"), Some(Revelation::Makki)))
             .child(chip("quran-rev-madani", tk("Madani"), Some(Revelation::Madani)))
             .child(div().flex_1())
-            .child(caption(digits(tf("{n} surahs", &[("n", &list.len())])), palette).font_features(tabular_nums()));
+            .child(caption(digits(tn("1 surah", "{n} surahs", list.len(), &[("n", &list.len())])), palette).font_features(tabular_nums()));
         let list_h = LIST_H - CONTROL_H - CHIPS_H - GAP * 2.0;
         let body: AnyElement = if list.is_empty() {
             empty_state("search", t("No surah matches"), t("Try a number, a name or its meaning"), list_h, palette).into_any_element()
@@ -413,7 +416,7 @@ impl View {
         let list_h = LIST_H - CONTROL_H - CHIPS_H - GAP * 2.0;
         let count: AnyElement = match &hits {
             Some(h) if h.total > h.ayahs.len() => caption(digits(tf("{n} ayahs · showing the first {shown}", &[("n", &h.total), ("shown", &h.ayahs.len())])), palette).into_any_element(),
-            Some(h) => caption(digits(tf("{n} ayahs", &[("n", &h.total)])), palette).into_any_element(),
+            Some(h) => caption(digits(tn("1 ayah", "{n} ayahs", h.total, &[("n", &h.total)])), palette).into_any_element(),
             None if pending => caption(t("Searching…"), palette).into_any_element(),
             None => caption(t("Arabic without diacritics, words of the meaning, or 2:255"), palette).into_any_element(),
         };
@@ -668,13 +671,14 @@ fn download_card(shared: &Shared, palette: &MandaraPalette, radius: f32) -> AnyE
 
 // ── Home ─────────────────────────────────────────────────────────────────
 
-fn home(c: &Ctx) -> AnyElement {
+fn home(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     let day_peek = c.ui.borrow().day_peek;
-    let today = today_card(c).map(|card| {
+    let hero = continue_hero(c, window, cx);
+    let today = today_card(c, window, cx).map(|card| {
         let bar = peek_bar(c, "quran-day-peek", day_peek, t("Peek at the coming days' ayahs"), tk("Back to today"), |u| &mut u.day_peek);
         div().flex().flex_col().gap(px(tokens::SM)).child(card).child(bar)
     });
-    div().flex().flex_col().gap(px(GAP)).child(continue_hero(c)).when_some(today, |el, x| el.child(x)).child(juz_grid(c)).into_any_element()
+    div().flex().flex_col().gap(px(GAP)).child(hero).when_some(today, |el, x| el.child(x)).child(juz_grid(c)).into_any_element()
 }
 
 /// A peek bar over `field` of the panel's state (a look only).
@@ -684,26 +688,26 @@ fn peek_bar(c: &Ctx, id: &'static str, offset: i64, here: &'static str, back: &'
         *field(&mut ui.borrow_mut()) += by;
         refresh(&shared, cx);
     });
-    super::plugin_lang::peek_bar(id, offset, here.into(), None, back, gold(c.palette), c.palette, step)
+    super::plugin_lang::peek_bar(id, offset, here.into(), None, back, (tk("Previous verse"), tk("Next verse")), gold(c.palette), c.palette, step)
 }
 
 /// The ayah `ahead` after your place, shown in the "continue reading" card
 /// while you peek (your place stays where it is).
-fn next_ayah(c: &Ctx, at: u16, ahead: i64) -> Option<AnyElement> {
+fn next_ayah(c: &Ctx, at: u16, ahead: i64, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let palette = c.palette;
     let g = u16::try_from(i64::from(at) + ahead).ok().filter(|g| (1..=AYAHS).contains(g))?;
     let a = c.book.q.ayah_at(g)?;
     let r = c.book.q.at(g)?;
-    let meaning = c.book.meaning_of(g).filter(|_| !arabic_ui()).map(str::to_string);
-    Some(
-        glass_card(palette)
-            .rounded(px(c.radius))
-            .p(px(tokens::MD))
-            .flex()
-            .flex_col()
-            .gap(px(tokens::XS))
-            .child(caption(c.book.reference(g), palette).font_features(tabular_nums()))
-            .child(
+    let meaning = c.book.meaning_of(g).filter(|_| !arabic_ui());
+    let reference = c.book.reference(g);
+    let page = reading::page("quran-next-text", &reference, window, cx);
+    let ground = glass_card_top(palette);
+    let words = div()
+        .flex()
+        .flex_col()
+        .gap(px(tokens::XS))
+        .child(
+            page.words(
                 div()
                     .w_full()
                     .font_family(c.scripture.clone())
@@ -711,15 +715,26 @@ fn next_ayah(c: &Ctx, at: u16, ahead: i64) -> Option<AnyElement> {
                     .line_height(gpui::relative(ARABIC_LINE_EM))
                     .text_right()
                     .text_color(palette.on_surface.hsla())
-                    .child(crate::bidi::paragraph(format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
-            )
-            .when_some(meaning, |el, m| el.child(div().text_size(px(text::BODY_S)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(m))))
+                    .child(page.paragraph(&format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
+            ),
+        )
+        .when_some(meaning, |el, m| el.child(page.then(div().text_size(px(text::BODY_S)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface_variant.hsla()).child(page.paragraph(m)))))
+        .child(reading::end_mark(t("End of the verse"), gold(palette), palette));
+    Some(
+        glass_card(palette)
+            .rounded(px(c.radius))
+            .p(px(tokens::MD))
+            .flex()
+            .flex_col()
+            .gap(px(tokens::XS))
+            .child(caption(reference, palette).font_features(tabular_nums()))
+            .child(reading::view("quran-next-text", &page, NEXT_TEXT_MAX, (ground, ground), palette, words))
             .into_any_element(),
     )
 }
 
 /// "Continue reading": where you are, the khatm ring and the way back in.
-fn continue_hero(c: &Ctx) -> AnyElement {
+fn continue_hero(c: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
     let palette = c.palette;
     let g = gold(palette);
     let at = continue_at(c.shared);
@@ -734,8 +749,8 @@ fn continue_hero(c: &Ctx) -> AnyElement {
     let name = s.map(|s| s.short_name().to_string()).unwrap_or_default();
     let title: String = match s {
         Some(s) if !arabic_ui() => s.title(),
-        Some(s) => s.name.clone(),
-        None => String::new(),
+        // In Arabic the name in calligraphy above says it already.
+        _ => String::new(),
     };
     let detail = digits(tf("Ayah {ayah} of {ayahs} · Juz {juz}", &[("ayah", &r.ayah), ("ayahs", &s.map(|s| s.ayahs).unwrap_or(0)), ("juz", &juz)]));
     let ring = div()
@@ -787,7 +802,7 @@ fn continue_hero(c: &Ctx) -> AnyElement {
                         .gap(px(LABEL_TRACKING_GAP))
                         .child(kicker(if fresh { t("BEGIN YOUR KHATM") } else { t("CONTINUE READING") }, palette))
                         .child(div().flex_1())
-                        .when(khatms > 0, |el| el.child(caption(digits(tf("{n} khatms completed", &[("n", &khatms)])), palette).font_features(tabular_nums()))),
+                        .when(khatms > 0, |el| el.child(caption(digits(tn("1 khatm completed", "{n} khatms completed", khatms as usize, &[("n", &khatms)])), palette).font_features(tabular_nums()))),
                 )
                 .child(
                     div()
@@ -801,21 +816,21 @@ fn continue_hero(c: &Ctx) -> AnyElement {
                                 .flex()
                                 .flex_col()
                                 .gap(px(tokens::XS))
-                                .child(div().font_family(c.scripture.clone()).text_size(px(HERO_NAME_PX)).line_height(gpui::relative(1.5)).text_color(g.hsla()).child(crate::bidi::paragraph(name)))
-                                .child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(title))
+                                .child(div().font_family(c.scripture.clone()).text_size(px(HERO_NAME_PX)).line_height(gpui::relative(super::reader::NAME_LINE)).mt(px(-HERO_NAME_PX * super::reader::NAME_TRIM)).text_color(g.hsla()).child(crate::bidi::paragraph(name)))
+                                .when(!title.is_empty(), |el| el.child(div().text_size(px(text::TITLE)).font_weight(FontWeight::SEMIBOLD).truncate().child(title)))
                                 .child(div().text_size(px(text::BODY_S)).font_features(tabular_nums()).text_color(palette.on_surface_variant.hsla()).child(detail)),
                         )
                         .child(ring),
                 )
                 .child(div().pt(px(tokens::XS)).row().items_center().gap(px(tokens::SM)).child(go).child(listen))
-                .when_some((next_peek != 0).then(|| next_ayah(c, at, next_peek)).flatten(), |el, x| el.child(x))
+                .when_some((next_peek != 0).then(|| next_ayah(c, at, next_peek, window, cx)).flatten(), |el, x| el.child(x))
                 .child(peek_bar(c, "quran-next-peek", next_peek, t("Peek at the next ayahs"), tk("Back to your place"), |u| &mut u.next_peek)),
         )
         .into_any_element()
 }
 
 /// The ayah of the day under Jannah's arch.
-fn today_card(c: &Ctx) -> Option<AnyElement> {
+fn today_card(c: &Ctx, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let palette = c.palette;
     let g_ = gold(palette);
     let day_peek = c.ui.borrow().day_peek;
@@ -833,12 +848,12 @@ fn today_card(c: &Ctx) -> Option<AnyElement> {
     let inner_off = (jart::CROWN_FOOT + jart::CROWN_INNER) * scale - 1.3 * scale / 2.0;
     let inner = arch.with_alpha(arch.alpha() * ARCH_INNER_SHARE);
     let inner_w = 1.3 * scale;
-    let meaning = c.book.meaning_of(g).filter(|_| !arabic_ui()).map(str::to_string);
+    let meaning = c.book.meaning_of(g).filter(|_| !arabic_ui());
     let bookmarked = c.shared.borrow().state.is_bookmarked(r);
     let ink = palette.on_surface_variant;
     let (s1, s2, s3, ui1, ui2, ui3) = (c.shared.clone(), c.shared.clone(), c.shared.clone(), c.ui.clone(), c.ui.clone(), c.ui.clone());
     let copied = copy_text(&c.book, g, true);
-    let heading = if day_peek == 0 { t("AYAH OF THE DAY").to_string() } else { tf("AYAH FOR {date}", &[("date", &super::plugin_lang::date(chrono::Local::now().date_naive() + chrono::Duration::days(day_peek), tk("%a %-d %b")).to_uppercase())]) };
+    let heading = if day_peek == 0 { t("AYAH OF THE DAY").to_string() } else { digits(tf("AYAH FOR {date}", &[("date", &super::plugin_lang::caps(&super::plugin_lang::date(chrono::Local::now().date_naive() + chrono::Duration::days(day_peek), tk("%a %-d %b"))))])) };
     let copy_image = super::share::button("quran-today-image", c, g, INNER_W, super::share::Style::Today(heading.clone()));
     let actions = div()
         .w_full()
@@ -865,6 +880,28 @@ fn today_card(c: &Ctx) -> Option<AnyElement> {
         }))
         .child(copy_image)
         .child(icon_button("quran-today-read", "book", ACTION_BTN, ink, None, move |_, cx| open_reader(&s3, &ui3, g, cx)));
+    let page = reading::page("quran-today-text", &c.book.reference(g), window, cx);
+    let words = div()
+        .flex()
+        .flex_col()
+        .gap(px(BLOCK_GAP))
+        .child(
+            page.words(
+                div()
+                    .w_full()
+                    .font_family(c.scripture.clone())
+                    .text_size(px(TODAY_ARABIC_PX))
+                    .line_height(gpui::relative(ARABIC_LINE_EM))
+                    .text_center()
+                    .text_color(palette.on_surface.hsla())
+                    .child(page.paragraph(&format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
+            ),
+        )
+        .when_some(meaning, |el, m| {
+            el.child(page.then(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(page.paragraph(m))))
+        })
+        .child(reading::end_mark(t("End of the verse"), g_, palette));
+    // The verse scrolls between its heading and its reference, which stay.
     let content = div()
         .relative()
         .pt(px(ARCH_INSET + crown_h * CONTENT_TOP_SHARE))
@@ -872,22 +909,9 @@ fn today_card(c: &Ctx) -> Option<AnyElement> {
         .pb(px(ARCH_INSET + CONTENT_BOTTOM))
         .flex()
         .flex_col()
-        .items_center()
         .gap(px(BLOCK_GAP))
-        .child(kicker(heading, palette))
-        .child(
-            div()
-                .w_full()
-                .font_family(c.scripture.clone())
-                .text_size(px(TODAY_ARABIC_PX))
-                .line_height(gpui::relative(ARABIC_LINE_EM))
-                .text_center()
-                .text_color(palette.on_surface.hsla())
-                .child(crate::bidi::paragraph(format!("{}\u{00A0}{}", a.text, ayah_mark(r.ayah)))),
-        )
-        .when_some(meaning, |el, m| {
-            el.child(div().w_full().text_center().text_size(px(text::BODY)).line_height(gpui::relative(MEANING_LINE_EM)).text_color(palette.on_surface.hsla()).child(crate::bidi::paragraph(m)))
-        })
+        .child(kicker(heading, palette).text_center())
+        .child(reading::view("quran-today-text", &page, TODAY_TEXT_MAX, share_ground(palette), palette, words))
         .child(actions);
     Some(
         div()
@@ -899,13 +923,14 @@ fn today_card(c: &Ctx) -> Option<AnyElement> {
             .shadow(rim(palette))
             .child(lattice(INNER_W, palette))
             .child(dawn(INNER_W, ARCH_INSET + crown_h * DAWN_TOP_SHARE, palette))
+            .child(content)
+            // The arch stands over the scrolling words and their fades.
             .child(svg().path(jart::CROWN_PATH).absolute().top(px(ARCH_INSET)).left(px(ARCH_INSET)).w(px(crown_w)).h(px(crown_h)).text_color(arch.hsla()))
             .child(side(outer_l, stroke, arch, ARCH_INSET))
             .child(side(INNER_W - outer_l - stroke, stroke, arch, ARCH_INSET))
             .child(side(ARCH_INSET + inner_off, inner_w, inner, ARCH_INSET + jart::CROWN_INNER * scale))
             .child(side(INNER_W - ARCH_INSET - inner_off - inner_w, inner_w, inner, ARCH_INSET + jart::CROWN_INNER * scale))
             .child(div().absolute().left(px(outer_l)).w(px(INNER_W - 2.0 * outer_l)).bottom(px(ARCH_INSET)).h(px(stroke)).bg(arch.hsla()))
-            .child(content)
             .into_any_element(),
     )
 }
@@ -976,7 +1001,7 @@ fn surah_row(n: u16, book: &Arc<Book>, here: bool, palette: &MandaraPalette, scr
         .child(svg().path(super::art::STAR_PATH).absolute().top_0().left_0().size(px(MEDALLION_PX)).text_color(g.with_alpha(MEDALLION_ALPHA).hsla()))
         .child(div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().text_size(px(text::LABEL)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(g.hsla()).child(digits(n.to_string())));
     let (first, second, trailing): (AnyElement, String, Option<String>) = if arabic_ui() {
-        (div().font_family(scripture.clone()).text_size(px(SURAH_ARABIC_PX)).text_color(if here { g.hsla() } else { palette.on_surface.hsla() }).child(s.short_name().to_string()).into_any_element(), format!("{rev} · {count}"), None)
+        (div().font_family(scripture.clone()).text_size(px(SURAH_ARABIC_PX)).line_height(gpui::relative(super::reader::NAME_LINE)).mt(px(-SURAH_ARABIC_PX * super::reader::NAME_TRIM)).text_color(if here { g.hsla() } else { palette.on_surface.hsla() }).child(s.short_name().to_string()).into_any_element(), format!("{rev} · {count}"), None)
     } else {
         (
             div().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).truncate().text_color(if here { g.hsla() } else { palette.on_surface.hsla() }).child(s.transliteration.clone()).into_any_element(),
@@ -988,6 +1013,7 @@ fn surah_row(n: u16, book: &Arc<Book>, here: bool, palette: &MandaraPalette, scr
     let first_g = s.first;
     div()
         .id(("quran-surah", usize::from(n)))
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .rounded(px(ROW_RADIUS))
@@ -1020,6 +1046,7 @@ pub(super) fn ayah_row(
     let meaning = book.meaning_of(g).filter(|_| !arabic_ui()).map(str::to_string);
     div()
         .id(id)
+        .w_full()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X))
         .rounded(px(ROW_RADIUS))
@@ -1028,19 +1055,9 @@ pub(super) fn ayah_row(
         .flex()
         .flex_col()
         .justify_center()
-        // One right-aligned line of Arabic, laid out right to left, the
-        // rest of it clipped.
-        .child(
-            div()
-                .w_full()
-                .h(px(LIST_ARABIC_LINE_PX))
-                .overflow_hidden()
-                .font_family(scripture.clone())
-                .text_size(px(LIST_ARABIC_PX))
-                .line_height(px(LIST_ARABIC_LINE_PX))
-                .text_right()
-                .child(crate::bidi::paragraph(a.text.clone())),
-        )
+        // One right-aligned line of Arabic, laid out right to left, ending
+        // on a whole word with an ellipsis when there is more.
+        .child(reading::list_line(&a.text, scripture, LIST_ARABIC_PX, reading::SCRIPTURE_TRIM))
         .child(
             div()
                 .w_full()
@@ -1061,7 +1078,7 @@ fn saved(c: &Ctx) -> AnyElement {
     let palette = c.palette;
     let marks: Vec<u16> = c.shared.borrow().state.bookmarks.iter().filter_map(|b| c.book.q.global(b.at_ref)).collect();
     if marks.is_empty() {
-        return empty_state("pin", t("No bookmarks yet"), t("Tap an ayah in the reader and bookmark it to keep it here"), BODY_MIN, palette).into_any_element();
+        return empty_state("pin", t("Nothing saved yet"), t("Tap an ayah in the reader and bookmark it to keep it here"), BODY_MIN, palette).into_any_element();
     }
     glass_card(palette)
         .rounded(px(c.radius))

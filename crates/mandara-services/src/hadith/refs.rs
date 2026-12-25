@@ -15,6 +15,7 @@
 //!   keeps the dataset's number and links to its book's page.
 
 use super::collections::{Collection, alias, info};
+use crate::jannah::catalog::arabic_digits;
 
 /// Narration letters (`a` = the first).
 const LETTERS: &[u8; 26] = b"abcdefghijklmnopqrstuvwxyz";
@@ -97,20 +98,24 @@ pub fn key(c: Collection, reference: &str) -> String {
     format!("{}:{reference}", c.id())
 }
 
+/// How a reference without a number of its own is written out, spaces left
+/// out, and what it starts with ([`INTRO`], [`UNNUMBERED`]).
+const NAMED: [(&str, &str); 4] = [("introduction", INTRO), ("intro", INTRO), ("المقدمة", INTRO), ("غيرمرقم", UNNUMBERED)];
+
 /// What someone typed: `bukhari 1`, `muslim 2699a`, `Muslim:2699A`,
-/// `abu dawud 4031`, `bukhari-774b`, `muslim intro 3`. Returns the
-/// collection and the reference (lower-case, no spaces), not checked
-/// against the library.
+/// `abu dawud 4031`, `bukhari-774b`, `muslim intro 3`, or a citation as
+/// [`citation`] and [`arabic_citation`] write it. Returns the collection and
+/// the reference (lower-case, no spaces), not checked against the library.
 pub fn parse(input: &str) -> Option<(Collection, String)> {
-    let s = input.trim().to_lowercase();
+    let s = latin(input.trim()).to_lowercase();
     // The collection's name may itself hold spaces (`abu dawud`): try the
     // longest prefix of words that names one.
-    let words: Vec<&str> = s.split([' ', ':', '-', '#', '/']).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = s.split([' ', ':', '-', '#', '/', ',', '،', '(', ')']).filter(|w| !w.is_empty()).collect();
     for n in (1..words.len()).rev() {
         let Some(c) = alias(&words[..n].join(" ")) else { continue };
         let mut rest: String = words[n..].concat();
-        if let Some(num) = rest.strip_prefix("introduction").or_else(|| rest.strip_prefix("intro")) {
-            rest = format!("{INTRO}{num}");
+        if let Some((start, num)) = NAMED.iter().find_map(|(name, start)| Some((start, rest.strip_prefix(name)?))) {
+            rest = format!("{start}{num}");
         }
         let prefixed = |p: &str| rest.len() > p.len() && rest.starts_with(p) && rest[p.len()..].chars().all(|ch| ch.is_ascii_digit());
         let intro = prefixed(INTRO) || prefixed(UNNUMBERED);
@@ -128,6 +133,63 @@ pub fn citation(title: &str, reference: &str) -> String {
         Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => format!("{title}, Introduction {n}"),
         _ => format!("{title} {reference}"),
     }
+}
+
+/// The Arabic letters in their counting order, for `a` to `z`.
+const ABJAD: [&str; 26] = ["أ", "ب", "ج", "د", "هـ", "و", "ز", "ح", "ط", "ي", "ك", "ل", "م", "ن", "س", "ع", "ف", "ص", "ق", "ر", "ش", "ت", "ث", "خ", "ذ", "ض"];
+
+/// How a hadith is cited in Arabic: `صحيح مسلم ١٨٠٧أ` for `1807a`,
+/// `صحيح مسلم، المقدمة ٣` for `i3`.
+pub fn arabic_citation(title: &str, reference: &str) -> String {
+    let of = |p: &str| reference.strip_prefix(p).filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    if let Some(n) = of(INTRO) {
+        format!("{title}، المقدمة {}", arabic_digits(n))
+    } else if let Some(n) = of(UNNUMBERED) {
+        format!("{title}، غير مرقم ({})", arabic_digits(n))
+    } else {
+        format!("{title} {}", arabic_reference(reference))
+    }
+}
+
+/// A numbered reference in Arabic digits and letters: `١٨٠٧أ`.
+pub fn arabic_reference(reference: &str) -> String {
+    let split = reference.bytes().take_while(u8::is_ascii_digit).count();
+    let (number, rest) = reference.split_at(split);
+    let mut out = arabic_digits(number);
+    if number.is_empty() {
+        out.push_str(&arabic_digits(rest));
+    } else {
+        for c in rest.chars() {
+            match LETTERS.iter().position(|b| char::from(*b) == c) {
+                Some(i) => out.push_str(ABJAD[i]),
+                None => out.push(c),
+            }
+        }
+    }
+    out
+}
+
+/// What was typed or pasted, with Arabic digits as `0` to `9` and the
+/// Arabic letter after a number as its Latin one.
+fn latin(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut number = false;
+    for c in s.chars() {
+        let digit = match c {
+            '\u{660}'..='\u{669}' => char::from_digit(c as u32 - 0x660, 10),
+            '\u{6f0}'..='\u{6f9}' => char::from_digit(c as u32 - 0x6f0, 10),
+            _ => None,
+        };
+        let letter = if number { ABJAD.iter().position(|a| a.starts_with(c)) } else { None };
+        match (digit, letter) {
+            (Some(d), _) => out.push(d),
+            (None, Some(i)) => out.push(char::from(LETTERS[i])),
+            (None, None) if c == 'ـ' => {}
+            (None, None) => out.push(c),
+        }
+        number = out.ends_with(|c: char| c.is_ascii_digit());
+    }
+    out
 }
 
 /// The short reference shown on chips: `Bukhari 774b`.
@@ -190,5 +252,24 @@ mod tests {
         assert_eq!(parse("bukhari one"), None);
         assert_eq!(citation("Sahih Muslim", "i3"), "Sahih Muslim, Introduction 3");
         assert_eq!(citation("Sahih al-Bukhari", "774b"), "Sahih al-Bukhari 774b");
+    }
+
+    #[test]
+    fn arabic_citations_are_arabic_throughout_and_read_back() {
+        let title = info(Collection::Muslim).arabic;
+        assert_eq!(arabic_citation(title, "1807a"), "صحيح مسلم ١٨٠٧أ");
+        assert_eq!(arabic_citation(title, "1218"), "صحيح مسلم ١٢١٨");
+        assert_eq!(arabic_citation(title, "52e"), "صحيح مسلم ٥٢هـ");
+        assert_eq!(arabic_citation(title, "i3"), "صحيح مسلم، المقدمة ٣");
+        assert_eq!(arabic_citation(title, "n4968"), "صحيح مسلم، غير مرقم (٤٩٦٨)");
+        for reference in ["1807a", "52e", "1218", "2699z", "i3", "n4968"] {
+            let read = Some((Collection::Muslim, reference.to_string()));
+            assert_eq!(parse(&arabic_citation(title, reference)), read);
+            assert_eq!(parse(&citation(info(Collection::Muslim).title, reference)), read);
+        }
+        assert_eq!(parse("bukhari ۷۷۴b"), Some((Collection::Bukhari, "774b".to_string())));
+        assert_eq!(parse("سنن أبي داود ٤٠٣١"), Some((Collection::Abudawud, "4031".to_string())));
+        assert_eq!(parse("البخاري ١"), Some((Collection::Bukhari, "1".to_string())));
+        assert_eq!(parse("مسلم"), None);
     }
 }

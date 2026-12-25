@@ -1,7 +1,7 @@
 use mandara_i18n::with_language;
 
 use super::*;
-use crate::desktop_widgets::{DesktopWidgetsConfig, PrayerWidget};
+use crate::desktop_widgets::{DesktopWidgetsConfig, HadithWidget, JannahWidget, PrayerWidget, QuranWidget};
 use crate::looks::{self, LOOKS, LookOptions};
 use crate::user_looks;
 use crate::{ClockStyle, Locale};
@@ -376,5 +376,99 @@ fn another_language_after_the_upgrade_makes_no_copy_of_your_look() {
         cfg.looks.print = "older".into();
         upgrade(&mut cfg);
         assert_eq!(cfg.looks.print, "older");
+    }
+}
+
+/// The Hadith, Qur'an and Jannah widgets as version 1 saved them, each with
+/// something chosen: its size, digits and language.
+fn verses_and_hadith() -> Vec<DesktopWidget> {
+    let kinds = [
+        WidgetKind::Hadith(HadithWidget { width: 612.0, collection: dw::HadithCollection::Muslim, ..Default::default() }),
+        WidgetKind::Hadith(HadithWidget { layout: dw::HadithLayout::Collection, ..Default::default() }),
+        WidgetKind::Quran(QuranWidget { text_size: 21.0, mark: false, ..Default::default() }),
+        WidgetKind::Quran(QuranWidget { layout: dw::QuranLayout::Progress, ..Default::default() }),
+        WidgetKind::Jannah(JannahWidget { layout: dw::JannahLayout::Quote, width: 540.0, ..Default::default() }),
+        WidgetKind::Jannah(JannahWidget { mark: false, ..Default::default() }),
+    ];
+    let texts = Numerals::ALL.into_iter().flat_map(|numerals| ["", "ar", "en", "fa"].map(|language| (numerals, language)));
+    texts
+        .flat_map(|(numerals, language)| {
+            kinds.clone().map(|kind| {
+                let id = format!("{}-{numerals:?}-{language}", kind.id());
+                let mut widget = as_before(DesktopWidget { id, kind, ..Default::default() }, false);
+                let text = widget.kind.locale_mut().unwrap();
+                (text.numerals, text.language) = (numerals, language.into());
+                widget
+            })
+        })
+        .collect()
+}
+
+/// `after` is `before`, to the eye and in all that was chosen.
+fn assert_same_scripture(before: &[DesktopWidget], after: &[DesktopWidget], interface: Lang) {
+    assert_eq!(before.len(), after.len());
+    for (before, after) in before.iter().zip(after) {
+        let (was, is) = (text(before), text(after));
+        let lang = was.lang(interface);
+        assert_eq!((is.numerals, &is.language), (was.numerals, &was.language), "{interface:?} {}", before.id);
+        assert_eq!(is.calendar.or_of(lang, false), was.calendar.or_of(lang, false), "{interface:?} {}", before.id);
+        let mut rest = after.clone();
+        *rest.kind.locale_mut().unwrap() = was.clone();
+        assert_eq!(&rest, before, "{interface:?}");
+    }
+}
+
+/// They show no clock and no date: what is chosen for those would put
+/// Western digits beside a reference in Arabic ones.
+#[test]
+fn verse_and_hadith_widgets_dont_take_the_clocks_digits() {
+    for desktop_numerals in Numerals::ALL {
+        let chosen = DateTimeConfig { desktop_numerals, desktop_calendar: Calendar::Hijri, ..Default::default() };
+        for widget in verses_and_hadith() {
+            assert_eq!(widget.clone().following(&chosen), widget, "{desktop_numerals:?}");
+        }
+    }
+}
+
+#[test]
+fn verse_and_hadith_widgets_pass_through_the_upgrade_unchanged() {
+    let before = verses_and_hadith();
+    for locale in [Locale::English, Locale::German, Locale::Arabic, Locale::Persian, Locale::Urdu] {
+        // Through the file an older version wrote.
+        let old = toml::to_string(&installation(locale, before.clone())).unwrap();
+        let mut cfg: ShellConfig = toml::from_str(&old).unwrap();
+        assert!(upgrade(&mut cfg));
+        assert_eq!(cfg.desktop.widgets.version, WIDGETS_VERSION);
+        assert_same_scripture(&before, &cfg.desktop.widgets.items, locale.lang());
+        let mut again: ShellConfig = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+        assert!(!upgrade(&mut again), "once");
+        assert_eq!(again.desktop.widgets.items, cfg.desktop.widgets.items);
+    }
+}
+
+/// A Look holds clocks and the like, never these: applying one, saved now or
+/// by an older version, leaves them on the desktop as they are.
+#[test]
+fn a_look_leaves_verse_and_hadith_widgets_as_they_are() {
+    let parent = looks::find("montaza-crimson").unwrap();
+    let ours = verses_and_hadith();
+    for locale in [Locale::English, Locale::Arabic] {
+        with_language(Some(locale.lang()), || {
+            let mut cfg = installation(locale, ours.clone());
+            upgrade(&mut cfg);
+            let ours = std::mem::take(&mut cfg.desktop.widgets.items);
+            cfg.desktop.widgets.items = [vec![clock(ClockFace::Classic)], ours.clone()].concat();
+            let mut look = user_looks::UserLook::child(parent, user_looks::delta_over(parent, &cfg), &[], "2026-12-25");
+            for format in [2, 1] {
+                assert!(format == 1 || look.format == format, "with widgets it is written as format 2");
+                look.format = format;
+                let look = user_looks::parse(&look.to_text().unwrap()).unwrap();
+                assert_eq!(look.format, 2);
+                assert_eq!(look.widgets.as_deref().map(|w| w.iter().map(|w| w.id.as_str()).collect::<Vec<_>>()), Some(vec!["clock-classic"]));
+                let applied = look.apply(&cfg, LookOptions::default()).unwrap();
+                let kept: Vec<_> = applied.desktop.widgets.items.into_iter().filter(|w| !user_looks::portable_kind(&w.kind)).collect();
+                assert_eq!(kept, ours, "{locale:?} {format}");
+            }
+        });
     }
 }
