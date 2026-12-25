@@ -1441,7 +1441,7 @@ impl Renderer {
             && let Some(out) = self.outs.iter_mut().find(|o| o.id == s.output && !o.name.is_empty())
         {
             let k = out.geom.map_or(0.0, |g| g.scale120 as f32 / SCALE_DENOMINATOR as f32);
-            scrolled = k > 0.0 && out.widgets.swipe((s.x as f32 * k, s.y as f32 * k), s.dy as f32 * k, s.begins);
+            scrolled = k > 0.0 && out.widgets.swipe((s.x as f32 * k, s.y as f32 * k), (s.dx as f32 * k, s.dy as f32 * k), s.begins);
         }
         for p in host.take_presses() {
             let Some(at) = self.outs.iter().position(|o| o.id == p.output && !o.name.is_empty()) else { continue };

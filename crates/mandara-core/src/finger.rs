@@ -6,12 +6,13 @@ const TAP_SLOP_PX: f64 = 10.0;
 
 /// A finger dragged over a canvas: where it went down (the output's
 /// `wl_output` global and the surface-local position, logical px) and how far
-/// it has moved down since (negative: up).
+/// it has moved right and down since (negative: left and up).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Swipe {
     pub output: u32,
     pub x: f64,
     pub y: f64,
+    pub dx: f64,
     pub dy: f64,
     /// The first report of this drag.
     pub begins: bool,
@@ -54,7 +55,7 @@ impl Finger {
         // Only the newest matters; its beginning is still to be told.
         let begins = !d.dragging || self.swipe.is_some_and(|s| s.begins);
         d.dragging = true;
-        self.swipe = Some(Swipe { output: d.output, x: d.x, y: d.y, dy: y - d.y, begins });
+        self.swipe = Some(Swipe { output: d.output, x: d.x, y: d.y, dx: x - d.x, dy: y - d.y, begins });
     }
 
     /// The finger was lifted: where it tapped, unless it dragged.
@@ -103,7 +104,7 @@ mod tests {
         f.moved((SCREEN, 1), 101.0, 180.0);
         f.moved((SCREEN, 1), 101.0, 150.0);
         // Two moves between two looks: one report, still the first.
-        assert_eq!(f.take_swipe(), Some(Swipe { output: 7, x: 100.0, y: 200.0, dy: -50.0, begins: true }));
+        assert_eq!(f.take_swipe(), Some(Swipe { output: 7, x: 100.0, y: 200.0, dx: 1.0, dy: -50.0, begins: true }));
         assert_eq!(f.take_swipe(), None);
         // Back to where it began is still a drag.
         f.moved((SCREEN, 1), 100.0, 200.0);
