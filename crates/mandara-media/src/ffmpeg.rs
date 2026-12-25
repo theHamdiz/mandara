@@ -681,22 +681,31 @@ mod tests {
         let pid = || std::fs::read_to_string(&note).ok()?.trim().parse::<u32>().ok();
         let started = until(&|| pid().is_some());
         let probe = pid();
-        // Not every system has a /proc as Linux has it.
+        // `None`: nobody could tell. Not every system has a /proc as Linux
+        // has it, and a `ps` that found nothing says nothing at all.
         let runs = || {
-            let pid = probe.unwrap_or_default().to_string();
+            let pid = probe?.to_string();
             let state = if cfg!(target_os = "linux") {
-                std::fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|s| Some(s.rsplit_once(") ")?.1.to_owned()))
+                match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+                    Ok(stat) => stat.rsplit_once(") ")?.1.to_owned(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(false),
+                    Err(_) => return None,
+                }
             } else {
-                Command::new("ps").args(["-o", "stat=", "-p", &pid]).output().ok().map(|ps| String::from_utf8_lossy(&ps.stdout).trim().to_owned())
+                let ps = Command::new("ps").args(["-o", "stat=", "-p", &pid]).output().ok()?;
+                if ps.status.code() == Some(1) && ps.stdout.is_empty() && ps.stderr.is_empty() {
+                    return Some(false);
+                }
+                String::from_utf8(ps.stdout).ok().filter(|_| ps.status.success())?.trim().to_owned()
             };
-            state.is_some_and(|s| !s.is_empty() && !s.starts_with('Z'))
+            state.chars().next().map(|s| s != 'Z')
         };
         let ran = runs();
         asks.kill().unwrap();
         asks.wait().unwrap();
         let _ = std::fs::remove_file(&note);
-        assert!(started && ran);
-        assert!(until(&|| !runs()), "it was left behind");
+        assert!(started && ran == Some(true));
+        assert!(until(&|| runs() == Some(false)), "it was left behind");
     }
 
     #[test]
