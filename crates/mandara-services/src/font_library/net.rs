@@ -1,22 +1,36 @@
 //! The library's network side: one agent, a few fixed hosts, streamed and
 //! checked downloads. Every request passes offline mode first, and nothing
 //! here runs before the person opens the online library or asks for a font.
+//!
+//! No list, and no server a list names, can send Mandara to an address on
+//! this computer or its network: every address asked, the ones a server
+//! sends on to included, is checked by name and by what the name stands
+//! for, and the connection goes to exactly what was checked. Only a source
+//! whose address the person typed as a local one is asked there, and only
+//! at that host.
 
 use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mandara_i18n::{t, tf};
 use sha2::{Digest as _, Sha256};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 use crate::models::{STOPPED, hex};
+use crate::plugin_net::{is_local, public_name};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 /// A download that delivers nothing for this long is given up.
 const STALL_TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_REDIRECTS: u32 = 3;
+/// Slowest download waited for, over all of it, and the head start it has:
+/// one that sends a byte now and then would keep a worker for hours.
+const PACE: Pace = Pace { start: Duration::from_secs(30), bytes_per_second: 4 << 10 };
+const MAX_REDIRECTS: usize = 3;
 /// Bytes read at a time; also how often a cancel is noticed.
 const CHUNK: usize = 64 << 10;
 const BAD_REQUEST: u16 = 400;
@@ -80,11 +94,83 @@ pub struct Expect<'a> {
     pub sha256: &'a str,
 }
 
+/// How slow a download may be.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pace {
+    pub start: Duration,
+    pub bytes_per_second: u64,
+}
+
+impl Pace {
+    /// Whether `done` bytes in `elapsed` are too few.
+    fn missed(self, done: u64, elapsed: Duration) -> bool {
+        elapsed > self.start + Duration::from_secs_f64(done as f64 / self.bytes_per_second as f64)
+    }
+}
+
+/// The host of `address` without the brackets of an IPv6 address.
+fn host_of(address: &ureq::http::Uri) -> &str {
+    address.host().unwrap_or_default().trim_start_matches('[').trim_end_matches(']')
+}
+
+/// Whether `host`, as written, is this computer or its network.
+fn local_name(host: &str) -> bool {
+    host.parse().map_or_else(|_| !public_name(&host.to_ascii_lowercase()), reaches_local)
+}
+
+/// Whether `ip` leads to this computer or its network. Networks without
+/// IPv4 write every IPv4 address behind one prefix; what counts is the
+/// address in it.
+fn reaches_local(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V6(v6) if v6.segments()[..6] == [0x64, 0xff9b, 0, 0, 0, 0] => {
+            let [.., a, b, c, d] = v6.octets();
+            is_local(Ipv4Addr::new(a, b, c, d).into())
+        }
+        ip => is_local(ip),
+    }
+}
+
+/// Refused: the address is a local one.
+#[derive(Debug)]
+struct Local;
+
+impl std::fmt::Display for Local {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(t("This address is on your own computer or network, where fonts are only fetched from a source you added there"))
+    }
+}
+
+impl std::error::Error for Local {}
+
+/// Looks names up and refuses the ones that stand for a local address,
+/// `home` excepted.
+#[derive(Debug)]
+struct Guard {
+    names: DefaultResolver,
+    home: Option<String>,
+}
+
+impl Resolver for Guard {
+    fn resolve(&self, uri: &ureq::http::Uri, config: &ureq::config::Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let found = self.names.resolve(uri, config, timeout)?;
+        // The person's own proxy, which looks up the server itself.
+        let proxy = config.proxy().is_some_and(|proxy| uri.host() == Some(proxy.host()) && uri.port_u16().is_none_or(|port| port == proxy.port()));
+        if !proxy && self.home.as_deref() != Some(host_of(uri)) && found.iter().any(|a| reaches_local(a.ip())) {
+            return Err(ureq::Error::Other(Box::new(Local)));
+        }
+        Ok(found)
+    }
+}
+
 /// Requests of the library.
 #[derive(Clone)]
 pub struct Net {
     agent: ureq::Agent,
     pub hosts: Hosts,
+    /// The one local host that may be asked.
+    home: Option<String>,
+    pub(super) pace: Pace,
 }
 
 impl Default for Net {
@@ -99,29 +185,64 @@ fn stopped(stop: &AtomicBool) -> Result<(), String> {
 
 impl Net {
     pub fn new(hosts: Hosts) -> Self {
-        let agent = ureq::Agent::config_builder()
+        // A test's own server is on this machine.
+        let home = (!hosts.https_only).then(|| Ipv4Addr::LOCALHOST.to_string());
+        Self::at_home(hosts, home)
+    }
+
+    /// For what the source at `address`, as the person typed it, names: a
+    /// local address may be asked there, but no other one.
+    pub fn for_source(&self, address: &str) -> Self {
+        let home = address.parse::<ureq::http::Uri>().ok().map(|uri| host_of(&uri).to_owned()).filter(|host| local_name(host));
+        Self { pace: self.pace, ..Self::at_home(self.hosts.clone(), home) }
+    }
+
+    fn at_home(hosts: Hosts, home: Option<String>) -> Self {
+        let config = ureq::Agent::config_builder()
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_recv_response(Some(ANSWER_TIMEOUT))
             .timeout_per_read(Some(STALL_TIMEOUT))
             .https_only(hosts.https_only)
-            .max_redirects(MAX_REDIRECTS)
+            // Followed in `ask`, where each address is looked at first.
+            .max_redirects(0)
+            .max_redirects_will_error(false)
             .max_idle_connections(IDLE_CONNECTIONS)
-            .build()
-            .into();
-        Self { agent, hosts }
+            .build();
+        let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), Guard { names: DefaultResolver::default(), home: home.clone() });
+        Self { agent, hosts, home, pace: PACE }
     }
 
     /// The answer, or the server's error code.
     fn ask(&self, url: &str, accept: Option<&str>) -> Result<Result<ureq::http::Response<ureq::Body>, u16>, String> {
         crate::offline::check()?;
-        let mut request = self.agent.get(url);
-        if let Some(accept) = accept {
-            request = request.header("Accept", accept);
-        }
-        match request.call() {
-            Ok(answer) => Ok(Ok(answer)),
-            Err(ureq::Error::StatusCode(code)) => Ok(Err(code)),
-            Err(e) => Err(tf("Could not reach the server: {error}", &[("error", &e)])),
+        let unreachable = |e: &dyn std::fmt::Display| tf("Could not reach the server: {error}", &[("error", e)]);
+        let mut url = url::Url::parse(url).map_err(|e| unreachable(&e))?;
+        let mut hops = 0;
+        loop {
+            let uri: ureq::http::Uri = url.as_str().parse().map_err(|e| unreachable(&e))?;
+            let host = host_of(&uri);
+            // Through a proxy only the name is known here.
+            if self.home.as_deref() != Some(host) && local_name(host) {
+                return Err(Local.to_string());
+            }
+            let mut request = self.agent.get(uri);
+            if let Some(accept) = accept {
+                request = request.header("Accept", accept);
+            }
+            let answer = match request.call() {
+                Ok(answer) => answer,
+                Err(ureq::Error::StatusCode(code)) => return Ok(Err(code)),
+                Err(ureq::Error::Other(e)) if e.is::<Local>() => return Err(e.to_string()),
+                Err(e) => return Err(unreachable(&e)),
+            };
+            if !answer.status().is_redirection() {
+                return Ok(Ok(answer));
+            }
+            let next = answer.headers().get(ureq::http::header::LOCATION).and_then(|to| url.join(to.to_str().ok()?).ok());
+            match next {
+                Some(next) if hops < MAX_REDIRECTS => (url, hops) = (next, hops + 1),
+                _ => return Ok(Err(answer.status().as_u16())),
+            }
         }
     }
 
@@ -143,7 +264,7 @@ impl Net {
             return Ok(None);
         }
         let mut out = Vec::new();
-        copy(answer.body_mut().as_reader(), &mut out, limit, stop, &mut |_| {})?;
+        copy(answer.body_mut().as_reader(), &mut out, limit, self.pace, stop, &mut |_| {})?;
         Ok(Some(out))
     }
 
@@ -151,7 +272,7 @@ impl Net {
     pub fn bytes(&self, url: &str, accept: Option<&str>, limit: u64, stop: &AtomicBool) -> Result<Vec<u8>, String> {
         stopped(stop)?;
         let mut out = Vec::new();
-        copy(self.get(url, accept)?.body_mut().as_reader(), &mut out, limit, stop, &mut |_| {})?;
+        copy(self.get(url, accept)?.body_mut().as_reader(), &mut out, limit, self.pace, stop, &mut |_| {})?;
         Ok(out)
     }
 
@@ -162,7 +283,7 @@ impl Net {
         let mut answer = self.get(url, None)?;
         let result = (|| {
             let mut out = Hashing { out: new_file(to)?, hash: Sha256::new() };
-            let size = copy(answer.body_mut().as_reader(), &mut out, limit, stop, progress)?;
+            let size = copy(answer.body_mut().as_reader(), &mut out, limit, self.pace, stop, progress)?;
             out.out.sync_all().map_err(|e| e.to_string())?;
             Ok((size, hex(&out.hash.finalize())))
         })();
@@ -217,8 +338,10 @@ pub(super) fn new_file(path: &Path) -> Result<std::fs::File, String> {
     std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| tf("Couldn't write {path}: {error}", &[("path", &path.display()), ("error", &e)]))
 }
 
-/// Copies at most `limit` bytes; more is an error, as is `stop`.
-fn copy(mut from: impl Read, to: &mut dyn Write, limit: u64, stop: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<u64, String> {
+/// Copies at most `limit` bytes; more is an error, as are falling behind
+/// `pace` and `stop`.
+fn copy(mut from: impl Read, to: &mut dyn Write, limit: u64, pace: Pace, stop: &AtomicBool, progress: &mut dyn FnMut(u64)) -> Result<u64, String> {
+    let started = Instant::now();
     let mut buf = vec![0u8; CHUNK];
     let mut done = 0u64;
     loop {
@@ -228,6 +351,9 @@ fn copy(mut from: impl Read, to: &mut dyn Write, limit: u64, stop: &AtomicBool, 
             return Ok(done);
         }
         done += n as u64;
+        if pace.missed(done, started.elapsed()) {
+            return Err(t("The server sends too slowly, so the download was given up").into());
+        }
         if done > limit {
             return Err(t("The file is larger than it should be, so it was thrown away").into());
         }

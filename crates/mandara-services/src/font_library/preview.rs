@@ -51,6 +51,8 @@ const MIN_SCALE: f32 = 0.35;
 const MAX_SIDE: u32 = 4096;
 const NORMAL_WEIGHT: u16 = 400;
 const BGRA: usize = 4;
+/// Pictures drawn ahead of whoever shows them.
+const MAX_READY: usize = 16;
 
 /// Where a preview's font comes from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,7 +140,7 @@ impl Previews {
     /// library's folder. Pictures arrive on the receiver, with what was
     /// wanted and the look they were drawn for.
     pub fn start(net: Net, cache: &Path) -> std::io::Result<(Self, async_channel::Receiver<(Want, Look, Drawn)>)> {
-        let (tx, rx) = async_channel::unbounded();
+        let (tx, rx) = async_channel::bounded(MAX_READY);
         let desk = Arc::new(Desk::default());
         let (thread, cache) = (desk.clone(), cache.join(FOLDER));
         std::thread::Builder::new().name("mandara-font-previews".into()).spawn(move || {
@@ -192,7 +194,7 @@ impl Desk {
                 Ok(None) => Drawn::Unavailable,
                 Err(why) => Drawn::Failed(why),
             };
-            if !stop.load(Ordering::Acquire) && out.try_send((want, look, drawn)).is_err() {
+            if !stop.load(Ordering::Acquire) && out.send_blocking((want, look, drawn)).is_err() {
                 return;
             }
         }

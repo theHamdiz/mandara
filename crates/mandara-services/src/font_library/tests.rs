@@ -4,12 +4,12 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::catalog::{Builder, Catalog, Category, Detail, Entry, FontFile, SourceMeta};
-use super::fixture::{Server, font, sha256};
+use super::fixture::{Server, font, sha256, variable_font};
 use super::import::import;
 use super::index::{self, Rules, any_repo};
-use super::net::{Expect, address};
+use super::net::{Expect, Pace, address};
 use super::preview::{Drawn, Look, Origin, Previews, Want};
-use super::queue::{Env, Event, JobState, Key, Outcome, Queue, Work, run};
+use super::queue::{Env, Event, Halt, JobState, Key, MAX_JOBS, Outcome, Queue, Work};
 use super::source::{Sources, State, check_address};
 use super::store::{FROM_FILES, Installed, InstalledFile, Store, file_name};
 use super::verify;
@@ -199,7 +199,7 @@ fn only_real_fonts_pass_the_check() {
     let path = dir.path().join("a.ttf");
     let good = font("Test Face", 700, true);
     std::fs::write(&path, &good).unwrap();
-    assert_eq!(verify::faces(&path).unwrap(), [verify::Face { family: "Test Face".into(), weight: 700, italic: true }]);
+    assert_eq!(verify::faces(&path).unwrap(), [verify::Face { family: "Test Face".into(), weight: 700, width: 5, italic: true, variable: false }]);
     for bad in [&b""[..], b"hello", b"<!DOCTYPE html><html></html>", &good[..good.len() / 2], &good[..40], b"ttcf\x00\x01\x00\x00\xff\xff\xff\xff"] {
         std::fs::write(&path, bad).unwrap();
         assert!(verify::faces(&path).is_err());
@@ -383,6 +383,10 @@ fn setup(families: &[&str]) -> Setup {
     let env = Env { store: Store::at(dir.path().join("fonts")), catalogs: dir.path().join("cache"), added: Vec::new(), net: server.net(), left: dir.path().join("left.json") };
     assert_eq!(env.sources().fetch_default(&env.net, true, &RUNNING).unwrap(), families.len() * 2);
     Setup { dir, server, env }
+}
+
+fn run(env: Env, jobs: Vec<(Key, Work, u64)>) -> Vec<(std::sync::Arc<Key>, Outcome)> {
+    super::queue::run(env, jobs, &Halt::default())
 }
 
 fn google(family: &str) -> Key {
@@ -993,4 +997,241 @@ fn fonts_put_into_the_folder_by_hand_are_listed_too() {
     let mut left = mine.to_vec();
     left.sort();
     assert_eq!(listed, left);
+}
+
+/// Without the switch held, the test of offline mode cuts off a server's
+/// requests now and then.
+#[test]
+fn a_server_keeps_offline_mode_off_while_it_runs() {
+    let (one, two) = (Server::start(), Server::start());
+    assert!(!crate::offline::fixture_free() && !crate::offline::is_offline());
+    drop(one);
+    assert!(!crate::offline::fixture_free(), "the second one still runs");
+    two.put("/a", "a");
+    assert_eq!(two.net().bytes(&two.url("/a"), None, 9, &RUNNING).unwrap(), b"a");
+}
+
+/// The same style twice leaves it to chance which one is drawn.
+#[test]
+fn a_corrected_font_takes_the_place_of_the_one_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("fonts"));
+    let give = |name: &str, bytes: Vec<u8>| {
+        let file = dir.path().join(name);
+        std::fs::write(&file, &bytes).unwrap();
+        import(&store, &[file], &RUNNING).unwrap();
+        let hashes: Vec<String> = store.find(FROM_FILES, "Mine").unwrap().fonts().map(|f| f.sha256.clone()).collect();
+        (sha256(&bytes), hashes)
+    };
+    give("Mine.ttf", font("Mine", 400, false));
+    let (bold, _) = give("Mine-Bold.ttf", font("Mine", 700, false));
+    let (italic, all) = give("Mine-Italic.ttf", font("Mine", 400, true));
+    assert_eq!(all.len(), 3, "other styles add up");
+    // The same style with something put right, under any name.
+    let (new, all) = give("Mine-v2.ttf", [font("Mine", 400, false), vec![0; 4]].concat());
+    assert_eq!(all.len(), 3);
+    assert!([&new, &bold, &italic].iter().all(|hash| all.contains(hash)));
+    assert_eq!(store.font_files().len(), 3);
+    // A variable font holds more than the one weight it says it has.
+    let (range, all) = give("Mine-Variable.ttf", variable_font("Mine"));
+    assert!(all.contains(&range) && !all.contains(&new));
+    let (_, all) = give("Mine-v3.ttf", font("Mine", 400, false));
+    assert!(all.contains(&range));
+}
+
+/// The new copy is on the disk before the earlier one goes.
+#[test]
+fn an_update_is_safe_before_the_earlier_copy_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::at(dir.path().join("fonts"));
+    let old = store.root().join(install_bytes(&store, "s", "Alpha", &[("A.ttf", font("Alpha", 400, false))]).folder);
+    let stage = || {
+        let mut staged = store.stage(Installed { family: "Alpha".into(), source: "s".into(), ..Installed::default() }).unwrap();
+        let bytes = font("Alpha", 700, false);
+        let (to, name) = staged.slot("A.ttf");
+        std::fs::write(to, &bytes).unwrap();
+        staged.add(InstalledFile { name, size: bytes.len() as u64, sha256: sha256(&bytes), license: false });
+        staged
+    };
+    let steps = std::cell::RefCell::new(Vec::new());
+    let sync = |path: &std::path::Path| {
+        let families = std::fs::read_dir(store.root())?.flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).count();
+        let name = if path == store.root() { "root".into() } else if path.is_dir() { "family".into() } else { path.file_name().unwrap().to_string_lossy().into_owned() };
+        steps.borrow_mut().push((name, families, old.exists()));
+        Ok(())
+    };
+    let new = store.commit_synced(stage(), false, &sync).unwrap();
+    let step = |name: &str, families| (name.to_owned(), families, true);
+    assert_eq!(*steps.borrow(), [step(".mandara-font.json", 1), step("A.ttf", 1), step("family", 1), step("root", 2)]);
+    assert!(!old.exists());
+    // Not known to be on the disk: the earlier copy stays.
+    let before = store.root().join(&new.folder);
+    let failing = |path: &std::path::Path| if path == store.root() { Err(std::io::Error::other("no")) } else { Ok(()) };
+    store.commit_synced(stage(), false, &failing).unwrap();
+    assert!(before.exists());
+    // And goes with the next change.
+    assert_eq!(store.remove("s", "Alpha").unwrap().kept.len(), 0);
+    assert!(store.installed().is_empty());
+}
+
+/// Whoever opens a named pipe waits until someone writes to it.
+#[test]
+fn a_pipe_is_refused_not_waited_for() {
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    let dir = tempfile::tempdir().unwrap();
+    let pipe = dir.path().join("Mine.ttf");
+    mknodat(CWD, &pipe, FileType::Fifo, Mode::RUSR | Mode::WUSR, 0).unwrap();
+    let store = Store::at(dir.path().join("fonts"));
+    let (answer, waiting) = std::sync::mpsc::channel();
+    std::thread::spawn(move || answer.send(import(&store, &[pipe], &RUNNING).map(|_| ())));
+    assert_eq!(waiting.recv_timeout(TIMEOUT).expect("an answer").unwrap_err(), "It isn't a file");
+}
+
+/// Programs read every file in a font folder: a font that comes as a
+/// licence would be one nobody checked.
+#[test]
+fn a_licence_is_a_text_or_left_out() {
+    let s = setup(&["Alpha"]);
+    let good = font("Extra", 400, false);
+    let licensed = |family: &str, path: &str, license: &[u8]| {
+        s.server.put(&format!("/files/{family}.ttf"), good.clone());
+        s.server.put(&format!("/files/{path}"), license);
+        let entry = format!(r#""license_file":{{"path":"{path}","size":{},"sha256":"{}"}},"files":["#, license.len(), sha256(license));
+        family_json(family, &format!("{family}.ttf"), &good).replacen(r#""files":["#, &entry, 1)
+    };
+    let families = [licensed("Text", "evil.ttf", b"The licence"), licensed("Font", "OFL.txt", &font("Sly", 400, false)), licensed("Old", "OFL2.txt", b"%!PS-AdobeFont-1.0: Sly")];
+    let json = index_json(&families.join(",")).replace("https://evil.example/{path}", &s.server.url("/files/{path}"));
+    s.server.put("/index.json", json);
+    let address = s.server.url("/index.json");
+    let env = Env { added: vec![address.clone()], ..s.env.clone() };
+    env.sources().fetch_added(&env.net, &address, &RUNNING).unwrap();
+    let source = super::source::added_id(&address);
+    let jobs = ["Text", "Font", "Old"].map(|family| (Key { source: source.clone(), family: family.into() }, Work::Install, 0));
+    for (key, outcome) in run(env.clone(), jobs.into()) {
+        let Outcome::Installed(installed) = outcome else { panic!("{key:?}: {outcome:?}") };
+        let mut names: Vec<String> = std::fs::read_dir(env.store.root().join(&installed.folder)).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+        names.sort();
+        let font = format!("{}.ttf", key.family);
+        assert_eq!(names, if key.family == "Text" { vec!["LICENSE.txt".into(), font] } else { vec![font] });
+    }
+    // One in an archive of one's own.
+    let archive = s.dir.path().join("mine.zip");
+    write_zip(&archive, &[("Mine.ttf", &font("Mine", 400, false), None), ("OFL.txt", &font("Sly", 400, false), None), ("LICENSE", b"Words", None)]);
+    let report = import(&env.store, &[archive], &RUNNING).unwrap();
+    assert_eq!(report.installed[0].files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Mine.ttf", "LICENSE"]);
+}
+
+/// A list, or a server it names, must not make Mandara knock on doors
+/// inside one's own network.
+#[test]
+fn a_source_cannot_send_mandara_to_the_local_network() {
+    let s = setup(&["Alpha"]);
+    let (server, net) = (&s.server, &s.env.net);
+    server.put("/a.ttf", "a");
+    server.send_on("/here", "/a.ttf");
+    server.send_on("/there", server.url_by_name("/a.ttf"));
+    server.send_on("/round", server.url("/round"));
+    let ask = |net: &super::net::Net, url: &str| net.bytes(url, None, 9, &RUNNING);
+    let refused = |answer: Result<Vec<u8>, String>| answer.unwrap_err().contains("your own computer or network");
+    // Of a public source: neither its own server's name nor another.
+    let public = net.for_source("https://fonts.example.com/index.json");
+    let asked = server.asked().len();
+    for url in [server.url("/a.ttf"), server.url_by_name("/a.ttf"), "http://[::1]:9/a".into(), "http://192.168.1.1/".into(), "http://printer/".into(), "http://nas.local/".into()] {
+        assert!(refused(ask(&public, &url)), "{url}");
+    }
+    assert_eq!(server.asked().len(), asked);
+    // One typed with a local address is asked there, and nowhere else.
+    let own = net.for_source(&server.url("/index.json"));
+    assert_eq!(ask(&own, &server.url("/a.ttf")).unwrap(), b"a");
+    assert_eq!(ask(&own, &server.url("/here")).unwrap(), b"a");
+    assert!(refused(ask(&own, &server.url_by_name("/a.ttf"))));
+    assert!(refused(ask(&own, &server.url("/there"))), "sent on by the server");
+    assert!(ask(&own, &server.url("/round")).unwrap_err().contains("302"));
+    // The fonts a list names are held to it too.
+    let bytes = font("Extra", 400, false);
+    server.put("/files/Extra.ttf", bytes.clone());
+    server.put("/index.json", index_json(&family_json("Extra", "Extra.ttf", &bytes)).replace("https://evil.example/{path}", &server.url_by_name("/files/{path}")));
+    let address = server.url("/index.json");
+    let env = Env { added: vec![address.clone()], ..s.env.clone() };
+    env.sources().fetch_added(&env.net, &address, &RUNNING).unwrap();
+    let out = run(env, vec![(Key { source: super::source::added_id(&address), family: "Extra".into() }, Work::Install, 0)]);
+    assert!(matches!(&out[0].1, Outcome::Failed(why) if why.contains("your own computer or network")), "{out:?}");
+    assert!(!server.asked().iter().any(|path| path.starts_with("/files/")));
+}
+
+#[test]
+fn a_server_that_only_trickles_is_given_up() {
+    let server = Server::start();
+    server.put("/a.ttf", vec![7; 4096]);
+    server.slow(true);
+    let mut net = server.net();
+    net.pace = Pace { start: Duration::from_millis(100), bytes_per_second: 1 << 20 };
+    let started = std::time::Instant::now();
+    assert!(net.bytes(&server.url("/a.ttf"), None, 1 << 20, &RUNNING).unwrap_err().contains("too slowly"));
+    // All of it would take two seconds.
+    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    net.pace.bytes_per_second = 256;
+    assert_eq!(net.bytes(&server.url("/a.ttf"), None, 1 << 20, &RUNNING).unwrap().len(), 4096);
+}
+
+/// A full disk is noticed before the files are written to it.
+#[test]
+fn an_import_asks_for_room_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::at(dir.path().join("fonts"));
+    store.spare = u64::MAX / 2;
+    let (file, archive) = (dir.path().join("Mine.ttf"), dir.path().join("mine.zip"));
+    std::fs::write(&file, font("Mine", 400, false)).unwrap();
+    write_zip(&archive, &[("Other.ttf", &font("Other", 400, false), None)]);
+    for path in [file, archive] {
+        assert!(import(&store, &[path], &RUNNING).unwrap_err().contains("free space"));
+    }
+}
+
+#[test]
+fn the_list_and_the_news_of_it_are_bounded() {
+    let s = setup(&["Alpha"]);
+    let (queue, events) = Queue::new(s.env.clone());
+    assert!(events.capacity().is_some());
+    let jobs = (0..MAX_JOBS + 7).map(|i| (google(&format!("Nope {i}")), Work::Remove, 0));
+    assert_eq!(queue.add(jobs), 7);
+    // Nobody listens: the threads wait, the news doesn't pile up.
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while !events.is_full() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(queue.summary().active());
+    // None of it is lost, and the end is told.
+    queue.cancel_all();
+    until(&events, |e| matches!(e, Event::Idle { .. }));
+    assert_eq!(queue.summary().running, 0);
+}
+
+/// Switching the plugin off stops a command in the middle: what is being
+/// fetched, and what waits.
+#[test]
+fn a_command_can_be_stopped() {
+    let s = setup(&["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]);
+    let jobs = || ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"].map(|f| (google(f), Work::Install, 0)).to_vec();
+    s.server.slow(true);
+    let halt = Halt::default();
+    let started = std::time::Instant::now();
+    let out = std::thread::scope(|threads| {
+        let (env, halt) = (s.env.clone(), &halt);
+        let running = threads.spawn(move || super::queue::run(env, jobs(), halt));
+        while !s.server.asked().iter().any(|path| path.ends_with(".ttf")) {
+            assert!(started.elapsed() < TIMEOUT);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        halt.stop();
+        running.join().unwrap()
+    });
+    assert_eq!(out.len(), 5, "each is accounted for");
+    assert!(out.iter().all(|(_, outcome)| matches!(outcome, Outcome::Cancelled)), "{out:?}");
+    assert!(s.env.store.installed().is_empty());
+    // One stopped before it began does nothing at all.
+    let asked = s.server.asked().len();
+    assert!(super::queue::run(s.env.clone(), jobs(), &halt).iter().all(|(_, outcome)| matches!(outcome, Outcome::Cancelled)));
+    assert_eq!(s.server.asked().len(), asked);
 }

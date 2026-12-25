@@ -7,10 +7,11 @@
 //! an entry really unpacks to is counted, not what it claims. Every font
 //! goes through the same check as a downloaded one.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::{BufReader, Read, Write as _};
+use std::io::{BufReader, Read, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mandara_i18n::{t, tf};
@@ -18,12 +19,16 @@ use sha2::{Digest as _, Sha256};
 
 use super::index::{MAX_FILE, MAX_LICENSE, font_extension};
 use super::net::new_file;
-use super::store::{FROM_FILES, Installed, InstalledFile, Store};
+use super::store::{FROM_FILES, Installed, InstalledFile, Store, open_file};
 use super::verify;
 use crate::models::{STOPPED, hex};
 
 /// Most entries looked at in one archive.
 const MAX_ENTRIES: usize = 20_000;
+/// Most read to find out what is in an archive: an archive's list of files
+/// is held in memory whole, and its own word on how long it is counts for
+/// nothing. Real ones need about 130 bytes an entry.
+const MAX_DIRECTORY: u64 = MAX_ENTRIES as u64 * 200;
 /// Most one import may unpack to.
 const MAX_TOTAL: u64 = 2 << 30;
 const CHUNK: usize = 64 << 10;
@@ -54,6 +59,7 @@ struct Font {
 }
 
 struct Import<'a> {
+    store: &'a Store,
     dir: tempfile::TempDir,
     stop: &'a AtomicBool,
     unpacked: u64,
@@ -69,9 +75,49 @@ fn is_license(name: &str) -> bool {
     matches!(ext, "txt" | "md") && LICENSE_NAMES.iter().any(|known| stem.starts_with(known))
 }
 
+/// A reader that stops after `left` bytes, a number changed from outside.
+struct Bounded<R> {
+    from: R,
+    left: Rc<Cell<u64>>,
+}
+
+impl<R: Read> Read for Bounded<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.left.get();
+        if left == 0 {
+            return Err(std::io::ErrorKind::QuotaExceeded.into());
+        }
+        let most = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        let n = self.from.read(&mut buf[..most])?;
+        self.left.set(left - n as u64);
+        Ok(n)
+    }
+}
+
+impl<R: Seek> Seek for Bounded<R> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.from.seek(to)
+    }
+}
+
+/// Opens an archive that lists no more than [`MAX_ENTRIES`] files.
+fn open_zip<R: Read + Seek>(from: R) -> Result<zip::ZipArchive<BufReader<Bounded<R>>>, String> {
+    let left = Rc::new(Cell::new(MAX_DIRECTORY));
+    let zip = zip::ZipArchive::new(BufReader::new(Bounded { from, left: left.clone() }));
+    // What the entries unpack to is counted where they are read.
+    let spent = left.replace(u64::MAX) == 0;
+    match zip {
+        Ok(zip) if zip.len() <= MAX_ENTRIES => Ok(zip),
+        Err(_) if !spent => Err(t("This archive is damaged").into()),
+        _ => Err(t("The archive has too many files").into()),
+    }
+}
+
 impl Import<'_> {
-    /// Copies `from` into the work folder, at most `limit` bytes.
-    fn take(&mut self, mut from: impl Read, limit: u64) -> Result<(PathBuf, u64, String), String> {
+    /// Copies `from`, which says it has `size` bytes, into the work folder,
+    /// at most `limit` bytes.
+    fn take(&mut self, mut from: impl Read, size: u64, limit: u64) -> Result<(PathBuf, u64, String), String> {
+        self.store.room_for(size.min(limit))?;
         self.count += 1;
         let path = self.dir.path().join(self.count.to_string());
         let mut out = new_file(&path)?;
@@ -106,8 +152,8 @@ impl Import<'_> {
         }
     }
 
-    fn font(&mut self, from: impl Read, name: &str) -> Result<(), String> {
-        let (path, size, sha256) = self.take(from, MAX_FILE)?;
+    fn font(&mut self, from: impl Read, size: u64, name: &str) -> Result<(), String> {
+        let (path, size, sha256) = self.take(from, size, MAX_FILE)?;
         if self.families.values().flatten().any(|f| f.sha256 == sha256) {
             let _ = std::fs::remove_file(&path);
             return Ok(());
@@ -132,11 +178,8 @@ impl Import<'_> {
         Ok(())
     }
 
-    fn zip(&mut self, file: File, archive: &str) -> Result<(), String> {
-        let mut zip = zip::ZipArchive::new(BufReader::new(file)).map_err(|_| t("This archive is damaged").to_string())?;
-        if zip.len() > MAX_ENTRIES {
-            return Err(t("The archive has too many files").into());
-        }
+    fn zip(&mut self, file: impl Read + Seek, archive: &str) -> Result<(), String> {
+        let mut zip = open_zip(file)?;
         let mut fonts = 0;
         for i in 0..zip.len() {
             self.over()?;
@@ -161,7 +204,10 @@ impl Import<'_> {
                 continue;
             }
             if is_license(&name) && plain && self.licenses.len() < MAX_LICENSES {
-                if let Ok((path, size, sha256)) = self.take(entry, MAX_LICENSE) {
+                let size = entry.size();
+                if let Ok((path, size, sha256)) = self.take(entry, size, MAX_LICENSE)
+                    && verify::is_text(&path)
+                {
                     self.licenses.push((path, name, size, sha256));
                 }
                 continue;
@@ -170,7 +216,8 @@ impl Import<'_> {
                 continue;
             }
             fonts += 1;
-            let result = if plain { self.font(entry, &name) } else { Err(t("It isn't a file").into()) };
+            let size = entry.size();
+            let result = if plain { self.font(entry, size, &name) } else { Err(t("It isn't a file").into()) };
             if let Err(reason) = result {
                 self.over()?;
                 self.report.skipped.push((name, reason));
@@ -183,29 +230,26 @@ impl Import<'_> {
     }
 
     fn file(&mut self, path: &Path) -> Result<(), String> {
-        let mut file = File::open(path).map_err(|e| e.to_string())?;
-        // Asked of the open file: a pipe or device would never end.
-        if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-            return Err(t("It isn't a file").into());
-        }
+        let mut file = open_file(path).map_err(|e| e.to_string())?;
+        let size = file.metadata().map_err(|e| e.to_string())?.len();
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut head = [0u8; ZIP_MAGIC.len()];
         let n = file.read(&mut head).map_err(|e| e.to_string())?;
-        std::io::Seek::rewind(&mut file).map_err(|e| e.to_string())?;
+        file.rewind().map_err(|e| e.to_string())?;
         if &head[..n] == ZIP_MAGIC {
             return self.zip(file, &name);
         }
         if font_extension(&name).is_none() {
             return Err(t("Mandara installs .ttf, .otf and .ttc fonts, and .zip archives with them").into());
         }
-        self.font(file, &name)
+        self.font(file, size, &name)
     }
 
     /// Installs what was found, a family per folder. One that fails is
     /// reported and doesn't stop the others.
-    fn place(mut self, store: &Store) -> Report {
+    fn place(mut self) -> Report {
         for (family, fonts) in std::mem::take(&mut self.families) {
-            match self.place_family(store, &family, fonts) {
+            match self.place_family(&family, fonts) {
                 Ok(installed) => self.report.installed.push(installed),
                 Err(reason) => self.report.skipped.push((family, reason)),
             }
@@ -213,8 +257,8 @@ impl Import<'_> {
         self.report
     }
 
-    fn place_family(&self, store: &Store, family: &str, fonts: Vec<Font>) -> Result<Installed, String> {
-        let mut staged = store.stage(Installed { family: family.into(), source: FROM_FILES.into(), source_name: t("Your own files").into(), ..Installed::default() })?;
+    fn place_family(&self, family: &str, fonts: Vec<Font>) -> Result<Installed, String> {
+        let mut staged = self.store.stage(Installed { family: family.into(), source: FROM_FILES.into(), source_name: t("Your own files").into(), ..Installed::default() })?;
         for font in fonts {
             let (to, name) = staged.slot(&font.name);
             std::fs::rename(&font.path, &to).map_err(|e| e.to_string())?;
@@ -229,7 +273,7 @@ impl Import<'_> {
                 staged.add(InstalledFile { name, size: *size, sha256: sha256.clone(), license: true });
             }
         }
-        store.commit(staged, true)
+        self.store.commit(staged, true)
     }
 }
 
@@ -239,7 +283,7 @@ impl Import<'_> {
 pub fn import(store: &Store, paths: &[PathBuf], stop: &AtomicBool) -> Result<Report, String> {
     std::fs::create_dir_all(store.root()).map_err(|e| e.to_string())?;
     let dir = store.stage(Installed::default())?.into_dir();
-    let mut work = Import { dir, stop, unpacked: 0, count: 0, families: BTreeMap::new(), licenses: Vec::new(), report: Report::default() };
+    let mut work = Import { store, dir, stop, unpacked: 0, count: 0, families: BTreeMap::new(), licenses: Vec::new(), report: Report::default() };
     for path in paths {
         if let Err(reason) = work.file(path) {
             work.over()?;
@@ -247,7 +291,7 @@ pub fn import(store: &Store, paths: &[PathBuf], stop: &AtomicBool) -> Result<Rep
         }
     }
     work.over()?;
-    let report = work.place(store);
+    let report = work.place();
     if report.installed.is_empty()
         && let Some((name, reason)) = report.skipped.first()
     {
@@ -275,10 +319,47 @@ mod tests {
         for name in ["A", "Z"] {
             std::fs::write(work.path().join(name), "font").unwrap();
         }
-        let import = Import { dir: work, stop: &stop, unpacked: 0, count: 0, families, licenses: Vec::new(), report: Report::default() };
-        let report = import.place(&store);
+        let import = Import { store: &store, dir: work, stop: &stop, unpacked: 0, count: 0, families, licenses: Vec::new(), report: Report::default() };
+        let report = import.place();
         assert_eq!(report.installed.iter().map(|i| i.family.as_str()).collect::<Vec<_>>(), ["A", "Z"]);
         assert_eq!(report.skipped.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["Lost"]);
         assert_eq!(store.installed().len(), 2);
+    }
+
+    /// Counts what is read from an archive.
+    struct Counted(std::io::Cursor<Vec<u8>>, Rc<Cell<u64>>);
+
+    impl Read for Counted {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.set(self.1.get() + n as u64);
+            Ok(n)
+        }
+    }
+
+    impl Seek for Counted {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    /// An archive's list of files is held in memory, so one that is far too
+    /// long isn't read to its end only to be refused.
+    #[test]
+    fn an_endless_list_of_files_is_not_read_whole() {
+        let archive = |entries: usize| {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for i in 0..entries {
+                zip.start_file(format!("{i:0>200}.txt"), zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            }
+            zip.finish().unwrap().into_inner()
+        };
+        let long = archive(3 * MAX_ENTRIES);
+        let read = Rc::new(Cell::new(0));
+        let why = open_zip(Counted(std::io::Cursor::new(long), read.clone())).err();
+        assert_eq!(why.as_deref(), Some("The archive has too many files"));
+        assert!(read.get() <= MAX_DIRECTORY, "{} bytes read", read.get());
+        assert_eq!(open_zip(std::io::Cursor::new(archive(30))).unwrap().len(), 30);
+        assert_eq!(open_zip(std::io::Cursor::new(b"PK\x03\x04 and nothing".to_vec())).err().as_deref(), Some("This archive is damaged"));
     }
 }

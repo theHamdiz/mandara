@@ -1,19 +1,21 @@
-//! Installing and removing any number of fonts: an unbounded list worked
-//! off by a few threads.
+//! Installing and removing fonts by the thousand: a list worked off by a
+//! few threads.
 //!
 //! Threads exist only while there is work. Downloads stream to disk through
 //! one small buffer each, so the number of fonts waiting costs a list entry
-//! and nothing more. Watchers get an event when a family changes state;
-//! while bytes arrive they get at most one [`Event::Progress`] every
-//! [`PROGRESS_EVERY`] in total, and ask [`Queue::running`] for the numbers.
+//! and nothing more; past [`MAX_JOBS`] of them more are turned away.
+//! Watchers get an event when a family changes state; while bytes arrive
+//! they get at most one [`Event::Progress`] every [`PROGRESS_EVERY`] in
+//! total, and ask [`Queue::running`] for the numbers. A watcher that falls
+//! behind by [`MAX_EVENTS`] holds the threads up, not the memory.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use mandara_i18n::{t, tf};
+use mandara_i18n::{t, tf, tk};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
@@ -21,7 +23,7 @@ use super::import::{self, Report};
 use super::left::Left;
 use super::net::{Expect, Net};
 use super::source::{self, Sources};
-use super::store::{Installed, InstalledFile, Removed, Store};
+use super::store::{self, Installed, InstalledFile, Removed, Store};
 use super::verify;
 use super::view::{FamilyRef, Library};
 use crate::models::STOPPED;
@@ -30,8 +32,13 @@ use crate::models::STOPPED;
 pub const CONCURRENT: usize = 3;
 /// Shortest time between two progress events.
 pub const PROGRESS_EVERY: Duration = Duration::from_millis(200);
-/// Space left free on the disk besides the font itself.
-const SPARE_SPACE: u64 = 64 << 20;
+/// Most families listed at once, the failed ones included: about ten times
+/// what all the default catalogues hold.
+pub const MAX_JOBS: usize = 20_000;
+/// Why more are turned away.
+pub const FULL: &str = tk("Too many fonts are waiting already; try again when some are done");
+/// Most events waiting for whoever watches.
+const MAX_EVENTS: usize = 64;
 
 /// A family of a source.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -176,14 +183,24 @@ impl Env {
     }
 }
 
+/// Which catalogues there are.
+struct Lists {
+    /// Added index addresses as they are now; the ones in the queue's `env`
+    /// are from when it began.
+    added: Vec<String>,
+    /// Goes up whenever they may have changed: ones opened before are
+    /// opened again.
+    age: u64,
+}
+
 struct Shared {
     env: Env,
-    /// Added index addresses as they are now; the ones in `env` are from
-    /// when the queue began.
-    added: Mutex<Vec<String>>,
+    lists: Mutex<Lists>,
     inner: Mutex<Inner>,
-    /// The catalogues, open only while something is installed.
-    library: Mutex<Option<Arc<Library>>>,
+    /// The catalogues, open only while something is installed, and the
+    /// [`Lists::age`] they were opened at. Held while they are opened: only
+    /// the workers wait for it.
+    library: Mutex<Option<(u64, Arc<Library>)>>,
     events: async_channel::Sender<Event>,
     since: Instant,
     /// When progress was last told, in milliseconds after `since`.
@@ -201,9 +218,9 @@ impl Drop for Queue {
 
 impl Queue {
     pub fn new(env: Env) -> (Self, async_channel::Receiver<Event>) {
-        let (events, rx) = async_channel::unbounded();
-        let added = Mutex::new(env.added.clone());
-        (Self(Arc::new(Shared { env, added, inner: Mutex::default(), library: Mutex::default(), events, since: Instant::now(), told: AtomicU64::new(0) })), rx)
+        let (events, rx) = async_channel::bounded(MAX_EVENTS);
+        let lists = Mutex::new(Lists { added: env.added.clone(), age: 0 });
+        (Self(Arc::new(Shared { env, lists, inner: Mutex::default(), library: Mutex::default(), events, since: Instant::now(), told: AtomicU64::new(0) })), rx)
     }
 
     pub fn env(&self) -> &Env {
@@ -212,23 +229,30 @@ impl Queue {
 
     /// The added index addresses to look fonts up in from now on.
     pub fn set_sources(&self, added: Vec<String>) {
-        *self.0.added.lock() = added;
-        self.0.library.lock().take();
+        let mut lists = self.0.lists.lock();
+        lists.added = added;
+        lists.age += 1;
     }
 
     /// Adds jobs of `bytes` each to the end of the list. A family already
     /// waiting or worked on is left as it is; one that failed is tried
-    /// again.
-    pub fn add(&self, jobs: impl IntoIterator<Item = (Key, Work, u64)>) {
+    /// again. Returns how many found no place on the list.
+    pub fn add(&self, jobs: impl IntoIterator<Item = (Key, Work, u64)>) -> usize {
         // The lists may have been fetched again since they were opened.
-        self.0.library.lock().take();
+        self.0.lists.lock().age += 1;
         let mut inner = self.0.inner.lock();
         if inner.waiting.is_empty() && inner.running.is_empty() {
             (inner.finished, inner.jobs, inner.bytes_done, inner.bytes) = (0, 0, 0, 0);
         }
+        let mut refused = 0;
         for (key, work, bytes) in jobs {
-            if matches!(inner.states.get(&key), Some(Status::Waiting | Status::Running)) {
-                continue;
+            match inner.states.get(&key) {
+                Some(Status::Waiting | Status::Running) => continue,
+                None if inner.states.len() >= MAX_JOBS => {
+                    refused += 1;
+                    continue;
+                }
+                Some(Status::Failed(..)) | None => {}
             }
             let key = Arc::new(key);
             inner.states.insert(key.clone(), Status::Waiting);
@@ -246,6 +270,7 @@ impl Queue {
                 }
             }
         }
+        refused
     }
 
     /// Stops a job, or takes it off the list.
@@ -260,22 +285,13 @@ impl Queue {
             && let Some(job) = inner.waiting.remove(at)
         {
             inner.leave_out(&job);
+            // Whoever has that much news to read yet sees it from the state.
             let _ = self.0.events.try_send(Event::Finished(job.key, Box::new(Outcome::Cancelled)));
         }
     }
 
     pub fn cancel_all(&self) {
-        let mut inner = self.0.inner.lock();
-        for running in &inner.running {
-            running.stop.store(true, Ordering::Release);
-        }
-        let waiting = std::mem::take(&mut inner.waiting);
-        for job in &waiting {
-            inner.leave_out(job);
-        }
-        if !waiting.is_empty() {
-            let _ = self.0.events.try_send(Event::Cancelled);
-        }
+        self.0.cancel_all();
     }
 
     /// Starts nothing new: the running jobs end, the waiting ones are taken
@@ -301,7 +317,8 @@ impl Queue {
     pub fn add_failed(&self, left: Vec<Left>, why: &str) {
         let why: Arc<str> = why.into();
         let mut inner = self.0.inner.lock();
-        for Left { key, work, bytes } in left {
+        let room = MAX_JOBS.saturating_sub(inner.states.len());
+        for Left { key, work, bytes } in left.into_iter().take(room) {
             let key = Arc::new(key);
             inner.states.entry(key.clone()).or_insert_with(|| Status::Failed(Job { key, work, bytes }, why.clone()));
         }
@@ -379,10 +396,24 @@ impl Inner {
 }
 
 impl Shared {
+    fn cancel_all(&self) {
+        let mut inner = self.inner.lock();
+        for running in &inner.running {
+            running.stop.store(true, Ordering::Release);
+        }
+        let waiting = std::mem::take(&mut inner.waiting);
+        for job in &waiting {
+            inner.leave_out(job);
+        }
+        if !waiting.is_empty() {
+            let _ = self.events.try_send(Event::Cancelled);
+        }
+    }
+
     /// A worker thread: jobs until none are left.
     fn work(self: Arc<Self>) {
         while let Some((job, stop, done)) = self.next() {
-            let _ = self.events.try_send(Event::Started(job.key.clone()));
+            let _ = self.events.send_blocking(Event::Started(job.key.clone()));
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(&job, &stop, &done)))
                 .unwrap_or_else(|_| Err(t("Something went wrong with this font").into()))
                 .unwrap_or_else(|why| if stop.load(Ordering::Acquire) || why == STOPPED { Outcome::Cancelled } else { Outcome::Failed(why) });
@@ -410,7 +441,7 @@ impl Shared {
         if changed {
             self.env.store.refresh_fontconfig();
         }
-        let _ = self.events.try_send(Event::Idle { changed });
+        let _ = self.events.send_blocking(Event::Idle { changed });
         crate::memory::request_trim();
         None
     }
@@ -436,7 +467,7 @@ impl Shared {
             }
         }
         drop(inner);
-        let _ = self.events.try_send(Event::Finished(key, Box::new(outcome)));
+        let _ = self.events.send_blocking(Event::Finished(key, Box::new(outcome)));
     }
 
     /// Tells the watchers about progress, unless that just happened.
@@ -458,14 +489,32 @@ impl Shared {
     }
 
     fn library(&self) -> Arc<Library> {
-        self.library.lock().get_or_insert_with(|| Arc::new(Sources { dir: &self.env.catalogs, added: &self.added.lock() }.open())).clone()
+        let mut open = self.library.lock();
+        let (added, age) = {
+            let lists = self.lists.lock();
+            (lists.added.clone(), lists.age)
+        };
+        if let Some((opened, library)) = &*open
+            && *opened == age
+        {
+            return library.clone();
+        }
+        // The old ones go before the new ones come.
+        open.take();
+        let library = Arc::new(Sources { dir: &self.env.catalogs, added: &added }.open());
+        *open = Some((age, library.clone()));
+        library
     }
 
     fn install(&self, key: &Key, stop: &AtomicBool, done: &AtomicU64) -> Result<Installed, String> {
-        let (store, net) = (&self.env.store, &self.env.net);
+        let store = &self.env.store;
         let library = self.library();
         let missing = || tf("{font} isn't in the font library", &[("font", &key.family)]);
         let (at, meta) = library.catalogs().iter().map(|c| c.meta()).enumerate().find(|(_, m)| m.id == key.source).ok_or_else(missing)?;
+        let net = &match self.lists.lock().added.iter().find(|address| source::added_id(address) == meta.id) {
+            Some(address) => self.env.net.for_source(address),
+            None => self.env.net.clone(),
+        };
         let row = library.catalogs()[at].find(&key.family).ok_or_else(missing)?;
         let detail = library.detail(FamilyRef::new(at, row)).map_err(|e| e.to_string())?;
         let mut staged = store.stage(Installed {
@@ -477,11 +526,7 @@ impl Shared {
             license: detail.license.clone(),
             ..Installed::default()
         })?;
-        if let Ok(disk) = rustix::fs::statvfs(store.root())
-            && disk.f_bavail.saturating_mul(disk.f_frsize) < detail.size().saturating_add(SPARE_SPACE)
-        {
-            return Err(t("There isn't enough free space for this font").into());
-        }
+        store.room_for(detail.size())?;
         let mut before = 0;
         for file in &detail.files {
             let (to, name) = staged.slot(&file.path);
@@ -497,10 +542,14 @@ impl Shared {
             staged.add(InstalledFile { name, size: file.size, sha256: file.sha256.clone(), license: false });
         }
         if let Some(license) = &detail.license_file {
-            let (to, name) = staged.slot(&license.path);
+            let (to, name) = staged.slot(store::LICENSE);
             let urls = source::file_urls(net, &meta, &detail, &license.path);
             match net.verified(&urls, &to, Expect { size: license.size, sha256: &license.sha256 }, stop, &mut |_| {}) {
-                Ok(()) => staged.add(InstalledFile { name, size: license.size, sha256: license.sha256.clone(), license: true }),
+                Ok(()) if verify::is_text(&to) => staged.add(InstalledFile { name, size: license.size, sha256: license.sha256.clone(), license: true }),
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&to);
+                    tracing::info!("the licence of {} isn't a text", detail.family);
+                }
                 Err(e) if e == STOPPED => return Err(e),
                 Err(e) => tracing::info!("licence text of {}: {e}", detail.family),
             }
@@ -512,21 +561,90 @@ impl Shared {
     }
 }
 
-/// Runs `jobs` to the end on the calling thread's time and returns how
-/// each ended (for commands).
-pub fn run(env: Env, jobs: Vec<(Key, Work, u64)>) -> Vec<(Arc<Key>, Outcome)> {
-    let mut out = Vec::with_capacity(jobs.len());
-    if jobs.is_empty() {
-        return out;
+/// Stops a [`run`] from another thread, and what its caller fetches first.
+#[derive(Default)]
+pub struct Halt {
+    stop: AtomicBool,
+    queue: Mutex<Weak<Shared>>,
+}
+
+impl Halt {
+    pub fn stop(&self) {
+        let queue = self.queue.lock();
+        self.stop.store(true, Ordering::Release);
+        if let Some(shared) = queue.upgrade() {
+            shared.cancel_all();
+        }
     }
+
+    pub fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
+    /// For requests: true once this was stopped.
+    pub fn flag(&self) -> &AtomicBool {
+        &self.stop
+    }
+}
+
+/// Runs `jobs` to the end, or to the `halt`, on the calling thread's time
+/// and returns how each ended (for commands).
+pub fn run(env: Env, jobs: Vec<(Key, Work, u64)>, halt: &Halt) -> Vec<(Arc<Key>, Outcome)> {
+    let mut out = Vec::with_capacity(jobs.len());
+    let mut open: Vec<Key> = jobs.iter().map(|(key, ..)| key.clone()).collect();
     let (queue, events) = Queue::new(env);
-    queue.add(jobs);
-    while let Ok(event) = events.recv_blocking() {
+    let refused = {
+        let mut halted = halt.queue.lock();
+        if jobs.is_empty() || halt.stopped() {
+            None
+        } else {
+            *halted = Arc::downgrade(&queue.0);
+            Some(queue.add(jobs))
+        }
+    };
+    while refused.is_some()
+        && let Ok(event) = events.recv_blocking()
+    {
         match event {
             Event::Finished(key, outcome) => out.push((key, *outcome)),
             Event::Idle { .. } => break,
             Event::Started(_) | Event::Progress | Event::Cancelled => {}
         }
     }
+    let ended: HashSet<Arc<Key>> = out.iter().map(|(key, _)| key.clone()).collect();
+    open.retain(|key| !ended.contains(key));
+    // Those that found no place are the last ones, repeated ones aside.
+    let first = open.len().saturating_sub(refused.unwrap_or(0));
+    out.extend(open.into_iter().enumerate().map(|(i, key)| (Arc::new(key), if i < first { Outcome::Cancelled } else { Outcome::Failed(t(FULL).into()) })));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Opening the catalogues takes a worker a while. Studio's window
+    /// doesn't wait for it.
+    #[test]
+    fn adding_fonts_does_not_wait_for_the_catalogues() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Env { store: Store::at(dir.path().join("fonts")), catalogs: dir.path().join("lists"), left: dir.path().join("left"), ..Env::current(Vec::new()) };
+        let queue = Queue::new(env.clone()).0;
+        let shared = queue.0.clone();
+        let opening = shared.library.lock();
+        let (done, waited) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            queue.set_sources(vec!["https://fonts.example/index.json".into()]);
+            queue.add([(Key { source: "none".into(), family: "None".into() }, Work::Install, 0)]);
+            let _ = done.send(queue);
+        });
+        assert!(waited.recv_timeout(Duration::from_secs(20)).is_ok(), "waited for the catalogues");
+        drop(opening);
+        // They are opened once, and again when they may have changed.
+        let queue = Queue::new(env).0;
+        let before = queue.0.library();
+        assert!(Arc::ptr_eq(&before, &queue.0.library()));
+        queue.set_sources(Vec::new());
+        assert!(!Arc::ptr_eq(&before, &queue.0.library()));
+    }
 }

@@ -81,6 +81,12 @@ pub(crate) fn online_fixture() -> OnlineFixture {
     OnlineFixture { _guard: guard, previous: STATE.swap(ONLINE, Ordering::Relaxed) }
 }
 
+/// Whether nobody has set the switch for a test of theirs.
+#[cfg(test)]
+pub(crate) fn fixture_free() -> bool {
+    TEST_GATE.try_lock().is_ok()
+}
+
 #[cfg(test)]
 impl Drop for OnlineFixture {
     fn drop(&mut self) { STATE.store(self.previous, Ordering::Relaxed); }
