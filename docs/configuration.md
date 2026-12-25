@@ -1624,8 +1624,9 @@ it is installed. An index you add is checked the same way, but nobody at
 Mandara has looked at it, and Studio says so. An index may be up to 24 MiB
 unpacked. No list can lead Mandara to your own computer or local network,
 not through a redirect either; only an index you added at such an address is
-fetched there, with its files, and from that one host. A server that sends
-almost nothing is given up.
+fetched there, with its files, and from that one host. The services named
+above keep working behind a proxy that gives every name a local address. A
+server that sends almost nothing is given up.
 
 **Where they go.** Each family gets a folder in
 `$XDG_DATA_HOME/fonts/mandara/library` (normally

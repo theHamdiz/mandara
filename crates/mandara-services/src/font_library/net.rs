@@ -6,8 +6,10 @@
 //! this computer or its network: every address asked, the ones a server
 //! sends on to included, is checked by name and by what the name stands
 //! for, and the connection goes to exactly what was checked. Only a source
-//! whose address the person typed as a local one is asked there, and only
-//! at that host.
+//! whose address the person typed is asked there, and only at that host.
+//! What Mandara's own hosts stand for isn't checked: behind some proxies
+//! every name leads to a local address, and their certificates tell who
+//! answers.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr};
@@ -63,6 +65,14 @@ impl Default for Hosts {
             subsets: "https://fonts.gstatic.com/".into(),
             https_only: true,
         }
+    }
+}
+
+impl Hosts {
+    /// The names of all of them.
+    fn own(&self) -> Vec<String> {
+        let all = self.files.iter().chain([&self.latest, &self.css, &self.subsets]);
+        all.filter_map(|address| Some(url::Url::parse(address).ok()?.host_str()?.to_owned())).collect()
     }
 }
 
@@ -143,20 +153,55 @@ impl std::fmt::Display for Local {
 
 impl std::error::Error for Local {}
 
-/// Looks names up and refuses the ones that stand for a local address,
-/// `home` excepted.
-#[derive(Debug)]
-struct Guard {
-    names: DefaultResolver,
-    home: Option<String>,
+/// The host of a source as the person typed it: it may be a local one.
+#[derive(Clone, Debug)]
+struct Home {
+    host: String,
+    /// The only port, for a name that looks public. Whoever owns it decides
+    /// what it stands for, and could have every port here tried.
+    port: Option<u16>,
 }
 
-impl Resolver for Guard {
+impl Home {
+    fn of(address: &str) -> Option<Self> {
+        let uri: ureq::http::Uri = address.parse().ok()?;
+        let host = host_of(&uri).to_owned();
+        let port = if local_name(&host) { None } else { port_of(&uri) };
+        Some(Self { host, port })
+    }
+
+    fn holds(&self, uri: &ureq::http::Uri) -> bool {
+        self.host == host_of(uri) && (self.port.is_none() || self.port == port_of(uri))
+    }
+}
+
+fn port_of(uri: &ureq::http::Uri) -> Option<u16> {
+    uri.port_u16().or_else(|| url::Url::parse(&uri.to_string()).ok()?.port_or_known_default())
+}
+
+/// Looks names up and refuses the ones that stand for a local address,
+/// `home` and Mandara's `own` hosts excepted.
+#[derive(Debug)]
+struct Guard<N> {
+    names: N,
+    own: Vec<String>,
+    home: Option<Home>,
+}
+
+impl<N> Guard<N> {
+    /// Whether `uri` may stand for a local address.
+    fn trusts(&self, uri: &ureq::http::Uri) -> bool {
+        let encrypted = uri.scheme() == Some(&ureq::http::uri::Scheme::HTTPS);
+        self.home.as_ref().is_some_and(|home| home.holds(uri)) || encrypted && self.own.iter().any(|own| own == host_of(uri))
+    }
+}
+
+impl<N: Resolver> Resolver for Guard<N> {
     fn resolve(&self, uri: &ureq::http::Uri, config: &ureq::config::Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let found = self.names.resolve(uri, config, timeout)?;
         // The person's own proxy, which looks up the server itself.
         let proxy = config.proxy().is_some_and(|proxy| uri.host() == Some(proxy.host()) && uri.port_u16().is_none_or(|port| port == proxy.port()));
-        if !proxy && self.home.as_deref() != Some(host_of(uri)) && found.iter().any(|a| reaches_local(a.ip())) {
+        if !proxy && !self.trusts(uri) && found.iter().any(|a| reaches_local(a.ip())) {
             return Err(ureq::Error::Other(Box::new(Local)));
         }
         Ok(found)
@@ -169,7 +214,7 @@ pub struct Net {
     agent: ureq::Agent,
     pub hosts: Hosts,
     /// The one local host that may be asked.
-    home: Option<String>,
+    home: Option<Home>,
     pub(super) pace: Pace,
 }
 
@@ -186,18 +231,17 @@ fn stopped(stop: &AtomicBool) -> Result<(), String> {
 impl Net {
     pub fn new(hosts: Hosts) -> Self {
         // A test's own server is on this machine.
-        let home = (!hosts.https_only).then(|| Ipv4Addr::LOCALHOST.to_string());
-        Self::at_home(hosts, home)
+        let home = (!hosts.https_only).then(|| Home { host: Ipv4Addr::LOCALHOST.to_string(), port: None });
+        Self::at_home(hosts, home, DefaultResolver::default())
     }
 
-    /// For what the source at `address`, as the person typed it, names: a
-    /// local address may be asked there, but no other one.
+    /// For what the source at `address`, as the person typed it, names: its
+    /// host may be a local one, but no other.
     pub fn for_source(&self, address: &str) -> Self {
-        let home = address.parse::<ureq::http::Uri>().ok().map(|uri| host_of(&uri).to_owned()).filter(|host| local_name(host));
-        Self { pace: self.pace, ..Self::at_home(self.hosts.clone(), home) }
+        Self { pace: self.pace, ..Self::at_home(self.hosts.clone(), Home::of(address), DefaultResolver::default()) }
     }
 
-    fn at_home(hosts: Hosts, home: Option<String>) -> Self {
+    fn at_home(hosts: Hosts, home: Option<Home>, names: impl Resolver) -> Self {
         let config = ureq::Agent::config_builder()
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_recv_response(Some(ANSWER_TIMEOUT))
@@ -208,7 +252,7 @@ impl Net {
             .max_redirects_will_error(false)
             .max_idle_connections(IDLE_CONNECTIONS)
             .build();
-        let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), Guard { names: DefaultResolver::default(), home: home.clone() });
+        let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), Guard { names, own: hosts.own(), home: home.clone() });
         Self { agent, hosts, home, pace: PACE }
     }
 
@@ -220,9 +264,8 @@ impl Net {
         let mut hops = 0;
         loop {
             let uri: ureq::http::Uri = url.as_str().parse().map_err(|e| unreachable(&e))?;
-            let host = host_of(&uri);
             // Through a proxy only the name is known here.
-            if self.home.as_deref() != Some(host) && local_name(host) {
+            if !self.home.as_ref().is_some_and(|home| home.holds(&uri)) && local_name(host_of(&uri)) {
                 return Err(Local.to_string());
             }
             let mut request = self.agent.get(uri);
@@ -359,5 +402,91 @@ fn copy(mut from: impl Read, to: &mut dyn Write, limit: u64, pace: Pace, stop: &
         }
         to.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         progress(done);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+
+    use super::super::fixture::Server;
+    use super::*;
+
+    /// Every name stands for this address; an address for itself.
+    #[derive(Clone, Copy, Debug)]
+    struct Always(SocketAddr);
+
+    impl Resolver for Always {
+        fn resolve(&self, uri: &ureq::http::Uri, _: &ureq::config::Config, _: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
+            let mut found = self.empty();
+            found.push(host_of(uri).parse::<IpAddr>().map_or(self.0, |ip| (ip, port_of(uri).unwrap()).into()));
+            Ok(found)
+        }
+    }
+
+    /// What proxies that answer for every name say.
+    fn proxied() -> Always {
+        Always(([198, 18, 0, 7], 443).into())
+    }
+
+    fn may_ask(url: &str, names: Always) -> bool {
+        let guard = Guard { names, own: Hosts::default().own(), home: Home::of("https://fonts.tail1.ts.net/index.json") };
+        let timeout = NextTimeout { after: ureq::unversioned::transport::time::Duration::from_secs(1), reason: ureq::Timeout::Resolve, per_read: None, per_write: None };
+        match guard.resolve(&url.parse().unwrap(), &ureq::config::Config::default(), timeout) {
+            Ok(found) => found[0] == names.0,
+            Err(ureq::Error::Other(e)) if e.is::<Local>() => false,
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    #[test]
+    fn mandaras_own_hosts_work_behind_a_proxy_that_answers_for_every_name() {
+        for names in [proxied(), Always(([100, 64, 0, 7], 443).into())] {
+            let hosts = Hosts::default();
+            let files = address(&hosts.files[0], "google/fonts", "main", "a.ttf");
+            for own in [&files, &address(&hosts.files[1], "google/fonts", "main", "a.ttf"), &hosts.latest.replace("{repo}", "a/b"), &hosts.css, &hosts.subsets] {
+                assert!(may_ask(own, names), "{own}");
+                // Without encryption anyone could answer.
+                assert!(!may_ask(&own.replacen("https", "http", 1), names), "{own} in the clear");
+            }
+            for other in ["https://files.example.com/a.ttf", "https://cdn.jsdelivr.net.example.com/a.ttf", "https://example.com/cdn.jsdelivr.net", "https://jsdelivr.net/"] {
+                assert!(!may_ask(other, names), "{other}");
+            }
+        }
+        assert!(may_ask("https://files.example.com/a.ttf", Always(([93, 184, 215, 14], 443).into())));
+    }
+
+    /// A typed name that looks public may stand for a computer at home; no
+    /// other name may, and no other port is tried there.
+    #[test]
+    fn a_typed_source_may_live_at_home() {
+        let names = Always(([100, 101, 102, 103], 443).into());
+        assert!(may_ask("https://fonts.tail1.ts.net/files/a.ttf", names));
+        assert!(may_ask("https://fonts.tail1.ts.net:443/files/a.ttf", names));
+        for other in ["https://fonts.tail1.ts.net:22/", "https://nas.tail1.ts.net/a.ttf", "https://tail1.ts.net/"] {
+            assert!(!may_ask(other, names), "{other}");
+        }
+        let server = Server::start();
+        server.put("/a.ttf", "a");
+        let at = server.url("/");
+        let at: SocketAddr = at.trim_start_matches("http://").trim_end_matches('/').parse().unwrap();
+        let url = |host: &str| format!("http://{host}:{}/a.ttf", at.port());
+        let net = Net::at_home(server.net().hosts, Home::of(&url("fonts.example.com")), Always(at));
+        assert_eq!(net.bytes(&url("fonts.example.com"), None, 9, &AtomicBool::new(false)).unwrap(), b"a");
+        assert!(net.bytes(&url("other.example.com"), None, 9, &AtomicBool::new(false)).unwrap_err().contains("your own computer or network"));
+        assert_eq!(server.asked(), ["/a.ttf"]);
+    }
+
+    /// Where Mandara's own hosts send on to is checked like everything else.
+    #[test]
+    fn a_redirect_from_an_own_host_is_checked() {
+        let server = Server::start();
+        // The server plays one of the hosts: it is asked by its address.
+        let home = Home::of(&server.url("/"));
+        let net = Net::at_home(server.net().hosts, home, proxied());
+        for to in ["https://files.example.com/a.ttf", "http://files.example.com/a.ttf"] {
+            server.send_on("/a.ttf", to);
+            assert!(net.bytes(&server.url("/a.ttf"), None, 9, &AtomicBool::new(false)).unwrap_err().contains("your own computer or network"), "{to}");
+        }
     }
 }
