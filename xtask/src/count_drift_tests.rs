@@ -124,7 +124,7 @@ fn public_pages() -> Vec<PathBuf> {
     .map(|p| root.join(p))
     .filter(|p| p.is_file())
     .collect();
-    let mut docs: Vec<PathBuf> = std::fs::read_dir(root.join("docs"))
+    let docs: Vec<PathBuf> = std::fs::read_dir(root.join("docs"))
         .unwrap()
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "md"))
