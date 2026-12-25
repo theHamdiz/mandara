@@ -140,6 +140,8 @@ pub(crate) struct Settings {
     pub arabic_size: ArabicSize,
     pub bar_step: bool,
     pub reminders: Plan,
+    /// A spread asks for more reminders than fit between its two times.
+    pub crowded: bool,
     /// Exact times that can't be read; the others count.
     pub unread_times: Box<[String]>,
     /// The language Jannah speaks: its own, else Mandara's.
@@ -177,6 +179,7 @@ impl ConfigSettings for Settings {
             },
             bar_step: s.setting_str(ID, "bar_label").unwrap_or("glyph") == "step",
             reminders: reminders_plan(s),
+            crowded: crowded(s),
             unread_times: unread_times(s),
             lang: language,
         }
@@ -200,7 +203,22 @@ fn unread_times(plugins: &mandara_config::PluginsConfig) -> Box<[String]> {
     if plugins.setting_str(ID, "reminders") != Some(reminders::TIMES) {
         return Box::default();
     }
+    not_times(plugins)
+}
+
+/// The entries of `reminder_times` that name no time, in use or not.
+fn not_times(plugins: &mandara_config::PluginsConfig) -> Box<[String]> {
     reminders::read_times(&reminder_times(plugins)).1.into_iter().map(str::to_string).collect()
+}
+
+/// Whether the settings spread more reminders than fit between the two times.
+fn crowded(plugins: &mandara_config::PluginsConfig) -> bool {
+    plugins.setting_str(ID, "reminders") == Some(reminders::SPREAD)
+        && reminders::too_many(
+            plugins.setting(ID, "reminder_count", reminders::DEFAULT_COUNT),
+            plugins.setting_str(ID, "reminder_start").unwrap_or(reminders::DEFAULT_START),
+            plugins.setting_str(ID, "reminder_end").unwrap_or(reminders::DEFAULT_END),
+        )
 }
 
 /// The reminders the settings ask for. Until `reminders` is set, the older
@@ -1515,7 +1533,7 @@ mod tests {
     }
 
     fn s() -> Settings {
-        Settings { rotate: Rotate::Daily, sources: Sources::Both, translation: true, arabic_size: ArabicSize::Medium, bar_step: false, reminders: Plan::Morning, unread_times: Box::default(), lang: Lang::En }
+        Settings { rotate: Rotate::Daily, sources: Sources::Both, translation: true, arabic_size: ArabicSize::Medium, bar_step: false, reminders: Plan::Morning, crowded: false, unread_times: Box::default(), lang: Lang::En }
     }
 
     fn m() -> Model {
@@ -1682,6 +1700,11 @@ mod tests {
             c
         };
         assert_eq!(&*unread_times(&bad), ["7", "later"]);
+        // Out of use they aren't named, but a change of the times keeps them.
+        let mut unused = bad.clone();
+        unused.settings.get_mut(ID).unwrap().insert("reminders".into(), "off".into());
+        assert!(unread_times(&unused).is_empty());
+        assert_eq!(&*not_times(&unused), ["7", "later"]);
         // All in one text, in any digits.
         assert_eq!(plan("reminders = \"times\"\nreminder_times = \"21:00، ٠٦:٣٠\"").slots(), [390, 1260]);
         assert_eq!(plan("reminders = \"spread\"\nreminder_count = 2").slots(), [480, 1320]);

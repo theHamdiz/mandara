@@ -77,7 +77,7 @@ fn minutes(text: &str) -> Result<Vec<u16>, String> {
 
 /// Exact times from now on; none left is off.
 fn set_times(times: Vec<String>, cx: &mut App) -> Value {
-    let unread = settings(cx).unread_times.clone();
+    let unread = super::not_times(&crate::state::config(cx).read(cx).snapshot().plugins);
     set(exact(times, &unread), cx)
 }
 
@@ -117,35 +117,22 @@ fn local(at: DateTime<Utc>) -> String {
 }
 
 fn status(cx: &mut App) -> Value {
-    let sent = super::super::lifecycle::is_on(ID, cx).then(|| model(cx).borrow().state.sent());
-    let config = crate::state::config(cx).read(cx).snapshot();
-    let text = |key, fallback| config.plugins.setting_str(ID, key).unwrap_or(fallback);
-    let crowded = reminders::too_many(
-        config.plugins.setting(ID, "reminder_count", reminders::DEFAULT_COUNT),
-        text("reminder_start", reminders::DEFAULT_START),
-        text("reminder_end", reminders::DEFAULT_END),
-    );
-    answer(&settings(cx), sent, crowded, Local::now())
+    let sent = if super::super::lifecycle::is_on(ID, cx) { model(cx).borrow().state.sent() } else { Sent::default() };
+    answer(&settings(cx), sent, Local::now())
 }
 
-/// What the reminders `s` asks for come to: `sent` is what already went out,
-/// `None` while Jannah is off, and `crowded` whether a spread asks for more
-/// than fit.
-fn answer(s: &Settings, sent: Option<Sent>, crowded: bool, now: DateTime<Local>) -> Value {
+/// What the reminders `s` asks for come to: `sent` is what already went out.
+/// (While Jannah is off its commands are refused before they get here.)
+fn answer(s: &Settings, sent: Sent, now: DateTime<Local>) -> Value {
     let plan = &s.reminders;
-    let next = sent.and_then(|sent| if plan.due(&sent, &now) { Some(now.with_timezone(&Utc)) } else { plan.next(&sent, &now) });
+    let next = if plan.due(&sent, &now) { Some(now.with_timezone(&Utc)) } else { plan.next(&sent, &now) };
     let window = match plan {
         Plan::Spread { start, end, .. } => Some((reminders::format_time(*start), reminders::format_time(*end))),
         _ => None,
     };
-    let note = if sent.is_none() {
-        Some(t("Jannah is off: no reminder comes until you turn it on"))
-    } else {
-        (crowded && window.is_some()).then(|| t(reminders::CROWDED))
-    };
+    let note = s.crowded.then(|| t(reminders::CROWDED));
     let (start, end) = window.unzip();
     json!({
-        "on": sent.is_some(),
         "reminders": plan.mode(),
         "count": plan.slots().len(),
         "start": start,
@@ -174,24 +161,13 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_that_is_off_names_no_next_time() {
-        let s = resolved("reminders = \"times\"\nreminder_times = [\"10:00\"]");
-        let on = answer(&s, Some(Sent::default()), false, nine());
-        assert_eq!((&on["on"], &on["next_in_minutes"], &on["note"]), (&json!(true), &json!(60), &Value::Null));
-        let off = answer(&s, None, false, nine());
-        assert_eq!((&off["on"], &off["next"], &off["next_in_minutes"]), (&json!(false), &Value::Null, &Value::Null));
-        assert!(off["note"].as_str().is_some_and(|n| n.contains("Jannah is off")));
-        assert_eq!(off["times"], json!(["10:00"]), "what is set stays in view");
-    }
-
-    #[test]
     fn a_count_that_does_not_fit_is_said_so() {
         let s = resolved("reminders = \"spread\"\nreminder_count = 100\nreminder_start = \"08:00\"\nreminder_end = \"09:00\"");
-        let got = answer(&s, Some(Sent::default()), true, nine());
+        let got = answer(&s, Sent::default(), nine());
         assert_eq!((&got["count"], &got["note"]), (&json!(61), &json!(reminders::CROWDED)));
         // Of no concern to exact times.
-        let s = resolved("reminders = \"times\"\nreminder_times = [\"10:00\"]");
-        assert_eq!(answer(&s, Some(Sent::default()), true, nine())["note"], Value::Null);
+        let s = resolved("reminders = \"times\"\nreminder_count = 1000\nreminder_end = \"08:05\"\nreminder_times = [\"10:00\"]");
+        assert_eq!(answer(&s, Sent::default(), nine())["note"], Value::Null);
     }
 
     #[test]
