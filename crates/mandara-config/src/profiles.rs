@@ -297,6 +297,7 @@ pub fn apply(cfg: &ShellConfig, profile: &Profile) -> Result<ShellConfig> {
             .context("the profile doesn't fit this version's config")?
     };
     next.migrate_legacy();
+    crate::widget_text::upgrade(&mut next);
     keep_plugin_authority(&mut next, cfg);
     Ok(next)
 }

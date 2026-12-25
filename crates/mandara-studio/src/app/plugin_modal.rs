@@ -233,8 +233,14 @@ const OWNED_SETTINGS: &[(&str, &[&str])] = &[
             "/datetime/weekend",
             "/datetime/hijri_dates",
             "/datetime/eastern_numerals",
+            "/datetime/desktop_numerals",
+            "/datetime/desktop_calendar",
         ],
     ),
+    // The same two, where someone who looks for desktop clocks finds them.
+    ("desktop-clocks", &["/datetime/desktop_numerals", "/datetime/desktop_calendar"]),
+    ("desktop-world-clock", &["/datetime/desktop_numerals"]),
+    ("desktop-calendar", &["/datetime/desktop_numerals", "/datetime/desktop_calendar"]),
     ("wallpaper", &["/wallpaper/"]),
     (
         "launcher",
@@ -926,6 +932,12 @@ fn shown_settings(m: &PluginManifest, cfg: &ShellConfig, registry: Option<&Plugi
         waiting |= !shown && registry::required_plugin(s.path) == Some(m.id.as_str());
         shown
     });
+    // A row two pages have (the 24-hour clock) is listed once, with the
+    // last of them: the page of its kind follows the general ones.
+    let mut listed = std::collections::HashSet::new();
+    list.reverse();
+    list.retain(|s| listed.insert(s.path));
+    list.reverse();
     (list, waiting)
 }
 
@@ -2702,7 +2714,6 @@ mod tests {
             // Its own table (`[plugins.settings.clock]`) aside.
             let mut paths: Vec<&str> = shown_settings(clock, cfg, Some(&r)).0.into_iter().filter(|s| !in_own_table("clock", s.path)).map(|s| s.path).collect();
             paths.sort_unstable();
-            paths.dedup();
             paths
         };
         let listed: &[&str] = OWNED_SETTINGS.iter().find(|(id, _)| *id == "clock").map(|(_, p)| *p).unwrap();
@@ -2710,7 +2721,7 @@ mod tests {
         all.sort_unstable();
         assert_eq!(shown_paths(&cfg), all, "on: every row the clock lists");
         cfg.plugins.disabled.push(mandara_ui::plugins::date_time::ID.into());
-        assert_eq!(shown_paths(&cfg), ["/bar/show_seconds", "/datetime/bar_show_date", "/general/clock_24h", "/general/week_start"], "off: the bar clock's own switches and the shared General rows");
+        assert_eq!(shown_paths(&cfg), ["/bar/show_seconds", "/datetime/bar_show_date", "/datetime/desktop_calendar", "/datetime/desktop_numerals", "/general/clock_24h", "/general/week_start"], "off: the bar clock's own switches and the shared General rows");
     }
 
     /// Date, time & location off or removed: its settings list only what

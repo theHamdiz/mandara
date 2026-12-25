@@ -254,8 +254,9 @@ const LINE_WEIGHTS: [(u16, &str); 5] = [(200, tk("Thin")), (300, tk("Light")), (
 const LINE_SIZE_PX: (f32, f32) = (10.0, 240.0);
 const SHADOWS: [(ShadowKind, &str); 3] = [(ShadowKind::None, tk("None")), (ShadowKind::Soft, tk("Soft")), (ShadowKind::Hard, tk("Hard"))];
 const CHROMES: [(Chrome, &str); 4] = [(Chrome::None, tk("None")), (Chrome::Window, tk("Window")), (Chrome::Tape, tk("Washi tape")), (Chrome::Polaroid, tk("Polaroid"))];
-const NUMERALS: [(Numerals, &str); 3] = [(Numerals::Auto, tk("From the language")), (Numerals::Western, tk("Western (123)")), (Numerals::EasternArabic, tk("Eastern Arabic (١٢٣)"))];
-const CALENDARS: [(Calendar, &str); 4] = [(Calendar::Gregorian, tk("Gregorian")), (Calendar::Hijri, tk("Hijri")), (Calendar::Both, tk("Both")), (Calendar::None, tk("No date"))];
+/// Automatic follows Clock → Desktop clocks.
+const NUMERALS: [(Numerals, &str); 3] = [(Numerals::Auto, tk("Automatic")), (Numerals::Western, tk("Western (123)")), (Numerals::EasternArabic, tk("Eastern Arabic (١٢٣)"))];
+const CALENDARS: [(Calendar, &str); 5] = [(Calendar::Auto, tk("Automatic")), (Calendar::Gregorian, tk("Gregorian")), (Calendar::Hijri, tk("Hijri")), (Calendar::Both, tk("Both")), (Calendar::None, tk("No date"))];
 /// Which way vertical text turns its sideways runs (Arabic, Latin, …).
 const SIDEWAYS: [(Sideways, &str); 3] = [(Sideways::Auto, tk("Toward the middle")), (Sideways::Clockwise, tk("Clockwise")), (Sideways::CounterClockwise, tk("Counter-clockwise"))];
 
@@ -424,7 +425,7 @@ impl StudioView {
         let frame = ((pw * PREVIEW_DENSITY) as u32, (ph * PREVIEW_DENSITY) as u32);
         let frame_f = (frame.0 as f32, frame.1 as f32);
         self.load_thumb(cfg, cx);
-        let painted: Vec<DesktopWidget> = cfg.desktop.widgets.items.iter().filter(|w| w.enabled && w.kind.on_wallpaper_plane() && dp::shows(w, cfg, cx)).cloned().collect();
+        let painted: Vec<DesktopWidget> = cfg.desktop.widgets.items.iter().filter(|w| w.enabled && w.kind.on_wallpaper_plane() && dp::shows(w, cfg, cx)).map(|w| w.clone().following(&cfg.datetime)).collect();
         self.refresh_layers(&painted, frame, cx);
         let s = cx.global::<PageState>();
         let thumb = s.thumb.as_ref().map(|(_, t)| t.clone());
@@ -1100,7 +1101,7 @@ impl StudioView {
             Chrome::Polaroid => tk("Caption"),
             _ => tk("Header"),
         };
-        let header = self.list_field(format!("dw-header-{id}"), &look.header, tk("Optional, e.g. SYS.CLOCK // الساعة"), Rc::new(edit_field(id, |w, v| {
+        let header = self.list_field(format!("dw-header-{id}"), &look.header, tk("Optional, e.g. SYS.CLOCK // LOCAL"), Rc::new(edit_field(id, |w, v| {
                 if let Some(l) = w.kind.look_mut() { l.header = v }
             })), cx);
         rows.push(row(p, &tr(header_label), div().w(px(TRACK_W_PX)).child(header).into_any_element()));
@@ -1636,8 +1637,7 @@ impl StudioView {
                 let set = |f: fn(&mut PluginCardOptions, f32)| -> Set<f32> { Rc::new(move |w, v| plugin_card_edit(w, |o| f(o, v))) };
                 rows.push(row(p, t("Width"), slider(&id, "pw", opts.width, (dc::ranges::PLUGIN_CARD_WIDTH.min, dc::ranges::PLUGIN_CARD_WIDTH.max), dc::ranges::PLUGIN_CARD_WIDTH.step, " px", set(|o, v| o.width = v), p)));
                 rows.push(row(p, t("Height"), slider(&id, "ph", opts.height, (dc::ranges::PLUGIN_CARD_HEIGHT.min, dc::ranges::PLUGIN_CARD_HEIGHT.max), dc::ranges::PLUGIN_CARD_HEIGHT.step, " px", set(|o, v| o.height = v), p)));
-                let locale = TextOptions { numerals: opts.numerals, calendar: opts.calendar, language: opts.language.clone(), ..TextOptions::default() };
-                rows.extend(plugin_text_rows(&id, &locale, p, cx));
+                rows.extend(plugin_text_rows(&id, &opts.text(), p, cx));
             }
             WidgetKind::Card(c) if dc::GAMES.contains(&c.card.as_str()) => {
                 let opts: dc::GameCardOptions = dc::options(c);
@@ -1937,8 +1937,11 @@ fn text_rows(id: &str, kind: &WidgetKind, l: &TextOptions, p: &MandaraPalette, c
     // Dates: the clocks and the countdown.
     if kind.has_calendar() {
         rows.push(choice_row(t("Calendar"), id, "calendar", l.calendar, &CALENDARS, locale_set(|l, v| l.calendar = v), p, cx));
-        if l.calendar.hijri() {
-            rows.push(toggle_row(p, t("Hijri date in Arabic"), id, "hijri-ar", l.hijri_in_arabic, locale_set(|l, v| l.hijri_in_arabic = v), cx));
+        let shown = l.following(&mandara_ui::state::config(cx).read(cx).get().datetime);
+        let lang = shown.lang(mandara_i18n::language());
+        let calendar = if let WidgetKind::Clock(c) = kind { dw::ClockWidget { locale: shown.clone(), ..c.clone() }.calendar(lang) } else { shown.calendar };
+        if calendar.hijri() {
+            rows.push(toggle_row(p, t("Hijri date in Arabic"), id, "hijri-ar", shown.hijri_arabic(lang), locale_set(|l, v| l.hijri_in_arabic = Some(v)), cx));
         }
     } else if matches!(kind,WidgetKind::Clock(_)) {
         rows.push(locked_control(t("Calendar"),t("This clock face only shows the time."),p));

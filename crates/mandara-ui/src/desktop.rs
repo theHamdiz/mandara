@@ -26,6 +26,7 @@ use mandara_theme::Color;
 
 use crate::fonts::{Fonts, tabular_nums};
 use crate::icons::icon;
+use crate::backdrop::widgets::lingo::Lingo;
 use crate::widgets::clock::arabic_numerals;
 
 // ── Layout ───────────────────────────────────────────────────────────────
@@ -134,7 +135,7 @@ pub fn digit_box(l: &ClockLayout, style: ClockStyle) -> (f32, f32, f32, f32) {
 }
 
 /// The clock's lines for `now`.
-pub fn clock_lines(now: &NaiveDateTime, style: ClockStyle, h24: bool) -> Vec<String> {
+pub fn clock_lines(now: &NaiveDateTime, style: ClockStyle, h24: bool, eastern: bool) -> Vec<String> {
     let hour = if h24 {
         format!("{:02}", now.hour())
     } else {
@@ -148,11 +149,22 @@ pub fn clock_lines(now: &NaiveDateTime, style: ClockStyle, h24: bool) -> Vec<Str
         }
     };
     let minute = format!("{:02}", now.minute());
-    match style {
+    let lines = match style {
         ClockStyle::Stacked => vec![hour, minute],
-        ClockStyle::Classic => vec![format!("{hour}:{minute}")],
-        ClockStyle::Arabic => vec![arabic_numerals(&format!("{hour}:{minute}"))],
-    }
+        ClockStyle::Classic | ClockStyle::Arabic => vec![format!("{hour}:{minute}")],
+    };
+    if eastern { lines.iter().map(|line| arabic_numerals(line)).collect() } else { lines }
+}
+
+/// The depth clock's language, digits and calendar.
+pub(crate) fn depth_lingo(clock: &mandara_config::desktop_widgets::ClockWidget, cfg: &ShellConfig) -> Lingo {
+    let clock = mandara_config::desktop_widgets::ClockWidget { locale: clock.locale.following(&cfg.datetime), ..clock.clone() };
+    Lingo::of_clock(&clock, cfg.general.locale.is_rtl())
+}
+
+/// Whether the depth clock writes Eastern Arabic digits.
+pub fn depth_eastern(cfg: &ShellConfig) -> bool {
+    cfg.desktop.widgets.depth_clock().is_some_and(|(_, clock)| depth_lingo(clock, cfg).eastern)
 }
 
 // ── Ink ──────────────────────────────────────────────────────────────────
@@ -228,6 +240,8 @@ pub struct DateLine {
     /// language and digits.
     pub hijri_ar: (String, String, String),
     pub hijri_arabic: bool,
+    /// The clock's language reads from the right: so do the pill's parts.
+    pub rtl: bool,
     /// e.g. `5 Jumada al-Ula 1448` (for the preview renderer).
     pub hijri_latin: String,
     /// `(icon, temperature, condition)`.
@@ -269,15 +283,7 @@ pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
                 ),
             )
         });
-    let probe = crate::backdrop::widgets::lingo::Lingo::of(
-        &clock.locale,
-        cfg.general.locale.is_rtl(),
-        None,
-    );
-    let l = crate::backdrop::widgets::lingo::Lingo {
-        eastern: clock.eastern(probe.arabic()),
-        ..probe
-    };
+    let l = depth_lingo(&clock, cfg);
     let weather = show_weather
         .then(|| crate::hub::hub(cx).read(cx).weather.weather.clone())
         .flatten()
@@ -288,7 +294,7 @@ pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
                 l.word(&mandara_i18n::untranslate(w.condition.label())),
             )
         });
-    let calendar = clock.locale.calendar;
+    let calendar = l.calendar;
     DateLine {
         gregorian: if calendar.gregorian() {
             l.date(&now.date(), mandara_i18n::tk("%A, %-d %B"))
@@ -301,6 +307,7 @@ pub fn date_line(cfg: &ShellConfig, show_weather: bool, cx: &App) -> DateLine {
             Default::default()
         },
         hijri_arabic: l.hijri_in_arabic || l.arabic(),
+        rtl: l.rtl,
         hijri_latin: format!("{d} {} {y}", mandara_i18n::tr(latin)),
         weather,
     }
@@ -357,6 +364,7 @@ fn date_pill(d: &DateLine, ink: &Ink, fonts: &Fonts, k: f32) -> AnyElement {
         .border_1()
         .border_color(ink.fg.with_alpha(0.14).hsla())
         .flex()
+        .when(d.rtl, |el| el.flex_row_reverse())
         .items_center()
         .gap(px(10.0 * k))
         .text_size(px(14.0 * k))
@@ -369,10 +377,10 @@ fn date_pill(d: &DateLine, ink: &Ink, fonts: &Fonts, k: f32) -> AnyElement {
         .when(!d.gregorian.is_empty() && !d.hijri_ar.1.is_empty(), |el| {
             el.child(pill_dot(ink))
         })
-        // Arabic right-to-left by hand (day · month · year): no bidi surprises.
+        // Arabic among left-to-right parts reads from the right by hand.
         .when(!d.hijri_ar.1.is_empty(), |el| {
             let (day, month, year) = d.hijri_ar.clone();
-            let parts = if d.hijri_arabic {
+            let parts = if d.hijri_arabic && !d.rtl {
                 [year, month, day]
             } else {
                 [day, month, year]
@@ -380,6 +388,7 @@ fn date_pill(d: &DateLine, ink: &Ink, fonts: &Fonts, k: f32) -> AnyElement {
             el.child(
                 div()
                     .flex()
+                    .when(d.rtl, |el| el.flex_row_reverse())
                     .items_center()
                     .gap(px(5.0 * k))
                     .when(d.hijri_arabic, |el| el.font_family(fonts.arabic.clone()))
@@ -391,6 +400,7 @@ fn date_pill(d: &DateLine, ink: &Ink, fonts: &Fonts, k: f32) -> AnyElement {
             el.child(pill_dot(ink)).child(
                 div()
                     .flex()
+                    .when(d.rtl, |el| el.flex_row_reverse())
                     .items_center()
                     .gap(px(6.0 * k))
                     .child(icon(icon_name, 15.0 * k, ink.fg))
@@ -605,12 +615,13 @@ mod tests {
             .unwrap()
             .and_hms_opt(21, 5, 0)
             .unwrap();
-        assert_eq!(clock_lines(&t, ClockStyle::Stacked, true), ["21", "05"]);
-        assert_eq!(clock_lines(&t, ClockStyle::Classic, false), ["9:05"]);
-        assert_eq!(clock_lines(&t, ClockStyle::Arabic, true), ["٢١:٠٥"]);
+        assert_eq!(clock_lines(&t, ClockStyle::Stacked, true, false), ["21", "05"]);
+        assert_eq!(clock_lines(&t, ClockStyle::Classic, false, false), ["9:05"]);
+        assert_eq!(clock_lines(&t, ClockStyle::Arabic, true, true), ["٢١:٠٥"]);
+        assert_eq!(clock_lines(&t, ClockStyle::Arabic, true, false), ["21:05"]);
         let midnight = t.date().and_hms_opt(0, 30, 0).unwrap();
         assert_eq!(
-            clock_lines(&midnight, ClockStyle::Classic, false),
+            clock_lines(&midnight, ClockStyle::Classic, false, false),
             ["12:30"]
         );
     }

@@ -1850,7 +1850,7 @@ impl WallpaperView {
         let wc = &cfg.wallpaper;
         let l = desktop::layout(w, h, wc);
         let now = chrono::Local::now();
-        let lines = desktop::clock_lines(&now.naive_local(), wc.clock_style, cfg.general.clock_24h);
+        let lines = desktop::clock_lines(&now.naive_local(), wc.clock_style, cfg.general.clock_24h, desktop::depth_eastern(cfg));
         let tone = self.tone.as_ref().map(|t| desktop::region_tone(t, (l.center.0 / w, l.center.1 / h), (l.size * 1.3 / w, l.block_h * 0.6 / h)));
         let palette = mandara_core::frame_palette(window, cx);
         let ink = desktop::ink_for(tone, palette.primary);

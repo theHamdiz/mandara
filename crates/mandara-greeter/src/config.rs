@@ -1258,6 +1258,7 @@ impl Default for GreeterConfig {
 impl GreeterConfig {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut c: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        c.widgets.upgrade(c.lang());
         c.normalize();
         Ok(c)
     }

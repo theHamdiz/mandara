@@ -14,9 +14,20 @@ About → What's new shows it too.
   rest. All six are on, so nothing changes until you decide. Switching one
   off stops its background work and leaves your settings, screens, accounts
   and startup apps exactly as they are.
+- **Choose digits and calendar for all desktop clocks at once.** Studio →
+  Plugins → Clock has *Digits* and *Calendar* for every desktop clock and
+  widget. One that has a choice of its own in Desktop widgets keeps it.
 
 ### Fixed
 
+- **Desktop clocks speak your language.** Unless Mandara is in Arabic, they
+  show Western digits, and outside Arabic, Persian and Urdu only the
+  Gregorian date. The depth clock and the Montaza Crimson look used to show
+  Eastern Arabic digits or the Hijri date to everyone. Your desktop changes
+  once; digits and dates you had chosen yourself stay. A Hijri date you turn
+  on is written in your language, such as “15 Rajab 1448”.
+- **The Clock plugin's settings list each row once.** The 24-hour clock,
+  seconds and the first day of the week used to appear twice.
 - **The emoji picker shows Arabic words only in Arabic.** In other languages
   you see the English keywords. Typing an Arabic word still finds its emoji.
 - **Unplugging a monitor while you test a display change never leaves you
