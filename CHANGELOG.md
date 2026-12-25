@@ -239,12 +239,20 @@ right in many more places.
 - The bar's processor and memory figures no longer touch their rings at 100%.
 - In Studio, the reason a setting is locked wraps beside its switch instead
   of pushing the switch over the edge of the card.
-- The Processes, Services, Containers and Updates panels run from right to left
-  in Arabic, Persian and Urdu, down to every row, button and arrow. Versions
-  and logs still read left to right. The captions of their tiles are no
-  longer cut at the bottom.
+- The panels run from right to left in Arabic, Persian and Urdu, down to every
+  row, button and arrow: Processes, Services, Containers, Updates, Clipboard,
+  Network, Bluetooth, Power, Resources, Prayer times, World clock and some
+  twenty more, and the dock's menus, app grid and app picker. Versions, codes,
+  logs, graphs and player buttons still read left to right. The captions of
+  their tiles are no longer cut at the bottom, and the longest ones got
+  shorter words in Arabic.
 - In Arabic, Persian and Urdu, a number after “·” or “—” no longer moves over
-  to the English name before it, as in “Podman 6.2.1 · 0 running”.
+  to the English name before it, as in “Podman 6.2.1 · 0 running”. Values
+  keep their unit behind them, as in “4.5 kB/s” and “2.4 GHz”.
+- The bar's shortcuts menu shows its words in your theme's text colour. They
+  were black on a dark card, and its first entry had no icon.
+- Ages and dates in the panels use one kind of digits and the month names of
+  your language, instead of “٤٢ د” beside “0:26” or “23 Dec” in Arabic.
 - Text lined up at the right or in the middle reaches its edge in every row.
   Rows that went on below stood a few pixels short of it.
 - The dot that marks the running compositor in Studio shows in the light
