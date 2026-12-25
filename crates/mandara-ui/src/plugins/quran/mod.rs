@@ -879,7 +879,8 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
     });
     let label = book(&shared).and_then(|b| b.q.at(g)).map(|r| digits(r.to_string())).unwrap_or_default();
     div()
-        .row()
+        // The bar's chips read left to right in every language.
+        .ltr_row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .font_features(tabular_nums())

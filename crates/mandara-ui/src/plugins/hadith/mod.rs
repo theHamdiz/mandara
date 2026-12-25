@@ -844,7 +844,8 @@ fn bar_view(palette: &MandaraPalette, window: &mut Window, cx: &mut App) -> AnyE
     let ink = if busy { gold(palette) } else { palette.on_surface_variant };
     let label = card.filter(|_| s.bar_reference).map(|c| short_ref(c.collection, &c.reference));
     div()
-        .row()
+        // The bar's chips read left to right in every language.
+        .ltr_row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .font_features(tabular_nums())
