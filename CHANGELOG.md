@@ -88,6 +88,12 @@ whole, with as many Jannah reminders a day as you like.
   sidebar cards and desktop widgets show the whole text in one place, and a
   long one scrolls there. Nothing is folded away or continued elsewhere, and
   each new one starts at its top.
+- **No more bright dots in Arabic words.** On the lock screen and in desktop
+  widgets, faded Arabic text had a brighter dot wherever two letters join. A
+  word is one even stroke now. Emoji in a gradient text keep their colours.
+- **Large Hadith, Qur'an and Jannah widgets stay on the screen.** With a big
+  text or scale, the heading and the reference could end up outside it. The
+  widget now shows as many rows as there is room for, and you scroll the rest.
 - **A hadith starts where it starts.** With the chain of narrators hidden, a
   long narration used to open at its first quoted words and end at its last
   ones, so the story before and after them was missing. Now only the names of
@@ -149,9 +155,11 @@ whole, with as many Jannah reminders a day as you like.
   it couldn't be restored. Closing Studio or restarting Mandara during the
   countdown undoes the change too, and `mandara msg display revert` still
   works afterwards. That now also holds when Studio or Mandara ends while the
-  screens are still changing, when your compositor takes long to answer, and
-  when you quit Mandara. If the old arrangement couldn't be restored and you
-  like what you see, choose Dismiss (or `mandara msg display dismiss`).
+  screens are still changing, when your compositor freezes for a while, and
+  when you quit Mandara. If Mandara starts while Studio tests a change, your
+  saved arrangement and profiles wait until the test is over. If the old
+  arrangement couldn't be restored and you like what you see, choose Dismiss
+  (or `mandara msg display dismiss`).
 - **What you only test is never saved.** *Keep after restart*, *Save as
   profile* and their commands ask you to keep or revert the change first.
 - **An unplugged monitor doesn't come back in a mode you never kept.** Some

@@ -976,7 +976,7 @@ fn chips_strip(ui: &Shared, name_field: &Entity<TextField>, entries: &[ClipEntry
         }
         u.chips.clone()
     };
-    let row = strip.row("clip-chips").row().items_center().gap(px(CHIP_GAP_PX)).children(chips);
+    let row = strip.row("clip-chips").items_center().gap(px(CHIP_GAP_PX)).children(chips);
     strip.with_chevrons("clip-chips-more", row, CHIPS_H, palette)
 }
 

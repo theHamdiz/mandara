@@ -588,7 +588,7 @@ impl Render for AppsGrid {
                 .child(label)
         };
         let strip = self.chips.clone();
-        let mut chips = strip.row("apps-chips").h(px(CHIPS_H)).row().gap(px(CHIP_GAP));
+        let mut chips = strip.row("apps-chips").h(px(CHIPS_H)).gap(px(CHIP_GAP));
         chips = chips.child(chip("apps-chip-all".into(), t("All").into(), self.group.is_none()).on_click(cx.listener(|this, _, _, cx| {
             if this.chips.dragged() {
                 return;

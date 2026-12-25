@@ -1108,11 +1108,11 @@ pub fn locked(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
     }
     match setting.path {
         "/plugins/settings/jannah/reminder_count" | "/plugins/settings/jannah/reminder_start" | "/plugins/settings/jannah/reminder_end"
-            if cfg.plugins.setting_str("jannah", "reminders") != Some(jannah_reminders::SPREAD) =>
+            if jannah_mode(cfg) != Some(jannah_reminders::SPREAD) =>
         {
             Some(tk("Applies when reminders are spread through the day."))
         }
-        "/plugins/settings/jannah/reminder_times" if cfg.plugins.setting_str("jannah", "reminders") != Some(jannah_reminders::TIMES) => {
+        "/plugins/settings/jannah/reminder_times" if jannah_mode(cfg) != Some(jannah_reminders::TIMES) => {
             Some(tk("Applies when reminders come at exact times."))
         }
         "/lock/clock_style"
@@ -1229,6 +1229,11 @@ pub(crate) fn set_client_controls(client: bool) {
     studio_settings::set_client_controls(client);
 }
 
+/// How Jannah's reminders are set to come (`None`: not set).
+fn jannah_mode(cfg: &ShellConfig) -> Option<&'static str> {
+    jannah_reminders::mode(cfg.plugins.setting_str("jannah", "reminders"))
+}
+
 /// A line shown in place of `setting`'s help while only part of it applies
 /// under `cfg` (`tk` text): more reminders than fit between their two times;
 /// the slider handle while the thick sliders' design
@@ -1246,12 +1251,11 @@ pub fn note(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
                 "Raised cards cast no shadow while Shadows is off under Fine-tune",
             ))
         }
-        "/plugins/settings/jannah/reminder_count"
-            if cfg.plugins.setting_str("jannah", "reminders") == Some(jannah_reminders::SPREAD) =>
-        {
+        "/plugins/settings/jannah/reminder_count" => {
             let plugins = &cfg.plugins;
             let text = |key, fallback| plugins.setting_str("jannah", key).unwrap_or(fallback);
-            jannah_reminders::too_many(
+            jannah_reminders::crowded(
+                plugins.setting_str("jannah", "reminders"),
                 plugins.setting("jannah", "reminder_count", jannah_reminders::DEFAULT_COUNT),
                 text("reminder_start", jannah_reminders::DEFAULT_START),
                 text("reminder_end", jannah_reminders::DEFAULT_END),
@@ -5511,6 +5515,11 @@ mod tests {
         assert_eq!(note(count, &cfg), None);
         cfg = set(&cfg, by_path("/plugins/settings/jannah/reminder_end").unwrap(), Value::from("09:00")).unwrap();
         assert_eq!(note(count, &cfg), Some(jannah_reminders::CROWDED));
+        // Written by hand, with a capital and spaces.
+        let mut by_hand = cfg.clone();
+        by_hand.plugins.settings.get_mut("jannah").unwrap().insert("reminders".into(), " Spread ".into());
+        assert_eq!(note(count, &by_hand), Some(jannah_reminders::CROWDED));
+        assert_eq!(locked(count, &by_hand), None);
         // The count isn't in use: nothing to say about it.
         assert_eq!(note(count, &set(&cfg, mode, Value::from(jannah_reminders::TIMES)).unwrap()), None);
         cfg = set(&cfg, count, Value::from(61)).unwrap();

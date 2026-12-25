@@ -44,16 +44,16 @@ const LABEL_TRACKING: f32 = 0.14;
 const TEXT_W: f32 = 230.0;
 
 /// Lays out the Qur'an widget `w`.
-pub fn quran(w: &QuranWidget, info: &QuranInfo, l: &Lingo, k: f32, align: f32, m: &mut dyn Measure) -> Composition {
+pub fn quran(w: &QuranWidget, info: &QuranInfo, l: &Lingo, k: f32, align: f32, less: f32, m: &mut dyn Measure) -> Composition {
     match w.layout {
-        QuranLayout::Ayah | QuranLayout::Quote => ayah(w, info, l, k, align, m),
+        QuranLayout::Ayah | QuranLayout::Quote => ayah(w, info, l, k, align, less, m),
         QuranLayout::Progress => progress(w, info, l, k, m),
     }
 }
 
 /// The ayah of the day through Jannah's painter (arch or quote card); a
 /// click opens this ayah in the Qur'an reader instead of Jannah's.
-fn ayah(w: &QuranWidget, info: &QuranInfo, l: &Lingo, k: f32, align: f32, m: &mut dyn Measure) -> Composition {
+fn ayah(w: &QuranWidget, info: &QuranInfo, l: &Lingo, k: f32, align: f32, less: f32, m: &mut dyn Measure) -> Composition {
     let jw = JannahWidget { layout: if w.layout == QuranLayout::Quote { JannahLayout::Quote } else { JannahLayout::Verse }, width: w.width, text_size: w.text_size, mark: w.mark, look: w.look.clone(), locale: w.locale.clone() };
     let ji = JannahInfo {
         arabic: info.arabic.clone(),
@@ -64,7 +64,7 @@ fn ayah(w: &QuranWidget, info: &QuranInfo, l: &Lingo, k: f32, align: f32, m: &mu
         reference_ar: info.reference_ar.clone(),
         ..JannahInfo::default()
     };
-    let mut c = super::jannah::jannah(&jw, &ji, l, k, align, m);
+    let mut c = super::jannah::jannah(&jw, &ji, l, k, align, less, m);
     for h in &mut c.hits {
         h.action = super::jannah::open_action(crate::plugins::quran::ID, &info.open);
     }
@@ -171,7 +171,7 @@ mod tests {
     fn every_layout_lays_out_in_both_directions() {
         for layout in [QuranLayout::Ayah, QuranLayout::Quote, QuranLayout::Progress] {
             for rtl in [false, true] {
-                let c = quran(&QuranWidget { layout, ..Default::default() }, &info(), &lingo(rtl), 1.0, 0.0, &mut Fixed);
+                let c = quran(&QuranWidget { layout, ..Default::default() }, &info(), &lingo(rtl), 1.0, 0.0, 0.0, &mut Fixed);
                 assert!(c.size.0 > 100.0 && c.size.1 > 100.0, "{layout:?} {:?}", c.size);
                 assert!(!c.hits.is_empty());
                 // Every click opens the Qur'an (this ayah in its reader), never Jannah.

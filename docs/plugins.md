@@ -440,9 +440,11 @@ These four opt-in plugins share these things (the last two are for Jannah, the Q
   always show the whole text.
 - **On the desktop too.** A widget shows the whole text when it fits. A
   longer one scrolls in place under the wheel or your finger, with a slim
-  mark for where you are and its own *End of the hadith*, and a click opens it in its
-  reader (`desktop widgets press <id>
-  read:<jannah|quran|hadith>:<ref>` does the same).
+  mark for where you are and its own *End of the hadith*, and a click opens it
+  in its reader (`desktop widgets press <id> read:<jannah|quran|hadith>:<ref>`
+  does the same). However large you set the text or the widget, it stays on the
+  screen, clear of the bar and the dock: fewer rows show at once, two at the least, and past that the whole
+  widget gets smaller.
 
 **Jannah's reminders.** Studio → Plugins → Jannah → *Reminders* sends a
 quiet notification with a fresh verse or hadith:
@@ -454,11 +456,14 @@ quiet notification with a fresh verse or hadith:
   times come one a minute from the first to the last, and Studio and the
   command say so.
 - *At exact times*: one row for each time, as many as you like. **Add time**
-  adds one, its arrows change the hour and the minute by one and the cross removes it. Hold an
-  arrow to go faster, or press Shift with it for a quarter of an hour. With no times
-  listed, Studio says that no reminder comes. In the config file, times may
-  also be written `٠٨:٠٠، ١٣:٣٠` or `08：00、13：30`; one that can't be read is
-  named in Studio and the others still work.
+  adds one, its arrows change the hour and the minute by one, and the cross
+  removes it. Hold an arrow to go faster. With Shift, the minute arrows move a
+  quarter of an hour; the hour arrows always move an hour. A time another row
+  already has is passed over: the minute goes on to the next free minute, the
+  hour to the next hour that is free at the same minute. With no times listed,
+  Studio says that no reminder comes. In the config file, times may also be
+  written `٠٨:٠٠، ١٣:٣٠` or `08：00、13：30`; one that can't be read is named in
+  Studio and the others still work.
 
 Each one follows your sources, your language and Do not disturb. The
 notification shows the whole text; a very long one ends in an ellipsis with

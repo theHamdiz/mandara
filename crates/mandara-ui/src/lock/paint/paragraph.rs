@@ -1,9 +1,9 @@
 //! Full paragraph layout for software exports, without ellipsis or a viewport limit.
 
-use cosmic_text::{Align, Buffer, Renderer as _};
+use cosmic_text::{Align, Buffer};
 use tiny_skia::PixmapMut;
 
-use super::{Font, TextPainter, composite_glyph};
+use super::{Font, TextPainter, line};
 use mandara_theme::Color;
 
 /// An independently owned shaped paragraph; release it with the export job.
@@ -26,38 +26,32 @@ impl Paragraph {
         origin: (f32, f32),
         color: Color,
     ) {
-        let [r, g, b, a] = color.to_rgba8();
-        let color = cosmic_text::Color::rgba(r, g, b, a);
-        let dimensions = (canvas.width() as i32, canvas.height() as i32);
+        let [r, g, b, _] = color.to_rgba8();
+        let height = canvas.height() as f32;
         let translation = (origin.0.floor() as i32, origin.1.floor() as i32);
         let fractional = (
             origin.0 - translation.0 as f32,
             origin.1 - translation.1 as f32,
         );
-        let bytes = canvas.data_mut();
-        let mut renderer = cosmic_text::LegacyRenderer {
-            font_system: &mut painter.fonts,
-            cache: &mut painter.glyphs,
-            callback: |x, y, w, h, color| {
-                composite_glyph(bytes, dimensions, (x, y, w, h), color, 1.0)
-            },
-        };
+        let mut canvas = line::Canvas::of(canvas);
+        let TextPainter { fonts, glyphs, line, .. } = painter;
         for run in self.buffer.layout_runs() {
             // One line of extra room includes accents and joining-script marks
             // that extend outside their nominal line box.
-            if origin.1 + run.line_top > dimensions.1 as f32 + run.line_height
+            if origin.1 + run.line_top > height + run.line_height
                 || origin.1 + run.line_top + run.line_height * 2.0 < 0.0
             {
                 continue;
             }
-            for glyph in run.glyphs {
+            let placed = run.glyphs.iter().map(|glyph| {
                 // Hint before translating into a strip: truncating a negative
                 // strip-local baseline would otherwise move a glyph by one pixel.
                 let mut physical = glyph.physical((fractional.0, fractional.1 + run.line_y), 1.0);
                 physical.x += translation.0;
                 physical.y += translation.1;
-                renderer.glyph(physical, glyph.color_opt.unwrap_or(color));
-            }
+                physical
+            });
+            line.draw(&mut canvas, (&mut *fonts, &mut *glyphs), placed, 1.0, &|_| [r, g, b, u8::MAX]);
         }
     }
 }
