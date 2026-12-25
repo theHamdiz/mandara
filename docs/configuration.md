@@ -43,7 +43,9 @@ ones you switched off; a plugin in neither follows its default. Exports
 older exports are upgraded the same way. An import (and applying a profile)
 never changes `[plugins]` `grants`, `enabled`, `disabled`, `switch_offs`,
 `removed` or `removed_places`: those stay as they are on this machine, and
-permissions are given in Studio → Plugins. `switch_offs` marks each
+permissions are given in Studio → Plugins. Nor does it change
+`[font_library]`: whether fonts may be fetched from the internet, and from
+which added sources, is only yours to say. `switch_offs` marks each
 plugin's latest switch-off or removal with its time (Mandara keeps it, so
 Studio notices a switch-off it never saw, such as `plugins disable` and
 `enable` from the terminal in quick succession, even while it switches the

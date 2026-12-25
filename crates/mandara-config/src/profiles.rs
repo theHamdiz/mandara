@@ -246,7 +246,12 @@ pub fn snapshot_paths(
 /// restoring puts it back where the applied settings wanted it. A plugin
 /// `next` lists as removed that `current` doesn't goes back to the place
 /// `next` remembers for it, so it never ends up on but nowhere.
+///
+/// The font library's agreement to go online and the servers added to it
+/// are the person's own word too, so `next` keeps `current`'s: a shared
+/// file can't open a connection or name a server to ask.
 pub fn keep_plugin_authority(next: &mut ShellConfig, current: &ShellConfig) {
+    next.font_library = current.font_library.clone();
     let live = &current.plugins;
     next.plugins.grants = live.grants.clone();
     next.plugins.enabled = live.enabled.clone();
@@ -781,8 +786,8 @@ fn fill_import_grain(table: &mut Table) {
 /// The result is the config to switch to from `current`. Plugin permissions
 /// (`plugins.grants`) and which plugins are enabled, disabled or removed
 /// are never taken from the file: a shared export must not hand a plugin
-/// capabilities the person didn't approve, or switch one off or on. They
-/// stay as in `current` ([`keep_plugin_authority`]); permissions are given
+/// capabilities the person didn't approve, or switch one off or on. Nor is
+/// what the font library may contact (`font_library`). They stay as in `current` ([`keep_plugin_authority`]); permissions are given
 /// in Studio → Plugins as usual.
 pub fn import_text(text: &str, current: &ShellConfig) -> Result<ShellConfig> {
     let mut cfg = parse_import(text)?;
@@ -1039,6 +1044,33 @@ mod tests {
         assert_eq!(applied.plugins.grants, mine.plugins.grants);
         assert!(applied.plugins.enabled.is_empty());
         assert_eq!(applied.bar().height, 28.0);
+    }
+
+    #[test]
+    fn imports_and_profiles_never_open_the_font_library_to_the_internet() {
+        let mut shared = tweaked();
+        shared.font_library.online = true;
+        shared.font_library.sources.push("https://fonts.example/index.json".into());
+        let full = snapshot(&shared, "Shared", "", ProfileScope::Full, "").unwrap();
+        let mut sneaky = snapshot_paths(&shared, "Sneaky", "", &["font_library", "bar"], "").unwrap();
+        sneaky.scope = ProfileScope::Look;
+        let mut own = ShellConfig::default();
+        own.font_library.online = true;
+        own.font_library.sources.push("https://mine.example/index.json".into());
+        for mine in [ShellConfig::default(), own] {
+            for changes_only in [true, false] {
+                let (text, _) = export_text(&shared, ExportOptions { changes_only, redact: false }).unwrap();
+                assert!(text.contains("fonts.example"), "the fixture carries the source");
+                let imported = import_text(&text, &mine).unwrap();
+                assert_eq!(imported.font_library, mine.font_library);
+                assert_eq!(imported.bar().height, 28.0, "everything else is imported");
+            }
+            for profile in [&full, &sneaky] {
+                let applied = apply(&mine, profile).unwrap();
+                assert_eq!(applied.font_library, mine.font_library, "{}", profile.name);
+                assert_eq!(applied.bar().height, 28.0);
+            }
+        }
     }
 
     /// Removes built-in `id` the way Studio does: off, out of every layout,
