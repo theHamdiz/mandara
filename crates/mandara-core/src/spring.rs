@@ -280,7 +280,7 @@ impl Springable for f32 {
 
 impl Springable for Pixels {
     const CHANNELS: usize = 1;
-    const REST_EPSILON: f32 = 0.05;
+    const REST_EPSILON: f32 = 0.35;
     fn to_channels(&self) -> [f32; 4] {
         [f32::from(*self), 0.0, 0.0, 0.0]
     }
@@ -291,7 +291,7 @@ impl Springable for Pixels {
 
 impl Springable for Point<Pixels> {
     const CHANNELS: usize = 2;
-    const REST_EPSILON: f32 = 0.05;
+    const REST_EPSILON: f32 = 0.35;
     fn to_channels(&self) -> [f32; 4] {
         [f32::from(self.x), f32::from(self.y), 0.0, 0.0]
     }
@@ -302,7 +302,7 @@ impl Springable for Point<Pixels> {
 
 impl Springable for Size<Pixels> {
     const CHANNELS: usize = 2;
-    const REST_EPSILON: f32 = 0.05;
+    const REST_EPSILON: f32 = 0.35;
     fn to_channels(&self) -> [f32; 4] {
         [f32::from(self.width), f32::from(self.height), 0.0, 0.0]
     }
@@ -313,9 +313,9 @@ impl Springable for Size<Pixels> {
 
 impl Springable for Bounds<Pixels> {
     const CHANNELS: usize = 4;
-    // Sub-quarter-pixel motion is invisible; settle there instead of
-    // spending extra frames on an imperceptible tail.
-    const REST_EPSILON: f32 = 0.25;
+    // Settle within half a pixel instead of lingering in an imperceptible
+    // subpixel tail that makes panels shimmer after they appear finished.
+    const REST_EPSILON: f32 = 0.5;
     fn to_channels(&self) -> [f32; 4] {
         [
             f32::from(self.origin.x),
