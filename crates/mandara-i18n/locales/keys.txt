@@ -1564,6 +1564,7 @@ Clear done
 Clear finished
 Clear notes automatically
 Clear rule
+Clear sky
 Clear the current chat and start a new server session
 Clear them
 Clear when locking

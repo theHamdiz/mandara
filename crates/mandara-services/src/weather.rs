@@ -46,7 +46,7 @@ impl Condition {
     /// The condition's name in the current language.
     pub fn label(self) -> &'static str {
         match self {
-            Condition::Clear => t("Clear"),
+            Condition::Clear => t("Clear sky"),
             Condition::PartlyCloudy => t("Partly cloudy"),
             Condition::Cloudy => t("Cloudy"),
             Condition::Fog => t("Fog"),
@@ -336,6 +336,14 @@ pub fn spawn_weather_service(initial: WeatherQuery) -> WeatherService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clear_sky_is_not_the_name_of_a_button() {
+        use mandara_i18n::{t, with_language, Lang};
+        for lang in [Lang::Ar, Lang::Fa, Lang::Ur, Lang::De] {
+            with_language(Some(lang), || assert_ne!(Condition::Clear.label(), t("Clear"), "{lang:?}"));
+        }
+    }
 
     #[test]
     fn maps_wmo_codes() {

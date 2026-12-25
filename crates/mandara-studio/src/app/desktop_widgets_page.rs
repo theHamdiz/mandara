@@ -1543,7 +1543,7 @@ impl StudioView {
                     }
                     WeatherLayout::Sentence => {
                         rows.push(toggle_row(p, t("Place name"), &id, "wplace", ww.location, weather_set(|x, v| x.location = v), cx));
-                        for (i, label) in [tk("Clear"), tk("Partly cloudy"), tk("Cloudy"), tk("Fog"), tk("Drizzle"), tk("Rain"), tk("Snow"), tk("Thunderstorm")].into_iter().enumerate() {
+                        for (i, label) in [tk("Clear sky"), tk("Partly cloudy"), tk("Cloudy"), tk("Fog"), tk("Drizzle"), tk("Rain"), tk("Snow"), tk("Thunderstorm")].into_iter().enumerate() {
                             let current = ww.sentences.get(i).cloned().unwrap_or_default();
                             let field = self.list_field(format!("dw-wsent-{id}-{i}"), &current, tk("Empty: the built-in sentence"), Rc::new(edit_field(&id, move |w, v| {
                                 if let WidgetKind::Weather(x) = &mut w.kind {
@@ -1895,7 +1895,7 @@ fn look_f32(f: fn(&mut dw::Look, f32)) -> Set<f32> {
     look_set(f)
 }
 
-fn locale_set<T: 'static>(f: fn(&mut TextOptions, T)) -> Set<T> {
+fn locale_set<T: 'static>(f: impl Fn(&mut TextOptions, T) + 'static) -> Set<T> {
     Rc::new(move |w, v| {
         if let Some(l) = w.kind.locale_mut() {
             f(l, v)
@@ -1937,11 +1937,12 @@ fn text_rows(id: &str, kind: &WidgetKind, l: &TextOptions, p: &MandaraPalette, c
     // Dates: the clocks and the countdown.
     if kind.has_calendar() {
         rows.push(choice_row(t("Calendar"), id, "calendar", l.calendar, &CALENDARS, locale_set(|l, v| l.calendar = v), p, cx));
-        let shown = l.following(&mandara_ui::state::config(cx).read(cx).get().datetime);
+        let chosen = mandara_ui::state::config(cx).read(cx).get().datetime.clone();
+        let shown = l.following(&chosen);
         let lang = shown.lang(mandara_i18n::language());
         let calendar = if let WidgetKind::Clock(c) = kind { dw::ClockWidget { locale: shown.clone(), ..c.clone() }.calendar(lang) } else { shown.calendar };
         if calendar.hijri() {
-            rows.push(toggle_row(p, t("Hijri date in Arabic"), id, "hijri-ar", shown.hijri_arabic(lang), locale_set(|l, v| l.hijri_in_arabic = Some(v)), cx));
+            rows.push(toggle_row(p, t("Hijri date in Arabic"), id, "hijri-ar", shown.hijri_arabic(lang), locale_set(move |l, v| l.set_hijri_arabic(v, lang, &chosen)), cx));
         }
     } else if matches!(kind,WidgetKind::Clock(_)) {
         rows.push(locked_control(t("Calendar"),t("This clock face only shows the time."),p));
