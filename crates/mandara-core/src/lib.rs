@@ -4,6 +4,7 @@
 
 pub mod avatar_shape;
 pub mod choreo;
+pub mod drm_usage;
 pub mod finger;
 pub mod frame;
 pub mod input_mask;
