@@ -2398,6 +2398,17 @@ mod tests {
         };
         assert_ne!(before, fresh, "the letters are as wide with the font as without");
         assert_eq!(breaks(&system), fresh);
+        // One in use while they change, as the files are synced on another
+        // thread than text is drawn on, isn't kept for the next line.
+        let handle = {
+            let mut wrapper = system.line_wrapper(gpui::font("IBM Plex Sans"), gpui::px(16.));
+            let text = "कखगघ ".repeat(12);
+            let _ = wrapper.wrap_line(&[gpui::LineFragment::text(&text)], gpui::px(150.), Default::default()).count();
+            wrapper
+        };
+        assert!(system.sync_font_files(&dir, &[])?);
+        drop(handle);
+        assert_eq!(breaks(&system), before);
         std::fs::remove_dir_all(&dir)?;
         Ok(())
     }

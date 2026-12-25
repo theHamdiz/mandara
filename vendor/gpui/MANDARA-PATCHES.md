@@ -513,7 +513,15 @@ name (by default nothing happens and it says so). When something changed, the
 font resolution, metrics and line layout caches are invalidated as
 `add_fonts` does. Glyph bounds go too, or a removed font's would stay for
 good, and so do pooled line wrappers, which remember letter widths that may
-have come from a font that is gone. `gpui_wgpu` patch 25 implements it.
+have come from a font that is gone. The call may come from any thread, so a
+wrapper can be in use while the pool is emptied: its handle knows the font
+generation it was handed out under and, on its way back, is dropped when that
+is no longer the current one. The pool is emptied and the generation raised
+under the pool's lock (`fonts_changed`, `add_fonts` included), where both the
+hand-out and the return read it. Font metrics and glyph bounds are worked out
+and stored under one hold of their lock, and line layouts belong to the
+generation their cache was last checked against, so none of them outlives a
+change. `gpui_wgpu` patch 25 implements it.
 
 ## 18. Glyph offsets (`text_system/line_layout.rs`, `text_system/line.rs`)
 
