@@ -107,6 +107,8 @@ with as many Jannah reminders a day as you like.
 
 - **The website's top bar fits every screen.** On tablets and small laptop
   windows its buttons ran over the name and out of the bar.
+- **The website uses your screen.** The homepage and the guides fill at least
+  80% of the window instead of a narrow column in the middle of a large one.
 - **Arabic menus and panels line up.** The Mandara menu, the media and
   sound panels and their sidebar cards now follow the reading direction in
   Arabic and other right-to-left languages. So do the weather panel, card

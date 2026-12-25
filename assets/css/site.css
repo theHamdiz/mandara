@@ -67,7 +67,8 @@
   --spring: cubic-bezier(.34, 1.56, .64, 1);
   --theme-time: 450ms;
   --gutter: clamp(16px, 4vw, 48px);
-  --wrap: 1400px;
+  /* The page fills the screen but for its margins: more than 80% of any width. */
+  --wrap: max(1400px, 90vw);
   --r-xl: clamp(28px, 3.4vw, 44px);
   --r-l: 28px;
   --r-m: 20px;
@@ -181,7 +182,7 @@ h1, h2, h3 { text-wrap: balance; }
 
 .topbar { position: fixed; z-index: var(--z-bar); top: 14px; left: 0; right: 0; padding-inline: var(--gutter); pointer-events: none; }
 .island {
-  pointer-events: auto; margin-inline: auto; max-width: 1180px; display: flex; align-items: center; gap: 12px;
+  pointer-events: auto; margin-inline: auto; max-width: calc(var(--wrap) - 2 * var(--gutter)); display: flex; align-items: center; gap: 12px;
   padding: 8px 8px 8px 12px; border-radius: 999px; background: var(--glass); border: 1px solid var(--rim);
   -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4);
   box-shadow: 0 20px 40px -28px color-mix(in oklab, var(--ground) 80%, black);
@@ -212,12 +213,15 @@ h1, h2, h3 { text-wrap: balance; }
 }
 .social svg { color: color-mix(in oklab, var(--tint) 75%, var(--ink)); }
 .social-kofi { --tint: var(--second); }
-/* The bar has no room for a third name; the icon carries it. */
-.social-patreon { --tint: var(--accent); width: 44px; padding: 0; justify-content: center; }
-.social-patreon span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.social-patreon { --tint: var(--accent); }
 .social:hover { border-radius: 14px; background: color-mix(in oklab, var(--tint) 28%, transparent); }
 .social:active { transform: scale(.96); }
 
+/* A third name needs a wide window; until then the icon carries it. */
+@media (max-width: 1399px) {
+  .social-patreon { width: 44px; padding: 0; justify-content: center; }
+  .social-patreon span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 @media (max-width: 1300px) {
   .social { width: 44px; padding: 0; justify-content: center; }
   .social span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
