@@ -730,7 +730,7 @@ fn list(p: &Productivity, ui: &Ui, field: &Entity<TextField>, name_field: &Entit
         );
     }
     let strip = ui.borrow().chips.clone();
-    let switcher = strip.with_chevrons(ids.chips, strip.row(ids.chips).row().items_center().gap(px(CHIP_GAP_PX)).children(chips), CHIP_H_PX + CHIP_STRIP_PAD_PX, palette);
+    let switcher = strip.with_chevrons(ids.chips, strip.row(ids.chips).items_center().gap(px(CHIP_GAP_PX)).children(chips), CHIP_H_PX + CHIP_STRIP_PAD_PX, palette);
     let name_row = naming.map(|_| div().child(name_field.clone()));
     let menu_el = state.menu.and_then(|m| menu(m, book, palette, ids, ui, window, name_field));
     drop(state);

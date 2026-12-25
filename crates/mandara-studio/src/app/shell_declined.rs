@@ -12,6 +12,7 @@ use mandara_theme::MandaraPalette;
 
 use super::{compositor_page, grouped};
 use crate::tokens::*;
+use mandara_ui::bidi::Bidi as _;
 
 /// The notice, when the shell left anything out.
 pub(super) fn notice(p: &MandaraPalette, cx: &App) -> Option<AnyElement> {
@@ -36,7 +37,7 @@ pub(super) fn notice(p: &MandaraPalette, cx: &App) -> Option<AnyElement> {
         div()
             .px(px(GROUP_ROW_PAD_X_PX))
             .py(px(GROUP_ROW_PAD_Y_PX))
-            .flex()
+            .row()
             .justify_end()
             .child(restart)
             .into_any_element(),

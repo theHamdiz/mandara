@@ -217,7 +217,7 @@ fn notched_ring(ink: Color, t: f32, r: f32, notch: Rc<Cell<Option<(Pixels, Pixel
 /// design's floating `hint`): Studio's previews draw these instead of live
 /// fields, so they keep no state.
 pub fn sample(design: InputDesign, text: impl Into<SharedString>, hint: impl Into<SharedString>, palette: &MandaraPalette) -> gpui::Div {
-    let base = div().relative().h(px(SAMPLE_H_PX)).px(px(SAMPLE_PAD_X_PX)).flex().items_center().whitespace_nowrap().text_color(palette.on_surface.hsla()).child(text.into());
+    let base = div().relative().h(px(SAMPLE_H_PX)).px(px(SAMPLE_PAD_X_PX)).row().items_center().whitespace_nowrap().text_color(palette.on_surface.hsla()).child(text.into());
     match design {
         InputDesign::Classic => base.rounded(px(crate::style::radius(CLASSIC_RADIUS_PX))).bg(palette.surface_container_high.hsla()).border_1().border_color(palette.surface_container_high.hsla()),
         InputDesign::Outlined => dress_labelled(base, design, false, false, Some(hint.into()), palette),

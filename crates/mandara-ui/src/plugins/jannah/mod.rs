@@ -1098,7 +1098,8 @@ fn bar_view(glint: Rc<RefCell<Glint>>) -> impl Fn(&MandaraPalette, &mut Window, 
         let step = s.bar_step.then(today_step).flatten();
         let done = shared.borrow().done_on(Local::now().date_naive());
         div()
-            .row()
+            // The bar's chips read left to right in every language.
+            .ltr_row()
             .items_center()
             .gap(px(BAR_GAP_PX))
             .font_features(tabular_nums())

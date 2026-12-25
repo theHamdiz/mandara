@@ -126,7 +126,8 @@ pub(super) fn render(palette: &MandaraPalette, window: &mut Window, cx: &mut App
     };
     let dot = div().size(px(DOT_PX)).flex_none().rounded_full().bg(dot_color(status, buffering, palette).with_alpha(dot_alpha).hsla());
     let art = super::art::tile(&id, &name, category, s.art, crate::style::bar_icon(ART_PX), crate::style::radius(ART_RADIUS_PX), palette);
-    let mut row = div().row().items_center().gap(px(GAP_PX)).child(art).child(dot);
+    // The bar's chips read left to right in every language.
+    let mut row = div().ltr_row().items_center().gap(px(GAP_PX)).child(art).child(dot);
     let mut animating = false;
     if s.bar_style == BarStyle::Full {
         let text: SharedString = title.unwrap_or(name).into();

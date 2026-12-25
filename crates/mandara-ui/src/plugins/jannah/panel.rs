@@ -1116,7 +1116,7 @@ fn filter_chips(c: &Ctx, quran: bool) -> AnyElement {
         chips.push(chip(format!("jannah-theme-{id}").into(), t(label).into(), theme == Some(id), Rc::new(move |u: &mut Ui| u.theme = if u.theme == Some(id) { None } else { Some(id) })));
     }
     let id = if quran { "jannah-chips-q" } else { "jannah-chips-h" };
-    strip.with_chevrons(id, strip.row(id).row().items_center().gap(px(CHIP_GAP)).children(chips), CHIPS_H, palette)
+    strip.with_chevrons(id, strip.row(id).items_center().gap(px(CHIP_GAP)).children(chips), CHIPS_H, palette)
 }
 
 /// The themes with their chip labels (catalog keys).
