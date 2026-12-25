@@ -385,7 +385,7 @@ impl TilesView {
             .items_center()
             .gap(px(s(TILE_GAP)))
             // The game's name is a number: it reads the same in every language.
-            .child(div().flex_1().text_size(px(s(TITLE))).font_weight(FontWeight::BOLD).text_color(accent.hsla()).font_features(tabular_nums()).child("2048"))
+            .child(div().flex_1().text_start().text_size(px(s(TITLE))).font_weight(FontWeight::BOLD).text_color(accent.hsla()).font_features(tabular_nums()).child("2048"))
             .child(score_box(t("Score").into(), g.score, false))
             .child(score_box(t("Best").into(), m.best(), m.new_best))
             .when(m.settings.undo, |el| {

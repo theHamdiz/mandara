@@ -1815,13 +1815,16 @@ impl StudioView {
                         .gap(px(SPACE_6_PX))
                         .child(icon(glyph, ICON_14_PX, p.primary))
                         .child(
+                            // "Bar and sidebar" takes two lines in many languages.
                             div()
+                                .flex_1()
                                 .min_w(px(0.0))
                                 .text_size(px(TEXT_13_5_PX))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .font_features(mandara_ui::fonts::tabular_nums())
-                                .truncate()
-                                .child(value),
+                                .text_start()
+                                .clamp_text(2)
+                                .child(mandara_ui::bidi::paragraph(value)),
                         ),
                 )
                 .into_any_element()

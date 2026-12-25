@@ -205,7 +205,8 @@ every text whole, and Arabic reads right in many more places.
 - **Plugin details count and date themselves right.** Built-in plugins show
   the version of Mandara they came with, one area of settings reads “1 area”
   and one setting “1 setting”, with the right plural in Arabic too. Long
-  names wrap instead of losing their end.
+  names and facts, such as where a plugin fits in, wrap instead of losing
+  their end.
 - **One notification is one.** The list, the lock screen and the desktop said
   “1 notifications”, and so did single verses, hadith, books, surahs and
   search results, shortcuts, open windows, config problems and lines of a log.
@@ -253,6 +254,8 @@ every text whole, and Arabic reads right in many more places.
 - **2048's size.** A size set while the game was away counts for a board nobody
   has played on yet, and a size picked in the game stays when another
   setting changes.
+- **2048's name in Arabic.** It stands at the right edge of the desktop card
+  as well.
 - **New desktop widgets.** A widget you add takes a free place instead of
   covering the one already in the middle.
 - **Plugin covers.** The name under a plugin's cover no longer runs over its
