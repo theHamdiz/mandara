@@ -6,6 +6,12 @@ About → What's new shows it too.
 
 ## Unreleased
 
+### New
+
+- **A wiki.** The guides are now also on
+  [GitHub's wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter
+  pages, grouped by what you want to do and searchable.
+
 ## 0.64.0 — 2026-12-25
 
 Jay and Pinnacle are supported, Studio has a library of free fonts, there are
@@ -112,9 +118,6 @@ with as many Jannah reminders a day as you like.
 
 - **The website's top bar fits every screen.** On tablets and small laptop
   windows its buttons ran over the name and out of the bar.
-- **A wiki.** The guides are now also on
-  [GitHub's wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter
-  pages, grouped by what you want to do and searchable.
 - **The website uses your screen.** The homepage and the guides fill at least
   80% of the window instead of a narrow column in the middle of a large one.
 - **Arabic menus and panels line up.** The Mandara menu, the media and
