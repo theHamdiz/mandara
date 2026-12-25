@@ -8328,6 +8328,7 @@ Sunset to sunrise at your location (Date, time & location, else the weather loca
 Super
 Super+Space
 Superscript
+Support me on Patreon
 Support report
 Supported by:
 Supported interface languages

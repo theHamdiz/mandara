@@ -73,6 +73,8 @@ with as many Jannah reminders a day as you like.
 
 ### Improved
 
+- **Support Mandara on Patreon.** Studio → About, the website, the README and
+  GitHub's Sponsor button link to it beside Ko-fi.
 - **Choose digits and calendar for all desktop clocks at once.** Studio →
   Plugins → Clock has *Digits* and *Calendar* for every desktop clock and
   widget. One that has a choice of its own in Desktop widgets keeps it, and
@@ -103,6 +105,8 @@ with as many Jannah reminders a day as you like.
 
 ### Fixed
 
+- **The website's top bar fits every screen.** On tablets and small laptop
+  windows its buttons ran over the name and out of the bar.
 - **Arabic menus and panels line up.** The Mandara menu, the media and
   sound panels and their sidebar cards now follow the reading direction in
   Arabic and other right-to-left languages. So do the weather panel, card
@@ -148,6 +152,8 @@ with as many Jannah reminders a day as you like.
   The line also keeps its distance from the date above it.
 - **The screen locks whatever is playing.** A track with an absurdly long name
   (over 100,000 letters) could keep the lock screen from starting.
+- **One Arabic name.** Mandara is «المندرة» in every Arabic text; some spelled
+  it another way.
 - **Weather widgets in Arabic, Persian and Urdu.** Wind reads “كم/س” again, the
   slash had moved in front of it, and a day's high comes first from the right.
   The line on the round widget no longer runs into its ring in any language.

@@ -30,6 +30,7 @@
   <a href="docs/README.md"><img src="https://img.shields.io/badge/docs-22D3EE?style=for-the-badge&logo=readthedocs&logoColor=0B1026&labelColor=22D3EE" alt="Documentation"/></a>
   <a href="#license"><img src="https://img.shields.io/badge/GPL--3.0-8B5CF6?style=for-the-badge&logo=gnu&logoColor=E9E5FF&labelColor=0B1026" alt="GPL-3.0-or-later"/></a>
   <a href="https://ko-fi.com/thehamdiz"><img src="https://img.shields.io/badge/Ko--fi-support-22D3EE?style=for-the-badge&logo=ko-fi&logoColor=E9E5FF&labelColor=0B1026" alt="Support on Ko-fi"/></a>
+  <a href="https://patreon.com/theHamdiz"><img src="https://img.shields.io/badge/Patreon-support-8B5CF6?style=for-the-badge&logo=patreon&logoColor=E9E5FF&labelColor=0B1026" alt="Support on Patreon"/></a>
   <a href="#donate-crypto"><img src="https://img.shields.io/badge/crypto-donate-F7931A?style=for-the-badge&logo=bitcoin&logoColor=E9E5FF&labelColor=0B1026" alt="Donate crypto"/></a>
 </p>
 
@@ -297,6 +298,7 @@ Mandara is free, open source and always will be. If it makes your desktop a
 little nicer, you can help cover development time and AI credits:
 
 [![Buy me a coffee on Ko-fi](https://img.shields.io/badge/Ko--fi-Buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/thehamdiz)
+[![Join on Patreon](https://img.shields.io/badge/Patreon-Become%20a%20member-FF424D?logo=patreon&logoColor=white)](https://patreon.com/theHamdiz)
 
 ### Donate crypto
 
