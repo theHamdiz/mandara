@@ -1249,13 +1249,13 @@ mod tests {
                 card.drag(point(from.x, from.y - px(20.0)));
                 assert!(card.view(|v, _| v.hand.is_some()));
                 if covered {
-                    card.key("n");
-                    assert!(card.view(|v, _| v.choosing.is_some()));
+                    // The table is still drawn under these.
+                    card.view(|v, cx| v.set_aside(Some(Aside::Subjects), cx));
                 }
                 card.drag(to);
                 card.lift(to);
                 assert_eq!(moves(&cx), u32::from(!covered));
-                card.view(|v, _| v.choosing = None);
+                card.view(|v, cx| v.set_aside(None, cx));
             }
             // The subjects lie over the table only: the tools are still there.
             let tools = card.view(|v, _| f32::from(v.stage.get().unwrap().tray.bottom()) + 4.0);
