@@ -281,11 +281,12 @@ fn offset_label(seconds: i32) -> String {
         (sign, h, m) => {
             let s = if sign > 0 { "+" } else { "−" };
             let (hours, minutes) = (|n: u32| tf("{n} h", &[("n", &n)]), |n: u32| tf("{n} m", &[("n", &n)]));
-            match (h, m) {
-                (0, m) => format!("{s}{}", minutes(m)),
-                (h, 0) => format!("{s}{}", hours(h)),
-                (h, m) => format!("{s}{} {}", hours(h), minutes(m)),
-            }
+            let length = match (h, m) {
+                (0, m) => minutes(m),
+                (h, 0) => hours(h),
+                (h, m) => format!("{} {}", hours(h), minutes(m)),
+            };
+            crate::bidi::signed(s, &length, crate::bidi::rtl())
         }
     }
 }
@@ -677,6 +678,7 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
         });
     let label = |s: SharedString| caption(s, palette).font_features(tabular_nums());
     let half_day = tf("{n} h", &[("n", &(PLANNER_HOURS / 2))]);
+    let end = |sign| crate::bidi::signed(sign, &half_day, crate::bidi::rtl());
     glass_card(palette)
         .rounded(px(radius))
         .h(px(PLANNER_H))
@@ -707,7 +709,7 @@ fn planner(shift: &Rc<Cell<i64>>, bounds: &Rc<Cell<Bounds<Pixels>>>, when: Share
                 ),
         )
         .child(track)
-        .child(div().row().justify_between().child(label(format!("−{half_day}").into())).child(label(t("now").into())).child(label(format!("+{half_day}").into())))
+        .child(div().row().justify_between().child(label(end("−").into())).child(label(t("now").into())).child(label(end("+").into())))
         .into_any_element()
 }
 
@@ -1266,6 +1268,8 @@ mod tests {
         assert_eq!(utc_label(3 * 3600), "UTC+3");
         assert_eq!(utc_label(5 * 3600 + 45 * 60), "UTC+5:45");
         assert_eq!(utc_label(0), "UTC");
+        let _arabic = mandara_i18n::scoped(Some(mandara_i18n::Lang::Ar));
+        assert!(offset_label(-3600).starts_with("\u{200F}\u{200E}−1 "), "the sign stays on the left of its number");
     }
 
     #[test]

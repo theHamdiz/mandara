@@ -257,6 +257,10 @@ right in many more places.
   names: the days of Screen time, in its panel and on the desktop, the battery
   history, and World clock's meeting planner with the day of every city under
   it.
+- “+2” and “−6” keep their sign on the left in Arabic, Persian and Urdu, as in
+  World clock's time differences and “+3 more”. It stood behind the number.
+- The Screen time desktop widget names apps like its panel does: *GIMP*, not
+  *org.gimp.GIMP*.
 - Tailscale shows this device's address on a line of its own. It ran under the
   *Disconnect* button.
 - A long folder name no longer pushes a disk's percentage out of the System

@@ -123,6 +123,15 @@ pub fn name(text: impl Into<gpui::SharedString>) -> gpui::AnyElement {
 const LRI: char = '\u{2066}';
 const PDI: char = '\u{2069}';
 
+/// `value` (a number with a word for its unit) after its `sign`, as in
+/// "−12 س": the sign stays on the left of Western digits, the text still reads
+/// right to left. Eastern Arabic digits keep theirs on the right, as they are
+/// written.
+pub fn signed(sign: &str, value: &str, rtl: bool) -> String {
+    // A translation can open with its own mark, which would part the two.
+    if rtl { format!("{RLM}{LRM}{sign}{}", value.trim_start_matches([RLM, LRM])) } else { format!("{sign}{value}") }
+}
+
 /// `text` (a number with its unit, a path, a command) kept left to right
 /// inside a right-to-left sentence, e.g. "26 px" or "mandara msg". A no-op
 /// in left-to-right languages.
@@ -313,6 +322,8 @@ mod tests {
         assert_eq!(mirrored_icon("chevron-left", true), "chevron-right");
         assert_eq!(mirrored_icon("check", true), "check");
         assert_eq!(mirrored_icon("chevron-right", false), "chevron-right");
+        assert_eq!(signed("−", "\u{200F}12 س", true), "\u{200F}\u{200E}−12 س");
+        assert_eq!(signed("+", "2 h", false), "+2 h");
         assert_eq!(isolate("26 px", true), "\u{2066}26 px\u{2069}");
         assert_eq!(isolate("26 px", false), "26 px");
     }

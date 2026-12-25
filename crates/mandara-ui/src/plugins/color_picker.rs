@@ -103,8 +103,12 @@ const CONTRAST_SAMPLE_PX: f32 = 20.0;
 const GRADE_PAD_X_PX: f32 = 6.0;
 const GRADE_H_PX: f32 = 18.0;
 const GRADE_FILL_ALPHA: f32 = 0.18;
-/// The grade's text reaches WCAG AA on its card.
+/// The least contrast of the grade's small text on its card: WCAG AA on a
+/// light one, AAA on a dark one, where thin colored letters look dimmer.
 const GRADE_MIN_CONTRAST: f32 = 4.5;
+const GRADE_MIN_CONTRAST_DARK: f32 = 7.0;
+/// Cards darker than this (`OKLCH` lightness) count as dark.
+const GRADE_DARK_CARD_L: f32 = 0.5;
 const GRADE_TEXT_PX: f32 = 10.0;
 const CONTRAST_LABEL_ALPHA: f32 = 0.65;
 /// Ratios are reported rounded to this many steps per unit.
@@ -329,7 +333,7 @@ impl Detail {
             let ratio = c.contrast_ratio(bg);
             let grade = Grade::of(ratio);
             // The cards keep their own backgrounds in light and dark themes.
-            let tint = ensure_contrast(grade_tint(grade, palette), bg, GRADE_MIN_CONTRAST);
+            let tint = ensure_contrast(grade_tint(grade, palette), bg, grade_min_contrast(bg));
             (label, bg, SharedString::from(format!("{ratio:.2}:1")), grade, tint)
         };
         Self {
@@ -435,6 +439,10 @@ fn ramp(d: &Detail, flash: &Flash) -> AnyElement {
                 .on_click(move |_, _, cx| copy_and_flash(&hex, None, &flash, cx))
         }))
         .into_any_element()
+}
+
+fn grade_min_contrast(card: Color) -> f32 {
+    if card.lightness() < GRADE_DARK_CARD_L { GRADE_MIN_CONTRAST_DARK } else { GRADE_MIN_CONTRAST }
 }
 
 fn grade_tint(g: Grade, palette: &MandaraPalette) -> Color {
@@ -790,7 +798,7 @@ mod tests {
         for palette in [theme.palette(true), theme.palette(false)] {
             for rgb in [[15, 118, 110], [255, 255, 255], [0, 0, 0], [120, 120, 120]] {
                 for (label, bg, _, _, tint) in Detail::new(rgb, None, &palette).contrast {
-                    assert!(tint.contrast_ratio(bg) >= GRADE_MIN_CONTRAST, "{label}: {}", tint.contrast_ratio(bg));
+                    assert!(tint.contrast_ratio(bg) >= grade_min_contrast(bg), "{label}: {}", tint.contrast_ratio(bg));
                 }
             }
             let key = |lang| {
