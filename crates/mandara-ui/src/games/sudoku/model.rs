@@ -215,6 +215,12 @@ impl Sudoku {
         .detach();
     }
 
+    /// Whether there is a board to play on: not while another one is dealt
+    /// to take its place, nor once it is solved.
+    pub fn playing(&self) -> bool {
+        self.under_way()
+    }
+
     pub fn select(&mut self, cell: usize, cx: &mut Context<Self>) {
         if cell < CELLS && self.selected != Some(cell as u8) {
             self.selected = Some(cell as u8);

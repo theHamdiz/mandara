@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Task};
+use gpui::{App, Context, EntityId, Task};
 
 use super::clock::PlayClock;
 use super::save_io::{self, Persist};
@@ -22,19 +22,22 @@ pub const IDLE: Duration = Duration::from_secs(90);
 pub struct Attention {
     pub panel_open: bool,
     until: Option<Instant>,
+    /// The view that was played on last.
+    on: Option<EntityId>,
     /// Looks again when play ends unless something extends it. There only
     /// while the clock runs toward an end.
     alarm: Option<Task<()>>,
 }
 
 impl Attention {
-    pub fn touched(&mut self, now: Instant) {
-        self.until = Some(now + IDLE);
+    pub fn touched(&mut self, view: EntityId, now: Instant) {
+        (self.until, self.on) = (Some(now + IDLE), Some(view));
     }
 
-    /// Play on a card ended; whether it was going on.
-    pub fn left(&mut self) -> bool {
-        self.until.take().is_some()
+    /// Play on `view` ended; whether it was going on there. Another card may
+    /// have taken over meanwhile.
+    pub fn left(&mut self, view: EntityId) -> bool {
+        self.on == Some(view) && self.until.take().is_some()
     }
 
     /// Whether someone is playing.
@@ -169,15 +172,15 @@ fn look_at_panel<T: Played>(m: &mut T, cx: &mut Context<T>) {
     }
 }
 
-/// A key or a click on a card.
-pub fn touched<T: Played>(this: &mut T, cx: &mut Context<T>) {
-    this.watch().0.touched(Instant::now());
+/// A key or a click on the card `view`.
+pub fn touched<T: Played>(this: &mut T, view: EntityId, cx: &mut Context<T>) {
+    this.watch().0.touched(view, Instant::now());
     resync(this, cx);
 }
 
-/// The desktop widget let go of the keyboard.
-pub fn left<T: Played>(this: &mut T, cx: &mut Context<T>) {
-    if this.watch().0.left() {
+/// The desktop widget `view` let go of the keyboard.
+pub fn left<T: Played>(this: &mut T, view: EntityId, cx: &mut Context<T>) {
+    if this.watch().0.left(view) {
         resync(this, cx);
     }
 }
@@ -226,6 +229,10 @@ mod tests {
         }
     }
 
+    fn card() -> EntityId {
+        EntityId::from(1)
+    }
+
     /// With the timer hidden nothing draws while nobody plays, so the next
     /// click may be the first to notice that play had ended.
     #[test]
@@ -233,7 +240,7 @@ mod tests {
         let (t, away) = (Instant::now(), Duration::from_secs(3600));
         let mut g = Fake::default();
         let touched_at = |g: &mut Fake, now| {
-            g.attention.touched(now);
+            g.attention.touched(card(), now);
             follow(g, now);
         };
         touched_at(&mut g, t);
@@ -264,13 +271,14 @@ mod tests {
         let t = Instant::now();
         let mut a = Attention::default();
         assert!(!a.playing(t));
-        a.touched(t);
+        a.touched(card(), t);
         assert_eq!((a.playing(t + IDLE / 2), a.ends()), (true, Some(t + IDLE)));
         assert_eq!((a.playing(t + IDLE * 3), a.ends()), (false, None));
-        a.touched(t);
-        assert!(a.left() && !a.left());
+        a.touched(card(), t);
+        assert!(!a.left(EntityId::from(2)) && a.playing(t), "the widget it was played on before lost the keyboard");
+        assert!(a.left(card()) && !a.left(card()));
         a.panel_open = true;
-        a.touched(t);
+        a.touched(card(), t);
         assert_eq!((a.playing(t), a.ends()), (true, None), "the open panel keeps it going");
         assert!(a.playing(t + IDLE * 3));
     }
@@ -284,7 +292,7 @@ mod tests {
     /// A click on a card `ago`.
     fn clicked<T: Played>(m: &mut T, ago: Duration, cx: &mut Context<T>) {
         let then = Instant::now() - ago;
-        m.watch().0.touched(then);
+        m.watch().0.touched(card(), then);
         follow(m, then);
         arm(m, cx);
     }
@@ -353,7 +361,7 @@ mod tests {
             let (slide, ..) = games(&cx).await;
             slide.update(&mut cx.clone(), |m, cx| {
                 clicked(m, IDLE - Duration::from_millis(40), cx);
-                touched(m, cx);
+                touched(m, card(), cx);
             });
             cx.background_executor().timer(Duration::from_millis(120)).await;
             slide.update(&mut cx.clone(), |m, cx| {
@@ -362,7 +370,7 @@ mod tests {
                 resync(m, cx);
                 assert!(m.clock().running() && m.watch().0.alarm.is_none(), "the open panel has no end");
                 m.watch().0.panel_open = false;
-                left(m, cx);
+                left(m, card(), cx);
                 assert!(!m.clock().running() && m.watch().0.alarm.is_none());
             });
         });

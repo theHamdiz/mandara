@@ -6,6 +6,7 @@
 
 use smallvec::SmallVec;
 
+use super::super::dealt::Dealt;
 use super::super::rng::Rng;
 
 pub const MIN_SIDE: u8 = 3;
@@ -98,6 +99,22 @@ pub fn value(exp: u8) -> u64 {
 
 pub fn clamp_side(side: u8) -> u8 {
     side.clamp(MIN_SIDE, MAX_SIDE)
+}
+
+impl Dealt for Game {
+    type Kind = u8;
+
+    fn kind(&self) -> Self::Kind {
+        self.side
+    }
+
+    fn picked(&self) -> bool {
+        self.picked
+    }
+
+    fn touched(&self) -> bool {
+        self.moves > 0
+    }
 }
 
 impl Game {

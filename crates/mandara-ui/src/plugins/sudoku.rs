@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext as _, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px, size};
 use mandara_config::desktop_cards as dc;
 use mandara_config::desktop_widgets::Anchor;
-use mandara_i18n::tk;
+use mandara_i18n::{t, tk};
 use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
 use super::fn_view_observing;
@@ -98,6 +98,10 @@ pub fn register(r: &mut PluginRegistry) {
             let action = a.get(0).unwrap_or("status");
             let value = a.get(1);
             let changed = model.update(cx, |m, cx| -> Result<bool, String> {
+                // It would land on the board that is about to go.
+                if m.generating.is_some() && !["status", "new"].contains(&action) {
+                    return Err(t("The puzzle is still being made").into());
+                }
                 Ok(match action {
                     "status" => false,
                     "new" => {
@@ -156,6 +160,33 @@ mod tests {
         assert_eq!(digit(Some("7")), Ok(7));
         assert!(digit(Some("0")).is_err());
         assert!(digit(None).is_err());
+    }
+
+    /// A command that waited behind `new`, or came while the puzzle is
+    /// worked out, would play on the board that is about to go.
+    #[test]
+    fn nothing_is_played_on_a_board_that_makes_way() {
+        use crate::games::sudoku::model::Sudoku;
+        crate::games::testing::in_shell(async |cx| {
+            let mut r = PluginRegistry::default();
+            register(&mut r);
+            let run = |words: &str| {
+                let words: Vec<String> = words.split(' ').map(String::from).collect();
+                cx.update(|cx| r.commands.execute(&words, cx))
+            };
+            let model = cx.update(crate::games::model::<Sudoku>);
+            while model.read_with(&cx, |m, _| !m.loaded || m.game.is_none() || m.generating.is_some()) {
+                cx.background_executor().timer(Duration::from_millis(5)).await;
+            }
+            assert!(run("sudoku hint").is_ok());
+            let board = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().map(|g| (g.values, g.notes, g.hints)));
+            assert!(run("sudoku new hard").is_ok() && model.read_with(&cx, |m, _| m.generating.is_some()));
+            let left = board(&cx);
+            for played in ["select 1,1", "digit 5", "note 5", "erase", "hint", "undo", "redo", "notes"] {
+                assert_eq!(run(&format!("sudoku {played}")).err().as_deref(), Some("The puzzle is still being made"), "{played}");
+            }
+            assert!(board(&cx) == left && run("sudoku status").is_ok());
+        });
     }
 
     #[test]

@@ -22,6 +22,7 @@
 pub mod attention;
 pub(crate) mod chrome;
 pub mod clock;
+pub mod dealt;
 pub mod jigsaw;
 pub mod jobs;
 pub mod mines;
@@ -413,10 +414,133 @@ pub fn live_models(cx: &App) -> (bool, bool) {
 /// it. Nothing of the person running them is read or written.
 #[cfg(test)]
 pub(crate) mod testing {
-    use gpui::{App, AsyncApp};
+    use gpui::{App, AppContext as _, AsyncApp, Context, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Render, Window, WindowHandle, WindowOptions, point, px, size};
 
-    /// Runs `steps`, then ends. Observers have run between two updates.
+    /// Changes the shell's settings; whoever watches them hears of it.
+    pub fn set(cx: &mut AsyncApp, change: impl FnOnce(&mut mandara_config::ShellConfig)) {
+        cx.update(|cx| {
+            crate::state::config(cx).update(cx, |store, cx| {
+                store.update(change);
+                cx.notify();
+            });
+        });
+    }
+
+    /// Says `value` for `key` of the game `id`.
+    pub fn set_game(cx: &mut AsyncApp, id: &str, key: &str, value: impl Into<toml::Value>) {
+        set(cx, |c| {
+            c.plugins.settings.entry(id.into()).or_default().insert(key.into(), value.into());
+        });
+    }
+
+    /// One font for everything, the same on every machine.
+    fn font(cx: &mut App) {
+        const FILE: &[u8] = include_bytes!("../../../../vendor/gpui_wgpu/test_data/NotoSansDevanagari-Regular.ttf");
+        cx.text_system().add_fonts(vec![FILE.into()]).expect("a font");
+        let f = || gpui::SharedString::from("Noto Sans Devanagari");
+        cx.set_global(crate::fonts::Fonts { ui: f(), display: f(), arabic: f(), mono: f(), bar: f(), panels: f(), studio: f(), widgets: f(), scripture: f(), hadith: f(), emoji: None });
+    }
+
+    /// A sidebar card in a window of its own, for real clicks and keys.
+    pub struct Shown<V: 'static> {
+        window: WindowHandle<V>,
+        cx: AsyncApp,
+    }
+
+    impl<V: Render> Shown<V> {
+        pub const SIZE: (f32, f32) = (340.0, 760.0);
+
+        pub fn new(cx: &AsyncApp, view: impl FnOnce(&mut Window, &mut Context<V>) -> V) -> Self {
+            let cx = cx.clone();
+            cx.update(font);
+            let bounds = gpui::Bounds { origin: point(px(0.0), px(0.0)), size: size(px(Self::SIZE.0), px(Self::SIZE.1)) };
+            let window = cx.update(|cx| cx.open_window(WindowOptions { window_bounds: Some(gpui::WindowBounds::Windowed(bounds)), ..Default::default() }, |window, cx| cx.new(|cx| view(window, cx)))).expect("a window");
+            let mut shown = Self { window, cx };
+            // The card's edge: it takes the keyboard.
+            shown.click(point(px(3.0), px(30.0)));
+            shown
+        }
+
+        fn on_window(&mut self, f: impl FnOnce(&mut Window, &mut App)) {
+            self.cx.update(|cx| cx.update_window(self.window.into(), |_, window, cx| f(window, cx))).expect("the window");
+        }
+
+        /// Twice: a card learns its width from the first frame.
+        fn draw(&mut self) {
+            for _ in 0..2 {
+                self.on_window(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+            }
+        }
+
+        fn input(&mut self, event: PlatformInput) {
+            self.draw();
+            self.on_window(|window, cx| {
+                window.dispatch_event(event, cx);
+            });
+        }
+
+        pub fn press(&mut self, at: Point<Pixels>) {
+            self.input(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }));
+        }
+
+        /// Moves with the button held.
+        pub fn drag(&mut self, to: Point<Pixels>) {
+            self.input(PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), ..Default::default() }));
+        }
+
+        pub fn lift(&mut self, at: Point<Pixels>) {
+            self.input(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: at, click_count: 1, ..Default::default() }));
+        }
+
+        pub fn click(&mut self, at: Point<Pixels>) {
+            self.press(at);
+            self.lift(at);
+        }
+
+        pub fn key(&mut self, key: &'static str) {
+            self.draw();
+            let key = Keystroke::parse(key).expect("a key");
+            self.on_window(|window, cx| {
+                window.dispatch_keystroke(key, cx);
+            });
+        }
+
+        pub fn view<R>(&mut self, f: impl FnOnce(&mut V, &mut Context<V>) -> R) -> R {
+            self.cx.update(|cx| self.window.update(cx, |view, _, cx| f(view, cx))).expect("the window")
+        }
+
+        /// Clicks all over the card between two heights, after `before` each
+        /// time: every button there is met.
+        pub fn click_all_over(&mut self, heights: std::ops::Range<f32>, mut before: impl FnMut(&mut V, &mut Context<V>)) {
+            const STEP: f32 = 16.0;
+            let across = |to: f32, from: f32| (0..).map(move |i| from + STEP * i as f32).take_while(move |v| *v < to);
+            for y in across(heights.end, heights.start) {
+                for x in across(Self::SIZE.0 - 8.0, 8.0) {
+                    self.view(&mut before);
+                    self.click(point(px(x), px(y)));
+                }
+            }
+        }
+    }
+
+    static RUN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// Where the games of the test that runs are saved: a folder of its own,
+    /// as the one before may still be writing.
+    pub fn state_dir() -> std::path::PathBuf {
+        let run = RUN.load(std::sync::atomic::Ordering::Relaxed);
+        std::env::temp_dir().join(format!("mandara-test-{}", std::process::id())).join(run.to_string())
+    }
+
+    /// Runs `steps`, then ends. Observers have run between two updates. One
+    /// at a time, and each starts without a save.
     pub fn in_shell<F: Future<Output = ()> + 'static>(steps: impl FnOnce(AsyncApp) -> F + 'static) {
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let done = std::rc::Rc::new(std::cell::Cell::new(false));
         let ran = done.clone();
         // No photo leaves for the network from a test.

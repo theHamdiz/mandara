@@ -16,7 +16,7 @@ use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInst
 
 use crate::games;
 use crate::games::jigsaw::board::CELL;
-use crate::games::jigsaw::model::{Jigsaw, count_index};
+use crate::games::jigsaw::model::{Cut, Jigsaw, count_index};
 use crate::games::jigsaw::picture::Source;
 use crate::games::jigsaw::view::{JigsawView, panel_size};
 use crate::games::sudoku::view::Surface;
@@ -30,12 +30,16 @@ const ACTIONS: [&str; 10] = ["status", "new", "online", "open", "wallpaper", "bu
 const ON_THE_TABLE: [&str; 4] = ["move", "turn", "tray", "undo"];
 
 /// Says what is missing for `action` with `pieces` pieces there: a puzzle,
-/// and how to get one.
+/// and how to get one. While one is made, the one there is about to go.
 fn ready_for(action: &str, pieces: usize, making: bool) -> Result<(), String> {
-    match (pieces == 0 && ON_THE_TABLE.contains(&action), making) {
-        (false, _) => Ok(()),
-        (true, true) => Err(t("The puzzle is still being made").into()),
-        (true, false) => Err(t("There is no puzzle yet. Start one with `picture-puzzle new`.").into()),
+    if !ON_THE_TABLE.contains(&action) {
+        Ok(())
+    } else if making {
+        Err(t("The puzzle is still being made").into())
+    } else if pieces == 0 {
+        Err(t("There is no puzzle yet. Start one with `picture-puzzle new`.").into())
+    } else {
+        Ok(())
     }
 }
 
@@ -86,14 +90,19 @@ pub fn register(r: &mut PluginRegistry) {
                     return Ok(false);
                 }
                 let n = m.game.as_ref().map_or(0, games::jigsaw::board::Game::len);
-                let count = |v: Option<&str>| v.map_or(Ok(m.settings.count), |v| v.trim().parse::<u32>().map(count_index).map_err(|_| "a number of pieces (12 to 300)".to_string()));
+                // A number is a choice, whatever the settings say.
+                let default = m.settings.cut();
+                let cut = |v: Option<&str>| match v.map(|v| v.trim().parse::<u32>()) {
+                    None => Ok(default),
+                    Some(Ok(n)) => Ok(Cut { count: count_index(n), picked: true, ..default }),
+                    Some(Err(_)) => Err("a number of pieces (12 to 300)".to_string()),
+                };
                 ready_for(action, n, m.making())?;
                 let piece = || value.and_then(|v| v.trim().parse::<usize>().ok()).filter(|p| (1..=n).contains(p)).map(|p| p - 1).ok_or_else(|| format!("a piece from 1 to {n}"));
-                let turned = m.settings.turned;
                 Ok(match action {
                     "new" => {
-                        let count = count(value)?;
-                        m.next(count, turned, cx);
+                        let cut = cut(value)?;
+                        m.next(cut, cx);
                         true
                     }
                     "online" => {
@@ -101,25 +110,25 @@ pub fn register(r: &mut PluginRegistry) {
                             None => m.subject(),
                             Some(v) => Subject::parse(v).ok_or_else(|| format!("a subject: {}", Subject::ALL.map(Subject::id).join(", ")))?,
                         };
-                        let count = count(more)?;
-                        m.start_online(subject, count, turned, cx);
+                        let cut = cut(more)?;
+                        m.start_online(subject, cut, cx);
                         true
                     }
                     "open" => {
                         let path = value.filter(|v| !v.trim().is_empty()).ok_or_else(|| "open <picture file> [pieces]".to_string())?;
-                        let count = count(more)?;
-                        m.start(Source::File(mandara_config::paths::expand_tilde(path)), count, turned, cx);
+                        let cut = cut(more)?;
+                        m.start(Source::File(mandara_config::paths::expand_tilde(path)), cut, cx);
                         true
                     }
                     "wallpaper" => {
-                        let count = count(value)?;
+                        let cut = cut(value)?;
                         // The one on the monitor you are on.
                         let monitor = crate::outputs::focused_monitor(cx);
-                        m.use_wallpaper(count, turned, monitor.as_deref(), cx)
+                        m.use_wallpaper(cut, monitor.as_deref(), cx)
                     }
                     "built-in" => {
-                        let count = count(value)?;
-                        m.start(Source::Builtin, count, turned, cx);
+                        let cut = cut(value)?;
+                        m.start(Source::Builtin, cut, cx);
                         true
                     }
                     "move" => {
@@ -157,7 +166,8 @@ mod tests {
             assert!(ACTIONS.contains(&action), "{action}");
             assert!(ready_for(action, 0, false).unwrap_err().contains("picture-puzzle new"), "{action}");
             assert!(!ready_for(action, 0, true).unwrap_err().contains("picture-puzzle new"), "{action}: one is on its way");
-            assert_eq!(ready_for(action, 12, true), Ok(()));
+            assert_eq!(ready_for(action, 12, false), Ok(()));
+            assert_eq!(ready_for(action, 12, true), ready_for(action, 0, true), "{action} would be lost with the old one");
         }
         for action in ACTIONS.into_iter().filter(|a| !ON_THE_TABLE.contains(a)) {
             assert_eq!(ready_for(action, 0, false), Ok(()), "{action}");

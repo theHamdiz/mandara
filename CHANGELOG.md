@@ -294,15 +294,17 @@ you like.
   went missing in a narrow sidebar.
 - **Game commands.** A key bound to a game's command works the first time,
   while the game is still loading, too, and its answer in the launcher reads
-  like any other.
+  like any other. One that took too long doesn't run later on its own.
+- **A new Sudoku.** While you choose its level and while it is made, keys,
+  digits and tools no longer change the board it replaces.
 - **Sudoku's clock.** It stops while the screen is locked, and once you turn
   away from its card, also when the sidebar is closed or the timer hidden.
 - **Saved games.** A Sudoku or 2048 save that can't be read just now is moved
   aside instead of being written over. If that fails too, it stays as it is
   and a notification says so.
 - **2048's size.** A size set while the game was away counts for a board nobody
-  has played on yet, and a size picked in the game stays when another
-  setting changes.
+  has played on yet, and a size picked in the game stays, whatever the
+  setting says.
 - **2048's name in Arabic.** It stands at the right edge of the desktop card
   as well.
 - **New desktop widgets.** A widget you add takes a free place instead of

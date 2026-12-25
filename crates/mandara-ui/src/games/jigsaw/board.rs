@@ -12,6 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::super::dealt::Dealt;
 use super::super::rng::Rng;
 
 /// Units in a cell.
@@ -130,6 +131,23 @@ pub fn turned(p: (i32, i32), turn: u8) -> (i32, i32) {
 /// The px of a cell in the panel's table.
 pub fn table_cell(cols: u8, rows: u8) -> f32 {
     ((TABLE.0 - 2.0 * TABLE_MARGIN) / f32::from(cols)).min((TABLE.1 - 2.0 * TABLE_MARGIN) / f32::from(rows))
+}
+
+/// The piece count and the turning.
+impl Dealt for Game {
+    type Kind = (u8, bool);
+
+    fn kind(&self) -> Self::Kind {
+        (self.count, self.turned)
+    }
+
+    fn picked(&self) -> bool {
+        self.picked
+    }
+
+    fn touched(&self) -> bool {
+        self.moves > 0
+    }
 }
 
 impl Game {

@@ -13,6 +13,7 @@ use gpui::{App, AppContext as _, Context, Entity};
 use super::super::Accent;
 use super::super::attention::{self, Attention, Played};
 use super::super::clock::PlayClock;
+use super::super::dealt::outdated;
 use super::super::jobs::Jobs;
 use super::super::save_io::{self, Persist, Saver};
 use super::board::{Face, Game, Level, RECORDS, Shape, State, Stats};
@@ -63,6 +64,11 @@ impl Settings {
         }
     }
 
+    /// The field they ask for.
+    fn field(&self) -> (Level, Shape) {
+        (self.level, self.shape(self.level))
+    }
+
     pub fn shape(&self, level: Level) -> Shape {
         level.shape().unwrap_or(self.custom)
     }
@@ -96,12 +102,6 @@ struct Lay {
     dealt: u64,
     /// Set once that game is gone.
     stop: Arc<AtomicBool>,
-}
-
-/// Whether a saved field was made before the level setting changed, and
-/// nobody has touched it since or picked its level.
-fn outdated(now: &Settings, g: &Game) -> bool {
-    g.state == State::Fresh && g.flags == 0 && !g.picked && (g.level, g.shape) != (now.level, now.shape(now.level))
 }
 
 pub struct Mines {
@@ -182,11 +182,9 @@ impl Mines {
             cx.observe(&crate::state::config(cx), |m: &mut Self, store, cx| {
                 let next = Settings::of(store.read(cx).get());
                 if next != m.settings {
-                    let was = std::mem::replace(&mut m.settings, next);
-                    // An untouched field follows the settings at once; a
-                    // game in play stays as it is until the next one.
-                    let moved = (was.level, was.shape(was.level)) != (next.level, next.shape(next.level));
-                    if moved && m.laying.is_none() && m.game.as_ref().is_some_and(|g| g.state == State::Fresh && g.flags == 0) {
+                    m.settings = next;
+                    // Not under the first click, while its field is laid.
+                    if m.laying.is_none() && m.game.as_ref().is_some_and(|g| outdated(g, next.field())) {
                         m.new_game(None, None, cx);
                     }
                     cx.notify();
@@ -229,7 +227,7 @@ impl Mines {
                 self.resized(cx);
             }
         }
-        if self.game.as_ref().is_none_or(|g| outdated(&self.settings, g)) {
+        if self.game.as_ref().is_none_or(|g| outdated(g, self.settings.field())) {
             self.new_game(None, None, cx);
         }
         attention::sync(self, cx);
@@ -254,8 +252,9 @@ impl Mines {
     /// A new game (`level`: that one, else the setting's; `seed`: that
     /// field, else a fresh one).
     pub fn new_game(&mut self, level: Option<Level>, seed: Option<u64>, cx: &mut Context<Self>) {
+        let picked = level.is_some();
         let level = level.unwrap_or(self.settings.level);
-        self.game = Some(Game { picked: level != self.settings.level, ..Game::new(level, self.settings.shape(level)) });
+        self.game = Some(Game { picked, ..Game::new(level, self.settings.shape(level)) });
         self.call_off();
         self.seed = seed;
         self.clock = PlayClock::default();
@@ -264,6 +263,12 @@ impl Mines {
         self.resized(cx);
         save_io::changed(self, cx);
         cx.notify();
+    }
+
+    /// The next game: of the level picked for this one, else the setting's.
+    pub fn next(&mut self, cx: &mut Context<Self>) {
+        let picked = self.game.as_ref().filter(|g| g.picked).map(|g| g.level);
+        self.new_game(picked, None, cx);
     }
 
     /// Nobody waits for the field being worked out any more.
@@ -456,6 +461,7 @@ impl Mines {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::testing::{in_shell, set_game};
     use super::super::board::Mark;
     use super::*;
 
@@ -470,14 +476,44 @@ mod tests {
         (m, job)
     }
 
+    /// Picked in the game, also when the settings said the same: whatever
+    /// they say later, and after a restart.
     #[test]
-    fn a_level_set_while_the_game_was_away_counts_for_an_untouched_field() {
-        let now = Settings::of(&toml::from_str("[plugins.settings.minesweeper]\nlevel = \"expert\"").unwrap());
-        let of = |level| Game::new(level, now.shape(level));
-        let mut g = of(Level::Beginner);
-        assert!(outdated(&now, &g) && !outdated(&now, &of(Level::Expert)));
-        assert!(!outdated(&now, &Game { picked: true, ..g.clone() }), "its level was picked in the game");
-        assert!(g.set_mark(3, Mark::Flag) && !outdated(&now, &g), "in play");
+    fn a_level_picked_in_the_game_outlasts_the_settings() {
+        in_shell(async |mut cx| {
+            let model = cx.update(Mines::create);
+            let dealt = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().map(|g| g.level).unwrap());
+            model.update(&mut cx, |m, cx| m.on_loaded(None, cx));
+            set_game(&mut cx, ID, "level", "expert");
+            assert_eq!(dealt(&cx), Level::Expert, "nobody picked it: it follows");
+            model.update(&mut cx, |m, cx| m.new_game(Some(Level::Expert), None, cx));
+            set_game(&mut cx, ID, "level", "beginner");
+            assert_eq!(dealt(&cx), Level::Expert);
+            let saved = model.read_with(&cx, |m, _| m.snapshot());
+            model.update(&mut cx, |m, cx| m.on_loaded(save::parse(&saved), cx));
+            assert_eq!(dealt(&cx), Level::Expert, "read back");
+            model.update(&mut cx, |m, cx| m.next(cx));
+            assert_eq!(dealt(&cx), Level::Expert, "and so does the next one");
+            model.update(&mut cx, |m, cx| m.new_game(None, None, cx));
+            assert_eq!(dealt(&cx), Level::Beginner, "as the settings say");
+        });
+    }
+
+    /// A version that didn't note it: nobody knows, so it stays.
+    #[test]
+    fn a_level_of_an_older_save_stays() {
+        in_shell(async |mut cx| {
+            let model = cx.update(Mines::create);
+            model.update(&mut cx, |m, cx| m.on_loaded(None, cx));
+            let saved = String::from_utf8(model.read_with(&cx, |m, _| m.snapshot())).unwrap();
+            set_game(&mut cx, ID, "level", "expert");
+            for (noted, kind) in [(r#","picked":false"#, Level::Expert), ("", Level::Beginner)] {
+                let save = saved.replace(r#","picked":false"#, noted);
+                assert_eq!(save == saved, !noted.is_empty());
+                model.update(&mut cx, |m, cx| m.on_loaded(save::parse(save.as_bytes()), cx));
+                assert_eq!(model.read_with(&cx, |m, _| m.game.as_ref().map(|g| g.level)), Some(kind));
+            }
+        });
     }
 
     #[test]
