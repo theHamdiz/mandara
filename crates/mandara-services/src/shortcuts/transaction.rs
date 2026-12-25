@@ -204,6 +204,7 @@ pub(super) fn apply(
             session.target,
             compositor::Target::Mango
                 | compositor::Target::Sway
+                | compositor::Target::Scroll
                 | compositor::Target::Hyprland
                 | compositor::Target::Niri
         ) {

@@ -1175,7 +1175,7 @@ Border grab area
 Border width
 Both
 Both Shift keys
-Both buttons together click the middle one (MangoWM, Niri, Sway, River)
+Both buttons together click the middle one (MangoWM, Niri, Sway, River, scroll)
 Both: picked at random from the verses and hadith together
 Bottom
 Bottom center
@@ -1575,7 +1575,7 @@ Choose at most 32 source folders, using absolute paths.
 Choose between 1 and {max} reminders a day
 Choose displays
 Choose it again to make it your wallpaper.
-Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay or pinnacle (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
+Choose mango, niri, hyprland, umbriel, sway, river, kwin, aqueous, labwc, cosmic, driftwm, jay, pinnacle, scroll or dwl (default: detected). Missing compositors can be installed after asking. KWin requires an existing Plasma installation.
 Choose matching login and lock designs in Studio.
 Choose one ayah to copy as an image
 Choose shared, sockets, devices or filesystems.
@@ -3770,7 +3770,7 @@ Hyprland and Umbriel only
 Hyprland has no workspace for this place
 Hyprland layout & groups
 Hyprland only
-Hyprland, Niri and Umbriel switch it per fullscreen window; MangoWM and Sway treat it as on
+Hyprland, Niri and Umbriel switch it per fullscreen window; MangoWM, Sway and scroll treat it as on
 I am no bird; and no net ensnares me; I am a free human being with an independent will.
 I am not sick. I am broken. But I am happy to be alive as long as I can paint.
 I did this today
@@ -4797,6 +4797,7 @@ Mandara can't read {settings} ({error}). Everything else in the file reads, and 
 Mandara can't read ~/.config/jay/config.toml, so it can't say which lines are missing. Fix this first, then run this command again:
 Mandara can't run this update here ({command})
 Mandara can't set this on Sway
+Mandara can't set this on scroll
 Mandara can't set window animations on this compositor yet
 Mandara can't tell which bootloader starts this machine ({why}), so the menu can't be changed safely. The splash still can.
 Mandara can't uninstall itself from here
@@ -4874,9 +4875,9 @@ MangoWM's configuration is not valid TOML.
 MangoWM's global settings must be a table.
 MangoWM's optional sources must be a path or a list of paths.
 MangoWM's system configuration is too large to copy safely.
-MangoWM, Niri, Hyprland, Sway, River
-MangoWM, Niri, Hyprland, Umbriel, Sway
-MangoWM, Niri, Umbriel, Sway, River
+MangoWM, Niri, Hyprland, Sway, River, scroll
+MangoWM, Niri, Hyprland, Umbriel, Sway, scroll
+MangoWM, Niri, Umbriel, Sway, River, scroll
 Manifest: id, name, zone, permissions, settings
 Manual
 Manual downloads:
@@ -5368,7 +5369,7 @@ Night light
 Night light can't warm your screen
 Night light schedule: sunset to sunrise, fixed times, or always
 Night light state, schedule and next change (JSON)
-Night light uses wlr-gamma-control, which MangoWM, Hyprland and Sway offer. Niri doesn't implement it yet; there, use its own settings or a tool built for it.
+Night light uses wlr-gamma-control, which MangoWM, Hyprland, Sway, scroll and dwl offer. Niri doesn't implement it yet; there, use its own settings or a tool built for it.
 Night light: on (warm now and follow the schedule), off, toggle until the next change, or auto (drop the toggle)
 Night temperature
 Nine
@@ -5934,6 +5935,7 @@ Once per login, when KeePassXC is running with a locked database, Mandara's dial
 Once per session
 One
 One I choose
+One above another
 One app's screen time over the last seven days
 One button per app
 One centered island that morphs
@@ -6771,7 +6773,7 @@ Rasselas
 Rates by ExchangeRate-API · {date}
 Rates in bytes (MB/s) or bits (Mb/s)
 Rather than love, than money, than fame, give me truth.
-Raw compositor dispatch (MangoWM function, Hyprland dispatcher, Niri or Umbriel action, Sway or River command)
+Raw compositor dispatch (MangoWM function, Hyprland dispatcher, Niri or Umbriel action, Sway, scroll or River command)
 Ray detail
 Rays
 Re-derive the theme (Material You) from each wallpaper you pick
@@ -8155,6 +8157,7 @@ Start an app at login again
 Start an encrypted backup of the configured folders
 Start an installed app (desktop id) or a command at login
 Start at login
+Start dwl with “dwl -s mandara”, and Mandara starts with it
 Start from the example plugin
 Start hotspot
 Start it with `mandara`; its CPU and memory appear here live.
@@ -9253,6 +9256,7 @@ These files move to the Trash:
 These files unpack to more than Mandara accepts at once
 These values would change the structure of the shortcut configuration.
 They can because they think they can.
+They can't be listed here. To open Mandara with a key, add one in dwl's config.h that runs a command such as “mandara msg launcher toggle”, then build dwl again.
 They'll be asked to choose a password the first time they sign in.
 They'll choose a new password at their next login.
 Thickness
@@ -9361,6 +9365,7 @@ This month at a glance
 This month on the desktop, with your events
 This month with today marked, month paging and your next event
 This name is reserved for the system
+This needs a dwl built with its ipc patch. As shipped, dwl only reports its tags, layout and focused window.
 This operation is unavailable for the selected filesystem.
 This package is made for a different kind of Linux. The same app may be on Flathub.
 This pattern {problem}
@@ -9489,7 +9494,9 @@ To start Mandara with Jay, add this to the on-graphics-initialized list in ~/.co
 To start Mandara with Jay, remove your on-graphics-initialized setting from ~/.config/jay/config.toml and put this near the top instead, before the first [section]. It keeps what you start now:
 To start Mandara with Jay, set this near the top of ~/.config/jay/config.toml, before the first [section]:
 To start Mandara with Pinnacle, add the line for your config's language at the end of its setup function, after the tags:
+To start Mandara with dwl, start dwl like this, without an & after it: that is also how dwl tells Mandara about its tags.
 To start Mandara with labwc, add the line “{command} &” to ~/.config/labwc/autostart.
+To switch tags and layouts from Mandara, build dwl with its ipc patch.
 To use bitter words, when kind words are at hand, is like picking unripe fruit when the ripe fruit is there.
 To-do
 To-do list
@@ -10593,6 +10600,7 @@ Your theme's colours; a click copies one
 Your time in each app shows up here as you use them
 Your to-dos, a sticky note, the focus timer, a quote and notebook tabs on the desktop; tick tasks and run the timer right there
 Your translation appears here
+Your version of scroll can't blur behind windows. A newer one can.
 Your wallpaper, an image of your choice or a solid color
 Your wallpaper, frosted, behind the side bars; lower the opacity to see it
 Your web browser
@@ -10755,6 +10763,15 @@ down
 download failed: {error}
 download size in MB (default from settings)
 drive (/dev/sdb or its model) or any of its volumes
+dwl can only change the tags of the focused window
+dwl has no config file. Its settings and shortcuts are in the config.h it is built from, so there is nothing for Mandara to check or change.
+dwl has no config file: its settings and shortcuts are in the config.h it is built from. Start it with “dwl -s mandara”, and Mandara shows its tags, layout and focused window. To switch tags and layouts from Mandara, build dwl with its ipc patch.
+dwl has no config to reload: a change needs a new build and a new start
+dwl has no window animations
+dwl isn't sharing its tags with Mandara. Start it with dwl -s mandara, or build dwl with its ipc patch.
+dwl's settings are part of dwl itself: change config.h and build it again
+dwl's shortcuts are in the config.h it is built from, so they can't be listed or changed here.
+dwl's shortcuts are part of dwl itself
 e.g. %a %-d %b · %d/%m/%Y · %A
 e.g. 1.1.1.1,9.9.9.9
 e.g. 192.168.1.1 (- for none)
@@ -11077,6 +11094,7 @@ scheme style
 score hidden
 screen edge
 screen time today
+scroll reads Mandara's file where your config includes it. Mandara adds that line at the end, so its colours, gaps and window looks apply over the settings above it, but not over any you add below it. The bar's layout pill switches between placing new windows side by side and one above another, and Mandara's Overview action shows all of scroll's workspaces.
 search text (rest of the line)
 search text, e.g. wallpaper or /g rust
 search text, optionally with --index N and --dry-run

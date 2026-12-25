@@ -120,7 +120,8 @@ pub fn native_locked(
         Target::Jay if path == "/idle/locked_screen_off_s" => Some(JAY_SCREEN_OFF),
         Target::Jay if path == "/compositor/autostart" => Some(JAY_AUTOSTART),
         Target::Pinnacle if path == "/compositor/autostart" => Some(PINNACLE_AUTOSTART),
-        target @ (Target::Labwc | Target::Cosmic | Target::Drift | Target::Jay | Target::Pinnacle) => {
+        Target::Dwl if path == "/compositor/autostart" => Some(DWL_AUTOSTART),
+        target @ (Target::Labwc | Target::Cosmic | Target::Drift | Target::Jay | Target::Pinnacle | Target::Dwl) => {
             (path.starts_with("/compositor/") || path == "/integrations/compositor_borders")
                 .then(|| target.settings_elsewhere())
                 .flatten()
@@ -133,15 +134,22 @@ pub fn native_locked(
 /// from the person: setup prints it.
 pub const JAY_AUTOSTART: &str = tk("Run “mandara setup --compositor jay” for the lines that start Mandara with Jay");
 pub const PINNACLE_AUTOSTART: &str = tk("Run “mandara setup --compositor pinnacle” for the line that starts Mandara with Pinnacle");
+pub const DWL_AUTOSTART: &str = tk("Start dwl with “dwl -s mandara”, and Mandara starts with it");
+/// dwl reads no config while it runs.
+pub const DWL_RELOAD: &str = tk("dwl has no config to reload: a change needs a new build and a new start");
 /// Jay reloads only by its own shortcut or its `auto-reload` option.
 pub const JAY_RELOAD: &str = tk("Jay can't be asked to reload. Use its own reload shortcut.");
 
 pub fn reload_locked(running: Option<mandara_config::compositor::Target>) -> Option<&'static str> {
-    (running == Some(mandara_config::compositor::Target::Jay)).then_some(JAY_RELOAD)
+    match running? {
+        mandara_config::compositor::Target::Jay => Some(JAY_RELOAD),
+        mandara_config::compositor::Target::Dwl => Some(DWL_RELOAD),
+        _ => None,
+    }
 }
 
 /// Why a cursor option does nothing under the running compositor
-/// (`running`: MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle), from `INPUT_OPTIONS`.
+/// (`running`: MangoWM, Niri, Hyprland, Umbriel, Sway, River, KWin, Aqueous, labwc, COSMIC, DriftWM, Jay, Pinnacle, scroll, dwl), from `INPUT_OPTIONS`.
 pub fn cursor_locked(
     path: &str,
     running: Option<mandara_config::compositor::Target>,
@@ -253,7 +261,7 @@ pub fn entries() -> Vec<Setting> {
             KEYBOARD,
             "/compositor/input/keyboard/numlock",
             tk("Num Lock on at login"),
-            tk("MangoWM, Niri, Hyprland, Umbriel, Sway"),
+            tk("MangoWM, Niri, Hyprland, Umbriel, Sway, scroll"),
             Choice(TRI),
         ),
         s(
@@ -322,7 +330,7 @@ pub fn entries() -> Vec<Setting> {
             MOUSE,
             "/compositor/input/mouse/scroll_factor",
             tk("Scroll speed"),
-            tk("MangoWM, Niri, Hyprland, Sway, River"),
+            tk("MangoWM, Niri, Hyprland, Sway, River, scroll"),
             optional(0.1, 5.0, 0.1, "×", 1.0),
         ),
         s(
@@ -330,7 +338,7 @@ pub fn entries() -> Vec<Setting> {
             MOUSE,
             "/compositor/input/mouse/scroll_method",
             tk("Scroll method"),
-            tk("MangoWM, Niri, Hyprland, Sway, River"),
+            tk("MangoWM, Niri, Hyprland, Sway, River, scroll"),
             Choice(SCROLL),
         ),
         s(
@@ -338,7 +346,7 @@ pub fn entries() -> Vec<Setting> {
             MOUSE,
             "/compositor/input/mouse/middle_emulation",
             tk("Middle-click emulation"),
-            tk("Both buttons together click the middle one (MangoWM, Niri, Sway, River)"),
+            tk("Both buttons together click the middle one (MangoWM, Niri, Sway, River, scroll)"),
             Choice(TRI),
         ),
         // Input: touchpad
@@ -387,7 +395,7 @@ pub fn entries() -> Vec<Setting> {
             TOUCHPAD,
             "/compositor/input/touchpad/speed",
             tk("Pointer speed"),
-            tk("MangoWM, Niri, Umbriel, Sway, River"),
+            tk("MangoWM, Niri, Umbriel, Sway, River, scroll"),
             optional(-1.0, 1.0, 0.05, "", 0.0),
         ),
         s(
@@ -395,7 +403,7 @@ pub fn entries() -> Vec<Setting> {
             TOUCHPAD,
             "/compositor/input/touchpad/accel_profile",
             tk("Acceleration"),
-            tk("MangoWM, Niri, Umbriel, Sway, River"),
+            tk("MangoWM, Niri, Umbriel, Sway, River, scroll"),
             Choice(ACCEL),
         ),
         s(
@@ -403,7 +411,7 @@ pub fn entries() -> Vec<Setting> {
             TOUCHPAD,
             "/compositor/input/touchpad/scroll_method",
             tk("Scroll method"),
-            tk("MangoWM, Niri, Umbriel, Sway, River"),
+            tk("MangoWM, Niri, Umbriel, Sway, River, scroll"),
             Choice(SCROLL),
         ),
         s(
@@ -427,7 +435,7 @@ pub fn entries() -> Vec<Setting> {
             TOUCHPAD,
             "/compositor/input/touchpad/middle_emulation",
             tk("Middle-click emulation"),
-            tk("MangoWM, Niri, Hyprland, Sway, River"),
+            tk("MangoWM, Niri, Hyprland, Sway, River, scroll"),
             Choice(TRI),
         ),
         s(
@@ -435,7 +443,7 @@ pub fn entries() -> Vec<Setting> {
             TOUCHPAD,
             "/compositor/input/touchpad/left_handed",
             tk("Left-handed"),
-            tk("MangoWM, Niri, Umbriel, Sway, River"),
+            tk("MangoWM, Niri, Umbriel, Sway, River, scroll"),
             Choice(TRI),
         ),
         s(
@@ -443,7 +451,7 @@ pub fn entries() -> Vec<Setting> {
             TOUCHPAD,
             "/compositor/input/touchpad/disable_with_mouse",
             tk("Off while a mouse is plugged in"),
-            tk("MangoWM, Niri, Umbriel, Sway, River"),
+            tk("MangoWM, Niri, Umbriel, Sway, River, scroll"),
             Choice(TRI),
         ),
         // Themes → Cursor (the theme gallery is `app/cursor_page.rs`; the
@@ -737,7 +745,7 @@ mod tests {
 
     #[test]
     fn compositors_with_their_own_settings_keep_them_but_shell_controls_stay_available() {
-        use mandara_config::compositor::{COSMIC_SETTINGS, JAY_SETTINGS, LABWC_SETTINGS, PINNACLE_SETTINGS, Target};
+        use mandara_config::compositor::{COSMIC_SETTINGS, DWL_SETTINGS, JAY_SETTINGS, LABWC_SETTINGS, PINNACLE_SETTINGS, Target};
         assert_eq!(native_locked("/idle/locked_screen_off_s", Some(Target::Jay)), Some(JAY_SCREEN_OFF));
         assert_eq!(native_locked("/idle/locked_screen_off_s", Some(Target::Pinnacle)), None);
         for (target, note) in [
@@ -745,6 +753,7 @@ mod tests {
             (Target::Cosmic, COSMIC_SETTINGS),
             (Target::Jay, JAY_SETTINGS),
             (Target::Pinnacle, PINNACLE_SETTINGS),
+            (Target::Dwl, DWL_SETTINGS),
         ] {
             for path in [
                 "/compositor/look/rounding",
@@ -756,6 +765,7 @@ mod tests {
             let start = match target {
                 Target::Jay => JAY_AUTOSTART,
                 Target::Pinnacle => PINNACLE_AUTOSTART,
+                Target::Dwl => DWL_AUTOSTART,
                 _ => note,
             };
             assert_eq!(native_locked("/compositor/autostart", Some(target)), Some(start), "{target:?}");
@@ -768,7 +778,7 @@ mod tests {
             ] {
                 assert_eq!(native_locked(path, Some(target)), None, "{path}");
             }
-            assert_eq!(reload_locked(Some(target)).is_some(), target == Target::Jay, "{target:?}");
+            assert_eq!(reload_locked(Some(target)).is_some(), matches!(target, Target::Jay | Target::Dwl), "{target:?}");
         }
     }
     /// Every W6 path resolves, round-trips, and its optional sliders accept
@@ -889,13 +899,16 @@ mod tests {
                 "{} ({key}): [MangoWM, Niri, Hyprland, Umbriel, Sway, River]",
                 s.path
             );
-            assert!(!support[Target::KWin.index()..].contains(&true), "{key}: the others keep their own settings");
+            for target in Target::ALL.into_iter().filter(|t| t.self_configured()) {
+                assert!(!support[target.index()], "{key}: {target:?} keeps its own settings");
+            }
+            assert_eq!(support[Target::Scroll.index()], support[Target::Sway.index()], "{key}: scroll takes Sway's input settings");
             // The help text tells the truth about partial support: it names
             // exactly the compositors that carry the option.
             // KWin locks the whole input section with its System Settings
             // explanation. Within the drop-in backends, partial support is
             // also named in each control's help.
-            if support[..Target::KWin.index()].contains(&false) {
+            if Target::ALL.iter().any(|t| !t.self_configured() && !support[t.index()]) {
                 let help = mandara_i18n::tr(s.help);
                 let names: Vec<&str> = Target::ALL
                     .iter()

@@ -8,6 +8,7 @@ use super::*;
 pub(super) fn empty_note(target: Target) -> &'static str {
     match target {
         Target::Pinnacle => t("Pinnacle's shortcuts are part of your own config program. The shortcuts sheet lists them while Pinnacle runs."),
+        Target::Dwl => t("dwl's shortcuts are in the config.h it is built from, so they can't be listed or changed here."),
         _ => t("No shortcuts found in your compositor config."),
     }
 }
@@ -47,12 +48,12 @@ impl StudioView {
         }
         // Shortcuts that aren't in a file: nothing to search or read again.
         if let Some(data) = &self.native_shortcuts.data
-            && data.session.target == Target::Pinnacle
+            && let target @ (Target::Pinnacle | Target::Dwl) = data.session.target
         {
             return div()
                 .text_color(p.on_surface_variant.hsla())
                 .line_height(px(LEADING_19_PX))
-                .child(mandara_ui::bidi::paragraph(empty_note(Target::Pinnacle)))
+                .child(mandara_ui::bidi::paragraph(empty_note(target)))
                 .into_any_element();
         }
         let details = self.native_details(p, cx);

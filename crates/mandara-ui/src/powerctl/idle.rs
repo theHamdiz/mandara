@@ -588,12 +588,12 @@ fn screens_via_compositor(on: bool, cx: &App) {
         CompositorKind::Umbriel => {
             backend.dispatch_raw(if on { "dpms-on" } else { "dpms-off" }, &[])
         }
-        // `output * power on|off` (sway-output(5)).
-        CompositorKind::Sway => {
+        // `output * power on|off` (sway-output(5), scroll-output(5)).
+        CompositorKind::Sway | CompositorKind::Scroll => {
             backend.dispatch_raw("output", &["*", "power", if on { "on" } else { "off" }])
         }
-        // Aqueous's IPC has no output power action; labwc and COSMIC have
-        // no IPC (both offer wlr-output-power-management, tried first). Jay
+        // Aqueous's IPC has no output power action; labwc, COSMIC and dwl
+        // have no IPC (all offer wlr-output-power-management, tried first). Jay
         // has neither: only its own `idle` setting turns displays off.
         CompositorKind::MangoWM
         | CompositorKind::River
@@ -602,7 +602,8 @@ fn screens_via_compositor(on: bool, cx: &App) {
         | CompositorKind::Cosmic
         | CompositorKind::DriftWM
         | CompositorKind::Jay
-        | CompositorKind::Pinnacle => {
+        | CompositorKind::Pinnacle
+        | CompositorKind::Dwl => {
             tracing::warn!(
                 "idle: {:?} without wlr-output-power-management; screens stay on",
                 backend.kind()

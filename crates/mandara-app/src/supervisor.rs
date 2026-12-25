@@ -250,6 +250,10 @@ fn sleep_unless_stopped(duration: Duration, stop: &std::sync::atomic::AtomicBool
 /// clean exit (`mandara msg quit`) ends supervision; too many crashes in a
 /// short time stop restarts so a broken build can't spin forever.
 pub fn supervise() -> Result<()> {
+    // Under `dwl -s mandara` the standard input is dwl's status pipe, which
+    // has to be read for as long as dwl runs: here, because the shell comes
+    // and goes.
+    mandara_compositor::dwl::relay::claim_stdin();
     let socket = paths::ipc_socket();
     let runtime_dir = mandara_theme::desktop_colors::runtime_dir();
     let supervision = || {
