@@ -401,12 +401,21 @@ static FROST_FAILED: std::sync::Mutex<Option<HashSet<PathBuf>>> = std::sync::Mut
 /// menu): its cached file when it exists, else made once in the background
 /// (callers redraw shortly and ask again).
 pub fn frosted(path: &Path) -> Frost {
+    frosted_with_sigma(path, FROSTED_SIGMA)
+}
+
+/// Like [`frosted`], with a configurable Gaussian blur `sigma` (px).
+/// Cached per `(path, mtime, sigma)` so changing intensity regenerates cleanly.
+pub fn frosted_with_sigma(path: &Path, sigma: f32) -> Frost {
     use std::collections::HashSet;
     use std::sync::Mutex;
     static MAKING: Mutex<Option<PathBuf>> = Mutex::new(None);
+    let sigma = if sigma.is_finite() { sigma.clamp(0.5, 30.0) } else { FROSTED_SIGMA };
+    let sigma_key = (sigma * 10.0).round() as u32;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut h);
     std::fs::metadata(path).and_then(|m| m.modified()).ok().hash(&mut h);
+    sigma_key.hash(&mut h);
     let out = mandara_config::paths::cache_dir().join("frosted").join(format!("{:016x}.png", h.finish()));
     if out.is_file() {
         return Frost::Ready(out);
@@ -423,7 +432,7 @@ pub fn frosted(path: &Path) -> Frost {
     std::thread::spawn(move || {
         let made = (|| -> Result<(), String> {
             let img = open_still(&src)?.thumbnail(FROSTED_W, FROSTED_W).to_rgb8();
-            let blurred = image::imageops::blur(&img, FROSTED_SIGMA);
+            let blurred = image::imageops::blur(&img, sigma);
             cache::write(&out, |writer| image::DynamicImage::ImageRgb8(blurred).write_to(writer, image::ImageFormat::Png).map_err(|e| e.to_string()))
         })();
         if let Err(e) = made {
