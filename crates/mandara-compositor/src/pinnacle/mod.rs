@@ -58,8 +58,6 @@ const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
 /// What a query waits for a first state that is already on its way: a local
 /// answer takes a few milliseconds.
 const FIRST_STATE: Duration = Duration::from_millis(500);
-/// A connection that lasted this long starts the pauses over.
-const STEADY: Duration = Duration::from_secs(10);
 
 enum Job {
     /// Show only tag `number` of `monitor` (the focused one when empty).
@@ -199,23 +197,20 @@ fn run(shared: &Shared, mut jobs: Receiver<Job>) {
     runtime.block_on(async {
         let mut delay = FIRST_DELAY;
         loop {
-            let started = Instant::now();
             match serve(shared, &mut jobs).await {
                 Ok(()) => return,
                 Err(err) => tracing::debug!("pinnacle: {err:#}"),
             }
-            {
+            let published = {
                 let mut live = shared.live();
                 live.failures = live.failures.wrapping_add(1);
-                live.ready = false;
                 live.connecting = false;
-            }
+                std::mem::take(&mut live.ready)
+            };
             shared.changed.notify_all();
-            if started.elapsed() >= STEADY {
-                delay = FIRST_DELAY;
-            }
-            let until = Instant::now() + delay;
-            delay = (delay * 2).min(MAX_RECONNECT_DELAY);
+            let pause;
+            (pause, delay) = pauses(delay, published);
+            let until = Instant::now() + pause;
             // Clicks meant for the lost state are dropped, not replayed.
             while let Ok(job) = tokio::time::timeout_at(until, jobs.recv()).await {
                 if job.is_none() {
@@ -224,6 +219,15 @@ fn run(shared: &Shared, mut jobs: Receiver<Job>) {
             }
         }
     });
+}
+
+/// The pause after a connection, and the one after that. A connection that
+/// `published` a state worked, however short it was: the config reload that
+/// ended it is over in a moment. Only attempts that never got that far wait
+/// longer and longer.
+fn pauses(delay: Duration, published: bool) -> (Duration, Duration) {
+    let pause = if published { FIRST_DELAY } else { delay };
+    (pause, (pause * 2).min(MAX_RECONNECT_DELAY))
 }
 
 /// One connection, until it ends (`Err`) or the driver is gone (`Ok`).
