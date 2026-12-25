@@ -388,8 +388,12 @@ mod tests {
         assert_eq!(wait_reply(&waiting, Duration::from_millis(20)).error.as_deref(), Some(NO_ANSWER_IN_TIME));
         assert!(!service.is_closed(), "until then it is waited for");
         drop(waiting);
+        let since = std::time::Instant::now();
+        while !service.is_closed() {
+            assert!(since.elapsed() < Duration::from_secs(20), "it is still waited for");
+            std::thread::sleep(Duration::from_millis(1));
+        }
         answers.join().unwrap();
-        assert!(service.is_closed());
 
         let (reply, waiting) = async_channel::bounded(1);
         let (service, output) = async_channel::bounded(1);
