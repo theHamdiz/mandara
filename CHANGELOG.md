@@ -282,6 +282,8 @@ whole, with as many Jannah reminders a day as you like.
   compositor reports none to arrange, as in a nested session, and leaves out
   the resolution of a display that has no choice of it.
 - The bar's processor and memory figures no longer touch their rings at 100%.
+- Studio's home page shows the theme, its mode and your compositor in the right
+  order in Arabic, Persian and Urdu.
 - In Studio, the reason a setting is locked wraps beside its switch instead
   of pushing the switch over the edge of the card.
 - The panels run from right to left in Arabic, Persian and Urdu, down to every
