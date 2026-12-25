@@ -10,6 +10,7 @@
 %A, %-d %B %Y
 %B %Y
 %a %-d %b
+%b %-d
 %d/%m
 (stored by NetworkManager)
 +{count} more
@@ -1137,7 +1138,7 @@ Board size
 Bokeh
 Bold
 Bold ink, paper panels and playful rounded controls.
-Bold palace red: a framed spectrum box, an Arabic clock and calligraphy.
+Bold palace red: a framed spectrum box, a large clock and calligraphy.
 Bold, italic and links in notification text
 Book {book}, hadith {n}
 Book {n}
@@ -1209,7 +1210,6 @@ Browse in the picker
 Browse online
 Browse online, or install fonts from your own files.
 Browse settings
-Browse the coming days' times
 Browse the marketplace
 Browser
 Browser CSS exceeds the nesting limit
@@ -1610,6 +1610,7 @@ Clear done
 Clear finished
 Clear notes automatically
 Clear rule
+Clear sky
 Clear the current chat and start a new server session
 Clear them
 Clear when locking
@@ -1649,7 +1650,6 @@ Clipboard history (images)
 Clipboard history sorted by kind, with collections
 Clipboard history, newest first, with each entry's kind and collections
 Clipboard in plain searches
-Clipboard only
 Clipboard prefix
 Clock
 Clock color
@@ -2297,6 +2297,7 @@ Diary, 1953
 Different wallpaper on each display
 Digit boxes
 Digital
+Digits
 Digits that clash with their row, column or box turn red
 Diligence is the mother of good fortune.
 Dim
@@ -2548,7 +2549,7 @@ Each surface
 Each walk to the mosque, morning or evening, is a welcome being prepared.
 Ease someone's hardship
 Eastern Arabic (١٢٣)
-Eastern Arabic numerals
+Eastern Arabic numerals in the clock panel
 Easy
 Edge
 Edge catchers
@@ -3068,7 +3069,6 @@ Focused app
 Focused display
 Focused opacity
 Focused tile size
-Focused window
 Focused window opacity
 Focused window title
 Focused workspace dim
@@ -3129,6 +3129,7 @@ Fonts in use
 Fonts left to do: {count}
 For Liquid glass
 For developers
+For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it
 For everyone (--system)
 For me (--user)
 For scores, comment counts, reply threads and more requests, connect a free app you create. It stays on this computer and reads public posts only.
@@ -3545,7 +3546,7 @@ Highlighted in each city's local time on the meeting planner
 Hijri
 Hijri date adjustment
 Hijri date in Arabic
-Hijri dates
+Hijri dates in the clock panel
 Hillshade
 Hint
 Hint ({count})
@@ -3835,6 +3836,7 @@ Improved
 In Mandara
 In Mandara: progress in the panel and Mandara's password dialog. In a terminal: the update command opens there
 In a terminal
+In focus
 In front
 In logical pixels; apps and the compositor scale it on HiDPI screens
 In the background
@@ -6044,7 +6046,7 @@ Optimism is the faith that leads to achievement; nothing can be done without hop
 Optimized blur
 Option
 Optional
-Optional, e.g. SYS.CLOCK // الساعة
+Optional, e.g. SYS.CLOCK // LOCAL
 Optional. Reddit asks apps to name their developer in requests; Mandara never signs in as you
 Optional. Without it Mandara reads Reddit's public feeds in limited mode (one request a minute, no scores or reply threads). For full mode, create an installed app at reddit.com/prefs/apps and paste the id shown under its name; the panel shows the steps
 Optional: clean up leftovers
@@ -7531,7 +7533,6 @@ Select a region to capture
 Select a screen region with a QR code and add the account it holds
 Select a shortcut to edit its values.
 Select all
-Select an area
 Select area
 Selected
 Selected on open
@@ -8698,6 +8699,7 @@ The cursor disappears on a key press and returns when the pointer moves
 The cursor theme catalog (variants, licence, installed, active) and other installed themes
 The curves where a side bar meets the bar and the screen edge, and where its panels pour out
 The date next to the time
+The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu
 The date under the clock
 The date, the weather and the one thing worth knowing now
 The day
@@ -11422,6 +11424,7 @@ your default
 {n} found
 {n} from radio-browser.info
 {n} good steps this week
+{n} h
 {n} hadith
 {n} items
 {n} items · right-click copies
@@ -11430,6 +11433,7 @@ your default
 {n} kbit/s
 {n} khatms completed
 {n} lines
+{n} m
 {n} matches
 {n} min
 {n} more in collections that aren't downloaded
@@ -11580,7 +11584,6 @@ your default
 {system} keeps its system image read-only, and the next system update removes packages added to it, so Mandara installs only into your home folder. Not available here: {packages}
 {system} replaces its system files with every update, so the admin helper and Mandara Login are skipped; Studio's administrator actions stay unavailable.
 {taken} taken
-{taken} taken · {skipped} skipped
 {target} has no valid host
 {target} has no valid port
 {target} isn't a valid URL

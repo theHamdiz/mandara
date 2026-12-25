@@ -34,6 +34,7 @@ use serde_json::json;
 
 use super::panel_fx::{ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, SECTION_H_PX, glass_card, glow, header, partner, readable, redraw_in, section, switch};
 use super::{fn_view, follow};
+use crate::bidi::Bidi as _;
 use crate::fonts::tabular_nums;
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
@@ -324,7 +325,7 @@ fn change_row(glyph: &'static str, label: &'static str, state: SharedString, on:
     div()
         .h(px(ROW_H))
         .px(px(ROW_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_INNER_GAP_PX))
         .child(icon(glyph, ROW_ICON_PX, tint))
@@ -361,7 +362,7 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
         .id("presentation-toggle")
         .h(px(HERO_H))
         .p(px(HERO_PAD_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::MD))
         .cursor_pointer()
@@ -384,8 +385,8 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
                 .min_w(px(0.0))
                 .flex()
                 .flex_col()
-                .child(div().text_size(px(HERO_TITLE_PX)).font_weight(FontWeight::SEMIBOLD).child(if on { t("You're presenting") } else { t("Ready to present") }))
-                .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(if on { t("Click to end and put everything back") } else { t("Quiet, awake and tidy in one click") })),
+                .child(div().text_size(px(HERO_TITLE_PX)).font_weight(FontWeight::SEMIBOLD).child(crate::bidi::paragraph(if on { t("You're presenting") } else { t("Ready to present") })))
+                .child(div().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(crate::bidi::paragraph(if on { t("Click to end and put everything back") } else { t("Quiet, awake and tidy in one click") }))),
         )
         .child(switch(on, palette))
         .on_click(|_, _, cx| toggle(cx));

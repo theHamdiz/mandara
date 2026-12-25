@@ -42,8 +42,9 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::extras::caption;
-use super::panel_fx::{EXPIRY_MARGIN, HEADER_H, PILL_H_PX, chip, dot_ring, duration_short, glass_card, header, partner, pill_button, readable, redraw_in, wash, WASH_IDLE_BAR};
+use super::panel_fx::{EXPIRY_MARGIN, HEADER_H, PILL_H_PX, dot_ring, duration_short, glass_card, header, partner, pill_button, readable, redraw_in, wash, WASH_IDLE_BAR};
 use super::{fn_view, follow};
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{icon, ring};
 use crate::kit::{format_duration, reveal, text, tokens};
@@ -520,8 +521,8 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
         Some(le) => tf("Every {every} min · {short} s · long break every {long} min", &[("every", &(st.rules.every.as_secs() / SECS_PER_MIN)), ("short", &st.rules.short.as_secs()), ("long", &(le.as_secs() / SECS_PER_MIN))]),
         None => tf("Every {every} min · {short} s", &[("every", &(st.rules.every.as_secs() / SECS_PER_MIN)), ("short", &st.rules.short.as_secs())]),
     };
-    let today_chip = chip("check", tf("{taken} taken · {skipped} skipped", &[("taken", &taken), ("skipped", &skipped)]), accent, palette).into_any_element();
-    let head = header("eye", accent, t("Eye breaks"), rhythm, palette, Some(today_chip));
+    // Today's counts are in the card below; the rhythm needs the whole line.
+    let head = header("eye", accent, t("Eye breaks"), rhythm, palette, None);
     let Some(n) = snap else {
         return div().size_full().p(px(PAD)).child(head).into_any_element();
     };
@@ -559,7 +560,7 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
     let hero = glass_card(palette)
         .h(px(HERO_H))
         .p(px(HERO_PAD_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::LG))
         .child(dial)
@@ -576,7 +577,7 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
         );
     let paused = n.paused_until.is_some();
     let actions = div()
-        .flex()
+        .row()
         .items_center()
         .justify_center()
         .gap(px(tokens::SM))
@@ -675,7 +676,7 @@ impl Render for BreakOverlay {
             .child(div().text_size(px(text::BODY)).text_color(palette.on_surface_variant.hsla()).text_center().child(hint))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .gap(px(tokens::SM))
                     .child(pill_button("break-overlay-skip", Some("skip"), t("Skip"), palette.on_surface_variant, &palette, |_, cx| {
                         let _ = skip(cx);

@@ -49,6 +49,7 @@ use serde_json::json;
 use super::extras::caption;
 use super::panel_fx::{ANGLE_RIGHT_DEG, EXPIRY_MARGIN, HEADER_H, duration_short, empty_state, glass_card, header, partner, percent_text, pill_button, readable, redraw_in, wash, WASH_TRACK};
 use super::{fn_view, follow, json};
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::ring;
 use crate::kit::{icon_button, reveal, text};
@@ -226,11 +227,12 @@ fn progress_bar(fraction: Option<f64>, color: Color, palette: &MandaraPalette) -
     match fraction {
         Some(f) => {
             let f = f.clamp(0.0, 1.0) as f32;
-            track.child(div().h_full().w(relative(f)).min_w(px(if f > 0.0 { BAR_TRACK_H } else { 0.0 })).rounded_full().bg(fill)).into_any_element()
+            // It fills from where reading starts.
+            track.when(crate::bidi::rtl(), |el| el.row()).child(div().h_full().w(relative(f)).min_w(px(if f > 0.0 { BAR_TRACK_H } else { 0.0 })).rounded_full().bg(fill)).into_any_element()
         }
         None => {
             let pos = (clock_s() * SHIMMER_PER_S).fract() * (1.0 + SHIMMER_W) - SHIMMER_W;
-            track.child(div().absolute().top_0().h_full().left(relative(pos)).w(relative(SHIMMER_W)).rounded_full().bg(fill)).into_any_element()
+            track.child(div().absolute().top_0().h_full().inset_start(relative(pos)).w(relative(SHIMMER_W)).rounded_full().bg(fill)).into_any_element()
         }
     }
 }
@@ -280,7 +282,7 @@ fn row(i: usize, r: &RowText, now: i64, palette: &MandaraPalette, mono: &SharedS
         .flex_none()
         .rounded_full()
         .bg(tint.with_alpha(PILL_FILL_ALPHA).hsla())
-        .flex()
+        .row()
         .items_center()
         .text_size(px(text::LABEL))
         .font_weight(FontWeight::SEMIBOLD)
@@ -295,7 +297,7 @@ fn row(i: usize, r: &RowText, now: i64, palette: &MandaraPalette, mono: &SharedS
         .justify_between()
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
                 .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).child(r.label.clone()))
@@ -310,7 +312,7 @@ fn row(i: usize, r: &RowText, now: i64, palette: &MandaraPalette, mono: &SharedS
         .child(progress_bar(r.fraction, base, palette))
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(ROW_LINE_GAP_PX))
                 .child(caption(r.id.clone(), palette).flex_none().font_family(mono.clone()))

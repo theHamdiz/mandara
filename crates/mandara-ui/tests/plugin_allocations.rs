@@ -41,6 +41,7 @@ use allocations::allocations;
 #[test]
 fn world_clock_planner_reuses_its_track_bounds() {
     const FRAMES: usize = 32;
+    let _language = mandara_i18n::scoped(Some(mandara_i18n::Lang::En));
     let bounds = Rc::new(Cell::new(Bounds::new(point(px(10.0), px(0.0)), size(px(100.0), px(10.0)))));
     let before = allocations(|| {
         for _ in 0..FRAMES { black_box(Rc::new(Cell::new(Bounds::<Pixels>::default()))); }
@@ -49,6 +50,7 @@ fn world_clock_planner_reuses_its_track_bounds() {
         for _ in 0..FRAMES {
             let handler = black_box(bounds.clone());
             assert_eq!(world_clock_planner::fraction(&handler, px(35.0)), 0.25);
+            assert_eq!(world_clock_planner::across(0.25), 0.25);
         }
     });
     assert_eq!(before.0, FRAMES, "the old per-render bounds cell remains an allocating positive control");

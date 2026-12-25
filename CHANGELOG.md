@@ -6,9 +6,11 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Jay and Pinnacle are supported, Studio has a library of free fonts, six more
-parts of Mandara are plugins, Jannah reminds you as often as you like and shows
-every text whole, and Arabic reads right in many more places.
+Jay and Pinnacle are supported, Studio has a library of free fonts, panels read
+right to left in Arabic, six more parts of Mandara are plugins, a display change
+you do not confirm undoes itself, clocks, dates and emoji follow your language,
+and every verse and hadith shows whole, with as many Jannah reminders a day as
+you like.
 
 ### New
 
@@ -51,6 +53,10 @@ every text whole, and Arabic reads right in many more places.
 
 ### Improved
 
+- **Choose digits and calendar for all desktop clocks at once.** Studio →
+  Plugins → Clock has *Digits* and *Calendar* for every desktop clock and
+  widget. One that has a choice of its own in Desktop widgets keeps it, and
+  so do the digits of Hadith, Qur'an and Jannah.
 - **You always know which hadith you are reading.** Its reference stays in
   sight while you scroll, *End of the hadith* closes it, and the buttons say
   *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same.
@@ -67,6 +73,25 @@ every text whole, and Arabic reads right in many more places.
 
 ### Fixed
 
+- **Desktop clocks speak your language.** Unless Mandara is in Arabic, they
+  show Western digits, and outside Arabic, Persian and Urdu only the
+  Gregorian date. The depth clock and the Montaza Crimson look used to show
+  Eastern Arabic digits or the Hijri date to everyone. Your desktop changes
+  once; digits and dates you had chosen yourself stay. A Hijri date you turn
+  on is written in your language, such as “15 Rajab 1448”.
+- **Desktop widgets read from the right in Arabic, Persian and Urdu.** The
+  date under the clock now starts at the right, with the weather at the
+  left. The boxes clock's AM and PM, the record player and the focus timer's
+  dots follow too, and day numbers no longer fall apart next to Arabic
+  letters.
+- **The Clock plugin's settings list each row once.** The 24-hour clock,
+  seconds and the first day of the week used to appear twice.
+- **The emoji picker shows Arabic words only in Arabic.** In other languages
+  you see the English keywords. Typing an Arabic word still finds its emoji.
+- **Prayer times and world clocks keep Arabic names to Arabic, Persian and
+  Urdu.** The prayer panel writes its dates and the prayers' names in your
+  language. In those three it names each prayer once in Arabic and no longer
+  cuts the Qibla direction.
 - **A hadith is never split up.** The Hadith, Qur'an and Jannah panels, their
   sidebar cards and desktop widgets show the whole text in one place, and a
   long one scrolls there. Nothing is folded away or continued elsewhere, and
@@ -95,6 +120,8 @@ every text whole, and Arabic reads right in many more places.
   icons and links in the sidebar cards are on the correct side, and one card no
   longer mixes ١٢٣ with 123. Lists of surahs, books and hadith start at the
   right edge.
+- **The reading progress widgets are tidy.** The surah's name no longer runs
+  into the line below it, and Arabic shows ٪ beside its own digits.
 - **Every mark of a verse has its room.** Pause signs no longer run into the
   line above, vowel marks aren't cut off in lists, and a line never starts with
   a pause sign, a full stop, a closing quotation mark or the dash that closes a
@@ -212,6 +239,12 @@ every text whole, and Arabic reads right in many more places.
 - **Filter chips scroll in Arabic.** Plugins and the other chip rows start at
   the first chip and scroll on to the last one; before, a button covered the
   first and the last ones were out of reach.
+- **Long Arabic names read whole under their icons.** In the launcher's grid,
+  the dock's app grid and its folder stacks, a name on two lines lost its
+  first letter and stood beside its icon.
+- **A clear sky is no longer an “erase” button.** In Arabic, Persian, Urdu
+  and most other languages the weather used the word for clearing a list; it
+  now has its own, “Clear sky” in English.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.
@@ -277,14 +310,47 @@ every text whole, and Arabic reads right in many more places.
   compositor reports none to arrange, as in a nested session, and leaves out
   the resolution of a display that has no choice of it.
 - The bar's processor and memory figures no longer touch their rings at 100%.
+- Studio's home page shows the theme, its mode and your compositor in the right
+  order in Arabic, Persian and Urdu.
 - In Studio, the reason a setting is locked wraps beside its switch instead
   of pushing the switch over the edge of the card.
-- The Processes, Services, Containers and Updates panels run from right to left
-  in Arabic, Persian and Urdu, down to every row, button and arrow. Versions
-  and logs still read left to right. The captions of their tiles are no
-  longer cut at the bottom.
+- The panels run from right to left in Arabic, Persian and Urdu, down to every
+  row, button and arrow: Processes, Services, Containers, Crash reports, Ports,
+  Updates, Clipboard, Network, Bluetooth, Power, Resources, Prayer times, World
+  clock and some twenty more, the views of plugins you install, and the dock's
+  menus, app grid and app picker. The language list starts at the right too.
+  Versions, codes, logs, graphs and player buttons still read left to right.
+  The captions of their tiles are no longer cut at the bottom, and the longest
+  ones got shorter words in Arabic.
 - In Arabic, Persian and Urdu, a number after “·” or “—” no longer moves over
-  to the English name before it, as in “Podman 6.2.1 · 0 running”.
+  to the English name before it, as in “Podman 6.2.1 · 0 running”. Values
+  keep their unit behind them, as in “4.5 kB/s” and “2.4 GHz”.
+- The bar's shortcuts menu shows its words in your theme's text colour. They
+  were black on a dark card, and its first entry had no icon.
+- Ages and dates in the panels, Feeds too, use one kind of digits and the day
+  and month names of your language, instead of “٤٢ د” beside “0:26” or “23 Dec” in Arabic.
+- Time runs from the right in Arabic, Persian and Urdu wherever its steps have
+  names: the days of Screen time, in its panel and on the desktop, the battery
+  history, and World clock's meeting planner with the day of every city under
+  it.
+- “+2” and “−6” keep their sign on the left in Arabic, Persian and Urdu, as in
+  World clock's time differences and “+3 more”. It stood behind the number.
+- The Screen time desktop widget names apps like its panel does: *GIMP*, not
+  *org.gimp.GIMP*.
+- Tailscale shows this device's address on a line of its own. It ran under the
+  *Disconnect* button.
+- A long folder or disk name no longer pushes a disk's usage and percentage
+  out of the System panel and its sidebar card: the name ends in “…” and the
+  figures stay whole. A long Tailscale exit node name stays inside its panel.
+- The buttons in Backups and App permissions, and *Refresh* in Home Assistant
+  and Phone Connect, are as wide as their words, instead of as wide as the
+  panel.
+- Captions in Eye breaks, Privacy, Prayer times and Screenshot fit their
+  place, instead of ending in “…”.
+- A dock icon's label steps aside while its stack or menu is open, so the first
+  file of a stack is no longer covered.
+- The color picker's details change with the language at once, and the mark on
+  its black contrast card is readable in the light theme too.
 - Text lined up at the right or in the middle reaches its edge in every row.
   Rows that went on below stood a few pixels short of it.
 - The dot that marks the running compositor in Studio shows in the light

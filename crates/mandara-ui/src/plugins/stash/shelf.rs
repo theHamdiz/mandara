@@ -1451,7 +1451,7 @@ fn item_menu(shelf: u64, item: &Item, at: Point<Pixels>, w: f32, h: f32, p: &Man
 fn shelf_menu_el(shelf: u64, move_out: bool, count: usize, p: &MandaraPalette) -> impl IntoElement {
     let n = shelf as usize;
     menu_box(p)
-        .right(px(MENU_EDGE))
+        .inset_end(px(MENU_EDGE))
         .top(px(HEADER_H - MENU_PAD))
         .child(menu_row(("stash-s-move", n), if move_out { "check" } else { "arrow-up" }, t("Move items out (don't keep them)").into(), p, move |cx| {
             super::change(cx, |s, _| {

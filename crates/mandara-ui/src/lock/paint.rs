@@ -496,14 +496,17 @@ impl TextPainter {
             .weight(Weight(primary_weight))
             .font_features(features)
             .letter_spacing(font.tracking);
+        let joined = joins(text);
         let spans = runs.into_iter().map(|(range, slot)| {
             let span = match slot {
                 Some(i) => attrs.clone().family(Family::Name(&self.fallbacks[i])).weight(Weight(weights[i])),
                 None => attrs.clone(),
             };
             // Joined scripts are never letter-spaced: spacing pulls their
-            // connected letters apart.
-            let span = if joins(&text[range.clone()]) { span.letter_spacing(0.0) } else { span };
+            // connected letters apart. Nor are the numbers between them,
+            // which would read as two ("2 5 ديسمبر").
+            let part = &text[range.clone()];
+            let span = if joins(part) || joined && !part.contains(char::is_alphabetic) { span.letter_spacing(0.0) } else { span };
             (&text[range], span)
         });
         buffer.set_rich_text(spans, &attrs, Shaping::Advanced, alignment);
@@ -818,6 +821,18 @@ mod tests {
         let colon = x_of(text.find(':').expect("colon"));
         let (first, last) = (x_of(0), x_of(text.char_indices().last().expect("char").0));
         assert!(last < colon && colon < first, "colon at {colon} outside {last}..{first}");
+    }
+
+    #[test]
+    fn a_number_among_joined_letters_is_not_spaced_apart() {
+        let mut painter = TextPainter::new();
+        if painter.fallbacks.is_empty() {
+            return;
+        }
+        let mut width = |text: &str, tracking| painter.measure(text, &Font { family: "Inter", size: 16.0, weight: 600, tabular: true, tracking }).0;
+        assert_eq!(width("25 ديسمبر", 0.2), width("25 ديسمبر", 0.0));
+        assert!(width("25 December", 0.2) > width("25 December", 0.0));
+        assert!(width("GNU ديسمبر", 0.2) > width("GNU ديسمبر", 0.0));
     }
 
     #[test]

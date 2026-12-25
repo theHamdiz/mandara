@@ -13,6 +13,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::fn_view;
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::{icon, ring};
 use crate::kit::{card, icon_button, reveal, text, tokens};
@@ -83,11 +84,11 @@ fn body(p: &Productivity, rules: PomodoroRules, palette: &MandaraPalette, ring_d
         );
     // One dot per focus session in the current long-break cycle.
     let in_cycle = pom.completed % rules.long_every;
-    let dots = div().flex().gap(px(DOT_GAP_PX)).children((0..rules.long_every).map(|i| {
+    let dots = div().row().gap(px(DOT_GAP_PX)).children((0..rules.long_every).map(|i| {
         div().size(px(DOT_PX)).rounded_full().bg(if i < in_cycle { color.hsla() } else { palette.on_surface.with_alpha(DOT_OFF_ALPHA).hsla() })
     }));
     let controls = div()
-        .flex()
+        .ltr_row()
         .items_center()
         .justify_center()
         .gap(px(tokens::SM))
@@ -100,7 +101,7 @@ fn body(p: &Productivity, rules: PomodoroRules, palette: &MandaraPalette, ring_d
                 .h(px(MAIN_H_PX))
                 .px(px(MAIN_PAD_X_PX))
                 .rounded_full()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(tokens::SM))
                 .cursor_pointer()
@@ -116,7 +117,7 @@ fn body(p: &Productivity, rules: PomodoroRules, palette: &MandaraPalette, ring_d
             productivity(cx).update(cx, |p, cx| p.skip(cx))
         }));
     let head = div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::SM))
         .child(icon("timer", ICON_PX, color))

@@ -22,6 +22,7 @@ use mandara_theme::{Color, MandaraPalette};
 use super::plugin_view::{self as plugin_view, Frame};
 use super::fn_view;
 use super::panel_fx::{ViewSet, redraw_in};
+use crate::bidi::Bidi as _;
 use crate::icons::icon;
 use crate::kit::{text, tokens};
 use crate::state::config;
@@ -707,7 +708,7 @@ fn surface_view(d: &Discovered, which: Surface, views: ViewSet, window: &mut gpu
                     Surface::Panel => {
                         let name = cx.global::<PluginRegistry>().get(&id).map(|f| f.manifest.display_name()).unwrap_or_else(|| declared.name.clone());
                         let by = div()
-                            .flex()
+                            .row()
                             .items_center()
                             .gap(px(tokens::XS))
                             .text_size(px(text::CAPTION))
@@ -844,8 +845,11 @@ pub fn desktop_card_view(card: &str, placed: String, size: (f32, f32), window: &
             follow_refresh(&plugin, SurfaceKind::Desktop, window, cx);
             follow_config(&d, &plugin, cx);
             // The person's choices for the widget's digits, dates and language.
-            let opts: dc::PluginCardOptions = config(cx).read(cx).get().desktop.widgets.get(&placed).and_then(dc::as_card).map(dc::options).unwrap_or_default();
-            let context = RenderContext { surface: SurfaceKind::Desktop, outlet: widget.clone(), instance: placed.clone(), width: size.0, height: size.1, numerals: serde_plain(&opts.numerals), calendar: serde_plain(&opts.calendar), language: opts.language.clone() };
+            let cfg = config(cx).read(cx).snapshot();
+            let opts: dc::PluginCardOptions = cfg.desktop.widgets.get(&placed).and_then(dc::as_card).map(dc::options).unwrap_or_default();
+            let text = opts.text().following(&cfg.datetime);
+            let calendar = text.calendar.or_of(text.lang(mandara_i18n::language()), false);
+            let context = RenderContext { surface: SurfaceKind::Desktop, outlet: widget.clone(), instance: placed.clone(), width: size.0, height: size.1, numerals: serde_plain(&text.numerals), calendar: serde_plain(&calendar), language: text.language };
             let body = draw_extension(&d, &plugin, context, format!("plg-{}-desk-{placed}", d.id), palette, window, cx).unwrap_or_else(|| stopped(&plugin, palette));
             div()
                 .size_full()

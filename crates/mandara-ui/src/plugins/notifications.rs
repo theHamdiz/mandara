@@ -1295,6 +1295,7 @@ mod tests {
     fn numbers_match_the_rest_of_the_shell_in_arabic() {
         mandara_i18n::with_language(Some(mandara_i18n::Lang::Ar), || {
             let now = Local::now().timestamp();
+            // A mark in front keeps each number on the right of its words.
             assert_eq!([ago(now - 5 * 60), ago(now - 3 * 3600)], ["\u{200f}5 د", "\u{200f}3 س"]);
             let mut state = NotificationsState { items: vec![Notification::default(); 11], ..Default::default() };
             assert_eq!(subtitle(&state), "\u{200f}11 إشعارًا غير مقروء");

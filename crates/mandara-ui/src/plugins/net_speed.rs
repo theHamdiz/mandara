@@ -37,6 +37,7 @@ use super::panel_fx::{
     Cached, HEADER_H, History, PanelShape, SECTION_H_PX, SMALL_ICON_PX, ViewSet, WASH_FAINT, chip, glass_card, glow, header, partner, pill_button,
     readable, redraw_in, section, sparkline, wash,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{reveal, text, tokens};
@@ -557,7 +558,7 @@ fn tile(
         .flex_col()
         .child(
             div()
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(ROW_GAP_PX))
                 .child(icon(icon_name, ICON_PX, from))
@@ -567,7 +568,9 @@ fn tile(
         .child(
             div()
                 .mt(px(tokens::XS))
-                .flex()
+                // The number, then its unit, in every language.
+                .ltr_row()
+                .when(crate::bidi::rtl(), |el| el.justify_end())
                 .items_end()
                 .gap(px(tokens::XS))
                 .font_family(display)
@@ -727,7 +730,7 @@ fn iface_row(r: &IfaceRate, txt: &IfaceText, palette: &MandaraPalette) -> AnyEle
     let rate = |icon_name: &'static str, c: Color, v: SharedString| {
         div()
             .w(px(IFACE_RATE_W_PX))
-            .flex()
+            .row()
             .items_center()
             .justify_end()
             .gap(px(RATE_ICON_GAP_PX))
@@ -736,7 +739,7 @@ fn iface_row(r: &IfaceRate, txt: &IfaceText, palette: &MandaraPalette) -> AnyEle
     };
     div()
         .h(px(IFACE_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(IFACE_GAP_PX))
         .font_features(tabular_nums())
@@ -759,7 +762,7 @@ fn iface_row(r: &IfaceRate, txt: &IfaceText, palette: &MandaraPalette) -> AnyEle
                 .flex_col()
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(ROW_GAP_PX))
                         .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(r.name.clone())))
@@ -775,7 +778,7 @@ fn iface_row(r: &IfaceRate, txt: &IfaceText, palette: &MandaraPalette) -> AnyEle
 fn totals(d: &Derived, palette: &MandaraPalette, radius: f32) -> AnyElement {
     let ((down, _), (up, _)) = colors(palette);
     let cell = |label: &'static str, (rx, tx): (SharedString, SharedString)| {
-        let figure = |name: &'static str, c: Color, v: SharedString| div().flex().items_center().gap(px(RATE_ICON_GAP_PX)).child(icon(name, RATE_ICON_PX, c)).child(v);
+        let figure = |name: &'static str, c: Color, v: SharedString| div().row().items_center().gap(px(RATE_ICON_GAP_PX)).child(icon(name, RATE_ICON_PX, c)).child(v);
         div()
             .flex_1()
             .flex()
@@ -784,7 +787,7 @@ fn totals(d: &Derived, palette: &MandaraPalette, radius: f32) -> AnyElement {
             .child(caption(label, palette))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(tokens::SM))
                     .font_features(tabular_nums())
@@ -798,7 +801,7 @@ fn totals(d: &Derived, palette: &MandaraPalette, radius: f32) -> AnyElement {
         .rounded(px(radius))
         .h(px(TOTALS_CARD_H))
         .px(px(CARD_PAD_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(TILE_GAP_PX))
         .child(cell(t("This session"), d.session.clone()))
@@ -920,7 +923,7 @@ fn speed_card(l: &mut Live, unit: Unit, mb: u64, palette: &MandaraPalette, displ
         .rounded(px(radius))
         .h(px(TEST_H))
         .px(px(CARD_PAD_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(TEST_GAP_PX))
         .child(gauge(frac, inner, palette))
@@ -937,9 +940,9 @@ fn speed_card(l: &mut Live, unit: Unit, mb: u64, palette: &MandaraPalette, displ
                         .text_size(px(text::LABEL))
                         .font_features(tabular_nums())
                         .text_color(if failed { readable(palette.urgent_coral, palette).hsla() } else { palette.on_surface_variant.hsla() })
-                        .child(detail),
+                        .child(crate::bidi::paragraph(detail)),
                 )
-                .child(div().mt(px(TEST_BUTTON_GAP_PX)).flex().child(button)),
+                .child(div().mt(px(TEST_BUTTON_GAP_PX)).row().child(button)),
         )
         .into_any_element()
 }
@@ -1028,7 +1031,7 @@ impl View {
 
         let (dc, uc) = colors(palette);
         let tiles = div()
-            .flex()
+            .row()
             .gap(px(TILE_GAP_PX))
             .child(tile("arrow-down", t("Download"), sd, d.peak_rx.clone(), &d.down_series, dc, unit, palette, display.clone(), radius))
             .child(tile("arrow-up", t("Upload"), su, d.peak_tx.clone(), &d.up_series, uc, unit, palette, display, radius));
@@ -1048,12 +1051,12 @@ impl View {
         let window_toggle = segmented(
             "ns-window",
             vec![
-                Segment { label: "60 s".into(), icon: None, active: !long, on_click: set_window(false) },
-                Segment { label: "10 min".into(), icon: None, active: long, on_click: set_window(true) },
+                Segment { label: tf("{count} s", &[("count", &60)]).into(), icon: None, active: !long, on_click: set_window(false) },
+                Segment { label: tf("{count} min", &[("count", &10)]).into(), icon: None, active: long, on_click: set_window(true) },
             ],
             palette,
         );
-        let legend = |c: Color, s: &'static str| div().flex().items_center().gap(px(LEGEND_GAP_PX)).child(div().size(px(LEGEND_DOT_PX)).rounded_full().bg(c.hsla())).child(caption(s, palette));
+        let legend = |c: Color, s: &'static str| div().row().items_center().gap(px(LEGEND_GAP_PX)).child(div().size(px(LEGEND_DOT_PX)).rounded_full().bg(c.hsla())).child(caption(s, palette));
         let graph = glass_card(palette)
             .rounded(px(radius))
             .h(px(GRAPH_H))
@@ -1063,7 +1066,7 @@ impl View {
             .gap(px(tokens::SM))
             .child(
                 div()
-                    .flex()
+                    .row()
                     .items_center()
                     .gap(px(TILE_GAP_PX))
                     .child(legend(dc.0, t("Download")))
@@ -1090,7 +1093,7 @@ impl View {
         let iface_list: AnyElement = if d.ifaces.is_empty() {
             div()
                 .h(px(IFACE_H * rows.max(1) as f32))
-                .flex()
+                .row()
                 .items_center()
                 .text_size(px(text::BODY_S))
                 .text_color(palette.on_surface_variant.hsla())

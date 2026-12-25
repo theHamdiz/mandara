@@ -37,6 +37,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, ANGLE_DOWN_DEG, HEADER_H, PanelShape, ViewSet, alpha, empty_state, header, partner, pill_button, readable, redraw_in,
     rim,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{icon_button, reveal, text, tokens};
@@ -242,7 +243,7 @@ fn row_labels(r: &Repo) -> Row {
         None => parts.join(" · "),
     };
     let commit = r.last_commit.as_ref().map(|c| c.subject.clone()).unwrap_or_default();
-    let when = if r.activity > 0 { super::notifications::ago(r.activity) } else { String::new() };
+    let when = if r.activity > 0 { super::clipboard::ago(r.activity) } else { String::new() };
     Row { name: r.name.clone().into(), branch: branch.into(), changes: changes.into(), commit: commit.into(), when: when.into(), path: r.path.display().to_string().into() }
 }
 
@@ -397,7 +398,7 @@ fn badge(glyph: Option<&'static str>, label: impl Into<SharedString>, tint: Colo
         .h(px(BADGE_H_PX))
         .px(px(BADGE_PAD_X_PX))
         .rounded_full()
-        .flex()
+        .row()
         .items_center()
         .gap(px(BADGE_GAP_PX))
         .bg(tint.with_alpha(alpha(BADGE_FILL, palette)).hsla())
@@ -463,7 +464,7 @@ fn actions(r: &Repo, row: &Row, m: &Shared, palette: &MandaraPalette, cx: &App) 
         .flex_col()
         .justify_center()
         .gap(px(ACTIONS_GAP_PX))
-        .child(div().flex().items_center().gap(px(ACTIONS_GAP_PX)).child(terminal).child(folder).child(copy).child(fetch_btn))
+        .child(div().row().items_center().gap(px(ACTIONS_GAP_PX)).child(terminal).child(folder).child(copy).child(fetch_btn))
         .child(div().px(px(LINE_GAP_PX)).truncate().font_family(mono).text_size(px(PATH_TEXT_PX)).text_color(muted.with_alpha(MUTED_ALPHA).hsla()).child(row.path.clone()))
         .into_any_element()
 }
@@ -496,7 +497,7 @@ fn repo_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &Ap
         .h(px(ROW_H))
         .flex_none()
         .px(px(ROW_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .gap(px(ROW_INNER_GAP_PX))
         .cursor_pointer()
@@ -521,7 +522,7 @@ fn repo_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &Ap
                 .gap(px(LINE_GAP_PX))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
@@ -531,7 +532,7 @@ fn repo_row(i: usize, m: &Shared, palette: &MandaraPalette, radius: f32, cx: &Ap
                 )
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(INLINE_GAP_PX))
                         .min_w(px(0.0))
@@ -589,7 +590,7 @@ fn hero(repos: usize, dirty: usize, unpushed: usize, scanned: bool, palette: &Ma
         .bg(oklab_gradient(HERO_ANGLE_DEG, bg_a, bg_b))
         .shadow(rim(palette))
         .px(px(HERO_PAD_X_PX))
-        .flex()
+        .row()
         .items_center()
         .child(figure(repos, tk("Repositories"), quiet))
         .child(divider())

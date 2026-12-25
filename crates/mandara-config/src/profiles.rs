@@ -298,6 +298,7 @@ pub fn apply(cfg: &ShellConfig, profile: &Profile) -> Result<ShellConfig> {
     };
     next.migrate_legacy();
     crate::upgrade::upgrade_look_font(&mut next, crate::user_looks::find);
+    crate::widget_text::upgrade(&mut next);
     keep_plugin_authority(&mut next, cfg);
     Ok(next)
 }
@@ -678,6 +679,7 @@ const VERSIONED: &[(&str, &str)] = &[
     ("compositor", "keybinds_version"),
     ("lock", "look_version"),
     ("desktop.widgets", "version"),
+    ("lock.widgets", "version"),
     ("dock", "pins_version"),
     ("motion", "presets_version"),
     ("looks", "fonts_version"),
@@ -943,6 +945,22 @@ mod tests {
         let (text, _) = export_text(&cfg, opts).unwrap();
         assert!(text.contains("presets_version = "), "{text}");
         assert_eq!(import_text(&text, &ShellConfig::default()).unwrap().motion, cfg.motion);
+    }
+
+    /// Without their version, the widgets' values would be taken for ones
+    /// an older Mandara had set.
+    #[test]
+    fn a_short_export_keeps_the_dates_chosen_for_widgets() {
+        use crate::desktop_widgets::{Calendar, ClockFace, ClockWidget, DesktopWidget, Numerals, TextOptions, WidgetKind};
+        let mut clock = ClockWidget::with_face(ClockFace::Stacked);
+        clock.locale = TextOptions { numerals: Numerals::Western, calendar: Calendar::Both, hijri_in_arabic: Some(true), ..Default::default() };
+        let clock = DesktopWidget { id: "clock".into(), kind: WidgetKind::Clock(clock), ..Default::default() };
+        let mut cfg = ShellConfig::default();
+        cfg.desktop.widgets.items = vec![clock.clone()];
+        cfg.lock.widgets.items = vec![clock.clone()];
+        let (text, _) = export_text(&cfg, ExportOptions { changes_only: true, redact: false }).unwrap();
+        let back = import_text(&text, &ShellConfig::default()).unwrap();
+        assert_eq!((&back.desktop.widgets.items, &back.lock.widgets.items), (&vec![clock.clone()], &vec![clock]));
     }
 
     #[test]

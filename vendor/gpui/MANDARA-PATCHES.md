@@ -335,7 +335,7 @@ CARGO_TARGET_DIR=/tmp/zt/target cargo test --manifest-path /tmp/zt/crates/gpui/C
 CARGO_TARGET_DIR=/tmp/zt/target cargo test --manifest-path /tmp/zt/crates/gpui_wgpu/Cargo.toml --features test-support
 ```
 
-## 7. Shared empty font features (`text_system/font_features.rs`)
+## 22. Shared empty font features (`text_system/font_features.rs`)
 
 `font()` and `TextStyle::default()` previously allocated a new `Arc<Vec<_>>`
 for every empty feature list. Their defaults now share one immutable list;
@@ -488,7 +488,7 @@ dragged in, give anything back out, and follow the pointer around the screen.
 The test window ignores data drags; the platform side is in
 `vendor/gpui_linux` (its patch 2), with tests.
 
-## 16. Where the focused element is (`window.rs`, `elements/div.rs`)
+## 23. Where the focused element is (`window.rs`, `elements/div.rs`)
 
 Upstream moves keyboard focus with `focus_next` / `focus_prev` but never says
 where the newly focused element is, so a scrolling page can't bring a control
@@ -557,12 +557,17 @@ advances of single characters. Letters that join (Hindi, Bengali) or are
 kerned take less room once shaped, so text that fits its lines got a `…` and
 lost its last words. Now, when that would cut something,
 `WindowTextSystem::fits_wrapped` asks the shaped, cached lines whether all of
-it fits; a text more than twice as long as what was left of it isn't shaped at
-all. `layout_line` copies a text only when it isn't cached. A layout measured
-again with the very widths it was laid out for is reused, truncated or not:
-upstream shaped every truncated text again on each measure pass. Covered by
+it fits; a text far too long for the room, by a generous count of characters
+to an em, isn't shaped at all, and a line wider than all its rows together
+doesn't fit whichever way it runs. Wrapping counts on glyphs that follow each
+other from the left, so a line with right-to-left text that needs more than one
+row is never said to fit: the summed advances decide, as upstream. `layout_line` copies a text only when it
+isn't cached. A layout measured again with the very widths it was laid out for is
+reused, truncated or not: upstream shaped every truncated text again on each
+measure pass. Covered by
 `a_clamped_text_that_fits_once_shaped_is_shown_whole`,
-`a_text_far_too_long_is_not_shaped_as_a_whole` and
+`a_text_far_too_long_is_not_shaped_as_a_whole`,
+`a_line_wider_than_all_its_rows_does_not_fit_whichever_way_it_runs` and
 `a_text_cut_off_is_laid_out_again_only_for_other_widths`.
 
 ## 21. Shortened text keeps its lowest dots (`style.rs`, `elements/div.rs`)

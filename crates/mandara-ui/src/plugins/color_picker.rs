@@ -20,6 +20,7 @@ use mandara_core::{ToGpui, oklab_gradient};
 use mandara_i18n::{t, tf, tk};
 use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, Output, PanelCx, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 use mandara_services::color_picker::{self as cp, Grade, Picked};
+use mandara_theme::catalog::ensure_contrast;
 use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
@@ -29,6 +30,7 @@ use super::panel_fx::{
     ANGLE_DIAGONAL_DEG, EXPIRY_MARGIN, HEADER_H, LINK_HOVER_ALPHA, PanelShape, SECTION_H_PX, ViewSet, WASH_TRACK, empty_state, header, pill_button,
     readable, redraw_in, section,
 };
+use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
 use crate::icons::icon;
 use crate::kit::{reveal, text};
@@ -101,6 +103,12 @@ const CONTRAST_SAMPLE_PX: f32 = 20.0;
 const GRADE_PAD_X_PX: f32 = 6.0;
 const GRADE_H_PX: f32 = 18.0;
 const GRADE_FILL_ALPHA: f32 = 0.18;
+/// The least contrast of the grade's small text on its card: WCAG AA on a
+/// light one, AAA on a dark one, where thin colored letters look dimmer.
+const GRADE_MIN_CONTRAST: f32 = 4.5;
+const GRADE_MIN_CONTRAST_DARK: f32 = 7.0;
+/// Cards darker than this (`OKLCH` lightness) count as dark.
+const GRADE_DARK_CARD_L: f32 = 0.5;
 const GRADE_TEXT_PX: f32 = 10.0;
 const CONTRAST_LABEL_ALPHA: f32 = 0.65;
 /// Ratios are reported rounded to this many steps per unit.
@@ -286,9 +294,10 @@ fn ink_on(c: Color) -> Color {
 }
 
 /// Everything derived from the selected color — formats, ramp, contrast
-/// texts — computed once per selection (and theme surface), not per frame.
+/// texts — computed once per selection (theme colors and language), not
+/// per frame.
 struct Detail {
-    key: ([u8; 3], Option<i64>, Color),
+    key: DetailKey,
     hex: SharedString,
     lch: SharedString,
     when: SharedString,
@@ -297,12 +306,19 @@ struct Detail {
     /// `(tone, hex)` per ramp step, and the step nearest the color.
     tones: Vec<([u8; 3], SharedString)>,
     nearest: Option<usize>,
-    /// `(label, background, ratio text, grade)` per contrast card.
-    contrast: [(&'static str, Color, SharedString, Grade); 3],
+    /// `(label, background, ratio text, grade, its color)` per contrast card.
+    contrast: [(&'static str, Color, SharedString, Grade, Color); 3],
+}
+
+/// The color, when it was picked, the theme's colors it shows and the language.
+type DetailKey = ([u8; 3], Option<i64>, [Color; 4], mandara_i18n::Lang);
+
+fn detail_key(rgb: [u8; 3], picked_at: Option<i64>, palette: &MandaraPalette) -> DetailKey {
+    (rgb, picked_at, [palette.surface_base, palette.success_emerald, palette.warning_amber, palette.urgent_coral], mandara_i18n::language())
 }
 
 impl Detail {
-    fn new(rgb: [u8; 3], picked_at: Option<i64>, surface: Color) -> Self {
+    fn new(rgb: [u8; 3], picked_at: Option<i64>, palette: &MandaraPalette) -> Self {
         let c = to_color(rgb);
         let f = cp::formats(rgb);
         let tones: Vec<([u8; 3], SharedString)> = cp::tonal_ramp(rgb).into_iter().map(|t| (t, cp::to_hex(t).into())).collect();
@@ -315,21 +331,27 @@ impl Detail {
             .map(|(i, _)| i);
         let card = |label: &'static str, bg: Color| {
             let ratio = c.contrast_ratio(bg);
-            (label, bg, SharedString::from(format!("{ratio:.2}:1")), Grade::of(ratio))
+            let grade = Grade::of(ratio);
+            // The cards keep their own backgrounds in light and dark themes.
+            let tint = ensure_contrast(grade_tint(grade, palette), bg, grade_min_contrast(bg));
+            (label, bg, SharedString::from(format!("{ratio:.2}:1")), grade, tint)
         };
         Self {
-            key: (rgb, picked_at, surface),
+            key: detail_key(rgb, picked_at, palette),
             hex: f.hex.to_uppercase().into(),
             lch: format!("L {:.0}% · C {:.3} · H {:.0}°", c.lightness() * PERCENT, c.chroma(), c.hue()).into(),
             when: picked_at
                 .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-                .map(|d| d.with_timezone(&chrono::Local).format("%b %-d · %H:%M").to_string())
+                .map(|d| {
+                    let d = d.with_timezone(&chrono::Local);
+                    format!("{} · {}", crate::widgets::clock::localized(&d, t("%b %-d")), d.format("%H:%M"))
+                })
                 .unwrap_or_default()
                 .into(),
             formats: [("hex", "HEX", f.hex.to_uppercase().into()), ("rgb", "RGB", f.rgb.into()), ("hsl", "HSL", f.hsl.into()), ("oklch", "OKLCH", f.oklch.into())],
             tones,
             nearest,
-            contrast: [card(t("on white"), Color::oklch(1.0, 0.0, 0.0)), card(t("on black"), Color::oklch(0.0, 0.0, 0.0)), card(t("on theme"), surface)],
+            contrast: [card(t("on white"), Color::oklch(1.0, 0.0, 0.0)), card(t("on black"), Color::oklch(0.0, 0.0, 0.0)), card(t("on theme"), palette.surface_base)],
         }
     }
 }
@@ -356,7 +378,7 @@ fn hero(rgb: [u8; 3], d: &Detail, display: SharedString, radius: f32) -> AnyElem
                 .text_color(ink.hsla())
                 .child(d.hex.clone()),
         )
-        .child(div().flex().justify_between().text_size(px(text::LABEL)).text_color(ink.with_alpha(HERO_META_ALPHA).hsla()).child(d.lch.clone()).child(d.when.clone()))
+        .child(div().row().justify_between().text_size(px(text::LABEL)).text_color(ink.with_alpha(HERO_META_ALPHA).hsla()).child(d.lch.clone()).child(d.when.clone()))
         .into_any_element()
 }
 
@@ -376,7 +398,7 @@ fn format_rows(d: &Detail, copied: Option<&'static str>, flash: &Flash, mono: Sh
                 .h(px(FORMAT_H))
                 .px(px(FORMAT_PAD_X_PX))
                 .rounded(px(crate::style::radius(FORMAT_RADIUS_PX)))
-                .flex()
+                .row()
                 .items_center()
                 .gap(px(FORMAT_GAP_PX))
                 .cursor_pointer()
@@ -393,7 +415,7 @@ fn ramp(d: &Detail, flash: &Flash) -> AnyElement {
     let n = d.tones.len();
     div()
         .h(px(RAMP_H))
-        .flex()
+        .ltr_row()
         .gap(px(RAMP_GAP_PX))
         .children(d.tones.iter().enumerate().map(|(i, (tone, hex))| {
             let c = to_color(*tone);
@@ -419,6 +441,10 @@ fn ramp(d: &Detail, flash: &Flash) -> AnyElement {
         .into_any_element()
 }
 
+fn grade_min_contrast(card: Color) -> f32 {
+    if card.lightness() < GRADE_DARK_CARD_L { GRADE_MIN_CONTRAST_DARK } else { GRADE_MIN_CONTRAST }
+}
+
 fn grade_tint(g: Grade, palette: &MandaraPalette) -> Color {
     readable(
         match g {
@@ -433,10 +459,9 @@ fn grade_tint(g: Grade, palette: &MandaraPalette) -> Color {
 fn contrast(rgb: [u8; 3], d: &Detail, palette: &MandaraPalette, radius: f32) -> AnyElement {
     let c = to_color(rgb);
     div()
-        .flex()
+        .row()
         .gap(px(CONTRAST_GAP_PX))
-        .children(d.contrast.iter().map(|(label, bg, ratio, grade)| {
-            let tint = grade_tint(*grade, palette);
+        .children(d.contrast.iter().map(|(label, bg, ratio, grade, tint)| {
             let bg_ink = ink_on(*bg);
             div()
                 .flex_1()
@@ -449,13 +474,13 @@ fn contrast(rgb: [u8; 3], d: &Detail, palette: &MandaraPalette, radius: f32) -> 
                 .flex()
                 .flex_col()
                 .justify_between()
-                .child(div().flex().items_center().justify_between().child(div().text_size(px(CONTRAST_SAMPLE_PX)).font_weight(FontWeight::BOLD).text_color(c.hsla()).child("Aa")).child(
+                .child(div().row().items_center().justify_between().child(div().text_size(px(CONTRAST_SAMPLE_PX)).font_weight(FontWeight::BOLD).text_color(c.hsla()).child("Aa")).child(
                     div()
                         .px(px(GRADE_PAD_X_PX))
                         .h(px(GRADE_H_PX))
                         .rounded_full()
                         .bg(tint.with_alpha(GRADE_FILL_ALPHA).hsla())
-                        .flex()
+                        .row()
                         .items_center()
                         .text_size(px(GRADE_TEXT_PX))
                         .font_weight(FontWeight::BOLD)
@@ -464,7 +489,7 @@ fn contrast(rgb: [u8; 3], d: &Detail, palette: &MandaraPalette, radius: f32) -> 
                 ))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_end()
                         .justify_between()
                         .child(div().font_features(tabular_nums()).text_size(px(text::BODY)).font_weight(FontWeight::SEMIBOLD).text_color(bg_ink.hsla()).child(ratio.clone()))
@@ -477,7 +502,7 @@ fn contrast(rgb: [u8; 3], d: &Detail, palette: &MandaraPalette, radius: f32) -> 
 fn swatches(colors: &[Picked], selected: Option<&str>, palette: &MandaraPalette) -> AnyElement {
     let ring = palette.on_surface;
     div()
-        .flex()
+        .row()
         .flex_wrap()
         .gap(px(SWATCH_GAP))
         .children(colors.iter().enumerate().map(|(i, p)| {
@@ -583,10 +608,10 @@ impl View {
         } else {
             if let Some(sel) = sel {
                 let rgb = sel.rgb().unwrap_or_default();
-                let key = (rgb, Some(sel.at), palette.surface_base);
+                let key = detail_key(rgb, Some(sel.at), palette);
                 let mut cache = self.detail.borrow_mut();
                 if cache.as_ref().is_none_or(|d| d.key != key) {
-                    *cache = Some(Detail::new(rgb, Some(sel.at), palette.surface_base));
+                    *cache = Some(Detail::new(rgb, Some(sel.at), palette));
                 }
                 if let Some(d) = cache.as_ref() {
                     col = col
@@ -765,6 +790,23 @@ mod tests {
         assert_eq!(format_of([255, 0, 0], "hex"), "#ff0000");
         assert_eq!(format_of([255, 0, 0], "rgb"), "rgb(255 0 0)");
         assert_eq!(format_of([255, 0, 0], "nope"), "#ff0000");
+    }
+
+    #[test]
+    fn details_are_readable_and_follow_the_language() {
+        let theme = &mandara_theme::catalog::builtin()[0];
+        for palette in [theme.palette(true), theme.palette(false)] {
+            for rgb in [[15, 118, 110], [255, 255, 255], [0, 0, 0], [120, 120, 120]] {
+                for (label, bg, _, _, tint) in Detail::new(rgb, None, &palette).contrast {
+                    assert!(tint.contrast_ratio(bg) >= grade_min_contrast(bg), "{label}: {}", tint.contrast_ratio(bg));
+                }
+            }
+            let key = |lang| {
+                let _language = mandara_i18n::scoped(Some(lang));
+                detail_key([15, 118, 110], None, &palette)
+            };
+            assert!(key(mandara_i18n::Lang::En) != key(mandara_i18n::Lang::Ar), "the texts are made again in the new language");
+        }
     }
 
     #[test]

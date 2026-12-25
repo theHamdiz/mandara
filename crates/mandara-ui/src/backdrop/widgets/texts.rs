@@ -60,10 +60,10 @@ fn offset(l: &Lingo, seconds: i32) -> String {
     let sign = if seconds > 0 { "+" } else { "−" };
     let (h, m) = (seconds.abs() / S_PER_HOUR, seconds.abs() % S_PER_HOUR / S_PER_MIN);
     let text = match m {
-        0 => format!("{sign}{h} {}", l.word(tk("h"))),
-        _ => format!("{sign}{h} {} {m} {}", l.word(tk("h")), l.word(tk("m"))),
+        0 => format!("{h} {}", l.word(tk("h"))),
+        _ => format!("{h} {} {m} {}", l.word(tk("h")), l.word(tk("m"))),
     };
-    l.digits(text)
+    l.digits(crate::bidi::signed(sign, &text, l.rtl))
 }
 
 /// The world clock's cities at `now`.

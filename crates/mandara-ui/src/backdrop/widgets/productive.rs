@@ -271,7 +271,8 @@ pub fn pomodoro(w: &PomodoroWidget, p: &PomodoroState, now: &DateTime<Local>, l:
     }
     marks.push(Mark::new(MarkKind::Text { text: time, style: ts, x: c.0 - tw / 2.0, y: c.1 - th / 2.0, w: tw, h: th }, InkRole::Fg).live());
     marks.push(Mark::new(MarkKind::Text { text: label, style: ls, x: c.0 - lw / 2.0, y: c.1 + th / 2.0, w: lw, h: lh }, if p.running { InkRole::Accent } else { InkRole::Fg }).dim(if p.running { 1.0 } else { face::DIM }));
-    // One dot per focus session of the set, the done ones filled.
+    // One dot per focus session of the set, the done ones filled, in
+    // reading order.
     let n = p.long_every.max(1) as usize;
     let done = p.completed as usize % n;
     let dot = d * TIMER_DOT;
@@ -280,7 +281,7 @@ pub fn pomodoro(w: &PomodoroWidget, p: &PomodoroState, now: &DateTime<Local>, l:
     let dy = if w.style == TimerStyle::Ring { c.1 - th / 2.0 - dot * 3.0 } else { c.1 + th / 2.0 + lh + dot * 2.0 };
     for i in 0..n {
         let x = c.0 - row_w / 2.0 + dot + i as f32 * (2.0 * dot + gap);
-        let filled = i < done;
+        let filled = if l.rtl { n - 1 - i } else { i } < done;
         marks.push(Mark::new(MarkKind::Disc { c: (x, dy), r: dot }, if filled { InkRole::Accent } else { InkRole::Fg }).dim(if filled { 1.0 } else { TRACK_ALPHA * 2.0 }));
     }
     hits.push(Hit { rect: rect(0.0, 0.0, d, d), action: Action::Pomodoro });
@@ -438,6 +439,20 @@ mod tests {
 
     fn items() -> Vec<TodoItem> {
         vec![TodoItem { id: 1, text: "Buy bread".into(), done: false, list: 1 }, TodoItem { id: 2, text: "Write the report for the meeting on Thursday afternoon".into(), done: true, list: 2 }]
+    }
+
+    /// The dot of the first focus session stands where reading starts.
+    #[test]
+    fn focus_sessions_fill_in_reading_order() {
+        let now = Local.with_ymd_and_hms(2026, 3, 1, 14, 0, 0).unwrap();
+        let p = PomodoroState { phase: "Focus", ends_ms: None, paused_ms: 0, length_ms: 60_000, running: false, completed: 1, long_every: 4 };
+        for (language, first) in [("en", true), ("ar", false)] {
+            let c = pomodoro(&PomodoroWidget { style: TimerStyle::Dots, ..Default::default() }, &p, &now, &lingo_in(language), 1.0, &mut Fixed);
+            let dots: Vec<(f32, bool)> = c.marks.iter().filter(|m| matches!(m.kind, MarkKind::Disc { .. })).map(|m| (m.bounds().0, m.ink == InkRole::Accent)).collect();
+            assert_eq!(dots.len(), 4);
+            let done = dots.iter().find(|d| d.1).unwrap().0;
+            assert!(dots.iter().all(|d| if first { done <= d.0 } else { done >= d.0 }), "{language}: {dots:?}");
+        }
     }
 
     #[test]
