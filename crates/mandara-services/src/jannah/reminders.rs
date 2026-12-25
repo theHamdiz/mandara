@@ -171,6 +171,24 @@ pub fn format_time(minute: u16) -> String {
     format!("{:02}:{:02}", minute / 60, minute % 60)
 }
 
+/// The minutes of the day a spread runs from and to, as written or as they
+/// are by default.
+fn window(start: &str, end: &str) -> (u16, u16) {
+    let time = |text: &str, fallback: &str| parse_time(text).or_else(|| parse_time(fallback)).unwrap_or_default();
+    (time(start, DEFAULT_START), time(end, DEFAULT_END))
+}
+
+/// What Studio and the command line say then ([`too_many`]), a catalog text.
+pub const CROWDED: &str = mandara_i18n::tk("More than fit between the first and the last: one comes every minute");
+
+/// Whether `count` reminders are more than there are minutes from `start` to
+/// `end`: then one comes every minute, and the rest have no place.
+pub fn too_many(count: i64, start: &str, end: &str) -> bool {
+    let (start, end) = window(start, end);
+    let length = (i64::from(end) - i64::from(start)).rem_euclid(MAX_COUNT);
+    count > if length == 0 { MAX_COUNT } else { length + 1 }
+}
+
 /// `count` minutes of the day from `start` to `end`, both included, evenly
 /// apart (one: at the start). In order through the day, each once.
 fn spread(count: i64, start: u16, end: u16) -> Box<[u16]> {
@@ -205,8 +223,7 @@ impl Plan {
             None if raw.morning => Plan::Morning,
             Some(MORNING) => Plan::Morning,
             Some(SPREAD) => {
-                let time = |text: &str, fallback: &str| parse_time(text).or_else(|| parse_time(fallback)).unwrap_or_default();
-                let (start, end) = (time(raw.start, DEFAULT_START), time(raw.end, DEFAULT_END));
+                let (start, end) = window(raw.start, raw.end);
                 Plan::Spread { start, end, slots: spread(raw.count, start, end) }
             }
             Some(TIMES) => {
@@ -463,6 +480,26 @@ mod tests {
         }
         assert_eq!(spread_of(i64::MAX, "00:00", "00:00").slots().len(), usize::from(MINUTES_PER_DAY));
         assert_eq!(spread_of(100, "08:00", "22:00").slots().len(), 100);
+    }
+
+    #[test]
+    fn a_count_that_does_not_fit_is_known() {
+        for (count, start, end, much) in [
+            (61, "08:00", "09:00", false),
+            (62, "08:00", "09:00", true),
+            (100, "08:00", "09:00", true),
+            // Across midnight, and the whole day.
+            (121, "23:00", "01:00", false),
+            (122, "23:00", "01:00", true),
+            (MAX_COUNT, "06:00", "06:00", false),
+            (MAX_COUNT + 1, "06:00", "06:00", true),
+            (0, "08:00", "08:01", false),
+        ] {
+            assert_eq!(too_many(count, start, end), much, "{count} from {start} to {end}");
+            // Whoever isn't told gets as many as asked for.
+            let sent = spread_of(count, start, end).slots().len() as i64;
+            assert_eq!(sent < count, much, "{count} from {start} to {end}");
+        }
     }
 
     #[test]

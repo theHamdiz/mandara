@@ -140,9 +140,12 @@ impl State {
         changed
     }
 
-    /// A reminder went out at `now` (`day` there).
-    pub fn set_reminded(&mut self, now: i64, day: NaiveDate) {
-        self.reminded = Some(day_key(day));
+    /// A reminder went out at `now`; `morning` is the day there when it was
+    /// the morning one, which the others leave alone.
+    pub fn set_reminded(&mut self, now: i64, morning: Option<NaiveDate>) {
+        if let Some(day) = morning {
+            self.reminded = Some(day_key(day));
+        }
         self.reminded_until = Some(now);
     }
 }
@@ -187,6 +190,18 @@ mod tests {
     }
 
     #[test]
+    fn only_the_morning_reminder_counts_as_one() {
+        let mut s = State::default();
+        // Spread or at exact times: the morning one is still to come.
+        s.set_reminded(70, None);
+        assert_eq!(s.sent(), Sent { until: Some(70), ahead: None, morning: None });
+        s.set_reminded(80, Some(day(3)));
+        // Another kind later that day doesn't bring it a second time.
+        s.set_reminded(90, None);
+        assert_eq!(s.sent(), Sent { until: Some(90), ahead: None, morning: Some(day(3)) });
+    }
+
+    #[test]
     fn the_file_round_trips() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join("jannah.json");
@@ -194,7 +209,7 @@ mod tests {
         let mut s = State::default();
         s.save_item("muslim-2699", 7);
         s.mark_done(day(3));
-        s.set_reminded(77, day(3));
+        s.set_reminded(77, Some(day(3)));
         s.save(&path).unwrap();
         let back = State::load(&path);
         assert_eq!(back, s);

@@ -450,9 +450,12 @@ quiet notification with a fresh verse or hadith:
 - *Each morning*: one, from 7 in the morning until noon.
 - *Spread through the day*: as many as you like, evenly apart from the first
   time to the last. A last time earlier than the first runs past midnight,
-  and the same time twice means the whole day.
+  and the same time twice means the whole day. More than fit between the two
+  times come one a minute from the first to the last, and Studio and the
+  command say so.
 - *At exact times*: one row for each time, as many as you like. **Add time**
-  adds one, the arrows change it and the cross removes it. With no times
+  adds one, its arrows change the hour and the minute by one and the cross removes it. Hold an
+  arrow to go faster, or press Shift with it for a quarter of an hour. With no times
   listed, Studio says that no reminder comes. In the config file, times may
   also be written `٠٨:٠٠، ١٣:٣٠` or `08：00、13：30`; one that can't be read is
   named in Studio and the others still work.
@@ -464,7 +467,7 @@ full. After sleep or a late
 start at most one missed reminder is sent, and a restart never repeats one. A
 time the clocks skip in spring comes right after the change, and one that
 happens twice in autumn comes once. From the command line: `jannah reminders`
-lists them with the next one due, `jannah reminders count 5 08:00 22:00`,
+lists them with the next one due, or says that Jannah is off, `jannah reminders count 5 08:00 22:00`,
 `jannah reminders add 13:30`, `jannah reminders remove 13:30`, `jannah
 reminders morning` and `jannah reminders off`.
 

@@ -258,6 +258,8 @@ pub(crate) struct Model {
     pub views: ViewSet,
     /// The pending wake-up and when it is due.
     timer: Option<Wake>,
+    /// A due reminder the notification service didn't take.
+    unsent: Option<Unsent>,
     /// The person's reminders as last seen ([`follow_plan`]).
     plan: Option<Plan>,
     /// The search index for `(language, meanings loaded)`.
@@ -289,6 +291,7 @@ impl Model {
             asked_for_reminder: false,
             views: ViewSet::default(),
             timer: None,
+            unsent: None,
             plan: None,
             index: None,
             open_request: None,
@@ -738,6 +741,38 @@ impl PartialEq for WakeKey {
     }
 }
 
+/// How long a reminder the notification service didn't take waits before it
+/// is offered again.
+const OFFER_AGAIN: Duration = Duration::from_secs(60);
+
+/// The due reminder the notification service didn't take: still due, and
+/// offered again with the same item.
+struct Unsent {
+    item: ItemId,
+    at: DateTime<Utc>,
+}
+
+impl Unsent {
+    /// `due`, or the next offer when that comes later (never further off
+    /// than [`OFFER_AGAIN`], whatever the clock did).
+    fn wait(&self, due: DateTime<Utc>, now: DateTime<Utc>) -> DateTime<Utc> {
+        let offer = self.at + OFFER_AGAIN;
+        if due > now || offer > now + OFFER_AGAIN { due } else { due.max(offer) }
+    }
+}
+
+/// Notes how sending `item` went at `now`: one that was `taken` is dealt with
+/// (and is the day's morning reminder when that is what goes out); one that
+/// wasn't is still due.
+fn note_sent<Tz: TimeZone>(m: &mut Model, item: ItemId, taken: bool, plan: &Plan, now: &DateTime<Tz>) {
+    if taken {
+        m.unsent = None;
+        m.state.set_reminded(now.timestamp(), (*plan == Plan::Morning).then(|| now.date_naive()));
+    } else {
+        m.unsent = Some(Unsent { item, at: now.with_timezone(&Utc) });
+    }
+}
+
 /// Whether a due reminder can go out: what was shown lately is known (so it
 /// is a fresh one) and the meanings are not on their way.
 fn can_remind(m: &Model, s: &Settings) -> bool {
@@ -829,6 +864,7 @@ pub(crate) fn ensure_timer(shared: &Shared, cx: &mut App) {
         return;
     }
     let due = next_wake(&key.settings, &key.sent, key.can_remind, &now);
+    let due = m.unsent.as_ref().map_or(due, |u| u.wait(due, now.with_timezone(&Utc)));
     let wait = (due - now.with_timezone(&Utc)).to_std().unwrap_or(Duration::ZERO) + TICK_MARGIN;
     let weak = Rc::downgrade(shared);
     let task = cx.spawn(async move |cx| {
@@ -883,15 +919,24 @@ fn remind(shared: &Shared, cx: &mut App) {
     shared.borrow_mut().asked_for_reminder = false;
     // A fresh one, which nothing brings back soon. What someone is reading in
     // the panel or the sidebar stays there.
-    let id = shared.borrow_mut().reminders.notify(&pool(&s, None), &mut recent::os_draw);
-    remember(shared, cx);
+    let pool = pool(&s, None);
+    let kept = shared.borrow().unsent.as_ref().map(|u| u.item).filter(|id| pool.contains(*id));
+    let id = kept.or_else(|| {
+        let fresh = shared.borrow_mut().reminders.notify(&pool, &mut recent::os_draw);
+        remember(shared, cx);
+        fresh
+    });
     let Some(item) = id.and_then(|id| catalog().get(id)) else { return };
     let meaning = meaning_of(&shared.borrow(), item).filter(|_| wants_meaning(&s));
     let words = meaning.map_or_else(|| panel::words(item), |m| m.text);
-    // Written down before it goes out: a restart never repeats it.
-    shared.borrow_mut().state.set_reminded(now.timestamp(), now.date_naive());
-    save(shared, cx);
-    super::notifications::send(cx, reminder(item, &words));
+    let taken = super::notifications::try_send(cx, reminder(item, &words));
+    note_sent(&mut shared.borrow_mut(), item.id, taken, &s.reminders, &now);
+    if taken {
+        // Written down at once: a restart never repeats it.
+        save(shared, cx);
+    } else {
+        tracing::warn!("jannah: the notification service took no reminder; it is offered again");
+    }
 }
 
 /// The notification that shows `words` of `item`; it says when a hadith's
@@ -1500,6 +1545,30 @@ mod tests {
         // No reminders: the rotation alone.
         assert_eq!(next_wake(&off, &none, true, &nine), cairo("2026-11-03 00:00"));
         assert_eq!(next_wake(&Settings { rotate: Rotate::Hourly, ..off }, &none, true, &nine), cairo("2026-11-02 10:00"));
+    }
+
+    #[test]
+    fn a_reminder_nobody_took_is_offered_again_until_it_is() {
+        let plan = Plan::resolve(&reminders::Raw { mode: Some("times"), morning: false, count: 1, start: "", end: "", times: &["10:00".to_string()] });
+        let (now, item) = (cairo("2026-11-03 10:00"), catalog().items[3].id);
+        let mut m = Model::new(State { reminded_until: Some(cairo("2026-11-03 09:00").timestamp()), ..State::default() });
+        note_sent(&mut m, item, false, &plan, &now);
+        assert!(plan.due(&m.state.sent(), &now), "not dealt with");
+        // The same one, a minute later, not at once and not over and over.
+        let (kept, utc) = (m.unsent.as_ref().unwrap(), now.with_timezone(&Utc));
+        assert_eq!(kept.item, item);
+        assert_eq!(kept.wait(utc, utc), cairo("2026-11-03 10:01"));
+        assert_eq!(kept.wait(utc + OFFER_AGAIN, utc + OFFER_AGAIN), cairo("2026-11-03 10:01"));
+        // Something else to wake up for, or a clock set back an hour.
+        assert_eq!(kept.wait(utc + Duration::from_secs(9), utc), utc + Duration::from_secs(9));
+        let back = cairo("2026-11-03 09:00").with_timezone(&Utc);
+        assert_eq!(kept.wait(back, back), back);
+        note_sent(&mut m, item, true, &plan, &now);
+        assert!(m.unsent.is_none() && !plan.due(&m.state.sent(), &now));
+        // Today's morning reminder is another one, until it went out itself.
+        assert!(Plan::Morning.due(&m.state.sent(), &now));
+        note_sent(&mut m, item, true, &Plan::Morning, &now);
+        assert!(!Plan::Morning.due(&m.state.sent(), &now));
     }
 
     #[test]
