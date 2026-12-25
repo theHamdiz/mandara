@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use mandara_i18n::t;
-use mandara_plugins::{Args, CommandSpec, Output};
+use mandara_plugins::{Args, Asker, CommandSpec, Output};
 use serde_json::Value;
 
 use gpui::{AnyView, App, Entity, IntoElement, ParentElement, Styled, Window, div, prelude::FluentBuilder as _, px};
@@ -46,23 +46,24 @@ pub(super) fn item<T: Game>(model: &Entity<T>, glyph: &'static str, text: fn(&T,
 
 /// A game's `mandara msg` command. Its save is read on the first one, which
 /// waits for it: a key bound to a move works the first time. The model is
-/// let go a while after the last. One nobody waits for any more by then (the
-/// caller was told that it took too long) doesn't run: asked again, it would
-/// run twice.
+/// let go a while after the last. One whose caller has given up by then (it
+/// was told that it took too long) doesn't run: asked again, it would run
+/// twice.
 pub(super) fn command<T: Game>(path: &'static str, summary: &'static str, run: impl Fn(&Args, &Entity<T>, &mut App) -> Result<Value, String> + 'static) -> CommandSpec {
     let run = Rc::new(run);
     CommandSpec::new_output(path, summary, move |args, cx| {
         let model = games::model::<T>(cx);
         games::keep_for_command::<T>(cx);
+        let asker = Asker::current();
         if model.read(cx).is_loaded() {
-            return run(args, &model, cx).map(Output::Value);
+            return if asker.begin() { run(args, &model, cx).map(Output::Value) } else { Err(t("The service did not reply").into()) };
         }
         let (answer, answered) = async_channel::bounded(1);
         let later = {
             // Weak: a game let go meanwhile takes its commands with it.
             let (run, args, model) = (run.clone(), args.clone(), model.downgrade());
             move |cx: &mut App| {
-                if let Some(model) = model.upgrade().filter(|_| !answer.is_closed()) {
+                if let Some(model) = model.upgrade().filter(|_| asker.begin()) {
                     let _ = answer.try_send(run(&args, &model, cx).map(|v| v.to_string()));
                 }
             }
@@ -77,8 +78,10 @@ mod tests {
     use crate::games::slide::model::Slide;
 
     /// The caller was told that it took too long, and may have asked again.
+    /// Nothing but the caller's own word counts: its answer may still be
+    /// waited for by then, as in the shell, where that ends a moment later.
     #[test]
-    fn a_command_nobody_waits_for_any_more_does_not_run() {
+    fn a_command_whose_caller_gave_up_does_not_run() {
         crate::games::testing::in_shell(async |cx| {
             let ran = Rc::new(std::cell::RefCell::new(Vec::new()));
             let spec = {
@@ -88,12 +91,18 @@ mod tests {
                     Ok(Value::Null)
                 })
             };
-            let ask = |word: &str| cx.update(|cx| (spec.handler)(&Args(vec![word.into()]), cx)).ok();
-            let (given_up, waits) = (ask("given up"), ask("waits"));
+            let ask = |asker: &Asker, word: &str| asker.asking(|| cx.update(|cx| (spec.handler)(&Args(vec![word.into()]), cx)));
+            let (leaves, stays) = (Asker::default(), Asker::default());
+            let (given_up, waits) = (ask(&leaves, "given up").unwrap(), ask(&stays, "waits").unwrap());
             assert!(ran.borrow().is_empty(), "the save is still read");
-            drop(given_up);
-            assert!(waits.unwrap().resolve().await.is_ok());
+            leaves.give_up();
+            assert!(waits.resolve().await.is_ok());
+            assert!(given_up.resolve().await.is_err());
             assert_eq!(*ran.borrow(), ["waits"]);
+            // The shell was busy and only now gets to it.
+            assert!(ask(&leaves, "late").is_err());
+            assert!(ask(&stays, "again").is_ok());
+            assert_eq!(*ran.borrow(), ["waits", "again"]);
         });
     }
 }

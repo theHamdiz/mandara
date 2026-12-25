@@ -666,7 +666,7 @@ fn run_shell() -> Result<()> {
         // IPC: resolve on the foreground thread, await pending service
         // results without blocking the UI.
         cx.spawn(async move |cx| {
-            while let Ok(Request { args, reply }) = requests.recv().await {
+            while let Ok(Request { args, reply, asker }) = requests.recv().await {
                 // The supervisor's liveness probe: answering from this
                 // foreground task proves the UI thread is running.
                 if ipc::is_watchdog(&args) {
@@ -682,7 +682,7 @@ fn run_shell() -> Result<()> {
                         return Ok(mandara_plugins::Output::Value(cx.global::<PluginRegistry>().commands.catalog_json()));
                     }
                     let registry = cx.global::<PluginRegistry>().commands.clone();
-                    mandara_ui::dismiss::with_origin(mandara_ui::dismiss::Origin::External, cx, |cx| registry.execute(&args, cx))
+                    asker.asking(|| mandara_ui::dismiss::with_origin(mandara_ui::dismiss::Origin::External, cx, |cx| registry.execute(&args, cx)))
                 });
                 cx.background_executor().spawn(ipc::answer(output, reply)).detach();
             }
