@@ -169,15 +169,12 @@ impl Slide {
         if self.game.as_ref().is_none_or(|g| outdated(&self.settings, g)) {
             self.new_game(None, None, cx);
         }
-        attention::sync(self);
+        attention::sync(self, cx);
         cx.notify();
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        self.attention = Attention::default();
-        if attention::sync(self) {
-            save_io::changed(self, cx);
-        }
+        attention::stop(self, cx);
         save_io::flush_in_background(self, cx);
     }
 
@@ -188,6 +185,7 @@ impl Slide {
         let game = Game::new(side, seed.unwrap_or_else(super::super::rng::fresh_seed));
         self.game = Some(Game { picked: side != self.settings.side, ..game });
         self.clock = PlayClock::default();
+        attention::sync(self, cx);
         self.new_best = false;
         self.epoch += 1;
         save_io::changed(self, cx);
@@ -212,7 +210,7 @@ impl Slide {
             let s = &mut self.stats[size_index(g.side)];
             s.played = s.played.saturating_add(1);
         }
-        attention::sync(self);
+        attention::sync(self, cx);
         if let Some(g) = self.game.as_ref().filter(|g| g.won) {
             let ms = self.clock.elapsed_ms(Instant::now());
             self.new_best = self.stats[size_index(g.side)].record_win(ms, g.moves);
@@ -226,7 +224,7 @@ impl Slide {
         if !self.settings.undo || !self.game.as_mut().is_some_and(Game::take_back) {
             return false;
         }
-        attention::sync(self);
+        attention::sync(self, cx);
         save_io::changed(self, cx);
         cx.notify();
         true

@@ -13,10 +13,11 @@
 //! their last use when no view shows it.
 //!
 //! Resources: boards are fixed arrays of `u8` cells with bitmask notes;
-//! nothing runs while no view is visible (the Sudoku clock runs only while
-//! its panel is open or its desktop widget has the keyboard, tiles and
-//! pieces request frames only while they move). The newer games read their
-//! save only once something first shows them.
+//! nothing runs while nobody plays (a clock runs only while the game's
+//! panel is open or a card was just played, and never on a locked screen;
+//! one task per game waits for that end, none once the clock stands; tiles
+//! and pieces request frames only while they move). The newer games read
+//! their save only once something first shows them.
 
 pub mod attention;
 pub(crate) mod chrome;
@@ -148,6 +149,15 @@ pub struct Models {
     slide: Slot<slide::model::Slide>,
     mines: Slot<mines::model::Mines>,
     jigsaw: Slot<jigsaw::model::Jigsaw>,
+    /// Stops the play clocks as the screen locks and lets them go on as it
+    /// unlocks, while there is a model.
+    locks: Option<Task<()>>,
+}
+
+impl Models {
+    fn none(&self) -> bool {
+        self.sudoku.model.is_none() && self.tiles.model.is_none() && self.slide.model.is_none() && self.mines.model.is_none() && self.jigsaw.model.is_none()
+    }
 }
 
 impl Global for Models {}
@@ -210,8 +220,31 @@ pub fn model<T: Game>(cx: &mut App) -> Entity<T> {
         return m;
     }
     let m = T::create(cx);
-    T::slot(cx.default_global::<Models>()).model = Some(m.clone());
+    let models = cx.default_global::<Models>();
+    T::slot(models).model = Some(m.clone());
+    if models.locks.is_none() {
+        let locks = crate::lock::subscribe();
+        let follow = cx.spawn(async move |cx| {
+            while locks.recv().await.is_ok() {
+                cx.update(lock_changed);
+            }
+        });
+        cx.global_mut::<Models>().locks = Some(follow);
+    }
     m
+}
+
+/// The screen was locked or unlocked. (2048 has no clock.)
+fn lock_changed(cx: &mut App) {
+    fn resync<T: Game + attention::Played>(cx: &mut App) {
+        if let Some(m) = if_live::<T>(cx) {
+            m.update(cx, attention::resync);
+        }
+    }
+    resync::<sudoku::model::Sudoku>(cx);
+    resync::<slide::model::Slide>(cx);
+    resync::<mines::model::Mines>(cx);
+    resync::<jigsaw::model::Jigsaw>(cx);
 }
 
 fn slot_mut<T: Game>(cx: &mut App) -> Option<&mut Slot<T>> {
@@ -249,6 +282,10 @@ pub fn stop<T: Game>(cx: &mut App) {
     (slot.idle, slot.waiting) = (None, None);
     if let Some(m) = slot.model.take() {
         m.update(cx, |m, cx| m.stop(cx));
+        let models = cx.global_mut::<Models>();
+        if models.none() {
+            models.locks = None;
+        }
     }
 }
 

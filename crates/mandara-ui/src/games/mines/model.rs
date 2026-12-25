@@ -232,7 +232,7 @@ impl Mines {
         if self.game.as_ref().is_none_or(|g| outdated(&self.settings, g)) {
             self.new_game(None, None, cx);
         }
-        attention::sync(self);
+        attention::sync(self, cx);
         cx.notify();
     }
 
@@ -247,10 +247,7 @@ impl Mines {
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         LIVE.store(0, Ordering::Relaxed);
         self.call_off();
-        self.attention = Attention::default();
-        if attention::sync(self) {
-            save_io::changed(self, cx);
-        }
+        attention::stop(self, cx);
         save_io::flush_in_background(self, cx);
     }
 
@@ -262,6 +259,7 @@ impl Mines {
         self.call_off();
         self.seed = seed;
         self.clock = PlayClock::default();
+        attention::sync(self, cx);
         self.new_best = false;
         self.resized(cx);
         save_io::changed(self, cx);
@@ -392,7 +390,7 @@ impl Mines {
         if !act(g) {
             return false;
         }
-        attention::sync(self);
+        attention::sync(self, cx);
         if let Some(g) = self.game.as_ref().filter(|g| g.state == State::Won && !won) {
             let ms = self.clock.elapsed_ms(Instant::now());
             self.new_best = g.level.record().is_some_and(|r| self.stats[r].record_win(ms, g.assisted));

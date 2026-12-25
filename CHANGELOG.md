@@ -295,6 +295,8 @@ you like.
 - **Game commands.** A key bound to a game's command works the first time,
   while the game is still loading, too, and its answer in the launcher reads
   like any other.
+- **Sudoku's clock.** It stops while the screen is locked, and once you turn
+  away from its card, also when the sidebar is closed or the timer hidden.
 - **2048's size.** A size set while the game was away counts for a board nobody
   has played on yet, and a size picked in the game stays when another
   setting changes.

@@ -191,7 +191,7 @@ impl SudokuView {
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.settle = None;
                         if !window.is_window_active() {
-                            this.model.update(cx, |m, cx| m.desktop_left(cx));
+                            this.model.update(cx, attention::left);
                         }
                     });
                 }));
@@ -231,7 +231,7 @@ impl SudokuView {
         let k = &e.keystroke;
         let m = &k.modifiers;
         if self.card_like() && k.key != "escape" {
-            self.model.update(cx, |s, cx| s.desktop_input(cx));
+            self.model.update(cx, attention::touched);
         }
         // GPUI clears the keystroke's Shift for digits and symbols; the
         // window's own modifiers say whether Shift is really down.
@@ -262,7 +262,7 @@ impl SudokuView {
         } else if action == KeyAction::Release && self.desktop().is_some() {
             // Let go of the keyboard (the panel's Escape closes the panel).
             window.blur(cx);
-            self.model.update(cx, |s, cx| s.desktop_left(cx));
+            self.model.update(cx, attention::left);
             cx.stop_propagation();
         }
     }
@@ -361,9 +361,6 @@ impl Render for SudokuView {
         };
         if let Some(delay) = tick {
             crate::plugins::panel_fx::redraw_in(delay, window, cx);
-            if self.card_like() {
-                self.model.update(cx, |m, cx| m.desktop_tick(cx));
-            }
         }
         if celebrating.is_some() {
             window.request_animation_frame();
@@ -389,7 +386,7 @@ impl Render for SudokuView {
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                 this.focus.focus(window, cx);
                 if this.card_like() {
-                    this.model.update(cx, |m, cx| m.desktop_input(cx));
+                    this.model.update(cx, attention::touched);
                 }
             }))
             .font_family(fonts.ui.clone())

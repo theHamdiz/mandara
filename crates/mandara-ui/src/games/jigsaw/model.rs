@@ -528,7 +528,7 @@ impl Jigsaw {
             self.again(count, turned, cx);
         }
         self.cut(cx);
-        attention::sync(self);
+        attention::sync(self, cx);
         cx.notify();
         // After the commands that waited for the save: one of them may say
         // which puzzle comes first.
@@ -571,10 +571,7 @@ impl Jigsaw {
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.call_off();
         commons::forget();
-        self.attention = Attention::default();
-        if attention::sync(self) {
-            save_io::changed(self, cx);
-        }
+        attention::stop(self, cx);
         self.epoch += 1;
         self.jobs.forget_waiting();
         self.needs.clear();
@@ -744,6 +741,7 @@ impl Jigsaw {
             Ok(made) => {
                 self.free(cx);
                 self.install(made);
+                attention::sync(self, cx);
                 save_io::changed(self, cx);
                 true
             }
@@ -1022,7 +1020,7 @@ impl Jigsaw {
             self.stats[record].played = self.stats[record].played.saturating_add(1);
         }
         let won = !was_won && self.game.as_ref().is_some_and(Game::won);
-        attention::sync(self);
+        attention::sync(self, cx);
         if won {
             self.new_best = self.stats[record].record_win(self.clock.elapsed_ms(Instant::now()));
             self.cut(cx);
