@@ -128,7 +128,9 @@ Arabic. Which face that is depends on the machine.
 * An Arabic word is one span (`unify_arabic_words`), in the face among its
   spans' that covers the most of it. cosmic-text shapes a word once per span
   and then reverses the whole word for RTL lines, which swaps the parts: with
-  ﷺ in another face, the comma of "ﷺ،" came out before the sign.
+  ﷺ in another face, the comma of "ﷺ،" came out before the sign. A word is
+  looked through once: every letter is asked for once per face in the word,
+  however many spans it has.
 * Lines are laid out with `Wrap::Word` and no width instead of `Wrap::None`.
   cosmic-text 0.19's `Wrap::None` path gives a leading run whose direction
   differs from the line's an empty range, so the "5" of Arabic "5 د" (and the
