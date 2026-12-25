@@ -15,6 +15,7 @@ use mandara_theme::MandaraPalette;
 use serde_json::json;
 
 use super::fn_view;
+use crate::bidi::Bidi as _;
 use crate::hub::hub;
 use crate::fonts::tabular_nums;
 use crate::kit::{text, toggle_tile, tokens};
@@ -116,7 +117,7 @@ pub(super) fn tiles_with(
                 let dark = config(cx).read(cx).get().theme.mode.is_dark();
                 let awake = keep_awake_active(cx);
                 let row1 = div()
-                    .flex()
+                    .row()
                     .gap(px(tokens::SM))
                     .child(decorated_toggle(
                         &decorate,
@@ -156,7 +157,7 @@ pub(super) fn tiles_with(
                         },
                     ));
                 let row2 = div()
-                    .flex()
+                    .row()
                     .gap(px(tokens::SM))
                     .child(decorated_toggle(
                         &decorate,
@@ -186,7 +187,7 @@ pub(super) fn tiles_with(
                 let night = crate::night_light::active(cx);
                 let all_muted = crate::hub::hub(cx).read(cx).audio.all_muted;
                 let row3 = div()
-                    .flex()
+                    .row()
                     .gap(px(tokens::SM))
                     .child(decorated_toggle(
                         &decorate,
@@ -252,7 +253,7 @@ pub(super) fn tiles_with(
                         },
                     )
                 });
-                let row4 = (presentation.is_some() || keepass.is_some()).then(|| div().flex().gap(px(tokens::SM)).children(presentation).children(keepass));
+                let row4 = (presentation.is_some() || keepass.is_some()).then(|| div().row().gap(px(tokens::SM)).children(presentation).children(keepass));
                 // Screen brightness, when this machine can change it.
                 let brightness = crate::osd::brightness_level(cx).map(|level| {
                     let shown = crate::slider_model::held(&BRIGHTNESS_SLIDER.into()).unwrap_or(level);
@@ -292,7 +293,7 @@ pub(super) fn tiles_with(
                         .gap(px(BRIGHTNESS_ROW_GAP_PX))
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap(px(tokens::SM))
                                 .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(mandara_i18n::t("Brightness")))
@@ -325,7 +326,7 @@ fn brightness_chip(palette: &MandaraPalette, cx: &App) -> gpui::AnyElement {
     let soft = crate::soft_brightness::software(cx);
     let ink = if soft { palette.primary } else { palette.on_surface };
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(BAR_GAP_PX))
         .child(crate::icons::icon("sun", BAR_ICON_PX, ink))

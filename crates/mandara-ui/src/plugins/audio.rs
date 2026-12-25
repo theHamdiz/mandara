@@ -238,7 +238,7 @@ fn codec_badge(codec: &str, palette: &MandaraPalette) -> AnyElement {
         .px(px(CODEC_BADGE_PAD_X_PX))
         .rounded_full()
         .bg(palette.on_surface_variant.with_alpha(CODEC_BADGE_FILL_ALPHA).hsla())
-        .flex()
+        .row()
         .items_center()
         .text_size(px(CODEC_BADGE_TEXT_PX))
         .font_weight(FontWeight::SEMIBOLD)
@@ -262,7 +262,7 @@ fn channel_head(
     let accent = readable(palette.primary, palette);
     div()
         .h(px(LABEL_H))
-        .flex()
+        .row()
         .items_center()
         .gap(px(HEAD_GAP_PX))
         .child(
@@ -274,7 +274,7 @@ fn channel_head(
                 .child(div().text_size(px(KIND_TEXT_PX)).font_weight(FontWeight::BOLD).text_color(accent.hsla()).child(kind))
                 .child(
                     div()
-                        .flex()
+                        .row()
                         .items_center()
                         .gap(px(CODEC_GAP_PX))
                         .min_w(px(0.0))
@@ -340,11 +340,11 @@ pub fn volume_row(palette: &MandaraPalette, cx: &App) -> AnyElement {
     let lim = limit(cx);
     let volume = shown_volume(KEY, &o, lim);
     div()
-        .flex()
+        .row()
         .items_center()
         .gap(px(tokens::SM))
         .child(div().flex_1().min_w(px(0.0)).child(big_slider(KEY, o.volume / lim, volume_icon(volume, o.muted), o.muted, palette, move |v, _, cx| write(cx, AudioCommand::SetVolume(v * lim)))))
-        .child(div().w(px(VOLUME_LABEL_W)).flex().justify_end().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(volume_text(volume)))
+        .child(div().w(px(VOLUME_LABEL_W)).row().justify_end().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(volume_text(volume)))
         .into_any_element()
 }
 
@@ -372,7 +372,7 @@ fn muted_banner(palette: &MandaraPalette, radius: f32) -> impl IntoElement {
         .bg(fill.hsla())
         .border_1()
         .border_color(palette.urgent_coral.with_alpha(alpha(BANNER_EDGE, palette)).hsla())
-        .flex()
+        .row()
         .items_center()
         .gap(px(BANNER_GAP_PX))
         .child(icon_chip("volume-off", coral, BANNER_CHIP_PX))
@@ -470,7 +470,7 @@ fn apps_card(rows: &[(Rc<apps::AppGroup>, f32)], rc: &RowCx<'_>, radius: f32, ma
     let content_h = if rows.is_empty() { APPS_EMPTY_H } else { apps_content_h(rows, apps::ROW_H, APP_ROW_GAP, host) };
     let list_h = content_h.min(max_list_h.max(0.0));
     let list = if rows.is_empty() {
-        div().h(px(APPS_EMPTY_H)).flex().items_center().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(t("No apps are playing sound")).into_any_element()
+        div().h(px(APPS_EMPTY_H)).row().items_center().text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(t("No apps are playing sound")).into_any_element()
     } else {
         let from = readable(palette.primary, palette);
         let items = rows.iter().enumerate().map(|(i, (g, a))| {
@@ -594,7 +594,7 @@ pub fn register(r: &mut PluginRegistry) {
                 let s = &hub(cx).read(cx).audio;
                 div()
                     .id("audio-bar")
-                    .flex()
+                    .row()
                     // A side bar: the icon over the value.
                     .when(crate::bar::vertical(cx), |el| el.flex_col().text_size(px(text::LABEL)))
                     .items_center()
@@ -669,7 +669,7 @@ pub fn register(r: &mut PluginRegistry) {
                         .gap(px(SIDEBAR_ROW_GAP_PX))
                         .child(
                             div()
-                                .flex()
+                                .row()
                                 .items_center()
                                 .gap(px(tokens::SM))
                                 .child(div().flex_1().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).child(devices.name))
