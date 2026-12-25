@@ -573,7 +573,7 @@ impl LauncherView {
                                 .text_size(px(text::BODY_S))
                                 .line_height(px(NAME_LINE_H))
                                 .when(selected, |el| el.text_color(accent.hsla()))
-                                .child(title_of(&item)),
+                                .child(crate::bidi::paragraph(title_of(&item))),
                         )
                         .on_hover(hover)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.activate(i, super::Press::Plain, cx))),

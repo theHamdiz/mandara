@@ -114,6 +114,12 @@ undoes itself, and clocks, dates and emoji follow your language.
   first and the last ones were out of reach.
 - **Plugin cards read in Arabic.** A long description no longer breaks inside
   its first word or runs out of the card.
+- **Long Arabic names read whole under their icons.** In the launcher's grid,
+  the dock's app grid and its folder stacks, a name on two lines lost its
+  first letter and stood beside its icon.
+- **A clear sky is no longer an “erase” button.** In Arabic, Persian, Urdu
+  and most other languages the weather used the word for clearing a list; it
+  now has its own, “Clear sky” in English.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.

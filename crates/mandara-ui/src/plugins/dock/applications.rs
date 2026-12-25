@@ -468,7 +468,7 @@ impl AppsGrid {
                         .pb(px(TILE_PAD_BOTTOM))
                         .gap(px(NAME_GAP))
                         .child(app_icon)
-                        .child(div().w_full().px(px(CHIP_GAP)).text_center().clamp_text(NAME_LINES).text_size(px(text::BODY_S)).line_height(px(NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(a.name.clone()))
+                        .child(div().w_full().px(px(CHIP_GAP)).text_center().clamp_text(NAME_LINES).text_size(px(text::BODY_S)).line_height(px(NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(crate::bidi::paragraph(a.name.clone())))
                         .when_some(badge, |el, b| el.child(div().absolute().top(px(CHIP_GAP)).right(px(CHIP_GAP)).child(b)));
                 }
                 tile = tile.on_click(cx.listener(move |this, _, _, cx| this.launch(i, cx))).on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {

@@ -549,7 +549,9 @@ lost its last words. Now, when that would cut something,
 `WindowTextSystem::fits_wrapped` asks the shaped, cached lines whether all of
 it fits; a text far too long for the room, by a generous count of characters
 to an em, isn't shaped at all, and a line wider than all its rows together
-doesn't fit whichever way it runs. `layout_line` copies a text only when it
+doesn't fit whichever way it runs. Wrapping counts on glyphs that follow each
+other from the left, so a line with right-to-left text that needs more than one
+row is never said to fit: the summed advances decide, as upstream. `layout_line` copies a text only when it
 isn't cached. A layout measured again with the very widths it was laid out for is
 reused, truncated or not: upstream shaped every truncated text again on each
 measure pass. Covered by

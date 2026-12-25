@@ -734,7 +734,7 @@ impl StackPopover {
             .hover(|s| s.bg(hover))
             .child(icon_el)
             .when(self.names, |el| {
-                el.child(div().w_full().px(px(GRID_NAME_PAD)).text_center().clamp_text(GRID_NAME_LINES).text_size(px(text::LABEL)).line_height(px(GRID_NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(name))
+                el.child(div().w_full().px(px(GRID_NAME_PAD)).text_center().clamp_text(GRID_NAME_LINES).text_size(px(text::LABEL)).line_height(px(GRID_NAME_LINE_H)).when(selected, |el| el.text_color(accent.hsla())).child(crate::bidi::paragraph(name)))
             })
             .on_click(cx.listener(move |this, _, _, cx| this.open_file(i, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, e: &MouseDownEvent, _, cx| {

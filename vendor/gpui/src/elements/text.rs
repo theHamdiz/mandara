@@ -1542,6 +1542,8 @@ mod tests {
         };
         assert!(fits("حروف عربية"));
         assert!(!fits("حروف عربية كثيرة جدا"));
+        // Narrower than two rows, but its words take three.
+        assert!(!fits("كتابات مكتبات مدرسة"));
     }
 
     /// Mandara patch.

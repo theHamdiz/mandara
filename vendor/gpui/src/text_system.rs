@@ -884,12 +884,16 @@ impl WindowTextSystem {
                 let within = runs_within(runs, start..start + line.len());
                 self.layout_line(line, font_size, &within, None)
             };
-            // Also what tells for right-to-left lines, whose glyphs don't
-            // come in the order the wrapping below counts on.
             if layout.width > wrap_width * left as f32 {
                 return false;
             }
             if layout.width > wrap_width {
+                // The wrapping below counts on glyphs that follow each other
+                // from the left; right-to-left ones don't.
+                let glyphs = layout.runs.iter().flat_map(|run| &run.glyphs);
+                if !glyphs.map(|glyph| glyph.position.x).is_sorted() {
+                    return false;
+                }
                 let rows = 1 + layout
                     .compute_wrap_boundaries(line, wrap_width, Some(left + 1))
                     .len();
