@@ -78,9 +78,36 @@ pub(super) fn roundtrip(
     Ok(())
 }
 
+/// Waits for the server to answer, however long it is busy with something
+/// else. Nothing runs until then.
+pub(super) fn answer(connection: &Connection) -> Result<(), String> {
+    let mut queue = connection.new_event_queue();
+    let mut state = State::default();
+    let _callback = connection.display().sync(&queue.handle(), ());
+    while !state.callback_done {
+        dispatch(&mut queue, &mut state, None, None)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_answer_of_a_frozen_server_is_waited_for() {
+        use std::io::Write as _;
+        /// `wl_callback.done` for the first object a client makes.
+        const DONE: [u32; 3] = [2, 12 << 16, 0];
+        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let (tx, answered) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || tx.send(answer(&connection)));
+        assert!(answered.recv_timeout(Duration::from_millis(50)).is_err());
+        server.write_all(&DONE.map(u32::to_ne_bytes).concat()).unwrap();
+        assert_eq!(answered.recv().unwrap(), Ok(()));
+        waiting.join().unwrap().unwrap();
+    }
 
     #[test]
     fn a_silent_server_times_out_and_a_stopped_watcher_wakes_without_polling() {

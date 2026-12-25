@@ -140,9 +140,11 @@ and hadith shows whole, with as many Jannah reminders a day as you like.
   it couldn't be restored. Closing Studio or restarting Mandara during the
   countdown undoes the change too, and `mandara msg display revert` still
   works afterwards. That now also holds when Studio or Mandara ends while the
-  screens are still changing, when your compositor takes long to answer, and
-  when you quit Mandara. If the old arrangement couldn't be restored and you
-  like what you see, choose Dismiss (or `mandara msg display dismiss`).
+  screens are still changing, when your compositor freezes for a while, and
+  when you quit Mandara. If Mandara starts while Studio tests a change, your
+  saved arrangement and profiles wait until the test is over. If the old
+  arrangement couldn't be restored and you like what you see, choose Dismiss
+  (or `mandara msg display dismiss`).
 - **What you only test is never saved.** *Keep after restart*, *Save as
   profile* and their commands ask you to keep or revert the change first.
 - **An unplugged monitor doesn't come back in a mode you never kept.** Some
