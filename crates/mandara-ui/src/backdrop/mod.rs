@@ -2850,7 +2850,7 @@ fn bake(pm: &mut tiny_skia::PixmapMut<'_>, out: &Out, slot: &Slot, scene: &Scene
     if !plan_pill && let Some((p, r)) = &pill {
         paint::compose(pm, p, *r, 1.0);
     }
-    let behind = if has_widgets { widgets::compose_side(pm, &o, &scene.widgets, cx.wshared, cx.text, &now, true) } else { Rect::default() };
+    let behind = if has_widgets { widgets::compose_side(pm, &o, &scene.widgets, cx.wshared, &out.widgets, cx.text, &now, true) } else { Rect::default() };
     let plan = subject_plan(clock.as_ref().map(|c| &c.geo), cfg, cut, behind, geom);
     let mut drew_cut = false;
     if let Some(c) = cut.filter(|c| c.pixmap.is_some())
@@ -2865,7 +2865,7 @@ fn bake(pm: &mut tiny_skia::PixmapMut<'_>, out: &Out, slot: &Slot, scene: &Scene
         paint::compose(pm, p, *r, 1.0);
     }
     if has_widgets {
-        widgets::compose_side(pm, &o, &scene.widgets, cx.wshared, cx.text, &now, false);
+        widgets::compose_side(pm, &o, &scene.widgets, cx.wshared, &out.widgets, cx.text, &now, false);
     }
     Some(drew_cut)
 }
@@ -3312,6 +3312,83 @@ mod tests {
         let dune = wallpaper(|x, y| [240 - x as u8, 190 - y as u8 * 3, 150 + (x as u8 % 7) * 5]);
         // Light ink on the dark wallpaper, dark ink on the light one.
         (Desk::new(violet, [245, 240, 255], old_mask, 1.0), Desk::new(dune, [30, 20, 15], new_mask, 0.8))
+    }
+
+    /// A desktop with these widgets and nothing else.
+    fn widgets_alone(widgets: widgets::WidgetScene) -> Scene {
+        Scene {
+            enabled: true,
+            wallpaper: WallpaperConfig { desktop_clock: false, ..WallpaperConfig::default() },
+            live: HashMap::new(),
+            live_card_input: HashMap::new(),
+            live_play: Vec::new(),
+            dark: true,
+            h24: true,
+            rtl: false,
+            displays: DisplaysConfig::default(),
+            primary: Color::oklch(0.6, 0.15, 200.0),
+            fonts: FontNames::default(),
+            date: None,
+            masks: HashMap::new(),
+            mask_generation: 0,
+            ring: Vec::new(),
+            reduce_motion: false,
+            depth_clock_displays: Vec::new(),
+            widgets,
+            safe_bar: Insets::default(),
+            safe_bare: Insets::default(),
+            editing: false,
+            video_play: Vec::new(),
+            depth: DepthLook::default(),
+            intensity: 1.0,
+            overlay: false,
+        }
+    }
+
+    #[test]
+    fn a_transition_keeps_a_scrolled_text_where_it_is() {
+        use widgets::tests::{Recorder, compose_from, long_text, on_text, paint_on};
+        const SIZE: (u32, u32) = (1920, 1080);
+        let (widget, items) = long_text(Default::default());
+        let scene = widgets_alone(items);
+        let mut out = Out::new(&OutputInfo { id: 1, name: "DP-1".into(), identity: String::new(), description: String::new(), logical: Some(SIZE), physical: Some(SIZE), scale120: SCALE_1X, has_canvas: true });
+        out.aliases = vec!["DP-1".into()];
+        let geom = Geom { logical: SIZE, physical: SIZE, scale120: SCALE_1X };
+        out.geom = Some(geom);
+        let (mut host, mut text, shared) = (Recorder::default(), TextPainter::new(), widgets::Shared::default());
+        paint_on(&mut host, &mut out.widgets, &scene.widgets, &mut text, chrono::Local::now());
+        // The desktop it comes from and the one it goes to, a dark and a light
+        // one, whichever way round.
+        let slots = [20, 235].map(|level| Slot {
+            want: Want { path: PathBuf::new(), live: false, fill: WallpaperFill::Cover, fill_color: String::new(), size: SIZE },
+            tone: RgbImage::from_pixel(16, 9, image::Rgb([level; 3])),
+            cut: None,
+            cut_key: None,
+            cut_fade: CutFade::Shown,
+            cut_loading: None,
+            cut_refresh: false,
+        });
+        let mut check = |out: &Out, row: usize| {
+            for slot in &slots {
+                let mut baked = tiny_skia::Pixmap::new(SIZE.0, SIZE.1).unwrap();
+                let mut cx = BakeCx { text: &mut text, viewport: true, wshared: &shared, ring_bands: &[] };
+                assert_eq!(bake(&mut baked.as_mut(), out, slot, &scene, &mut cx), Some(false));
+                let names = ["DP-1"];
+                let o = output_cx(out, &scene, geom, &names, Some(&slot.tone), None);
+                let mut from = |row| {
+                    let mut want = tiny_skia::Pixmap::new(SIZE.0, SIZE.1).unwrap();
+                    compose_from(&mut want, &widget, &o, &scene.widgets, &mut text, row);
+                    want
+                };
+                assert!(baked.data() == from(row).data(), "row {row} is on top");
+                assert!(baked.data() != from(row + 1).data(), "rows differ");
+            }
+        };
+        check(&out, 0);
+        assert!(out.widgets.scroll(on_text(&out.widgets), true));
+        check(&out, widgets::flow::STEP_ROWS);
+        assert!(out.widgets.scroll(on_text(&out.widgets), false));
+        check(&out, 0);
     }
 
     #[test]

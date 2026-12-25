@@ -907,6 +907,13 @@ impl OutWidgets {
         self.states = Vec::new();
     }
 
+    /// The first row in sight of `w`'s long text here (its top for a text that
+    /// wasn't scrolled, or another one).
+    fn first_row(&self, w: &DesktopWidget, scene: &WidgetScene) -> usize {
+        let reading = self.states.iter().find(|st| st.id == w.id).and_then(|st| st.reading.as_ref());
+        reading.filter(|r| r.text == text_key(w, scene)).map_or(0, |r| r.first)
+    }
+
     /// The current painted bounds, without building an edit-mode inventory.
     pub fn bounds(&self, id: &str) -> Option<Rect> {
         self.states
@@ -2977,13 +2984,15 @@ fn paint_preview(
 /// Paints every widget shown on `o` on one side of the depth subject
 /// (`behind` it or in front), as the live canvas stacks them, over
 /// `canvas`; returns the area the ones behind reach (the subject covers
-/// it). A wallpaper crossfade bakes the incoming desktop with this.
+/// it). A wallpaper transition bakes both desktops with this; `shown` is what
+/// the output shows now: a text scrolled there stays where it is.
 #[allow(clippy::too_many_arguments)]
 pub fn compose_side(
     canvas: &mut tiny_skia::PixmapMut<'_>,
     o: &OutputCx<'_>,
     scene: &WidgetScene,
     shared: &Shared,
+    shown: &OutWidgets,
     text: &mut TextPainter,
     now: &DateTime<Local>,
     behind: bool,
@@ -3006,17 +3015,12 @@ pub fn compose_side(
         if behind_subject(w, o, &area) != behind {
             continue;
         }
+        let Some(mut laid) = lay_out(w, o, scene, shared.sampler.as_ref(), now, text) else {
+            continue;
+        };
+        laid.comp.show(shown.first_row(w, scene));
         // A silent visualizer paints no frame on the live canvas either.
-        compose(
-            canvas,
-            w,
-            o,
-            scene,
-            shared.sampler.as_ref(),
-            text,
-            now,
-            bands.as_deref().unwrap_or_default(),
-        );
+        compose_laid(canvas, w, o, scene, &laid, text, bands.as_deref().unwrap_or_default());
         if behind {
             reach = reach.union(&area);
         }
@@ -3290,7 +3294,7 @@ pub fn thumbnail(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use mandara_config::desktop_widgets::{MonitorWidget, Placement, PlaneVisualizer};
 
@@ -3870,7 +3874,7 @@ mod tests {
     /// A compositor stand-in: which planes exist, which are mapped, the
     /// bytes their buffers hold and the rect each was last painted at.
     #[derive(Default)]
-    struct Recorder {
+    pub(in crate::backdrop) struct Recorder {
         exists: std::collections::BTreeSet<usize>,
         bytes: std::collections::BTreeMap<usize, u64>,
         rects: std::collections::BTreeMap<usize, Rect>,
@@ -4227,7 +4231,7 @@ mod tests {
     }
 
     /// The longest bundled text in a Jannah widget, and what paints it.
-    fn long_text(place: Placement) -> (DesktopWidget, WidgetScene) {
+    pub(in crate::backdrop) fn long_text(place: Placement) -> (DesktopWidget, WidgetScene) {
         let item = mandara_services::jannah::catalog::catalog().items.iter().max_by_key(|i| i.len).unwrap();
         let widget = DesktopWidget { id: "jannah-1".into(), kind: WidgetKind::Jannah(Default::default()), place, ..Default::default() };
         let mut s = scene(vec![widget.clone()]);
@@ -4236,7 +4240,7 @@ mod tests {
     }
 
     /// What `step_static` paints of `s` on a plain 1920 × 1080 output.
-    fn paint_on(host: &mut Recorder, ws: &mut OutWidgets, s: &WidgetScene, text: &mut TextPainter, now: DateTime<Local>) {
+    pub(in crate::backdrop) fn paint_on(host: &mut Recorder, ws: &mut OutWidgets, s: &WidgetScene, text: &mut TextPainter, now: DateTime<Local>) {
         let fonts = FontNames::default();
         let names = ["DP-1"];
         let o = OutputCx {
@@ -4256,9 +4260,16 @@ mod tests {
     }
 
     /// A point of the widget's text (physical px).
-    fn on_text(ws: &OutWidgets) -> (f32, f32) {
+    pub(in crate::backdrop) fn on_text(ws: &OutWidgets) -> (f32, f32) {
         let (x, y, w, h) = ws.states[0].outer;
         (x + w / 2.0, y + h / 2.0)
+    }
+
+    /// `w` over `canvas`, its long text from row `first` on.
+    pub(in crate::backdrop) fn compose_from(canvas: &mut Pixmap, w: &DesktopWidget, o: &OutputCx<'_>, s: &WidgetScene, text: &mut TextPainter, first: usize) {
+        let mut laid = lay_out(w, o, s, None, &Local::now(), text).expect("laid out");
+        laid.comp.show(first);
+        compose_laid(&mut canvas.as_mut(), w, o, s, &laid, text, &[]);
     }
 
     #[test]
