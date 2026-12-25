@@ -6,6 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
+## 0.64.0 — 2026-12-25
+
 Jay and Pinnacle are supported, Studio has a library of free fonts, there are
 three new games, a picture puzzle, a number slide and Minesweeper, sliders can
 move with your music, panels read right to left in Arabic, six more parts of
