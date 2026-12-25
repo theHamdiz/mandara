@@ -1,10 +1,12 @@
 # Container registries throttle hosted runners now and then: a pull fails
-# with "toomanyrequests: Rate exceeded" and the job dies before it starts
-# building. This pulls the image first and, when the registry throttles,
-# waits and tries again; the `docker run` that follows then finds it
-# locally. The build itself is unchanged.
+# with "toomanyrequests: Rate exceeded" or "Data limit exceeded" and the job
+# dies before it starts building. This pulls the image first. An official
+# image comes from the next registry that serves the same one when the first
+# refuses, and is tagged with the name asked for; when all refuse, it waits
+# and tries again. The `docker run` that follows then finds it locally. The
+# build itself is unchanged.
 name: Pull a container image
-description: Pull an image, retrying with a growing wait when the registry throttles.
+description: Pull an image, from another registry or after a growing wait when one throttles.
 inputs:
   image:
     description: Image reference to pull.
@@ -20,10 +22,19 @@ runs:
         IMAGE: ${{ inputs.image }}
         ATTEMPTS: ${{ inputs.attempts }}
       run: |
+        sources=("$IMAGE")
+        official="${IMAGE#public.ecr.aws/docker/library/}"
+        if [ "$official" != "$IMAGE" ]; then
+          sources+=("mirror.gcr.io/library/$official" "docker.io/library/$official")
+        fi
         for attempt in $(seq 1 "$ATTEMPTS"); do
-          if docker pull --quiet "$IMAGE"; then
-            exit 0
-          fi
+          for source in "${sources[@]}"; do
+            if docker pull --quiet "$source"; then
+              [ "$source" = "$IMAGE" ] || docker tag "$source" "$IMAGE"
+              exit 0
+            fi
+            echo "::warning::$source could not be pulled"
+          done
           if [ "$attempt" -lt "$ATTEMPTS" ]; then
             wait_s=$((attempt * 20))
             echo "::warning::pulling $IMAGE failed (attempt $attempt of $ATTEMPTS); retrying in ${wait_s}s"
