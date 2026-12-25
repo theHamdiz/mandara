@@ -26,6 +26,11 @@ About → What's new shows it too.
   Eastern Arabic digits or the Hijri date to everyone. Your desktop changes
   once; digits and dates you had chosen yourself stay. A Hijri date you turn
   on is written in your language, such as “15 Rajab 1448”.
+- **Desktop widgets read from the right in Arabic, Persian and Urdu.** The
+  date under the clock now starts at the right, with the weather at the
+  left. The boxes clock's AM and PM, the record player and the focus timer's
+  dots follow too, and day numbers no longer fall apart next to Arabic
+  letters.
 - **The Clock plugin's settings list each row once.** The 24-hour clock,
   seconds and the first day of the week used to appear twice.
 - **The emoji picker shows Arabic words only in Arabic.** In other languages
