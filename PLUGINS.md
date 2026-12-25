@@ -932,8 +932,8 @@ clipboard) and the rest ship opt-in (`PluginManifest::opt_in`): the dock,
 mini stats, screen time, prayer times, the wallpaper generator, Wallhaven,
 cursor themes, Boot look, containers, services, drives, updates, the process hunter,
 the authenticator, soundscapes, world clock, network speed, the color
-picker, Pomodoro, notes, to-do, privacy and the app installer. A config
-written before a default changed keeps what it had on: `[plugins]
+picker, Pomodoro, notes, to-do, privacy, the app installer and the games. A
+config written before a default changed keeps what it had on: `[plugins]
 defaults_version` records the defaults a config was written for, and
 `mandara_config::upgrade` writes the plugins an older config had on into
 `enabled`. An opt-in plugin's state can be read without the registry with

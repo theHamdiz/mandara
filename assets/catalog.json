@@ -770,6 +770,30 @@
     "panel": null
   },
   {
+    "id": "picture-puzzle",
+    "name": "Picture puzzle",
+    "palette": "twilight",
+    "motif": "jigsaw",
+    "angle": -4,
+    "panel": null
+  },
+  {
+    "id": "number-slide",
+    "name": "Number slide",
+    "palette": "corniche",
+    "motif": "numbergrid",
+    "angle": 4,
+    "panel": null
+  },
+  {
+    "id": "minesweeper",
+    "name": "Minesweeper",
+    "palette": "obsidian",
+    "motif": "minefield",
+    "angle": -4,
+    "panel": null
+  },
+  {
     "id": "stash",
     "name": "Stash",
     "palette": "corniche",

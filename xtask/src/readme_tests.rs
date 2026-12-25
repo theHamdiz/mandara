@@ -34,7 +34,7 @@ fn the_readme_keeps_its_images_badges_and_gallery_layout() {
     // Update only when a deliberate visual change has been reviewed.
     assert_eq!(
         format!("{:x}", Sha256::digest(tags.join("\n"))),
-        "5dcaeed11d7dab0505ade64c4cb4e0605196a5e7a4421db4d7f57329fd6f0875"
+        "15219615fd7739f8164693ca238b094e58c890147a81629b2ebb6effdc2c109b"
     );
 }
 
@@ -88,7 +88,7 @@ fn the_readme_keeps_its_feature_lists_and_key_capabilities() {
         "profiles",
         "20 bar presets",
         "34 pages",
-        "108 built-in plugins",
+        "111 built-in plugins",
         "webassembly",
         "natural language",
         "backups",

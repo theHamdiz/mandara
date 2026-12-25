@@ -6,7 +6,8 @@ About → What's new shows it too.
 
 ## Unreleased
 
-Jay and Pinnacle are supported, Studio has a library of free fonts, panels read
+Jay and Pinnacle are supported, Studio has a library of free fonts, there are
+three new games, a picture puzzle, a number slide and Minesweeper, panels read
 right to left in Arabic, six more parts of Mandara are plugins, a display change
 you do not confirm undoes itself, clocks, dates and emoji follow your language,
 and every verse and hadith shows whole, with as many Jannah reminders a day as
@@ -14,6 +15,18 @@ you like.
 
 ### New
 
+- **Picture puzzle.** A new game turns any picture into a jigsaw: a photo of
+  animals, flowers, castles or another subject from Wikimedia Commons, one of
+  yours, your wallpaper, or the seaside scene that ships with it. Pick from
+  12 to 300 interlocking pieces, drag them out of the tray and watch them
+  snap together. Commons is contacted only when a puzzle needs a photo. Turn
+  the game on in Studio → Plugins → Games.
+- **Number slide.** Slide the numbered tiles into order on boards from
+  3 × 3 to 8 × 8. Every board can be solved, and each size keeps your best
+  time and move count. Turn it on in Studio → Plugins → Games.
+- **Minesweeper.** Beginner, Intermediate, Expert or a field of your own.
+  The first click always opens an area, and you can ask for fields that
+  never need a guess. Turn it on in Studio → Plugins → Games.
 - **Jay is supported.** Mandara follows Jay's workspaces and windows and
   switches between them. Jay asks you to allow this in its own config: `mandara
   setup --compositor jay` prints the lines to add, in the way your config is
@@ -75,6 +88,13 @@ you like.
 - **Hadith in Arabic, down to the reference.** The books of al-Bukhari and
   Muslim have their Arabic names, and a reference reads صحيح مسلم ١٨٠٧أ. You
   can type it that way too, and البقرة ٢٥٥ or ٢:٢٥٥ in the Qur'an.
+- **Games in the sidebar.** Every game's sidebar card now has a way to the
+  large board and to its settings, and a style of its own: solid, glass or
+  no card. A setting hides the two buttons. Sudoku's card names the game, and
+  switched-off buttons and small words are easier to read in light themes.
+  Searching *game* or *puzzle* under *Add a widget* finds them all.
+- **Settings where the widget is.** In Studio's bar and sidebar editors, an
+  item whose plugin has settings carries a button that opens them.
 
 ### Fixed
 
@@ -126,7 +146,8 @@ you like.
 - **Notifications read from the right in Arabic.** The icon, the text, the
   buttons and the countdown start at the right edge, in pop-ups, the
   notification center and the sidebar. An English message starts there too,
-  also when it has an Arabic name or ﷺ in it.
+  also when it has an Arabic name or ﷺ in it, and an Arabic message in an
+  English desktop has its title above its text.
 - **Arabic looks right in the faith plugins.** *Next* stands at the left edge,
   icons and links in the sidebar cards are on the correct side, and one card no
   longer mixes ١٢٣ with 123. Lists of surahs, books and hadith start at the
@@ -224,7 +245,8 @@ you like.
 - **Plugin details count and date themselves right.** Built-in plugins show
   the version of Mandara they came with, one area of settings reads “1 area”
   and one setting “1 setting”, with the right plural in Arabic too. Long
-  names wrap instead of losing their end.
+  names and facts, such as where a plugin fits in, wrap instead of losing
+  their end.
 - **One notification is one.** The list, the lock screen and the desktop said
   “1 notifications”, and so did single verses, hadith, books, surahs and
   search results, shortcuts, open windows, config problems and lines of a log.
@@ -232,6 +254,8 @@ you like.
   “إشعاران” and “11 إشعارًا”.
 - **A repeated notification shows how often it came.** Its “×3” was black on
   dark pop-ups.
+- **The last notification fits in its panel.** With several cards, or one that
+  shows a progress bar, the panel ended before the last card did.
 - **“About” in a plugin's settings points back**, to the page it returns to.
 - **Marathi calls a surah a surah.** It read “sun” throughout the Qur'an
   plugin.
@@ -251,7 +275,8 @@ you like.
   the level grows from there.
 - **Filter chips scroll in Arabic.** Plugins and the other chip rows start at
   the first chip and scroll on to the last one; before, a button covered the
-  first and the last ones were out of reach.
+  first and the last ones were out of reach. Making the window wider keeps
+  the first chip in place.
 - **Long Arabic names read whole under their icons.** In the launcher's grid,
   the dock's app grid and its folder stacks, a name on two lines lost its
   first letter and stood beside its icon.
@@ -261,6 +286,41 @@ you like.
 - **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
   and Chinese, buttons that open something no longer read like an open Wi-Fi
   network.
+- **Narrow sidebars.** The tabs at the top fit, or fade out cleanly, instead
+  of showing a sliver of the last one, a tab that has faded out can't be
+  clicked, and the notifications keep their heading.
+- **“Clear” is a button again in German and Turkish.** It named the weather.
+- **Sudoku's lines.** Every line of the board shows at any size, where some
+  went missing in a narrow sidebar.
+- **Sudoku and 2048 from the keyboard.** Ctrl+N shows Sudoku's levels, the
+  arrows and Enter pick one, and Escape puts them away. 2048's Keep going,
+  New game and Try again work the same way.
+- **Game commands.** A key bound to a game's command works the first time,
+  while the game is still loading, too, and its answer in the launcher reads
+  like any other. One that took too long doesn't run later on its own, and
+  what is wrong with a command is said in your language.
+- **A new Sudoku.** While you choose its level and while it is made, keys,
+  digits and tools no longer change the board it replaces.
+- **Sudoku's clock.** It stops while the screen is locked, and once you turn
+  away from its card, also when the sidebar is closed or the timer hidden.
+- **Saved games.** A Sudoku or 2048 save that can't be read just now is moved
+  aside instead of being written over. If that fails too, it stays as it is
+  and a notification says so. One damaged value no longer takes your records
+  with it.
+- **2048's size.** A size set while the game was away counts for a board nobody
+  has played on yet, and a size picked in the game stays, whatever the
+  setting says.
+- **2048's name in Arabic.** It stands at the right edge of the desktop card
+  as well.
+- **New desktop widgets.** A widget you add takes a free place instead of
+  covering the one already in the middle.
+- **Plugin covers.** The name under a plugin's cover no longer runs over its
+  icon in right-to-left languages.
+- **2048 and Sudoku.** Closing and reopening a panel always brings the board
+  back with the keyboard ready, and a Sudoku whose clock never ran no
+  longer sets a best time.
+- **Sidebar tabs in Studio.** A tab's name field no longer covers its icon
+  in Arabic, or the number of widgets beside it.
 - **The launcher reads from the right in Arabic, Persian and Urdu.** Icons,
   names and badges are mirrored in every look, the search starts at the
   right, and the arrow keys move the way things look. Its built-in commands

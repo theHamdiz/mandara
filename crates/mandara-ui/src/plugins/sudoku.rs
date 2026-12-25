@@ -10,10 +10,11 @@ use std::time::{Duration, Instant};
 use gpui::{AppContext as _, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder as _, px, size};
 use mandara_config::desktop_cards as dc;
 use mandara_config::desktop_widgets::Anchor;
-use mandara_i18n::tk;
-use mandara_plugins::{ArgKind, ArgSpec, CommandSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
+use mandara_i18n::{t, tk};
+use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
 use super::fn_view_observing;
+use super::game_bar::{between, one_of, seed};
 use crate::fonts::tabular_nums;
 use crate::games::clock::format_ms;
 use crate::games::sudoku::grid::Difficulty;
@@ -38,7 +39,7 @@ fn parse_cell(s: &str) -> Option<usize> {
 }
 
 fn digit(s: Option<&str>) -> Result<u8, String> {
-    s.and_then(|v| v.trim().parse::<u8>().ok()).filter(|d| (1..=9).contains(d)).ok_or_else(|| "a digit 1–9".to_string())
+    s.and_then(|v| v.trim().parse::<u8>().ok()).filter(|d| (1..=9).contains(d)).ok_or_else(|| between("value", 1, 9))
 }
 
 pub fn register(r: &mut PluginRegistry) {
@@ -94,28 +95,26 @@ pub fn register(r: &mut PluginRegistry) {
     );
     r.command(
         ID,
-        CommandSpec::new("sudoku", tk("Play Sudoku: a new game, the board, digits, notes, hints and undo"), |a, cx| {
+        super::game_bar::command::<crate::games::sudoku::model::Sudoku>("sudoku", tk("Play Sudoku: a new game, the board, digits, notes, hints and undo"), |a, model, cx| {
             let action = a.get(0).unwrap_or("status");
             let value = a.get(1);
-            let model = crate::games::sudoku(cx);
-            crate::games::sudoku_command_done(cx);
             let changed = model.update(cx, |m, cx| -> Result<bool, String> {
-                if !m.loaded && action != "status" {
-                    return Err(mandara_i18n::t("Loading…").to_string());
+                // It would land on the board that is about to go.
+                if m.generating.is_some() && !["status", "new"].contains(&action) {
+                    return Err(t("The puzzle is still being made").into());
                 }
                 Ok(match action {
                     "status" => false,
                     "new" => {
                         let d = match value {
-                            Some(v) => Difficulty::parse(v).ok_or_else(|| format!("unknown level {v:?} (easy, medium, hard, expert)"))?,
+                            Some(v) => Difficulty::parse(v).ok_or_else(|| one_of("value", &Difficulty::ALL.map(Difficulty::id)))?,
                             None => m.settings.difficulty,
                         };
-                        let seed = a.get(2).map(|s| s.parse::<u64>().map_err(|e| format!("seed: {e}"))).transpose()?;
-                        m.new_game(d, seed, cx);
+                        m.new_game(d, seed(a)?, cx);
                         true
                     }
                     "select" => {
-                        let cell = value.and_then(parse_cell).ok_or_else(|| "select <row>,<column> (1–9) or a cell 0–80".to_string())?;
+                        let cell = value.and_then(parse_cell).ok_or_else(|| between("value", "1,1", "9,9"))?;
                         m.select(cell, cx);
                         true
                     }
@@ -129,7 +128,7 @@ pub fn register(r: &mut PluginRegistry) {
                         m.toggle_notes_mode(cx);
                         true
                     }
-                    other => return Err(format!("unknown action {other:?}")),
+                    _ => return Err(one_of("action", &ACTIONS)),
                 })
             })?;
             let mut status = model.read(cx).status();
@@ -161,6 +160,33 @@ mod tests {
         assert_eq!(digit(Some("7")), Ok(7));
         assert!(digit(Some("0")).is_err());
         assert!(digit(None).is_err());
+    }
+
+    /// A command that waited behind `new`, or came while the puzzle is
+    /// worked out, would play on the board that is about to go.
+    #[test]
+    fn nothing_is_played_on_a_board_that_makes_way() {
+        use crate::games::sudoku::model::Sudoku;
+        crate::games::testing::in_shell(async |cx| {
+            let mut r = PluginRegistry::default();
+            register(&mut r);
+            let run = |words: &str| {
+                let words: Vec<String> = words.split(' ').map(String::from).collect();
+                cx.update(|cx| r.commands.execute(&words, cx))
+            };
+            let model = cx.update(crate::games::model::<Sudoku>);
+            while model.read_with(&cx, |m, _| !m.loaded || m.game.is_none() || m.generating.is_some()) {
+                cx.background_executor().timer(Duration::from_millis(5)).await;
+            }
+            assert!(run("sudoku hint").is_ok());
+            let board = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().map(|g| (g.values, g.notes, g.hints)));
+            assert!(run("sudoku new hard").is_ok() && model.read_with(&cx, |m, _| m.generating.is_some()));
+            let left = board(&cx);
+            for played in ["select 1,1", "digit 5", "note 5", "erase", "hint", "undo", "redo", "notes"] {
+                assert_eq!(run(&format!("sudoku {played}")).err().as_deref(), Some("The puzzle is still being made"), "{played}");
+            }
+            assert!(board(&cx) == left && run("sudoku status").is_ok());
+        });
     }
 
     #[test]

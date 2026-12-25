@@ -47,6 +47,12 @@ pub fn display_for(name: &str, cx: &App) -> Option<DisplayId> {
     paired(cx).into_iter().find(|(_, g)| g.as_ref().is_some_and(|g| g.name == name)).map(|(id, _)| id)
 }
 
+/// The output a window is on now, by name.
+pub fn output_of(window: &gpui::Window, cx: &App) -> Option<String> {
+    let id = window.display(cx)?.id();
+    paired(cx).into_iter().find(|(d, _)| *d == id).and_then(|(_, g)| g).map(|g| g.name)
+}
+
 /// The compositor's focused monitor as of the last navigation or focus
 /// change (see [`watch_focused_monitor`]).
 #[derive(Default)]

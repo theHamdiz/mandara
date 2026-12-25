@@ -142,18 +142,22 @@ impl From<async_channel::Receiver<Result<String, String>>> for Output {
     }
 }
 
+/// What a pending reply says: a worker may answer with a JSON document (an
+/// object or a list); anything else is a plain message.
+pub fn reply_value(text: String) -> Value {
+    match text.trim_start().starts_with(['{', '[']) {
+        true => serde_json::from_str(&text).unwrap_or(Value::from(text)),
+        false => Value::from(text),
+    }
+}
+
 impl Output {
     /// Resolves a pending output (await on any executor).
     pub async fn resolve(self) -> Result<Value, String> {
         match self {
             Output::Value(v) => Ok(v),
             Output::Pending(rx) => match rx.recv().await {
-                // A worker may answer with a JSON document (an object or a
-                // list); anything else is a plain message.
-                Ok(result) => result.map(|text| match text.trim_start().starts_with(['{', '[']) {
-                    true => serde_json::from_str(&text).unwrap_or(Value::from(text)),
-                    false => Value::from(text),
-                }),
+                Ok(result) => result.map(reply_value),
                 Err(_) => Err(t("The service did not reply").into()),
             },
         }

@@ -40,9 +40,12 @@ pub const MIRRORED_BARS: &str = "mirrored-bars";
 /// The games, playable on the desktop (their plugins' ids too).
 pub const SUDOKU: &str = "sudoku";
 pub const TILES: &str = "2048";
-pub const GAMES: [&str; 2] = [SUDOKU, TILES];
+pub const PICTURE_PUZZLE: &str = "picture-puzzle";
+pub const NUMBER_SLIDE: &str = "number-slide";
+pub const MINESWEEPER: &str = "minesweeper";
+pub const GAMES: [&str; 5] = [SUDOKU, TILES, PICTURE_PUZZLE, NUMBER_SLIDE, MINESWEEPER];
 /// Every card the shell's card host draws.
-pub const ALL: [&str; 7] = [NOW_PLAYING, CALENDAR, WAVE, FRAMED_BARS, MIRRORED_BARS, SUDOKU, TILES];
+pub const ALL: [&str; 10] = [NOW_PLAYING, CALENDAR, WAVE, FRAMED_BARS, MIRRORED_BARS, SUDOKU, TILES, PICTURE_PUZZLE, NUMBER_SLIDE, MINESWEEPER];
 
 /// Bounds of every numeric option (logical px unless noted).
 pub mod ranges {
@@ -98,6 +101,9 @@ pub mod defaults {
     pub const PLUGIN_CARD_HEIGHT_PX: f32 = 180.0;
     pub const SUDOKU_WIDTH_PX: f32 = 360.0;
     pub const TILES_WIDTH_PX: f32 = 320.0;
+    pub const PICTURE_PUZZLE_WIDTH_PX: f32 = 480.0;
+    pub const NUMBER_SLIDE_WIDTH_PX: f32 = 340.0;
+    pub const MINESWEEPER_WIDTH_PX: f32 = 360.0;
 }
 
 fn count(v: u32, span: Span, fallback: u32) -> u32 {
@@ -195,7 +201,13 @@ impl Default for GameCardOptions {
 impl GameCardOptions {
     /// The width of `card`'s board card.
     pub fn width(&self, card: &str) -> f32 {
-        let default = if card == TILES { defaults::TILES_WIDTH_PX } else { defaults::SUDOKU_WIDTH_PX };
+        let default = match card {
+            TILES => defaults::TILES_WIDTH_PX,
+            PICTURE_PUZZLE => defaults::PICTURE_PUZZLE_WIDTH_PX,
+            NUMBER_SLIDE => defaults::NUMBER_SLIDE_WIDTH_PX,
+            MINESWEEPER => defaults::MINESWEEPER_WIDTH_PX,
+            _ => defaults::SUDOKU_WIDTH_PX,
+        };
         if self.width <= 0.0 { default } else { ranges::GAME_WIDTH.clamp(self.width, default) }
     }
 }
@@ -343,7 +355,7 @@ pub fn new_card(card: &str, anchor: Anchor) -> DesktopWidget {
         WAVE => set_options(&mut c, &WaveOptions::default()),
         FRAMED_BARS => set_options(&mut c, &FramedBarsOptions::default()),
         MIRRORED_BARS => set_options(&mut c, &MirroredBarsOptions::default()),
-        SUDOKU | TILES => set_options(&mut c, &GameCardOptions::default()),
+        game if GAMES.contains(&game) => set_options(&mut c, &GameCardOptions::default()),
         _ => {}
     }
     let strip = matches!(card, WAVE | MIRRORED_BARS);
@@ -402,7 +414,7 @@ pub fn card_plugin(card: &str) -> &str {
         CALENDAR => plugin_ids::CALENDAR,
         WAVE | FRAMED_BARS | MIRRORED_BARS => plugin_ids::VISUALIZERS,
         // Each game is its own plugin.
-        SUDOKU | TILES => card,
+        game if GAMES.contains(&game) => card,
         other => parse_plugin_card(other).map_or("", |(p, _)| p),
     }
 }
@@ -564,6 +576,10 @@ mod tests {
         let o: GameCardOptions = options(c);
         assert_eq!(o.width(SUDOKU), defaults::SUDOKU_WIDTH_PX);
         assert_eq!(o.width(TILES), defaults::TILES_WIDTH_PX);
+        for game in GAMES {
+            assert_eq!(card_plugin(game), game, "a game's card id is its plugin's");
+            assert!(ALL.contains(&game) && ranges::GAME_WIDTH.clamp(o.width(game), 0.0) == o.width(game), "{game}");
+        }
         assert_eq!(GameCardOptions { width: 5000.0, style: GameStyle::Solid }.width(TILES), ranges::GAME_WIDTH.max);
         let mut cfg = DesktopWidgetsConfig::default();
         cfg.add(w);

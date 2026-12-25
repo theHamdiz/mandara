@@ -233,6 +233,10 @@ fn plugin_files(id: &str) -> Vec<&'static Source> {
 /// Whether some file of plugin `id` reads `key` (a literal, or a field of
 /// a settings struct deserialized from the plugin's table).
 fn plugin_reads(id: &str, key: &str) -> bool {
+    // One piece of code reads how every game looks in the sidebar.
+    if [mandara_ui::games::sidebar_card::STYLE_KEY, mandara_ui::games::sidebar_card::BUTTONS_KEY].contains(&key) {
+        return mandara_config::desktop_cards::GAMES.contains(&id);
+    }
     let (lit, field) = (format!("\"{key}\""), format!("pub {key}:"));
     plugin_files(id).iter().any(|s| s.text.contains(&lit) || s.text.contains(&field))
 }

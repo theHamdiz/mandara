@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 
 use serde::{Deserialize, Serialize};
 
+use super::super::save_io;
 use super::grid::{self, CELLS, Difficulty};
 use super::play::{Game, MAX_UNDO, Move, Stats};
 
@@ -123,7 +124,7 @@ impl GameFile {
             return None;
         }
         let givens = (0..CELLS).filter(|&i| puzzle[i] != 0).fold(0u128, |m, i| m | 1u128 << i);
-        let g = Game {
+        let mut g = Game {
             difficulty: self.difficulty,
             seed: self.seed,
             givens,
@@ -137,7 +138,14 @@ impl GameFile {
             undo,
             redo,
         };
-        (g.valid() && g.puzzle() == puzzle).then_some(g)
+        if !g.valid() || g.puzzle() != puzzle {
+            return None;
+        }
+        if !g.history_fits() {
+            g.undo.clear();
+            g.redo.clear();
+        }
+        Some(g)
     }
 }
 
@@ -155,11 +163,8 @@ impl File {
     /// JSON, or another version). A game that fails its checks is dropped
     /// and the statistics kept.
     pub fn parse(bytes: &[u8]) -> Option<(Option<Game>, [Stats; 4])> {
-        let f: File = serde_json::from_slice(bytes).ok()?;
-        if f.v != VERSION {
-            return None;
-        }
-        Some((f.game.as_ref().and_then(GameFile::game), f.stats))
+        let (game, stats, _) = save_io::parts::<GameFile, _, 4>(bytes, VERSION)?;
+        Some((game.as_ref().and_then(GameFile::game), stats))
     }
 }
 
@@ -221,6 +226,28 @@ mod tests {
             assert!(game.is_none());
             assert_eq!(s, stats);
         }
+    }
+
+    #[test]
+    fn a_value_out_of_range_costs_the_game_and_not_the_statistics() {
+        let stats = [Stats { played: 5, ..Stats::default() }; 4];
+        let good = String::from_utf8(File::new(Some(&played()), 1, &stats).to_bytes()).unwrap();
+        for (key, wrong) in [(r#""difficulty":"medium""#, r#""difficulty":"evil""#), (r#""hints":1"#, r#""hints":4294967296"#), (r#""solution":"#, r#""answer":"#)] {
+            assert!(good.contains(key), "{good}");
+            let (game, s) = File::parse(good.replacen(key, wrong, 1).as_bytes()).unwrap();
+            assert!(game.is_none() && s == stats, "{wrong}");
+        }
+    }
+
+    /// Steps that lead nowhere are forgotten and the board stays.
+    #[test]
+    fn a_history_that_does_not_fit_the_board_is_forgotten() {
+        let mut g = played();
+        let good = GameFile::of(&g, 1);
+        assert_eq!(good.game().map(|b| (b.undo.len(), b.redo.len())), Some((g.undo.len(), g.redo.len())));
+        g.undo.swap(0, 2);
+        let back = GameFile::of(&g, 1).game().unwrap();
+        assert_eq!((back.values, back.undo.len(), back.redo.len()), (g.values, 0, 0));
     }
 
     /// A saved move on a given cell, with pencil marks outside the grid or

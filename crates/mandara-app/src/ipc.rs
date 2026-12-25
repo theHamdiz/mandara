@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
+use mandara_plugins::Asker;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -43,6 +44,9 @@ pub const WATCHDOG_COMMAND: &str = "watchdog";
 pub const WATCHDOG_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a client waits for the shell's answer.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(15);
+/// A command that waits for something before it begins ([`Asker::begin`])
+/// doesn't any more this long before its client stops waiting.
+const LAST_START: Duration = Duration::from_secs(1);
 /// Display discovery, apply and confirmation each have a bounded protocol wait.
 const DISPLAY_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Model transfers may be large; body-stall limits remain in the downloader.
@@ -147,6 +151,8 @@ pub fn parse_request(line: &str) -> Result<Vec<String>> {
 pub struct Request {
     pub args: Vec<String>,
     pub reply: async_channel::Sender<WireResponse>,
+    /// The client, for a command that must not begin once it gave up.
+    pub asker: Asker,
 }
 
 /// Limits on what one connection may cost the shell.
@@ -305,17 +311,36 @@ pub fn skip_when_abandoned(args: &[String], reply: &async_channel::Sender<WireRe
     reply.is_closed() && matches!((args.first().map(String::as_str), args.get(1).map(String::as_str)), (Some("plugins"), Some("settings")))
 }
 
-/// Waits for the shell's answer, at most `timeout`.
-fn wait_reply(rx: &async_channel::Receiver<WireResponse>, timeout: Duration) -> WireResponse {
+/// Answers a request once its command has finished. The command is waited
+/// for to its end even if the client has left: a worker that finds nobody
+/// listening may drop what it was asked for.
+pub async fn answer(output: Result<mandara_plugins::Output, String>, reply: async_channel::Sender<WireResponse>) {
+    let response = match output {
+        Ok(output) => match output.resolve().await {
+            Ok(value) => WireResponse::ok(value),
+            Err(err) => WireResponse::err(err),
+        },
+        Err(err) => WireResponse::err(err),
+    };
+    let _ = reply.send(response).await;
+}
+
+/// Waits for the shell's answer, at most `timeout`. `asker` gives up
+/// [`LAST_START`] before that: what begins until then is answered in time.
+fn wait_reply(rx: &async_channel::Receiver<WireResponse>, asker: &Asker, timeout: Duration) -> WireResponse {
     use futures::future::{Either, select};
     futures::executor::block_on(async {
-        let reply = std::pin::pin!(rx.recv());
-        let deadline = std::pin::pin!(mandara_services::runtime::sleep(timeout));
-        match select(reply, deadline).await {
-            Either::Left((Ok(response), _)) => response,
-            Either::Left((Err(_), _)) => WireResponse::err("no reply"),
-            Either::Right(_) => WireResponse::err(NO_ANSWER_IN_TIME),
+        let mut reply = std::pin::pin!(rx.recv());
+        let last_start = timeout.saturating_sub(LAST_START);
+        for wait in [last_start, timeout - last_start] {
+            let deadline = std::pin::pin!(mandara_services::runtime::sleep(wait));
+            match select(reply.as_mut(), deadline).await {
+                Either::Left((Ok(response), _)) => return response,
+                Either::Left((Err(_), _)) => return WireResponse::err("no reply"),
+                Either::Right(_) => asker.give_up(),
+            }
         }
+        WireResponse::err(NO_ANSWER_IN_TIME)
     })
 }
 
@@ -328,8 +353,9 @@ fn handle_client(stream: UnixStream, tx: &async_channel::Sender<Request>, limits
             Ok(args) => {
                 let timeout = (limits.reply)(&args);
                 let (reply_tx, reply_rx) = async_channel::bounded(1);
-                match tx.try_send(Request { args, reply: reply_tx }) {
-                    Ok(()) => wait_reply(&reply_rx, timeout),
+                let asker = Asker::default();
+                match tx.try_send(Request { args, reply: reply_tx, asker: asker.clone() }) {
+                    Ok(()) => wait_reply(&reply_rx, &asker, timeout),
                     Err(async_channel::TrySendError::Full(_)) => WireResponse::err("the shell is too busy to take another request"),
                     Err(async_channel::TrySendError::Closed(_)) => bail!("shell is shutting down"),
                 }
@@ -363,6 +389,48 @@ pub fn send(path: &Path, args: &[String]) -> Result<WireResponse> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A worker may drop what it was asked for once nobody listens any more
+    /// (a picture for the clipboard), so the shell listens to the end.
+    #[test]
+    fn a_pending_command_finishes_after_its_client_has_left() {
+        use mandara_plugins::Output;
+        let (reply, waiting) = async_channel::bounded(1);
+        let (service, output) = async_channel::bounded(1);
+        let answers = std::thread::spawn(move || futures::executor::block_on(answer(Ok(Output::Pending(output)), reply)));
+        let asker = Asker::default();
+        assert_eq!(wait_reply(&waiting, &asker, Duration::from_millis(20)).error.as_deref(), Some(NO_ANSWER_IN_TIME));
+        assert!(!asker.begin(), "what hasn't begun doesn't any more");
+        drop(waiting);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!service.is_closed() && !answers.is_finished(), "somebody still listens");
+        service.try_send(Ok("copied".into())).unwrap();
+        answers.join().unwrap();
+        assert!(service.is_closed());
+
+        let (reply, waiting) = async_channel::bounded(1);
+        let (service, output) = async_channel::bounded(1);
+        service.try_send(Ok("7 moves".into())).unwrap();
+        futures::executor::block_on(answer(Ok(Output::Pending(output)), reply));
+        let asker = Asker::default();
+        assert_eq!(wait_reply(&waiting, &asker, Duration::from_millis(20)).data, Some(json!("7 moves")));
+        assert!(asker.begin(), "an answered client gave up nothing");
+    }
+
+    /// What begins at the last moment still answers a client that waits.
+    #[test]
+    fn a_client_gives_up_before_it_stops_waiting() {
+        let (reply, waiting) = async_channel::bounded(1);
+        let asker = Asker::default();
+        let client = {
+            let asker = asker.clone();
+            std::thread::spawn(move || wait_reply(&waiting, &asker, LAST_START + Duration::from_millis(50)))
+        };
+        std::thread::sleep(LAST_START / 4);
+        assert!(!asker.begin() && !client.is_finished());
+        reply.try_send(WireResponse::ok(json!(4))).unwrap();
+        assert_eq!(client.join().unwrap().data, Some(json!(4)));
+    }
 
     #[test]
     fn explicit_model_work_can_outlive_the_interactive_reply_budget() {
@@ -555,7 +623,7 @@ mod tests {
     fn a_full_queue_is_reported_instead_of_blocking() {
         let (tx, _rx) = async_channel::bounded::<Request>(1);
         let (hold, _) = async_channel::bounded(1);
-        tx.try_send(Request { args: vec!["first".into()], reply: hold }).unwrap();
+        tx.try_send(Request { args: vec!["first".into()], reply: hold, asker: Asker::default() }).unwrap();
         let (client, server) = pair();
         (&client).write_all(b"ping\n").unwrap();
         handle_client(server, &tx, quick(false)).unwrap();

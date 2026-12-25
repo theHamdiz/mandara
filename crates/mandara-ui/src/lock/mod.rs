@@ -1502,6 +1502,10 @@ static ADOPTED_LOCKER: AtomicBool = AtomicBool::new(false);
 /// Whether a real locker is running: one this shell started, one it found
 /// at startup, or Plasma's.
 pub fn is_locked() -> bool {
+    #[cfg(test)]
+    if testing::pretends() {
+        return true;
+    }
     PLASMA_LOCKED.load(Ordering::Relaxed) || ADOPTED_LOCKER.load(Ordering::Relaxed) || CHILDREN.lock().is_ok_and(|c| c.real)
 }
 
@@ -1524,15 +1528,42 @@ static LISTENERS: Mutex<Vec<async_channel::Sender<bool>>> = Mutex::new(Vec::new(
 pub fn subscribe() -> async_channel::Receiver<bool> {
     let (tx, rx) = async_channel::unbounded();
     if let Ok(mut l) = LISTENERS.lock() {
+        // Some come and go between two locks (the games).
+        l.retain(|tx| !tx.is_closed());
         l.push(tx);
     }
     rx
 }
 
-fn announce(locked: bool) {
+fn tell_listeners(locked: bool) {
     if let Ok(mut l) = LISTENERS.lock() {
         l.retain(|tx| tx.try_send(locked).is_ok());
     }
+}
+
+/// A lock for tests of what follows one: nothing is locked, and no hook of
+/// the person running them starts.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Only this thread's test sees it.
+        static PRETENDS: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(super) fn pretends() -> bool {
+        PRETENDS.get()
+    }
+
+    pub fn pretend(locked: bool) {
+        PRETENDS.set(locked);
+        super::tell_listeners(locked);
+    }
+}
+
+fn announce(locked: bool) {
+    tell_listeners(locked);
     let event = if locked { mandara_config::power::HookEvent::Locked } else { mandara_config::power::HookEvent::Unlocked };
     mandara_services::hooks::emit(event, &[]);
 }

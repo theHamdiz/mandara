@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use gpui::{App, AppContext as _, Context, Entity};
 
 use super::super::Accent;
-use super::super::save_io::{self, Persist, Read, Saver};
+use super::super::dealt::outdated;
+use super::super::save_io::{self, Persist, Saver};
 use super::board::{self, DEFAULT_SIDE, Dir, Game, Stats, Step, size_index};
 use super::save::File;
 
@@ -74,45 +75,21 @@ impl Persist for Tiles {
 impl Tiles {
     pub fn create(cx: &mut App) -> Entity<Self> {
         let settings = Settings::of(crate::state::config(cx).read(cx).get());
-        let entity = cx.new(|cx| {
+        cx.new(|cx| {
             cx.observe(&crate::state::config(cx), |m: &mut Self, store, cx| {
                 let next = Settings::of(store.read(cx).get());
                 if next != m.settings {
                     m.settings = next;
-                    // A fresh board follows a new size at once; a game in
-                    // play keeps its size until the next one.
-                    if m.game.as_ref().is_some_and(|g| g.moves == 0 && g.side != next.side) {
+                    if m.game.as_ref().is_some_and(|g| outdated(g, next.side)) {
                         m.new_game(None, cx);
                     }
                     cx.notify();
                 }
             })
             .detach();
+            save_io::load(FILE, File::parse, cx, Self::loaded);
             Self { loaded: false, game: None, stats: [Stats::default(); 4], last: None, epoch: 0, seq: 0, new_best: false, settings, saver: Saver::default() }
-        });
-        let weak = entity.downgrade();
-        cx.spawn(async move |cx| {
-            let file = save_io::path(FILE);
-            let parsed = mandara_services::runtime::unblock(move || match save_io::read(&file) {
-                Read::Missing => None,
-                Read::Bytes(bytes) => {
-                    let parsed = File::parse(&bytes);
-                    if parsed.is_none() {
-                        tracing::warn!("2048: {} isn't a save Mandara can read; starting fresh", file.display());
-                        save_io::quarantine(&file);
-                    }
-                    parsed
-                }
-                Read::Unreadable(e) => {
-                    tracing::warn!("2048: {}: {e}", file.display());
-                    None
-                }
-            })
-            .await;
-            let _ = weak.update(cx, |m, cx| m.loaded(parsed, cx));
         })
-        .detach();
-        entity
     }
 
     fn loaded(&mut self, parsed: Option<(Option<Game>, [Stats; 4])>, cx: &mut Context<Self>) {
@@ -121,7 +98,7 @@ impl Tiles {
             self.stats = stats;
             self.game = game;
         }
-        if self.game.is_none() {
+        if self.game.as_ref().is_none_or(|g| outdated(g, self.settings.side)) {
             self.new_game(None, cx);
         }
         self.epoch += 1;
@@ -134,9 +111,9 @@ impl Tiles {
 
     /// A new game (`side`: that size, else the setting's).
     pub fn new_game(&mut self, side: Option<u8>, cx: &mut Context<Self>) {
-        let side = board::clamp_side(side.unwrap_or(self.settings.side));
-        let game = Game::new(side, super::super::rng::fresh_seed());
-        let s = &mut self.stats[size_index(side)];
+        let mut game = Game::new(side.unwrap_or(self.settings.side), super::super::rng::fresh_seed());
+        game.picked = side.is_some();
+        let s = &mut self.stats[size_index(game.side)];
         s.played = s.played.saturating_add(1);
         self.game = Some(game);
         self.new_best = false;
@@ -210,5 +187,49 @@ impl Tiles {
                 })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::testing::{in_shell, set_game};
+    use super::*;
+
+    /// Picked in the game, also when the settings said the same: whatever
+    /// they say later, and after a restart.
+    #[test]
+    fn a_size_picked_in_the_game_outlasts_the_settings() {
+        in_shell(async |mut cx| {
+            let model = cx.update(Tiles::create);
+            let dealt = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().map(|g| g.side).unwrap());
+            model.update(&mut cx, |m, cx| m.loaded(None, cx));
+            set_game(&mut cx, ID, "size", 5);
+            assert_eq!(dealt(&cx), 5, "nobody picked it: it follows");
+            model.update(&mut cx, |m, cx| m.new_game(Some(5), cx));
+            set_game(&mut cx, ID, "size", 6);
+            assert_eq!(dealt(&cx), 5);
+            let saved = model.read_with(&cx, |m, _| m.snapshot());
+            model.update(&mut cx, |m, cx| m.loaded(File::parse(&saved), cx));
+            assert_eq!(dealt(&cx), 5, "read back");
+            model.update(&mut cx, |m, cx| m.new_game(None, cx));
+            assert_eq!(dealt(&cx), 6, "as the settings say");
+        });
+    }
+
+    /// A version that didn't note it: nobody knows, so it stays.
+    #[test]
+    fn a_size_of_an_older_save_stays() {
+        in_shell(async |mut cx| {
+            let model = cx.update(Tiles::create);
+            model.update(&mut cx, |m, cx| m.loaded(None, cx));
+            let saved = String::from_utf8(model.read_with(&cx, |m, _| m.snapshot())).unwrap();
+            set_game(&mut cx, ID, "size", 5);
+            for (noted, kind) in [(r#","picked":false"#, 5), ("", 4)] {
+                let save = saved.replace(r#","picked":false"#, noted);
+                assert_eq!(save == saved, !noted.is_empty());
+                model.update(&mut cx, |m, cx| m.loaded(File::parse(save.as_bytes()), cx));
+                assert_eq!(model.read_with(&cx, |m, _| m.game.as_ref().map(|g| g.side)), Some(kind));
+            }
+        });
     }
 }

@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::super::rng::Rng;
+use super::super::save_io;
 use super::board::{Game, MAX_CELLS, MAX_EXPONENT, Snapshot, Stats};
 
 pub const VERSION: u32 = 1;
@@ -30,6 +31,9 @@ pub struct GameFile {
     pub rng: u64,
     pub won: bool,
     pub keep_going: bool,
+    /// Its size was picked in the game, not taken from the settings.
+    #[serde(default = "super::super::dealt::unknown")]
+    pub picked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<UndoFile>,
 }
@@ -73,6 +77,7 @@ impl GameFile {
             rng: g.rng.0,
             won: g.won,
             keep_going: g.keep_going,
+            picked: g.picked,
             undo: g.undo.map(|u| UndoFile { cells: cells_hex(&u.cells, n), score: u.score, moves: u.moves, rng: u.rng }),
         }
     }
@@ -89,11 +94,12 @@ impl GameFile {
         g.rng = Rng(self.rng);
         g.won = self.won;
         g.keep_going = self.keep_going;
-        g.undo = match &self.undo {
-            Some(u) => Some(Snapshot { cells: parse_cells(&u.cells, n)?, score: u.score, rng: u.rng, moves: u.moves }),
-            None => None,
-        };
+        g.picked = self.picked;
+        g.undo = self.undo.as_ref().and_then(|u| Some(Snapshot { cells: parse_cells(&u.cells, n)?, score: u.score, rng: u.rng, moves: u.moves }));
         g.assign_ids();
+        if g.undo.is_some_and(|u| !g.follows(&u)) {
+            g.undo = None;
+        }
         g.valid().then_some(g)
     }
 }
@@ -108,11 +114,8 @@ impl File {
     }
 
     pub fn parse(bytes: &[u8]) -> Option<(Option<Game>, [Stats; 4])> {
-        let f: File = serde_json::from_slice(bytes).ok()?;
-        if f.v != VERSION {
-            return None;
-        }
-        Some((f.game.as_ref().and_then(GameFile::game), f.stats))
+        let (game, stats, _) = save_io::parts::<GameFile, _, 4>(bytes, VERSION)?;
+        Some((game.as_ref().and_then(GameFile::game), stats))
     }
 }
 
@@ -160,6 +163,38 @@ mod tests {
             let (game, s) = File::parse(&bad.to_bytes()).unwrap();
             assert!(game.is_none(), "{bad:?}");
             assert_eq!(s, stats);
+        }
+        let good = String::from_utf8(good.to_bytes()).unwrap();
+        for (key, wrong) in [(r#""side":4"#, r#""side":256"#), (r#""moves":0"#, r#""moves":-1"#), (r#""won":false"#, r#""won":"no""#)] {
+            assert!(good.contains(key), "{good}");
+            let (game, s) = File::parse(good.replacen(key, wrong, 1).as_bytes()).unwrap();
+            assert!(game.is_none() && s == stats, "{wrong}");
+        }
+    }
+
+    /// Undo puts back whatever the save says: only a board that a move leads
+    /// from. The game itself goes on without it.
+    #[test]
+    fn a_step_back_no_move_leads_from_is_forgotten() {
+        let mut g = Game::new(4, 9);
+        for d in [Dir::Left, Dir::Up, Dir::Right, Dir::Down] {
+            g.slide(d);
+        }
+        let file = GameFile::of(&g);
+        assert!(file.undo.is_some() && file.game().unwrap().undo == g.undo);
+        let tampers: [fn(&mut UndoFile); 6] = [
+            |u| u.cells = "0b".repeat(16),
+            |u| u.cells = "ff".repeat(16),
+            |u| u.cells = "00".repeat(16),
+            |u| u.score = u64::MAX,
+            |u| u.moves += 1,
+            |u| u.rng ^= 1,
+        ];
+        for (i, tamper) in tampers.into_iter().enumerate() {
+            let mut bad = file.clone();
+            tamper(bad.undo.as_mut().unwrap());
+            let back = bad.game().expect("the board is fine");
+            assert_eq!((back.cells, back.undo), (g.cells, None), "{i}");
         }
     }
 }

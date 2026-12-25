@@ -471,6 +471,37 @@ const BUILTIN_ACCESS: &[(&str, &[(Access, &str)])] = &[
         )],
     ),
     (
+        "picture-puzzle",
+        &[
+            (
+                Access::Network,
+                tk(
+                    "Contacts Wikimedia Commons when a puzzle you open or start needs an online photo, and at no other time. It asks only for the subject you chose; like any website, Wikimedia also sees your network address, and the name and version of Mandara. The photo is kept as a private copy, like a picture of yours",
+                ),
+            ),
+            (
+                Access::Files,
+                tk(
+                    "Reads the picture you choose and keeps a smaller private copy of it in Mandara's data folder; the copy is deleted once a puzzle of another picture is saved. Your game and best times are saved too",
+                ),
+            ),
+        ],
+    ),
+    (
+        "number-slide",
+        &[(
+            Access::Files,
+            tk("Saves your game and best scores in Mandara's state folder"),
+        )],
+    ),
+    (
+        "minesweeper",
+        &[(
+            Access::Files,
+            tk("Saves your game and best scores in Mandara's state folder"),
+        )],
+    ),
+    (
         "network",
         &[(
             Access::DBus,
@@ -1796,13 +1827,16 @@ impl StudioView {
                         .gap(px(SPACE_6_PX))
                         .child(icon(glyph, ICON_14_PX, p.primary))
                         .child(
+                            // "Bar and sidebar" takes two lines in many languages.
                             div()
+                                .flex_1()
                                 .min_w(px(0.0))
                                 .text_size(px(TEXT_13_5_PX))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .font_features(mandara_ui::fonts::tabular_nums())
-                                .truncate()
-                                .child(value),
+                                .text_start()
+                                .clamp_text(2)
+                                .child(mandara_ui::bidi::paragraph(value)),
                         ),
                 )
                 .into_any_element()
@@ -2856,7 +2890,7 @@ mod tests {
     /// The games say where their saves go.
     #[test]
     fn the_games_declare_their_save_files() {
-        for id in ["sudoku", "2048"] {
+        for id in ["sudoku", "2048", "picture-puzzle", "number-slide", "minesweeper"] {
             let access = BUILTIN_ACCESS
                 .iter()
                 .find(|(entry, _)| *entry == id)

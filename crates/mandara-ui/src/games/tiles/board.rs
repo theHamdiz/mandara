@@ -6,6 +6,7 @@
 
 use smallvec::SmallVec;
 
+use super::super::dealt::Dealt;
 use super::super::rng::Rng;
 
 pub const MIN_SIDE: u8 = 3;
@@ -31,6 +32,9 @@ pub enum Dir {
 
 impl Dir {
     pub const ALL: [Dir; 4] = [Self::Up, Self::Down, Self::Left, Self::Right];
+
+    /// What a command calls them.
+    pub const WORDS: [&str; 4] = ["up", "down", "left", "right"];
 
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
@@ -86,6 +90,8 @@ pub struct Game {
     pub won: bool,
     /// Playing on past 2048.
     pub keep_going: bool,
+    /// Its size was picked in the game, not taken from the settings.
+    pub picked: bool,
     pub undo: Option<Snapshot>,
 }
 
@@ -98,6 +104,22 @@ pub fn clamp_side(side: u8) -> u8 {
     side.clamp(MIN_SIDE, MAX_SIDE)
 }
 
+impl Dealt for Game {
+    type Kind = u8;
+
+    fn kind(&self) -> Self::Kind {
+        self.side
+    }
+
+    fn picked(&self) -> bool {
+        self.picked
+    }
+
+    fn touched(&self) -> bool {
+        self.moves > 0
+    }
+}
+
 impl Game {
     /// A new game: two tiles on an empty board.
     pub fn new(side: u8, seed: u64) -> Self {
@@ -108,7 +130,7 @@ impl Game {
     }
 
     pub fn empty(side: u8, seed: u64) -> Self {
-        Self { side: clamp_side(side), cells: [0; MAX_CELLS], ids: [0; MAX_CELLS], next_id: 1, score: 0, moves: 0, rng: Rng::new(seed), won: false, keep_going: false, undo: None }
+        Self { side: clamp_side(side), cells: [0; MAX_CELLS], ids: [0; MAX_CELLS], next_id: 1, score: 0, moves: 0, rng: Rng::new(seed), won: false, keep_going: false, picked: false, undo: None }
     }
 
     pub fn len(&self) -> usize {
@@ -237,7 +259,7 @@ impl Game {
                 open_merge = true;
             }
         }
-        self.score += step.gained;
+        self.score = self.score.saturating_add(step.gained);
         self.moves = self.moves.saturating_add(1);
         if !self.won && self.largest() >= WIN_EXPONENT {
             self.won = true;
@@ -262,11 +284,21 @@ impl Game {
         true
     }
 
+    /// Whether a move leads from `before` to this board (a save file is
+    /// checked). The new tile is part of it: the generator is saved too.
+    pub fn follows(&self, before: &Snapshot) -> bool {
+        let start = Self { cells: before.cells, score: before.score, moves: before.moves, ..Self::empty(self.side, before.rng) };
+        before.cells.iter().all(|&c| c <= MAX_EXPONENT) && before.cells[self.len()..].iter().all(|&c| c == 0) && Dir::ALL.into_iter().any(|dir| {
+            let mut g = start.clone();
+            g.rng = Rng(before.rng);
+            g.slide(dir).is_some() && g.snapshot() == self.snapshot()
+        })
+    }
+
     /// Checks a loaded game.
     pub fn valid(&self) -> bool {
         let n = self.len();
         (MIN_SIDE..=MAX_SIDE).contains(&self.side) && self.cells.iter().all(|&c| c <= MAX_EXPONENT) && self.cells[n..].iter().all(|&c| c == 0) && !self.is_empty()
-            && self.undo.is_none_or(|u| u.cells.iter().all(|&c| c <= MAX_EXPONENT) && u.cells[n..].iter().all(|&c| c == 0))
     }
 }
 
