@@ -591,7 +591,7 @@ text remains public on the login or lock screen. See the
 | `locale.numerals` | `auto` (as `datetime.desktop_numerals`, and with that on `auto` too Eastern Arabic in Arabic, else Western; the Hadith, Quran and Jannah widgets always go by the language here), `western`, `eastern-arabic` |
 | `locale.calendar` | `auto` (as `datetime.desktop_calendar`, and with that on `auto` too the Gregorian date, which the depth faces pair with the Hijri one in Arabic, Persian and Urdu; the prayer widget keeps its Hijri date), `gregorian`, `hijri`, `both` or `none` (clocks and the countdown; the Hijri day begins at Maghrib and follows Prayer times' correction) |
 | `locale.language` | a language code for names and words (`ar`, `de`, …; empty = the interface's); it also sets the reading direction |
-| `locale.hijri_in_arabic` | write the Hijri date in Arabic with its own digits (left out: only in Arabic, Persian and Urdu) |
+| `locale.hijri_in_arabic` | write the Hijri date in Arabic (left out: only in Arabic, Persian and Urdu); in those languages it has the digits of `locale.numerals`, in others Eastern Arabic ones |
 
 On split-flap, Nixie and binary clocks, **No date** removes the whole date
 caption. The word clock shows only time, so Studio locks its calendar control

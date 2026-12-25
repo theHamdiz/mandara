@@ -153,6 +153,11 @@ with as many Jannah reminders a day as you like.
   moves with your music ran straight through the date under it. It now ends at
   one edge of that line and goes on at the other, however long the line is. A
   clock with neither a date nor the weather no longer shows an empty pill.
+- **One kind of digits in a date line.** In Arabic, Persian and Urdu a desktop
+  clock could show “25 ديسمبر” beside “١٥ رجب ١٤٤٨”. The Hijri date now has the
+  same digits as the clock and the other date, in every desktop widget and in
+  the Prayer times panel. A Hijri date in Arabic that you turned on in another
+  language stays as it is.
 - **Desktop clocks speak your language.** Unless Mandara is in Arabic, they
   show Western digits, and outside Arabic, Persian and Urdu only the
   Gregorian date. The depth clock and the Montaza Crimson look used to show

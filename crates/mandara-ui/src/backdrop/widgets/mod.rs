@@ -69,7 +69,6 @@ use self::layout::{ClockStrings, Composition, MonitorLine};
 use self::lingo::{HijriDate, Lingo};
 use crate::backdrop::paint::FontNames;
 use crate::lock::paint::TextPainter;
-use crate::widgets::clock::arabic_numerals;
 use crate::widgets::system::format_bytes;
 
 /// Plane index of widget `i`'s static plane (its live plane is the next).
@@ -1212,12 +1211,7 @@ pub fn clock_strings(
         month,
         numeric_date: match hijri.filter(|_| l.calendar.hijri()) {
             Some((_, hm, hd)) if hijri_only => {
-                let s = format!("{hd:02}/{hm:02}");
-                if l.hijri_in_arabic {
-                    arabic_numerals(&s)
-                } else {
-                    l.digits(s)
-                }
+                l.hijri_digits(format!("{hd:02}/{hm:02}"))
             }
             _ => lingo::dated(&l, &date, tk("%d/%m"), hijri, face_separator()),
         },

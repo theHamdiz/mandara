@@ -31,7 +31,7 @@ use super::{adhan, fn_view, plugin_lang};
 use super::settings_cache::{ConfigSettings, SettingsCache};
 use crate::bidi::Bidi as _;
 use super::panel_fx::{
-    Cached, HEADER_CHIP_PX, HEADER_H, PanelShape, SMALL_ICON_PX, arabic_digits, dot_ring, glass_card, glow, icon_chip, partner,
+    Cached, HEADER_CHIP_PX, HEADER_H, PanelShape, SMALL_ICON_PX, dot_ring, glass_card, glow, icon_chip, partner,
     percent_text, readable, redraw_in, rim,
 };
 use crate::fonts::{fonts, tabular_nums};
@@ -517,7 +517,8 @@ struct Texts {
     key: TextKey,
     subtitle: SharedString,
     /// The Hijri date's parts from left to right: in Arabic for who reads
-    /// its script, else in the panel's language.
+    /// its script, else in the panel's language. Its digits are those of the
+    /// date and the times beside it.
     hijri: [SharedString; 3],
     gregorian: SharedString,
     at_line: SharedString,
@@ -563,7 +564,7 @@ fn build_texts(day: &Day, s: &Settings, key: TextKey) -> Texts {
     Texts {
         subtitle: format!("{} · {}", s.place, method_label(s.method)).into(),
         hijri: if key.lang.is_rtl() {
-            [arabic_digits(&y.to_string()).into(), arabic_month.into(), arabic_digits(&d.to_string()).into()]
+            [y.to_string().into(), arabic_month.into(), d.to_string().into()]
         } else {
             [d.to_string().into(), t(latin_month).into(), y.to_string().into()]
         },
@@ -1092,6 +1093,7 @@ mod tests {
             let texts = build_texts(&day, &s, key);
             let arabic = [&texts.hijri[0], &texts.hijri[1], &texts.hijri[2], &texts.gregorian].iter().any(|t| t.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c)));
             assert_eq!(arabic, lang.is_rtl(), "{lang:?}");
+            assert!(texts.hijri.iter().chain([&texts.gregorian]).all(|t| !t.chars().any(|c| ('\u{660}'..='\u{669}').contains(&c))), "one kind of digits, {lang:?}");
             assert_eq!(texts.gregorian.contains("Dec") && texts.gregorian.contains("Thu"), lang == Lang::En, "{lang:?}: {}", texts.gregorian);
             assert_eq!(other_name_ar(Prayer::Fajr, lang).is_some(), matches!(lang, Lang::Fa | Lang::Ur), "{lang:?}");
         }

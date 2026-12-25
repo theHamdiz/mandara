@@ -1296,8 +1296,9 @@ pub struct TextOptions {
     /// A language code (`en`, `ar`, …) for day and month names and words;
     /// empty = the interface language (or Studio's date language).
     pub language: String,
-    /// The Hijri date in Arabic (its month names and digits), whatever the
-    /// widget's language; `None`: the language decides.
+    /// The Hijri date in Arabic, whatever the widget's language; `None`:
+    /// the language decides. Outside Arabic, Persian and Urdu its digits are
+    /// Eastern Arabic then, there they are the widget's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hijri_in_arabic: Option<bool>,
 }

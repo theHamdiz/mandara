@@ -11,6 +11,7 @@
 use chrono::NaiveDate;
 use mandara_config::desktop::DateTimeConfig;
 use mandara_config::desktop_widgets::{Calendar, ClockWidget, TextOptions};
+use mandara_config::widget_text::hijri_at_home;
 use mandara_i18n::Lang;
 
 use crate::widgets::clock::{arabic_numerals, localized};
@@ -122,9 +123,12 @@ impl Lingo {
         if self.hijri_in_arabic || self.arabic() { arabic.to_string() } else { self.word(latin) }
     }
 
-    /// Hijri digits: Eastern when the date is written in Arabic.
-    pub fn hijri_digits(&self, n: i64) -> String {
-        if self.hijri_in_arabic { arabic_numerals(&n.to_string()) } else { self.digits(n.to_string()) }
+    /// The digits of a Hijri date: the widget's where that date is at home,
+    /// like the Gregorian one beside it. In another language a Hijri date in
+    /// Arabic keeps the Eastern ones.
+    pub fn hijri_digits(&self, n: impl ToString) -> String {
+        let foreign = self.hijri_in_arabic && !hijri_at_home(self.lang.unwrap_or_else(mandara_i18n::language));
+        if foreign { arabic_numerals(&n.to_string()) } else { self.digits(n.to_string()) }
     }
 
     /// `5 Jumada al-Ula` (Arabic reads day, month).
@@ -192,5 +196,25 @@ mod tests {
         // The Hijri date in Arabic keeps its own digits and names.
         let ar = Lingo::of(&TextOptions { hijri_in_arabic: Some(true), ..opts(Numerals::Western, Calendar::Hijri, "en") }, false, None);
         assert!(ar.hijri_day_month(h).chars().any(|c| ('\u{0660}'..='\u{0669}').contains(&c)));
+    }
+
+    #[test]
+    fn both_dates_of_a_line_have_the_same_digits() {
+        let d = NaiveDate::from_ymd_opt(2026, 12, 25).expect("date");
+        let line = |numerals, language: &str, hijri_in_arabic| {
+            let l = Lingo::of(&TextOptions { hijri_in_arabic, ..opts(numerals, Calendar::Both, language) }, false, None);
+            dated(&l, &d, "%-d %B", Some((1448, 7, 15)), " · ")
+        };
+        let kinds = |s: &str| (s.chars().any(|c| c.is_ascii_digit()), s.chars().any(|c| ('\u{0660}'..='\u{0669}').contains(&c)));
+        for language in ["ar", "fa", "ur"] {
+            for hijri_in_arabic in [None, Some(true), Some(false)] {
+                let (western, eastern) = (line(Numerals::Western, language, hijri_in_arabic), line(Numerals::EasternArabic, language, hijri_in_arabic));
+                assert_eq!(kinds(&western), (true, false), "{language}: {western}");
+                assert_eq!(kinds(&eastern), (false, true), "{language}: {eastern}");
+            }
+        }
+        assert_eq!(line(Numerals::Western, "ar", None), "25 ديسمبر · 15 رجب");
+        // Chosen by hand in another language, it stays as it was.
+        assert_eq!(line(Numerals::Western, "de", Some(true)), "25. Dezember · ١٥ رجب");
     }
 }
