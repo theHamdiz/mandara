@@ -193,6 +193,16 @@ impl DayCount {
         (a.0, a.1) == (b.0, b.1)
     }
 
+    /// How far into its year today is. Hijri months have 30 and 29 days in
+    /// turn; only the last can gain one.
+    pub fn day_of_year(&self, l: &Lingo) -> String {
+        if self.hijri.is_none() {
+            return l.date(&self.today, "%j");
+        }
+        let (_, month, day) = self.date(self.today);
+        l.hijri_digits(format!("{:03}", 29 * (month as i64 - 1) + month as i64 / 2 + day))
+    }
+
     /// The number written on `d`.
     pub fn number(&self, l: &Lingo, d: NaiveDate) -> String {
         let day = self.date(d).2;

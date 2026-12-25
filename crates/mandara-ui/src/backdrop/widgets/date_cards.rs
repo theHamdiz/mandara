@@ -80,7 +80,7 @@ pub fn layout(w: &DateWidget, today: NaiveDate, count: &DayCount, l: &Lingo, hij
         let month_size = LABEL * k * ((WIDTH * k - split - PAD * k) / month_width.max(1.0)).min(1.0);
         let mh = label(&mut out, month.clone(), w, month_size, stub, PAD * k, InkRole::Accent, m);
         label(&mut out, year, w, LABEL * k, stub, PAD * k + mh + GAP * k, InkRole::Fg, m);
-        label(&mut out, l.date(&today, "%j"), w, SMALL * k, stub, (HEIGHT - PAD - SMALL) * k, InkRole::Fg, m);
+        label(&mut out, count.day_of_year(l), w, SMALL * k, stub, (HEIGHT - PAD - SMALL) * k, InkRole::Fg, m);
     } else {
         let gap = GAP * k;
         let side = (WIDTH * k - gap * 2.0) / 3.0;
@@ -160,6 +160,24 @@ mod tests {
             assert_eq!(texts.len(), days + 1);
             assert_eq!(texts.last().unwrap().0, days.to_string());
             assert!(texts.contains(&(hijri.2.to_string().as_str(), InkRole::Accent)));
+        }
+    }
+
+    #[test]
+    fn a_ticket_counts_the_days_of_its_own_year() {
+        use mandara_config::desktop_widgets::{Calendar, TextOptions};
+        let day = |calendar, today: (i32, u32, u32)| {
+            let today = NaiveDate::from_ymd_opt(today.0, today.1, today.2).unwrap();
+            let l = Lingo::of(&TextOptions { calendar, language: "en".into(), ..Default::default() }, false, None);
+            DayCount::of(&l, today, Some(super::super::lingo::hijri_of(today)), 0).day_of_year(&l)
+        };
+        // 15 Rajab: 30 + 29 + 30 + 29 + 30 + 29 days, and 15.
+        assert_eq!(day(Calendar::Hijri, (2026, 12, 25)), "192");
+        assert_eq!(day(Calendar::Gregorian, (2026, 12, 25)), "359");
+        // Every day of a Hijri year is one after the one before it.
+        let first = NaiveDate::from_ymd_opt(2026, 12, 25).unwrap() - chrono::Duration::days(191);
+        for (n, d) in first.iter_days().take(354).enumerate() {
+            assert_eq!(day(Calendar::Hijri, (d.year(), d.month(), d.day())), format!("{:03}", n + 1));
         }
     }
 }

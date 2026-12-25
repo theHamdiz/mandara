@@ -773,7 +773,7 @@ fn widget_data(items: &[mandara_config::desktop_widgets::DesktopWidget], cfg: &m
         d.place = Some((q.latitude, q.longitude));
     }
     if has(|k| matches!(k, K::Date(_))) {
-        d.events = calendar_events(cfg, cx);
+        d.events = calendar_events(items, cfg, cx);
     }
     // Profile, fetch, glance and the rest must not wait on the notebook /
     // to-do store: an early return here left those widgets with no data
@@ -1045,20 +1045,45 @@ const EVENT_DAYS: i64 = 42;
 /// Most events the scene carries.
 const SCENE_EVENTS: usize = 64;
 
-/// Calendar events from the start of this month on, soonest first.
-fn calendar_events(cfg: &mandara_config::ShellConfig, cx: &App) -> Vec<widgets::EventItem> {
-    use chrono::Datelike as _;
+/// The first day a placed calendar shows as its own month's.
+fn first_shown_day(items: &[mandara_config::desktop_widgets::DesktopWidget], today: chrono::NaiveDate, hijri: widgets::lingo::HijriDate, offset: i64) -> chrono::NaiveDate {
+    use widgets::lingo::{DayCount, Lingo};
+    items
+        .iter()
+        .filter_map(|w| if let mandara_config::desktop_widgets::WidgetKind::Date(d) = &w.kind { Some(&d.locale) } else { None })
+        .map(|locale| DayCount::of(&Lingo::of(locale, false, None), today, Some(hijri), offset).first())
+        .min()
+        .unwrap_or(today)
+}
+
+/// `events` soonest first, the most a scene carries: what is over makes
+/// room before what is to come.
+fn capped(mut events: Vec<widgets::EventItem>, now_ms: i64) -> Vec<widgets::EventItem> {
+    events.sort_by_key(|e| e.start_ms);
+    let mut over = events.len().saturating_sub(SCENE_EVENTS);
+    events.retain(|e| {
+        let drop = over > 0 && e.end_ms <= now_ms;
+        over -= usize::from(drop);
+        !drop
+    });
+    events.truncate(SCENE_EVENTS);
+    events
+}
+
+/// Calendar events from the start of the month a card shows on, soonest first.
+fn calendar_events(items: &[mandara_config::desktop_widgets::DesktopWidget], cfg: &mandara_config::ShellConfig, cx: &App) -> Vec<widgets::EventItem> {
     if !cfg.calendar.enabled {
         return Vec::new();
     }
     let Some(store) = crate::calendar::store(cx) else { return Vec::new() };
     let now = chrono::Local::now();
-    let from = now.with_day(1).and_then(|d| d.date_naive().and_hms_opt(0, 0, 0)).and_then(|d| d.and_local_timezone(chrono::Local).earliest()).unwrap_or(now);
+    let first = first_shown_day(items, now.date_naive(), desktop::hijri_today(cfg, cx), desktop::hijri_offset(cfg));
+    let from = first.and_hms_opt(0, 0, 0).and_then(|d| d.and_local_timezone(chrono::Local).earliest()).unwrap_or(now);
     let colors: Vec<Option<u32>> = cfg.calendar.sources.iter().filter(|s| s.enabled).map(|s| mandara_theme::Color::from_hex(s.color.trim()).ok().map(|c| {
         let [r, g, b, _] = c.to_rgba8();
         (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
     })).collect();
-    let mut out: Vec<widgets::EventItem> = store
+    let out: Vec<widgets::EventItem> = store
         .read(cx)
         .between(from, now + chrono::Duration::days(EVENT_DAYS))
         .into_iter()
@@ -1073,9 +1098,7 @@ fn calendar_events(cfg: &mandara_config::ShellConfig, cx: &App) -> Vec<widgets::
             color: colors.get(o.source).copied().flatten(),
         })
         .collect();
-    out.sort_by_key(|e| e.start_ms);
-    out.truncate(SCENE_EVENTS);
-    out
+    capped(out, now.timestamp_millis())
 }
 
 // ── Renderer thread ──────────────────────────────────────────────────────
@@ -3076,6 +3099,34 @@ mod tests {
 
     fn geom() -> Geom {
         Geom { logical: (2560, 1440), physical: (3840, 2160), scale120: 180 }
+    }
+
+    #[test]
+    fn calendars_gather_events_from_the_first_day_they_show() {
+        use mandara_config::desktop_widgets::{Calendar, DateWidget, DesktopWidget, WidgetKind};
+        let day = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let card = |calendar| {
+            let mut date = DateWidget::default();
+            date.locale.calendar = calendar;
+            DesktopWidget { kind: WidgetKind::Date(date), ..Default::default() }
+        };
+        // 5 January 2027 is 26 Rajab 1448, a month that began on 11 December.
+        let from = |items: &[DesktopWidget]| first_shown_day(items, day(2027, 1, 5), (1448, 7, 26), 0);
+        assert_eq!(from(&[card(Calendar::Gregorian)]), day(2027, 1, 1));
+        assert_eq!(from(&[card(Calendar::Both)]), day(2027, 1, 1));
+        assert_eq!(from(&[card(Calendar::Gregorian), card(Calendar::Hijri)]), day(2026, 12, 11));
+        // Early in a Hijri month a Gregorian card reaches further back.
+        assert_eq!(first_shown_day(&[card(Calendar::Hijri), card(Calendar::Gregorian)], day(2027, 1, 15), (1448, 8, 6), 0), day(2027, 1, 1));
+    }
+
+    #[test]
+    fn a_full_calendar_keeps_what_is_to_come() {
+        let event = |start_ms| widgets::EventItem { day: Default::default(), last_day: Default::default(), start_ms, end_ms: start_ms + 1, all_day: false, title: String::new(), color: None };
+        let starts = |n: i64, now| capped((0..n).rev().map(event).collect(), now).iter().map(|e| e.start_ms).collect::<Vec<_>>();
+        let most = SCENE_EVENTS as i64;
+        assert_eq!(starts(10, 5), (0..10).collect::<Vec<_>>(), "all fit");
+        assert_eq!(starts(most + 10, 40), (10..most + 10).collect::<Vec<_>>(), "the oldest go first");
+        assert_eq!(starts(most * 2, 3), (3..most + 3).collect::<Vec<_>>(), "then the furthest");
     }
 
     /// A covered output whose frame callbacks are withheld: the ring and a
