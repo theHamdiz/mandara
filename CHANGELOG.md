@@ -6,6 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Six more parts of Mandara are plugins, a display change you do not confirm
+undoes itself, and clocks, dates and emoji follow your language.
+
 ### New
 
 - **Six more parts of Mandara are plugins.** On-screen displays, Displays,
