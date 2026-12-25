@@ -27,6 +27,9 @@ const RAW: &str = "https://raw.githubusercontent.com/theHamdiz/mandara/main";
 const MARK: &str = "<!-- Built by `cargo xtask wiki`";
 /// The index the wiki's own home page stands in for.
 const INDEX: &str = "docs/README.md";
+/// The page whose first version is always saved by hand: GitHub creates a
+/// wiki no other way.
+const HOME: &str = "Home.md";
 const HOME_INTRO: &str = include_str!("wiki/home.md");
 
 #[derive(Deserialize)]
@@ -315,7 +318,7 @@ fn build(plan: &Plan, root: &Path) -> Result<BTreeMap<String, String>> {
         let _ = write!(text, "\n---\n\n{}\n\n<sub>Text from {}. Improve it there and this page follows.</sub>\n", links.join(" · "), sources.join(" and "));
         files.insert(format!("{}.md", page.slug()), text);
     }
-    files.insert("Home.md".into(), home(plan, &resolve)?);
+    files.insert(HOME.into(), home(plan, &resolve)?);
     files.insert("_Sidebar.md".into(), sidebar(plan));
     files.insert("_Footer.md".into(), footer());
     Ok(files)
@@ -358,10 +361,29 @@ fn footer() -> String {
     )
 }
 
-/// Replaces the pages this command wrote before; any other file stays.
+/// Every guide has to be in the plan whole, so a new one can't be forgotten.
+fn covers_every_guide(plan: &Plan, root: &Path) -> Result<()> {
+    let whole: Vec<&str> = pages(plan).flat_map(|p| &p.parts).filter(|p| p.rest).map(|p| p.file.as_str()).collect();
+    for entry in std::fs::read_dir(root.join("docs")).map_err(|e| format!("docs: {e}"))? {
+        let name = format!("docs/{}", entry.map_err(|e| format!("docs: {e}"))?.file_name().to_string_lossy());
+        if name.ends_with(".md") && name != INDEX && !whole.contains(&name.as_str()) {
+            return Err(format!("{name} is missing from wiki/plan.toml"));
+        }
+    }
+    Ok(())
+}
+
+/// Replaces the pages this command wrote before; any other file stays, and
+/// one in the way of a page is an error before anything is written.
 fn write(files: &BTreeMap<String, String>, out: &Path) -> Result<usize> {
     let err = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
     std::fs::create_dir_all(out).map_err(|e| err(out, e))?;
+    for name in files.keys().filter(|name| *name != HOME) {
+        let path = out.join(name);
+        if path.exists() && !std::fs::read_to_string(&path).is_ok_and(|text| text.starts_with(MARK)) {
+            return Err(format!("{} was written by hand: rename it, or move its text into the guides", path.display()));
+        }
+    }
     for entry in std::fs::read_dir(out).map_err(|e| err(out, e))?.flatten() {
         let path = entry.path();
         let gone = path.extension().is_some_and(|e| e == "md") && !files.contains_key(&*entry.file_name().to_string_lossy());
@@ -387,7 +409,9 @@ fn plan() -> Result<Plan> {
 
 pub fn wiki(args: &[String]) -> Result<()> {
     let out = PathBuf::from(opt(args, "--out").ok_or("wiki needs --out DIR (a checkout of the wiki, or any folder)")?);
-    let files = build(&plan()?, &crate::root())?;
+    let (plan, root) = (plan()?, crate::root());
+    covers_every_guide(&plan, &root)?;
+    let files = build(&plan, &root)?;
     let changed = write(&files, &out)?;
     println!("wiki: {} files in {}, {changed} changed", files.len(), out.display());
     Ok(())

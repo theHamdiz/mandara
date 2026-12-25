@@ -93,9 +93,13 @@ pub fn headings(text: &str) -> Vec<Heading> {
         let Some(level) = level(content) else { continue };
         let words = plain(&content[level..]);
         let base = slug(&words);
-        let count = seen.entry(base.clone()).or_default();
-        let slug = if *count == 0 { base } else { format!("{base}-{count}") };
-        *count += 1;
+        let mut slug = base.clone();
+        while seen.contains_key(&slug) {
+            let count = seen.entry(base.clone()).or_default();
+            *count += 1;
+            slug = format!("{base}-{count}");
+        }
+        seen.insert(slug.clone(), 0);
         out.push(Heading { line, level, text: words, slug });
     }
     out
@@ -105,7 +109,9 @@ pub fn shift_headings(text: &str, by: isize) -> String {
     let mut fence = Fence::default();
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
-        match level(line).filter(|_| !fence.holds(line)) {
+        // The fence has to see every line, not only those that look like headings.
+        let code = fence.holds(line);
+        match level(line).filter(|_| !code) {
             Some(level) => {
                 out.push_str(&"#".repeat(level.saturating_add_signed(by).clamp(2, 6)));
                 out.push_str(&line[level..]);

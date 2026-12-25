@@ -6,6 +6,9 @@ About → What's new shows it too.
 
 ## Unreleased
 
+scroll and dwl are supported, which makes fifteen compositors, and the guides are
+now a searchable wiki too.
+
 ### New
 
 - **A wiki.** The guides are now also on
