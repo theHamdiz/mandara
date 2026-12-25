@@ -59,6 +59,13 @@ impl Lingo {
         if self.eastern { arabic_numerals(&s) } else { s }
     }
 
+    /// Temperatures one after another, in the widget's numerals and reading
+    /// direction: numbers alone don't say which way they read.
+    pub fn temperatures(&self, text: impl Into<String>) -> String {
+        let text = self.digits(text);
+        if self.rtl { format!("\u{200F}{text}") } else { text }
+    }
+
     /// `key` (an English catalog key) in the widget's language.
     pub fn word(&self, key: &str) -> String {
         match self.lang {

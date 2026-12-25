@@ -192,19 +192,13 @@ impl LockLook {
         (!prompt.is_empty()).then_some(prompt)
     }
 
-    /// The info line under the date: now playing · weather · notifications.
-    pub fn info_line(&self) -> Option<String> {
-        let mut parts: Vec<String> = Vec::new();
-        if let Some(w) = &self.snapshot.weather {
-            parts.push(w.clone());
-        }
-        if let Some(m) = &self.snapshot.media {
-            parts.push(format!("♪ {m}"));
-        }
-        if self.snapshot.notifications > 0 {
-            parts.push(crate::plugins::notifications::count_label(self.snapshot.notifications));
-        }
-        (!parts.is_empty()).then(|| parts.join("   ·   "))
+    /// What stands under the clock, in reading order: weather, now playing and
+    /// notifications. The flag marks the track, the one text that can be long.
+    pub fn info_parts(&self) -> smallvec::SmallVec<[(String, bool); 3]> {
+        let snap = &self.snapshot;
+        let count = (snap.notifications > 0).then(|| crate::plugins::notifications::count_label(snap.notifications));
+        let track = snap.media.as_ref().map(|m| format!("♪ {m}"));
+        [(snap.weather.clone(), false), (track, true), (count, false)].into_iter().filter_map(|(text, track)| Some((text?, track))).collect()
     }
 }
 
@@ -229,12 +223,13 @@ mod tests {
     }
 
     #[test]
-    fn info_line_joins_what_is_shown() {
+    fn the_info_line_holds_what_is_known() {
         let mut look = LockLook::default();
-        assert_eq!(look.info_line(), None);
+        assert!(look.info_parts().is_empty());
         look.snapshot = Snapshot { media: Some("Song — Artist".into()), notifications: 3, weather: Some("23°C".into()) };
-        let line = look.info_line().unwrap();
-        assert!(line.starts_with("23°C") && line.contains("♪ Song — Artist") && line.contains('3'));
+        let parts = look.info_parts();
+        assert_eq!(parts[..2], [("23°C".to_string(), false), ("♪ Song — Artist".to_string(), true)]);
+        assert!(parts[2].0.contains('3') && !parts[2].1);
     }
 
     #[test]

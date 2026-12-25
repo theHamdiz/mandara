@@ -411,28 +411,16 @@ impl LockScreen {
     /// Weather, the track playing and the notification count as tonal
     /// chips centred under the clock.
     fn draw_info_chips(&mut self, pm: &mut PixmapMut<'_>, cx: f32, top: f32, alpha: f32, unit: f32, tonal: &Tonal) {
-        let snap = &self.look.snapshot;
-        let mut parts: smallvec::SmallVec<[String; 3]> = smallvec::SmallVec::new();
-        if let Some(w) = &snap.weather {
-            parts.push(w.clone());
-        }
-        if let Some(m) = &snap.media {
-            parts.push(format!("♪ {m}"));
-        }
-        if snap.notifications > 0 {
-            parts.push(crate::plugins::notifications::count_label(snap.notifications));
-        }
-        if parts.is_empty() {
-            return;
-        }
-        let widths: smallvec::SmallVec<[f32; 3]> = parts.iter().map(|p| self.chip_width(p, unit)).collect();
-        let total = widths.iter().sum::<f32>() + CHIP_GAP * unit * (parts.len() - 1) as f32;
+        let ui = self.fonts.ui.clone();
+        let font = Font { family: &ui, size: CHIP_TEXT * unit, weight: 500, tabular: true, tracking: 0.0 };
+        let (pad, gap) = (2.0 * CHIP_PAD * unit, CHIP_GAP * unit);
+        let parts = super::info_parts(&mut self.text, &self.look, self.rtl, &font, pm.width() as f32 - 2.0 * FOOT_MARGIN * unit, pad, gap);
+        let total = parts.iter().map(|(_, w)| w + gap).sum::<f32>() - gap;
         let mut x = cx - total / 2.0;
         let y = top + 8.0 * unit;
-        let order: smallvec::SmallVec<[usize; 3]> = if self.rtl { (0..parts.len()).rev().collect() } else { (0..parts.len()).collect() };
-        for i in order {
-            self.draw_chip(pm, (x, y), &parts[i], Some(tonal.surface_highest.with_alpha(CHIP_ALPHA)), None, self.palette.on_surface, alpha, unit);
-            x += widths[i] + CHIP_GAP * unit;
+        for (text, w) in parts {
+            self.draw_chip(pm, (x, y), &text, Some(tonal.surface_highest.with_alpha(CHIP_ALPHA)), None, self.palette.on_surface, alpha, unit);
+            x += w + gap;
         }
     }
 

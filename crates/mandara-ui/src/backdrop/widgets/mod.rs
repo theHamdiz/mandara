@@ -3615,6 +3615,7 @@ mod tests {
                 let widget = DesktopWidget {
                     kind: WidgetKind::Weather(WeatherWidget {
                         layout,
+                        details: true,
                         locale: TextOptions { language: language.into(), numerals, ..Default::default() },
                         ..Default::default()
                     }),

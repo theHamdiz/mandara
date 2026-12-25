@@ -503,6 +503,32 @@ pub struct LockScreen {
     soft_alpha: f32,
 }
 
+/// Size of the line under the clock, the room between its parts and what it
+/// keeps free beside it (logical px).
+const INFO_TEXT: f32 = 14.0;
+const INFO_GAP: f32 = 28.0;
+const INFO_MARGIN: f32 = 24.0;
+
+/// The parts of the line under the clock from left to right, each with its
+/// width (`pad` included), `gap` apart. A track's title that would leave
+/// `room` ends in "…".
+fn info_parts(text: &mut TextPainter, look: &look::LockLook, rtl: bool, font: &Font<'_>, room: f32, pad: f32, gap: f32) -> smallvec::SmallVec<[(String, f32); 3]> {
+    let mut parts = look.info_parts();
+    let gaps = (pad + gap) * parts.len() as f32 - gap;
+    let others: f32 = parts.iter().filter(|(_, track)| !track).map(|(part, _)| text.measure(part, font).0).sum();
+    if rtl {
+        parts.reverse();
+    }
+    parts
+        .into_iter()
+        .map(|(part, track)| {
+            let part = if track { text.shortened(part, font, room - gaps - others) } else { part };
+            let width = text.measure(&part, font).0 + pad;
+            (part, width)
+        })
+        .collect()
+}
+
 impl LockScreen {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -1024,7 +1050,7 @@ impl LockApp for LockScreen {
             self.draw_clock_text(pm, &hours, &clock_font, cx, clock_y, p.on_surface, alpha, false);
             self.draw_clock_text(pm, &minutes, &clock_font, cx, clock_y + line_h * STACK_LINE, p.primary, alpha, true);
             let th = line_h * (1.0 + STACK_LINE);
-            self.draw_info(pm, cx, clock_y + th * 0.98, alpha, s);
+            self.draw_info(pm, cx, clock_y + th * 0.98, alpha, s, f32::INFINITY);
             if !info.focused {
                 if self.demo {
                     paint::fade(pm, presence);
@@ -1047,7 +1073,7 @@ impl LockApp for LockScreen {
         if let Some(a) = &ampm {
             self.text.draw(pm, a, &ampm_font, clock_x + tw + 10.0 * s, clock_y + th * 0.62, p.on_surface_variant, alpha);
         }
-        self.draw_info(pm, cx, clock_y + th * 0.98, alpha, s);
+        self.draw_info(pm, cx, clock_y + th * 0.98, alpha, s, f32::INFINITY);
 
         if !info.focused {
             if self.demo {
@@ -1203,12 +1229,21 @@ impl LockScreen {
     }
 
     /// The info line (weather · now playing · notifications) under the
-    /// clock.
-    fn draw_info(&mut self, pm: &mut PixmapMut<'_>, cx: f32, y: f32, alpha: f32, s: f32) {
-        let p = self.palette.clone();
-        if let Some(line) = self.look.info_line() {
-            let info_font = Font { family: &self.fonts.ui, size: 14.0 * s, weight: 450, tabular: true, tracking: 0.01 };
-            self.text.draw_centered(pm, &line, &info_font, cx, y, p.on_surface_variant, alpha * 0.8);
+    /// clock, at most `room` physical px wide.
+    fn draw_info(&mut self, pm: &mut PixmapMut<'_>, cx: f32, y: f32, alpha: f32, s: f32, room: f32) {
+        const DOT: &str = "·";
+        let ink = self.palette.on_surface_variant;
+        let font = Font { family: &self.fonts.ui, size: INFO_TEXT * s, weight: 450, tabular: true, tracking: 0.01 };
+        let gap = INFO_GAP * s;
+        let room = room.min(2.0 * (cx.min(pm.width() as f32 - cx) - INFO_MARGIN * s));
+        let parts = info_parts(&mut self.text, &self.look, self.rtl, &font, room, 0.0, gap);
+        let mut x = cx - (parts.iter().map(|(_, w)| w + gap).sum::<f32>() - gap) / 2.0;
+        for (i, (text, w)) in parts.iter().enumerate() {
+            if i > 0 {
+                self.text.draw_centered(pm, DOT, &font, x - gap / 2.0, y, ink, alpha * 0.8);
+            }
+            self.text.draw(pm, text, &font, x, y, ink, alpha * 0.8);
+            x += w + gap;
         }
     }
 
@@ -2377,6 +2412,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_long_track_title_stays_on_the_screen() {
+        let (w, h) = (640u32, 400u32);
+        let info = SurfaceInfo { output: "TEST-1".into(), width: w, height: h, scale: 1.0, focused: false };
+        // What the lock screen shows beside `media`, and the columns it changes.
+        let columns = |design, rtl, media: &str| {
+            let shown = |media: Option<String>| {
+                let mut s = screen(false);
+                still_face(&mut s);
+                s.reveal.snap_to(1.0);
+                s.rtl = rtl;
+                s.look.cfg.design = design;
+                s.look.cfg.background = mandara_config::desktop::LockBackground::Color;
+                s.look.snapshot = look::Snapshot { media, notifications: 3, weather: Some("24°C".into()) };
+                let mut pm = Pixmap::new(w, h).unwrap();
+                s.draw(&info, &mut pm.as_mut(), Instant::now() + Duration::from_secs(1));
+                pm
+            };
+            let (with, without) = (shown(Some(media.into())), shown(None));
+            let changed: Vec<u32> = (0..w).filter(|x| (0..h).any(|y| with.pixel(*x, y) != without.pixel(*x, y))).collect();
+            (changed[0], changed[changed.len() - 1])
+        };
+        let long = "A symphony whose title nobody ever finished reading aloud ".repeat(4);
+        for design in mandara_config::desktop::LockDesign::ALL {
+            for rtl in [false, true] {
+                for media in [long.as_str(), "أغنية طويلة لا ينتهي اسمها أبدًا ".repeat(6).as_str()] {
+                    let (first, last) = columns(design, rtl, media);
+                    assert!(first >= 8 && last < w - 8, "{design:?} {rtl}: {first}..{last}");
+                }
+            }
+        }
+    }
+
     /// The scalloped avatar's morph shown in the checking snapshot.
     const MORPH_PREVIEW: f32 = material::MORPH_CHECKING;
 
@@ -2467,5 +2535,29 @@ mod tests {
                 save(&mut s, "you-error");
             }
         }
+        // What is playing, in both directions, by day and by night.
+        for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
+            mandara_i18n::with_language(Some(lang), || {
+                for dark in [true, false] {
+                    for design in mandara_config::desktop::LockDesign::ALL {
+                        for (media, tag) in [("Corniche Radio — Mandara", "short"), ("نسم علينا الهوى — فيروز", "arabic"), (LONG_TRACK, "long")] {
+                            let mut s = screen(false);
+                            s.palette = mandara_theme::engine::default_palette(dark);
+                            let mut look = look::LockLook::default();
+                            look.cfg.design = design;
+                            look.cfg.background = mandara_config::desktop::LockBackground::Color;
+                            s.set_look(look, None);
+                            s.reveal.snap_to(1.0);
+                            s.rtl = lang.is_rtl();
+                            s.look.snapshot = look::Snapshot { media: Some(media.into()), notifications: 2, weather: Some("24°C".into()) };
+                            save(&mut s, &format!("media-{}-{}-{}-{tag}", design.id(), lang.code(), if dark { "dark" } else { "light" }));
+                        }
+                    }
+                }
+            });
+        }
     }
+
+    /// A title with its performers, longer than any screen is wide.
+    const LONG_TRACK: &str = "Symphony No. 9 in D minor, Op. 125 “Choral”: IV. Presto, Allegro ma non troppo, Allegro assai vivace, alla marcia — Alexandria Philharmonic Orchestra and Choir";
 }

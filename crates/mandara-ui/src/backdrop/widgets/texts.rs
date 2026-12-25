@@ -38,7 +38,7 @@ pub fn weather(w: &WeatherWidget, scene: &WidgetScene, now: &DateTime<Local>) ->
         .iter()
         .filter(|(d, ..)| *d > today)
         .take(w.days() as usize)
-        .map(|(d, icon, min, max)| (l.date(d, "%a"), *icon, format!("{} {}", deg(*max), deg(*min))))
+        .map(|(d, icon, min, max)| (l.date(d, "%a"), *icon, l.temperatures(format!("{} {}", scene.units.format_degrees(*max), scene.units.format_degrees(*min)))))
         .collect();
     WeatherStrings {
         today: f.days.iter().find(|(date, ..)| *date == today).map(|(_, _, min, max)| (*min, *max)),

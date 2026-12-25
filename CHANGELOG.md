@@ -109,6 +109,12 @@ many more places.
   keeps its contrast when the slider is at the very start.
 - **No stray marks along the media panel's edge.** Faint dashes could show
   on its right and bottom edges.
+- **A long track title fits the lock screen.** It ends in “…” instead of
+  running off both sides, and in Arabic the weather comes first from the right.
+  The line also keeps its distance from the date above it.
+- **Weather widgets in Arabic, Persian and Urdu.** Wind reads “كم/س” again, the
+  slash had moved in front of it, and a day's high comes first from the right.
+  The line on the round widget no longer runs into its ring in any language.
 - **A hadith is never split up.** The Hadith, Qur'an and Jannah panels, their
   sidebar cards and desktop widgets show the whole text in one place, and a
   long one scrolls there. Nothing is folded away or continued elsewhere, and

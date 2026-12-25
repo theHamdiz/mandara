@@ -1535,7 +1535,9 @@ pub(crate) mod tests {
 
     impl Measure for Fixed {
         fn measure(&mut self, text: &str, s: &TextStyle) -> (f32, f32) {
-            (text.chars().count() as f32 * s.size * 0.6, s.size * 1.2)
+            // A direction mark takes no room.
+            let shown = text.chars().filter(|c| *c != '\u{200F}').count();
+            (shown as f32 * s.size * 0.6, s.size * 1.2)
         }
     }
 

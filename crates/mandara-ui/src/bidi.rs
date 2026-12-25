@@ -151,7 +151,7 @@ const MINUS: [char; 2] = ['-', '−'];
 /// the words around them, and "٢٠° ١٦°" would read "١٦ °٢٠°". Text without
 /// right-to-left characters needs nothing.
 pub fn keep_signs(text: &str) -> Cow<'_, str> {
-    if !text.contains(SIGNS) || !has_rtl(text) {
+    if !text.contains(SIGNS) || !(has_rtl(text) || text.starts_with(RLM)) {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len() + 2 * (LRI.len_utf8() + PDI.len_utf8()));
@@ -358,6 +358,7 @@ mod tests {
             ("من ١٠-٢٠%", "من ١٠-[٢٠%]"),
             ("١٢:٣٠ · ٥ م", "١٢:٣٠ · ٥ م"),
             ("20° 16°", "20° 16°"),
+            ("\u{200F}18° / -3°", "\u{200F}[18°] / [-3°]"),
             ("°", "°"),
         ] {
             assert_eq!(shown(text), kept);

@@ -99,7 +99,7 @@ fn reading_order(w: &WeatherWidget, s: &WeatherStrings, forecast: Option<&Foreca
         let h = label(&mut out, &s.temp, w, TEMP * k, x, PAD * k, width, InkRole::Fg, m);
         label(&mut out, &s.condition, w, TEXT * k, x, PAD * k + h + GAP * k, width, InkRole::Accent, m);
         if let Some((lo, hi)) = s.today.filter(|(lo, hi)| lo.is_finite() && hi.is_finite() && lo <= hi) {
-            let range = l.digits(format!("{} / {}", units.format_degrees(hi), units.format_degrees(lo)));
+            let range = l.temperatures(format!("{} / {}", units.format_degrees(hi), units.format_degrees(lo)));
             label(&mut out, &range, w, TEXT * k, x, (TUBE_H - TEXT) * k, width, InkRole::Fg, m);
         }
         return out;
