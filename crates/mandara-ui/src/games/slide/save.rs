@@ -33,7 +33,7 @@ pub struct GameFile {
     #[serde(default)]
     pub counted: bool,
     /// Its size was picked in the game, not taken from the settings.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default = "super::super::dealt::unknown")]
     pub picked: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub undo: String,

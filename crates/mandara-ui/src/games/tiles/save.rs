@@ -31,7 +31,7 @@ pub struct GameFile {
     pub won: bool,
     pub keep_going: bool,
     /// Its size was picked in the game, not taken from the settings.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default = "super::super::dealt::unknown")]
     pub picked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<UndoFile>,

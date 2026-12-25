@@ -198,6 +198,13 @@ struct Reply {
 /// One request, without following a redirect.
 trait Transport {
     fn get(&mut self, url: &str, limit: u64, cancel: &AtomicBool) -> Result<Reply, Failure>;
+
+    /// Offline mode is on: nothing may be asked.
+    fn offline(&self) -> bool;
+
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 struct Https(ureq::Agent);
@@ -244,6 +251,10 @@ impl Transport for Https {
             }
         }
         Ok(reply)
+    }
+
+    fn offline(&self) -> bool {
+        crate::offline::is_offline()
     }
 }
 
@@ -598,11 +609,15 @@ struct Commons<'a, T> {
 }
 
 impl<T: Transport> Commons<'_, T> {
-    /// Gets `url`, following redirects to places `trusted` too.
-    fn get(&mut self, mut url: Url, limit: u64, trusted: fn(&Url) -> bool, now: Instant, cancel: &AtomicBool) -> Result<Vec<u8>, Failure> {
+    /// Gets `url`, following redirects to places `trusted` too. Offline mode
+    /// may be switched on at any moment: each request looks.
+    fn get(&mut self, mut url: Url, limit: u64, trusted: fn(&Url) -> bool, cancel: &AtomicBool) -> Result<Vec<u8>, Failure> {
         for _ in 0..=MAX_REDIRECTS {
             if cancel.load(Ordering::Relaxed) {
                 return Err(Failure::Cancelled);
+            }
+            if self.net.offline() {
+                return Err(Failure::Offline);
             }
             let reply = self.net.get(url.as_str(), limit, cancel)?;
             match reply.status {
@@ -613,7 +628,8 @@ impl<T: Transport> Commons<'_, T> {
                 }
                 429 | 503 => {
                     let wait = reply.retry_after.and_then(|s| s.trim().parse().ok()).map_or(QUIET, Duration::from_secs);
-                    self.known.lock().quiet_until = Some(now + wait.min(MAX_QUIET));
+                    // From when it was asked for, not from before the wait.
+                    self.known.lock().quiet_until = Some(self.net.now() + wait.min(MAX_QUIET));
                     return Err(Failure::Busy);
                 }
                 status => return Err(Failure::Unusable(format!("status {status}"))),
@@ -624,17 +640,17 @@ impl<T: Transport> Commons<'_, T> {
 
     /// A photo of `subject`, about `px` long: at most one question and one
     /// picture.
-    fn photo(&mut self, subject: Subject, px: u32, seed: u64, now: Instant, cancel: &AtomicBool) -> Result<Photo, Failure> {
+    fn photo(&mut self, subject: Subject, px: u32, seed: u64, cancel: &AtomicBool) -> Result<Photo, Failure> {
         let _turn = self.line.turn(cancel)?;
         let of = subject.picked(seed);
         let (found, forgotten) = {
             let mut known = self.known.lock();
-            (known.next(of, now)?, known.forgotten)
+            (known.next(of, self.net.now())?, known.forgotten)
         };
         let c = match found {
             Some(c) => c,
             None => {
-                let reply = self.get(question(of, px, seed), MAX_REPLY_BYTES, is_api, now, cancel)?;
+                let reply = self.get(question(of, px, seed), MAX_REPLY_BYTES, is_api, cancel)?;
                 let mut found = candidates(of, &reply, mandara_i18n::language())?.into_iter();
                 let first = found.next().ok_or_else(|| Failure::Unusable("none with a free licence and an author".into()))?;
                 let mut known = self.known.lock();
@@ -644,7 +660,7 @@ impl<T: Transport> Commons<'_, T> {
                 first
             }
         };
-        let bytes = self.get(c.image, MAX_IMAGE_BYTES, is_image, now, cancel)?;
+        let bytes = self.get(c.image, MAX_IMAGE_BYTES, is_image, cancel)?;
         if !looks_like_photo(&bytes) {
             return Err(Failure::Unusable("not a JPEG or PNG picture".into()));
         }
@@ -663,7 +679,7 @@ static HTTPS: Mutex<Option<ureq::Agent>> = Mutex::new(None);
 pub fn photo(subject: Subject, px: u32, seed: u64, cancel: &AtomicBool) -> Result<Photo, Failure> {
     crate::offline::check().map_err(|_| Failure::Offline)?;
     let agent = HTTPS.lock().get_or_insert_with(|| Https::new(true).0).clone();
-    Commons { net: Https(agent), known: &KNOWN, line: &LINE }.photo(subject, px, seed, Instant::now(), cancel)
+    Commons { net: Https(agent), known: &KNOWN, line: &LINE }.photo(subject, px, seed, cancel)
 }
 
 /// Calls off the photo asked for with `cancel`.

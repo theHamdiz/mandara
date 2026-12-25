@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::super::dealt::Dealt;
 use super::super::rng::Rng;
 
 pub const MIN_W: u8 = 6;
@@ -148,6 +149,22 @@ pub struct Game {
     pub no_guess: bool,
     /// Its level was picked in the game, not taken from the settings.
     pub picked: bool,
+}
+
+impl Dealt for Game {
+    type Kind = (Level, Shape);
+
+    fn kind(&self) -> Self::Kind {
+        (self.level, self.shape)
+    }
+
+    fn picked(&self) -> bool {
+        self.picked
+    }
+
+    fn touched(&self) -> bool {
+        self.state != State::Fresh || (0..self.len()).any(|c| self.mark(c) != Mark::None)
+    }
 }
 
 impl Game {

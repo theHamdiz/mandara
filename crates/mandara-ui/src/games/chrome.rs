@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled, Subscription, Task, Window, canvas, div, point, prelude::FluentBuilder as _, px, relative, size,
 };
 use mandara_config::desktop_cards as dc;
@@ -125,8 +125,8 @@ impl Look<'_> {
             .child(div().text_size(self.px(BOX_VALUE)).font_weight(FontWeight::SEMIBOLD).font_features(tabular_nums()).text_color(if lit { self.accent.hsla() } else { self.p.on_surface.hsla() }).child(value.into()))
     }
 
-    /// A round icon button in the header.
-    pub fn round(&self, id: impl Into<ElementId>, glyph: &'static str, enabled: bool) -> Stateful<Div> {
+    /// A round icon button in the header; `act` only while it is `enabled`.
+    pub fn round(&self, id: impl Into<ElementId>, glyph: &'static str, enabled: bool, act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Stateful<Div> {
         div()
             .id(id)
             .size(self.px(BUTTON))
@@ -136,7 +136,7 @@ impl Look<'_> {
             .items_center()
             .justify_center()
             .bg(self.p.surface_container_high.hsla())
-            .when(enabled, |el| el.cursor_pointer().hover(|st| st.opacity(HOVER_OPACITY)))
+            .when(enabled, |el| el.cursor_pointer().hover(|st| st.opacity(HOVER_OPACITY)).on_click(act))
             .when(!enabled, |el| el.opacity(OFF_OPACITY))
             .child(icon(glyph, self.s(BUTTON) * crate::kit::metrics::ICON_BUTTON_GLYPH, self.p.on_surface_variant))
     }
@@ -156,8 +156,9 @@ impl Look<'_> {
         if self.u < 1.0 { tool.flex_auto().min_w(px(0.0)) } else { tool.flex_1().min_w(px(0.0)) }
     }
 
-    /// An icon with its name under it; `on`: a mode that is switched on.
-    pub fn tool(&self, id: impl Into<ElementId>, glyph: &'static str, label: impl Into<SharedString>, enabled: bool, on: bool) -> Stateful<Div> {
+    /// An icon with its name under it; `on`: a mode that is switched on;
+    /// `act` only while it is `enabled`.
+    pub fn tool(&self, id: impl Into<ElementId>, glyph: &'static str, label: impl Into<SharedString>, enabled: bool, on: bool, act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Stateful<Div> {
         // One that is on stays so under the pointer.
         let hover = if on { self.accent.with_alpha(TOOL_ON_ALPHA + crate::kit::alpha::HOVER) } else { self.p.on_surface.with_alpha(crate::kit::alpha::HOVER) };
         self.share(div().id(id))
@@ -168,7 +169,7 @@ impl Look<'_> {
             .items_center()
             .justify_center()
             .when(on, |el| el.bg(self.accent.with_alpha(TOOL_ON_ALPHA).hsla()))
-            .when(enabled, |el| el.cursor_pointer().hover(move |st| st.bg(hover.hsla())))
+            .when(enabled, |el| el.cursor_pointer().hover(move |st| st.bg(hover.hsla())).on_click(act))
             .when(!enabled, |el| el.opacity(OFF_OPACITY))
             .child(icon(glyph, self.s(TOOL_ICON), if on { self.accent } else { self.p.on_surface_variant }))
             .child(div().max_w_full().truncate().text_size(self.small(TOOL_LABEL)).text_color(self.quiet_on(self.p.surface_container).hsla()).child(label.into()))
@@ -325,7 +326,8 @@ impl<T: Played + Game> Frame<T> {
                     let _ = this.update_in(cx, |this, window, cx| {
                         this.frame().settle = None;
                         if !window.is_window_active() {
-                            this.frame().model.clone().update(cx, |m, cx| attention::left(m, cx));
+                            let view = cx.entity_id();
+                            this.frame().model.clone().update(cx, |m, cx| attention::left(m, view, cx));
                         }
                     });
                 }));
@@ -395,6 +397,11 @@ impl<T: Played + Game> Frame<T> {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key != "escape" {
+                    // There is no board yet: what a key began, the save
+                    // would replace as it arrives.
+                    if !this.frame().model.read(cx).loaded() {
+                        return;
+                    }
                     this.frame().touched(cx);
                 }
                 this.key(e, window, cx);
@@ -419,7 +426,8 @@ impl<T: Played + Game> Frame<T> {
     /// A key or a click on a card keeps its clock going.
     pub fn touched<V: 'static>(&mut self, cx: &mut Context<V>) {
         if !self.is_panel() {
-            self.model.update(cx, |m, cx| attention::touched(m, cx));
+            let view = cx.entity_id();
+            self.model.update(cx, |m, cx| attention::touched(m, view, cx));
         }
     }
 
@@ -430,7 +438,8 @@ impl<T: Played + Game> Frame<T> {
             return false;
         }
         window.blur(cx);
-        self.model.update(cx, |m, cx| attention::left(m, cx));
+        let view = cx.entity_id();
+        self.model.update(cx, |m, cx| attention::left(m, view, cx));
         true
     }
 }

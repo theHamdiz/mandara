@@ -26,7 +26,10 @@ const CORRUPT_SUFFIX: &str = "corrupt";
 /// `~/.local/state/mandara/games/<name>`.
 pub fn path(name: &str) -> PathBuf {
     // A test never touches the games of whoever runs it.
-    let state = if cfg!(test) { std::env::temp_dir().join(format!("mandara-test-{}", std::process::id())) } else { mandara_config::paths::state_dir() };
+    #[cfg(test)]
+    let state = super::testing::state_dir();
+    #[cfg(not(test))]
+    let state = mandara_config::paths::state_dir();
     state.join("games").join(name)
 }
 
@@ -89,9 +92,15 @@ fn aside(path: &Path) -> PathBuf {
     aside.into()
 }
 
-/// What the file moved aside from `path` holds, nothing if there is none
-/// (`None`: it can't be read; blocking).
-pub fn set_aside(path: &Path) -> Option<Vec<u8>> {
+/// What the other save of a game holds whose `save` was read at `path`: the
+/// file moved aside, nothing if there is none (blocking). `None`: nobody
+/// knows what else is saved. The file moved aside can't be read, or the one
+/// at `path` isn't `save`: that one is still on its way, or never gets there
+/// because the file stays as it is.
+pub fn set_aside(path: &Path, save: &[u8]) -> Option<Vec<u8>> {
+    if std::fs::read(path).ok()? != save {
+        return None;
+    }
     match read(&aside(path)) {
         Read::Missing => Some(Vec::new()),
         Read::Bytes(bytes) => Some(bytes),
@@ -482,13 +491,13 @@ mod tests {
         write(&file, b"mine").unwrap();
         assert_eq!(take(&file, cant(), parse), (None, false), "it went aside, nothing to tell");
         write_in_order(&file, ticket(), b"new").unwrap();
-        assert_eq!((std::fs::read(&file).unwrap(), set_aside(&file)), (b"new".to_vec(), Some(b"mine".to_vec())));
+        assert_eq!((std::fs::read(&file).unwrap(), set_aside(&file, b"new")), (b"new".to_vec(), Some(b"mine".to_vec())));
 
         // Something is in the way: it can't go aside either.
         let file = dir.path().join("other.json");
         std::fs::create_dir_all(aside(&file).join("folder")).unwrap();
         write(&file, b"mine").unwrap();
-        assert_eq!(set_aside(&file), None, "whatever is there can't be read");
+        assert_eq!(set_aside(&file, b"mine"), None, "whatever is there can't be read");
         assert_eq!(take(&file, cant(), parse), (None, true));
         assert_eq!(take(&file, cant(), parse), (None, false), "told once");
         let mut model = Model { saver: Saver { dirty: true, ..Saver::default() }, file: file.clone(), state: b"new".to_vec(), leftovers: Vec::new() };
@@ -499,6 +508,25 @@ mod tests {
         assert_eq!(take(&file, read(&file), parse), (Some(()), false));
         flush(&mut model);
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
+    }
+
+    /// What is read before it is written says nothing of the save it is to
+    /// replace, which may stay for good.
+    #[test]
+    fn nobody_knows_what_else_is_saved_until_the_save_read_is_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("game.json");
+        let bytes = |r| match r {
+            Read::Bytes(b) => b,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(set_aside(&file, b"new"), None, "nothing is there");
+        write(&file, b"mine").unwrap();
+        let mut model = Model { saver: Saver::default(), file: file.clone(), state: b"new".to_vec(), leftovers: Vec::new() };
+        let on_its_way = Snapshot::take(&mut model);
+        assert_eq!(set_aside(&file, &bytes(read(&file))), None, "it still says mine");
+        on_its_way.write().unwrap();
+        assert_eq!(set_aside(&file, &bytes(read(&file))), Some(Vec::new()));
     }
 
     /// A debounced write that is still running when a flush writes a newer

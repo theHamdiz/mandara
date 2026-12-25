@@ -54,7 +54,7 @@ pub struct GameFile {
     #[serde(default)]
     pub counted: bool,
     /// Its piece count or the turning was picked in the game.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default = "super::super::dealt::unknown")]
     pub picked: bool,
     pub elapsed_ms: u64,
     /// `[place, group, turn, x, y]` per piece; place 0 tray, 1 table,

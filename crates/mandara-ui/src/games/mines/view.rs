@@ -184,11 +184,18 @@ impl MinesView {
         self.frame.model.update(cx, |m, cx| act(m, cx));
     }
 
-    fn start(&mut self, level: Option<Level>, cx: &mut Context<Self>) {
-        self.choosing = false;
-        (self.cursor, self.hover, self.pressed) = (None, None, None);
-        self.frame.model.update(cx, |m, cx| m.new_game(level, None, cx));
+    /// Opens the choices for a new game, or puts them away.
+    fn choose(&mut self, choosing: bool, cx: &mut Context<Self>) {
+        // What the pointer had begun on the field is over.
+        (self.choosing, self.pressed) = (choosing, None);
         cx.notify();
+    }
+
+    /// Starts a new game with `deal`.
+    fn start(&mut self, deal: impl FnOnce(&mut Mines, &mut Context<Mines>), cx: &mut Context<Self>) {
+        self.choose(false, cx);
+        (self.cursor, self.hover) = (None, None);
+        self.frame.model.update(cx, deal);
     }
 
     fn step(&mut self, dx: i32, dy: i32, cx: &mut Context<Self>) {
@@ -251,31 +258,26 @@ impl GameView for MinesView {
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         match key_action(&k.key, k.modifiers.control || k.modifiers.platform) {
-            Some(Key::New) => {
-                self.choosing = !self.choosing;
-                cx.notify();
-            }
-            Some(Key::Escape) if self.choosing => {
-                self.choosing = false;
-                cx.notify();
-            }
+            Some(Key::New) => self.choose(!self.choosing, cx),
+            Some(Key::Escape) if self.choosing => self.choose(false, cx),
             Some(Key::Escape) if self.frame.release(window, cx) => {}
             Some(Key::Escape) | None => return,
             Some(_) if self.choosing => {}
             Some(Key::Step(dx, dy)) => self.step(dx, dy, cx),
             Some(Key::Open) => {
                 // Enter after a finished game starts the next one.
-                let over = self.frame.model.read(cx).game.as_ref().filter(|g| g.over()).map(|g| g.level);
+                let over = self.frame.model.read(cx).game.as_ref().is_some_and(Game::over);
                 match (over, self.cursor) {
-                    (Some(level), _) => self.start(Some(level), cx),
-                    (None, Some(c)) => self.act(|m, cx| m.click(c, cx), cx),
-                    (None, None) => self.step(0, 0, cx),
+                    (true, _) => self.start(Mines::next, cx),
+                    (false, Some(c)) => self.act(|m, cx| m.click(c, cx), cx),
+                    (false, None) => self.step(0, 0, cx),
                 }
             }
             Some(Key::Flag) => match self.cursor {
                 Some(c) => self.act(|m, cx| m.mark(c, cx), cx),
                 None => self.step(0, 0, cx),
             },
+            Some(Key::FlagMode) if self.frame.model.read(cx).game.as_ref().is_some_and(Game::over) => {}
             Some(Key::FlagMode) => self.frame.model.update(cx, |m, cx| m.toggle_flag_mode(cx)),
             Some(Key::Undo) => self.act(Mines::undo, cx),
         }
@@ -443,15 +445,12 @@ impl MinesView {
         });
         let view = cx.entity();
         let over = self.choosing.then(|| {
-            let levels = Level::ALL.into_iter().map(|level| look.chip(("mines-level", level as usize), level_name(level), level == g.level).on_click(cx.listener(move |this, _, _, cx| this.start(Some(level), cx))));
+            let levels = Level::ALL.into_iter().map(|level| look.chip(("mines-level", level as usize), level_name(level), level == g.level).on_click(cx.listener(move |this, _, _, cx| this.start(|m, cx| m.new_game(Some(level), None, cx), cx))));
             let best = m.records().filter(|r| r.best_ms > 0).map(|r| tf("Best: {time}", &[("time", &format_ms(r.best_ms))]));
             look.over(t("New game"))
                 .child(look.chips(levels))
                 .children(best.map(|b| look.line(b)))
-                .child(look.quiet(("mines", ID_CANCEL), t("Keep playing")).on_click(cx.listener(|this, _, _, cx| {
-                    this.choosing = false;
-                    cx.notify();
-                })))
+                .child(look.quiet(("mines", ID_CANCEL), t("Keep playing")).on_click(cx.listener(|this, _, _, cx| this.choose(false, cx))))
         });
         let field = div()
             .id("mines-field")
@@ -564,29 +563,65 @@ impl MinesView {
                 (_, Some(r)) => tf("Best: {time}", &[("time", &format_ms(r.best_ms))]),
                 _ => String::new(),
             };
-            let level = g.level;
             return look
                 .tools()
                 .gap(look.px(tokens::SM))
                 .items_center()
                 .child(div().flex_1().min_w(px(0.0)).child(look.line(line).text_start()))
-                .when(m.can_undo(), |el| el.child(look.chip(("mines", ID_UNDO), t("Undo"), false).on_click(cx.listener(|this, _, _, cx| this.act(Mines::undo, cx)))))
-                .child(look.chip(("mines", ID_AGAIN), t("New game"), true).on_click(cx.listener(move |this, _, _, cx| this.start(Some(level), cx))));
+                .when(m.can_undo() && !self.choosing, |el| el.child(look.chip(("mines", ID_UNDO), t("Undo"), false).on_click(cx.listener(|this, _, _, cx| this.act(Mines::undo, cx)))))
+                .child(look.chip(("mines", ID_AGAIN), t("New game"), true).on_click(cx.listener(|this, _, _, cx| this.start(Mines::next, cx))));
         }
         look.tools()
-            .child(look.tool(("mines", ID_FLAG), "flag", t("Flag mode"), true, m.flag_mode).on_click(cx.listener(|this, _, _, cx| {
+            .child(look.tool(("mines", ID_FLAG), "flag", t("Flag mode"), !self.choosing, m.flag_mode, cx.listener(|this, _, _, cx| {
                 this.frame.model.update(cx, |m, cx| m.toggle_flag_mode(cx));
             })))
-            .child(look.tool(("mines", ID_NEW), "refresh", t("New game"), true, self.choosing).on_click(cx.listener(|this, _, _, cx| {
-                this.choosing = !this.choosing;
-                cx.notify();
-            })))
+            .child(look.tool(("mines", ID_NEW), "refresh", t("New game"), true, self.choosing, cx.listener(|this, _, _, cx| this.choose(!this.choosing, cx))))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::testing::{Shown, in_shell};
     use super::*;
+
+    #[test]
+    fn a_covered_field_takes_no_part_and_its_tools_are_off() {
+        in_shell(async |cx| {
+            let model = cx.update(Mines::create);
+            let mut card = Shown::new(&cx, |window, cx| MinesView::new(model.clone(), Surface::Sidebar, None, window, cx));
+            card.key("n");
+            assert!(!card.view(|v, _| v.choosing), "its save is still to come");
+            model.update(&mut cx.clone(), |m, cx| {
+                m.loaded = true;
+                m.settings.no_guess = false;
+                m.new_game(Some(Level::Beginner), Some(1), cx);
+            });
+            card.key("shift");
+            let at = card.view(|v, _| v.field.get().center());
+            card.press(at);
+            assert!(card.view(|v, _| v.pressed.is_some()));
+            card.key("n");
+            card.key("n");
+            assert!(card.view(|v, _| v.pressed.is_none()));
+            card.lift(at);
+            assert!(model.read_with(&cx, |m, _| m.game.as_ref().is_some_and(|g| g.state == State::Fresh)));
+            // Only the tools lie under the field.
+            let tools = card.view(|v, _| f32::from(v.field.get().bottom()) + 4.0);
+            let flags = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.flag_mode);
+            let mut switched = 0;
+            for choosing in [true, false] {
+                switched = 0;
+                let model = model.clone();
+                card.click_all_over(tools..Shown::<MinesView>::SIZE.1, |v, cx| {
+                    v.choosing = choosing;
+                    model.update(cx, |m, _| switched += usize::from(std::mem::take(&mut m.flag_mode)));
+                });
+                switched += usize::from(flags(&cx));
+                assert_eq!(switched > 0, !choosing);
+            }
+            assert!(switched > 0);
+        });
+    }
 
     /// Every mine is drawn at one size, however the cells fall on the screen.
     #[test]

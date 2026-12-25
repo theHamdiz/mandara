@@ -10,16 +10,29 @@ const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
 const THUMB: &str = "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/X.jpg/1920px-X.jpg";
 
 /// Answers from a list and notes what was asked.
-#[derive(Default)]
 struct Fake {
     answers: VecDeque<Result<Reply, Failure>>,
     asked: Vec<String>,
+    now: Instant,
+    /// How long each answer takes.
+    takes: Duration,
+    /// Offline mode is switched on after this many requests.
+    online: usize,
 }
 
 impl Transport for Fake {
     fn get(&mut self, url: &str, _: u64, _: &AtomicBool) -> Result<Reply, Failure> {
         self.asked.push(url.into());
+        self.now += self.takes;
         self.answers.pop_front().expect("a request too many")
+    }
+
+    fn offline(&self) -> bool {
+        self.asked.len() >= self.online
+    }
+
+    fn now(&self) -> Instant {
+        self.now
     }
 }
 
@@ -32,11 +45,12 @@ fn to(location: &str) -> Result<Reply, Failure> {
 }
 
 fn commons(answers: impl IntoIterator<Item = Result<Reply, Failure>>) -> Commons<'static, Fake> {
-    Commons { net: Fake { answers: answers.into_iter().collect(), ..Fake::default() }, known: Box::leak(Box::new(Mutex::new(Known::new()))), line: Box::leak(Box::new(Line::new())) }
+    let net = Fake { answers: answers.into_iter().collect(), asked: Vec::new(), now: Instant::now(), takes: Duration::ZERO, online: usize::MAX };
+    Commons { net, known: Box::leak(Box::new(Mutex::new(Known::new()))), line: Box::leak(Box::new(Line::new())) }
 }
 
 fn ask(c: &mut Commons<'_, Fake>) -> Result<Photo, Failure> {
-    c.photo(Subject::Animals, 1600, 0, Instant::now(), &AtomicBool::new(false))
+    c.photo(Subject::Animals, 1600, 0, &AtomicBool::new(false))
 }
 
 /// [`REPLY`] with one photo, changed by `f`.
@@ -142,6 +156,7 @@ struct Slow {
     most: std::sync::atomic::AtomicUsize,
     asked: std::sync::atomic::AtomicUsize,
     go_on: AtomicBool,
+    offline: AtomicBool,
 }
 
 impl Transport for &Slow {
@@ -154,6 +169,10 @@ impl Transport for &Slow {
         }
         self.now.fetch_sub(1, Ordering::SeqCst);
         ok(REPLY.as_bytes())
+    }
+
+    fn offline(&self) -> bool {
+        self.offline.load(Ordering::SeqCst)
     }
 }
 
@@ -178,7 +197,7 @@ fn a_held_key_has_one_request_running_and_one_waiting() {
                 line.call_off(&cancels[i - 1]);
             }
             let (server, known, line) = (&server, &known, &line);
-            threads.push(s.spawn(move || Commons { net: server, known, line }.photo(Subject::Birds, 1600, 0, Instant::now(), cancel).map(|_| ())));
+            threads.push(s.spawn(move || Commons { net: server, known, line }.photo(Subject::Birds, 1600, 0, cancel).map(|_| ())));
             match i {
                 0 => until(|| server.now.load(Ordering::SeqCst) == 1),
                 _ => until(|| line.state.lock().newest as usize == i + 1 || server.now.load(Ordering::SeqCst) == i + 1),
@@ -217,7 +236,7 @@ fn a_request_called_off_before_it_came_takes_nobodys_place() {
 fn what_an_older_request_found_is_not_kept_after_letting_go() {
     let (server, known, line, cancel) = (Slow::default(), Mutex::new(Known::new()), Line::new(), AtomicBool::new(false));
     std::thread::scope(|s| {
-        let photo = s.spawn(|| Commons { net: &server, known: &known, line: &line }.photo(Subject::Animals, 1600, 0, Instant::now(), &cancel));
+        let photo = s.spawn(|| Commons { net: &server, known: &known, line: &line }.photo(Subject::Animals, 1600, 0, &cancel));
         until(|| server.now.load(Ordering::SeqCst) == 1);
         line.call_off(&cancel);
         known.lock().forget();
@@ -392,18 +411,57 @@ fn a_busy_server_gets_the_quiet_it_asked_for() {
     let never = AtomicBool::new(false);
     for (after, quiet) in [(Some("120"), Duration::from_secs(120)), (None, QUIET), (Some("Thu, 24 Dec 2026 10:00:00 GMT"), QUIET), (Some("99999999"), MAX_QUIET)] {
         let mut c = commons([busy(after), ok(REPLY.as_bytes()), ok(JPEG)]);
-        let t = Instant::now();
-        let mut at = |now| c.photo(Subject::Animals, 1600, 0, now, &never).map(|_| ());
-        assert_eq!(at(t), Err(Failure::Busy));
+        // The answer came long after the request was made.
+        c.net.takes = Duration::from_secs(20);
+        assert_eq!(c.photo(Subject::Animals, 1600, 0, &never).map(|_| ()), Err(Failure::Busy));
+        let t = c.net.now;
+        let mut at = |now| {
+            c.net.now = now;
+            c.photo(Subject::Animals, 1600, 0, &never).map(|_| ())
+        };
         assert_eq!(at(t + quiet - Duration::from_secs(1)), Err(Failure::Busy), "without asking");
         assert_eq!(at(t + quiet), Ok(()));
         assert_eq!(c.net.asked.len(), 3);
     }
 }
 
+/// Offline mode switched on at any step: what runs may end, nothing new is
+/// asked.
+#[test]
+fn offline_mode_ends_the_requests_wherever_they_are() {
+    let answers = || [ok(REPLY.as_bytes()), to(THUMB), to(THUMB), ok(JPEG)];
+    for asked in 0..answers().len() {
+        let mut c = commons(answers());
+        c.net.online = asked;
+        assert_eq!(ask(&mut c).unwrap_err(), Failure::Offline, "after {asked} requests");
+        assert_eq!(c.net.asked.len(), asked);
+    }
+    let mut c = commons(answers());
+    c.net.online = answers().len();
+    assert_eq!(ask(&mut c).unwrap().bytes, JPEG, "it was all there");
+}
+
+/// One waits for the request before it to end, and offline mode is switched
+/// on meanwhile.
+#[test]
+fn a_photo_that_waited_for_its_turn_asks_nothing_offline() {
+    let (server, known, line, cancel) = (Slow::default(), Mutex::new(Known::new()), Line::new(), AtomicBool::new(false));
+    let running = line.turn(&cancel).unwrap();
+    std::thread::scope(|s| {
+        let waits = s.spawn(|| Commons { net: &server, known: &known, line: &line }.photo(Subject::Animals, 1600, 0, &cancel).map(|_| ()));
+        until(|| line.state.lock().newest == 2);
+        server.offline.store(true, Ordering::SeqCst);
+        // So that the test ends if it does ask.
+        server.go_on.store(true, Ordering::SeqCst);
+        drop(running);
+        assert_eq!(waits.join().unwrap(), Err(Failure::Offline));
+    });
+    assert_eq!(server.asked.load(Ordering::SeqCst), 0);
+}
+
 #[test]
 fn cancelled_asks_nothing_more() {
     let mut c = commons([]);
-    assert_eq!(c.photo(Subject::Animals, 1600, 0, Instant::now(), &AtomicBool::new(true)).unwrap_err(), Failure::Cancelled);
+    assert_eq!(c.photo(Subject::Animals, 1600, 0, &AtomicBool::new(true)).unwrap_err(), Failure::Cancelled);
     assert!(c.net.asked.is_empty());
 }

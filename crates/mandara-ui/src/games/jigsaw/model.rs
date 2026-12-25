@@ -23,6 +23,7 @@ use smallvec::SmallVec;
 use super::super::Accent;
 use super::super::attention::{self, Attention, Played};
 use super::super::clock::PlayClock;
+use super::super::dealt::outdated;
 use super::super::jobs::Jobs;
 use super::super::save_io::{self, Persist, Saver};
 use super::board::{CELL, COUNTS, DEFAULT_COUNT, Dropped, Game, Place, Stats};
@@ -94,7 +95,36 @@ pub fn count_index(n: u32) -> u8 {
     (0..COUNTS.len()).min_by_key(|i| u32::from(COUNTS[*i]).abs_diff(n)).unwrap_or(DEFAULT_COUNT) as u8
 }
 
+/// How a puzzle is cut.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Cut {
+    /// Index in [`COUNTS`].
+    pub count: u8,
+    pub turned: bool,
+    /// Picked in the game. Else it is what the settings say once the puzzle
+    /// lies on the table.
+    pub picked: bool,
+}
+
+impl Cut {
+    pub fn now(self, settings: &Settings) -> Self {
+        if self.picked { self } else { settings.cut() }
+    }
+
+    /// A puzzle of `picture`, cut so.
+    fn deal(self, picture: &RgbImage, seed: u64) -> Game {
+        let grid = picture::grid_for(picture, COUNTS[usize::from(self.count).min(COUNTS.len() - 1)]);
+        let mut game = Game::new(self.count, grid, seed, self.turned);
+        game.picked = self.picked;
+        game
+    }
+}
+
 impl Settings {
+    pub fn cut(&self) -> Cut {
+        Cut { count: self.count, turned: self.turned, picked: false }
+    }
+
     pub fn of(cfg: &mandara_config::ShellConfig) -> Self {
         let s = &cfg.plugins;
         let flag = |key: &str, default: bool| s.setting(ID, key, default);
@@ -126,8 +156,7 @@ enum Want {
 #[derive(Debug)]
 struct Request {
     want: Want,
-    count: u8,
-    turned: bool,
+    cut: Cut,
 }
 
 /// What the table shows instead of the photo asked for, and why.
@@ -205,8 +234,7 @@ impl Request {
                 }
             }
         };
-        let grid = picture::grid_for(&picture, COUNTS[usize::from(self.count).min(COUNTS.len() - 1)]);
-        Ok(Made { game: Game::new(self.count, grid, seed, self.turned), copy, wrote, credit, wallpaper, instead, picture })
+        Ok(Made { game: self.cut.deal(&picture, seed), copy, wrote, credit, wallpaper, instead, picture })
     }
 }
 
@@ -256,11 +284,11 @@ enum First {
 /// Reads a save (blocking), and removes the copies it doesn't name: left
 /// behind if the shell ended between a new puzzle and its save. Nothing is
 /// made before the save is read, so no copy here is a new one. A save that
-/// can't be read is set aside with its picture: someone may put it back.
+/// can't be read is set aside, or stays, with its picture: someone may put it
+/// back.
 fn read_save(bytes: &[u8]) -> Option<Loaded> {
     let loaded = save::parse(bytes)?;
-    // Nobody knows which one a save set aside names if it can't be read.
-    if let Some(aside) = save_io::set_aside(&save_io::path(FILE)) {
+    if let Some(aside) = save_io::set_aside(&save_io::path(FILE), bytes) {
         picture::forget_others(loaded.0.as_ref().and_then(|s| s.copy), &aside);
     }
     Some(loaded)
@@ -363,8 +391,8 @@ pub struct Jigsaw {
     begun: bool,
     /// The first photo was called off: only someone asking starts another.
     declined: bool,
-    /// The piece count and the turning last asked for.
-    pub asked: (u8, bool),
+    /// The cut last asked for.
+    pub asked: Cut,
     /// The file picker is open.
     picking: bool,
     /// Why the last picture couldn't be used.
@@ -449,12 +477,8 @@ impl Jigsaw {
             cx.observe(&crate::state::config(cx), |m: &mut Self, store, cx| {
                 let next = Settings::of(store.read(cx).get());
                 if next != m.settings {
-                    let was = std::mem::replace(&mut m.settings, next);
-                    // An untouched puzzle follows the settings at once; one
-                    // in play stays as it is until the next one.
-                    if (was.count, was.turned) != (next.count, next.turned) && !m.making() && m.game.as_ref().is_some_and(|g| g.moves == 0) {
-                        m.again(next.count, next.turned, cx);
-                    }
+                    m.settings = next;
+                    m.follow_settings(cx);
                     cx.notify();
                 }
             })
@@ -500,7 +524,7 @@ impl Jigsaw {
             on_its_way: None,
             begun: false,
             declined: false,
-            asked: (settings.count, settings.turned),
+            asked: settings.cut(),
             picking: false,
             error: None,
             sheet: None,
@@ -525,11 +549,7 @@ impl Jigsaw {
                 self.epoch += 1;
             }
         }
-        // Dealt before the settings changed, and nobody has touched it since.
-        let Settings { count, turned, .. } = self.settings;
-        if self.game.as_ref().is_some_and(|g| g.moves == 0 && !g.picked && (g.count, g.turned) != (count, turned)) {
-            self.again(count, turned, cx);
-        }
+        self.follow_settings(cx);
         self.cut(cx);
         attention::sync(self, cx);
         cx.notify();
@@ -539,6 +559,15 @@ impl Jigsaw {
         cx.defer(move |cx| {
             let _ = model.update(cx, Self::begin);
         });
+    }
+
+    /// Cuts the puzzle on the table anew if the settings ask for another cut
+    /// than it was dealt with. One on its way is cut as they say by then.
+    fn follow_settings(&mut self, cx: &mut Context<Self>) {
+        let cut = self.settings.cut();
+        if !self.making() && self.game.as_ref().is_some_and(|g| outdated(g, (cut.count, cut.turned))) {
+            self.again(cut, cx);
+        }
     }
 
     fn first(&self, opened: bool) -> First {
@@ -559,14 +588,14 @@ impl Jigsaw {
         // Someone opened the game's own panel. A sidebar that comes into
         // sight with its card isn't that, nor a panel floating since login.
         let opened = crate::state::shell(cx).read(cx).panel.as_deref() == Some(ID);
-        let (count, turned) = (self.settings.count, self.settings.turned);
+        let cut = self.settings.cut();
         match self.first(opened) {
             First::Not | First::Waits => {}
-            First::Online => self.start_online(self.settings.subject, count, turned, cx),
-            First::Builtin => self.start(Source::Builtin, count, turned, cx),
+            First::Online => self.start_online(self.settings.subject, cut, cx),
+            First::Builtin => self.start(Source::Builtin, cut, cx),
             First::Wallpaper => {
                 self.begun = true;
-                self.use_wallpaper(count, turned, crate::outputs::focused_monitor(cx).as_deref(), cx);
+                self.use_wallpaper(cut, crate::outputs::focused_monitor(cx).as_deref(), cx);
             }
         }
     }
@@ -587,25 +616,25 @@ impl Jigsaw {
     }
 
     /// The same picture again, with another cut.
-    pub fn again(&mut self, count: u8, turned: bool, cx: &mut Context<Self>) {
+    pub fn again(&mut self, cut: Cut, cx: &mut Context<Self>) {
         let want = if self.missing { Want::Here(Source::Builtin, None) } else { Want::Here(self.source(), self.credit.clone()) };
-        self.ask(want, count, turned, cx);
+        self.ask(want, cut, cx);
     }
 
     /// The next puzzle when nobody says of what: a picture of your own
     /// stays, else what the settings say.
-    pub fn next(&mut self, count: u8, turned: bool, cx: &mut Context<Self>) {
+    pub fn next(&mut self, cut: Cut, cx: &mut Context<Self>) {
         let own = self.copy.is_some() && self.credit.is_none() && !self.wallpaper && !self.missing;
         if own {
-            return self.again(count, turned, cx);
+            return self.again(cut, cx);
         }
         match self.settings.picture {
-            NewPicture::Online => self.start_online(self.subject(), count, turned, cx),
-            NewPicture::Builtin => self.start(Source::Builtin, count, turned, cx),
+            NewPicture::Online => self.start_online(self.subject(), cut, cx),
+            NewPicture::Builtin => self.start(Source::Builtin, cut, cx),
             NewPicture::Wallpaper => {
-                self.use_wallpaper(count, turned, crate::outputs::focused_monitor(cx).as_deref(), cx);
+                self.use_wallpaper(cut, crate::outputs::focused_monitor(cx).as_deref(), cx);
             }
-            NewPicture::Own => self.pick(count, turned, cx),
+            NewPicture::Own => self.pick(cut, cx),
         }
     }
 
@@ -617,21 +646,21 @@ impl Jigsaw {
     /// Makes a new puzzle of `source` in the background; the one on the
     /// table stays until it is ready, and if the picture can't be used.
     /// Asked again meanwhile, only the newest request follows.
-    pub fn start(&mut self, source: Source, count: u8, turned: bool, cx: &mut Context<Self>) {
-        self.ask(Want::Here(source, None), count, turned, cx);
+    pub fn start(&mut self, source: Source, cut: Cut, cx: &mut Context<Self>) {
+        self.ask(Want::Here(source, None), cut, cx);
     }
 
     /// [`Self::start`] with a photo from Wikimedia Commons, or the built-in
     /// picture if there is none to be had.
-    pub fn start_online(&mut self, subject: Subject, count: u8, turned: bool, cx: &mut Context<Self>) {
-        self.ask(Want::Online(subject), count, turned, cx);
+    pub fn start_online(&mut self, subject: Subject, cut: Cut, cx: &mut Context<Self>) {
+        self.ask(Want::Online(subject), cut, cx);
     }
 
-    fn ask(&mut self, want: Want, count: u8, turned: bool, cx: &mut Context<Self>) {
-        (self.error, self.asked, self.begun) = (None, (count, turned), true);
+    fn ask(&mut self, want: Want, cut: Cut, cx: &mut Context<Self>) {
+        (self.error, self.asked, self.begun) = (None, cut, true);
         // What is still on its way is no longer wanted.
         self.call_off();
-        if let Some(job) = self.jobs.ask(Request { want, count, turned }) {
+        if let Some(job) = self.jobs.ask(Request { want, cut }) {
             self.make(job, cx);
         }
         cx.notify();
@@ -750,6 +779,8 @@ impl Jigsaw {
             }
             Err(Refused::Photo(instead)) => {
                 self.instead = Some(instead);
+                // The settings may have changed while it was looked for.
+                self.follow_settings(cx);
                 false
             }
             Err(Refused::Picture(e)) => {
@@ -769,7 +800,11 @@ impl Jigsaw {
     fn install(&mut self, mut made: Made) {
         self.epoch += 1;
         self.declined = false;
-        made.game.picked = (made.game.count, made.game.turned) != (self.settings.count, self.settings.turned);
+        // The settings changed while it was made.
+        let cut = self.settings.cut();
+        if outdated(&made.game, (cut.count, cut.turned)) {
+            made.game = cut.deal(&made.picture, made.game.seed);
+        }
         if let Some(old) = self.copy.filter(|old| made.copy != Some(*old)) {
             self.leftovers.push(picture::kept_path(old));
         }
@@ -797,12 +832,12 @@ impl Jigsaw {
     }
 
     /// Asks for a picture file, then makes a puzzle of it.
-    pub fn pick(&mut self, count: u8, turned: bool, cx: &mut Context<Self>) {
+    pub fn pick(&mut self, cut: Cut, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.picking, true) {
             return;
         }
         self.error = None;
-        self.asked = (count, turned);
+        self.asked = cut;
         let from_panel = self.attention.panel_open;
         let from_sidebar = crate::state::shell(cx).read(cx).sidebar_visible();
         // The dialog takes the keyboard, which closes a panel or a sidebar:
@@ -818,7 +853,7 @@ impl Jigsaw {
                 m.picking = false;
                 match picked {
                     Ok(Some(path)) => {
-                        m.start(Source::File(path), count, turned, cx);
+                        m.start(Source::File(path), cut, cx);
                         // Back to where it was picked.
                         crate::state::shell(cx).update(cx, |s, cx| {
                             if from_panel && s.panel.as_deref() != Some(ID) {
@@ -842,15 +877,15 @@ impl Jigsaw {
     }
 
     /// A puzzle of the wallpaper `monitor` shows.
-    pub fn use_wallpaper(&mut self, count: u8, turned: bool, monitor: Option<&str>, cx: &mut Context<Self>) -> bool {
+    pub fn use_wallpaper(&mut self, cut: Cut, monitor: Option<&str>, cx: &mut Context<Self>) -> bool {
         let cfg = crate::state::config(cx).read(cx).get();
-        self.asked = (count, turned);
+        self.asked = cut;
         let Some(path) = mandara_config::desktop::effective_wallpaper(cfg.wallpaper.path.as_ref(), &cfg.wallpaper.variants, monitor, cfg.theme.mode.is_dark()) else {
             self.error = Some(t("No wallpaper is set").into());
             cx.notify();
             return false;
         };
-        self.start(Source::Wallpaper(path), count, turned, cx);
+        self.start(Source::Wallpaper(path), cut, cx);
         true
     }
 
@@ -1104,12 +1139,19 @@ mod tests {
         Jigsaw::new(Settings::of(&mandara_config::ShellConfig::default()))
     }
 
+    fn picked(count: u8, turned: bool) -> Cut {
+        Cut { count, turned, picked: true }
+    }
+
     fn picture() -> RgbImage {
         RgbImage::from_pixel(60, 40, image::Rgb([9, 90, 200]))
     }
 
+    /// One whose cut was picked in the game.
     fn puzzle(count: u8, grid: (u8, u8), copy: Option<u64>) -> Made {
-        Made { game: Game::new(count, grid, 1, false), copy, wrote: copy, credit: None, wallpaper: false, instead: None, picture: picture() }
+        let mut game = Game::new(count, grid, 1, false);
+        game.picked = true;
+        Made { game, copy, wrote: copy, credit: None, wallpaper: false, instead: None, picture: picture() }
     }
 
     /// Views drop the piece they hold when the epoch changes; it changed
@@ -1198,9 +1240,9 @@ mod tests {
 
     #[test]
     fn only_a_picture_from_a_file_is_copied() {
-        let made = Request { want: Want::Here(Source::Builtin, None), count: 1, turned: false }.make(3, 4, None, false, &AtomicBool::new(false)).unwrap();
+        let made = Request { want: Want::Here(Source::Builtin, None), cut: picked(1, false) }.make(3, 4, None, false, &AtomicBool::new(false)).unwrap();
         assert_eq!((made.copy, made.wrote, made.game.seed), (None, None, 3));
-        let gone = Request { want: Want::Here(Source::File("/nowhere/a.jpg".into()), None), count: 1, turned: false }.make(3, 4, None, false, &AtomicBool::new(false));
+        let gone = Request { want: Want::Here(Source::File("/nowhere/a.jpg".into()), None), cut: picked(1, false) }.make(3, 4, None, false, &AtomicBool::new(false));
         assert!(gone.is_err() && !picture::kept_path(4).exists());
     }
 
@@ -1225,7 +1267,7 @@ mod tests {
             (photo(b"GIF89a"), Instead::NoPhoto),
             (photo(&huge), Instead::NoPhoto),
         ] {
-            let ask = || Request { want: Want::Online(Subject::Birds), count: 1, turned: true };
+            let ask = || Request { want: Want::Online(Subject::Birds), cut: picked(1, true) };
             let again = match &got {
                 Ok(p) => photo(&p.bytes),
                 Err(e) => Err(e.clone()),
@@ -1259,6 +1301,49 @@ mod tests {
         let model = Jigsaw::create(cx);
         model.update(cx, |m, _| (m.loaded, m.loading) = (true, true));
         model
+    }
+
+    /// Its own number of pieces, whatever the settings say later; else what
+    /// they say, also when they changed while it was made.
+    #[test]
+    fn a_cut_picked_in_the_game_outlasts_the_settings() {
+        use super::super::super::testing::{in_shell, set_game};
+        in_shell(async |mut cx| {
+            let model = cx.update(unplayed);
+            async fn made(model: &Entity<Jigsaw>, cx: &gpui::AsyncApp) -> (u8, bool) {
+                let since = Instant::now();
+                while model.read_with(cx, |m, _| m.making() || m.game.is_none()) {
+                    assert!(since.elapsed() < std::time::Duration::from_secs(20));
+                    cx.background_executor().timer(std::time::Duration::from_millis(5)).await;
+                }
+                model.read_with(cx, |m, _| m.game.as_ref().map(|g| (COUNTS[usize::from(g.count)] as u8, g.picked)).unwrap())
+            }
+            let (small, large) = (picked(count_index(12), false), picked(count_index(24), false));
+            set_game(&mut cx, ID, "pieces", 12);
+            // The settings change while it is made.
+            model.update(&mut cx, |m, cx| m.start(Source::Builtin, m.settings.cut(), cx));
+            set_game(&mut cx, ID, "pieces", 24);
+            assert_eq!(made(&model, &cx).await, (24, false));
+            set_game(&mut cx, ID, "pieces", 12);
+            assert_eq!(made(&model, &cx).await, (12, false), "nobody picked it: it follows");
+            // The same as the settings say, and yet picked.
+            model.update(&mut cx, |m, cx| m.start(Source::Builtin, small, cx));
+            assert_eq!(made(&model, &cx).await, (12, true));
+            set_game(&mut cx, ID, "pieces", 24);
+            assert_eq!(made(&model, &cx).await, (12, true));
+            // Picked, and the settings change while it is made.
+            model.update(&mut cx, |m, cx| m.start(Source::Builtin, large, cx));
+            set_game(&mut cx, ID, "pieces", 12);
+            assert_eq!(made(&model, &cx).await, (24, true));
+            // Read back, noted or not.
+            let saved = String::from_utf8(model.read_with(&cx, |m, _| m.snapshot())).unwrap();
+            for save in [saved.clone(), saved.replace(r#","picked":true"#, "")] {
+                model.update(&mut cx, |m, cx| m.on_loaded(save::parse(save.as_bytes()), cx));
+                assert_eq!(made(&model, &cx).await, (24, true));
+            }
+            model.update(&mut cx, |m, cx| m.on_loaded(save::parse(saved.replace(r#""picked":true"#, r#""picked":false"#).as_bytes()), cx));
+            assert_eq!(made(&model, &cx).await, (12, false));
+        });
     }
 
     /// `begin` itself, from every place that calls it.
@@ -1302,14 +1387,14 @@ mod tests {
                 }
             };
             let stall = || {
-                cx.update(|cx| model.update(cx, |m, cx| m.start(Source::File("/hang.mp4".into()), 0, false, cx)));
+                cx.update(|cx| model.update(cx, |m, cx| m.start(Source::File("/hang.mp4".into()), picked(0, false), cx)));
             };
             let moment = std::time::Duration::from_millis(400);
             stall();
             cx.background_executor().timer(moment).await;
             assert!(model.read_with(&cx, |m, _| m.making() && !m.fetching()), "it stalls");
             // Another picture.
-            cx.update(|cx| model.update(cx, |m, cx| m.start(Source::Builtin, 0, false, cx)));
+            cx.update(|cx| model.update(cx, |m, cx| m.start(Source::Builtin, picked(0, false), cx)));
             settled().await;
             assert!(model.read_with(&cx, |m, _| m.game.is_some() && m.error.is_none()));
             // Cancel: the puzzle on the table stays, and nobody complains.

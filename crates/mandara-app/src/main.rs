@@ -684,18 +684,7 @@ fn run_shell() -> Result<()> {
                     let registry = cx.global::<PluginRegistry>().commands.clone();
                     mandara_ui::dismiss::with_origin(mandara_ui::dismiss::Origin::External, cx, |cx| registry.execute(&args, cx))
                 });
-                cx.background_executor()
-                    .spawn(async move {
-                        let response = match output {
-                            Ok(output) => match output.resolve().await {
-                                Ok(value) => WireResponse::ok(value),
-                                Err(err) => WireResponse::err(err),
-                            },
-                            Err(err) => WireResponse::err(err),
-                        };
-                        let _ = reply.send(response).await;
-                    })
-                    .detach();
+                cx.background_executor().spawn(ipc::answer(output, reply)).detach();
             }
         })
         .detach();

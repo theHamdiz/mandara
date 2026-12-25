@@ -58,6 +58,35 @@ const LABELS: [&str; MAX_CELLS] = [
     "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48", "49", "50", "51", "52", "53", "54", "55", "56", "57", "58", "59", "60", "61", "62", "63",
 ];
 
+/// Where the cells lie on the board, for drawing and for the pointer.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Tiling {
+    side: usize,
+    pad: f32,
+    gap: f32,
+    tile: f32,
+}
+
+impl Tiling {
+    /// `side` cells across on a board `inner` px wide, at width scale `u`.
+    fn new(side: u8, inner: f32, u: f32) -> Self {
+        let n = f32::from(side);
+        let (pad, gap) = (BOARD_PAD * u, TILE_GAP * u * DESIGN_SIDE / n);
+        Self { side: side.into(), pad, gap, tile: (inner - 2.0 * pad - gap * (n - 1.0)) / n }
+    }
+
+    /// Where cell `v` along an edge begins.
+    fn at(&self, v: f32) -> f32 {
+        self.pad + v * (self.tile + self.gap)
+    }
+
+    /// The cell `v` px along an edge: a gap belongs to the tile it is
+    /// closer to, the board's edge to the outer tiles.
+    fn cell(&self, v: f32) -> usize {
+        (((v - self.pad + self.gap / 2.0) / (self.tile + self.gap)).max(0.0) as usize).min(self.side - 1)
+    }
+}
+
 /// Where a tile is drawn, in cells.
 struct Drawn {
     x: SpringValue<f32>,
@@ -117,11 +146,23 @@ impl SlideView {
     /// The cell under a window position.
     fn cell_at(&self, at: Point<Pixels>, side: u8) -> Option<usize> {
         let b = self.board.get();
-        let n = usize::from(side);
-        b.contains(&at).then(|| {
-            let part = |v: Pixels, from: Pixels, len: Pixels| (((v - from) / len * n as f32) as usize).min(n - 1);
-            part(at.y, b.origin.y, b.size.height) * n + part(at.x, b.origin.x, b.size.width)
-        })
+        let inner = f32::from(b.size.width);
+        let t = Tiling::new(side, inner, inner / (REF_W - 2.0 * PAD));
+        b.contains(&at).then(|| t.cell((at.y - b.origin.y).into()) * t.side + t.cell((at.x - b.origin.x).into()))
+    }
+
+    /// Whether a card lies over the board: the sizes, or the board is done.
+    fn covered(&self, g: &Game) -> bool {
+        self.choosing || g.won
+    }
+
+    /// Opens the choices for a new game, or puts them away.
+    fn choose(&mut self, choosing: bool, cx: &mut Context<Self>) {
+        self.choosing = choosing;
+        // What the pointer had begun on the board is over.
+        self.pressed = None;
+        self.swipe.release();
+        cx.notify();
     }
 
     fn press(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -151,9 +192,8 @@ impl SlideView {
     }
 
     fn start(&mut self, side: Option<u8>, cx: &mut Context<Self>) {
-        self.choosing = false;
+        self.choose(false, cx);
         self.frame.model.update(cx, |m, cx| m.new_game(side, None, cx));
-        cx.notify();
     }
 }
 
@@ -214,7 +254,8 @@ impl GameView for SlideView {
     }
 
     fn closed(&mut self) {
-        self.choosing = false;
+        (self.choosing, self.pressed) = (false, None);
+        self.swipe.release();
     }
 
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -227,15 +268,9 @@ impl GameView for SlideView {
             Some(Key::Undo) if !self.choosing => {
                 self.frame.model.update(cx, |m, cx| m.undo(cx));
             }
-            Some(Key::New) => {
-                self.choosing = !self.choosing;
-                cx.notify();
-            }
+            Some(Key::New) => self.choose(!self.choosing, cx),
             Some(Key::Size(side)) => self.start(Some(side), cx),
-            Some(Key::Escape) if self.choosing => {
-                self.choosing = false;
-                cx.notify();
-            }
+            Some(Key::Escape) if self.choosing => self.choose(false, cx),
             Some(Key::Escape) if self.frame.release(window, cx) => {}
             _ => return,
         }
@@ -288,24 +323,20 @@ impl SlideView {
             .when(!small, |el| el.child(look.value(t("Moves"), g.moves.to_string(), false)))
             .when(m.settings.timer, |el| el.child(look.value(t("Time"), format_ms(m.clock.elapsed_ms(Instant::now())), g.won && m.new_best)))
             .when(m.settings.undo, |el| {
-                el.child(look.round(("slide", ID_UNDO), "undo", m.can_undo()).on_click(cx.listener(|this, _, _, cx| {
+                el.child(look.round(("slide", ID_UNDO), "undo", m.can_undo() && !self.covered(g), cx.listener(|this, _, _, cx| {
                     this.frame.model.update(cx, |m, cx| m.undo(cx));
                 })))
             })
-            .child(look.round(("slide", ID_NEW), "refresh", true).on_click(cx.listener(|this, _, _, cx| {
-                this.choosing = !this.choosing;
-                cx.notify();
-            })))
+            .child(look.round(("slide", ID_NEW), "refresh", true, cx.listener(|this, _, _, cx| this.choose(!this.choosing, cx))))
             .into_any_element()
     }
 
     fn board(&self, m: &Slide, g: &Game, look: Look, cx: &Context<Self>) -> AnyElement {
         let side = f32::from(g.side);
         let inner = look.s(REF_W - 2.0 * PAD);
-        let pad = look.s(BOARD_PAD);
-        let gap = look.s(TILE_GAP) * DESIGN_SIDE / side;
-        let tile = (inner - 2.0 * pad - gap * (side - 1.0)) / side;
-        let at = |v: f32| px(pad + v * (tile + gap));
+        let tiling = Tiling::new(g.side, inner, look.u);
+        let tile = tiling.tile;
+        let at = |v: f32| px(tiling.at(v));
         let radius = look.px(TILE_RADIUS * DESIGN_SIDE / side);
         let colors = [false, true].map(|placed| {
             let bg = tile_color(placed, look.accent, look.p);
@@ -340,10 +371,7 @@ impl SlideView {
                     .child(look.line(t("Board size")))
                     .child(self.sizes(g.side, look, cx))
                     .children(records(m).map(|r| look.line(r)))
-                    .child(look.quiet(("slide", ID_CANCEL), t("Keep playing")).on_click(cx.listener(|this, _, _, cx| {
-                        this.choosing = false;
-                        cx.notify();
-                    }))),
+                    .child(look.quiet(("slide", ID_CANCEL), t("Keep playing")).on_click(cx.listener(|this, _, _, cx| this.choose(false, cx)))),
             )
         } else {
             None
@@ -407,8 +435,8 @@ impl SlideView {
         look.over(tf("Solved in {time}", &[("time", &time)]))
             .children(records(m).map(|r| look.line(r)))
             .child(look.chip(("slide", ID_AGAIN), t("New game"), true).on_click(cx.listener(|this, _, _, cx| {
-                let side = this.frame.model.read(cx).game.as_ref().map(|g| g.side);
-                this.start(side, cx);
+                this.choose(false, cx);
+                this.frame.model.update(cx, Slide::next);
             })))
             .child(self.sizes(0, look, cx))
     }
@@ -432,6 +460,8 @@ fn records(m: &Slide) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::testing::{Shown, in_shell};
+    use gpui::point;
     use super::*;
 
     #[test]
@@ -453,6 +483,90 @@ mod tests {
         assert_eq!(key_action("5", false, false, true), Some(Key::Size(5)));
         assert_eq!(key_action("9", false, false, true), None);
         assert_eq!(key_action("escape", false, false, true), Some(Key::Escape));
+    }
+
+    fn shown(cx: &gpui::AsyncApp, loaded: bool) -> (Entity<Slide>, Shown<SlideView>) {
+        let model = cx.update(Slide::create);
+        let card = Shown::new(cx, |window, cx| SlideView::new(model.clone(), Surface::Sidebar, window, cx));
+        model.update(&mut cx.clone(), |m, cx| {
+            m.loaded = loaded;
+            if loaded {
+                m.new_game(Some(4), Some(1), cx);
+            }
+        });
+        (model, card)
+    }
+
+    fn cells(model: &Entity<Slide>, cx: &gpui::AsyncApp) -> Vec<u8> {
+        model.read_with(cx, |m, _| m.game.as_ref().map(|g| g.cells[..g.len()].to_vec()).unwrap_or_default())
+    }
+
+    /// Where a tile beside the gap is drawn, near the edge it has in common
+    /// with the tile next to it.
+    fn beside_the_gap(model: &Entity<Slide>, card: &mut Shown<SlideView>, cx: &gpui::AsyncApp) -> Point<Pixels> {
+        let cell = model.read_with(cx, |m, _| m.game.as_ref().map(|g| (0..g.len()).find(|c| toward_gap(g, *c).is_some_and(|_| c.abs_diff(g.gap()) == 1)).unwrap()).unwrap());
+        card.key("shift");
+        card.view(|view, _| {
+            let b = view.board.get();
+            let t = Tiling::new(4, b.size.width.into(), f32::from(b.size.width) / (REF_W - 2.0 * PAD));
+            let at = |v: usize| px(t.at(v as f32) + 1.0);
+            b.origin + point(at(cell % 4), at(cell / 4))
+        })
+    }
+
+    #[test]
+    fn a_covered_board_takes_no_part_in_what_began_before() {
+        in_shell(async |cx| {
+            let (model, mut card) = shown(&cx, true);
+            let at = beside_the_gap(&model, &mut card, &cx);
+            let dealt = cells(&model, &cx);
+            card.press(at);
+            card.key("n");
+            assert!(card.view(|v, _| v.choosing));
+            card.key("n");
+            card.lift(at);
+            assert_eq!(cells(&model, &cx), dealt, "the press ended as the sizes came");
+            card.click(at);
+            let moved = cells(&model, &cx);
+            assert_ne!(moved, dealt);
+            // The undo button is off while the sizes lie over the board.
+            card.click_all_over(0.0..80.0, |v, _| v.choosing = true);
+            assert_eq!(cells(&model, &cx), moved);
+            card.click_all_over(0.0..80.0, |v, _| v.choosing = false);
+            assert_eq!(cells(&model, &cx), dealt);
+        });
+    }
+
+    #[test]
+    fn keys_wait_for_the_save() {
+        in_shell(async |cx| {
+            let (model, mut card) = shown(&cx, false);
+            card.key("n");
+            assert!(!card.view(|v, _| v.choosing), "the sizes would lie over the saved board");
+            model.update(&mut cx.clone(), |m, _| m.loaded = true);
+            card.key("n");
+            assert!(card.view(|v, _| v.choosing));
+        });
+    }
+
+    /// A press anywhere on a drawn tile is a press on that tile.
+    #[test]
+    fn the_pointer_finds_the_tile_drawn_under_it() {
+        for u in [0.7, 1.0, 1.6] {
+            for side in MIN_SIDE..=MAX_SIDE {
+                let inner = (REF_W - 2.0 * PAD) * u;
+                let t = Tiling::new(side, inner, u);
+                for i in 0..t.side {
+                    let (from, to) = (t.at(i as f32), t.at(i as f32) + t.tile);
+                    for v in [from + 0.01, (from + to) / 2.0, to - 0.01] {
+                        assert_eq!(t.cell(v), i, "{side} across at {u}: {v}");
+                    }
+                    assert_eq!((t.cell(to + t.gap * 0.4), t.cell(to + t.gap * 0.6)), (i, (i + 1).min(t.side - 1)));
+                }
+                assert_eq!((t.cell(0.0), t.cell(inner)), (0, t.side - 1), "the edges are the outer tiles'");
+                assert!((t.at(t.side as f32 - 1.0) + t.tile + t.pad - inner).abs() < 0.01);
+            }
+        }
     }
 
     #[test]

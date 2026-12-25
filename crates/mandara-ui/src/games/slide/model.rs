@@ -10,6 +10,7 @@ use gpui::{App, AppContext as _, Context, Entity};
 use super::super::Accent;
 use super::super::attention::{self, Attention, Played};
 use super::super::clock::PlayClock;
+use super::super::dealt::outdated;
 use super::super::save_io::{self, Persist, Saver};
 use super::super::tiles::board::Dir;
 use super::board::{DEFAULT_SIDE, Game, MAX_SIDE, SIZES, Stats, clamp_side, size_index};
@@ -48,20 +49,6 @@ impl Settings {
             bar_time: flag("bar_time", false),
         }
     }
-}
-
-/// Whether the board on show is dealt anew for changed settings: an
-/// untouched one follows a new size at once. One in play keeps its size
-/// until the next one, and so does one whose size was picked in the game
-/// while something else changes.
-fn follows(was: &Settings, next: &Settings, g: &Game) -> bool {
-    was.side != next.side && g.moves == 0 && !g.won && g.side != next.side
-}
-
-/// Whether a saved board was dealt before the size setting changed, and
-/// nobody has touched it since or picked its size.
-fn outdated(now: &Settings, g: &Game) -> bool {
-    g.moves == 0 && !g.won && !g.picked && g.side != now.side
 }
 
 pub struct Slide {
@@ -132,8 +119,8 @@ impl Slide {
             cx.observe(&crate::state::config(cx), |m: &mut Self, store, cx| {
                 let next = Settings::of(store.read(cx).get());
                 if next != m.settings {
-                    let was = std::mem::replace(&mut m.settings, next);
-                    if m.game.as_ref().is_some_and(|g| follows(&was, &next, g)) {
+                    m.settings = next;
+                    if m.game.as_ref().is_some_and(|g| outdated(g, next.side)) {
                         m.new_game(None, None, cx);
                     }
                     cx.notify();
@@ -166,7 +153,7 @@ impl Slide {
             }
         }
         self.epoch += 1;
-        if self.game.as_ref().is_none_or(|g| outdated(&self.settings, g)) {
+        if self.game.as_ref().is_none_or(|g| outdated(g, self.settings.side)) {
             self.new_game(None, None, cx);
         }
         attention::sync(self, cx);
@@ -181,15 +168,21 @@ impl Slide {
     /// A new game (`side`: that size, else the setting's; `seed`: that
     /// board, else a fresh one).
     pub fn new_game(&mut self, side: Option<u8>, seed: Option<u64>, cx: &mut Context<Self>) {
-        let side = clamp_side(side.unwrap_or(self.settings.side));
-        let game = Game::new(side, seed.unwrap_or_else(super::super::rng::fresh_seed));
-        self.game = Some(Game { picked: side != self.settings.side, ..game });
+        let picked = side.is_some();
+        let game = Game::new(side.unwrap_or(self.settings.side), seed.unwrap_or_else(super::super::rng::fresh_seed));
+        self.game = Some(Game { picked, ..game });
         self.clock = PlayClock::default();
         attention::sync(self, cx);
         self.new_best = false;
         self.epoch += 1;
         save_io::changed(self, cx);
         cx.notify();
+    }
+
+    /// The next game: of the size picked for this one, else the setting's.
+    pub fn next(&mut self, cx: &mut Context<Self>) {
+        let picked = self.game.as_ref().filter(|g| g.picked).map(|g| g.side);
+        self.new_game(picked, None, cx);
     }
 
     /// Slides the tile in `cell` toward the gap; whether it could.
@@ -259,29 +252,46 @@ impl Slide {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::testing::{in_shell, set_game};
     use super::*;
 
+    /// Picked in the game, also when the settings said the same: whatever
+    /// they say later, and after a restart.
     #[test]
-    fn only_a_new_size_setting_deals_an_untouched_board_anew() {
-        let was = Settings::of(&mandara_config::ShellConfig::default());
-        // Picked in the game: the setting still says 4 × 4.
-        let mut g = Game::new(6, 1);
-        assert!(!follows(&was, &Settings { mark_placed: !was.mark_placed, accent: Accent::Tertiary, ..was }, &g), "another setting leaves it");
-        let next = Settings { side: 5, ..was };
-        assert!(follows(&was, &next, &g));
-        assert!(!follows(&was, &Settings { side: 6, ..was }, &g), "it has that size");
-        assert!((0..36).any(|c| g.tap(c)));
-        assert!(!follows(&was, &next, &g), "in play");
+    fn a_size_picked_in_the_game_outlasts_the_settings() {
+        in_shell(async |mut cx| {
+            let model = cx.update(Slide::create);
+            let dealt = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().map(|g| g.side).unwrap());
+            model.update(&mut cx, |m, cx| m.on_loaded(None, cx));
+            set_game(&mut cx, ID, "size", 5);
+            assert_eq!(dealt(&cx), 5, "nobody picked it: it follows");
+            model.update(&mut cx, |m, cx| m.new_game(Some(5), None, cx));
+            set_game(&mut cx, ID, "size", 6);
+            assert_eq!(dealt(&cx), 5);
+            let saved = model.read_with(&cx, |m, _| m.snapshot());
+            model.update(&mut cx, |m, cx| m.on_loaded(save::parse(&saved), cx));
+            assert_eq!(dealt(&cx), 5, "read back");
+            model.update(&mut cx, |m, cx| m.next(cx));
+            assert_eq!(dealt(&cx), 5, "and so does the next one");
+            model.update(&mut cx, |m, cx| m.new_game(None, None, cx));
+            assert_eq!(dealt(&cx), 6, "as the settings say");
+        });
     }
 
+    /// A version that didn't note it: nobody knows, so it stays.
     #[test]
-    fn a_size_set_while_the_game_was_away_counts_for_an_untouched_board() {
-        let now = Settings::of(&toml::from_str("[plugins.settings.number-slide]\nsize = 5").unwrap());
-        assert_eq!(now.side, 5);
-        let mut g = Game::new(4, 1);
-        assert!(outdated(&now, &g) && !outdated(&now, &Game::new(5, 1)));
-        assert!(!outdated(&now, &Game { picked: true, ..g.clone() }), "its size was picked in the game");
-        assert!((0..16).any(|c| g.tap(c)));
-        assert!(!outdated(&now, &g), "in play");
+    fn a_size_of_an_older_save_stays() {
+        in_shell(async |mut cx| {
+            let model = cx.update(Slide::create);
+            model.update(&mut cx, |m, cx| m.on_loaded(None, cx));
+            let saved = String::from_utf8(model.read_with(&cx, |m, _| m.snapshot())).unwrap();
+            set_game(&mut cx, ID, "size", 5);
+            for (noted, kind) in [(r#","picked":false"#, 5), ("", 4)] {
+                let save = saved.replace(r#","picked":false"#, noted);
+                assert_eq!(save == saved, !noted.is_empty());
+                model.update(&mut cx, |m, cx| m.on_loaded(save::parse(save.as_bytes()), cx));
+                assert_eq!(model.read_with(&cx, |m, _| m.game.as_ref().map(|g| g.side)), Some(kind));
+            }
+        });
     }
 }

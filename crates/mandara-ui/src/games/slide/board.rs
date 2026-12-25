@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::super::dealt::Dealt;
 use super::super::rng::Rng;
 use super::super::tiles::board::Dir;
 
@@ -97,6 +98,22 @@ pub fn solvable(cells: &[u8], side: u8) -> bool {
     let Some(gap) = cells.iter().position(|c| *c == 0) else { return false };
     let from_bottom = usize::from(side) - gap / usize::from(side);
     (inversions + from_bottom) % 2 == 1
+}
+
+impl Dealt for Game {
+    type Kind = u8;
+
+    fn kind(&self) -> Self::Kind {
+        self.side
+    }
+
+    fn picked(&self) -> bool {
+        self.picked
+    }
+
+    fn touched(&self) -> bool {
+        self.moves > 0
+    }
 }
 
 impl Game {
