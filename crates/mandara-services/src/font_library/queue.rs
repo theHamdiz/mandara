@@ -191,6 +191,22 @@ struct Lists {
     /// Goes up whenever they may have changed: ones opened before are
     /// opened again.
     age: u64,
+    /// What asks each added source used so far, so that its connections
+    /// serve the next family too.
+    nets: Vec<(String, Net)>,
+}
+
+impl Lists {
+    /// What asks the source with this id: one of its own when it was added.
+    fn net(&mut self, id: &str, default: &Net) -> Net {
+        let Some(address) = self.added.iter().find(|address| source::added_id(address) == id) else { return default.clone() };
+        if let Some((_, net)) = self.nets.iter().find(|(of, _)| of == address) {
+            return net.clone();
+        }
+        let net = default.for_source(address);
+        self.nets.push((address.clone(), net.clone()));
+        net
+    }
 }
 
 struct Shared {
@@ -219,7 +235,7 @@ impl Drop for Queue {
 impl Queue {
     pub fn new(env: Env) -> (Self, async_channel::Receiver<Event>) {
         let (events, rx) = async_channel::bounded(MAX_EVENTS);
-        let lists = Mutex::new(Lists { added: env.added.clone(), age: 0 });
+        let lists = Mutex::new(Lists { added: env.added.clone(), age: 0, nets: Vec::new() });
         (Self(Arc::new(Shared { env, lists, inner: Mutex::default(), library: Mutex::default(), events, since: Instant::now(), told: AtomicU64::new(0) })), rx)
     }
 
@@ -230,6 +246,7 @@ impl Queue {
     /// The added index addresses to look fonts up in from now on.
     pub fn set_sources(&self, added: Vec<String>) {
         let mut lists = self.0.lists.lock();
+        lists.nets.retain(|(address, _)| added.contains(address));
         lists.added = added;
         lists.age += 1;
     }
@@ -442,6 +459,7 @@ impl Shared {
         let changed = std::mem::take(&mut inner.changed);
         drop(inner);
         self.library.lock().take();
+        self.lists.lock().nets.clear();
         self.env.store.sweep();
         if changed {
             self.env.store.refresh_fontconfig();
@@ -516,10 +534,7 @@ impl Shared {
         let library = self.library();
         let missing = || tf("{font} isn't in the font library", &[("font", &key.family)]);
         let (at, meta) = library.catalogs().iter().map(|c| c.meta()).enumerate().find(|(_, m)| m.id == key.source).ok_or_else(missing)?;
-        let net = &match self.lists.lock().added.iter().find(|address| source::added_id(address) == meta.id) {
-            Some(address) => self.env.net.for_source(address),
-            None => self.env.net.clone(),
-        };
+        let net = &self.lists.lock().net(&meta.id, &self.env.net);
         let row = library.catalogs()[at].find(&key.family).ok_or_else(missing)?;
         let detail = library.detail(FamilyRef::new(at, row)).map_err(|e| e.to_string())?;
         let mut staged = store.stage(Installed {

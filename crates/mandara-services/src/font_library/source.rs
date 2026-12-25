@@ -14,7 +14,7 @@
 //! network unless it is there itself ([`Net::for_source`]).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use mandara_i18n::t;
@@ -196,8 +196,9 @@ impl Sources<'_> {
         index::read(index, rules, Builder::spooled(details))
     }
 
-    /// Puts what was read in place as `to`, all at once.
-    fn store(work: &Path, to: &Path, parsed: index::Parsed) -> Result<usize, String> {
+    /// Puts what was read in place as `to`, all at once, unless it was
+    /// stopped meanwhile.
+    pub(super) fn store(work: &Path, to: &Path, parsed: index::Parsed, stop: &AtomicBool) -> Result<usize, String> {
         if parsed.skipped > 0 {
             tracing::info!("font index {}: {} families left out", parsed.meta.id, parsed.skipped);
         }
@@ -206,11 +207,14 @@ impl Sources<'_> {
         let result = (|| {
             let mut file = std::fs::File::create_new(&compiled)?;
             parsed.builder.write(&parsed.meta, &mut file)?;
-            file.sync_all()?;
-            std::fs::rename(&compiled, to)
+            file.sync_all()
         })();
         crate::memory::request_trim();
-        result.map(|()| families).map_err(|e| e.to_string())
+        result.map_err(|e| e.to_string())?;
+        if stop.load(Ordering::Acquire) {
+            return Err(crate::models::STOPPED.into());
+        }
+        std::fs::rename(&compiled, to).map(|()| families).map_err(|e| e.to_string())
     }
 
     /// A folder to download and compile an index in.
@@ -242,7 +246,7 @@ impl Sources<'_> {
             fetched_at: now(),
             ..parsed.meta
         };
-        Self::store(work.path(), &self.built_in_file(b), parsed)
+        Self::store(work.path(), &self.built_in_file(b), parsed, stop)
     }
 
     /// The newest revision of the default index.
@@ -291,7 +295,7 @@ impl Sources<'_> {
         let host = url::Url::parse(address).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
         let name = if m.name.is_empty() { host } else { m.name.clone() };
         parsed.meta = SourceMeta { id: added_id(address), name: name.clone(), curated: false, index_revision: String::new(), fetched_at: now(), ..parsed.meta };
-        Ok((name, Self::store(work.path(), &self.added_file(address), parsed)?))
+        Ok((name, Self::store(work.path(), &self.added_file(address), parsed, stop)?))
     }
 
     /// Deletes the catalogue of an address no longer listed.
