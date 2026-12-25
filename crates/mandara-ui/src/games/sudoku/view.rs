@@ -3,8 +3,9 @@
 //!
 //! Keys: arrows move, 1–9 write (Shift or notes mode: pencil marks),
 //! Backspace / Delete / 0 erase, N toggles notes, H hints, Ctrl+Z / Ctrl+Y
-//! (or Ctrl+Shift+Z) undo and redo, Escape lets go of the keyboard on the
-//! desktop. Mouse and touch: tap a cell, then the pad. The board stays left
+//! (or Ctrl+Shift+Z) undo and redo, Ctrl+N shows the levels for a new game
+//! (arrows and Enter pick one, Escape or N puts them away), Escape lets go
+//! of the keyboard on the desktop. Mouse and touch: tap a cell, then the pad. The board stays left
 //! to right in every language; the rows around it follow the reading order.
 
 use std::time::{Duration, Instant};
@@ -20,6 +21,7 @@ use mandara_theme::{Color, MandaraPalette};
 
 use super::super::attention::{self, Opening};
 use super::super::chrome::Look;
+use super::super::picker::{Choices, Choosing, Picker};
 use super::super::sidebar_card;
 use super::super::clock::format_ms;
 use super::grid::{Difficulty, bit, col, row};
@@ -151,6 +153,7 @@ pub struct SudokuView {
     input: Option<(f32, f32)>,
     /// The new-game chooser is open.
     choosing: bool,
+    picker: Picker<Choice>,
     /// A pending keyboard loss on the desktop.
     settle: Option<gpui::Task<()>>,
     /// The sidebar card's laid-out width.
@@ -158,6 +161,43 @@ pub struct SudokuView {
     /// The model, theme (and config) observers and the model's hold on
     /// this view, dropped with it.
     _subscriptions: Vec<gpui::Subscription>,
+}
+
+/// What a card over the board offers.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Level(Difficulty),
+    Keep,
+}
+
+impl Choosing for SudokuView {
+    type Choice = Choice;
+
+    fn picker(&self) -> &Picker<Choice> {
+        &self.picker
+    }
+
+    fn choices(&self, cx: &App) -> Option<Choices<Choice>> {
+        let m = self.model.read(cx);
+        let g = m.game.as_ref().filter(|_| m.generating.is_none())?;
+        let solved = g.won && celebrating(m, Instant::now()).is_none();
+        (solved || self.choosing && !g.won).then(|| Choices {
+            all: Difficulty::ALL.into_iter().map(Choice::Level).chain((!g.won).then_some(Choice::Keep)).collect(),
+            main: Some(Choice::Level(m.settings.difficulty)),
+        })
+    }
+
+    fn take(&mut self, choice: Choice, _: &mut Window, cx: &mut Context<Self>) {
+        self.choose(false, cx);
+        if let Choice::Level(level) = choice {
+            self.model.update(cx, |m, cx| m.new_game(level, None, cx));
+        }
+    }
+}
+
+/// How long the solved wave has been running, while it does.
+fn celebrating(m: &Sudoku, now: Instant) -> Option<Duration> {
+    m.solved_at.map(|t| now.saturating_duration_since(t)).filter(|e| *e < CELEBRATE && !mandara_core::spring::motion_profile().reduce)
 }
 
 impl SudokuView {
@@ -170,6 +210,7 @@ impl SudokuView {
             subscriptions.push(cx.observe(&crate::state::shell(cx), |this: &mut Self, _, cx| {
                 if this.opened.followed(attention::panel_open(crate::plugins::sudoku::ID, cx)) {
                     this.choosing = false;
+                    this.picker.reset();
                 }
             }));
         }
@@ -199,7 +240,7 @@ impl SudokuView {
             });
             subscriptions.push(activation);
         }
-        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, choosing: false, settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
+        Self { model, focus: cx.focus_handle(), surface, opened: Opening::default(), input: None, choosing: false, picker: Picker::default(), settle: None, measured: std::rc::Rc::new(std::cell::Cell::new(super::super::SIDEBAR_WIDTH_PX)), _subscriptions: subscriptions }
     }
 
     fn desktop(&self) -> Option<&str> {
@@ -237,15 +278,40 @@ impl SudokuView {
         })
     }
 
+    /// Opens the levels for a new game, or puts them away.
+    fn choose(&mut self, choosing: bool, cx: &mut Context<Self>) {
+        self.choosing = choosing;
+        self.picker.reset();
+        cx.notify();
+    }
+
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
         let m = &k.modifiers;
         if k.key != "escape" {
             self.touched(cx);
         }
+        if self.choice_key(e, window, cx) {
+            return;
+        }
         // GPUI clears the keystroke's Shift for digits and symbols; the
         // window's own modifiers say whether Shift is really down.
         let action = key_action(&k.key, m.control || m.platform, m.shift, m.shift || window.modifiers().shift);
+        let there = self.model.read(cx).playing();
+        match action {
+            KeyAction::New if there => {
+                self.choose(!self.choosing, cx);
+                self.ring_at_start(cx);
+                cx.stop_propagation();
+                return;
+            }
+            KeyAction::Notes | KeyAction::Release if there && self.choosing => {
+                self.choose(false, cx);
+                cx.stop_propagation();
+                return;
+            }
+            _ => {}
+        }
         let handled = action != KeyAction::Ignore && action != KeyAction::Release;
         if handled && !self.playing(self.model.read(cx)) {
             cx.stop_propagation();
@@ -269,7 +335,7 @@ impl SudokuView {
             KeyAction::Redo => {
                 s.redo(cx);
             }
-            KeyAction::Release | KeyAction::Ignore => {}
+            KeyAction::New | KeyAction::Release | KeyAction::Ignore => {}
         });
         if handled {
             cx.stop_propagation();
@@ -294,6 +360,8 @@ pub enum KeyAction {
     Hint,
     Undo,
     Redo,
+    /// The levels for a new game.
+    New,
     /// Escape: the desktop widget lets go of the keyboard.
     Release,
     Ignore,
@@ -308,6 +376,7 @@ pub fn key_action(key: &str, command: bool, shift: bool, shift_held: bool) -> Ke
             "z" if shift => KeyAction::Redo,
             "z" => KeyAction::Undo,
             "y" => KeyAction::Redo,
+            "n" => KeyAction::New,
             _ => KeyAction::Ignore,
         };
     }
@@ -370,7 +439,7 @@ impl Render for SudokuView {
         // Timers first (they need the app mutably), then the read-only build.
         let (tick, celebrating) = {
             let m = self.model.read(cx);
-            let celebrating = m.solved_at.map(|t| now.saturating_duration_since(t)).filter(|e| *e < CELEBRATE && !mandara_core::spring::motion_profile().reduce);
+            let celebrating = celebrating(m, now);
             let tick = (m.clock.running() && m.settings.timer && m.generating.is_none()).then(|| TICK - Duration::from_millis(m.clock.elapsed_ms(now) % 1000));
             (tick, celebrating)
         };
@@ -380,6 +449,7 @@ impl Render for SudokuView {
         if celebrating.is_some() {
             window.request_animation_frame();
         }
+        self.forget_choice(cx);
         let scale = window.scale_factor();
         let cx = &*cx;
         let model = self.model.read(cx);
@@ -471,10 +541,7 @@ impl SudokuView {
                 .child(icon("plus", s(HEAD_ICON).max(MIN_HEAD_ICON_PX), accent))
                 // A small card keeps its room for the level.
                 .when(u >= 1.0, |el| el.child(t("New")))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.choosing = !this.choosing;
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|this, _, _, cx| this.choose(!this.choosing, cx))),
         );
         let grid = Grid::new(s(REF_W - 2.0 * PAD), u, scale);
         let board_w = grid.side();
@@ -495,6 +562,8 @@ impl SudokuView {
         let board = overlay.unwrap_or_else(|| self.board(model, g, accent, p, (u, grid), celebrating, cx));
         let board = div().relative().w(px(board_w)).h(px(board_w)).child(board);
         div()
+            // A press that began on another puzzle doesn't end on this one.
+            .id(("sudoku-game", model.dealt() as usize))
             .flex()
             .flex_col()
             .gap(px(s(GAP)))
@@ -675,7 +744,7 @@ impl SudokuView {
         let current = self.model.read(cx).settings.difficulty;
         let chips = div().row().flex_wrap().justify_center().gap(px(s(CHIP_GAP))).children(Difficulty::ALL.into_iter().map(|d| {
             let main = d == current;
-            div()
+            let chip = div()
                 .id(("sudoku-level", d.index()))
                 .h(px(s(CHIP_H)))
                 .px(px(s(CHIP_PAD_X)))
@@ -687,12 +756,8 @@ impl SudokuView {
                 .bg(if main { accent.hsla() } else { p.surface_container_high.hsla() })
                 .text_color(if main { accent.best_on(p.on_primary, p.on_surface).hsla() } else { p.on_surface.hsla() })
                 .hover(|st| st.opacity(HOVER_OPACITY))
-                .child(difficulty_name(d))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.choosing = false;
-                    this.focus.focus(window, cx);
-                    this.model.update(cx, |m, cx| m.new_game(d, None, cx));
-                }))
+                .child(difficulty_name(d));
+            self.offer(chip, Choice::Level(d), look, cx)
         }));
         div()
             .absolute()
@@ -709,18 +774,8 @@ impl SudokuView {
             .children(lines.into_iter().filter(|l| !l.is_empty()).map(|l| div().text_size(look.small(OVERLAY_TEXT)).text_color(p.on_surface_variant.hsla()).font_features(tabular_nums()).child(l)))
             .child(chips)
             .when(cancel, |el| {
-                el.child(
-                    div()
-                        .id("sudoku-cancel")
-                        .text_size(look.small(OVERLAY_TEXT))
-                        .text_color(p.on_surface_variant.hsla())
-                        .cursor_pointer()
-                        .child(t("Keep playing"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.choosing = false;
-                            cx.notify();
-                        })),
-                )
+                let keep = div().id("sudoku-cancel").text_size(look.small(OVERLAY_TEXT)).text_color(p.on_surface_variant.hsla()).cursor_pointer().child(t("Keep playing"));
+                el.child(self.offer_words(keep, Choice::Keep, look, cx))
             })
             .into_any_element()
     }
@@ -813,6 +868,74 @@ mod tests {
         });
     }
 
+    async fn dealt(cx: &gpui::AsyncApp) -> (Entity<Sudoku>, Shown<SudokuView>) {
+        let model = cx.update(Sudoku::create);
+        there(&model, cx).await;
+        let card = Shown::new(cx, |window, cx| SudokuView::new(model.clone(), Surface::Sidebar, window, cx));
+        (model, card)
+    }
+
+    async fn there(model: &Entity<Sudoku>, cx: &gpui::AsyncApp) {
+        while model.read_with(cx, |m, _| m.game.is_none() || m.generating.is_some()) {
+            cx.background_executor().timer(std::time::Duration::from_millis(5)).await;
+        }
+    }
+
+    #[test]
+    fn a_level_is_picked_with_the_keyboard() {
+        in_shell(async |cx| {
+            let (model, mut card) = dealt(&cx).await;
+            let at = |card: &mut Shown<SudokuView>| card.view(|v, _| (v.choosing, v.picker.at()));
+            let game = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| (m.dealt(), m.notes_mode, m.selected));
+            let level = model.read_with(&cx, |m, _| m.settings.difficulty);
+            let next = Difficulty::ALL[(level.index() + 1) % 4];
+            let before = game(&cx);
+            for close in ["escape", "n", "ctrl-n"] {
+                card.key("ctrl-n");
+                assert_eq!(at(&mut card), (true, Some(Choice::Level(level))));
+                card.key("right");
+                assert_eq!(at(&mut card), (true, Some(Choice::Level(next))));
+                card.key(close);
+                assert_eq!((game(&cx), at(&mut card)), (before, (false, None)), "{close}");
+            }
+            card.key("ctrl-n");
+            card.key("tab");
+            card.key("enter");
+            there(&model, &cx).await;
+            assert_eq!(model.read_with(&cx, |m, _| m.game.as_ref().unwrap().difficulty), next);
+            assert_eq!(at(&mut card), (false, None));
+            // Solved, the levels are there by themselves.
+            model.update(&mut cx.clone(), |m, cx| {
+                m.game.as_mut().unwrap().won = true;
+                cx.notify();
+            });
+            card.key("enter");
+            there(&model, &cx).await;
+            assert!(model.read_with(&cx, |m, _| m.game.as_ref().is_some_and(|g| !g.won && g.difficulty == level)));
+        });
+    }
+
+    /// A command deals another puzzle while the button is down on a digit.
+    #[test]
+    fn a_press_ends_with_its_puzzle() {
+        in_shell(async |cx| {
+            let (model, mut card) = dealt(&cx).await;
+            let (w, _) = Shown::<SudokuView>::SIZE;
+            let u = w / REF_W;
+            let five = gpui::point(px(w / 2.0), px((PAD + HEADER_H + GAP + board_px(REF_W - 2.0 * PAD) + GAP + PAD_ROW_H / 2.0) * u));
+            let digits = |cx: &gpui::AsyncApp| model.read_with(cx, |m, _| m.game.as_ref().unwrap().values.iter().filter(|v| **v != 0).count());
+            card.press(five);
+            model.update(&mut cx.clone(), |m, cx| m.new_game(Difficulty::Easy, Some(3), cx));
+            // No frame in between shows that it is dealt.
+            there(&model, &cx).await;
+            let givens = digits(&cx);
+            card.lift(five);
+            assert_eq!(digits(&cx), givens);
+            card.click(five);
+            assert_eq!(digits(&cx), givens + 1, "it is the digit's button");
+        });
+    }
+
     #[test]
     fn the_board_fits_its_width_at_every_scale() {
         let inner = REF_W - 2.0 * PAD;
@@ -854,6 +977,7 @@ mod tests {
         assert_eq!(key_action("z", true, false, false), KeyAction::Undo);
         assert_eq!(key_action("z", true, true, true), KeyAction::Redo);
         assert_eq!(key_action("y", true, false, false), KeyAction::Redo);
+        assert_eq!(key_action("n", true, false, false), KeyAction::New);
         assert_eq!(key_action("7", true, false, false), KeyAction::Ignore, "Ctrl+digit is the compositor's");
         assert_eq!(key_action("escape", false, false, false), KeyAction::Release);
         assert_eq!(key_action("q", false, false, false), KeyAction::Ignore);

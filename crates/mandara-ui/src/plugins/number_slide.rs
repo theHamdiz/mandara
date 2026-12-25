@@ -13,6 +13,7 @@ use mandara_config::desktop_widgets::Anchor;
 use mandara_i18n::tk;
 use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
+use super::game_bar::{between, one_of, seed};
 use crate::games::slide::board::{MAX_SIDE, MIN_SIDE};
 use crate::games::slide::model::Slide;
 use crate::games::slide::view::{SlideView, size as view_size};
@@ -27,7 +28,7 @@ const ACTIONS: [&str; 5] = ["status", "new", "move", "tap", "undo"];
 
 /// `3,2` (row, column from 1) on a board of `rows` × `cols`.
 pub(super) fn parse_cell(s: &str, rows: usize, cols: usize) -> Result<usize, String> {
-    let wanted = || format!("a cell as row,column (1,1 to {rows},{cols})");
+    let wanted = || between("value", "1,1", format_args!("{rows},{cols}"));
     let (r, c) = s.split_once(',').ok_or_else(wanted)?;
     let part = |v: &str, n: usize| v.trim().parse::<usize>().ok().filter(|v| (1..=n).contains(v)).ok_or_else(wanted);
     Ok((part(r, rows)? - 1) * cols + part(c, cols)? - 1)
@@ -72,15 +73,14 @@ pub fn register(r: &mut PluginRegistry) {
                 let side = usize::from(m.game.as_ref().ok_or_else(|| mandara_i18n::t("Loading…").to_string())?.side);
                 Ok(match action {
                     "new" => {
-                        let side = value.map(|v| v.trim().parse::<u8>().ok().filter(|s| (MIN_SIDE..=MAX_SIDE).contains(s)).ok_or_else(|| format!("a size {MIN_SIDE}–{MAX_SIDE}"))).transpose()?;
-                        let seed = a.get(2).map(|s| s.parse::<u64>().map_err(|e| format!("seed: {e}"))).transpose()?;
-                        m.new_game(side, seed, cx);
+                        let side = value.map(|v| v.trim().parse::<u8>().ok().filter(|s| (MIN_SIDE..=MAX_SIDE).contains(s)).ok_or_else(|| between("value", MIN_SIDE, MAX_SIDE))).transpose()?;
+                        m.new_game(side, seed(a)?, cx);
                         true
                     }
-                    "move" => m.slide(value.and_then(Dir::parse).ok_or_else(|| "move up|down|left|right".to_string())?, false, cx),
+                    "move" => m.slide(value.and_then(Dir::parse).ok_or_else(|| one_of("value", &Dir::WORDS))?, false, cx),
                     "tap" => m.tap(parse_cell(value.unwrap_or_default(), side, side)?, cx),
                     "undo" => m.undo(cx),
-                    other => return Err(format!("unknown action {other:?}")),
+                    _ => return Err(one_of("action", &ACTIONS)),
                 })
             })?;
             let mut status = model.read(cx).status();

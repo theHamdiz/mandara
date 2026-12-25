@@ -292,16 +292,21 @@ you like.
 - **“Clear” is a button again in German and Turkish.** It named the weather.
 - **Sudoku's lines.** Every line of the board shows at any size, where some
   went missing in a narrow sidebar.
+- **Sudoku and 2048 from the keyboard.** Ctrl+N shows Sudoku's levels, the
+  arrows and Enter pick one, and Escape puts them away. 2048's Keep going,
+  New game and Try again work the same way.
 - **Game commands.** A key bound to a game's command works the first time,
   while the game is still loading, too, and its answer in the launcher reads
-  like any other. One that took too long doesn't run later on its own.
+  like any other. One that took too long doesn't run later on its own, and
+  what is wrong with a command is said in your language.
 - **A new Sudoku.** While you choose its level and while it is made, keys,
   digits and tools no longer change the board it replaces.
 - **Sudoku's clock.** It stops while the screen is locked, and once you turn
   away from its card, also when the sidebar is closed or the timer hidden.
 - **Saved games.** A Sudoku or 2048 save that can't be read just now is moved
   aside instead of being written over. If that fails too, it stays as it is
-  and a notification says so.
+  and a notification says so. One damaged value no longer takes your records
+  with it.
 - **2048's size.** A size set while the game was away counts for a board nobody
   has played on yet, and a size picked in the game stays, whatever the
   setting says.

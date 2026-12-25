@@ -215,6 +215,11 @@ impl Sudoku {
         .detach();
     }
 
+    /// Which puzzle this is: another number for every one asked for.
+    pub fn dealt(&self) -> u64 {
+        self.request
+    }
+
     /// Whether there is a board to play on: not while another one is dealt
     /// to take its place, nor once it is solved.
     pub fn playing(&self) -> bool {

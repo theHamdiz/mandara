@@ -26,6 +26,7 @@ pub mod dealt;
 pub mod jigsaw;
 pub mod jobs;
 pub mod mines;
+pub(crate) mod picker;
 pub mod rng;
 pub mod save_io;
 pub mod sidebar_card;

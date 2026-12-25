@@ -14,8 +14,9 @@ use mandara_i18n::{t, tk};
 use mandara_services::commons::Subject;
 use mandara_plugins::{ArgKind, ArgSpec, DesktopWidgetType, PanelSpec, PluginInstance, PluginManifest, PluginRegistry, Zone};
 
+use super::game_bar::{between, one_of, usage};
 use crate::games;
-use crate::games::jigsaw::board::CELL;
+use crate::games::jigsaw::board::{CELL, COUNTS};
 use crate::games::jigsaw::model::{Cut, Jigsaw, count_index};
 use crate::games::jigsaw::picture::Source;
 use crate::games::jigsaw::view::{JigsawView, panel_size};
@@ -92,53 +93,52 @@ pub fn register(r: &mut PluginRegistry) {
                 let n = m.game.as_ref().map_or(0, games::jigsaw::board::Game::len);
                 // A number is a choice, whatever the settings say.
                 let default = m.settings.cut();
-                let cut = |v: Option<&str>| match v.map(|v| v.trim().parse::<u32>()) {
+                let cut = |name: &str, v: Option<&str>| match v.map(|v| v.trim().parse::<u32>()) {
                     None => Ok(default),
                     Some(Ok(n)) => Ok(Cut { count: count_index(n), picked: true, ..default }),
-                    Some(Err(_)) => Err("a number of pieces (12 to 300)".to_string()),
+                    Some(Err(_)) => Err(between(name, COUNTS[0], COUNTS[COUNTS.len() - 1])),
                 };
                 ready_for(action, n, m.making())?;
-                let piece = || value.and_then(|v| v.trim().parse::<usize>().ok()).filter(|p| (1..=n).contains(p)).map(|p| p - 1).ok_or_else(|| format!("a piece from 1 to {n}"));
+                let piece = || value.and_then(|v| v.trim().parse::<usize>().ok()).filter(|p| (1..=n).contains(p)).map(|p| p - 1).ok_or_else(|| between("value", 1, n));
                 Ok(match action {
                     "new" => {
-                        let cut = cut(value)?;
-                        m.next(cut, cx);
-                        true
+                        let cut = cut("value", value)?;
+                        m.next(cut, cx)
                     }
                     "online" => {
                         let subject = match value.map(str::trim).filter(|v| !v.is_empty()) {
                             None => m.subject(),
-                            Some(v) => Subject::parse(v).ok_or_else(|| format!("a subject: {}", Subject::ALL.map(Subject::id).join(", ")))?,
+                            Some(v) => Subject::parse(v).ok_or_else(|| one_of("value", &Subject::ALL.map(Subject::id)))?,
                         };
-                        let cut = cut(more)?;
+                        let cut = cut("more", more)?;
                         m.start_online(subject, cut, cx);
                         true
                     }
                     "open" => {
-                        let path = value.filter(|v| !v.trim().is_empty()).ok_or_else(|| "open <picture file> [pieces]".to_string())?;
-                        let cut = cut(more)?;
+                        let path = value.filter(|v| !v.trim().is_empty()).ok_or_else(|| usage("picture-puzzle open <picture file> [pieces]"))?;
+                        let cut = cut("more", more)?;
                         m.start(Source::File(mandara_config::paths::expand_tilde(path)), cut, cx);
                         true
                     }
                     "wallpaper" => {
-                        let cut = cut(value)?;
+                        let cut = cut("value", value)?;
                         // The one on the monitor you are on.
                         let monitor = crate::outputs::focused_monitor(cx);
                         m.use_wallpaper(cut, monitor.as_deref(), cx)
                     }
                     "built-in" => {
-                        let cut = cut(value)?;
+                        let cut = cut("value", value)?;
                         m.start(Source::Builtin, cut, cx);
                         true
                     }
                     "move" => {
-                        let to = more.and_then(parse_place).ok_or_else(|| "move <piece> <column,row>".to_string())?;
+                        let to = more.and_then(parse_place).ok_or_else(|| usage("picture-puzzle move <piece> <column,row>"))?;
                         m.put(piece()?, to, cx).is_some()
                     }
                     "turn" => m.turn(piece()?, cx).is_some(),
                     "tray" => m.to_tray(piece()?, 0, cx),
                     "undo" => m.undo(cx),
-                    other => return Err(format!("unknown action {other:?}")),
+                    _ => return Err(one_of("action", &ACTIONS)),
                 })
             })?;
             let mut status = model.read(cx).status();
@@ -172,6 +172,34 @@ mod tests {
         for action in ACTIONS.into_iter().filter(|a| !ON_THE_TABLE.contains(a)) {
             assert_eq!(ready_for(action, 0, false), Ok(()), "{action}");
         }
+    }
+
+    /// Nothing starts without a wallpaper, and nothing is lost: the table
+    /// says so, and so does the answer.
+    #[test]
+    fn a_new_puzzle_that_cannot_start_changes_nothing() {
+        use crate::games::testing::{in_shell, set, set_game};
+        in_shell(async |mut cx| {
+            let mut r = PluginRegistry::default();
+            register(&mut r);
+            let model = cx.update(games::model::<Jigsaw>);
+            model.update(&mut cx, |m, _| m.loaded = true);
+            let changed = |words: &str| {
+                let words: Vec<String> = words.split(' ').map(String::from).collect();
+                match cx.update(|cx| r.commands.execute(&words, cx)) {
+                    Ok(mandara_plugins::Output::Value(v)) => v["changed"].as_bool().unwrap(),
+                    _ => panic!("no answer at once"),
+                }
+            };
+            set_game(&mut cx.clone(), ID, "picture", "wallpaper");
+            set(&mut cx.clone(), |c| c.wallpaper.path = None);
+            for command in ["picture-puzzle new", "picture-puzzle new 24", "picture-puzzle wallpaper"] {
+                assert!(!changed(command), "{command}");
+                assert!(model.read_with(&cx, |m, _| m.error.is_some() && !m.making()));
+            }
+            set_game(&mut cx.clone(), ID, "picture", "builtin");
+            assert!(changed("picture-puzzle new") && model.read_with(&cx, |m, _| m.making()));
+        });
     }
 
     #[test]

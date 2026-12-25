@@ -16,6 +16,8 @@ use std::time::Duration;
 
 use gpui::{App, Context, Task};
 use mandara_i18n::{t, tf};
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
 
 /// Changes are written this long after the last one (a burst of moves is
 /// one write).
@@ -37,6 +39,8 @@ pub fn path(name: &str) -> PathBuf {
 #[derive(Debug, PartialEq, Eq)]
 enum Read {
     Missing,
+    /// The newest save, not written yet: it says nothing of the file.
+    Coming(Vec<u8>),
     Bytes(Vec<u8>),
     Unreadable(String),
 }
@@ -76,7 +80,7 @@ fn on_the_way(path: &Path) -> Option<Vec<u8>> {
 /// Reads `path` (blocking: call from the pool).
 fn read(path: &Path) -> Read {
     if let Some(bytes) = on_the_way(path) {
-        return Read::Bytes(bytes);
+        return Read::Coming(bytes);
     }
     match std::fs::read(path) {
         Ok(bytes) => Read::Bytes(bytes),
@@ -103,7 +107,7 @@ pub fn set_aside(path: &Path, save: &[u8]) -> Option<Vec<u8>> {
     }
     match read(&aside(path)) {
         Read::Missing => Some(Vec::new()),
-        Read::Bytes(bytes) => Some(bytes),
+        Read::Coming(bytes) | Read::Bytes(bytes) => Some(bytes),
         Read::Unreadable(_) => None,
     }
 }
@@ -130,12 +134,12 @@ fn take<P>(path: &Path, found: Read, parse: impl FnOnce(&[u8]) -> Option<P>) -> 
             keep(path, false);
             return (None, false);
         }
+        // It may have been written meanwhile, or never get there: a file
+        // that is kept stays so until it has been read itself.
+        Read::Coming(bytes) => return (parse(&bytes), false),
         Read::Bytes(bytes) => match parse(&bytes) {
             Some(parsed) => {
-                // What is on its way to a file that is kept never gets there.
-                if on_the_way(path).is_none() {
-                    keep(path, false);
-                }
+                keep(path, false);
                 return (Some(parsed), false);
             }
             None => "it isn't a save Mandara can read".to_string(),
@@ -185,6 +189,27 @@ fn tell_kept(path: &Path, cx: &mut App) {
             body: tf("Mandara can neither read {file} nor move it, so the file stays as it is and this game isn't saved. Check the file's permissions, then open the game again.", &[("file", &file)]),
         },
     );
+}
+
+/// The game and the records of a save of `version`, and whatever else it
+/// holds. Each is read by itself: a game that can't be leaves the records,
+/// and one record the others. `None`: it isn't such a save.
+pub fn parts<G: DeserializeOwned, S: DeserializeOwned + Default, const N: usize>(bytes: &[u8], version: u32) -> Option<(Option<G>, [S; N], Map<String, Value>)> {
+    fn part<P: DeserializeOwned>(value: Value) -> Option<P> {
+        serde_json::from_value(value).inspect_err(|e| tracing::warn!("games: a part of a save can't be read: {e}")).ok()
+    }
+    let mut save: Map<String, Value> = serde_json::from_slice(bytes).ok()?;
+    if save.get("v")?.as_u64() != Some(version.into()) {
+        return None;
+    }
+    let mut stats = match save.remove("stats") {
+        None => Vec::new(),
+        Some(Value::Array(stats)) => stats,
+        Some(_) => return None,
+    }
+    .into_iter();
+    let game = save.remove("game").filter(|g| !g.is_null()).and_then(part);
+    Some((game, std::array::from_fn(|_| stats.next().and_then(part).unwrap_or_default()), save))
 }
 
 /// Cells as text: two hex digits a byte.
@@ -422,11 +447,11 @@ mod tests {
         write(&file, b"older").unwrap();
         let mut model = Model { saver: Saver::default(), file: file.clone(), state: b"newer".to_vec(), leftovers: Vec::new() };
         let first = Snapshot::take(&mut model);
-        assert_eq!(read(&file), Read::Bytes(b"newer".to_vec()));
+        assert_eq!(read(&file), Read::Coming(b"newer".to_vec()));
         model.state = b"newest".to_vec();
         let second = Snapshot::take(&mut model);
         first.write().unwrap();
-        assert_eq!(read(&file), Read::Bytes(b"newest".to_vec()));
+        assert_eq!(read(&file), Read::Coming(b"newest".to_vec()));
         second.write().unwrap();
         assert_eq!(std::fs::read(&file).unwrap(), b"newest");
         write(&file, b"put back by hand").unwrap();
@@ -435,7 +460,7 @@ mod tests {
         let blocked = Model { file: file.join("game.json"), ..model };
         let mut blocked = blocked;
         assert!(Snapshot::take(&mut blocked).write().is_err());
-        assert!(!matches!(read(&blocked.file), Read::Bytes(_)));
+        assert!(matches!(read(&blocked.file), Read::Missing | Read::Unreadable(_)));
     }
 
     /// The save on disk names a picture: it goes once a save without it is
@@ -510,6 +535,50 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"new");
     }
 
+    /// A game opened again while its last save is on its way reads that one.
+    /// The write then fails, as the file is kept: that it is no longer on its
+    /// way doesn't mean that the file was read.
+    #[test]
+    fn a_file_stays_kept_until_it_was_read_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("game.json");
+        std::fs::create_dir_all(aside(&file).join("folder")).unwrap();
+        write(&file, b"mine").unwrap();
+        let parse = |b: &[u8]| (b != b"broken").then_some(());
+        assert_eq!(take(&file, Read::Unreadable("permission denied".into()), parse), (None, true));
+        let mut model = Model { saver: Saver::default(), file: file.clone(), state: b"new".to_vec(), leftovers: Vec::new() };
+        let on_its_way = Snapshot::take(&mut model);
+        let found = read(&file);
+        assert!(on_its_way.write().is_err());
+        assert_eq!(take(&file, found, parse), (Some(()), false));
+        assert!(Snapshot::take(&mut model).write().is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"mine");
+        // Nor is the file blamed for what isn't in it.
+        assert_eq!(take(&file, Read::Coming(b"broken".to_vec()), parse), (None, false));
+        assert!(file.exists());
+        assert_eq!(take(&file, read(&file), parse), (Some(()), false));
+        Snapshot::take(&mut model).write().unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+    }
+
+    #[test]
+    fn a_part_that_cant_be_read_leaves_the_others() {
+        type Parts = Option<(Option<u8>, [u8; 3], Map<String, Value>)>;
+        let read = |save: &str| -> Parts { parts(save.as_bytes(), 1) };
+        let rest = |save: &str| read(save).map(|(game, stats, _)| (game, stats));
+        assert_eq!(rest(r#"{"v":1,"game":7,"stats":[1,2,3]}"#), Some((Some(7), [1, 2, 3])));
+        for game in ["256", "null", "\"x\"", "{}"] {
+            assert_eq!(rest(&format!(r#"{{"v":1,"game":{game},"stats":[1,2,3]}}"#)), Some((None, [1, 2, 3])), "{game}");
+        }
+        assert_eq!(rest(r#"{"v":1,"game":7,"stats":[1,-2,3]}"#), Some((Some(7), [1, 0, 3])));
+        assert_eq!(rest(r#"{"v":1,"game":7,"stats":[1]}"#), Some((Some(7), [1, 0, 0])));
+        assert_eq!(rest(r#"{"v":1,"game":7}"#), Some((Some(7), [0; 3])));
+        assert_eq!(read(r#"{"v":1,"declined":true}"#).unwrap().2["declined"], Value::Bool(true));
+        for save in ["", "[]", r#"{"game":7}"#, r#"{"v":2,"game":7}"#, r#"{"v":1,"stats":{}}"#, r#"{"v":1,"stats":[1,"#] {
+            assert!(read(save).is_none(), "{save}");
+        }
+    }
+
     /// What is read before it is written says nothing of the save it is to
     /// replace, which may stay for good.
     #[test]
@@ -517,7 +586,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("game.json");
         let bytes = |r| match r {
-            Read::Bytes(b) => b,
+            Read::Coming(b) | Read::Bytes(b) => b,
             other => panic!("{other:?}"),
         };
         assert_eq!(set_aside(&file, b"new"), None, "nothing is there");

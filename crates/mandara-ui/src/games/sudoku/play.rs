@@ -223,8 +223,6 @@ impl Game {
         PEERS[i].iter().fold(0u128, |m, &p| m | 1u128 << p)
     }
 
-    /// Checks a loaded game for consistency: the givens and entries fit the
-    /// solution, the solution is a valid grid and the only one.
     /// A move this board could have made: on an open cell, with digits and
     /// pencil marks in range, clearing marks only from open cells (undo and
     /// redo would otherwise write over a given).
@@ -238,6 +236,31 @@ impl Game {
             && m.cleared & self.givens == 0
     }
 
+    /// Whether every step back and forward leads from this board to one it
+    /// can reach (a save file is checked): each finds its cell as the move
+    /// left it, and the pencil marks it cleared.
+    pub fn history_fits(&self) -> bool {
+        let (mut back, mut forth) = (self.clone(), self.clone());
+        self.undo.iter().rev().all(|m| back.retrace(m, false)) && self.redo.iter().rev().all(|m| forth.retrace(m, true))
+    }
+
+    /// Takes one saved step, if it leads from here.
+    fn retrace(&mut self, m: &Move, forward: bool) -> bool {
+        let i = m.cell as usize;
+        let (from, to) = if forward { (m.before, m.after) } else { (m.after, m.before) };
+        let d = m.after.0;
+        let fits = (self.values[i], self.notes[i]) == from
+            && from != to
+            && (m.cleared == 0 || d != 0)
+            && (0..CELLS).filter(|&p| is_set(m.cleared, p)).all(|p| PEERS[i].contains(&(p as u8)) && (self.notes[p] & bit(d) != 0) == forward);
+        if fits {
+            self.apply(m, forward);
+        }
+        fits
+    }
+
+    /// Checks a loaded game for consistency: the givens and entries fit the
+    /// solution, the solution is a valid grid and the only one.
     pub fn valid(&self) -> bool {
         let puzzle = self.puzzle();
         self.solution.iter().all(|&d| (1..=9).contains(&d))
@@ -352,6 +375,44 @@ mod tests {
         assert_eq!(g.values[i], 1);
         g.enter(i, 3, false);
         assert!(g.redo.is_empty(), "a new move forgets what was undone");
+    }
+
+    #[test]
+    fn a_history_that_was_played_fits_and_another_does_not() {
+        let mut g = game();
+        let open: Vec<usize> = (0..CELLS).filter(|&i| !g.is_given(i)).collect();
+        let d = g.solution[open[0]];
+        let peer = open.iter().copied().find(|p| PEERS[open[0]].contains(&(*p as u8))).unwrap();
+        assert!(g.history_fits());
+        g.toggle_note(peer, d);
+        g.enter(open[0], d, true);
+        g.enter(open[0], d % 9 + 1, true);
+        g.erase(open[0]);
+        g.hint(None, true);
+        for _ in 0..=g.undo.len() {
+            assert!(g.history_fits(), "{} back, {} forward", g.undo.len(), g.redo.len());
+            g.undo();
+        }
+        while g.redo().is_some() {
+            assert!(g.history_fits());
+        }
+        let n = g.undo.len();
+        let tampers: [&dyn Fn(&mut Game); 6] = [
+            &|g| g.undo[n - 1].after.0 = g.undo[n - 1].after.0 % 9 + 1,
+            &|g| g.undo.swap(0, 1),
+            &|g| g.undo[1].cleared = 0,
+            &|g| g.undo[1].cleared |= 1u128 << open[0],
+            &|g| g.undo[0] = Move { after: g.undo[0].before, ..g.undo[0] },
+            &|g| {
+                let last = g.undo[n - 1];
+                g.redo.push(last);
+            },
+        ];
+        for (i, tamper) in tampers.into_iter().enumerate() {
+            let mut bad = g.clone();
+            tamper(&mut bad);
+            assert!(!bad.history_fits(), "{i}");
+        }
     }
 
     #[test]

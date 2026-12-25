@@ -17,7 +17,7 @@ use super::super::dealt::outdated;
 use super::super::jobs::Jobs;
 use super::super::save_io::{self, Persist, Saver};
 use super::board::{Face, Game, Level, RECORDS, Shape, State, Stats};
-use super::save::{self, Loaded};
+use super::save::{self, Loaded, Saved};
 use super::solver;
 
 /// Plugin id (`[plugins.settings.minesweeper]`).
@@ -122,7 +122,9 @@ pub struct Mines {
     stop: Arc<AtomicBool>,
     /// Tells the latest game's worker from an older one's.
     dealt: u64,
-    /// The seed of the field to lay (`None`: a fresh one).
+    /// The seed of the field to lay, as asked for (`None`: a fresh one). It
+    /// stays until the next game: a model let go before its mines are laid
+    /// saves it.
     seed: Option<u64>,
     /// This win was the level's fastest.
     pub new_best: bool,
@@ -136,7 +138,7 @@ impl Persist for Mines {
     }
 
     fn snapshot(&self) -> Vec<u8> {
-        save::to_bytes(self.game.as_ref(), self.clock.elapsed_ms(Instant::now()), &self.stats)
+        save::to_bytes(self.game.as_ref(), self.clock.elapsed_ms(Instant::now()), self.seed, &self.stats)
     }
 
     fn file(&self) -> PathBuf {
@@ -221,9 +223,9 @@ impl Mines {
         self.loaded = true;
         if let Some((game, stats)) = parsed {
             self.stats = stats;
-            if let Some((game, ms)) = game {
-                self.clock = PlayClock::starting_at(ms);
-                self.game = Some(game);
+            if let Some(Saved { game, elapsed_ms, seed }) = game {
+                self.clock = PlayClock::starting_at(elapsed_ms);
+                (self.game, self.seed) = (Some(game), seed);
                 self.resized(cx);
             }
         }
@@ -271,6 +273,11 @@ impl Mines {
         self.new_game(picked, None, cx);
     }
 
+    /// Which game this is: another number for every field dealt.
+    pub fn dealt(&self) -> u64 {
+        self.dealt
+    }
+
     /// Nobody waits for the field being worked out any more.
     fn call_off(&mut self) {
         self.dealt += 1;
@@ -289,7 +296,7 @@ impl Mines {
         if cell >= g.len() || g.mark(cell) == super::board::Mark::Flag {
             return false;
         }
-        let seed = self.seed.take().unwrap_or_else(super::super::rng::fresh_seed);
+        let seed = self.seed.unwrap_or_else(super::super::rng::fresh_seed);
         if let Some(record) = g.level.record() {
             let s = &mut self.stats[record];
             s.played = s.played.saturating_add(1);
@@ -496,6 +503,36 @@ mod tests {
             assert_eq!(dealt(&cx), Level::Expert, "and so does the next one");
             model.update(&mut cx, |m, cx| m.new_game(None, None, cx));
             assert_eq!(dealt(&cx), Level::Beginner, "as the settings say");
+        });
+    }
+
+    /// Let go of before its first click, and while its field is worked out.
+    #[test]
+    fn a_field_asked_for_is_still_the_one_after_a_restart() {
+        in_shell(async |mut cx| {
+            for (no_guess, clicked) in [(false, false), (true, false), (true, true)] {
+                set_game(&mut cx, ID, "no_guess", no_guess);
+                let model = cx.update(Mines::create);
+                model.update(&mut cx, |m, cx| {
+                    m.on_loaded(None, cx);
+                    m.new_game(Some(Level::Beginner), Some(7), cx);
+                    assert_eq!(clicked && m.open(40, cx), clicked);
+                });
+                let saved = model.read_with(&cx, |m, _| m.snapshot());
+                let again = cx.update(Mines::create);
+                again.update(&mut cx, |m, cx| {
+                    m.on_loaded(save::parse(&saved), cx);
+                    assert_eq!(m.seed, Some(7), "{no_guess} {clicked}");
+                    m.settings.no_guess = false;
+                    assert!(m.open(40, cx));
+                    let mut asked = Game::new(Level::Beginner, Level::Beginner.shape().unwrap());
+                    asked.lay(40, 7);
+                    let mines = |g: &Game| (0..g.len()).filter(|c| g.mine(*c)).collect::<Vec<_>>();
+                    assert_eq!(mines(m.game.as_ref().unwrap()), mines(&asked));
+                    m.new_game(None, None, cx);
+                    assert_eq!(m.seed, None, "the next one is any field");
+                });
+            }
         });
     }
 

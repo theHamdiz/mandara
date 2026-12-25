@@ -8,6 +8,7 @@
 use mandara_services::commons::Credit;
 use serde::{Deserialize, Serialize};
 
+use super::super::save_io;
 use super::board::{COUNTS, Game, Piece, Place, Stats};
 
 pub const VERSION: u32 = 1;
@@ -127,8 +128,8 @@ pub fn to_bytes(saved: Option<Table>, stats: &[Stats; RECORDS], declined: bool) 
 }
 
 pub fn parse(bytes: &[u8]) -> Option<Loaded> {
-    let f: File = serde_json::from_slice(bytes).ok()?;
-    (f.v == VERSION).then(|| (f.game.and_then(GameFile::saved), f.stats, f.declined))
+    let (game, stats, rest) = save_io::parts::<GameFile, _, RECORDS>(bytes, VERSION)?;
+    Some((game.and_then(GameFile::saved), stats, rest.get("declined").and_then(serde_json::Value::as_bool).unwrap_or_default()))
 }
 
 #[cfg(test)]
@@ -206,6 +207,11 @@ mod tests {
             let mut bad = good.clone();
             tamper(bad.game.as_mut().unwrap());
             assert_eq!(parse(&serde_json::to_vec(&bad).unwrap()), Some((None, stats, false)));
+        }
+        let good = serde_json::to_string(&good).unwrap();
+        for (key, wrong) in [(r#""grid":[6,4]"#, r#""grid":[256,4]"#), (r#""turned":true"#, r#""turned":2"#), (r#""pieces":"#, r#""bits":"#)] {
+            assert!(good.contains(key), "{good}");
+            assert_eq!(parse(good.replacen(key, wrong, 1).as_bytes()), Some((None, stats, false)), "{wrong}");
         }
         assert!(parse(b"[]").is_none() && parse(br#"{"v":0}"#).is_none());
     }

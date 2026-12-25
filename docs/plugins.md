@@ -355,7 +355,7 @@ sidebar card and the widget, on every display.
   Expert more than that. The same seed always deals the same puzzle
   (`mandara msg sudoku new hard 42`). Arrows move, 1–9 write, Shift+digit
   or **N** switches to pencil marks, Backspace erases, **H** gives a hint,
-  Ctrl+Z / Ctrl+Y undo and redo; the mouse and touch work with the number
+  Ctrl+Z / Ctrl+Y undo and redo, Ctrl+N shows the levels; the mouse and touch work with the number
   pad and tools under the board. The timer counts only while the panel is
   open, or while you play on the widget or the sidebar card (it stops after
   a minute and a half without a key or click there, or when the widget lets
@@ -434,6 +434,10 @@ sidebar card and the widget, on every display.
   counts as a record. Settings: level, the custom field, no guessing, question
   marks, opening around a number, taking back, timer, the accent colour
   and the time in the bar.
+
+Wherever a game offers choices (a level, a size, a picture, going on after a
+win), the arrows, WASD or Tab walk along them, Enter or Space takes the one with
+the ring. Escape or N puts the ones for a new game away again.
 
 In the sidebar every game has a row under its board: **Enlarge** opens the
 large board (it stands out when the cells of a big field get small in a

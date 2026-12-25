@@ -33,6 +33,9 @@ pub enum Dir {
 impl Dir {
     pub const ALL: [Dir; 4] = [Self::Up, Self::Down, Self::Left, Self::Right];
 
+    /// What a command calls them.
+    pub const WORDS: [&str; 4] = ["up", "down", "left", "right"];
+
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "up" | "u" | "w" => Some(Self::Up),
@@ -256,7 +259,7 @@ impl Game {
                 open_merge = true;
             }
         }
-        self.score += step.gained;
+        self.score = self.score.saturating_add(step.gained);
         self.moves = self.moves.saturating_add(1);
         if !self.won && self.largest() >= WIN_EXPONENT {
             self.won = true;
@@ -281,11 +284,21 @@ impl Game {
         true
     }
 
+    /// Whether a move leads from `before` to this board (a save file is
+    /// checked). The new tile is part of it: the generator is saved too.
+    pub fn follows(&self, before: &Snapshot) -> bool {
+        let start = Self { cells: before.cells, score: before.score, moves: before.moves, ..Self::empty(self.side, before.rng) };
+        before.cells.iter().all(|&c| c <= MAX_EXPONENT) && before.cells[self.len()..].iter().all(|&c| c == 0) && Dir::ALL.into_iter().any(|dir| {
+            let mut g = start.clone();
+            g.rng = Rng(before.rng);
+            g.slide(dir).is_some() && g.snapshot() == self.snapshot()
+        })
+    }
+
     /// Checks a loaded game.
     pub fn valid(&self) -> bool {
         let n = self.len();
         (MIN_SIDE..=MAX_SIDE).contains(&self.side) && self.cells.iter().all(|&c| c <= MAX_EXPONENT) && self.cells[n..].iter().all(|&c| c == 0) && !self.is_empty()
-            && self.undo.is_none_or(|u| u.cells.iter().all(|&c| c <= MAX_EXPONENT) && u.cells[n..].iter().all(|&c| c == 0))
     }
 }
 

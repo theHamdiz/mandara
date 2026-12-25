@@ -196,7 +196,7 @@ impl Request {
     /// it the first puzzle shows the built-in picture and says so, and one
     /// already `there` is left alone.
     fn make(self, seed: u64, id: u64, photo: Option<Result<Photo, Failure>>, there: bool, cancel: &AtomicBool) -> Result<Made, Refused> {
-        let keep = |picture: &RgbImage| picture::keep(picture, &picture::kept_path(id));
+        let keep = |picture: &RgbImage| picture::keep(picture, id);
         let wallpaper = matches!(self.want, Want::Here(Source::Wallpaper(_), _));
         let (picture, copy, wrote, credit, instead) = match self.want {
             Want::Here(source, credit) => {
@@ -282,8 +282,7 @@ enum First {
 }
 
 /// Reads a save (blocking), and removes the copies it doesn't name: left
-/// behind if the shell ended between a new puzzle and its save. Nothing is
-/// made before the save is read, so no copy here is a new one. A save that
+/// behind if the shell ended between a new puzzle and its save. A save that
 /// can't be read is set aside, or stays, with its picture: someone may put it
 /// back.
 fn read_save(bytes: &[u8]) -> Option<Loaded> {
@@ -622,20 +621,21 @@ impl Jigsaw {
     }
 
     /// The next puzzle when nobody says of what: a picture of your own
-    /// stays, else what the settings say.
-    pub fn next(&mut self, cut: Cut, cx: &mut Context<Self>) {
+    /// stays, else what the settings say. Whether one is on its way, or the
+    /// file chooser that leads to it.
+    pub fn next(&mut self, cut: Cut, cx: &mut Context<Self>) -> bool {
         let own = self.copy.is_some() && self.credit.is_none() && !self.wallpaper && !self.missing;
         if own {
-            return self.again(cut, cx);
+            self.again(cut, cx);
+            return true;
         }
         match self.settings.picture {
             NewPicture::Online => self.start_online(self.subject(), cut, cx),
             NewPicture::Builtin => self.start(Source::Builtin, cut, cx),
-            NewPicture::Wallpaper => {
-                self.use_wallpaper(cut, crate::outputs::focused_monitor(cx).as_deref(), cx);
-            }
-            NewPicture::Own => self.pick(cut, cx),
+            NewPicture::Wallpaper => return self.use_wallpaper(cut, crate::outputs::focused_monitor(cx).as_deref(), cx),
+            NewPicture::Own => return self.pick(cut, cx),
         }
+        true
     }
 
     /// The subject of the photo on the table, else the one in the settings.
@@ -831,10 +831,11 @@ impl Jigsaw {
         self.jobs.busy()
     }
 
-    /// Asks for a picture file, then makes a puzzle of it.
-    pub fn pick(&mut self, cut: Cut, cx: &mut Context<Self>) {
+    /// Asks for a picture file, then makes a puzzle of it. `false`: it is
+    /// being asked for already.
+    pub fn pick(&mut self, cut: Cut, cx: &mut Context<Self>) -> bool {
         if std::mem::replace(&mut self.picking, true) {
-            return;
+            return false;
         }
         self.error = None;
         self.asked = cut;
@@ -874,6 +875,7 @@ impl Jigsaw {
             cx.update(super::super::let_go::<Self>);
         })
         .detach();
+        true
     }
 
     /// A puzzle of the wallpaper `monitor` shows.

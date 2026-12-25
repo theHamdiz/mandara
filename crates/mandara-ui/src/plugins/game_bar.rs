@@ -1,9 +1,10 @@
 //! The games' bar items and commands: what they have in common.
 
+use std::fmt::Display;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use mandara_i18n::t;
+use mandara_i18n::{t, tf};
 use mandara_plugins::{Args, Asker, CommandSpec, Output};
 use serde_json::Value;
 
@@ -72,10 +73,99 @@ pub(super) fn command<T: Game>(path: &'static str, summary: &'static str, run: i
     })
 }
 
+/// What a game's command says to an `argument` that is none of `choices`:
+/// the words themselves are the same in every language.
+pub(super) fn one_of(argument: &str, choices: &[&str]) -> String {
+    tf("Argument <{name}> must be one of: {choices}", &[("name", &argument), ("choices", &choices.join(", "))])
+}
+
+/// The same to one that isn't from `least` to `most`: a number, or a cell.
+pub(super) fn between(argument: &str, least: impl Display, most: impl Display) -> String {
+    tf("Argument <{name}> must be between {minimum} and {maximum}", &[("name", &argument), ("minimum", &least), ("maximum", &most)])
+}
+
+/// The same where something is left out of `usage`.
+pub(super) fn usage(usage: &str) -> String {
+    tf("Not enough arguments; usage: {usage}", &[("usage", &usage)])
+}
+
+/// The seed a command names, if it does.
+pub(super) fn seed(args: &Args) -> Result<Option<u64>, String> {
+    args.get(2).map(|s| s.trim().parse().map_err(|_| between("seed", 0, u64::MAX))).transpose()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::games::slide::model::Slide;
+
+    /// Whatever is wrong with a command, it is said in the person's language,
+    /// and the words of the command stay what they are.
+    #[test]
+    fn a_wrong_command_is_answered_in_the_persons_language() {
+        use crate::plugins::{minesweeper, number_slide, picture_puzzle, sudoku, tiles};
+        use mandara_i18n::{Lang, with_language};
+        crate::games::testing::in_shell(async |cx| {
+            let mut r = mandara_plugins::PluginRegistry::default();
+            for register in [sudoku::register, tiles::register, number_slide::register, minesweeper::register, picture_puzzle::register] {
+                register(&mut r);
+            }
+            // Each game's save is read, and there is a game.
+            async fn ready<T: Game>(there: fn(&T) -> bool, cx: &gpui::AsyncApp) {
+                let model = cx.update(|cx| {
+                    let model = games::model::<T>(cx);
+                    games::keep_for_command::<T>(cx);
+                    model.update(cx, T::load);
+                    model
+                });
+                while !model.read_with(cx, |m, _| m.is_loaded() && there(m)) {
+                    cx.background_executor().timer(Duration::from_millis(5)).await;
+                }
+            }
+            ready::<crate::games::sudoku::model::Sudoku>(|m| m.game.is_some() && m.generating.is_none(), &cx).await;
+            ready::<crate::games::tiles::model::Tiles>(|m| m.game.is_some(), &cx).await;
+            ready::<Slide>(|m| m.game.is_some(), &cx).await;
+            ready::<crate::games::mines::model::Mines>(|m| m.game.is_some(), &cx).await;
+            ready::<crate::games::jigsaw::model::Jigsaw>(|_| true, &cx).await;
+            let puzzle = cx.update(games::model::<crate::games::jigsaw::model::Jigsaw>);
+            puzzle.update(&mut cx.clone(), |m, _| m.game = Some(crate::games::jigsaw::board::Game::new(0, (4, 3), 1, false)));
+            for (words, stays) in [
+                ("sudoku new evil", "easy, medium, hard, expert"),
+                ("sudoku new hard -1", "<seed>"),
+                ("sudoku select 0,1", "9,9"),
+                ("sudoku digit 0", "<value>"),
+                ("sudoku note", "<value>"),
+                ("2048 new 9", "6"),
+                ("2048 move sideways", "up, down, left, right"),
+                ("number-slide new 2", "8"),
+                ("number-slide new 4 -1", "<seed>"),
+                ("number-slide move", "up, down, left, right"),
+                ("number-slide tap 1", "1,1"),
+                ("minesweeper new nightmare", "beginner, intermediate, expert, custom"),
+                ("minesweeper new expert -1", "<seed>"),
+                ("minesweeper open", "1,1"),
+                ("minesweeper flag 99,1", "1,1"),
+                ("minesweeper chord a", "1,1"),
+                ("picture-puzzle new many", "300"),
+                ("picture-puzzle wallpaper many", "300"),
+                ("picture-puzzle built-in many", "300"),
+                ("picture-puzzle online dragons", "birds"),
+                ("picture-puzzle online birds many", "<more>"),
+                ("picture-puzzle open", "picture-puzzle open <"),
+                ("picture-puzzle open a.jpg many", "<more>"),
+                ("picture-puzzle move 1", "picture-puzzle move <"),
+                ("picture-puzzle move 99 1,1", "12"),
+                ("picture-puzzle turn", "12"),
+                ("picture-puzzle tray 0", "12"),
+            ] {
+                let say = |lang| with_language(Some(lang), || cx.update(|cx| r.commands.execute(&words.split(' ').map(String::from).collect::<Vec<_>>(), cx)).err().unwrap_or_else(|| panic!("{words} is fine")));
+                let (en, ar) = (say(Lang::En), say(Lang::Ar));
+                assert!(en.contains(stays) && ar.contains(stays), "{words}: {en} / {ar}");
+                assert!(en.is_ascii() && ar.chars().any(crate::bidi::is_rtl_char), "{words}: {en} / {ar}");
+                assert!(!en.starts_with(char::is_lowercase), "{en}");
+            }
+        });
+    }
 
     /// The caller was told that it took too long, and may have asked again.
     /// Nothing but the caller's own word counts: its answer may still be
