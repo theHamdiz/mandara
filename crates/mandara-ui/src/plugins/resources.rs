@@ -154,6 +154,8 @@ const TILE_SPARK_H_PX: f32 = 34.0;
 const SPARK_FROM_ALPHA: f32 = 0.75;
 /// Secondary caption size (mount · fstype, temperature details).
 const CAPTION_PX: f32 = 10.5;
+/// Line of a disk's path and file system.
+const DISK_SUB_LINE_PX: f32 = 17.0;
 const CAPTION_ALPHA: f32 = 0.8;
 const DETAIL_ALPHA: f32 = 0.85;
 /// Storage rows: icon gap, percentage width, meter height and the usage
@@ -389,7 +391,9 @@ struct Snapshot {
 /// One storage row's text.
 struct DiskLabels {
     label: SharedString,
-    sub: SharedString,
+    mount: SharedString,
+    /// ` · ext4`, left out where the row has no room for it.
+    fstype: SharedString,
     usage: SharedString,
     percent: SharedString,
     frac: f32,
@@ -959,7 +963,8 @@ fn build_labels(key: LabelKey, snap: &Snapshot, disks: &[Disk], units: Units) ->
         .iter()
         .map(|d| DiskLabels {
             label: d.label.clone().unwrap_or_else(|| disk_label(&d.mount)).into(),
-            sub: format!("{} · {}", d.mount, d.fstype).into(),
+            mount: d.mount.clone().into(),
+            fstype: format!(" · {}", d.fstype).into(),
             usage: format!("{} / {}", format_bytes(d.used), format_bytes(d.total)).into(),
             frac: d.used as f32 / d.total.max(1) as f32,
             percent: percent_text(d.used as f32 / d.total.max(1) as f32),
@@ -1125,12 +1130,29 @@ fn storage(disks: &[DiskLabels], tuning: Tuning, palette: &MandaraPalette) -> im
                     .gap(px(DISK_ROW_GAP_PX))
                     .child(icon("disk", TILE_ICON_PX, readable(a, palette)))
                     .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(d.label.clone()))
-                    .child(div().text_size(px(CAPTION_PX)).text_color(palette.on_surface_variant.with_alpha(CAPTION_ALPHA).hsla()).child(d.sub.clone()))
-                    .child(div().flex_1())
-                    .child(div().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(d.usage.clone()))
+                    // Takes what is left, so a long path never pushes the
+                    // percentage out. A file system that doesn't fit beside
+                    // its path wraps to a second line, which is hidden.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h(px(DISK_SUB_LINE_PX))
+                            .overflow_hidden()
+                            .ltr_row()
+                            .flex_wrap()
+                            .when(crate::bidi::rtl(), |el| el.justify_end())
+                            .line_height(px(DISK_SUB_LINE_PX))
+                            .text_size(px(CAPTION_PX))
+                            .text_color(palette.on_surface_variant.with_alpha(CAPTION_ALPHA).hsla())
+                            .child(div().min_w(px(0.0)).truncate().child(d.mount.clone()))
+                            .child(div().whitespace_nowrap().child(d.fstype.clone())),
+                    )
+                    .child(div().flex_none().font_features(tabular_nums()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(d.usage.clone()))
                     .child(
                         div()
                             .w(px(DISK_PERCENT_W_PX))
+                            .flex_none()
                             .row()
                             .justify_end()
                             .font_features(tabular_nums())

@@ -1196,7 +1196,6 @@ Browse apps and libraries built with GPUI, in Studio and the launcher
 Browse available app templates; pass refresh to update the catalog
 Browse in the picker
 Browse settings
-Browse the coming days' times
 Browse the marketplace
 Browser
 Browser CSS exceeds the nesting limit
@@ -1633,7 +1632,6 @@ Clipboard history (images)
 Clipboard history sorted by kind, with collections
 Clipboard history, newest first, with each entry's kind and collections
 Clipboard in plain searches
-Clipboard only
 Clipboard prefix
 Clock
 Clock color
@@ -3038,7 +3036,6 @@ Focused app
 Focused display
 Focused opacity
 Focused tile size
-Focused window
 Focused window opacity
 Focused window title
 Focused workspace dim
@@ -3792,6 +3789,7 @@ Improved
 In Mandara
 In Mandara: progress in the panel and Mandara's password dialog. In a terminal: the update command opens there
 In a terminal
+In focus
 In front
 In logical pixels; apps and the compositor scale it on HiDPI screens
 In the background
@@ -7438,7 +7436,6 @@ Select a region to capture
 Select a screen region with a QR code and add the account it holds
 Select a shortcut to edit its values.
 Select all
-Select an area
 Select area
 Selected
 Selected on open
@@ -11421,7 +11418,6 @@ your default
 {system} keeps its system image read-only, and the next system update removes packages added to it, so Mandara installs only into your home folder. Not available here: {packages}
 {system} replaces its system files with every update, so the admin helper and Mandara Login are skipped; Studio's administrator actions stay unavailable.
 {taken} taken
-{taken} taken · {skipped} skipped
 {target} has no valid host
 {target} has no valid port
 {target} isn't a valid URL

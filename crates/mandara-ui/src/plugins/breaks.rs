@@ -42,7 +42,7 @@ use mandara_theme::{Color, MandaraPalette};
 use serde_json::json;
 
 use super::extras::caption;
-use super::panel_fx::{EXPIRY_MARGIN, HEADER_H, PILL_H_PX, chip, dot_ring, duration_short, glass_card, header, partner, pill_button, readable, redraw_in, wash, WASH_IDLE_BAR};
+use super::panel_fx::{EXPIRY_MARGIN, HEADER_H, PILL_H_PX, dot_ring, duration_short, glass_card, header, partner, pill_button, readable, redraw_in, wash, WASH_IDLE_BAR};
 use super::{fn_view, follow};
 use crate::bidi::Bidi as _;
 use crate::fonts::{fonts, tabular_nums};
@@ -521,8 +521,8 @@ fn panel_view(p: &PanelCx, palette: &MandaraPalette, window: &mut Window, cx: &m
         Some(le) => tf("Every {every} min · {short} s · long break every {long} min", &[("every", &(st.rules.every.as_secs() / SECS_PER_MIN)), ("short", &st.rules.short.as_secs()), ("long", &(le.as_secs() / SECS_PER_MIN))]),
         None => tf("Every {every} min · {short} s", &[("every", &(st.rules.every.as_secs() / SECS_PER_MIN)), ("short", &st.rules.short.as_secs())]),
     };
-    let today_chip = chip("check", tf("{taken} taken · {skipped} skipped", &[("taken", &taken), ("skipped", &skipped)]), accent, palette).into_any_element();
-    let head = header("eye", accent, t("Eye breaks"), rhythm, palette, Some(today_chip));
+    // Today's counts are in the card below; the rhythm needs the whole line.
+    let head = header("eye", accent, t("Eye breaks"), rhythm, palette, None);
     let Some(n) = snap else {
         return div().size_full().p(px(PAD)).child(head).into_any_element();
     };

@@ -331,9 +331,10 @@ fn hero(s: &Status, busy: Option<&Busy>, palette: &MandaraPalette, cx: &App) -> 
                         .items_center()
                         .gap(px(tokens::SM))
                         .child(div().size(px(CHIP_DOT_PX)).rounded_full().bg(accent.hsla()).when(connected, |el| el.shadow(vec![glow(accent.with_alpha(DOT_GLOW.0), DOT_GLOW.1, 0.0, 0.0)])))
-                        .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(accent.hsla()).child(state))
-                        .when_some(me.and_then(Node::ip), |el, ip| el.child(address("ts-self-ip", ip, palette, cx))),
-                ),
+                        .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).text_color(accent.hsla()).child(state)),
+                )
+                // On its own line: beside the state it ran under the button.
+                .when_some(me.and_then(Node::ip), |el, ip| el.child(div().row().child(address("ts-self-ip", ip, palette, cx)))),
         )
         .child(button)
         .into_any_element()

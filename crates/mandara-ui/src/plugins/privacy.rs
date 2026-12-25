@@ -112,7 +112,7 @@ pub fn register(r: &mut PluginRegistry) {
             move |palette, _, cx| {
                 let st = crate::alerts::privacy_state(cx);
                 let accent = readable(if st.any() { palette.urgent_coral } else { palette.primary }, palette);
-                let subtitle = crate::alerts::privacy_summary(&st);
+                let subtitle = if st.any() { crate::alerts::privacy_summary(&st) } else { t("Nothing in use").into() };
                 let mut col = div().flex().flex_col().gap(px(tokens::MD)).child(reveal(&p, 0, header("shield", accent, t("Privacy"), subtitle, palette, None)));
                 let mut h = PAD * 2.0 + HEADER_H;
                 if !st.any() {

@@ -257,6 +257,16 @@ right in many more places.
   names: the days of Screen time, in its panel and on the desktop, the battery
   history, and World clock's meeting planner with the day of every city under
   it.
+- Tailscale shows this device's address on a line of its own. It ran under the
+  *Disconnect* button.
+- A long folder name no longer pushes a disk's percentage out of the System
+  card in the sidebar.
+- Captions in Eye breaks, Privacy, Prayer times and Screenshot fit their
+  place, instead of ending in “…”.
+- A dock icon's label steps aside while its stack or menu is open, so the first
+  file of a stack is no longer covered.
+- The color picker's details change with the language at once, and the mark on
+  its black contrast card is readable in the light theme too.
 - Text lined up at the right or in the middle reaches its edge in every row.
   Rows that went on below stood a few pixels short of it.
 - The dot that marks the running compositor in Studio shows in the light
