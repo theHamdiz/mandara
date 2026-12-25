@@ -273,6 +273,7 @@ from an existing desktop.
 ## Learn more
 
 - **[Documentation](docs/README.md)**: every feature, one topic per page
+- **[Wiki](https://github.com/theHamdiz/mandara/wiki)**: the same guides, searchable and grouped by what you want to do
 - **[FAQ](docs/faq.md)**: common questions about config, updates, scripting and plugins
 - **[Using Mandara](docs/usage.md)**: commands and default shortcuts
 - **[Plugins](docs/plugins.md)** and **[writing your own](PLUGINS.md)**

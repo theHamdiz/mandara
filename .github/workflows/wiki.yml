@@ -1,0 +1,70 @@
+# The GitHub wiki, rebuilt from the guides whenever they change on main.
+#
+# `cargo xtask wiki` cuts docs/, PLUGINS.md, AGENTS.md and CONTRIBUTING.md
+# into the pages listed in xtask/src/wiki/plan.toml and fails on a broken
+# link. GitHub creates a wiki only when its first page is saved on the
+# website; until then the run warns and publishes nothing.
+name: Wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**.md"
+      - PLUGINS.md
+      - AGENTS.md
+      - CONTRIBUTING.md
+      - "xtask/src/wiki.rs"
+      - "xtask/src/wiki/**"
+      - .github/workflows/wiki.yml
+  workflow_dispatch:
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish the wiki
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # The wiki is a repository of its own that this scope covers.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the wiki
+        id: wiki
+        run: |
+          if git clone --quiet "https://github.com/${GITHUB_REPOSITORY}.wiki.git" "$RUNNER_TEMP/wiki"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The wiki has no pages yet. Save its first page at https://github.com/${GITHUB_REPOSITORY}/wiki, then run this workflow again."
+          fi
+
+      - name: Build the pages
+        if: steps.wiki.outputs.ready == 'true'
+        run: cargo xtask wiki --out "$RUNNER_TEMP/wiki"
+
+      - name: Publish
+        if: steps.wiki.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/wiki"
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The wiki is up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --quiet -m "docs: follow the guides at ${GITHUB_SHA::9}"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --quiet origin HEAD

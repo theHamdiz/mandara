@@ -312,6 +312,7 @@ existing widgets. Eligible kinds can also be added to
   <br/>
   <sub>Studio → Desktop → Widgets: the plate, <b>Shape and frame</b>, outline, shadow, chrome and header of one widget.</sub>
 </p>
+
 - **Each widget, your way:** size, opacity, colour and accent (automatic
   over the wallpaper, the theme's, or your own `#rrggbb` / `oklch(…)`),
   alignment, a shadow or glow and its strength, and a frosted glass or

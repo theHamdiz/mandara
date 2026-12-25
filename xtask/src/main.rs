@@ -56,6 +56,7 @@
 //! - `templates sync [--check | --pinned] [--keep-on-failure]`: the app
 //!   templates built into Mandara, snapshotted from their upstream
 //!   repositories (see [`templates`]).
+//! - `wiki --out DIR`: the GitHub wiki, built from the guides (see [`wiki`]).
 
 mod art;
 mod banners;
@@ -75,6 +76,7 @@ mod release_key;
 mod resource_check;
 mod sandbox;
 mod templates;
+mod wiki;
 #[cfg(test)]
 mod bootstrap_tests;
 #[cfg(test)]
@@ -601,8 +603,9 @@ fn main() {
         Some("prune") => prune::prune(rest),
         Some("release-key") => release_key::release_key(rest),
         Some("templates") => templates::templates(rest),
+        Some("wiki") => wiki::wiki(rest),
         _ => {
-            eprintln!("usage: cargo xtask <status [--json] | bump [--dry-run] [--commit] [--tag] [--init] [--refresh-templates] | verify | changelog [VERSION] | dist --target <triple> [--bin PATH] [--variant NAME] [--out DIR] | plugins [--out DIR] | checksums [--out DIR] | build [--target <triple>] [--variant NAME] [--profile P] [--features F] [--no-default-features] [--out DIR] [--no-readme] | art [--check | --compose [--only ID] [--out DIR] | --calligraphy] | banners [--check] | bootstrap [--check] | delta --old BIN --new BIN --out PATCH | apply-delta --old BIN --patch PATCH --out BIN [--sha256 HEX] | update-part --target <triple> [--variant NAME] [--out DIR] [--previous OLD.tar.gz] | plugin-delta --new ARCHIVE [--old ARCHIVE] --out DIR | langpacks [--version V | --bin PATH] [--dir DIR] [--out DIR] | resource-check BIN [config.toml] | nix-runner <prepare | report> | sandbox <up | down | shot | matte | msg | pointer | studio | shell | audio | notify | env> … | mosaic OUT.png --cols N [--width PX] [--gap PX] [--radius PX] [--theme dark|light] TILE… | prune [--max-gib N] [--watch MINUTES] [--dir PATH]… [--cargo-cache] [--dry-run] | release-key <new [--repo OWNER/NAME] [--secret NAME] [--backup PATH] [--force] | sign FILE [--env NAME]> | templates sync [--check | --pinned] [--keep-on-failure]>");
+            eprintln!("usage: cargo xtask <status [--json] | bump [--dry-run] [--commit] [--tag] [--init] [--refresh-templates] | verify | changelog [VERSION] | dist --target <triple> [--bin PATH] [--variant NAME] [--out DIR] | plugins [--out DIR] | checksums [--out DIR] | build [--target <triple>] [--variant NAME] [--profile P] [--features F] [--no-default-features] [--out DIR] [--no-readme] | art [--check | --compose [--only ID] [--out DIR] | --calligraphy] | banners [--check] | bootstrap [--check] | delta --old BIN --new BIN --out PATCH | apply-delta --old BIN --patch PATCH --out BIN [--sha256 HEX] | update-part --target <triple> [--variant NAME] [--out DIR] [--previous OLD.tar.gz] | plugin-delta --new ARCHIVE [--old ARCHIVE] --out DIR | langpacks [--version V | --bin PATH] [--dir DIR] [--out DIR] | resource-check BIN [config.toml] | nix-runner <prepare | report> | sandbox <up | down | shot | matte | msg | pointer | studio | shell | audio | notify | env> … | mosaic OUT.png --cols N [--width PX] [--gap PX] [--radius PX] [--theme dark|light] TILE… | prune [--max-gib N] [--watch MINUTES] [--dir PATH]… [--cargo-cache] [--dry-run] | release-key <new [--repo OWNER/NAME] [--secret NAME] [--backup PATH] [--force] | sign FILE [--env NAME]> | templates sync [--check | --pinned] [--keep-on-failure] | wiki --out DIR>");
             std::process::exit(EXIT_USAGE);
         }
     };

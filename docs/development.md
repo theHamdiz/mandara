@@ -106,6 +106,23 @@ When changing this control, verify actual clipboard contents, Enter and Space,
 blocked permissions, both colour schemes and narrow screens in a private browser,
 and repeated presses with a real screen reader (Orca, NVDA or VoiceOver).
 
+## The wiki: `cargo xtask wiki`
+
+The [GitHub wiki](https://github.com/theHamdiz/mandara/wiki) has no text of its
+own. `cargo xtask wiki --out DIR` builds it from the guides in `docs/`,
+`PLUGINS.md`, `AGENTS.md` and `CONTRIBUTING.md`:
+
+- `xtask/src/wiki/plan.toml` lists the groups and pages of the sidebar. A page
+  takes named headings of a guide, or the rest of it. New headings appear on
+  their own.
+- Links between guides become links between wiki pages, also where a guide was
+  split. Pictures are served from the repository.
+- A link that leads nowhere, a renamed heading or a guide missing from the plan
+  fails the command and `cargo test -p xtask`.
+
+`.github/workflows/wiki.yml` publishes the pages when a guide changes on
+`main`. Changes made on the wiki itself are replaced, so edit the guides.
+
 ## Warnings are errors
 
 `[workspace.lints]` in `Cargo.toml` denies every compiler warning and

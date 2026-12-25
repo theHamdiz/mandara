@@ -117,6 +117,7 @@ conversation rely on `catch_unwind`, so never switch them to `abort`.
 | `cargo xtask art [--check]` | Regenerates (or validates) the plugin artwork embedded in the binary. |
 | `cargo xtask resource-check target/release/mandara` | Runs a release binary in a throw-away headless session and checks its idle memory, threads and CPU against the budget. |
 | `cargo xtask sandbox up` / `shot` / `msg` / `studio` / `down` | A private headless demo desktop for screenshots and end-to-end tests ([docs/development.md](docs/development.md)). |
+| `cargo xtask wiki --out DIR` | Builds the GitHub wiki from the guides ([docs/development.md](docs/development.md#the-wiki-cargo-xtask-wiki)). |
 
 Checks that guard the codebase and fail `cargo test` when you break a rule:
 
@@ -532,6 +533,9 @@ Every user-facing change updates its docs in the same change:
 - The guides in [`docs/`](docs) ([index](docs/README.md)): features by
   area, install, usage, plugins (table and counts), Studio pages,
   commands, configuration; screenshots come from the sandbox.
+  The [wiki](https://github.com/theHamdiz/mandara/wiki) is built from them on every
+  push to `main`: a new guide or a renamed heading also belongs in
+  `xtask/src/wiki/plan.toml` (a test says so).
 - [PLUGINS.md](PLUGINS.md) when the plugin interface or tooling changes
   (its tests check the budgets and exports).
 - The installer's per-distribution package tables

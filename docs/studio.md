@@ -294,6 +294,8 @@ and verifies models, and provides a dry-run test bench. See
 
 ## In depth
 
+### Desktop and bar designers
+
 - **Desktop → Widgets**: a scaled preview of the display — the
   wallpaper's thumbnail with every widget drawn by the shell's own
   software painters — above a gallery that adds a clock (live
@@ -375,6 +377,9 @@ and verifies models, and provides a dry-run test bench. See
   appears once something in the group differs from them.
 - **Everything is live**: the bar, open panels, the sidebar, the launcher,
   OSDs and the dock redraw in place on every edit, without reopening.
+
+### Compositor
+
 - **Compositor control** for MangoWM, Niri, Hyprland, Umbriel, Sway and River: gaps, borders,
   rounding, blur, shadows, opacity, window rules and keybinds, one-click
   window-look presets and common window rules, gaps that follow the bar,
@@ -432,6 +437,9 @@ and verifies models, and provides a dry-run test bench. See
   changes. The same is `mandara msg compositor check` / `fix`, and
   `mandara setup --check` / `--fix` without a running shell (see
   [install](install.md#config-doctor)).
+
+### Notifications, sound and displays
+
 - **Notifications, On-screen displays, Privacy**: popup placement (or joined
   to the bar) and timeouts per urgency, a rules editor with one-click rules
   for recent apps, quiet modes, history limits; every OSD kind; indicator
@@ -473,6 +481,9 @@ and verifies models, and provides a dry-run test bench. See
   screen refuses the warmer colours (another night-light app such as
   wlsunset holds them, or the driver won't), a notification says so and
   names the app it finds.
+
+### Plugin store
+
 - **Plugins**: a plugin store with five places and one search. **Discover**
   is the store front: a featured hero that rotates through the plugins'
   cover art (paused under the pointer, stopped whenever Studio or the tab
@@ -532,6 +543,9 @@ and verifies models, and provides a dry-run test bench. See
   sound and devices, folder and file name; choices the recorder in use
   can't do are greyed out with the reason),
   including the `[[settings]]` a third-party plugin declares.
+
+### Accounts and network
+
 - **Users**: create, edit and delete accounts through AccountsService:
   full name, e-mail, language, administrator or standard, automatic login,
   locking, and passwords (strength meter, hashed with SHA-512 crypt in pure
@@ -554,6 +568,9 @@ and verifies models, and provides a dry-run test bench. See
   pairing dialog (`org.bluez.Agent1`: passkey compare, PIN, authorize),
   trusted devices reconnecting on power-on, adapter choice and connection
   notifications.
+
+### Sound, cursor and icon themes
+
 - **Sound themes** (Themes → Sounds, `mandara studio themes/sounds`; the
   opt-in `sound-themes` plugin — switched off, the tab shows the plugin's
   cover, what it touches and *Enable*, and nothing is read or written):
@@ -661,6 +678,9 @@ and verifies models, and provides a dry-run test bench. See
     restores each one that still holds Mandara's value.
   - **Your own icon sets** and **Also installed** work like the cursor
     ones (`mandara msg icons import <path|url>`).
+
+### Input and applications
+
 - **Input**: keyboard layouts (search, variants, order, switch shortcut,
   short bar labels like EN / ع), repeat delay / rate, Num Lock, mouse and
   touchpad (acceleration, speed, natural scrolling, tap-to-click, drag
@@ -746,6 +766,9 @@ and verifies models, and provides a dry-run test bench. See
     the terminal for terminal apps (the same settings as Launcher → Starting
     apps; it falls back to the preferred terminal), a live example, and
     window → app matches for icons.
+
+### Passwords, backups and maintenance
+
 - **Security / Keyrings & passwords (General)**: *Authentication dialogs* is Mandara's polkit
   agent; *GNOME Keyring prompts* makes Mandara gnome-keyring's system
   prompter (`org.gnome.keyring.SystemPrompter`), so unlocking a keyring,
@@ -778,6 +801,48 @@ and verifies models, and provides a dry-run test bench. See
   you can choose another. **Repair all** leaves that choice alone.
 - **Performance**: the shell's own CPU, RAM and threads, and a supervisor
   you can turn off.
+
+### Widgets on the login and lock screens
+
+**Login & Lock Screens → Login → Layout → Widgets** and **Lock → Widgets**
+share the passive widget editor: a gallery, **Copy from desktop**, anchor,
+offsets, scale, opacity and a separate public-weather location choice.
+Copies stay independent of the desktop; login changes still need **Apply
+to login screen**. KWin shows a reason because Plasma owns its secure
+locker. [Details](lock-and-login.md#widgets-on-login-and-lock-screens).
+
+### App templates
+
+**Templates** opens on a
+searchable catalog with every match in one list; its page tabs (the same
+underlined bar as Themes, Desktop and Login & Lock) move between
+**Mandara apps**, the catalog, **Your templates** and **Template sources**, with
+the selected editor directly below them. Native app switches live under **Mandara
+apps**, led by **Desktop colors** (on by default), the palette file every app
+that draws its own controls can read ([details](app-themes.md#desktop-colors-for-every-app));
+install or update individual templates and write your own TOML there.
+Setup commands are a separate opt-in. Results and errors
+appear on the page; [App themes](app-themes.md) explains setup and restoration.
+The page belongs to the App templates plugin (on by default): switched off,
+Mandara stops writing app themes (an Apply already under way stops before its
+next app or template), apps keep the colours they already have, and the page
+offers the plugin.
+
+### Display changes
+
+**Displays** shares its Keep/Revert countdown with shell commands. Applying a
+draft keeps unrelated changes made while the page was open. Kept arrangements
+survive theme and Look changes, restarts and updates. Widget settings explain
+when a layout fixes text positions or needs a header, rather than presenting
+controls that appear to do nothing.
+
+### Backups and app permissions
+
+The opt-in [Backups](backups.md) and [App permissions](app-permissions.md)
+plugins are available in **Plugins**. Backups' Settings contains the repository,
+password-file path, source folders, local snapshot locations and cache age.
+Their panels handle the everyday actions and review each destructive storage
+operation before it runs.
 
 ### Font library (Typography)
 
@@ -953,39 +1018,3 @@ with an option to hide corners between adjacent displays.
   / Ctrl+K add bold / italic / a link, Ctrl+Shift+8 toggles a bullet,
   Tab / Shift+Tab nest list items. Arabic paragraphs align right; code
   stays left to right.
-
-
-**Login & Lock Screens → Login → Layout → Widgets** and **Lock → Widgets**
-share the passive widget editor: a gallery, **Copy from desktop**, anchor,
-offsets, scale, opacity and a separate public-weather location choice.
-Copies stay independent of the desktop; login changes still need **Apply
-to login screen**. KWin shows a reason because Plasma owns its secure
-locker. [Details](lock-and-login.md#widgets-on-login-and-lock-screens).
-
-**Templates** opens on a
-searchable catalog with every match in one list; its page tabs (the same
-underlined bar as Themes, Desktop and Login & Lock) move between
-**Mandara apps**, the catalog, **Your templates** and **Template sources**, with
-the selected editor directly below them. Native app switches live under **Mandara
-apps**, led by **Desktop colors** (on by default), the palette file every app
-that draws its own controls can read ([details](app-themes.md#desktop-colors-for-every-app));
-install or update individual templates and write your own TOML there.
-Setup commands are a separate opt-in. Results and errors
-appear on the page; [App themes](app-themes.md) explains setup and restoration.
-The page belongs to the App templates plugin (on by default): switched off,
-Mandara stops writing app themes (an Apply already under way stops before its
-next app or template), apps keep the colours they already have, and the page
-offers the plugin.
-
-**Displays** shares its Keep/Revert countdown with shell commands. Applying a
-draft keeps unrelated changes made while the page was open. Kept arrangements
-survive theme and Look changes, restarts and updates. Widget settings explain
-when a layout fixes text positions or needs a header, rather than presenting
-controls that appear to do nothing.
-
-
-The opt-in [Backups](backups.md) and [App permissions](app-permissions.md)
-plugins are available in **Plugins**. Backups' Settings contains the repository,
-password-file path, source folders, local snapshot locations and cache age.
-Their panels handle the everyday actions and review each destructive storage
-operation before it runs.
