@@ -8,7 +8,7 @@
 //! Desktop clocks, then the language, unless the widget chooses them
 //! ([`mandara_config::widget_text`]).
 
-use chrono::NaiveDate;
+use chrono::{Datelike as _, NaiveDate, TimeDelta};
 use mandara_config::desktop::DateTimeConfig;
 use mandara_config::desktop_widgets::{Calendar, ClockWidget, TextOptions};
 use mandara_config::widget_text::hijri_at_home;
@@ -148,6 +148,66 @@ pub fn dated(l: &Lingo, date: &NaiveDate, pattern: &str, hijri: Option<HijriDate
     let g = l.calendar.gregorian().then(|| l.date(date, pattern));
     let h = if l.calendar.hijri() { Some(hijri.map(|h| l.hijri_day_month(h)).unwrap_or_default()) } else { None };
     [g, h].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(sep)
+}
+
+/// How a calendar card counts its days: by Hijri months when it is set to
+/// the Hijri calendar alone, by Gregorian months otherwise.
+#[derive(Copy, Clone, Debug)]
+pub struct DayCount {
+    /// The moon-sighting correction, while the card counts Hijri days.
+    hijri: Option<i64>,
+    /// The day the card marks: after sunset the Hijri day is tomorrow's.
+    pub today: NaiveDate,
+}
+
+impl DayCount {
+    /// `hijri` is today's Hijri date as [`HijriDate`] gives it, `offset`
+    /// the owner's correction it was read with.
+    pub fn of(l: &Lingo, today: NaiveDate, hijri: Option<HijriDate>, offset: i64) -> Self {
+        let Some(h) = hijri.filter(|_| l.calendar.hijri() && !l.calendar.gregorian()) else {
+            return Self { hijri: None, today };
+        };
+        let count = Self { hijri: Some(offset), today };
+        match today.succ_opt() {
+            Some(next) if hijri_of(next + TimeDelta::days(offset)) == h => Self { today: next, ..count },
+            _ => count,
+        }
+    }
+
+    /// `(year, month, day)` of `d`.
+    fn date(&self, d: NaiveDate) -> HijriDate {
+        match self.hijri {
+            Some(offset) => hijri_of(d + TimeDelta::days(offset)),
+            None => (i64::from(d.year()), d.month() as usize, i64::from(d.day())),
+        }
+    }
+
+    /// The first day of today's month.
+    pub fn first(&self) -> NaiveDate {
+        self.today - TimeDelta::days(self.date(self.today).2 - 1)
+    }
+
+    /// Whether `d` is in today's month.
+    pub fn this_month(&self, d: NaiveDate) -> bool {
+        let (a, b) = (self.date(d), self.date(self.today));
+        (a.0, a.1) == (b.0, b.1)
+    }
+
+    /// How far into its year today is. Hijri months have 30 and 29 days in
+    /// turn; only the last can gain one.
+    pub fn day_of_year(&self, l: &Lingo) -> String {
+        if self.hijri.is_none() {
+            return l.date(&self.today, "%j");
+        }
+        let (_, month, day) = self.date(self.today);
+        l.hijri_digits(format!("{:03}", 29 * (month as i64 - 1) + month as i64 / 2 + day))
+    }
+
+    /// The number written on `d`.
+    pub fn number(&self, l: &Lingo, d: NaiveDate) -> String {
+        let day = self.date(d).2;
+        if self.hijri.is_some() { l.hijri_digits(day) } else { l.digits(day.to_string()) }
+    }
 }
 
 /// The Hijri date of `date` (no sunset rule: for previews and tests).

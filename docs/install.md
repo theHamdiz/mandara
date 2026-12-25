@@ -5,7 +5,7 @@ One command, from any shell (bash, zsh or fish):
 On the website, use **Copy** beside a command example to copy its text.
 
 ```bash
-sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://thehamdiz.github.io/mandara/install.sh -o "$f" && sh "$f" "$@"' sh
+sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://mandara.sh/install.sh -o "$f" && sh "$f" "$@"' sh
 ```
 
 The small [download script](../install.sh) shows Mandara's phoenix and the
@@ -39,13 +39,13 @@ Installation, configuration and administrator prompts stay in the Rust
 `mandara install` command. Forward its options with `"$@"`:
 
 ```bash
-sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://thehamdiz.github.io/mandara/install.sh -o "$f" && sh "$f" "$@"' sh --dry-run
+sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://mandara.sh/install.sh -o "$f" && sh "$f" "$@"' sh --dry-run
 ```
 
 For an existing Plasma Wayland session:
 
 ```bash
-sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://thehamdiz.github.io/mandara/install.sh -o "$f" && sh "$f" "$@"' sh --compositor kwin --no-greeter
+sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://mandara.sh/install.sh -o "$f" && sh "$f" "$@"' sh --compositor kwin --no-greeter
 ```
 
 Options are forwarded unchanged, including paths with spaces. Temporary
@@ -401,7 +401,7 @@ Linux ones. Install it with the same kind of one-line command, using
 FreeBSD's own `fetch` (no curl needed):
 
 ```sh
-sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && fetch -o "$f" https://thehamdiz.github.io/mandara/install.sh && sh "$f" "$@"' sh
+sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && fetch -o "$f" https://mandara.sh/install.sh && sh "$f" "$@"' sh
 ```
 
 The download script sees FreeBSD (`uname -s`), downloads the FreeBSD
@@ -492,7 +492,7 @@ their own tool replaces as a whole, so no package manager can install into
 the running system. The same one-line install works there:
 
 ```bash
-sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://thehamdiz.github.io/mandara/install.sh -o "$f" && sh "$f" "$@"' sh
+sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://mandara.sh/install.sh -o "$f" && sh "$f" "$@"' sh
 ```
 
 The download script says it found an image-based system, downloads and

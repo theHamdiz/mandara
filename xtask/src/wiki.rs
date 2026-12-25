@@ -354,7 +354,7 @@ fn sidebar(plan: &Plan) -> String {
 
 fn footer() -> String {
     format!(
-        "{MARK} -->\n\n[Website](https://thehamdiz.github.io/mandara/) · [Releases]({REPO}/releases) · [Report an issue]({REPO}/issues/new/choose) · [Discussions]({REPO}/discussions) · [Discord](https://discord.gg/kPBaS2reQ3)\n\n<sub>This wiki is built from the [guides in the repository]({REPO}/tree/main/docs). Changes made here are replaced; edit the guides instead.</sub>\n"
+        "{MARK} -->\n\n[Website](https://mandara.sh/) · [Releases]({REPO}/releases) · [Report an issue]({REPO}/issues/new/choose) · [Discussions]({REPO}/discussions) · [Discord](https://discord.gg/kPBaS2reQ3)\n\n<sub>This wiki is built from the [guides in the repository]({REPO}/tree/main/docs). Changes made here are replaced; edit the guides instead.</sub>\n"
     )
 }
 

@@ -9,7 +9,7 @@ everything about it, one topic per page. New here? Start with
 The same guides are on the [wiki](https://github.com/theHamdiz/mandara/wiki), split into shorter pages
 with a search of its own.
 
-For a visual tour, try the [Look previews on the website](https://thehamdiz.github.io/mandara/).
+For a visual tour, try the [Look previews on the website](https://mandara.sh/).
 
 ## Getting started
 

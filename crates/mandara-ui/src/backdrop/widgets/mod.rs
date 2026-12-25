@@ -140,6 +140,8 @@ pub struct WidgetScene {
     /// Today's Hijri date (the day begins at Maghrib), while a widget may
     /// show it.
     pub hijri: Option<HijriDate>,
+    /// The owner's moon-sighting correction, for the other days a card shows.
+    pub hijri_offset: i64,
     /// The weather in full, while a weather widget shows.
     pub forecast: Option<Forecast>,
     /// The World clock plugin's cities (a world clock widget without its
@@ -563,6 +565,7 @@ impl Default for WidgetScene {
             moving: None,
             surface: Color::oklch(0.22, 0.02, 250.0),
             hijri: None,
+            hijri_offset: 0,
             forecast: None,
             world_cities: Vec::new(),
             week_start: 0,
@@ -1833,6 +1836,7 @@ fn lay_out_fit(
                 now,
                 &Lingo::of(&d.locale, scene.rtl, None),
                 scene.hijri,
+                scene.hijri_offset,
                 scene.week_start,
                 scene.h24,
                 k,
@@ -2451,7 +2455,7 @@ pub fn step_static(
                 o.primary.to_rgba8(),
                 o.fonts,
                 &scene.weather,
-                &scene.hijri,
+                (scene.hijri, scene.hijri_offset),
             ),
             (
                 scene.h24,

@@ -512,3 +512,9 @@ fn the_wiki_is_built_without_a_token_and_published_from_main_alone() {
     assert!(before.iter().any(|step| step["run"].as_str().is_some_and(|run| run.starts_with("cargo xtask wiki"))));
     assert!(publish["run"].as_str().unwrap().contains("push"));
 }
+
+#[test]
+fn commits_on_main_never_cancel_each_others_ci() {
+    let ci: serde_yaml_ng::Value = serde_yaml_ng::from_str(&std::fs::read_to_string(crate::root().join(".github/workflows/ci.yml")).unwrap()).unwrap();
+    assert_eq!(ci["concurrency"]["group"].as_str(), Some("ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}"));
+}

@@ -53,7 +53,7 @@
 
 <p align="center">
   <a href="docs/install.md"><b>Install</b></a> ·
-  <a href="https://thehamdiz.github.io/mandara/">Website</a> ·
+  <a href="https://mandara.sh/">Website</a> ·
   <a href="docs/README.md"><b>Documentation</b></a> ·
   <a href="docs/studio.md">Studio</a> ·
   <a href="docs/plugins.md">Plugins</a> ·
@@ -227,7 +227,7 @@ Al-Dossary, Abdulrashid Sufi and Abdul Basit Abdul Samad.
 One command, from any shell:
 
 ```bash
-sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://thehamdiz.github.io/mandara/install.sh -o "$f" && sh "$f" "$@"' sh
+sh -c 'f=$(mktemp) && trap "rm -f -- \"\$f\"" 0 && curl --proto =https -fL https://mandara.sh/install.sh -o "$f" && sh "$f" "$@"' sh
 ```
 
 The download shows size and progress, verifies the signature and checksum, and opens
@@ -304,7 +304,7 @@ little nicer, you can help cover development time and AI credits:
 ### Donate crypto
 
 Scan a code with your wallet, or press the copy button on an address below.
-On [the website](https://thehamdiz.github.io/mandara/#support) each address
+On [the website](https://mandara.sh/#support) each address
 also opens straight in your wallet app.
 
 <table>

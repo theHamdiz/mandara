@@ -306,7 +306,7 @@ pub fn hijri_today(cfg: &ShellConfig, cx: &App) -> (i64, usize, i64) {
 }
 
 /// The days the Hijri date was set apart from the computed one.
-fn hijri_offset(cfg: &ShellConfig) -> i64 {
+pub fn hijri_offset(cfg: &ShellConfig) -> i64 {
     cfg.plugins.setting(crate::plugins::prayer::ID, "hijri_offset", 0)
 }
 
