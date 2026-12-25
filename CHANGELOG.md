@@ -139,6 +139,8 @@ About → What's new shows it too.
   “1 notifications”, and so did single verses, hadith, books, surahs and
   search results. Arabic and Russian use the right form for each number of
   notifications, such as “إشعاران” and “11 إشعارًا”.
+- **A repeated notification shows how often it came.** Its “×3” was black on
+  dark pop-ups.
 - **“About” in a plugin's settings points back**, to the page it returns to.
 - **Marathi calls a surah a surah.** It read “sun” throughout the Qur'an
   plugin.
