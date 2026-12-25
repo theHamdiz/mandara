@@ -5968,7 +5968,7 @@
 "Family" = "Famiglia"
 "Feels like {temp}" = "Percepita {temp}"
 "From the language" = "Dalla lingua"
-"For every desktop clock and widget; one that chooses its own in Desktop widgets keeps it" = "Per tutti gli orologi e i widget del desktop; chi ha le proprie in Widget del desktop le mantiene"
+"For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it" = "Per tutti gli orologi e i widget del desktop tranne Hadith, Corano e Jannah; chi ha le proprie in Widget del desktop le mantiene"
 "The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu" = "La data su orologi e widget del desktop; dalla lingua è quella gregoriana, con accanto quella hijri in arabo, persiano e urdu"
 "Digits" = "Cifre"
 "Gauges" = "Indicatori"

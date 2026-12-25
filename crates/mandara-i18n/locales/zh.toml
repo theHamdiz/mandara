@@ -6024,7 +6024,7 @@
 "Family" = "字体族"
 "Feels like {temp}" = "体感 {temp}"
 "From the language" = "跟随语言"
-"For every desktop clock and widget; one that chooses its own in Desktop widgets keeps it" = "用于所有桌面时钟和小组件；在“桌面小组件”中单独选择过的保持不变"
+"For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it" = "用于除圣训、古兰经和天园外的所有桌面时钟和小组件；在“桌面小组件”中单独选择过的保持不变"
 "The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu" = "桌面时钟和小组件上的日期；“跟随语言”为公历，阿拉伯语、波斯语和乌尔都语还会在旁边显示伊斯兰历"
 "Digits" = "数字"
 "Gauges" = "仪表"

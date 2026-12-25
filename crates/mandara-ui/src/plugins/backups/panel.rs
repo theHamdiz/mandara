@@ -24,7 +24,8 @@ const PROGRESS_H: f32 = 5.0;
 fn button(id: impl Into<SharedString>, glyph: &'static str, label: impl Into<SharedString>, p: &MandaraPalette, action: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let action: super::super::panel_fx::controls::Action = std::rc::Rc::new(action);
     let click = action.clone();
-    super::super::panel_fx::controls::keyboard(pill_button(id.into(), Some(glyph), label, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action).into_any_element()
+    // In a row of its own, so a column does not stretch it.
+    div().flex_none().row().child(super::super::panel_fx::controls::keyboard(pill_button(id.into(), Some(glyph), label, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action)).into_any_element()
 }
 
 fn snapshot(row: &super::timeline::Row, busy: bool, model: &Shared, p: &MandaraPalette) -> AnyElement {
@@ -181,5 +182,5 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
         }
     }
     let shared = model.clone();
-    body.child(list).child(div().row().child(button("backups-refresh", "refresh", t("Refresh"), p, move |_, cx| jobs::refresh(&shared, true, cx)))).into_any_element()
+    body.child(list).child(button("backups-refresh", "refresh", t("Refresh"), p, move |_, cx| jobs::refresh(&shared, true, cx))).into_any_element()
 }

@@ -1930,7 +1930,7 @@
 "From nothing to a plugin in your bar. Run these in a terminal; the last step copies it straight into your development folder." = "از صفر تا افزونه‌ای در نوار شما. این‌ها را در یک ترمینال اجرا کنید؛ مرحلهٔ آخر آن را مستقیماً در پوشهٔ توسعهٔ شما کپی می‌کند."
 "From the installer's own records." = "از سوابق خود نصب‌کننده."
 "From the language" = "بر اساس زبان"
-"For every desktop clock and widget; one that chooses its own in Desktop widgets keeps it" = "برای همهٔ ساعت‌ها و ابزارک‌های میز کار؛ هرکدام که در «ابزارک‌های میز کار» انتخاب خودش را دارد، همان را نگه می‌دارد"
+"For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it" = "برای همهٔ ساعت‌ها و ابزارک‌های میز کار جز حدیث، قرآن و بهشت؛ هرکدام که در «ابزارک‌های میز کار» انتخاب خودش را دارد، همان را نگه می‌دارد"
 "The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu" = "تاریخ روی ساعت‌ها و ابزارک‌های میز کار؛ «بر اساس زبان» یعنی میلادی، و در عربی، فارسی و اردو همراه با هجری قمری"
 "Digits" = "ارقام"
 "From your playlist ({count})" = "از فهرست پخش شما ({count})"

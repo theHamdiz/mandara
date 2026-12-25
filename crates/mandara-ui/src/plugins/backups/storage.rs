@@ -117,7 +117,8 @@ fn refresh(model: &Shared, cx: &mut App) {
 fn action(id: impl Into<SharedString>, title: &'static str, glyph: &'static str, p: &MandaraPalette, callback: impl Fn(&mut Window, &mut App) + 'static) -> AnyElement {
     let action: super::super::panel_fx::controls::Action = std::rc::Rc::new(callback);
     let click = action.clone();
-    super::super::panel_fx::controls::keyboard(pill_button(id.into(), Some(glyph), title, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action).into_any_element()
+    // In a row of its own, so a column does not stretch it.
+    div().flex_none().row().child(super::super::panel_fx::controls::keyboard(pill_button(id.into(), Some(glyph), title, readable(p.primary, p), p, move |window, cx| click(window, cx)), p, action)).into_any_element()
 }
 
 pub(super) fn review(model: &Shared, request: Request, cx: &mut App) {
@@ -199,7 +200,7 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
     }
     if let Some(mount) = &storage.selected {
         let shared = model.clone();
-        body = body.child(action("storage-all-disks", t("All filesystems"), "chevron-left", p, move |_, cx| {
+        body = body.child(action("storage-all-disks", t("All filesystems"), crate::bidi::dir_icon("chevron-left"), p, move |_, cx| {
             if shared.borrow().active.is_some() { return; }
             shared.borrow_mut().storage.clear(); refresh(&shared, cx); shared.borrow().views.notify(cx);
         }))
@@ -259,8 +260,8 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
             if rows.len() > ROWS_PER_PAGE {
                 let previous = model.clone(); let next = model.clone();
                 let mut pages = div().row().gap(px(tokens::SM));
-                if page > 0 { pages = pages.child(action("snapshots-previous", t("Previous"), "chevron-left", p, move |_, cx| { let mut state = previous.borrow_mut(); state.storage.move_page(false); state.views.notify(cx); })); }
-                if (page + 1) * ROWS_PER_PAGE < rows.len() { pages = pages.child(action("snapshots-next", t("Next"), "chevron-right", p, move |_, cx| { let mut state = next.borrow_mut(); state.storage.move_page(true); state.views.notify(cx); })); }
+                if page > 0 { pages = pages.child(action("snapshots-previous", t("Previous"), crate::bidi::dir_icon("chevron-left"), p, move |_, cx| { let mut state = previous.borrow_mut(); state.storage.move_page(false); state.views.notify(cx); })); }
+                if (page + 1) * ROWS_PER_PAGE < rows.len() { pages = pages.child(action("snapshots-next", t("Next"), crate::bidi::dir_icon("chevron-right"), p, move |_, cx| { let mut state = next.borrow_mut(); state.storage.move_page(true); state.views.notify(cx); })); }
                 list = list.child(pages);
             }
             body = body.child(list);
@@ -286,8 +287,8 @@ pub(super) fn render(model: &Shared, maintenance: bool, p: &MandaraPalette, wind
         if count > ROWS_PER_PAGE {
             let previous = model.clone(); let next = model.clone();
             let mut pages = div().row().gap(px(tokens::SM));
-            if page > 0 { pages = pages.child(action("mounts-previous", t("Previous"), "chevron-left", p, move |_, cx| { previous.borrow_mut().storage.mount_page = page - 1; previous.borrow().views.notify(cx); })); }
-            if (page + 1) * ROWS_PER_PAGE < count { pages = pages.child(action("mounts-next", t("Next"), "chevron-right", p, move |_, cx| { next.borrow_mut().storage.mount_page = page + 1; next.borrow().views.notify(cx); })); }
+            if page > 0 { pages = pages.child(action("mounts-previous", t("Previous"), crate::bidi::dir_icon("chevron-left"), p, move |_, cx| { previous.borrow_mut().storage.mount_page = page - 1; previous.borrow().views.notify(cx); })); }
+            if (page + 1) * ROWS_PER_PAGE < count { pages = pages.child(action("mounts-next", t("Next"), crate::bidi::dir_icon("chevron-right"), p, move |_, cx| { next.borrow_mut().storage.mount_page = page + 1; next.borrow().views.notify(cx); })); }
             list = list.child(pages);
         }
         body = body.child(list);

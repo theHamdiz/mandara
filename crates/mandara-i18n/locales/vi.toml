@@ -5968,7 +5968,7 @@
 "Family" = "Họ"
 "Feels like {temp}" = "Cảm giác như {temp}"
 "From the language" = "Theo ngôn ngữ"
-"For every desktop clock and widget; one that chooses its own in Desktop widgets keeps it" = "Cho mọi đồng hồ và widget trên màn hình nền; mục nào có lựa chọn riêng trong Widget màn hình nền thì giữ nguyên"
+"For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it" = "Cho mọi đồng hồ và widget trên màn hình nền, trừ Hadith, Qur'an và Jannah; mục nào có lựa chọn riêng trong Widget màn hình nền thì giữ nguyên"
 "The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu" = "Ngày trên đồng hồ và widget màn hình nền; “Theo ngôn ngữ” là dương lịch, kèm ngày Hijri bên cạnh với tiếng Ả Rập, Ba Tư và Urdu"
 "Digits" = "Chữ số"
 "Gauges" = "Đồng hồ đo"

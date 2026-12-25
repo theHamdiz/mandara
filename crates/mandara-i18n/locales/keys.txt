@@ -181,6 +181,7 @@ A dense status line along the bottom: stat blocks, live meters and rates in mono
 A design-first Wayland desktop shell, written entirely in Rust.
 A device battery this low turns amber; Power → peripheral alerts sets when it turns coral
 A digit removes its pencil marks from the cells it sees
+A display change is still being tested; keep or revert it first
 A distinct alert sound
 A dock on the screen edge, a centered grid, or separate cards floating in the middle of the screen
 A dot per window
@@ -1127,6 +1128,7 @@ Board size
 Bokeh
 Bold
 Bold ink, paper panels and playful rounded controls.
+Bold palace red: a framed spectrum box, a large clock and calligraphy.
 Bold, italic and links in notification text
 Book {book}, hadith {n}
 Book {n}
@@ -2275,6 +2277,7 @@ Diary, 1953
 Different wallpaper on each display
 Digit boxes
 Digital
+Digits
 Digits that clash with their row, column or box turn red
 Diligence is the mother of good fortune.
 Dim
@@ -2317,6 +2320,7 @@ Disk
 Disk full at
 Disk usage every
 Disk warning at
+Dismiss
 Dismiss one notification by id
 Display
 Display as
@@ -2523,6 +2527,7 @@ Each surface
 Each walk to the mosque, morning or evening, is a welcome being prepared.
 Ease someone's hardship
 Eastern Arabic (١٢٣)
+Eastern Arabic numerals in the clock panel
 Easy
 Edge
 Edge catchers
@@ -3090,6 +3095,7 @@ Fontconfig was restored to its previous state, though restoring other desktop ta
 Fonts and text sizes everywhere
 For Liquid glass
 For developers
+For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it
 For everyone (--system)
 For me (--user)
 For scores, comment counts, reply threads and more requests, connect a free app you create. It stays on this computer and reads public posts only.
@@ -3498,6 +3504,7 @@ Highlighted in each city's local time on the meeting planner
 Hijri
 Hijri date adjustment
 Hijri date in Arabic
+Hijri dates in the clock panel
 Hillshade
 Hint
 Hint ({count})
@@ -4262,6 +4269,7 @@ Leave empty to follow the desktop's icon theme
 Leave it
 Leave snipping and keep the toolbar
 Leave snipping and keep the toolbar · Esc
+Leave the displays as they are and forget a change that couldn't be undone
 Leave the edge free
 Leave undone whatever you hesitate to do.
 Leave workspace overview
@@ -5958,6 +5966,7 @@ Optimism is the faith that leads to achievement; nothing can be done without hop
 Optimized blur
 Option
 Optional
+Optional, e.g. SYS.CLOCK // LOCAL
 Optional. Reddit asks apps to name their developer in requests; Mandara never signs in as you
 Optional. Without it Mandara reads Reddit's public feeds in limited mode (one request a minute, no scores or reply threads). For full mode, create an installed app at reddit.com/prefs/apps and paste the id shown under its name; the panel shows the steps
 Optional: clean up leftovers
@@ -8582,6 +8591,7 @@ The cursor disappears on a key press and returns when the pointer moves
 The cursor theme catalog (variants, licence, installed, active) and other installed themes
 The curves where a side bar meets the bar and the screen edge, and where its panels pour out
 The date next to the time
+The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu
 The date under the clock
 The date, the weather and the one thing worth knowing now
 The day
@@ -8921,6 +8931,7 @@ The surah index
 The system bus is not available
 The system clock's time zone and network time, plus clock and date formats
 The terminal, file manager and browser Mandara launches
+The test didn't start, as the current arrangement couldn't be saved: {error}
 The text and the meaning in your language, about {size} MB, kept on this computer
 The text: Tanzil's Uthmani script
 The theme colour the tiles ripen toward
@@ -11509,14 +11520,3 @@ your default
 …or an image path, e.g. ~/Pictures/logo.svg
 ↑/↓ change · enter select · esc cancel
 ≈ {size}
-A display change is still being tested; keep or revert it first
-The test didn't start, as the current arrangement couldn't be saved: {error}
-Leave the displays as they are and forget a change that couldn't be undone
-Dismiss
-Hijri dates in the clock panel
-Eastern Arabic numerals in the clock panel
-For every desktop clock and widget; one that chooses its own in Desktop widgets keeps it
-The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu
-Bold palace red: a framed spectrum box, a large clock and calligraphy.
-Digits
-Optional, e.g. SYS.CLOCK // LOCAL

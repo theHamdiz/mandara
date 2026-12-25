@@ -1930,7 +1930,7 @@
 "From nothing to a plugin in your bar. Run these in a terminal; the last step copies it straight into your development folder." = "아무것도 없는 상태에서 바에 들어가는 플러그인까지. 터미널에서 다음을 실행하세요. 마지막 단계에서 개발 폴더로 바로 복사합니다."
 "From the installer's own records." = "설치 프로그램 자체 기록 기준입니다."
 "From the language" = "언어 설정 따르기"
-"For every desktop clock and widget; one that chooses its own in Desktop widgets keeps it" = "모든 데스크톱 시계와 위젯에 적용됩니다. ‘데스크톱 위젯’에서 따로 고른 위젯은 그대로 유지됩니다"
+"For every desktop clock and widget except Hadith, Qur'an and Jannah; one that chooses its own in Desktop widgets keeps it" = "하디스, 꾸란, 잔나를 제외한 모든 데스크톱 시계와 위젯에 적용됩니다. ‘데스크톱 위젯’에서 따로 고른 위젯은 그대로 유지됩니다"
 "The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu" = "데스크톱 시계와 위젯의 날짜입니다. ‘언어 설정 따르기’는 양력이며, 아랍어, 페르시아어, 우르두어에서는 히즈라력도 함께 표시됩니다"
 "Digits" = "숫자"
 "From your playlist ({count})" = "재생 목록에서({count})"

@@ -44,7 +44,8 @@ whole, with as many Jannah reminders a day as you like.
 
 - **Choose digits and calendar for all desktop clocks at once.** Studio →
   Plugins → Clock has *Digits* and *Calendar* for every desktop clock and
-  widget. One that has a choice of its own in Desktop widgets keeps it.
+  widget. One that has a choice of its own in Desktop widgets keeps it, and
+  so do the digits of Hadith, Qur'an and Jannah.
 - **You always know which hadith you are reading.** Its reference stays in
   sight while you scroll, *End of the hadith* closes it, and the buttons say
   *Previous hadith* and *Next hadith*. The Qur'an and Jannah do the same.
@@ -311,8 +312,9 @@ whole, with as many Jannah reminders a day as you like.
 - A long folder or disk name no longer pushes a disk's usage and percentage
   out of the System panel and its sidebar card: the name ends in “…” and the
   figures stay whole. A long Tailscale exit node name stays inside its panel.
-- The *Refresh* button in Home Assistant and Backups is as wide as its words,
-  instead of as wide as the panel.
+- The buttons in Backups and App permissions, and *Refresh* in Home Assistant
+  and Phone Connect, are as wide as their words, instead of as wide as the
+  panel.
 - Captions in Eye breaks, Privacy, Prayer times and Screenshot fit their
   place, instead of ending in “…”.
 - A dock icon's label steps aside while its stack or menu is open, so the first
