@@ -263,8 +263,9 @@ right in many more places.
   *org.gimp.GIMP*.
 - Tailscale shows this device's address on a line of its own. It ran under the
   *Disconnect* button.
-- A long folder name no longer pushes a disk's percentage out of the System
-  card in the sidebar.
+- A long folder or disk name no longer pushes a disk's usage and percentage
+  out of the System panel and its sidebar card: the name ends in “…” and the
+  figures stay whole. A long Tailscale exit node name stays inside its panel.
 - Captions in Eye breaks, Privacy, Prayer times and Screenshot fit their
   place, instead of ending in “…”.
 - A dock icon's label steps aside while its stack or menu is open, so the first

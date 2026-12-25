@@ -1129,10 +1129,11 @@ fn storage(disks: &[DiskLabels], tuning: Tuning, palette: &MandaraPalette) -> im
                     .items_center()
                     .gap(px(DISK_ROW_GAP_PX))
                     .child(icon("disk", TILE_ICON_PX, readable(a, palette)))
-                    .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(d.label.clone()))
-                    // Takes what is left, so a long path never pushes the
-                    // percentage out. A file system that doesn't fit beside
-                    // its path wraps to a second line, which is hidden.
+                    // The figures always stay whole: a long name is cut once
+                    // the path has given all its room away.
+                    .child(div().min_w(px(0.0)).truncate().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).child(d.label.clone()))
+                    // Takes what is left. A file system that doesn't fit
+                    // beside its path wraps to a second line, which is hidden.
                     .child(
                         div()
                             .flex_1()
