@@ -1,12 +1,35 @@
 //! Planner input shares the latest layout across redraws. Its time runs in
 //! reading order: earlier hours at the left, at the right in Arabic.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
-use gpui::{Bounds, Pixels};
-use mandara_i18n::language;
+use gpui::{Bounds, Pixels, SharedString};
+use mandara_i18n::{Lang, language, tf};
 
 use crate::slider_model::Track;
+
+/// Hours the planner spans, half of them on each side of now.
+pub(super) const PLANNER_HOURS: i64 = 24;
+
+type EndLabels = [SharedString; 2];
+
+thread_local! {
+    static END_LABELS: RefCell<Option<(Lang, EndLabels)>> = const { RefCell::new(None) };
+}
+
+/// "−12 h" and "+12 h" under the track, built once a language: a drag draws
+/// them on every frame.
+pub(super) fn end_labels() -> EndLabels {
+    let lang = language();
+    END_LABELS.with_borrow_mut(|kept| match kept {
+        Some((of, labels)) if *of == lang => labels.clone(),
+        _ => {
+            let half = tf("{n} h", &[("n", &(PLANNER_HOURS / 2))]);
+            let labels = ["−", "+"].map(|sign| crate::bidi::signed(sign, &half, lang.is_rtl()).into());
+            kept.insert((lang, labels)).1.clone()
+        }
+    })
+}
 
 /// Where along the track's width (`0..=1` from its left edge) the time
 /// `fraction` (`0` the earliest) is drawn.
@@ -27,6 +50,14 @@ mod tests {
     use gpui::{point, px, size};
 
     use super::*;
+
+    #[test]
+    fn the_ends_follow_the_language() {
+        for (language, expected) in [(Lang::En, ["−12 h", "+12 h"]), (Lang::Ar, ["\u{200f}\u{200e}−12 س", "\u{200f}\u{200e}+12 س"]), (Lang::En, ["−12 h", "+12 h"])] {
+            let _language = mandara_i18n::scoped(Some(language));
+            assert_eq!(end_labels(), expected);
+        }
+    }
 
     /// A prior handler follows relayout, while another planner keeps separate bounds.
     #[test]

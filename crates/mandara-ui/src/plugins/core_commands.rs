@@ -101,7 +101,6 @@ fn set_pointer(
     Err(format!("no setting at {ptr}"))
 }
 
-/// The bar's panel, its pin and the floating panels (`panel …` replies).
 /// Whether `id`'s panel can open now; if not, why, and what to run instead.
 fn has_panel(id: &str, cx: &gpui::App) -> Result<(), String> {
     if id == crate::plugins::main_menu::ID || crate::floating::is_floating(id, cx) {
@@ -126,6 +125,7 @@ fn panel_in(registry: &PluginRegistry, plugins: &mandara_config::PluginsConfig, 
     Ok(())
 }
 
+/// The bar's panel, its pin and the floating panels (`panel …` replies).
 fn panel_state(cx: &gpui::App) -> serde_json::Value {
     let s = shell(cx).read(cx);
     json!({ "panel": s.panel, "pinned": s.panel_pinned, "floating": crate::floating::live_ids(cx) })

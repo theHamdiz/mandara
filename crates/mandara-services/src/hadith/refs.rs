@@ -98,20 +98,24 @@ pub fn key(c: Collection, reference: &str) -> String {
     format!("{}:{reference}", c.id())
 }
 
+/// How a reference without a number of its own is written out, spaces left
+/// out, and what it starts with ([`INTRO`], [`UNNUMBERED`]).
+const NAMED: [(&str, &str); 4] = [("introduction", INTRO), ("intro", INTRO), ("المقدمة", INTRO), ("غيرمرقم", UNNUMBERED)];
+
 /// What someone typed: `bukhari 1`, `muslim 2699a`, `Muslim:2699A`,
-/// `abu dawud 4031`, `bukhari-774b`, `muslim intro 3`. Returns the
-/// collection and the reference (lower-case, no spaces), not checked
-/// against the library.
+/// `abu dawud 4031`, `bukhari-774b`, `muslim intro 3`, or a citation as
+/// [`citation`] and [`arabic_citation`] write it. Returns the collection and
+/// the reference (lower-case, no spaces), not checked against the library.
 pub fn parse(input: &str) -> Option<(Collection, String)> {
     let s = latin(input.trim()).to_lowercase();
     // The collection's name may itself hold spaces (`abu dawud`): try the
     // longest prefix of words that names one.
-    let words: Vec<&str> = s.split([' ', ':', '-', '#', '/']).filter(|w| !w.is_empty()).collect();
+    let words: Vec<&str> = s.split([' ', ':', '-', '#', '/', ',', '،', '(', ')']).filter(|w| !w.is_empty()).collect();
     for n in (1..words.len()).rev() {
         let Some(c) = alias(&words[..n].join(" ")) else { continue };
         let mut rest: String = words[n..].concat();
-        if let Some(num) = rest.strip_prefix("introduction").or_else(|| rest.strip_prefix("intro")) {
-            rest = format!("{INTRO}{num}");
+        if let Some((start, num)) = NAMED.iter().find_map(|(name, start)| Some((start, rest.strip_prefix(name)?))) {
+            rest = format!("{start}{num}");
         }
         let prefixed = |p: &str| rest.len() > p.len() && rest.starts_with(p) && rest[p.len()..].chars().all(|ch| ch.is_ascii_digit());
         let intro = prefixed(INTRO) || prefixed(UNNUMBERED);
@@ -258,8 +262,10 @@ mod tests {
         assert_eq!(arabic_citation(title, "52e"), "صحيح مسلم ٥٢هـ");
         assert_eq!(arabic_citation(title, "i3"), "صحيح مسلم، المقدمة ٣");
         assert_eq!(arabic_citation(title, "n4968"), "صحيح مسلم، غير مرقم (٤٩٦٨)");
-        for reference in ["1807a", "52e", "1218", "2699z"] {
-            assert_eq!(parse(&arabic_citation(title, reference)), Some((Collection::Muslim, reference.to_string())));
+        for reference in ["1807a", "52e", "1218", "2699z", "i3", "n4968"] {
+            let read = Some((Collection::Muslim, reference.to_string()));
+            assert_eq!(parse(&arabic_citation(title, reference)), read);
+            assert_eq!(parse(&citation(info(Collection::Muslim).title, reference)), read);
         }
         assert_eq!(parse("bukhari ۷۷۴b"), Some((Collection::Bukhari, "774b".to_string())));
         assert_eq!(parse("سنن أبي داود ٤٠٣١"), Some((Collection::Abudawud, "4031".to_string())));

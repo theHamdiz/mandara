@@ -10,7 +10,7 @@
 //! it. Scrolling keeps the last-read place; previous / next surah sit in
 //! the head and at the end.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -138,6 +138,36 @@ pub(super) fn first_ayah(items: &[Item], ix: usize) -> Option<u16> {
     }
 }
 
+/// The words of ayahs `a..=b` as one paragraph, and each one's bytes in it:
+/// all of them, and where its number begins.
+fn compose(q: &Quran, a: u16, b: u16) -> (String, Vec<(Range<usize>, usize)>) {
+    let mut text = String::new();
+    let mut ranges = Vec::with_capacity(usize::from(b - a) + 1);
+    for g in a..=b {
+        let (Some(r), Some(ay)) = (q.at(g), q.ayah_at(g)) else { continue };
+        let start = text.len();
+        text.push_str(&ay.text);
+        // A no-break space: the number stays with the last word.
+        text.push('\u{00A0}');
+        let mark = text.len();
+        text.push_str(&ayah_mark(r.ayah));
+        ranges.push((start..text.len(), mark));
+        if g < b {
+            text.push(' ');
+        }
+    }
+    (text, ranges)
+}
+
+/// The ayah being read with row `ix` on top: the first one still in sight in
+/// a paragraph of several, whose first byte in sight is `at`.
+fn ayah_in_sight(q: &Quran, items: &[Item], ix: usize, at: Option<usize>) -> Option<u16> {
+    let first = first_ayah(items, ix)?;
+    let (Some(Item::Block(a, b)), Some(at)) = (items.get(ix), at) else { return Some(first) };
+    let past = compose(q, *a, *b).1.iter().filter(|(range, _)| range.end <= at).count();
+    Some((a + past as u16).min(*b))
+}
+
 /// What the rows were built for: surah, mode, size and the book.
 type Key = (u16, bool, u32, usize);
 
@@ -146,6 +176,10 @@ pub(super) struct Reader {
     pub surah: u16,
     list: ListState,
     rows: Rc<RefCell<Vec<Item>>>,
+    /// The paragraphs on screen as last laid out, by their first ayah.
+    laid: Rc<RefCell<Vec<(u16, ParagraphLayout)>>>,
+    /// The text was scrolled: your place is to be kept.
+    moved: Rc<Cell<bool>>,
     key: Option<Key>,
     /// An ayah to scroll to once the rows are built.
     pending: Option<u16>,
@@ -156,18 +190,27 @@ pub(super) struct Reader {
 }
 
 impl Reader {
-    pub(super) fn new(shared: &Shared) -> Self {
+    pub(super) fn new() -> Self {
         let list = ListState::new(0, ListAlignment::Top, px(OVERDRAW_PX));
-        let rows: Rc<RefCell<Vec<Item>>> = Rc::default();
-        let (r, weak) = (rows.clone(), Rc::downgrade(shared));
-        // Scrolling keeps your place.
-        list.set_scroll_handler(move |ev, _, cx| {
-            let Some(shared) = weak.upgrade() else { return };
-            if let Some(g) = first_ayah(&r.borrow(), ev.visible_range.start) {
-                read_at(&shared, g, cx);
-            }
-        });
-        Self { surah: 0, list, rows, key: None, pending: None, selected: None, revealed: None }
+        let moved: Rc<Cell<bool>> = Rc::default();
+        // Scrolling keeps your place, once the next frame knows it.
+        let scrolled = moved.clone();
+        list.set_scroll_handler(move |_, _, _| scrolled.set(true));
+        Self { surah: 0, list, rows: Rc::default(), laid: Rc::default(), moved, key: None, pending: None, selected: None, revealed: None }
+    }
+
+    /// The ayah being read, and whether that is certain: a paragraph that has
+    /// just come on top is laid out only in the frame being drawn.
+    fn in_sight(&self, q: &Quran) -> (Option<u16>, bool) {
+        let (rows, top) = (self.rows.borrow(), self.list.logical_scroll_top());
+        let several = matches!(rows.get(top.item_ix), Some(Item::Block(a, b)) if a < b);
+        if !several || top.offset_in_item <= px(0.0) {
+            return (first_ayah(&rows, top.item_ix), true);
+        }
+        let laid = self.laid.borrow();
+        let first = first_ayah(&rows, top.item_ix);
+        let at = laid.iter().find(|(a, _)| Some(*a) == first).and_then(|(_, layout)| layout.first_in_sight(top.offset_in_item));
+        (ayah_in_sight(q, &rows, top.item_ix, at), at.is_some())
     }
 
     /// Shows the surah of global ayah `g`, scrolled to it.
@@ -179,7 +222,7 @@ impl Reader {
         }
     }
 
-    pub(super) fn render(c: &Ctx, height: f32, window: &mut Window) -> AnyElement {
+    pub(super) fn render(c: &Ctx, height: f32, window: &mut Window, cx: &mut App) -> AnyElement {
         let study = c.shared.borrow().state.study;
         let (playback, glow_at) = {
             let m = c.shared.borrow();
@@ -207,9 +250,10 @@ impl Reader {
             let key: Key = (r.surah, study, c.arabic_px.to_bits(), Arc::as_ptr(&c.book) as usize);
             if r.key != Some(key) {
                 // Same surah in another mode or size: stay at the same ayah.
-                let keep = r.key.filter(|k| k.0 == r.surah).and_then(|_| first_ayah(&r.rows.borrow(), r.list.logical_scroll_top().item_ix));
+                let keep = r.key.filter(|k| k.0 == r.surah).and_then(|_| r.in_sight(&c.book.q).0);
                 let rows = items(&c.book.q, r.surah, study);
                 r.list.reset(rows.len());
+                r.laid.borrow_mut().clear();
                 *r.rows.borrow_mut() = rows;
                 r.key = Some(key);
                 if r.pending.is_none() {
@@ -253,9 +297,25 @@ impl Reader {
             k,
             selected,
             rows: c.ui.borrow().reader.rows.clone(),
+            laid: c.ui.borrow().reader.laid.clone(),
         });
         let cue = list_state.clone();
-        let here = first_ayah(&c.ui.borrow().reader.rows.borrow(), list_state.logical_scroll_top().item_ix);
+        let here = {
+            let ui = c.ui.borrow();
+            let r = &ui.reader;
+            let (here, certain) = r.in_sight(&c.book.q);
+            // Laid out anew below; what has left the screen is let go.
+            r.laid.borrow_mut().clear();
+            if !certain {
+                window.request_animation_frame();
+            } else if r.moved.take()
+                && let Some(g) = here
+            {
+                let shared = c.shared.clone();
+                window.defer(cx, move |_, cx| read_at(&shared, g, cx));
+            }
+            here
+        };
         let body = list(list_state, {
             let rc = rc.clone();
             // Rows are built at layout, outside the render's language scope.
@@ -296,6 +356,7 @@ struct RowCx {
     k: f32,
     selected: Option<u16>,
     rows: Rc<RefCell<Vec<Item>>>,
+    laid: Rc<RefCell<Vec<(u16, ParagraphLayout)>>>,
 }
 
 impl RowCx {
@@ -489,24 +550,10 @@ fn halo_rect(rect: Bounds<Pixels>) -> Bounds<Pixels> {
 fn block(rc: &Rc<RowCx>, a: u16, b: u16) -> AnyElement {
     let palette = &rc.palette;
     let g_ = gold(palette);
-    let q = &rc.book.q;
-    let mut text = String::new();
-    let mut ranges: Vec<Range<usize>> = Vec::new();
-    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
-    for g in a..=b {
-        let (Some(r), Some(ay)) = (q.at(g), q.ayah_at(g)) else { continue };
-        let start = text.len();
-        text.push_str(&ay.text);
-        // A no-break space: the number stays with the last word.
-        text.push('\u{00A0}');
-        let mark = text.len();
-        text.push_str(&ayah_mark(r.ayah));
-        ranges.push(start..text.len());
-        highlights.push((mark..text.len(), HighlightStyle { color: Some(g_.hsla()), ..Default::default() }));
-        if g < b {
-            text.push(' ');
-        }
-    }
+    let (text, ranges) = compose(&rc.book.q, a, b);
+    let number = HighlightStyle { color: Some(g_.hsla()), ..Default::default() };
+    let highlights: Vec<(Range<usize>, HighlightStyle)> = ranges.iter().map(|(range, mark)| (*mark..range.end, number)).collect();
+    let ranges: Vec<Range<usize>> = ranges.into_iter().map(|(range, _)| range).collect();
     // What to paint behind: (range, glow strength, tapped).
     let mut behind: Vec<(Range<usize>, f32, bool)> = Vec::new();
     for (i, range) in ranges.iter().enumerate() {
@@ -519,6 +566,11 @@ fn block(rc: &Rc<RowCx>, a: u16, b: u16) -> AnyElement {
     }
     let layout = ParagraphLayout::default();
     let paint_layout = layout.clone();
+    {
+        let mut laid = rc.laid.borrow_mut();
+        laid.retain(|(first, _)| *first != a);
+        laid.push((a, layout.clone()));
+    }
     let (fill, halo, tint) = (g_.with_alpha(alpha(GLOW_FILL, palette)), g_.with_alpha(alpha(GLOW_HALO, palette)), palette.primary.with_alpha(alpha(SELECT_FILL, palette)));
     let under = canvas(
         |_, _, _| {},
@@ -773,5 +825,25 @@ mod tests {
         assert_eq!(first_ayah(&rows, 5), Some(11));
         assert_eq!(first_ayah(&rows, rows.len() - 1), Some(27));
         assert_eq!(first_ayah(&rows, 99), None);
+    }
+
+    #[test]
+    fn the_ayah_in_sight_is_named_inside_a_paragraph_of_several() {
+        let q = quran();
+        let rows = items(&q, 1, false);
+        let ix = item_of(&rows, 1).unwrap();
+        assert_eq!(rows[ix], Item::Block(1, 7));
+        let ranges = compose(&q, 1, 7).1;
+        for (g, (range, mark)) in (1..).zip(&ranges) {
+            // From its first letter to its number.
+            for at in [range.start, *mark] {
+                assert_eq!(ayah_in_sight(&q, &rows, ix, Some(at)), Some(g));
+            }
+        }
+        // The space after a number belongs to the ayah that follows.
+        assert_eq!(ayah_in_sight(&q, &rows, ix, Some(ranges[0].0.end)), Some(2));
+        assert_eq!(ayah_in_sight(&q, &rows, ix, None), Some(1), "at the top of the paragraph");
+        assert_eq!(ayah_in_sight(&q, &rows, ix, Some(usize::MAX)), Some(7));
+        assert_eq!(ayah_in_sight(&q, &rows, 0, Some(5)), Some(1), "the banner");
     }
 }

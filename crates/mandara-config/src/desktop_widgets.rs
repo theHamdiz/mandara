@@ -1051,7 +1051,7 @@ impl Calendar {
         Calendar::None,
     ];
 
-    fn is_auto(&self) -> bool {
+    pub(crate) fn is_auto(&self) -> bool {
         *self == Calendar::Auto
     }
 

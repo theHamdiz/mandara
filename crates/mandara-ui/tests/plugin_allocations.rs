@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{Bounds, Pixels, point, px, size};
 use mandara_services::net_speed::RateHistory;
-use mandara_ui::slider_model;
+use mandara_ui::{bidi, slider_model};
 
 #[path = "../src/plugins/net_speed/chart_samples.rs"]
 mod chart_samples;
@@ -56,6 +56,36 @@ fn world_clock_planner_reuses_its_track_bounds() {
     assert_eq!(before.0, FRAMES, "the old per-render bounds cell remains an allocating positive control");
     assert_eq!(after, (0, 0));
     eprintln!("{FRAMES} World Clock planner frames: fresh bounds {before:?}, retained bounds {after:?}");
+}
+
+/// Labels that only the language changes are built once for it, also while
+/// the planner is dragged.
+#[test]
+fn labels_of_a_language_are_built_once() {
+    const FRAMES: usize = 32;
+    for lang in [mandara_i18n::Lang::En, mandara_i18n::Lang::Ar] {
+        let _language = mandara_i18n::scoped(Some(lang));
+        // The previous render expressions, as a live positive control.
+        let before = allocations(|| {
+            for _ in 0..FRAMES {
+                let half = mandara_i18n::tf("{n} h", &[("n", &12)]);
+                for sign in ["−", "+"] {
+                    black_box(gpui::SharedString::from(bidi::signed(sign, &half, lang.is_rtl())));
+                }
+                black_box(gpui::SharedString::from(mandara_i18n::tf("{count} s", &[("count", &60)])));
+                black_box(gpui::SharedString::from(mandara_i18n::tf("{count} min", &[("count", &10)])));
+            }
+        });
+        black_box((world_clock_planner::end_labels(), chart_samples::window_labels()));
+        let after = allocations(|| {
+            for _ in 0..FRAMES {
+                black_box((world_clock_planner::end_labels(), chart_samples::window_labels()));
+            }
+        });
+        eprintln!("{FRAMES} frames of World clock and Network speed labels in {lang:?}: built each time {before:?}, kept {after:?}");
+        assert!(before.0 >= FRAMES * 5, "the old labels allocated every frame: {before:?}");
+        assert_eq!(after, (0, 0));
+    }
 }
 
 /// Warm redraws share gesture geometry and borrow either history window.

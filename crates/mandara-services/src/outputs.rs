@@ -515,7 +515,7 @@ pub fn heads() -> Result<Vec<Head>, String> {
 
 /// The session's displays.
 struct SessionScreens {
-    store: way_back::Store,
+    store: Arc<way_back::Store>,
 }
 
 impl trial::Screens for SessionScreens {
@@ -547,9 +547,21 @@ impl trial::Screens for SessionScreens {
     fn left_behind(&self) -> Result<Option<way_back::WayBack>, way_back::Unnoted> {
         self.store.left_behind()
     }
+
+    async fn end_elsewhere(&self) -> Option<Vec<OutputConfig>> {
+        let store = self.store.clone();
+        crate::runtime::unblock(move || store.wait()).await
+    }
+
+    async fn answer(&self) {
+        let answered = crate::runtime::unblock(|| io::answer(&Connection::connect_to_env().map_err(|error| error.to_string())?)).await;
+        if let Err(error) = answered {
+            tracing::debug!("displays: waiting for the compositor: {error}");
+        }
+    }
 }
 
-static TRIALS: LazyLock<trial::Trials<SessionScreens>> = LazyLock::new(|| trial::Trials::new(SessionScreens { store: way_back::Store::of_this_session() }));
+static TRIALS: LazyLock<trial::Trials<SessionScreens>> = LazyLock::new(|| trial::Trials::new(SessionScreens { store: Arc::new(way_back::Store::of_this_session()) }));
 
 /// Studio sends field edits to the shell, which owns the revert countdown.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -669,12 +681,14 @@ pub fn current_revision() -> Revision {
 
 /// Restore once at startup, unless a newer explicit change has begun.
 /// A matching automatic profile takes precedence over the saved arrangement.
-pub fn restore(
-    saved: &[OutputConfig],
-    profiles: Option<&mandara_config::outputs::DisplaysConfig>,
+/// While another process tests a change this waits for its end, and leaves
+/// the displays alone if that was kept.
+pub async fn restore(
+    saved: Vec<OutputConfig>,
+    profiles: Option<mandara_config::outputs::DisplaysConfig>,
     expected: Revision,
 ) -> Result<(), String> {
-    TRIALS.restore(saved, profiles, expected)
+    TRIALS.restore(saved, profiles, expected).await
 }
 
 fn revert_after(secs: u32) -> u32 {

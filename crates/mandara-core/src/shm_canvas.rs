@@ -279,10 +279,11 @@ impl Seat {
         Self { seat, touch: None, pointer: None, shape: None, cursor_shape: None, data_device: None }
     }
 
-    fn release_touch(&mut self) {
-        if let Some(t) = self.touch.take()
-            && t.version() >= 3
-        {
+    /// Lets the touchscreen go, and the finger that was on it.
+    fn release_touch(&mut self, finger: &mut Finger) {
+        let Some(t) = self.touch.take() else { return };
+        finger.lost(t.id().protocol_id());
+        if t.version() >= 3 {
             t.release();
         }
     }
@@ -1505,7 +1506,7 @@ impl Drop for Host {
         }
         for s in &mut self.state.seats {
             s.release_pointer();
-            s.release_touch();
+            s.release_touch(&mut self.state.finger);
             if s.seat.version() >= 5 {
                 s.seat.release();
             }
@@ -1532,7 +1533,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
                 if let Some(i) = state.seats.iter().position(|s| s.seat.data::<u32>() == Some(&name)) {
                     let mut seat = state.seats.remove(i);
                     seat.release_pointer();
-                    seat.release_touch();
+                    seat.release_touch(&mut state.finger);
                     if seat.seat.version() >= 5 {
                         seat.seat.release();
                     }
@@ -1678,8 +1679,7 @@ impl Dispatch<wl_seat::WlSeat, u32> for State {
         if touches && entry.touch.is_none() {
             entry.touch = Some(seat.get_touch(qh, ()));
         } else if !touches && entry.touch.is_some() {
-            entry.release_touch();
-            state.finger.cancel();
+            entry.release_touch(&mut state.finger);
         }
     }
 }
@@ -1775,23 +1775,24 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
 }
 
 impl Dispatch<wl_touch::WlTouch, ()> for State {
-    fn event(state: &mut Self, _: &wl_touch::WlTouch, event: wl_touch::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(state: &mut Self, touch: &wl_touch::WlTouch, event: wl_touch::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         state.input_events += 1;
+        let device = touch.id().protocol_id();
         match event {
             wl_touch::Event::Down { surface, id, x, y, .. } => {
                 if let Some(output) = state.outputs.iter().find(|o| o.canvas.as_ref().is_some_and(|c| c.surface == surface)).map(|o| o.global) {
-                    state.finger.down(id, output, x, y);
+                    state.finger.down((device, id), output, x, y);
                 }
             }
-            wl_touch::Event::Motion { id, x, y, .. } => state.finger.moved(id, x, y),
+            wl_touch::Event::Motion { id, x, y, .. } => state.finger.moved((device, id), x, y),
             wl_touch::Event::Up { id, .. } => {
-                if let Some((output, x, y)) = state.finger.up(id)
+                if let Some((output, x, y)) = state.finger.up((device, id))
                     && state.presses.len() < MAX_PRESSES
                 {
                     state.presses.push(Press { output, x, y, button: BTN_LEFT });
                 }
             }
-            wl_touch::Event::Cancel => state.finger.cancel(),
+            wl_touch::Event::Cancel => state.finger.lost(device),
             _ => {}
         }
     }

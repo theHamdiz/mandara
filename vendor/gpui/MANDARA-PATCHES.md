@@ -588,6 +588,16 @@ text. `Style::content_mask` lets such text (with `text_overflow` or
 `line_clamp`) reach 0.35 em further up and down. Sideways nothing changes,
 and an element with a border or round corners keeps its shape.
 
+## 24. When fonts last changed (`text_system.rs`)
+
+`TextSystem::fonts_generation` is the number the line layout cache already
+clears itself by: fonts added plus the platform's fallback changes. Mandara
+keeps the wrapped rows of a long text between frames and drops them when it
+changes, so a new font for Arabic shows at once. Two atomic loads; nothing else
+is different. Test: `bidi::paragraph::tests::kept_rows_are_reused_only_for_the_very_same_text_and_look`
+in `mandara-ui`, and `text_system::tests::added_fonts_change_the_generation`
+here.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

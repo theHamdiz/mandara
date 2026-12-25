@@ -281,7 +281,8 @@ fn focused_window_monitor(cx: &App) -> Option<String> {
         .map(|c| c.monitor.clone())
 }
 
-/// What the surface was opened with; a change reopens it.
+/// What the surface was opened with; one it doesn't hold reopens it
+/// ([`SurfaceKey::holds`]).
 #[derive(Clone, Debug, PartialEq)]
 struct SurfaceKey {
     position: ToastPosition,
@@ -296,28 +297,36 @@ struct SurfaceKey {
     /// surface's height cap can't hold that many (a short display). The
     /// rest wait their turn, their countdown not yet started.
     cards: usize,
-    /// Room beyond the common cards, for texts that are never cut.
-    extra: f32,
 }
 
-/// The room `popups` need beyond [`TOAST_MAX_H_PX`] each. An open surface
-/// keeps what it `had`: a leaving text never reopens it under the others.
-fn extra_room<'a>(popups: impl Iterator<Item = &'a Notification>, width: f32, had: f32) -> f32 {
-    popups.map(|n| crate::plugins::notifications::extra_height(n, width)).sum::<f32>().ceil().max(had)
-}
-
-/// How many cards of `card_h` (gap included) fit in a stack capped at
-/// `cap`, at least one and at most `max_visible`.
-fn cards_that_fit(max_visible: usize, card_h: f32, cap: f32) -> usize {
-    let fit = ((cap - EDGE_GAP_PX * 2.0) / card_h.max(1.0))
-        .floor()
-        .max(1.0) as usize;
-    fit.min(max_visible.max(1))
+/// How many cards of `card_h` (gap included) fit in a stack capped at `cap`,
+/// at least one and at most `max_visible`, and the height they take. The
+/// first ones need `extra` room each, for texts that are never cut; whatever
+/// comes after them is a common card.
+fn cards_that_fit(max_visible: usize, card_h: f32, extra: &[f32], cap: f32) -> (usize, f32) {
+    let (mut cards, mut height) = (0, EDGE_GAP_PX * 2.0);
+    while cards < max_visible.max(1) {
+        let next = height + card_h + extra.get(cards).copied().unwrap_or(0.0);
+        if cards > 0 && next > cap {
+            break;
+        }
+        (cards, height) = (cards + 1, next);
+    }
+    (cards, height)
 }
 
 impl SurfaceKey {
-    /// Size the visible stack against its own output, including joined-bar geometry.
-    fn of(shell: &ShellConfig, output: Option<&PopupOutput>, extra: f32, cx: &App) -> Self {
+    /// Whether a surface opened for this shows `next` as well: the same one,
+    /// and tall enough. One that is taller than it needs to be (a long text
+    /// has left) stays open under the others.
+    fn holds(&self, next: &SurfaceKey) -> bool {
+        self.size.1 >= next.size.1 && *self == SurfaceKey { size: (next.size.0, self.size.1), cards: self.cards, ..next.clone() }
+    }
+
+    /// Size the visible stack against its own output, including joined-bar
+    /// geometry. `extra`: the room each popup needs beyond [`TOAST_MAX_H_PX`],
+    /// before scaling.
+    fn of(shell: &ShellConfig, output: Option<&PopupOutput>, extra: &[f32], cx: &App) -> Self {
         let cfg = &shell.notifications;
         let scale = cfg.scale.clamp(
             crate::plugins::notifications::TOAST_SCALE.0,
@@ -334,9 +343,8 @@ impl SurfaceKey {
         };
         let output_h = output.map_or_else(first_h, |o| o.height);
         let card_h = TOAST_MAX_H_PX * scale + STACK_GAP_PX;
-        let room = extra * scale;
-        let cards = cards_that_fit(cfg.max_visible, card_h, output_h * MAX_SURFACE_SHARE - room);
-        let stack_h = cards as f32 * card_h + room + EDGE_GAP_PX * 2.0;
+        let extra: SmallVec<[f32; 8]> = extra.iter().map(|room| (room * scale).ceil()).collect();
+        let (cards, stack_h) = cards_that_fit(cfg.max_visible, card_h, &extra, output_h * MAX_SURFACE_SHARE);
         let display = surface_display(
             joined.is_some(),
             || output.and_then(|o| crate::outputs::display_for(&o.name, cx)),
@@ -381,7 +389,6 @@ impl SurfaceKey {
             display,
             pull: pull.round(),
             cards,
-            extra,
         }
     }
 
@@ -464,21 +471,30 @@ fn sync(cx: &mut App) {
     }
     let output = popup_output(cx);
     let current = host.read(cx).key.clone();
-    let extra = {
+    let extra: SmallVec<[f32; 8]> = {
         let hub = crate::hub::hub(cx).read(cx);
         let popups = hub.notifications.items.iter().filter(|n| n.popup).take(cfg.notifications.max_visible.max(1));
-        extra_room(popups, cfg.notifications.width, current.as_ref().filter(|_| alive).map_or(0.0, |k| k.extra))
+        popups.map(|n| crate::plugins::notifications::extra_height(n, cfg.notifications.width)).collect()
     };
-    let key = SurfaceKey::of(&cfg, output.as_ref(), extra, cx);
+    let key = SurfaceKey::of(&cfg, output.as_ref(), &extra, cx);
     host.update(cx, |t, _| t.output = output);
-    if alive && current.as_ref() == Some(&key) {
+    if let Some(open) = current.filter(|open| alive && open.holds(&key)) {
+        // The room a text that has left took is there for the next popups.
+        if open.cards != key.cards {
+            host.update(cx, |t, _| t.key = Some(SurfaceKey { size: open.size, ..key }));
+        }
         return;
     }
+    // Another surface, the same popups: each goes on where it was.
+    let mut shown = Shown::default();
     if let Some(h) = host.update(cx, |t, _| t.window.take()) {
-        let _ = h.update(cx, |_, window, _| window.remove_window());
+        let _ = h.update(cx, |view, window, _| {
+            shown = Shown { items: std::mem::take(&mut view.items), heights: view.heights.clone() };
+            window.remove_window();
+        });
     }
     let spec = key.spec();
-    match cx.open_window(spec.window_options(), |_, cx| cx.new(ToastView::new)) {
+    match cx.open_window(spec.window_options(), |_, cx| cx.new(|cx| ToastView::new(shown, cx))) {
         Ok(handle) => host.update(cx, |t, _| {
             t.window = Some(handle);
             t.key = Some(key);
@@ -649,6 +665,14 @@ impl Item {
         }
     }
 
+    /// Its surface was replaced: no pointer is on it or drags it any more.
+    /// Its countdown, its place and how far it has come in go on.
+    fn moved(mut self, now: Instant) -> Self {
+        self.resume(now);
+        self.swipe = Swipe::default();
+        self
+    }
+
     /// The pointer moved to `x` with the button down: past the slop the toast
     /// follows it 1:1. Returns whether anything changed.
     fn drag_to(&mut self, x: f32, y: f32) -> bool {
@@ -697,6 +721,14 @@ impl Item {
     }
 }
 
+/// The popups of a surface that is about to be replaced, and their measured
+/// heights.
+#[derive(Default)]
+struct Shown {
+    items: Vec<Item>,
+    heights: Rc<RefCell<HashMap<u32, f32>>>,
+}
+
 pub struct ToastView {
     items: Vec<Item>,
     heights: Rc<RefCell<HashMap<u32, f32>>>,
@@ -707,7 +739,8 @@ pub struct ToastView {
 }
 
 impl ToastView {
-    fn new(cx: &mut Context<Self>) -> Self {
+    /// `shown`: the popups of the surface this one replaces.
+    fn new(shown: Shown, cx: &mut Context<Self>) -> Self {
         cx.observe(&crate::hub::hub(cx), |_, _, cx| cx.notify())
             .detach();
         cx.observe(&config(cx), |_, _, cx| cx.notify()).detach();
@@ -715,9 +748,10 @@ impl ToastView {
             .detach();
         // The bar sliding (auto-hide) moves a joined drawer with it.
         cx.observe_global::<BarSlides>(|_, cx| cx.notify()).detach();
+        let now = Instant::now();
         Self {
-            items: Vec::new(),
-            heights: Rc::default(),
+            items: shown.items.into_iter().map(|item| item.moved(now)).collect(),
+            heights: shown.heights,
             clock: FrameClock::new(),
             mask: InputMaskRegistry::new(),
             timer: None,
@@ -1755,7 +1789,6 @@ mod tests {
             display: None,
             pull: 0.0,
             cards: 3,
-            extra: 0.0,
         };
         let spec = key.spec();
         assert_eq!(spec.anchor, Anchor::BOTTOM | Anchor::LEFT);
@@ -1783,28 +1816,53 @@ mod tests {
     }
 
     /// A verse or a hadith shown whole has its room, and an open surface
-    /// neither grows for common cards nor shrinks when the text leaves.
+    /// stays when the text leaves; its room goes to the popups that wait.
     #[test]
-    fn a_text_that_is_never_cut_widens_the_surface_once() {
-        let common = Notification { body: "words of it ".repeat(23), ..Default::default() };
-        let text = Notification { whole: true, ..common.clone() };
-        assert_eq!(extra_room([&common, &common].into_iter(), 360.0, 0.0), 0.0);
-        let room = extra_room([&common, &text].into_iter(), 360.0, 0.0);
-        assert!(room > 0.0);
-        assert_eq!(extra_room([&common].into_iter(), 360.0, room), room);
-        assert!(extra_room([&text, &text].into_iter(), 360.0, room) > room);
+    fn the_room_of_a_long_text_is_the_next_popups() {
+        let (card, cap) = (100.0, EDGE_GAP_PX * 2.0 + 400.0);
+        // On top: it takes the place of two. Behind the others: it waits.
+        let (cards, tall) = cards_that_fit(4, card, &[190.0], cap);
+        assert_eq!((cards, tall), (2, EDGE_GAP_PX * 2.0 + 390.0));
+        assert_eq!(cards_that_fit(4, card, &[0.0, 0.0, 0.0, 190.0], cap).0, 3);
+        let key = |(cards, height): (usize, f32)| SurfaceKey { position: ToastPosition::TopRight, overlay: false, size: (400.0, height), display: None, pull: 0.0, cards };
+        let (long, roomy) = (key((cards, tall)), key(cards_that_fit(3, card, &[190.0], 2000.0)));
+        // It left: three common ones fit the same surface, four need another.
+        let next = key(cards_that_fit(3, card, &[], cap));
+        assert_eq!(next.cards, 3);
+        assert!(long.holds(&next));
+        assert!(!next.holds(&long) && !next.holds(&roomy));
+        assert!(!long.holds(&key(cards_that_fit(4, card, &[], cap))));
+        // Anything else that changes needs another one.
+        assert!(!long.holds(&SurfaceKey { position: ToastPosition::TopLeft, ..next.clone() }));
+        assert!(!long.holds(&SurfaceKey { size: (300.0, 1.0), ..next }));
+    }
+
+    /// A long text that needs a taller surface leaves the time of the popups
+    /// already there as it was.
+    #[test]
+    fn a_popup_goes_on_counting_on_another_surface() {
+        let t0 = Instant::now();
+        let mut item = Item::new(Notification { id: 1, display_ms: 10_000, ..Default::default() }, t0, false);
+        item.hovered_since = Some(t0 + Duration::from_secs(4));
+        let place = (item.presence.value(), item.slot.value());
+        // Hovered for a second of its five so far.
+        let at = t0 + Duration::from_secs(5);
+        let item = item.moved(at);
+        assert_eq!(item.elapsed_fraction(at), Some(0.4));
+        assert_eq!(item.elapsed_fraction(at + Duration::from_secs(3)), Some(0.7), "no longer held by the pointer");
+        assert_eq!((item.presence.value(), item.slot.value()), place);
     }
 
     #[test]
     fn a_short_display_shows_only_the_popups_that_fit() {
         let card = 100.0;
         // Room for everything: the setting wins.
-        assert_eq!(cards_that_fit(3, card, 2000.0), 3);
+        assert_eq!(cards_that_fit(3, card, &[], 2000.0).0, 3);
         // A short display: only what fits the cap, never more.
         let cap = EDGE_GAP_PX * 2.0 + card * 2.0 + 10.0;
-        assert_eq!(cards_that_fit(5, card, cap), 2);
+        assert_eq!(cards_that_fit(5, card, &[], cap).0, 2);
         // Always at least one, and a zero setting still shows one.
-        assert_eq!(cards_that_fit(4, card, 10.0), 1);
-        assert_eq!(cards_that_fit(0, card, 2000.0), 1);
+        assert_eq!(cards_that_fit(4, card, &[], 10.0).0, 1);
+        assert_eq!(cards_that_fit(0, card, &[], 2000.0).0, 1);
     }
 }

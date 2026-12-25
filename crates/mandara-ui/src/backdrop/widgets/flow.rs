@@ -99,12 +99,13 @@ impl Flow {
     }
 }
 
-/// Where a text goes: `y` its top, `max` the tallest it may be, `width` its
-/// column and `rtl` the reading direction (the position mark stands at the
+/// Where a text goes: `y` its top, `max` the tallest it may be, `less` how
+/// much of that the display has no room for ([`Fit`]), `width` its column and `rtl` the reading direction (the position mark stands at the
 /// reading end).
 pub struct Room {
     pub y: f32,
     pub max: f32,
+    pub less: f32,
     pub width: f32,
     pub rtl: bool,
     pub k: f32,
@@ -114,10 +115,11 @@ pub struct Room {
 /// when they fit, otherwise as a [`Flow`] that closes with the row `end`
 /// lays out at the height it is given. Returns the bottom.
 pub fn place(mut rows: Vec<Mark>, bottom: f32, room: &Room, end: impl FnOnce(f32) -> Mark, marks: &mut Vec<Mark>) -> (f32, Option<Flow>) {
-    let fits = bottom <= room.max + FIT_EPSILON;
+    let fits = room.less <= 0.0 && bottom <= room.max + FIT_EPSILON;
     if !fits {
         rows.push(end(bottom));
     }
+    let height = if room.less > 0.0 { cut(&rows, bottom.min(room.max) - room.less) } else { room.max };
     let moved = rows.into_iter().map(|mut r| {
         r.shift(0.0, room.y);
         r
@@ -128,7 +130,66 @@ pub fn place(mut rows: Vec<Mark>, bottom: f32, room: &Room, end: impl FnOnce(f32
     }
     let gap = BAR_GAP * room.k;
     let bar_x = if room.rtl { -gap - BAR_W * room.k } else { room.width + gap };
-    (room.y + room.max, Some(Flow { rows: moved.collect(), top: room.y, height: room.max, bar_x, k: room.k, fixed: None }))
+    (room.y + height, Some(Flow { rows: moved.collect(), top: room.y, height, bar_x, k: room.k, fixed: None }))
+}
+
+/// The height of the whole rows that fit in `want`; at least as many as a
+/// wheel step moves, or some would never be in sight.
+fn cut(rows: &[Mark], want: f32) -> f32 {
+    let top = rows.first().map_or(0.0, |r| r.bounds().1);
+    let least = rows.windows(STEP_ROWS).map(|r| r[STEP_ROWS - 1].bounds().3 - r[0].bounds().1).fold(0.0, f32::max);
+    let whole = rows.iter().map(|r| r.bounds().3 - top).take_while(|h| *h <= want + FIT_EPSILON).last();
+    whole.unwrap_or(0.0).max(least)
+}
+
+/// How a card is made to fit its display: first with fewer rows of its text
+/// in sight, then, when two rows are too many, smaller as a whole.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Fit {
+    /// Of the size asked for.
+    pub scale: f32,
+    /// Taken off the height of the text, composition px.
+    pub less: f32,
+    /// The height of the scrolling card this came from.
+    was: Option<f32>,
+}
+
+/// Layouts tried at most: one shows by how much a card is too tall, the next
+/// ones what the position mark's line adds and that no row is left to give.
+pub const FIT_TRIES: usize = 8;
+/// A card turned further than this (sine or cosine) gets no shorter on that
+/// side by losing rows.
+const FIT_LEAN: f32 = 0.2;
+/// Scaled down a hair more than needed: line heights are whole pixels.
+const FIT_SLACK: f32 = 0.99;
+
+impl Fit {
+    pub const WHOLE: Self = Self { scale: 1.0, less: 0.0, was: None };
+
+    /// The next try for a card of `height` with (`scrolls`) or without a
+    /// scrolling text, that took `outer` once turned by `degrees`, where
+    /// there is `room`. `None`: it fits.
+    pub fn next(self, height: f32, scrolls: bool, degrees: f32, outer: (f32, f32), room: (f32, f32)) -> Option<Self> {
+        let over = (outer.0 - room.0, outer.1 - room.1);
+        if over.0 <= FIT_EPSILON && over.1 <= FIT_EPSILON || room.0 <= 0.0 || room.1 <= 0.0 {
+            return None;
+        }
+        // It had rows to give the last time, or hasn't been asked yet.
+        let gives = if scrolls { self.was.is_none_or(|was| height < was - FIT_EPSILON) } else { self.less <= 0.0 };
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        // What the rows must lose for one side, if they can.
+        let rows = |over: f32, lean: f32| {
+            if over <= FIT_EPSILON { Some(0.0) } else { (gives && lean.abs() > FIT_LEAN).then(|| over / lean.abs()) }
+        };
+        match (rows(over.0, sin), rows(over.1, cos)) {
+            (Some(a), Some(b)) => Some(Self { less: self.less + a.max(b), was: scrolls.then_some(height), ..self }),
+            (a, b) => {
+                let share = |fits: bool, room: f32, outer: f32| if fits { 1.0 } else { room / outer * FIT_SLACK };
+                let by = share(a.is_some(), room.0, outer.0).min(share(b.is_some(), room.1, outer.1));
+                Some(Self { scale: self.scale * by, less: self.less * by, was: None })
+            }
+        }
+    }
 }
 
 /// The last row of a scrolling text: `label` ("End of the hadith") under
@@ -185,7 +246,7 @@ mod tests {
     }
 
     fn room(max: f32) -> Room {
-        Room { y: 5.0, max, width: 100.0, rtl: false, k: 1.0 }
+        Room { y: 5.0, max, less: 0.0, width: 100.0, rtl: false, k: 1.0 }
     }
 
     fn shown(c: &Composition) -> Vec<(usize, f32)> {

@@ -173,12 +173,25 @@ pub fn family<'a>(fonts: &WidgetFonts<'a>, role: FontRole) -> &'a str {
 pub struct Measurer<'a, 'fonts> {
     pub text: &'a mut TextPainter,
     pub fonts: &'a WidgetFonts<'fonts>,
+    /// What was measured before, for a widget laid out more than once.
+    pub known: Option<&'a mut Sizes>,
+}
+
+/// Sizes by a hash of the text and its style.
+pub type Sizes = std::collections::HashMap<u64, (f32, f32)>;
+
+fn size_key(text: &str, s: &TextStyle) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    (text, s.role, s.size.to_bits(), s.weight, s.tracking.to_bits()).hash(&mut hasher);
+    hasher.finish()
 }
 
 impl Measure for Measurer<'_, '_> {
     fn measure(&mut self, text: &str, s: &TextStyle) -> (f32, f32) {
         let font = Font { family: family(self.fonts, s.role), size: s.size, weight: s.weight, tabular: true, tracking: s.tracking };
-        self.text.measure(text, &font)
+        let Some(known) = &mut self.known else { return self.text.measure(text, &font) };
+        *known.entry(size_key(text, s)).or_insert_with(|| self.text.measure(text, &font))
     }
 }
 
@@ -343,8 +356,7 @@ fn draw(pm: &mut PixmapMut<'_>, text: &mut TextPainter, m: &Mark, (dx, dy): (f32
             let font = Font { family: family(fonts, style.role), size: style.size, weight: style.weight, tabular: true, tracking: style.tracking };
             let Some(mut line) = Pixmap::new(h.ceil().max(1.0) as u32, w.ceil().max(1.0) as u32) else { return;
             };
-            // Opaque first, faded as a whole: joined glyphs overlap, and
-            // fading each would brighten the joins.
+            // Opaque first, faded as a whole.
             text.draw(&mut line.as_mut(), s, &font, 0.0, 0.0, color, 1.0);
             let degrees = if *clockwise { QUARTER_TURN_DEG } else { -QUARTER_TURN_DEG };
             draw_rotated(pm, &line, degrees, (x + dx + w / 2.0, y + dy + h / 2.0), alpha);

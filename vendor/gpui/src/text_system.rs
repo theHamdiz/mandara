@@ -335,6 +335,15 @@ impl TextSystem {
         Ok(changed)
     }
 
+    /// A number that changes whenever fonts are added or the platform's
+    /// fallbacks change, for whoever keeps shaped lines longer than a frame.
+    // Mandara patch 24: see `MANDARA-PATCHES.md`.
+    pub fn fonts_generation(&self) -> usize {
+        self.font_generation
+            .load(Ordering::Acquire)
+            .wrapping_add(self.platform_text_system.font_fallbacks_generation())
+    }
+
     /// Takes the receiver for missing-glyph reports.
     ///
     /// Only one receiver is available for each text system. Returns `None` when
@@ -1492,5 +1501,14 @@ mod missing_glyph_tests {
 
     fn missing_glyph(grapheme: &'static str) -> MissingGlyph {
         MissingGlyph::new(grapheme.into(), FallbackFontClass::Proportional)
+    }
+
+    #[test]
+    fn added_fonts_change_the_generation() {
+        let text_system = TextSystem::new(Arc::new(crate::NoopTextSystem::new()));
+        let before = text_system.fonts_generation();
+        assert_eq!(text_system.fonts_generation(), before);
+        text_system.add_fonts(Vec::new()).unwrap();
+        assert_ne!(text_system.fonts_generation(), before);
     }
 }

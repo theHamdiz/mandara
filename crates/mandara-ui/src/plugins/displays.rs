@@ -450,18 +450,19 @@ pub fn init(cx: &mut App) {
     let cfg = config(cx).read(cx).snapshot();
     let output_revision = outputs::current_revision();
     cx.spawn(async move |_| {
-        mandara_services::runtime::unblock(move || {
+        let wanted = mandara_services::runtime::unblock(move || {
             // A test that the shell before this one was running.
             outputs::resume();
             // The hotplug watcher handles an enabled profile, including its first snapshot.
-            if !cfg.compositor.outputs.is_empty()
-                && outputs::supported()
-                && let Err(err) = outputs::restore(&cfg.compositor.outputs, auto_profiles(&cfg).then_some(&cfg.displays), output_revision)
-            {
-                tracing::warn!("displays: restoring the saved arrangement: {err}");
-            }
+            (!cfg.compositor.outputs.is_empty() && outputs::supported())
+                .then(|| (cfg.compositor.outputs.clone(), auto_profiles(&cfg).then(|| cfg.displays.clone())))
         })
         .await;
+        if let Some((saved, profiles)) = wanted
+            && let Err(err) = outputs::restore(saved, profiles, output_revision).await
+        {
+            tracing::warn!("displays: restoring the saved arrangement: {err}");
+        }
     })
     .detach();
     let store = config(cx);
