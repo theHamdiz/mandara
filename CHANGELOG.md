@@ -17,6 +17,8 @@ About → What's new shows it too.
 
 ### Fixed
 
+- **The emoji picker shows Arabic words only in Arabic.** In other languages
+  you see the English keywords. Typing an Arabic word still finds its emoji.
 - **Unplugging a monitor while you test a display change never leaves you
   without a screen.** The countdown ends at once and the profile for the
   displays you still have applies. Without a profile, Mandara turns on a
