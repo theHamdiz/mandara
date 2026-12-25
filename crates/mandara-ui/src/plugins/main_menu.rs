@@ -817,7 +817,7 @@ fn clock(palette: &MandaraPalette, tc: &TileCx, cx: &App) -> gpui::AnyElement {
                 div()
                     .text_size(px(text::BODY))
                     .font_weight(FontWeight::MEDIUM)
-                    .child(date),
+                    .child(crate::bidi::paragraph(date)),
             )
             .when_some(weather, |el, w| {
                 el.child(

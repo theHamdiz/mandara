@@ -1314,11 +1314,13 @@ pub fn empty_state(
         .child(
             div()
                 .flex_none()
+                .max_w_full()
+                .text_center()
                 .mt(px(EMPTY_TITLE_GAP_PX))
                 .text_size(px(text::BODY))
                 .line_height(gpui::relative(EMPTY_TEXT_LEADING))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(title.into()),
+                .child(crate::bidi::paragraph(title)),
         )
         .child(
             div()
@@ -1328,7 +1330,7 @@ pub fn empty_state(
                 .text_size(px(text::BODY_S))
                 .line_height(gpui::relative(EMPTY_TEXT_LEADING))
                 .text_color(palette.on_surface_variant.hsla())
-                .child(hint.into()),
+                .child(crate::bidi::paragraph(hint)),
         )
 }
 

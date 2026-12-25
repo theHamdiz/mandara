@@ -20,7 +20,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, size,
 };
 use mandara_core::{ToGpui, oklab_gradient};
-use mandara_i18n::{Lang, t, tf, tk, tr};
+use mandara_i18n::{Lang, t, tf, tk, tn, tr};
 use mandara_plugins::PanelCx;
 use mandara_services::radio::{Category, Status, Station, directory};
 use mandara_services::spectrum::BANDS;
@@ -652,7 +652,7 @@ fn favourites(shared: &Shared, s: &Settings, palette: &MandaraPalette, flash: &F
         .row()
         .items_center()
         .justify_between()
-        .child(caption(if lib.favourites.len() == 1 { t("1 favourite").into() } else { tf("{n} favourites", &[("n", &lib.favourites.len())]) }, palette))
+        .child(caption(tn("1 favourite", "{n} favourites", lib.favourites.len(), &[("n", &lib.favourites.len())]), palette))
         .child({
             let shared = shared.clone();
             pill_button("radio-manage", Some(if manage { "check" } else { "pencil" }), if manage { t("Done") } else { t("Reorder") }, accent, palette, move |window, _| {
