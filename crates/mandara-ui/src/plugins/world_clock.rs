@@ -410,7 +410,8 @@ fn build_row<Tz: chrono::TimeZone>(place: &Place, at: DateTime<Tz>, h24: bool, w
     }
     let (primary, secondary) = match (arabic_ui, place.arabic) {
         (true, Some(ar)) => (SharedString::from(ar), Some(SharedString::from(place.name.clone()))),
-        (false, Some(ar)) => (SharedString::from(place.name.clone()), Some(SharedString::from(ar))),
+        // Arabic text only where its script is read.
+        (false, Some(ar)) if mandara_i18n::language().is_rtl() => (SharedString::from(place.name.clone()), Some(SharedString::from(ar))),
         _ => (SharedString::from(place.name.clone()), None),
     };
     let start = at - chrono::Duration::minutes(MINUTES_PER_SEGMENT * STRIP_SEGMENTS as i64 / 2);
@@ -737,7 +738,7 @@ fn result_row(hit: &Hit, already: bool, field: &Entity<TextField>, views: &ViewS
                 .items_center()
                 .gap(px(INLINE_GAP_PX))
                 .child(div().text_size(px(text::BODY_S)).font_weight(FontWeight::MEDIUM).truncate().child(SharedString::from(m.name.clone())))
-                .when_some(m.arabic, |el, ar| el.child(div().font_family(arabic_font.clone()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(ar)))
+                .when_some(m.arabic.filter(|_| mandara_i18n::language().is_rtl()), |el, ar| el.child(div().font_family(arabic_font.clone()).text_size(px(text::LABEL)).text_color(palette.on_surface_variant.hsla()).child(ar)))
                 .child(caption(m.zone.clone(), palette).truncate()),
         )
         .child(div().font_features(tabular_nums()).text_size(px(text::BODY_S)).text_color(palette.on_surface_variant.hsla()).child(hit.time.clone()))
@@ -1296,9 +1297,12 @@ mod tests {
     #[test]
     fn rows_cover_the_day_strip() {
         let place = wc::resolve("Cairo").expect("Cairo resolves");
-        let row = build_row(&place, Local::now(), true, (9, 17), false);
-        assert_eq!(row.strip.len(), STRIP_SEGMENTS);
-        assert!(row.secondary.as_ref().is_some_and(|(_, arabic)| *arabic));
+        let row = |lang| mandara_i18n::with_language(Some(lang), || build_row(&place, Local::now(), true, (9, 17), lang == Lang::Ar));
+        assert_eq!(row(Lang::En).strip.len(), STRIP_SEGMENTS);
+        for lang in Lang::ALL {
+            let arabic = [row(lang).primary, row(lang).secondary.map(|(name, _)| name).unwrap_or_default()].concat().chars().any(|c| ARABIC_BLOCK.contains(&c));
+            assert_eq!(arabic, lang.is_rtl(), "{lang:?}");
+        }
     }
 
     #[test]

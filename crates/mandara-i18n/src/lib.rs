@@ -205,8 +205,8 @@ impl Lang {
 
     /// Parses `ar`, `ar_EG.UTF-8`, `zh-CN`, … Unknown languages → `None`.
     pub fn from_code(code: &str) -> Option<Lang> {
-        let primary = code.trim().split(['_', '-', '.', '@']).next()?.to_ascii_lowercase();
-        Lang::ALL.into_iter().find(|l| l.code() == primary)
+        let primary = code.trim().split(['_', '-', '.', '@']).next()?;
+        Lang::ALL.into_iter().find(|l| l.code().eq_ignore_ascii_case(primary))
     }
 
     /// The desktop's language (`LC_ALL`, `LC_MESSAGES`, `LANG`), English
@@ -380,6 +380,27 @@ pub fn tr(key: &str) -> String {
 /// Translates `key` and fills `{name}` placeholders.
 pub fn tf(key: &'static str, args: &[(&str, &dyn Display)]) -> String {
     fill(t(key), args)
+}
+
+/// What stands between the items of a list in `lang`.
+const fn list_separator(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Ar | Lang::Fa | Lang::Ur => "، ",
+        Lang::Ja | Lang::Zh => "、",
+        _ => ", ",
+    }
+}
+
+/// `items` as one list in the current language: "a, b, c", or "أ، ب، ج".
+pub fn list<T: AsRef<str>>(items: &[T]) -> String {
+    let mut out = String::new();
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push_str(list_separator(language()));
+        }
+        out.push_str(item.as_ref());
+    }
+    out
 }
 
 /// The English key of a string translated into the current language (or

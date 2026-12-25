@@ -2327,7 +2327,9 @@ mod tests {
         assert!(left.iter().all(|p| !p.exists()));
         assert!(fresh.exists() && held.exists() && others.iter().all(|p| p.exists()) && link.symlink_metadata().is_ok() && target.exists());
         // Released (its update ended without removing it): swept too.
-        drop(holder);
+        // Unlocked by hand: a child another test spawns can hold a copy of
+        // the file, and so of the lock, for a moment after this one closes.
+        holder.unlock().unwrap();
         assert_eq!(sweep_staging(&exe, STALE_STAGING_AGE, &lock_for(&exe).unwrap()), [held]);
         // A start of a self-managed install sweeps (here nothing is wanted).
         let late = staging(&format!(".{}.l4te00.new", AGENT.binary), true);

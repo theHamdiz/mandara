@@ -472,7 +472,7 @@ mod tests {
         use mandara_config::desktop_widgets::{Calendar, TextOptions};
         let now = Local.with_ymd_and_hms(2026, 11, 1, 13, 0, 0).unwrap();
         let p = PrayerInfo { times: Vec::new(), tomorrow_fajr: NaiveTime::MIN, hijri: Some((1448, 5, 21)), lang: None };
-        let arabic = TextOptions { language: "ar".into(), calendar: Calendar::Hijri, hijri_in_arabic: true, ..Default::default() };
+        let arabic = TextOptions { language: "ar".into(), calendar: Calendar::Hijri, ..Default::default() };
         let text = prayer_date(&p, &now, &Lingo::of(&arabic, true, None));
         assert!(!text.contains("Jumada") && text.contains('٢') && text.chars().any(|c| ('\u{0621}'..='\u{064A}').contains(&c)), "{text}");
         let none = TextOptions { calendar: Calendar::None, ..Default::default() };

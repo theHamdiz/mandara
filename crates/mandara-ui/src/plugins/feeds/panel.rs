@@ -88,7 +88,7 @@ pub(super) fn ago(ts: i64, now: i64) -> String {
         SECS_PER_MIN..SECS_PER_HOUR => tf("{n}m", &[("n", &(secs / SECS_PER_MIN))]),
         SECS_PER_HOUR..SECS_PER_DAY => tf("{n}h", &[("n", &(secs / SECS_PER_HOUR))]),
         _ if secs < RELATIVE_DAYS * SECS_PER_DAY => tf("{n}d", &[("n", &(secs / SECS_PER_DAY))]),
-        _ => chrono::Local.timestamp_opt(ts, 0).single().map(|d| d.format(t("%a %-d %b")).to_string()).unwrap_or_default(),
+        _ => chrono::Local.timestamp_opt(ts, 0).single().map(|d| crate::widgets::clock::short_date(&d)).unwrap_or_default(),
     }
 }
 
@@ -343,7 +343,7 @@ fn card(lib: &super::Library, item: Item, index: usize, selected: bool, now: i64
         .when(saved, |el| el.child(icon("bookmark", SAVED_ICON, readable(palette.tertiary, palette))));
     let words = div().flex_1().min_w(px(0.0)).h_full().flex().flex_col().gap(px(LINE_GAP))
         .child(meta)
-        .child(div().text_size(px(TITLE_PX)).font_weight(if read { FontWeight::NORMAL } else { FontWeight::SEMIBOLD }).text_color(fg.hsla()).line_clamp(2).child(crate::bidi::paragraph(entry.title.clone())))
+        .child(div().text_size(px(TITLE_PX)).font_weight(if read { FontWeight::NORMAL } else { FontWeight::SEMIBOLD }).text_color(fg.hsla()).clamp_text(2).child(crate::bidi::paragraph(entry.title.clone())))
         .when(!entry.summary.is_empty(), |el| el.child(div().text_size(px(text::LABEL)).text_color(palette.on_surface_variant.with_alpha(if read { READ_ALPHA } else { 1.0 }).hsla()).truncate().child(entry.summary.clone())));
     div().h(px(CARD_H)).pb(px(CARD_GAP)).child(
         div().id(("feeds-card", index)).size_full().relative().rounded(px(crate::style::radius(CARD_RADIUS))).bg(fill.hsla()).hover(move |s| if selected { s } else { s.bg(hover.hsla()) }).cursor_pointer().overflow_hidden()
@@ -450,7 +450,7 @@ fn reader_pane(url: &str, link: &str, pictures: Pictures, images: &images::Share
         let reading = h.ui.reading.as_ref();
         let doc = reading.and_then(|r| r.article.clone()).flatten();
         let loading = reading.is_some_and(|r| r.article.is_none());
-        let when = match entry.published { Some(at) if now - at < SECS_PER_DAY => ago(at, now), Some(at) => chrono::Local.timestamp_opt(at, 0).single().map(|d| d.format(t("%a %-d %b")).to_string()).unwrap_or_default(), None => ago(entry.seen, now) };
+        let when = match entry.published { Some(at) if now - at < SECS_PER_DAY => ago(at, now), Some(at) => chrono::Local.timestamp_opt(at, 0).single().map(|d| crate::widgets::clock::short_date(&d)).unwrap_or_default(), None => ago(entry.seen, now) };
         reader::body(Body { row, entry, doc: doc.as_deref(), loading, width, pictures, accent: accent_of(row, palette), when }, images, mono, palette, window)
     };
     let scroll = hub.borrow().ui.reader_scroll.clone();

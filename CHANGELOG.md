@@ -6,6 +6,131 @@ About → What's new shows it too.
 
 ## Unreleased
 
+Six more parts of Mandara are plugins, a display change you do not confirm
+undoes itself, and clocks, dates and emoji follow your language.
+
+### New
+
+- **Six more parts of Mandara are plugins.** On-screen displays, Displays,
+  Input devices, Default apps & startup, Automations (your event hooks) and
+  Users can now be switched off or removed in Studio → Plugins, like the
+  rest. All six are on, so nothing changes until you decide. Switching one
+  off stops its background work and leaves your settings, screens, accounts
+  and startup apps exactly as they are.
+- **Choose digits and calendar for all desktop clocks at once.** Studio →
+  Plugins → Clock has *Digits* and *Calendar* for every desktop clock and
+  widget. One that has a choice of its own in Desktop widgets keeps it.
+
+### Fixed
+
+- **Desktop clocks speak your language.** Unless Mandara is in Arabic, they
+  show Western digits, and outside Arabic, Persian and Urdu only the
+  Gregorian date. The depth clock and the Montaza Crimson look used to show
+  Eastern Arabic digits or the Hijri date to everyone. Your desktop changes
+  once; digits and dates you had chosen yourself stay. A Hijri date you turn
+  on is written in your language, such as “15 Rajab 1448”.
+- **Desktop widgets read from the right in Arabic, Persian and Urdu.** The
+  date under the clock now starts at the right, with the weather at the
+  left. The boxes clock's AM and PM, the record player and the focus timer's
+  dots follow too, and day numbers no longer fall apart next to Arabic
+  letters.
+- **The Clock plugin's settings list each row once.** The 24-hour clock,
+  seconds and the first day of the week used to appear twice.
+- **The emoji picker shows Arabic words only in Arabic.** In other languages
+  you see the English keywords. Typing an Arabic word still finds its emoji.
+- **Prayer times and world clocks keep Arabic names to Arabic, Persian and
+  Urdu.** The prayer panel writes its dates and the prayers' names in your
+  language. In those three it now reads from the right, names each prayer
+  once in Arabic and no longer cuts the Qibla direction. Feeds name days and
+  months in your language too.
+- **Unplugging a monitor while you test a display change never leaves you
+  without a screen.** The countdown ends at once and the profile for the
+  displays you still have applies. Without a profile, Mandara turns on a
+  connected display, such as your laptop's own, or another one while its lid
+  is closed. A monitor you plug in during the countdown now gets its profile
+  once you keep or revert.
+- **A display change you didn't keep can always be undone.** Studio says
+  “Reverting…” until the old arrangement is really back, and offers Revert if
+  it couldn't be restored. Closing Studio or restarting Mandara during the
+  countdown undoes the change too, and `mandara msg display revert` still
+  works afterwards. That now also holds when Studio or Mandara ends while the
+  screens are still changing, when your compositor freezes for a while, and
+  when you quit Mandara. If Mandara starts while Studio tests a change, your
+  saved arrangement and profiles wait until the test is over. If the old
+  arrangement couldn't be restored and you like what you see, choose Dismiss
+  (or `mandara msg display dismiss`).
+- **What you only test is never saved.** *Keep after restart*, *Save as
+  profile* and their commands ask you to keep or revert the change first.
+- **An unplugged monitor doesn't come back in a mode you never kept.** Some
+  compositors remember what you tested on it. Mandara gives such a monitor
+  its old settings when you plug it in again.
+- **The desktop weather widget follows your wind unit.** It shows m/s or
+  knots when you chose them, and rounds as the weather panel does.
+- **A monitor that goes dark for a moment keeps its test.** Some do when
+  their mode changes, so the countdown waits two seconds for them.
+- **Applying a profile during a test keeps nothing you didn't confirm.**
+  Displays the profile doesn't mention go back to how they were.
+- **A plugin sheet's close button no longer covers what you scroll.** Once
+  you scroll, a slim strip at the top holds the plugin's name and the
+  button. Every sheet also opens at its top, wherever the last one was.
+- **Units and commands read right in Arabic, Persian and Urdu.** The degree
+  sign no longer jumps to the other end of “°C، km/h”, `sh -c '…'` keeps its
+  order, and sliders in Studio say minutes, seconds, hours and days in every
+  language instead of “min”. Wind speeds use your language's units as well,
+  such as “م/ث” and “كم/س” in Arabic, in Studio, the weather panel and the
+  desktop widget.
+- **Paths and options stay whole in Arabic, Persian and Urdu.** Texts with
+  `~/.local/share/icons`, `--force` or `.zip` no longer move the first signs
+  to the other end.
+- **Long texts end with “…”.** Cards in Studio, such as plugins, themes, icon
+  sets and wallpapers, and in the shell's panels, such as feeds and updates,
+  cut them in the middle of a letter. Texts that fit, above all in Hindi
+  and Bengali, no longer lose their last words to it.
+- **Filter chips stay on the right in Arabic.** When a search left fewer
+  chips than fit the row, they could sit at the left until something else
+  moved. They go to their place right away.
+- **`osd capslock` reads nothing while its pill is off.** With the On-screen
+  displays plugin or the lock keys' pill switched off, the command no longer
+  looks at the keyboard's lights and answers without a value.
+- **skwir installs right after another finishes.** An install or update that
+  started just as another ended could be told skwir was still busy.
+- **A pill with a title alone shows just that.** `osd show "Backup"` no longer
+  adds “Unknown” under it.
+- **Plugin details count and date themselves right.** Built-in plugins show
+  the version of Mandara they came with, one area of settings reads “1 area”
+  and one setting “1 setting”, with the right plural in Arabic too. Long
+  names wrap instead of losing their end.
+- **Arabic text sits right.** Vowel marks and the shadda stand on their
+  letters, words such as “في” keep the space before them, and quotes,
+  brackets, dashes and ellipses stay on their own side of the word, also next
+  to a number.
+- **Arabic settings read from the right throughout.** Hints inside text
+  fields, and sentences that open with a program’s name, start at the right
+  edge. A switch that is on has its knob at the left, and dialog buttons sit
+  at the end of their row. Lists use the Arabic comma, and Default apps names
+  every kind of file in your language.
+- **On-screen pills are mirrored in Arabic.** The icon is at the right and
+  the level grows from there.
+- **Filter chips scroll in Arabic.** Plugins and the other chip rows start at
+  the first chip and scroll on to the last one; before, a button covered the
+  first and the last ones were out of reach.
+- **Plugin cards read in Arabic.** A long description no longer breaks inside
+  its first word or runs out of the card.
+- **Long Arabic names read whole under their icons.** In the launcher's grid,
+  the dock's app grid and its folder stacks, a name on two lines lost its
+  first letter and stood beside its icon.
+- **A clear sky is no longer an “erase” button.** In Arabic, Persian, Urdu
+  and most other languages the weather used the word for clearing a list; it
+  now has its own, “Clear sky” in English.
+- **“Open” is an action again.** In Arabic, Spanish, French, Hindi, Japanese
+  and Chinese, buttons that open something no longer read like an open Wi-Fi
+  network.
+
+### Under the hood
+
+- **The lock-key watcher ends when nothing shows it.** With on-screen
+  displays or their lock keys off, its thread stops instead of idling.
+
 ## 0.63.0 — 2026-12-24
 
 About lists every recent contributor, Update all stays in the shell, video wallpapers follow the GPU, and the bar gains a shortcuts menu, edge menus, per-item capsules, a visualizer and a preset switcher.

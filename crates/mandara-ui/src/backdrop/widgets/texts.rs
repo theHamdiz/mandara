@@ -24,11 +24,11 @@ pub fn weather(w: &WeatherWidget, scene: &WidgetScene, now: &DateTime<Local>) ->
     };
     let deg = |c: f32| l.digits(scene.units.format_degrees(c));
     let details = w.details.then(|| {
-        let (speed, unit) = scene.units.speed(f.wind);
+        let (wind, speed) = crate::plugins::weather::wind_parts(scene.units, f.wind, scene.wind_unit);
         [
             mandara_i18n::fill(&l.word(tk("Feels like {temp}")), &[("temp", &deg(f.feels_like))]),
             mandara_i18n::fill(&l.word(tk("Humidity {n}%")), &[("n", &l.digits(f.humidity.to_string()))]),
-            l.digits(format!("{} {unit}", speed.round() as i32)),
+            mandara_i18n::fill(&l.word(wind), &[("speed", &l.digits(speed))]),
         ]
         .join(DOT)
     });
@@ -206,6 +206,19 @@ mod tests {
         let s = weather(&w, &scene, &now);
         assert!(s.rtl && s.temp.starts_with('٢'), "{}", s.temp);
         assert_eq!(s.days.len(), w.days().min(4) as usize);
+        let details = weather(&WeatherWidget { details: true, ..w }, &scene, &now).details;
+        assert!(details.ends_with("١٤ كم/س"), "the wind too: {details}");
+        // As the panel says it: in the unit chosen for wind, halves up.
+        use mandara_config::desktop::WindUnit;
+        let wind = |wind_unit, kmh| {
+            let forecast = Forecast { wind: kmh, ..sample_forecast(now.date_naive()) };
+            let scene = WidgetScene { forecast: Some(forecast), wind_unit, ..WidgetScene::default() };
+            weather(&WeatherWidget { details: true, ..Default::default() }, &scene, &now).details
+        };
+        for (unit, kmh, said) in [(WindUnit::MetersPerSecond, 36.0, "10 m/s"), (WindUnit::Knots, 36.0, "19 kn"), (WindUnit::Auto, 12.5, "13 km/h")] {
+            let details = wind(unit, kmh);
+            assert!(details.ends_with(said), "{details}");
+        }
         let none = weather(&WeatherWidget::default(), &WidgetScene::default(), &now);
         assert!(none.days.is_empty() && none.place.is_empty());
     }

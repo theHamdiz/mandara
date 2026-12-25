@@ -45,6 +45,7 @@
 1 = first
 1 = top (default: bottom)
 1 app
+1 area
 1 day
 1 hour
 1 plugin
@@ -53,6 +54,7 @@
 1 problem — checked {when} with {compositor}
 1 px glass edge highlight
 1 session
+1 setting · changes apply live
 1 star
 1 thing to look at
 1 update
@@ -72,6 +74,7 @@
 17:00
 180°
 1½ hours
+2 areas
 2.4 GHz (range)
 2.4 GHz reaches farther and every device; 5 GHz is faster nearby
 22:00
@@ -122,6 +125,7 @@ A blocky game-style title screen for your boot menu
 A bold abstract wallpaper and a minimal centred menu
 A bottom bar, panels spring upward
 A box of segmented bars, like a hardware spectrum display
+A brief pill for volume, brightness, keyboard layout, lock keys and more
 A brief pill when volume, brightness, keyboard layout and more change
 A bright, macOS-inspired desktop look with matching icons
 A broader grant overlaps this access. Review that grant and the native details first.
@@ -470,6 +474,7 @@ Add link
 Add one from an otpauth:// link or a QR code
 Add or remove a favourite station
 Add owner/name repositories in Studio → Plugins → CI status
+Add people to this computer and look after their accounts and photos
 Add rule
 Add skill
 Add slash command
@@ -516,6 +521,7 @@ Addresses with a user name or password aren't supported
 Adds GPUI projects to the launcher's search, under their own prefix
 Adds a row that applies that profile.
 Adds a window rule (edit or remove it below)
+Adds and removes accounts and changes names, passwords, photos and automatic login
 Adds the one include line to your config when you ask, with a backup
 Adhan at prayer times
 Adjusts mid-tones at night (1 = unchanged)
@@ -848,6 +854,7 @@ Argument <{name}> must be {kind}, got {value}
 Arguments
 Aristotle
 Arithmetic error
+Arrange your screens, save them as profiles and set monitor brightness
 Arrangement
 Arrow of God
 Art and live dot
@@ -932,6 +939,7 @@ Automatic preamp (no clipping), or a fixed preamp in dB for the preset
 Automatic: keeps boosts from clipping
 Automatically hide and show the Dock
 Automatically unlock this keyring whenever I'm logged in
+Automations
 Autostart is enabled but its generated configuration is not connected. Run `mandara setup` to repair it.
 Available
 Available login screens
@@ -1092,7 +1100,6 @@ Board size
 Bokeh
 Bold
 Bold ink, paper panels and playful rounded controls.
-Bold palace red: a framed spectrum box, an Arabic clock and calligraphy.
 Bold, italic and links in notification text
 Book {book}, hadith {n}
 Book {n}
@@ -1339,8 +1346,10 @@ Change
 Change GRUB settings
 Change Limine's look options
 Change a sidebar tab's icon
+Change an account, a photo or automatic login when you switch it off
 Change folder
 Change how the desktop moves when you switch it off, or hide the accessibility switches
+Change how your keyboard, mouse or touchpad behaves when you switch it off
 Change icon
 Change one display property; it reverts after the countdown unless `display confirm` keeps it
 Change one editable personal grant and retain Undo
@@ -1362,7 +1371,9 @@ Change wallpapers only between two times of day, or always (off)
 Change wallpaper…
 Change your Alt+Tab binding or forget your switcher settings when you switch it off
 Change your cursor until you pick one
+Change your default apps, or stop anything from starting at login, when you switch it off
 Change your icons until you pick a theme
+Change your screens when you switch it off
 Change your station
 Changed display settings come back unless you press Keep within this time
 Changed plugins get a fresh instance; removed ones are unloaded
@@ -1375,6 +1386,8 @@ Changes are saved; {file} is written the next time Mandara runs under {composito
 Changes start at this time
 Changes the bar's style, position and height. With the preset's items on, they replace the last preset's; items you added yourself always stay.
 Changes volumes and devices (PipeWire / PulseAudio)
+Changes your default apps in mimeapps.list and startup entries in ~/.config/autostart
+Changes your display arrangement; a change you don't keep reverts by itself
 Changing {name} needs membership in the video group
 Channels
 Channels · {channel}
@@ -1506,6 +1519,7 @@ Choose up to 24 Home Assistant entities
 Choose what the power menu offers and in which order. Built-in entries can be hidden or renamed; your own commands and boot entries can be removed.
 Choose where the launcher opens. Attached positions follow the bar on that edge.
 Choose where to restore a copy
+Choose which app opens what, and what starts when you log in
 Choose…
 Choosing Corniche tide, Lighthouse sweep, Felucca drift, Magnetic, Mercury or Raindrop also sets matching dock animations and wallpaper transition
 Choreography
@@ -1550,6 +1564,7 @@ Clear done
 Clear finished
 Clear notes automatically
 Clear rule
+Clear sky
 Clear the current chat and start a new server session
 Clear them
 Clear when locking
@@ -2098,6 +2113,7 @@ DeepL Pro
 DeepL uses its own server and requires an API key
 Default
 Default ({font})
+Default apps & startup
 Default apps per category (from mimeapps.list)
 Default apps, autostart and preferred apps
 Default column width
@@ -2310,6 +2326,7 @@ Dock material
 Dock settings…
 Docker and Podman containers: status, live usage, logs and controls
 Doctor Brodie's Report
+Documents (PDF)
 Doesn't match
 Doesn't parse: {error}
 Dokkodo
@@ -2477,7 +2494,6 @@ Each surface
 Each walk to the mosque, morning or evening, is a welcome being prepared.
 Ease someone's hardship
 Eastern Arabic (١٢٣)
-Eastern Arabic numerals
 Easy
 Edge
 Edge catchers
@@ -2520,6 +2536,7 @@ Electronic
 Elevated
 Elevation tint
 Eleven
+Email
 Emerald
 Emily Dickinson
 Emma
@@ -3446,7 +3463,6 @@ Highlighted in each city's local time on the meeting planner
 Hijri
 Hijri date adjustment
 Hijri date in Arabic
-Hijri dates
 Hillshade
 Hint
 Hint ({count})
@@ -3737,6 +3753,7 @@ In Mandara: progress in the panel and Mandara's password dialog. In a terminal: 
 In a terminal
 In front
 In logical pixels; apps and the compositor scale it on HiDPI screens
+In the background
 In the bar
 In the middle
 In the slideshow playlist: click to remove
@@ -3772,6 +3789,7 @@ Inline chart
 Inner padding
 Input
 Input device
+Input devices
 Ins
 Inset
 Inset the edge frame by the edge gap and side inset, with rounded ends; panels still pour out of it
@@ -4226,12 +4244,16 @@ Let your love for the Qur'an grow; that love is itself a way.
 Let your neighbours feel safe from your words and your hands.
 Let your word be true, even when it costs you something.
 Lets Notifications watch the screen-cast portal themselves, so any app sharing your screen turns do not disturb on, even with Privacy center and Presentation mode not watching. Off until you switch it on; only the screen is watched
+Lets scripts and plugins show their own
 Lets you add and change Mandara's shortcuts by pressing the keys, and flags chords already taken
+Lets you add and order keyboard layouts, and set key repeat and Num Lock
+Lets you arrange your screens and set resolution, scale and rotation, with an automatic undo
 Lets you browse and review app templates, write your own and edit their sources
 Lets you choose its style, which windows it lists and how a switch ends
 Lets you choose the clock and date formats for the bar and lock screen
 Lets you choose the interface, display, Arabic and monospace fonts, their size and weight
 Lets you choose which devices are watched and which apps are never reported
+Lets you pick the app each kind of file and link opens in
 Letter spacing
 Letter to Joë Bousquet, 1942
 Letter to Robert Hooke, 1676
@@ -4335,6 +4357,8 @@ Lists fifty popular open-source icon themes and downloads the ones you pick from
 Lists in order, with open / done counts
 Lists running processes and ends the ones you choose
 Lists ten popular open-source cursor themes and downloads the ones you pick from their authors' GitHub releases, checked against a pinned checksum
+Lists the people who use this computer, with their photos and last sign-in
+Lists what starts when you log in, and lets you add, pause and remove entries
 Lists your compositor's own shortcuts and edits them safely, with a backup and undo
 Lists, focuses and closes windows (foreign-toplevel)
 Lists, tiles and cards arrive one after another instead of all at once
@@ -4621,7 +4645,7 @@ Mandara itself updates from About.
 Mandara lock screen
 Mandara looks for plugins in these folders, in this order. Each plugin is a sub-folder.
 Mandara makes no network requests of its own: weather, lyrics, album art, Wallhaven, the plugin marketplace, public IP, update news and downloads stay off
-Mandara manages users through AccountsService (accounts-daemon): {error}
+Mandara manages users through AccountsService.
 Mandara paints the desktop background (replaces swww / awww / swaybg)
 Mandara plugins
 Mandara plugins are Rust crates compiled to sandboxed WebAssembly components. Everything below is read from this system and this build of Mandara.
@@ -5524,6 +5548,7 @@ Nothing here yet
 Nothing in that drop can be kept
 Nothing in the way: one tiny pill that hides until you touch the top edge, hot corners and a word clock.
 Nothing in this session starts these yet: turn on “Mandara starts these at login”, or start them from your compositor config.
+Nothing in use
 Nothing in your compositor config fights Mandara
 Nothing installed by Mandara yet
 Nothing is listening
@@ -5785,6 +5810,7 @@ Open in editor
 Open in terminal
 Open in the reader
 Open link
+Open network
 Open notes as preview
 Open on Alt+Tab while it's off; your binding stays, so Alt+Tab works again once it's back on
 Open on hover
@@ -5867,7 +5893,6 @@ Optimism is the faith that leads to achievement; nothing can be done without hop
 Optimized blur
 Option
 Optional
-Optional, e.g. SYS.CLOCK // الساعة
 Optional. Reddit asks apps to name their developer in requests; Mandara never signs in as you
 Optional. Without it Mandara reads Reddit's public feeds in limited mode (one request a minute, no scores or reply threads). For full mode, create an installed app at reddit.com/prefs/apps and paste the id shown under its name; the panel shows the steps
 Optional: clean up leftovers
@@ -6103,6 +6128,7 @@ Pick one from your folder below; it fades in on the desktop.
 Pick pill items first
 Pick pills or islands for the items first
 Pick running window
+Pick the displays each part of the shell appears on.
 Pick the displays each part of the shell appears on. Main display follows the one marked as main above.
 Pick the displays for the {surface} under Displays → Shell on each display
 Pick wallpapers
@@ -6560,6 +6586,7 @@ Reading…
 Reads Arabic (and Persian / Urdu) text
 Reads CPU, memory and disk usage
 Reads English, Spanish, French and other Latin-script text
+Reads and changes accounts through the system's AccountsService; changes ask for your password
 Reads and controls players over MPRIS
 Reads and switches keyboard layouts
 Reads and switches tags or workspaces
@@ -6568,6 +6595,7 @@ Reads images from your wallpaper folder
 Reads installed applications
 Reads the focused window's title
 Reads the output level for the spectrum (PipeWire / PulseAudio)
+Reads your keyboard's lock and backlight lights in /sys/class/leds, only while their pills are on
 Reads your wallpaper and caches its subject mask in Mandara's cache folder
 Ready
 Ready to present
@@ -6878,6 +6906,7 @@ Revert
 Revert after
 Reverted
 Reverted to the previous arrangement
+Reverting…
 Review
 Review & apply
 Review Flatpak app access and change personal sandbox grants with Undo
@@ -7012,6 +7041,7 @@ Run the marketplace's compliance check on a plugin folder: ok, or broken / malic
 Run these shell actions
 Run updates
 Run with sh -c when the action is Command
+Run your own commands when things happen: lock, sleep, wallpaper, Wi-Fi, battery and more
 Run {command}
 Run {program}
 Running
@@ -7029,6 +7059,7 @@ Runs after a warning when the charge reaches the action level; plugging in cance
 Runs gsettings and gtk-update-icon-cache when they are installed
 Runs once after loading. Return an error to refuse to load.
 Runs sandboxed: no files, network or devices, with a time limit on every call
+Runs the commands you add when their events happen, each with a time limit
 Runs updates and the resource monitor; empty detects one
 Rust crate
 S
@@ -7114,6 +7145,7 @@ Saved {when}
 Saved — reconnect to apply
 Saved, imported and shared as small files; bands you move on a built-in preset land in Custom
 Saved. Restart this app for the new permissions to take effect.
+Saves arrangements as profiles and applies them when the same monitors connect
 Saves captures to ~/Pictures/Screenshots
 Saves setups as profiles you can switch between, and exports or imports your settings
 Saves the history in Mandara's data folder
@@ -7389,6 +7421,7 @@ Set time automatically
 Set up
 Set up full mode
 Set up in Studio
+Set up your keyboard layouts, mouse and touchpad
 Set volume to 40
 Set window animations in Plasma's System Settings
 Sets every component below at once; corner size, shadows, panel edges and the slider handle stay yours
@@ -7396,6 +7429,7 @@ Sets the cursor and its size live in your compositor and in Mandara's compositor
 Sets the cursor in Mandara's compositor drop-in and live
 Sets the icon theme for Mandara's launcher, dock and tray and for GTK, Qt and KDE apps, one setting at a time, and puts back what was there when you follow your desktop again
 Sets the sound theme Mandara's own event sounds play from.
+Sets the speed, scrolling and taps of your mouse and touchpad
 Sets the system time zone and network time through systemd-timedated; each change asks for your password
 Sets the system time zone and network time, and warns when the clock and your location disagree
 Setting types
@@ -7584,6 +7618,8 @@ Shown while the theme is dark; per-display wallpapers: mandara msg wallpaper out
 Shown while the theme is light; empty uses the main wallpaper
 Shown with the prayer times; empty uses the coordinates
 Shows
+Shows a brief pill when the volume, brightness, keyboard layout or a lock key changes
+Shows and sets the brightness of external monitors
 Shows it for a few seconds without locking
 Shows on: {displays}
 Shows only while a player is loaded.
@@ -8127,6 +8163,7 @@ Take a short break — {minutes} minutes.
 Take an entry out of a collection
 Take an orphan under your wing and you will be close to the Prophet ﷺ.
 Take back your last move
+Take over your volume and brightness keys: they work whether it's on or off
 Take screenshot
 Takes effect the next time you log in or restart. Your current session isn't touched.
 Taking a short break
@@ -8654,6 +8691,7 @@ The prayer times of another day (days after today, or before it when negative)
 The preamp is {low} to {high} dB
 The preset has {count} bands; Mandara's equalizer has 10
 The preset's band frequencies aren't Mandara's ten bands
+The previous arrangement couldn't be restored
 The private compositor shortcut checker could not start.
 The project is outside the approved folder.
 The provider returned no language list
@@ -9405,6 +9443,7 @@ Unknown session action
 Unknown shelf {name}
 Unknown size {size}: use display, 1080p, 1440p, 4k, 5k, 8k, uw1440, portrait4k or WIDTHxHEIGHT
 Unknown sound device {name}
+Unknown source `{source}`
 Unknown state
 Unknown style {style}; see `wallgen styles`
 Unknown target {target}; expected menu, splash or limine
@@ -9634,6 +9673,7 @@ Video loop
 Video memory
 Video of the focused window
 Video of the whole screen
+Videos
 Videos play in your browser
 View as
 Views
@@ -9766,6 +9806,7 @@ Weather unavailable
 Weather, prayer times, world clocks and more at a glance
 Web & shortcuts
 Web addresses as colourful tiles
+Web browser
 Web browsers
 WebAssembly component
 WebM holds AV1 video only: pick AV1, or MP4 or MKV
@@ -10021,6 +10062,7 @@ Writes Mandara.colors and selects it in Plasma (kdeglobals); open apps reload
 Writes a mandara scheme and points qt6ct / qt5ct at it so Qt apps use Mandara colours
 Writes to Mandara's log, tagged with your plugin's id.
 Writes window rules, layouts, looks, input settings and your theme's border colors to Mandara's own drop-in, and reloads your compositor
+Writes your keyboard, mouse and touchpad settings to Mandara's compositor drop-in
 Writing is nothing more than a guided dream.
 Writing {file} and reloading {compositor} on every change.
 Written to Mandara's {compositor} drop-in; “Your config” keeps your own setting.
@@ -10476,6 +10518,7 @@ look id (see look list)
 look to switch to (leave out to show the current one)
 lookup failed
 m
+m/s
 macOS- and Material-inspired icons with soft gradients
 malformed IPC reply
 masked
@@ -11252,8 +11295,11 @@ your default
 {size} volume
 {size}/s
 {sort} · {count} posts
+{source} is not available here
 {speed} Mb/s
 {speed} km/h
+{speed} kn
+{speed} m/s
 {speed} mph
 {split} · {memory}
 {stopped} stopped
@@ -11355,3 +11401,14 @@ your default
 …or an image path, e.g. ~/Pictures/logo.svg
 ↑/↓ change · enter select · esc cancel
 ≈ {size}
+A display change is still being tested; keep or revert it first
+The test didn't start, as the current arrangement couldn't be saved: {error}
+Leave the displays as they are and forget a change that couldn't be undone
+Dismiss
+Hijri dates in the clock panel
+Eastern Arabic numerals in the clock panel
+For every desktop clock and widget; one that chooses its own in Desktop widgets keeps it
+The date on desktop clocks and widgets; from the language is the Gregorian date, with the Hijri one beside it in Arabic, Persian and Urdu
+Bold palace red: a framed spectrum box, a large clock and calligraphy.
+Digits
+Optional, e.g. SYS.CLOCK // LOCAL

@@ -152,8 +152,9 @@ pub mod ranges {
 /// [`crate::upgrade`]): since version 1 a widget's numerals, calendar and
 /// font are its own settings (numerals and font follow the language and the
 /// widgets font by default); an older list is upgraded to show exactly
-/// what it showed before.
-pub const WIDGETS_VERSION: u32 = 1;
+/// what it showed before. Since version 2 the calendar follows the language
+/// too ([`crate::widget_text`]).
+pub const WIDGETS_VERSION: u32 = 2;
 
 // ── Shared model ─────────────────────────────────────────────────────────
 
@@ -1029,7 +1030,9 @@ impl Numerals {
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Calendar {
+    /// The language decides ([`Calendar::or_of`]).
     #[default]
+    Auto,
     Gregorian,
     /// The Islamic (Hijri) date; the day begins at sunset (Maghrib).
     Hijri,
@@ -1040,12 +1043,17 @@ pub enum Calendar {
 }
 
 impl Calendar {
-    pub const ALL: [Calendar; 4] = [
+    pub const ALL: [Calendar; 5] = [
+        Calendar::Auto,
         Calendar::Gregorian,
         Calendar::Hijri,
         Calendar::Both,
         Calendar::None,
     ];
+
+    pub(crate) fn is_auto(&self) -> bool {
+        *self == Calendar::Auto
+    }
 
     pub fn gregorian(self) -> bool {
         matches!(self, Calendar::Gregorian | Calendar::Both)
@@ -1276,28 +1284,22 @@ impl Look {
 
 /// Language-dependent text of a widget: digits, calendar and the language
 /// names and words are written in.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TextOptions {
     pub numerals: Numerals,
+    /// Left out while the language decides: an older version, such as a
+    /// login screen not updated yet, knows no `auto` and would drop the
+    /// whole file.
+    #[serde(skip_serializing_if = "Calendar::is_auto")]
     pub calendar: Calendar,
     /// A language code (`en`, `ar`, …) for day and month names and words;
     /// empty = the interface language (or Studio's date language).
     pub language: String,
     /// The Hijri date in Arabic (its month names and digits), whatever the
-    /// widget's language.
-    pub hijri_in_arabic: bool,
-}
-
-impl Default for TextOptions {
-    fn default() -> Self {
-        Self {
-            numerals: Numerals::Auto,
-            calendar: Calendar::Gregorian,
-            language: String::new(),
-            hijri_in_arabic: true,
-        }
-    }
+    /// widget's language; `None`: the language decides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hijri_in_arabic: Option<bool>,
 }
 
 // ── Clock ────────────────────────────────────────────────────────────────
@@ -1468,6 +1470,10 @@ pub struct ClockWidget {
     pub legacy_eastern: bool,
     /// The date line (and, for the depth faces, the date pill).
     pub date: bool,
+    /// Depth faces: one date in every language, unless both are asked for
+    /// (the built-in Looks' clocks).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub single_date: bool,
     /// Current weather where the face has room for it (needs the weather
     /// plugin and a location).
     pub weather: bool,
@@ -1498,6 +1504,7 @@ impl Default for ClockWidget {
             seconds: false,
             legacy_eastern: false,
             date: true,
+            single_date: false,
             weather: true,
             audio_ring: false,
             ring_progress: RingProgress::Hour,
@@ -1518,26 +1525,11 @@ impl ClockWidget {
         self.weather && self.face == ClockFace::DayBlock
     }
 
-    /// A new clock with `face`: the depth faces keep their Gregorian ·
-    /// Hijri date pill.
+    /// A new clock with `face`.
     pub fn with_face(face: ClockFace) -> Self {
-        let mut c = Self {
+        Self {
             face,
             ..Self::default()
-        };
-        if face.depth_style().is_some() {
-            c.locale.calendar = Calendar::Both;
-        }
-        c
-    }
-
-    /// Whether the clock writes Eastern Arabic digits when the widget's
-    /// language is Arabic or not (`arabic_language`). The Arabic depth face
-    /// always did unless told otherwise.
-    pub fn eastern(&self, arabic_language: bool) -> bool {
-        match (self.locale.numerals, self.face) {
-            (Numerals::Auto, ClockFace::Arabic) => true,
-            (n, _) => n.eastern(arabic_language),
         }
     }
 }
@@ -2458,10 +2450,15 @@ pub fn migrate_depth_clock(cfg: &mut ShellConfig) -> bool {
             date: wp.show_date,
             weather: wp.show_weather,
             audio_ring: wp.audio_ring,
-            // As the old clock showed it: its own digits.
+            // As the old clock showed it: in Arabic, too, its digits were
+            // Western but on the Arabic face.
             locale: TextOptions {
-                numerals: legacy_numerals(ClockFace::from_depth_style(wp.clock_style), false),
-                ..ClockWidget::with_face(ClockFace::from_depth_style(wp.clock_style)).locale
+                numerals: if wp.clock_style != ClockStyle::Arabic && cfg.general.locale.is_arabic() {
+                    Numerals::Western
+                } else {
+                    Numerals::Auto
+                },
+                ..TextOptions::default()
             },
             ..ClockWidget::with_face(ClockFace::from_depth_style(wp.clock_style))
         }),
@@ -2472,7 +2469,7 @@ pub fn migrate_depth_clock(cfg: &mut ShellConfig) -> bool {
     true
 }
 
-/// The digits a clock showed before [`WIDGETS_VERSION`] 1: Eastern Arabic
+/// The digits a clock showed before version 1 of the list: Eastern Arabic
 /// on the Arabic depth face or when asked for, else Western, whatever the
 /// language.
 pub fn legacy_numerals(face: ClockFace, eastern: bool) -> Numerals {
@@ -2483,14 +2480,14 @@ pub fn legacy_numerals(face: ClockFace, eastern: bool) -> Numerals {
     }
 }
 
-/// Brings a list written before [`WIDGETS_VERSION`] 1 forward so it shows
+/// Brings a list written before version 1 forward so it shows
 /// exactly what it showed: digits the old way (the language never chose
 /// them), the depth clock's Gregorian · Hijri pill, and the display face
 /// as the widgets font (Typography → Desktop widgets falls back to it, so
 /// nothing changes until a widgets font is chosen). Returns whether
 /// anything changed.
 pub fn upgrade(w: &mut DesktopWidgetsConfig) -> bool {
-    if w.version >= WIDGETS_VERSION {
+    if w.version > 0 {
         return false;
     }
     for item in &mut w.items {
@@ -2511,7 +2508,7 @@ pub fn upgrade(w: &mut DesktopWidgetsConfig) -> bool {
             look.font = FontRole::Widgets;
         }
     }
-    w.version = WIDGETS_VERSION;
+    w.version = 1;
     true
 }
 

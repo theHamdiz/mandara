@@ -127,6 +127,8 @@ pub struct WidgetScene {
     /// Any desktop sound stream (MPRIS, Steam game, browser) is active.
     pub audio: bool,
     pub units: Units,
+    /// The unit wind speeds are in, whatever the others are.
+    pub wind_unit: mandara_config::desktop::WindUnit,
     pub h24: bool,
     pub rtl: bool,
     /// The widget being dragged in edit mode: its planes move with the
@@ -507,7 +509,7 @@ impl Forecast {
             feels_like: w.feels_like,
             humidity: w.humidity,
             wind: w.wind,
-            condition: mandara_i18n::untranslate(w.condition.label()),
+            condition: w.condition.key().into(),
             place: place.into(),
             days: w
                 .days
@@ -549,6 +551,7 @@ impl Default for WidgetScene {
             music: false,
             audio: false,
             units: Units::default(),
+            wind_unit: Default::default(),
             h24: true,
             rtl: false,
             moving: None,
@@ -1053,11 +1056,7 @@ pub fn clock_strings(
     ui_rtl: bool,
     week_start: u32,
 ) -> ClockStrings {
-    let probe = Lingo::of(&c.locale, ui_rtl, None);
-    let l = Lingo {
-        eastern: c.eastern(probe.arabic()),
-        ..probe
-    };
+    let l = Lingo::of_clock(c, ui_rtl);
     let (h, m, s) = (now.hour(), now.minute(), now.second());
     let h12 = match h % HALF_DAY {
         0 => HALF_DAY,
@@ -1084,7 +1083,7 @@ pub fn clock_strings(
     let date = now.date_naive();
     let secs = now.num_seconds_from_midnight() as f32;
     // The Hijri calendar alone names its own day and month.
-    let hijri_only = c.locale.calendar == mandara_config::desktop_widgets::Calendar::Hijri;
+    let hijri_only = l.calendar == mandara_config::desktop_widgets::Calendar::Hijri;
     let (day, month) = match hijri.filter(|_| hijri_only) {
         Some(hd) => (l.hijri_digits(hd.2), l.hijri_month(hd.1)),
         None => (l.digits(date.day().to_string()), l.date(&date, "%B")),
@@ -1099,7 +1098,7 @@ pub fn clock_strings(
         weekday_short: l.date(&date, "%a"),
         day,
         month,
-        numeric_date: match hijri.filter(|_| c.locale.calendar.hijri()) {
+        numeric_date: match hijri.filter(|_| l.calendar.hijri()) {
             Some((_, hm, hd)) if hijri_only => {
                 let s = format!("{hd:02}/{hm:02}");
                 if l.hijri_in_arabic {
@@ -2311,7 +2310,7 @@ pub fn step_static(
                     None
                 },
             ),
-            (cache_key::debug(&scene.units), scene.week_start),
+            (cache_key::debug(&(scene.units, scene.wind_unit)), scene.week_start),
             data_key(w, scene),
         ));
         if st.static_key == Some(skey) {
@@ -3201,6 +3200,42 @@ mod tests {
             visible: vec!["DP-1".into()],
             music: true,
             ..Default::default()
+        }
+    }
+
+    /// What a clock says while nobody chose its digits or dates, with every
+    /// face and in every built-in Look.
+    #[test]
+    fn clocks_speak_the_interface_language_until_told_otherwise() {
+        use chrono::TimeZone as _;
+        use mandara_i18n::Lang;
+        let looks = mandara_config::looks::LOOKS.iter().flat_map(|look| look.widgets()).filter_map(|w| match w.kind {
+            WidgetKind::Clock(clock) => Some(clock),
+            _ => None,
+        });
+        let clocks: Vec<_> = ClockFace::ALL.into_iter().map(ClockWidget::with_face).chain(looks).collect();
+        let now = Local.with_ymd_and_hms(2026, 12, 24, 21, 45, 30).unwrap();
+        let said = |clock: &ClockWidget, lang| {
+            let _language = mandara_i18n::scoped(Some(lang));
+            let s = clock_strings(&now, clock, true, None, Some((1448, 7, 15)), lang.is_rtl(), 0);
+            (s.time.clone(), s.day_month.clone(), format!("{s:?}"))
+        };
+        let arabic = |s: &str| s.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c));
+        for clock in &clocks {
+            for lang in Lang::ALL {
+                let (time, date, all) = said(clock, lang);
+                let own_face = clock.face == ClockFace::Arabic && lang.is_rtl();
+                assert_eq!(time, if lang == Lang::Ar || own_face { "٢١:٤٥" } else { "21:45" }, "{lang:?} {}", clock.face.id());
+                let both = clock.face.depth_style().is_some() && !clock.single_date && lang.is_rtl();
+                assert_eq!(date.contains("رجب"), both, "{lang:?} {}: {date}", clock.face.id());
+                assert!(lang.is_rtl() || !arabic(&all), "{lang:?} {}: {all}", clock.face.id());
+            }
+            // Asked for, the Hijri date is in the clock's language.
+            let mut hijri = clock.clone();
+            hijri.locale.calendar = mandara_config::desktop_widgets::Calendar::Hijri;
+            assert_eq!(said(&hijri, Lang::En).1, "15 Rajab");
+            hijri.locale.hijri_in_arabic = Some(true);
+            assert_eq!(said(&hijri, Lang::En).1, "١٥ رجب");
         }
     }
 

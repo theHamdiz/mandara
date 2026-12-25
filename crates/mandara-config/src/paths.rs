@@ -70,6 +70,21 @@ pub fn depth_masks_dir() -> PathBuf {
     cache_dir().join("depth_masks")
 }
 
+/// The compositor's socket, `$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY`.
+pub fn wayland_socket() -> Option<PathBuf> {
+    let display = std::env::var_os("WAYLAND_DISPLAY")?;
+    // An absolute path stays itself.
+    Some(dirs::runtime_dir()?.join(display))
+}
+
+/// The arrangement from before a display change nobody kept yet, one per
+/// compositor: `$XDG_RUNTIME_DIR/mandara-display-undo-wayland-1.json`.
+pub fn display_undo_file() -> PathBuf {
+    let socket = wayland_socket();
+    let display = socket.as_deref().and_then(Path::file_name).unwrap_or_default().to_string_lossy();
+    dirs::runtime_dir().unwrap_or_else(cache_dir).join(format!("mandara-display-undo-{display}.json"))
+}
+
 /// IPC socket path, `$XDG_RUNTIME_DIR/mandara.sock` (falls back to the cache
 /// dir when no runtime dir is available).
 pub fn ipc_socket() -> PathBuf {

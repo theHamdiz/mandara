@@ -939,11 +939,19 @@ pub fn in_section(section: Section) -> impl Iterator<Item = &'static Setting> {
 /// clock's own settings always offer turning the date off, #260).
 const BAR_SHOW_DATE: &str = "/datetime/bar_show_date";
 
+/// The digits and calendar of the desktop clocks and widgets, which work
+/// without Date, time & location.
+const DESKTOP_CLOCKS: [&str; 2] = ["/datetime/desktop_numerals", "/datetime/desktop_calendar"];
+
 /// Motion's accessibility switches: they never wait behind the plugin.
 pub const MOTION_ACCESSIBILITY: [&str; 3] = ["/motion/follow_system", "/motion/intensity", "/motion/reduce_motion"];
 
-/// The opt-in plugin a setting belongs to: its rows show only while that
-/// plugin is on (Wallhaven's search options, the cursor settings).
+/// How the brightness keys and software dimming behave. Both work without
+/// the Displays plugin, so their rows never wait behind it.
+const BRIGHTNESS_KEYS: [&str; 2] = ["/displays/brightness/", "/displays/soft_brightness/"];
+
+/// The plugin a setting belongs to: its rows show only while that plugin
+/// is on (Wallhaven's search options, the cursor settings, the pills).
 pub fn required_plugin(path: &str) -> Option<&'static str> {
     if path.starts_with("/wallpaper/wallhaven") {
         Some(mandara_config::upgrade::WALLHAVEN_ID)
@@ -970,7 +978,7 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
     } else if path.starts_with("/integrations/") {
         // The app themes (Compositor borders matched above).
         Some(mandara_ui::plugins::app_templates::ID)
-    } else if path.starts_with("/datetime/") && path != BAR_SHOW_DATE {
+    } else if path.starts_with("/datetime/") && path != BAR_SHOW_DATE && !DESKTOP_CLOCKS.contains(&path) {
         // The clock's formats (the 24-hour clock and week start stay with
         // General, the bar clock's seconds and date with the bar clock;
         // location, weather and calendar events with theirs).
@@ -978,6 +986,20 @@ pub fn required_plugin(path: &str) -> Option<&'static str> {
     } else if path.starts_with("/motion/") && !MOTION_ACCESSIBILITY.contains(&path) {
         // The accessibility switches stay reachable while Motion is off.
         Some(mandara_ui::plugins::motion::ID)
+    } else if path.starts_with("/osd/") || matches!(path, "/general/osd" | "/general/osd_position") {
+        Some(mandara_ui::osd::ID)
+    } else if path.starts_with("/displays/") && !path.starts_with("/displays/surfaces/") && !BRIGHTNESS_KEYS.iter().any(|p| path.starts_with(p)) {
+        // Where the bar and the other parts show, the brightness keys'
+        // settings and the night light stay reachable while Displays is off.
+        Some(mandara_ui::plugins::displays::ID)
+    } else if path.starts_with("/compositor/input/") {
+        // The cursor's rows matched above.
+        Some(mandara_ui::plugins::input_devices::ID)
+    } else if path == "/apps/run_autostart" {
+        // The terminal, file manager and browser Mandara opens stay.
+        Some(mandara_ui::plugins::default_apps::ID)
+    } else if path.starts_with("/hooks/") {
+        Some(mandara_ui::powerctl::hooks::ID)
     } else {
         None
     }
@@ -5081,11 +5103,11 @@ mod tests {
             assert_eq!(super::required_plugin(path), Some(ID), "{path}");
         }
         // Every other date and calendar format waits for the plugin.
-        for s in super::settings().iter().filter(|s| s.path.starts_with("/datetime/") && s.path != super::BAR_SHOW_DATE) {
+        for s in super::settings().iter().filter(|s| s.path.starts_with("/datetime/") && s.path != super::BAR_SHOW_DATE && !super::DESKTOP_CLOCKS.contains(&s.path)) {
             assert_eq!(super::required_plugin(s.path), Some(ID), "{}", s.path);
         }
         // The bar clock's seconds and date belong to the bar clock.
-        for path in ["/bar/show_seconds", super::BAR_SHOW_DATE, "/general/clock_24h", "/general/week_start", "/location/name", "/weather/enabled", "/calendar/enabled"] {
+        for path in super::DESKTOP_CLOCKS.into_iter().chain(["/bar/show_seconds", super::BAR_SHOW_DATE, "/general/clock_24h", "/general/week_start", "/location/name", "/weather/enabled", "/calendar/enabled"]) {
             assert_eq!(super::required_plugin(path), None, "{path}");
         }
     }
@@ -5102,6 +5124,42 @@ mod tests {
         assert_eq!(super::required_plugin("/dock/motion/hover"), None, "the dock's own animations");
     }
 
+    /// Areas that became plugins hide their own rows while off, and leave
+    /// the rows of their neighbours on the same page alone.
+    #[test]
+    fn area_rows_belong_to_their_plugins_and_shared_rows_stay() {
+        use mandara_ui::plugins::{default_apps, displays, input_devices};
+        for (id, paths) in [
+            (mandara_ui::osd::ID, &["/general/osd", "/general/osd_position", "/osd/hold_ms", "/osd/kinds/volume"][..]),
+            (displays::ID, &["/displays/auto_profiles", "/displays/revert_seconds"]),
+            (input_devices::ID, &["/compositor/input/keyboard/repeat_rate", "/compositor/input/touchpad/tap_to_click", "/compositor/input/focus_follows_mouse"]),
+            (default_apps::ID, &["/apps/run_autostart"]),
+            (mandara_ui::powerctl::hooks::ID, &["/hooks/enabled", "/hooks/timeout_s"]),
+        ] {
+            for path in paths {
+                assert!(super::settings().iter().any(|s| s.path == *path), "{path} is a setting");
+                assert_eq!(super::required_plugin(path), Some(id), "{path}");
+            }
+        }
+        for path in ["/night_light/enabled", "/displays/surfaces/osd", "/apps/terminal", "/apps/file_manager", "/apps/browser", "/idle/enabled", "/general/offline"] {
+            assert_eq!(super::required_plugin(path), None, "{path}");
+        }
+    }
+
+    /// The brightness keys, DDC writes and software dimming work without the
+    /// Displays plugin, so every setting they read stays shown and found by
+    /// search while it is off.
+    #[test]
+    fn brightness_rows_stay_while_displays_is_off() {
+        let rows: Vec<&str> = super::settings().iter().map(|s| s.path).filter(|p| super::BRIGHTNESS_KEYS.iter().any(|k| p.starts_with(k))).collect();
+        for path in ["/displays/brightness/ddc", "/displays/brightness/sync_all", "/displays/brightness/min_percent", "/displays/soft_brightness/enabled"] {
+            assert!(rows.contains(&path), "{path} is a setting");
+        }
+        for path in rows {
+            assert_eq!(super::required_plugin(path), None, "{path}");
+        }
+    }
+
     #[test]
     fn compositor_rows_belong_to_the_compositor_plugin_but_input_stays() {
         use mandara_ui::plugins::compositor::ID;
@@ -5114,13 +5172,10 @@ mod tests {
         ] {
             assert_eq!(super::required_plugin(path), Some(ID), "{path}");
         }
-        for path in [
-            "/compositor/input/keyboard/repeat_rate",
-            "/compositor/look/windows/style",
-            "/compositor/mango_overview/style",
-        ] {
+        for path in ["/compositor/look/windows/style", "/compositor/mango_overview/style"] {
             assert_eq!(super::required_plugin(path), None, "{path}");
         }
+        assert_eq!(super::required_plugin("/compositor/input/keyboard/repeat_rate"), Some(mandara_ui::plugins::input_devices::ID));
         assert_eq!(super::required_plugin("/compositor/mango_overview/gap"), Some(ID), "only the drop-in carries it");
         assert_eq!(super::required_plugin("/compositor/mango_overview/gap_inner"), Some(ID), "only the drop-in carries it");
         assert_eq!(

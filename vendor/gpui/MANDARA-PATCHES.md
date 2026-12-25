@@ -505,6 +505,61 @@ reached with Tab into view.
 
 Mandara Studio uses it to scroll its settings page after Tab.
 
+## 18. Glyph offsets (`text_system/line_layout.rs`, `text_system/line.rs`)
+
+`ShapedGlyph::offset` is how far from its place in the line a glyph is drawn
+(a mark on its letter, a kerned pair in right-to-left text). Only painting
+uses it: carets, hit tests, selections, wrapping and forced cell widths go by
+`position`, which stays the pen position. `gpui_wgpu` patch 26 fills it in.
+
+It makes a cached glyph 32 bytes instead of 24, and is worth that. Added to
+`position` instead, it would move carets, selections and row breaks with every
+mark; kept in a side list for the glyphs that have one, each paint of each run
+would look it up to save a few kilobytes. What one window's line cache holds
+at rest (the frame last drawn: allocated glyphs × their size, and in brackets
+the whole cache with its keys and lines), counted on 2026-12-24 in the demo
+sandbox at 2560×1440, scale 1.5, with a 1200×860 Studio window:
+
+| Window | Glyphs | 24 bytes | 32 bytes |
+|---|---|---|---|
+| Bar, English | 49 | 1.1 KiB (6.6) | 1.5 KiB (7.0) |
+| Bar, Arabic | 46 | 1.1 KiB (6.5) | 1.4 KiB (6.9) |
+| Studio → Displays, English | 4,029 | 94 KiB (181) | 126 KiB (212) |
+| Studio → Displays, Arabic | 20,213 | 474 KiB (1,392) | 632 KiB (1,550) |
+
+The glyph counts don't depend on the field, so the 24-byte column is the same
+count at the old size. The Arabic page holds more because its rows are measured
+and drawn in pieces (2,819 lines). Studio's cache goes with its window.
+
+## 19. Reversed rows end where they run to (`styled.rs`)
+
+`justify_start` and `justify_end` set `FlexStart` and `FlexEnd` instead of
+`Start` and `End` (Tailwind's classes mean the former, and `items_start`
+already did). Nothing changes in a plain row or column. In a reversed row,
+which is how Mandara lays out right-to-left languages, taffy keeps `End` at
+the right edge, where the row starts: a switch that is on kept its knob on the
+"off" side in Arabic, and dialog buttons stayed at the reading start.
+
+## 20. Clamped text that fits (`elements/text.rs`, `text_system.rs`, `text_system/line_layout.rs`)
+
+Text with `line_clamp` and `text_ellipsis` decided what to cut from the summed
+advances of single characters. Letters that join (Hindi, Bengali) or are
+kerned take less room once shaped, so text that fits its lines got a `…` and
+lost its last words. Now, when that would cut something,
+`WindowTextSystem::fits_wrapped` asks the shaped, cached lines whether all of
+it fits; a text far too long for the room, by a generous count of characters
+to an em, isn't shaped at all, and a line wider than all its rows together
+doesn't fit whichever way it runs. Wrapping counts on glyphs that follow each
+other from the left, so a line with right-to-left text that needs more than one
+row is never said to fit: the summed advances decide, as upstream. `layout_line` copies a text only when it
+isn't cached. A layout measured again with the very widths it was laid out for is
+reused, truncated or not: upstream shaped every truncated text again on each
+measure pass. Covered by
+`a_clamped_text_that_fits_once_shaped_is_shown_whole`,
+`a_text_far_too_long_is_not_shaped_as_a_whole`,
+`a_line_wider_than_all_its_rows_does_not_fit_whichever_way_it_runs` and
+`a_text_cut_off_is_laid_out_again_only_for_other_widths`.
+
 ## Packaging changes
 
 `Cargo.toml` spells out the workspace-inherited fields and dependencies with

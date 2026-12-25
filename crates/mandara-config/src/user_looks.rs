@@ -59,8 +59,26 @@ use crate::ShellConfig;
 use crate::desktop_widgets::{DesktopWidget, WidgetKind};
 use crate::looks::{self, LookDef, LookOptions};
 
-/// The file format this build writes and reads (newer files are refused).
-pub const FORMAT: u32 = 1;
+/// The newest file format this build writes and reads (newer files are
+/// refused). Since format 2 a Look's desktop widgets leave their digits and
+/// calendar to the language; older ones hold what the defaults set then.
+pub const FORMAT: u32 = 2;
+/// The format of a Look that holds no widgets, which older versions read.
+const PLAIN_FORMAT: u32 = 1;
+
+fn format_of(widgets: Option<&Vec<DesktopWidget>>) -> u32 {
+    if widgets.is_some() { FORMAT } else { PLAIN_FORMAT }
+}
+
+/// Leaves the digits and dates of an older Look's widgets to the language.
+fn upgrade(look: &mut UserLook) {
+    if look.format < FORMAT
+        && let Some(widgets) = &mut look.widgets
+        && crate::widget_text::upgrade_items(widgets, 1, mandara_i18n::language(), |_| true)
+    {
+        look.format = FORMAT;
+    }
+}
 /// Largest Look file read or imported.
 pub const MAX_FILE_BYTES: usize = 64 * 1024;
 /// Longest name and author.
@@ -398,7 +416,7 @@ impl UserLook {
             n += 1;
         }
         let mut look = UserLook {
-            format: FORMAT,
+            format: format_of(delta.widgets.as_ref()),
             id: String::new(),
             name,
             author: String::new(),
@@ -416,6 +434,7 @@ impl UserLook {
     pub fn set_delta(&mut self, delta: Delta) {
         self.settings = delta.settings;
         self.unset = delta.unset;
+        self.format = format_of(delta.widgets.as_ref());
         self.widgets = delta.widgets;
     }
 
@@ -619,13 +638,14 @@ pub fn parse(text: &str) -> Result<UserLook> {
             MAX_FILE_BYTES / 1024
         );
     }
-    let look: UserLook = toml::from_str(text).context("this is not a Mandara look file")?;
+    let mut look: UserLook = toml::from_str(text).context("this is not a Mandara look file")?;
     if look.format == 0 || look.format > FORMAT {
         bail!(
             "this look was made by a newer Mandara (format {}); update to import it",
             look.format
         );
     }
+    upgrade(&mut look);
     check_text("name", &look.name, MAX_NAME_CHARS, false)?;
     check_text("author", &look.author, MAX_NAME_CHARS, true)?;
     check_text("date", &look.created, MAX_NAME_CHARS, true)?;
@@ -707,7 +727,6 @@ pub fn parse(text: &str) -> Result<UserLook> {
             bail!("{path}: this value doesn't fit");
         }
     }
-    let mut look = look;
     upgrade_motion(&mut look, parent);
     Ok(look)
 }
@@ -797,7 +816,7 @@ pub fn adopt(mut look: UserLook, existing: &[UserLook]) -> UserLook {
 /// A built-in Look as a file (no changes over itself).
 pub fn builtin_file(look: &LookDef, created: &str) -> UserLook {
     UserLook {
-        format: FORMAT,
+        format: PLAIN_FORMAT,
         id: look.id.into(),
         name: look.name.into(),
         author: String::new(),

@@ -269,7 +269,8 @@ pub fn matrix_face(c: &ClockWidget, s: &ClockStrings, k: f32, align: f32, dots: 
 
 // ── Boxes ────────────────────────────────────────────────────────────────
 
-/// Each digit in its own box, an AM / PM pair of chips and a week strip.
+/// Each digit in its own box, an AM / PM pair of chips where the row ends
+/// (at the left in a right-to-left language) and a week strip.
 pub fn boxes_face(c: &ClockWidget, s: &ClockStrings, k: f32, m: &mut dyn Measure) -> Vec<Mark> {
     use size::*;
     let px = |v: f32| v * k;
@@ -302,10 +303,13 @@ pub fn boxes_face(c: &ClockWidget, s: &ClockStrings, k: f32, m: &mut dyn Measure
         y += px(CHIP_GAP) * 2.0;
         let cs = style(role, px(CHIP), face::SEMIBOLD);
         let pm = s.hour >= HOURS as u32;
-        let chips: Vec<(String, bool)> = s.meridiem_pair.iter().cloned().zip([!pm, pm]).collect();
+        let mut chips: Vec<(String, bool)> = s.meridiem_pair.iter().cloned().zip([!pm, pm]).collect();
+        if s.rtl {
+            chips.reverse();
+        }
         let sizes: Vec<(f32, f32)> = chips.iter().map(|(t, _)| m.measure(t, &cs)).collect();
         let total: f32 = sizes.iter().map(|(w, _)| w + 2.0 * px(CHIP_PAD_X)).sum::<f32>() + px(CHIP_GAP);
-        let mut cx = width - total;
+        let mut cx = if s.rtl { 0.0 } else { width - total };
         let chip_h = sizes.iter().map(|(_, h)| *h).fold(0.0, f32::max) + 2.0 * px(CHIP_PAD_Y);
         for ((t, on), (tw, th)) in chips.into_iter().zip(sizes) {
             let (w, h) = (tw + 2.0 * px(CHIP_PAD_X), th + 2.0 * px(CHIP_PAD_Y));
@@ -702,6 +706,24 @@ mod tests {
     use super::super::layout::tests::{Fixed, strings};
     use super::*;
     use mandara_config::desktop_widgets::ClockFace;
+
+    #[test]
+    fn the_chips_of_the_boxes_clock_read_in_the_direction_of_its_language() {
+        let c = ClockWidget { face: ClockFace::Boxes, ..Default::default() };
+        let chips = |rtl: bool, hour: u32| {
+            let s = ClockStrings { hour, meridiem: Some("ص".into()), meridiem_pair: ["ص".into(), "م".into()], rtl, ..strings() };
+            let marks = boxes_face(&c, &s, 1.0, &mut Fixed);
+            let x = |t: &str| marks.iter().find_map(|m| matches!(&m.kind, MarkKind::Text { text, .. } if text == t).then(|| m.bounds().0)).unwrap();
+            let edge = marks.iter().map(|m| m.bounds().2).fold(0.0, f32::max);
+            (x("ص"), x("م"), edge / 2.0)
+        };
+        for hour in [9, 21] {
+            let (am, pm, middle) = chips(false, hour);
+            assert!(middle < am && am < pm, "{hour}: at the right end, the morning first");
+            let (am, pm, middle) = chips(true, hour);
+            assert!(pm < am && am < middle, "{hour}: at the left end, the morning still first");
+        }
+    }
 
     #[test]
     fn templates_fill_known_tokens_and_keep_the_rest() {
