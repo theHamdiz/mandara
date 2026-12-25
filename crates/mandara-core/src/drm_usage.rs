@@ -31,13 +31,16 @@ pub fn kib(size: &str) -> Option<u64> {
 /// about 10 MiB) once more each time it comes back after an eviction, and
 /// never takes the evicted one off. On a card that others keep full the
 /// figure grows without end while nothing is allocated. Its total doesn't:
-/// no more than that, less what lies elsewhere now, can be in video memory.
+/// no more than that, less what lies elsewhere now, is in video memory. Only
+/// the purgeable part is counted twice, so the rest is never cut: buffers
+/// that belong in system memory, and aren't in the total, may lie here too.
 pub fn vram_kib(fdinfo: &str) -> Option<u64> {
     let size = |key| field(fdinfo, key).and_then(kib);
     let held = VRAM_KEYS.into_iter().find_map(size)?;
     // Older kernels report no total.
     let most = size("drm-total-vram").map(|total| total.saturating_sub(size("amd-evicted-vram").unwrap_or(0)));
-    Some(most.map_or(held, |most| held.min(most)))
+    let certain = held.saturating_sub(size("drm-purgeable-vram").unwrap_or(0));
+    Some(most.map_or(held, |most| held.min(most).max(certain)))
 }
 
 #[cfg(test)]
@@ -63,7 +66,10 @@ mod tests {
         let inflated = "drm-total-vram:\t240276 KiB\ndrm-shared-vram:\t135 MiB\ndrm-resident-vram:\t955608 KiB\ndrm-purgeable-vram:\t714 MiB\ndrm-memory-vram:\t955608 KiB\namd-evicted-vram:\t0 KiB\n";
         assert_eq!(vram_kib(inflated), Some(240276));
         // Part of it has been moved to system memory.
-        assert_eq!(vram_kib(&inflated.replace("evicted-vram:\t0 KiB", "evicted-vram:\t100000 KiB")), Some(140276));
+        assert_eq!(vram_kib(&inflated.replace("evicted-vram:\t0 KiB", "evicted-vram:\t100000 KiB").replace("955608", "855608")), Some(140276));
+        // Buffers from elsewhere are here too: nothing of it is purgeable.
+        assert_eq!(vram_kib("drm-total-vram:\t128 MiB\ndrm-purgeable-vram:\t0\ndrm-memory-vram:\t192 MiB\namd-evicted-vram:\t0 KiB\n"), Some(192 * 1024));
+        assert_eq!(vram_kib("drm-total-vram:\t128 MiB\ndrm-purgeable-vram:\t100 MiB\ndrm-memory-vram:\t292 MiB\namd-evicted-vram:\t0 KiB\n"), Some(192 * 1024));
         // A figure that is possible stays as it is.
         assert_eq!(vram_kib("drm-total-vram:\t203384 KiB\ndrm-memory-vram:\t32328 KiB\namd-evicted-vram:\t150000 KiB\n"), Some(32328));
     }

@@ -601,7 +601,7 @@ mod tests {
         assert_eq!(parse_fdinfo("drm-client-id:\t7\ndrm-total-local0:\t12 MiB\n"), Some(("7".into(), 12 * 1024)));
         assert_eq!(parse_fdinfo("drm-client-id:\t8\ndrm-total-local0:\t2048\n"), Some(("8".into(), 2)));
         // More than there is.
-        assert_eq!(parse_fdinfo("drm-client-id:\t45\ndrm-total-vram:\t240276 KiB\ndrm-memory-vram:\t955608 KiB\n"), Some(("45".into(), 240276)));
+        assert_eq!(parse_fdinfo("drm-client-id:\t45\ndrm-total-vram:\t240276 KiB\ndrm-purgeable-vram:\t714 MiB\ndrm-memory-vram:\t955608 KiB\n"), Some(("45".into(), 240276)));
         // Not a DRM file, or a driver without device memory.
         assert_eq!(parse_fdinfo("pos:\t0\nflags:\t02\n"), None);
         assert_eq!(parse_fdinfo("drm-client-id:\t9\ndrm-memory-gtt:\t4104 KiB\n"), None);

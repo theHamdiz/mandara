@@ -522,7 +522,7 @@ mod tests {
         assert_eq!(mem["vram"], 954840, "a client id is only counted once");
         assert_eq!(mem["gtt"], 4096);
         assert_eq!(eng["gfx"], 1000);
-        let inflated = "drm-client-id:\t45\ndrm-total-vram:\t240276 KiB\ndrm-memory-vram:\t955608 KiB\n".to_string();
+        let inflated = "drm-client-id:\t45\ndrm-total-vram:\t240276 KiB\ndrm-purgeable-vram:\t714 MiB\ndrm-memory-vram:\t955608 KiB\n".to_string();
         assert_eq!(drm_usage(&[inflated]).0["vram"], 240276, "no more than there is");
     }
 }
