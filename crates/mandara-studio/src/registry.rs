@@ -1246,7 +1246,9 @@ pub fn note(setting: &Setting, cfg: &ShellConfig) -> Option<&'static str> {
                 "Raised cards cast no shadow while Shadows is off under Fine-tune",
             ))
         }
-        "/plugins/settings/jannah/reminder_count" => {
+        "/plugins/settings/jannah/reminder_count"
+            if cfg.plugins.setting_str("jannah", "reminders") == Some(jannah_reminders::SPREAD) =>
+        {
             let plugins = &cfg.plugins;
             let text = |key, fallback| plugins.setting_str("jannah", key).unwrap_or(fallback);
             jannah_reminders::too_many(
@@ -5491,10 +5493,14 @@ mod tests {
     #[test]
     fn more_reminders_than_fit_are_said_so() {
         let count = by_path("/plugins/settings/jannah/reminder_count").unwrap();
-        let mut cfg = set(&ShellConfig::default(), count, Value::from(100)).unwrap();
+        let mode = by_path("/plugins/settings/jannah/reminders").unwrap();
+        let mut cfg = set(&ShellConfig::default(), mode, Value::from(jannah_reminders::SPREAD)).unwrap();
+        cfg = set(&cfg, count, Value::from(100)).unwrap();
         assert_eq!(note(count, &cfg), None);
         cfg = set(&cfg, by_path("/plugins/settings/jannah/reminder_end").unwrap(), Value::from("09:00")).unwrap();
         assert_eq!(note(count, &cfg), Some(jannah_reminders::CROWDED));
+        // The count isn't in use: nothing to say about it.
+        assert_eq!(note(count, &set(&cfg, mode, Value::from(jannah_reminders::TIMES)).unwrap()), None);
         cfg = set(&cfg, count, Value::from(61)).unwrap();
         assert_eq!(note(count, &cfg), None);
     }
