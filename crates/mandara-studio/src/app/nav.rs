@@ -203,10 +203,11 @@ fn search_hits(query: &str, cfg: &ShellConfig, plugins: Option<&PluginRegistry>)
     for setting in super::search_hits(query, cfg, plugins) {
         *hits.entry(setting.section).or_default() += 1;
     }
-    for (_, section) in super::form::matching_pages(&query.trim().to_lowercase()) {
+    let found = super::form::found(query);
+    for &(_, section) in &found.pages {
         hits.entry(section).or_insert(1);
     }
-    for (target, ..) in super::form::matching_tabs(&query.trim().to_lowercase()) {
+    for (target, ..) in &found.tabs {
         if let Some(section) = target.split('/').next().and_then(crate::resolve_section) {
             hits.entry(section).or_insert(1);
         }
