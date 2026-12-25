@@ -656,9 +656,18 @@ mod tests {
     #[test]
     fn probing_entry() {
         let Some(note) = std::env::var_os("MANDARA_TEST_PROBING") else { return };
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", r#"echo $$ > "$0"; exec sleep 600"#]).arg(note);
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "ffmpeg::tests::probed_entry"]).env("MANDARA_TEST_PROBED", note);
         let _ = command_output(&mut cmd, Duration::from_secs(600));
+    }
+
+    /// Stands in for an ffprobe that takes its time: says which process it
+    /// is, then waits. Runs only as [`probing_entry`]'s child.
+    #[test]
+    fn probed_entry() {
+        let Some(note) = std::env::var_os("MANDARA_TEST_PROBED") else { return };
+        std::fs::write(note, std::process::id().to_string()).unwrap();
+        std::thread::sleep(Duration::from_secs(600));
     }
 
     /// The process that asks ffprobe may be killed at any moment.
