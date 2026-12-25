@@ -266,6 +266,8 @@ right in many more places.
 - A long folder or disk name no longer pushes a disk's usage and percentage
   out of the System panel and its sidebar card: the name ends in “…” and the
   figures stay whole. A long Tailscale exit node name stays inside its panel.
+- The *Refresh* button in Home Assistant and Backups is as wide as its words,
+  instead of as wide as the panel.
 - Captions in Eye breaks, Privacy, Prayer times and Screenshot fit their
   place, instead of ending in “…”.
 - A dock icon's label steps aside while its stack or menu is open, so the first

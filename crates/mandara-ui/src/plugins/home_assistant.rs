@@ -181,10 +181,10 @@ fn panel(context: &PanelCx, p: &MandaraPalette, window: &mut Window, cx: &mut Ap
             .child(icon("home", ENTITY_ICON_PX, p.on_surface_variant)).child(if settings.server.is_empty() { t("Connect your home in Studio") } else if model.busy() { t("Reading your home…") } else { t("No entities to show") })); }
     }
     let refresh_settings = settings.clone();
-    column.child(content).child(pill_button("home-refresh", Some("refresh"), t("Refresh"), accent, p, move |_, cx| {
+    column.child(content).child(div().row().child(pill_button("home-refresh", Some("refresh"), t("Refresh"), accent, p, move |_, cx| {
         let cfg = crate::state::config(cx).read(cx).snapshot();
         refresh(refresh_settings.clone(), true, &cfg, cx);
-    }).focusable().tab_index(0)).into_any_element()
+    }).focusable().tab_index(0))).into_any_element()
 }
 
 /// Register lazy views and explicit commands without contacting a home server.

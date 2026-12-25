@@ -181,5 +181,5 @@ pub(super) fn render(model: &Shared, context: &PanelCx, p: &MandaraPalette, wind
         }
     }
     let shared = model.clone();
-    body.child(list).child(button("backups-refresh", "refresh", t("Refresh"), p, move |_, cx| jobs::refresh(&shared, true, cx))).into_any_element()
+    body.child(list).child(div().row().child(button("backups-refresh", "refresh", t("Refresh"), p, move |_, cx| jobs::refresh(&shared, true, cx)))).into_any_element()
 }
